@@ -259,8 +259,8 @@ describe("packaged Windows native compatibility", () => {
       ).toMatchObject({
         available: false,
         failureStage: "artifact",
-        reason: expect.stringMatching(
-          /\. Use the matching published Windows x64 REA package\./u,
+        reason: expect.stringContaining(
+          `. ${windowsNativeFailureRemediation("artifact")}`,
         ),
       });
     }
@@ -296,7 +296,7 @@ describe("packaged Windows native compatibility", () => {
       available: false,
       failureStage: "artifact",
       reason: expect.stringMatching(
-        /SHA-256.*\. Use the matching published Windows x64 REA package\./u,
+        /SHA-256.*\. Use the published REA package whose bundled native artifact matches this Windows host's architecture/u,
       ),
     });
     expect(value.loads()).toBe(0);
