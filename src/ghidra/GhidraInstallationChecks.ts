@@ -100,14 +100,14 @@ export const installationChecks = ({
     code: "unsupported_host",
     detail: platform,
     remediation:
-      "Use Linux or macOS x64/arm64, or Windows x64 with matching native Ghidra tools.",
+      "Use Linux, macOS or Windows on x64/arm64 with matching native Ghidra tools.",
   }),
   installationCheck({
     name: "architecture",
     passed: NATIVE_PLATFORMS[platform]?.[architecture] !== undefined,
     code: "unsupported_host",
     detail: architecture,
-    remediation: "Use x64/arm64 on Linux or macOS, or x64 on Windows.",
+    remediation: "Use x64 or arm64 on Linux, macOS or Windows.",
   }),
   installationCheck({
     name: "installation",
