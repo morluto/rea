@@ -333,6 +333,7 @@ export const parsePeImportsFromHandle = async (
   const readFunctions = async (
     nameTableRva: number,
     addressTableRva: number,
+    virtualAddresses = false,
   ): Promise<PeImportFunction[]> => {
     const thunkWidth = bits === 64 ? 8 : 4;
     const ordinalFlag = bits === 64 ? ORDINAL_FLAG64 : ORDINAL_FLAG32;
@@ -370,16 +371,18 @@ export const parsePeImportsFromHandle = async (
         });
         continue;
       }
-      if (thunk > 0x7fffffffn) {
+      const nameAddress = virtualAddresses ? thunk - base : thunk;
+      if (nameAddress < 0n || nameAddress > 0x7fffffffn) {
         issues.push({
           code: "malformed_entry",
           location: `0x${thunkHex}`,
-          message:
-            "A named import thunk uses bits outside its 31-bit hint/name RVA",
+          message: virtualAddresses
+            ? "A legacy named import VA is below the image base or outside the 31-bit hint/name RVA space"
+            : "A named import thunk uses bits outside its 31-bit hint/name RVA",
         });
         continue;
       }
-      const hintNameRva = Number(thunk);
+      const hintNameRva = Number(nameAddress);
       try {
         // The two-byte hint and the separately mapped name may occupy adjacent
         // RVA sections with different file translations.
@@ -588,12 +591,12 @@ export const parsePeImportsFromHandle = async (
       if (descriptor === null) break;
       consume(spans, descriptor, DELAY_DESCRIPTOR_BYTES);
       const attributes = await reader.u32(descriptor);
-      const nameRva = await reader.u32(descriptor + 4);
-      const moduleHandleRva = await reader.u32(descriptor + 8);
-      const importAddressTableRva = await reader.u32(descriptor + 12);
-      const importNameTableRva = await reader.u32(descriptor + 16);
-      const boundImportRva = await reader.u32(descriptor + 20);
-      const unloadInformationTableRva = await reader.u32(descriptor + 24);
+      let nameRva = await reader.u32(descriptor + 4);
+      let moduleHandleRva = await reader.u32(descriptor + 8);
+      let importAddressTableRva = await reader.u32(descriptor + 12);
+      let importNameTableRva = await reader.u32(descriptor + 16);
+      let boundImportRva = await reader.u32(descriptor + 20);
+      let unloadInformationTableRva = await reader.u32(descriptor + 24);
       const timeDateStamp = await reader.u32(descriptor + 28);
       if (
         attributes === 0 &&
@@ -608,14 +611,44 @@ export const parsePeImportsFromHandle = async (
         break;
       examinedDlls += 1;
       dllBudget(examinedDlls, input.max_dlls);
-      if ((attributes & 1) === 0) {
+      const virtualAddresses = (attributes & 1) === 0;
+      if (virtualAddresses && bits !== 32) {
         issues.push({
           code: "unsupported_form",
           location: hex(descriptorRva),
           message:
-            "Delay-load descriptor uses virtual addresses rather than RVAs; those entries are not decoded",
+            "PE32+ delay-load descriptor uses legacy virtual addresses; those entries are not decoded",
         });
         continue;
+      }
+      if (virtualAddresses) {
+        const toRva = (address: number): number => {
+          if (address === 0) return 0;
+          if (BigInt(address) < base)
+            throw new BinaryFormatFailure(
+              "malformed",
+              "Legacy delay-load VA " +
+                hex(address) +
+                " is below the image base " +
+                hex(base),
+            );
+          return Number(BigInt(address) - base);
+        };
+        try {
+          nameRva = toRva(nameRva);
+          moduleHandleRva = toRva(moduleHandleRva);
+          importAddressTableRva = toRva(importAddressTableRva);
+          importNameTableRva = toRva(importNameTableRva);
+          boundImportRva = toRva(boundImportRva);
+          unloadInformationTableRva = toRva(unloadInformationTableRva);
+        } catch (cause) {
+          issues.push({
+            code: "malformed_entry",
+            location: hex(descriptorRva),
+            message: failureMessage(cause),
+          });
+          continue;
+        }
       }
       const name = await readName(nameRva, "Delay-load DLL name");
       delayImports.push({
@@ -641,7 +674,11 @@ export const parsePeImportsFromHandle = async (
                   descriptorRva,
                   "Delay-load descriptor has a zero import name table RVA; its address table holds loader thunks rather than names, so its functions are not decoded",
                 )
-              : await readFunctions(importNameTableRva, importAddressTableRva),
+              : await readFunctions(
+                  importNameTableRva,
+                  importAddressTableRva,
+                  virtualAddresses,
+                ),
       });
     }
     delayDirectoryResult = {
