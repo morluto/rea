@@ -35,10 +35,12 @@ const FDT_STRING_PROPERTIES: ReadonlySet<string> = new Set([
   "status",
   "bootargs",
   "stdout-path",
+  "linux,stdout-path",
 ]);
 const FDT_CHOSEN_SUMMARY_PROPERTIES: ReadonlySet<string> = new Set([
   "bootargs",
   "stdout-path",
+  "linux,stdout-path",
 ]);
 const FDT_SINGLE_CELL_PROPERTIES: ReadonlySet<string> = new Set([
   "phandle",
@@ -416,7 +418,13 @@ export const parseDevicetree = (
       compatible: prop("/", "compatible")?.derived.strings ?? null,
       model: singleString("/", "model"),
       bootargs: singleString("/chosen", "bootargs"),
-      stdout_path: singleString("/chosen", "stdout-path"),
+      stdout_path: singleString(
+        "/chosen",
+        // The legacy spelling applies only when the canonical property is absent.
+        prop("/chosen", "stdout-path") === undefined
+          ? "linux,stdout-path"
+          : "stdout-path",
+      ),
       aliases: (byPath.get("/aliases")?.properties ?? []).map((p) => ({
         name: p.name,
         path: singleString("/aliases", p.name),

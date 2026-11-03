@@ -8,6 +8,7 @@ import { createEvidence } from "../../src/domain/evidence.js";
 import type { Devicetree } from "../../src/domain/firmware/devicetree.js";
 import {
   cells,
+  dtString,
   devicetreeFixture,
   emptyStringsAtReservationBoundaryFixture,
 } from "../../src/domain/firmware/devicetree.fixture.js";
@@ -520,3 +521,38 @@ for (const [name, build, flags, code] of [
       });
   });
 }
+
+cliTest(
+  "reports the legacy chosen console through the CLI",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-dtb-cli-legacy-console-");
+    const path = join(root, "board.dtb");
+    const value = "serial0:115200n8";
+    await writeFile(
+      path,
+      devicetreeFixture({
+        name: "",
+        children: [
+          {
+            name: "chosen",
+            properties: { "linux,stdout-path": dtString(value) },
+          },
+        ],
+      }),
+    );
+    const result = await cli.run({
+      arguments: ["inspect-devicetree", path, "--json"],
+    });
+    expect(result.exitCode, result.stderr).toBe(0);
+    const report = toolContract("inspect_devicetree").outputSchema.parse(
+      result.json,
+    ).normalized_result;
+    if (!("nodes" in report)) throw new Error("Expected complete report");
+    expect(report.summary.stdout_path).toBe(value);
+    expect(report.nodes[1]?.properties[0]).toMatchObject({
+      name: "linux,stdout-path",
+      hex: dtString(value).toString("hex"),
+      derived: { strings: [value], confidence: "derived" },
+    });
+  },
+);
