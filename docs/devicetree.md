@@ -81,7 +81,10 @@ collection and parent Evidence; property indices are scoped to their node.
 | `max_decoded_bytes` |  32 MiB | 256 MiB |
 
 `max_decoded_bytes` bounds the estimated decoded names, paths, values and row
-overhead, charged before expansion. Its minimum is 1,024 bytes.
+overhead, charged before expansion. Its minimum is 1,024 bytes. Only valid decoded
+strings consume the string allowance; malformed values retain their bounded raw
+preview. The console summary charges only the selected property, regardless of
+property order.
 
 A budget refusal reports `details.limit` with `control_kind: "parameter"`, the
 field in `parameter`, its effective value, range and default, and
