@@ -591,12 +591,16 @@ export const parsePeImportsFromHandle = async (
       if (descriptor === null) break;
       consume(spans, descriptor, DELAY_DESCRIPTOR_BYTES);
       const attributes = await reader.u32(descriptor);
-      let nameRva = await reader.u32(descriptor + 4);
-      let moduleHandleRva = await reader.u32(descriptor + 8);
-      let importAddressTableRva = await reader.u32(descriptor + 12);
-      let importNameTableRva = await reader.u32(descriptor + 16);
-      let boundImportRva = await reader.u32(descriptor + 20);
-      let unloadInformationTableRva = await reader.u32(descriptor + 24);
+      let nameRva: number | null = await reader.u32(descriptor + 4);
+      let moduleHandleRva: number | null = await reader.u32(descriptor + 8);
+      let importAddressTableRva: number | null = await reader.u32(
+        descriptor + 12,
+      );
+      let importNameTableRva: number | null = await reader.u32(descriptor + 16);
+      let boundImportRva: number | null = await reader.u32(descriptor + 20);
+      let unloadInformationTableRva: number | null = await reader.u32(
+        descriptor + 24,
+      );
       const timeDateStamp = await reader.u32(descriptor + 28);
       if (
         attributes === 0 &&
@@ -622,35 +626,47 @@ export const parsePeImportsFromHandle = async (
         continue;
       }
       if (virtualAddresses) {
-        const toRva = (address: number): number => {
+        const toRva = (
+          address: number,
+          fieldOffset: number,
+          label: string,
+        ): number | null => {
           if (address === 0) return 0;
-          if (BigInt(address) < base)
-            throw new BinaryFormatFailure(
-              "malformed",
-              "Legacy delay-load VA " +
+          if (BigInt(address) < base) {
+            issues.push({
+              code: "malformed_entry",
+              location: hex(descriptorRva + fieldOffset),
+              message:
+                "Legacy delay-load " +
+                label +
+                " VA " +
                 hex(address) +
                 " is below the image base " +
                 hex(base),
-            );
+            });
+            return null;
+          }
           return Number(BigInt(address) - base);
         };
-        try {
-          nameRva = toRva(nameRva);
-          moduleHandleRva = toRva(moduleHandleRva);
-          importAddressTableRva = toRva(importAddressTableRva);
-          importNameTableRva = toRva(importNameTableRva);
-          boundImportRva = toRva(boundImportRva);
-          unloadInformationTableRva = toRva(unloadInformationTableRva);
-        } catch (cause) {
-          issues.push({
-            code: "malformed_entry",
-            location: hex(descriptorRva),
-            message: failureMessage(cause),
-          });
-          continue;
-        }
+        nameRva = toRva(nameRva, 4, "DLL name");
+        moduleHandleRva = toRva(moduleHandleRva, 8, "module handle");
+        importAddressTableRva = toRva(
+          importAddressTableRva,
+          12,
+          "import address table",
+        );
+        importNameTableRva = toRva(importNameTableRva, 16, "import name table");
+        boundImportRva = toRva(boundImportRva, 20, "bound import table");
+        unloadInformationTableRva = toRva(
+          unloadInformationTableRva,
+          24,
+          "unload information table",
+        );
       }
-      const name = await readName(nameRva, "Delay-load DLL name");
+      const name =
+        nameRva === null
+          ? null
+          : await readName(nameRva, "Delay-load DLL name");
       delayImports.push({
         index,
         name,
@@ -664,21 +680,23 @@ export const parsePeImportsFromHandle = async (
         time_date_stamp: timeDateStamp,
         location: { offset: descriptor, bytes: DELAY_DESCRIPTOR_BYTES },
         functions:
-          importAddressTableRva === 0
-            ? missingTable(
-                descriptorRva,
-                "Delay-load descriptor has a zero import address table RVA; its functions are not decoded",
-              )
-            : importNameTableRva === 0
+          importAddressTableRva === null || importNameTableRva === null
+            ? []
+            : importAddressTableRva === 0
               ? missingTable(
                   descriptorRva,
-                  "Delay-load descriptor has a zero import name table RVA; its address table holds loader thunks rather than names, so its functions are not decoded",
+                  "Delay-load descriptor has a zero import address table RVA; its functions are not decoded",
                 )
-              : await readFunctions(
-                  importNameTableRva,
-                  importAddressTableRva,
-                  virtualAddresses,
-                ),
+              : importNameTableRva === 0
+                ? missingTable(
+                    descriptorRva,
+                    "Delay-load descriptor has a zero import name table RVA; its address table holds loader thunks rather than names, so its functions are not decoded",
+                  )
+                : await readFunctions(
+                    importNameTableRva,
+                    importAddressTableRva,
+                    virtualAddresses,
+                  ),
       });
     }
     delayDirectoryResult = {
