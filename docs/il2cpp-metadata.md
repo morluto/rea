@@ -492,7 +492,7 @@ Il2CppType byref flag in different bits, so a rendered name could gain or lose
 | `metadata-registration-not-found`       | conflict    | No single MetadataRegistration or code-loaded type-table candidate was resolved.                             |
 | `invalid-type`                          | conflict    | A type index or `Il2CppType` record is out of range, unmapped or malformed.                                  |
 | `unsupported-type-kind`                 | unsupported | A valid type kind has no implemented rendering.                                                              |
-| `generic-methods-unsupported`           | unsupported | Generic instances were requested for metadata version 24 or 39, or a build lacks either static registration. |
+| `generic-methods-unsupported`           | unsupported | Generic instances were requested for metadata version 39, or a build lacks either static registration. Earlier 24.x metadata layouts remain outside metadata admission. |
 | `generic-method-registration-not-found` | conflict    | No CodeRegistration layout bounds every genericMethodTable row, or the generic tables are unreadable.        |
 | `ambiguous-generic-method-registration` | conflict    | More than one CodeRegistration layout bounds every genericMethodTable row.                                   |
 
@@ -636,8 +636,9 @@ report limit can still require the summary and paging path.
 - Decrypting or deobfuscating protected metadata.
 - Linking Mach-O binaries that use chained fixups, ELF images with Android
   packed (APS2) relocations, and 32-bit images; adjustor thunks and invokers;
-  generic method instances for metadata versions 24 and 39 or builds without a static
-  CodeRegistration.
+  generic method instances for metadata version 39 or builds without static
+  CodeRegistration or MetadataRegistration; earlier 24.x metadata formats and
+  pre-module CodeRegistration layouts.
 - Full method signatures beyond the rendered field, parameter and return type
   names, and type names for metadata version 27.
 - Running Ghidra or another disassembler. `--ghidra-seeds` only writes a seed
