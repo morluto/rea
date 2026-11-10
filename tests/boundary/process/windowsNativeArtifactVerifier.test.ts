@@ -53,15 +53,22 @@ const copyModuleGraph = async (root: string, entry: string): Promise<void> => {
   }
 };
 
-const delayImportFixture = () => {
-  const { bytes: identity, manifest } = windowsNativeArtifactFixture();
+const delayImportFixture = (
+  architecture: "x64" | "arm64" = "x64",
+  iatSectionName: ".didat" | ".data" = ".didat",
+) => {
+  const { bytes: identity, manifest } =
+    windowsNativeArtifactFixture(architecture);
   const optional = 88;
   const directory = optional + 112 + 13 * 8;
   const section = optional + 240;
   const descriptors = 512;
   const delaySection = section + 40;
   const delaySlots = descriptors + 192;
-  const bytes = Buffer.alloc(delaySlots + 32);
+  const iatOffsetInSection = iatSectionName === ".data" ? 8 : 0;
+  const delaySectionRawSize = iatSectionName === ".data" ? 48 : 32;
+  const delaySectionVirtualSize = iatSectionName === ".data" ? 64 : 32;
+  const bytes = Buffer.alloc(delaySlots + delaySectionRawSize);
   identity.copy(bytes);
   bytes.writeUInt16LE(2, 70); // NumberOfSections
   bytes.writeUInt16LE(240, 84); // SizeOfOptionalHeader
@@ -75,21 +82,28 @@ const delayImportFixture = () => {
   bytes.writeUInt32LE(0xc000_0040, section + 36);
   bytes.writeUInt32LE(1, descriptors);
   bytes.writeUInt32LE(0x10b0, descriptors + 4);
-  bytes.writeUInt32LE(0x10a0, descriptors + 8);
+  bytes.writeUInt32LE(
+    iatSectionName === ".data" ? 0x2000 : 0x10a0,
+    descriptors + 8,
+  );
   bytes.write("fixture.dll\0", descriptors + 176, "ascii");
-  bytes.write(".didat", delaySection, "ascii");
-  bytes.writeUInt32LE(32, delaySection + 8);
+  bytes.write(iatSectionName, delaySection, "ascii");
+  bytes.writeUInt32LE(delaySectionVirtualSize, delaySection + 8);
   bytes.writeUInt32LE(0x2000, delaySection + 12);
-  bytes.writeUInt32LE(32, delaySection + 16);
+  bytes.writeUInt32LE(delaySectionRawSize, delaySection + 16);
   bytes.writeUInt32LE(delaySlots, delaySection + 20);
   bytes.writeUInt32LE(0xc000_0040, delaySection + 36);
-  bytes.writeUInt32LE(0x2000, descriptors + 12);
+  bytes.writeUInt32LE(0x2000 + iatOffsetInSection, descriptors + 12);
   bytes.writeUInt32LE(0x1040, descriptors + 16);
   bytes.write("One\0", descriptors + 106, "ascii");
   bytes.writeBigUInt64LE(0x1068n, descriptors + 64);
   bytes.writeBigUInt64LE((1n << 63n) | 2n, descriptors + 72);
-  bytes.writeBigUInt64LE(1n, delaySlots);
-  bytes.writeBigUInt64LE(2n, delaySlots + 8);
+  bytes.writeBigUInt64LE(1n, delaySlots + iatOffsetInSection);
+  bytes.writeBigUInt64LE(2n, delaySlots + iatOffsetInSection + 8);
+  if (iatSectionName === ".data")
+    // Trailing writable globals live after the null IAT terminator in lld's .data.
+    bytes.writeBigUInt64LE(0xdeadbeefn, delaySlots + iatOffsetInSection + 24);
+  manifest.artifactSha256 = createHash("sha256").update(bytes).digest("hex");
   return {
     bytes,
     manifest,
@@ -309,8 +323,75 @@ for (const mode of ["preinstall source", "packed source-free"]) {
       );
       bytes.writeUInt32LE(0xc000_0040, delaySection + 36);
 
+      // Restore valid x64 artifact, then verify unindexed and multi-architecture arm64 (.data IAT).
+      await writeArtifact();
+      const arm64 = delayImportFixture("arm64", ".data");
+      await writeFile(join(artifactRoot, arm64.manifest.artifact), arm64.bytes);
+      const unindexed = await run();
+      expect(unindexed.exitCode).not.toBe(0);
+      expect(unindexed.stderr).toContain("Unindexed Windows native artifact");
+
+      const multiManifest = {
+        ...arm64.manifest,
+        artifacts: {
+          x64: {
+            artifact: manifest.artifact,
+            artifactSha256: manifest.artifactSha256,
+          },
+          arm64: {
+            artifact: arm64.manifest.artifact,
+            artifactSha256: arm64.manifest.artifactSha256,
+          },
+        },
+      };
+      await writeFile(manifestPath, JSON.stringify(multiManifest));
+      const validMulti = await run();
+      expect(validMulti.exitCode, validMulti.stderr).toBe(0);
+      expect(JSON.parse(validMulti.stdout)).toEqual({
+        ok: true,
+        ...multiManifest,
+        artifactBytes: arm64.bytes.length,
+      });
+
+      // x64 still rejects .data delay IATs; GNU ld requires dedicated .didat.
+      const x64DataIat = delayImportFixture("x64", ".data");
+      await writeArtifact(x64DataIat.bytes);
+      await writeFile(
+        manifestPath,
+        JSON.stringify({
+          ...x64DataIat.manifest,
+          artifacts: {
+            x64: {
+              artifact: x64DataIat.manifest.artifact,
+              artifactSha256: x64DataIat.manifest.artifactSha256,
+            },
+            arm64: {
+              artifact: arm64.manifest.artifact,
+              artifactSha256: arm64.manifest.artifactSha256,
+            },
+          },
+        }),
+      );
+      expect((await run()).stderr).toContain("outside writable PE data");
+
       bytes.fill(0, directory, directory + 8);
       await writeArtifact();
+      await writeFile(
+        manifestPath,
+        JSON.stringify({
+          ...manifest,
+          artifacts: {
+            x64: {
+              artifact: manifest.artifact,
+              artifactSha256: manifest.artifactSha256,
+            },
+            arm64: {
+              artifact: arm64.manifest.artifact,
+              artifactSha256: arm64.manifest.artifactSha256,
+            },
+          },
+        }),
+      );
       const missingDirectory = await run();
       expect(missingDirectory.exitCode).not.toBe(0);
       expect(missingDirectory.stderr).toContain(
