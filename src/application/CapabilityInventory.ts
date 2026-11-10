@@ -676,7 +676,7 @@ const workflowAvailabilityFor = (
  */
 export const UNCONFIGURED_JADX_REMEDIATION = toolSetupRemediation(
   "jadx",
-  "Set REA_JADX_MCP_JAR to a caller-supplied jadx-headless-mcp JAR (rea doctor --provider jadx names its download URL and SHA-256) and provide a full JDK on Linux, macOS, or Windows x64 with its matching bundled native controls.",
+  "Set REA_JADX_MCP_JAR to a caller-supplied jadx-headless-mcp JAR (rea doctor --provider jadx names its download URL and SHA-256) and provide a full JDK on Linux, macOS, or Windows x64/arm64 with its matching bundled native controls.",
 );
 
 const firmwareRemediation = (
