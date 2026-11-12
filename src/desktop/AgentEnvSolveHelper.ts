@@ -4,9 +4,8 @@ import { fileURLToPath } from "node:url";
 import { z } from "zod";
 
 import { AnalysisCancelledError } from "../domain/analysisErrorCore.js";
-import { ownedJsonValueSchema } from "../domain/jsonValue.js";
+import { jsonValueSchema } from "../domain/jsonValue.js";
 import { ProviderCleanupError } from "../domain/providerCleanupError.js";
-import { AnalysisCleanupRelease } from "../domain/analysisCleanupRelease.js";
 import { readBoundedControlLines } from "../process/BoundedControlLines.js";
 import { cleanupOwnedProcessGroup } from "../process/ProcessOwnership.js";
 import {
@@ -15,14 +14,14 @@ import {
 } from "../process/ProviderProcess.js";
 import { SolveSandboxRoot } from "./SolveSandboxRoot.js";
 import {
+  AGENTENV_PROVIDER,
   agentEnvInterpreter,
   removeSandbox,
 } from "./AgentEnvComputerHelper.js";
-import { AGENTENV_PROVIDER } from "./AgentEnvProviderIdentity.js";
-import { errorMessage } from "../kernel/errorMessage.js";
-import { AGENTENV_BRIDGE_SOURCES } from "./AgentEnvBridgeSources.js";
 
-const HELPER = fileURLToPath(AGENTENV_BRIDGE_SOURCES.solve);
+const HELPER = fileURLToPath(
+  new URL("../../bridge/agentenv/solve.py", import.meta.url),
+);
 const REPORT_BYTES = 256 * 1024;
 const STDERR_BYTES = 16 * 1024;
 /** The longest one solve may take, its deploy and teardown included, before REA stops it. */
@@ -91,7 +90,7 @@ export class SolveCleanupError extends ProviderCleanupError {
         ...diagnostics,
         ...(report === undefined
           ? {}
-          : { solve_report: ownedJsonValueSchema.parse(report) }),
+          : { solve_report: jsonValueSchema.parse(report) }),
       },
       {
         operation,
@@ -112,7 +111,7 @@ export class SolveCancelledError extends AnalysisCancelledError {
   ) {
     super(operation, {
       cause: reason,
-      diagnostics: { solve_report: ownedJsonValueSchema.parse(report) },
+      diagnostics: { solve_report: jsonValueSchema.parse(report) },
     });
   }
 }
@@ -183,29 +182,26 @@ export const runSolveHelper = async (options: {
   } catch (cause: unknown) {
     const cleanup = await sandboxRoot.stop();
     if (cleanup.status === "incomplete") {
-      const release = new AnalysisCleanupRelease();
       const failure = new SolveCleanupError(
         undefined,
         [`sandbox root ${sandboxRoot.path}`],
         {
           reason: cleanup.reason,
-          spawn_error: errorMessage(cause),
+          spawn_error: cause instanceof Error ? cause.message : String(cause),
         },
         options.operation,
       );
-      release.bind(
-        failure.bindCleanupResourceOwner({
-          get cleanupResources() {
-            return sandboxRoot.removed
-              ? []
-              : [`sandbox root ${sandboxRoot.path}`];
-          },
-        }),
-      );
+      failure.bindCleanupResourceOwner({
+        get cleanupResources() {
+          return sandboxRoot.removed
+            ? []
+            : [`sandbox root ${sandboxRoot.path}`];
+        },
+      });
       options.retainCleanup({
         async stop() {
           const result = await sandboxRoot.stop();
-          if (result.status === "verified-cleanup") release.confirm();
+          if (result.status === "verified-cleanup") failure.resolveCleanup();
           return result;
         },
         dispose: () => sandboxRoot.dispose(),
@@ -235,10 +231,7 @@ export const runSolveHelper = async (options: {
       report ??= line.ok
         ? parseReport(line.value)
         : {
-            error:
-              line.error._tag === "ControlLineMalformedUtf8"
-                ? "REA's solve helper's report is not valid UTF-8"
-                : "REA's solve helper's report is too long",
+            error: "REA's solve helper's report is too long",
             cleanup: { unknown: true, sandboxes: [] },
           };
   })().catch(() => undefined);
@@ -258,18 +251,10 @@ export const runSolveHelper = async (options: {
   } finally {
     // Clearing the process group closes stdout, so the report is read only after it, and only so long.
     stopped = await supervisor.stop();
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    try {
-      await Promise.race([
-        reading,
-        new Promise<void>((resolve) => {
-          timer = setTimeout(resolve, REPORT_DRAIN_MS);
-          timer.unref?.();
-        }),
-      ]);
-    } finally {
-      if (timer !== undefined) clearTimeout(timer);
-    }
+    await Promise.race([
+      reading,
+      new Promise((resolve) => setTimeout(resolve, REPORT_DRAIN_MS)),
+    ]);
   }
   let processPending = stopped.status === "incomplete";
   const pending = new Map(
@@ -284,8 +269,7 @@ export const runSolveHelper = async (options: {
     ...(!sandboxRoot.removed ? [`sandbox root ${sandboxRoot.path}`] : []),
     ...(unknown ? ["agentenv sandbox identity unknown"] : []),
   ];
-  // Confirmed once a stop removes everything and identifies every sandbox.
-  const release = new AnalysisCleanupRelease();
+  let cleanupError: SolveCleanupError | undefined;
   const cleanupOwner: SolveCleanupOwner = {
     async stop() {
       if (processPending) {
@@ -310,7 +294,7 @@ export const runSolveHelper = async (options: {
         return { status: "incomplete", reason: failures.join(" ") };
       // The solve's sandboxes are all local under its private root, and agentenv keeps a sandbox's folder until its teardown is confirmed, so an emptied root leaves none up.
       if (sandboxRoot.removed) unknown = false;
-      if (!unknown) release.confirm();
+      if (!unknown) cleanupError?.resolveCleanup();
       return { status: "verified-cleanup" };
     },
     dispose: () => {
@@ -325,7 +309,7 @@ export const runSolveHelper = async (options: {
       cleanup.status === "incomplete"
         ? cleanup.reason
         : "The helper ended before identifying every sandbox, and REA could not empty its sandbox root.";
-    const cleanupError = new SolveCleanupError(
+    cleanupError = new SolveCleanupError(
       report,
       resources(),
       {
@@ -342,7 +326,7 @@ export const runSolveHelper = async (options: {
         return resources();
       },
     });
-    throw release.bind(cleanupError);
+    throw cleanupError;
   }
   if (signal.aborted && report !== undefined)
     throw new SolveCancelledError(report, options.operation, signal.reason);

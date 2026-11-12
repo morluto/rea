@@ -1,9 +1,8 @@
-import { ProviderInspectionScope } from "../../ports/ProviderInspectionScope.js";
-import {
-  ArtifactResourceScope,
-  ArtifactReaderFailure,
-  bindArtifactFileCleanup,
-} from "../../resources/index.js";
+import { ProviderInspectionScope } from "../ProviderInspectionScope.js";
+import { AnalysisCleanupLease } from "../../artifacts/AnalysisCleanupLease.js";
+import { ArtifactResourceScope } from "../../artifacts/ArtifactResourceScope.js";
+import { ArtifactReaderFailure } from "../../artifacts/ArtifactReader.js";
+import { bindArtifactFileCleanup } from "../../artifacts/ArtifactFileOperation.js";
 import { SharedStartupAttempt } from "../../process/SharedStartupAttempt.js";
 import { ProviderAdapterError } from "../../domain/providerAdapterError.js";
 import { projectAnalysisError } from "../../domain/analysisErrorProjection.js";
@@ -18,14 +17,9 @@ import type { ProviderReleaseVerification } from "../../domain/providerReleaseVe
 import type { BinaryTarget } from "../../domain/binaryTargetTypes.js";
 import {
   AnalysisCancelledError,
-  isAborted,
-  cancelledBy,
-  carriedReason,
-  AnalysisTargetFailureError,
-  targetFailureOfKind,
+  AnalysisUnsupportedTargetError,
 } from "../../domain/analysisErrorCore.js";
 import { AnalysisError } from "../../domain/analysisErrorBase.js";
-import { AnalysisCleanupRelease } from "../../domain/analysisCleanupRelease.js";
 import {
   ProviderSelectionError,
   type ProviderSelectionErrorOptions,
@@ -48,15 +42,14 @@ import type {
   ProviderIdentity,
   ProviderTargetSupport,
   RetainedResourceScope,
-} from "../../ports/AnalysisProvider.js";
+} from "../AnalysisProvider.js";
 import {
   evaluateAnalysisProviderCandidate,
   type AnalysisProviderCandidateEvaluation,
 } from "./AnalysisProviderEvaluation.js";
 import { withCandidateRejections } from "./AnalysisProviderCandidateDiagnostics.js";
 import { compareUnicodeCodePoints } from "../../domain/unicodeCodePointOrder.js";
-import { ownedProcessPrerequisiteAvailability } from "../../providers/ownedProcessAvailability.js";
-import { targetFailureRecovery } from "../../domain/targetFailure.js";
+import { ownedProcessPrerequisiteAvailability } from "../ownedProcessAvailability.js";
 
 /** Where a selected provider's choice came from; never a priority or fallback. */
 export type AnalysisProviderSelectionSource =
@@ -139,13 +132,20 @@ export class AnalysisProviderRegistry {
     >
   >();
   readonly #selectionCleanup = new Set<AnalysisError>();
-  /** Each candidate's unconfirmed resource close; its failures read it. */
   readonly #candidateCleanup = new Map<
     AnalysisProviderCandidate,
-    AnalysisCleanupRelease
+    Set<AnalysisError>
   >();
   readonly #profileResources = new ArtifactResourceScope();
-  readonly #profileOwner = this.#profileResources.forCloseOwners();
+  readonly #profileOwner: RetainedResourceScope = {
+    retain: (owner, resource) =>
+      this.#profileResources.retain({
+        kind: "lease",
+        resource,
+        lease: AnalysisCleanupLease.forCloseOwner(owner, resource),
+      }),
+    run: (operation) => this.#profileResources.run(operation),
+  };
   #closing: Promise<Result<null, AnalysisError>> | undefined;
 
   constructor(
@@ -222,15 +222,6 @@ export class AnalysisProviderRegistry {
     );
   }
 
-  /** Wait until no close is in progress, including closes that start meanwhile. */
-  async #settleClosing(): Promise<Result<null, AnalysisError>> {
-    while (this.#closing !== undefined) {
-      const closed = await this.#closing;
-      if (!closed.ok) return closed;
-    }
-    return ok(null);
-  }
-
   /** Close candidate-owned resources even when no target client was opened. */
   closeOwnedResources(): Promise<Result<null, AnalysisError>> {
     this.#closing ??= Promise.resolve()
@@ -276,7 +267,8 @@ export class AnalysisProviderRegistry {
         result = err(cause);
       }
       if (result.ok) {
-        this.#candidateCleanup.get(provider)?.confirm();
+        for (const failure of this.#candidateCleanup.get(provider) ?? [])
+          failure.resolveCleanup();
         this.#candidateCleanup.delete(provider);
       } else {
         const failure =
@@ -298,10 +290,9 @@ export class AnalysisProviderRegistry {
                 },
               );
         failures.push(failure);
-        const release =
-          this.#candidateCleanup.get(provider) ?? new AnalysisCleanupRelease();
-        release.bind(failure);
-        this.#candidateCleanup.set(provider, release);
+        const retained = this.#candidateCleanup.get(provider) ?? new Set();
+        retained.add(failure);
+        this.#candidateCleanup.set(provider, retained);
         this.#selectionCleanup.add(failure);
       }
     }
@@ -334,7 +325,9 @@ export class AnalysisProviderRegistry {
     options: { readonly signal?: AbortSignal } = {},
   ): Promise<readonly AnalysisProviderCandidateStatus[]> {
     if (options.signal?.aborted)
-      throw cancelledBy("binary_session", options.signal);
+      throw new AnalysisCancelledError("binary_session", {
+        cause: options.signal.reason,
+      });
     if (this.#closing !== undefined)
       return this.#providers.map((provider) => ({
         provider: structuredClone(provider.identity()),
@@ -387,7 +380,8 @@ export class AnalysisProviderRegistry {
       const result = await discovery.promise;
       if (!result.ok) throw result.error;
       if (discovery.signal.aborted)
-        throw cancelledBy("binary_session", discovery.signal, {
+        throw new AnalysisCancelledError("binary_session", {
+          cause: discovery.signal.reason,
           diagnostics: {
             readiness_candidates: jsonValueSchema.parse(result.value),
           },
@@ -411,7 +405,10 @@ export class AnalysisProviderRegistry {
     Result<readonly AnalysisProviderCandidateStatus[], AnalysisError>
   > {
     const { signal, operation } = context;
-    if (signal.aborted) return err(cancelledBy(operation, signal));
+    if (signal.aborted)
+      return err(
+        new AnalysisCancelledError(operation, { cause: signal.reason }),
+      );
     const results = await Promise.allSettled(
       this.#providers.map((provider) =>
         candidateStatus(provider, target, context),
@@ -456,11 +453,15 @@ export class AnalysisProviderRegistry {
     requestedSelector?: AnalysisProviderSelector,
     options: { readonly signal?: AbortSignal } = {},
   ): Promise<SelectionResult> {
-    if (isAborted(options.signal))
-      return err(cancelledBy("open_binary", options.signal));
+    if (signalIsAborted(options.signal))
+      return err(
+        new AnalysisCancelledError("open_binary", {
+          cause: options.signal?.reason,
+        }),
+      );
     if (this.#closing !== undefined) {
-      const settled = await this.#settleClosing();
-      if (!settled.ok) return settled;
+      const closed = await this.#closing;
+      if (!closed.ok) return closed;
     }
     for (const failure of this.#selectionCleanup)
       if (!failure.cleanupIncomplete) this.#selectionCleanup.delete(failure);
@@ -478,16 +479,12 @@ export class AnalysisProviderRegistry {
       const closed = await this.closeOwnedResources();
       if (!closed.ok) return closed;
     }
-    if (isAborted(options.signal))
-      return err(cancelledBy("open_binary", options.signal));
-    // Admission must follow the last close synchronously: a close that began
-    // while this caller awaited cleanup would not see this selection.
-    if (this.#closing !== undefined) {
-      const admitted = await this.#settleClosing();
-      if (!admitted.ok) return admitted;
-      if (isAborted(options.signal))
-        return err(cancelledBy("open_binary", options.signal));
-    }
+    if (signalIsAborted(options.signal))
+      return err(
+        new AnalysisCancelledError("open_binary", {
+          cause: options.signal?.reason,
+        }),
+      );
     const selection = new SharedStartupAttempt<SelectionResult>(
       (signal) =>
         Promise.resolve().then(() =>
@@ -510,9 +507,17 @@ export class AnalysisProviderRegistry {
     if (waited.status !== "cancelled") {
       if (!waited.value.ok) return waited.value;
       if (!selection.signal.aborted) return waited.value;
-      return err(cancelledBy("open_binary", selection.signal));
+      return err(
+        new AnalysisCancelledError("open_binary", {
+          cause: selection.signal.reason,
+        }),
+      );
     }
-    return err(cancelledBy("open_binary", carriedReason(waited.reason)));
+    return err(
+      new AnalysisCancelledError("open_binary", {
+        cause: options.signal?.reason,
+      }),
+    );
   }
 
   async #selectTarget(
@@ -522,7 +527,10 @@ export class AnalysisProviderRegistry {
   ): Promise<SelectionResult> {
     const scope = new ProviderInspectionScope();
     try {
-      if (isAborted(signal)) return err(cancelledBy("open_binary", signal));
+      if (signalIsAborted(signal))
+        return err(
+          new AnalysisCancelledError("open_binary", { cause: signal.reason }),
+        );
       const discovery = await this.#discoverCandidates(target, {
         signal,
         scope,
@@ -547,7 +555,10 @@ export class AnalysisProviderRegistry {
         );
       const request = parsedRequest?.data;
       const selector = request ?? this.#defaultSelector;
-      if (isAborted(signal)) return err(cancelledBy("open_binary", signal));
+      if (signalIsAborted(signal))
+        return err(
+          new AnalysisCancelledError("open_binary", { cause: signal.reason }),
+        );
       if (selector === "auto" && this.canInspectWithoutDeepProvider?.(target))
         return ok({
           requestedProviderId: selector,
@@ -649,20 +660,16 @@ export class AnalysisProviderRegistry {
     // A selected provider refusing the target is a selection outcome that keeps the
     // refusal's reason, recovery and evidence; unconfirmed cleanup stays with the refusal.
     if (
-      refusal instanceof AnalysisTargetFailureError &&
-      targetFailureOfKind(refusal, "unsupported", "unrecognized") !==
-        undefined &&
+      refusal instanceof AnalysisUnsupportedTargetError &&
       !refusal.cleanupIncomplete
     )
       return err(
         selectionError("target_unsupported", providerId, statuses, {
           refusal: {
             userMessage: refusal.message,
-            remediationAction: targetFailureRecovery(
-              refusal.operation,
-              refusal.failure,
-              refusal.related,
-            ),
+            ...(refusal.remediationAction === undefined
+              ? {}
+              : { remediationAction: refusal.remediationAction }),
             capturedOutput: refusal.capturedOutput,
             diagnostics: refusal.diagnostics,
             partialObservation: refusal.partialObservation,
@@ -730,7 +737,7 @@ export class AnalysisProviderRegistry {
     if (
       results.some((result) => !result.ok) ||
       failures.some(({ error }) => error.cleanupIncomplete) ||
-      isAborted(signal)
+      signalIsAborted(signal)
     )
       return err(
         providerInspectionFailure(
@@ -784,7 +791,8 @@ const candidateStatus = async (
   },
 ): Promise<AnalysisProviderCandidateStatus> => {
   const { signal, scope, resourceScope, operation } = context;
-  if (signal.aborted) throw cancelledBy(operation, signal);
+  if (signal.aborted)
+    throw new AnalysisCancelledError(operation, { cause: signal.reason });
   let readiness: AnalysisProviderReadinessSnapshot;
   try {
     readiness =
@@ -852,6 +860,9 @@ const projectCandidateStatus = async (
     rejections: [],
   });
 };
+
+const signalIsAborted = (signal: AbortSignal | undefined): boolean =>
+  signal?.aborted === true;
 
 const selectedResult = (
   requestedProviderId: string,
@@ -972,13 +983,12 @@ const providerInspectionFailure = (
   const primary =
     failures.find(({ error }) => !(error instanceof AnalysisCancelledError)) ??
     failures[0];
-  // No child failed, so only the caller's abort ended inspection.
   if (primary === undefined)
-    return cancelledBy(
+    return new AnalysisCancelledError(
       context.operation === "resolve_analysis_profile"
         ? "open_binary"
         : context.operation,
-      carriedReason(signal?.reason),
+      { cause: signal?.reason },
     );
   if (
     failures.length === 1 &&
@@ -1023,12 +1033,14 @@ const providerInspectionFailure = (
   };
   const failure =
     primary.error instanceof AnalysisCancelledError
-      ? cancelledBy(
+      ? new AnalysisCancelledError(
           context.operation === "resolve_analysis_profile"
             ? "open_binary"
             : context.operation,
-          carriedReason(primary.error.cause),
-          { ...options },
+          {
+            ...options,
+            cause: primary.error.cause,
+          },
         )
       : new ProviderAdapterError("rea", context.operation, {
           ...options,

@@ -1,5 +1,4 @@
 import * as t from "@babel/types";
-import { knownCoverage } from "../coverageAccumulator.js";
 
 import { BUILTIN_RESOURCE_METHODS } from "./javascriptBuiltinResourceMethods.js";
 import { semanticBuiltinNamespacePath } from "./javascriptSemanticProvenance.js";
@@ -29,22 +28,21 @@ import {
   semanticTopLevelEffectFollowsCapture,
 } from "./javascriptSemanticMutationInitializers.js";
 import { createSemanticCallableIdStack } from "./javascriptSemanticCallableStack.js";
-import { bindingMemberEffectMayPrecedeReads } from "./javascriptSemanticEffectLog.js";
 import {
   resolveSemanticBindingState,
   semanticStableInitializer,
   type JavaScriptSemanticAnalysisState,
   type JavaScriptSemanticBindingState,
+  type JavaScriptSemanticMemberEffect,
   type JavaScriptSemanticRequiredModuleEffect,
 } from "./javascriptSemanticState.js";
 import { traverseJavaScriptValueAst } from "./javascriptSemanticTraversal.js";
 import {
-  stringValue,
+  readExactJavaScriptLiteral,
   semanticMemberChain,
   semanticStaticPropertyKey,
   unwrapJavaScriptExpression,
 } from "./javascriptAstValues.js";
-import { semanticConsumerMemo } from "./javascriptSemanticConsumer.js";
 
 export interface SemanticProjectedBinding extends JavaScriptSemanticProjectedResultBinding {
   readonly identifier: t.Identifier;
@@ -109,7 +107,7 @@ const projectedPatternBindings = (
           bindingId: binding.bindingId,
           identifier: current,
           projectionPath: path,
-          resolution: knownCoverage(!partial, "data-effect projection partial"),
+          resolution: partial ? "partial" : "complete",
         });
       return;
     }
@@ -202,27 +200,6 @@ export const builtinDataEffectIdentity = (
   return candidate === null
     ? null
     : { path: candidate, builtinAuthority: "candidate" };
-};
-
-/** Recover the default HTTP agent protocol only while its shared slot is intact. */
-export const semanticDefaultHttpProtocol = (
-  callee: t.Node,
-  state: JavaScriptSemanticAnalysisState,
-): "http:" | "https:" | undefined => {
-  for (const family of ["http", "https"] as const) {
-    const identity = builtinDataEffectIdentity(callee, state, [
-      family,
-      `node:${family}`,
-    ]);
-    if (
-      identity?.builtinAuthority === undefined &&
-      identity?.path.length === 1 &&
-      (identity.path[0] === "request" || identity.path[0] === "get") &&
-      !requiredModuleChanged(family, ["globalAgent", "protocol"], callee, state)
-    )
-      return family === "http" ? "http:" : "https:";
-  }
-  return undefined;
 };
 
 const builtinDataEffectCallablePathWithAuthority = (
@@ -500,29 +477,37 @@ const computeBuiltinBindingPath = (
   // Provenance identifies the module, independently of whether a selected slot
   // still refers to its original built-in after member mutation or escape.
   if (
-    bindingMemberEffectMayPrecedeReads(
-      state,
-      binding,
-      (kind, { path, node }) => {
-        if (!affectsBuiltinPath(path, selectedPath)) return undefined;
-        if (kind === "member-write")
-          return [
+    binding.memberWrites.some(
+      ({ path, node }) =>
+        affectsBuiltinPath(path, selectedPath) &&
+        !(
+          semanticTopLevelEffectFollowsCapture(
             path.length === 0 && provenanceCapture !== undefined
               ? provenanceCapture
               : capture,
-            ...(savedObjectCapture !== undefined &&
-            path.length < selectedPath.length
-              ? [savedObjectCapture]
-              : []),
-          ];
+            node,
+            state.parentsByNode,
+          ) ||
+          (savedObjectCapture !== undefined &&
+            path.length < selectedPath.length &&
+            semanticTopLevelEffectFollowsCapture(
+              savedObjectCapture,
+              node,
+              state.parentsByNode,
+            ))
+        ),
+    ) ||
+    builtinEscapes(binding, state, allowCandidate).some(
+      ({ path, node }) =>
+        affectsBuiltinPath(path, selectedPath) &&
         // A function-value escape cannot replace its native [[Call]]. An
         // escaped containing object can still replace the selected method.
-        return (!callableValue || path.length < selectedPath.length) &&
-          !originalBuiltinReceiver(node, state, allowCandidate)
-          ? [capture]
-          : undefined;
-      },
-      "top-level",
+        (!callableValue || path.length < selectedPath.length) &&
+        !semanticTopLevelEffectFollowsCapture(
+          capture,
+          node,
+          state.parentsByNode,
+        ),
     )
   )
     return null;
@@ -735,12 +720,8 @@ const affectsBuiltinPath = (
     semanticPropertyPathKeyMatches(key, selected[index]!),
   );
 
-// A Map, so a specifier named like an Object.prototype key finds nothing.
-const BUILTIN_RECEIVER_METHODS: ReadonlyMap<
-  string,
-  ReadonlySet<string>
-> = new Map(
-  Object.entries({
+const BUILTIN_RECEIVER_METHODS: Readonly<Record<string, ReadonlySet<string>>> =
+  {
     path: new Set(["resolve", "join", "dirname"]),
     "path/posix": new Set(["resolve", "join", "dirname"]),
     url: new Set(["fileURLToPath"]),
@@ -774,8 +755,7 @@ const BUILTIN_RECEIVER_METHODS: ReadonlyMap<
       "clearInterval",
       "clearImmediate",
     ]),
-  }),
-);
+  };
 
 interface BuiltinEffectIndex {
   readonly writesByModule: Map<
@@ -786,13 +766,20 @@ interface BuiltinEffectIndex {
     string,
     readonly JavaScriptSemanticRequiredModuleEffect[]
   >;
+  readonly bindingEscapes: Map<
+    string,
+    readonly JavaScriptSemanticMemberEffect[]
+  >;
   readonly receivers: WeakMap<t.Node, boolean>;
   readonly candidateReceivers: WeakMap<t.Node, boolean>;
 }
 
 // Derived passes run after mutation collection. These indexes share that state's
 // lifetime and never cache facts while its mutation owner is still producing them.
-const builtinEffectIndexes = semanticConsumerMemo<BuiltinEffectIndex>();
+const builtinEffectIndexes = new WeakMap<
+  JavaScriptSemanticAnalysisState,
+  BuiltinEffectIndex
+>();
 
 const builtinEffectIndex = (
   state: JavaScriptSemanticAnalysisState,
@@ -807,12 +794,30 @@ const builtinEffectIndex = (
         ]),
       ),
       moduleEffects: new Map(),
+      bindingEscapes: new Map(),
       receivers: new WeakMap(),
       candidateReceivers: new WeakMap(),
     };
     builtinEffectIndexes.set(state, index);
   }
   return index;
+};
+
+const builtinEscapes = (
+  binding: JavaScriptSemanticBindingState,
+  state: JavaScriptSemanticAnalysisState,
+  allowCandidate = false,
+): readonly JavaScriptSemanticMemberEffect[] => {
+  const cache = builtinEffectIndex(state).bindingEscapes;
+  const key = `${binding.bindingId}:${allowCandidate ? "candidate" : "proven"}`;
+  let effects = cache.get(key);
+  if (effects === undefined) {
+    effects = binding.escapedPaths.filter(
+      ({ node }) => !originalBuiltinReceiver(node, state, allowCandidate),
+    );
+    cache.set(key, effects);
+  }
+  return effects;
 };
 
 const builtinModuleEffects = (
@@ -868,7 +873,7 @@ const processSnapshotObjectRoot = (
 };
 
 /** Check shared exports at the use or method-capture point, not at every later call. */
-export const requiredModuleChanged = (
+const requiredModuleChanged = (
   specifier: string,
   selected: readonly string[],
   capture: t.Node,
@@ -878,8 +883,6 @@ export const requiredModuleChanged = (
   allowCandidate = false,
   ignoreCandidateEffects = false,
   snapshotObjectRoot?: "env" | "argv",
-  descendantsMatter = false,
-  ignoreRootSlotWrite = false,
 ): boolean => {
   const identity = semanticRequireExportsIdentity(specifier, selected);
   return builtinModuleEffects(identity.specifier, state, allowCandidate).some(
@@ -892,12 +895,6 @@ export const requiredModuleChanged = (
         path[0] === snapshotObjectRoot
       ) &&
       !(
-        ignoreRootSlotWrite &&
-        kind === "write" &&
-        path.length === 1 &&
-        path[0] === identity.path[0]
-      ) &&
-      !(
         savedObjectCapture !== undefined &&
         path.length < identity.path.length &&
         semanticTopLevelEffectFollowsCapture(
@@ -906,12 +903,7 @@ export const requiredModuleChanged = (
           state.parentsByNode,
         )
       ) &&
-      (affectsBuiltinPath(path, identity.path) ||
-        (descendantsMatter &&
-          path.length > identity.path.length &&
-          identity.path.every((key, index) =>
-            semanticPropertyPathKeyMatches(path[index]!, key),
-          ))) &&
+      affectsBuiltinPath(path, identity.path) &&
       !semanticTopLevelEffectFollowsCapture(
         capture,
         node,
@@ -922,56 +914,6 @@ export const requiredModuleChanged = (
         path.length < identity.path.length),
   );
 };
-
-/** Whether a built-in export can still be relied on at this use site. */
-export const builtinModuleSlotUnmodified = (
-  specifier: string,
-  path: readonly string[],
-  use: t.Node,
-  state: JavaScriptSemanticAnalysisState,
-): boolean =>
-  !requiredModuleChanged(specifier, path, use, state, false, undefined, true);
-
-/** Whether a built-in object and its descendants retain their known behavior. */
-export const builtinModuleSubtreeUnmodified = (
-  specifier: string,
-  path: readonly string[],
-  use: t.Node,
-  state: JavaScriptSemanticAnalysisState,
-): boolean =>
-  !requiredModuleChanged(
-    specifier,
-    path,
-    use,
-    state,
-    false,
-    undefined,
-    true,
-    false,
-    undefined,
-    true,
-  );
-
-/** A saved constructor's shared prototype survives reassignment of its export slot. */
-export const builtinSharedPrototypeUnmodified = (
-  specifier: string,
-  path: readonly string[],
-  use: t.Node,
-  state: JavaScriptSemanticAnalysisState,
-): boolean =>
-  !requiredModuleChanged(
-    specifier,
-    path,
-    use,
-    state,
-    false,
-    undefined,
-    true,
-    false,
-    undefined,
-    true,
-    true,
-  );
 
 /** Calling an unchanged built-in as a member is not an escape to unknown code. */
 const originalBuiltinReceiver = (
@@ -1054,20 +996,14 @@ const computeOriginalBuiltinReceiver = (
         }));
   if (
     method === null ||
-    !BUILTIN_RECEIVER_METHODS.get(
-      posixReceiver ? "path/posix" : origin.specifier,
-    )?.has(method) ||
-    (receiver !== undefined &&
-      bindingMemberEffectMayPrecedeReads(
-        state,
-        receiver,
-        (_, { path }) =>
-          affectsBuiltinPath(path, [...receiverPath, method])
-            ? [node]
-            : undefined,
-        "top-level",
-        "member-writes",
-      )) ||
+    !BUILTIN_RECEIVER_METHODS[
+      posixReceiver ? "path/posix" : origin.specifier
+    ]?.has(method) ||
+    receiver?.memberWrites.some(
+      ({ path, node: write }) =>
+        affectsBuiltinPath(path, [...receiverPath, method]) &&
+        !semanticTopLevelEffectFollowsCapture(node, write, state.parentsByNode),
+    ) ||
     sources.some((source) => {
       const shared =
         method === null
@@ -1230,16 +1166,11 @@ export const outerDataEffectBinding = (
   );
 };
 
-/**
- * Traverse once with exact callable and ancestor stacks. Every visitor sees
- * each node in source order, in the order given, with the same stacks a
- * traversal of its own would have built; visitors must not read each other's
- * findings.
- */
+/** Traverse with exact callable and ancestor stacks. */
 export const traverseDataEffects = (
   program: t.Program,
   context: DataEffectTraversalContext,
-  ...visitors: readonly ((node: t.Node, parent: t.Node | null) => void)[]
+  visit: (node: t.Node, parent: t.Node | null) => void,
 ): void => {
   const callableStack = createSemanticCallableIdStack(
     context.callableIds,
@@ -1249,7 +1180,7 @@ export const traverseDataEffects = (
   traverseJavaScriptValueAst(program, context.state.erasedSyntaxNodes, {
     enter: (node, parent) => {
       callableStack.enter(node, parent);
-      for (const visit of visitors) visit(node, parent);
+      visit(node, parent);
       context.ancestors.push(node);
     },
     exit: (node) => {
@@ -1285,7 +1216,13 @@ export const dataEffectLiteralString = (
     | t.JSXNamespacedName
     | t.ArgumentPlaceholder
     | undefined,
-): string | null => stringValue(node) ?? null;
+): string | null => {
+  if (node === undefined) return null;
+  const literal = readExactJavaScriptLiteral(node);
+  return literal.found && typeof literal.value === "string"
+    ? literal.value
+    : null;
+};
 
 /** Read a member callee from call or construction syntax. */
 export const dataEffectMemberCallee = (

@@ -4,9 +4,10 @@ import { FIRMWARE_TOOL_CONTRACTS } from "../../../src/contracts/firmware/firmwar
 import { parseEvidence } from "../../../src/domain/evidence.js";
 import { createServer } from "../../../src/server/createServer.js";
 import { createTestBinarySession } from "../../fixtures/binarySession.js";
-import { expectProviderLaunchCleanup } from "../../support/process/expectProviderLaunchCleanup.js";
-import { firmwareFixture } from "../../fixtures/firmware/provider.js";
-import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
+import {
+  firmwareFixture,
+  assertFirmwareCleanup,
+} from "../../fixtures/firmware/provider.js";
 
 const it = test.skipIf(process.platform !== "linux");
 
@@ -21,10 +22,7 @@ it("executes named firmware contracts with inline Evidence and no native binary 
       firmwareAnalysis: fixture.provider,
     },
   );
-  const client = new Client(
-    { name: "firmware-regression", version: "1" },
-    { jsonSchemaValidator: createMcpSchemaValidation() },
-  );
+  const client = new Client({ name: "firmware-regression", version: "1" });
   onTestFinished(async () => {
     await client.close();
     await server.close();
@@ -54,5 +52,5 @@ it("executes named firmware contracts with inline Evidence and no native binary 
     expect(evidence.operation).toBe(contract.name);
     expect(evidence.raw_result).not.toBeNull();
   }
-  await expectProviderLaunchCleanup(fixture.launches);
+  await assertFirmwareCleanup(fixture.launches);
 });

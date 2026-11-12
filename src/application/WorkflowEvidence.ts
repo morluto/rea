@@ -1,21 +1,16 @@
-import { unknownTarget } from "../domain/targetIdentity.js";
-import { AnalysisWorkScope } from "../ports/AnalysisWorkScope.js";
+import { AnalysisWorkScope } from "./AnalysisWorkScope.js";
 import { compareUnicodeCodePoints } from "../domain/unicodeCodePointOrder.js";
 import { jsonStringByteLength } from "../domain/jsonStringByteLength.js";
-import {
-  completedOperationEvidence,
-  carrySessionExecutionProvenance,
-} from "./binary/SessionEvidenceReuse.js";
+import { createAnalysisExecutionEvidence } from "../domain/analysisObservation.js";
 import { REA_WORKFLOW_PROVIDER } from "../domain/investigationProviders.js";
 import {
   workflowAnalysisProfile,
   workflowAnalysisProfileParameters,
 } from "./WorkflowAnalysisProfile.js";
 import type {
-  AnalysisExecution,
   AnalysisOperation,
   AnalysisOperationPort,
-} from "../ports/AnalysisProvider.js";
+} from "./AnalysisProvider.js";
 import { err, ok } from "../domain/result.js";
 import type { EnhancedResult } from "./EnhancedToolTypes.js";
 import type { AnalysisProfileCommitment } from "../domain/analysisProfile.js";
@@ -28,6 +23,7 @@ import {
 import type { BinaryTarget } from "../domain/binaryTargetTypes.js";
 import {
   createEvidence,
+  MISSING_EVIDENCE_SUBJECT_LIMITATION,
   evidenceEnvelopeForAdmission,
   type Evidence,
   type EvidenceLocation,
@@ -62,7 +58,7 @@ import {
  * with the number of items.
  */
 export interface ComposedLimitationBudget {
-  /** Operations whose caveats the workflow admits after checking the item. */
+  /** Operations the workflow calls once per item. */
   readonly perItemOperations: ReadonlySet<AnalysisOperation>;
   /**
    * First distinct per-item caveats retained, grouped by provider and text.
@@ -102,18 +98,10 @@ export type ComposedWorkflowResult =
     readonly partial?: ComposedWorkflowObservation;
   };
 
-export interface WorkflowAnalysisPort extends AnalysisOperationPort {
-  /** Publish caveats only after admitting an observation for a workflow item. */
-  recordItemLimitations?(
-    operation: AnalysisOperation,
-    execution: Pick<AnalysisExecution, "provider" | "limitations">,
-  ): void;
-}
-
 /** Retain the limits of exactly the observations used by one composed call. */
 export const executeComposedWorkflow = async (
   analysis: AnalysisOperationPort,
-  execute: (observed: WorkflowAnalysisPort) => EnhancedResult,
+  execute: (observed: AnalysisOperationPort) => EnhancedResult,
   budget?: ComposedLimitationBudget,
 ): Promise<ComposedWorkflowResult> => {
   const limitations = new Map<string, SourceLimitation>();
@@ -124,46 +112,7 @@ export const executeComposedWorkflow = async (
   let omittedObservations = 0;
   let cachePolicy: "live" | undefined;
   const workScope = new AnalysisWorkScope();
-  const recordLimitations = (
-    operation: AnalysisOperation,
-    execution: Pick<AnalysisExecution, "provider" | "limitations">,
-  ): void => {
-    for (const limitation of execution.limitations) {
-      const fact = {
-        provider: execution.provider,
-        operation,
-        limitation,
-      } satisfies SourceLimitation;
-      if (budget?.perItemOperations.has(operation) === true) {
-        // Reject oversized text before allocating a grouping key. Complete
-        // caveats are already retained by the export's per-function owner.
-        const maxBytes = budget.maxBytes ?? 8_000;
-        const bytes = jsonStringByteLength(limitation, maxBytes);
-        if (bytes > maxBytes) {
-          omittedObservations += 1;
-          continue;
-        }
-        const group = sourceLimitationGroupKey(fact);
-        if (!perItemGroups.has(group)) {
-          if (
-            perItemGroups.size >= budget.maxDistinct ||
-            perItemBytes + bytes > maxBytes
-          ) {
-            omittedObservations += 1;
-            continue;
-          }
-          perItemGroups.add(group);
-          perItemBytes += bytes;
-        }
-      }
-      limitations.set(sourceLimitationKey(fact), fact);
-    }
-  };
-  const observed: WorkflowAnalysisPort = {
-    recordItemLimitations: (operation, execution) => {
-      if (budget?.perItemOperations.has(operation) === true)
-        recordLimitations(operation, execution);
-    },
+  const observed: AnalysisOperationPort = {
     resourceScope: analysis.resourceScope,
     execute: async (operation, parameters, options) => {
       let execution = await analysis.execute(operation, parameters, {
@@ -182,32 +131,54 @@ export const executeComposedWorkflow = async (
         options?.retainEvidence === true &&
         execution.value.evidenceId === undefined
       ) {
-        const materialized = completedOperationEvidence(
+        const source = createAnalysisExecutionEvidence(
           operation,
           parameters,
           execution.value,
-          { target: null },
+          "observed",
         );
-        if (!materialized.ok) return materialized;
-        const source = materialized.value;
         const recorded = recordEvidenceSources(
           (evidence) => sourceLedger.record(evidence),
           [source],
         );
         if (!recorded.ok) return recorded;
-        execution = ok(
-          carrySessionExecutionProvenance(execution.value, {
-            ...execution.value,
-            evidenceId: source.evidence_id,
-          }),
-        );
+        execution = ok({ ...execution.value, evidenceId: source.evidence_id });
       }
       if (execution.ok && execution.value.evidenceId !== undefined)
         evidenceLinks.add(execution.value.evidenceId);
       if (execution.ok && execution.value.cachePolicy === "live")
         cachePolicy = "live";
-      if (execution.ok && budget?.perItemOperations.has(operation) !== true)
-        recordLimitations(operation, execution.value);
+      if (execution.ok)
+        for (const limitation of execution.value.limitations) {
+          const fact = {
+            provider: execution.value.provider,
+            operation,
+            limitation,
+          } satisfies SourceLimitation;
+          if (budget?.perItemOperations.has(operation) === true) {
+            // Reject oversized text before allocating a grouping key. Complete
+            // caveats are already retained by the export's per-function owner.
+            const maxBytes = budget.maxBytes ?? 8_000;
+            const bytes = jsonStringByteLength(limitation, maxBytes);
+            if (bytes > maxBytes) {
+              omittedObservations += 1;
+              continue;
+            }
+            const group = sourceLimitationGroupKey(fact);
+            if (!perItemGroups.has(group)) {
+              if (
+                perItemGroups.size >= budget.maxDistinct ||
+                perItemBytes + bytes > maxBytes
+              ) {
+                omittedObservations += 1;
+                continue;
+              }
+              perItemGroups.add(group);
+              perItemBytes += bytes;
+            }
+          }
+          limitations.set(sourceLimitationKey(fact), fact);
+        }
       return execution;
     },
   };
@@ -246,7 +217,7 @@ export const executeComposedWorkflow = async (
 };
 
 /** Scope of the exact-address reference lookups composed by trace_feature. */
-const TRACE_FEATURE_REFERENCE_LIMITATION =
+export const TRACE_FEATURE_REFERENCE_LIMITATION =
   "Reference queries cover only each matched start address, not interior bytes of strings and procedures. Empty references and truncated: false do not establish complete reference coverage.";
 
 /** Build the shared Evidence record for a successful composed binary workflow. */
@@ -262,47 +233,40 @@ export interface WorkflowEvidenceInput {
 
 const WORKFLOW_DERIVATION_LIMITATION = "Derived by an REA composed workflow.";
 
-const workflowLimitations = (operation: AnalysisOperation): readonly string[] =>
+const workflowLimitations = (
+  operation: AnalysisOperation,
+): readonly string[] =>
   operation === "trace_feature"
     ? [WORKFLOW_DERIVATION_LIMITATION, TRACE_FEATURE_REFERENCE_LIMITATION]
     : [WORKFLOW_DERIVATION_LIMITATION];
 
-/** A workflow without an open target derives only from the Evidence it links. */
-const workflowSubject = (target: BinaryTarget | undefined) =>
-  target ?? unknownTarget("derived-from-linked-evidence");
-
 export const createWorkflowEvidence = (
   input: WorkflowEvidenceInput,
 ): Evidence =>
-  createEvidence(
-    workflowSubject(input.target),
-    REA_WORKFLOW_PROVIDER,
-    {
-      operation: input.operation,
-      parameters: input.parameters,
-      result: input.result,
-      ...(input.upstreamProfile === undefined
-        ? {}
-        : {
-            analysisProfile: workflowAnalysisProfile(
-              input.upstreamProfile,
-              input.operation,
-            ),
-          }),
-      confidence: "derived",
-      ...(input.upstreamEvidenceLinks === undefined
-        ? {}
-        : { evidenceLinks: input.upstreamEvidenceLinks }),
-      limitations: [
-        ...workflowLimitations(input.operation),
-        ...input.upstreamLimitations,
-      ],
-      ...(input.operation === "batch_decompile"
-        ? { locations: batchProcedureLocations(input.result) }
-        : {}),
-    },
-    { callerTarget: input.target },
-  );
+  createEvidence(input.target, REA_WORKFLOW_PROVIDER, {
+    operation: input.operation,
+    parameters: input.parameters,
+    result: input.result,
+    ...(input.upstreamProfile === undefined
+      ? {}
+      : {
+          analysisProfile: workflowAnalysisProfile(
+            input.upstreamProfile,
+            input.operation,
+          ),
+        }),
+    confidence: "derived",
+    ...(input.upstreamEvidenceLinks === undefined
+      ? {}
+      : { evidenceLinks: input.upstreamEvidenceLinks }),
+    limitations: [
+      ...workflowLimitations(input.operation),
+      ...input.upstreamLimitations,
+    ],
+    ...(input.operation === "batch_decompile"
+      ? { locations: batchProcedureLocations(input.result) }
+      : {}),
+  });
 
 const admitWorkflowRecovery = (
   observation: ComposedWorkflowObservation,
@@ -333,7 +297,7 @@ const admitWorkflowRecovery = (
   // the workflow profile embeds the upstream profile. Admit these copies
   // before constructing or hashing the recovery Evidence.
   const shell = evidenceEnvelopeForAdmission(
-    workflowSubject(evidenceInput.target),
+    evidenceInput.target,
     REA_WORKFLOW_PROVIDER,
     {
       operation: evidenceInput.operation,
@@ -356,12 +320,14 @@ const admitWorkflowRecovery = (
       locations: [],
       evidenceLinks: [],
     },
-    evidenceInput.target,
   );
   const additional = estimateJsonStorage([
     observation.result,
     evidenceInput.upstreamProfile ?? null,
     shell,
+    ...(evidenceInput.target === undefined
+      ? [MISSING_EVIDENCE_SUBJECT_LIMITATION]
+      : []),
   ]);
   return admitRecovery(admissionInput, evidenceInput.operation, additional);
 };
@@ -516,7 +482,17 @@ export const workflowSnapshotRecord = (
       analysisProfile: analysisProfileSchema.parse(evidence.analysis_profile),
       limitations: evidence.limitations,
       locations: evidence.locations,
-      subject: evidence.subject,
+      subject:
+        evidence.subject === null
+          ? null
+          : {
+              path: evidence.subject.local_path,
+              sha256: evidence.subject.digest.sha256,
+              format: evidence.subject.format,
+              ...(evidence.subject.architecture === null
+                ? {}
+                : { architecture: evidence.subject.architecture }),
+            },
     },
   };
 };

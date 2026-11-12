@@ -1,13 +1,17 @@
-import { createRuleTester } from "../../support/createRuleTester.js";
+import { RuleTester } from "oxlint/plugins-dev";
+import { describe, it } from "vitest";
 
 import cancellationCauseRule from "../../../scripts/lint/cancellation-cause.mjs";
+
+RuleTester.describe = describe;
+RuleTester.it = it;
 
 const core =
   'import { AnalysisCancelledError } from "./domain/analysisErrorCore.js";';
 const options =
-  'import type { ExecutionOptions } from "./ports/AnalysisProvider.js";';
+  'import type { ExecutionOptions } from "./application/AnalysisProvider.js";';
 
-createRuleTester({
+new RuleTester({
   languageOptions: { parserOptions: { lang: "ts" }, sourceType: "module" },
 }).run("cancellation-cause", cancellationCauseRule, {
   valid: [
@@ -111,7 +115,7 @@ createRuleTester({
     },
     {
       code: `${core}\nimport type { ExecutionOptions as Options } from
-        "./ports/AnalysisProvider.js";
+        "./application/AnalysisProvider.js";
         function run(options?: Options) {
           if (options?.signal?.aborted)
             return err(new AnalysisCancelledError("inspect"));

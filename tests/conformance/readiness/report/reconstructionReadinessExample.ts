@@ -1,4 +1,3 @@
-import { unknownTarget } from "../../../../src/domain/targetIdentity.js";
 import { createEvidence } from "../../../../src/domain/evidence.js";
 import { createEvidenceBundle } from "../../../../src/domain/evidenceBundle.js";
 import { READINESS_REQUIRED_CHECKS } from "./reconstructionReadinessJourneyFindings.js";
@@ -15,7 +14,7 @@ import {
 const HASH = "a".repeat(64);
 const sourceEvidence = (variant: string) =>
   createEvidence(
-    unknownTarget("not-observed"),
+    undefined,
     {
       id: "rea-readiness-fixture",
       name: "REA readiness fixture",

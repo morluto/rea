@@ -1,8 +1,6 @@
-import { spawnFailure } from "../support/process/spawnFailure.js";
 import { rm } from "node:fs/promises";
 import { resolve } from "node:path";
-import { expect, it, onTestFinished, vi } from "vitest";
-import * as processOutput from "../../src/process/ExecFileOutput.js";
+import { expect, it, vi } from "vitest";
 import { OwnedCommandFailure } from "../../src/process/OwnedCommand.js";
 import {
   DarwinProcessOwnershipInspectionError,
@@ -35,17 +33,21 @@ import {
 import { TestReverseEngineeringService } from "../support/reverseEngineeringService.js";
 import { awaitAcknowledgement } from "../fixtures/lifecycleAcknowledgement.js";
 
-it.each(["ENOENT", "EACCES", "EPERM", "ENOTDIR", "EIO"] as const)(
+it.each(["ENOENT", "EACCES", "EPERM", "ENOTDIR"] as const)(
   "preserves provider-launch %s and executable recovery independently of target admission",
   async (code) => {
     const { directory, path } = await createArtifact();
     const command = resolve(directory, "configured-objdump");
-    // The owned supervisor rethrows the launcher's spawn error unchanged.
-    const hostFailure = spawnFailure(code, command);
+    const hostFailure = Object.assign(
+      new Error("controlled executable launch rejection"),
+      { code },
+    );
     const service = new TestReverseEngineeringService({
       environment: { REA_OBJDUMP_COMMAND: command },
       runOwned: async () => {
-        throw hostFailure;
+        throw new OwnedCommandFailure("process", "launch failed", null, null, {
+          cause: hostFailure,
+        });
       },
     });
     try {
@@ -66,7 +68,6 @@ it.each(["ENOENT", "EACCES", "EPERM", "ENOTDIR", "EIO"] as const)(
               boundary: "provider-launch",
               command,
               system_code: code,
-              syscall: `spawn ${command}`,
             },
           },
           remediation: {
@@ -74,9 +75,7 @@ it.each(["ENOENT", "EACCES", "EPERM", "ENOTDIR", "EIO"] as const)(
           },
         });
         expect(projected.message).toContain(command);
-        expect(projected.message).toContain(
-          code === "EIO" ? `EIO from spawn ${command}` : code,
-        );
+        expect(projected.message).toContain(code);
         expect(projected.remediation.action).toContain("execute permission");
         expect(projected.remediation.action).not.toContain("another target");
       }
@@ -92,12 +91,16 @@ it.each(["EAGAIN", "EMFILE", "ENFILE", "ENOMEM"] as const)(
   async (code) => {
     const { directory, path } = await createArtifact();
     const command = resolve(directory, "configured-objdump");
-    // The owned supervisor rethrows the launcher's spawn error unchanged.
-    const hostFailure = spawnFailure(code, command);
+    const hostFailure = Object.assign(
+      new Error("controlled host capacity rejection"),
+      { code },
+    );
     const service = new TestReverseEngineeringService({
       environment: { REA_OBJDUMP_COMMAND: command },
       runOwned: async () => {
-        throw hostFailure;
+        throw new OwnedCommandFailure("process", "launch failed", null, null, {
+          cause: hostFailure,
+        });
       },
     });
     try {
@@ -125,7 +128,9 @@ it.each(["EAGAIN", "EMFILE", "ENFILE", "ENOMEM"] as const)(
             },
           },
           remediation: {
-            action: expect.stringContaining("REA_OBJDUMP_COMMAND"),
+            action: expect.stringContaining(
+              "REA_OBJDUMP_COMMAND does not need to change",
+            ),
           },
         });
         expect(projected.message).toContain(code);
@@ -144,12 +149,16 @@ it.each(["EAGAIN", "EMFILE", "ENFILE", "ENOMEM"] as const)(
   async (code) => {
     const { directory, path } = await createArtifact();
     const command = resolve(directory, "configured-rizin");
-    // The owned supervisor rethrows the launcher's spawn error unchanged.
-    const hostFailure = spawnFailure(code, command);
+    const hostFailure = Object.assign(
+      new Error("controlled host capacity rejection"),
+      { code },
+    );
     const service = new TestReverseEngineeringService({
       environment: { REA_RIZIN_COMMAND: command },
       runOwned: async () => {
-        throw hostFailure;
+        throw new OwnedCommandFailure("process", "launch failed", null, null, {
+          cause: hostFailure,
+        });
       },
     });
     try {
@@ -178,7 +187,9 @@ it.each(["EAGAIN", "EMFILE", "ENFILE", "ENOMEM"] as const)(
           },
         },
         remediation: {
-          action: expect.stringContaining("REA_RIZIN_COMMAND"),
+          action: expect.stringContaining(
+            "REA_RIZIN_COMMAND does not need to change",
+          ),
         },
       });
       expect(projected.message).toContain(code);
@@ -196,7 +207,10 @@ it.each(["EAGAIN", "EMFILE", "ENFILE", "ENOMEM"] as const)(
   async (code) => {
     const { directory } = await createArtifact();
     const command = resolve(directory, "configured-objdump");
-    const hostFailure = spawnFailure(code, "/bin/ps");
+    const hostFailure = Object.assign(
+      new Error("controlled ps host capacity rejection"),
+      { code },
+    );
     const prepareSpy = vi
       .spyOn(systemProcessOwnershipHost, "prepare")
       .mockRejectedValue(hostFailure);
@@ -221,7 +235,9 @@ it.each(["EAGAIN", "EMFILE", "ENFILE", "ENOMEM"] as const)(
             },
           },
           remediation: {
-            action: expect.stringContaining("REA_OBJDUMP_COMMAND"),
+            action: expect.stringContaining(
+              "REA_OBJDUMP_COMMAND does not need to change",
+            ),
           },
         });
         expect(projected.message).toContain(code);
@@ -241,7 +257,10 @@ it.each(["EAGAIN", "EMFILE", "ENFILE", "ENOMEM"] as const)(
   async (code) => {
     const { directory } = await createArtifact();
     const command = resolve(directory, "configured-objdump");
-    const hostFailure = spawnFailure(code, "/bin/ps");
+    const hostFailure = Object.assign(
+      new Error("controlled ps host capacity rejection"),
+      { code },
+    );
     const prepareSpy = vi
       .spyOn(systemProcessOwnershipHost, "prepare")
       .mockRejectedValue(new LinuxOwnedProcessPrerequisiteError(hostFailure));
@@ -266,7 +285,9 @@ it.each(["EAGAIN", "EMFILE", "ENFILE", "ENOMEM"] as const)(
             },
           },
           remediation: {
-            action: expect.stringContaining("REA_OBJDUMP_COMMAND"),
+            action: expect.stringContaining(
+              "REA_OBJDUMP_COMMAND does not need to change",
+            ),
           },
         });
       }
@@ -362,7 +383,9 @@ it("preserves Darwin process ownership inspection preparation error without blam
       expect(projected.remediation.action).toContain(
         DARWIN_PROCESS_OWNERSHIP_REMEDIATION,
       );
-      expect(projected.remediation.action).toContain("REA_OBJDUMP_COMMAND");
+      expect(projected.remediation.action).toContain(
+        "REA_OBJDUMP_COMMAND does not need to change",
+      );
     }
     expect(service.observedLaunchFailures()).toEqual({});
   } finally {
@@ -406,7 +429,9 @@ it("preserves Darwin process ownership inspection error with cleanup state witho
       expect(projected.remediation.action).toContain(
         DARWIN_PROCESS_OWNERSHIP_REMEDIATION,
       );
-      expect(projected.remediation.action).toContain("REA_RIZIN_COMMAND");
+      expect(projected.remediation.action).toContain(
+        "REA_RIZIN_COMMAND does not need to change",
+      );
       expect(result.error.cleanupIncomplete).toBe(true);
       expect(result.error.cleanup).toEqual(cleanupError.cleanup);
     }
@@ -518,40 +543,6 @@ it("preserves command deadline timeout when macOS helper preparation aborts with
   }
 });
 
-it("keeps caller cancellation primary when macOS helper preparation is cancelled with a spawn EMFILE reason", async () => {
-  const { directory, path } = await createArtifact();
-  const command = resolve(directory, "configured-objdump");
-  const reason = spawnFailure("EMFILE", "/usr/bin/swiftc");
-  const darwinError = new DarwinProcessOwnershipInspectionError(
-    "Darwin process ownership helper preparation was cancelled",
-    {
-      cause: reason,
-      cancellation: { reason },
-    },
-  );
-  const service = new TestReverseEngineeringService({
-    environment: { REA_OBJDUMP_COMMAND: command },
-    runOwned: async () => {
-      throw darwinError;
-    },
-  });
-  try {
-    const result = await service.inspectWithObjdump({
-      path,
-      operation: "file_headers",
-    });
-    expect(result.ok).toBe(false);
-    if (!result.ok) {
-      expect(result.error._tag).toBe("AnalysisCancelledError");
-      expect(result.error.cause).toBe(reason);
-    }
-    expect(service.observedLaunchFailures()).toEqual({});
-  } finally {
-    await service.close();
-    await rm(directory, { recursive: true, force: true });
-  }
-});
-
 it("uses platform-aware recovery without /proc when Darwin baseline capture rejects identity_snapshot_unavailable", async () => {
   const { directory } = await createArtifact();
   const command = resolve(directory, "configured-objdump");
@@ -591,7 +582,9 @@ it("uses platform-aware recovery without /proc when Darwin baseline capture reje
         ),
       );
       expect(projected.remediation.action).not.toContain("/proc");
-      expect(projected.remediation.action).toContain("REA_OBJDUMP_COMMAND");
+      expect(projected.remediation.action).toContain(
+        "REA_OBJDUMP_COMMAND does not need to change",
+      );
     }
     expect(service.observedLaunchFailures()).toEqual({});
   } finally {
@@ -643,7 +636,9 @@ it("preserves Darwin baseline_unavailable admission failure without blaming conf
         processOwnershipAdmissionRecovery("baseline_unavailable", "darwin"),
       );
       expect(projected.remediation.action).not.toContain("/proc");
-      expect(projected.remediation.action).toContain("REA_OBJDUMP_COMMAND");
+      expect(projected.remediation.action).toContain(
+        "REA_OBJDUMP_COMMAND does not need to change",
+      );
     }
     expect(service.observedLaunchFailures()).toEqual({});
   } finally {
@@ -676,7 +671,9 @@ it("preserves provider-launch ENOENT when configured command path contains ps su
           system_code: "ENOENT",
         },
       });
-      expect(projected.remediation.action).toContain("REA_OBJDUMP_COMMAND");
+      expect(projected.remediation.action).toContain(
+        "Set REA_OBJDUMP_COMMAND to an installed executable GNU objdump command",
+      );
     }
     expect(service.observedLaunchFailures()).toMatchObject({
       inspect_with_objdump: {
@@ -730,7 +727,9 @@ it.each(["identity_snapshot_unavailable", "baseline_unavailable"] as const)(
         expect(projected.remediation.action).toContain(
           processOwnershipAdmissionRecovery(code, process.platform),
         );
-        expect(projected.remediation.action).toContain("REA_OBJDUMP_COMMAND");
+        expect(projected.remediation.action).toContain(
+          "REA_OBJDUMP_COMMAND does not need to change",
+        );
       }
       expect(service.observedLaunchFailures()).toEqual({});
     } finally {
@@ -778,7 +777,9 @@ it("preserves host process ownership admission failure in baseline capture witho
           process.platform,
         ),
       );
-      expect(projected.remediation.action).toContain("REA_RIZIN_COMMAND");
+      expect(projected.remediation.action).toContain(
+        "REA_RIZIN_COMMAND does not need to change",
+      );
     }
     expect(service.observedLaunchFailures()).toEqual({});
   } finally {
@@ -798,13 +799,15 @@ it("restricts Linux process ownership prerequisite remediation to missing ps and
   });
 
   let currentError: Error = eioError;
-  const command = vi
-    .spyOn(processOutput, "execFileOutput")
-    .mockImplementation(async () => {
-      throw currentError;
-    });
-  onTestFinished(() => command.mockRestore());
-  const host = createSystemProcessOwnershipHost("linux", {});
+  const host = createSystemProcessOwnershipHost(
+    "linux",
+    {},
+    {
+      execFileOutput: async () => {
+        throw currentError;
+      },
+    },
+  );
 
   currentError = eioError;
   const eioFailure = (await host
@@ -868,13 +871,18 @@ it("restricts Linux process ownership prerequisite remediation to missing ps and
   });
   expect(noCodeFailure.diagnostics).not.toHaveProperty("system_code");
 
-  command.mockResolvedValue({
-    stdout: "    1     0     1     0 Ss   /sbin/init\n",
-    stderr: "",
-    stdoutBytes: 40,
-    stderrBytes: 0,
-  });
-  const emptyTableHost = createSystemProcessOwnershipHost("linux", {});
+  const emptyTableHost = createSystemProcessOwnershipHost(
+    "linux",
+    {},
+    {
+      execFileOutput: async () => ({
+        stdout: "    1     0     1     0 Ss   /sbin/init\n",
+        stderr: "",
+        stdoutBytes: 40,
+        stderrBytes: 0,
+      }),
+    },
+  );
   const unreportedFailure = (await emptyTableHost
     .prepare?.()
     .catch((error: unknown) => error)) as LinuxOwnedProcessPrerequisiteError;
@@ -998,7 +1006,7 @@ it("retains successful architecture and artifact output for an admitted provider
 });
 
 it("tracks observed launch failures and clears them after subsequent successful launch", async () => {
-  const { directory } = await createArtifact();
+  const { directory, path } = await createArtifact();
   const command = resolve(directory, "failing-objdump");
   let failLaunch = true;
   const service = new TestReverseEngineeringService({
@@ -1227,7 +1235,9 @@ it("preserves provider-launch ENOENT for a real execute_rizin_command target and
           system_code: "ENOENT",
         },
       });
-      expect(projected.remediation.action).toContain("REA_RIZIN_COMMAND");
+      expect(projected.remediation.action).toContain(
+        "Set REA_RIZIN_COMMAND to an installed executable Rizin command",
+      );
     }
     expect(service.observedLaunchFailures()).toMatchObject({
       execute_rizin_command: {
@@ -1276,7 +1286,9 @@ it("keeps Windows native runner load and self-test failures out of command-launc
           },
         },
       });
-      expect(projected.remediation.action).toContain("REA_OBJDUMP_COMMAND");
+      expect(projected.remediation.action).toContain(
+        "REA_OBJDUMP_COMMAND does not need to change",
+      );
       expect(projected.remediation.action).not.toContain(
         "Set REA_OBJDUMP_COMMAND",
       );
@@ -1373,7 +1385,9 @@ it("keeps Windows process_spawn host-control rejections out of command-launch st
           },
         },
       });
-      expect(projected.remediation.action).toContain("REA_OBJDUMP_COMMAND");
+      expect(projected.remediation.action).toContain(
+        "REA_OBJDUMP_COMMAND does not need to change",
+      );
       expect(projected.remediation.action).not.toContain(
         "Set REA_OBJDUMP_COMMAND",
       );
@@ -1410,7 +1424,9 @@ it("keeps Windows process_spawn host-control rejections out of command-launch st
           },
         },
       });
-      expect(projected.remediation.action).toContain("REA_RIZIN_COMMAND");
+      expect(projected.remediation.action).toContain(
+        "REA_RIZIN_COMMAND does not need to change",
+      );
       expect(projected.remediation.action).not.toContain(
         "Set REA_RIZIN_COMMAND",
       );

@@ -1,15 +1,13 @@
-import { unknownTarget } from "../../domain/targetIdentity.js";
-import { mkdir, stat, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, stat, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { expect, it } from "vitest";
-import { createFixtureProviderIdentity } from "../../../tests/fixtures/analysisExecution.js";
-import { createTestTempDirectory } from "../../../tests/fixtures/temporaryDirectory.js";
+import { afterEach, expect, it } from "vitest";
 
 import {
   createAnalysisExecution,
   type AnalysisClient,
   type ProviderIdentity,
-} from "../../ports/AnalysisProvider.js";
+} from "../AnalysisProvider.js";
 import { parseBinaryTarget } from "../BinaryTargetResolver.js";
 import { InvestigationRecords } from "../investigation/InvestigationRecords.js";
 import { AnalysisProviderRegistry } from "./AnalysisProviderRegistry.js";
@@ -28,14 +26,18 @@ import { AnalysisCancelledError } from "../../domain/analysisErrorCore.js";
 import { createEvidence } from "../../domain/evidence.js";
 import { createAnalysisProfile } from "../../domain/analysisProfile.js";
 import { createTestProviderRouter } from "../../../tests/fixtures/binarySession.js";
-import { releaseOwnedCleanup } from "../../../tests/support/cleanupRelease.js";
 
 const identity: ProviderIdentity = {
   id: "bundle-resource-fixture",
   name: "Bundle resource fixture",
   version: "1",
 };
-const binaryIdentity: ProviderIdentity = createFixtureProviderIdentity();
+const binaryIdentity: ProviderIdentity = {
+  id: "fixture",
+  name: "Fixture analysis provider",
+  version: "1",
+};
+const temporaryDirectories: string[] = [];
 
 const expectResourceSnapshotRefusal = (
   error: AnalysisError,
@@ -55,10 +57,19 @@ const expectResourceSnapshotRefusal = (
   });
 };
 
+afterEach(async () => {
+  await Promise.all(
+    temporaryDirectories
+      .splice(0)
+      .map((path) => rm(path, { recursive: true, force: true })),
+  );
+});
+
 it.skipIf(process.platform === "win32")(
   "refuses invalid selected traversal before creating a bundle resource client",
   async () => {
-    const root = await createTestTempDirectory("rea-resource-selected-");
+    const root = await mkdtemp(join(tmpdir(), "rea-resource-selected-"));
+    temporaryDirectories.push(root);
     await mkdir(join(root, "Fixture.app"));
     await writeFile(
       join(root, "Fixture.app", "Info.plist"),
@@ -84,7 +95,8 @@ it.skipIf(process.platform === "win32")(
 );
 
 it("opens a resource-only bundle without executable identity and keeps snapshot operations inapplicable", async () => {
-  const rootPath = await createTestTempDirectory("rea-resource-session-");
+  const rootPath = await mkdtemp(join(tmpdir(), "rea-resource-session-"));
+  temporaryDirectories.push(rootPath);
   await writeFile(
     join(rootPath, "Info.plist"),
     '<?xml version="1.0"?><plist><dict/></plist>',
@@ -133,11 +145,9 @@ it("opens a resource-only bundle without executable identity and keeps snapshot 
     path: opened.value.canonicalPath,
     caller_path: opened.value.callerPath,
   });
-  expect(await session.status()).toMatchObject({
-    open: true,
-    session_kind: "bundle_resources",
-    resource_root: { canonical_path: opened.value.canonicalPath },
-  });
+  expect(session.activeBundleResourceRoot()?.canonicalPath).toBe(
+    opened.value.canonicalPath,
+  );
   expect(
     bundleResourceRootSchema.parse({
       caller_path: opened.value.callerPath,
@@ -177,7 +187,8 @@ it("opens a resource-only bundle without executable identity and keeps snapshot 
 });
 
 it("keeps the exact caller reason for cancellation before resource-root resolution", async () => {
-  const rootPath = await createTestTempDirectory("rea-resource-pre-cancel-");
+  const rootPath = await mkdtemp(join(tmpdir(), "rea-resource-pre-cancel-"));
+  temporaryDirectories.push(rootPath);
   const reason = { origin: "caller-pre-aborted" };
   const controller = new AbortController();
   controller.abort(reason);
@@ -203,7 +214,8 @@ it("keeps the exact caller reason for cancellation before resource-root resoluti
 });
 
 it("retains ownership when an unhealthy resource client cannot be closed", async () => {
-  const rootPath = await createTestTempDirectory("rea-resource-cleanup-");
+  const rootPath = await mkdtemp(join(tmpdir(), "rea-resource-cleanup-"));
+  temporaryDirectories.push(rootPath);
   await writeFile(join(rootPath, "Info.plist"), "<plist><dict/></plist>");
   let closeAttempts = 0;
   const client: AnalysisClient = {
@@ -234,7 +246,8 @@ it("retains ownership when an unhealthy resource client cannot be closed", async
 });
 
 it("cancels a resource switch during prior-client retirement and closes its candidate", async () => {
-  const rootPath = await createTestTempDirectory("rea-resource-cancel-switch-");
+  const rootPath = await mkdtemp(join(tmpdir(), "rea-resource-cancel-switch-"));
+  temporaryDirectories.push(rootPath);
   await writeFile(join(rootPath, "Info.plist"), "<plist><dict/></plist>");
 
   let closeStarted!: () => void;
@@ -308,9 +321,10 @@ it("cancels a resource switch during prior-client retirement and closes its cand
 it.each([false, true])(
   "keeps cancellation primary through resource retirement retry (live cleanup: %s)",
   async (liveCleanup) => {
-    const rootPath = await createTestTempDirectory(
-      "rea-resource-cancel-close-failure-",
+    const rootPath = await mkdtemp(
+      join(tmpdir(), "rea-resource-cancel-close-failure-"),
     );
+    temporaryDirectories.push(rootPath);
     await writeFile(join(rootPath, "Info.plist"), "<plist><dict/></plist>");
     let closeStarted!: () => void;
     const closing = new Promise<void>((resolve) => {
@@ -352,7 +366,7 @@ it.each([false, true])(
                   await closeGate;
                 }
                 if (oldCloseAttempts < 3) return err(cleanupFailure);
-                if (liveCleanup) releaseOwnedCleanup(cleanupFailure);
+                if (liveCleanup) cleanupFailure.resolveCleanup();
                 return { ok: true, value: null };
               },
             },
@@ -400,9 +414,10 @@ it.each([false, true])(
 );
 
 it("keeps an earlier resource close failure primary when a later cleanup is cancelled", async () => {
-  const rootPath = await createTestTempDirectory(
-    "rea-resource-close-before-cancel-",
+  const rootPath = await mkdtemp(
+    join(tmpdir(), "rea-resource-close-before-cancel-"),
   );
+  temporaryDirectories.push(rootPath);
   await writeFile(join(rootPath, "Info.plist"), "<plist><dict/></plist>");
   let candidateCloseStarted!: () => void;
   const candidateClosing = new Promise<void>((resolve) => {
@@ -473,9 +488,10 @@ it("keeps an earlier resource close failure primary when a later cleanup is canc
 });
 
 it("keeps cancellation primary when binary retirement fails before opening resources", async () => {
-  const rootPath = await createTestTempDirectory(
-    "rea-binary-close-cancel-resource-",
+  const rootPath = await mkdtemp(
+    join(tmpdir(), "rea-binary-close-cancel-resource-"),
   );
+  temporaryDirectories.push(rootPath);
   await writeFile(join(rootPath, "Info.plist"), "<plist><dict/></plist>");
   let closeStarted!: () => void;
   const closing = new Promise<void>((resolve) => {
@@ -566,9 +582,10 @@ it("keeps cancellation primary when binary retirement fails before opening resou
 });
 
 it("keeps an earlier resource close failure primary when binary candidate cleanup is cancelled", async () => {
-  const rootPath = await createTestTempDirectory(
-    "rea-resource-close-before-binary-cancel-",
+  const rootPath = await mkdtemp(
+    join(tmpdir(), "rea-resource-close-before-binary-cancel-"),
   );
+  temporaryDirectories.push(rootPath);
   await writeFile(join(rootPath, "Info.plist"), "<plist><dict/></plist>");
   let candidateCloseStarted!: () => void;
   const candidateClosing = new Promise<void>((resolve) => {
@@ -657,9 +674,10 @@ it("keeps an earlier resource close failure primary when binary candidate cleanu
 });
 
 it("keeps an earlier binary close failure primary when candidate cleanup is cancelled", async () => {
-  const rootPath = await createTestTempDirectory(
-    "rea-binary-close-before-cancel-",
+  const rootPath = await mkdtemp(
+    join(tmpdir(), "rea-binary-close-before-cancel-"),
   );
+  temporaryDirectories.push(rootPath);
   await writeFile(join(rootPath, "Info.plist"), "<plist><dict/></plist>");
   let candidateCloseStarted!: () => void;
   const candidateClosing = new Promise<void>((resolve) => {
@@ -754,7 +772,8 @@ it("keeps an earlier binary close failure primary when candidate cleanup is canc
 });
 
 it("cancels a binary switch during resource retirement and retains null-subject Evidence", async () => {
-  const rootPath = await createTestTempDirectory("rea-resource-cancel-binary-");
+  const rootPath = await mkdtemp(join(tmpdir(), "rea-resource-cancel-binary-"));
+  temporaryDirectories.push(rootPath);
   await writeFile(join(rootPath, "Info.plist"), "<plist><dict/></plist>");
   let resourceCloseStarted!: () => void;
   const closing = new Promise<void>((resolve) => {
@@ -815,7 +834,7 @@ it("cancels a binary switch during resource retirement and retains null-subject 
   const observed = await session.execute("inspect_plist", {});
   if (!observed.ok) throw observed.error;
   const recorded = session.recordEvidence(
-    createEvidence(unknownTarget("not-observed"), identity, {
+    createEvidence(undefined, identity, {
       operation: "inspect_plist",
       parameters: {},
       result: observed.value.result,
@@ -849,18 +868,17 @@ it("cancels a binary switch during resource retirement and retains null-subject 
   expect(result.error.cleanupIncomplete).toBe(true);
   expect(await session.status()).toMatchObject({ open: false });
   expect(session.exportEvidenceBundle().records).toHaveLength(1);
-  expect(session.evidenceById(evidenceId)).toMatchObject({
-    subject: { identity: { kind: "unknown" } },
-  });
+  expect(session.evidenceById(evidenceId)).toMatchObject({ subject: null });
   expect(await session.status()).toMatchObject({ cleanup_pending: true });
   expect(await session.close()).toMatchObject({ ok: true });
   expect(resourceCloseAttempts).toBe(2);
 });
 
 it("tracks independent pending resource owners after a failed session replacement", async () => {
-  const rootPath = await createTestTempDirectory(
-    "rea-resource-pending-owners-",
+  const rootPath = await mkdtemp(
+    join(tmpdir(), "rea-resource-pending-owners-"),
   );
+  temporaryDirectories.push(rootPath);
   await writeFile(join(rootPath, "Info.plist"), "<plist><dict/></plist>");
   const failures = [
     new ProviderCleanupError(identity.id, ["previous-reader"], {}),
@@ -883,7 +901,7 @@ it("tracks independent pending resource owners after a failed session replacemen
             execute: async () => ok(createAnalysisExecution(null, identity)),
             close: async () => {
               if (!released[index]) return err(failure);
-              releaseOwnedCleanup(failure);
+              failure.resolveCleanup();
               return ok(null);
             },
           },
@@ -948,7 +966,7 @@ it.each([false, true])(
         close: async () => {
           attempts += 1;
           if (attempts === 1) return err(cleanup);
-          if (liveCleanup) releaseOwnedCleanup(cleanup);
+          if (liveCleanup) cleanup.resolveCleanup();
           return ok(null);
         },
       })),
@@ -973,9 +991,10 @@ it.each([false, true])(
 it.each([0, 1])(
   "retains unknown cleanup completion alongside a retryable owner (unknown owner: %s)",
   async (unknownOwner) => {
-    const rootPath = await createTestTempDirectory(
-      "rea-resource-mixed-cleanup-",
+    const rootPath = await mkdtemp(
+      join(tmpdir(), "rea-resource-mixed-cleanup-"),
     );
+    temporaryDirectories.push(rootPath);
     await writeFile(join(rootPath, "Info.plist"), "<plist><dict/></plist>");
     const ownedFailure = new ProviderCleanupError(
       identity.id,
@@ -1006,7 +1025,7 @@ it.each([0, 1])(
                   return err(
                     owner === unknownOwner ? unknownFailure : ownedFailure,
                   );
-                if (owner !== unknownOwner) releaseOwnedCleanup(ownedFailure);
+                if (owner !== unknownOwner) ownedFailure.resolveCleanup();
                 return ok(null);
               },
             },
@@ -1045,7 +1064,7 @@ it.each([
     const closeOwner = async (owner: "client" | "files") => {
       if (!failCleanup) return ok(null);
       if (!released) return err(owner === unknownOwner ? unknown : tracked);
-      if (owner !== unknownOwner) releaseOwnedCleanup(tracked);
+      if (owner !== unknownOwner) tracked.resolveCleanup();
       return ok(null);
     };
     const client: AnalysisClient = {
@@ -1067,7 +1086,8 @@ it.each([
     if (targetKind === "binary") {
       expect(await session.open(process.execPath)).toMatchObject({ ok: true });
     } else {
-      const rootPath = await createTestTempDirectory("rea-resource-close-");
+      const rootPath = await mkdtemp(join(tmpdir(), "rea-resource-close-"));
+      temporaryDirectories.push(rootPath);
       await writeFile(join(rootPath, "Info.plist"), "<plist><dict/></plist>");
       expect(await session.openBundleResources(rootPath)).toMatchObject({
         ok: true,
@@ -1088,9 +1108,10 @@ it.each([
 it.each(["health", "cancellation"] as const)(
   "updates early resource-open %s cleanup after its candidate retries",
   async (failureStage) => {
-    const rootPath = await createTestTempDirectory(
-      "rea-resource-early-cleanup-",
+    const rootPath = await mkdtemp(
+      join(tmpdir(), "rea-resource-early-cleanup-"),
     );
+    temporaryDirectories.push(rootPath);
     await writeFile(join(rootPath, "Info.plist"), "<plist><dict/></plist>");
     const primary = new ProviderAdapterError(identity.id, "health");
     const cleanup = new ProviderCleanupError(
@@ -1115,7 +1136,7 @@ it.each(["health", "cancellation"] as const)(
             },
             close: async () => {
               if (++closeAttempts === 1) return err(cleanup);
-              releaseOwnedCleanup(cleanup);
+              cleanup.resolveCleanup();
               return ok(null);
             },
           },

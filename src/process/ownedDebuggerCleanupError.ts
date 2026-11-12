@@ -1,8 +1,3 @@
-import type {
-  DebuggerCleanupIncomplete,
-  DebuggerCleanupIncompleteCode,
-} from "../domain/debuggerSessionErrors.js";
-
 /** Closing all sessions could not confirm that these debuggers stopped. */
 export class OwnedDebuggerCleanupError extends AggregateError {
   /** Process IDs when cleanup gave up. Observations, not lasting proof of identity. */
@@ -18,69 +13,31 @@ export class OwnedDebuggerCleanupError extends AggregateError {
   }
 }
 
-/** One owned debugger whose stop could not be confirmed, naming why. */
-export class OwnedDebuggerStopFailure extends Error {
-  readonly code: DebuggerCleanupIncompleteCode;
-  constructor(stop: DebuggerCleanupIncomplete) {
-    super(stop.reason);
-    this.name = "OwnedDebuggerStopFailure";
-    this.code = stop.code;
-  }
-}
-
-/** Visit every error in a composed cleanup failure once. */
-const visitCleanupFailure = (
-  cause: unknown,
-  onError: (error: Error) => void,
-): void => {
-  const visited = new WeakSet<object>();
-  const visit = (node: unknown): void => {
-    if (typeof node !== "object" || node === null || visited.has(node)) return;
-    visited.add(node);
-    if (node instanceof Error) onError(node);
-    if (node instanceof AggregateError)
-      for (const error of node.errors) visit(error);
-    if (node instanceof Error) visit(node.cause);
-  };
-  visit(cause);
-};
-
 /** Retained debugger process IDs anywhere in a composed cleanup failure. */
 export const retainedDebuggerProcessIds = (
   cause: unknown,
 ): readonly number[] => {
   const found = new Set<number>();
-  visitCleanupFailure(cause, (error) => {
-    if (error instanceof OwnedDebuggerCleanupError)
-      for (const pid of error.retainedProcessIds) found.add(pid);
-  });
-  return [...found];
-};
-
-/** Why each unconfirmed debugger stop in a composed cleanup failure is incomplete. */
-export const debuggerCleanupCodes = (
-  cause: unknown,
-): readonly DebuggerCleanupIncompleteCode[] => {
-  const found = new Set<DebuggerCleanupIncompleteCode>();
-  visitCleanupFailure(cause, (error) => {
-    if (error instanceof OwnedDebuggerStopFailure) found.add(error.code);
-  });
+  const visited = new WeakSet<object>();
+  const visit = (node: unknown): void => {
+    if (typeof node !== "object" || node === null || visited.has(node)) return;
+    visited.add(node);
+    if (node instanceof OwnedDebuggerCleanupError)
+      for (const pid of node.retainedProcessIds) found.add(pid);
+    if (node instanceof AggregateError)
+      for (const error of node.errors) visit(error);
+    if (node instanceof Error) visit(node.cause);
+  };
+  visit(cause);
   return [...found];
 };
 
 /** Log or diagnostic fields naming those processes; empty when none are known. */
 export const retainedDebuggerDiagnostics = (
   cause: unknown,
-): {
-  readonly retained_debugger_pids?: number[];
-  readonly debugger_cleanup_codes?: DebuggerCleanupIncompleteCode[];
-} => {
+): { readonly retained_debugger_pids?: number[] } => {
   const pids = retainedDebuggerProcessIds(cause);
-  const codes = debuggerCleanupCodes(cause);
-  return {
-    ...(pids.length === 0 ? {} : { retained_debugger_pids: [...pids] }),
-    ...(codes.length === 0 ? {} : { debugger_cleanup_codes: [...codes] }),
-  };
+  return pids.length === 0 ? {} : { retained_debugger_pids: [...pids] };
 };
 
 /** What a caller must do once REA ends with these debuggers unconfirmed. */

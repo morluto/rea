@@ -1,24 +1,15 @@
-import {
-  canonicalOutputSchema,
-  withCanonicalOutputSchema,
-} from "../../fixtures/canonicalOutputSchema.js";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { INLINE_EVIDENCE_MCP_ENVIRONMENT } from "../../../scripts/lib/mcp-verification-environment.mjs";
 import { Ajv2020 } from "ajv/dist/2020.js";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
-import { afterAll, expect, onTestFinished } from "vitest";
+import { expect, onTestFinished } from "vitest";
 
 import { toolContract } from "../../../src/contracts/toolContracts.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { cliTest, type TestCli } from "../../support/cli/cliFixture.js";
-import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
-
-// Compile SDK output validators for the tools a test calls, not the whole catalog.
-const schemaValidation = createMcpSchemaValidation();
-afterAll(() => schemaValidation.clear());
 
 const compareContract = toolContract("compare_application_versions");
 const analyzeContract = toolContract("analyze_javascript_application");
@@ -45,7 +36,7 @@ const runJson = async (
   await writeFile(path, JSON.stringify(input));
   // These JSON commands share no provider state; reuse the fixture-owned CLI
   // process so the matrix measures validation rather than repeated startup.
-  const run = cli.run.bind(cli);
+  const run = cli.sharedCliRun?.bind(cli) ?? cli.run.bind(cli);
   return run({
     arguments: [
       command,
@@ -56,19 +47,14 @@ const runJson = async (
         : ["--evidence-bundle", evidenceBundle]),
     ],
     cwd: root,
-    environment: {
-      REA_LOG_LEVEL: "silent",
-    },
+    environment: { REA_LOG_LEVEL: "silent" },
   });
 };
 const connectMcp = async (root: string) => {
-  const client = new Client(
-    {
-      name: "application-input-identities",
-      version: "1",
-    },
-    { jsonSchemaValidator: schemaValidation },
-  );
+  const client = new Client({
+    name: "application-input-identities",
+    version: "1",
+  });
   const transport = new StdioClientTransport({
     command: process.execPath,
     args: [resolve("scripts/rea.mjs"), "mcp"],
@@ -99,7 +85,7 @@ const connectMcp = async (root: string) => {
       throw new Error(`Missing advertised tool ${name}`);
     return client.callTool(
       { name, arguments: arguments_ },
-      { toolDefinition: withCanonicalOutputSchema(definition) },
+      { toolDefinition: definition },
     );
   };
   return { client, tools, call };
@@ -171,42 +157,39 @@ const checkNativeObservationIdentities = async ({
   reference,
   otherReference,
 }: WorkflowContext) => {
-  const input = {
-    left: application,
-    right: other,
-    left_native_observations: [application, application],
-    right_native_observations: [other, other],
-  };
-  const response = await call("compare_application_versions", {
-    ...input,
-    left: reference,
-    right: otherReference,
-  });
-  expect(response.isError).toBe(true);
-  const mcpError = parseMcpToolError(response).error;
-  const invalid = await runJson(
-    cli,
-    root,
-    "compare-application-versions",
-    input,
-  );
-  expect(invalid.exitCode).toBe(1);
-  const issues = ["left_native_observations", "right_native_observations"].map(
-    (side) =>
-      expect.objectContaining({
-        path: [side],
-        reason: "invalid_value",
-        message: expect.stringContaining("Native observations must be unique"),
-      }),
-  );
-  for (const error of [mcpError, invalid.json]) {
-    expect(error).toMatchObject({
-      code: "invalid_request",
-      details: { issues: expect.arrayContaining(issues) },
+  for (const side of [
+    "left_native_observations",
+    "right_native_observations",
+  ] as const) {
+    const input = {
+      left: application,
+      right: other,
+      [side]: [application, application],
+    };
+    const response = await call("compare_application_versions", {
+      ...input,
+      left: reference,
+      right: otherReference,
     });
-    expect(error).toHaveProperty("details.issues.length", issues.length);
+    expect(response.isError).toBe(true);
+    expectInputFailure(
+      parseMcpToolError(response).error,
+      side,
+      "Native observations must be unique",
+    );
+    const invalid = await runJson(
+      cli,
+      root,
+      "compare-application-versions",
+      input,
+    );
+    expect(invalid.exitCode).toBe(1);
+    expectInputFailure(
+      invalid.json,
+      side,
+      "Native observations must be unique",
+    );
   }
-
   const traceInput = {
     application,
     seed,
@@ -353,12 +336,10 @@ cliTest(
     );
     const { client, tools, call } = await connectMcp(root);
     const first = await call("analyze_javascript_application", {
-      detail: "complete",
       input_path: left,
       format: "directory",
     });
     const second = await call("analyze_javascript_application", {
-      detail: "complete",
       input_path: right,
       format: "directory",
     });
@@ -383,11 +364,10 @@ cliTest(
       "trace_application_feature",
     ]) {
       const definition = tools.get(name);
-      if (definition === undefined) throw new Error("Missing workflow schema");
+      if (definition?.outputSchema === undefined)
+        throw new Error("Missing workflow schema");
       expect(ajv.validateSchema(definition.inputSchema)).toBe(true);
-      const { $schema, ...outputKeywords } = canonicalOutputSchema(
-        definition.name,
-      );
+      const { $schema, ...outputKeywords } = definition.outputSchema;
       expect(
         ajv.validateSchema(
           $schema === undefined

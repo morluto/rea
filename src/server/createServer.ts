@@ -2,61 +2,102 @@ import {
   createCapabilityServices,
   type CapabilityServiceOptions,
 } from "../composition/capabilityServices.js";
-import { HOST_PLATFORM, type HostPlatform } from "../platform/HostPlatform.js";
-import {
-  isToolFamilyAdvertised,
-  registerToolFamilies,
-} from "../contracts/toolFamilyIds.js";
-import { toolFamilyId } from "../contracts/toolFamilies.js";
+import { registerToolFamilies } from "../contracts/toolFamilyIds.js";
 import { SCOPED_NO_TARGET_RECOVERY } from "./recoveryInstructions.js";
 import { AnalysisSettings } from "../application/AnalysisSettings.js";
 import { parseMcpInputBudget } from "../config/mcpInputBudget.js";
-import { parseMcpToolsListPageBudget } from "../config/mcpToolsListPageBudget.js";
+import { registerAnalysisSettingsTools } from "./registerAnalysisSettingsTools.js";
+import { registerDevicetreeTool } from "./registerDevicetreeTool.js";
+import { registerGpuCodeObjectsTools } from "./registerGpuCodeObjectsTools.js";
 import { serverInstructions } from "./serverInstructions.js";
-import {
-  registerServiceTools,
-  type ToolServices,
-} from "./serviceToolBindings.js";
-import {
-  artifactAnalysisForAdmission,
-  artifactExecutionParameters,
-  managedAnalysisForAdmission,
-} from "./providerOperationFamilies.js";
-import { OFFICIAL_TOOL_CONTRACTS } from "../contracts/officialToolContracts.js";
-import { NATIVE_TOOL_CONTRACTS } from "../contracts/native/nativeToolContracts.js";
-import { ARTIFACT_TOOL_CONTRACTS } from "../contracts/artifactToolContracts.js";
-import { MANAGED_TOOL_CONTRACTS } from "../contracts/managed/managedToolContracts.js";
-import { promptsForToolFamilies } from "../contracts/promptToolFamilyScope.js";
+import { registerCaptureTools } from "./registerCaptureTools.js";
+import { registerSignalTools } from "./registerSignalTools.js";
+import { registerWasmTools } from "./registerWasmTools.js";
+import { registerApkSignatureTools } from "./registerApkSignatureTools.js";
 import { retainedDebuggerDiagnostics } from "../process/ownedDebuggerCleanupError.js";
 import { snapshotEnvironment } from "../process/snapshotEnvironment.js";
-import { createByteEntropyService } from "../composition/binaryDiagnostics/byteEntropy.js";
-import { FridaInstrumentationService } from "../application/frida/FridaInstrumentationService.js";
+import { captureProviderEnvironment } from "./providerEnvironment.js";
+import { createByteEntropyService } from "../composition/binaryDiagnostics.js";
+import { registerElfNotesTool } from "./registerElfNotesTool.js";
+import { registerNativeInitializersTool } from "./registerNativeInitializersTool.js";
+import { registerElfUnwindRangesTool } from "./registerElfUnwindRangesTool.js";
+import { registerAppleIpsTool } from "./registerAppleIpsTool.js";
+import { registerKernelModuleTool } from "./registerKernelModuleTool.js";
+import { registerKernelBuildConfigTool } from "./registerKernelBuildConfigTool.js";
+import { registerPeLoadConfigTool } from "./registerPeLoadConfigTool.js";
+import { registerReleaseExposureTool } from "./registerReleaseExposureTool.js";
+import { registerBinaryHardeningTool } from "./registerBinaryHardeningTool.js";
+import { registerPeCertificatesTool } from "./registerPeCertificatesTool.js";
+import { registerPeImportsTool } from "./registerPeImportsTool.js";
+import { registerWindowsShortcutTool } from "./registerWindowsShortcutTool.js";
+import { registerPeResourcesTool } from "./registerPeResourcesTool.js";
+import { registerNativeExportsTool } from "./registerNativeExportsTool.js";
+import { registerEvmTools } from "./registerEvmTools.js";
+import { registerSqliteTools } from "./registerSqliteTools.js";
+import { registerRecordedCrashTools } from "./registerRecordedCrashTools.js";
+import { registerDesktopApplicationTool } from "./registerDesktopApplicationTool.js";
+import { registerDesktopBuildTools } from "./registerDesktopBuildTools.js";
+import { registerModelArtifactTools } from "./registerModelArtifactTools.js";
+import { registerGoTools } from "./registerGoTools.js";
+import { registerIl2cppTools } from "./registerIl2cppTools.js";
+import { registerRustTools } from "./registerRustTools.js";
+import { registerPythonPycTool } from "./registerPythonPycTool.js";
+import { registerErlangTools } from "./registerErlangTools.js";
+import { registerV8CodeCacheTool } from "./registerV8CodeCacheTool.js";
+import { registerAnalysisViewTool } from "./registerAnalysisViewTool.js";
+import { registerBinaryDiagnosticsTools } from "./registerBinaryDiagnosticsTools.js";
+import { registerFridaTools } from "./registerFridaTools.js";
 import { EvidenceMcpServer } from "./EvidenceMcpServer.js";
-import { catalogIdentityForToolFamilies } from "../contracts/catalog/catalogIdentity.js";
+import { catalogIdentityForToolFamilies } from "../catalogIdentity.js";
 import { parseMcpToolFamilies } from "../config/mcpToolFamilies.js";
 import { parseMcpToolCatalogProfile } from "../config/mcpToolCatalogProfile.js";
 import { createToolResultDelivery } from "./toolResult.js";
 import type { ToolResultDelivery } from "./ToolResultDelivery.js";
 import { parseMcpResponseBudget } from "../config/mcpResponseBudget.js";
-import { parseMcpOutputSchemaProfile } from "../config/mcpOutputSchemaProfile.js";
-import { parseMcpInputSchemaProfile } from "../config/mcpInputSchemaProfile.js";
+import {
+  parseMcpOutputSchemaProfile,
+  type McpOutputSchemaProfile,
+} from "../config/mcpOutputSchemaProfile.js";
+import {
+  compactPresentationForMcpInputSchemaProfile,
+  parseMcpInputSchemaProfile,
+} from "../config/mcpInputSchemaProfile.js";
 import type { CompactInputSchemaPresentation } from "../contracts/compactInputSchema.js";
-import type {
-  BinarySessionPort,
-  ManagedBinarySessionPort,
-} from "../application/binary/BinarySessionPort.js";
+import type { BinarySessionPort } from "../application/binary/BinarySessionPort.js";
 import { PRODUCT_IDENTITY } from "../identity.js";
 import { silentLogger } from "../logger.js";
 import type { Logger } from "pino";
+import { registerApplicationTools } from "./registerApplicationTools.js";
+import { registerArtifactTools } from "./registerArtifactTools.js";
+import { registerNativeTools } from "./registerNativeTools.js";
+import { registerBrowserScenarioTool } from "./registerBrowserScenarioTool.js";
+import { registerBrowserTools } from "./registerBrowserTools.js";
+import { registerWebScriptTool } from "./registerWebScriptTool.js";
+import { registerWebModuleTool } from "./registerWebModuleTool.js";
+import { registerWebSourceLocationTool } from "./registerWebSourceLocationTool.js";
+import { registerWebRuntimeTools } from "./registerWebRuntimeTools.js";
+import { registerWebNetworkCaptureTool } from "./registerWebNetworkCaptureTool.js";
+import { registerJavaScriptRecoveryTool } from "./registerJavaScriptRecoveryTool.js";
 import { JavaScriptRecoveryService } from "../application/javascript/JavaScriptRecoveryService.js";
+import { registerElectronTools } from "./registerElectronTools.js";
+import { registerEnhancedTools } from "./registerEnhancedTools.js";
+import { registerJavaScriptRuntimeObservationTools } from "./registerJavaScriptRuntimeObservationTools.js";
+import { registerManagedTools } from "./registerManagedTools.js";
+import { registerFirmwareTools } from "./registerFirmwareTools.js";
+import { registerAndroidTools } from "./registerAndroidTools.js";
+import { registerApktoolTools } from "./registerApktoolTools.js";
+import { registerPcapTools } from "./registerPcapTools.js";
+import { registerFlutterTools } from "./registerFlutterTools.js";
+import { registerJebTools } from "./registerJebTools.js";
+import { registerAdbTools } from "./registerAdbTools.js";
 import { AndroidAnalysisService } from "../application/android/AndroidAnalysisService.js";
-import {
-  createJebAnalysisService,
-  createPcapAnalysisService,
-  createApktoolResourceAnalysisService,
-  createFlutterBuildAnalysisService,
-} from "../application/ProviderOperationServices.js";
+import { JebAnalysisService } from "../application/jeb/JebAnalysisService.js";
+import { PcapAnalysisService } from "../application/pcap/PcapAnalysisService.js";
+import { ApktoolResourceAnalysisService } from "../application/apktool/ApktoolResourceAnalysisService.js";
+import { FlutterBuildAnalysisService } from "../application/flutter/FlutterBuildAnalysisService.js";
 import { AdbDeviceAnalysisService } from "../application/adb/AdbDeviceAnalysisService.js";
+import { registerManagedWorkflowTools } from "./registerManagedWorkflowTools.js";
+import { registerOfficialTools } from "./registerOfficialTools.js";
 import { registerGuidedPrompts } from "./registerPrompts.js";
 import { registerSessionTools } from "./registerSessionTools.js";
 import type { AvailabilityPolicy } from "../application/CapabilityInventory.js";
@@ -65,12 +106,10 @@ import {
   withAdmittedAnalysis,
   type ServerAnalysisSource,
 } from "./analysisAdmission.js";
-import {
-  resolveMcpOutputSchemaProfile,
-  type McpOutputSchemaProfile,
-  COMPACT_INPUT_SCHEMA_PRESENTATION,
-} from "../contracts/mcpSchemaPresentation.js";
-import { errorMessage } from "../kernel/errorMessage.js";
+import { registerReverseEngineeringTools } from "./registerReverseEngineeringTools.js";
+import { registerCutterTools } from "./registerCutterTools.js";
+import { registerGdbTools } from "./registerGdbTools.js";
+import { registerRizinDebugTools } from "./registerRizinDebugTools.js";
 
 export interface CreateServerOptions extends CapabilityServiceOptions {
   readonly analysisSettings?: AnalysisSettings;
@@ -83,30 +122,18 @@ export interface CreateServerOptions extends CapabilityServiceOptions {
   readonly providerEnvironment?: Readonly<NodeJS.ProcessEnv>;
   readonly logger?: Logger;
   readonly availabilityPolicy?: () => AvailabilityPolicy;
-  readonly createManagedBinarySession?: () =>
-    | ManagedBinarySessionPort
-    | Promise<ManagedBinarySessionPort>;
-  /**
-   * The host the server's integrations run on: it decides environment-name
-   * rules, host-restricted availability and execution checks. Defaults to the
-   * running host; tests select another host here.
-   */
-  readonly host?: HostPlatform;
 }
 
 const createMcpServer = (
   session: BinarySessionPort | undefined,
   delivery: ToolResultDelivery,
-  compactPresentation: CompactInputSchemaPresentation,
+  compactPresentation: CompactInputSchemaPresentation | undefined,
   outputSchemaProfile: McpOutputSchemaProfile,
   advertisedToolFamilies: ReadonlySet<string> | undefined,
   inputElementBudget: string | undefined,
-  toolsListPageBudget: string | undefined,
 ): EvidenceMcpServer => {
   const configured = parseMcpInputBudget(inputElementBudget);
   if (!configured.ok) throw configured.error;
-  const pageBudget = parseMcpToolsListPageBudget(toolsListPageBudget);
-  if (!pageBudget.ok) throw pageBudget.error;
   return new EvidenceMcpServer(
     {
       name: PRODUCT_IDENTITY.mcpServerKey,
@@ -115,8 +142,9 @@ const createMcpServer = (
     {
       capabilities: {},
       maxToolInputElements: configured.value,
-      instructions: serverInstructions(session !== undefined, (tool) =>
-        isToolFamilyAdvertised(advertisedToolFamilies, toolFamilyId(tool)),
+      instructions: serverInstructions(
+        session !== undefined,
+        advertisedToolFamilies,
       ),
     },
     session === undefined
@@ -131,7 +159,6 @@ const createMcpServer = (
       advertisedToolFamilies,
     ),
     advertisedToolFamilies,
-    pageBudget.value,
   );
 };
 
@@ -146,11 +173,7 @@ export const createServer = (
 ): EvidenceMcpServer => {
   const session = source.kind === "session" ? source.session : undefined;
   const analysis = source.kind === "session" ? source.session : source.analysis;
-  const host = options.host ?? HOST_PLATFORM;
-  const environment = snapshotEnvironment(
-    options.environment ?? process.env,
-    host.platform,
-  );
+  const environment = snapshotEnvironment(options.environment ?? process.env);
   const analysisSettings =
     options.analysisSettings ?? new AnalysisSettings(environment);
   const compactInputPresentation =
@@ -161,9 +184,9 @@ export const createServer = (
   );
   if (!catalogProfile.ok) throw catalogProfile.error;
   const advertisedToolFamilies = selectAdvertisedToolFamilies(environment);
-  const providerEnvironment = snapshotEnvironment(
-    options.providerEnvironment ?? environment,
-    host.platform,
+  const providerEnvironment = captureProviderEnvironment(
+    options.providerEnvironment,
+    environment,
   );
   const baseDelivery = selectToolResultDelivery(environment, options.delivery);
   const delivery =
@@ -177,8 +200,8 @@ export const createServer = (
     providerEnvironment,
     settings: analysisSettings.read,
     options,
-    platform: host.platform,
-    arch: host.architecture,
+    platform: process.platform,
+    arch: process.arch,
   });
   const {
     evmInterface,
@@ -197,42 +220,26 @@ export const createServer = (
     gpuCodeObjects,
     il2cppMetadata,
     peResources,
-    labviewArtifact,
     nativeExports,
     devicetree,
-    espNvs,
-    firmwareVectorTable,
     elfNotes,
-    elfDebugLink,
     nativeInitializers,
     elfUnwindRanges,
     appleIps,
     kernelModule,
     kernelBuildConfig,
     peLoadConfig,
-    peUnwindRanges,
-    machoFunctionStarts,
-    peOverlay,
     binaryHardening,
     peCertificates,
     peImports,
     windowsShortcut,
     electronFuses,
     releaseExposure,
-    nugetNupkg,
-    vsixPackage,
-    ociImageLayout,
-    yaraMatches,
     pythonPyc,
-    debPackage,
-    mavenGradleMetadata,
-    dwarfUnits,
-    elfDependencies,
     webNetworkCapture,
     javascriptRecovery,
     artifactResources,
     reverseEngineering,
-    uefiAnalysis,
     firmwareAnalysis,
     gdbSessions,
     rizinDebugSessions,
@@ -261,7 +268,6 @@ export const createServer = (
       selectedOutputSchemaProfile,
       advertisedToolFamilies,
       environment.REA_MCP_MAX_INPUT_ELEMENTS,
-      environment.REA_MCP_TOOLS_LIST_PAGE_BYTES,
     );
   server.analysisSettings = analysisSettings;
   if (options.mcpServer !== undefined) {
@@ -286,14 +292,9 @@ export const createServer = (
             options.availabilityPolicy,
             {
               ...capabilities.availability,
-              observeOptionalFeatures: () =>
-                server.advertisesFamily("artifact")
-                  ? capabilities.observeOptionalFeatures()
-                  : {},
               optionalProviderLoadFailures:
                 options.optionalProviderLoadFailures,
             },
-            host.platform,
           );
           return {
             policy: (): AvailabilityPolicy => {
@@ -334,261 +335,558 @@ export const createServer = (
     recordEvidence,
     recordEvidenceWithUnknown,
   } = createSessionRecorders(server, session);
-  // Over-budget summaries link the complete record they replaced.
-  if (evidenceById !== undefined) server.serveRetainedEvidence(evidenceById);
   const analysisAdmission = withAdmittedAnalysis(source);
   server.withAdmittedAnalysis = analysisAdmission;
-  server.registerTransportCloseHook(() => {
+  const recordSessionEvidence =
+    session === undefined
+      ? undefined
+      : (
+          evidence: Parameters<
+            NonNullable<typeof session>["recordEvidence"]
+          >[0],
+        ) => session.recordEvidence(evidence);
+  const previousOnclose = server.server.onclose;
+  server.server.onclose = () => {
+    previousOnclose?.();
     void closeProviders().catch((cause: unknown) => {
       logger.error(
         {
-          error: errorMessage(cause),
+          error: cause instanceof Error ? cause.message : String(cause),
           ...retainedDebuggerDiagnostics(cause),
         },
         "Provider cleanup failed during server shutdown",
       );
     });
-  });
-  server.registerCloseHook(closeProviders, {
-    failureMessage: "REA server cleanup failed",
-  });
-  const contractTools = {
+  };
+  const closeServer = server.close.bind(server);
+  server.close = async () => {
+    const results = await Promise.allSettled([closeServer(), closeProviders()]);
+    const failures = results.flatMap((result) =>
+      result.status === "rejected" ? [result.reason as unknown] : [],
+    );
+    if (failures.length === 1) throw failures[0];
+    if (failures.length > 1)
+      throw new AggregateError(failures, "REA server cleanup failed");
+  };
+  const recordUnknown =
+    session === undefined
+      ? undefined
+      : (input: Parameters<NonNullable<typeof session>["recordUnknown"]>[0]) =>
+          session.recordUnknown(input);
+  const analysisOptions = {
+    logger: toolLogger,
+    activeTarget,
+    recordEvidence,
+    recordUnknown,
+    evidenceById,
+    withAdmittedAnalysis: analysisAdmission,
+    ...(session === undefined
+      ? {}
+      : { admitRecovery: session.admitRecoveryObservation.bind(session) }),
+  };
+  const evidenceOptions = {
+    logger: toolLogger,
+    activeTarget,
+    recordEvidence,
+    withAdmittedAnalysis: analysisAdmission,
+  };
+  const common = {
     logger: toolLogger,
     recordEvidence,
-    recordEvidenceWithUnknown,
     withAdmittedAnalysis: analysisAdmission,
-    evidenceById,
   };
-  const registerServices = (services: Partial<ToolServices>): void =>
-    registerServiceTools(server, services, contractTools);
-  const javascriptRecoveryService = new JavaScriptRecoveryService(
-    javascriptRecovery,
-  );
   registerToolFamilies({
-    direct: () =>
-      registerServices({
-        providerOperations: {
-          contracts: OFFICIAL_TOOL_CONTRACTS,
-          activeTarget,
-          ...(session === undefined
-            ? {}
-            : {
-                admitRecovery: session.admitRecoveryObservation.bind(session),
-              }),
-        },
+    direct: () => registerOfficialTools(server, analysisOptions),
+    enhanced: () =>
+      registerEnhancedTools(server, {
+        ...analysisOptions,
+        ...(session === undefined
+          ? {}
+          : { evidenceForAnalysis: session.evidenceForAnalysis.bind(session) }),
+        ...(session === undefined
+          ? {}
+          : { admitRecovery: session.admitRecoveryObservation.bind(session) }),
+        analysisProfile:
+          session === undefined
+            ? undefined
+            : (operation) =>
+                session.analysisProfile() ?? session.analysisProfile(operation),
+        allowsSnapshotReplay:
+          session === undefined
+            ? undefined
+            : (operation) => session.allowsSnapshotReplay(operation),
+        recordWorkflowSnapshot:
+          session === undefined
+            ? undefined
+            : (input) => session.recordWorkflowSnapshot(input),
       }),
-    enhanced: () => registerServices({ enhancedWorkflows: { session } }),
     native: () => {
-      registerServices({
-        providerOperations: {
-          contracts: NATIVE_TOOL_CONTRACTS,
-          activeTarget,
-        },
-      });
-      registerServices({
-        reverseEngineering: { service: reverseEngineering, session },
-      });
-      registerServiceTools(
+      registerNativeTools(server, { ...evidenceOptions, evidenceById });
+      registerReverseEngineeringTools(
         server,
-        {
-          cutter: { service: cutter, session },
-          gdb: { manager: gdbSessions, session },
-          rizinDebug: { manager: rizinDebugSessions, session },
-        },
-        { logger: toolLogger, recordEvidence, evidenceById },
+        reverseEngineering,
+        toolLogger,
+        delivery,
+        recordSessionEvidence,
+        analysisAdmission,
+        session === undefined
+          ? undefined
+          : () => session.invalidateSnapshotForExternalMutation(),
+        session === undefined
+          ? undefined
+          : (path, signal, operation, rebindFailure) =>
+              session.withAdmittedExternalMutation(
+                path,
+                signal,
+                operation,
+                rebindFailure,
+              ),
+        evidenceById,
       );
-      registerServices({
+      registerCutterTools(
+        server,
+        cutter,
+        toolLogger,
+        delivery,
+        recordSessionEvidence,
+        session,
+      );
+      registerGdbTools(
+        server,
+        gdbSessions,
+        toolLogger,
+        delivery,
+        recordSessionEvidence,
+        session,
+        evidenceById,
+      );
+      registerRizinDebugTools(
+        server,
+        rizinDebugSessions,
+        toolLogger,
+        delivery,
+        recordSessionEvidence,
+        session,
+      );
+      registerBinaryDiagnosticsTools(
+        server,
         binaryLayout,
-        byteEntropy: createByteEntropyService(artifactResources),
+        createByteEntropyService(artifactResources),
+        toolLogger,
+        recordEvidence,
+        evidenceById,
+        analysisAdmission,
+      );
+      registerPeResourcesTool(
+        server,
         peResources,
-        labviewArtifact,
+        toolLogger,
+        recordEvidence,
+        analysisAdmission,
+      );
+      registerNativeExportsTool(
+        server,
         nativeExports,
+        toolLogger,
+        recordEvidence,
+        evidenceById,
+        analysisAdmission,
+      );
+      registerDevicetreeTool(
+        server,
         devicetree,
-        espNvs,
-        firmwareVectorTable,
+        toolLogger,
+        recordEvidence,
+        evidenceById,
+        analysisAdmission,
+      );
+      registerElfNotesTool(
+        server,
         elfNotes,
-        elfDebugLink,
+        toolLogger,
+        recordEvidence,
+        analysisAdmission,
+      );
+      registerNativeInitializersTool(
+        server,
         nativeInitializers,
+        toolLogger,
+        recordEvidence,
+        analysisAdmission,
+      );
+      registerElfUnwindRangesTool(
+        server,
         elfUnwindRanges,
+        toolLogger,
+        recordEvidence,
+        analysisAdmission,
+      );
+      registerAppleIpsTool(
+        server,
         appleIps,
+        toolLogger,
+        recordEvidence,
+        analysisAdmission,
+      );
+      registerKernelModuleTool(
+        server,
         kernelModule,
+        toolLogger,
+        recordEvidence,
+        analysisAdmission,
+      );
+      registerKernelBuildConfigTool(
+        server,
         kernelBuildConfig,
+        toolLogger,
+        recordEvidence,
+        analysisAdmission,
+      );
+      registerPeLoadConfigTool(
+        server,
         peLoadConfig,
-        peUnwindRanges,
-        machoFunctionStarts,
-        peOverlay,
+        toolLogger,
+        recordEvidence,
+        analysisAdmission,
+      );
+      registerReleaseExposureTool(
+        server,
         releaseExposure,
+        toolLogger,
+        recordEvidence,
+        analysisAdmission,
+      );
+      registerBinaryHardeningTool(
+        server,
         binaryHardening,
+        toolLogger,
+        recordEvidence,
+        analysisAdmission,
+      );
+      registerPeCertificatesTool(
+        server,
         peCertificates,
+        toolLogger,
+        recordEvidence,
+        analysisAdmission,
+      );
+      registerPeImportsTool(
+        server,
         peImports,
+        toolLogger,
+        recordEvidence,
+        analysisAdmission,
+      );
+      registerWindowsShortcutTool(
+        server,
         windowsShortcut,
+        toolLogger,
+        recordEvidence,
+        analysisAdmission,
+      );
+      registerRecordedCrashTools(
+        server,
         recordedCrash,
-        dwarfUnits,
-        elfDependencies,
-      });
+        toolLogger,
+        recordEvidence,
+        analysisAdmission,
+      );
     },
     artifact: () => {
-      registerServices({
-        providerOperations: {
-          contracts: ARTIFACT_TOOL_CONTRACTS,
-          activeTarget,
-          parametersForExecution: artifactExecutionParameters,
-          analysisForAdmission: artifactAnalysisForAdmission(
-            capabilities.createArtifactPathInspection,
-          ),
-        },
-      });
-      registerServices({
+      registerArtifactTools(server, { ...evidenceOptions, evidenceById });
+      registerDesktopApplicationTool(
+        server,
         desktopApplication,
+        toolLogger,
+        recordEvidence,
+        analysisAdmission,
+        evidenceById,
+      );
+      registerModelArtifactTools(
+        server,
         modelArtifact,
+        toolLogger,
+        recordEvidence,
+        analysisAdmission,
+        evidenceById,
+      );
+      registerGpuCodeObjectsTools(
+        server,
         gpuCodeObjects,
+        toolLogger,
+        recordEvidence,
+        analysisAdmission,
+        evidenceById,
+      );
+      registerEvmTools(
+        server,
         evmInterface,
+        toolLogger,
+        recordEvidence,
+        analysisAdmission,
+        evidenceById,
+      );
+      registerGoTools(
+        server,
         goBinary,
+        toolLogger,
+        recordEvidence,
+        analysisAdmission,
+        evidenceById,
+      );
+      registerIl2cppTools(
+        server,
         il2cppMetadata,
+        toolLogger,
+        recordEvidence,
+        analysisAdmission,
+        evidenceById,
+      );
+      registerRustTools(
+        server,
         rustBinary,
-        nugetNupkg,
-        vsixPackage,
-        ociImageLayout,
-        yaraMatches,
+        toolLogger,
+        recordEvidence,
+        analysisAdmission,
+        evidenceById,
+      );
+      registerPythonPycTool(
+        server,
         pythonPyc,
-        debPackage,
+        toolLogger,
+        recordEvidence,
+        analysisAdmission,
+        evidenceById,
+      );
+      registerErlangTools(
+        server,
         erlangBeam,
+        toolLogger,
+        recordEvidence,
+        analysisAdmission,
+        evidenceById,
+      );
+      registerV8CodeCacheTool(
+        server,
         v8CodeCache,
+        toolLogger,
+        recordEvidence,
+        analysisAdmission,
+      );
+      registerWasmTools(
+        server,
         wasmArtifact,
+        toolLogger,
+        recordEvidence,
+        analysisAdmission,
+        evidenceById,
+      );
+      registerApkSignatureTools(
+        server,
         apkSignature,
+        toolLogger,
+        recordEvidence,
+        analysisAdmission,
+        evidenceById,
+      );
+      registerSqliteTools(
+        server,
         sqliteDatabase,
+        toolLogger,
+        recordEvidence,
+        analysisAdmission,
+      );
+      registerCaptureTools(
+        server,
         packetCapture,
+        toolLogger,
+        recordEvidence,
+        analysisAdmission,
+      );
+      registerSignalTools(
+        server,
         signalRecording,
-        mavenGradleMetadata,
-      });
+        toolLogger,
+        recordEvidence,
+        analysisAdmission,
+      );
     },
     managed: () => {
-      registerServices({
-        providerOperations: {
-          contracts: MANAGED_TOOL_CONTRACTS,
-          activeTarget,
-          analysisForAdmission: managedAnalysisForAdmission(
-            activeTarget,
-            options.createManagedBinarySession ??
-              (session === undefined
-                ? capabilities.createManagedBinarySession
-                : () =>
-                    session.createManagedBinarySession?.() ??
-                    capabilities.createManagedBinarySession()),
-          ),
-        },
-      });
+      registerManagedTools(server, { ...evidenceOptions, evidenceById });
       if (session !== undefined)
-        registerServices({ managedWorkflows: session });
+        registerManagedWorkflowTools(server, {
+          logger: toolLogger,
+          recordEvidence,
+          recordEvidenceWithUnknown,
+          session,
+          withAdmittedAnalysis: analysisAdmission,
+        });
     },
-    firmware: () => registerServices({ firmwareAnalysis }),
-    uefi: () => registerServices({ uefiAnalysis }),
-    android: () =>
-      registerServices({
-        androidAnalysis: new AndroidAnalysisService(android, recordEvidence),
-      }),
-    pcap: () => {
-      registerServices({ pcapAnalysis: createPcapAnalysisService(pcap) });
-    },
-    flutter: () => {
-      registerServices({
-        flutterAnalysis: createFlutterBuildAnalysisService(flutter),
-      });
-    },
-    frida: () =>
-      // Frida instruments a live process the caller selects, outside
-      // analysis admission.
-      registerServiceTools(
+    firmware: () =>
+      registerFirmwareTools(
         server,
-        { frida: new FridaInstrumentationService(fridaInstrumentation) },
-        { logger: toolLogger, recordEvidence, evidenceById },
+        firmwareAnalysis,
+        toolLogger,
+        recordEvidence,
+        analysisAdmission,
+      ),
+    android: () =>
+      registerAndroidTools(
+        server,
+        new AndroidAnalysisService(android, recordEvidence),
+        toolLogger,
+        recordEvidence,
+        analysisAdmission,
+        evidenceById,
+      ),
+    pcap: () =>
+      registerPcapTools(
+        server,
+        new PcapAnalysisService(pcap),
+        toolLogger,
+        recordEvidence,
+        analysisAdmission,
+        evidenceById,
+      ),
+    flutter: () =>
+      registerFlutterTools(
+        server,
+        new FlutterBuildAnalysisService(flutter),
+        toolLogger,
+        recordEvidence,
+        analysisAdmission,
+        evidenceById,
+      ),
+    frida: () =>
+      registerFridaTools(
+        server,
+        fridaInstrumentation,
+        toolLogger,
+        delivery,
+        recordSessionEvidence,
+        evidenceById,
       ),
     apktool: () =>
-      registerServices({
-        apktoolAnalysis: createApktoolResourceAnalysisService(apktool),
-      }),
-    jeb: () => registerServices({ jebAnalysis: createJebAnalysisService(jeb) }),
+      registerApktoolTools(
+        server,
+        new ApktoolResourceAnalysisService(apktool),
+        toolLogger,
+        recordEvidence,
+        analysisAdmission,
+      ),
+    jeb: () =>
+      registerJebTools(
+        server,
+        new JebAnalysisService(jeb),
+        toolLogger,
+        recordEvidence,
+        analysisAdmission,
+      ),
     adb: () =>
-      registerServices({
-        adbDeviceAnalysis: new AdbDeviceAnalysisService(adbDevice),
-      }),
+      registerAdbTools(
+        server,
+        new AdbDeviceAnalysisService(adbDevice),
+        toolLogger,
+        recordEvidence,
+        analysisAdmission,
+      ),
     browser: () => {
-      registerServices({
-        browserObservation: {
-          browser: options.browserObservation,
-          loadFailure: options.optionalProviderLoadFailures?.browserObservation,
-        },
+      registerBrowserTools(server, {
+        ...common,
+        evidenceById,
+        browser: options.browserObservation,
+        loadFailure: options.optionalProviderLoadFailures?.browserObservation,
       });
-      registerServices({
-        browserScenario: {
-          provider: options.browserScenarioCapture,
-          loadFailure:
-            options.optionalProviderLoadFailures?.browserScenarioCapture,
-        },
+      registerBrowserScenarioTool(server, {
+        ...common,
+        evidenceById,
+        provider: options.browserScenarioCapture,
+        loadFailure:
+          options.optionalProviderLoadFailures?.browserScenarioCapture,
+      });
+      registerWebRuntimeTools(
+        server,
         webRuntime,
+        toolLogger,
+        recordEvidence,
+        analysisAdmission,
+      );
+      registerWebNetworkCaptureTool(
+        server,
         webNetworkCapture,
-      });
+        toolLogger,
+        recordEvidence,
+        analysisAdmission,
+        evidenceById,
+      );
     },
     electron: () =>
-      registerServices({
+      registerElectronTools(server, {
+        ...common,
+        artifactResources,
+        environment,
+        evidenceById,
+        electron: options.electronObservation,
+        electronActive: options.electronActiveObservation,
         electronFuses,
-        electronObservation: {
-          provider: options.electronObservation,
-          loadFailure:
-            options.optionalProviderLoadFailures?.electronObservation,
-        },
-        electronScenario: {
-          provider: options.electronActiveObservation,
-          loadFailure:
-            options.optionalProviderLoadFailures?.electronActiveObservation,
-        },
-        javascriptApplication: {
-          resources: artifactResources,
-          environment,
-          settings: analysisSettings.read,
-        },
+        observationLoadFailure:
+          options.optionalProviderLoadFailures?.electronObservation,
+        activeLoadFailure:
+          options.optionalProviderLoadFailures?.electronActiveObservation,
       }),
     "javascript-runtime": () =>
-      registerServices({
-        javascriptRuntime: {
-          runtime: options.javascriptRuntimeObservation,
-          loadFailure:
-            options.optionalProviderLoadFailures?.javascriptRuntimeObservation,
-        },
+      registerJavaScriptRuntimeObservationTools(server, {
+        ...common,
+        runtime: options.javascriptRuntimeObservation,
+        loadFailure:
+          options.optionalProviderLoadFailures?.javascriptRuntimeObservation,
       }),
     application: () => {
-      registerServices({
-        analysisSettings: {
-          settings: analysisSettings,
-          delivery: server.delivery,
-        },
-        analysisView: { resources: artifactResources },
-        webScripts: artifactResources,
-        guidance: artifactResources,
-        webModuleTrace,
-        webSourceLocation,
-        javascriptRecovery: javascriptRecoveryService,
-        applicationWorkflows: {
-          resources: artifactResources,
-          environment,
-          settings: analysisSettings.read,
-        },
-        guidedWorkflows: promptsForToolFamilies(server.advertisedToolFamilies),
-      });
-      // Build tool responses are redacted as a whole; they record nothing.
-      registerServiceTools(
+      registerAnalysisSettingsTools(server, analysisSettings);
+      registerAnalysisViewTool(
         server,
-        { desktopBuild: desktopBuildComputers },
-        { logger: toolLogger },
+        toolLogger,
+        evidenceById,
+        recordEvidence,
+        analysisAdmission,
+        artifactResources,
       );
+      registerWebScriptTool(server, { ...common, artifactResources });
+      registerWebModuleTool(
+        server,
+        webModuleTrace,
+        toolLogger,
+        recordEvidence,
+        analysisAdmission,
+      );
+      registerWebSourceLocationTool(server, webSourceLocation, {
+        logger: toolLogger,
+        recordEvidence,
+        withAdmittedAnalysis: analysisAdmission,
+        evidenceById,
+      });
+      registerJavaScriptRecoveryTool(
+        server,
+        new JavaScriptRecoveryService(javascriptRecovery),
+        toolLogger,
+        recordEvidence,
+        analysisAdmission,
+      );
+      registerApplicationTools(server, {
+        artifactResources,
+        evidenceById,
+        logger: toolLogger,
+        recordEvidence,
+        recordEvidenceWithUnknown,
+        withAdmittedAnalysis: analysisAdmission,
+      });
+      registerDesktopBuildTools(server, desktopBuildComputers, toolLogger);
     },
     session: () => {
       if (session === undefined) return;
       registerSessionTools(server, session, toolLogger, {
         environment,
-        platform: host.platform,
         artifactResources,
-        createArtifactPathInspection: capabilities.createArtifactPathInspection,
         ...(availability === undefined
           ? {}
           : { availabilityPolicy: availability.policy }),
@@ -611,7 +909,7 @@ const selectToolResultDelivery = (
     environment.REA_MCP_MAX_RESPONSE_BYTES,
   );
   if (!configured.ok) throw configured.error;
-  return createToolResultDelivery(configured.value, environment);
+  return createToolResultDelivery(configured.value);
 };
 
 const outputSchemaProfile = (
@@ -621,18 +919,17 @@ const outputSchemaProfile = (
     environment.REA_MCP_OUTPUT_SCHEMA_PROFILE,
   );
   if (!configured.ok) throw configured.error;
-  return resolveMcpOutputSchemaProfile(configured.value);
+  return configured.value ?? "full";
 };
 
-/** Only `compact` remains; the setting is still parsed so a removed value fails closed. */
 const selectCompactInputSchemaPresentation = (
   environment: Readonly<NodeJS.ProcessEnv>,
-): CompactInputSchemaPresentation => {
+): CompactInputSchemaPresentation | undefined => {
   const configured = parseMcpInputSchemaProfile(
     environment.REA_MCP_INPUT_SCHEMA_PROFILE,
   );
   if (!configured.ok) throw configured.error;
-  return COMPACT_INPUT_SCHEMA_PRESENTATION;
+  return compactPresentationForMcpInputSchemaProfile(configured.value);
 };
 
 const createSessionRecorders = (

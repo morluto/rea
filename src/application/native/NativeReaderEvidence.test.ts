@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   createAnalysisExecution,
   type AnalysisOperationPort,
-} from "../../ports/AnalysisProvider.js";
+} from "../AnalysisProvider.js";
 import { createAnalysisExecutionEvidence } from "../../domain/analysisObservation.js";
 import { AnalysisCapabilityUnavailableError } from "../../domain/analysisErrorCore.js";
 import { err, ok } from "../../domain/result.js";

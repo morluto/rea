@@ -1,30 +1,14 @@
-import { unknownTarget } from "../../../src/domain/targetIdentity.js";
-import { fileIdentity } from "../../fixtures/evidenceSubject.js";
-import {
-  canonicalOutputSchema,
-  withCanonicalOutputSchema,
-} from "../../fixtures/canonicalOutputSchema.js";
 import { unlink } from "node:fs/promises";
 import { join } from "node:path";
-import {
-  Client,
-  InMemoryTransport,
-  type CallToolRequestOptions,
-} from "@modelcontextprotocol/client";
+import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { Ajv2020 } from "ajv/dist/2020.js";
 import { expect, it, onTestFinished, vi } from "vitest";
 import { AndroidAnalysisService } from "../../../src/application/android/AndroidAnalysisService.js";
-import { JADX_RELEASE } from "../../../src/android/JadxRelease.js";
-import type { AndroidAnalysisPort } from "../../../src/ports/android/AndroidAnalysisPort.js";
-import { createAnalysisExecution } from "../../../src/ports/AnalysisProvider.js";
-import {
-  executeRetainedSummaryOperation,
-  inspectAnalysisView,
-} from "../../../src/application/analysisView/AnalysisViewService.js";
-import {
-  androidPackageInspectionInputSchema,
-  androidResultSchemas,
-} from "../../../src/domain/android/androidAnalysis.js";
+import type { AndroidAnalysisPort } from "../../../src/application/android/AndroidAnalysisPort.js";
+import { createAnalysisExecution } from "../../../src/application/AnalysisProvider.js";
+import { inspectAndroidPackage } from "../../../src/application/android/AndroidPackageInspection.js";
+import { inspectAnalysisView } from "../../../src/application/analysisView/AnalysisViewService.js";
+import { androidResultSchemas } from "../../../src/domain/android/androidAnalysis.js";
 import {
   androidPackageSummaryViewResultSchema,
   androidManifestViewResultSchema,
@@ -33,7 +17,7 @@ import {
   androidJniSummaryViewResultSchema,
   androidJniPageViewResultSchema,
   analysisViewResultSchema,
-} from "../../../src/domain/analysisView/analysisViewResult.js";
+} from "../../../src/domain/analysisView/analysisView.js";
 import {
   createEvidence,
   parseEvidence,
@@ -47,33 +31,36 @@ import { createTestBinarySession } from "../../fixtures/binarySession.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { writeOrderedZip } from "../../fixtures/artifactEntryOrder.js";
-import { expectProviderLaunchCleanup } from "../../support/process/expectProviderLaunchCleanup.js";
-import { createJadxProtocolFixture } from "../../fixtures/android/jadx.js";
-import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
+import {
+  createJadxProtocolFixture,
+  verifyJadxFixtureCleanup,
+} from "../../fixtures/android/jadx.js";
 
 async function assertAndroidPackageSelectedFacetContract(options: {
   client: Pick<Client, "callTool">;
-  toolDefinition: NonNullable<CallToolRequestOptions["toolDefinition"]>;
+  ajv: Ajv2020;
+  outputSchema: Record<string, unknown>;
   apk: string;
   parent: Evidence;
   retained: (id: string) => Evidence | undefined;
   sourceStatus: string;
 }): Promise<void> {
-  const { client, toolDefinition, apk, parent, retained, sourceStatus } =
+  const { client, ajv, outputSchema, apk, parent, retained, sourceStatus } =
     options;
   for (const facet of ["components", "component-summary"] as const) {
-    const selected = await client.callTool(
-      {
-        name: "inspect_android_package",
-        arguments: {
-          path: apk,
-          detail: "summary",
-          view: { kind: "android", facet },
-        },
+    const selected = await client.callTool({
+      name: "inspect_android_package",
+      arguments: {
+        path: apk,
+        detail: "summary",
+        view: { kind: "android", facet },
       },
-      { toolDefinition },
-    );
+    });
     expect(selected.isError).not.toBe(true);
+    expect(
+      ajv.validate(outputSchema, selected.structuredContent),
+      JSON.stringify(ajv.errors),
+    ).toBe(true);
     const result = parseEvidence(selected.structuredContent).normalized_result;
     const projected =
       facet === "components"
@@ -88,7 +75,7 @@ async function assertAndroidPackageSelectedFacetContract(options: {
   }
 }
 
-const createJniSummaryContractFixture = async (descriptor = "(I)I") => {
+const createJniSummaryContractFixture = async () => {
   const root = await createTestTempDirectory("rea-jni-default-summary-");
   const apk = join(root, "selected.apk");
   await writeOrderedZip(apk, ["AndroidManifest.xml", "classes.dex"]);
@@ -106,7 +93,7 @@ const createJniSummaryContractFixture = async (descriptor = "(I)I") => {
       source_index: index,
       class_name,
       method_name: index === 0 ? "readNative" : "notSelected",
-      descriptor,
+      descriptor: "(I)I",
       dex_entry: "classes.dex",
       dex_entry_index: 1,
       class_index: index,
@@ -140,11 +127,6 @@ const createJniSummaryContractFixture = async (descriptor = "(I)I") => {
             examined_methods: 2,
           },
           unknowns: [],
-          manifest_splits: {
-            status: "observed",
-            required_split_types: [],
-            split_required: false,
-          },
         },
         library_inventory: {
           status: "complete",
@@ -188,9 +170,7 @@ const createJniSummaryContractFixture = async (descriptor = "(I)I") => {
         close: async () => {},
         inspectAvailability: vi.fn(),
       },
-      environment: {
-        REA_MCP_TOOL_FAMILIES: "android,application,session",
-      },
+      environment: { REA_MCP_TOOL_FAMILIES: "android,application,session" },
     },
   });
   return { ...harness, apk, selection, raw, declarations, execute };
@@ -203,18 +183,24 @@ it("defaults JNI MCP inspection to a retained summary while preserving explicit 
   const definition = catalog.find(
     (tool) => tool.name === "inspect_android_jni_bindings",
   );
-  if (definition === undefined) throw new Error("Missing JNI output schema");
+  if (definition?.outputSchema === undefined)
+    throw new Error("Missing JNI output schema");
+  const outputSchema: Record<string, unknown> = definition.outputSchema;
   const ajv = new Ajv2020({ strict: false, validateFormats: false });
   const request = { path: apk, ...selection };
   expect(
     ajv.validate(definition.inputSchema, request),
     JSON.stringify(ajv.errors),
   ).toBe(true);
-  const compact = await client.callTool(
-    { name: "inspect_android_jni_bindings", arguments: request },
-    { toolDefinition: withCanonicalOutputSchema(definition) },
-  );
+  const compact = await client.callTool({
+    name: "inspect_android_jni_bindings",
+    arguments: request,
+  });
   expect(compact.isError).not.toBe(true);
+  expect(
+    ajv.validate(outputSchema, compact.structuredContent),
+    JSON.stringify(ajv.errors),
+  ).toBe(true);
   const summaryEvidence = parseEvidence(compact.structuredContent);
   const summary = androidJniSummaryViewResultSchema.parse(
     summaryEvidence.normalized_result,
@@ -240,14 +226,15 @@ it("defaults JNI MCP inspection to a retained summary while preserving explicit 
   expect(fullReport.declarations).toEqual(declarations);
   expect(parent.parameters).toEqual(request);
   expect(summaryEvidence.evidence_links).toEqual([parent.evidence_id]);
-  const complete = await client.callTool(
-    {
-      name: "inspect_android_jni_bindings",
-      arguments: { ...request, detail: "complete" },
-    },
-    { toolDefinition: withCanonicalOutputSchema(definition) },
-  );
+  const complete = await client.callTool({
+    name: "inspect_android_jni_bindings",
+    arguments: { ...request, detail: "complete" },
+  });
   expect(complete.isError).not.toBe(true);
+  expect(
+    ajv.validate(outputSchema, complete.structuredContent),
+    JSON.stringify(ajv.errors),
+  ).toBe(true);
   const completeEvidence = parseEvidence(complete.structuredContent);
   expect(completeEvidence.normalized_result).toEqual(fullReport);
   expect(completeEvidence.raw_result).toEqual(raw);
@@ -293,9 +280,7 @@ it.skipIf(process.platform === "win32")(
     const harness = await createApplicationMcpHarness({
       serverOptions: {
         androidAnalysis: provider,
-        environment: {
-          REA_MCP_TOOL_FAMILIES: "android,application,session",
-        },
+        environment: { REA_MCP_TOOL_FAMILIES: "android,application,session" },
       },
     });
     onTestFinished(harness.close);
@@ -304,10 +289,9 @@ it.skipIf(process.platform === "win32")(
     const definition = catalog.find(
       (tool) => tool.name === "inspect_android_package",
     );
-    if (definition === undefined) throw new Error("Missing APK schema");
-    const outputSchema: Record<string, unknown> = canonicalOutputSchema(
-      definition.name,
-    );
+    if (definition?.outputSchema === undefined)
+      throw new Error("Missing APK schema");
+    const outputSchema: Record<string, unknown> = definition.outputSchema;
     const ajv = new Ajv2020({ strict: false, validateFormats: false });
     expect(ajv.validateSchema(definition.inputSchema)).toBe(true);
     expect(ajv.validateSchema(outputSchema)).toBe(true);
@@ -325,14 +309,15 @@ it.skipIf(process.platform === "win32")(
         },
       ),
     ).toBe(true);
-    const reply = await client.callTool(
-      {
-        name: "inspect_android_package",
-        arguments: { path: apk, detail: "summary" },
-      },
-      { toolDefinition: withCanonicalOutputSchema(definition) },
-    );
+    const reply = await client.callTool({
+      name: "inspect_android_package",
+      arguments: { path: apk, detail: "summary" },
+    });
     expect(reply.isError).not.toBe(true);
+    expect(
+      ajv.validate(outputSchema, reply.structuredContent),
+      JSON.stringify(ajv.errors),
+    ).toBe(true);
     const receipt = parseEvidence(reply.structuredContent);
     const view = androidPackageSummaryViewResultSchema.parse(
       receipt.normalized_result,
@@ -345,19 +330,12 @@ it.skipIf(process.platform === "win32")(
     );
     expect(parent.operation).toBe("inspect_android_package");
     expect(parent.parameters).toEqual({ path: apk });
-    expect(view.artifact.sha256).toBe(fileIdentity(parent.subject).sha256);
+    expect(view.artifact.sha256).toBe(parent.subject?.digest.sha256);
     expect(view.artifact.sha256).not.toBe(report.engine.artifact_sha256);
     expect(receipt.evidence_id).not.toBe(parent.evidence_id);
     expect(receipt.evidence_links).toEqual([parent.evidence_id]);
-    const { manifest, components, ...declarations } = report;
+    const { manifest, ...declarations } = report;
     expect(view.summary).toMatchObject(declarations);
-    // Component rows page through the components view; the summary counts them.
-    const { items, ...componentFacts } = components;
-    expect(view.summary.components).toMatchObject({
-      ...componentFacts,
-      matching_components: items.length,
-    });
-    expect(view.summary.components).not.toHaveProperty("items");
     expect(view.summary.manifest).toEqual({
       status: manifest.status,
       reported_total_bytes: manifest.reported_total_bytes,
@@ -385,7 +363,8 @@ it.skipIf(process.platform === "win32")(
     }
     await assertAndroidPackageSelectedFacetContract({
       client,
-      toolDefinition: withCanonicalOutputSchema(definition),
+      ajv,
+      outputSchema,
       apk,
       parent,
       retained: (id) => session.evidenceById(id),
@@ -434,11 +413,12 @@ it.skipIf(process.platform === "win32")(
     ).toEqual(parent);
     expect(launches).toHaveLength(1);
     await harness.close();
-    await expectProviderLaunchCleanup(launches);
+    await verifyJadxFixtureCleanup(launches);
   },
+  30000,
 );
 
-it("preserves partial manifest text and Unicode while rejecting missing APK identity and malformed source", async () => {
+it("preserves partial/unknown declarations and Unicode text while rejecting missing APK identity and malformed source", async () => {
   const report = {
     engine: {
       name: "jadx",
@@ -455,7 +435,6 @@ it("preserves partial manifest text and Unicode while rejecting missing APK iden
     target_sdk: null,
     permissions: [],
     manifest: { status: "partial", text: "a😀b", reported_total_bytes: null },
-    components: { status: "unavailable", items: [], limitations: [] },
     class_count: 0,
     resource_count: 0,
     signature_verification: "not_performed",
@@ -464,8 +443,8 @@ it("preserves partial manifest text and Unicode while rejecting missing APK iden
     createEvidence(
       hasSubject
         ? { path: "/original.apk", sha256: "a".repeat(64), format: "apk" }
-        : unknownTarget("not-observed"),
-      { id: "jadx", name: "JADX", version: JADX_RELEASE.version },
+        : undefined,
+      { id: "jadx", name: "JADX", version: "0.7.1" },
       {
         operation: "inspect_android_package",
         parameters: {},
@@ -494,7 +473,6 @@ it("preserves partial manifest text and Unicode while rejecting missing APK iden
   const result = analysisViewResultSchema.parse(page.value.normalized_result);
   expect(result).toMatchObject({
     kind: "android",
-    facet: "manifest",
     item: {
       text: "a😀b",
       source_status: "partial",
@@ -532,10 +510,8 @@ it("rejects unavailable retention, invalid selectors and cancellation before pro
   const service = new AndroidAnalysisService(provider);
   const retention = { recordEvidence: undefined, evidenceById: undefined };
   expect(
-    await executeRetainedSummaryOperation(
+    await inspectAndroidPackage(
       service,
-      "inspect_android_package",
-      androidPackageInspectionInputSchema,
       { path: "/missing.apk", detail: "summary" },
       retention,
     ),
@@ -544,19 +520,15 @@ it("rejects unavailable retention, invalid selectors and cancellation before pro
     error: { _tag: "AnalysisCapabilityUnavailableError" },
   });
   expect(
-    await executeRetainedSummaryOperation(
+    await inspectAndroidPackage(
       service,
-      "inspect_android_package",
-      androidPackageInspectionInputSchema,
       { path: "/missing.apk", detail: "other" },
       retention,
     ),
   ).toMatchObject({ ok: false, error: { _tag: "AnalysisInputError" } });
   const reason = { request: "cancel before Android admission" };
-  const cancelled = await executeRetainedSummaryOperation(
+  const cancelled = await inspectAndroidPackage(
     service,
-    "inspect_android_package",
-    androidPackageInspectionInputSchema,
     { path: "/missing.apk", detail: "summary" },
     retention,
     { signal: AbortSignal.abort(reason) },
@@ -566,10 +538,8 @@ it("rejects unavailable retention, invalid selectors and cancellation before pro
   expect(cancelled.error.cause).toBe(reason);
   for (const detail of [undefined, "complete"]) {
     expect(
-      await executeRetainedSummaryOperation(
+      await inspectAndroidPackage(
         service,
-        "inspect_android_package",
-        androidPackageInspectionInputSchema,
         {
           path: "/missing.apk",
           ...(detail === undefined ? {} : { detail }),
@@ -587,10 +557,7 @@ it("rejects unavailable retention, invalid selectors and cancellation before pro
     { kind: "fixed", analysis: session },
     { androidAnalysis: provider },
   );
-  const client = new Client(
-    { name: "android-fixed-summary", version: "1" },
-    { jsonSchemaValidator: createMcpSchemaValidation() },
-  );
+  const client = new Client({ name: "android-fixed-summary", version: "1" });
   onTestFinished(async () => {
     await client.close();
     await server.close();
@@ -610,7 +577,7 @@ it("rejects unavailable retention, invalid selectors and cancellation before pro
 it("delivers the selected retained page in one analysis and reads it later without a provider or source APK", async () => {
   const parent = createEvidence(
     { path: "/never-reopened.apk", sha256: "a".repeat(64), format: "apk" },
-    { id: "jadx", name: "JADX", version: JADX_RELEASE.version },
+    { id: "jadx", name: "JADX", version: "0.7.1" },
     {
       operation: "inspect_android_package",
       parameters: { path: "/never-reopened.apk" },
@@ -652,16 +619,6 @@ it("delivers the selected retained page in one analysis and reads it later witho
               foreground_service_type: null,
               authorities: null,
               target_activity: null,
-              declaration_coverage: "complete",
-              declaration_index: 0,
-              location: null,
-              enabled: null,
-              enabled_declaration: null,
-              process: null,
-              grant_uri_permissions: null,
-              grant_uri_permissions_declaration: null,
-              intent_filters: [],
-              meta_data: [],
             },
           ],
         },
@@ -692,10 +649,8 @@ it("delivers the selected retained page in one analysis and reads it later witho
     fields: ["name"],
     limit: 1,
   };
-  const selected = await executeRetainedSummaryOperation(
+  const selected = await inspectAndroidPackage(
     service,
-    "inspect_android_package",
-    androidPackageInspectionInputSchema,
     { path: "/never-reopened.apk", detail: "summary", view },
     {
       recordEvidence: session.recordEvidence.bind(session),
@@ -707,7 +662,7 @@ it("delivers the selected retained page in one analysis and reads it later witho
     selected.value.normalized_result,
   );
   expect(first.items).toEqual([
-    { source_index: 0, name: "example.Main", declaration_coverage: "complete" },
+    { source_index: 0, name: "example.Main", declaration_coverage: "unknown" },
   ]);
   expect(
     session.evidenceById(first.parent_evidence_id)?.normalized_result,
@@ -726,54 +681,4 @@ it("delivers the selected retained page in one analysis and reads it later witho
   expect(later.value.normalized_result).toEqual(first);
   expect(execute).toHaveBeenCalledTimes(1);
   expect(provider.execute).not.toHaveBeenCalled();
-});
-
-it("continues retained JNI declarations when a page exceeds its byte allowance", async () => {
-  const descriptor = "(" + "I".repeat(560_000) + ")I";
-  const { client, apk, selection, declarations, execute } =
-    await createJniSummaryContractFixture(descriptor);
-  const response = await client.callTool({
-    name: "inspect_android_jni_bindings",
-    arguments: { path: apk, ...selection },
-  });
-  expect(response.isError).not.toBe(true);
-  const summary = androidJniSummaryViewResultSchema.parse(
-    parseEvidence(response.structuredContent).normalized_result,
-  );
-  await unlink(apk);
-  const page = async (offset: number) => {
-    const reply = await client.callTool({
-      name: "inspect_analysis_view",
-      arguments: {
-        source: {
-          kind: "retained-evidence",
-          evidence_id: summary.parent_evidence_id,
-        },
-        view: {
-          kind: "android-jni",
-          collection: "declarations",
-          indices: [1, 0],
-          fields: ["declaration_id", "descriptor"],
-          limit: 2,
-          offset,
-        },
-      },
-    });
-    expect(reply.isError).not.toBe(true);
-    return androidJniPageViewResultSchema.parse(
-      parseEvidence(reply.structuredContent).normalized_result,
-    );
-  };
-  const first = await page(0);
-  expect(first.coverage).toMatchObject({ total: 2, next_offset: 1 });
-  const second = await page(first.coverage.next_offset!);
-  expect(second.coverage).toMatchObject({ total: 2, next_offset: null });
-  expect([...first.items, ...second.items]).toEqual(
-    declarations.map(({ declaration_id }, row_index) => ({
-      declaration_id,
-      descriptor,
-      row_index,
-    })),
-  );
-  expect(execute).toHaveBeenCalledOnce();
 });

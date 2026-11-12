@@ -1,6 +1,5 @@
 import { z } from "zod";
 
-import type { ArtifactFormatMetadata } from "../artifactFormatMetadata.js";
 import {
   espAppDescriptorSchema,
   espBootloaderDescriptorSchema,
@@ -8,11 +7,10 @@ import {
   espFlashImageMetadataSchema,
   espImageMetadataSchema,
   espImageSegmentMetadataSchema,
-} from "../formatMetadata/firmwareMetadata.js";
-import { uint8, uint32 } from "../formatMetadata/primitives.js";
-import { summarizeAndroidOtaPayload } from "./androidOtaPayloadSummary.js";
-import { summarizeAndroidVbmeta } from "./androidVbmetaSummary.js";
-import { summarizeUbiImage } from "./ubiImageSummary.js";
+  uint8,
+  uint32,
+  type ArtifactFormatMetadata,
+} from "../artifactFormatMetadata.js";
 
 type EspFlashImageFacts = z.infer<typeof espFlashImageFactsSchema>;
 
@@ -126,23 +124,10 @@ const summarizeImage = (
   limitations: [...facts.limitations],
 });
 
-/**
- * Root facts for the summary view: compact for an ESP flash layout, an
- * Android OTA payload, an Android vbmeta image, and a UBI image.
- */
+/** Root facts for the summary view: compact for an ESP flash layout. */
 export const summaryRootMetadata = (
   metadata: ArtifactFormatMetadata,
-):
-  | ArtifactFormatMetadata
-  | EspFlashImageSummaryMetadata
-  | ReturnType<typeof summarizeAndroidOtaPayload>
-  | ReturnType<typeof summarizeAndroidVbmeta>
-  | ReturnType<typeof summarizeUbiImage> => {
-  if (metadata.kind === "android-ota-payload")
-    return summarizeAndroidOtaPayload(metadata);
-  if (metadata.kind === "android-vbmeta")
-    return summarizeAndroidVbmeta(metadata);
-  if (metadata.kind === "ubi-image") return summarizeUbiImage(metadata);
+): ArtifactFormatMetadata | EspFlashImageSummaryMetadata => {
   if (metadata.kind !== "esp-flash-image") return metadata;
   const { bootloader, apps, ...rest } = metadata;
   return {

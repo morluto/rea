@@ -4,11 +4,8 @@ import { err, ok, type Result } from "../../domain/result.js";
 import {
   inspectEvidenceLinks,
   selectEvidenceRecords,
-  selectExactEvidenceRecord,
-  type EvidenceRecordLookup,
   summarizeEvidenceBundle,
   type EvidenceBundleSummary,
-  type EvidenceInspectionRecords,
   type EvidenceLinkInspection,
   type EvidenceRecordFilters,
   type EvidenceRecordSelection,
@@ -18,28 +15,21 @@ type InspectionDetail = "complete" | "summary" | "records" | "links";
 
 /** Fields owned by particular deliveries, refused elsewhere rather than ignored. */
 const DELIVERY_FIELDS = [
-  ["offset", ["summary", "records", "links"]],
-  ["limit", ["summary", "records", "links"]],
+  ["offset", ["records", "links"]],
+  ["limit", ["records", "links"]],
   ["traversal", ["links"]],
-  ["linked_evidence_id", ["links"]],
   ["link_status", ["links"]],
 ] as const;
 
 /** Select complete delivery, discovery metadata, complete records, or link membership. */
 export const inspectEvidenceBundle = (
-  source:
-    | EvidenceBundle
-    | (EvidenceRecordLookup & {
-        immutableEvidenceBundle(): EvidenceBundle;
-        evidenceInspectionRecords(): EvidenceInspectionRecords;
-      }),
+  bundle: EvidenceBundle,
   options: {
     readonly detail: InspectionDetail;
     readonly filters?: EvidenceRecordFilters | undefined;
     readonly offset?: number | undefined;
     readonly limit?: number | undefined;
     readonly traversal?: "direct" | "retained-closure" | undefined;
-    readonly linked_evidence_id?: string | undefined;
     readonly link_status?: "missing" | "retained" | "all" | undefined;
   },
 ): Result<
@@ -84,28 +74,6 @@ export const inspectEvidenceBundle = (
         }),
       ),
     );
-  if (
-    "immutableEvidenceBundle" in source &&
-    options.detail === "records" &&
-    options.filters?.evidence_id !== undefined
-  )
-    return ok(
-      selectExactEvidenceRecord(
-        source,
-        { ...options.filters, evidence_id: options.filters.evidence_id },
-        { offset: options.offset, limit: options.limit },
-      ),
-    );
-  if (options.detail === "complete")
-    return ok(
-      "immutableEvidenceBundle" in source
-        ? source.immutableEvidenceBundle()
-        : source,
-    );
-  const bundle =
-    "evidenceInspectionRecords" in source
-      ? source.evidenceInspectionRecords()
-      : source;
   if (options.detail === "records")
     return ok(
       selectEvidenceRecords(bundle, options.filters, {
@@ -117,16 +85,14 @@ export const inspectEvidenceBundle = (
     return ok(
       inspectEvidenceLinks(bundle, options.filters, {
         traversal: options.traversal,
-        linkedEvidenceId: options.linked_evidence_id,
         linkStatus: options.link_status,
         offset: options.offset,
         limit: options.limit,
       }),
     );
   return ok(
-    summarizeEvidenceBundle(bundle, options.filters, {
-      offset: options.offset,
-      limit: options.limit,
-    }),
+    options.detail === "summary"
+      ? summarizeEvidenceBundle(bundle, options.filters)
+      : bundle,
   );
 };

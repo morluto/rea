@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+
 import { z } from "zod";
 import { utcDateTimeSchema } from "./offsetDateTime.js";
 
@@ -6,13 +8,9 @@ import {
   browserNetworkBodySchema,
   browserNetworkHeadersSchema,
 } from "./browserNetworkEvidence.js";
-import {
-  browserResponseStatusSchema,
-  sanitizedBrowserUrlSchema,
-} from "./browserObservation.js";
+import { sanitizedBrowserUrlSchema } from "./browserObservation.js";
 import { webScreenshotArtifactSchema } from "./webScreenshot.js";
 import { digestSchema } from "./../domain/digests.js";
-import { sha256Hex } from "../kernel/sha256Hex.js";
 
 const textArtifactSchema = z
   .strictObject({
@@ -22,7 +20,7 @@ const textArtifactSchema = z
   })
   .superRefine((artifact, context) => {
     const bytes = Buffer.from(artifact.text);
-    const sha256 = sha256Hex(bytes);
+    const sha256 = createHash("sha256").update(bytes).digest("hex");
     if (bytes.byteLength !== artifact.bytes || sha256 !== artifact.sha256)
       context.addIssue({
         code: "custom",
@@ -140,6 +138,9 @@ export const browserScenarioEventFamilySchema = z.enum([
   "popups",
   "downloads",
 ]);
+export type BrowserScenarioEventFamily = z.infer<
+  typeof browserScenarioEventFamilySchema
+>;
 
 const eventBase = {
   sequence: z.int().min(1),
@@ -165,7 +166,7 @@ const networkEventShape = {
   ...eventBase,
   transaction_id: z.string().min(1),
   redirected_from_transaction_id: z.string().min(1).nullable(),
-  /** Present exactly when the predecessor ID is null: a captured root or an unobserved predecessor. */
+  /** Distinguishes a captured root from an unobserved predecessor for null links. */
   redirected_from_transaction_state: z.enum(["root", "unknown"]).optional(),
   method: z.string().min(1),
   url: sanitizedBrowserUrlSchema,
@@ -209,7 +210,7 @@ export const browserScenarioEventSchema = z
     z.strictObject({
       ...networkEventShape,
       kind: z.literal("response"),
-      status: browserResponseStatusSchema,
+      status: z.int().min(100).max(999),
       failure: z.null(),
     }),
     z.strictObject({
@@ -281,15 +282,15 @@ export const browserScenarioEventSchema = z
     }),
   ])
   .superRefine((event, context) => {
-    if (!("redirected_from_transaction_id" in event)) return;
-    const linked = event.redirected_from_transaction_id !== null;
-    const stated = event.redirected_from_transaction_state !== undefined;
-    if (linked === stated)
+    if (
+      "redirected_from_transaction_id" in event &&
+      event.redirected_from_transaction_id !== null &&
+      event.redirected_from_transaction_state !== undefined
+    )
       context.addIssue({
         code: "custom",
-        message: linked
-          ? "Redirect state is valid only when the predecessor transaction ID is null"
-          : "Redirect state is required when the predecessor transaction ID is null",
+        message:
+          "Redirect state is valid only when the predecessor transaction ID is null",
         path: ["redirected_from_transaction_state"],
       });
   });
@@ -449,7 +450,7 @@ const browserScenarioStepShape = {
   artifacts: browserStepArtifactsSchema,
   completeness: browserScenarioCompletenessSchema,
 };
-export const browserScenarioStepSchema = z.discriminatedUnion("status", [
+export const browserScenarioStepSchema = z.union([
   z.strictObject({
     ...browserScenarioStepShape,
     status: z.literal("completed"),

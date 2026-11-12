@@ -1,58 +1,67 @@
-import { Budget } from "../../domain/budget.js";
-import {
-  decodeLimit,
-  type ParseFailureError,
-} from "../../domain/parseFailure.js";
+/** Reason reported when an archive would exceed the shared decoding budget. */
+export type InterfaceBuilderBudgetReason = "aggregate_decode_budget_exhausted";
 
-/** Limit name of the shared Interface Builder representation byte budget. */
-const AGGREGATE_DECODE_LIMIT = "aggregate-decode-bytes";
+/** A named resource-limit failure that keeps budget exhaustion out of decode errors. */
+export class InterfaceBuilderDecodeBudgetExceeded extends Error {
+  constructor(
+    readonly reason: InterfaceBuilderBudgetReason,
+    message: string,
+  ) {
+    super(message);
+    this.name = "InterfaceBuilderDecodeBudgetExceeded";
+  }
+}
 
-/**
- * An archive would exceed the shared decoding budget of `maximumBytes`. The
- * archive is omitted, not shown to be malformed.
- */
-export const interfaceBuilderDecodeBudgetExceeded = (
-  format: string,
-  detail: string,
-  maximumBytes: number,
-): ParseFailureError<"limit"> =>
-  decodeLimit(format, detail, {
-    name: AGGREGATE_DECODE_LIMIT,
-    maximum: maximumBytes,
-  });
+/** Map shared plist preflight limits to Interface Builder's public reason. */
+export const interfaceBuilderDecodeBudgetFailure = (
+  _kind: "cycle" | "depth" | "expansion",
+  message: string,
+): Error =>
+  new InterfaceBuilderDecodeBudgetExceeded(
+    "aggregate_decode_budget_exhausted",
+    message,
+  );
 
 /** Shared byte budget for decoder records and projected archive data. */
 export class InterfaceBuilderDecodeBudget {
-  readonly #bytes: Budget;
+  readonly #initialBytes: number;
+  #remainingBytes: number;
 
   constructor(maxBytes: number) {
-    this.#bytes = new Budget(maxBytes);
+    this.#initialBytes = maxBytes;
+    this.#remainingBytes = maxBytes;
   }
 
   /** Representation bytes still available for the current inspection. */
   get remainingBytes(): number {
-    return this.#bytes.remaining;
+    return this.#remainingBytes;
   }
 
   /** Representation bytes reserved so far. */
   get usedBytes(): number {
-    return this.#bytes.used;
+    return this.#initialBytes - this.#remainingBytes;
   }
 
   /** Reserve representation bytes before allocation, or report exhaustion. */
   reserve(bytes: number, message: string): void {
-    this.#bytes.charge(bytes, () =>
-      interfaceBuilderDecodeBudgetExceeded(
-        "interface-builder",
+    if (
+      !Number.isSafeInteger(bytes) ||
+      bytes < 0 ||
+      bytes > this.#remainingBytes
+    )
+      throw new InterfaceBuilderDecodeBudgetExceeded(
+        "aggregate_decode_budget_exhausted",
         message,
-        this.#bytes.maximum,
-      ),
-    );
+      );
+    this.#remainingBytes -= bytes;
   }
 
   /** Return a reservation whose representation was rejected and not retained. */
   release(bytes: number): void {
-    this.#bytes.refund(bytes);
+    this.#remainingBytes = Math.min(
+      this.#initialBytes,
+      this.#remainingBytes + bytes,
+    );
   }
 
   /** Reserve an upper bound for one JSON-serialized string occurrence. */
@@ -84,6 +93,13 @@ export class InterfaceBuilderDecodeBudget {
 
   /** Reserve bytes for an optional projection without throwing on exhaustion. */
   tryReserve(bytes: number): boolean {
-    return this.#bytes.tryCharge(bytes);
+    if (
+      !Number.isSafeInteger(bytes) ||
+      bytes < 0 ||
+      bytes > this.#remainingBytes
+    )
+      return false;
+    this.#remainingBytes -= bytes;
+    return true;
   }
 }

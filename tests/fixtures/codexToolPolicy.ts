@@ -4,16 +4,9 @@ export const codexToolPolicy = {
   default_tools_approval_mode: "prompt",
   enabled_tools: ["binary_session", "inspect_binary"],
   disabled_tools: ["run_script"],
-  env_vars: [
-    "LANG",
-    { name: "HOST_TERM" },
-    { name: "LOCAL_FLAG", source: "local" },
-    { name: "REMOTE_FLAG", source: "remote" },
-  ],
   required: true,
-  supports_parallel_tool_calls: false,
   cwd: "/caller/working-directory",
-  future_policy: { label: "retain this client setting", weight: 2, offset: -0 },
+  future_policy: { label: "retain this client setting" },
   tools: {
     binary_session: {
       approval_mode: "approve",
@@ -40,16 +33,14 @@ export const codexToolPolicySource = (
         "[mcp_servers.rea]",
         `command = ${JSON.stringify(command)}`,
         `args = ${JSON.stringify(args)}`,
-        "startup_timeout_ms = 75500",
+        "startup_timeout_sec = 19",
         "tool_timeout_sec = 999",
         'default_tools_approval_mode = "prompt"',
         'enabled_tools = ["binary_session", "inspect_binary"]',
         'disabled_tools = ["run_script"]',
-        'env_vars = ["LANG", {name = "HOST_TERM"}, {name = "LOCAL_FLAG", source = "local"}, {name = "REMOTE_FLAG", source = "remote"}]',
         "required = true",
-        "supports_parallel_tool_calls = false",
         'cwd = "/caller/working-directory"',
-        'future_policy = { label = "retain this client setting", weight = 2.0, offset = -0.0 }',
+        'future_policy = { label = "retain this client setting" }',
         "[mcp_servers.rea.env]",
         'CALLER_SETTING = "kept exactly"',
         "[mcp_servers.rea.tools.binary_session]",
@@ -67,7 +58,7 @@ export const codexToolPolicySource = (
     : [
         "# retained root comment",
         'model = "caller-model"',
-        `mcp_servers = { other = { command = "other" }, rea = { command = ${JSON.stringify(command)}, args = ${JSON.stringify(args)}, startup_timeout_sec = 19.5, startup_timeout_ms = 75500, tool_timeout_sec = 999.5, default_tools_approval_mode = "prompt", enabled_tools = ["binary_session", "inspect_binary"], disabled_tools = ["run_script"], env_vars = ["LANG", {name = "HOST_TERM"}, {name = "LOCAL_FLAG", source = "local"}, {name = "REMOTE_FLAG", source = "remote"}], required = true, supports_parallel_tool_calls = false, cwd = "/caller/working-directory", future_policy = { label = "retain this client setting", weight = 2.0, offset = -0.0 }, env = { CALLER_SETTING = "kept exactly" }, tools = { binary_session = { approval_mode = "approve", output_token_limit = 9007199254740993 }, "inspect.binary" = { approval_mode = "auto" }, "run/script" = { approval_mode = "writes" }, __proto__ = { approval_mode = "prompt", future_option = true } } } }`,
+        `mcp_servers = { other = { command = "other" }, rea = { command = ${JSON.stringify(command)}, args = ${JSON.stringify(args)}, startup_timeout_sec = 19, tool_timeout_sec = 999, default_tools_approval_mode = "prompt", enabled_tools = ["binary_session", "inspect_binary"], disabled_tools = ["run_script"], required = true, cwd = "/caller/working-directory", future_policy = { label = "retain this client setting" }, env = { CALLER_SETTING = "kept exactly" }, tools = { binary_session = { approval_mode = "approve", output_token_limit = 9007199254740993 }, "inspect.binary" = { approval_mode = "auto" }, "run/script" = { approval_mode = "writes" }, __proto__ = { approval_mode = "prompt", future_option = true } } } }`,
         "",
       ].join("\n");
 };

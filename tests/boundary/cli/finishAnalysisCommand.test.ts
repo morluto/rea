@@ -10,7 +10,6 @@ import {
 import { ProviderCleanupError } from "../../../src/domain/providerCleanupError.js";
 import { err, ok } from "../../../src/domain/result.js";
 import { scriptCaptureEvidenceFixture } from "../../fixtures/webScriptCapture.js";
-import { releaseOwnedCleanup } from "../../support/cleanupRelease.js";
 
 it("preserves producer-owned cleanup failure when service close does not resolve it", async () => {
   const evidence = scriptCaptureEvidenceFixture();
@@ -163,7 +162,7 @@ it("keeps the initial failure snapshot when close resolves its cleanup but fails
     async () => err(primary),
     {
       close: async () => {
-        releaseOwnedCleanup(primary);
+        primary.resolveCleanup();
         controller.abort("cancelled during cleanup retry");
         throw new ProviderCleanupError(
           "fixture-provider",
@@ -220,7 +219,7 @@ it.each([false, true])(
       async () => err(failure),
       {
         close: async () => {
-          releaseOwnedCleanup(failure);
+          failure.resolveCleanup();
           if (cancel) controller.abort("cancelled during successful retry");
         },
       },
@@ -267,7 +266,7 @@ it.each(["unresolved", "ordinary-partial", "initial-projection"] as const)(
       async () => err(failure),
       {
         close: async () => {
-          if (kind !== "unresolved") releaseOwnedCleanup(failure);
+          if (kind !== "unresolved") failure.resolveCleanup();
         },
       },
       "fixture-provider",

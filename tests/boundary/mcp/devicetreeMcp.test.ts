@@ -5,7 +5,8 @@ import { expect, onTestFinished } from "vitest";
 import { z } from "zod";
 import { toolContract } from "../../../src/contracts/toolContracts.js";
 import { EvidenceMcpServer } from "../../../src/server/EvidenceMcpServer.js";
-import { registerServiceTools } from "../../../src/server/serviceToolBindings.js";
+import { registerDevicetreeTool } from "../../../src/server/registerDevicetreeTool.js";
+import { registerAnalysisViewTool } from "../../../src/server/registerAnalysisViewTool.js";
 import { createToolResultDelivery } from "../../../src/server/toolResult.js";
 import { DevicetreeProvider } from "../../../src/firmware/devicetree/DevicetreeProvider.js";
 import { DevicetreeService } from "../../../src/application/binaryDiagnostics/DevicetreeService.js";
@@ -17,7 +18,7 @@ import {
   cells,
   devicetreeFixture,
   dtString,
-} from "../../../src/domain/firmware/devicetree.fixture.js";
+} from "../../../src/firmware/devicetree/Devicetree.fixture.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { mcpTest } from "../../support/mcp/mcpFixture.js";
 
@@ -34,16 +35,8 @@ const createDtbServer = (
     record,
     createToolResultDelivery(undefined),
   );
-  registerServiceTools(
-    server,
-    { devicetree: service },
-    { logger: silentLogger, recordEvidence: record, evidenceById: lookup },
-  );
-  registerServiceTools(
-    server,
-    { analysisView: {} },
-    { logger: silentLogger, evidenceById: lookup, recordEvidence: record },
-  );
+  registerDevicetreeTool(server, service, silentLogger, record, lookup);
+  registerAnalysisViewTool(server, silentLogger, lookup, record);
   return server;
 };
 
@@ -62,11 +55,15 @@ mcpTest(
       const root = await createTestTempDirectory("rea-dtb-mcp-");
       const path = join(root, "board.dtb");
       await writeFile(path, devicetreeFixture());
-      const response = await client.callTool(
-        { name: "inspect_devicetree", arguments: { path, detail: "summary" } },
-        { toolDefinition: schemas.toolDefinition },
-      );
+      const response = await client.callTool({
+        name: "inspect_devicetree",
+        arguments: { path, detail: "summary" },
+      });
       expect(response.isError, JSON.stringify(response)).not.toBe(true);
+      expect(
+        schemas.ajv.validate(schemas.outputSchema, response.structuredContent),
+        JSON.stringify(schemas.ajv.errors),
+      ).toBe(true);
       const result = toolContract("inspect_devicetree").outputSchema.parse(
         response.structuredContent,
       ).normalized_result;
@@ -110,6 +107,8 @@ mcpTest(
       await session.close();
     }
   },
+  // Includes SDK schema conversion, dialect validation and two public calls.
+  60_000,
 );
 mcpTest(
   "pages nodes without repeating a large bootargs summary",
@@ -171,6 +170,7 @@ mcpTest(
       await session.close();
     }
   },
+  60_000,
 );
 mcpTest(
   "keeps a malformed canonical phandle unresolved in retained reference pages",
@@ -235,6 +235,7 @@ mcpTest(
       await session.close();
     }
   },
+  60_000,
 );
 mcpTest("rejects relative paths and unsupported versions", async ({ mcp }) => {
   const session = createTestBinarySession(() => {
@@ -251,7 +252,7 @@ mcpTest("rejects relative paths and unsupported versions", async ({ mcp }) => {
     });
     const root = await createTestTempDirectory("rea-dtb-mcp-version-");
     const path = join(root, "board.dtb");
-    await writeFile(path, devicetreeFixture(undefined, 18, 18));
+    await writeFile(path, devicetreeFixture(undefined, 18));
     const unsupported = await client.callTool({
       name: "inspect_devicetree",
       arguments: { path },
@@ -263,157 +264,3 @@ mcpTest("rejects relative paths and unsupported versions", async ({ mcp }) => {
     await session.close();
   }
 });
-mcpTest(
-  "names the per-call budget that stopped an inspection in details.limit",
-  async ({ mcp }) => {
-    const session = createTestBinarySession(() => {
-      throw new Error("No engine");
-    });
-    const client = await mcp.connect(createDtbServer(session));
-    try {
-      const root = await createTestTempDirectory("rea-dtb-mcp-limit-");
-      const path = join(root, "board.dtb");
-      await writeFile(path, devicetreeFixture());
-      const refusal = async (
-        budgets: Record<string, unknown>,
-      ): Promise<unknown> =>
-        parseMcpToolError(
-          await client.callTool({
-            name: "inspect_devicetree",
-            arguments: { path, ...budgets },
-          }),
-        ).error.details?.limit;
-      expect(await refusal({ max_nodes: 1 })).toEqual({
-        control_kind: "parameter",
-        parameter: "max_nodes",
-        effective_value: 1,
-        unit: "count",
-        minimum: 1,
-        maximum: 65536,
-        default_value: 8192,
-        applies_at: "next_call",
-      });
-      expect(await refusal({ max_file_bytes: 40 })).toMatchObject({
-        parameter: "max_file_bytes",
-        effective_value: 40,
-        unit: "bytes",
-        default_value: 4194304,
-      });
-      expect(await refusal({ max_decoded_bytes: 1024 })).toMatchObject({
-        parameter: "max_decoded_bytes",
-        effective_value: 1024,
-        maximum: 256 * 1024 * 1024,
-        default_value: 32 * 1024 * 1024,
-      });
-      const admitted = await client.callTool({
-        name: "inspect_devicetree",
-        arguments: { path, max_nodes: 65536, detail: "summary" },
-      });
-      expect(admitted.isError, JSON.stringify(admitted)).not.toBe(true);
-    } finally {
-      await session.close();
-    }
-  },
-);
-
-for (const { textLength, pageLengths } of [
-  { textLength: 1_500_000, pageLengths: [1, 1, 1] },
-  { textLength: 200_000, pageLengths: [2, 1] },
-]) {
-  mcpTest(
-    `continues retained property pages with ${String(textLength)} characters per property`,
-    async ({ mcp }) => {
-      const session = createTestBinarySession(() => {
-        throw new Error("DTB inspection must not start an engine");
-      });
-      const client = await mcp.connect(createDtbServer(session));
-      try {
-        const path = join(
-          await createTestTempDirectory("rea-dtb-large-page-"),
-          "board.dtb",
-        );
-        const text = '"'.repeat(textLength);
-        const value = dtString(text);
-        const names = ["compatible", "model", "status"];
-        await writeFile(
-          path,
-          devicetreeFixture({
-            name: "",
-            children: [
-              {
-                name: "device",
-                properties: { compatible: value, model: value, status: value },
-              },
-            ],
-          }),
-        );
-        const response = await client.callTool({
-          name: "inspect_devicetree",
-          arguments: { path, detail: "summary", max_file_bytes: 16777216 },
-        });
-        expect(response.isError).not.toBe(true);
-        const result = toolContract("inspect_devicetree").outputSchema.parse(
-          response.structuredContent,
-        ).normalized_result;
-        if (!("parent_evidence_id" in result))
-          throw new Error("Expected summary");
-        await unlink(path);
-
-        let offset = 0;
-        for (const pageLength of pageLengths) {
-          const reply = await client.callTool({
-            name: "inspect_analysis_view",
-            arguments: {
-              source: {
-                kind: "retained-evidence",
-                evidence_id: result.parent_evidence_id,
-              },
-              view: {
-                kind: "devicetree",
-                collection: "properties",
-                path: "/device",
-                limit: 3,
-                offset,
-              },
-            },
-          });
-          expect(
-            reply.isError,
-            JSON.stringify(reply.structuredContent).slice(0, 500),
-          ).not.toBe(true);
-          const page = z
-            .object({
-              normalized_result: z.object({
-                items: z.array(
-                  z.object({
-                    name: z.string(),
-                    source_index: z.number(),
-                    derived: z.object({ strings: z.array(z.string()) }),
-                  }),
-                ),
-                coverage: z.object({
-                  total: z.number(),
-                  next_offset: z.number().nullable(),
-                }),
-              }),
-            })
-            .parse(reply.structuredContent).normalized_result;
-          expect(page.items).toHaveLength(pageLength);
-          for (const [index, item] of page.items.entries()) {
-            expect(item.name).toBe(names[offset + index]);
-            expect(item.source_index).toBe(offset + index);
-            expect(item.derived.strings).toEqual([text]);
-          }
-          expect(page.coverage).toEqual({
-            total: 3,
-            next_offset:
-              offset + pageLength < names.length ? offset + pageLength : null,
-          });
-          offset = page.coverage.next_offset ?? offset;
-        }
-      } finally {
-        await session.close();
-      }
-    },
-  );
-}

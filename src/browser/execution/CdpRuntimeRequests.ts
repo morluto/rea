@@ -3,15 +3,12 @@ import { AnalysisError } from "../../domain/analysisErrorBase.js";
 import { AnalysisOutputError } from "../../domain/analysisErrorCore.js";
 import { sanitizeBrowserUrl } from "../../domain/browserObservation.js";
 import { jsonObjectSchema } from "../../domain/jsonValue.js";
-import type { CdpReceivedEvent } from "../CdpConnection.js";
+import type { CdpEvent } from "../CdpConnection.js";
+import { runtimeRequestSchema } from "../CdpNetworkEventFacts.js";
 import { runtimeStackSchema } from "./CdpRuntimeProtocol.js";
 import type { CdpRuntimeSources } from "./CdpRuntimeSources.js";
 import { sanitizeRuntimeInitiator } from "./CdpRuntimeInitiator.js";
-import {
-  assertRuntimeRetention,
-  RuntimeRetention,
-} from "./CdpRuntimeRetention.js";
-import { errorMessage } from "../../kernel/errorMessage.js";
+import { assertRuntimeRetention } from "./CdpRuntimeRetention.js";
 
 type RuntimeRequestSources = Pick<
   CdpRuntimeSources,
@@ -29,27 +26,19 @@ type RuntimeRequestSources = Pick<
 export class CdpRuntimeRequests {
   readonly items: WebExecution["requests"] = [];
   excluded = 0;
-  readonly #retention: RuntimeRetention;
+  #bytes = 0;
   #failure: AnalysisError | undefined;
-  constructor(readonly sources: RuntimeRequestSources) {
-    this.#retention = new RuntimeRetention(
-      sources.session.operation,
-      "requests",
-    );
-  }
+  constructor(readonly sources: RuntimeRequestSources) {}
 
   /** Retain only armed-window requests from the selected main frame and selected origins. */
-  ingest(event: CdpReceivedEvent): void {
-    const registered = event.registered;
+  ingest(event: CdpEvent): void {
     if (
-      registered?.method !== "Network.requestWillBeSent" ||
+      event.method !== "Network.requestWillBeSent" ||
       this.#failure !== undefined
     )
       return;
     try {
-      const declaration = registered.payload.runtime;
-      if (!declaration.success) throw declaration.error;
-      const request = declaration.data;
+      const request = runtimeRequestSchema.parse(event.params);
       const url = sanitizeBrowserUrl(request.request.url);
       if (
         request.frameId !== this.sources.session.target.frame_id ||
@@ -107,7 +96,12 @@ export class CdpRuntimeRequests {
         async_parent_ids: parents,
         causal_attribution: "unknown",
       };
-      this.#retention.charge(Buffer.byteLength(JSON.stringify(retained)));
+      this.#bytes += Buffer.byteLength(JSON.stringify(retained));
+      assertRuntimeRetention(
+        this.sources.session.operation,
+        "requests",
+        this.#bytes,
+      );
       this.items.push(retained);
     } catch (cause: unknown) {
       this.#failure =
@@ -115,7 +109,7 @@ export class CdpRuntimeRequests {
           ? cause
           : new AnalysisOutputError(
               this.sources.session.operation,
-              errorMessage(cause),
+              cause instanceof Error ? cause.message : String(cause),
             );
     }
   }
@@ -126,7 +120,7 @@ export class CdpRuntimeRequests {
     const result = this.items.map((request) => ({
       ...request,
       reported_initiator: sanitizeRuntimeInitiator(
-        structuredClone(request.reported_initiator),
+        jsonObjectSchema.parse(request.reported_initiator),
         this.sources,
       ),
       callsites: request.callsites.map((site) =>

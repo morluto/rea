@@ -1,9 +1,7 @@
-import { unknownTarget } from "../../../src/domain/targetIdentity.js";
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, it, onTestFinished, vi } from "vitest";
-import { phaseArrival } from "../../support/lifecycleHarness.js";
 
 import { AnalysisCancelledError } from "../../../src/domain/analysisErrorCore.js";
 import { createEvidence } from "../../../src/domain/evidence.js";
@@ -16,19 +14,18 @@ import { ToolResultDelivery } from "../../../src/server/ToolResultDelivery.js";
 import { createTestBinarySession } from "../../fixtures/binarySession.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { holdFirstFileRead } from "../../support/holdFirstFileRead.js";
-import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
 
 it("leaves the session unchanged after bundle comparison cancellation and permits a retry", async () => {
   const root = await createTestTempDirectory("rea-mcp-compare-cancel-");
   const leftPath = join(root, "left.json");
   const rightPath = join(root, "right.json");
   const provider = { id: "fixture", name: "Fixture", version: "1" };
-  const left = createEvidence(unknownTarget("not-observed"), provider, {
+  const left = createEvidence(undefined, provider, {
     operation: "observation",
     parameters: { side: "left" },
     result: { side: "left" },
   });
-  const right = createEvidence(unknownTarget("not-observed"), provider, {
+  const right = createEvidence(undefined, provider, {
     operation: "observation",
     parameters: { side: "right" },
     result: { side: "right" },
@@ -48,7 +45,7 @@ it("leaves the session unchanged after bundle comparison cancellation and permit
   const session = createTestBinarySession(() => {
     throw new Error("Bundle comparison must not start a binary provider");
   });
-  const existing = createEvidence(unknownTarget("not-observed"), provider, {
+  const existing = createEvidence(undefined, provider, {
     operation: "existing_observation",
     parameters: {},
     result: { retained: true },
@@ -57,13 +54,10 @@ it("leaves the session unchanged after bundle comparison cancellation and permit
   if (!recorded.ok) throw recorded.error;
   const before = session.exportEvidenceBundle();
   const server = createServer({ kind: "session", session });
-  const client = new Client(
-    {
-      name: "bundle-comparison-cancellation",
-      version: "1",
-    },
-    { jsonSchemaValidator: createMcpSchemaValidation() },
-  );
+  const client = new Client({
+    name: "bundle-comparison-cancellation",
+    version: "1",
+  });
   const controller = new AbortController();
   let releaseRead: (() => void) | undefined;
   onTestFinished(async () => {
@@ -82,13 +76,16 @@ it("leaves the session unchanged after bundle comparison cancellation and permit
   const reader = await holdFirstFileRead(leftPath);
   releaseRead = reader.release;
 
-  const dispatch = phaseArrival();
+  let resolveDispatched: (() => void) | undefined;
+  const dispatched = new Promise<void>((resolve) => {
+    resolveDispatched = resolve;
+  });
   const send = clientTransport.send.bind(clientTransport);
   vi.spyOn(clientTransport, "send").mockImplementation(
     async (message, ...args) => {
       await send(message, ...args);
       if ("method" in message && message.method === "tools/call")
-        dispatch.arrive();
+        resolveDispatched?.();
     },
   );
   let resolveCompleted: (() => void) | undefined;
@@ -127,8 +124,8 @@ it("leaves the session unchanged after bundle comparison cancellation and permit
       () => "completed",
       (error: unknown) => error,
     );
-  await dispatch.reached(cancellation, "compare_bundles dispatch");
-  await reader.reached(cancellation, "first file read");
+  await dispatched;
+  await reader.firstRead;
   await client.ping();
   controller.abort(new Error("SDK bundle comparison cancellation"));
   reader.release();

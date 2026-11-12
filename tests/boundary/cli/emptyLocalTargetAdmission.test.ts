@@ -1,13 +1,10 @@
-import { createCommandCli } from "../../support/cli/commandCli.js";
-import { Ajv2020 } from "ajv/dist/2020.js";
+import { Cli } from "incur";
 import { expect, it, vi } from "vitest";
-import { serveInProcessCli } from "../../support/cli/serveInProcessCli.js";
 import { registerArtifactCommands } from "../../../src/cli/artifactCommands.js";
 import { registerCoreBinaryCommands } from "../../../src/cli/coreBinaryCommands.js";
 import { registerCoreNativeCommands } from "../../../src/cli/coreNativeCommands.js";
 import { registerManagedCommands } from "../../../src/cli/managedCommands.js";
 import { registerUtilityCommands } from "../../../src/cli/utilityCommands.js";
-import { AnalysisInputError } from "../../../src/domain/analysisErrorCore.js";
 import { silentLogger } from "../../../src/logger.js";
 
 const registry = () => {
@@ -19,27 +16,11 @@ const registry = () => {
     vi.fn(async (_path: string, ..._rest: unknown[]) => failure);
   const runDirectAnalysis = run();
   const runProviderAnalysis = run();
-  const runManagedProviderEvidence = vi.fn(
-    async (_path: string, ..._rest: unknown[]) =>
-      ({
-        ok: false,
-        error: new AnalysisInputError("inspect_managed_members", undefined, [
-          {
-            path: ["path"],
-            reason: "invalid_value",
-            message: "Admitted target control",
-          },
-        ]),
-      }) as const,
-  );
-  const cli = createCommandCli();
-  registerArtifactCommands(cli, silentLogger, runProviderAnalysis, {});
+  const cli = Cli.create("empty-target-admission", { sync: false });
+  registerArtifactCommands(cli, silentLogger, runProviderAnalysis);
   registerCoreBinaryCommands(cli, silentLogger, runDirectAnalysis, {});
   registerCoreNativeCommands(cli, silentLogger, runDirectAnalysis);
-  registerManagedCommands(cli, silentLogger, {
-    runProviderAnalysis,
-    runManagedProviderEvidence,
-  });
+  registerManagedCommands(cli, silentLogger, runProviderAnalysis);
   registerUtilityCommands(
     cli,
     silentLogger,
@@ -50,14 +31,17 @@ const registry = () => {
     },
   );
   const serve = async (argv: readonly string[]): Promise<unknown> => {
-    const { stdout } = await serveInProcessCli(cli, [...argv, "--json"]);
+    let stdout = "";
+    await cli.serve([...argv, "--json"], {
+      env: {},
+      stdout: (text) => {
+        stdout += text;
+      },
+      exit: () => undefined,
+    });
     return JSON.parse(stdout);
   };
-  return {
-    serve,
-    runs: [runDirectAnalysis, runProviderAnalysis],
-    runManagedProviderEvidence,
-  };
+  return { serve, runs: [runDirectAnalysis, runProviderAnalysis] };
 };
 
 // Each command with its other required arguments; the target comes first.
@@ -138,40 +122,13 @@ it.each([
 ])(
   "rejects an empty compare-managed-members $field before reading either input",
   async ({ argv, field }) => {
-    const { serve, runManagedProviderEvidence } = registry();
+    const { serve } = registry();
     expect(await serve(["compare-managed-members", ...argv])).toMatchObject({
       code: "VALIDATION_ERROR",
       fieldErrors: [
         expect.objectContaining({ path: field, code: "too_small" }),
       ],
     });
-    expect(runManagedProviderEvidence).not.toHaveBeenCalled();
-  },
-);
-
-it.each([
-  {
-    command: "inspect-plist",
-    field: "relativePath",
-    valid: "Contents/Info.plist",
-    invalid: ["", "Contents/a\x00b"],
-  },
-  {
-    command: "trace-dylib-resolution",
-    field: "root",
-    valid: ["Contents/MacOS/app"],
-    invalid: [[""], ["Contents/a\x00b"], ["../outside"]],
-  },
-])(
-  "advertises the $field option constraints",
-  async ({ command, field, valid, invalid }) => {
-    const { serve } = registry();
-    const schema = (await serve([command, "--schema"])) as { options: object };
-    const validate = new Ajv2020({ strict: false }).compile(schema.options);
-    expect(validate({})).toBe(true);
-    expect(validate({ [field]: valid })).toBe(true);
-    for (const value of invalid)
-      expect(validate({ [field]: value })).toBe(false);
   },
 );
 
@@ -193,24 +150,3 @@ it("rejects an empty or NUL --snapshot option before analysis", async () => {
   });
   for (const run of runs) expect(run).not.toHaveBeenCalled();
 });
-
-it.each([
-  { argv: ["inspect-plist", ".", "--relative-path"], field: "relativePath" },
-  { argv: ["trace-dylib-resolution", ".", "--root"], field: "root" },
-])(
-  "rejects an empty or NUL $field option on the CLI and names that option",
-  async ({ argv, field }) => {
-    const { serve, runs } = registry();
-    for (const value of ["", "Contents/a\x00b"]) {
-      const result = (await serve([...argv, value])) as {
-        code: string;
-        fieldErrors: readonly { path: string }[];
-      };
-      expect(result.code).toBe("VALIDATION_ERROR");
-      expect(
-        new Set(result.fieldErrors.map(({ path }) => path.split(".")[0])),
-      ).toEqual(new Set([field]));
-    }
-    for (const run of runs) expect(run).not.toHaveBeenCalled();
-  },
-);

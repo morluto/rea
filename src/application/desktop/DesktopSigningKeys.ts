@@ -1,8 +1,8 @@
 import type { DesktopApplicationInventory } from "../../domain/desktop/desktopCapture.js";
 import type {
-  CaptureContentStore,
+  DesktopContentStore,
   RetainOutcome,
-} from "../../ports/CaptureContentStore.js";
+} from "../../desktop/DesktopContentStore.js";
 
 const OMITTED: Readonly<
   Record<Extract<RetainOutcome, { kind: "omitted" }>["reason"], string>
@@ -18,7 +18,7 @@ const OMITTED: Readonly<
 export const retainSigningKeys = async (
   inventory: DesktopApplicationInventory,
   keys: ReadonlyMap<string, Buffer>,
-  store: Pick<CaptureContentStore, "retainBytes">,
+  store: Pick<DesktopContentStore, "retainBytes">,
 ): Promise<DesktopApplicationInventory> => {
   const omitted = new Map<string, string>();
   for (const [sha256, bytes] of keys) {

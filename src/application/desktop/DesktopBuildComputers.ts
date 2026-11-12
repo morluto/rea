@@ -1,4 +1,3 @@
-import { HOST_PLATFORM } from "../../platform/HostPlatform.js";
 import { randomUUID } from "node:crypto";
 
 import {
@@ -18,34 +17,32 @@ import {
   type AnalysisCapturedOutput,
 } from "../../domain/analysisErrorBase.js";
 import {
+  AnalysisCancelledError,
   AnalysisInputError,
-  cancelledBy,
 } from "../../domain/analysisErrorCore.js";
 import type { JsonValue } from "../../domain/jsonValue.js";
 import { ProviderAdapterError } from "../../domain/providerAdapterError.js";
 import { ProviderCleanupError } from "../../domain/providerCleanupError.js";
-import { AnalysisCleanupRelease } from "../../domain/analysisCleanupRelease.js";
 import { err, ok, type Result } from "../../domain/result.js";
 import {
   AgentEnvComputer,
-  COMPUTER_START_TIMING,
   AppDataRefusal,
   ComputerStartFailure,
   computerFailedOnReadiness,
-  type ComputerStartTiming,
   type DriverResult,
 } from "../../desktop/AgentEnvComputer.js";
-import { ComputerHelper } from "../../desktop/AgentEnvComputerHelper.js";
-import { AGENTENV_PROVIDER } from "../../desktop/AgentEnvProviderIdentity.js";
-import type { ComputerRelease } from "../../domain/desktop/computerRelease.js";
+import {
+  AGENTENV_PROVIDER,
+  ComputerHelper,
+  type ComputerRelease,
+} from "../../desktop/AgentEnvComputerHelper.js";
 import {
   resolveBuildComputerEnvironment,
   type BuildComputerDefaults,
 } from "../../desktop/BuildComputerEnvironment.js";
 import { buildSecretsDirectory } from "../../desktop/BuildSecretFiles.js";
 import type { PrivateRuntimeRoot } from "../../process/PrivateRuntimeRoot.js";
-import type { HostFileReader } from "../../ports/HostFileReader.js";
-import type { ProgressReporter } from "../../ports/ProgressReporter.js";
+import type { ProgressReporter } from "../ProgressReporter.js";
 import {
   BuildComputerActionLog,
   type ReadonlyActionLog,
@@ -67,7 +64,6 @@ import type { BuildSettle } from "./DesktopBuildSettle.js";
 import { DesktopBuildTurns } from "./DesktopBuildTurns.js";
 import { DesktopBuildWitness } from "./DesktopBuildWitness.js";
 import { ScreenJudgeProcess } from "../../desktop/ScreenJudgeProcess.js";
-import { errorMessage } from "../../kernel/errorMessage.js";
 
 const START = "start_build_computer";
 const ACT = "act_on_build_computer";
@@ -110,8 +106,7 @@ interface HeldComputer {
   readonly turns: DesktopBuildTurns;
   readonly cleanup: {
     resources: readonly string[];
-    /** Confirmed by a verified teardown; every bound teardown failure reads it. */
-    readonly release: AnalysisCleanupRelease;
+    errors: Set<WeakRef<AnalysisError>>;
   };
   closing: boolean;
 }
@@ -123,7 +118,9 @@ const bindCleanupFailure = (held: HeldComputer, error: AnalysisError): void => {
       return held.cleanup.resources;
     },
   });
-  held.cleanup.release.bind(error);
+  for (const reference of held.cleanup.errors)
+    if (reference.deref() === undefined) held.cleanup.errors.delete(reference);
+  held.cleanup.errors.add(new WeakRef(error));
 };
 
 /** What the build step tools work on: a live computer, its capture, its witness and the turns they take. */
@@ -147,9 +144,10 @@ const failure = (
   signal: AbortSignal,
 ): AnalysisError => {
   if (cause instanceof AnalysisError) return cause;
-  if (signal.aborted) return cancelledBy(operation, signal);
+  if (signal.aborted)
+    return new AnalysisCancelledError(operation, { cause: signal.reason });
   return new ProviderAdapterError(AGENTENV_PROVIDER, operation, {
-    userMessage: errorMessage(cause),
+    userMessage: cause instanceof Error ? cause.message : String(cause),
     cause,
   });
 };
@@ -199,7 +197,7 @@ const reset = async (
       .callTool("computer_screenshot", {}, signal)
       .catch((cause: unknown) => {
         if (signal.aborted) throw cause;
-        return errorMessage(cause);
+        return cause instanceof Error ? cause.message : String(cause);
       });
     if (typeof shot === "string" || shot.isError)
       return {
@@ -231,7 +229,6 @@ const reset = async (
 interface SharedSettings {
   readonly settle: BuildSettle;
   readonly secrets: DesktopBuildSecrets;
-  readonly readHostFile: HostFileReader;
 }
 
 /** A live computer as REA holds it: its action log, its capture and witness, and the turns all its calls take. */
@@ -239,7 +236,7 @@ const liveComputer = (
   computer: AgentEnvComputer,
   workspace: PrivateRuntimeRoot | undefined,
   source: BuildSource,
-  { settle, secrets, readHostFile }: SharedSettings,
+  { settle, secrets }: SharedSettings,
   judge: ScreenJudgeProcess,
 ): HeldComputer => {
   const actions = new BuildComputerActionLog(secrets.redact);
@@ -262,7 +259,6 @@ const liveComputer = (
         ? { path: source.path, judge: judge.judge }
         : undefined,
     redact: secrets.redactJson,
-    readHostFile,
   });
   let closedComputer: Extract<ComputerRelease, { verified: true }> | undefined;
   const attempt = async (
@@ -273,7 +269,7 @@ const liveComputer = (
     } catch (cause: unknown) {
       return {
         verified: false,
-        reason: errorMessage(cause),
+        reason: cause instanceof Error ? cause.message : String(cause),
         resources: [],
       };
     }
@@ -286,10 +282,7 @@ const liveComputer = (
         attempt(() => witness.readers.release()),
         attempt(() => judge.close()),
       ]);
-      // Reader cleanup can be retried against the live computer while its
-      // command/cleanup state is still retryable. Once every remaining reader
-      // or long run is uncertain, container teardown is what removes it.
-      if (!readers.verified && witness.readers.hasRetryablePending()) {
+      if (!commands.verified || !readers.verified) {
         const failed = [commands, readers, judgeResult].filter(
           (result) => !result.verified,
         );
@@ -303,19 +296,10 @@ const liveComputer = (
         closedComputer === undefined
           ? await attempt(() => computer.close())
           : closedComputer;
-      if (computerResult.verified) {
-        closedComputer = computerResult;
-        if (!commands.verified)
-          capture.longRuns.resolveAfterVerifiedComputerTeardown();
-        if (!readers.verified)
-          witness.readers.resolveAfterVerifiedComputerTeardown();
-      }
-      const failed = [
-        judgeResult,
-        computerResult,
-        ...(!computerResult.verified && !commands.verified ? [commands] : []),
-        ...(!computerResult.verified && !readers.verified ? [readers] : []),
-      ].filter((result) => !result.verified);
+      if (computerResult.verified) closedComputer = computerResult;
+      const failed = [judgeResult, computerResult].filter(
+        (result) => !result.verified,
+      );
       if (failed.length === 0 && computerResult.verified) return computerResult;
       return {
         verified: false,
@@ -332,7 +316,7 @@ const liveComputer = (
       turns,
     },
     turns,
-    cleanup: { resources: [], release: new AnalysisCleanupRelease() },
+    cleanup: { resources: [], errors: new Set() },
     closing: false,
   };
 };
@@ -344,7 +328,7 @@ const liveComputer = (
  * message.
  */
 /** The start failure's notice that the bundle seed still holds lock files. */
-const seededLockStartNotice = (locks: readonly string[]): string =>
+export const seededLockStartNotice = (locks: readonly string[]): string =>
   `The bundle's seed holds lock files, which can keep the app from starting when it finds its profile or document in use: ${counted(locks)}. Delete them from the bundle, or export it again, which leaves them out, and start again.`;
 
 const withSeededLocks = async (
@@ -383,6 +367,7 @@ const startFailure = (
 ): AnalysisError => {
   if (cause instanceof AnalysisError && kept.release.verified) return cause;
   const options = {
+    cause,
     ...(output === undefined ? {} : { capturedOutput: output }),
     ...(kept.release.verified
       ? {}
@@ -395,16 +380,19 @@ const startFailure = (
           remediationAction: `REA keeps this computer's teardown as ${kept.id}; once the reported problem is fixed, call close_build_computer with that computer_id.`,
         }),
   };
-  if (signal.aborted) return cancelledBy(START, signal, options);
+  if (signal.aborted)
+    return new AnalysisCancelledError(START, {
+      ...options,
+      cause: signal.reason,
+    });
   return new ProviderAdapterError(AGENTENV_PROVIDER, START, {
     ...(cause instanceof ComputerStartFailure &&
     cause.remediation !== undefined &&
     kept.release.verified
       ? { remediationAction: cause.remediation }
       : {}),
-    userMessage: errorMessage(cause),
+    userMessage: cause instanceof Error ? cause.message : String(cause),
     ...options,
-    cause,
   });
 };
 
@@ -423,20 +411,11 @@ export class DesktopBuildComputers {
 
   constructor(
     private readonly environment: Readonly<NodeJS.ProcessEnv>,
-    private readonly readHostFile: HostFileReader,
     settle: BuildSettle = SETTLE_TIMING,
     private readonly defaults: BuildComputerDefaults = {},
-    private readonly startTiming: ComputerStartTiming = COMPUTER_START_TIMING,
   ) {
-    this.#secrets = new DesktopBuildSecrets(
-      buildSecretsDirectory(environment, HOST_PLATFORM.platform),
-    );
-    this.#shared = { settle, secrets: this.#secrets, readHostFile };
-  }
-
-  /** How often a computer's start, and a tool call waiting on one, reports progress. */
-  get progressMs(): number {
-    return this.startTiming.progressMs;
+    this.#secrets = new DesktopBuildSecrets(buildSecretsDirectory(environment));
+    this.#shared = { settle, secrets: this.#secrets };
   }
 
   /** How results show the secrets typed on this server's computers. */
@@ -482,7 +461,6 @@ export class DesktopBuildComputers {
           defaults: this.defaults,
           retainCleanup: (owner) => this.#work.retain(owner),
           resources: this.#work.resources,
-          readHostFile: this.readHostFile,
         },
         stopping,
         progress,
@@ -532,7 +510,6 @@ export class DesktopBuildComputers {
                 .report({ phase: START, completed: 0, total: null, message })
                 .catch(() => undefined);
             },
-        this.startTiming,
       );
       computer = connected.computer;
       const shot = driverCall("screenshot", input.screenshot ?? {});
@@ -581,7 +558,7 @@ export class DesktopBuildComputers {
         actions: new BuildComputerActionLog(this.#secrets.redact),
         steps: undefined,
         turns: new DesktopBuildTurns(),
-        cleanup: { resources: [], release: new AnalysisCleanupRelease() },
+        cleanup: { resources: [], errors: new Set() },
         closing: true,
       });
       const release = await this.#retire(id);
@@ -715,7 +692,7 @@ export class DesktopBuildComputers {
     if (!settings.ok) return settings;
     const environment = await resolveBuildComputerEnvironment(
       this.environment,
-      HOST_PLATFORM.platform,
+      process.platform,
       this.defaults,
     );
     return ok({ ...environment, ...settings.value });
@@ -738,7 +715,9 @@ export class DesktopBuildComputers {
     const release = await held.turns.close(() => this.#retire(id));
     held.cleanup.resources = release.verified ? [] : release.resources;
     if (release.verified) {
-      held.cleanup.release.confirm();
+      for (const reference of held.cleanup.errors)
+        reference.deref()?.resolveCleanup();
+      held.cleanup.errors.clear();
       return ok({ computer_id: id, teardown: release.teardown });
     }
     const failure = new ProviderCleanupError(
@@ -766,7 +745,7 @@ export class DesktopBuildComputers {
     } catch (cause: unknown) {
       return {
         verified: false,
-        reason: `the build bundle folder could not be removed: ${errorMessage(cause)}`,
+        reason: `the build bundle folder could not be removed: ${cause instanceof Error ? cause.message : String(cause)}`,
         resources: [held.workspace?.path ?? id],
       };
     }

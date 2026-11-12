@@ -20,10 +20,6 @@
         { "type": "generic", "path": "docs/getting-started/installation.md" },
         {
           "type": "generic",
-          "path": "examples/github-actions/rea-analysis.yml"
-        },
-        {
-          "type": "generic",
           "path": "src/generatedPackageMetadata.ts"
         },
         {

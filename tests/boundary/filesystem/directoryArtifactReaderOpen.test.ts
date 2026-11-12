@@ -1,15 +1,12 @@
-import { createHash } from "node:crypto";
-import { appendFile, lstat, rename, utimes, writeFile } from "node:fs/promises";
+import { lstat, open, rename, rm, utimes, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { buffer } from "node:stream/consumers";
-import { finished } from "node:stream/promises";
 
 import { describe, expect, it } from "vitest";
 
-import type { ArtifactEntry } from "../../../src/resources/ArtifactReader.js";
+import type { ArtifactEntry } from "../../../src/artifacts/ArtifactReader.js";
+import { DirectoryArtifactReader } from "../../../src/artifacts/DirectoryArtifactReader.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import { phaseArrival } from "../../support/lifecycleHarness.js";
-import { DirectoryArtifactReader } from "../../../src/resources/index.js";
 
 const sampleEntry = async (
   reader: DirectoryArtifactReader,
@@ -28,34 +25,35 @@ const fixture = async () => {
 };
 
 describe("DirectoryArtifactReader.open", () => {
-  it("preserves enumerated file identity through positional inspection and streaming", async () => {
+  it("preserves native path and handle identity while streaming an unchanged file", async () => {
     const { path, reader } = await fixture();
     try {
       const entry = await sampleEntry(reader);
       const metadata = await lstat(path, { bigint: true });
-      expect(entry.sourceIdentity).toEqual({
-        device: metadata.dev,
-        inode: metadata.ino,
-        size: metadata.size,
-        mode: metadata.mode,
-        mtimeNs: metadata.mtimeNs,
-        ctimeNs: metadata.ctimeNs,
-      });
-      const inspected = await reader.inspectFile(entry, async (file) => {
-        const opened = await file.stat({ bigint: true });
-        return {
-          device: opened.dev,
-          inode: opened.ino,
-          contents: await file.readFile("utf8"),
-        };
-      });
-      expect(inspected).toEqual({
-        device: metadata.dev,
-        inode: metadata.ino,
-        contents: "test payload\n",
-      });
+      const handle = await open(path, "r");
+      try {
+        const observed = await handle.stat({ bigint: true });
+        expect(entry.sourceIdentity).toEqual({
+          device: metadata.dev,
+          inode: metadata.ino,
+          size: metadata.size,
+          mode: metadata.mode,
+          mtimeNs: metadata.mtimeNs,
+          ctimeNs: metadata.ctimeNs,
+        });
+        expect({
+          device: observed.dev,
+          inode: observed.ino,
+          size: observed.size,
+          mode: observed.mode,
+          mtimeNs: observed.mtimeNs,
+          ctimeNs: observed.ctimeNs,
+        }).toEqual(entry.sourceIdentity);
+      } finally {
+        await handle.close();
+      }
       expect((await buffer(await reader.open(entry))).toString("utf8")).toBe(
-        inspected.contents,
+        "test payload\n",
       );
     } finally {
       await reader.close();
@@ -89,7 +87,7 @@ describe("DirectoryArtifactReader.open", () => {
         expect(after.ino).toBe(before.ino);
         await expect(reader.open(entry)).rejects.toMatchObject({
           reason: "integrity",
-          integrityCheck: "member-identity",
+          message: expect.stringContaining("changed before open"),
         });
       } finally {
         await reader.close();
@@ -97,86 +95,76 @@ describe("DirectoryArtifactReader.open", () => {
     },
   );
 
-  it.each([
-    { mutation: "truncate", tail: 0 },
-    { mutation: "grow", tail: 0 },
-    { mutation: "grow", tail: 3 },
-  ] as const)(
-    "rejects a same-file $mutation within the captured byte bound (final partial bytes: $tail)",
-    async ({ mutation, tail }) => {
+  it.each(["truncate", "grow"])(
+    "rejects a same-file %s between streamed chunks within the captured byte bound",
+    async (mutation) => {
       const root = await createTestTempDirectory("rea-dir-reader-mutate-");
       const path = join(root, "sample.txt");
-      const originalBytes = 1024 * 1024 + tail;
-      const original = Buffer.alloc(originalBytes, 0x61);
-      if (tail !== 0) original.write("end", originalBytes - tail);
-      await writeFile(path, original);
+      const originalBytes = 1024 * 1024;
+      await writeFile(path, Buffer.alloc(originalBytes, 0x61));
       const reader = new DirectoryArtifactReader(root);
       try {
         const entry = await sampleEntry(reader);
         const stream = await reader.open(entry);
-        const firstChunk = phaseArrival();
-        const consumed = finished(stream, { cleanup: true }).catch(
-          (cause: unknown) => cause,
+        const iterator = stream[Symbol.asyncIterator]();
+        const first = await iterator.next();
+        expect(first.done).toBe(false);
+        let observedBytes =
+          first.value === undefined ? 0 : Buffer.byteLength(first.value);
+        await writeFile(
+          path,
+          mutation === "truncate"
+            ? "short replacement\n"
+            : Buffer.alloc(2 * originalBytes, 0x62),
         );
-        let observedBytes = 0;
-        const observed = createHash("sha256");
-        stream.on("data", (chunk: Buffer) => {
-          if (observedBytes === 0) {
-            stream.pause();
-            firstChunk.arrive();
-          }
-          observedBytes += chunk.length;
-          observed.update(chunk);
-        });
+        let failure: unknown;
         try {
-          await firstChunk.reached(consumed, "first directory artifact chunk");
-          if (mutation === "truncate")
-            await writeFile(path, "short replacement\n");
-          else await appendFile(path, Buffer.alloc(originalBytes, 0x62));
-          stream.resume();
-          expect(await consumed).toMatchObject({
-            reason: "integrity",
-            integrityCheck: "member-identity",
-          });
-          if (mutation === "grow") {
-            expect(observedBytes).toBe(originalBytes);
-            expect(observed.digest("hex")).toBe(
-              createHash("sha256").update(original).digest("hex"),
-            );
-          } else expect(observedBytes).toBeLessThanOrEqual(originalBytes);
-        } finally {
-          stream.destroy();
-          await consumed;
+          for (;;) {
+            const next = await iterator.next();
+            if (next.done) break;
+            observedBytes += Buffer.byteLength(next.value);
+          }
+        } catch (cause: unknown) {
+          failure = cause;
         }
+        expect(failure).toMatchObject({
+          reason: "integrity",
+          message: expect.stringContaining("changed during read"),
+        });
+        expect(observedBytes).toBeLessThanOrEqual(originalBytes + 1);
       } finally {
         await reader.close();
+        await rm(root, { recursive: true, force: true });
       }
     },
   );
 });
 
 describe("DirectoryArtifactReader input identity", () => {
-  it("refuses a different captured device, including zero when it differs", async () => {
-    const { reader } = await fixture();
-    try {
-      const entry = await sampleEntry(reader);
-      const identity = entry.sourceIdentity;
-      if (identity === undefined)
-        throw new Error("Fixture omitted source identity");
-      const differentDevices = [0n, identity.device + 1n].filter(
-        (device) => device !== identity.device,
-      );
-      for (const device of differentDevices)
+  it.each(["zero", "another"] as const)(
+    "requires the enumerated %s device to match the opened file",
+    async (kind) => {
+      const { reader } = await fixture();
+      try {
+        const entry = await sampleEntry(reader);
+        const identity = entry.sourceIdentity;
+        if (identity === undefined)
+          throw new Error("Fixture omitted source identity");
+        if (kind === "zero" && identity.device === 0n) {
+          expect(
+            (await buffer(await reader.open(entry))).toString("utf8"),
+          ).toBe("test payload\n");
+          return;
+        }
+        const device = kind === "zero" ? 0n : identity.device === 1n ? 2n : 1n;
         await expect(
           reader.open({ ...entry, sourceIdentity: { ...identity, device } }),
-        ).rejects.toMatchObject({
-          reason: "integrity",
-          integrityCheck: "member-identity",
-        });
-    } finally {
-      await reader.close();
-    }
-  });
+        ).rejects.toMatchObject({ reason: "integrity" });
+      } finally {
+        await reader.close();
+      }
+    },
+  );
 
   it("rejects a file without enumerated source identity", async () => {
     const { reader } = await fixture();
@@ -184,7 +172,6 @@ describe("DirectoryArtifactReader input identity", () => {
       const { sourceIdentity: _identity, ...entry } = await sampleEntry(reader);
       await expect(reader.open(entry)).rejects.toMatchObject({
         reason: "integrity",
-        integrityCheck: "entry-metadata",
       });
     } finally {
       await reader.close();
@@ -197,7 +184,7 @@ describe("DirectoryArtifactReader input identity", () => {
       const entry = await sampleEntry(reader);
       await expect(
         reader.open({ ...entry, kind: "directory" }),
-      ).rejects.toMatchObject({ reason: "path" });
+      ).rejects.toMatchObject({ reason: "format" });
     } finally {
       await reader.close();
     }

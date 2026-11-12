@@ -37,9 +37,7 @@ describe("artifact directory inventory", () => {
     );
     await writeFile(join(app, "Contents", "Resources", "main.js"), "main();\n");
     await writeFile(join(app, "Contents", "Resources", "main.js.MAP"), "{}\n");
-    const outside = join(root, "outside.exe");
-    await writeFile(outside, "unselected fixture", { mode: 0o755 });
-    await symlink(outside, join(app, "Contents", "Resources", "outside.exe"));
+    await symlink("/etc/passwd", join(app, "Contents", "Resources", "outside"));
     const client = createOwnedArtifactClient(await target(app));
     const input = {};
     const first = await client.execute("inventory_artifact", input);
@@ -60,13 +58,9 @@ describe("artifact directory inventory", () => {
     );
     expect(
       left.occurrences.find(({ logical_path: path }) =>
-        path.endsWith("outside.exe"),
+        path.endsWith("outside"),
       ),
-    ).toMatchObject({
-      artifact_id: null,
-      entry_kind: "symlink",
-      executable: false,
-    });
+    ).toMatchObject({ artifact_id: null, entry_kind: "symlink" });
     const script = left.occurrences.find(({ logical_path: path }) =>
       path.endsWith("main.js"),
     );

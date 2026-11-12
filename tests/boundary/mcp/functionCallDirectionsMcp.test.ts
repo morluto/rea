@@ -1,7 +1,3 @@
-import {
-  fileIdentity,
-  fileSubjectDisplay,
-} from "../../fixtures/evidenceSubject.js";
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { afterAll, expect, it } from "vitest";
 import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
@@ -16,12 +12,14 @@ import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 
 const observe = (relationshipCoverage: RelationshipCoverage) => {
   const template = FUNCTION_COMPARISON_EXAMPLE.left;
+  if (template.subject === null)
+    throw new Error("Expected artifact-bound fixture");
   const dossier = functionDossierSchema.parse(template.normalized_result);
   return createEvidence(
     {
-      path: fileSubjectDisplay(template.subject).local_path,
-      sha256: fileIdentity(template.subject).sha256,
-      format: fileIdentity(template.subject).format,
+      path: template.subject.local_path,
+      sha256: template.subject.digest.sha256,
+      format: template.subject.format,
     },
     template.provider,
     {
@@ -38,7 +36,7 @@ const observe = (relationshipCoverage: RelationshipCoverage) => {
 const schemaValidation = createMcpSchemaValidation();
 afterAll(() => schemaValidation.clear());
 
-const profiles = ["compact"] as const;
+const profiles = ["full", "compact"] as const;
 it.each(profiles)("preserves directional gaps (%s)", async (profile) => {
   const session = createTestBinarySession(() => {
     throw new Error("Offline call paths must not launch a provider");
@@ -118,6 +116,8 @@ it.each(profiles)("preserves directional gaps (%s)", async (profile) => {
             },
           ],
         };
+        if (profile === "full")
+          expect(ajv.validate(advertised.inputSchema, malformed)).toBe(false);
         const rejected = await client.callTool({
           name: "build_call_path",
           arguments: malformed,

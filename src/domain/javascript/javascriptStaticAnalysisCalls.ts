@@ -1,12 +1,9 @@
 import {
   isBrowserNetworkRequest,
-  literalFetchRequestConstructorUrl,
+  isFetchCall,
 } from "./javascriptNetworkRequests.js";
 import * as t from "@babel/types";
-import {
-  intrinsicPrototypeMemberMayHaveChanged,
-  isIntrinsicMapLookup,
-} from "./javascriptSemanticIntrinsicInstances.js";
+import { isIntrinsicMapLookup } from "./javascriptSemanticMapOperations.js";
 import { traverseJavaScriptValueAst } from "./javascriptSemanticTraversal.js";
 import { semanticIdentifierRole } from "./javascriptSemanticProjection.js";
 
@@ -29,10 +26,10 @@ import {
   range,
   rangeForOffsets,
   sourceSlice,
+  stringValue,
   staticFileExpressionPath,
 } from "./javascriptStaticAnalysisHelpers.js";
 import {
-  stringValue,
   semanticStaticPropertyKey,
   semanticStaticPropertyName,
   unwrapJavaScriptExpression,
@@ -54,7 +51,7 @@ import {
 import {
   isUnmodifiedGlobalReference,
   isUnmodifiedImportMetaUrl,
-} from "./javascriptSemanticGlobalReference.js";
+} from "./javascriptSemanticAmbientWrites.js";
 import {
   evaluateSemanticExpression,
   evaluateSemanticExpressionProvenance,
@@ -588,6 +585,19 @@ export const indexVitePreloadDependencyTable = (
   };
 };
 
+const requestConstructorUrl = (
+  node: t.Node,
+  bindings: JavaScriptSemanticAnalysisState,
+): string | undefined => {
+  const target = unwrapJavaScriptExpression(node).node;
+  if (
+    t.isNewExpression(target) &&
+    isUnmodifiedGlobalReference(target.callee, bindings, "Request")
+  )
+    return stringValue(target.arguments[0]);
+  return undefined;
+};
+
 const inspectEndpointCall = (
   node: JavaScriptCallLike,
   name: string,
@@ -601,7 +611,9 @@ const inspectEndpointCall = (
     if (target === undefined) return;
     const literal =
       stringValue(target) ??
-      literalFetchRequestConstructorUrl(node, target, bindings);
+      (isFetchCall(node, bindings)
+        ? requestConstructorUrl(target, bindings)
+        : undefined);
     if (literal !== undefined) {
       addEndpoint(context, {
         node,
@@ -769,7 +781,7 @@ const resolvedRequestTarget = (
   // A toString result is selected before the enclosing request invocation.
   const expression = unwrapJavaScriptExpression(node).node;
   const capture = reference === expression ? site : expression;
-  if (index.mayObserve(capture, reference)) return undefined;
+  if (index.referenceMayHaveChangedAt(capture, reference)) return undefined;
   if (!requestInitializerPrecedesSite(reference, capture, bindings, index))
     return undefined;
   const evaluated = evaluateSemanticExpression(node, bindings);
@@ -837,7 +849,7 @@ const urlObjectRequestTarget = (
       isToString = true;
     }
   }
-  if (!t.isIdentifier(target) || index.mayObserve(site, target))
+  if (!t.isIdentifier(target) || index.referenceMayHaveChangedAt(site, target))
     return undefined;
   const binding = index.bindingForReferenceAt(target);
   if (binding === undefined || seen.has(binding.bindingId)) return undefined;
@@ -864,20 +876,18 @@ const urlObjectRequestTarget = (
       seen,
       isToString,
     );
-  if (!isToString) {
-    const requestUrl = literalFetchRequestConstructorUrl(
-      site,
-      initialized,
-      bindings,
-    );
+  if (!isToString && isFetchCall(site, bindings)) {
+    const requestUrl = requestConstructorUrl(initialized, bindings);
     if (requestUrl !== undefined) return requestUrl;
   }
   if (!t.isNewExpression(initialized)) return undefined;
   if (!isUnmodifiedGlobalReference(initialized.callee, bindings, "URL"))
     return undefined;
   if (
-    ["toString", "valueOf"].some((method) =>
-      intrinsicPrototypeMemberMayHaveChanged(bindings, "URL", method),
+    ["URL", "Object"].some((owner) =>
+      ["toString", "valueOf"].some((method) =>
+        bindings.ambientWrites.covers(["global", owner, "prototype", method]),
+      ),
     )
   )
     return undefined;
@@ -992,7 +1002,7 @@ export const finishSqliteStorageCalls = (
   for (const { node, name } of context.accumulator.pendingSqliteCalls) {
     const callee = unwrapJavaScriptExpression(node.callee).node;
     const provenance = evaluateSemanticExpressionProvenance(callee, bindings);
-    const changed = index.mayObserve(node, callee);
+    const changed = index.referenceMayHaveChangedAt(node, callee);
     if (!changed && t.isIdentifier(callee) && provenance.status === "local")
       continue;
     const origin =

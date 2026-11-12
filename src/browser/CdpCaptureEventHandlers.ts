@@ -1,18 +1,21 @@
 import {
+  readCdpResponseReceived,
   scopeCdpResponse,
+  readCdpLoadingFinished,
   type CdpRequestWillBeSentFacts,
 } from "./CdpNetworkEventFacts.js";
 import {
+  readCdpExecutionContextCreated,
+  readCdpExecutionContextDestroyed,
+  readCdpScriptParsed,
   selectCdpScriptFrame,
-  type CdpExecutionContextCreatedFacts,
-  type CdpExecutionContextIdentity,
-  type CdpScriptParsedFacts,
 } from "./CdpScriptContextFacts.js";
-import type { CdpRootNavigation } from "./CdpTargetDocument.js";
+import {
+  selectCdpFrameIdentity,
+  cdpFrameEventFacts,
+} from "./CdpFrameIdentity.js";
 import type { WebPageInspection } from "../domain/browserObservationSchemas.js";
 import { sanitizeBrowserUrl } from "../domain/browserObservation.js";
-import type { CdpEventPayload } from "./protocol/CdpEvents.js";
-import { reportedFrameUrl } from "./protocol/CdpFrameTree.js";
 import {
   inferJsonShape,
   type JsonShapeCapacityFailure,
@@ -25,6 +28,9 @@ import { safeResponseMetadata } from "./CdpSafeMetadata.js";
 import {
   allowedSanitizedUrl,
   isHttpUrl,
+  numberValue,
+  admitRecords,
+  recordValue,
   cdpStringValue,
   type UnknownRecord,
 } from "./CdpCaptureValues.js";
@@ -39,6 +45,7 @@ import {
   exclusionReasonForUrl,
   initiatorLocation,
   isJsonMediaType,
+  topCallFrame,
 } from "./CdpCaptureEventHelpers.js";
 import type { CdpCaptureEventsState } from "./CdpCaptureEventState.js";
 import {
@@ -49,8 +56,9 @@ import {
 
 export const handleExecutionContextCreated = (
   state: CdpCaptureEventsState,
-  facts: CdpExecutionContextCreatedFacts,
+  params: UnknownRecord,
 ): void => {
+  const facts = readCdpExecutionContextCreated(params);
   if (facts.contextKey === null) return;
   // Every reuse replaces future authority, including missing or malformed claims.
   state.executionContextFrames.set(facts.contextKey, facts.frameClaim);
@@ -58,16 +66,17 @@ export const handleExecutionContextCreated = (
 
 export const handleExecutionContextDestroyed = (
   state: CdpCaptureEventsState,
-  identity: CdpExecutionContextIdentity,
+  params: UnknownRecord,
 ): void => {
-  const key = identity.contextKey;
+  const key = readCdpExecutionContextDestroyed(params).contextKey;
   if (key !== null) state.executionContextFrames.delete(key);
 };
 
 export const handleScriptParsed = (
   state: CdpCaptureEventsState,
-  facts: CdpScriptParsedFacts,
+  params: UnknownRecord,
 ): void => {
+  const facts = readCdpScriptParsed(params);
   const scriptId = facts.scriptId;
   const rawUrl = facts.url ?? "";
   const sanitized = allowedSanitizedUrl(rawUrl, state.allowedOrigins);
@@ -387,8 +396,9 @@ const preserveMalformedRedirectEvidence = (
 
 export const handleResponseReceived = (
   state: CdpCaptureEventsState,
-  facts: CdpEventPayload<"Network.responseReceived">,
+  params: UnknownRecord,
 ): void => {
+  const facts = readCdpResponseReceived(params);
   const requestId = facts.requestId;
   if (requestId === null) {
     state.completeness.exclude("network_requests", "invalid_protocol_value");
@@ -429,8 +439,9 @@ export const handleResponseReceived = (
 
 export const handleLoadingFinished = (
   state: CdpCaptureEventsState,
-  facts: CdpEventPayload<"Network.loadingFinished">,
+  params: UnknownRecord,
 ): void => {
+  const facts = readCdpLoadingFinished(params);
   const requestId = facts.requestId;
   if (requestId === null) return;
   if (state.malformedRedirectRequestIds.has(requestId)) return;
@@ -449,9 +460,9 @@ export const handleLoadingFinished = (
 
 export const handleConsoleAPICalled = (
   state: CdpCaptureEventsState,
-  call: CdpEventPayload<"Runtime.consoleAPICalled">,
+  params: UnknownRecord,
 ): void => {
-  const topFrame = call.topFrame;
+  const topFrame = topCallFrame(params.stackTrace);
   if (!topFrame.ok) {
     state.completeness.exclude("console_events", "invalid_protocol_value");
     return;
@@ -472,19 +483,22 @@ export const handleConsoleAPICalled = (
     );
     return;
   }
-  // A missing inventory is unknown, not empty.
-  const arguments_ = call.arguments;
+  // Malformed elements keep their position so retained siblings keep their
+  // CDP argument indices; a missing inventory is unknown, not empty.
+  const arguments_ = admitRecords(params.args)?.map((argument) =>
+    recordValue(argument),
+  );
   const argumentTypes = arguments_?.map((argument) =>
     cdpStringValue(argument?.type),
   );
-  const timestamp = call.timestamp;
+  const timestamp = numberValue(params.timestamp);
   if (
     timestamp === undefined ||
     argumentTypes === undefined ||
     argumentTypes.includes(undefined)
   )
     state.completeness.exclude("console_events", "invalid_protocol_value");
-  const type = call.type ?? "unknown";
+  const type = cdpStringValue(params.type) ?? "unknown";
   const textCapture = captureConsoleText(state, arguments_);
   // The shared retained-event budget bounds the whole console inventory, so a
   // page cannot grow the capture without limit; a refused entry stays counted
@@ -559,14 +573,15 @@ const captureConsoleText = (
 
 export const handleWebSocketFrame = (
   state: CdpCaptureEventsState,
-  frame: CdpEventPayload<"Network.webSocketFrameSent">,
+  params: UnknownRecord,
   direction: "sent" | "received",
 ): void => {
-  const requestId = frame.requestId;
+  const requestId = cdpStringValue(params.requestId);
   if (requestId === undefined) return;
   const connection = state.webSocketConnectionsById.get(requestId);
   if (connection === undefined) return;
-  const opcodeValue = frame.opcode;
+  const response = recordValue(params.response);
+  const opcodeValue = numberValue(response?.opcode);
   // RFC 6455 encodes opcodes in four bits; keep reserved values as observed data.
   const opcode =
     opcodeValue !== undefined &&
@@ -575,7 +590,7 @@ export const handleWebSocketFrame = (
     opcodeValue <= 15
       ? opcodeValue
       : null;
-  const payload = frame.payloadData;
+  const payload = cdpStringValue(response?.payloadData);
   const payloadBytes =
     opcode === null || payload === undefined
       ? null
@@ -667,9 +682,10 @@ const captureWebSocketShape = (
 
 export const handleWebSocketCreated = (
   state: CdpCaptureEventsState,
-  created: CdpEventPayload<"Network.webSocketCreated">,
+  params: UnknownRecord,
 ): void => {
-  const { requestId, url: rawUrl } = created;
+  const requestId = cdpStringValue(params.requestId);
+  const rawUrl = cdpStringValue(params.url);
   if (requestId === undefined) {
     state.completeness.exclude(
       "websocket_connections",
@@ -718,27 +734,50 @@ export const handleWebSocketCreated = (
   });
 };
 
-/**
- * Record what a root navigation means for capture: an unreadable root makes
- * the capture's document unprovable, and a navigation away from the selected
- * document must stay inside the approved origins. The target session's
- * document owner has already compared the document.
- */
-export const handleRootNavigation = (
+export const handleFrameNavigated = (
   state: CdpCaptureEventsState,
-  navigation: CdpRootNavigation,
+  params: unknown,
 ): void => {
-  if (navigation.kind === "unreadable_child") {
+  if (state.mainFrameId === undefined) return;
+  const frameFacts = cdpFrameEventFacts({
+    method: "Page.frameNavigated",
+    params,
+  });
+  const identity = selectCdpFrameIdentity(frameFacts, state.mainFrameId);
+  if (identity.identityIssue !== null || identity.parentIssue !== null) {
     state.completeness.exclude("frames", "invalid_protocol_value");
+    if (
+      identity.selection === "unknown" &&
+      identity.parentRelation === "child" &&
+      identity.identityIssue !== null
+    )
+      return;
+    state.unknownRootIdentity = true;
     return;
   }
-  if (navigation.kind === "unidentified") {
+  if (identity.selection === "other" && identity.parentRelation === "child")
+    return;
+  if (identity.selection === "unknown") {
     state.completeness.exclude("frames", "invalid_protocol_value");
     state.unknownRootIdentity = true;
     return;
   }
-  if (navigation.comparison === "same") return;
-  const rawUrl = reportedFrameUrl(navigation.frame.url);
+  if (identity.selection === "other" && !identity.isRootReplacement) {
+    state.completeness.exclude("frames", "invalid_protocol_value");
+    state.unknownRootIdentity = true;
+    return;
+  }
+  const rawUrl = cdpStringValue(frameFacts.source?.url);
+  const loaderId = frameFacts.loaderId;
+  // `frameNavigated` re-fires for a document already reported (same URL and
+  // loader). Treating that as a navigation aborted a valid capture with
+  // `target_changed`, which is a false claim that the target moved.
+  const document = `${String(identity.frameId ?? "")}\0${String(loaderId ?? "")}\0${String(rawUrl ?? "")}`;
+  if (state.committedDocument === document) return;
+  state.committedDocument = document;
+  if (identity.isRootReplacement)
+    state.mainFrameId = identity.frameId ?? undefined;
+  state.navigationDuringCapture = true;
   if (
     isHttpUrl(rawUrl) &&
     allowedSanitizedUrl(rawUrl, state.allowedOrigins) === undefined

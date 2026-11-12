@@ -1,5 +1,4 @@
 import { z } from "zod";
-import { boundedList } from "../boundedList.js";
 
 import { changedStateFiles, type TaskDraftFile } from "./appTaskDraft.js";
 import { FILE_NOTE_CODES, type FileNote } from "./appTaskDraftFileNotes.js";
@@ -33,34 +32,34 @@ export const draftNoteSchema = z.strictObject({
   message: z.string(),
   file: z
     .string()
-    .exactOptional()
+    .optional()
     .describe(
       "by_position, view_state_only, long_text, cut_view, unreadable_view, volatile_lines: the drafted file the note is about.",
     ),
   files: z
     .array(z.strictObject({ file: z.string(), role: z.string() }))
-    .exactOptional()
+    .optional()
     .describe(
       "unowned_changes: changed home paths outside the owned paths, up to 5. uncheckable_changes: dconf databases whose app keys changed. unreadable_changes: dconf databases that changed but could not be read.",
     ),
   more: z
     .int()
     .nonnegative()
-    .exactOptional()
+    .optional()
     .describe("unowned_changes: how many more changed."),
   error: z
     .string()
-    .exactOptional()
+    .optional()
     .describe("unreadable_changes: why REA could not read the dconf database."),
   elements: z
     .array(z.string())
-    .exactOptional()
+    .optional()
     .describe(
       "by_position: tags of the elements no attribute names alone, up to 5.",
     ),
   pointers: z
     .array(z.string())
-    .exactOptional()
+    .optional()
     .describe(
       "long_text: the elements whose text is too long to check whole; view_state_only: the noise checks kept. Up to 5.",
     ),
@@ -227,10 +226,8 @@ export const draftNotes = (
       message: `File identities changed or could not be compared between ${seed} and ${end}, but the captured values do not yield a draftable change. Inspect the files and write an appropriate check.`,
     });
   if (changed.length > 0) {
-    const { items: listed, omitted: more } = boundedList(
-      changed,
-      MAX_NOTED_FILES,
-    );
+    const listed = changed.slice(0, MAX_NOTED_FILES);
+    const more = changed.length - listed.length;
     notes.push({
       code: "unowned_changes",
       message: `${String(changed.length)} file(s) changed between ${seed} and ${end}, none under the paths the export owns (${homeList(facts.owned) || "none"}), so data/get serves none of them: ${listed.map(({ file, role }) => `~/${file} (${role})`).join(", ")}${more === 0 ? "" : `, and ${String(more)} more`}. If one is the app's document or data, capture again naming it with ${STATE_PATH_INPUTS}.`,

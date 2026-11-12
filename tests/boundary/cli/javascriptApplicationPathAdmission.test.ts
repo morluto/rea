@@ -1,13 +1,21 @@
-import { createCommandCli } from "../../support/cli/commandCli.js";
+import { Cli } from "incur";
 import { expect, it } from "vitest";
-import { serveInProcessCli } from "../../support/cli/serveInProcessCli.js";
 import { registerElectronCommands } from "../../../src/cli/electronCommands.js";
 import { silentLogger } from "../../../src/logger.js";
 
 const serve = async (argv: readonly string[]): Promise<unknown> => {
-  const cli = createCommandCli();
+  const cli = Cli.create("javascript-application-path-admission", {
+    sync: false,
+  });
   registerElectronCommands(cli, silentLogger, {});
-  const { stdout } = await serveInProcessCli(cli, [...argv, "--json"]);
+  let stdout = "";
+  await cli.serve([...argv, "--json"], {
+    env: {},
+    stdout: (text) => {
+      stdout += text;
+    },
+    exit: () => undefined,
+  });
   return JSON.parse(stdout);
 };
 

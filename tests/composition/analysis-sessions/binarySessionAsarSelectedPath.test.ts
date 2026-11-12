@@ -70,7 +70,9 @@ it.skipIf(process.platform === "win32")(
         expect(retargeted.error).toMatchObject({
           _tag: "ArtifactOperationError",
           reason: "integrity",
-          integrityCheck: "admitted-identity",
+          detail: expect.stringContaining(
+            "no longer resolves to its admitted source",
+          ),
         });
     } finally {
       await session.close();

@@ -1,7 +1,9 @@
 import type { Readable } from "node:stream";
 
-import type { ArtifactFormatMetadata } from "../domain/artifactFormatMetadata.js";
-import { ntfsMftMetadataSchema } from "../domain/formatMetadata/androidAndSystemMetadata.js";
+import {
+  ntfsMftMetadataSchema,
+  type ArtifactFormatMetadata,
+} from "../domain/artifactFormatMetadata.js";
 import type { RegionDecodeFailure } from "../domain/firmware/regionDecoder.js";
 import {
   createMftDecoder,
@@ -9,16 +11,18 @@ import {
 } from "../domain/windows/ntfsMft.js";
 import {
   ArtifactReaderFailure,
-  malformedArtifact,
   type ArtifactEntry,
+  type ArtifactReader,
   type ArtifactReaderTraversal,
-} from "../resources/index.js";
+  type ArtifactTraversalOptions,
+} from "./ArtifactReader.js";
+import { ArtifactResourceScope } from "./ArtifactResourceScope.js";
 import {
-  PositionalArtifactReader,
-  type PositionalArtifactEntries,
-} from "./PositionalArtifactReader.js";
+  artifactReadCancelledBy,
+  assertArtifactReadActive,
+} from "./ArtifactFileOperation.js";
+import { ArtifactFileSource } from "./ArtifactFileSource.js";
 import { readFileHandleChunks } from "../filesystem/readFileHandleChunks.js";
-import { readFileHandleRange } from "../filesystem/readFileHandleRange.js";
 import type { StableRegularFileDescriptor } from "../filesystem/RegularFile.js";
 
 /**
@@ -26,41 +30,110 @@ import type { StableRegularFileDescriptor } from "../filesystem/RegularFile.js";
  * volume, not members inside the stream, so header facts are attached to
  * the root occurrence.
  */
-export class NtfsMftArtifactReader extends PositionalArtifactReader<ArtifactFormatMetadata> {
-  override readonly format = "ntfs-mft" as const;
+export class NtfsMftArtifactReader implements ArtifactReader {
+  readonly format = "ntfs-mft" as const;
+  readonly #scope = new ArtifactResourceScope();
+  readonly #source: ArtifactFileSource;
+  #prepared:
+    | { signal: AbortSignal | undefined; promise: Promise<void> }
+    | undefined;
+  #metadata: ArtifactFormatMetadata | undefined;
+  #limitations: readonly string[] = [];
+  #closing = false;
 
   constructor(path: string, admitted?: StableRegularFileDescriptor) {
-    super(path, "$MFT stream", admitted);
+    this.#source = new ArtifactFileSource(path, "$MFT stream", admitted);
   }
 
   formatMetadata(): ArtifactFormatMetadata | undefined {
-    const metadata = this.preparedFormatMetadata;
-    return metadata === undefined ? undefined : structuredClone(metadata);
+    return this.#metadata === undefined
+      ? undefined
+      : structuredClone(this.#metadata);
   }
 
-  override async open(
-    entry: ArtifactEntry,
-    _signal?: AbortSignal,
-  ): Promise<Readable> {
-    throw new ArtifactReaderFailure(
-      "unavailable",
-      `$MFT stream declares no member to open for ${entry.path}`,
-    );
-  }
-
-  protected override async prepareEntries(
+  async prepareContainer(
+    expectedSha256: string,
     signal?: AbortSignal,
-  ): Promise<PositionalArtifactEntries<ArtifactFormatMetadata>> {
+  ): Promise<void> {
+    await this.#scope.run(async () => {
+      this.#assertOpen(signal);
+      await this.#source.bindSha256(expectedSha256, signal);
+    });
+  }
+
+  async *entries(
+    signal?: AbortSignal,
+    options?: ArtifactTraversalOptions,
+  ): AsyncIterable<ArtifactEntry> {
+    await this.#scope.run(async () => {
+      this.#assertOpen(signal);
+      for (;;) {
+        const pending = (this.#prepared ??= {
+          signal,
+          promise: this.#prepare(signal),
+        });
+        try {
+          await pending.promise;
+          break;
+        } catch (cause: unknown) {
+          if (this.#prepared === pending) this.#prepared = undefined;
+          if (
+            pending.signal !== signal &&
+            signal?.aborted !== true &&
+            artifactReadCancelledBy(cause, pending.signal)
+          ) {
+            this.#assertOpen(signal);
+            continue;
+          }
+          throw cause;
+        }
+      }
+      this.#assertOpen(signal);
+      await this.#source.read(signal);
+    });
+    // An MFT declares no members, so the root occurrence is the whole
+    // inventory; the coverage callback reports what its parse did not establish.
+    options?.onCoverage?.(coverageOf(this.#limitations));
+  }
+
+  async open(entry: ArtifactEntry, _signal?: AbortSignal): Promise<Readable> {
+    return this.#scope.run(async () => {
+      throw new ArtifactReaderFailure(
+        "unavailable",
+        `$MFT stream declares no member to open for ${entry.path}`,
+      );
+    });
+  }
+
+  async close(): Promise<void> {
+    this.#closing = true;
+    await this.#scope.close();
+    await this.#source.close();
+    this.#metadata = undefined;
+  }
+
+  provenance(): readonly [] {
+    return [];
+  }
+
+  #assertOpen(signal?: AbortSignal): void {
+    assertArtifactReadActive(signal);
+    if (this.#closing)
+      throw new ArtifactReaderFailure(
+        "unavailable",
+        "$MFT stream reader is closed",
+      );
+  }
+
+  async #prepare(signal?: AbortSignal): Promise<void> {
     const image = await this.#decode(signal);
-    return {
-      entries: [],
-      coverage: coverageOf(image.limitations),
-      formatMetadata: ntfsMftMetadataSchema.parse(image.metadata),
-    };
+    await this.#source.read(signal);
+    this.#metadata = ntfsMftMetadataSchema.parse(image.metadata);
+    this.#limitations = image.limitations;
   }
 
   async #decode(signal?: AbortSignal): Promise<MftInventory> {
-    const { handle, initial } = await this.verifyCarrier(signal);
+    const { handle, initial } = await this.#source.read(signal);
     const decoder = createMftDecoder(initial.size);
     if (!decoder.ok) throw this.#failure(decoder.error);
     if (initial.size > 0)
@@ -72,35 +145,19 @@ export class NtfsMftArtifactReader extends PositionalArtifactReader<ArtifactForm
             cause: reason,
           }),
       }) as AsyncIterable<Buffer>) {
-        this.assertOpen(signal);
+        this.#assertOpen(signal);
         const written = decoder.value.write(chunk);
-        if (!written.ok) throw await this.#stableFailure(written.error, signal);
+        if (!written.ok) throw this.#failure(written.error);
       }
-    const image = await decoder.value.finish((offset, length) =>
-      readFileHandleRange(handle, offset, length, () =>
-        this.assertOpen(signal),
-      ),
-    );
-    if (!image.ok) throw await this.#stableFailure(image.error, signal);
+    const image = decoder.value.finish();
+    if (!image.ok) throw this.#failure(image.error);
     return image.value;
   }
 
-  /**
-   * A decoder failure blames the bytes only once the carrier is shown to be
-   * unchanged; a carrier that shrank or changed reports that instead.
-   */
-  async #stableFailure(
-    failure: RegionDecodeFailure,
-    signal: AbortSignal | undefined,
-  ): Promise<ArtifactReaderFailure> {
-    await this.verifyCarrier(signal);
-    return this.#failure(failure);
-  }
-
   #failure(failure: RegionDecodeFailure): ArtifactReaderFailure {
-    return failure.kind === "malformed"
-      ? malformedArtifact(
-          "ntfs-mft",
+    return failure.kind === "format"
+      ? new ArtifactReaderFailure(
+          "format",
           `$MFT stream is malformed: ${failure.message}`,
         )
       : new ArtifactReaderFailure(

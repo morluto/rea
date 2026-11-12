@@ -1,8 +1,4 @@
-import { systemCodeFromError } from "../kernel/reportedSystemCode.js";
 import type { ProcessInspectionFailure } from "../process/ProcessInspectionCleanup.js";
-import { HOST_PLATFORM } from "../platform/HostPlatform.js";
-import { launcherFailureOf } from "../process/launchFailure.js";
-import { classifyLaunchFailure } from "../process/classifyProviderOutcome.js";
 import { GhidraAdmissionError } from "./GhidraAdmissionError.js";
 import {
   retainOwnedCommandCleanup,
@@ -13,26 +9,23 @@ import {
 import { analysisClientFailureForOperation } from "../providers/AnalysisClientFailure.js";
 import { randomUUID } from "node:crypto";
 import { AnalysisError } from "../domain/analysisErrorBase.js";
-import { cancelledBy, carriedReason } from "../domain/analysisErrorCore.js";
+import { AnalysisCancelledError } from "../domain/analysisErrorCore.js";
 import { ProviderAdapterError } from "../domain/providerAdapterError.js";
-import { ownershipPreparationError } from "../providers/ownedProcessAvailability.js";
-import { analysisErrorWithCleanupDependencies } from "../domain/analysisErrorCleanup.js";
+import { analysisErrorWithCleanupFailure } from "../domain/analysisErrorCleanup.js";
 import { jsonValueSchema } from "../domain/jsonValue.js";
-import type { RetainedResourceScope } from "../ports/AnalysisProvider.js";
+import type { RetainedResourceScope } from "../application/AnalysisProvider.js";
 import { DarwinProcessOwnershipInspectionError } from "../process/DarwinProcessRunTokenReader.js";
 import {
   OwnedCommandFailure,
-  preparationHostCapacityFailure,
   runOwnedCommand,
   prepareOwnedCommand,
 } from "../process/OwnedCommand.js";
 import type { ProviderProcessSnapshot } from "../process/ProviderProcess.js";
-import { utf8HeadExcerpt } from "../domain/utf8HeadExcerpt.js";
-import { isExecutableFileSync } from "../filesystem/regularFileProbe.js";
+import { boundedUtf8Text } from "../process/boundedUtf8Text.js";
+import { constants, accessSync, statSync } from "node:fs";
 import { posix, win32 } from "node:path";
 import { err, ok, type Result } from "../domain/result.js";
 import type { AnalysisCapturedOutput } from "../domain/analysisErrorBase.js";
-import { errorMessage } from "../kernel/errorMessage.js";
 
 /**
  * Bound the Java version probe so a chatty or hostile JVM cannot force an
@@ -94,11 +87,11 @@ const JAVA_DIAGNOSTIC_STREAM_BYTES = 8192;
 const capturedProbeOutput = (
   observed: ProviderProcessSnapshot,
 ): AnalysisCapturedOutput => {
-  const stdout = utf8HeadExcerpt(
+  const stdout = boundedUtf8Text(
     observed.stdout.text,
     JAVA_DIAGNOSTIC_STREAM_BYTES,
   );
-  const stderr = utf8HeadExcerpt(
+  const stderr = boundedUtf8Text(
     observed.stderr.text,
     JAVA_DIAGNOSTIC_STREAM_BYTES,
   );
@@ -117,6 +110,14 @@ const capturedProbeOutput = (
   };
 };
 
+const executablePath = (path: string): boolean => {
+  try {
+    accessSync(path, constants.X_OK);
+    return statSync(path).isFile();
+  } catch {
+    return false;
+  }
+};
 export interface GhidraJavaProbeOptions {
   readonly resourceOwner: RetainedResourceScope;
   readonly signal?: AbortSignal;
@@ -234,20 +235,17 @@ const observeGhidraJava = async (
     ) {
       primary =
         inspectionCancellation ??
-        cancelledBy(
-          "ghidra:java",
-          carriedReason(commandFailure.cancellation.reason),
-          {
-            ...(output === undefined ? {} : { capturedOutput: output }),
-            ...(interpreted?.ok === true
-              ? {
-                  diagnostics: {
-                    java_observation: jsonValueSchema.parse(interpreted.value),
-                  },
-                }
-              : {}),
-          },
-        );
+        new AnalysisCancelledError("ghidra:java", {
+          cause: commandFailure.cancellation.reason,
+          ...(output === undefined ? {} : { capturedOutput: output }),
+          ...(interpreted?.ok === true
+            ? {
+                diagnostics: {
+                  java_observation: jsonValueSchema.parse(interpreted.value),
+                },
+              }
+            : {}),
+        });
     } else if (inspectionCancellation !== undefined) {
       primary = inspectionCancellation;
     } else if (
@@ -267,47 +265,37 @@ const observeGhidraJava = async (
       });
     } else if (
       preparation !== undefined &&
-      commandFailure?.reason !== "timeout" &&
-      preparationHostCapacityFailure(cause) === undefined
+      commandFailure?.reason !== "timeout"
     ) {
-      primary = ownershipPreparationError(
-        "ghidra",
-        "ghidra:java",
+      primary = new ProviderAdapterError("ghidra", "ghidra:java", {
         cause,
-        output,
-      );
+        ...(output === undefined ? {} : { capturedOutput: output }),
+        diagnostics: {
+          stage: "ownership_preparation",
+          ...(!(preparation instanceof DarwinProcessOwnershipInspectionError) ||
+          preparation.compilerOutcome === undefined
+            ? {}
+            : {
+                compiler_outcome: jsonValueSchema.parse(
+                  preparation.compilerOutcome,
+                ),
+              }),
+        },
+      });
     } else if (cause instanceof AnalysisError) {
       primary = cause;
     }
-    const launch =
-      preparationHostCapacityFailure(cause) ??
-      launcherFailureOf(commandFailure?.processError ?? cause);
-    if (
-      primary === undefined &&
-      (launch?.kind === "host-exhausted" || launch?.kind === "argument-list")
-    )
-      // The host, not the selected Java runtime, refused this launch.
-      primary = classifyLaunchFailure(launch, {
-        providerId: "ghidra",
-        operation: "ghidra:java",
-        fixedArguments: true,
-        command,
-        details: { cause, diagnostics: { java_executable: command } },
-      });
     if (primary === undefined) {
       const code =
         commandFailure?.reason === "timeout"
           ? "ETIMEDOUT"
           : commandFailure?.reason === "output-limit"
             ? "ENOBUFS"
-            : systemCodeFromError(commandFailure?.processError ?? cause);
+            : systemCode(commandFailure?.processError ?? cause);
       const failed: GhidraJavaProbeFailure = {
         _tag: "GhidraJavaProbeFailure",
-        code:
-          launch?.kind === "missing"
-            ? "runtime_missing"
-            : "runtime_unavailable",
-        detail: `${command}: ${errorMessage(cause)}`,
+        code: code === "ENOENT" ? "runtime_missing" : "runtime_unavailable",
+        detail: `${command}: ${cause instanceof Error ? cause.message : String(cause)}`,
         ...(code === undefined ? {} : { processErrorCode: code }),
         ...(output === undefined ? {} : { output }),
       };
@@ -323,21 +311,25 @@ const observeGhidraJava = async (
       primary = probeFailureError(failed, cause);
     }
     for (const cleanup of cleanups)
-      primary = analysisErrorWithCleanupDependencies(
+      primary = analysisErrorWithCleanupFailure(
         primary,
         cleanup,
         "ghidra:java",
-      );
+      ).bindCleanupDependencies([primary, cleanup]);
     return err(
       bindProcessInspectionCancellations(cause, primary, "ghidra:java"),
     );
   }
 };
 
+const systemCode = (cause: unknown): string | undefined =>
+  cause instanceof Error && "code" in cause && typeof cause.code === "string"
+    ? cause.code
+    : undefined;
 const probeFailureError = (
   failure: GhidraJavaProbeFailure,
   cause: unknown,
-): ProviderAdapterError => {
+): AnalysisError => {
   const { output, ...facts } = failure;
   return new ProviderAdapterError("ghidra", "ghidra:java", {
     cause,
@@ -396,11 +388,11 @@ export const parseGhidraJavaOutput = (
     ...(reportedBits === null || bits !== null
       ? {}
       : { unparsedBits: reportedBits }),
-    runtime: isExecutableFileSync(
-      (HOST_PLATFORM.platform === "win32" ? win32 : posix).join(
+    runtime: executablePath(
+      (process.platform === "win32" ? win32 : posix).join(
         home,
         "bin",
-        HOST_PLATFORM.platform === "win32" ? "javac.exe" : "javac",
+        process.platform === "win32" ? "javac.exe" : "javac",
       ),
     )
       ? "jdk"

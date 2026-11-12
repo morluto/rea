@@ -3,12 +3,8 @@ import { analysisErrorWithCancellation } from "../../domain/analysisErrorCancell
 import {
   AnalysisCleanupLease,
   AnalysisCleanupLeaseGroup,
-} from "../../resources/index.js";
-import {
-  AnalysisCancelledError,
-  cancelledBy,
-  carriedReason,
-} from "../../domain/analysisErrorCore.js";
+} from "../../artifacts/AnalysisCleanupLease.js";
+import { AnalysisCancelledError } from "../../domain/analysisErrorCore.js";
 import {
   ProcessOwnershipIdentityBatchFailure,
   isProcessOwnershipInspectionCancellation,
@@ -25,7 +21,6 @@ import {
   primaryAnalysisError,
   type AnalysisErrorOptions,
 } from "../../domain/analysisErrorBase.js";
-import { analysisErrorWithCleanupDependencies } from "../../domain/analysisErrorCleanup.js";
 import type {
   PartialProcessCaptureObservation,
   ProcessCaptureCleanupReport,
@@ -67,7 +62,7 @@ export class ProcessCaptureError extends AnalysisError {
     this.reason =
       options?.reason ??
       (options?.userCategory === "cancelled" ? "cancelled" : "capture_failed");
-    if (this.reason === "cleanup_incomplete") this.markCleanupIncomplete(true);
+    this.cleanupIncomplete ||= this.reason === "cleanup_incomplete";
     this.executionFailure = options?.executionFailure ?? message;
     this.partialObservation = options?.partialObservation;
     this.cleanupReport = options?.cleanupReport;
@@ -122,51 +117,6 @@ export class ProcessCaptureError extends AnalysisError {
     return finalized;
   }
 }
-
-/**
- * One `retryCleanup` promise rejects with one error, so overlapping closes
- * observe that same instance. A close's completed facts have to live on a
- * follower: writing them onto the shared error makes every close report them.
- * The follower stays incomplete while this error's cleanup does.
- */
-export const processCaptureFailureForClose = (
-  error: AnalysisError,
-): AnalysisError => {
-  if (!(error instanceof ProcessCaptureError)) return error;
-  const reported = new ProcessCaptureError(error.message, {
-    cleanupPrimary: error,
-    ...(error.cause === undefined ? {} : { cause: error.cause }),
-    ...(error.userMessage === undefined
-      ? {}
-      : { userMessage: error.userMessage }),
-    ...(error.userCategory === undefined
-      ? {}
-      : { userCategory: error.userCategory }),
-    reason: error.reason,
-    ...(error.executionFailure === undefined
-      ? {}
-      : { executionFailure: error.executionFailure }),
-    ...(error.cleanup === undefined ? {} : { cleanup: error.cleanup }),
-    ...(error.cleanupReport === undefined
-      ? {}
-      : { cleanupReport: error.cleanupReport }),
-    ...(error.partialObservation === undefined
-      ? {}
-      : { partialObservation: error.partialObservation }),
-    ...(error.capturedOutput === undefined
-      ? {}
-      : { capturedOutput: error.capturedOutput }),
-    ...(error.retryable ? { retryable: true } : {}),
-  });
-  // The follower completes when this cleanup does. It is not either source,
-  // so composition records that dependency on the follower.
-  return analysisErrorWithCleanupDependencies(
-    error,
-    error,
-    "close_binary",
-    () => reported,
-  );
-};
 
 /** Return one non-recursive, domain-neutral summary of an execution failure. */
 export const describeProcessCaptureExecutionFailure = (
@@ -250,7 +200,9 @@ export class ProcessCaptureInspectionFailure extends ProcessCaptureError {
         ...(darwin?.capturedOutput === undefined
           ? {}
           : { capturedOutput: darwin.capturedOutput }),
-        ...(darwin?.compilerTimedOut === true ? { retryable: true } : {}),
+        ...(darwin?.compilerOutcome?.outcome === "timed_out"
+          ? { retryable: true }
+          : {}),
         ...(inspectionFailure instanceof ProcessOwnershipIdentityBatchFailure
           ? {
               diagnostics: {
@@ -288,7 +240,7 @@ export class ProcessCaptureInspectionFailure extends ProcessCaptureError {
     if (cancellation === undefined)
       for (const fact of processInspectionCancellations(inspectionFailure))
         this.retainSecondaryFailure(
-          cancelledBy("capture_process", carriedReason(fact.reason)),
+          new AnalysisCancelledError("capture_process", { cause: fact.reason }),
         );
   }
 }
@@ -367,7 +319,9 @@ export const retainCaptureInspectionCancellations = (
   if (inspection.reason === "cancelled" && primary !== inspection)
     analysisErrorWithCancellation(
       primary,
-      cancelledBy("capture_process", carriedReason(inspection.cause)),
+      new AnalysisCancelledError("capture_process", {
+        cause: inspection.cause,
+      }),
     );
   for (const secondary of inspection.secondaryFailures)
     if (secondary instanceof AnalysisCancelledError)

@@ -3,7 +3,6 @@ import {
   absoluteLocalPathStringSchema,
   localPathStringSchema,
 } from "../localPath.js";
-import { knownCoverageStatusSchema } from "../coverage.js";
 import { androidManifestComponentsSchema } from "./androidManifestComponents.js";
 import {
   androidViewRequestSchema,
@@ -16,8 +15,6 @@ import {
   androidJniReportSchema,
 } from "./androidJniBindings.js";
 import { androidJniViewRequestSchema } from "./androidJniQuery.js";
-import { androidReferencesViewSchema } from "./androidReferencesQuery.js";
-import { androidClassViewRequestSchema } from "./androidClassQuery.js";
 
 const target = {
   path: localPathStringSchema.describe(
@@ -36,12 +33,6 @@ const mappingPath = {
     ),
 };
 
-/**
- * Default page of class-name matches: an empty query lists every class, and
- * a large APK has tens of thousands.
- */
-export const ANDROID_CLASS_SEARCH_PAGE = 256;
-
 /** Caller intent for static Android inspection, independent of its engine. */
 export const androidInputSchemas = {
   inspect_android_package: z.strictObject(target),
@@ -51,18 +42,6 @@ export const androidInputSchemas = {
     query: z
       .string()
       .describe("Case-sensitive class-name substring; empty lists all classes"),
-    limit: z
-      .int()
-      .positive()
-      .default(ANDROID_CLASS_SEARCH_PAGE)
-      .describe(
-        `Maximum number of matching class names to return (default ${String(ANDROID_CLASS_SEARCH_PAGE)}); next_offset starts the next page`,
-      ),
-    offset: z
-      .int()
-      .nonnegative()
-      .optional()
-      .describe("Zero-based starting match index; defaults to 0"),
   }),
   inspect_android_class: z.strictObject({ ...classTarget, ...mappingPath }),
   inspect_android_method: z.strictObject({
@@ -110,25 +89,13 @@ export const androidPackageInspectionInputSchema =
 
 /** Delivery is an adapter/application choice, never a provider analysis option. */
 export const androidSymbolInspectionInputSchemas = {
-  inspect_android_class: androidInputSchemas.inspect_android_class
-    .extend({
-      detail: z.enum(["complete", "summary"]).optional(),
-      view: androidClassViewRequestSchema.optional(),
-    })
-    .superRefine(validateAndroidPackageDelivery),
+  inspect_android_class: androidInputSchemas.inspect_android_class.extend({
+    detail: z.enum(["complete", "summary"]).optional(),
+  }),
   inspect_android_method: androidInputSchemas.inspect_android_method.extend({
     detail: z.enum(["complete", "summary"]).optional(),
   }),
 } as const;
-
-/** Reference delivery and its view never reach the engine. */
-export const androidReferencesInspectionInputSchema =
-  androidInputSchemas.trace_android_references
-    .extend({
-      detail: z.enum(["complete", "summary"]).optional(),
-      view: androidReferencesViewSchema.optional(),
-    })
-    .superRefine(validateAndroidPackageDelivery);
 
 /** JNI selection changes analysis; delivery only selects retained views. */
 export const androidJniInspectionInputSchema =
@@ -178,7 +145,7 @@ export const androidRequestSchema = z.discriminatedUnion("operation", [
 ]);
 
 const textCoverage = z.strictObject({
-  status: knownCoverageStatusSchema,
+  status: z.enum(["complete", "partial"]),
   text: z.string(),
   reported_total_bytes: z.int().nonnegative().nullable(),
 });
@@ -255,14 +222,6 @@ const engine = z.strictObject({
 const common = { engine };
 
 /** Portable observations with explicit decompiler and identity limitations. */
-const methodInspectionIdentity = {
-  ...common,
-  class_name: z.string(),
-  method,
-  overload_count: z.int().positive(),
-  mapping: androidMappingReportSchema.exactOptional(),
-};
-
 export const androidResultSchemas = {
   inspect_android_jni_bindings: androidJniReportSchema.extend(common),
   inspect_android_package: z.strictObject({
@@ -274,7 +233,15 @@ export const androidResultSchemas = {
     target_sdk: z.string().nullable(),
     permissions: z.array(z.string()),
     manifest: textCoverage,
-    components: androidManifestComponentsSchema,
+    // Evidence retained before the component projection existed re-parses
+    // with an explicit unavailable inventory; current results always carry it.
+    components: androidManifestComponentsSchema.default(() => ({
+      status: "unavailable" as const,
+      items: [],
+      limitations: [
+        "This Evidence predates the manifest component projection; run inspect_android_package again to obtain it.",
+      ],
+    })),
     class_count: z.int().nonnegative(),
     resource_count: z.int().nonnegative(),
     signature_verification: z.literal("not_performed"),
@@ -284,20 +251,13 @@ export const androidResultSchemas = {
     query: z.string(),
     total_classes: z.int().nonnegative(),
     matches: z.array(z.string()),
-    next_offset: z
-      .int()
-      .nonnegative()
-      .nullable()
-      .describe(
-        "Offset of the next page of matches; null when no match follows this page",
-      ),
     duplicate_names: z.array(
       z.strictObject({
         name: z.string(),
         occurrences: z.int().min(2),
       }),
     ),
-    coverage: knownCoverageStatusSchema,
+    coverage: z.literal("complete"),
   }),
   inspect_android_class: z.strictObject({
     ...common,
@@ -314,28 +274,22 @@ export const androidResultSchemas = {
     inner_classes: z.array(z.string()),
     mapping: androidMappingReportSchema.exactOptional(),
   }),
-  inspect_android_method: z.union([
-    z.strictObject({
-      ...methodInspectionIdentity,
-      representation: z.enum(["java", "smali"]),
-      body_status: z.enum(["available", "not_available"]),
-      fell_back: z.boolean(),
-      markers: z.array(z.string()),
-      source: textCoverage,
-    }),
-    z.strictObject({
-      ...methodInspectionIdentity,
-      representation: z.null(),
-      body_status: z.literal("not_available"),
-      body_unavailable_reason: z.string().min(1),
-      fell_back: z.literal(false),
-      markers: z.array(z.string()),
-      source: z.null(),
-    }),
-  ]),
+  inspect_android_method: z.strictObject({
+    ...common,
+    class_name: z.string(),
+    method: method,
+    overload_count: z.int().positive(),
+    representation: z.enum(["java", "smali"]),
+    body_status: z.enum(["available", "not_available"]),
+    fell_back: z.boolean(),
+    markers: z.array(z.string()),
+    source: textCoverage,
+    mapping: androidMappingReportSchema.exactOptional(),
+  }),
   trace_android_references: z.strictObject({
     ...common,
-    target_definition: z.enum(["defined", "external"]),
+    /** Older retained Evidence omits this fact; omission does not mean external. */
+    target_definition: z.enum(["defined", "external"]).exactOptional(),
     /** External results inventory directly encoded invokes, not reflection or dispatch. */
     reference_scope: z.literal("direct_dex_invokes").exactOptional(),
     class_name: z.string(),
@@ -344,13 +298,16 @@ export const androidResultSchemas = {
     reported_signature: z.string().nullable(),
     dex_descriptor: dexDescriptorSchema.nullable(),
     total: z.int().nonnegative(),
-    /** Position coverage is separate from the complete using-node inventory. */
-    direct_invokes_coverage: z.strictObject({
-      complete_using_nodes: z.int().nonnegative(),
-      partial_using_nodes: z.int().nonnegative(),
-      unknown_using_nodes: z.int().nonnegative(),
-      recorded_sites: z.int().nonnegative(),
-    }),
+    /** Position coverage is separate from the complete using-node inventory.
+     * Historical Evidence may omit this aggregate; omission is unexamined. */
+    direct_invokes_coverage: z
+      .strictObject({
+        complete_using_nodes: z.int().nonnegative(),
+        partial_using_nodes: z.int().nonnegative(),
+        unknown_using_nodes: z.int().nonnegative(),
+        recorded_sites: z.int().nonnegative(),
+      })
+      .exactOptional(),
     references: z.array(
       z.strictObject({
         kind: z.string(),

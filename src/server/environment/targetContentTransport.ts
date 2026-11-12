@@ -4,11 +4,10 @@ import {
   isJSONRPCRequest,
   isJSONRPCResultResponse,
   type JSONRPCMessage,
-  type MessageExtraInfo,
+  type Transport,
   type TransportSendOptions,
 } from "@modelcontextprotocol/server";
 
-import { ForwardingTransport } from "../ForwardingTransport.js";
 import {
   carriesTargetContentMarker,
   TARGET_CONTENT_RESULT_META,
@@ -20,51 +19,69 @@ const requestId = (value: unknown): RequestId | undefined =>
   typeof value === "string" || typeof value === "number" ? value : undefined;
 
 /** Marks every tools/call result as target content, including errors the SDK builds before a replay callback runs. */
-export class TargetContentTransport extends ForwardingTransport {
-  readonly #calls = new Map<RequestId, number>();
+export class TargetContentTransport implements Transport {
+  onclose: Transport["onclose"];
+  onerror: Transport["onerror"];
+  onmessage: Transport["onmessage"];
+  readonly hasPerRequestStream?: boolean;
+  readonly #calls = new Set<RequestId>();
 
-  protected override receive(
-    message: JSONRPCMessage,
-    extra?: MessageExtraInfo,
-  ): void {
-    if (isJSONRPCRequest(message) && message.method === "tools/call")
-      this.#calls.set(message.id, (this.#calls.get(message.id) ?? 0) + 1);
-    // The SDK sends no reply after a cancellation, so release one reference here.
-    if (
-      isJSONRPCNotification(message) &&
-      message.method === "notifications/cancelled"
-    ) {
-      const id = requestId(message.params?.["requestId"]);
-      if (id !== undefined) this.#releaseCall(id);
-    }
-    super.receive(message, extra);
+  constructor(private readonly transport: Transport) {
+    if (transport.hasPerRequestStream !== undefined)
+      this.hasPerRequestStream = transport.hasPerRequestStream;
+    transport.onmessage = (message, extra) => {
+      if (isJSONRPCRequest(message) && message.method === "tools/call")
+        this.#calls.add(message.id);
+      // The SDK sends no reply after a cancellation, so release the id here.
+      if (
+        isJSONRPCNotification(message) &&
+        message.method === "notifications/cancelled"
+      ) {
+        const id = requestId(message.params?.["requestId"]);
+        if (id !== undefined) this.#calls.delete(id);
+      }
+      this.onmessage?.(message, extra);
+    };
+    transport.onerror = (error) => this.onerror?.(error);
+    transport.onclose = () => {
+      this.#calls.clear();
+      this.onclose?.();
+    };
   }
 
-  protected override closed(): void {
-    this.#calls.clear();
-    super.closed();
+  get sessionId(): string | undefined {
+    return this.transport.sessionId;
+  }
+  set sessionId(value: string | undefined) {
+    this.transport.sessionId = value;
   }
 
-  override send(
-    message: JSONRPCMessage,
-    options?: TransportSendOptions,
-  ): Promise<void> {
-    const id =
-      "id" in message &&
-      (isJSONRPCResultResponse(message) || !isJSONRPCRequest(message))
-        ? requestId(message.id)
-        : undefined;
-    const call =
-      id !== undefined && !isJSONRPCNotification(message)
-        ? this.#releaseCall(id)
-        : false;
+  start(): Promise<void> {
+    return this.transport.start();
+  }
+
+  close(): Promise<void> {
+    return this.transport.close();
+  }
+
+  setProtocolVersion(version: string): void {
+    this.transport.setProtocolVersion?.(version);
+  }
+
+  setSupportedProtocolVersions(versions: string[]): void {
+    this.transport.setSupportedProtocolVersions?.(versions);
+  }
+
+  send(message: JSONRPCMessage, options?: TransportSendOptions): Promise<void> {
+    const id = "id" in message ? requestId(message.id) : undefined;
+    const call = id !== undefined && this.#calls.delete(id);
     if (
       call &&
       isJSONRPCResultResponse(message) &&
       isCallToolResult(message.result) &&
       !carriesTargetContentMarker(message.result)
     )
-      return super.send(
+      return this.transport.send(
         {
           ...message,
           result: {
@@ -74,14 +91,6 @@ export class TargetContentTransport extends ForwardingTransport {
         },
         options,
       );
-    return super.send(message, options);
-  }
-
-  #releaseCall(id: RequestId): boolean {
-    const count = this.#calls.get(id);
-    if (count === undefined) return false;
-    if (count <= 1) this.#calls.delete(id);
-    else this.#calls.set(id, count - 1);
-    return true;
+    return this.transport.send(message, options);
   }
 }

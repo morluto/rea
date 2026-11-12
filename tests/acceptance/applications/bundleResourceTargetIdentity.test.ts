@@ -1,4 +1,3 @@
-import { fileIdentity } from "../../fixtures/evidenceSubject.js";
 import { createHash } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -50,7 +49,7 @@ cliTest.for([
     const before = await call(operation, parameters);
     expect(before.isError).not.toBe(true);
     const initial = parseEvidence(before.structuredContent);
-    expect(fileIdentity(initial.subject).sha256).toBe(
+    expect(initial.subject?.digest.sha256).toBe(
       createHash("sha256").update(original).digest("hex"),
     );
 
@@ -60,40 +59,32 @@ cliTest.for([
     const changedNib = nib.replaceAll("UIViewController", "ChangedController");
     expect(changedNib).not.toBe(nib);
     await writeFile(nibPath, changedNib);
-    const changedPlist =
-      "<plist><dict><key>CFBundleExecutable</key><string>Probe</string><key>Marker</key><string>ChangedController</string></dict></plist>";
     if (operation === "inspect_plist")
-      await writeFile(join(contents, "Info.plist"), changedPlist);
+      await writeFile(
+        join(contents, "Info.plist"),
+        "<plist><dict><key>CFBundleExecutable</key><string>Probe</string><key>Marker</key><string>ChangedController</string></dict></plist>",
+      );
     const stale = await call(operation, parameters);
-    // The open session keeps the admitted digest, so repeating this request
-    // cannot observe the replacement. Reopening is what acquires it.
-    const staleError = parseMcpToolError(stale).error;
-    expect(staleError).toMatchObject({
-      code: "artifact_operation_failed",
+    expect(parseMcpToolError(stale).error).toMatchObject({
+      code:
+        operation === "inspect_plist"
+          ? "artifact_changed"
+          : "artifact_operation_failed",
       category: "integrity_mismatch",
-      retryable: false,
-      details: {
-        reason: "integrity",
-        integrity_check: "admitted-identity",
-      },
     });
-    expect(staleError.retry).toBeUndefined();
 
     expect((await call("open_binary", { path: app })).isError).not.toBe(true);
     const after = await call(operation, parameters);
     expect(after.isError).not.toBe(true);
     const refreshed = parseEvidence(after.structuredContent);
-    expect(fileIdentity(refreshed.subject).sha256).toBe(
+    expect(refreshed.subject?.digest.sha256).toBe(
       createHash("sha256").update(changed).digest("hex"),
     );
     const nibHash = createHash("sha256").update(changedNib).digest("hex");
-    if (operation === "inspect_plist") {
-      const inspected = inspectPlistSchema.parse(refreshed.normalized_result);
-      expect(inspected.value).toMatchObject({ Marker: "ChangedController" });
-      expect(inspected.source_sha256).toBe(
-        createHash("sha256").update(changedPlist).digest("hex"),
-      );
-    }
+    if (operation === "inspect_plist")
+      expect(
+        inspectPlistSchema.parse(refreshed.normalized_result).value,
+      ).toMatchObject({ Marker: "ChangedController" });
     if (operation === "decode_interface_builder") {
       const report = interfaceBuilderAnalysisSchema.parse(
         refreshed.normalized_result,

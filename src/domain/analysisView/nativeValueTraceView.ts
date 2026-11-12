@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { nativeValueTraceSchema } from "../native/nativeValueTrace.js";
-import { ok } from "../result.js";
+import { err, ok } from "../result.js";
 import type { AnalysisViewParent } from "./analysisViewParent.js";
 import { createAnalysisViewResultReader } from "./analysisViewParent.js";
 import {
@@ -8,9 +8,8 @@ import {
   type AdmittedView,
   type SummaryAnalysisView,
 } from "./analysisViewShape.js";
-import { invalidAnalysisView } from "./analysisViewErrors.js";
+import { analysisViewInputError } from "./analysisViewErrors.js";
 import {
-  boundedViewLimitations,
   boundedViewMessages,
   completeWithinViewCoverage,
 } from "./analysisViewCoverage.js";
@@ -41,8 +40,15 @@ export const projectNativeValueTraceView = (
   view: AdmittedView,
 ) => {
   if (view.kind !== "summary")
-    return invalidAnalysisView(
-      "Native value trace Evidence supports the summary view; retrieve parent Evidence for graph nodes and edges.",
+    return err(
+      analysisViewInputError([
+        {
+          path: ["view"],
+          reason: "invalid_value",
+          message:
+            "Native value trace Evidence supports the summary view; retrieve parent Evidence for graph nodes and edges.",
+        },
+      ]),
     );
   assertOwnedView<SummaryAnalysisView>(view, "summary");
   const parsed = readTrace(parent);
@@ -71,8 +77,12 @@ export const projectNativeValueTraceView = (
       truncated: trace.truncated,
       limitation_count: trace.limitations.length,
     },
-    coverage: completeWithinViewCoverage(1),
-    limitations: boundedViewLimitations(parent, trace.limitations),
+    coverage: completeWithinViewCoverage(1, 1),
+    limitations: boundedViewMessages(
+      [...parent.limitations, ...trace.limitations],
+      parent.evidenceId,
+      "limitations",
+    ),
     unknowns: boundedViewMessages(
       trace.unknowns.map(
         ({ procedure, address, reason }) =>

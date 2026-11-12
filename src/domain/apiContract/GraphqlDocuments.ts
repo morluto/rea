@@ -1,7 +1,5 @@
 import { GraphQLError, Source, parse, visit, type DocumentNode } from "graphql";
 import { AnalysisResourceConstraintError } from "../analysisErrorCore.js";
-import { fixedAllowanceOptions } from "../fixedAllowanceRemediation.js";
-import { isHostLimitFailure } from "../parseFailure.js";
 import {
   API_CONTRACT_OPERATION,
   API_CONTRACT_MAX_FILE_BYTES,
@@ -63,11 +61,6 @@ export const parseGraphqlDocument = (
             "memory",
             "GraphQL AST nesting exceeds the 128-level traversal allowance.",
             { max_ast_depth: GRAPHQL_CONTRACT_LIMITS.astDepth },
-            fixedAllowanceOptions(
-              `The GraphQL AST nesting allowance of ${String(GRAPHQL_CONTRACT_LIMITS.astDepth)} levels`,
-              "parser",
-              { limit: GRAPHQL_CONTRACT_LIMITS.astDepth, unit: "levels" },
-            ),
           );
       },
       leave() {
@@ -78,7 +71,7 @@ export const parseGraphqlDocument = (
   } catch (cause) {
     if (cause instanceof GraphQLError)
       throw new GraphqlDocumentRefusal(cause, document, role);
-    if (isHostLimitFailure(cause))
+    if (cause instanceof RangeError)
       throw new AnalysisResourceConstraintError(
         API_CONTRACT_OPERATION,
         "memory",
@@ -86,8 +79,6 @@ export const parseGraphqlDocument = (
         { parser: "graphql-js" },
         {
           cause,
-          // The host ran out of stack or heap; no REA control was reached.
-          measuredExhaustion: true,
           remediationAction:
             "Use a smaller, less deeply nested complete document.",
         },

@@ -4,9 +4,6 @@ import {
   Asn1BerReader,
   type Asn1BerNode,
 } from "../../domain/asn1Ber.js";
-import { BinaryReader } from "../../domain/binaryContainer.js";
-import { isStrictUtf8 } from "../../domain/strictUtf8.js";
-import { byteToHex } from "../../kernel/byteToHex.js";
 
 const OID_NAMES: Readonly<Record<string, string>> = {
   "1.2.840.113549.1.7.1": "data",
@@ -45,8 +42,6 @@ export class PeCertificateAsn1Failure extends Error {
     message: string,
     /** Set when a fixed decoder allowance, not malformed DER, refused the payload. */
     readonly exhausted: PeCertificateDecodeAllowance | null = null,
-    /** Set when valid DER uses a form this decoder does not implement. */
-    readonly unsupportedForm = false,
   ) {
     super(message);
     this.name = "PeCertificateAsn1Failure";
@@ -57,21 +52,17 @@ const fail = (message: string): never => {
   throw new PeCertificateAsn1Failure(message);
 };
 
+const required = <T>(value: T | undefined, message: string): T =>
+  value === undefined ? fail(message) : value;
+
 // Authenticode signatures with full chains and countersignatures decode to a
 // few thousand nodes; the budget bounds sibling fan-out, which depth does not.
-const ASN1_NODE_BUDGET = 16_384;
-
-// Windows dual signing embeds whole SignedData values in unsigned attributes:
-// a nested signature (1.3.6.1.4.1.311.2.4.1) holding an RFC 3161 timestamp
-// (1.3.6.1.4.1.311.3.3.1). Each embedding adds eight levels, and signed system
-// binaries put values 33 levels below the outermost one, past the shared
-// reader's default of 32. The cap still bounds recursion for hostile input.
-const ASN1_DEPTH_BUDGET = 64;
+export const ASN1_NODE_BUDGET = 16_384;
 
 /** Decode one bounded ASN.1 TLV, including indefinite constructed BER values. */
 export const readAsn1 = (bytes: Buffer): Asn1BerNode => {
   try {
-    return new Asn1BerReader(bytes, ASN1_NODE_BUDGET, ASN1_DEPTH_BUDGET).read();
+    return new Asn1BerReader(bytes, ASN1_NODE_BUDGET).read();
   } catch (cause: unknown) {
     if (cause instanceof Asn1BerFailure)
       throw new PeCertificateAsn1Failure(
@@ -100,8 +91,8 @@ export const oidName = (oid: string): string | null => OID_NAMES[oid] ?? null;
 
 // One arc grows a BigInt by a shift per byte. Certificate OIDs, including a
 // 2.25 UUID arc, fit under both caps; the caps stop that growth.
-const MAX_OID_BYTES = 256;
-const MAX_OID_ARC_BYTES = 32;
+export const MAX_OID_BYTES = 256;
+export const MAX_OID_ARC_BYTES = 32;
 
 // One PKCS#7 payload shares this ceiling. Real issuer and subject names are
 // far smaller; the cap stops one wide string from occupying the file budget.
@@ -122,7 +113,7 @@ const chargeDecodedName = (budget: DecodedNameBudget, bytes: number): void => {
 };
 
 /** Decode an OBJECT IDENTIFIER content buffer as dotted decimal. */
-const decodeOid = (content: Buffer): string => {
+export const decodeOid = (content: Buffer): string => {
   const decoded = decodeAsn1Oid(content, {
     bytes: MAX_OID_BYTES,
     arcBytes: MAX_OID_ARC_BYTES,
@@ -154,10 +145,9 @@ const decodeBmpString = (bytes: Buffer, budget: DecodedNameBudget): string => {
   // cons-string chain of about sixteen heap bytes per source byte.
   chargeDecodedName(budget, bytes.length);
   if (bytes.length === 0) return "";
-  const reader = new BinaryReader(bytes, false, "pe-certificate-table");
   const decoded = Buffer.allocUnsafe(bytes.length);
   for (let index = 0; index < bytes.length; index += 2) {
-    const codeUnit = reader.u16(index);
+    const codeUnit = bytes.readUInt16BE(index);
     // BMPString is UCS-2: even a paired UTF-16 surrogate is not a BMP character.
     if (codeUnit >= 0xd800 && codeUnit <= 0xdfff)
       return fail("BMPString holds a surrogate code point.");
@@ -172,11 +162,10 @@ const decodeUtf32Be = (bytes: Buffer, budget: DecodedNameBudget): string => {
   // Four source bytes become at most four UTF-16 bytes, so the source length
   // bounds the decoded string before any code point is copied.
   chargeDecodedName(budget, bytes.length);
-  const reader = new BinaryReader(bytes, false, "pe-certificate-table");
   const decoded = Buffer.allocUnsafe(bytes.length);
   let at = 0;
   for (let index = 0; index < bytes.length; index += 4) {
-    const codePoint = reader.u32(index);
+    const codePoint = bytes.readUInt32BE(index);
     if (codePoint > 0x10ffff || (codePoint >= 0xd800 && codePoint <= 0xdfff))
       return fail("UniversalString holds an invalid code point.");
     if (codePoint > 0xffff) {
@@ -194,9 +183,11 @@ const decodeUtf32Be = (bytes: Buffer, budget: DecodedNameBudget): string => {
 
 const decodeUtf8 = (bytes: Buffer, budget: DecodedNameBudget): string => {
   chargeDecodedName(budget, bytes.length);
+  const decoded = bytes.toString("utf8");
   // U+FFFD would hide the original bytes and collapse distinct invalid names.
-  if (!isStrictUtf8(bytes)) return fail("DirectoryString is not valid UTF-8.");
-  return bytes.toString("utf8");
+  if (!Buffer.from(decoded, "utf8").equals(bytes))
+    return fail("DirectoryString is not valid UTF-8.");
+  return decoded;
 };
 
 const decodeDirectoryString = (
@@ -230,10 +221,8 @@ const decodeDirectoryString = (
       // OpenSSL also assumes ISO-8859-1 when converting legacy T61String.
       return node.content.toString("latin1");
     default:
-      throw new PeCertificateAsn1Failure(
-        `Unsupported certificate name encoding (DER tag 0x${byteToHex(node.tag)}).`,
-        null,
-        true,
+      return fail(
+        `Unsupported certificate name encoding (DER tag 0x${node.tag.toString(16).padStart(2, "0")}).`,
       );
   }
 };
@@ -317,8 +306,6 @@ const decodeName = (
 ): {
   readonly text: string;
   readonly attributes: readonly Attribute[];
-  readonly start: number;
-  readonly end: number;
 } => {
   const attributes: Attribute[] = [];
   for (const [rdnIndex, rdn] of sequence(node, "Name").entries()) {
@@ -363,12 +350,7 @@ const decodeName = (
     openAttributes.push(`${key}=${attribute.value}`);
   }
   finishRdn();
-  return {
-    text: renderedRdns.join(", "),
-    attributes,
-    start: node.start,
-    end: node.end,
-  };
+  return { text: renderedRdns.join(", "), attributes };
 };
 
 // RFC 5280 4.1.2.5 and X.690 11.7-11.8: UTC with seconds, a final "Z", and
@@ -459,11 +441,6 @@ const requireExtensions = (extensions: readonly Asn1BerNode[]): void => {
     )
       return fail(
         "TBSCertificate extension is not an OID, optional BOOLEAN, and OCTET STRING.",
-      );
-    // X.690 11.1 requires DER TRUE=0xff; 11.5 omits DEFAULT FALSE.
-    if (critical !== undefined && critical.content[0] !== 0xff)
-      return fail(
-        "TBSCertificate extension critical must be omitted for FALSE or encoded as DER TRUE (0xff).",
       );
     const oid = decodeOid(extnId.content);
     if (seen.has(oid)) return fail(`TBSCertificate repeats extension ${oid}.`);

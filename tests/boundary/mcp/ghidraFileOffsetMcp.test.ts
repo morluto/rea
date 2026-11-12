@@ -1,6 +1,6 @@
 import { access } from "node:fs/promises";
 
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { z } from "zod";
 
 import { AnalysisProviderRegistry } from "../../../src/application/binary/AnalysisProviderRegistry.js";
@@ -18,7 +18,6 @@ import { silentLogger } from "../../../src/logger.js";
 import { createApplicationMcpHarness } from "../../fixtures/applicationMcpHarness.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { GhidraFixtureLauncher } from "../providers/ghidra/ghidraClient.fixture.js";
-import { waitFor } from "../../support/testWait.js";
 
 // Only installation discovery and the Java bridge are simulated. The bridge
 // fixture answers with the production address_to_file_offset codes; requests
@@ -194,11 +193,11 @@ it("reports file-backed, uninitialized and unmapped addresses through MCP withou
     });
     expect(mcp.launcher.processes).toHaveLength(1);
     // The malformed spelling never reached the bridge.
-    await waitFor(() => expect(mcp.bridgeCalls()).toHaveLength(4));
+    await vi.waitFor(() => expect(mcp.bridgeCalls()).toHaveLength(4));
   } finally {
     await mcp.close();
   }
-});
+}, 30_000);
 
 const segments = z.array(
   z.object({ name: z.string(), start: z.string(), end: z.string() }),
@@ -256,11 +255,11 @@ it("maps the last byte of a file-backed block and refuses the first address past
           diagnostics: { remote_code: remoteCode },
         },
       });
-    await waitFor(() => expect(mcp.bridgeCalls()).toHaveLength(5));
+    await vi.waitFor(() => expect(mcp.bridgeCalls()).toHaveLength(5));
   } finally {
     await mcp.close();
   }
-});
+}, 30_000);
 
 it("gives the CLI analysis path the same unbacked-address outcome as MCP", async () => {
   const launcher = new GhidraFixtureLauncher();
@@ -309,4 +308,4 @@ it("gives the CLI analysis path the same unbacked-address outcome as MCP", async
   } finally {
     await expectReleased(launcher);
   }
-});
+}, 30_000);

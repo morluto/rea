@@ -1,9 +1,14 @@
 import assert from "node:assert/strict";
 
-import { isOwnershipPsExecution } from "../../lib/ownership-ps-trace.mjs";
+const ownershipPsArguments =
+  '["ps", "-axo", "pid=,ppid=,pgid=,uid=,stat=,command="]';
 
 /** Parse execution/thread facts once; only an observed Node ps caller owns inventory reads. */
-export const collectOwnershipTraceFacts = ({ traces, nodeExecutable }) => {
+export const collectOwnershipTraceFacts = ({
+  traces,
+  nodeExecutable,
+  psExecutables,
+}) => {
   const processGroups = new Map();
   const findGroup = (pid) => {
     const parent = processGroups.get(pid);
@@ -81,7 +86,8 @@ export const collectOwnershipTraceFacts = ({ traces, nodeExecutable }) => {
         path: match[1],
         line,
         succeeded: line.endsWith(" = 0"),
-        ownershipInventory: isOwnershipPsExecution(line),
+        ownershipInventory:
+          psExecutables.has(match[1]) && line.includes(ownershipPsArguments),
       });
     }
   }

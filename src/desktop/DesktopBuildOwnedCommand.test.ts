@@ -2,7 +2,7 @@ import { chmod, mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, it, vi } from "vitest";
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
-import { ArtifactResourceScope } from "../resources/ArtifactResourceScope.js";
+import { ArtifactResourceScope } from "../artifacts/ArtifactResourceScope.js";
 import * as owned from "../process/OwnedCommand.js";
 import { runDesktopBuildOwnedCommand } from "./DesktopBuildOwnedCommand.js";
 import { systemDesktopBuildSetupHost } from "./DesktopBuildSetupHost.js";
@@ -10,7 +10,7 @@ import {
   AnalysisCancelledError,
   AnalysisOutputError,
 } from "../domain/analysisErrorCore.js";
-import { phaseGate } from "../../tests/support/lifecycleHarness.js";
+import { awaitAcknowledgement } from "../../tests/fixtures/lifecycleAcknowledgement.js";
 
 it
   .skipIf(process.platform === "win32" || process.getuid?.() === 0)
@@ -65,15 +65,9 @@ it
       expect(stop).toHaveBeenCalledTimes(processRetained ? 1 : 0);
       await expect(stat(workspace)).rejects.toMatchObject({ code: "ENOENT" });
     } finally {
-      try {
-        try {
-          await chmod(parent, 0o700);
-        } finally {
-          await resources.close();
-        }
-      } finally {
-        command.mockRestore();
-      }
+      await chmod(parent, 0o700);
+      await resources.close();
+      command.mockRestore();
     }
   },
 );
@@ -182,7 +176,14 @@ it("retains an observed command failure when cancellation arrives during its cle
   const resources = new ArtifactResourceScope();
   const controller = new AbortController();
   const reason = new Error("cancel during cleanup");
-  const commandCleanup = phaseGate();
+  let entered!: () => void;
+  let release!: () => void;
+  const cleanupEntered = new Promise<void>((resolve) => {
+    entered = resolve;
+  });
+  const cleanupRelease = new Promise<void>((resolve) => {
+    release = resolve;
+  });
   const snapshot = {
     stdout: { text: "earlier output", bytes: 14, observedBytes: 14 },
     stderr: { text: "disk full", bytes: 9, observedBytes: 9 },
@@ -197,7 +198,8 @@ it("retains an observed command failure when cancellation arrives during its cle
   const mocked = vi
     .spyOn(owned, "runOwnedCommand")
     .mockImplementation(async () => {
-      await commandCleanup.hold();
+      entered();
+      await cleanupRelease;
       throw new owned.OwnedCommandFailure(
         "process",
         primary.message,
@@ -217,9 +219,9 @@ it("retains an observed command failure when cancellation arrives during its cle
   );
   const pending = host.installAgentenv("fixture", controller.signal);
   try {
-    await commandCleanup.reached(pending, "command cleanup");
+    await awaitAcknowledgement(cleanupEntered, pending, "command cleanup");
     controller.abort(reason);
-    commandCleanup.release();
+    release();
     const failure: unknown = await pending.catch((cause: unknown) => cause);
     expect(failure).toBeInstanceOf(AnalysisOutputError);
     if (!(failure instanceof AnalysisOutputError)) throw failure;
@@ -237,7 +239,7 @@ it("retains an observed command failure when cancellation arrives during its cle
     expect(failure.secondaryFailures[0]?.cause).toBe(reason);
   } finally {
     controller.abort();
-    commandCleanup.release();
+    release();
     await Promise.allSettled([pending]);
     mocked.mockRestore();
     await resources.close();

@@ -1,18 +1,17 @@
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { expect, it, onTestFinished } from "vitest";
-import { createAnalysisExecution } from "../../../src/ports/AnalysisProvider.js";
+import { createAnalysisExecution } from "../../../src/application/AnalysisProvider.js";
 import { toolContract } from "../../../src/contracts/toolContracts.js";
 import { ok } from "../../../src/domain/result.js";
 import { createServer } from "../../../src/server/createServer.js";
 import { createTestBinarySession } from "../../fixtures/binarySession.js";
 import { createEvidence, parseEvidence } from "../../../src/domain/evidence.js";
-import { analysisViewResultSchema } from "../../../src/domain/analysisView/analysisViewResult.js";
+import { analysisViewResultSchema } from "../../../src/domain/analysisView/analysisView.js";
 import {
   nativeDolLoadImageFixture,
   nativeRawLoadImageFixture,
 } from "../../fixtures/nativeLoadImage.js";
 import { connectLocalToolsMcp } from "../../fixtures/localToolsMcp.js";
-import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
 
 it("preserves raw and DOL verification facts and selected DOL sections through the advertised SDK output", async () => {
   const { call } = await connectLocalToolsMcp();
@@ -100,7 +99,7 @@ it("preserves raw and DOL verification facts and selected DOL sections through t
       limitations: expect.arrayContaining(report.limitations),
     });
   }
-});
+}, 30_000);
 
 it("delivers load-image summaries from the complete retained public-tool observation", async () => {
   const report = nativeRawLoadImageFixture();
@@ -119,10 +118,7 @@ it("delivers load-image summaries from the complete retained public-tool observa
     close: async () => ok(null),
   }));
   const server = createServer({ kind: "session", session });
-  const client = new Client(
-    { name: "load-image-summary", version: "1" },
-    { jsonSchemaValidator: createMcpSchemaValidation() },
-  );
+  const client = new Client({ name: "load-image-summary", version: "1" });
   onTestFinished(async () => {
     await client.close();
     await server.close();

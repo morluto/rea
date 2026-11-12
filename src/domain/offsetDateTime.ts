@@ -1,7 +1,4 @@
 import { z } from "zod";
-import { trimTrailing } from "../kernel/trimEdges.js";
-
-const isZeroDigit = (character: string): boolean => character === "0";
 
 export interface OffsetDateTimeInstant {
   readonly epochSecond: number;
@@ -54,10 +51,7 @@ export const parseOffsetDateTimeInstant = (
     );
   return {
     epochSecond: wholeSecondMilliseconds / 1000,
-    fraction:
-      fractionalDigits === undefined
-        ? ""
-        : trimTrailing(fractionalDigits, isZeroDigit),
+    fraction: fractionalDigits?.replace(/0+$/u, "") ?? "",
   };
 };
 
@@ -72,7 +66,7 @@ export interface RecordedDateTimeReading {
 }
 
 /** Distinguish invalid supported spellings from formats this reader does not interpret. */
-const inspectRecordedDateTime = (
+export const inspectRecordedDateTime = (
   value: string,
 ):
   | { readonly kind: "valid"; readonly reading: RecordedDateTimeReading }
@@ -209,10 +203,7 @@ export const addOffsetDateTimeMilliseconds = (
   }
   const epochSecond = wholeSeconds + carry;
   return Number.isSafeInteger(epochSecond)
-    ? {
-        epochSecond,
-        fraction: trimTrailing(digits.reverse().join(""), isZeroDigit),
-      }
+    ? { epochSecond, fraction: digits.reverse().join("").replace(/0+$/u, "") }
     : undefined;
 };
 

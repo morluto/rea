@@ -3,7 +3,7 @@ import type {
   AnalysisExecution,
   AnalysisOperation,
   ExecutionOptions,
-} from "../ports/AnalysisProvider.js";
+} from "./AnalysisProvider.js";
 import type { AnalysisError } from "../domain/analysisErrorBase.js";
 import type { AnalysisOutputError } from "../domain/analysisErrorCore.js";
 import type { JsonValue } from "../domain/jsonValue.js";

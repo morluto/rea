@@ -1,5 +1,5 @@
-import { EVMOLE_VERSION } from "./EvmoleProviderIdentity.js";
 import { EvmAdmissionError } from "./EvmAdmissionError.js";
+import { createHash } from "node:crypto";
 import { readFile, writeFile } from "node:fs/promises";
 import { z } from "zod";
 import {
@@ -13,10 +13,7 @@ import {
   evmProducerLimitsSchema,
   selectedEvmProducerLimits,
 } from "../domain/evm/evmInterface.js";
-import { parseJsonWithDuplicatePolicy } from "../domain/jsonDuplicateMember.js";
-import { readStableArtifact } from "../resources/index.js";
-import { errorMessage } from "../kernel/errorMessage.js";
-import { sha256Hex } from "../kernel/sha256Hex.js";
+import { readStableArtifact } from "../artifacts/readStableArtifact.js";
 
 const requestSchema = z.strictObject({
   snapshot_path: z.string(),
@@ -25,24 +22,14 @@ const requestSchema = z.strictObject({
   encoding: z.enum(["raw", "hex"]),
   producer_limits: evmProducerLimitsSchema,
 });
-/** Maximum UTF-8 byte size of the REA-authored worker request JSON file. */
-const MAX_EVM_WORKER_REQUEST_BYTES = 64 * 1024;
 class UnsupportedContainer extends Error {}
 
 const main = async (): Promise<void> => {
   const requestPath = process.argv[2];
   if (requestPath === undefined)
     throw new EvmAdmissionError("request_path_missing");
-  const requestJson = parseJsonWithDuplicatePolicy(
-    (
-      await readStableArtifact(requestPath, MAX_EVM_WORKER_REQUEST_BYTES)
-    ).bytes.toString("utf8"),
-    "reject",
-  );
-  if (!requestJson.ok && requestJson.cause !== undefined)
-    throw requestJson.cause;
   const request = requestSchema.parse(
-    requestJson.ok ? requestJson.value : null,
+    JSON.parse(await readFile(requestPath, "utf8")),
   );
   const limits = selectedEvmProducerLimits(request.producer_limits);
   let reply: unknown;
@@ -57,14 +44,13 @@ const main = async (): Promise<void> => {
         "Container marker EF00 is outside the verified flat-bytecode interface profile.",
       );
     const modulePath = import.meta.resolve("evmole/no_tla");
-    const packageJson = parseJsonWithDuplicatePolicy(
-      await readFile(new URL("../package.json", modulePath), "utf8"),
-      "last-wins",
-    );
-    if (!packageJson.ok) throw packageJson.cause;
     const metadata = z
-      .object({ version: z.literal(EVMOLE_VERSION) })
-      .parse(packageJson.value);
+      .object({ version: z.literal("0.9.3") })
+      .parse(
+        JSON.parse(
+          await readFile(new URL("../package.json", modulePath), "utf8"),
+        ),
+      );
     const engine = await import("evmole/no_tla");
     engine.initSync({
       module: await readFile(
@@ -82,7 +68,7 @@ const main = async (): Promise<void> => {
       ok: true,
       version: metadata.version,
       bytecode: {
-        sha256: sha256Hex(bytes),
+        sha256: createHash("sha256").update(bytes).digest("hex"),
         bytes: bytes.length,
         hex: Buffer.from(bytes).toString("hex"),
         metadata: inspectSolidityMetadata(bytes),
@@ -94,11 +80,11 @@ const main = async (): Promise<void> => {
       ok: false,
       reason:
         cause instanceof EvmCarrierFailure
-          ? "malformed"
+          ? "format"
           : cause instanceof UnsupportedContainer
             ? "unsupported"
             : "decoder",
-      message: errorMessage(cause),
+      message: cause instanceof Error ? cause.message : String(cause),
     };
   }
   let encoded = JSON.stringify(reply);
@@ -119,7 +105,7 @@ const main = async (): Promise<void> => {
         });
       } catch (markerFailure: unknown) {
         process.stderr.write(
-          `File-size failure marker unavailable: ${errorMessage(markerFailure)}\n`,
+          `File-size failure marker unavailable: ${markerFailure instanceof Error ? markerFailure.message : String(markerFailure)}\n`,
         );
       }
       process.exitCode = EVM_FILE_SIZE_FAILURE_EXIT;

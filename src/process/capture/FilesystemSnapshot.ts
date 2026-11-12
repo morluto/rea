@@ -1,4 +1,3 @@
-import { systemCodeFromError } from "../../kernel/reportedSystemCode.js";
 import { assertNotCancelled } from "./ProcessScenarioRuntimeValidation.js";
 import { observedSymlinkTarget } from "../../domain/symlinkTarget.js";
 import { createHash } from "node:crypto";
@@ -21,7 +20,7 @@ import type {
 import {
   AnalysisCleanupLease,
   AnalysisCleanupLeaseGroup,
-} from "../../resources/index.js";
+} from "../../artifacts/AnalysisCleanupLease.js";
 import {
   normalizeCaptureFailure,
   describeProcessCaptureExecutionFailure,
@@ -34,7 +33,7 @@ import {
   type ProcessCaptureCleanupRetainer,
 } from "./ProcessCaptureRead.js";
 import { AnalysisError } from "../../domain/analysisErrorBase.js";
-import { analysisErrorWithCleanupDependencies } from "../../domain/analysisErrorCleanup.js";
+import { analysisErrorWithCleanupFailure } from "../../domain/analysisErrorCleanup.js";
 
 const hasSameIdentity = (
   before: Stats,
@@ -44,6 +43,12 @@ const hasSameIdentity = (
   before.dev === after.dev &&
   before.ino === after.ino &&
   (expected === "directory" ? after.isDirectory() : after.isSymbolicLink());
+
+const filesystemSystemCode = (cause: unknown): string | undefined => {
+  if (!(cause instanceof Error) || !("code" in cause)) return undefined;
+  const code = cause.code;
+  return typeof code === "string" ? code : undefined;
+};
 
 const unavailableSystemCodes = new Set([
   "EACCES",
@@ -56,7 +61,7 @@ const unavailableSystemCodes = new Set([
 ]);
 
 const fileUnavailableSystemCode = (cause: unknown): string | undefined => {
-  const code = systemCodeFromError(cause);
+  const code = filesystemSystemCode(cause);
   return code !== undefined && unavailableSystemCodes.has(code)
     ? code
     : undefined;
@@ -76,7 +81,7 @@ const readEntryObservation = async <T>(
   try {
     value = await read();
   } catch (cause: unknown) {
-    const code = systemCodeFromError(cause);
+    const code = filesystemSystemCode(cause);
     // readlink reports EINVAL if the observed symlink was replaced by a file.
     if (
       code === undefined ||
@@ -275,7 +280,11 @@ export class ProcessCaptureSnapshotFailure extends ProcessCaptureError {
     const primary = this.cleanupPrimary;
     if (!(primary instanceof AnalysisAccessDeniedError)) return this;
     return this.cleanupIncomplete
-      ? analysisErrorWithCleanupDependencies(primary, this, "capture_process")
+      ? analysisErrorWithCleanupFailure(
+          primary,
+          this,
+          "capture_process",
+        ).bindCleanupDependencies([primary, this])
       : primary;
   }
 }
@@ -426,19 +435,8 @@ export const snapshotRoots = async (
   const unobservedSubtrees: NonNullable<
     FilesystemCoverage["unobserved_subtrees"]
   > = [];
-  const resolvedObserverPaths = await Promise.all(
-    observerPaths.map(async (path) => {
-      try {
-        return await realpath(path);
-      } catch (cause: unknown) {
-        const code = systemCodeFromError(cause);
-        if (code === "ENOENT" || code === "ENOTDIR") return undefined;
-        throw cause;
-      }
-    }),
-  );
   const observerRoots = new Set(
-    resolvedObserverPaths.filter((path): path is string => path !== undefined),
+    await Promise.all(observerPaths.map((path) => realpath(path))),
   );
   const observerNames = new Set(
     [...observerRoots].map((path) => basename(path)),

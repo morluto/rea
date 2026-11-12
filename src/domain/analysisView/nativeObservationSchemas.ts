@@ -10,7 +10,7 @@ import {
   partialRelationshipCoverageSchema,
   unknownRelationshipCoverageSchema,
 } from "../relationshipCoverage.js";
-import { analysisErrorProjectionSchema } from "../analysisErrorProjectionSchema.js";
+import { analysisErrorProjectionSchema } from "../../contracts/errorSchemas.js";
 
 export const nativeObservationOperationSchema = z.enum(
   NATIVE_OBSERVATION_OPERATIONS,

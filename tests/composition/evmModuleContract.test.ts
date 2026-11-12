@@ -1,32 +1,60 @@
-import { expect, it } from "vitest";
-import { join } from "node:path";
+import { expect, expectTypeOf, it, vi } from "vitest";
+import { z } from "zod";
 import { evmInterfaceModule } from "../../src/composition/evm.js";
-import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
+import { wasmArtifactModule } from "../../src/composition/wasm.js";
+import { CLI_COMMANDS } from "../../src/cliCommandNames.js";
+import { INSPECT_EVM_INTERFACE_CONTRACT } from "../../src/contracts/evm/evmToolContracts.js";
 
-it("keeps one EVM inspection service available to admit requests after another closes", async () => {
-  const directory = await createTestTempDirectory("rea-evm-services-");
-  const input = { path: join(directory, "fixture.hex"), encoding: "hex" };
-  const host = { platform: "darwin", architecture: "arm64" } as const;
-  const first = evmInterfaceModule.create({}, host);
-  const second = evmInterfaceModule.create({}, host);
+it("rejects incompatible static bindings through the complete project typecheck", () => {
+  // expect-type's negative assertions are checked by tsc, not the runtime
+  // test runner. No malformed descriptor is registered or executed here.
+  expectTypeOf({
+    ...evmInterfaceModule,
+    contract: wasmArtifactModule.contract,
+  }).not.toExtend<typeof evmInterfaceModule>();
+  expectTypeOf({
+    ...evmInterfaceModule,
+    cliCommand: CLI_COMMANDS.inspectWasmArtifact,
+  }).not.toExtend<typeof evmInterfaceModule>();
+  expectTypeOf({
+    ...evmInterfaceModule,
+    create: wasmArtifactModule.create,
+  }).not.toExtend<typeof evmInterfaceModule>();
+  expectTypeOf({
+    ...evmInterfaceModule,
+    contract: {
+      ...evmInterfaceModule.contract,
+      inputSchema: z.strictObject({ unrelated: z.string() }),
+    },
+  }).not.toExtend<typeof evmInterfaceModule>();
+  expectTypeOf({
+    ...evmInterfaceModule,
+    contract: {
+      ...evmInterfaceModule.contract,
+      outputSchema: z.strictObject({ unrelated: z.string() }),
+    },
+  }).not.toExtend<typeof evmInterfaceModule>();
+});
+
+it("keeps the named binding and gives each caller a separate lazy service owner", async () => {
+  expect(evmInterfaceModule.contract).toBe(INSPECT_EVM_INTERFACE_CONTRACT);
+  expect(evmInterfaceModule.cliCommand).toBe(CLI_COMMANDS.inspectEvmInterface);
+  const first = evmInterfaceModule.create({});
+  const second = evmInterfaceModule.create({});
   try {
-    const beforeClose = await second.inspect(input);
-    expect(beforeClose).toMatchObject({
-      ok: false,
-      error: {
-        _tag: "AnalysisCapabilityUnavailableError",
-        reason: expect.stringContaining("Linux x64"),
-      },
-    });
+    expect(first).not.toBe(second);
+    expect(first.provider).not.toBe(second.provider);
     await first.close();
-    expect(await first.inspect(input)).toMatchObject({
-      ok: false,
-      error: {
-        _tag: "AnalysisCapabilityUnavailableError",
-        reason: expect.stringContaining("closing"),
-      },
+    const inspect = vi.spyOn(second.provider, "inspect");
+    const invalid = await second.inspect({
+      path: "relative.hex",
+      encoding: "hex",
     });
-    expect(await second.inspect(input)).toEqual(beforeClose);
+    expect(invalid).toMatchObject({
+      ok: false,
+      error: { _tag: "AnalysisInputError" },
+    });
+    expect(inspect).not.toHaveBeenCalled();
   } finally {
     await first.close();
     await second.close();

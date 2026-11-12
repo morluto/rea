@@ -7,21 +7,12 @@ import {
   signalRecordingSchema,
 } from "../../domain/signals/signalRecording.js";
 import type { ToolContract } from "../toolContractTypes.js";
-import { toolContractMetadata, toolEffects } from "../toolEffects.js";
+import { toolContractMetadata } from "../toolEffects.js";
 import { evidenceResultOf } from "../toolOutputSchemaPrimitives.js";
 export const SIGNAL_TOOL_CONTRACTS = [
   {
     name: "inspect_signal_decoders",
-    availability: { host: "signalRecording" },
-    cli: true,
-    ...toolContractMetadata(
-      "inspect_signal_decoders",
-      toolEffects({
-        mutatesSession: true,
-        launchesProcess: true,
-        writesFilesystem: true,
-      }),
-    ),
+    ...toolContractMetadata("inspect_signal_decoders"),
     kind: "artifact-provider",
     requiresActiveTarget: true,
     description:
@@ -38,16 +29,7 @@ export const SIGNAL_TOOL_CONTRACTS = [
   },
   {
     name: "decode_signal_recording",
-    availability: { host: "signalRecording" },
-    cli: true,
-    ...toolContractMetadata(
-      "decode_signal_recording",
-      toolEffects({
-        mutatesSession: true,
-        launchesProcess: true,
-        writesFilesystem: true,
-      }),
-    ),
+    ...toolContractMetadata("decode_signal_recording"),
     kind: "artifact-provider",
     requiresActiveTarget: true,
     description:

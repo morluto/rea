@@ -1,4 +1,3 @@
-import { ArtifactPreparation } from "./ArtifactPreparation.js";
 import { Readable } from "node:stream";
 import { setImmediate } from "node:timers/promises";
 
@@ -11,20 +10,19 @@ import type {
 } from "../domain/firmware/regionDecoder.js";
 import {
   ArtifactReaderFailure,
-  artifactReaderLimitFailure,
-  malformedArtifact,
-  truncatedArtifact,
-  unsupportedArtifact,
   copyArtifactEntry,
-  assertProducedEntry,
+  sameArtifactEntry,
   type ArtifactEntry,
   type ArtifactReader,
   type ArtifactReaderTraversal,
   type ArtifactTraversalOptions,
-  ArtifactResourceScope,
+} from "./ArtifactReader.js";
+import { ArtifactResourceScope } from "./ArtifactResourceScope.js";
+import {
+  artifactReadCancelledBy,
   assertArtifactReadActive,
-  ArtifactFileSource,
-} from "../resources/index.js";
+} from "./ArtifactFileOperation.js";
+import { ArtifactFileSource } from "./ArtifactFileSource.js";
 import { readFileHandleChunks } from "../filesystem/readFileHandleChunks.js";
 import type { StableRegularFileDescriptor } from "../filesystem/RegularFile.js";
 
@@ -41,8 +39,8 @@ export interface DecodedRegion {
 export interface DecodedRegions {
   readonly metadata: ArtifactFormatMetadata;
   readonly regions: readonly DecodedRegion[];
-  /** What the decoder examined, including complete coverage. */
-  readonly coverage: ArtifactReaderTraversal;
+  /** Omitted when every byte was examined and no limitation applies. */
+  readonly coverage?: ArtifactReaderTraversal;
   readonly containerIntegrity?: ArtifactContainerIntegrityPair;
 }
 
@@ -54,13 +52,6 @@ export interface RegionDecoding<Image> {
     fileBytes: number,
   ): Result<RegionDecoder<Image>, RegionDecodeFailure>;
   describe(image: Image): DecodedRegions;
-  /**
-   * Map a limit refusal onto a typed fixed allowance. When this is absent,
-   * or returns undefined, the reader reports a generic fixed-limit failure.
-   */
-  limitFailure?(
-    failure: RegionDecodeFailure,
-  ): ArtifactReaderFailure | undefined;
 }
 
 const addressText = (address: number): string =>
@@ -76,28 +67,21 @@ export const regionFileName = (start: number, end: number): string =>
  */
 export class DecodedRegionArtifactReader<Image> implements ArtifactReader {
   readonly #scope = new ArtifactResourceScope();
-  #regions = new Map<
-    string,
-    { readonly entry: ArtifactEntry; readonly bytes: Uint8Array }
-  >();
+  #entries = new Map<string, ArtifactEntry>();
+  #regions = new Map<string, Uint8Array>();
   readonly #streams = new Set<Readable>();
   readonly #source: ArtifactFileSource;
   readonly #decoding: RegionDecoding<Image>;
-  readonly #preparation = new ArtifactPreparation();
+  #prepared:
+    | { signal: AbortSignal | undefined; promise: Promise<void> }
+    | undefined;
   /** Whole-file facts only; the region map is the sole owner of region bytes. */
   #described: Omit<DecodedRegions, "regions"> | undefined;
   #closing = false;
 
   constructor(
     path: string,
-    readonly format:
-      | "intel-hex"
-      | "srec"
-      | "uf2"
-      | "dfuse"
-      | "bflt"
-      | "mega-drive-rom"
-      | "swf",
+    readonly format: "intel-hex" | "srec" | "uf2" | "dfuse",
     decoding: RegionDecoding<Image>,
     admitted?: StableRegularFileDescriptor,
   ) {
@@ -131,14 +115,29 @@ export class DecodedRegionArtifactReader<Image> implements ArtifactReader {
   ): AsyncIterable<ArtifactEntry> {
     await this.#scope.run(async () => {
       this.#assertOpen(signal);
-      await this.#preparation.run(
-        signal,
-        () => this.#prepare(signal),
-        () => this.#assertOpen(signal),
-      );
+      for (;;) {
+        const pending = (this.#prepared ??= {
+          signal,
+          promise: this.#prepare(signal),
+        });
+        try {
+          await pending.promise;
+          break;
+        } catch (cause: unknown) {
+          if (this.#prepared === pending) this.#prepared = undefined;
+          if (
+            pending.signal !== signal &&
+            signal?.aborted !== true &&
+            artifactReadCancelledBy(cause, pending.signal)
+          ) {
+            this.#assertOpen(signal);
+            continue;
+          }
+          throw cause;
+        }
+      }
       await this.#source.read(signal);
     });
-    this.#assertOpen(signal);
     const coverage = this.#described?.coverage;
     if (coverage !== undefined)
       options?.onCoverage?.({
@@ -146,28 +145,32 @@ export class DecodedRegionArtifactReader<Image> implements ArtifactReader {
         limitations: [...coverage.limitations],
       });
     let index = 0;
-    for (const { entry } of this.#regions.values()) {
+    for (const entry of this.#entries.values()) {
       if (index % 256 === 0) await setImmediate();
       index += 1;
       this.#assertOpen(signal);
       yield copyArtifactEntry(entry);
     }
-    this.#assertOpen(signal);
   }
 
   async open(entry: ArtifactEntry, signal?: AbortSignal): Promise<Readable> {
     return this.#scope.run(async () => {
       this.#assertOpen(signal);
-      const region = this.#regions.get(entry.adapterKey);
-      assertProducedEntry(
-        entry,
-        region?.entry,
-        `${this.#decoding.label} entry does not match its owning inventory`,
-      );
+      const stored = this.#entries.get(entry.adapterKey);
+      const bytes = this.#regions.get(entry.adapterKey);
+      if (
+        stored === undefined ||
+        bytes === undefined ||
+        !sameArtifactEntry(entry, stored)
+      )
+        throw new ArtifactReaderFailure(
+          "integrity",
+          `${this.#decoding.label} entry does not match its owning inventory`,
+        );
       // Decoded bytes are retained, so only the carrier identity is rechecked.
       await this.#source.read(signal);
       this.#assertOpen(signal);
-      const output = Readable.from(this.#regionChunks(region.bytes, signal), {
+      const output = Readable.from(this.#regionChunks(bytes, signal), {
         objectMode: false,
       });
       const onAbort = (): void => {
@@ -219,10 +222,6 @@ export class DecodedRegionArtifactReader<Image> implements ArtifactReader {
       this.#assertOpen(signal);
       yield Buffer.from(bytes.subarray(offset, offset + 64 * 1024));
     }
-    // A decoded snapshot was admitted before opening, but successful stream
-    // completion still attests to the same carrier after asynchronous delivery.
-    await this.#source.read(signal);
-    this.#assertOpen(signal);
   }
 
   async close(): Promise<void> {
@@ -236,6 +235,7 @@ export class DecodedRegionArtifactReader<Image> implements ArtifactReader {
       );
     await this.#scope.close();
     await this.#source.close();
+    this.#entries.clear();
     this.#regions.clear();
   }
 
@@ -254,10 +254,8 @@ export class DecodedRegionArtifactReader<Image> implements ArtifactReader {
 
   async #prepare(signal?: AbortSignal): Promise<void> {
     const described = this.#decoding.describe(await this.#decode(signal));
-    const regions = new Map<
-      string,
-      { readonly entry: ArtifactEntry; readonly bytes: Uint8Array }
-    >();
+    const entries = new Map<string, ArtifactEntry>();
+    const regions = new Map<string, Uint8Array>();
     let index = 0;
     for (const region of described.regions) {
       if (index % 256 === 0) await setImmediate();
@@ -276,12 +274,14 @@ export class DecodedRegionArtifactReader<Image> implements ArtifactReader {
         adapterKey: `${this.#decoding.keyPrefix}:${String(index)}`,
         formatMetadata: region.formatMetadata,
       } satisfies ArtifactEntry;
-      regions.set(entry.adapterKey, { entry, bytes: region.bytes });
+      entries.set(entry.adapterKey, entry);
+      regions.set(entry.adapterKey, region.bytes);
       index += 1;
     }
     const { regions: _regions, ...facts } = described;
     await this.#source.read(signal);
     this.#assertOpen(signal);
+    this.#entries = entries;
     this.#regions = regions;
     this.#described = facts;
   }
@@ -311,44 +311,16 @@ export class DecodedRegionArtifactReader<Image> implements ArtifactReader {
     return image.value;
   }
 
-  /** Each decoder failure kind keeps its own typed reader failure. */
   #failure(failure: RegionDecodeFailure): ArtifactReaderFailure {
-    const label = this.#decoding.label;
-    switch (failure.kind) {
-      case "malformed":
-        return malformedArtifact(
-          this.format,
-          `${label} is malformed: ${failure.message}`,
-        );
-      case "truncated":
-        return truncatedArtifact(
-          this.format,
-          `${label} is truncated: ${failure.message}`,
-          failure.extent ?? {},
-        );
-      case "unsupported":
-        return unsupportedArtifact(
-          this.format,
-          `${label} is not supported: ${failure.message}`,
-        );
-      case "limit": {
-        const admission = failure.readerLimit;
-        if (admission !== undefined)
-          return artifactReaderLimitFailure(
-            admission.parameter,
-            admission.effective,
-            admission.unit,
-            admission.required,
-            failure.boundary,
-          );
-        const mapped = this.#decoding.limitFailure?.(failure);
-        if (mapped !== undefined) return mapped;
-        return new ArtifactReaderFailure(
+    return failure.kind === "format"
+      ? new ArtifactReaderFailure(
+          "format",
+          `${this.#decoding.label} is malformed: ${failure.message}`,
+        )
+      : new ArtifactReaderFailure(
           "limit",
-          `${label} exceeds a fixed limit: ${failure.message}`,
+          `${this.#decoding.label} exceeds a fixed limit: ${failure.message}`,
           failure.boundary === undefined ? {} : { boundary: failure.boundary },
         );
-      }
-    }
   }
 }

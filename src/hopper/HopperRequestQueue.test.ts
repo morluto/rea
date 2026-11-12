@@ -1,8 +1,9 @@
-import { getEventListeners } from "node:events";
-
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { HopperProtocolError } from "./HopperErrors.js";
+import {
+  HopperCancelledError,
+  HopperProtocolError,
+} from "../domain/hopperErrors.js";
 import { ok } from "../domain/result.js";
 import { HopperRequestQueue } from "./HopperRequestQueue.js";
 
@@ -12,41 +13,25 @@ afterEach(() => {
 });
 
 describe("HopperRequestQueue deadlines", () => {
-  it("expires queued work but keeps an expired active request on the wire until its reply", async () => {
+  it("times out active callers while retaining the wire until the late reply", async () => {
     vi.useFakeTimers();
     const sent: number[] = [];
     const queue = new HopperRequestQueue(({ id }) => sent.push(id));
-    const controller = new AbortController();
-    const active = queue.run(
-      1,
-      "analyze_function",
-      {},
-      { timeoutMs: 25, signal: controller.signal },
-    );
-    const expired = queue.run(2, "set_comment", {}, { timeoutMs: 10 });
-    const next = queue.run(3, "echo", {}, {});
-
-    await vi.advanceTimersByTimeAsync(10);
-    await expect(expired).resolves.toMatchObject({
+    const result = vi.fn();
+    const pending = queue
+      .run(1, "analyze_function", {}, { timeoutMs: 25 })
+      .then(result);
+    const next = queue.run(2, "echo", {}, {});
+    await vi.advanceTimersByTimeAsync(25);
+    expect(result).toHaveBeenCalledWith({
       ok: false,
-      error: {
-        _tag: "HopperTimeoutError",
-        requestId: 2,
-        providerState: "not_started",
-      },
-    });
-    expect(queue.hasQueued(2)).toBe(false);
-    await vi.advanceTimersByTimeAsync(15);
-    controller.abort("too late to change the timeout");
-    await expect(active).resolves.toMatchObject({
-      ok: false,
-      error: {
+      error: expect.objectContaining({
         _tag: "HopperTimeoutError",
         timeoutMs: 25,
         operation: "analyze_function",
         requestId: 1,
         providerState: "busy",
-      },
+      }),
     });
     expect(sent).toEqual([1]);
     expect(queue.activity()).toMatchObject({
@@ -55,10 +40,37 @@ describe("HopperRequestQueue deadlines", () => {
     });
     expect(vi.getTimerCount()).toBe(0);
     expect(queue.accept(1, ok("late"))).toBe(true);
-    expect(sent).toEqual([1, 3]);
-    queue.accept(3, ok("next"));
+    expect(sent).toEqual([1, 2]);
+    queue.accept(2, ok("next"));
+    await pending;
     await expect(next).resolves.toEqual(ok("next"));
+    expect(result).toHaveBeenCalledTimes(1);
     expect(queue.activity()).toBeNull();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("expires a queued request without transmitting it", async () => {
+    vi.useFakeTimers();
+    const sent: number[] = [];
+    const queue = new HopperRequestQueue(({ id }) => sent.push(id));
+    const active = queue.run(1, "active", {}, {});
+    const settled = vi.fn();
+    const queued = queue.run(2, "queued", {}, { timeoutMs: 10 }).then(settled);
+    await vi.advanceTimersByTimeAsync(10);
+    expect(settled).toHaveBeenCalledWith(
+      expect.objectContaining({
+        ok: false,
+        error: expect.objectContaining({
+          _tag: "HopperTimeoutError",
+          requestId: 2,
+          providerState: "not_started",
+        }),
+      }),
+    );
+    expect(queue.hasQueued(2)).toBe(false);
+    queue.accept(1, ok(null));
+    await Promise.all([active, queued]);
+    expect(sent).toEqual([1]);
     expect(vi.getTimerCount()).toBe(0);
   });
 
@@ -66,20 +78,21 @@ describe("HopperRequestQueue deadlines", () => {
     vi.useFakeTimers();
     const queue = new HopperRequestQueue(() => {});
     const controller = new AbortController();
-    const pending = queue.run(
-      1,
-      "echo",
-      {},
-      { timeoutMs: 25, signal: controller.signal },
-    );
+    const remove = vi.spyOn(controller.signal, "removeEventListener");
+    const settled = vi.fn();
+    const pending = queue
+      .run(1, "echo", {}, { timeoutMs: 25, signal: controller.signal })
+      .then(settled);
     queue.accept(1, ok(42));
-    expect(getEventListeners(controller.signal, "abort")).toEqual([]);
     controller.abort();
-    await expect(pending).resolves.toEqual(ok(42));
+    await vi.advanceTimersByTimeAsync(100);
+    await pending;
+    expect(settled).toHaveBeenCalledExactlyOnceWith(ok(42));
+    expect(remove).toHaveBeenCalledWith("abort", expect.any(Function));
     expect(vi.getTimerCount()).toBe(0);
   });
 
-  it("keeps the exact active cancellation distinct from a later timeout", async () => {
+  it("keeps explicit cancellation distinct from a later timeout", async () => {
     vi.useFakeTimers();
     const queue = new HopperRequestQueue(() => {});
     const controller = new AbortController();
@@ -89,15 +102,14 @@ describe("HopperRequestQueue deadlines", () => {
       {},
       { timeoutMs: 25, signal: controller.signal },
     );
-    const reason = { source: "active caller" };
-    controller.abort(reason);
-    const result = await pending;
-    if (result.ok) throw new Error("Expected cancellation");
-    expect(result.error._tag).toBe("HopperCancelledError");
-    expect(result.error.cause).toBe(reason);
-    expect(queue.activity()?.callerState).toBe("cancelled");
+    controller.abort();
+    await expect(pending).resolves.toMatchObject({
+      ok: false,
+      error: { cause: controller.signal.reason },
+    });
     expect(vi.getTimerCount()).toBe(0);
-    expect(queue.accept(1, ok("late"))).toBe(true);
+    queue.accept(1, ok(null));
+    await vi.advanceTimersByTimeAsync(100);
     expect(queue.activity()).toBeNull();
   });
 
@@ -151,7 +163,7 @@ describe("HopperRequestQueue deadlines", () => {
     await expect(queued).resolves.toEqual({ ok: false, error: failure });
     expect(result).toHaveBeenCalledTimes(1);
     expect(queue.activity()).toBeNull();
-    expect(queue.hasQueued(2)).toBe(false);
+    expect(queue.queuedCount()).toBe(0);
     expect(vi.getTimerCount()).toBe(0);
   });
 });
@@ -169,22 +181,23 @@ describe("HopperRequestQueue deadline admission and races", () => {
       {},
       { timeoutMs: 100, signal: controller.signal },
     );
-    const reason = { source: "waiting caller" };
-    controller.abort(reason);
-    const preAborted = queue.run(
-      3,
-      "pre-aborted",
-      {},
-      { timeoutMs: 100, signal: controller.signal },
-    );
-    for (const result of await Promise.all([queued, preAborted])) {
-      if (result.ok) throw new Error("Expected cancellation");
-      expect(result.error._tag).toBe("HopperCancelledError");
-      expect(result.error.cause).toBe(reason);
-    }
-    expect(queue.hasQueued(2)).toBe(false);
-    expect(queue.hasQueued(3)).toBe(false);
-    expect(queue.activity()?.queuedRequests).toBe(0);
+    controller.abort();
+    await expect(queued).resolves.toMatchObject({
+      ok: false,
+      error: { _tag: "HopperCancelledError" },
+    });
+    await expect(
+      queue.run(
+        3,
+        "pre-aborted",
+        {},
+        { timeoutMs: 100, signal: controller.signal },
+      ),
+    ).resolves.toMatchObject({
+      ok: false,
+      error: { _tag: "HopperCancelledError" },
+    });
+    expect(queue.queuedCount()).toBe(0);
     queue.accept(1, ok(null));
     await active;
     expect(sent).toEqual([1]);
@@ -208,7 +221,7 @@ describe("HopperRequestQueue deadline admission and races", () => {
     },
   );
 
-  it("expires zero deadlines without sending", async () => {
+  it("expires zero deadlines without sending and settles only once if aborted afterward", async () => {
     vi.useFakeTimers();
     const send = vi.fn();
     const queue = new HopperRequestQueue(send);
@@ -223,37 +236,130 @@ describe("HopperRequestQueue deadline admission and races", () => {
       },
     });
     expect(send).not.toHaveBeenCalled();
+    const controller = new AbortController();
+    const settled = vi.fn();
+    const pending = queue
+      .run(2, "echo", {}, { timeoutMs: 10, signal: controller.signal })
+      .then(settled);
+    await vi.advanceTimersByTimeAsync(10);
+    controller.abort();
+    queue.accept(2, ok("late"));
+    await pending;
+    expect(settled).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        ok: false,
+        error: expect.objectContaining({ _tag: "HopperTimeoutError" }),
+      }),
+    );
     expect(vi.getTimerCount()).toBe(0);
   });
 });
 
-it("honors elapsed deadlines on reply and dequeue before their timers run", async () => {
-  vi.useFakeTimers();
-  const clock = vi.spyOn(performance, "now").mockReturnValue(0);
+describe("Hopper deadlines before timer dispatch", () => {
+  it("does not transmit overdue queued work when the event loop delays its timer", async () => {
+    vi.useFakeTimers();
+    const clock = vi.spyOn(performance, "now").mockReturnValue(0);
+    const sent: number[] = [];
+    const queue = new HopperRequestQueue(({ id }) => sent.push(id));
+    const active = queue.run(1, "active", {}, {});
+    const expired = queue.run(2, "set_comment", {}, { timeoutMs: 10 });
+    clock.mockReturnValue(20);
+    queue.accept(1, ok(null));
+    await expect(expired).resolves.toMatchObject({
+      ok: false,
+      error: {
+        _tag: "HopperTimeoutError",
+        operation: "set_comment",
+        providerState: "not_started",
+      },
+    });
+    await active;
+    expect(sent).toEqual([1]);
+    expect(queue.activity()).toBeNull();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("accepts an overdue active reply without turning elapsed timeout into success", async () => {
+    vi.useFakeTimers();
+    const clock = vi.spyOn(performance, "now").mockReturnValue(0);
+    const sent: number[] = [];
+    const queue = new HopperRequestQueue(({ id }) => sent.push(id));
+    const expired = queue.run(1, "active", {}, { timeoutMs: 10 });
+    const next = queue.run(2, "next", {}, {});
+    clock.mockReturnValue(20);
+    expect(queue.accept(1, ok("late"))).toBe(true);
+    await expect(expired).resolves.toMatchObject({
+      ok: false,
+      error: { _tag: "HopperTimeoutError" },
+    });
+    expect(sent).toEqual([1, 2]);
+    queue.accept(2, ok(null));
+    await next;
+    expect(queue.activity()).toBeNull();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+});
+
+describe("HopperRequestQueue caller abort reasons", () => {
+  const reason = { source: "caller", opaque: 7 };
+
+  it("retains an opaque reason for a signal aborted before admission", async () => {
+    const queue = new HopperRequestQueue(() => {});
+    const controller = new AbortController();
+    controller.abort(reason);
+    const result = await queue.run(
+      1,
+      "echo",
+      {},
+      { signal: controller.signal },
+    );
+    if (result.ok) throw new Error("Expected cancellation");
+    expect(result.error).toBeInstanceOf(HopperCancelledError);
+    expect(result.error.cause).toBe(reason);
+  });
+
+  it("retains an opaque reason when the active caller aborts", async () => {
+    const sent: number[] = [];
+    const queue = new HopperRequestQueue(({ id }) => sent.push(id));
+    const controller = new AbortController();
+    const pending = queue.run(1, "echo", {}, { signal: controller.signal });
+    controller.abort(reason);
+    const result = await pending;
+    if (result.ok) throw new Error("Expected cancellation");
+    expect(result.error.cause).toBe(reason);
+    expect(sent).toEqual([1]);
+    expect(queue.accept(1, ok(null))).toBe(true);
+    expect(result.error.cause).toBe(reason);
+    expect(queue.activity()).toBeNull();
+  });
+
+  it("retains an opaque reason for a queued caller without transmitting it", async () => {
+    const sent: number[] = [];
+    const queue = new HopperRequestQueue(({ id }) => sent.push(id));
+    const active = queue.run(1, "active", {}, {});
+    const controller = new AbortController();
+    const queued = queue.run(2, "queued", {}, { signal: controller.signal });
+    controller.abort(reason);
+    const result = await queued;
+    if (result.ok) throw new Error("Expected cancellation");
+    expect(result.error.cause).toBe(reason);
+    expect(queue.hasQueued(2)).toBe(false);
+    queue.accept(1, ok(null));
+    await active;
+    expect(sent).toEqual([1]);
+  });
+});
+
+it("does not hand a waiting request to the sender until it reaches the wire", async () => {
   const sent: number[] = [];
   const queue = new HopperRequestQueue(({ id }) => sent.push(id));
-  const active = queue.run(1, "echo", {}, { timeoutMs: 10 });
-  const queued = queue.run(2, "set_comment", {}, { timeoutMs: 10 });
-  const next = queue.run(3, "echo", {}, {});
-  clock.mockReturnValue(20);
-
-  expect(queue.accept(1, ok("late"))).toBe(true);
-  await expect(active).resolves.toMatchObject({
-    ok: false,
-    error: { _tag: "HopperTimeoutError", requestId: 1, providerState: "busy" },
-  });
-  expect(sent).toEqual([1, 3]);
-  await expect(queued).resolves.toMatchObject({
-    ok: false,
-    error: {
-      _tag: "HopperTimeoutError",
-      operation: "set_comment",
-      requestId: 2,
-      providerState: "not_started",
-    },
-  });
-  queue.accept(3, ok("next"));
-  await expect(next).resolves.toEqual(ok("next"));
-  expect(queue.activity()).toBeNull();
-  expect(vi.getTimerCount()).toBe(0);
+  const active = queue.run(1, "active", { value: "A" }, {});
+  const queued = queue.run(2, "queued", { value: "B" }, {});
+  expect(sent).toEqual([1]);
+  expect(queue.queuedCount()).toBe(1);
+  queue.accept(1, ok(null));
+  expect(sent).toEqual([1, 2]);
+  queue.accept(2, ok(null));
+  await active;
+  await queued;
 });

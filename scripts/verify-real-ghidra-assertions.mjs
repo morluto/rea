@@ -1,4 +1,3 @@
-import { processMayExist } from "./lib/verifier-cleanup.mjs";
 import { hasTypedSwitchEvidence } from "./verify-real-ghidra-switch-assertions.mjs";
 
 import { lstat } from "node:fs/promises";
@@ -287,7 +286,7 @@ export async function assertCleanup(coordinates) {
       throw new Error(`Ghidra cleanup left ${name}: ${path}`);
   }
   const pid = coordinates.process_id;
-  if (typeof pid === "number" && processMayExist(pid))
+  if (typeof pid === "number" && processExists(pid))
     throw new Error(`Ghidra cleanup left process ${String(pid)}`);
 }
 
@@ -415,7 +414,7 @@ export function matchesSymbol(value, expected) {
   return tail === expected || tail === `_${expected}`;
 }
 
-function symbolTail(value) {
+export function symbolTail(value) {
   if (typeof value !== "string") return undefined;
   return value.split("::").at(-1);
 }
@@ -443,5 +442,18 @@ async function exists(path) {
   } catch (cause) {
     if (cause?.code === "ENOENT") return false;
     throw cause;
+  }
+}
+
+function processExists(pid) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (cause) {
+    return !(
+      cause instanceof Error &&
+      "code" in cause &&
+      cause.code === "ESRCH"
+    );
   }
 }

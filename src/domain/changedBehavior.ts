@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-import { firstDuplicateIndex, uniqueSorted } from "./canonicalOrdering.js";
+import { uniqueSorted } from "./canonicalOrdering.js";
 import {
   compositeKey,
   compareUnicodeCodePoints,
@@ -10,7 +10,6 @@ import {
   readComparisonResult,
   type ParsedComparisonEvidence,
 } from "./comparisonEvidenceResult.js";
-import type { ComparisonEvidenceOperation } from "./comparisonEvidenceIdentity.js";
 import type { Evidence } from "./evidence.js";
 import { evidenceInputSchema } from "./evidenceReference.js";
 import { err, ok, type Result } from "./result.js";
@@ -29,12 +28,6 @@ import {
 import { prefixedDigestSchema } from "./../domain/digests.js";
 
 const evidenceIdSchema = prefixedDigestSchema("ev");
-type ChangedBehaviorComparisonOperation = Exclude<
-  ComparisonEvidenceOperation,
-  "compare_web_screenshots"
->;
-type ChangedBehaviorComparison =
-  ParsedComparisonEvidence<ChangedBehaviorComparisonOperation>;
 
 /** Input for aggregating existing comparison Evidence. */
 export const changedBehaviorInputSchema = z.strictObject({
@@ -205,20 +198,17 @@ const parseComparisonEvidence = (
   input: unknown,
   fullInput: unknown,
   index: number,
-): ChangedBehaviorComparison => {
+): ParsedComparisonEvidence => {
   const parsedEvidence = readEvidence(input);
   if (!parsedEvidence.ok) throw parsedEvidence.error;
   const evidence = parsedEvidence.value;
-  if (
-    !isComparisonEvidenceOperation(evidence.operation) ||
-    evidence.operation === "compare_web_screenshots"
-  )
+  if (!isComparisonEvidenceOperation(evidence.operation))
     throw callerInputError(
       fullInput,
       ["comparisons", index],
       "Changed-behavior analysis requires process, artifact, or function comparison Evidence",
     );
-  const operation: ChangedBehaviorComparisonOperation = evidence.operation;
+  const operation = evidence.operation;
   if (!hasComparisonEvidenceIdentity(evidence))
     throw evidenceIntegrityError(
       "Comparison Evidence operation, predicate, and provider disagree",
@@ -236,7 +226,7 @@ const parseComparisonEvidence = (
   return result.value;
 };
 
-const findingsFor = (comparison: ChangedBehaviorComparison): Finding[] => {
+const findingsFor = (comparison: ParsedComparisonEvidence): Finding[] => {
   if (comparison.operation === "compare_process_captures")
     return processFindings(comparison);
   if (comparison.operation === "compare_functions")
@@ -246,7 +236,7 @@ const findingsFor = (comparison: ChangedBehaviorComparison): Finding[] => {
 
 const processFindings = (
   comparison: Extract<
-    ChangedBehaviorComparison,
+    ParsedComparisonEvidence,
     { readonly operation: "compare_process_captures" }
   >,
 ): Finding[] => {
@@ -302,7 +292,7 @@ const unprovenEqualityReason = (
 
 const functionFindings = (
   comparison: Extract<
-    ChangedBehaviorComparison,
+    ParsedComparisonEvidence,
     { readonly operation: "compare_functions" }
   >,
 ): Finding[] => {
@@ -343,7 +333,7 @@ const functionFindings = (
 
 const artifactFindings = (
   comparison: Extract<
-    ChangedBehaviorComparison,
+    ParsedComparisonEvidence,
     { readonly operation: "compare_artifacts" }
   >,
 ): Finding[] => {
@@ -429,6 +419,16 @@ const compareFindings = (left: Finding, right: Finding): number =>
     compositeKey([left.scope, left.dimension, left.source_comparison_id]),
     compositeKey([right.scope, right.dimension, right.source_comparison_id]),
   );
+
+const firstDuplicateIndex = (values: readonly string[]): number | undefined => {
+  const seen = new Set<string>();
+  const index = values.findIndex((value) => {
+    if (seen.has(value)) return true;
+    seen.add(value);
+    return false;
+  });
+  return index < 0 ? undefined : index;
+};
 
 const OPERATION = "find_changed_behavior";
 

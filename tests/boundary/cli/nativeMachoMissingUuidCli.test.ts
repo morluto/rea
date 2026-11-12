@@ -58,7 +58,9 @@ describe.skipIf(process.platform !== "darwin")(
           ["clang", "-o", control, source],
           ["clang", "-c", source, "-o", object],
         ]) {
-          const compiled = await processes.run("/usr/bin/xcrun", arguments_);
+          const compiled = await processes.run("/usr/bin/xcrun", arguments_, {
+            timeoutMs: 30_000,
+          });
           expect(compiled.exitCode, compiled.stderr).toBe(0);
         }
 
@@ -96,10 +98,9 @@ describe.skipIf(process.platform !== "darwin")(
             exhaustive: false,
           },
           provenance: expect.arrayContaining([
-            // Xcode 26 dyld_info exits 1 after the diagnostic; Xcode 16 exits 0.
             expect.objectContaining({
               tool: "dyld_info",
-              exit: { code: expect.toBeOneOf([0, 1]), signal: null },
+              exit: { code: 1, signal: null },
             }),
           ]),
         });
@@ -144,24 +145,13 @@ describe.skipIf(process.platform !== "darwin")(
           const expectedRefusal = {
             code: "unsupported_target",
             category: "unsupported_target",
-            retry: "none",
+            remediation: { action: expect.stringContaining("linked Mach-O") },
             details: {
               path,
-              failure_kind: "unsupported",
-              format: "macho",
-              field: "filetype",
-              // The refusal names the file types dyld_info reads; recovery
-              // comes from the shared target-failure table.
-              reason: expect.stringMatching(
-                new RegExp(
-                  `it reads linked executables and relocatable objects: ${diagnosticPattern.source}`,
-                  "u",
-                ),
-              ),
+              reason: expect.stringMatching(diagnosticPattern),
               captured_output: {
                 stdout: expect.stringMatching(diagnosticPattern),
-                // Xcode 26 dyld_info exits 1 after the refusal; Xcode 16 exits 0.
-                exit_code: expect.toBeOneOf([0, 1]),
+                exit_code: 1,
                 signal: null,
                 truncated: false,
               },

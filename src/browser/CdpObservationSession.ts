@@ -1,47 +1,47 @@
-import type { ProgressReporter } from "../ports/ProgressReporter.js";
+import type { ProgressReporter } from "../application/ProgressReporter.js";
 import type {
   ObserveWebSessionInput,
   WebObservationSession,
 } from "../domain/browserSession.js";
-import {
-  cancelledBy,
-  carriedReason,
-  OwnerCancellation,
-} from "../domain/analysisErrorCore.js";
+import { AnalysisCancelledError } from "../domain/analysisErrorCore.js";
 import { BrowserObservationError } from "../domain/browserObservationError.js";
 import { WEB_RUNTIME_LIMITS } from "../domain/webRuntime.js";
-import { DEFAULT_BROWSER_TIMELINE_RETAINED_BYTES } from "../domain/analysisResourceLimits.js";
-import {
-  analysisSettingLimit,
-  selectedAnalysisSetting,
-} from "../domain/analysisSettingDefinitions.js";
-import { currentAnalysisSettingOverride } from "../domain/analysisOperationSnapshot.js";
 import type { CdpEndpointDiscovery, CdpEndpointTarget } from "./CdpEndpoint.js";
-import { CdpConnection, type CdpTransportEvent } from "./CdpConnection.js";
+import {
+  CdpConnection,
+  type CdpEvent,
+  type CdpTransportEvent,
+} from "./CdpConnection.js";
 import { CdpCaptureCompleteness } from "./CdpCaptureCompleteness.js";
 import { authorizedMainFrame } from "./CdpAuthorizedMainFrame.js";
 import {
   allowedSanitizedUrl,
   delayWithCancellation,
   isHttpUrl,
+  numberValue,
+  recordValue,
+  recordsValue,
   cdpStringValue,
+  type UnknownRecord,
 } from "./CdpCaptureValues.js";
-import { classifyCdpFrameUrl } from "./CdpCaptureDocuments.js";
-import { selectCdpFrameIdentity } from "./CdpFrameIdentity.js";
-import { CdpTargetDocument } from "./CdpTargetDocument.js";
-import { cdpRootDocument } from "./CdpTargetSession.js";
-import type { CdpCommandResult } from "./protocol/CdpCommands.js";
-import { observedFrameUrl, reportedFrameUrl } from "./protocol/CdpFrameTree.js";
 import {
-  cdpFrameEvent,
-  type CdpEventName,
-  type CdpEventPayload,
-  type CdpFrameEvent,
-} from "./protocol/CdpEvents.js";
-import { onCdpTargetEvent } from "./CdpTargetEvents.js";
+  mainFrameUrl,
+  observeCdpFrameUrl,
+  observeMainFrameUrl,
+  classifyCdpFrameUrl,
+} from "./CdpCaptureDocuments.js";
+import {
+  selectCdpFrameIdentity,
+  cdpFrameRecordFacts,
+  cdpFrameEventFacts,
+} from "./CdpFrameIdentity.js";
+import { cdpTargetEventMatches } from "./CdpTargetEvents.js";
 
 import {
+  readCdpRequestWillBeSent,
   scopeCdpResponse,
+  readCdpLoadingFailed,
+  readCdpLoadingFinished,
   type CdpRequestWillBeSentFacts,
 } from "./CdpNetworkEventFacts.js";
 
@@ -60,6 +60,7 @@ type TimelineEvent = WebObservationSession["timeline"][number];
 
 interface TimelineEntryOptions {
   readonly type: TimelineEvent["type"];
+  readonly params: UnknownRecord;
   readonly timestamp?: number | null;
   readonly frameId?: string | null;
   readonly loaderId?: string | null;
@@ -82,24 +83,14 @@ export const observeCdpSession = async (
     allowedOrigins,
     operation: "observe_web_session",
   });
-  const selected = cdpRootDocument(initial);
-  if (selected === undefined)
-    throw new BrowserObservationError("observe_web_session", "protocol_error");
-  const initialUrl = selected.url ?? "";
-  const document = CdpTargetDocument.watch(context, selected);
-  const capture = new TimelineCapture(
-    allowedOrigins,
-    document,
-    initialUrl,
-    selectedAnalysisSetting(
-      context.input.timeline_retained_bytes,
-      currentAnalysisSettingOverride("browser.timeline_retained_bytes"),
-      DEFAULT_BROWSER_TIMELINE_RETAINED_BYTES,
-    ),
-  );
+  const initialUrl = mainFrameUrl(initial) ?? "";
+  const mainFrameId = frameId(initial);
+  if (mainFrameId === undefined)
+    throw new BrowserObservationError("inspect_web_page", "protocol_error");
+  const capture = new TimelineCapture(allowedOrigins, mainFrameId, initialUrl);
   let removeListener = (): void => {};
   const removeDisconnectListener = context.connection.onDisconnect(() =>
-    capture.recordTermination("transport_disconnected"),
+    capture.transportDisconnected(),
   );
   try {
     await context.connection.send(
@@ -107,14 +98,6 @@ export const observeCdpSession = async (
       {},
       context.sessionId,
       context.signal,
-    );
-    // Page.enable can replay earlier Page history. Observe subsequent events
-    // before enabling Network so preparation retains new navigation and the
-    // request identities needed for failures inside the armed window.
-    removeListener = onCdpTargetEvent(
-      context.connection,
-      context.sessionId,
-      (event) => capture.ingest(event),
     );
     await context.connection.send(
       "Network.enable",
@@ -128,6 +111,10 @@ export const observeCdpSession = async (
       context.sessionId,
       context.signal,
     );
+    removeListener = context.connection.onEvent((event) => {
+      if (cdpTargetEventMatches(event, context.sessionId))
+        capture.ingest(event);
+    });
     // Host wall time marks command dispatch. The returned browser monotonic
     // timestamp is the authoritative cutoff for timestamped lifecycle facts.
     const armedAt = new Date().toISOString();
@@ -142,24 +129,19 @@ export const observeCdpSession = async (
     capture.assertPreArmBufferWithinLimit();
     capture.arm(armTimestamp);
     capture.assertRequestOwnershipWithinLimit();
-    capture.assertTimelineWithinLimit();
-    // A capture that ended before arming observes nothing more; do not turn
-    // lifecycle reporting on for a target it no longer follows.
-    if (!capture.stopped)
-      await context.connection.send(
-        "Page.setLifecycleEventsEnabled",
-        { enabled: true },
-        context.sessionId,
-        context.signal,
-      );
-    if (!capture.stopped)
-      await context.progress?.report({
-        phase: "browser_observation",
-        completed: 1,
-        total: 2,
-        message:
-          "Browser observation armed; perform the requested user action now",
-      });
+    await context.connection.send(
+      "Page.setLifecycleEventsEnabled",
+      { enabled: true },
+      context.sessionId,
+      context.signal,
+    );
+    await context.progress?.report({
+      phase: "browser_observation",
+      completed: 1,
+      total: 2,
+      message:
+        "Browser observation armed; perform the requested user action now",
+    });
     let endReason = await waitForWindow(
       context.input.observation_ms,
       capture,
@@ -167,11 +149,9 @@ export const observeCdpSession = async (
       context.signal,
     );
     capture.assertRequestOwnershipWithinLimit();
-    capture.assertTimelineWithinLimit();
     if (endReason === "window_elapsed")
       endReason = await captureFinalUrl(context, capture, allowedOrigins);
     capture.assertRequestOwnershipWithinLimit();
-    capture.assertTimelineWithinLimit();
     await context.progress?.report({
       phase: "browser_observation",
       completed: 2,
@@ -181,12 +161,7 @@ export const observeCdpSession = async (
     });
     // Terminal progress is awaited and may admit more protocol events.
     capture.assertRequestOwnershipWithinLimit();
-    capture.assertTimelineWithinLimit();
     if (capture.scopeExcluded) endReason = "target_left_scope";
-    // A termination observed after the window, while the final state was
-    // read, means that state belongs to a target that no longer exists.
-    else if (endReason === "window_elapsed" && capture.endReason !== undefined)
-      endReason = capture.endReason;
     return {
       browser: context.discovery.version,
       target: {
@@ -217,7 +192,6 @@ export const observeCdpSession = async (
   } finally {
     removeListener();
     removeDisconnectListener();
-    document.close();
   }
 };
 
@@ -240,30 +214,20 @@ class TimelineCapture {
   >();
   #documentRequestBytes = 0;
   #requestOwnershipFailure: BrowserObservationError | undefined;
-  #timelineBytes = 0;
-  #timelineBudgetFailure: BrowserObservationError | undefined;
   readonly #listeners = new Set<(reason: EndReason) => void>();
 
   constructor(
     private readonly allowedOrigins: ReadonlySet<string>,
-    /** The target session's page generation; its root frame scopes main-frame rows. */
-    private readonly document: CdpTargetDocument,
+    private mainFrameId: string,
     initialUrl: string,
-    private readonly timelineAllowance: ReturnType<
-      typeof selectedAnalysisSetting
-    >,
   ) {
-    this.#mainFrameId = document.current.frameId;
     this.finalUrl =
       allowedSanitizedUrl(initialUrl, allowedOrigins)?.url ?? null;
   }
 
-  /** The root frame in effect when the event being interpreted arrived. */
-  #mainFrameId: string;
-
   ingest(event: CdpTransportEvent): void {
-    if (this.stopped) return;
-    if (!isTimelineEvent(event.registered?.method)) return;
+    if (this.#endReason !== undefined || this.#scopeExcluded) return;
+    if (!isTimelineEvent(event.method)) return;
     if (this.#armTimestamp === undefined) {
       this.#bufferBeforeArm(event);
       return;
@@ -272,46 +236,51 @@ class TimelineCapture {
   }
 
   #ingestArmed(event: CdpTransportEvent, bufferedBeforeArm = false): void {
-    if (this.stopped) return;
+    if (this.#endReason !== undefined || this.#scopeExcluded) return;
+    const params = recordValue(event.params);
+    if (params === undefined) {
+      if (
+        event.method === "Page.frameRequestedNavigation" ||
+        event.method === "Page.frameNavigated" ||
+        event.method === "Page.navigatedWithinDocument"
+      )
+        this.completeness.exclude("timeline", "invalid_protocol_value");
+      return;
+    }
     const contextOnly =
-      bufferedBeforeArm &&
-      hasNoComparableProducerTimestamp(event.registered?.method);
+      bufferedBeforeArm && hasNoComparableProducerTimestamp(event.method);
     if (contextOnly) this.#hasUnknownEventTime = true;
-    // A buffered event is scoped by the root frame it arrived under, not by a
-    // root replacement received after it.
-    this.#mainFrameId = this.document.rootFrameBefore(event);
-    const frame = cdpFrameEvent(event);
-    if (frame?.facts.kind === "requested")
-      return this.#navigationRequested(frame, contextOnly);
-    if (frame?.facts.kind === "navigated")
-      return this.#navigationCommitted(frame, contextOnly);
-    if (frame?.facts.kind === "within_document")
-      return this.#sameDocument(frame, contextOnly);
-    const registered = event.registered;
-    switch (registered?.method) {
+    switch (event.method) {
+      case "Page.frameRequestedNavigation":
+        this.#navigationRequested(event, params, contextOnly);
+        break;
+      case "Page.frameNavigated":
+        this.#navigationCommitted(event, params, contextOnly);
+        break;
+      case "Page.navigatedWithinDocument":
+        this.#sameDocument(event, params, contextOnly);
+        break;
       case "Network.requestWillBeSent": {
-        const { facts } = registered.payload;
+        const facts = readCdpRequestWillBeSent(params);
         this.#requestStarted(facts);
         this.#redirect(facts, bufferedBeforeArm);
-        return;
+        break;
       }
       case "Network.loadingFailed":
-        this.#loadingFailed(registered.payload, bufferedBeforeArm);
-        return;
+        this.#loadingFailed(readCdpLoadingFailed(params), bufferedBeforeArm);
+        break;
       case "Network.loadingFinished":
-        this.#forgetRequest(registered.payload.requestId);
-        return;
+        this.#forgetRequest(readCdpLoadingFinished(params).requestId);
+        break;
       case "Page.lifecycleEvent":
-        this.#lifecycle(registered.payload);
-        return;
-      case "Target.detachedFromTarget":
-        this.recordTermination("session_detached");
-        return;
+        this.#lifecycle(params);
+        break;
       case "Inspector.targetCrashed":
-        this.recordTermination("target_terminated");
-        return;
-      default:
-        return;
+        this.targetTerminated(params);
+        break;
+      case "Target.detachedFromTarget":
+        this.sessionDetached(params);
+        break;
     }
   }
 
@@ -353,16 +322,6 @@ class TimelineCapture {
     this.#eventsBeforeArmBytes += bytes;
   }
 
-  /** One lifecycle fact controls event retention and readiness delivery. */
-  get stopped(): boolean {
-    return this.#endReason !== undefined || this.#scopeExcluded;
-  }
-
-  /** The first end the capture itself recorded, if any. */
-  get endReason(): EndReason | undefined {
-    return this.#endReason;
-  }
-
   onEnd(listener: (reason: EndReason) => void): () => void {
     if (this.#endReason !== undefined) listener(this.#endReason);
     else this.#listeners.add(listener);
@@ -376,18 +335,43 @@ class TimelineCapture {
     this.#listeners.clear();
   }
 
-  recordTermination(
-    reason: "target_terminated" | "session_detached" | "transport_disconnected",
-  ): void {
+  targetTerminated(params: UnknownRecord = {}): void {
     if (this.#endReason !== undefined) return;
     this.#add({
-      type: reason,
+      type: "target_terminated",
+      params,
       timestamp: null,
       rawUrl: null,
       requestId: null,
-      detail: reason,
+      detail: "target_terminated",
     });
-    this.end(reason);
+    this.end("target_terminated");
+  }
+
+  sessionDetached(params: UnknownRecord = {}): void {
+    if (this.#endReason !== undefined) return;
+    this.#add({
+      type: "session_detached",
+      params,
+      timestamp: null,
+      rawUrl: null,
+      requestId: null,
+      detail: "session_detached",
+    });
+    this.end("session_detached");
+  }
+
+  transportDisconnected(): void {
+    if (this.#endReason !== undefined) return;
+    this.#add({
+      type: "transport_disconnected",
+      params: {},
+      timestamp: null,
+      rawUrl: null,
+      requestId: null,
+      detail: "transport_disconnected",
+    });
+    this.end("transport_disconnected");
   }
 
   setFinalUrl(rawUrl: string): void {
@@ -413,19 +397,26 @@ class TimelineCapture {
     this.completeness.exclude("timeline", reason);
   }
 
-  #navigationRequested(frame: CdpFrameEvent, contextOnly: boolean): void {
-    const identity = selectCdpFrameIdentity(frame.facts, this.#mainFrameId);
+  #navigationRequested(
+    event: CdpEvent,
+    params: UnknownRecord,
+    contextOnly: boolean,
+  ): void {
+    const identity = selectCdpFrameIdentity(
+      cdpFrameEventFacts(event),
+      this.mainFrameId,
+    );
     if (identity.identityIssue !== null || identity.parentIssue !== null)
       this.completeness.exclude("timeline", "invalid_protocol_value");
     if (identity.selection !== "main") return;
-    const reason = safeDetail(frame.reason);
-    const rawUrl = reportedFrameUrl(frame.url);
+    const reason = safeDetail(params.reason);
+    const rawUrl = cdpStringValue(params.url);
     const destination =
       rawUrl === undefined ? undefined : scopedUrl(rawUrl, this.allowedOrigins);
     if (!contextOnly) this.#pendingReload = reason === "reload";
     this.#add({
       type: "navigation_requested",
-      frameId: identity.frameId,
+      params,
       timestamp: null,
       rawUrl: rawUrl ?? null,
       requestId: null,
@@ -435,16 +426,24 @@ class TimelineCapture {
   }
 
   #navigationCommitted(
-    { facts, url: observation, navigationType }: CdpFrameEvent,
+    event: CdpEvent,
+    params: UnknownRecord,
     contextOnly: boolean,
   ): void {
-    const identity = selectCdpFrameIdentity(facts, this.#mainFrameId);
+    const frame = recordValue(params.frame);
+    const identity = selectCdpFrameIdentity(
+      cdpFrameEventFacts(event),
+      this.mainFrameId,
+    );
     if (identity.identityIssue !== null || identity.parentIssue !== null)
       this.completeness.exclude("timeline", "invalid_protocol_value");
     if (identity.selection !== "main" && !identity.isRootReplacement) return;
-    const rawUrl = observedFrameUrl(observation);
+    const observation = observeCdpFrameUrl(frame);
+    const rawUrl =
+      observation.kind === "observed" ? observation.url : undefined;
     const destination = classifyCdpFrameUrl(observation, this.allowedOrigins);
     if (identity.isRootReplacement) {
+      this.mainFrameId = identity.frameId ?? this.mainFrameId;
       this.#pendingReload = false;
       if (contextOnly) {
         if (observation.kind !== "observed") this.invalidateFinalUrl();
@@ -458,14 +457,13 @@ class TimelineCapture {
         !identity.isRootReplacement && !contextOnly && this.#pendingReload
           ? "same_origin_reload"
           : "navigation_committed",
-      frameId: facts.frameId,
-      loaderId: facts.loaderId ?? null,
+      params: { ...params, frameId: frame?.id, loaderId: frame?.loaderId },
       timestamp: null,
       rawUrl: rawUrl ?? null,
       destinationScope:
         destination.scope === "unknown" ? null : destination.scope,
       requestId: null,
-      detail: safeDetail(navigationType),
+      detail: safeDetail(frame?.transitionType),
     });
     if (observation.kind !== "observed") this.invalidateFinalUrl();
     if (this.#stopIfOutOfScope(destination)) return;
@@ -474,16 +472,23 @@ class TimelineCapture {
     this.finalUrl = destination.url ?? null;
   }
 
-  #sameDocument(frame: CdpFrameEvent, contextOnly: boolean): void {
-    const identity = selectCdpFrameIdentity(frame.facts, this.#mainFrameId);
+  #sameDocument(
+    event: CdpEvent,
+    params: UnknownRecord,
+    contextOnly: boolean,
+  ): void {
+    const identity = selectCdpFrameIdentity(
+      cdpFrameEventFacts(event),
+      this.mainFrameId,
+    );
     if (identity.identityIssue !== null || identity.parentIssue !== null)
       this.completeness.exclude("timeline", "invalid_protocol_value");
     if (identity.selection !== "main") return;
-    const rawUrl = reportedFrameUrl(frame.url);
+    const rawUrl = cdpStringValue(params.url);
     const destination = scopedUrl(rawUrl, this.allowedOrigins);
     this.#add({
       type: "same_document_navigation",
-      frameId: identity.frameId,
+      params,
       timestamp: null,
       rawUrl: rawUrl ?? null,
       requestId: null,
@@ -502,7 +507,7 @@ class TimelineCapture {
     const resourceType = facts.resourceType;
     if (resourceType !== undefined && resourceType !== "Document") return;
     if (
-      facts.frameId !== this.#mainFrameId ||
+      facts.frameId !== this.mainFrameId ||
       facts.redirect.kind !== "response"
     )
       return;
@@ -521,6 +526,7 @@ class TimelineCapture {
       this.completeness.exclude("timeline", "invalid_protocol_value");
     this.#add({
       type: "redirect",
+      params: facts.source ?? {},
       frameId: facts.frameId ?? null,
       loaderId: facts.loaderId ?? null,
       timestamp: eventTime.timestamp,
@@ -567,12 +573,12 @@ class TimelineCapture {
     const id = facts.requestId;
     const frameId = facts.frameId;
     if (id === null) {
-      if (frameId === this.#mainFrameId && facts.resourceType === "Document")
+      if (frameId === this.mainFrameId && facts.resourceType === "Document")
         this.completeness.exclude("timeline", "invalid_protocol_value");
       return;
     }
     this.#forgetRequest(id);
-    if (frameId !== this.#mainFrameId || facts.resourceType !== "Document")
+    if (frameId !== this.mainFrameId || facts.resourceType !== "Document")
       return;
     const loaderId = facts.loaderId;
     const bytes =
@@ -615,13 +621,8 @@ class TimelineCapture {
       throw this.#requestOwnershipFailure;
   }
 
-  assertTimelineWithinLimit(): void {
-    if (this.#timelineBudgetFailure !== undefined)
-      throw this.#timelineBudgetFailure;
-  }
-
   #loadingFailed(
-    facts: CdpEventPayload<"Network.loadingFailed">,
+    facts: ReturnType<typeof readCdpLoadingFailed>,
     bufferedBeforeArm: boolean,
   ): void {
     const requestId = facts.requestId;
@@ -634,6 +635,7 @@ class TimelineCapture {
     if (!eventTime.keep) return;
     this.#add({
       type: "load_failed",
+      params: facts.source ?? {},
       frameId: request.frameId,
       loaderId: request.loaderId ?? null,
       timestamp: eventTime.timestamp,
@@ -661,9 +663,9 @@ class TimelineCapture {
     return { keep: true, timestamp };
   }
 
-  #lifecycle(lifecycle: CdpEventPayload<"Page.lifecycleEvent">): void {
-    if (lifecycle.frameId !== this.#mainFrameId) return;
-    const timestamp = lifecycle.timestamp;
+  #lifecycle(params: UnknownRecord): void {
+    if (cdpStringValue(params.frameId) !== this.mainFrameId) return;
+    const timestamp = numberValue(params.timestamp);
     if (
       timestamp === undefined ||
       timestamp < 0 ||
@@ -675,25 +677,27 @@ class TimelineCapture {
     if (timestamp <= this.#armTimestamp) return;
     this.#add({
       type: "lifecycle",
-      timestamp,
-      frameId: lifecycle.frameId,
-      loaderId: lifecycle.loaderId ?? null,
+      params,
       rawUrl: null,
       requestId: null,
-      detail: safeDetail(lifecycle.name),
+      detail: safeDetail(params.name),
     });
   }
 
   #add(options: TimelineEntryOptions): void {
     const {
       type,
-      timestamp,
+      params,
       rawUrl = null,
       requestId = null,
       detail = null,
     } = options;
     const destination =
       rawUrl == null ? null : scopedUrl(rawUrl, this.allowedOrigins);
+    const timestamp =
+      options.timestamp === undefined
+        ? numberValue(params.timestamp)
+        : options.timestamp;
     if (
       timestamp === undefined ||
       timestamp === null ||
@@ -704,16 +708,22 @@ class TimelineCapture {
     if (timestamp !== null && timestamp !== undefined && timestamp < 0) {
       this.completeness.exclude("timeline", "invalid_protocol_value");
     }
-    if (this.#timelineBudgetFailure !== undefined) return;
-    const entry: TimelineEvent = {
-      sequence: this.#sequence + 1,
+    this.#sequence += 1;
+    this.timeline.push({
+      sequence: this.#sequence,
       type,
       timestamp:
         timestamp === undefined || (timestamp !== null && timestamp < 0)
           ? null
           : timestamp,
-      frame_id: options.frameId ?? null,
-      loader_id: options.loaderId ?? null,
+      frame_id:
+        options.frameId === undefined
+          ? boundedId(params.frameId)
+          : options.frameId,
+      loader_id:
+        options.loaderId === undefined
+          ? boundedId(params.loaderId)
+          : options.loaderId,
       request_id: requestId ?? null,
       url: destination?.scope === "approved" ? destination.url : null,
       destination_scope: options.destinationScope ?? destination?.scope ?? null,
@@ -721,65 +731,16 @@ class TimelineCapture {
       ...(options.redirectResponse === undefined
         ? {}
         : { redirect_response: options.redirectResponse }),
-    };
-    // Numbers stay inside the fixed overhead. The strings are the part that
-    // can grow with the page, so admission measures those before the row is kept.
-    const bytes = timelineRowBytes(entry);
-    const allowance = this.timelineAllowance.value;
-    if (bytes > allowance - this.#timelineBytes) {
-      this.#timelineBudgetFailure = new BrowserObservationError(
-        "observe_web_session",
-        "payload_limit",
-        {
-          detail: `Armed timeline rows exceeded the ${String(allowance)}-byte timeline allowance. Request identities keep a separate counter.`,
-          // Later rows in this window are not measured, so this sum is a
-          // lower bound and must not be reported as required_value.
-          reportedLimits: {
-            measured_timeline_bytes: this.#timelineBytes + bytes,
-          },
-          limit: analysisSettingLimit(
-            "browser.timeline_retained_bytes",
-            allowance,
-            this.timelineAllowance.source,
-          ),
-        },
-      );
-      this.end("window_elapsed");
-      return;
-    }
-    this.#sequence += 1;
-    this.#timelineBytes += bytes;
-    this.timeline.push(entry);
+    });
   }
 }
 
-const TIMELINE_ROW_OVERHEAD_BYTES = 64;
-
-const retainedTextBytes = (value: string | null | undefined): number =>
-  value == null ? 0 : Buffer.byteLength(value);
-
-const timelineRowBytes = (entry: TimelineEvent): number => {
-  const redirect = entry.redirect_response;
-  return (
-    TIMELINE_ROW_OVERHEAD_BYTES +
-    Buffer.byteLength(entry.type) +
-    retainedTextBytes(entry.frame_id) +
-    retainedTextBytes(entry.loader_id) +
-    retainedTextBytes(entry.request_id) +
-    retainedTextBytes(entry.url) +
-    retainedTextBytes(entry.destination_scope) +
-    retainedTextBytes(entry.detail) +
-    retainedTextBytes(redirect?.url) +
-    retainedTextBytes(redirect?.scope)
+const performanceTimestamp = (value: unknown): number => {
+  const metrics = recordsValue(recordValue(value)?.metrics).filter(
+    ({ name }) => name === "Timestamp",
   );
-};
-
-const performanceTimestamp = ({
-  metrics,
-}: CdpCommandResult<"Performance.getMetrics">): number => {
-  const timestamps = metrics.filter(({ name }) => name === "Timestamp");
-  const timestamp = timestamps[0]?.value;
-  if (timestamps.length !== 1 || timestamp === undefined || timestamp < 0)
+  const timestamp = numberValue(metrics[0]?.value);
+  if (metrics.length !== 1 || timestamp === undefined || timestamp < 0)
     throw new BrowserObservationError("observe_web_session", "protocol_error", {
       detail:
         "Performance.getMetrics returned no valid monotonic Timestamp metric.",
@@ -801,7 +762,7 @@ const waitForWindow = async (
     const settle = (complete: () => void): void => {
       if (settled) return;
       settled = true;
-      timerController.abort(OwnerCancellation.noLongerNeeded);
+      timerController.abort();
       signal?.removeEventListener("abort", onAbort);
       removeEnd();
       removeProtocolFailure();
@@ -811,7 +772,9 @@ const waitForWindow = async (
     const onAbort = (): void =>
       settle(() => {
         reject(
-          cancelledBy("observe_web_session", carriedReason(signal?.reason)),
+          new AnalysisCancelledError("observe_web_session", {
+            cause: signal?.reason,
+          }),
         );
       });
     signal?.addEventListener("abort", onAbort, { once: true });
@@ -838,18 +801,14 @@ const captureFinalUrl = async (
   allowedOrigins: ReadonlySet<string>,
 ): Promise<EndReason> => {
   if (capture.scopeExcluded) return "target_left_scope";
-  const tree = await context.connection.send(
+  const result = await context.connection.send(
     "Page.getFrameTree",
     {},
     context.sessionId,
     context.signal,
   );
   if (capture.scopeExcluded) return "target_left_scope";
-  if (cdpRootDocument(tree) === undefined) {
-    capture.invalidateFinalUrl();
-    return "window_elapsed";
-  }
-  const observation = tree.root.url;
+  const observation = observeMainFrameUrl(result);
   const facts = classifyCdpFrameUrl(observation, allowedOrigins);
   if (observation.kind !== "observed") capture.invalidateFinalUrl();
   if (facts.scope === "outside_policy" || facts.scope === "unsupported") {
@@ -860,16 +819,19 @@ const captureFinalUrl = async (
   return "window_elapsed";
 };
 
-const hasNoComparableProducerTimestamp = (
-  method: CdpEventName | undefined,
-): boolean =>
+const frameId = (result: unknown): string | undefined =>
+  cdpFrameRecordFacts(
+    recordValue(recordValue(recordValue(result)?.frameTree)?.frame),
+  ).frameId ?? undefined;
+
+const hasNoComparableProducerTimestamp = (method: string): boolean =>
   method === "Page.frameRequestedNavigation" ||
   method === "Page.frameNavigated" ||
   method === "Page.navigatedWithinDocument" ||
   method === "Inspector.targetCrashed" ||
   method === "Target.detachedFromTarget";
 
-const isTimelineEvent = (method: CdpEventName | undefined): boolean =>
+const isTimelineEvent = (method: string): boolean =>
   hasNoComparableProducerTimestamp(method) ||
   method === "Network.requestWillBeSent" ||
   method === "Network.loadingFailed" ||
@@ -889,6 +851,9 @@ const scopedUrl = (
     ? { url: null, scope: "outside_policy" }
     : { url: null, scope: "unsupported" };
 };
+
+const boundedId = (value: unknown): string | null =>
+  cdpStringValue(value) ?? null;
 
 const safeDetail = (value: unknown): string | null => {
   const detail = cdpStringValue(value)?.toLowerCase();

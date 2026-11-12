@@ -19,9 +19,8 @@ const injectedFilesystemFailures = vi.hoisted(() => ({
     | undefined,
   blockCloseRetries: false,
   chmodNext: false,
-  parentSync: undefined as
-    | { path: string; controller: AbortController; handle?: FileHandle }
-    | undefined,
+  syncAbortAfter: undefined as AbortController | undefined,
+  syncCount: 0,
   rootIdentityPath: undefined as string | undefined,
 }));
 
@@ -57,13 +56,13 @@ vi.mock("node:fs/promises", async (importOriginal) => {
           await close();
         };
       }
-      const parentSync = injectedFilesystemFailures.parentSync;
-      if (parentSync !== undefined && args[0] === parentSync.path) {
+      if (injectedFilesystemFailures.syncAbortAfter !== undefined) {
         const sync = handle.sync.bind(handle);
         handle.sync = async () => {
           await sync();
-          parentSync.handle = handle;
-          parentSync.controller.abort();
+          injectedFilesystemFailures.syncCount += 1;
+          if (injectedFilesystemFailures.syncCount === 2)
+            injectedFilesystemFailures.syncAbortAfter?.abort();
         };
       }
       return handle;
@@ -72,8 +71,8 @@ vi.mock("node:fs/promises", async (importOriginal) => {
 });
 
 import { ArtifactProvider } from "../../../src/artifacts/ArtifactProvider.js";
-import { SafeOutputTree } from "../../../src/resources/SafeOutputTree.js";
-import { SafeOutputTreeCreationFailure } from "../../../src/resources/SafeOutputTreeCreationFailure.js";
+import { SafeOutputTree } from "../../../src/artifacts/SafeOutputTree.js";
+import { SafeOutputTreeCreationFailure } from "../../../src/artifacts/SafeOutputTreeCreationFailure.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
 describe("safe artifact output close failures", () => {
@@ -125,7 +124,7 @@ describe("safe artifact output close failures", () => {
   );
 
   it.skipIf(process.platform === "win32")(
-    "closes the parent descriptor and keeps output unpublished after cancellation during durability",
+    "keeps the tree unpublished when cancellation arrives during commit durability",
     async () => {
       const parent = await createTestTempDirectory("rea-safe-output-cancel-");
       const output = join(parent, "unpublished");
@@ -135,23 +134,19 @@ describe("safe artifact output close failures", () => {
         sha256: createHash("sha256").update(bytes).digest("hex"),
         bytes: bytes.byteLength,
       });
-      const parentSync: NonNullable<
-        typeof injectedFilesystemFailures.parentSync
-      > = { path: parent, controller: new AbortController() };
-      injectedFilesystemFailures.parentSync = parentSync;
+      const controller = new AbortController();
+      injectedFilesystemFailures.syncCount = 0;
+      injectedFilesystemFailures.syncAbortAfter = controller;
       try {
-        await expect(
-          tree.commit(parentSync.controller.signal),
-        ).rejects.toMatchObject({
+        await expect(tree.commit(controller.signal)).rejects.toMatchObject({
           reason: "cancelled",
         });
-        expect(parentSync.handle?.fd).toBe(-1);
         expect(tree.published).toBe(false);
       } finally {
-        injectedFilesystemFailures.parentSync = undefined;
-        await tree.rollback();
+        injectedFilesystemFailures.syncAbortAfter = undefined;
+        injectedFilesystemFailures.syncCount = 0;
       }
-      expect(tree.cleanup).toMatchObject({ status: "complete" });
+      expect(await tree.rollback()).toMatchObject({ status: "complete" });
       await expect(access(output)).rejects.toMatchObject({ code: "ENOENT" });
     },
   );

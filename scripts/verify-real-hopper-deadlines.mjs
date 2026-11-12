@@ -1,16 +1,13 @@
 import assert from "node:assert/strict";
-import { copyFile } from "node:fs/promises";
+import { copyFile, mkdtemp, realpath, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { firstProcedureAddress } from "./lib/real-hopper-assertions.mjs";
-import {
-  VerifierFixture,
-  withVerifierFixture,
-} from "./lib/verifier-fixture.mjs";
 import { parseBinaryTarget } from "../dist/application/BinaryTargetResolver.js";
-import { ArtifactResourceScope } from "../dist/resources/ArtifactResourceScope.js";
-import { AnalysisCleanupLease } from "../dist/resources/AnalysisCleanupLease.js";
+import { ArtifactResourceScope } from "../dist/artifacts/ArtifactResourceScope.js";
+import { AnalysisCleanupLease } from "../dist/artifacts/AnalysisCleanupLease.js";
 import { resolveHopperAnalysisProfile } from "../dist/hopper/HopperAnalysisProfile.js";
 import { HopperApplicationLauncher } from "../dist/hopper/BridgeLauncher.js";
 import { HopperClient } from "../dist/hopper/HopperClient.js";
@@ -27,11 +24,9 @@ const fixtures = await loadRealHopperFixtureTargets(
   process.env.REA_HOPPER_CONFORMANCE_MANIFEST_PATH ??
     "build/conformance/manifest.json",
 );
-const workspace = await VerifierFixture.open({
-  prefix: "rea-hopper-deadlines-",
-  private: false,
-});
-const root = workspace.path;
+const root = await realpath(
+  await mkdtemp(join(tmpdir(), "rea-hopper-deadlines-")),
+);
 const target = join(root, "deadline-fixture");
 const profileResources = new ArtifactResourceScope();
 const profileResourceScope = {
@@ -44,15 +39,8 @@ const profileResourceScope = {
   run: (operation) => profileResources.run(operation),
 };
 let client;
-// The root is removed only after the client and then the profile resources
-// it used confirm; a failed one is retried by the next release.
-workspace.releaseAfter(async () => {
-  if (client === undefined) return;
-  const closed = await client.close();
-  if (!closed.ok) throw closed.error;
-});
-workspace.releaseAfter(() => profileResources.close());
-await withVerifierFixture(workspace, async () => {
+let primaryFailure;
+try {
   await copyFile(fixtures.primary.path, target);
   const parsed = await parseBinaryTarget(target);
   if (!parsed.ok) throw parsed.error;
@@ -159,4 +147,32 @@ await withVerifierFixture(workspace, async () => {
       2,
     ),
   );
-});
+} catch (cause) {
+  primaryFailure = cause;
+  throw cause;
+} finally {
+  let cleanupFailure;
+  if (client !== undefined) {
+    const closed = await client.close();
+    if (!closed.ok) cleanupFailure = closed.error;
+  }
+  try {
+    await profileResources.close();
+  } catch (cause) {
+    cleanupFailure =
+      cleanupFailure === undefined
+        ? cause
+        : new AggregateError(
+            [cleanupFailure, cause],
+            "Hopper profile and client cleanup failed",
+          );
+  }
+  await rm(root, { recursive: true, force: true });
+  if (cleanupFailure !== undefined)
+    throw primaryFailure === undefined
+      ? cleanupFailure
+      : new AggregateError(
+          [primaryFailure, cleanupFailure],
+          "Hopper verification and cleanup failed",
+        );
+}

@@ -1,7 +1,7 @@
 import type {
   PyInstallerMetadata,
   PyInstallerEntryMetadata,
-} from "../../domain/formatMetadata/packageAndGameMetadata.js";
+} from "../../domain/artifactFormatMetadata.js";
 import {
   isCArchivePythonModule,
   type CArchiveEntry,

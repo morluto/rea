@@ -1,16 +1,14 @@
 import { z } from "zod";
-import { knownCoverageStatusSchema } from "../coverage.js";
 
 import { javascriptSourceRangeSchema } from "./javascriptSourceCoordinates.js";
 
 import { evidenceSchema } from "../evidence.js";
 import { prefixedDigestSchema } from "../digests.js";
-import { nonEmptyTextSchema } from "../textSchemas.js";
-import { applicationCoverageStatusSchema } from "./javascriptApplicationEvidenceSchemas.js";
 
 const evidenceIdSchema = prefixedDigestSchema("ev");
 const graphIdSchema = prefixedDigestSchema("jag");
 const nodeIdSchema = prefixedDigestSchema("jag_node");
+const textSchema = z.string().min(1);
 const exportNameSchema = z.string();
 const semanticPrimitiveSchema = z.union([
   z.string(),
@@ -66,9 +64,9 @@ export const compareJavaScriptExportShapesInputSchema = z
   .strictObject({
     left: evidenceSchema,
     right: evidenceSchema,
-    left_module_path: nonEmptyTextSchema,
+    left_module_path: textSchema,
     left_export_name: exportNameSchema,
-    right_module_path: nonEmptyTextSchema,
+    right_module_path: textSchema,
     right_export_name: exportNameSchema,
   })
   .superRefine(validateJavaScriptExportShapeIdentities);
@@ -94,7 +92,7 @@ const projectedReturnFieldSchema = z.discriminatedUnion("state", [
     ...projectedReturnFieldShape,
     state: z.literal("unknown"),
     value: z.null(),
-    reason: nonEmptyTextSchema,
+    reason: textSchema,
   }),
 ]);
 export type ProjectedReturnField = z.infer<typeof projectedReturnFieldSchema>;
@@ -151,13 +149,13 @@ const projectedReturnShapeSchema = z
 export const projectedExportReturnShapesSchema = z
   .strictObject({
     semantic_role: z.literal("export-return-shapes"),
-    module_path: nonEmptyTextSchema,
+    module_path: textSchema,
     exported_name: exportNameSchema,
-    callable_id: nonEmptyTextSchema,
+    callable_id: textSchema,
     callable_kind: z.enum(["function", "class", "method"]),
     static_return_shapes: z.array(projectedReturnShapeSchema),
     return_shape_coverage: z.strictObject({
-      status: z.enum([...knownCoverageStatusSchema.options, "truncated"]),
+      status: z.enum(["complete", "partial", "truncated"]),
       retained_return_sites: z.int().min(0),
       omitted_return_sites: z.int().min(0).nullable(),
       omitted_fields: z.int().min(0),
@@ -177,18 +175,9 @@ export const projectedExportReturnShapesSchema = z
       });
   });
 
-/** A side's source omission count; null when the side has no return-shape projection. */
-const sourceOmissionCountSchema = z
-  .int()
-  .min(0)
-  .nullable()
-  .describe(
-    "Null (unknown) when the side's export selection recovered no return-shape projection; zero only when the projection omitted none.",
-  );
-
 const exportCandidateSchema = z.strictObject({
   node_id: nodeIdSchema,
-  module_path: nonEmptyTextSchema,
+  module_path: textSchema,
   export_name: exportNameSchema,
   matches_requested_module: z.boolean(),
   matches_requested_export: z.boolean(),
@@ -197,7 +186,7 @@ const exportCandidateSchema = z.strictObject({
 const selectorResultShape = {
   evidence_id: evidenceIdSchema,
   graph_id: graphIdSchema,
-  requested_module_path: nonEmptyTextSchema,
+  requested_module_path: textSchema,
   requested_export_name: exportNameSchema,
   candidates: z.array(exportCandidateSchema),
   omitted_candidates: z.int().min(0),
@@ -232,7 +221,7 @@ const valueAvailabilitySchema = z.discriminatedUnion("availability", [
   }),
   z.strictObject({
     availability: z.literal("unknown"),
-    reason: nonEmptyTextSchema,
+    reason: textSchema,
   }),
 ]);
 
@@ -262,12 +251,12 @@ export const javaScriptExportShapeComparisonChangeSchema = z.strictObject({
   left_source_range: javascriptSourceRangeSchema.nullable(),
   right_source_range: javascriptSourceRangeSchema.nullable(),
   evidence_links: z.array(evidenceIdSchema).length(2),
-  limitations: z.array(nonEmptyTextSchema),
+  limitations: z.array(textSchema),
 });
 
 const inventoryPropertyCoverageSchema = z.strictObject({
   path: jsonPointerSchema,
-  status: knownCoverageStatusSchema,
+  status: z.enum(["complete", "partial"]),
 });
 
 const propertyInventorySchema = z.strictObject({
@@ -294,18 +283,19 @@ export const javaScriptExportShapeComparisonResultSchema = z.strictObject({
   }),
   changes: z.array(javaScriptExportShapeComparisonChangeSchema),
   coverage: z.strictObject({
-    /**
-     * `unknown` when either source graph's coverage is unknown or
-     * unavailable; `truncated` and `partial` are known gaps.
-     */
-    status: z.enum([
-      "complete-within-inputs",
+    status: z.enum(["complete-within-inputs", "partial", "truncated"]),
+    left_graph_status: z.enum([
+      "complete",
       "partial",
-      "truncated",
       "unknown",
+      "unavailable",
     ]),
-    left_graph_status: applicationCoverageStatusSchema,
-    right_graph_status: applicationCoverageStatusSchema,
+    right_graph_status: z.enum([
+      "complete",
+      "partial",
+      "unknown",
+      "unavailable",
+    ]),
     paired_variants: z.int().min(0),
     unpaired_left_variants: z.int().min(0),
     unpaired_right_variants: z.int().min(0),
@@ -313,15 +303,15 @@ export const javaScriptExportShapeComparisonResultSchema = z.strictObject({
     omitted_right_variants: z.int().min(0),
     left_source_omitted_variants: z.int().min(0).nullable(),
     right_source_omitted_variants: z.int().min(0).nullable(),
-    left_omitted_fields: sourceOmissionCountSchema,
-    right_omitted_fields: sourceOmissionCountSchema,
-    left_omitted_property_coverage: sourceOmissionCountSchema,
-    right_omitted_property_coverage: sourceOmissionCountSchema,
+    left_omitted_fields: z.int().min(0),
+    right_omitted_fields: z.int().min(0),
+    left_omitted_property_coverage: z.int().min(0),
+    right_omitted_property_coverage: z.int().min(0),
     omitted_candidates: z.int().min(0),
     omitted_changes: z.int().min(0),
   }),
   evidence_links: z.array(evidenceIdSchema).length(2),
-  limitations: z.array(nonEmptyTextSchema),
+  limitations: z.array(textSchema),
 });
 
 export type ProjectedExportReturnShapes = z.output<

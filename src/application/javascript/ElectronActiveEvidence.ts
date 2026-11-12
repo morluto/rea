@@ -1,6 +1,5 @@
-import { unknownTarget } from "../../domain/targetIdentity.js";
 import { digestCanonicalValue } from "../../domain/canonicalDigest.js";
-import type { ProviderIdentity } from "../../ports/AnalysisProvider.js";
+import type { ProviderIdentity } from "../AnalysisProvider.js";
 import type { Evidence, EvidenceObservation } from "../../domain/evidence.js";
 import { createEvidence } from "../../domain/evidence.js";
 import type {
@@ -8,16 +7,16 @@ import type {
   ElectronActiveObservationResult,
 } from "../../domain/javascript/electronActiveObservation.js";
 import { jsonObjectSchema } from "../../domain/jsonValue.js";
-import type { CanonicalElectronActiveObservationInput } from "../../ports/javascript/ElectronActiveObservationPort.js";
+import type { CanonicalElectronActiveObservationInput } from "./ElectronActiveObservationPort.js";
 
 /** Commit the selected Electron experiment and its observed result. */
 export const createElectronActiveEvidence = (
   input: ElectronActiveObservationInput,
   result: ElectronActiveObservationResult,
   provider: ProviderIdentity,
-  resolvedInput: CanonicalElectronActiveObservationInput,
+  resolvedInput?: CanonicalElectronActiveObservationInput,
 ): Evidence =>
-  createEvidence(unknownTarget("not-observed"), provider, {
+  createEvidence(undefined, provider, {
     predicateType: "rea.electron-active-scenario",
     operation: "capture_electron_scenario",
     parameters: parameters(input, resolvedInput),
@@ -38,16 +37,20 @@ export const createElectronActiveEvidence = (
 
 const parameters = (
   input: ElectronActiveObservationInput,
-  resolvedInput: CanonicalElectronActiveObservationInput,
+  resolvedInput?: CanonicalElectronActiveObservationInput,
 ): EvidenceObservation["parameters"] => {
   const scenario = jsonObjectSchema.parse(input);
   return {
     ...scenario,
     scenario_sha256: digestCanonicalValue(scenario, "Electron scenario"),
-    resolved_paths: {
-      executable_path: resolvedInput.executable_path,
-      application_path: resolvedInput.application_path,
-      application_root: resolvedInput.application_root,
-    },
+    ...(resolvedInput === undefined
+      ? {}
+      : {
+          resolved_paths: {
+            executable_path: resolvedInput.executable_path,
+            application_path: resolvedInput.application_path,
+            application_root: resolvedInput.application_root,
+          },
+        }),
   };
 };

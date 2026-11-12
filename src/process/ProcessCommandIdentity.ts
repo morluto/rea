@@ -4,7 +4,7 @@ import { basename } from "node:path";
 export const matchesOwnedProcessCommand = (
   actual: string,
   expected: string,
-  platform: NodeJS.Platform,
+  platform: NodeJS.Platform = process.platform,
 ): boolean => {
   const actualCommand = actual.trim();
   const expectedCommand = expected.trim();

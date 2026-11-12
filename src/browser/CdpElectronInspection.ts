@@ -1,32 +1,36 @@
 import type { CdpContextFrameClaim } from "./CdpScriptContextFacts.js";
 import type { AsarHeaderAdmission } from "../config/asarHeaderAdmission.js";
 import { digestCanonicalValue } from "../domain/canonicalDigest.js";
-import type { ProgressReporter } from "../ports/ProgressReporter.js";
+import type { ProgressReporter } from "../application/ProgressReporter.js";
 import type {
   ElectronPageInspection,
   InspectElectronPageInput,
 } from "../domain/javascript/electronObservation.js";
 import { BrowserObservationError } from "../domain/browserObservationError.js";
-import { cancelledBy } from "../domain/analysisErrorCore.js";
-import type { CdpConnection, CdpReceivedEvent } from "./CdpConnection.js";
+import { AnalysisCancelledError } from "../domain/analysisErrorCore.js";
+import type { CdpConnection, CdpEvent } from "./CdpConnection.js";
 import type { CdpEndpointDiscovery, CdpEndpointTarget } from "./CdpEndpoint.js";
 import { CdpCaptureCompleteness } from "./CdpCaptureCompleteness.js";
-import { delayWithCancellation, cdpStringValue } from "./CdpCaptureValues.js";
 import {
-  CdpMalformedReply,
-  type CdpCommandResult,
-} from "./protocol/CdpCommands.js";
+  delayWithCancellation,
+  resourceContentSize,
+  recordValue,
+  recordsValue,
+  type UnknownRecord,
+  requiredRecord,
+  cdpStringValue,
+} from "./CdpCaptureValues.js";
 import {
+  frameTreeResources,
+  cdpFrameUrl,
   snapshotDocuments,
-  type CdpFrameUrlObservation,
+  walkFrameTrees,
 } from "./CdpCaptureDocuments.js";
-import type { CdpFrameFacts } from "./CdpFrameIdentity.js";
-import { cdpFrameEvent } from "./protocol/CdpEvents.js";
 import {
-  observedFrameUrl,
-  type CdpFrameTree,
-  type CdpFrameTreeNode,
-} from "./protocol/CdpFrameTree.js";
+  cdpFrameRecordFacts,
+  cdpFrameEventFacts,
+  type CdpFrameFacts,
+} from "./CdpFrameIdentity.js";
 import { snapshotDocumentNodes, snapshotNodeAt } from "./CdpSnapshotNodes.js";
 import { cdpSnapshotString } from "./CdpSnapshotStrings.js";
 import {
@@ -36,10 +40,7 @@ import {
 } from "./CdpElectronScriptEvents.js";
 import { captureElectronScripts } from "./CdpElectronScripts.js";
 import { captureElectronWorkers } from "./CdpElectronWorkers.js";
-import {
-  authorizedElectronFile,
-  type ElectronFileScope,
-} from "./ElectronFileScope.js";
+import { authorizedElectronFile } from "./ElectronFileScope.js";
 import {
   compareUnicodeCodePoints,
   compositeKey,
@@ -53,8 +54,6 @@ interface ElectronContext {
   readonly input: InspectElectronPageInput;
   /** Header admission resolved by the provider's composition root. */
   readonly asarHeaderAdmission: AsarHeaderAdmission;
-  /** The provider's own ASAR descriptor owner, retried at its shutdown. */
-  readonly files: ElectronFileScope;
   readonly signal?: AbortSignal;
   readonly progress?: ProgressReporter;
 }
@@ -72,8 +71,6 @@ interface ElectronInspectionState {
   readonly excludedFrameGenerations: Set<string>;
   readonly scriptGenerations: WeakMap<ElectronScriptDraft, number>;
   readonly limitations: string[];
-  /** Scripts parsed when script capture took its snapshot. */
-  capturedScriptCount: number | undefined;
   mainFrameId: string | undefined;
   lastProvenMainDocument: ElectronFrameDocument | undefined;
   navigationDuringCapture: boolean;
@@ -86,7 +83,6 @@ interface ElectronFrameInventory {
 }
 
 interface ElectronFrameRead extends ElectronFrameInventory {
-  readonly main: ElectronPageInspection["frames"][number];
   readonly unprovenDocuments: ReadonlySet<string>;
   readonly generations: ReadonlyMap<string, number>;
 }
@@ -104,7 +100,6 @@ export const inspectCdpElectronPage = async (
   const state: ElectronInspectionState = {
     completeness: new CdpCaptureCompleteness(),
     scripts: [],
-    capturedScriptCount: undefined,
     scriptMetadataRetention: { bytes: 2 },
     executionContextFrames: new Map(),
     frameGenerations: new Map(),
@@ -166,15 +161,15 @@ const runElectronInspection = async (
   startedAt: string,
 ): Promise<ElectronPageInspection> => {
   const initialRead = await authorizeInitialFrames(context, state);
-  const { frames: initialFrames, main } = initialRead;
+  const initialFrames = initialRead.frames;
+  const main = initialFrames.at(0);
+  if (main === undefined)
+    throw new BrowserObservationError("inspect_web_page", "target_not_allowed");
   if (
     !initialRead.unprovenDocuments.has(main.frame_id) &&
     unprovenFrameIds(initialRead, state).has(main.frame_id)
   )
-    throw new BrowserObservationError(
-      "inspect_electron_page",
-      "target_changed",
-    );
+    throw new BrowserObservationError("inspect_web_page", "target_changed");
   state.mainFrameId = main.frame_id;
   state.lastProvenMainDocument = state.frameDocuments.get(main.frame_id);
   authorizeFrameGenerations(initialRead, state);
@@ -215,20 +210,7 @@ const runElectronInspection = async (
   }
   await report(context.progress, 3, "Electron inspection complete");
   if (state.navigationDuringCapture)
-    throw new BrowserObservationError(
-      "inspect_electron_page",
-      "target_changed",
-    );
-  // Scripts parsed after the snapshot were observed but not captured. Count
-  // them after the last read, as web capture does, so the inventory reports
-  // the omission instead of looking complete.
-  const lateScripts =
-    state.scripts.length - (state.capturedScriptCount ?? state.scripts.length);
-  if (lateScripts > 0) state.completeness.drop("scripts", lateScripts);
-  const scripts =
-    lateScripts > 0
-      ? { ...captured.scripts, total: captured.scripts.total + lateScripts }
-      : captured.scripts;
+    throw new BrowserObservationError("inspect_web_page", "target_changed");
   return {
     browser: context.discovery.version,
     target: {
@@ -246,7 +228,6 @@ const runElectronInspection = async (
     completeness: state.completeness.snapshot(),
     frames,
     ...captured,
-    scripts,
     limitations: state.limitations,
   };
 };
@@ -262,10 +243,6 @@ const frameInventoryIdentity = (
       )
       .sort(compareUnicodeCodePoints),
   );
-
-/** Key a frame generation consistently for both authorization and capture. */
-const frameGenerationKey = (frameId: string, generation: number): string =>
-  compositeKey([frameId, generation]);
 
 const authorizeFrameGenerations = (
   read: ElectronFrameRead,
@@ -285,13 +262,13 @@ const authorizeFrameGenerations = (
     const generation = read.generations.get(frame.frame_id) ?? 0;
     if (unproven.has(frame.frame_id)) continue;
     state.authorizedFrameGenerations.add(
-      frameGenerationKey(frame.frame_id, generation),
+      compositeKey([frame.frame_id, generation]),
     );
   }
   for (const id of read.excludedFrameIds)
     if (!unproven.has(id))
       state.excludedFrameGenerations.add(
-        frameGenerationKey(id, read.generations.get(id) ?? 0),
+        compositeKey([id, read.generations.get(id) ?? 0]),
       );
 };
 
@@ -328,30 +305,35 @@ const unprovenFrameIds = (
 
 /** Lifecycle events invalidate future attribution, never earlier script facts. */
 const advanceFrameGeneration = (
-  event: CdpReceivedEvent,
+  event: CdpEvent,
   state: ElectronInspectionState,
 ): void => {
-  const frame = cdpFrameEvent(event);
-  if (frame === undefined) return;
-  const { facts, url: observation } = frame;
+  const facts = cdpFrameEventFacts(event);
   // A same-document event changes the cached identity, never its generation
   // or authority. Later full-frame replay must compare with that current URL.
-  if (facts.kind === "within_document") {
+  if (event.method === "Page.navigatedWithinDocument") {
     const id = facts.frameId;
     if (id === null) return;
     if (id === state.mainFrameId) state.navigationDuringCapture = true;
     const previous = state.frameDocuments.get(id);
     if (previous === undefined) return;
-    const url = observedFrameUrl(observation);
+    const url = cdpFrameUrl(facts.source);
     if (url === undefined || url === "") state.frameDocuments.delete(id);
     else state.frameDocuments.set(id, { ...previous, url });
     return;
   }
-  if (facts.kind === "requested") return;
+  if (
+    ![
+      "Page.frameNavigated",
+      "Page.frameDetached",
+      "Page.frameAttached",
+    ].includes(event.method)
+  )
+    return;
   const id = facts.frameId;
   if (id === null) return;
   const document =
-    facts.kind === "navigated" ? frameDocument(facts, observation) : undefined;
+    facts.kind === "navigated" ? frameDocument(facts) : undefined;
   const previous = state.frameDocuments.get(id);
   if (
     document !== undefined &&
@@ -430,9 +412,8 @@ const invalidateFrameGenerations = (
 /** Only a known URL and loader together can prove a duplicate document event. */
 const frameDocument = (
   facts: CdpFrameFacts,
-  observation: CdpFrameUrlObservation,
 ): ElectronFrameDocument | undefined => {
-  const url = observedFrameUrl(observation);
+  const url = cdpFrameUrl(facts.source);
   if (
     url === undefined ||
     url === "" ||
@@ -447,15 +428,18 @@ const frameDocument = (
 
 /** Protocol identities are observations, separate from asynchronous file authorization. */
 const seedFrameDocuments = (
-  tree: CdpFrameTree,
+  result: unknown,
   generations: ReadonlyMap<string, number>,
   documents: ReadonlyMap<string, ElectronFrameDocument>,
   state: ElectronInspectionState,
 ): Set<string> => {
   const unproven = new Set<string>();
-  for (const { facts, url } of tree.frames) {
+  const tree = recordValue(recordValue(result)?.frameTree);
+  if (tree === undefined) return unproven;
+  for (const entry of walkFrameTrees(tree)) {
+    const facts = cdpFrameRecordFacts(recordValue(entry.frame));
     const id = facts.frameId;
-    const document = frameDocument(facts, url);
+    const document = frameDocument(facts);
     if (
       id !== null &&
       document === undefined &&
@@ -543,10 +527,9 @@ const readCurrentFrames = async (
     completeness,
     context.asarHeaderAdmission,
     context.signal,
-    context.files,
   );
-  const main = selectedMainFrame(inventory, state.mainFrameId);
-  return { ...inventory, main, generations, unprovenDocuments };
+  selectedMainFrame(inventory, state.mainFrameId);
+  return { ...inventory, generations, unprovenDocuments };
 };
 
 const markUnstableFrameRead = (
@@ -591,8 +574,6 @@ const captureElectronContent = async (
   const frameIds = new Set(frames.map((frame) => frame.frame_id));
   const resources = await captureResources(context, state.completeness);
   const dom = await captureDom(context, state.completeness);
-  // Script capture snapshots this list before its first await.
-  state.capturedScriptCount = state.scripts.length;
   const scripts = await captureElectronScripts({
     connection: context.connection,
     sessionId: context.sessionId,
@@ -602,7 +583,7 @@ const captureElectronContent = async (
     frameScopeForScript: (script) => {
       const generation = state.scriptGenerations.get(script);
       if (script.frameId !== null && generation !== undefined) {
-        const key = frameGenerationKey(script.frameId, generation);
+        const key = compositeKey([script.frameId, generation]);
         if (state.excludedFrameGenerations.has(key))
           return { state: "excluded" };
         if (state.authorizedFrameGenerations.has(key))
@@ -612,7 +593,6 @@ const captureElectronContent = async (
     },
     completeness: state.completeness,
     asarHeaderAdmission: context.asarHeaderAdmission,
-    files: context.files,
   });
   const workers = await captureElectronWorkers({
     connection: context.connection,
@@ -623,7 +603,6 @@ const captureElectronContent = async (
     completeness: state.completeness,
     limitations: state.limitations,
     asarHeaderAdmission: context.asarHeaderAdmission,
-    files: context.files,
   });
   return { dom, scripts, resources, workers };
 };
@@ -633,9 +612,29 @@ const assertStableMainFrame = async (
   state: ElectronInspectionState,
   expectedPath: string,
 ): Promise<ElectronPageInspection["frames"]> => {
+  const generations = new Map(state.frameGenerations);
+  const documents = new Map(state.frameDocuments);
+  const result = await context.connection.send(
+    "Page.getFrameTree",
+    {},
+    context.sessionId,
+    context.signal,
+  );
+  const unprovenDocuments = seedFrameDocuments(
+    result,
+    generations,
+    documents,
+    state,
+  );
   const completeness = new CdpCaptureCompleteness();
-  const read = await readCurrentFrames(context, state, completeness);
-  const { frames, main, generations, unprovenDocuments } = read;
+  const inventory = await captureFrames(
+    result,
+    completeness,
+    context.asarHeaderAdmission,
+    context.signal,
+  );
+  const { frames } = inventory;
+  const main = selectedMainFrame(inventory, state.mainFrameId);
   if (
     main.file_path !== expectedPath ||
     state.navigationDuringCapture ||
@@ -644,11 +643,11 @@ const assertStableMainFrame = async (
       (generations.get(state.mainFrameId) ?? 0) !==
         (state.frameGenerations.get(state.mainFrameId) ?? 0))
   )
-    throw new BrowserObservationError(
-      "inspect_electron_page",
-      "target_changed",
-    );
-  markUnstableFrameRead(read, state);
+    throw new BrowserObservationError("inspect_web_page", "target_changed");
+  markUnstableFrameRead(
+    { ...inventory, generations, unprovenDocuments },
+    state,
+  );
   if (
     completeness
       .snapshot()
@@ -664,45 +663,47 @@ const assertStableMainFrame = async (
 };
 
 export const captureFrames = async (
-  tree: CdpFrameTree,
+  result: unknown,
   completeness: CdpCaptureCompleteness,
   asarHeaderAdmission: AsarHeaderAdmission,
   signal?: AbortSignal,
-  files?: ElectronFileScope,
 ): Promise<ElectronFrameInventory> => {
-  if (tree.omittedFrames)
-    completeness.exclude("frames", "invalid_protocol_value", null);
+  const frameTree = recordValue(requiredRecord(result).frameTree);
+  if (frameTree === undefined)
+    throw new BrowserObservationError("inspect_web_page", "protocol_error");
   const frames: ElectronPageInspection["frames"] = [];
-  const provedFrames = new Set<CdpFrameTreeNode>();
+  const enclosingParents = new Map<UnknownRecord, string>();
   const parents = new Map<string, string | null>();
   const excludedFrameIds = new Set<string>();
-  for (const node of tree.frames) {
+  for (const tree of walkFrameTrees(frameTree, (count) =>
+    completeness.exclude("frames", "invalid_protocol_value", count),
+  )) {
     throwIfElectronInspectionCancelled(signal);
-    const { facts, enclosing } = node;
+    const frame = recordValue(tree.frame);
+    const facts = cdpFrameRecordFacts(frame);
     const frameId = facts.frameId;
     const parentId = facts.parentId;
     // Only the enclosing tree root may omit its parent. Children must agree
     // with a structurally proved enclosing frame, independent of its file policy.
     // Malformed ancestry cannot grant proof to a frame or its descendants.
     const ancestryKnown =
-      enclosing === undefined
+      tree === frameTree
         ? facts.parentRelation === "root"
         : facts.parentRelation === "child" &&
           parentId !== null &&
-          provedFrames.has(enclosing) &&
-          parentId === enclosing.facts.frameId;
-    if (frameId === null || !ancestryKnown) {
+          parentId === enclosingParents.get(tree);
+    if (frame === undefined || frameId === null || !ancestryKnown) {
       completeness.exclude("frames", "invalid_protocol_value");
       continue;
     }
     parents.set(frameId, parentId ?? null);
-    provedFrames.add(node);
+    for (const child of recordsValue(tree.childFrames))
+      enclosingParents.set(child, frameId);
     const path = await authorizedElectronFile(
-      node.url.kind === "missing" ? "" : node.url.scopeUrl,
+      cdpStringValue(frame.url) ?? "",
       signal,
       "inspect_electron_page",
       asarHeaderAdmission,
-      files,
     );
     if (path === undefined) {
       completeness.exclude("frames", "out_of_target_scope");
@@ -722,42 +723,38 @@ const captureResources = async (
   context: ElectronContext,
   completeness: CdpCaptureCompleteness,
 ): Promise<ElectronPageInspection["resources"]> => {
-  const tree = await context.connection.send(
+  const result = await context.connection.send(
     "Page.getResourceTree",
     {},
     context.sessionId,
     context.signal,
   );
-  if (tree.omittedResources)
-    completeness.exclude("resources", "invalid_protocol_value", null);
-  if (tree.malformedResources > 0)
-    completeness.exclude(
-      "resources",
-      "invalid_protocol_value",
-      tree.malformedResources,
-    );
+  const root = recordValue(requiredRecord(result).frameTree);
+  if (root === undefined)
+    throw new BrowserObservationError("inspect_web_page", "protocol_error");
   const resources: ElectronPageInspection["resources"] = [];
   const seen = new Set<string>();
-  for (const resource of tree.resources) {
+  for (const resource of frameTreeResources(root, (count) =>
+    completeness.exclude("resources", "invalid_protocol_value", count),
+  )) {
     throwIfElectronInspectionCancelled(context.signal);
     const path = await authorizedElectronFile(
-      resource.url ?? "",
+      cdpStringValue(resource.url) ?? "",
       context.signal,
       "inspect_electron_page",
       context.asarHeaderAdmission,
-      context.files,
     );
     if (path === undefined) {
       completeness.exclude("resources", "out_of_target_scope");
       continue;
     }
-    const { contentSize } = resource;
+    const contentSize = resourceContentSize(resource.contentSize);
     if (!contentSize.ok)
       completeness.exclude("resources", "invalid_protocol_value");
     const item = {
       file_path: path,
-      type: resource.type ?? "Other",
-      mime_type: resource.mimeType ?? "",
+      type: cdpStringValue(resource.type) ?? "Other",
+      mime_type: cdpStringValue(resource.mimeType) ?? "",
       content_size: contentSize.ok ? contentSize.value : null,
     };
     const resourceKey = `electron_resource_${digestCanonicalValue(item, "CDP capture")}`;
@@ -778,19 +775,17 @@ const captureDom = async (
   completeness: CdpCaptureCompleteness,
 ): Promise<ElectronPageInspection["dom"]> => {
   const nodeValueLengthUnit = "utf8-bytes";
-  const invalid = (count: number | null) =>
-    completeness.exclude("dom", "invalid_protocol_value", count);
-  let result: CdpCommandResult<"DOMSnapshot.captureSnapshot">;
-  try {
-    result = await context.connection.send(
+  const result = requiredRecord(
+    await context.connection.send(
       "DOMSnapshot.captureSnapshot",
       { computedStyles: [], includePaintOrder: false, includeDOMRects: false },
       context.sessionId,
       context.signal,
-    );
-  } catch (cause: unknown) {
-    // A malformed snapshot leaves the DOM unknown rather than empty.
-    if (!(cause instanceof CdpMalformedReply)) throw cause;
+    ),
+  );
+  const invalid = (count: number | null) =>
+    completeness.exclude("dom", "invalid_protocol_value", count);
+  if (!Array.isArray(result.strings)) {
     invalid(null);
     return {
       total_nodes: 0,
@@ -814,7 +809,6 @@ const captureDom = async (
         context.signal,
         "inspect_electron_page",
         context.asarHeaderAdmission,
-        context.files,
       )) === undefined
     ) {
       completeness.exclude("dom", "out_of_target_scope");
@@ -862,21 +856,17 @@ const selectedMainFrame = (
 ): ElectronPageInspection["frames"][number] => {
   const main = inventory.frames[0];
   if (main === undefined || inventory.parents.get(main.frame_id) !== null)
-    throw new BrowserObservationError(
-      "inspect_electron_page",
-      "target_not_allowed",
-    );
+    throw new BrowserObservationError("inspect_web_page", "target_not_allowed");
   if (selectedId !== undefined && main.frame_id !== selectedId)
-    throw new BrowserObservationError(
-      "inspect_electron_page",
-      "target_changed",
-    );
+    throw new BrowserObservationError("inspect_web_page", "target_changed");
   return main;
 };
 
 const throwIfElectronInspectionCancelled = (signal?: AbortSignal): void => {
   if (signal?.aborted === true)
-    throw cancelledBy("inspect_electron_page", signal);
+    throw new AnalysisCancelledError("inspect_electron_page", {
+      cause: signal.reason,
+    });
 };
 
 const report = async (

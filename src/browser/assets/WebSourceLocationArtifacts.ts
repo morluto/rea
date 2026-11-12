@@ -1,12 +1,11 @@
 import {
   selectedSourceMapLimits,
-  sourceMapBudgetLimit,
   sourceMapLimitRecovery,
 } from "../../domain/sourceMapLimits.js";
-import type { WebSourceLocationArtifactPort } from "../../ports/WebSourceLocationPorts.js";
-import type { WebScriptArtifactPort } from "../../ports/WebScriptArtifactPort.js";
-import type { ExecutionOptions } from "../../ports/AnalysisProvider.js";
-import { ArtifactResourceScope } from "../../resources/index.js";
+import type { WebSourceLocationArtifactPort } from "../../application/WebSourceLocationPorts.js";
+import type { WebScriptArtifactPort } from "../../application/WebScriptArtifactPort.js";
+import type { ExecutionOptions } from "../../application/AnalysisProvider.js";
+import { ArtifactResourceScope } from "../../artifacts/ArtifactResourceScope.js";
 import type { WebSourceLocationInput } from "../../domain/webSourceLocation.js";
 import { err, ok } from "../../domain/result.js";
 import { WebArtifactCleanup } from "../WebArtifactCleanup.js";
@@ -65,17 +64,6 @@ export class LocalWebSourceLocationArtifacts implements WebSourceLocationArtifac
                 "map_bytes",
                 selectedSourceMapLimits(input.source_map_limits).mapBytes,
               ),
-              limit: (failure) =>
-                failure.boundary === "file-size"
-                  ? sourceMapBudgetLimit(
-                      "map_bytes",
-                      selectedSourceMapLimits(input.source_map_limits).mapBytes,
-                      failure.observedBytes !== undefined &&
-                        failure.observedBytes <= BigInt(Number.MAX_SAFE_INTEGER)
-                        ? Number(failure.observedBytes)
-                        : undefined,
-                    )
-                  : undefined,
             },
             options?.signal,
           ),

@@ -7,26 +7,17 @@ import { build } from "plist";
 import { parseEvidence } from "../../../src/domain/evidence.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { deeplyNestedXmlPlist } from "../../fixtures/keyedArchiveXmlNesting.js";
-import { XML_ELEMENT_DEPTH_LIMIT } from "../../../src/domain/xmlDocument.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
 
-// The plist envelope and the innermost string sit outside the container chain.
-const syntaxLegalDepth = XML_ELEMENT_DEPTH_LIMIT - 2;
-
 for (const [name, xml] of [
-  ["dictionaries", deeplyNestedXmlPlist(syntaxLegalDepth)],
+  ["dictionaries", deeplyNestedXmlPlist(3000)],
   [
     "quoted attributes",
-    deeplyNestedXmlPlist(syntaxLegalDepth).replaceAll(
-      "<dict>",
-      '<dict note="/>">',
-    ),
+    deeplyNestedXmlPlist(3000).replaceAll("<dict>", '<dict note="/>">'),
   ],
   [
     "plist wrappers",
-    "<plist>".repeat(XML_ELEMENT_DEPTH_LIMIT - 1) +
-      "<string>x</string>" +
-      "</plist>".repeat(XML_ELEMENT_DEPTH_LIMIT - 1),
+    "<plist>".repeat(3000) + "<string>x</string>" + "</plist>".repeat(3000),
   ],
 ] as const) {
   cliTest(
@@ -41,12 +32,11 @@ for (const [name, xml] of [
       });
       expect(output.exitCode, output.stderr).toBe(1);
       expect(output.json).toMatchObject({
-        code: "partial",
-        category: "partial",
+        code: "truncated",
+        category: "truncated",
         details: {
           reason: "limit",
           truncated: true,
-          reported_limits: { boundary: "plist-nesting-depth", maximum: 128 },
           detail: expect.stringMatching(
             /keyed archive.*128 nesting levels.*no runtime override/iu,
           ),
@@ -71,10 +61,7 @@ cliTest(
       path,
       archive.replace(
         /<!DOCTYPE[^>]*>/u,
-        // Markup inside the DOCTYPE's quoted identifiers is opaque text, so it
-        // counts toward neither plist nesting nor XML element depth. An
-        // internal subset would be refused before decoding instead.
-        `<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "${"<dict>".repeat(130)}">`,
+        `<!DOCTYPE plist [<!ENTITY first "unused"><!ENTITY second "${"<dict>".repeat(130)}">]>`,
       ),
     );
     const output = await cli.run({

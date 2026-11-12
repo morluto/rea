@@ -26,12 +26,7 @@ it.each(formats)(
       view.setUint32(4, Number(value), littleEndian);
     }
     const before = Buffer.from(backing);
-    const selected = new Uint8Array(
-      backing.buffer,
-      backing.byteOffset + 7,
-      length,
-    );
-    const parsed = readElfDynamicEntry(selected, bits, littleEndian);
+    const parsed = readElfDynamicEntry(backing.subarray(7), bits, littleEndian);
     expect(backing.equals(before)).toBe(true);
     backing.fill(0);
     expect(parsed).toEqual({ ok: true, value: { tag, value } });

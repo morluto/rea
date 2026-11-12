@@ -1,21 +1,21 @@
 import { z } from "zod";
 import { erlangBeamSchema, type ErlangBeam } from "../erlang/beam.js";
-import { ok } from "../result.js";
+import { err, ok } from "../result.js";
 import type { AnalysisViewParent } from "./analysisViewParent.js";
 import {
   ownedView,
   type AdmittedView,
   type SummaryAnalysisView,
 } from "./analysisViewShape.js";
-import { invalidAnalysisView } from "./analysisViewErrors.js";
+import { analysisViewInputError } from "./analysisViewErrors.js";
 import { createAnalysisViewResultReader } from "./analysisViewParent.js";
 import {
-  boundedViewLimitations,
+  boundedViewMessages,
   completeWithinViewCoverage,
   pageViewCoverage,
   unavailableViewCoverage,
 } from "./analysisViewCoverage.js";
-import { filterSet, selectViewRows } from "./selectViewRows.js";
+import { selectViewRows } from "./selectViewRows.js";
 
 const atom = erlangBeamSchema.shape.atoms.unwrap().element;
 const exported = erlangBeamSchema.shape.exports.unwrap().element;
@@ -111,6 +111,10 @@ export const erlangBeamSummaryDeliveryShape = {
   detail: z.literal("summary"),
   view: erlangBeamViewRequestSchema.exactOptional(),
 };
+export const erlangBeamDeliverySchema = z.discriminatedUnion("detail", [
+  z.strictObject(erlangBeamCompleteDeliveryShape),
+  z.strictObject(erlangBeamSummaryDeliveryShape),
+]);
 const readReport = createAnalysisViewResultReader(erlangBeamSchema);
 type Table = "atoms" | "exports" | "imports" | "lambdas" | "chunks";
 type Row = NonNullable<ErlangBeam[Table]>[number];
@@ -118,13 +122,15 @@ type BeamView = z.infer<typeof erlangBeamViewRequestSchema>;
 
 /** Select already parsed rows; original atom/lambda indexes are never repurposed. */
 const selectRows = (source: readonly Row[], view: BeamView) => {
-  const names = filterSet(view.names);
-  const indices = filterSet(view.indices);
+  const names = view.names === undefined ? undefined : new Set(view.names);
+  const indices =
+    view.indices === undefined ? undefined : new Set(view.indices);
   const modules =
     view.collection === "imports" && view.modules !== undefined
       ? new Set(view.modules)
       : undefined;
-  const fields = filterSet<string>(view.fields);
+  const fields =
+    view.fields === undefined ? undefined : new Set<string>(view.fields);
   const project = (row: Row, source_index: number) => ({
     ...Object.fromEntries(
       Object.entries(row).filter(
@@ -133,20 +139,27 @@ const selectRows = (source: readonly Row[], view: BeamView) => {
     ),
     source_index,
   });
-  const matches =
-    names === undefined && modules === undefined
-      ? undefined
-      : (row: Row) => {
-          const name = "name" in row ? row.name : row.function;
-          return (
-            (names === undefined || (name !== null && names.has(name))) &&
-            (modules === undefined ||
-              ("module" in row &&
-                row.module !== null &&
-                modules.has(row.module)))
-          );
-        };
-  return selectViewRows(source, view, matches, project, indices);
+  if (names === undefined && indices === undefined && modules === undefined)
+    return {
+      rows: source
+        .slice(view.offset, view.offset + view.limit)
+        .map((row, i) => project(row, view.offset + i)),
+      total: source.length,
+    };
+  return selectViewRows(
+    source,
+    view,
+    (row, i) => {
+      const name = "name" in row ? row.name : row.function;
+      return (
+        (indices === undefined || indices.has(i)) &&
+        (names === undefined || (name !== null && names.has(name))) &&
+        (modules === undefined ||
+          ("module" in row && row.module !== null && modules.has(row.module)))
+      );
+    },
+    project,
+  );
 };
 
 /** Project retained BEAM facts without reopening files or reinterpreting chunks. */
@@ -158,8 +171,14 @@ export const projectErlangBeamView = (
     SummaryAnalysisView | z.output<typeof erlangBeamViewRequestSchema>
   >(admitted, "summary", "beam");
   if (view === undefined)
-    return invalidAnalysisView(
-      "BEAM Evidence supports summary and beam views.",
+    return err(
+      analysisViewInputError([
+        {
+          path: ["view"],
+          reason: "invalid_value",
+          message: "BEAM Evidence supports summary and beam views.",
+        },
+      ]),
     );
   const parsed = readReport(parent);
   if (!parsed.ok) return parsed;
@@ -184,7 +203,11 @@ export const projectErlangBeamView = (
       path: identity.artifact.path,
       sha256: identity.artifact.sha256,
     },
-    limitations: boundedViewLimitations(parent, limitations),
+    limitations: boundedViewMessages(
+      [...parent.limitations, ...limitations],
+      parent.evidenceId,
+      "limitations",
+    ),
     unknowns: (["atoms", "exports", "imports", "lambdas"] as const)
       .filter((key) => summary.counts[key] === null)
       .map(
@@ -198,7 +221,7 @@ export const projectErlangBeamView = (
       kind: "summary" as const,
       view,
       summary,
-      coverage: completeWithinViewCoverage(chunks.length),
+      coverage: completeWithinViewCoverage(chunks.length, chunks.length),
     });
   const rows = parsed.value[view.collection];
   if (rows === null)

@@ -1,15 +1,14 @@
-import type { RequestAnalysisPort } from "../../../src/ports/AnalysisProvider.js";
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { expect, it, onTestFinished } from "vitest";
 
-import { createAnalysisExecution } from "../../../src/ports/AnalysisProvider.js";
+import type { ApktoolResourceAnalysisPort } from "../../../src/application/apktool/ApktoolResourceAnalysisPort.js";
+import { createAnalysisExecution } from "../../../src/application/AnalysisProvider.js";
 import { parseEvidence } from "../../../src/domain/evidence.js";
 import type { ApktoolRequest } from "../../../src/domain/apktool/apktoolResourceAnalysis.js";
 import { ok } from "../../../src/domain/result.js";
 import { createServer } from "../../../src/server/createServer.js";
 import { createTestBinarySession } from "../../fixtures/binarySession.js";
 import { assertAdvertisedMcpContracts } from "./mcpContractHarness.js";
-import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
 
 const identity = { id: "apktool", name: "Apktool", version: "2.7.0-dirty" };
 
@@ -68,7 +67,7 @@ it("advertises exact valid Apktool schemas and records inline evidence through M
     ApktoolRequest,
     { operation: "decode_android_resources" }
   >["input"][] = [];
-  const provider: RequestAnalysisPort<ApktoolRequest> = {
+  const provider: ApktoolResourceAnalysisPort = {
     async inspectAvailability() {
       return { status: "available", code: null, reason: null, diagnostics: {} };
     },
@@ -87,17 +86,14 @@ it("advertises exact valid Apktool schemas and records inline evidence through M
     { kind: "session", session },
     {
       apktoolAnalysis: provider,
-      environment: { ...process.env },
+      environment: { ...process.env, REA_MCP_INPUT_SCHEMA_PROFILE: "full" },
     },
   );
   onTestFinished(() => server.close());
   const [clientTransport, serverTransport] =
     InMemoryTransport.createLinkedPair();
   await server.connect(serverTransport);
-  const client = new Client(
-    { name: "apktool-boundary", version: "0.0.0" },
-    { jsonSchemaValidator: createMcpSchemaValidation() },
-  );
+  const client = new Client({ name: "apktool-boundary", version: "0.0.0" });
   onTestFinished(() => client.close());
   await client.connect(clientTransport);
 

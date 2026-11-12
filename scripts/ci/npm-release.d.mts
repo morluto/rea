@@ -7,11 +7,9 @@ export function readNpmRelease(
 export function stableUpdateVersion(
   version: string,
   published: NpmReleaseState,
-  options?: { allowSuperseded?: boolean },
 ): string;
 export function waitForNpmRelease(
   version: string,
-  lookup?: (version: string, signal: AbortSignal) => Promise<NpmReleaseState>,
-  pause?: (milliseconds: number, signal: AbortSignal) => Promise<unknown>,
-  signal?: AbortSignal,
+  lookup?: (version: string) => Promise<NpmReleaseState>,
+  pause?: (milliseconds: number) => Promise<unknown>,
 ): Promise<Extract<NpmReleaseState, { status: "published" }>>;

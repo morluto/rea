@@ -7,7 +7,6 @@ import { dirname, join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 import { withVerifierCleanup } from "../../scripts/lib/verifier-cleanup.mjs";
 import { awaitAcknowledgement } from "../../tests/fixtures/lifecycleAcknowledgement.js";
-import { phaseGate } from "../../tests/support/lifecycleHarness.js";
 
 import { thinFuseImage } from "../../tests/fixtures/electron/fuseImage.js";
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
@@ -17,7 +16,7 @@ import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
 import { ElectronFuseProvider } from "./ElectronFuseProvider.js";
 import { PlaywrightElectronActiveProvider } from "../browser/PlaywrightElectronActiveProvider.js";
 import { electronActiveObservationInputSchema } from "../domain/javascript/electronActiveObservation.js";
-import { ArtifactResourceScope } from "../resources/ArtifactResourceScope.js";
+import { ArtifactResourceScope } from "../artifacts/ArtifactResourceScope.js";
 import { assertNodeCliInspectArgumentsSupported } from "../browser/PlaywrightElectronActiveFuses.js";
 
 afterEach(() => {
@@ -338,7 +337,14 @@ it("awaits an admitted preflight's final close before projecting cancellation", 
   const physical = Object.assign(new Error("preflight read failed"), {
     code: "EIO",
   });
-  const preflightClose = phaseGate();
+  let releaseClose!: () => void;
+  const closeGate = new Promise<void>((resolve) => {
+    releaseClose = resolve;
+  });
+  let markClose!: () => void;
+  const closeEntered = new Promise<void>((resolve) => {
+    markClose = resolve;
+  });
   let denied = true;
   const fixture = await faultyFuse({
     read: async () => {
@@ -346,7 +352,8 @@ it("awaits an admitted preflight's final close before projecting cancellation", 
       throw physical;
     },
     close: async () => {
-      await preflightClose.hold();
+      markClose();
+      await closeGate;
       if (denied) throw new Error("preflight close denied");
     },
   });
@@ -370,10 +377,10 @@ it("awaits an admitted preflight's final close before projecting cancellation", 
       return result;
     });
   await withVerifierCleanup(async () => {
-    await preflightClose.reached(running, "preflight close");
+    await awaitAcknowledgement(closeEntered, running, "preflight close");
     await new Promise<void>((resolve) => setImmediate(resolve));
     expect(settled).toBe(false);
-    preflightClose.release();
+    releaseClose();
     const result = await running;
     if (result.ok) throw new Error("Expected preflight failure");
     expect(result.error.cleanupIncomplete).toBe(true);
@@ -392,7 +399,7 @@ it("awaits an admitted preflight's final close before projecting cancellation", 
     expect(retry.error.cleanupIncomplete).toBe(false);
   }, [
     () => {
-      preflightClose.release();
+      releaseClose();
       denied = false;
     },
     async () => {
@@ -507,13 +514,12 @@ it("joins shutdown during preflight and refuses any later launch or capture", as
     application_root: root,
   };
   const running = provider.capture(input);
+  await entered.promise;
   let closed = false;
-  let closing: Promise<void> | undefined;
+  const closing = provider.close().then(() => {
+    closed = true;
+  });
   try {
-    await awaitAcknowledgement(entered.promise, running, "preflight read");
-    closing = provider.close().then(() => {
-      closed = true;
-    });
     await new Promise<void>((resolve) => setImmediate(resolve));
     expect(closed).toBe(false);
     release.resolve();
@@ -525,8 +531,7 @@ it("joins shutdown during preflight and refuses any later launch or capture", as
   } finally {
     release.resolve();
     await running;
-    if (closing !== undefined) await closing;
-    else await provider.close();
+    await closing;
   }
 });
 

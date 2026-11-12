@@ -1,5 +1,3 @@
-import { isIntrinsicGlobalReference } from "./javascriptSemanticGlobalReference.js";
-import { intrinsicPrototypeMemberMayHaveChanged } from "./javascriptSemanticIntrinsicInstances.js";
 import * as t from "@babel/types";
 import { runtimeFunctionParameters } from "./javascriptAstValues.js";
 import { javascriptBootstrapAt } from "./javascriptBootstrap.js";
@@ -23,12 +21,13 @@ import {
   argumentValue,
   calleeName,
   chunkRuntime,
-  moduleTableEntries,
+  moduleFactory,
+  modulePropertyName,
   range,
   registrationKey,
+  sha256Text,
   sourceSlice,
   staticArrayValues,
-  type ModuleTableEntry,
 } from "./javascriptStaticAnalysisHelpers.js";
 import type { JavaScriptAnalysisAccumulator as AnalysisAccumulator } from "./javascriptStaticAnalysisState.js";
 import type {
@@ -36,7 +35,6 @@ import type {
   JavaScriptBundlerRegistration,
 } from "./javascriptStaticAnalysisTypes.js";
 import { JAVASCRIPT_AST_FINGERPRINT_ALGORITHM } from "./javascriptStaticAnalysisTypes.js";
-import { sha256Hex } from "../../kernel/sha256Hex.js";
 
 /** Inspect a bundler registration call and recover its module table. */
 export const inspectBundlerRegistration = (
@@ -50,34 +48,13 @@ export const inspectBundlerRegistration = (
   if (runtime === undefined || !t.isArrayExpression(entry)) return;
   const chunkIds = entry.elements[0];
   const table = entry.elements[1];
-  const tableEntries = moduleTableEntries(table, (expression) => {
-    const member = expression.callee;
-    return (
-      t.isMemberExpression(member) &&
-      t.isCallExpression(member.object) &&
-      isIntrinsicGlobalReference(
-        member.object.callee,
-        bindings,
-        "Array",
-        member.object,
-      ) &&
-      // Concat materializes inherited slots, including the leading holes.
-      !bindings.arrayIterationUnknown &&
-      !intrinsicPrototypeMemberMayHaveChanged(
-        bindings,
-        "Array",
-        "concat",
-        member,
-      )
-    );
-  });
-  if (!t.isArrayExpression(chunkIds) || tableEntries === undefined) return;
+  if (!t.isArrayExpression(chunkIds) || !t.isObjectExpression(table)) return;
   const runtimeValue = runtimeMetadata(
     entry.elements[2],
     bindings,
     accumulator,
   );
-  const recovered = recoverBundlerModules(source, tableEntries, accumulator, {
+  const recovered = recoverBundlerModules(source, table, accumulator, {
     runtime,
     bindings,
   });
@@ -132,7 +109,7 @@ export const inspectBundlerBootstrap = (
   const runtime = `webpack-bootstrap@${String(call.start ?? 0)}`;
   const recovered = recoverBundlerModules(
     source,
-    moduleTableEntries(bootstrap.table) ?? [],
+    bootstrap.table,
     accumulator,
     { runtime, bindings },
   );
@@ -195,12 +172,10 @@ export const inspectEsbuildWrapper = (
   const table = call.arguments[0];
   if (wrapperKind === null || !t.isObjectExpression(table)) return;
   const runtime = `esbuild-${wrapperKind}`;
-  const recovered = recoverBundlerModules(
-    source,
-    moduleTableEntries(table) ?? [],
-    accumulator,
-    { runtime, bindings },
-  );
+  const recovered = recoverBundlerModules(source, table, accumulator, {
+    runtime,
+    bindings,
+  });
   if (recovered.modules.length === 0) return;
   accumulator.unknownFindings += recovered.unknownAsyncChunkKeys;
   const registration: JavaScriptBundlerRegistration = {
@@ -239,18 +214,23 @@ interface BundlerRecoveryContext {
 
 const recoverBundlerModules = (
   source: string,
-  entries: readonly ModuleTableEntry[],
+  table: t.ObjectExpression,
   accumulator: AnalysisAccumulator,
   context: BundlerRecoveryContext,
 ): RecoveredBundlerModules => {
   const modules: JavaScriptBundlerModule[] = [];
   const asyncChunkKeys: string[] = [];
   let unknownAsyncChunkKeys = 0;
-  for (const entry of entries) {
-    const recovered = recoverBundlerModule(source, entry, accumulator, context);
+  for (const property of table.properties) {
+    const recovered = recoverBundlerModule(
+      source,
+      property,
+      accumulator,
+      context,
+    );
     if (recovered === null) continue;
     modules.push(recovered.module);
-    for (const key of recovered.asyncChunkKeys) asyncChunkKeys.push(key);
+    asyncChunkKeys.push(...recovered.asyncChunkKeys);
     unknownAsyncChunkKeys += recovered.unknownAsyncChunkKeys;
   }
   return {
@@ -262,7 +242,7 @@ const recoverBundlerModules = (
 
 const recoverBundlerModule = (
   source: string,
-  { key, factory }: ModuleTableEntry,
+  property: t.ObjectMethod | t.ObjectProperty | t.SpreadElement,
   accumulator: AnalysisAccumulator,
   context: BundlerRecoveryContext,
 ): {
@@ -271,7 +251,9 @@ const recoverBundlerModule = (
   readonly unknownAsyncChunkKeys: number;
 } | null => {
   const { runtime, bindings } = context;
+  const factory = moduleFactory(property);
   if (factory === undefined) return null;
+  const key = modulePropertyName(property);
   if (key.startsWith("[computed@") || key.startsWith("[unknown@"))
     accumulator.unknownFindings += 1;
   const fingerprint = fingerprintJavaScriptAst(factory);
@@ -313,7 +295,7 @@ const recoverBundlerModule = (
     module: {
       module_key: key,
       factory_require_name: requireName,
-      source_sha256: sha256Hex(sourceSlice(source, factory)),
+      source_sha256: sha256Text(sourceSlice(source, factory)),
       structural_fingerprint_sha256: fingerprint,
       structural_fingerprint_algorithm: JAVASCRIPT_AST_FINGERPRINT_ALGORITHM,
       exports,

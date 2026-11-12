@@ -54,23 +54,17 @@ const invalidInputs = [
       path: ["cdp_endpoint"],
       reason: "invalid_value",
     },
-    // Projected from its contract, so the issue names the CLI key.
-    cliPath: ["endpoint"],
     schema: listBrowserTargetsInputSchema,
   },
   {
     command: "analyze-web-bundle",
     arguments: [malformedEndpoint, "target"],
     operation: "analyze_web_bundle",
-    // The contract builder admits the decoded input before the handler, so
-    // the refusal carries no handler label.
-    error: undefined,
+    error: "Browser observation failed",
     issue: {
       path: ["cdp_endpoint"],
       reason: "invalid_value",
     },
-    // Builder admission names the field by its CLI key.
-    cliPath: ["endpoint"],
     schema: analyzeWebBundleInputSchema,
   },
   {
@@ -82,8 +76,6 @@ const invalidInputs = [
       path: ["cdp_endpoint"],
       reason: "invalid_value",
     },
-    // Projected from its contract, so the issue names the CLI key.
-    cliPath: ["endpoint"],
     schema: discoverWebMcpToolsInputSchema,
   },
 ];
@@ -147,7 +139,7 @@ describe("inspection branch diagnostics", () => {
           operation: "inspect_web_page",
           issues: [
             {
-              path: ["endpoint"],
+              path: ["cdp_endpoint"],
               reason: "invalid_value",
               message: owner.message,
             },
@@ -175,13 +167,13 @@ describe("browser and Inspector CLI input diagnostics", () => {
       );
       expect(result.exitCode).toBe(1);
       expect(result.json).toMatchObject({
-        ...(input.error === undefined ? {} : { error: input.error }),
+        error: input.error,
         code: "invalid_request",
         category: "invalid_input",
         message: expect.stringMatching(/input.*invalid/iu),
         retryable: false,
         remediation: {
-          action: expect.stringContaining(`rea ${input.command}`),
+          action: expect.stringContaining(input.operation),
         },
         recovery: {
           kind: "inspect_input_contract",
@@ -190,29 +182,24 @@ describe("browser and Inspector CLI input diagnostics", () => {
         details: {
           operation: input.operation,
           issues: expect.arrayContaining([
-            {
-              ...input.issue,
-              path: input.cliPath,
-              message: owner.message,
-            },
+            { ...input.issue, message: owner.message },
           ]),
         },
       });
-      const action = (result.json as { remediation: { action: string } })
-        .remediation.action;
-      expect(action).not.toContain(input.operation);
-      expect(action).not.toContain("tools/list");
+      expect(result.json).toMatchObject({
+        remediation: { action: expect.stringContaining("tools/list") },
+      });
       expect(result.stdout).not.toContain(malformedEndpoint);
       expect(result.stderr).not.toContain(malformedEndpoint);
     },
   );
 
   cliTest.for([
-    ["list-browser-targets", "cdp_endpoint", "endpoint"],
-    ["list-javascript-runtime-targets", "inspector_endpoint", "endpoint"],
+    ["list-browser-targets", "cdp_endpoint"],
+    ["list-javascript-runtime-targets", "inspector_endpoint"],
   ] as const)(
     "%s does not echo rejected endpoint credentials",
-    async ([command, field, key], { cli, workspace }) => {
+    async ([command, field], { cli, workspace }) => {
       const endpoint =
         "http://rea-diagnostic-user:rea-diagnostic-secret@127.0.0.1:9222/";
       const result = await cli.run({
@@ -236,7 +223,7 @@ describe("browser and Inspector CLI input diagnostics", () => {
         details: {
           issues: [
             {
-              path: [key],
+              path: [field],
               reason: "invalid_value",
               message: owner.message,
             },
@@ -284,8 +271,7 @@ describe("browser correction facts", () => {
           operation: "inspect_web_page",
           issues: expect.arrayContaining([
             {
-              // Projected from its contract, so the issue names the CLI key.
-              path: ["includeStorageFingerprints"],
+              path: ["include_storage_fingerprints"],
               reason: "invalid_value",
               message: owner.message,
             },
@@ -311,60 +297,14 @@ describe("browser correction facts", () => {
           operation: "compare_web_captures",
           issues: expect.arrayContaining([
             expect.objectContaining({
-              path: ["beforeJson", "inspection"],
+              path: ["before", "inspection"],
               reason: "missing_argument",
             }),
             expect.objectContaining({
-              path: ["afterJson", "inspection"],
+              path: ["after", "inspection"],
               reason: "missing_argument",
             }),
           ]),
-        },
-      });
-    },
-  );
-
-  cliTest(
-    "chooses the capture comparison shape from the documents",
-    async ({ cli, workspace }) => {
-      const run = async (...argv: string[]) =>
-        (
-          await cli.run({
-            arguments: ["compare-web-captures", ...argv, "--json"],
-            cwd: workspace.root,
-            environment: { ...workspace.environment, REA_LOG_LEVEL: "silent" },
-          })
-        ).json;
-      // A scenario-owned field selects the scenario shape, so its own
-      // issues are reported rather than the passive capture's.
-      expect(await run('{"steps":[]}', "{}")).toMatchObject({
-        code: "invalid_request",
-        details: {
-          operation: "compare_web_captures",
-          issues: expect.arrayContaining([
-            expect.objectContaining({
-              path: ["beforeJson", "browser"],
-              reason: "missing_argument",
-            }),
-          ]),
-        },
-      });
-      // Normalization applies only to scenarios; passive captures refuse it
-      // instead of ignoring it.
-      expect(
-        await run("{}", "{}", "--normalization-json", '{"rules":[]}'),
-      ).toMatchObject({
-        code: "invalid_request",
-        details: {
-          operation: "compare_web_captures",
-          issues: [
-            {
-              path: ["normalizationJson"],
-              reason: "invalid_value",
-              message:
-                "--normalization-json requires recorded browser scenario captures; the given input selects passive page captures, which does not take it.",
-            },
-          ],
         },
       });
     },

@@ -3,7 +3,7 @@ import {
   createAnalysisExecution,
   type AnalysisOperation,
   type AnalysisOperationPort,
-} from "../ports/AnalysisProvider.js";
+} from "./AnalysisProvider.js";
 import {
   AnalysisCancelledError,
   AnalysisInputError,
@@ -63,10 +63,7 @@ describe("selector origin of composed workflows", () => {
   it("marks every call-graph expansion as provider-derived and the root selector as caller-supplied", async () => {
     const { calls, tools } = recordingPort();
 
-    const result = await tools.executeValidated({
-      name: "get_call_graph",
-      input: { address: "main", direction: "forward" },
-    });
+    const result = await tools.execute("get_call_graph", { address: "main" });
 
     expect(result.ok, "the graph is built").toBe(true);
     expect(
@@ -95,9 +92,9 @@ describe("selector origin of composed workflows", () => {
   it("marks trace expansions as provider-derived and the start and goal as caller-supplied", async () => {
     const { calls, tools } = recordingPort();
 
-    const result = await tools.executeValidated({
-      name: "trace_call_path",
-      input: { start: "main", goal: "0x2000", direction: "forward" },
+    const result = await tools.execute("trace_call_path", {
+      start: "main",
+      goal: "0x2000",
     });
 
     expect(result.ok, "the trace completes").toBe(true);
@@ -114,9 +111,8 @@ describe("selector origin of composed workflows", () => {
   it("marks the canonical retry of batch_decompile as derived and keeps the unresolved fallback caller-supplied", async () => {
     const { calls, tools } = recordingPort();
 
-    const result = await tools.executeValidated({
-      name: "batch_decompile",
-      input: { addresses: ["main", "nosuch"] },
+    const result = await tools.execute("batch_decompile", {
+      addresses: ["main", "nosuch"],
     });
 
     expect(result.ok, "per-item failures do not fail the batch").toBe(true);
@@ -134,18 +130,9 @@ describe("selector origin of composed workflows", () => {
   it("never copies the origin into the parameters sent to the provider", async () => {
     const { sentParameters, tools } = recordingPort();
 
-    await tools.executeValidated({
-      name: "get_call_graph",
-      input: { address: "main", direction: "forward" },
-    });
-    await tools.executeValidated({
-      name: "trace_call_path",
-      input: { start: "main", direction: "forward" },
-    });
-    await tools.executeValidated({
-      name: "batch_decompile",
-      input: { addresses: ["main"] },
-    });
+    await tools.execute("get_call_graph", { address: "main" });
+    await tools.execute("trace_call_path", { start: "main" });
+    await tools.execute("batch_decompile", { addresses: ["main"] });
 
     expect(
       sentParameters.length,
@@ -170,7 +157,6 @@ describe("trace path completion and cancellation", () => {
               relationshipCoverage: {
                 status: "unknown",
                 reason: "the provider cannot confirm graph coverage",
-                limited_directions: ["callees"],
               },
             }),
           );
@@ -178,9 +164,9 @@ describe("trace path completion and cancellation", () => {
       },
     });
 
-    const result = await tools.executeValidated({
-      name: "trace_call_path",
-      input: { start: "0x1000", goal: "0x2000", direction: "forward" },
+    const result = await tools.execute("trace_call_path", {
+      start: "0x1000",
+      goal: "0x2000",
     });
 
     expect(result).toMatchObject({
@@ -219,11 +205,9 @@ describe("trace path completion and cancellation", () => {
         },
       });
 
-      const result = await tools.executeValidated(
-        {
-          name: "trace_call_path",
-          input: { start: "0x1000", goal: "0x2000", direction: "forward" },
-        },
+      const result = await tools.execute(
+        "trace_call_path",
+        { start: "0x1000", goal: "0x2000" },
         abortSignal ? controller.signal : undefined,
       );
 
@@ -258,11 +242,9 @@ describe("trace path completion and cancellation", () => {
       },
     });
 
-    const result = await tools.executeValidated(
-      {
-        name: "trace_call_path",
-        input: { start: "0x1000", goal: "0x3000", direction: "forward" },
-      },
+    const result = await tools.execute(
+      "trace_call_path",
+      { start: "0x1000", goal: "0x3000" },
       controller.signal,
     );
 
@@ -299,10 +281,7 @@ it.each([null, "", "0x1000"] as const)(
         );
       },
     });
-    const result = await tools.executeValidated({
-      name: "get_call_graph",
-      input: { address: "main", direction: "forward" },
-    });
+    const result = await tools.execute("get_call_graph", { address: "main" });
     if (address === "0x1000") {
       expect(result).toMatchObject({
         ok: true,

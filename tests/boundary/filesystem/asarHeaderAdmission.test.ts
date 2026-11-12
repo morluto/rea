@@ -4,12 +4,12 @@ import { join } from "node:path";
 import { createPackage } from "@electron/asar";
 import { afterEach, expect, it, vi } from "vitest";
 
+import { translateArtifactFailure } from "../../../src/artifacts/ArtifactOperationFailure.js";
+import { ArtifactReaderFailure } from "../../../src/artifacts/ArtifactReader.js";
 import {
-  translateArtifactFailure,
   admitAsarHeader,
   asarHeaderAdmissionRecovery,
-} from "../../../src/resources/index.js";
-import { ArtifactReaderFailure } from "../../../src/resources/ArtifactReader.js";
+} from "../../../src/artifacts/AsarHeader.js";
 import { parseEnvironment } from "../../../src/config/environment.js";
 import { createDirectAnalysis } from "../../../src/composition/directAnalysis.js";
 import {
@@ -43,47 +43,57 @@ const admit = async (path: string, admission?: AsarHeaderAdmission) => {
   try {
     return await admitAsarHeader(handle, undefined, admission);
   } finally {
+    // Admission must inspect only the fixed prefix, even for forged extents.
     const calls = [...read.mock.calls];
+    const results = await Promise.all(
+      read.mock.results.map(
+        ({ value }) => value as Promise<{ readonly bytesRead: number }>,
+      ),
+    );
     read.mockRestore();
     await handle.close();
-    for (const call of calls) {
-      const [, , length, position] = call as unknown as [
-        Buffer,
-        number,
-        number,
-        number,
-      ];
-      expect(position + length).toBeLessThanOrEqual(16);
+    expect(handle.fd).toBe(-1);
+    expect(calls.length).toBeGreaterThan(0);
+    let filled = 0;
+    for (const [index, call] of calls.entries()) {
+      const [buffer, offset, length, position]: readonly unknown[] =
+        call as unknown as readonly unknown[];
+      expect(buffer).toBeInstanceOf(Buffer);
+      expect(offset).toBe(filled);
+      expect(position).toBe(filled);
+      expect(length).toBe(16 - filled);
+      filled += results[index]!.bytesRead;
     }
+    expect(filled).toBeLessThanOrEqual(16);
   }
 };
 
-it("admits a real serialized header only when its complete extent exists", async () => {
+it("admits a header produced by the upstream ASAR serializer", async () => {
   const { archive, original } = await createFixture();
-  const headerBytes = original.readUInt32LE(4);
-  const jsonBytes = original.readUInt32LE(12);
-  const headerEnd = 8 + headerBytes;
   await expect(admit(archive)).resolves.toEqual({
     archiveBytes: original.length,
-    headerBytes,
-    jsonBytes,
+    headerBytes: original.readUInt32LE(4),
+    jsonBytes: original.readUInt32LE(12),
   });
-  expect((await readFile(archive)).equals(original)).toBe(true);
-  for (const length of [0, 15, 16, headerEnd - 1]) {
+  expect(Buffer.compare(await readFile(archive), original)).toBe(0);
+});
+
+it("rejects every truncated prefix of a real serialized header", async () => {
+  const { archive, original } = await createFixture();
+  const headerEnd = 8 + original.readUInt32LE(4);
+  for (let length = 0; length < headerEnd; length++) {
     await writeFile(archive, original.subarray(0, length));
     await expect(
       admit(archive),
       `truncated at byte ${length}`,
     ).rejects.toMatchObject({
-      reason: "truncated",
-      parseFailure: { kind: "truncated", format: "asar" },
+      reason: "format",
     });
   }
+  // Member data is outside header admission; an intact header still passes.
   await writeFile(archive, original.subarray(0, headerEnd));
-  await expect(admit(archive)).resolves.toEqual({
+  await expect(admit(archive)).resolves.toMatchObject({
     archiveBytes: headerEnd,
-    headerBytes,
-    jsonBytes,
   });
 });
 
@@ -104,69 +114,67 @@ it("rejects contradictory and unsigned-boundary extents before decoding", async 
         admit(archive),
         `uint32 at ${offset} = ${value}`,
       ).rejects.toMatchObject({
-        reason: "malformed",
+        reason: "format",
       });
     }
   }
 });
 
-const writeSparseHeaderArchive = async (
-  archive: string,
-  headerBytes: number,
-): Promise<void> => {
+it("separates the header decode budget from container validity at its exact boundary", async () => {
+  const root = await createTestTempDirectory("rea-asar-header-budget-");
+  const archive = join(root, "budget.asar");
+  expect(DEFAULT_ASAR_MAX_HEADER_BYTES).toBe(16 * 1024 * 1024);
+  for (const headerBytes of [
+    DEFAULT_ASAR_MAX_HEADER_BYTES,
+    DEFAULT_ASAR_MAX_HEADER_BYTES + 4,
+  ]) {
+    const prefix = Buffer.alloc(16);
+    prefix.writeUInt32LE(4, 0);
+    prefix.writeUInt32LE(headerBytes, 4);
+    prefix.writeUInt32LE(headerBytes - 4, 8);
+    prefix.writeUInt32LE(2, 12);
+    await writeFile(archive, prefix);
+    // Supply the declared extent without allocating a header-sized JS buffer.
+    // This tests extent admission only; the padding is not valid archive JSON.
+    await truncate(archive, headerBytes + 8);
+    if (headerBytes === DEFAULT_ASAR_MAX_HEADER_BYTES)
+      await expect(admit(archive)).resolves.toEqual({
+        archiveBytes: headerBytes + 8,
+        headerBytes,
+        jsonBytes: 2,
+      });
+    else
+      await expect(admit(archive)).rejects.toMatchObject({
+        reason: "limit",
+        message: asarHeaderAdmissionRecovery(DEFAULT_ASAR_HEADER_ADMISSION),
+        admission: {
+          kind: "asar-header",
+          maximumBytes: DEFAULT_ASAR_MAX_HEADER_BYTES,
+          source: "default",
+        },
+      });
+  }
+});
+
+const writeOversizedHeaderArchive = async (): Promise<string> => {
+  const root = await createTestTempDirectory("rea-asar-header-recovery-");
+  const archive = join(root, "app.asar");
+  const headerBytes = DEFAULT_ASAR_MAX_HEADER_BYTES + 4;
+  const json = Buffer.from("{}");
   const prefix = Buffer.alloc(16);
   prefix.writeUInt32LE(4, 0);
   prefix.writeUInt32LE(headerBytes, 4);
   prefix.writeUInt32LE(headerBytes - 4, 8);
-  prefix.writeUInt32LE(2, 12);
-  // Supply the extent without allocating a header-sized buffer.
-  await writeFile(archive, Buffer.concat([prefix, Buffer.from("{}")]));
+  prefix.writeUInt32LE(json.length, 12);
+  await writeFile(archive, Buffer.concat([prefix, json]));
   await truncate(archive, headerBytes + 8);
+  return archive;
 };
-
-it("checks the exact default and selected header limits before reading JSON", async () => {
-  const root = await createTestTempDirectory("rea-asar-header-budget-");
-  const archive = join(root, "budget.asar");
-  const raised = DEFAULT_ASAR_MAX_HEADER_BYTES + 4;
-  const expected = (headerBytes: number) => ({
-    archiveBytes: headerBytes + 8,
-    headerBytes,
-    jsonBytes: 2,
-  });
-  await writeSparseHeaderArchive(archive, DEFAULT_ASAR_MAX_HEADER_BYTES);
-  await expect(admit(archive)).resolves.toEqual(
-    expected(DEFAULT_ASAR_MAX_HEADER_BYTES),
-  );
-  await writeSparseHeaderArchive(archive, raised);
-  await expect(admit(archive)).rejects.toMatchObject({
-    reason: "limit",
-    admission: {
-      kind: "asar-header",
-      maximumBytes: DEFAULT_ASAR_MAX_HEADER_BYTES,
-      requiredBytes: raised,
-      source: "default",
-    },
-  });
-  await expect(
-    admit(archive, { maximumBytes: raised - 1, source: "setting" }),
-  ).rejects.toMatchObject({
-    reason: "limit",
-    admission: {
-      maximumBytes: raised - 1,
-      requiredBytes: raised,
-      source: "setting",
-    },
-  });
-  await expect(
-    admit(archive, { maximumBytes: raised, source: "setting" }),
-  ).resolves.toEqual(expected(raised));
-});
 
 it("names the default header admission budget and its setting when source selection cannot bypass it", async () => {
   const recovery = asarHeaderAdmissionRecovery(DEFAULT_ASAR_HEADER_ADMISSION);
-  const root = await createTestTempDirectory("rea-asar-header-recovery-");
-  const archive = join(root, "app.asar");
-  await writeSparseHeaderArchive(archive, DEFAULT_ASAR_MAX_HEADER_BYTES + 4);
+  expect(DEFAULT_ASAR_MAX_HEADER_BYTES).toBe(16 * 1024 * 1024);
+  const archive = await writeOversizedHeaderArchive();
   let inventoryFailure: unknown;
   try {
     await inventoryArtifact(archive);
@@ -184,14 +192,10 @@ it("names the default header admission budget and its setting when source select
   expect(wrapped.message).toBe(recovery);
   expect(wrapped.admission).toEqual(inventoryFailure.admission);
   const inventory = projectAnalysisError(
-    translateArtifactFailure(
-      "inventory_artifact",
-      "/selected/artifact",
-      inventoryFailure,
-    ),
+    translateArtifactFailure("inventory_artifact", inventoryFailure),
   );
   expect(inventory).toMatchObject({
-    code: "partial",
+    code: "truncated",
     message: recovery,
     remediation: { action: recovery },
     details: {
@@ -218,13 +222,8 @@ it("names the default header admission budget and its setting when source select
     },
   });
   expect(
-    projectAnalysisError(
-      translateArtifactFailure(
-        "inspect_artifact",
-        "/selected/artifact",
-        wrapped,
-      ),
-    ).message,
+    projectAnalysisError(translateArtifactFailure("inspect_artifact", wrapped))
+      .message,
   ).toBe(recovery);
 
   const selected = await analyzeJavaScriptApplication({
@@ -265,6 +264,24 @@ afterEach(() => {
   vi.unstubAllEnvs();
 });
 
+it("admits a header above the default when the selected admission raises the budget", async () => {
+  const archive = await writeOversizedHeaderArchive();
+  const headerBytes = DEFAULT_ASAR_MAX_HEADER_BYTES + 4;
+  await expect(
+    admit(archive, { maximumBytes: headerBytes - 1, source: "setting" }),
+  ).rejects.toMatchObject({
+    reason: "limit",
+    admission: { maximumBytes: headerBytes - 1, source: "setting" },
+  });
+  await expect(
+    admit(archive, { maximumBytes: headerBytes, source: "setting" }),
+  ).resolves.toEqual({
+    archiveBytes: headerBytes + 8,
+    headerBytes,
+    jsonBytes: 2,
+  });
+});
+
 it("applies the caller-selected environment, not the ambient one, to inventory and JavaScript analysis", async () => {
   const { archive, original } = await createFixture();
   const headerBytes = original.readUInt32LE(4);
@@ -282,7 +299,7 @@ it("applies the caller-selected environment, not the ambient one, to inventory a
         .runProviderAnalysis(archive, operation, {})
         .then(projectCliAnalysisResult),
     ).resolves.toMatchObject({
-      code: "partial",
+      code: "truncated",
       message: recovery,
       details: {
         maximum_header_bytes: headerBytes - 1,

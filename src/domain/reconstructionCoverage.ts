@@ -1,4 +1,3 @@
-import { appendToMapList } from "./appendToMapList.js";
 import { reconstructionCoverageScope } from "./reconstructionCoverageScope.js";
 import { z } from "zod";
 import { AnalysisInputError } from "./analysisErrorCore.js";
@@ -35,7 +34,7 @@ const stableIdSchema = z
 export const reconstructionBoundaryIdSchema = stableIdSchema.describe(
   "Exact identifier of a boundary declared in the reconstruction coverage.",
 );
-const trimmedTextSchema = z.string().trim().min(1);
+const boundedTextSchema = z.string().trim().min(1);
 
 const authoritySchema = z.enum([
   "observed",
@@ -58,7 +57,7 @@ const surfaceSchema = z.strictObject({
   family: z.string().trim().min(1),
   artifact_id: stableIdSchema,
   occurrence_id: z.string().trim().min(1).nullable(),
-  location: trimmedTextSchema,
+  location: boundedTextSchema,
   authority: authoritySchema,
   dependency_surface_ids: z.array(stableIdSchema),
   evidence_ids: z.array(evidenceIdSchema).min(1),
@@ -66,7 +65,7 @@ const surfaceSchema = z.strictObject({
 
 const implementationOwnerSchema = z.strictObject({
   disposition: z.literal("implemented"),
-  owner_path: trimmedTextSchema,
+  owner_path: boundedTextSchema,
   owner_export: z.string().trim().min(1).nullable(),
   owner_sha256: digestSchema,
   path_state: z.enum(["present", "missing", "unknown"]),
@@ -76,7 +75,7 @@ const implementationOwnerSchema = z.strictObject({
 
 const externalOwnerSchema = z.strictObject({
   disposition: z.enum(["external", "non-goal"]),
-  rationale: trimmedTextSchema,
+  rationale: boundedTextSchema,
 });
 
 const ownerSchema = z.strictObject({
@@ -285,7 +284,7 @@ const closureReasonSchema = z.strictObject({
     "package-proof-unknown",
   ]),
   subject_id: stableIdSchema,
-  detail: trimmedTextSchema,
+  detail: boundedTextSchema,
 });
 
 export const reconstructionClosureResultSchema = z.strictObject({
@@ -301,7 +300,7 @@ export const reconstructionClosureResultSchema = z.strictObject({
     z.strictObject({
       operation: stableIdSchema,
       subject_id: stableIdSchema,
-      rationale: trimmedTextSchema,
+      rationale: boundedTextSchema,
     }),
   ),
   evidence_ids: z.array(evidenceIdSchema),
@@ -424,7 +423,9 @@ const validateCoverageReferences = (
         ["owners", index, "surface_id"],
         `Owner surface is missing: ${owner.surface_id}`,
       );
-    appendToMapList(ownersBySurface, owner.surface_id, owner);
+    const owners = ownersBySurface.get(owner.surface_id);
+    if (owners === undefined) ownersBySurface.set(owner.surface_id, [owner]);
+    else owners.push(owner);
   }
   for (const [index, claim] of workspace.claims.entries()) {
     const missingSurface = claim.surface_ids.findIndex(

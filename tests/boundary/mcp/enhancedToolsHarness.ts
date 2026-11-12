@@ -1,4 +1,3 @@
-import { connectFixtureClient } from "../../support/mcp/mcpFixture.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { parseEvidence } from "../../../src/domain/evidence.js";
 import type { CallToolResult } from "@modelcontextprotocol/server";
@@ -6,7 +5,8 @@ import {
   jsonValueSchema,
   type JsonValue,
 } from "../../../src/domain/jsonValue.js";
-import type { AnalysisOperationPort } from "../../../src/ports/AnalysisProvider.js";
+import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
+import type { AnalysisOperationPort } from "../../../src/application/AnalysisProvider.js";
 import { createServer } from "../../../src/server/createServer.js";
 
 export const PROCEDURES = {
@@ -28,11 +28,13 @@ export const connect = async (
   environment: Readonly<NodeJS.ProcessEnv> = process.env,
 ) => {
   const server = createServer({ kind: "fixed", analysis }, { environment });
-  return connectFixtureClient(
-    server,
-    { name: "enhanced-test", version: "1.0.0" },
-    resources,
-  );
+  const client = new Client({ name: "enhanced-test", version: "1.0.0" });
+  const [clientTransport, serverTransport] =
+    InMemoryTransport.createLinkedPair();
+  resources.push(client, server);
+  await server.connect(serverTransport);
+  await client.connect(clientTransport);
+  return client;
 };
 
 /** Close every client/server pair opened by `connect` in this module. */

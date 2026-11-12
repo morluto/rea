@@ -1,5 +1,3 @@
-import { BinaryReader } from "./binaryContainer.js";
-import { strictUtf8Decoder } from "./strictUtf8.js";
 /**
  * UnityFS (AssetBundle) container structure: a fixed signature header followed
  * by a compressed blocks-and-directory table and a block-compressed data area.
@@ -25,7 +23,6 @@ export const UNITYFS_FLAG_USES_BUNDLE_ENCRYPTION = 0x1400;
 
 /** Per-block compression values in the low six flag bits. */
 export const UNITYFS_COMPRESSION_NONE = 0;
-export const UNITYFS_COMPRESSION_LZMA = 1;
 export const UNITYFS_COMPRESSION_LZ4 = 2;
 export const UNITYFS_COMPRESSION_LZ4HC = 3;
 
@@ -107,15 +104,7 @@ export const unityFsLayoutFlags = (
 };
 
 /** Producer version strings are short; the bound keeps a corrupt header local. */
-const UNITYFS_HEADER_STRING_MAX = 1024;
-const UNITYFS_VERSION_STRINGS_OFFSET = UNITYFS_SIGNATURE.length + 4;
-const UNITYFS_HEADER_TAIL_BYTES = 8 + 4 + 4 + 4;
-
-/** A prefix covering the signature, version, both bounded strings and fixed tail. */
-export const UNITYFS_HEADER_PREFIX_BYTES =
-  UNITYFS_VERSION_STRINGS_OFFSET +
-  2 * UNITYFS_HEADER_STRING_MAX +
-  UNITYFS_HEADER_TAIL_BYTES;
+export const UNITYFS_HEADER_STRING_MAX = 1024;
 
 /** Declared header fields; support and extent admission belong to callers. */
 export interface UnityFsHeaderFacts {
@@ -130,7 +119,7 @@ export interface UnityFsHeaderFacts {
   readonly afterFixed: number;
 }
 
-const utf8 = strictUtf8Decoder("preserve");
+const utf8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 
 /**
  * Decode declared fields after the caller admits a prefix covering the
@@ -141,7 +130,8 @@ export const readUnityFsHeaderFacts = (
   bytes: Uint8Array,
 ): UnityFsHeaderFacts | undefined => {
   if (!hasUnityFsHeader(bytes)) return undefined;
-  let cursor = UNITYFS_VERSION_STRINGS_OFFSET;
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  let cursor = 12;
   const readString = (): string | undefined => {
     const start = cursor;
     while (
@@ -166,23 +156,18 @@ export const readUnityFsHeaderFacts = (
   if (
     playerVersion === undefined ||
     engineVersion === undefined ||
-    cursor + UNITYFS_HEADER_TAIL_BYTES > bytes.length
+    cursor + 20 > bytes.length
   )
     return undefined;
   const fixed = cursor;
-  const reader = new BinaryReader(
-    Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength),
-    false,
-    "unityfs",
-  );
   return {
-    formatVersion: reader.u32(8),
+    formatVersion: view.getUint32(8),
     playerVersion,
     engineVersion,
-    declaredSize: reader.word(fixed, 64),
-    compressedBlocksInfoSize: reader.u32(fixed + 8),
-    uncompressedBlocksInfoSize: reader.u32(fixed + 12),
-    flags: reader.u32(fixed + 16),
-    afterFixed: fixed + UNITYFS_HEADER_TAIL_BYTES,
+    declaredSize: view.getBigUint64(fixed),
+    compressedBlocksInfoSize: view.getUint32(fixed + 8),
+    uncompressedBlocksInfoSize: view.getUint32(fixed + 12),
+    flags: view.getUint32(fixed + 16),
+    afterFixed: fixed + 20,
   };
 };

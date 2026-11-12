@@ -1,24 +1,23 @@
+import { Readable, Transform, pipeline } from "node:stream";
 import { setImmediate } from "node:timers/promises";
 
-import type { FitMetadata } from "../domain/formatMetadata/firmwareMetadata.js";
-import type { ArtifactIntegrityClaim } from "../domain/artifactIntegrity.js";
-import type { ArtifactIntegrityPolicyName } from "../domain/artifactIntegrityPolicy.js";
-import { BinaryFormatFailure } from "../domain/binaryContainer.js";
-import {
-  FDT_MAX_HEADER_BYTES,
-  readDevicetreeHeader,
-} from "../domain/firmware/devicetreeHeader.js";
+import type { FitMetadata } from "../domain/artifactFormatMetadata.js";
 import { MAX_DEVICETREE_FILE_BYTES } from "../domain/firmware/devicetree.js";
 import {
   ArtifactReaderFailure,
-  malformedArtifact,
-  truncatedArtifact,
-} from "../resources/index.js";
+  copyArtifactEntry,
+  sameArtifactEntry,
+  type ArtifactEntry,
+  type ArtifactReader,
+  type ArtifactReaderTraversal,
+  type ArtifactTraversalOptions,
+} from "./ArtifactReader.js";
+import { ArtifactResourceScope } from "./ArtifactResourceScope.js";
 import {
-  PositionalArtifactReader,
-  type PositionalArtifactEntries,
-  type PositionalArtifactEntry,
-} from "./PositionalArtifactReader.js";
+  artifactReadCancelledBy,
+  assertArtifactReadActive,
+} from "./ArtifactFileOperation.js";
+import { ArtifactFileSource } from "./ArtifactFileSource.js";
 import {
   createFitDigest,
   readFitStructure,
@@ -28,70 +27,197 @@ import { readFileHandleChunks } from "../filesystem/readFileHandleChunks.js";
 import { readFileHandleRange } from "../filesystem/readFileHandleRange.js";
 import type { StableRegularFileDescriptor } from "../filesystem/RegularFile.js";
 
-/** Inventory U-Boot FIT /images nodes as stored byte ranges without loading them. */
-export class FitArtifactReader extends PositionalArtifactReader<FitMetadata> {
-  override readonly format = "fit" as const;
-  readonly #path: string;
-  readonly #integrity: ArtifactIntegrityPolicyName;
+const FDT_HEADER_BYTES = 40;
 
-  constructor(
-    path: string,
-    admitted?: StableRegularFileDescriptor,
-    integrity: ArtifactIntegrityPolicyName = "fail",
-  ) {
-    super(path, "FIT", admitted);
+/** Inventory U-Boot FIT /images nodes as stored byte ranges without loading them. */
+export class FitArtifactReader implements ArtifactReader {
+  readonly format = "fit" as const;
+  readonly #scope = new ArtifactResourceScope();
+  #entries = new Map<string, ArtifactEntry>();
+  readonly #streams = new Set<Readable>();
+  readonly #path: string;
+  readonly #source: ArtifactFileSource;
+  #prepared:
+    | { signal: AbortSignal | undefined; promise: Promise<void> }
+    | undefined;
+  #metadata: FitMetadata | undefined;
+  #coverage: ArtifactReaderTraversal | undefined;
+  #closing = false;
+
+  constructor(path: string, admitted?: StableRegularFileDescriptor) {
     this.#path = path;
-    this.#integrity = integrity;
+    this.#source = new ArtifactFileSource(path, "FIT", admitted);
   }
 
   formatMetadata(): FitMetadata | undefined {
-    const metadata = this.preparedFormatMetadata;
-    return metadata === undefined ? undefined : structuredClone(metadata);
+    return this.#metadata === undefined
+      ? undefined
+      : structuredClone(this.#metadata);
   }
 
-  protected override entryEndedEarly(
-    entry: PositionalArtifactEntry,
-  ): ArtifactReaderFailure {
-    return malformedArtifact("fit", `FIT image ended early: ${entry.path}`);
-  }
-
-  protected override async prepareEntries(
+  async prepareContainer(
+    expectedSha256: string,
     signal?: AbortSignal,
-  ): Promise<PositionalArtifactEntries<FitMetadata>> {
-    const { handle, initial } = await this.verifyCarrier(signal);
-    const assertActive = (): void => this.assertOpen(signal);
-    const prefix = await readFileHandleRange(
+  ): Promise<void> {
+    await this.#scope.run(async () => {
+      this.#assertOpen(signal);
+      await this.#source.bindSha256(expectedSha256, signal);
+    });
+  }
+
+  async *entries(
+    signal?: AbortSignal,
+    options?: ArtifactTraversalOptions,
+  ): AsyncIterable<ArtifactEntry> {
+    await this.#scope.run(async () => {
+      this.#assertOpen(signal);
+      for (;;) {
+        const pending = (this.#prepared ??= {
+          signal,
+          promise: this.#prepare(signal),
+        });
+        try {
+          await pending.promise;
+          break;
+        } catch (cause: unknown) {
+          if (this.#prepared === pending) this.#prepared = undefined;
+          if (
+            pending.signal !== signal &&
+            signal?.aborted !== true &&
+            artifactReadCancelledBy(cause, pending.signal)
+          ) {
+            this.#assertOpen(signal);
+            continue;
+          }
+          throw cause;
+        }
+      }
+      await this.#source.read(signal);
+    });
+    if (this.#coverage !== undefined)
+      options?.onCoverage?.({
+        ...this.#coverage,
+        limitations: [...this.#coverage.limitations],
+      });
+    let index = 0;
+    for (const entry of this.#entries.values()) {
+      if (index % 256 === 0) await setImmediate();
+      index += 1;
+      this.#assertOpen(signal);
+      yield copyArtifactEntry(entry);
+    }
+    this.#assertOpen(signal);
+  }
+
+  async open(entry: ArtifactEntry, signal?: AbortSignal): Promise<Readable> {
+    return this.#scope.run(async () => {
+      this.#assertOpen(signal);
+      const stored = this.#entries.get(entry.adapterKey);
+      if (stored === undefined || !sameArtifactEntry(entry, stored))
+        throw new ArtifactReaderFailure(
+          "integrity",
+          "FIT entry does not match its owning inventory",
+        );
+      const { handle } = await this.#source.read(signal);
+      this.#assertOpen(signal);
+      if (stored.byteOffset === null || stored.declaredSize === null)
+        throw new ArtifactReaderFailure(
+          "format",
+          `FIT image has no byte range: ${stored.path}`,
+        );
+      const source =
+        stored.declaredSize === 0
+          ? Readable.from([])
+          : readFileHandleChunks(handle, {
+              start: stored.byteOffset,
+              end: stored.byteOffset + stored.declaredSize - 1,
+              signal,
+              cancellationFailure,
+            });
+      const output = this.#imageStream(stored, signal);
+      output.on("error", () => undefined);
+      this.#streams.add(output);
+      let producerComplete = false;
+      const onAbort = (): void => {
+        // Active I/O and final validation own failure precedence. Buffered
+        // readable bytes still belong to the caller after they finish.
+        if (!producerComplete || output.destroyed) return;
+        output.destroy(cancellationFailure(signal?.reason));
+      };
+      const retired = new Promise<void>((resolve) => {
+        output.once("close", () => {
+          this.#streams.delete(output);
+          signal?.removeEventListener("abort", onAbort);
+          resolve();
+        });
+      });
+      signal?.addEventListener("abort", onAbort, { once: true });
+      if (signal?.aborted) onAbort();
+      void this.#scope
+        .run(async () => {
+          // Retain both producer work and the unconsumed readable stream.
+          await Promise.all([
+            new Promise<void>((resolve) =>
+              pipeline(source, output, () => {
+                producerComplete = true;
+                if (signal?.aborted) onAbort();
+                resolve();
+              }),
+            ),
+            retired,
+          ]);
+        })
+        .catch((cause: unknown) =>
+          output.destroy(
+            cause instanceof Error
+              ? cause
+              : new Error("FIT stream ownership failed", { cause }),
+          ),
+        );
+      return output;
+    });
+  }
+
+  async close(): Promise<void> {
+    this.#closing = true;
+    for (const stream of this.#streams)
+      stream.destroy(
+        new ArtifactReaderFailure("unavailable", "FIT reader closed"),
+      );
+    await this.#scope.close();
+    await this.#source.close();
+    this.#entries.clear();
+  }
+
+  provenance(): readonly [] {
+    return [];
+  }
+
+  #assertOpen(signal?: AbortSignal): void {
+    assertArtifactReadActive(signal);
+    if (this.#closing)
+      throw new ArtifactReaderFailure("unavailable", "FIT reader is closed");
+  }
+
+  async #prepare(signal?: AbortSignal): Promise<void> {
+    const { handle, initial } = await this.#source.read(signal);
+    const assertActive = (): void => this.#assertOpen(signal);
+    const header = await readFileHandleRange(
       handle,
       0,
-      FDT_MAX_HEADER_BYTES,
+      FDT_HEADER_BYTES,
       assertActive,
     );
-    let totalsize: number;
-    try {
-      ({ totalsize } = readDevicetreeHeader(prefix).header);
-    } catch (cause) {
-      if (cause instanceof BinaryFormatFailure)
-        throw malformedArtifact(
-          "fit",
-          `FIT devicetree header: ${cause.message}`,
-          {
-            cause,
-            offset: 0,
-            field: "devicetree-header",
-          },
-        );
-      throw cause;
-    }
+    if (header.length < FDT_HEADER_BYTES)
+      throw new ArtifactReaderFailure(
+        "format",
+        "FIT devicetree header is truncated",
+      );
+    const totalsize = header.readUInt32BE(4);
     if (totalsize > initial.size)
-      throw truncatedArtifact(
-        "fit",
+      throw new ArtifactReaderFailure(
+        "format",
         `FIT devicetree is truncated: totalsize ${String(totalsize)} exceeds the ${String(initial.size)}-byte file`,
-        {
-          offset: 0,
-          field: "totalsize",
-          availableBytes: initial.size,
-          requiredBytes: totalsize,
-        },
       );
     if (totalsize > MAX_DEVICETREE_FILE_BYTES)
       throw new ArtifactReaderFailure(
@@ -105,16 +231,14 @@ export class FitArtifactReader extends PositionalArtifactReader<FitMetadata> {
       this.#path,
       initial.size,
     );
-    const entries: PositionalArtifactEntry[] = [];
-    const limitations = [...structure.limitations];
+    const entries = new Map<string, ArtifactEntry>();
     let index = 0;
     for (const image of structure.images) {
       if (index % 256 === 0) await setImmediate();
       index += 1;
-      this.assertOpen(signal);
-      const hashResult = await this.#verifyHashes(image, signal);
-      limitations.push(...hashResult.limitations);
-      entries.push({
+      this.#assertOpen(signal);
+      await this.#verifyHashes(image, signal);
+      const entry = {
         path: `images/${image.name}.bin`,
         sourcePath: `/images/${image.name}`,
         kind: "file" as const,
@@ -123,97 +247,87 @@ export class FitArtifactReader extends PositionalArtifactReader<FitMetadata> {
         executable: false,
         encrypted: false,
         byteOffset: image.start,
-        declaredIntegrity: hashResult.declaredIntegrity,
+        declaredIntegrity: null,
         unpacked: false,
-        limitations: [...image.limitations, ...hashResult.limitations],
+        limitations: image.limitations,
         adapterKey: `fit:${String(image.index)}`,
-        formatMetadata:
-          hashResult.mismatches === 0
-            ? image.metadata
-            : {
-                ...image.metadata,
-                hashes_verified: Math.max(
-                  0,
-                  image.metadata.hashes_verified - hashResult.mismatches,
-                ),
-              },
-      });
+        formatMetadata: image.metadata,
+      } satisfies ArtifactEntry;
+      entries.set(entry.adapterKey, entry);
     }
-    // A field the structure reader could not decode leaves the image description
-    // incomplete, and the reason travels with the status so a coverage consumer
-    // can name the field instead of only reporting that something is missing.
-    const undecodable = structure.images.filter(
-      (image) => image.metadata.unreadable_fields.length > 0,
-    );
-    for (const image of undecodable)
-      for (const limitation of image.limitations)
-        if (!limitations.includes(limitation)) limitations.push(limitation);
-
-    return {
-      entries,
-      coverage: {
-        status: undecodable.length === 0 ? "complete" : "unknown",
-        limitations,
-      },
-      formatMetadata: structure.metadata,
-    };
+    await this.#source.read(signal);
+    this.#assertOpen(signal);
+    this.#entries = entries;
+    this.#metadata = structure.metadata;
+    if (structure.limitations.length > 0)
+      this.#coverage = {
+        status: "complete",
+        limitations: structure.limitations,
+      };
   }
 
   /** One streamed pass per image feeds every supported digest. */
   async #verifyHashes(
     image: FitImageDeclaration,
     signal?: AbortSignal,
-  ): Promise<{
-    readonly mismatches: number;
-    readonly limitations: readonly string[];
-    readonly declaredIntegrity: ArtifactIntegrityClaim | null;
-  }> {
+  ): Promise<void> {
     const digests = image.hashes.flatMap((hash) => {
       const digest = createFitDigest(hash.algo);
       return digest === undefined ? [] : [{ hash, digest }];
     });
-    if (digests.length === 0)
-      return { mismatches: 0, limitations: [], declaredIntegrity: null };
-    const { handle } = await this.verifyCarrier(signal);
+    if (digests.length === 0) return;
+    const { handle } = await this.#source.read(signal);
     if (image.size > 0)
       for await (const chunk of readFileHandleChunks(handle, {
         start: image.start,
         end: image.start + image.size - 1,
         signal,
-        cancellationFailure: hashReadCancelled,
+        cancellationFailure,
       }) as AsyncIterable<Buffer>) {
-        this.assertOpen(signal);
+        this.#assertOpen(signal);
         for (const { digest } of digests) digest.update(chunk);
       }
-    const limitations: string[] = [];
-    let mismatches = 0;
-    let declaredIntegrity: ArtifactIntegrityClaim | null = null;
     for (const { hash, digest } of digests) {
       const computed = digest.digest();
-      if (!computed.equals(hash.value)) {
-        const message = `FIT image ${image.name} ${hash.node} ${hash.algo} does not match: declared ${hash.value.toString("hex")}, computed ${computed.toString("hex")}`;
-        if (this.#integrity === "fail")
-          throw new ArtifactReaderFailure("integrity", message, {
-            integrityCheck: "declared-digest",
-          });
-        mismatches += 1;
-        limitations.push(message);
-        if (
-          declaredIntegrity === null &&
-          (hash.algo === "sha256" || hash.algo === "md5")
-        ) {
-          declaredIntegrity = {
-            algorithm: hash.algo,
-            digest: hash.value.toString("hex"),
-          };
-        }
-      }
+      if (!computed.equals(hash.value))
+        throw new ArtifactReaderFailure(
+          "integrity",
+          `FIT image ${image.name} ${hash.node} ${hash.algo} does not match: declared ${hash.value.toString("hex")}, computed ${computed.toString("hex")}`,
+        );
     }
-    return { mismatches, limitations, declaredIntegrity };
+  }
+
+  #imageStream(entry: ArtifactEntry, signal?: AbortSignal): Transform {
+    let bytes = 0;
+    const check = async (): Promise<void> => {
+      if (bytes !== entry.declaredSize)
+        throw new ArtifactReaderFailure(
+          "format",
+          `FIT image ended early: ${entry.path}`,
+        );
+      await this.#source.read(signal);
+    };
+    return new Transform({
+      transform(chunk: Buffer, _encoding, callback) {
+        bytes += chunk.length;
+        callback(null, chunk);
+      },
+      flush(callback) {
+        void check().then(
+          () => callback(),
+          (cause: unknown) =>
+            callback(
+              cause instanceof Error
+                ? cause
+                : new Error("FIT read failed", { cause }),
+            ),
+        );
+      },
+    });
   }
 }
 
-const hashReadCancelled = (reason: unknown): ArtifactReaderFailure =>
+const cancellationFailure = (reason: unknown): ArtifactReaderFailure =>
   new ArtifactReaderFailure("cancelled", "FIT read cancelled", {
     cause: reason,
   });

@@ -1,9 +1,8 @@
-import { artifactRangeLocation } from "./artifactRange.js";
-import type { ExecutionOptions } from "../../ports/AnalysisProvider.js";
-import type { KernelBuildConfigPort } from "../../ports/binaryDiagnostics/KernelBuildConfigPort.js";
+import type { ExecutionOptions } from "../AnalysisProvider.js";
+import type { KernelBuildConfigPort } from "./KernelBuildConfigPort.js";
 import type { AnalysisError } from "../../domain/analysisErrorBase.js";
-import type { Evidence } from "../../domain/evidence.js";
-import { observedFileEvidence } from "../observedFileEvidence.js";
+import { AnalysisOutputError } from "../../domain/analysisErrorCore.js";
+import { createEvidence, type Evidence } from "../../domain/evidence.js";
 import {
   inspectKernelBuildConfigInputSchema,
   kernelBuildConfigSchema,
@@ -14,11 +13,14 @@ import {
   type KernelBuildConfig,
   type KernelBuildConfigEntry,
 } from "../../domain/native/kernelBuildConfig.js";
-import type { Result } from "../../domain/result.js";
-import { executeArtifactInspection } from "../ArtifactInspectionExecution.js";
+import { err, type Result } from "../../domain/result.js";
+import { completeProviderEvidence } from "../ProviderOperationExecution.js";
+import { parseAnalysisInput } from "../AnalysisInput.js";
 
 const OPERATION = "inspect_kernel_build_config";
 const MARKER_BYTES = KERNEL_BUILD_CONFIG_MARKER_BYTES;
+
+type Range = KernelBuildConfig["config"]["marker"];
 
 /** Shared caller validation, output parsing and Evidence provenance for CLI/MCP. */
 export class KernelBuildConfigService {
@@ -28,37 +30,50 @@ export class KernelBuildConfigService {
     return this.provider.close?.() ?? Promise.resolve();
   }
 
-  inspect(
+  async inspect(
     rawInput: unknown,
     options?: ExecutionOptions,
   ): Promise<Result<Evidence, AnalysisError>> {
-    return executeArtifactInspection(
-      {
-        operation: OPERATION,
-        inputSchema: inspectKernelBuildConfigInputSchema,
-        outputSchema: kernelBuildConfigSchema,
-        provider: this.provider,
-        retainCompletedReport: true,
-        invalidOutputMessage:
-          "Kernel build config provider returned malformed output or changed artifact identity.",
-        toParameters: (input) => input,
-        validateReport: (report, parameters) =>
-          report.artifact.path === parameters.path &&
-          validReport(report, parameters),
-        buildEvidence: (value, identity, parameters) =>
-          observedFileEvidence(
-            value,
-            identity,
-            OPERATION,
-            parameters,
-            fileRanges(value).map(artifactRangeLocation),
-            {
-              format: value.format === "elf" ? "elf" : "file",
-            },
-          ),
-      },
+    const input = parseAnalysisInput(
+      OPERATION,
       rawInput,
-      options,
+      inspectKernelBuildConfigInputSchema,
+      options?.signal,
+    );
+    if (!input.ok) return input;
+    const result = await this.provider.inspect(input.value, options);
+    if (!result.ok) return result;
+    const report = kernelBuildConfigSchema.safeParse(result.value);
+    if (
+      !report.success ||
+      report.data.artifact.path !== input.value.path ||
+      !validReport(report.data, input.value)
+    )
+      return err(
+        new AnalysisOutputError(
+          OPERATION,
+          "Kernel build config provider returned malformed output or changed artifact identity.",
+        ),
+      );
+    const value = report.data;
+    return completeProviderEvidence(
+      createEvidence(
+        {
+          path: value.artifact.path,
+          format: value.format === "elf" ? "elf" : "file",
+          sha256: value.artifact.sha256,
+        },
+        this.provider.identity,
+        {
+          operation: OPERATION,
+          parameters: input.value,
+          result: value,
+          confidence: "observed",
+          limitations: value.limitations,
+          locations: locationsOf(value),
+        },
+      ),
+      options?.signal,
     );
   }
 }
@@ -68,16 +83,29 @@ const fits = (
   range: { offset: number; bytes: number },
 ): boolean => range.bytes <= length && range.offset <= length - range.bytes;
 
-const metadataRanges = ({ banner, config }: KernelBuildConfig) =>
-  [banner.location, config.marker, config.gzip, config.end_marker].filter(
-    (range) => range !== null,
-  );
+const fileRanges = (
+  report: KernelBuildConfig,
+): { offset: number; bytes: number }[] => {
+  const found: { offset: number; bytes: number }[] = [];
+  const add = (range: Range): void => {
+    if (range !== null && range.space === "file") found.push(range);
+  };
+  if (report.payload.offset !== null && report.payload.bytes !== null)
+    found.push({ offset: report.payload.offset, bytes: report.payload.bytes });
+  add(report.banner.location);
+  add(report.config.marker);
+  add(report.config.gzip);
+  add(report.config.end_marker);
+  return found;
+};
 
-const fileRanges = (report: KernelBuildConfig) => [
-  ...(report.payload.offset !== null && report.payload.bytes !== null
-    ? [{ offset: report.payload.offset, bytes: report.payload.bytes }]
-    : []),
-  ...metadataRanges(report).filter((range) => range.space === "file"),
+const locationsOf = (report: KernelBuildConfig) => [
+  { kind: "artifact-path" as const, path: report.artifact.path },
+  ...fileRanges(report).map((range) => ({
+    kind: "file-offset-range" as const,
+    start: range.offset,
+    end: range.offset + range.bytes,
+  })),
 ];
 
 const valueAgrees = (entry: KernelBuildConfigEntry): boolean => {
@@ -104,17 +132,18 @@ const markersAgree = (config: KernelBuildConfig["config"]): boolean => {
 };
 
 const rangesAgree = (report: KernelBuildConfig): boolean => {
-  const { bytes, offset, inflated_bytes: inflated } = report.payload;
-  if (
-    offset !== null &&
-    bytes !== null &&
-    !fits(report.artifact.bytes, { offset, bytes })
-  )
+  if (!fileRanges(report).every((range) => fits(report.artifact.bytes, range)))
     return false;
-  const space = inflated === null ? "file" : "inflated_payload";
-  const extent = inflated ?? report.artifact.bytes;
-  return metadataRanges(report).every(
-    (range) => range.space === space && fits(extent, range),
+  const inflated = report.payload.inflated_bytes;
+  const inflatedRanges = [
+    report.banner.location,
+    report.config.marker,
+    report.config.gzip,
+    report.config.end_marker,
+  ].filter((range) => range !== null && range.space === "inflated_payload");
+  if (inflated === null) return inflatedRanges.length === 0;
+  return inflatedRanges.every(
+    (range) => range !== null && fits(inflated, range),
   );
 };
 
@@ -231,13 +260,11 @@ const searchedAgrees = (report: KernelBuildConfig): boolean => {
     if (report.banner.status === "unknown") return false;
     if (report.config.status === "present" || report.config.status === "absent")
       return report.coverage.status === "complete";
-    // A cut or budget-stopped config is a known gap; a malformed one is unreadable.
-    if (report.coverage.examined_entries !== 0) return false;
-    if (report.config.status === "incomplete")
-      return report.coverage.status === "partial";
     return (
-      report.config.status === "malformed" &&
-      report.coverage.status === "unknown"
+      (report.config.status === "incomplete" ||
+        report.config.status === "malformed") &&
+      report.coverage.status === "incomplete" &&
+      report.coverage.examined_entries === 0
     );
   }
   if (
@@ -252,7 +279,7 @@ const searchedAgrees = (report: KernelBuildConfig): boolean => {
       report.config.status === "unsupported"
     );
   return (
-    report.coverage.status === "unknown" &&
+    report.coverage.status === "incomplete" &&
     report.config.status === "incomplete"
   );
 };
@@ -273,7 +300,11 @@ const validReport = (
     report.config.name !== (input.name ?? null)
   )
     return false;
-  if (report.limitations.length === 0) return false;
+  if (
+    report.limitations.length === 0 ||
+    !report.limitations.some((line) => line.includes("untrusted"))
+  )
+    return false;
   if (report.config.status === "present") {
     if (
       report.coverage.examined_entries !== report.config.option_count ||

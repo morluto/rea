@@ -1,11 +1,6 @@
 import { expect, it } from "vitest";
 import { buildBinary, type PlistValue } from "plist";
 import { MAX_JSON_DEPTH, jsonValueSchema } from "../../domain/jsonValue.js";
-import {
-  XML_ELEMENT_DEPTH_ALLOWANCE,
-  XML_ELEMENT_DEPTH_LIMIT,
-} from "../../domain/xmlDocument.js";
-import { AnalysisError } from "../../domain/analysisErrorBase.js";
 import { projectAnalysisError } from "../../domain/analysisErrorProjection.js";
 import { plistUidValue } from "../../domain/apple/plistUid.js";
 import { createPlistNumberProjection } from "../../domain/apple/plistNumbers.js";
@@ -15,16 +10,15 @@ import {
   decodeBinaryPlistScalars,
   scanBinaryPlistScalars,
   UnsupportedBinaryPlistUidError,
-} from "../../domain/apple/plistScalars.js";
+} from "../../artifacts/apple/PlistScalars.js";
 
-import { plistDuplicateKeyLimitations } from "../../domain/apple/plistDuplicateKeys.js";
 import {
   parsePlistBinary,
   readPlistJson,
   parsePlistXml,
   parsePlistXmlSource,
 } from "./plist.js";
-import { estimateBinaryPlistExpansion } from "../../domain/apple/propertyListDecodeBudget.js";
+import { estimateBinaryPlistExpansion } from "../../artifacts/apple/PropertyListDecodeBudget.js";
 import {
   binaryPlistObjectTable,
   binaryPlistWithOverlappingDateAndData,
@@ -97,16 +91,11 @@ it.each([
         expect(failure).toMatchObject({
           code: "resource_constraint",
           retryable: false,
-          details: {
-            reported_limits: { boundary: "plist-nesting-depth", maximum },
-            refusal: {
-              kind: "fixed_ceiling",
-              allowance: "The native plist nesting allowance",
-              limit: maximum,
-              unit: "levels",
-            },
-          },
+          details: { reported_limits: { maximum_nesting_depth: maximum } },
         });
+        expect(failure.remediation.action).toContain(
+          `${maximum}-level native plist nesting allowance (no runtime override)`,
+        );
       } else {
         if (!parsed.ok) throw parsed.error;
         expect(() =>
@@ -130,35 +119,6 @@ it.each([
     }
   },
 );
-
-it("reports XML element depth from the native plist parser", () => {
-  const required = XML_ELEMENT_DEPTH_LIMIT + 1;
-  const parsed = parsePlistXmlSource(
-    Buffer.from(
-      `<plist>${"<array>".repeat(required)}${"</array>".repeat(required)}</plist>`,
-    ),
-  );
-  if (parsed.ok) throw new Error("Expected XML element-depth refusal");
-  if (!(parsed.error instanceof AnalysisError)) throw parsed.error;
-  expect(projectAnalysisError(parsed.error)).toMatchObject({
-    code: "resource_constraint",
-    retryable: false,
-    details: {
-      reported_limits: {
-        boundary: "xml-element-depth",
-        maximum: XML_ELEMENT_DEPTH_LIMIT,
-        required,
-      },
-      refusal: {
-        kind: "fixed_ceiling",
-        allowance: XML_ELEMENT_DEPTH_ALLOWANCE.name,
-        allowance_kind: "parser",
-        limit: XML_ELEMENT_DEPTH_LIMIT,
-        unit: "levels",
-      },
-    },
-  });
-});
 
 it.each(["<bogus/>", "<plist><data>ＡＡＥ=</data></plist>"])(
   "keeps malformed XML conversion %s separate from nesting refusal",
@@ -1030,67 +990,3 @@ it.each(["\n", "\r\n", "\r", "\u2028", "\u2029"])(
     });
   },
 );
-
-const duplicateKeyLimitation = (names: string, replaced: number) =>
-  `1 dictionary(ies) declare a key more than once (${names}). REA kept the last value for each key; ${String(replaced)} earlier value(s) are not reported, and other plist readers may keep a different one.`;
-
-it("records binary dictionary keys declared more than once before the decoded value collapses them", () => {
-  const bytes = Buffer.from(buildBinary({ a: 1, b: 2, c: 3 }));
-  // Rename the stored key "b" to "a": the dictionary now declares "a" twice.
-  const key = bytes.indexOf(Buffer.from([0x51, 0x62]));
-  expect(key).toBeGreaterThan(0);
-  bytes[key + 1] = 0x61;
-  const parsed = parsePlistBinary(bytes);
-  if (!parsed.ok) throw parsed.error;
-  expect(parsed.value.value).toEqual({ a: 2, c: 3 });
-  expect(parsed.value.limitations).toEqual([duplicateKeyLimitation('"a"', 1)]);
-});
-
-it("records XML source dictionary keys declared more than once", () => {
-  const parsed = parsePlistXmlSource(
-    Buffer.from(
-      "<plist><dict><key>a</key><string>first</string><key>b</key><string>kept</string><key>a</key><string>last</string></dict></plist>",
-    ),
-  );
-  if (!parsed.ok) throw parsed.error;
-  expect(parsed.value.value).toEqual({ a: "last", b: "kept" });
-  expect(parsed.value.limitations).toEqual([duplicateKeyLimitation('"a"', 1)]);
-});
-
-it("reports no duplicate-key limitation when every key is distinct", () => {
-  const parsed = parsePlistXmlSource(
-    Buffer.from(
-      "<plist><dict><key>a</key><string>x</string><key>b</key><dict><key>a</key><string>y</string></dict></dict></plist>",
-    ),
-  );
-  if (!parsed.ok) throw parsed.error;
-  expect(parsed.value.limitations).toEqual([]);
-});
-
-it("counts OpenStep dictionary keys declared more than once", () => {
-  expect(
-    parseXmlPropertyList("{ a = 1; a = 2; b = { c = 3; c = 4; c = 5; }; }")
-      .duplicateKeys,
-  ).toEqual({
-    dictionaries: 2,
-    replaced: 3,
-    names: ["c", "a"],
-    namesOmitted: false,
-  });
-});
-
-it("lists each repeated key once, shortens long keys and marks omitted names", () => {
-  const long = "k".repeat(100);
-  const nine = Array.from({ length: 9 }, (_, index) => `n${String(index)}`);
-  const entries = [long, long, long, ...nine.flatMap((name) => [name, name])]
-    .map((key, index) => `"${key}" = ${String(index)};`)
-    .join(" ");
-  const parsed = parseXmlPropertyList(`{ ${entries} }`).duplicateKeys;
-  expect(parsed).toMatchObject({ replaced: 11, namesOmitted: true });
-  expect(plistDuplicateKeyLimitations(parsed)[0]).toContain(
-    `"${"k".repeat(64)}"… (100 UTF-16 code units), "n0"`,
-  );
-  // One key repeated three times names no further key.
-  const single = parseXmlPropertyList("{ a = 1; a = 2; a = 3; }").duplicateKeys;
-  expect(plistDuplicateKeyLimitations(single)[0]).toContain('("a").');
-});

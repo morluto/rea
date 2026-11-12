@@ -1,4 +1,3 @@
-import { unknownTarget } from "../../domain/targetIdentity.js";
 import { createEvidence } from "../../domain/evidence.js";
 import {
   createJavaScriptApplicationGraph,
@@ -218,7 +217,7 @@ export const JAVASCRIPT_APPLICATION_EVIDENCE_EXAMPLE = createEvidence(
 );
 
 const runtimeEvidence = createEvidence(
-  unknownTarget("not-observed"),
+  undefined,
   {
     id: "rea-cdp-electron",
     name: "REA Electron file-page CDP observation provider",
@@ -254,11 +253,7 @@ const runtimeEvidence = createEvidence(
       },
       completeness: browserCompleteness(),
       frames: [],
-      dom: {
-        total_nodes: 0,
-        node_value_length_unit: "utf8-bytes",
-        nodes: [],
-      },
+      dom: { total_nodes: 0, nodes: [] },
       scripts: {
         total: 1,
         items: [

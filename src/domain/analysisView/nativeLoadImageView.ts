@@ -1,32 +1,26 @@
-import { filterSet } from "./selectViewRows.js";
-import { analysisViewPageFields } from "./analysisViewPageFields.js";
 import { z } from "zod";
 import {
   nativeLoadImageCheckSchema,
   nativeLoadImageObservationSchema,
   nativeLoadImageSchema,
   nativeUnsupportedLoadImageSchema,
-  nativeDosMzLoadImageSchema,
-  nativeDosComVerifiedComLoaderLoadImageSchema,
-  nativeDosComVerifiedBinaryLoaderLoadImageSchema,
-  nativeDosComMismatchLoadImageSchema,
+  nativeDosLoadImageSchema,
   nativeRawLoadImageSchema,
-  nativeSegmentsLoadImageSchema,
   nativeDolLoadImageSchema,
 } from "../native/nativeLoadImage.js";
 import { nativeAddressObservationSchema } from "../native/nativeAddress.js";
 import { jsonValueSchema } from "../jsonValue.js";
-import { ok } from "../result.js";
+import { err, ok } from "../result.js";
 import type { AnalysisViewParent } from "./analysisViewParent.js";
 import {
   ownedView,
   type AdmittedView,
   type SummaryAnalysisView,
 } from "./analysisViewShape.js";
-import { invalidAnalysisView } from "./analysisViewErrors.js";
+import { analysisViewInputError } from "./analysisViewErrors.js";
 import { createAnalysisViewResultReader } from "./analysisViewParent.js";
 import {
-  boundedViewLimitations,
+  boundedViewMessages,
   completeWithinViewCoverage,
   pageViewCoverage,
   unavailableViewCoverage,
@@ -59,7 +53,9 @@ const defaultFields: Partial<Record<keyof typeof rows, readonly string[]>> = {
     .keyof().options,
 };
 const selection = {
-  ...analysisViewPageFields("native-load-image"),
+  kind: z.literal("native-load-image"),
+  offset: z.int().nonnegative().default(0),
+  limit: z.int().positive().default(64),
   indices: z.array(z.int().nonnegative()).optional(),
 };
 const request = <Name extends keyof typeof rows>(name: Name) =>
@@ -125,32 +121,12 @@ export const nativeLoadImageSummarySchema = z.strictObject({
       observations: true,
       limitations: true,
     }),
-    nativeDosMzLoadImageSchema.omit({
-      observations: true,
-      limitations: true,
-      checks: true,
-    }),
-    nativeDosComVerifiedComLoaderLoadImageSchema.omit({
-      observations: true,
-      limitations: true,
-      checks: true,
-    }),
-    nativeDosComVerifiedBinaryLoaderLoadImageSchema.omit({
-      observations: true,
-      limitations: true,
-      checks: true,
-    }),
-    nativeDosComMismatchLoadImageSchema.omit({
+    nativeDosLoadImageSchema.omit({
       observations: true,
       limitations: true,
       checks: true,
     }),
     nativeRawLoadImageSchema.omit({
-      observations: true,
-      limitations: true,
-      checks: true,
-    }),
-    nativeSegmentsLoadImageSchema.omit({
       observations: true,
       limitations: true,
       checks: true,
@@ -189,7 +165,8 @@ type PageRequest = z.output<typeof nativeLoadImageViewRequestSchema>;
 /** Exact source indices need no inventory scan or persistent lookup index. */
 const selectRows = (source: readonly (Row | string)[], view: PageRequest) => {
   const selectedFields = view.fields ?? defaultFields[view.collection];
-  const fields = filterSet<string>(selectedFields);
+  const fields =
+    selectedFields === undefined ? undefined : new Set<string>(selectedFields);
   const project = (value: Row | string, source_index: number) => {
     const record = typeof value === "string" ? { address: value } : value;
     return {
@@ -221,7 +198,11 @@ const selectRows = (source: readonly (Row | string)[], view: PageRequest) => {
   };
 };
 
-/** Query the owner's parsed observations without reopening the target. */
+/** Query the owner's parsed historical observations without reopening the target. */
+/** A selected historical relocation row omitted its symbol field. */
+export const RELOCATION_SYMBOL_UNRECORDED =
+  "The relocation symbol was not recorded for at least one selected row.";
+
 export const projectNativeLoadImageView = (
   parent: AnalysisViewParent,
   admitted: AdmittedView,
@@ -230,8 +211,15 @@ export const projectNativeLoadImageView = (
     SummaryAnalysisView | z.output<typeof nativeLoadImageViewRequestSchema>
   >(admitted, "summary", "native-load-image");
   if (view === undefined)
-    return invalidAnalysisView(
-      "Native load-image Evidence supports summary and native-load-image views.",
+    return err(
+      analysisViewInputError([
+        {
+          path: ["view"],
+          reason: "invalid_value",
+          message:
+            "Native load-image Evidence supports summary and native-load-image views.",
+        },
+      ]),
     );
   const parsed = readReport(parent);
   if (!parsed.ok) return parsed;
@@ -264,7 +252,11 @@ export const projectNativeLoadImageView = (
     source_provider: parent.provider ?? null,
     source_analysis_profile_digest: parent.analysisProfile?.digest ?? null,
     source_parameters: jsonValueSchema.parse(parent.parameters ?? null),
-    limitations: boundedViewLimitations(parent, limitations),
+    limitations: boundedViewMessages(
+      [...parent.limitations, ...limitations],
+      parent.evidenceId,
+      "limitations",
+    ),
     unknowns: [
       "Counts and pages describe retained provider observations, not complete runtime mappings or relocation behavior.",
       "Null collection counts or rows mean not recorded or not applicable, not observed absence.",
@@ -290,7 +282,7 @@ export const projectNativeLoadImageView = (
           sections: "sections" in report ? report.sections.length : null,
         },
       },
-      coverage: completeWithinViewCoverage(1),
+      coverage: completeWithinViewCoverage(1, 1),
     });
 
   const selected =
@@ -304,8 +296,16 @@ export const projectNativeLoadImageView = (
           : undefined
         : observed[view.collection];
   const page = selected === undefined ? undefined : selectRows(selected, view);
+  const symbolUnrecorded =
+    view.collection === "relocations" &&
+    (view.fields === undefined ||
+      view.fields.some((field: string) => field === "symbol")) &&
+    (page?.rows.some(({ record }) => !("symbol" in record)) ?? false);
   return ok({
     ...shared,
+    unknowns: symbolUnrecorded
+      ? [...shared.unknowns, RELOCATION_SYMBOL_UNRECORDED]
+      : shared.unknowns,
     kind: "native-load-image" as const,
     verification_status: report.status,
     view,

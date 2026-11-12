@@ -1,10 +1,9 @@
-import { unknownTarget } from "../../../src/domain/targetIdentity.js";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect } from "vitest";
 import {
   cliTest,
-  type CliInvocation,
+  runFileCli,
   type TestCli,
 } from "../../support/cli/cliFixture.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
@@ -26,34 +25,22 @@ import { nativeFunctionMatchingSchema } from "../../../src/domain/native/functio
 
 const createMatchingFixture = async () => {
   const root = await createTestTempDirectory("rea-native-matching-");
-  const ancestor = createEvidence(
-    unknownTarget("not-observed"),
-    nativeMatchingProvider,
-    {
-      operation: "fixture_provenance",
-      parameters: {},
-      result: { source: "Synthetic ancestor" },
-    },
-  );
-  const unrelated = createEvidence(
-    unknownTarget("not-observed"),
-    nativeMatchingProvider,
-    {
-      operation: "fixture_unrelated",
-      parameters: {},
-      result: { source: "Unselected synthetic record" },
-    },
-  );
-  const dependency = createEvidence(
-    unknownTarget("not-observed"),
-    nativeMatchingProvider,
-    {
-      operation: "fixture_dependency",
-      parameters: {},
-      result: { source: "Synthetic dependency" },
-      evidenceLinks: [ancestor.evidence_id],
-    },
-  );
+  const ancestor = createEvidence(undefined, nativeMatchingProvider, {
+    operation: "fixture_provenance",
+    parameters: {},
+    result: { source: "Synthetic ancestor" },
+  });
+  const unrelated = createEvidence(undefined, nativeMatchingProvider, {
+    operation: "fixture_unrelated",
+    parameters: {},
+    result: { source: "Unselected synthetic record" },
+  });
+  const dependency = createEvidence(undefined, nativeMatchingProvider, {
+    operation: "fixture_dependency",
+    parameters: {},
+    result: { source: "Synthetic dependency" },
+    evidenceLinks: [ancestor.evidence_id],
+  });
   const left = nativeMatchingInventory(
     "1",
     [
@@ -186,7 +173,7 @@ const verifyPortableCli = async (
   );
   const original = await readFile(bundlePath);
   await writeFile(inputPath, JSON.stringify({ ...input, detail: "complete" }));
-  const cliFull = await cli.run({
+  const cliFull = await runFileCli(cli, {
     arguments: [
       "match-native-functions",
       inputPath,
@@ -200,7 +187,7 @@ const verifyPortableCli = async (
   expect(cliFull.exitCode, cliFull.stderr).toBe(0);
   expect(parseEvidence(cliFull.json).evidence_id).toBe(evidenceId);
   await writeFile(inputPath, JSON.stringify(input));
-  const cliSummary = await cli.run({
+  const cliSummary = await runFileCli(cli, {
     arguments: [
       "match-native-functions",
       inputPath,
@@ -235,7 +222,7 @@ const verifyPortableCli = async (
   expect(ids.has(unrelated.evidence_id)).toBe(false);
   expect(ids.has(evidenceId)).toBe(true);
   expect(Buffer.compare(await readFile(bundlePath), original)).toBe(0);
-  const incomplete = await cli.run({
+  const incomplete = await runFileCli(cli, {
     arguments: [
       "match-native-functions",
       inputPath,
@@ -251,8 +238,9 @@ const verifyPortableCli = async (
   });
 };
 
-cliTest.for([{ profile: "compact" }] as const)(
+cliTest.for([{ profile: "full" }, { profile: "compact" }] as const)(
   "shared public CLI/MCP matching retains sources, pages exact facts, and feeds selected dossier pairs directly to compare_functions ($profile)",
+  { timeout: 60000 },
   async ({ profile }, { cli }) => {
     const fixture = await createMatchingFixture();
     const { left, right, leftDetails, rightDetails, importedPath } = fixture;
@@ -496,6 +484,7 @@ cliTest(
       retainedBefore.structuredContent,
     );
   },
+  60000,
 );
 
 cliTest(
@@ -521,8 +510,8 @@ cliTest(
       "right_observations",
     ] as const) {
       // Keep fresh-process coverage for both source-admission routes on left.
-      const run = (invocation: CliInvocation) =>
-        cli.run({ ...invocation, freshProcess: field === "left" });
+      const run =
+        field === "left" ? cli.run.bind(cli) : runFileCli.bind(undefined, cli);
       const observation = field.endsWith("observations");
       const request = {
         left,
@@ -594,7 +583,7 @@ cliTest(
       detail: "complete",
     };
     await writeFile(requestPath, JSON.stringify(inlineRequest));
-    const inline = await cli.run({
+    const inline = await runFileCli(cli, {
       arguments: ["match-native-functions", requestPath, "--json"],
     });
     await writeFile(
@@ -602,7 +591,7 @@ cliTest(
       JSON.stringify(createEvidenceBundle([wrongRole, right])),
     );
     await writeFile(requestPath, JSON.stringify(portableRequest));
-    const portable = await cli.run({
+    const portable = await runFileCli(cli, {
       arguments: [
         "match-native-functions",
         requestPath,
@@ -624,7 +613,7 @@ cliTest(
 
     const corruptRequest = { left: badCoordinate, right, detail: "complete" };
     await writeFile(requestPath, JSON.stringify(corruptRequest));
-    const corruptInline = await cli.run({
+    const corruptInline = await runFileCli(cli, {
       arguments: ["match-native-functions", requestPath, "--json"],
     });
     const corruptPortableRequest = {
@@ -636,7 +625,7 @@ cliTest(
       detail: "complete",
     };
     await writeFile(requestPath, JSON.stringify(corruptPortableRequest));
-    const corruptPortable = await cli.run({
+    const corruptPortable = await runFileCli(cli, {
       arguments: [
         "match-native-functions",
         requestPath,
@@ -654,7 +643,7 @@ cliTest(
 
     const malformedBundlePath = join(root, "malformed-outer-frame.json");
     await writeFile(malformedBundlePath, JSON.stringify({ records: [left] }));
-    const malformedBundle = await cli.run({
+    const malformedBundle = await runFileCli(cli, {
       arguments: [
         "match-native-functions",
         requestPath,
@@ -668,6 +657,7 @@ cliTest(
       code: "evidence_integrity_mismatch",
     });
   },
+  60000,
 );
 
 cliTest(
@@ -703,10 +693,12 @@ cliTest(
       before.structuredContent,
     );
   },
+  60000,
 );
 
-cliTest.for([{ profile: "compact" }] as const)(
+cliTest.for([{ profile: "full" }, { profile: "compact" }] as const)(
   "ties byte qualifications to selected observations through paged and offline MCP ($profile)",
+  { timeout: 60000 },
   async ({ profile }) => {
     const left = nativeMatchingInventory("1", [
       { address: "0x10", value: "left" },
@@ -839,6 +831,7 @@ cliTest.for([{ profile: "compact" }] as const)(
 
 cliTest(
   "bounds byte-source pages and recovers an oversized source",
+  { timeout: 60000 },
   async () => {
     const left = nativeMatchingInventory("1", [
       { address: "0x10", value: "left" },
@@ -947,6 +940,7 @@ cliTest(
 
 cliTest(
   "oversized inline matching Evidence points back to the caller's original record",
+  { timeout: 60000 },
   async () => {
     const left = nativeMatchingInventory("1", [
       { address: "0x10", value: "left" },

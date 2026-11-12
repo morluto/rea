@@ -1,12 +1,12 @@
-import { collectEntries } from "../../tests/fixtures/artifactEntries.js";
 import {
   artifactPreparationRecoveryCases,
   artifactReaderLifecycleCases,
 } from "../../tests/fixtures/artifactReaderLifecycle.js";
 import { writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import { buffer } from "node:stream/consumers";
 import { expect, it, vi } from "vitest";
-import { createTestTempFile } from "../../tests/fixtures/temporaryDirectory.js";
+import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
 import { openRegularFile } from "../filesystem/RegularFile.js";
 import { UImageArtifactReader } from "./UImageArtifactReader.js";
 import { buildUImage, buildMultiPayload } from "../../tests/fixtures/uimage.js";
@@ -17,8 +17,19 @@ import {
   UIMAGE_MULTI_TABLE_WINDOW,
 } from "../domain/uimageFormat.js";
 
-const fixture = (bytes: Buffer): Promise<string> =>
-  createTestTempFile("rea-uimage-boundary-", "image", bytes);
+const fixture = async (bytes: Buffer): Promise<string> => {
+  const path = join(
+    await createTestTempDirectory("rea-uimage-boundary-"),
+    "image",
+  );
+  await writeFile(path, bytes);
+  return path;
+};
+const entries = async (reader: UImageArtifactReader) => {
+  const result = [];
+  for await (const entry of reader.entries()) result.push(entry);
+  return result;
+};
 
 it.each([
   [13, "nios", 13, "lynxos"],
@@ -84,7 +95,7 @@ it("preserves cancellation during payload CRC admission", async () => {
       })(),
     ).rejects.toMatchObject({ reason: "cancelled", cause: reason });
     reads.mockRestore();
-    const recovered = await collectEntries(reader);
+    const recovered = await entries(reader);
     expect(recovered).toHaveLength(1);
     expect(
       (await buffer(await reader.open(recovered[0]!))).equals(
@@ -92,12 +103,9 @@ it("preserves cancellation during payload CRC admission", async () => {
       ),
     ).toBe(true);
   } finally {
-    try {
-      await reader.close();
-    } finally {
-      reads.mockRestore();
-      await admitted.handle.close();
-    }
+    await reader.close();
+    reads.mockRestore();
+    await admitted.handle.close();
   }
 });
 
@@ -111,7 +119,7 @@ it("admits a multi-image count before scanning the remaining payload", async () 
   const reader = new UImageArtifactReader(path, admitted);
   const reads = vi.spyOn(admitted.handle, "read");
   try {
-    await expect(collectEntries(reader)).rejects.toMatchObject({
+    await expect(entries(reader)).rejects.toMatchObject({
       reason: "limit",
       boundary: "capacity",
     });
@@ -141,12 +149,9 @@ it("admits a multi-image count before scanning the remaining payload", async () 
       results.reduce((sum, result) => sum + result.bytesRead, 0),
     ).toBeLessThanOrEqual(UIMAGE_HEADER_SIZE + UIMAGE_MULTI_TABLE_WINDOW);
   } finally {
-    try {
-      await reader.close();
-    } finally {
-      reads.mockRestore();
-      await admitted.handle.close();
-    }
+    await reader.close();
+    reads.mockRestore();
+    await admitted.handle.close();
   }
 });
 
@@ -155,7 +160,7 @@ it("rejects a source changed after its header and CRC were prepared", async () =
   const path = await fixture(bytes),
     reader = new UImageArtifactReader(path);
   try {
-    const [entry] = await collectEntries(reader);
+    const [entry] = await entries(reader);
     await writeFile(path, Buffer.concat([bytes, Buffer.from([0])]));
     await expect(reader.open(entry!)).rejects.toMatchObject({
       reason: "integrity",
@@ -170,7 +175,7 @@ it("checks a multi-chunk stored payload incrementally and preserves read cancell
   const path = await fixture(bytes);
   const reader = new UImageArtifactReader(path);
   try {
-    const [entry] = await collectEntries(reader);
+    const [entry] = await entries(reader);
     const controller = new AbortController(),
       reason = new Error("cancel member bytes");
     const stream = await reader.open(entry!, controller.signal);
@@ -206,9 +211,7 @@ it("reports impossible over-cap component extents as malformed", async () => {
     await fixture(buildUImage({ type: 4, payload })),
   );
   try {
-    await expect(collectEntries(reader)).rejects.toMatchObject({
-      reason: "malformed",
-    });
+    await expect(entries(reader)).rejects.toMatchObject({ reason: "format" });
   } finally {
     await reader.close();
   }

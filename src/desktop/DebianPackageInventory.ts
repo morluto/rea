@@ -5,7 +5,7 @@ import { readdir } from "node:fs/promises";
 import {
   ArtifactReaderFailure,
   artifactPrimaryCleanupLeases,
-} from "../resources/index.js";
+} from "../artifacts/ArtifactReader.js";
 import {
   fromUbuntuNobleArchive,
   repositoryRefusal,
@@ -20,10 +20,10 @@ import type {
 } from "../domain/desktop/desktopCapture.js";
 import {
   DPKG_STATUS_FORMAT,
-  literalDpkgOwnershipPath,
   ownershipCandidates,
   parseAptPolicyOrigins,
   parseAptPolicySources,
+  parseDpkgOwners,
   parseDpkgStatus,
 } from "../domain/desktop/linuxPackages.js";
 import {
@@ -31,14 +31,12 @@ import {
   resolveAptLocations,
   type AptRepositoryHost,
 } from "./AptRepositoryInventory.js";
-import { queryDpkgOwnership } from "./DpkgOwnershipQuery.js";
-import { queryUtf8Text, succeeded } from "./HostQuery.js";
+import { succeeded } from "./HostQuery.js";
 import {
   inspectLibraryPackages,
   installableLibraries,
   installablePackages,
 } from "./LibraryPackageInventory.js";
-import { errorMessage } from "../kernel/errorMessage.js";
 
 /** The host commands and apt folders Debian package identification reads. */
 export type DebianPackageHost = AptRepositoryHost;
@@ -57,23 +55,11 @@ type Package = DesktopApplicationInventory["package"];
 /** The `o=` origin of every package file `apt-cache policy` lists; undefined when apt could not be asked. */
 const policyOrigins = async (
   context: InventoryContext,
-  statusFile: string | undefined,
 ): Promise<ReadonlyMap<string, string | null> | undefined> => {
-  const policy = await queryUtf8Text(
-    context.host.runQuery,
-    "apt-cache",
-    ["policy"],
-    context.signal,
+  const policy = succeeded(
+    await context.host.runQuery("apt-cache", ["policy"], context.signal),
   );
-  if (policy.kind === "undecodable") {
-    context.limitations.push(
-      "apt-cache policy contained unreadable UTF-8, so the origins of repository sources are unknown.",
-    );
-    return new Map();
-  }
-  return policy.kind === "read"
-    ? parseAptPolicyOrigins(policy.text, statusFile)
-    : undefined;
+  return policy === undefined ? undefined : parseAptPolicyOrigins(policy);
 };
 
 /**
@@ -87,7 +73,9 @@ const bothFailed = (first: unknown, second: unknown): unknown => {
   const causes = [first, second];
   const both = new AggregateError(
     causes,
-    causes.map((cause) => errorMessage(cause)).join("; "),
+    causes
+      .map((cause) => (cause instanceof Error ? cause.message : String(cause)))
+      .join("; "),
   );
   const cleanups = causes.flatMap((cause) =>
     cause instanceof ArtifactReaderFailure && cause.cleanup !== undefined
@@ -171,7 +159,7 @@ const installFacts = async (
       ...(libraries?.library_packages ?? []),
       ...(program === undefined ? [] : [program]),
     ],
-    { origins, declared, statusFile: context.host.apt.status },
+    { origins, declared },
     runQuery,
     context.signal,
   );
@@ -216,26 +204,21 @@ const dpkgOwner = async (
   { host, signal }: InventoryContext,
 ): Promise<Ownership> => {
   for (const path of ownershipCandidates(paths)) {
-    if (!literalDpkgOwnershipPath(path))
+    if (/[*?[\\]/u.test(path))
       return {
         kind: "unknown",
-        reason: `dpkg-query cannot safely query ${path} containing pattern characters or invalid path delimiters`,
+        reason: `dpkg-query cannot safely query ${path} containing pattern characters`,
       };
-    const outcome = await queryDpkgOwnership(host.runQuery, [path], signal);
-    if (outcome.kind === "missing")
+    const outcome = await host.runQuery("dpkg-query", ["-S", path], signal);
+    if (outcome === "missing")
       return { kind: "unknown", reason: "dpkg-query is not installed" };
-    if (outcome.kind !== "read")
+    // dpkg-query exits 1 when no package owns the path and 2 when it could not tell.
+    if (outcome === "failed" || outcome.exitCode > 1)
       return {
         kind: "unknown",
         reason: `dpkg-query could not say which package owns ${path}`,
       };
-    const owners = outcome.owners.get(path);
-    if (owners === undefined)
-      return {
-        kind: "unknown",
-        reason: `dpkg-query returned unreadable ownership records for ${path}`,
-      };
-    const [name] = owners;
+    const [name] = parseDpkgOwners(outcome.stdout, path);
     if (name !== undefined) return { kind: "owned", name };
   }
   return { kind: "unowned" };
@@ -302,16 +285,9 @@ export const debianPackage = async (
     ),
   );
   const parsed = status === undefined ? undefined : parseDpkgStatus(status);
-  const policy = await queryUtf8Text(
-    host.runQuery,
-    "apt-cache",
-    ["policy", name],
-    signal,
+  const policy = succeeded(
+    await host.runQuery("apt-cache", ["policy", name], signal),
   );
-  if (policy.kind === "undecodable")
-    limitations.push(
-      "apt-cache policy contained unreadable UTF-8, so the installed version's repository sources are unknown.",
-    );
   const apt = await resolveAptLocations(host.runQuery, signal, host.apt);
   const listsPresent = await readdir(apt.lists).then(
     (lists) => lists.some((list) => /_Packages(?:\.[a-z0-9]+)?$/u.test(list)),
@@ -328,11 +304,9 @@ export const debianPackage = async (
       "No apt package lists are present, so whether the installed version comes from a package archive is unknown.",
     );
   const sources =
-    policy.kind === "read"
-      ? [...parseAptPolicySources(policy.text, apt.status)]
-      : [];
+    policy === undefined ? [] : [...parseAptPolicySources(policy)];
   // A local install's library packages are matched to the archive by origin too.
-  const origins = await policyOrigins(context, apt.status);
+  const origins = await policyOrigins(context);
   const installed = {
     kind: "deb" as const,
     name: parsed?.name ?? name,

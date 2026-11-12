@@ -1,6 +1,6 @@
 import type { ProcessTableEntry } from "./ProcessOwnership.js";
 
-/** Exclude exited processes whose zombie rows remain until reaping. */
+/** Exclude process-table entries that the operating system has already reaped. */
 export const liveProcesses = (
   members: readonly ProcessTableEntry[],
 ): readonly ProcessTableEntry[] =>
@@ -24,8 +24,7 @@ export const descendantsOf = (
     if (visited.has(process.pid)) continue;
     visited.add(process.pid);
     descendants.push(process);
-    for (const child of childrenByParent.get(process.pid) ?? [])
-      pending.push(child);
+    pending.push(...(childrenByParent.get(process.pid) ?? []));
   }
   return descendants;
 };

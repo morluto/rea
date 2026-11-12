@@ -1,8 +1,4 @@
 import { z } from "zod";
-import {
-  coverageStatusSchema,
-  knownCoverageStatusSchema,
-} from "../coverage.js";
 
 import { javascriptSourceRangeSchema } from "./javascriptSourceCoordinates.js";
 
@@ -13,9 +9,8 @@ import {
 } from "./javascriptApplicationEvidenceSchemas.js";
 import { jsonValueSchema } from "../jsonValue.js";
 import { digestSchema, prefixedDigestSchema } from "../digests.js";
-import { nonEmptyTextSchema } from "../textSchemas.js";
-import { analysisParameterLimitSchema } from "../analysisSettingDefinitions.js";
 
+const boundedTextSchema = z.string().min(1);
 const semanticNodeIdSchema = prefixedDigestSchema("jsrg_node");
 const semanticRelationIdSchema = z
   .string()
@@ -283,7 +278,7 @@ export const javaScriptSemanticUnknownInputSchema = z.strictObject({
   family: z.enum(JAVASCRIPT_SEMANTIC_RELATION_FAMILIES),
   relation_kinds: z.array(z.enum(JAVASCRIPT_SEMANTIC_RELATIONS)).min(1),
   reason: z.enum(JAVASCRIPT_SEMANTIC_UNKNOWN_REASONS),
-  detail: nonEmptyTextSchema,
+  detail: boundedTextSchema,
   candidate_node_ids: z.array(semanticNodeIdSchema),
   evidence: applicationGraphEvidenceSchema,
 });
@@ -318,9 +313,9 @@ const fingerprintComponentsSchema = z.strictObject({
 export const javaScriptSemanticFingerprintInputSchema = z.strictObject({
   function_node_id: semanticNodeIdSchema,
   algorithm: z.literal("rea.javascript-semantic-function"),
-  status: z.enum([...knownCoverageStatusSchema.options, "unavailable"]),
+  status: z.enum(["complete", "partial", "unavailable"]),
   components: fingerprintComponentsSchema,
-  limitations: z.array(nonEmptyTextSchema),
+  limitations: z.array(boundedTextSchema),
   evidence: applicationGraphEvidenceSchema,
 });
 
@@ -334,14 +329,14 @@ export const javaScriptSemanticFingerprintSchema =
 
 const familyCoverageSchema = z.strictObject({
   family: z.enum(JAVASCRIPT_SEMANTIC_RELATION_FAMILIES),
-  status: z.enum([...coverageStatusSchema.options, "unsupported"]),
+  status: z.enum(["complete", "partial", "unknown", "unsupported"]),
   retained_relations: z.int().min(0),
   omitted_relations: z.int().min(0).nullable(),
   unknown_ids: z.array(semanticUnknownIdSchema),
 });
 
 const graphCoverageSchema = z.strictObject({
-  status: z.enum([...coverageStatusSchema.options, "unavailable"]),
+  status: z.enum(["complete", "partial", "unknown", "unavailable"]),
   truncated: z.boolean(),
   omitted_unknown_occurrences:
     javaScriptSemanticUnknownOmissionsSchema.exactOptional(),
@@ -354,11 +349,6 @@ const graphCoverageSchema = z.strictObject({
       unit: z.enum(["items", "bytes", "milliseconds", "depth", "other"]),
     }),
   ),
-  /**
-   * The request parameters that limited this graph: retention ceilings that
-   * stopped it and `semantic_precision` budgets that limited its sources.
-   */
-  controls: z.array(analysisParameterLimitSchema).min(1).exactOptional(),
   families: z.array(familyCoverageSchema).length(12),
 });
 
@@ -374,7 +364,7 @@ export const javaScriptSemanticGraphInputSchema = z.strictObject({
   fingerprints: z.array(javaScriptSemanticFingerprintSchema),
   unknowns: z.array(javaScriptSemanticUnknownSchema),
   coverage: graphCoverageSchema,
-  limitations: z.array(nonEmptyTextSchema),
+  limitations: z.array(boundedTextSchema),
 });
 
 /** Stored JavaScript Semantic Relation Graph. */

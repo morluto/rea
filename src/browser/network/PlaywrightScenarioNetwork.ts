@@ -17,7 +17,6 @@ import {
 } from "../BrowserScenarioResponseValues.js";
 import {
   captureNetworkBody,
-  type NetworkBodyRedaction,
   captureNetworkHeaders,
   type NetworkBodyCapture,
   type NetworkHeadersSource,
@@ -101,7 +100,6 @@ interface NetworkCaptureOptions {
   readonly secrets: BrowserScenarioSecrets;
   readonly emit: (
     event: UnindexedNetworkEvent,
-    bodyRedaction?: NetworkBodyRedaction,
   ) => BrowserScenarioEventAdmission;
   /** Check aggregate event capacity before redacting producer-owned metadata. */
   readonly admitText: (
@@ -127,6 +125,8 @@ interface NetworkCaptureOptions {
     reason: BrowserScenarioEventBudgetReason,
   ) => void;
   readonly signal?: AbortSignal;
+  /** Production uses 5s; a fixture can supply its own bounded-read clock. */
+  readonly readTimeoutMs?: number;
 }
 
 /** Captures correlated network phases and drains selected content before browser cleanup. */
@@ -147,7 +147,6 @@ export class PlaywrightScenarioNetwork {
   /** One request and one response-content job at most per admitted transaction. */
   private readonly pending: Promise<void>[] = [];
   private readonly queuedReads: QueuedContentRead[] = [];
-  private queuedReadsHead = 0;
   private readonly gaps = new Set<string>();
   private accepting = true;
   private activeReads = 0;
@@ -157,7 +156,7 @@ export class PlaywrightScenarioNetwork {
   constructor(private readonly options: NetworkCaptureOptions) {
     this.limits = options.limits;
     this.readOptions = {
-      timeoutMs: PLAYWRIGHT_NETWORK_READ_TIMEOUT_MS,
+      timeoutMs: options.readTimeoutMs ?? PLAYWRIGHT_NETWORK_READ_TIMEOUT_MS,
       maxBodyBytes: this.limits.max_network_body_bytes,
       maxBodyAllocationBytes: this.limits.max_network_body_allocation_bytes,
       maxHeaderAllocationBytes: this.limits.max_network_header_allocation_bytes,
@@ -650,14 +649,11 @@ export class PlaywrightScenarioNetwork {
       const readOptions = privacyOnly
         ? { ...this.readOptions, maxBodyBytes: MAX_SAVED_RESPONSE_BYTES }
         : this.readOptions;
-      let headers: ReturnType<typeof captureNetworkHeaders> | undefined;
-      const getHeaders = () =>
-        (headers ??= captureNetworkHeaders(
-          source,
-          includeHeaders,
-          this.options.secrets,
-          readOptions,
-        ));
+      let headers: Promise<BrowserNetworkHeaders> | undefined;
+      const getHeaders = (): Promise<BrowserNetworkHeaders> =>
+        (headers ??= includeHeaders
+          ? captureNetworkHeaders(source, this.options.secrets, readOptions)
+          : Promise.resolve({ state: "not_requested" }));
       // Existing reads keep their order. Marked responses establish secret
       // spellings before either their headers or their body can be retained.
       if (!protectedResponse && includeHeaders) await getHeaders();
@@ -679,7 +675,7 @@ export class PlaywrightScenarioNetwork {
                 return bounded.value;
               },
               phase,
-              async () => (await getHeaders()).mediaType,
+              source,
               this.options.secrets,
               readOptions,
               async (body) =>
@@ -687,7 +683,7 @@ export class PlaywrightScenarioNetwork {
                   transactionId: transaction.id,
                   sourceEventSequence: sequence,
                   phase,
-                  headers: (await getHeaders()).headers,
+                  headers: await getHeaders(),
                   observedBytes: body.observedBytes,
                   allocationBytes: body.allocationBytes,
                   mediaType: body.mediaType,
@@ -714,9 +710,7 @@ export class PlaywrightScenarioNetwork {
               message:
                 "Response header values were withheld because marked source values could not be read safely.",
             }
-          : includeHeaders
-            ? (await getHeaders()).headers
-            : { state: "not_requested" };
+          : await getHeaders();
       const retainedBody = includeBody
         ? observedBody
         : { state: "not_requested" as const };
@@ -731,21 +725,14 @@ export class PlaywrightScenarioNetwork {
         this.gaps.add(
           "Some selected network content was unavailable; per-transaction content states retain the reason.",
         );
-      const bodyRedaction =
-        retainedBody.state === "captured"
-          ? (await getHeaders()).mediaType.redaction
-          : undefined;
-      const admission = this.options.emit(
-        {
-          kind: "network-content",
-          transaction_id: transaction.id,
-          source_event_sequence: sequence,
-          phase,
-          headers: retainedHeaders,
-          body: retainedBody,
-        },
-        bodyRedaction,
-      );
+      const admission = this.options.emit({
+        kind: "network-content",
+        transaction_id: transaction.id,
+        source_event_sequence: sequence,
+        phase,
+        headers: retainedHeaders,
+        body: retainedBody,
+      });
       if (admission.status === "omitted")
         this.options.omitNetwork(
           transaction.id,
@@ -762,21 +749,9 @@ export class PlaywrightScenarioNetwork {
   }
 
   private pumpContentReads(): void {
-    while (
-      this.activeReads < 16 &&
-      this.queuedReadsHead < this.queuedReads.length
-    ) {
-      const job = this.queuedReads[this.queuedReadsHead++]!;
-      if (this.queuedReadsHead >= this.queuedReads.length) {
-        this.queuedReads.length = 0;
-        this.queuedReadsHead = 0;
-      } else if (
-        this.queuedReadsHead >= 64 &&
-        this.queuedReadsHead * 2 >= this.queuedReads.length
-      ) {
-        this.queuedReads.splice(0, this.queuedReadsHead);
-        this.queuedReadsHead = 0;
-      }
+    while (this.activeReads < 16 && this.queuedReads.length > 0) {
+      const job = this.queuedReads.shift();
+      if (job === undefined) return;
       this.activeReads += 1;
       void job
         .run()

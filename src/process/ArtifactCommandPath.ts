@@ -4,13 +4,12 @@ import { realpath } from "node:fs/promises";
 import {
   artifactSelectedPathErrno,
   assertArtifactReadActive,
-} from "../resources/index.js";
+} from "../artifacts/ArtifactFileOperation.js";
 import type { AnalysisCapturedOutput } from "../domain/analysisErrorBase.js";
 import {
   AnalysisAccessDeniedError,
   AnalysisArtifactChangedError,
 } from "../domain/analysisErrorCore.js";
-import { errorMessage } from "../kernel/errorMessage.js";
 
 /** The selected launch spelling and the physical file whose bytes are fingerprinted. */
 export interface ArtifactCommandPath {
@@ -72,7 +71,7 @@ export const assertArtifactCommandPath = async (
       ...failureOptions,
       diagnostics: {
         path: selected.invocationPath,
-        reason: errorMessage(cause),
+        reason: cause instanceof Error ? cause.message : String(cause),
         system_code: systemCode ?? null,
       },
     });

@@ -6,7 +6,6 @@ import { createEvidence } from "../../../src/domain/evidence.js";
 import { createServer } from "../../../src/server/createServer.js";
 import { createTestBinarySession } from "../../fixtures/binarySession.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
-import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
 
 it("locates malformed pcap parent fields beneath the analysis-view source", async () => {
   const target = { path: "example.pcap", sha256: "a".repeat(64), bytes: 24 };
@@ -15,15 +14,9 @@ it("locates malformed pcap parent fields beneath the analysis-view source", asyn
       tshark_command: "tshark",
       tshark_source: "path",
       tshark_version: "4.6.6",
-      tshark_resolved_path: null,
-      tshark_sha256: null,
-      tshark_identity_status: "unresolved",
       capinfos_command: "capinfos",
       capinfos_source: "path",
       capinfos_version: "4.6.6",
-      capinfos_resolved_path: null,
-      capinfos_sha256: null,
-      capinfos_identity_status: "unresolved",
     },
     target,
     file_type: "pcap",
@@ -54,8 +47,8 @@ it("locates malformed pcap parent fields beneath the analysis-view source", asyn
     createEvidence(
       { ...target, format: "file" },
       {
-        id: "retained-pcap",
-        name: "Retained packet capture",
+        id: "historical-pcap",
+        name: "Historical packet capture",
         version: "1",
       },
       {
@@ -70,10 +63,7 @@ it("locates malformed pcap parent fields beneath the analysis-view source", asyn
     throw new Error("provider must not run");
   });
   const server = createServer({ kind: "session", session });
-  const client = new Client(
-    { name: "pcap-parent-path-repro", version: "1" },
-    { jsonSchemaValidator: createMcpSchemaValidation() },
-  );
+  const client = new Client({ name: "pcap-parent-path-repro", version: "1" });
   await withVerifierCleanup(async () => {
     const [clientTransport, serverTransport] =
       InMemoryTransport.createLinkedPair();

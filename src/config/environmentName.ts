@@ -1,17 +1,30 @@
 import { z } from "zod";
 
-import { optionalSettingParser } from "./optionalSetting.js";
+import { ConfigurationError } from "../domain/configurationErrors.js";
+import { err, ok, type Result } from "../domain/result.js";
 
 export const ENVIRONMENT_NAME_CONSTRAINT =
   "ENVIRONMENT_NAME must be a non-empty name when set.";
 
-const parseName = optionalSettingParser(
-  "ENVIRONMENT_NAME",
-  z.string().trim().min(1),
-  ENVIRONMENT_NAME_CONSTRAINT,
-);
+const environmentNameSchema = z.string().trim().min(1);
 
 /** The served environment name override, or undefined when the manifest name applies. */
 export const parseEnvironmentName = (
   environment: Readonly<NodeJS.ProcessEnv>,
-) => parseName(environment.ENVIRONMENT_NAME);
+): Result<string | undefined, ConfigurationError> => {
+  const value = environment.ENVIRONMENT_NAME;
+  if (value === undefined) return ok(undefined);
+  const parsed = environmentNameSchema.safeParse(value);
+  return parsed.success
+    ? ok(parsed.data)
+    : err(
+        new ConfigurationError(ENVIRONMENT_NAME_CONSTRAINT, {
+          settings: [
+            {
+              setting: "ENVIRONMENT_NAME",
+              constraint: ENVIRONMENT_NAME_CONSTRAINT,
+            },
+          ],
+        }),
+      );
+};

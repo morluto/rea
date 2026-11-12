@@ -1,6 +1,5 @@
-import { fileIdentity } from "../fixtures/evidenceSubject.js";
 import { mkdir, realpath, symlink, writeFile } from "node:fs/promises";
-import { dirname, join, parse } from "node:path";
+import { dirname, join, parse, sep } from "node:path";
 import { createHash } from "node:crypto";
 import { expect } from "vitest";
 
@@ -79,7 +78,7 @@ cliTest.skipIf(process.platform === "win32").for([
     expect(evidence.subject?.local_path).toBe(
       evidence.normalized_result.artifact.resolved_path,
     );
-    expect(fileIdentity(evidence.subject).sha256).toBe(digest);
+    expect(evidence.subject?.digest.sha256).toBe(digest);
     expect(evidence.normalized_result.runtime_implications).toEqual(
       expect.arrayContaining([
         expect.objectContaining({
@@ -170,10 +169,10 @@ cliTest(
       "inspect_electron_fuses",
     ).outputSchema.parse(thinResult.json);
     expect(thinEvidence.subject?.local_path).toBe(join(root, "thin"));
-    expect(fileIdentity(thinEvidence.subject).sha256).toBe(
+    expect(thinEvidence.subject?.digest.sha256).toBe(
       createHash("sha256").update(thin.bytes).digest("hex"),
     );
-    expect(fileIdentity(thinEvidence.subject).architecture).toBe("arm64");
+    expect(thinEvidence.subject?.architecture).toBe("arm64");
     expect(
       thinEvidence.normalized_result.slices[0]?.sentinels[0],
     ).toMatchObject({
@@ -197,7 +196,7 @@ cliTest(
     expect(universalEvidence.normalized_result.artifact.format).toBe(
       "mach-o-universal",
     );
-    expect(fileIdentity(universalEvidence.subject).architecture).toBeNull();
+    expect(universalEvidence.subject?.architecture).toBeNull();
     expect(
       universalEvidence.normalized_result.slices.map((slice) => ({
         file_offset: slice.file_offset,
@@ -246,7 +245,7 @@ cliTest.for([
       result.json,
     );
     expect(evidence.normalized_result.artifact.format).toBe(format);
-    expect(fileIdentity(evidence.subject).architecture).toBe(architecture);
+    expect(evidence.subject?.architecture).toBe(architecture);
     expect(evidence.normalized_result.slices).toMatchObject([
       {
         architecture,
@@ -311,20 +310,19 @@ cliTest(
     await writeFile(binary, image.bytes);
     await symlink("A", join(binary, "..", "..", "Current"));
     for (const { input, cwd, selected } of [
-      // The CLI drops `.` segments and keeps every `..` for the filesystem.
       { input: app, cwd: root, selected: app },
-      { input: `${app}/./`, cwd: root, selected: `${app}/` },
-      { input: "Fixture.app/.", cwd: root, selected: `${app}/` },
-      { input: ".", cwd: app, selected: `${app}/` },
+      { input: `${app}/./`, cwd: root, selected: `${app}/./` },
+      { input: "Fixture.app/.", cwd: root, selected: `${app}/.` },
+      { input: ".", cwd: app, selected: `${app}${sep}.` },
       {
         input: "..",
         cwd: join(app, "Contents"),
-        selected: `${app}/Contents/..`,
+        selected: `${app}${sep}Contents${sep}..`,
       },
       {
         input: ".././..",
         cwd: join(app, "Contents", "Frameworks"),
-        selected: `${app}/Contents/Frameworks/../..`,
+        selected: `${app}${sep}Contents${sep}Frameworks${sep}.././..`,
       },
     ]) {
       const result = await cli.run({
@@ -341,7 +339,6 @@ cliTest(
         format: "mach-o",
       });
       expect(evidence.subject?.local_path).toBe(binary);
-      expect(evidence.caller_input_path).toBe(input);
     }
 
     const empty = await cli.run({
@@ -349,10 +346,9 @@ cliTest(
       cwd: app,
     });
     expect(empty.exitCode, empty.stderr).toBe(1);
-    // Argv parsing refuses an empty path before the reader runs.
     expect(empty.json).toMatchObject({
-      code: "VALIDATION_ERROR",
-      fieldErrors: [expect.objectContaining({ path: "path" })],
+      code: "invalid_request",
+      details: { operation: "inspect_electron_fuses" },
     });
   },
 );

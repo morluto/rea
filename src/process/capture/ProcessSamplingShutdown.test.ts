@@ -12,7 +12,6 @@ import {
 } from "./ProcessCaptureError.js";
 import { ProcessCaptureResourceScope } from "./ProcessCaptureLifecycle.js";
 import { startProcessSampler } from "./ProcessSampling.js";
-import { waitFor } from "../../../tests/support/testWait.js";
 
 vi.mock("./LinuxProcessSampling.js", async (original) => ({
   ...(await original<typeof import("./LinuxProcessSampling.js")>()),
@@ -48,6 +47,15 @@ it.each(["plain", "all-cancel", "mixed-fd", "opaque-peer"] as const)(
     const file =
       kind === "mixed-fd" ? await failedInspectionDescriptor() : undefined;
     const scope = new ProcessCaptureResourceScope();
+    const platform = Object.getOwnPropertyDescriptor(process, "platform");
+    Object.defineProperty(process, "platform", {
+      configurable: true,
+      value: "linux",
+    });
+    let started!: () => void;
+    const ready = new Promise<void>((resolve) => {
+      started = resolve;
+    });
     let original: unknown;
     const physical = new Error("opaque physical sibling rejection");
     const observations = new Map([
@@ -60,6 +68,7 @@ it.each(["plain", "all-cancel", "mixed-fd", "opaque-peer"] as const)(
       .spyOn(systemProcessOwnershipHost, "environment")
       .mockImplementation(async (_pid, signal) => {
         if (signal === undefined) throw new Error("Missing sampling signal");
+        started();
         await new Promise<void>((resolve) => {
           if (signal.aborted) resolve();
           else
@@ -104,7 +113,6 @@ it.each(["plain", "all-cancel", "mixed-fd", "opaque-peer"] as const)(
       throw new Error("Unexpected process signal");
     });
     const stop = startProcessSampler({
-      platform: "linux",
       rootPid: 42,
       runId: "authored",
       started: 0,
@@ -114,23 +122,19 @@ it.each(["plain", "all-cancel", "mixed-fd", "opaque-peer"] as const)(
     });
     onTestFinished(async () => {
       file?.allow();
-      try {
-        try {
-          await scope.close();
-        } finally {
-          await stop().catch((cause: unknown) => {
-            if (
-              !(cause instanceof ProcessCaptureInspectionFailure) &&
-              !(cause instanceof ProcessCaptureSamplingFailure)
-            )
-              throw cause;
-          });
-        }
-      } finally {
-        vi.restoreAllMocks();
-      }
+      await scope.close();
+      await stop().catch((cause: unknown) => {
+        if (
+          !(cause instanceof ProcessCaptureInspectionFailure) &&
+          !(cause instanceof ProcessCaptureSamplingFailure)
+        )
+          throw cause;
+      });
+      vi.restoreAllMocks();
+      if (platform !== undefined)
+        Object.defineProperty(process, "platform", platform);
     });
-    await waitFor(() => expect(environment).toHaveBeenCalledOnce());
+    await ready;
     const outcome = stop();
     if (kind === "opaque-peer") {
       const failure: unknown = await outcome.catch((cause: unknown) => cause);
@@ -170,5 +174,6 @@ it.each(["plain", "all-cancel", "mixed-fd", "opaque-peer"] as const)(
         throw new Error("Expected batch");
       expect(original.observations).toBe(observations);
     }
+    expect(environment).toHaveBeenCalledOnce();
   },
 );

@@ -23,22 +23,6 @@ import type { FilesystemCoverage } from "./processCaptureCoverage.js";
 
 expectTypeOf<UnverifiedProcessCapture>().not.toExtend<ProcessCapture>();
 
-it("rejects unrecognized fields when admitting a recorded process capture", () => {
-  const parsed = processCaptureSchema.safeParse({
-    ...emptyCapture(),
-    extra_observations: [],
-  });
-  if (parsed.success)
-    throw new Error("Expected unknown observations to be rejected");
-  expect(parsed.error.issues).toEqual([
-    expect.objectContaining({
-      code: "unrecognized_keys",
-      keys: ["extra_observations"],
-      path: [],
-    }),
-  ]);
-});
-
 it.each(["reports", "\ufffd"])(
   "requires stored target bytes instead of deriving them from symlink text %j",
   (text) => {
@@ -451,41 +435,6 @@ it("rejects altered v4 commitments and accepts canonical key reordering", () => 
   ).toThrow("executable_identity");
 });
 
-it("withholds the root process identity exactly when PID normalization is selected", () => {
-  const capture = emptyCapture();
-  const observed = {
-    state: "observed",
-    pid: 4242,
-    start_time: "linux-starttime:1",
-  } as const;
-  const withPids = (pids: boolean, root_process: object) =>
-    parseProcessCapture({
-      ...capture,
-      normalization: { ...capture.normalization, pids },
-      manifest: {
-        ...capture.manifest,
-        root_process,
-        normalization_sha256: digestProcessCommitment({
-          ...capture.normalization,
-          pids,
-        }),
-      },
-    });
-
-  expect(
-    () => withPids(true, observed),
-    "a normalized capture never commits the raw root PID",
-  ).toThrow("root_process");
-  expect(
-    () => withPids(false, { state: "withheld-by-caller" }),
-    "an identity is withheld only by the caller's normalization",
-  ).toThrow("root_process");
-  expect(
-    withPids(false, observed).manifest.root_process,
-    "an unnormalized capture keeps the observed root",
-  ).toEqual(observed);
-});
-
 it("requires producer coverage accounting in every parsed capture", () => {
   const capture = emptyCapture();
   const { truncation_details: _details, ...missingCoverage } = capture;
@@ -565,9 +514,9 @@ it("does not infer normalized retention budget from missing scenario defaults", 
   ).toContain("manifest.scenario.limits.output_bytes");
 });
 
-it("accepts post-quiescence cleanup and rejects unverified settlement combinations", () => {
+it("rejects settlement and cleanup combinations that cannot occur", () => {
   const capture = emptyCapture();
-  expect(
+  expect(() =>
     parseProcessCapture({
       ...capture,
       settlement: {
@@ -576,9 +525,7 @@ it("accepts post-quiescence cleanup and rejects unverified settlement combinatio
         cleanup_outcome: "cleaned",
       },
     }),
-  ).toMatchObject({
-    settlement: { state: "quiesced", cleanup_outcome: "cleaned" },
-  });
+  ).toThrow("cleanup_outcome");
   expect(() =>
     parseProcessCapture({
       ...capture,
@@ -1301,7 +1248,7 @@ it("rejects old executable identity representations without migration", () => {
   ).toThrow("legacy_executable_sha256");
 });
 
-it("requires compatible contracts and enforces capture age", () => {
+it("requires compatible contracts and enforces capture age through a clock seam", () => {
   const capture = emptyCapture();
   expect(() =>
     compareProcessCaptures(capture, {
@@ -1327,17 +1274,11 @@ it("requires compatible contracts and enforces capture age", () => {
       ],
     }),
   );
-  const completedAt = new Date(Date.now() - 86_400_000).toISOString();
-  const stale = {
-    ...capture,
-    manifest: {
-      ...capture.manifest,
-      started_at: completedAt,
-      completed_at: completedAt,
-    },
-  };
   expect(() =>
-    compareProcessCaptures(stale, stale, { maxCaptureAgeMs: 1_000 }),
+    compareProcessCaptures(capture, capture, {
+      maxCaptureAgeMs: 1,
+      now: () => Date.parse("2026-01-01T00:00:01.000Z"),
+    }),
   ).toThrow(
     expect.objectContaining({
       issues: [

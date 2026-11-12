@@ -1,4 +1,3 @@
-import { displayedEvidenceSubject } from "../../fixtures/evidenceSubject.js";
 import { STDIO_DEFAULT_MAX_BUFFER_SIZE } from "@modelcontextprotocol/server";
 import { describe, expect, it } from "vitest";
 
@@ -111,13 +110,6 @@ const assess = (
     },
   );
 const answer = (claims: readonly unknown[]) => JSON.stringify({ claims });
-const claimFailures = (
-  events: readonly unknown[],
-  evidence: Evidence,
-  rubric?: readonly FixtureClaimExpectation[],
-) =>
-  assess(events, answer([claimFor(evidence)]), rubric).factualAssessment
-    .claims[0]?.failures;
 
 // Synthetic transcript cases exercise grading, not an SDK-built assembly oracle.
 const managedTranscript = () => {
@@ -398,9 +390,10 @@ describe("managed member grounding", () => {
     ).toBe("failed");
     const conflicting = {
       ...fixture.artifactEvidence,
-      subject: displayedEvidenceSubject(fixture.memberEvidence.subject, {
-        local_path: "/other.dll",
-      }),
+      subject:
+        fixture.memberEvidence.subject === null
+          ? null
+          : { ...fixture.memberEvidence.subject, local_path: "/other.dll" },
     };
     expect(
       fixture.grade([
@@ -452,10 +445,11 @@ describe("managed member grounding", () => {
 
 // Removing exact fixture comparison or accepted-source validation must break these regressions.
 describe("known-answer fixture grading", () => {
-  it("passes closed claims against authenticated MCP Evidence with equivalent result aliases", () => {
+  it("passes closed claims against authenticated production MCP Evidence", () => {
     const evidence = createObservation();
-    const event = delivered(evidence, { output: resultFor(evidence) });
-    expect(assess([event], answer([claimFor(evidence)]))).toMatchObject({
+    expect(
+      assess([delivered(evidence)], answer([claimFor(evidence)])),
+    ).toMatchObject({
       factualCorrectness: "passed",
       factualAssessment: {
         scope: "configured_fixture_claims",
@@ -485,6 +479,15 @@ describe("known-answer fixture grading", () => {
     ).toBe("failed");
   });
 
+  it("retains not_assessed without a fixture rubric", () => {
+    expect(
+      evaluateCodexEvents(
+        [final("Observed metadata remains unknown.")],
+        "analyze_javascript_application",
+      ).factualCorrectness,
+    ).toBe("not_assessed");
+  });
+
   it.each([{ rubric: [] }, { rubric: [expected(), expected()] }])(
     "fails closed for an empty or duplicate rubric",
     ({ rubric }) => {
@@ -510,9 +513,10 @@ describe("known-answer fixture grading", () => {
         },
       },
     ];
-    expect(claimFailures([delivered(evidence)], evidence, rubric)).toEqual([
-      "selector_failed",
-    ]);
+    expect(
+      assess([delivered(evidence)], answer([claimFor(evidence)]), rubric)
+        .factualCorrectness,
+    ).toBe("failed");
   });
 });
 
@@ -592,9 +596,10 @@ describe("successful Evidence grounding", () => {
     { tool: "other_tool" },
   ])("rejects a foreign or unsuccessful completion %j", (overrides) => {
     const evidence = createObservation();
-    expect(claimFailures([delivered(evidence, overrides)], evidence)).toEqual([
-      "unknown_evidence",
-    ]);
+    expect(
+      assess([delivered(evidence, overrides)], answer([claimFor(evidence)]))
+        .factualCorrectness,
+    ).toBe("failed");
   });
 
   it("rejects IDs present only in arguments or unrelated metadata", () => {
@@ -605,7 +610,9 @@ describe("successful Evidence grounding", () => {
         structuredContent: { metadata: { evidence_id: evidence.evidence_id } },
       },
     });
-    expect(claimFailures([event], evidence)).toEqual(["unknown_evidence"]);
+    expect(
+      assess([event], answer([claimFor(evidence)])).factualCorrectness,
+    ).toBe("failed");
   });
 
   it("rejects a tampered envelope even with a valid-looking Evidence ID", () => {
@@ -618,7 +625,9 @@ describe("successful Evidence grounding", () => {
         },
       },
     });
-    expect(claimFailures([event], evidence)).toEqual(["unknown_evidence"]);
+    expect(
+      assess([event], answer([claimFor(evidence)])).factualCorrectness,
+    ).toBe("failed");
   });
 
   it.each(["id", "result", "error"])(
@@ -643,7 +652,9 @@ describe("successful Evidence grounding", () => {
           ...(field === "error" ? { isError: true } : {}),
         },
       });
-      expect(claimFailures([event], evidence)).toEqual(["unknown_evidence"]);
+      expect(
+        assess([event], answer([claimFor(evidence)])).factualCorrectness,
+      ).toBe("failed");
     },
   );
 
@@ -664,9 +675,19 @@ describe("successful Evidence grounding", () => {
               },
             };
       const event = delivered(evidence, { output });
-      expect(claimFailures([event], evidence)).toEqual(["unknown_evidence"]);
+      expect(
+        assess([event], answer([claimFor(evidence)])).factualCorrectness,
+      ).toBe("failed");
     },
   );
+
+  it("accepts JSON-equal separately allocated outer result/output aliases", () => {
+    const evidence = createObservation();
+    const event = delivered(evidence, { output: resultFor(evidence) });
+    expect(
+      assess([event], answer([claimFor(evidence)])).factualCorrectness,
+    ).toBe("passed");
+  });
 
   it("accepts the documented snake-case structured-content transcript representation", () => {
     const evidence = createObservation();
@@ -693,18 +714,20 @@ describe("successful Evidence grounding", () => {
 
   it("rejects authentic unrelated Evidence containing the same value elsewhere", () => {
     const evidence = createObservation({ unrelated: expected().expectedValue });
-    expect(claimFailures([delivered(evidence)], evidence)).toEqual([
-      "source_assertion_mismatch",
-    ]);
+    expect(
+      assess([delivered(evidence)], answer([claimFor(evidence)]))
+        .factualCorrectness,
+    ).toBe("failed");
   });
 });
 
 describe("fixture identity and provenance binding", () => {
   it("rejects Evidence for a different subject despite an equal supported value", () => {
     const evidence = createObservation(undefined, "/targets/other.asar");
-    expect(claimFailures([delivered(evidence)], evidence)).toEqual([
-      "source_subject_mismatch",
-    ]);
+    expect(
+      assess([delivered(evidence)], answer([claimFor(evidence)]))
+        .factualCorrectness,
+    ).toBe("failed");
   });
 
   it("rejects a wrong required source parameter", () => {
@@ -716,22 +739,27 @@ describe("fixture identity and provenance binding", () => {
         source: { ...expectation.source, parameters: { format: "directory" } },
       },
     ];
-    expect(claimFailures([delivered(evidence)], evidence, rubric)).toEqual([
-      "source_parameters_mismatch",
-    ]);
+    expect(
+      assess([delivered(evidence)], answer([claimFor(evidence)]), rubric)
+        .factualCorrectness,
+    ).toBe("failed");
   });
 
   it("rejects conflicting subject diagnostics for the same semantic Evidence ID", () => {
     const evidence = createObservation();
     const conflicting = {
       ...evidence,
-      subject: displayedEvidenceSubject(evidence.subject, {
-        local_path: "/targets/other.asar",
-      }),
+      subject:
+        evidence.subject === null
+          ? null
+          : { ...evidence.subject, local_path: "/targets/other.asar" },
     };
     expect(
-      claimFailures([delivered(evidence), delivered(conflicting)], evidence),
-    ).toEqual(["conflicting_evidence"]);
+      assess(
+        [delivered(evidence), delivered(conflicting)],
+        answer([claimFor(evidence)]),
+      ).factualCorrectness,
+    ).toBe("failed");
   });
 
   it("requires linked source Evidence to be delivered and match the configured artifact", () => {

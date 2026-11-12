@@ -7,12 +7,7 @@ import { err, ok, type Result } from "../../domain/result.js";
 
 type Lookup = (id: string) => Evidence | undefined;
 
-interface ClosureFrame {
-  readonly ids: readonly string[];
-  next: number;
-}
-
-/** Keep one cursor per active record, preserving reverse link traversal order. */
+/** Traverse without expanding a wide link array into function arguments. */
 const visitClosure = (
   lookup: Lookup,
   seedIds: readonly string[],
@@ -21,14 +16,9 @@ const visitClosure = (
 ): Result<Set<string>, EvidenceIntegrityError> => {
   const visited = new Set<string>();
   let failure: EvidenceIntegrityError | undefined;
-  const pending: ClosureFrame[] = [{ ids: seedIds, next: seedIds.length }];
+  const pending = [...seedIds];
   while (pending.length > 0) {
-    const frame = pending[pending.length - 1]!;
-    if (frame.next === 0) {
-      pending.pop();
-      continue;
-    }
-    const evidenceId = frame.ids[--frame.next];
+    const evidenceId = pending.pop();
     if (
       evidenceId === undefined ||
       visited.has(evidenceId) ||
@@ -48,8 +38,8 @@ const visitClosure = (
     }
     visited.add(evidenceId);
     collect?.(evidence.value);
-    const ids = evidence.value.evidence_links;
-    if (ids.length > 0) pending.push({ ids, next: ids.length });
+    for (const linkedId of evidence.value.evidence_links)
+      pending.push(linkedId);
   }
   return failure === undefined ? ok(visited) : err(failure);
 };

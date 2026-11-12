@@ -46,13 +46,7 @@ const verifyManagedArtifact = async ({
   const managedArtifact = JSON.parse(
     await commands.run(
       cli,
-      [
-        "inspect-managed-artifact",
-        "--detail",
-        "complete",
-        managedPath,
-        "--json",
-      ],
+      ["inspect-managed-artifact", managedPath, "--json"],
       environment,
     ),
   );
@@ -74,13 +68,7 @@ const verifyManagedMembers = async ({
   const managedMembers = JSON.parse(
     await commands.run(
       cli,
-      [
-        "inspect-managed-members",
-        "--detail",
-        "complete",
-        managedPath,
-        "--json",
-      ],
+      ["inspect-managed-members", managedPath, "--json"],
       environment,
     ),
   );

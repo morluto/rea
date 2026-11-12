@@ -4,16 +4,14 @@ import { modelArtifactSchema } from "../../domain/model/modelArtifact.js";
 import {
   modelArtifactPageViewResultSchema,
   modelArtifactSummaryViewResultSchema,
-} from "../../domain/analysisView/summarySchemas/modelArtifactSummarySchemas.js";
+} from "../../domain/analysisView/analysisView.js";
 import type { ToolContract } from "../toolContractTypes.js";
-import { toolContractMetadata, evidenceEffects } from "../toolEffects.js";
+import { toolContractMetadata } from "../toolEffects.js";
 import { evidenceResultOf } from "../toolOutputSchemaPrimitives.js";
 
 export const INSPECT_MODEL_ARTIFACT_CONTRACT = {
   name: "inspect_model_artifact",
-  availability: "standalone",
-  cli: true,
-  ...toolContractMetadata("inspect_model_artifact", evidenceEffects),
+  ...toolContractMetadata("inspect_model_artifact"),
   kind: "artifact-provider",
   requiresActiveTarget: true,
   description:

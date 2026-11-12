@@ -1,10 +1,7 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 
 import { writeWebResponse } from "./nodeHttpBridge.js";
-import { Budget } from "../../domain/budget.js";
-import { ProviderCleanupError } from "../../domain/providerCleanupError.js";
-
-const HTTP_RESPONSE_SOURCE = "MCP HTTP response source";
+import { AnalysisResourceConstraintError } from "../../domain/analysisErrorCore.js";
 
 export type HttpAdmissionLifetime = "dispatch" | "response";
 
@@ -27,20 +24,19 @@ interface NodeHttpRequestTarget {
 
 /** Own admitted exchanges and separately joinable response-source cleanup. */
 export class NodeHttpRequestOwner {
-  readonly #dispatches: Budget;
+  #active = 0;
   readonly #exchanges = new Set<Promise<void>>();
   readonly #bodyCleanups = new Set<Promise<void>>();
   readonly #cleanupFailures: unknown[] = [];
 
   constructor(
-    capacity: number,
+    private readonly capacity: number,
     private readonly target: NodeHttpRequestTarget,
   ) {
     if (!Number.isSafeInteger(capacity) || capacity < 1)
       throw new RangeError(
         "maxConcurrentDispatches must be a positive safe integer",
       );
-    this.#dispatches = new Budget(capacity);
   }
 
   handle(request: IncomingMessage, response: ServerResponse): Promise<void> {
@@ -53,9 +49,9 @@ export class NodeHttpRequestOwner {
     const refusal =
       this.#cleanupFailures.length > 0
         ? "cleanup"
-        : this.#dispatches.tryCharge(1)
-          ? undefined
-          : "capacity";
+        : this.#active >= this.capacity
+          ? "capacity"
+          : undefined;
     if (refusal !== undefined) {
       return this.#trackExchange(async () => {
         try {
@@ -68,6 +64,7 @@ export class NodeHttpRequestOwner {
         }
       });
     }
+    this.#active += 1;
     let reserved = true;
     let dispatched = false;
     let inputDone = false;
@@ -78,7 +75,7 @@ export class NodeHttpRequestOwner {
     const release = (): void => {
       if (!reserved) return;
       reserved = false;
-      this.#dispatches.refund(1);
+      this.#active -= 1;
       request.off("end", inputEnded);
       request.off("close", inputEnded);
       response.off("close", inputEnded);
@@ -165,21 +162,17 @@ export class NodeHttpRequestOwner {
     while (this.#bodyCleanups.size > 0)
       await Promise.allSettled(this.#bodyCleanups);
     if (this.#cleanupFailures.length > 0)
-      // Unconfirmed cleanup is retained work, not a budget the caller can raise.
-      throw new ProviderCleanupError(
-        "rea",
-        [HTTP_RESPONSE_SOURCE],
+      throw new AnalysisResourceConstraintError(
+        "mcp_http_response_cleanup",
+        "transport",
+        "HTTP response cleanup could not be confirmed; provider shutdown remains blocked",
+        { failed_cleanup_count: this.#cleanupFailures.length },
         {
-          reason:
-            "HTTP response cleanup could not be confirmed; provider shutdown remains blocked",
-          failed_cleanup_count: this.#cleanupFailures.length,
-        },
-        {
-          operation: "mcp_http_response_cleanup",
           cause: new AggregateError(
             this.#cleanupFailures,
             "Response cleanup failed",
           ),
+          retryable: false,
         },
       );
   }

@@ -1,9 +1,6 @@
-import { functionDossierSchema } from "#dist/domain/native/functionDossier.js";
+import { functionDossierSchema } from "../../../dist/domain/native/functionDossier.js";
 
-/**
- * Validated synthetic native observations shared by managed verification lanes.
- * @param {string} name
- */
+/** Validated synthetic native observations shared by managed verification lanes. */
 export const functionDossier = (name) =>
   functionDossierSchema.parse({
     procedure: {

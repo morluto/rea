@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { passing, xml, xmlDraft } from "./appTaskDraft.fixture.js";
-import { DRAFT_VIEW_CHARS } from "./valueCuts.js";
+import { passing, pointerOf, xml, xmlDraft } from "./appTaskDraft.fixture.js";
 
 const FILE = "Documents/doc.xml";
 
@@ -23,16 +22,13 @@ const PNG = (tail: string) =>
 const LAYER = "/root/children/[name=page]/children/[name=layer]";
 
 describe("draftTaskFiles for items placed by their own position", () => {
-  it("checks a moved note and the count, keeping stable sibling text within the draft limit", () => {
-    const kept = [...NOTES, ["120.5", "P".repeat(DRAFT_VIEW_CHARS)]] as const;
-    const tooLong = ["130.5", "Q".repeat(DRAFT_VIEW_CHARS + 1)] as const;
-    const saveTime = ["150.5", "2026-11-07T10:12:00Z"] as const;
-    const note = "Quiz on Friday: bring a calculator";
-    const before = notebook(PNG("AAAA"), ...kept, tooLong, saveTime);
-    const after = notebook(PNG("BBBB"), ...kept, tooLong, saveTime, [
+  it("checks a note added to a layer by its text and the notes' count, guards each kept note, and leaves the rendered preview out", () => {
+    const before = notebook(PNG("AAAA"), ...NOTES);
+    const after = notebook(PNG("BBBB"), ...NOTES, [
       "156.5",
-      note,
+      "Quiz on Friday: bring a calculator",
     ]);
+
     const file = xmlDraft(before, after);
 
     expect(file.suggested).toEqual([
@@ -40,7 +36,7 @@ describe("draftTaskFiles for items placed by their own position", () => {
         kind: "member_count",
         file: FILE,
         pointer: `${LAYER}/children`,
-        matching: `[name=text][>text()=${note}]`,
+        matching: "[name=text][>text()=Quiz on Friday: bring a calculator]",
         at_least: 1,
       },
       {
@@ -48,11 +44,11 @@ describe("draftTaskFiles for items placed by their own position", () => {
         file: FILE,
         pointer: `${LAYER}/children`,
         matching: "[name=text]",
-        equals: 7,
+        equals: 4,
       },
     ]);
     expect(file.guards).toEqual(
-      kept.map(([, value]) => ({
+      NOTES.map(([, value]) => ({
         kind: "member_count",
         file: FILE,
         pointer: `${LAYER}/children`,
@@ -64,18 +60,26 @@ describe("draftTaskFiles for items placed by their own position", () => {
       file.values.find(({ pointer }) => pointer.includes("[name=preview]"))
         ?.note,
     ).toBe("view_state");
-    const resaved = (text: string) =>
-      notebook(PNG("CCCC"), ["300.2", text], ...kept, tooLong, [
-        "150.5",
-        "2026-11-07T11:12:00Z",
-      ]);
+    // Another user places the note elsewhere, and the app renders another preview.
+    const elsewhere = notebook(
+      PNG("CCCC"),
+      ["300.2", "Quiz on Friday: bring a calculator"],
+      ...NOTES,
+    );
     expect(
-      passing(FILE, xml(resaved(note)), [...file.suggested, ...file.guards]),
-    ).toEqual([true, true, true, true, true, true]);
+      passing(FILE, xml(elsewhere), [...file.suggested, ...file.guards]).every(
+        Boolean,
+      ),
+    ).toBe(true);
     expect(passing(FILE, xml(before), file.suggested)).toEqual([false, false]);
-    expect(
-      passing(FILE, xml(resaved(`Do not ${note}`)), file.suggested),
-    ).toEqual([false, true]);
+    const wrong = notebook(PNG("CCCC"), ...NOTES, [
+      "156.5",
+      "Do not Quiz on Friday: bring a calculator",
+    ]);
+    expect(passing(FILE, xml(wrong), file.suggested)[0]).toBe(false);
+    expect(file.suggested.map(pointerOf)).not.toContain(
+      "/root/children/[name=preview]",
+    );
   });
 
   it("checks a text whose runs carry x and y by the text, not as notes placed on the page", () => {

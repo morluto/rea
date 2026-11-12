@@ -1,6 +1,5 @@
-import { describe, expect, it, onTestFinished } from "vitest";
+import { describe, expect, it } from "vitest";
 import { createDeferred } from "../../tests/fixtures/binarySession.js";
-import { awaitAcknowledgement } from "../../tests/fixtures/lifecycleAcknowledgement.js";
 
 import {
   getNavigationContext,
@@ -10,14 +9,14 @@ import {
   createAnalysisExecution,
   type AnalysisOperationPort,
   type AnalysisExecution,
-} from "../ports/AnalysisProvider.js";
+} from "./AnalysisProvider.js";
 import {
   AnalysisCapabilityUnavailableError,
   AnalysisCancelledError,
   AnalysisOutputError,
   AnalysisProtocolError,
 } from "../domain/analysisErrorCore.js";
-import { AnalysisCleanupLease } from "../resources/AnalysisCleanupLease.js";
+import { AnalysisCleanupLease } from "../artifacts/AnalysisCleanupLease.js";
 import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
 import {
   primaryAnalysisError,
@@ -501,16 +500,7 @@ it("waits for late facet cleanup after cancellation and retains its owner", asyn
     settled = true;
     return result;
   });
-  onTestFinished(async () => {
-    controller.abort();
-    late.resolve(err(failure));
-    try {
-      await pending;
-    } finally {
-      await lease.release();
-    }
-  });
-  await awaitAcknowledgement(started.promise, pending, "facet execution");
+  await started.promise;
   controller.abort();
   await Promise.resolve();
   expect(settled).toBe(false);
@@ -540,12 +530,7 @@ it("reports cancellation after a late successful facet that ignored its signal",
     { address: "0x401000", document: "fixture" },
     controller.signal,
   );
-  onTestFinished(async () => {
-    controller.abort();
-    late.resolve(ok(createAnalysisExecution("finished", provider)));
-    await pending;
-  });
-  await awaitAcknowledgement(started.promise, pending, "facet execution");
+  await started.promise;
   controller.abort();
   late.resolve(ok(createAnalysisExecution("finished", provider)));
   const result = await pending;
@@ -601,11 +586,7 @@ it("preserves a provider's cancellation for the same signal", async () => {
     { address: "0x401000", document: "fixture" },
     controller.signal,
   );
-  onTestFinished(async () => {
-    controller.abort(reason);
-    await pending;
-  });
-  await awaitAcknowledgement(started.promise, pending, "provider execution");
+  await started.promise;
   controller.abort(reason);
   const result = await pending;
   if (result.ok) throw new Error("expected cancellation");

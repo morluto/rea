@@ -1,4 +1,3 @@
-import { appendToMapList } from "./appendToMapList.js";
 import { hasStableNativeSymbol } from "./native/nativeSymbol.js";
 import { canonicalJson } from "./comparisonSemantics.js";
 import {
@@ -17,6 +16,7 @@ import {
   nameAndSwiftProjection,
   normalizeCfg,
   referencedStringProjection,
+  sorted,
   swiftLiteralCoverage,
   swiftLiteralSitesConflict,
 } from "./functionComparisonNormalization.js";
@@ -119,7 +119,6 @@ const facetLimitations = (
         "strings_names",
         dossier.referenced_strings.length +
           dossier.referenced_names.length +
-          // optional-fact-default: swiftLiteralCoverage reports absence.
           (dossier.swift_string_literals?.length ?? 0),
       ],
     ],
@@ -163,10 +162,10 @@ const compareText = (
         "Exact text comparison requires one provider identity.",
       ],
     });
-  const identical = left === right;
-  const changes = identical
-    ? []
-    : diffLines(left, right, { timeout: 100, maxEditLength: 10_000 });
+  const changes = diffLines(left, right, {
+    timeout: 100,
+    maxEditLength: 10_000,
+  });
   if (changes === undefined)
     return unresolvedDimension({
       dimension,
@@ -180,22 +179,22 @@ const compareText = (
     });
   const delta = changes.reduce(
     (summary, change) => ({
-      added_lines: summary.added_lines + (change.added ? change.count : 0),
+      added_lines:
+        summary.added_lines + (change.added ? (change.count ?? 0) : 0),
       removed_lines:
-        summary.removed_lines + (change.removed ? change.count : 0),
+        summary.removed_lines + (change.removed ? (change.count ?? 0) : 0),
       hunks: summary.hunks + (change.added || change.removed ? 1 : 0),
     }),
     { added_lines: 0, removed_lines: 0, hunks: 0 },
   );
-  const leftCount = [...left].length;
   return dimensionResult({
     dimension,
     status: delta.hunks === 0 ? "unchanged" : "changed",
     left,
     right,
     ...context,
-    leftCount,
-    rightCount: identical ? leftCount : [...right].length,
+    leftCount: [...left].length,
+    rightCount: [...right].length,
     textDelta: delta,
     limitations,
   });
@@ -360,15 +359,8 @@ const stringsAndNamesResult = ({
       names_and_literals: rightNamesAndLiterals,
     },
     ...context,
-    // Names that cannot be placed in the function leave the side's count unknown.
-    leftCount:
-      leftNamesAndLiterals === null
-        ? null
-        : leftStrings.length + leftNamesAndLiterals.length,
-    rightCount:
-      rightNamesAndLiterals === null
-        ? null
-        : rightStrings.length + rightNamesAndLiterals.length,
+    leftCount: leftStrings.length + (leftNamesAndLiterals?.length ?? 0),
+    rightCount: rightStrings.length + (rightNamesAndLiterals?.length ?? 0),
     textDelta: null,
     limitations,
   });
@@ -403,10 +395,7 @@ const compareReferencedStrings = (
       continue;
     }
     if (leftRows === undefined || rightRows === undefined) {
-      // Only an unlocated row on the missing side could occupy this offset.
-      const missingSideHasUnlocated =
-        leftRows === undefined ? leftUnlocated : rightUnlocated;
-      if (missingSideHasUnlocated)
+      if (leftUnlocated || rightUnlocated)
         limitations.add(
           `Referenced string membership at source offset ${offset} is ambiguous because another source location is unavailable.`,
         );
@@ -513,7 +502,9 @@ const groupStringsByContent = (
   const groups = new Map<string, ReferencedStringFact[]>();
   for (const string of strings) {
     if (string.content === null) continue;
-    appendToMapList(groups, string.content, string);
+    const rows = groups.get(string.content);
+    if (rows === undefined) groups.set(string.content, [string]);
+    else rows.push(string);
   }
   return groups;
 };
@@ -535,7 +526,9 @@ const groupStringsByOffset = (
 ): Map<string | null, ReferencedStringFact[]> => {
   const groups = new Map<string | null, ReferencedStringFact[]>();
   for (const string of strings) {
-    appendToMapList(groups, string.source_offset, string);
+    const rows = groups.get(string.source_offset);
+    if (rows === undefined) groups.set(string.source_offset, [string]);
+    else rows.push(string);
   }
   return groups;
 };
@@ -658,8 +651,8 @@ const compareCfg = (
 ): FunctionDimension => {
   const leftBlocks = left.dossier.basic_blocks;
   const rightBlocks = right.dossier.basic_blocks;
-  const leftGraph = normalizeCfg(leftBlocks, left.dossier.procedure.address);
-  const rightGraph = normalizeCfg(rightBlocks, right.dossier.procedure.address);
+  const leftGraph = normalizeCfg(leftBlocks);
+  const rightGraph = normalizeCfg(rightBlocks);
   if (leftGraph === null || rightGraph === null)
     return unresolvedDimension({
       dimension: "cfg",
@@ -667,7 +660,7 @@ const compareCfg = (
       leftCount: leftBlocks.length,
       rightCount: rightBlocks.length,
       limitations: [
-        "CFG addresses and function entry could not be normalized to local block indices.",
+        "CFG addresses could not be normalized to local block indices.",
       ],
     });
   return compareValues("cfg", leftGraph, rightGraph, context);

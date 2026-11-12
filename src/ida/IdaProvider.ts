@@ -1,8 +1,4 @@
-import {
-  bindArtifactFileCleanup,
-  ArtifactResourceScope,
-} from "../resources/index.js";
-import { HOST_PLATFORM } from "../platform/HostPlatform.js";
+import { bindArtifactFileCleanup } from "../artifacts/ArtifactFileOperation.js";
 import { launchRegexMatchingLimitation } from "../process/RegexMatcher.js";
 import { snapshotEnvironment } from "../process/snapshotEnvironment.js";
 import {
@@ -10,12 +6,13 @@ import {
   analysisProfilesEqual,
 } from "../domain/analysisProfile.js";
 import type { AnalysisProfileCommitment } from "../domain/analysisProfile.js";
-import type {
-  BinaryArchitecture,
-  BinaryTarget,
+import {
+  isElfMetadataArchitecture,
+  type BinaryArchitecture,
+  type BinaryTarget,
 } from "../domain/binaryTargetTypes.js";
 import { err, ok } from "../domain/result.js";
-import { cancelledBy } from "../domain/analysisErrorCore.js";
+import { AnalysisCancelledError } from "../domain/analysisErrorCore.js";
 import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
 import type {
   AnalysisClient,
@@ -27,7 +24,8 @@ import type {
   AnalysisProviderCandidate,
   ProviderAvailability,
   ProviderTargetSupport,
-} from "../ports/AnalysisProvider.js";
+  RetainedResourceScope,
+} from "../application/AnalysisProvider.js";
 import type { AppConfig } from "../config/types.js";
 import type { ConfigurationError } from "../domain/configurationErrors.js";
 import { idaRegistrationDigest } from "./IdaRegistrationIdentity.js";
@@ -47,38 +45,35 @@ import {
 import { idaCapabilities } from "./IdaProviderCapabilities.js";
 import { IDA_PROVIDER_IDENTITY } from "./IdaProviderMetadata.js";
 import { IdaSessionClient } from "./IdaSessionClient.js";
-import {
-  admitIdaConfiguration,
-  IDA_WORKSPACE_ROOT_REMEDIATION,
-  type IdaAdmission,
-} from "./IdaAdmission.js";
+import { inspectIdaWorkspaceReadiness } from "./IdaWorkspaceReadiness.js";
+import { ArtifactResourceScope } from "../artifacts/ArtifactResourceScope.js";
+import { AnalysisCleanupLease } from "../artifacts/AnalysisCleanupLease.js";
 import { ProviderCleanupError } from "../domain/providerCleanupError.js";
-import type { ProviderInspectionScope } from "../ports/ProviderInspectionScope.js";
-import { errorMessage } from "../kernel/errorMessage.js";
+import type { ProviderInspectionScope } from "../application/ProviderInspectionScope.js";
 
-const IDA_ARCHITECTURES = {
-  x86: "supported",
-  x86_64: "supported",
-  arm: "supported",
-  arm64: "supported",
-  arm64_32: "unsupported",
-  mips: "ghidra",
-  "6502": "unsupported",
-  riscv: "ghidra",
-  powerpc: "ghidra",
-  m68k: "unsupported",
-  hexagon: "ghidra",
-  xtensa: "unsupported",
-  "8051": "unsupported",
-} as const satisfies Record<
-  BinaryArchitecture,
-  "supported" | "unsupported" | "ghidra"
->;
+/**
+ * Families IDA admits today. Every other family is refused, including families
+ * that REA recognizes after this list was written.
+ */
+const IDA_ARCHITECTURES = new Set<BinaryArchitecture>([
+  "x86",
+  "x86_64",
+  "arm",
+  "arm64",
+]);
 
 /** Bring-your-own IDA MCP candidate; discovery performs no provider startup. */
 export class IdaProvider implements AnalysisProviderCandidate {
   readonly #ownedResources = new ArtifactResourceScope();
-  readonly #inspectionOwner = this.#ownedResources.forCloseOwners();
+  readonly #inspectionOwner: RetainedResourceScope = {
+    retain: (owner, resource) =>
+      this.#ownedResources.retain({
+        kind: "lease",
+        resource,
+        lease: AnalysisCleanupLease.forCloseOwner(owner, resource),
+      }),
+    run: (operation) => this.#ownedResources.run(operation),
+  };
   readonly #registrationByScope = new WeakMap<
     ProviderInspectionScope,
     Promise<Result<IdaConfiguration, ConfigurationError>>
@@ -90,12 +85,9 @@ export class IdaProvider implements AnalysisProviderCandidate {
     private readonly connectionFactory: (
       config: IdaConfiguration,
       environment: Readonly<NodeJS.ProcessEnv>,
-    ) => IdaMcpConnection = (config, environment) =>
-      createIdaMcpConnection(config, environment, {
-        platform: HOST_PLATFORM.platform,
-      }),
+    ) => IdaMcpConnection = createIdaMcpConnection,
   ) {
-    this.environment = snapshotEnvironment(environment, HOST_PLATFORM.platform);
+    this.environment = snapshotEnvironment(environment);
   }
 
   identity() {
@@ -103,6 +95,11 @@ export class IdaProvider implements AnalysisProviderCandidate {
   }
   capabilities(): readonly CapabilityDescriptor[] {
     const profiles = [
+      ...idaCapabilities(
+        IDA_COMPATIBILITY_PROFILES.legacy,
+        false,
+        this.#regexLimitation(),
+      ),
       ...idaCapabilities(
         IDA_COMPATIBILITY_PROFILES.native,
         true,
@@ -176,7 +173,7 @@ export class IdaProvider implements AnalysisProviderCandidate {
       const failure = new ProviderCleanupError(
         IDA_PROVIDER_IDENTITY.id,
         this.#ownedResources.cleanupResources,
-        { cause: errorMessage(cause) },
+        { cause: cause instanceof Error ? cause.message : String(cause) },
         { cause, operation: "close_owned_resources" },
       );
       bindArtifactFileCleanup(cause, failure);
@@ -237,11 +234,38 @@ export class IdaProvider implements AnalysisProviderCandidate {
         },
       });
     }
-    const admission = await admitIdaConfiguration(config.value);
-    if (!admission.admitted)
-      return unavailable(
-        idaRefusalAvailability(admission, registrationDiagnostics),
+    if (config.value.mode === "headless") {
+      const { privacy, unusable } = await inspectIdaWorkspaceReadiness(
+        config.value.workspaceRoot,
       );
+      if (!privacy.available)
+        return unavailable({
+          status: "unavailable",
+          code: privacy.code,
+          reason: privacy.reason,
+          remediation: privacy.remediation,
+          diagnostics: {
+            ...registrationDiagnostics,
+            mode: "headless",
+            private_workspace_available: false,
+            windows_native_failure: { stage: privacy.failureStage },
+          },
+        });
+      if (unusable !== undefined)
+        return unavailable({
+          status: "unavailable",
+          code: "open_options_invalid",
+          reason: unusable,
+          remediation:
+            "Set workspaceRoot to an existing directory REA can create entries in, or omit it to use the system temporary directory; see docs/providers/ida-provider.md.",
+          diagnostics: {
+            ...registrationDiagnostics,
+            mode: "headless",
+            workspace_root: config.value.workspaceRoot ?? null,
+            private_workspace_available: false,
+          },
+        });
+    }
     return {
       availability: {
         status: "available" as const,
@@ -269,28 +293,12 @@ export class IdaProvider implements AnalysisProviderCandidate {
           "IDA does not admit caller-selected GameCube DOL images. Open the target with Ghidra and select format gamecube-dol.",
         diagnostics,
       };
-    if (target.kind === "database")
-      return target.databaseEngine !== "ida"
-        ? {
-            status: "unsupported",
-            code: "target_format_unsupported",
-            reason:
-              "IDA opens only IDA .idb/.i64 databases. Select the original input binary or an IDA database.",
-            diagnostics,
-          }
-        : {
-            status: "unknown",
-            code: null,
-            reason:
-              "IDA registration has not been resolved, so whether it can open an existing database is unknown.",
-            diagnostics,
-          };
     if (target.kind !== "executable")
       return {
         status: "unsupported",
         code: "target_kind_unsupported",
         reason:
-          "IDA MCP integration admits executable inputs and IDA databases. Select the original input binary.",
+          "IDA MCP integration admits executable inputs, not analysis databases. Select the original input binary.",
         diagnostics,
       };
     if (target.format === "raw-binary")
@@ -301,14 +309,14 @@ export class IdaProvider implements AnalysisProviderCandidate {
           "IDA does not admit headerless raw binaries. Open the target with Ghidra and supply architecture and entry_point.",
         diagnostics,
       };
-    const lane = IDA_ARCHITECTURES[target.architecture];
-    if (lane !== "supported")
+    if (!IDA_ARCHITECTURES.has(target.architecture))
       return {
         status: "unsupported",
         code: "architecture_unsupported",
         // Header-declared families that Ghidra admits keep the pointer there.
         reason:
-          lane === "ghidra"
+          isElfMetadataArchitecture(target.architecture) ||
+          target.architecture === "hexagon"
             ? `REA's IDA adapter has no verified ${target.architecture} lane. Select a supported Ghidra profile instead.`
             : `REA's IDA adapter has no verified ${target.architecture} lane.`,
         diagnostics,
@@ -328,45 +336,19 @@ export class IdaProvider implements AnalysisProviderCandidate {
     options: AnalysisProviderInspectionOptions,
   ): Promise<ProviderTargetSupport> {
     const base = this.inspectTargetSupport(target);
-    // Only IDA databases and universal Mach-O depend on the registration.
-    if (base.status !== "unknown") return base;
+    if (base.status === "unsupported" || target.format !== "mach-o-universal")
+      return base;
+    // Attached identity is the recorded whole-input digest, which every slice
+    // of a universal file shares, so it cannot prove the GUI loaded the slice
+    // admission selected. Headless mode thins that slice into its own input.
     const config = await this.#configuration(options);
     if (!config.ok)
       return {
         status: "unknown",
         code: null,
-        reason: "IDA registration could not be resolved.",
+        reason: "IDA mode could not be resolved from the registration.",
         diagnostics: base.diagnostics,
       };
-    // Only a Hex-Rays lease opens a private database copy; attached GUIs and
-    // database supervisors have no verified route for an existing database.
-    if (target.kind === "database") {
-      if (config.value.protocol !== "hexrays")
-        return {
-          status: "unsupported",
-          code: "target_kind_unsupported",
-          reason:
-            'Opening an existing IDA database requires the "hexrays" headless registration. Select the original input binary with this registration.',
-          diagnostics: base.diagnostics,
-        };
-      if (!/\.(?:idb|i64)$/iu.test(target.path))
-        return {
-          status: "unsupported",
-          code: "target_format_unsupported",
-          reason:
-            "The Hex-Rays IDA MCP requires a .idb or .i64 filename for a saved database. Select a packed database with its filename suffix.",
-          diagnostics: base.diagnostics,
-        };
-      return {
-        status: "supported",
-        code: null,
-        reason: null,
-        diagnostics: base.diagnostics,
-      };
-    }
-    // Attached identity is the recorded whole-input digest, which every slice
-    // of a universal file shares, so it cannot prove the GUI loaded the slice
-    // admission selected. Headless mode thins that slice into its own input.
     if (config.value.mode === "attached")
       return {
         status: "unsupported",
@@ -386,7 +368,11 @@ export class IdaProvider implements AnalysisProviderCandidate {
     options?: AnalysisProfileResolutionOptions,
   ) {
     if (options?.signal?.aborted === true)
-      return err(cancelledBy("ida:profile", options.signal));
+      return err(
+        new AnalysisCancelledError("ida:profile", {
+          cause: options.signal.reason,
+        }),
+      );
     const config = await this.#configuration(options);
     if (!config.ok) return config;
     const profile = createAnalysisProfile(IDA_PROVIDER_IDENTITY, {
@@ -439,15 +425,7 @@ export class IdaProvider implements AnalysisProviderCandidate {
             ...(signal === undefined ? {} : { signal }),
             resourceScope: options?.resourceScope ?? this.#inspectionOwner,
           });
-    if (scope?.active === true) {
-      this.#registrationByScope.set(scope, pending);
-      // The read observes the first caller's signal; a cancelled or failed
-      // read must not answer every later caller in this scope.
-      pending.catch(() => {
-        if (this.#registrationByScope.get(scope) === pending)
-          this.#registrationByScope.delete(scope);
-      });
-    }
+    if (scope?.active === true) this.#registrationByScope.set(scope, pending);
     const registration = await pending;
     return registration;
   }
@@ -485,43 +463,3 @@ const readIdaConfigurationNotConfigured = () =>
       "Set REA_IDA_MCP_CONFIG to an upstream IDA MCP JSON registration; see docs/providers/ida-provider.md.",
     ),
   );
-
-/** Project IDA's admission refusal into provider availability. */
-const idaRefusalAvailability = (
-  admission: Extract<IdaAdmission, { readonly admitted: false }>,
-  registrationDiagnostics: Readonly<Record<string, unknown>>,
-): Extract<ProviderAvailability, { status: "unavailable" }> => {
-  const { refusal } = admission;
-  switch (refusal.kind) {
-    case "private_workspace_unavailable":
-      return {
-        status: "unavailable",
-        code: refusal.privacy.code,
-        reason: refusal.privacy.reason,
-        remediation: refusal.privacy.remediation,
-        diagnostics: {
-          ...registrationDiagnostics,
-          mode: "headless",
-          private_workspace_available: false,
-          windows_native_failure: { stage: refusal.privacy.failureStage },
-        },
-      };
-    case "workspace_unusable":
-      return {
-        status: "unavailable",
-        code: "open_options_invalid",
-        reason: refusal.reason,
-        remediation: IDA_WORKSPACE_ROOT_REMEDIATION,
-        diagnostics: {
-          ...registrationDiagnostics,
-          mode: "headless",
-          workspace_root: admission.workspaceRoot ?? null,
-          private_workspace_available: false,
-        },
-      };
-    default: {
-      const unreachable: never = refusal;
-      return unreachable;
-    }
-  }
-};

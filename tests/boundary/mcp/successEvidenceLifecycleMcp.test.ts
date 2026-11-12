@@ -22,7 +22,7 @@ import {
   createDeferred,
   createTestBinarySession,
 } from "../../fixtures/binarySession.js";
-import { phaseArrival, phaseGate } from "../../support/lifecycleHarness.js";
+import { awaitAcknowledgement } from "../../fixtures/lifecycleAcknowledgement.js";
 import { parseMcpEvidenceBundle } from "../../fixtures/mcpEvidenceBundle.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
@@ -51,7 +51,7 @@ const fixture = async () => ({
 
 /** Observe the public session admission port without depending on its private bookkeeping. */
 const observeLifecycle = (session: BinarySession, events: string[]) => {
-  const resetEntry = phaseArrival();
+  const resetEntered = createDeferred<void>();
   let activeCalls = 0;
   let resetCompleted = false;
   const originalAdmission = session.withAdmittedAnalysis.bind(session);
@@ -70,14 +70,14 @@ const observeLifecycle = (session: BinarySession, events: string[]) => {
     .spyOn(session, "resetInvestigation")
     .mockImplementation((options) => {
       const resetting = originalReset(options);
-      resetEntry.arrive();
+      resetEntered.resolve();
       return resetting.finally(() => {
         resetCompleted = true;
         events.push("reset-completed");
       });
     });
   return {
-    resetEntry,
+    resetEntered: resetEntered.promise,
     get activeCalls() {
       return activeCalls;
     },
@@ -93,9 +93,10 @@ const observeLifecycle = (session: BinarySession, events: string[]) => {
 
 /** Hold a genuine successful reply below REA's transport wrapper, before physical send. */
 const holdPublication = (events: string[]) => {
-  const sending = phaseGate();
+  const entered = createDeferred<void>();
+  const release = createDeferred<void>();
   const settled = createDeferred<void>();
-  const cancellation = phaseArrival();
+  const cancelled = createDeferred<void>();
   const originalSend = InMemoryTransport.prototype.send;
   let heldId: string | number | undefined;
   let offered: Evidence | undefined;
@@ -118,8 +119,9 @@ const holdPublication = (events: string[]) => {
       ) {
         heldId = message.id;
         offered = parseEvidence(message.result.structuredContent);
+        entered.resolve();
         try {
-          await sending.hold();
+          await release.promise;
           await originalSend.call(this, message, options);
           events.push("success-published");
         } finally {
@@ -133,18 +135,18 @@ const holdPublication = (events: string[]) => {
         message.method === "notifications/cancelled" &&
         message.params?.["requestId"] === heldId
       )
-        cancellation.arrive();
+        cancelled.resolve();
     });
   return {
-    reached: sending.reached,
+    entered: entered.promise,
     settled: settled.promise,
-    cancellation,
+    cancelled: cancelled.promise,
     evidence: () => {
       if (offered === undefined)
         throw new Error("No call-path reply reached transport");
       return offered;
     },
-    release: () => sending.release(),
+    release: () => release.resolve(),
     join: async () => {
       if (offered !== undefined) await settled.promise;
     },
@@ -161,14 +163,19 @@ it("keeps successful Evidence admitted through physical publication before a lat
   const running = test.client.callTool(request);
   let resetting: Promise<CallToolResult> | undefined;
   try {
-    await publication.reached(running, "successful call-path publication");
+    await awaitAcknowledgement(
+      publication.entered,
+      running,
+      "successful call-path publication",
+    );
     const expected = createEvidenceBundle([source, publication.evidence()]);
     expect(test.session.exportEvidenceBundle()).toEqual(expected);
     resetting = test.client.callTool({
       name: "reset_investigation",
       arguments: { save_path: checkpoint },
     });
-    await lifecycle.resetEntry.reached(
+    await awaitAcknowledgement(
+      lifecycle.resetEntered,
       resetting,
       "reset after successful handler",
     );
@@ -219,20 +226,26 @@ it("does not release an already-started successful send when SDK cancellation pr
     );
   let resetting: Promise<CallToolResult> | undefined;
   try {
-    await publication.reached(running, "cancellable successful publication");
+    await awaitAcknowledgement(
+      publication.entered,
+      running,
+      "cancellable successful publication",
+    );
     const expected = createEvidenceBundle([source, publication.evidence()]);
     resetting = test.client.callTool({
       name: "reset_investigation",
       arguments: { save_path: checkpoint },
     });
-    await lifecycle.resetEntry.reached(
+    await awaitAcknowledgement(
+      lifecycle.resetEntered,
       resetting,
       "reset behind cancellable publication",
     );
     controller.abort(
       new Error("Caller cancelled an already-started successful send"),
     );
-    await publication.cancellation.reached(
+    await awaitAcknowledgement(
+      publication.cancelled,
       publication.settled,
       "successful-send cancellation delivery",
     );

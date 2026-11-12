@@ -8,8 +8,8 @@ import {
   type DesktopPathState,
   type DesktopWalk,
 } from "../../domain/desktop/desktopStateDiff.js";
-import type { CaptureContentStore } from "../../ports/CaptureContentStore.js";
-import type { DesktopCaptureProvider } from "../../ports/DesktopApplicationSession.js";
+import type { DesktopContentStore } from "../../desktop/DesktopContentStore.js";
+import { walkHomeState } from "../../desktop/HomeStateWalker.js";
 
 /** Where each checkpoint walks and which paths count as application state. */
 export interface CheckpointScope {
@@ -61,8 +61,7 @@ export class CheckpointRecorder {
 
   constructor(
     readonly scope: CheckpointScope,
-    readonly store: CaptureContentStore,
-    readonly walkHome: DesktopCaptureProvider["walkHome"],
+    readonly store: DesktopContentStore,
   ) {}
 
   async #retain(
@@ -119,9 +118,9 @@ export class CheckpointRecorder {
     trigger: DesktopCheckpoint["trigger"],
     atMs: number,
     signal?: AbortSignal,
-  ): Promise<DesktopCheckpoint> {
+  ): Promise<void> {
     const { roots, excluded, maxEntries, contentRoots } = this.scope;
-    const walk = await this.walkHome(roots, excluded, maxEntries, signal);
+    const walk = await walkHomeState(roots, excluded, maxEntries, signal);
     for (const mountPoint of walk.mountPoints) this.mountPoints.add(mountPoint);
     const retained: DesktopCheckpoint["retained"] = [];
     let changes: DesktopCheckpoint["changes"] = [];
@@ -136,7 +135,7 @@ export class CheckpointRecorder {
     } else
       ({ changes, unconfirmed } = await this.#changes(walk, retained, signal));
     this.#previous = walk;
-    const checkpoint: DesktopCheckpoint = {
+    this.checkpoints.push({
       name,
       trigger,
       at_ms: atMs,
@@ -147,8 +146,6 @@ export class CheckpointRecorder {
       unconfirmed_changes: unconfirmed,
       changes,
       retained,
-    };
-    this.checkpoints.push(checkpoint);
-    return checkpoint;
+    });
   }
 }

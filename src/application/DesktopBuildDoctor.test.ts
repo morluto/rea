@@ -1,10 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
 
 import { SUPPORTED_NODE_VERSION_PROSE } from "../domain/runtimeVersion.js";
-import { createDoctorHostFixture, scopeChecksOf } from "./Doctor.fixture.js";
-import { runDoctor, type DoctorHost } from "./Doctor.js";
-import type { DoctorCheck } from "../ports/DoctorProviderInspection.js";
-import type { DesktopBuildFacts } from "../ports/DesktopBuildHost.js";
+import { createDoctorHostFixture } from "./Doctor.fixture.js";
+import { runDoctor, type DoctorCheck, type DoctorHost } from "./Doctor.js";
+import type { DesktopBuildFacts } from "./DesktopBuildDoctor.js";
 
 const ready: DesktopBuildFacts = {
   ps: { found: true, detail: "/usr/bin/ps" },
@@ -37,7 +36,7 @@ const buildHost = (
   createDoctorHostFixture({
     platform: "linux",
     architecture: "x64",
-    installationLaunchers: () => Promise.resolve([]),
+    installationPaths: () => Promise.resolve([]),
     clientRegistrations: () => Promise.resolve([]),
     desktopBuildFacts: () => Promise.resolve({ ...ready, ...facts }),
     ...overrides,
@@ -52,7 +51,7 @@ const failed = async (
 ): Promise<DoctorCheck & { readonly remediation: string }> => {
   const report = await diagnose(host);
   expect(report.healthy).toBe(false);
-  const check = scopeChecksOf(report).find(
+  const check = report.scope_checks.find(
     (candidate) => candidate.name === name,
   );
   expect(check).toMatchObject({ ok: false });
@@ -65,7 +64,7 @@ describe("rea doctor --provider desktop_build", () => {
 
     expect(report.healthy).toBe(true);
     expect(
-      scopeChecksOf(report)
+      report.scope_checks
         .map(({ name }) => name)
         .filter((name) => name.startsWith("desktop_build-")),
     ).toEqual([
@@ -258,7 +257,7 @@ describe("desktop build registration checks", () => {
         ],
       }),
     );
-    const check = scopeChecksOf(report).find(
+    const check = report.scope_checks.find(
       ({ name }) => name === "desktop_build-agent-env",
     );
     expect(check).toMatchObject({
@@ -280,7 +279,7 @@ describe("desktop build registration checks", () => {
       }),
     );
     expect(
-      scopeChecksOf(report).find(
+      report.scope_checks.find(
         ({ name }) => name === "desktop_build-agent-env",
       ),
     ).toMatchObject({
@@ -305,7 +304,7 @@ describe("desktop build registration checks", () => {
       }),
     );
     expect(
-      scopeChecksOf(report).find(
+      report.scope_checks.find(
         ({ name }) => name === "desktop_build-registration",
       ),
     ).toMatchObject({
@@ -388,7 +387,7 @@ describe("desktop build registration settings", () => {
         environmentSettings: ["REA_AGENT_ENV_COMMAND"],
       }),
     );
-    expect(scopeChecksOf(report)).toContainEqual(
+    expect(report.scope_checks).toContainEqual(
       expect.objectContaining({ name: "desktop_build-registration", ok: true }),
     );
   });

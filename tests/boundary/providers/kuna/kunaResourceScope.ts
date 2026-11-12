@@ -1,6 +1,5 @@
-import { HOST_PLATFORM } from "../../../../src/platform/HostPlatform.js";
 import { createInspectionResources } from "../../../fixtures/inspectionResources.js";
-import type { RetainedResourceScope } from "../../../../src/ports/AnalysisProvider.js";
+import type { RetainedResourceScope } from "../../../../src/application/AnalysisProvider.js";
 import type { KunaInstallationOptions } from "../../../../src/kuna/KunaInstallation.js";
 import { inspectKunaInstallation } from "../../../../src/kuna/KunaInstallation.js";
 import { inspectKunaProvider } from "../../../../src/kuna/KunaDoctor.js";
@@ -18,21 +17,15 @@ export const withKunaResourceScope = async <T>(
 
 export const inspectKunaInstallationOwned = (
   environment: Readonly<NodeJS.ProcessEnv>,
-  options: Omit<KunaInstallationOptions, "resourceScope" | "platform"> & {
-    readonly platform?: NodeJS.Platform;
-  } = {},
+  options: Omit<KunaInstallationOptions, "resourceScope"> = {},
 ) =>
   withKunaResourceScope((resourceScope) =>
-    inspectKunaInstallation(environment, {
-      platform: HOST_PLATFORM.platform,
-      ...options,
-      resourceScope,
-    }),
+    inspectKunaInstallation(environment, { ...options, resourceScope }),
   );
 
 export const inspectKunaProviderOwned = (
   environment: Readonly<NodeJS.ProcessEnv>,
-  platform: NodeJS.Platform = HOST_PLATFORM.platform,
+  platform?: NodeJS.Platform,
 ) =>
   withKunaResourceScope((resourceScope) =>
     inspectKunaProvider(environment, platform, { resourceScope }),

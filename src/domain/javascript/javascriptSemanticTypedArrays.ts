@@ -1,8 +1,8 @@
 import * as t from "@babel/types";
 
 import { unwrapJavaScriptExpression } from "./javascriptAstValues.js";
-import { isIntrinsicGlobalReference } from "./javascriptSemanticGlobalReference.js";
-import { ambientPathMayHaveChanged } from "./javascriptSemanticEffectLog.js";
+import { isUnmodifiedGlobalReference } from "./javascriptSemanticAmbientWrites.js";
+import { semanticOpaqueGlobalMayHaveChanged } from "./javascriptSemanticOpaqueEffects.js";
 import type { JavaScriptSemanticAnalysisState } from "./javascriptSemanticState.js";
 
 const typedArrayConstructors = [
@@ -25,10 +25,11 @@ export const isIntrinsicTypedArrayConstruction = (
   node: t.NewExpression,
   state: JavaScriptSemanticAnalysisState,
 ): boolean =>
+  !semanticOpaqueGlobalMayHaveChanged(node, state) &&
   typedArrayConstructors.some(
     (name) =>
-      isIntrinsicGlobalReference(node.callee, state, name, node) &&
-      !ambientPathMayHaveChanged(state, ["global", name], "contents"),
+      isUnmodifiedGlobalReference(node.callee, state, name) &&
+      !state.ambientEscapes.covers(["global", name]),
   );
 
 /** A successful evaluation of these expressions produces a Number, not a key object. */

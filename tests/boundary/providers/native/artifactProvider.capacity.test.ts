@@ -42,10 +42,15 @@ it.each([1, 129])(
       expect(bytes.length).toBeLessThan(16_384);
       const projected = projectAnalysisError(result.error);
       expect(projected).toMatchObject({
-        code: "partial",
+        code: "truncated",
         retryable: false,
         message: expect.stringMatching(/PyInstaller.*PYZ.*128.file.*budget/iu),
         details: { boundary: "capacity" },
+        remediation: {
+          action: expect.stringContaining(
+            "capacity reported in details.detail",
+          ),
+        },
       });
       expect(projected.remediation.action).not.toContain(
         "Narrow the requested path",

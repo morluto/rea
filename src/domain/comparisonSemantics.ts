@@ -1,4 +1,4 @@
-import { serializeCanonicalValue } from "./canonicalDigest.js";
+import canonicalize from "canonicalize";
 
 /** Whether an inventory can support a claim that an item is absent. */
 export const absenceClaimable = (coverage: {
@@ -15,7 +15,7 @@ export const canonicalJson = (
   value: unknown,
   context = "Comparison",
 ): string => {
-  const encoded = serializeCanonicalValue(value);
+  const encoded = canonicalize(value);
   if (encoded === undefined)
     throw new TypeError(`${context} could not canonicalize data`);
   return encoded;

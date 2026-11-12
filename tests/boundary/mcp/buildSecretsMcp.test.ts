@@ -34,7 +34,7 @@ import {
 import type { FakeApp } from "../../fixtures/fakeAgentEnvComputer.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import { phaseGate } from "../../support/lifecycleHarness.js";
+import { awaitAcknowledgement } from "../../fixtures/lifecycleAcknowledgement.js";
 import { AgentEnvComputer } from "../../../src/desktop/AgentEnvComputer.js";
 import { DesktopBuildSecrets } from "../../../src/application/desktop/DesktopBuildSecrets.js";
 
@@ -395,7 +395,7 @@ it("refuses a gzip file that expands past what REA checks for known secrets", as
     Buffer.from(`token=${token}\n`),
     Buffer.alloc(65 * 1024 * 1024),
   ]);
-  await writeFile(join(seed, "large.txt.gz"), gzipSync(inside, { level: 1 }));
+  await writeFile(join(seed, "large.txt.gz"), gzipSync(inside));
   const directory = join(await createTestTempDirectory("build-out-"), "notes");
   const refused = await client.callTool({
     name: "export_build_environment",
@@ -524,7 +524,14 @@ it.each([
     computer_id: first,
     name: "end",
   });
-  const captureOutputRead = phaseGate();
+  let entered = () => {};
+  const acknowledged = new Promise<void>((resolve) => {
+    entered = resolve;
+  });
+  let release = () => {};
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
   const original = AgentEnvComputer.prototype.homeFiles;
   const spy = vi
     .spyOn(AgentEnvComputer.prototype, "homeFiles")
@@ -545,7 +552,8 @@ it.each([
           ),
         )
       ) {
-        await captureOutputRead.hold();
+        entered();
+        await gate;
       }
       return original.call(this, paths, bytes, signal);
     });
@@ -562,7 +570,8 @@ it.each([
         (phase === "draft-command" || phase === "draft-failure") &&
         argv.some((arg) => arg.includes("describe-desktop-application-task"))
       ) {
-        await captureOutputRead.hold();
+        entered();
+        await gate;
         if (phase === "draft-failure") throw new Error(VALUE.slice(0, 10));
       }
       return originalExec.call(this, argv, timeout, signal);
@@ -571,12 +580,12 @@ it.each([
     computer_id: first,
   });
   try {
-    await captureOutputRead.reached(stopping, "capture output read");
+    await awaitAcknowledgement(acknowledged, stopping, "capture output read");
     expect(await secrets.resolve("master")).toEqual({
       ok: true,
       value: VALUE,
     });
-    captureOutputRead.release();
+    release();
     const stopped = await stopping;
     expect(stopped.structuredContent).toMatchObject({
       draft: null,
@@ -592,7 +601,7 @@ it.each([
       expect(JSON.stringify(stopped)).not.toContain(VALUE.slice(0, 10));
     }
   } finally {
-    captureOutputRead.release();
+    release();
     await Promise.allSettled([stopping]);
     spy.mockRestore();
     execSpy.mockRestore();

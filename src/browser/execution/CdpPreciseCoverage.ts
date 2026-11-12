@@ -1,12 +1,13 @@
+import type { z } from "zod";
 import { AnalysisOutputError } from "../../domain/analysisErrorCore.js";
 import type { WebExecution } from "../../domain/webExecution.js";
 import type { WebRuntimeSource } from "../../domain/webRuntime.js";
-import type { CdpCommandResult } from "../protocol/CdpCommands.js";
+import type { preciseCoverageSchema } from "./CdpRuntimeProtocol.js";
 import type { CdpRuntimeSources } from "./CdpRuntimeSources.js";
 
 /** Validate source-range bounds against exact retained UTF-16 text without flattening nested counts. */
 export const normalizePreciseCoverage = (
-  parsed: CdpCommandResult<"Profiler.takePreciseCoverage">,
+  parsed: z.infer<typeof preciseCoverageSchema>,
   sources: CdpRuntimeSources,
   retained: readonly WebRuntimeSource[],
 ): {

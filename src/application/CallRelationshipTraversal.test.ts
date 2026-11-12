@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { AnalysisCleanupLease } from "../resources/AnalysisCleanupLease.js";
+import { AnalysisCleanupLease } from "../artifacts/AnalysisCleanupLease.js";
 import { AnalysisError } from "../domain/analysisErrorBase.js";
 import {
   AnalysisCancelledError,
@@ -11,19 +11,15 @@ import { err, ok } from "../domain/result.js";
 import {
   createAnalysisExecution,
   type AnalysisOperationPort,
-} from "../ports/AnalysisProvider.js";
+} from "./AnalysisProvider.js";
 import { EnhancedTools } from "./EnhancedTools.js";
-import type { ValidatedEnhancedCall } from "./EnhancedToolTypes.js";
 
 const provider = { id: "fixture", name: "Fixture", version: "1" };
 const tools = ["get_call_graph", "trace_call_path"] as const;
-const call = (tool: (typeof tools)[number]): ValidatedEnhancedCall =>
+const input = (tool: (typeof tools)[number]) =>
   tool === "get_call_graph"
-    ? { name: tool, input: { address: "0x1", direction: "forward" } }
-    : {
-        name: tool,
-        input: { start: "0x1", goal: "0x4", direction: "forward" },
-      };
+    ? { address: "0x1", direction: "forward" }
+    : { start: "0x1", goal: "0x4", direction: "forward" };
 
 const cleanupFailure = () =>
   new AnalysisCapabilityUnavailableError(
@@ -33,19 +29,17 @@ const cleanupFailure = () =>
     { cleanup: { reason: "worker cleanup failed", resources: ["worker"] } },
   );
 
-/** 0x1 calls 0x2 and 0x3. Each of those calls 0x4. */
+/** 0x1 calls 0x2 and 0x3; 0x2's read is supplied by the test. */
 const port = (
   reads: string[],
-  fail?: (signal?: AbortSignal) => AnalysisError,
-  failedAt = "0x2",
+  second: (signal?: AbortSignal) => AnalysisError,
 ): AnalysisOperationPort => ({
   execute: async (operation, parameters, options) => {
     const procedure = String(parameters.procedure);
     if (operation === "procedure_address")
       return ok(createAnalysisExecution(procedure, provider));
     reads.push(procedure);
-    if (procedure === failedAt && fail !== undefined)
-      return err(fail(options?.signal));
+    if (procedure === "0x2") return err(second(options?.signal));
     return ok(
       createAnalysisExecution(
         procedure === "0x1" ? ["0x2", "0x3"] : ["0x4"],
@@ -67,9 +61,10 @@ describe.each(tools)("%s cleanup ownership", (tool) => {
     failure.bindCleanupRetry({ operation: "close_binary" });
     const reads: string[] = [];
 
-    const result = await new EnhancedTools(
-      port(reads, () => failure),
-    ).executeValidated(call(tool));
+    const result = await new EnhancedTools(port(reads, () => failure)).execute(
+      tool,
+      input(tool),
+    );
 
     if (result.ok) throw new Error("expected incomplete cleanup");
     expect(result.error).toBe(failure);
@@ -98,7 +93,7 @@ describe.each(tools)("%s cleanup ownership", (tool) => {
         controller.abort({ requested: "stop" });
         return failure;
       }),
-    ).executeValidated(call(tool), controller.signal);
+    ).execute(tool, input(tool), controller.signal);
 
     if (result.ok) throw new Error("expected incomplete cleanup");
     expect(result.error).toBe(failure);
@@ -120,47 +115,11 @@ describe.each(tools)("%s cleanup ownership", (tool) => {
         });
         return cancellation;
       }),
-    ).executeValidated(call(tool), controller.signal);
+    ).execute(tool, input(tool), controller.signal);
 
     if (result.ok) throw new Error("expected cancellation");
     expect(result.error).toBe(cancellation);
     expect(projectAnalysisError(result.error).code).toBe("cleanup_incomplete");
     expect(reads).toEqual(["0x1", "0x2"]);
-  });
-});
-
-it("reads exactly the allowed call graph nodes", async () => {
-  const reads: string[] = [];
-  const result = await new EnhancedTools(port(reads)).executeValidated({
-    name: "get_call_graph",
-    input: { address: "0x1", direction: "forward", max_nodes: 2 },
-  });
-  if (!result.ok) throw result.error;
-  expect(reads).toEqual(["0x1", "0x2"]);
-  expect(result.value).toMatchObject({
-    limitations: [expect.stringContaining("max_nodes 2")],
-  });
-});
-
-it("keeps the depth stop in a call graph interrupted by cleanup", async () => {
-  const reads: string[] = [];
-  const failure = cleanupFailure();
-  const result = await new EnhancedTools(
-    port(reads, () => failure, "0x3"),
-  ).executeValidated({
-    name: "get_call_graph",
-    input: { address: "0x1", direction: "forward", max_depth: 1 },
-  });
-  expect(reads).toEqual(["0x1", "0x2", "0x3"]);
-  if (result.ok) throw new Error("expected incomplete cleanup");
-  expect(result.error).toBe(failure);
-  expect(result).toMatchObject({
-    partialResult: {
-      graph: { "1": [{ address: "0x2", calls: ["0x4"] }] },
-      limitations: expect.arrayContaining([
-        expect.stringContaining("max_depth 1"),
-        expect.stringContaining("cleanup"),
-      ]),
-    },
   });
 });

@@ -2,10 +2,9 @@ import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { expect, it } from "vitest";
-import { createFixtureProviderIdentity } from "../../fixtures/analysisExecution.js";
 import { createTestBinarySession } from "../../fixtures/binarySession.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import { createAnalysisExecution } from "../../../src/ports/AnalysisProvider.js";
+import { createAnalysisExecution } from "../../../src/application/AnalysisProvider.js";
 import {
   AnalysisCapabilityUnavailableError,
   AnalysisCancelledError,
@@ -14,7 +13,6 @@ import {
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { err, ok } from "../../../src/domain/result.js";
 import { createServer } from "../../../src/server/createServer.js";
-import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
 
 it.each([
   ["resolved padded", true, "0x00401000", "0x401000", "available"],
@@ -33,7 +31,11 @@ it.each([
 ] as const)(
   "preserves bookmark identity: %s",
   async (_label, resolves, address, bookmarkAddress, state) => {
-    const identity = createFixtureProviderIdentity();
+    const identity = {
+      id: "fixture",
+      name: "Fixture analysis provider",
+      version: "1",
+    };
     const bookmark = { address: bookmarkAddress, name: "review" };
     const directory = await createTestTempDirectory("rea-address-bookmark-");
     const target = join(directory, "fixture.com");
@@ -60,10 +62,7 @@ it.each([
       close: async () => ok(null),
     }));
     const server = createServer({ kind: "session", session });
-    const client = new Client(
-      { name: "bookmark-verifier", version: "1" },
-      { jsonSchemaValidator: createMcpSchemaValidation() },
-    );
+    const client = new Client({ name: "bookmark-verifier", version: "1" });
     const [clientTransport, serverTransport] =
       InMemoryTransport.createLinkedPair();
     try {
@@ -122,10 +121,7 @@ it.each([false, true])(
       close: async () => ok(null),
     }));
     const server = createServer({ kind: "session", session });
-    const client = new Client(
-      { name: "context-cleanup", version: "1" },
-      { jsonSchemaValidator: createMcpSchemaValidation() },
-    );
+    const client = new Client({ name: "context-cleanup", version: "1" });
     const [clientTransport, serverTransport] =
       InMemoryTransport.createLinkedPair();
     try {

@@ -98,22 +98,16 @@ export default {
         name: "execFileOutputFailure",
       },
     ]),
-    ...mutationRanges("src/server/createServer.ts", [
+    ...mutationRanges("src/server/providerEnvironment.ts", [
       {
         kind: "declaration",
-        name: "providerEnvironment",
+        name: "captureProviderEnvironment",
       },
     ]),
-    ...mutationRanges("src/server/externalMutationToolHandler.ts", [
+    ...mutationRanges("src/server/registerReverseEngineeringTools.ts", [
       {
         kind: "declaration",
-        name: "createExternalMutationToolHandler",
-      },
-    ]),
-    ...mutationRanges("src/server/serviceToolBindings.ts", [
-      {
-        kind: "declaration",
-        name: "prepareRizinCommand",
+        name: "registerReverseEngineeringTools",
       },
     ]),
     ...mutationRanges("src/gdb/GdbSessionManager.ts", [

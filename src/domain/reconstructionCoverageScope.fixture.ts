@@ -1,4 +1,3 @@
-import { unknownTarget } from "./targetIdentity.js";
 import { createEvidence } from "./evidence.js";
 import { createEvidenceBundle } from "./evidenceBundle.js";
 import {
@@ -26,7 +25,7 @@ const conflictingPackageProof = (
   status: "fail" | "unknown",
 ): string => {
   const evidence = createEvidence(
-    unknownTarget("derived-from-linked-evidence"),
+    undefined,
     {
       id: "package-proof-fixture",
       name: "Package proof fixture",

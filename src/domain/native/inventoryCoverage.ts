@@ -1,5 +1,4 @@
 import { z } from "zod";
-import { isRecord } from "../../kernel/isRecord.js";
 
 /**
  * Whether a provider inventory discovered every procedure, string or name in
@@ -23,7 +22,7 @@ export const overviewInventoryCoverageSchema = z.strictObject({
  * produced them.
  */
 export const withOverviewInventoryCoverage = <Value>(overview: Value): Value =>
-  isRecord(overview)
+  typeof overview === "object" && overview !== null && !Array.isArray(overview)
     ? {
         ...overview,
         inventory_coverage: {

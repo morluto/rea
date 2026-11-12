@@ -11,15 +11,13 @@ import {
   sameRegularFileState,
   type StableRegularFileDescriptor,
 } from "../../filesystem/RegularFile.js";
+import { ArtifactReaderFailure } from "../ArtifactReader.js";
 import {
-  ArtifactReaderFailure,
   ArtifactResourceScope,
   type ArtifactResourceOwner,
-  readArtifactFileChunks,
-  abortIfNeeded,
-  artifactFileAdmissionFailure,
-  malformedArtifact,
-} from "../../resources/index.js";
+} from "../ArtifactResourceScope.js";
+import { abortIfNeeded } from "../ArtifactHash.js";
+import { readArtifactFileChunks } from "../readArtifactFileChunks.js";
 import {
   pyInstallerMemberStream,
   readPyInstallerMemberPrefix,
@@ -29,6 +27,7 @@ import {
   type CArchiveEntry,
 } from "./CArchiveLayout.js";
 import type { PyInstallerMember } from "./CArchiveMembers.js";
+import { artifactFileAdmissionFailure } from "../ArtifactFileAdmission.js";
 import {
   reconstructedPycHeader,
   isHeaderlessPythonCode,
@@ -118,11 +117,11 @@ export class PyInstallerPyzStore {
     archiveStart: number,
     entry: CArchiveEntry,
     signal?: AbortSignal,
-  ): Promise<{ handle: FileHandle; start: number; size: number }> {
+  ): Promise<{ handle: FileHandle; start: number }> {
     abortIfNeeded(signal);
     if (entry.compressedSize === 0)
-      throw malformedArtifact(
-        "pyinstaller",
+      throw new ArtifactReaderFailure(
+        "format",
         "Compressed PYZ image has no zlib bytes",
       );
     this.#root ??= await mkdtemp(join(tmpdir(), "rea-pyz-"));
@@ -155,7 +154,7 @@ export class PyInstallerPyzStore {
     abortIfNeeded(signal);
     const { handle: opened, initial } = await this.#admit(path, signal);
     this.#images.set(opened, { path, initial });
-    return { handle: opened, start: 0, size: initial.size };
+    return { handle: opened, start: 0 };
   }
 
   async release(handle: FileHandle): Promise<void> {
@@ -313,7 +312,6 @@ export class PyInstallerPyzStore {
       throw new ArtifactReaderFailure(
         "integrity",
         "Private PYZ image changed after parsing",
-        { integrityCheck: "container-identity" },
       );
   }
 }

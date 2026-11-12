@@ -1,15 +1,18 @@
-import { boundedList } from "../../domain/boundedList.js";
+import { createHash } from "node:crypto";
 import { posix } from "node:path";
 
 import { setImmediate } from "node:timers/promises";
 
 import type { JavaScriptPackageType } from "../../domain/javascript/javascriptSourceParser.js";
 
-import { resolveJavaScriptSourceMapReference } from "../../domain/javascript/javascriptSourceMapPaths.js";
+import { resolveJavaScriptSourceMapReferences } from "../../domain/javascript/javascriptSourceMapPaths.js";
+import { hasValidSourceMapContents } from "../../domain/sourceMapContents.js";
 import {
-  inspectLocalSourceMapDeclarations,
-  type LocalSourceMapDeclaration,
-} from "../../domain/sourceMapFormat.js";
+  inspectSourceMapEnvelope,
+  sourceMapJsonText,
+  sourceMapMappingsSchema,
+} from "../../domain/sourceMapEnvelope.js";
+import type { SourceMapLeaf } from "../../domain/sourceMapEnvelope.js";
 import type { JavaScriptStaticAnalysis } from "../../domain/javascript/javascriptStaticAnalysisTypes.js";
 import type {
   JavaScriptArtifactFile,
@@ -42,18 +45,14 @@ import { htmlArtifactReferences } from "../../domain/javascript/htmlArtifactRefe
 import type { JavaScriptSourceAnalysisPort } from "../../domain/javascript/javascriptSourceAnalysis.js";
 import type { JavaScriptSemanticGraphProjection } from "./JavaScriptSemanticGraphBuilder.js";
 import { AnalysisError } from "../../domain/analysisErrorBase.js";
-import {
-  ArtifactReaderFailure,
-  translateArtifactOperationFailure,
-} from "../../resources/index.js";
+import { ArtifactReaderFailure } from "../../artifacts/ArtifactReader.js";
+import { translateArtifactFailure } from "../../artifacts/ArtifactOperationFailure.js";
 import { projectAnalysisError } from "../../domain/analysisErrorProjection.js";
 import {
+  AnalysisCancelledError,
   AnalysisResourceConstraintError,
   AnalysisTimeoutError,
-  cancelledBy,
-  carriedReason,
 } from "../../domain/analysisErrorCore.js";
-import { sha256Hex } from "../../kernel/sha256Hex.js";
 
 interface MutableArtifactAnalysis {
   readonly jsonDocuments: JavaScriptJsonDocuments;
@@ -84,8 +83,6 @@ export const analyzeAndAdoptJavaScriptArtifactFiles = async (
   preloadPaths: ReadonlySet<string> = new Set(),
   /** Discovery gaps that may leave a declared preload in its package scope. */
   preloadLimitations: readonly string[] = [],
-  /** Return static and application facts without semantic analysis. */
-  structureOnly: boolean = false,
 ): Promise<{
   readonly analysis: JavaScriptArtifactAnalysis;
   readonly interruption: AnalysisError | null;
@@ -108,18 +105,23 @@ export const analyzeAndAdoptJavaScriptArtifactFiles = async (
       await setImmediate();
       if (classifyUnavailableSource(file, state, projection)) {
         if (signal?.aborted === true) {
-          interruption = cancelledBy("analyze_javascript_application", signal);
+          interruption = new AnalysisCancelledError(
+            "analyze_javascript_application",
+            { cause: signal.reason },
+          );
           break;
         }
         continue;
       }
       if (signal?.aborted === true)
-        throw cancelledBy("analyze_javascript_application", signal);
+        throw new AnalysisCancelledError("analyze_javascript_application", {
+          cause: signal.reason,
+        });
       await beforeFile(file, selectedFileIndex++, selectedFileCount);
       analysisStarted = true;
       if (file.kind !== "javascript" || !file.text.included) {
         assertJavaScriptAnalysisActive(signal);
-        analyzeArtifactMetadata(file, state, signal);
+        analyzeArtifactMetadata(file, state);
         assertJavaScriptAnalysisActive(signal);
         continue;
       }
@@ -132,7 +134,6 @@ export const analyzeAndAdoptJavaScriptArtifactFiles = async (
           posix.extname(file.path) === ".js"
           ? "commonjs"
           : packageTypeFor(file),
-        structureOnly ? "structure-only" : "analysis",
       );
       const facts = result.ok ? result.value : result.error;
       for (const revoked of facts.revokedStaticProjections ?? []) {
@@ -189,12 +190,10 @@ export const analyzeAndAdoptJavaScriptArtifactFiles = async (
       });
       const semanticUnavailableReason =
         failure?.reason ??
-        (structureOnly && file.kind === "javascript" && file.text.included
-          ? "Semantic analysis was not requested (structure-only)"
-          : javaScriptSemanticSourceExclusion(
-              file,
-              facts.javascript?.parse_status ?? null,
-            ));
+        javaScriptSemanticSourceExclusion(
+          file,
+          facts.javascript?.parse_status ?? null,
+        );
       if (facts.projection === null && semanticUnavailableReason !== null)
         projection.recordUnavailableFile(
           file,
@@ -231,14 +230,14 @@ export const analyzeAndAdoptJavaScriptArtifactFiles = async (
         cause instanceof ArtifactReaderFailure &&
         cause.reason === "cancelled"
       )
-        interruption = translateArtifactOperationFailure(
+        interruption = translateArtifactFailure(
           "analyze_javascript_application",
           cause,
         );
       else if (signal?.aborted === true && cause === signal.reason)
-        interruption = cancelledBy(
+        interruption = new AnalysisCancelledError(
           "analyze_javascript_application",
-          carriedReason(cause),
+          { cause },
         );
       else throw cause;
       const scope = javascriptArtifactAnalysisScopes[file.kind];
@@ -313,11 +312,7 @@ export const analyzeAndAdoptJavaScriptArtifactFiles = async (
   }
   restoreInventoryOrder(fileSet.files, state.files);
   return {
-    analysis: finalizeArtifactAnalysis(
-      state,
-      preloadLimitations,
-      structureOnly,
-    ),
+    analysis: finalizeArtifactAnalysis(state, preloadLimitations),
     interruption,
   };
 };
@@ -334,7 +329,7 @@ const dependencySourcePath = (path: string): boolean =>
  * preloads, and Electron windows are examined. Offer application JavaScript
  * first and dependency JavaScript last; metadata files keep their position.
  */
-const javaScriptAnalysisOrder = (
+export const javaScriptAnalysisOrder = (
   files: readonly JavaScriptArtifactFile[],
 ): JavaScriptArtifactFile[] => {
   const application: JavaScriptArtifactFile[] = [];
@@ -361,7 +356,6 @@ const restoreInventoryOrder = (
 const finalizeArtifactAnalysis = (
   state: MutableArtifactAnalysis,
   preloadLimitations: readonly string[],
-  structureOnly: boolean = false,
 ): JavaScriptArtifactAnalysis => {
   return {
     jsonDocuments: state.jsonDocuments,
@@ -381,15 +375,9 @@ const finalizeArtifactAnalysis = (
       ),
     modules: state.modules,
     parse_failures: state.parseFailures,
-    ...(structureOnly ? { semantic_analysis: "structure-only" as const } : {}),
     limitations: [
       "JavaScript and HTML were parsed as inert text; bundle bootstrap code was never executed.",
       "Static paths and relationships may remain unresolved when expressions are dynamic or obfuscated.",
-      ...(structureOnly
-        ? [
-            "Semantic analysis was not requested (semantic_analysis: structure-only): no semantic IR, semantic graph or semantic traces were produced. Request semantic_analysis: complete for selected sources to obtain them.",
-          ]
-        : []),
       ...state.htmlInlineScripts.map(htmlInlineScriptLimitation),
       ...state.files.flatMap(
         ({ analysis_failure, application_projection_failure }) =>
@@ -405,7 +393,6 @@ const finalizeArtifactAnalysis = (
 const analyzeArtifactMetadata = (
   file: JavaScriptArtifactFile,
   state: MutableArtifactAnalysis,
-  signal: AbortSignal | undefined,
 ): void => {
   addStructuredObservations(file, state);
   if (file.kind === "html" && file.text.included) {
@@ -415,8 +402,7 @@ const analyzeArtifactMetadata = (
     if (html.inlineScripts !== null)
       state.htmlInlineScripts.push(html.inlineScripts);
   }
-  if (file.kind === "source-map")
-    state.sourceMaps.push(parseSourceMap(file, signal));
+  if (file.kind === "source-map") state.sourceMaps.push(parseSourceMap(file));
   state.files.push({ file, javascript: null, semantic: null });
 };
 
@@ -616,33 +602,118 @@ const parseHtmlScripts = (
 
 const parseSourceMap = (
   file: JavaScriptArtifactFile,
-  signal: AbortSignal | undefined,
 ): JavaScriptSourceMapObservation => {
   if (!file.text.included) return unavailableSourceMap(file);
-  const observed = inspectLocalSourceMapDeclarations(file.text.value, {
-    check: () => assertJavaScriptAnalysisActive(signal),
-  });
-  const sources = collectSourceMapOriginals(file, observed.declarations);
-  const limitations = [
-    ...observed.limitations,
-    ...observed.invalid_sections.map(
+  let value: unknown;
+  try {
+    value = JSON.parse(sourceMapJsonText(file.text.value));
+  } catch (cause: unknown) {
+    void cause;
+    return invalidSourceMap(file, "Source map is not valid JSON.");
+  }
+  const envelope = inspectSourceMapEnvelope(value);
+  if (envelope.status === "invalid")
+    return invalidSourceMap(file, envelope.reason);
+  const observation = collectSourceMapOriginals(file, envelope.leaves);
+  if (envelope.status === "included") return observation;
+  const envelopeLimitations = [
+    ...envelope.invalid_sections.map(
       ({ section_path, reason }) =>
         `Indexed source-map section at [${section_path.join(",")}]: ${reason}`,
     ),
-    ...observed.external_sections.map(
+    ...envelope.external_sections.map(
       ({ url }) => `External source-map section URL is not fetched: ${url}`,
     ),
   ];
+  const limitation = [
+    ...(observation.status === "invalid" ? [observation.limitation] : []),
+    ...envelopeLimitations,
+  ].join("; ");
+  return {
+    ...observation,
+    status: "invalid",
+    limitation,
+    ...(envelope.external_sections.length === 0
+      ? {}
+      : { external_sections: envelope.external_sections }),
+    ...(envelope.invalid_sections.length === 0
+      ? {}
+      : { invalid_sections: envelope.invalid_sections }),
+  };
+};
+
+const collectSourceMapOriginals = (
+  file: JavaScriptArtifactFile,
+  leaves: readonly SourceMapLeaf[],
+): JavaScriptSourceMapObservation => {
+  const sources: JavaScriptSourceMapOriginal[] = [];
+  const limitations: string[] = [];
+  let declarationIndex = 0;
+  for (const { map, section_path } of leaves) {
+    const location =
+      section_path.length === 0
+        ? ""
+        : ` in section [${section_path.join(",")}]`;
+    const names = map.sources;
+    if (!Array.isArray(names)) {
+      limitations.push(`Source map has no sources array${location}.`);
+      continue;
+    }
+    const contents = map.sourcesContent;
+    if (!hasValidSourceMapContents(contents))
+      limitations.push(
+        `Source map sourcesContent must be an array of strings or null entries${location}.`,
+      );
+    if (map.sourceRoot != null && typeof map.sourceRoot !== "string") {
+      limitations.push(
+        `Source map sourceRoot must be a string or null${location}.`,
+      );
+      continue;
+    }
+    const root = typeof map.sourceRoot === "string" ? map.sourceRoot : null;
+    const sourceDeclarations: {
+      readonly index: number;
+      readonly name: string | null;
+    }[] = [];
+    for (const [index, raw] of names.entries()) {
+      if (raw !== null && typeof raw !== "string") {
+        limitations.push(
+          `Source map contains a non-string source name at index ${String(index)}${location}.`,
+        );
+        continue;
+      }
+      sourceDeclarations.push({ index, name: raw });
+    }
+    const references = resolveJavaScriptSourceMapReferences(
+      sourceDeclarations.map(({ name }) => name),
+      root,
+      file.path,
+    );
+    for (const [index, reference] of references.entries()) {
+      const declaration = sourceDeclarations[index];
+      if (declaration === undefined) continue;
+      const rawContent = Array.isArray(contents)
+        ? contents[declaration.index]
+        : undefined;
+      const content = typeof rawContent === "string" ? rawContent : null;
+      sources.push({
+        source_index: declaration.index,
+        declaration_index: declarationIndex++,
+        reference,
+        content,
+        content_sha256: content === null ? null : sha256(content),
+        section_path,
+      });
+    }
+    if (!sourceMapMappingsSchema.safeParse(map.mappings).success)
+      limitations.push(`Source map has no mappings string${location}.`);
+  }
   if (limitations.length > 0)
-    return {
-      ...invalidSourceMap(file, [...new Set(limitations)].join("; "), sources),
-      ...(observed.external_sections.length === 0
-        ? {}
-        : { external_sections: observed.external_sections }),
-      ...(observed.invalid_sections.length === 0
-        ? {}
-        : { invalid_sections: observed.invalid_sections }),
-    };
+    return invalidSourceMap(
+      file,
+      [...new Set(limitations)].join("; "),
+      sources,
+    );
   return {
     path: file.path,
     sha256: file.sha256,
@@ -652,39 +723,16 @@ const parseSourceMap = (
   };
 };
 
-const collectSourceMapOriginals = (
-  file: JavaScriptArtifactFile,
-  declarations: readonly LocalSourceMapDeclaration[],
-): JavaScriptSourceMapOriginal[] =>
-  declarations.map(
-    (
-      { sectionPath, sourceIndex, source, root, content },
-      declaration_index,
-    ) => {
-      return {
-        source_index: sourceIndex,
-        declaration_index,
-        reference: resolveJavaScriptSourceMapReference(source, root, file.path),
-        content,
-        content_sha256: content === null ? null : sha256Hex(content),
-        section_path: sectionPath,
-      };
-    },
-  );
-
 /** Name the HTML file and lines whose inline JavaScript was not analyzed. */
 export const htmlInlineScriptLimitation = ({
   path,
   script_count: count,
   scripts,
 }: JavaScriptHtmlInlineScriptsObservation): string => {
-  const listed = boundedList(
-    scripts.map(({ location }) => String(location.start.line)),
-    HTML_INLINE_SCRIPT_LIMITATION_LINES,
-    count - scripts.length,
-  );
-  const lines = listed.items;
-  const unnamed = listed.omitted;
+  const lines = scripts
+    .slice(0, HTML_INLINE_SCRIPT_LIMITATION_LINES)
+    .map(({ location }) => String(location.start.line));
+  const unnamed = count - lines.length;
   const one = count === 1;
   return `${path} has ${String(count)} inline JavaScript ${one ? "body" : "bodies"} starting at line${one ? "" : "s"} ${lines.join(", ")}${unnamed > 0 ? ` and ${String(unnamed)} more` : ""} that ${one ? "was" : "were"} not analyzed; endpoints, storage, imports and other facts in ${one ? "it" : "them"} are absent from the evidence.`;
 };
@@ -736,3 +784,6 @@ const findingCount = (analysis: JavaScriptStaticAnalysis): number =>
 
 const optionalString = (value: unknown): string | null =>
   typeof value === "string" && value.length > 0 ? value : null;
+
+const sha256 = (value: string): string =>
+  createHash("sha256").update(value).digest("hex");

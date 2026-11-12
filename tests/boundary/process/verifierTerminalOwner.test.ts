@@ -21,7 +21,7 @@ import {
 import { systemProcessOwnershipHost } from "../../../src/process/ProcessOwnershipObservation.js";
 import { liveProcesses } from "../../../src/process/ProcessOwnershipProcessTree.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import { phaseArrival, phaseGate } from "../../support/lifecycleHarness.js";
+import { awaitAcknowledgement } from "../../fixtures/lifecycleAcknowledgement.js";
 
 type Outcome<Value> =
   | { readonly ok: true; readonly value: Value }
@@ -32,6 +32,19 @@ const observed = <Value>(promise: Promise<Value>): Promise<Outcome<Value>> =>
     (value) => ({ ok: true, value }),
     (cause: unknown) => ({ ok: false, cause }),
   );
+
+const deferred = () => {
+  let resolve!: () => void;
+  const promise = new Promise<void>((finish) => {
+    resolve = finish;
+  });
+  return { promise, resolve };
+};
+
+const waitForBoundary = (
+  boundary: Promise<void>,
+  running: Promise<Outcome<unknown>>,
+) => awaitAcknowledgement(boundary, running, "terminal lifecycle", 5_000);
 
 const terminalFixture = async () => {
   const parent = await createTestTempDirectory("rea-verifier-terminal-");
@@ -100,16 +113,16 @@ const expectReleased = (
 };
 
 const observeClose = (owner: VerifierCleanupOwner) => {
-  const entered = phaseArrival();
+  const entered = deferred();
   const original = owner.close;
   const spy = vi.spyOn(owner, "close").mockImplementation(function (
     this: VerifierCleanupOwner,
   ) {
     const closing = original.call(this);
-    entered.arrive();
+    entered.resolve();
     return closing;
   });
-  return { entered, restore: () => spy.mockRestore() };
+  return { entered: entered.promise, restore: () => spy.mockRestore() };
 };
 
 const posix = it.skipIf(process.platform === "win32");
@@ -173,7 +186,7 @@ posix(
   "cancels an acknowledged active terminal and joins it before workspace removal",
   async () => {
     const fixture = await terminalFixture();
-    const ready = phaseArrival();
+    const ready = deferred();
     const source =
       'process.stdout.write("__PID__" + process.pid + "\\n"); setInterval(() => {}, 1000); setTimeout(() => process.exit(0), 10000);';
     const running = observed(
@@ -185,7 +198,7 @@ posix(
             const match = /__PID__(\d+)\r?\n/u.exec(output);
             if (match !== null) {
               fixture.pids.add(Number(match[1]));
-              ready.arrive();
+              ready.resolve();
             }
           },
         },
@@ -194,7 +207,7 @@ posix(
     );
     let outcome: Outcome<VerifierTerminalResult> | undefined;
     try {
-      await ready.reached(running, "terminal readiness");
+      await waitForBoundary(ready.promise, running);
       await fixture.commands.close();
       outcome = await running;
     } finally {
@@ -320,7 +333,8 @@ posix(
   "selects cancellation while completed-child cleanup is pending and joins that same attempt",
   async () => {
     const fixture = await terminalFixture();
-    const childCleanup = phaseGate();
+    const cleanupEntered = deferred();
+    const allowCleanup = deferred();
     let attempts = 0;
     const running = observed(
       runOwnedVerifierTerminal(
@@ -331,7 +345,8 @@ posix(
         {
           cleanupProcessGroup: async (ownership) => {
             attempts += 1;
-            await childCleanup.hold();
+            cleanupEntered.resolve();
+            await allowCleanup.promise;
             return fixture.cleanup(ownership);
           },
         },
@@ -341,17 +356,17 @@ posix(
     let closing: Promise<Outcome<void>> | undefined;
     let outcome: Outcome<VerifierTerminalResult> | undefined;
     await withVerifierCleanup(async () => {
-      await childCleanup.reached(running, "completed-child cleanup");
+      await waitForBoundary(cleanupEntered.promise, running);
       const owner = fixture.adopted[0];
       if (owner === undefined) throw new Error("Terminal was not adopted");
       closeObservation = observeClose(owner);
       closing = observed(fixture.commands.close());
-      await closeObservation.entered.reached(closing, "owner close");
-      childCleanup.release();
+      await waitForBoundary(closeObservation.entered, closing);
+      allowCleanup.resolve();
       expect(await closing).toEqual({ ok: true, value: undefined });
       outcome = await running;
     }, [
-      () => childCleanup.release(),
+      () => allowCleanup.resolve(),
       () => fixture.commands.close(),
       async () => {
         await running;
@@ -373,7 +388,8 @@ posix(
   "joins a delayed native-module load without spawning after cancellation",
   async () => {
     const fixture = await terminalFixture();
-    const ptyLoad = phaseGate();
+    const loadEntered = deferred();
+    const allowLoad = deferred();
     let spawns = 0;
     let cleanups = 0;
     const running = observed(
@@ -385,7 +401,8 @@ posix(
         {
           loadPty: async () => {
             const pty = await import("@lydell/node-pty");
-            await ptyLoad.hold();
+            loadEntered.resolve();
+            await allowLoad.promise;
             return {
               ...pty,
               spawn(...args: Parameters<typeof pty.spawn>) {
@@ -405,17 +422,17 @@ posix(
     let closing: Promise<Outcome<void>> | undefined;
     let outcome: Outcome<VerifierTerminalResult> | undefined;
     await withVerifierCleanup(async () => {
-      await ptyLoad.reached(running, "native-module load");
+      await waitForBoundary(loadEntered.promise, running);
       const owner = fixture.adopted[0];
       if (owner === undefined) throw new Error("Terminal was not adopted");
       closeObservation = observeClose(owner);
       closing = observed(fixture.commands.close());
-      await closeObservation.entered.reached(closing, "owner close");
-      ptyLoad.release();
+      await waitForBoundary(closeObservation.entered, closing);
+      allowLoad.resolve();
       expect(await closing).toEqual({ ok: true, value: undefined });
       outcome = await running;
     }, [
-      () => ptyLoad.release(),
+      () => allowLoad.resolve(),
       () => fixture.commands.close(),
       async () => {
         await running;

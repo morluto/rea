@@ -1,4 +1,3 @@
-import { nativeSegmentListSchema } from "../domain/native/nativeSegments.js";
 import { procedureInfoSchema } from "../domain/native/procedureInfo.js";
 import { z } from "zod";
 import { providerReleaseVerificationSchema } from "../domain/providerReleaseVerification.js";
@@ -6,6 +5,7 @@ import { investigationStatisticsSchema } from "../domain/investigationLifecycle.
 import { utcDateTimeSchema } from "../domain/offsetDateTime.js";
 import { analysisCleanupRetrySchema } from "../domain/analysisErrorRecovery.js";
 
+import { functionDossierSchema } from "../domain/native/functionDossier.js";
 import { analysisProfileSchema } from "../domain/analysisProfile.js";
 import {
   evidenceSchema,
@@ -91,7 +91,6 @@ const providerCapabilityFacts = {
   limitations: z.array(z.string()),
   native_value_flow: nativeValueFlowDeclaration.exactOptional(),
   independent_decompile: z.literal(true).exactOptional(),
-  call_destination_decompile: z.literal(true).exactOptional(),
 };
 
 export const providerCapability = z.discriminatedUnion("available", [
@@ -129,8 +128,6 @@ const providerCapabilityGroupFacts = {
   limitations: z.array(z.string()),
   native_value_flow: nativeValueFlowDeclaration.exactOptional(),
   independent_decompile: providerCapabilityFacts.independent_decompile,
-  call_destination_decompile:
-    providerCapabilityFacts.call_destination_decompile,
 };
 
 const providerCapabilityGroup = z.discriminatedUnion("available", [
@@ -175,9 +172,6 @@ export const expandProviderCapabilities = (
           ...(group.independent_decompile === undefined
             ? {}
             : { independent_decompile: group.independent_decompile }),
-          ...(group.call_destination_decompile === undefined
-            ? {}
-            : { call_destination_decompile: group.call_destination_decompile }),
           available: group.available,
           reason: group.reason,
           availability_code: group.availability_code,
@@ -473,12 +467,6 @@ const toolAvailabilityFacts = {
   }),
 };
 
-/**
- * Advertised operations the current provider offers for part of an
- * unavailable operation's question. They do not replace that operation.
- */
-const toolAvailabilityAlternatives = z.array(z.string().min(1)).min(1);
-
 export const toolUnavailabilityReason = z.enum([
   "client_capability_missing",
   "target_required",
@@ -500,7 +488,6 @@ export const toolAvailability = z.discriminatedUnion("available", [
     available: z.literal(false),
     reason: toolUnavailabilityReason,
     remediation: z.string().nullable(),
-    alternatives: toolAvailabilityAlternatives.optional(),
   }),
 ]);
 export type ToolAvailability = z.output<typeof toolAvailability>;
@@ -548,7 +535,6 @@ const toolAvailabilityGroupOf = <Facts extends z.ZodRawShape>(facts: Facts) =>
       available: z.literal(false),
       reason: toolUnavailabilityReason,
       remediation: z.string().nullable(),
-      alternatives: toolAvailabilityAlternatives.optional(),
     }),
   ]);
 
@@ -604,30 +590,28 @@ export function expandToolAvailability(
           group.client_requirements ?? inventory.client_requirements,
       })),
     );
-  return inventory.groups.flatMap((group) => {
-    const effectSet = new Set(group.effects);
-    const annotationSet = new Set(group.annotations);
-    const effects = Object.fromEntries(
-      TOOL_EFFECT_NAMES.map((effect) => [effect, effectSet.has(effect)]),
-    );
-    const annotations = Object.fromEntries(
-      TOOL_ANNOTATION_NAMES.map((annotation) => [
-        annotation,
-        annotationSet.has(annotation),
-      ]),
-    );
-    const client_requirements =
-      group.client_requirements ?? inventory.client_requirements;
-    return group.names.map((name) =>
+  return inventory.groups.flatMap((group) =>
+    group.names.map((name) =>
       toolAvailability.parse({
         ...group,
         name,
-        client_requirements,
-        effects,
-        annotations,
+        client_requirements:
+          group.client_requirements ?? inventory.client_requirements,
+        effects: Object.fromEntries(
+          TOOL_EFFECT_NAMES.map((effect) => [
+            effect,
+            group.effects.includes(effect),
+          ]),
+        ),
+        annotations: Object.fromEntries(
+          TOOL_ANNOTATION_NAMES.map((annotation) => [
+            annotation,
+            group.annotations.includes(annotation),
+          ]),
+        ),
       }),
-    );
-  });
+    ),
+  );
 }
 
 /** Session status facts shared by every detail level and session kind. */
@@ -656,9 +640,6 @@ export const sessionProviderFacts = z
         analysis_profile: analysisProfileSchema,
         release_verification: providerReleaseVerificationSchema.optional(),
       })
-      .describe(
-        "Binding for the active target. Fresh matching Hopper, Ghidra, IDA and Kuna observations retain this selection as provider_selection. Historical and replayed Evidence preserve their original metadata, including absence; REA-derived and other provider records are not attributed to this binding.",
-      )
       .nullable(),
     client_features: z.object({
       elicitation_form: z.boolean(),
@@ -740,7 +721,34 @@ export const addressedEntry = z.object({
   address: z.string(),
   name: z.string(),
 });
-export const segmentOutput = evidenceResultOf(nativeSegmentListSchema);
+const unavailable = z.object({
+  available: z.literal(false),
+  reason: z.string(),
+});
+
+const availableMemoryPermissions = z.object({
+  available: z.literal(true),
+  source: z.literal("ghidra-memory-block"),
+});
+
+const memoryRegionOutput = z.object({
+  name: z.string(),
+  start: z.string(),
+  end: z.string(),
+  readable: z.boolean().nullable(),
+  writable: z.boolean().nullable(),
+  executable: z.boolean().nullable(),
+  permissions: z.union([unavailable, availableMemoryPermissions]),
+  provenance: z.enum(["hopper-public-python-api", "ghidra-memory-block"]),
+  address_space: z.string().optional(),
+  image_base: z.string().optional(),
+  initialized: z.boolean().optional(),
+  overlay: z.boolean().optional(),
+});
+
+export const segmentOutput = evidenceResultOf(
+  z.array(memoryRegionOutput.extend({ sections: z.array(memoryRegionOutput) })),
+);
 
 export const procedureInfoOutput = evidenceResultOf(procedureInfoSchema);
 
@@ -767,3 +775,5 @@ export const objcClassDiscoveryOutput = evidenceResultOf(
     identity_coverage: objcClassDiscoveryCoverageSchema,
   }),
 );
+
+export const functionDossierOutput = evidenceResultOf(functionDossierSchema);

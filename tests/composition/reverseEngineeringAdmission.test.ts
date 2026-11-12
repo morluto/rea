@@ -1,15 +1,10 @@
-import { spawnFailure } from "../support/process/spawnFailure.js";
-import { stat, writeFile } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { expect, it } from "vitest";
 
 import { TestReverseEngineeringService } from "../support/reverseEngineeringService.js";
-import {
-  ownedFailure,
-  ownedOutput,
-} from "../support/reverseEngineeringCompositionFixtures.js";
-import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 
 it.each([
   { budget: undefined, capacity: 8 },
@@ -17,7 +12,7 @@ it.each([
 ])(
   "bounds provider concurrency and aggregate capture admission at budget $budget",
   async ({ budget, capacity }) => {
-    const directory = await createTestTempDirectory("rea-reverse-capacity-");
+    const directory = await mkdtemp(join(tmpdir(), "rea-reverse-capacity-"));
     const path = join(directory, "fixture.bin");
     await writeFile(path, "fixture");
     const input = {
@@ -32,12 +27,16 @@ it.each([
     let calls = 0;
     let mode: "success" | "failure" | "timeout" = "success";
     const service = new TestReverseEngineeringService({
-      runOwned: async (spawn) => {
+      run: async () => {
         calls += 1;
-        if (mode === "failure") throw spawnFailure("ENOENT", spawn.command);
-        if (mode === "timeout") throw ownedFailure("timeout", null);
+        if (mode === "failure")
+          throw Object.assign(new Error("provider failed"), { code: "ENOENT" });
+        if (mode === "timeout")
+          throw Object.assign(new Error("provider timed out"), {
+            code: "ETIMEDOUT",
+          });
         await gate;
-        return ownedOutput();
+        return { stdout: "", stderr: "" };
       },
     });
 
@@ -102,61 +101,13 @@ it.each([
     } finally {
       release();
       await service.close();
+      await rm(directory, { recursive: true, force: true });
     }
   },
 );
 
-it("gives a call's place back at its deadline while a file stat it gave up on has not returned", async () => {
-  const directory = await createTestTempDirectory("rea-reverse-abandoned-");
-  const paths = Array.from({ length: 8 }, (_, index) =>
-    join(directory, `fixture-${String(index)}.bin`),
-  );
-  await Promise.all(paths.map((path) => writeFile(path, "fixture")));
-  let answer!: () => void;
-  const answered = new Promise<void>((resolve) => {
-    answer = resolve;
-  });
-  let stalling = true;
-  // As an unresponsive mount, the stat holds each file until the test answers it.
-  const held: Promise<unknown>[] = [];
-  const service = new TestReverseEngineeringService({
-    run: async () => ({ stdout: "", stderr: "" }),
-    stat: (path) => {
-      if (!stalling) return stat(path);
-      const work = answered.then(() => stat(path));
-      held.push(work);
-      return work;
-    },
-  });
-  try {
-    for (const path of paths)
-      await expect(
-        service.inspectWithObjdump({
-          path,
-          operation: "file_headers",
-          command_timeout_ms: 50,
-        }),
-      ).resolves.toMatchObject({
-        ok: false,
-        error: { _tag: "AnalysisTimeoutError" },
-      });
-    // The stalled stats still run, but none of the eight calls keeps its place.
-    stalling = false;
-    await expect(
-      service.inspectWithObjdump({
-        path: paths[0]!,
-        operation: "file_headers",
-      }),
-    ).resolves.toMatchObject({ ok: true });
-  } finally {
-    answer();
-    await Promise.allSettled(held);
-    await service.close();
-  }
-});
-
 it("preserves the exact caller reason when objdump admission is already aborted", async () => {
-  const directory = await createTestTempDirectory("rea-reverse-preabort-");
+  const directory = await mkdtemp(join(tmpdir(), "rea-reverse-preabort-"));
   const path = join(directory, "fixture.bin");
   await writeFile(path, "fixture");
   const reason = Object.freeze({ requested: "stop" });
@@ -164,9 +115,9 @@ it("preserves the exact caller reason when objdump admission is already aborted"
   controller.abort(reason);
   let runs = 0;
   const service = new TestReverseEngineeringService({
-    runOwned: async () => {
+    run: async () => {
       runs += 1;
-      return ownedOutput();
+      return { stdout: "", stderr: "" };
     },
   });
   try {
@@ -181,19 +132,20 @@ it("preserves the exact caller reason when objdump admission is already aborted"
     expect(runs).toBe(0);
   } finally {
     await service.close();
+    await rm(directory, { recursive: true, force: true });
   }
 });
 
 it("preserves the caller reason when cancellation arrives after provider output", async () => {
-  const directory = await createTestTempDirectory("rea-reverse-postabort-");
+  const directory = await mkdtemp(join(tmpdir(), "rea-reverse-postabort-"));
   const path = join(directory, "fixture.bin");
   await writeFile(path, "fixture");
   const reason = Object.freeze({ requested: "stop-after-output" });
   const controller = new AbortController();
   const service = new TestReverseEngineeringService({
-    runOwned: async () => {
+    run: async () => {
       controller.abort(reason);
-      return ownedOutput("symbols");
+      return { stdout: "symbols", stderr: "" };
     },
   });
   try {
@@ -206,16 +158,16 @@ it("preserves the caller reason when cancellation arrives after provider output"
     expect(result.error._tag).toBe("AnalysisCancelledError");
     expect(result.error.cause).toBe(reason);
     expect(result.error.partialObservation).toMatchObject({
-      normalized_result: { stdout: "symbols" },
-      raw_result: null,
+      raw_result: { stdout: "symbols" },
     });
   } finally {
     await service.close();
+    await rm(directory, { recursive: true, force: true });
   }
 });
 
 it("keeps a physical digest denial primary when the caller aborts during that failure", async () => {
-  const directory = await createTestTempDirectory("rea-reverse-digest-deny-");
+  const directory = await mkdtemp(join(tmpdir(), "rea-reverse-digest-deny-"));
   const path = join(directory, "fixture.bin");
   await writeFile(path, "fixture");
   const reason = Object.freeze({ requested: "stop-during-denial" });
@@ -229,9 +181,9 @@ it("keeps a physical digest denial primary when the caller aborts during that fa
       controller.abort(reason);
       throw denied;
     },
-    runOwned: async () => {
+    run: async () => {
       runs += 1;
-      return ownedOutput();
+      return { stdout: "", stderr: "" };
     },
   });
   try {
@@ -248,11 +200,12 @@ it("keeps a physical digest denial primary when the caller aborts during that fa
     expect(runs).toBe(0);
   } finally {
     await service.close();
+    await rm(directory, { recursive: true, force: true });
   }
 });
 
 it("keeps an unrelated digest ABORT_ERR as an adapter failure", async () => {
-  const directory = await createTestTempDirectory("rea-reverse-digest-abort-");
+  const directory = await mkdtemp(join(tmpdir(), "rea-reverse-digest-abort-"));
   const path = join(directory, "fixture.bin");
   await writeFile(path, "fixture");
   const denied = Object.assign(new Error("digest aborted elsewhere"), {
@@ -276,84 +229,59 @@ it("keeps an unrelated digest ABORT_ERR as an adapter failure", async () => {
     expect(result.error.cause).toBe(denied);
   } finally {
     await service.close();
-  }
-});
-
-it("does not report a command ABORT_ERR without the caller's abort as cancellation", async () => {
-  const directory = await createTestTempDirectory("rea-reverse-command-abort-");
-  const path = join(directory, "fixture.bin");
-  await writeFile(path, "fixture");
-  const failure = Object.assign(new Error("aborted by another signal"), {
-    code: "ABORT_ERR",
-  });
-  const service = new TestReverseEngineeringService({
-    runOwned: async () => {
-      throw failure;
-    },
-  });
-  try {
-    const result = await service.inspectWithObjdump(
-      { path, operation: "symbols" },
-      { signal: new AbortController().signal },
-    );
-    expect(result.ok).toBe(false);
-    if (result.ok) return;
-    expect(result.error._tag).not.toBe("AnalysisCancelledError");
-  } finally {
-    await service.close();
+    await rm(directory, { recursive: true, force: true });
   }
 });
 
 it.each([
+  {
+    captured: true,
+    code: "EACCES",
+    tag: "AnalysisCapabilityUnavailableError",
+  },
+  {
+    captured: true,
+    code: "ETIMEDOUT",
+    tag: "AnalysisTimeoutError",
+  },
+  {
+    captured: true,
+    code: "ABORT_ERR",
+    tag: "AnalysisCancelledError",
+  },
   {
     captured: false,
     code: "EACCES",
     tag: "AnalysisCapabilityUnavailableError",
   },
   {
-    captured: true,
-    code: "timeout",
-    tag: "AnalysisTimeoutError",
-  },
-  {
-    captured: true,
-    code: "cancelled",
-    tag: "AnalysisCancelledError",
-  },
-  {
     captured: false,
-    code: "timeout",
+    code: "ETIMEDOUT",
     tag: "AnalysisTimeoutError",
   },
   {
     captured: false,
-    code: "cancelled",
+    code: "ABORT_ERR",
     tag: "AnalysisCancelledError",
   },
 ] as const)(
   "classifies a $code command failure with captured output $captured while the caller is aborted",
   async ({ captured, code, tag }) => {
-    const directory = await createTestTempDirectory(
-      "rea-reverse-command-abort-",
+    const directory = await mkdtemp(
+      join(tmpdir(), "rea-reverse-command-abort-"),
     );
     const path = join(directory, "fixture.bin");
     await writeFile(path, "fixture");
     const reason = Object.freeze({ requested: `stop-${code}` });
     const controller = new AbortController();
-    const failure =
-      code === "EACCES"
-        ? spawnFailure(code, "objdump")
-        : ownedFailure(
-            code,
-            captured
-              ? ownedOutput("partial stdout", "partial stderr", {
-                  exitCode: null,
-                })
-              : null,
-            code === "cancelled" ? { cancellation: { reason } } : undefined,
-          );
+    const failure = Object.assign(new Error("provider failure"), {
+      code,
+      ...(captured
+        ? { stdout: "partial stdout", stderr: "partial stderr" }
+        : {}),
+    });
     const service = new TestReverseEngineeringService({
-      runOwned: async () => {
+      run: async () => {
         controller.abort(reason);
         throw failure;
       },
@@ -365,9 +293,7 @@ it.each([
       );
       expect(result).toMatchObject({ ok: false, error: { _tag: tag } });
       if (result.ok) return;
-      if (code === "cancelled") expect(result.error.cause).toBe(reason);
-      else if (code === "EACCES") expect(result.error.cause).toBe(failure);
-      else expect(result.error.cause).toMatchObject({ cause: failure });
+      expect(result.error.cause).toBe(code === "ABORT_ERR" ? reason : failure);
       if (code === "EACCES") {
         expect(result.error).toMatchObject({
           providerId: "objdump.command",
@@ -378,18 +304,18 @@ it.each([
           },
         });
       }
-      if (captured && code === "cancelled") {
+      if (captured && code === "ABORT_ERR") {
         expect(result.error.capturedOutput).toMatchObject({
           stdout: "partial stdout",
           stderr: "partial stderr",
         });
         expect(result.error.partialObservation).toMatchObject({
-          normalized_result: { stdout: "partial stdout" },
-          raw_result: null,
+          raw_result: { stdout: "partial stdout" },
         });
       }
     } finally {
       await service.close();
+      await rm(directory, { recursive: true, force: true });
     }
   },
 );

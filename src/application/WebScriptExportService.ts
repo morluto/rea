@@ -1,28 +1,22 @@
-import { decodeStrictUtf8 } from "../domain/strictUtf8.js";
+import { createHash } from "node:crypto";
 
 import { z } from "zod";
 
+import { ArtifactReaderFailure } from "../artifacts/ArtifactReader.js";
 import {
-  ArtifactReaderFailure,
   AnalysisCleanupLeaseGroup,
   type AnalysisCleanupLease,
-  type ArtifactResourceScope,
-  withArtifactCleanupFailure,
-  artifactOperationReason,
-  artifactReaderTargetFailure,
-} from "../resources/index.js";
-import { publishWebScripts } from "./PublishWebScripts.js";
-import { selectScriptCapture } from "../domain/webScriptCaptureAdapters.js";
+} from "../artifacts/AnalysisCleanupLease.js";
+import type { ArtifactResourceScope } from "../artifacts/ArtifactResourceScope.js";
+import { publishWebScripts } from "../browser/assets/PublishWebScripts.js";
+import { selectScriptCapture } from "../browser/assets/ScriptCaptureAdapters.js";
 import {
   AnalysisAccessDeniedError,
+  AnalysisCancelledError,
   AnalysisInputError,
   AnalysisOutputError,
-  cancelledBy,
-  carriedReason,
 } from "../domain/analysisErrorCore.js";
 import { AnalysisError } from "../domain/analysisErrorBase.js";
-import { analysisErrorWithCancellation } from "../domain/analysisErrorCancellation.js";
-import { WindowsChangeTimeConfigurationError } from "../config/windowsChangeTimeSettle.js";
 import { ConfigurationError } from "../domain/configurationErrors.js";
 import { createEvidence, type Evidence } from "../domain/evidence.js";
 import { analysisErrorWithCleanupFailure } from "../domain/analysisErrorCleanup.js";
@@ -36,24 +30,23 @@ import {
   type ExportWebScriptsInput,
 } from "../domain/webScriptExport.js";
 import { WebScriptExportError } from "../domain/webScriptExportError.js";
-import type { ExecutionOptions } from "../ports/AnalysisProvider.js";
+import type { ExecutionOptions } from "./AnalysisProvider.js";
 import { WEB_SCRIPT_EXPORT_PROVIDER as PROVIDER } from "../domain/investigationProviders.js";
 import {
   readRegularFile,
   RegularFileReadFailure,
   retryRegularFileCleanup,
-} from "../process/RegularFileRead.js";
+} from "./RegularFileRead.js";
 import {
   NonRegularFileReadError,
   RegularFileChangedError,
   RegularFileOperationCancelled,
 } from "../filesystem/RegularFile.js";
+import { bindArtifactFileCleanup } from "../artifacts/ArtifactFileOperation.js";
 import {
   RegularFileCleanupFailure,
   regularFileCancellation,
 } from "../filesystem/OwnedRegularFile.js";
-import { errorMessage } from "../kernel/errorMessage.js";
-import { sha256Hex } from "../kernel/sha256Hex.js";
 
 const OPERATION = "export_web_scripts";
 
@@ -94,7 +87,9 @@ export const exportWebScriptsValidated = async (
 ): Promise<Result<Evidence, AnalysisError>> => {
   try {
     if (options.signal?.aborted)
-      return err(cancelledBy(OPERATION, options.signal));
+      return err(
+        new AnalysisCancelledError(OPERATION, { cause: options.signal.reason }),
+      );
     const prepared = await prepareCapture(
       input.capture_path,
       resources,
@@ -103,15 +98,18 @@ export const exportWebScriptsValidated = async (
     if (!prepared.ok) return prepared;
     const { bytes, loaded } = prepared.value;
     if (options.signal?.aborted)
-      return err(cancelledBy(OPERATION, options.signal));
-    const sha256 = sha256Hex(bytes);
+      return err(
+        new AnalysisCancelledError(OPERATION, { cause: options.signal.reason }),
+      );
+    const sha256 = createHash("sha256").update(bytes).digest("hex");
     const result = await publishWebScripts(input, loaded, sha256, {
       resources,
       ...(options.signal === undefined ? {} : { signal: options.signal }),
     });
     if (options.signal?.aborted === true)
       return err(
-        cancelledBy(OPERATION, options.signal, {
+        new AnalysisCancelledError(OPERATION, {
+          cause: options.signal.reason,
           partialObservation: { kind: "web-script-export", result },
         }),
       );
@@ -185,18 +183,30 @@ const mapExportFailure = (
   if (cause instanceof AnalysisError) return cause;
   if (cause instanceof ArtifactReaderFailure) {
     const primary =
-      cause.cancellation !== undefined
-        ? cancelledBy(OPERATION, carriedReason(cause.cancellation.reason), {
-            partialObservation: cause.partialObservation,
-          })
-        : (artifactReaderTargetFailure(OPERATION, input.capture_path, cause) ??
-          new WebScriptExportError(
-            artifactOperationReason(cause),
+      cause.cancellation === undefined
+        ? new WebScriptExportError(
+            cause.reason,
             input.output_directory,
             cause.message,
             { cause, partialObservation: cause.partialObservation },
-          ));
-    return withArtifactCleanupFailure(cause, primary, PROVIDER.id, OPERATION);
+          )
+        : new AnalysisCancelledError(OPERATION, {
+            cause: cause.cancellation.reason,
+            partialObservation: cause.partialObservation,
+          });
+    if (cause.cleanup === undefined) return primary;
+    const error = analysisErrorWithCleanupFailure(
+      primary,
+      new ProviderCleanupError(
+        PROVIDER.id,
+        cause.cleanup.resources,
+        { reason: cause.cleanup.reason },
+        { cause, operation: OPERATION },
+      ),
+      OPERATION,
+    );
+    bindArtifactFileCleanup(cause, error);
+    return error;
   }
   if (cause instanceof z.ZodError)
     return new AnalysisOutputError(OPERATION, cause.message, { cause });
@@ -255,32 +265,27 @@ const readCapture = async (
           ? {}
           : { lease: retry.cleanupLease }),
       };
-      if (cause.outcome.kind === "completed") {
+      if (retry.outcome.kind === "completed") {
         const cancellation =
-          regularFileCancellation(cause) ??
-          (signal?.aborted === true ? { reason: signal.reason } : undefined);
+          signal?.aborted === true
+            ? { reason: signal.reason }
+            : regularFileCancellation(cause);
         if (cancellation !== undefined) {
-          const primary = cancelledBy(
-            OPERATION,
-            carriedReason(cancellation.reason),
-          );
+          const primary = new AnalysisCancelledError(OPERATION, {
+            cause: cancellation.reason,
+          });
           return err(
             retry.cleanup === undefined
               ? primary
               : incompleteCaptureCleanup(primary, path, cleanup),
           );
         }
-        return ok({ bytes: cause.outcome.value as Buffer, cleanup });
+        return ok({ bytes: retry.outcome.value as Buffer, cleanup });
       }
-      const primary = captureReadErrorWithCancellation(
-        captureReadFailure(
-          path,
-          cause,
-          retry.cleanup === undefined
-            ? { cause: cause.cleanupCause }
-            : undefined,
-        ),
-        signal,
+      const primary = captureReadFailure(
+        path,
+        cause,
+        retry.cleanup === undefined ? { cause: cause.cleanupCause } : undefined,
       );
       return err(
         retry.cleanup === undefined
@@ -288,19 +293,9 @@ const readCapture = async (
           : incompleteCaptureCleanup(primary, path, cleanup),
       );
     }
-    return err(
-      captureReadErrorWithCancellation(captureReadFailure(path, cause), signal),
-    );
+    return err(captureReadFailure(path, cause));
   }
 };
-
-const captureReadErrorWithCancellation = (
-  error: AnalysisError,
-  signal: AbortSignal | undefined,
-): AnalysisError =>
-  signal?.aborted === true
-    ? analysisErrorWithCancellation(error, cancelledBy(OPERATION, signal))
-    : error;
 
 const captureReadFailure = (
   path: string,
@@ -309,7 +304,9 @@ const captureReadFailure = (
 ): AnalysisError => {
   const cancellation = regularFileCancellation(failure);
   if (cancellation !== undefined)
-    return cancelledBy(OPERATION, carriedReason(cancellation.reason));
+    return new AnalysisCancelledError(OPERATION, {
+      cause: cancellation.reason,
+    });
   const primary =
     failure instanceof RegularFileCleanupFailure &&
     failure.outcome.kind === "failed"
@@ -327,7 +324,7 @@ const captureReadFailure = (
           "Capture read and file-handle close both failed",
           { cause },
         );
-  if (cause instanceof WindowsChangeTimeConfigurationError) {
+  if (cause instanceof ConfigurationError) {
     if (closeFailure === undefined) return cause;
     return new ConfigurationError(cause.message, {
       cause: causeWithClose,
@@ -372,7 +369,7 @@ const captureReadFailure = (
     diagnostics: {
       capture_path: path,
       error_name: cause instanceof Error ? cause.name : "UnknownError",
-      error_message: errorMessage(cause),
+      error_message: cause instanceof Error ? cause.message : String(cause),
     },
   });
 };
@@ -397,12 +394,18 @@ const incompleteCaptureCleanup = (
   return error;
 };
 
+const errorMessage = (cause: unknown): string =>
+  cause instanceof Error ? cause.message : String(cause);
+
 const parseCapture = (
   bytes: Buffer,
   closeFailure?: { readonly cause: unknown },
 ): Result<ReturnType<typeof selectScriptCapture>, AnalysisError> => {
   try {
-    const text = decodeStrictUtf8(bytes, "preserve");
+    const text = new TextDecoder("utf-8", {
+      fatal: true,
+      ignoreBOM: true,
+    }).decode(bytes);
     const json = safeParseJson(text);
     if (!json.ok) throw new TypeError(json.error);
     return ok(selectScriptCapture(json.value));

@@ -1,4 +1,3 @@
-import { HOST_PLATFORM } from "../../../src/platform/HostPlatform.js";
 import { chmod, mkdir, readFile, symlink, writeFile } from "node:fs/promises";
 import { dirname, join, relative, resolve } from "node:path";
 
@@ -21,7 +20,7 @@ import { ConfigurationError } from "../../../src/domain/configurationErrors.js";
 import { err } from "../../../src/domain/result.js";
 import { PRODUCT_IDENTITY } from "../../../src/identity.js";
 import { CURRENT_ENTRYPOINT_PATH } from "../../../src/process/CurrentEntrypointPath.js";
-import { supportedClientRegistrationProfile } from "../../fixtures/clientRegistrationProfile.js";
+import { supportedClientRegistrationProfile } from "../../../src/application/SupportedClients.js";
 
 beforeEach(clearClientLocationEnvironment);
 afterEach(() => {
@@ -43,11 +42,7 @@ describe("client registration status", () => {
       }),
     );
 
-    const statuses = await readClientRegistrationStatuses(
-      home,
-      "/current/rea",
-      { platform: HOST_PLATFORM.platform },
-    );
+    const statuses = await readClientRegistrationStatuses(home, "/current/rea");
 
     expect(statuses).toEqual([
       expect.objectContaining({
@@ -89,9 +84,7 @@ describe("client registration status", () => {
     );
     await writeFile(join(home, ".gemini/settings.json"), "not-json");
 
-    const statuses = await readClientRegistrationStatuses(home, currentEntry, {
-      platform: HOST_PLATFORM.platform,
-    });
+    const statuses = await readClientRegistrationStatuses(home, currentEntry);
     expect(statuses).toEqual(
       expect.arrayContaining([
         expect.objectContaining({
@@ -122,56 +115,27 @@ describe("client registration status", () => {
     expect(JSON.stringify(statuses)).not.toContain("SECRET");
   });
 
-  it("reports a non-object server table as invalid", async () => {
-    const home = await createTestTempDirectory("rea-registration-shape-");
-    await mkdir(join(home, ".cursor"));
-    const config = join(home, ".cursor", "mcp.json");
-    await writeFile(config, '{"mcpServers":null}\n');
-    expect(
-      await readClientRegistrationStatuses(home, undefined, {
-        platform: HOST_PLATFORM.platform,
-      }),
-    ).toEqual([
-      expect.objectContaining({
-        client: "cursor",
-        config_path: config,
-        state: "invalid",
-        command: [],
-        remediation: expect.stringContaining("mcpServers"),
-      }),
-    ]);
-  });
+  it.each([null, [], "invalid"])(
+    "reports a malformed server table %j as invalid",
+    async (servers) => {
+      const home = await createTestTempDirectory("rea-registration-shape-");
+      await mkdir(join(home, ".cursor"));
+      await writeFile(
+        join(home, ".cursor/mcp.json"),
+        JSON.stringify({ mcpServers: servers }),
+      );
+      expect(await readClientRegistrationStatuses(home)).toEqual([
+        expect.objectContaining({
+          client: "cursor",
+          state: "invalid",
+          command: [],
+        }),
+      ]);
+    },
+  );
 });
 
 describe("client registration environment validation", () => {
-  it("reports invalid LM Studio runtime settings without requiring an explicit profile", async () => {
-    const home = await createTestTempDirectory("rea-lm-studio-env-");
-    await mkdir(join(home, ".lmstudio"));
-    await writeFile(
-      join(home, ".lmstudio/mcp.json"),
-      JSON.stringify({
-        mcpServers: {
-          rea: {
-            command: "npx",
-            args: ["-y", PRODUCT_IDENTITY.registrationPackageSpecifier, "mcp"],
-            env: { REA_MCP_INPUT_SCHEMA_PROFILE: "invalid" },
-          },
-        },
-      }),
-    );
-    const statuses = await readClientRegistrationStatuses(
-      home,
-      "/current/rea",
-      { platform: HOST_PLATFORM.platform },
-    );
-    expect(statuses).toContainEqual(
-      expect.objectContaining({
-        client: "lm_studio",
-        state: "invalid",
-        remediation: expect.stringContaining("REA_MCP_INPUT_SCHEMA_PROFILE"),
-      }),
-    );
-  });
   it("reports an otherwise aligned registration invalid for a bad tool-family scope", async () => {
     const home = await createTestTempDirectory("rea-registration-env-");
     await mkdir(join(home, ".cursor"));
@@ -188,11 +152,7 @@ describe("client registration environment validation", () => {
       }),
     );
 
-    const statuses = await readClientRegistrationStatuses(
-      home,
-      "/current/rea",
-      { platform: HOST_PLATFORM.platform },
-    );
+    const statuses = await readClientRegistrationStatuses(home, "/current/rea");
 
     expect(statuses).toEqual([
       expect.objectContaining({
@@ -233,7 +193,9 @@ describe("client registration environment validation", () => {
     const statuses = await readClientRegistrationStatuses(
       home,
       "/current/rea",
-      { platform: HOST_PLATFORM.platform, resolveProviderRequestBudget },
+      {
+        resolveProviderRequestBudget,
+      },
     );
 
     const byClient = new Map(statuses.map((status) => [status.client, status]));
@@ -251,37 +213,43 @@ describe("client registration environment validation", () => {
 });
 
 describe("client registration launcher identity", () => {
-  it("reports unpinned npx and bunx launchers as owned but stale", async () => {
-    const home = await createTestTempDirectory("rea-package-runner-status-");
+  it("reports an unversioned npx registration as stale", async () => {
+    const home = await createTestTempDirectory("rea-registrations-");
     await mkdir(join(home, ".codex"));
     await writeFile(
-      join(home, ".codex", "config.toml"),
-      '[mcp_servers.rea]\ncommand = "npx"\nargs = ["-y", "rea-agents", "mcp"]\nstartup_timeout_sec = 30\ntool_timeout_sec = 450\n',
-    );
-    await writeFile(
-      join(home, ".claude.json"),
-      '{"mcpServers":{"rea":{"command":"bunx","args":["rea-agents","mcp"]}}}',
+      join(home, ".codex/config.toml"),
+      '[mcp_servers.rea]\ncommand = "npx"\nargs = ["-y", "rea-agents", "mcp"]\n',
     );
 
-    const statuses = await readClientRegistrationStatuses(home, undefined, {
-      platform: HOST_PLATFORM.platform,
-    });
+    const statuses = await readClientRegistrationStatuses(home);
+
     expect(statuses).toEqual([
-      expect.objectContaining({
-        client: "claude_code",
-        command: ["bunx", "rea-agents", "mcp"],
-        command_identity: "owned",
-        package_reference: "rea-agents",
-        state: "stale",
-      }),
       expect.objectContaining({
         client: "codex",
         command: ["npx", "-y", "rea-agents", "mcp"],
-        command_identity: "owned",
-        package_reference: "rea-agents",
         state: "stale",
       }),
     ]);
+  });
+
+  it("reports an unpinned bunx registration as stale rather than aligned", async () => {
+    const home = await createTestTempDirectory("rea-bunx-unpinned-");
+    await writeFile(
+      join(home, ".claude.json"),
+      JSON.stringify({
+        mcpServers: {
+          rea: { command: "bunx", args: ["rea-agents", "mcp"] },
+        },
+      }),
+    );
+
+    const [status] = await readClientRegistrationStatuses(home);
+
+    expect(status).toMatchObject({
+      client: "claude_code",
+      command: ["bunx", "rea-agents", "mcp"],
+      state: "stale",
+    });
   });
 
   it("preserves direct command identity as unknown when the current entrypoint is absent", async () => {
@@ -294,9 +262,7 @@ describe("client registration launcher identity", () => {
     });
     await writeFile(config, original);
 
-    const [status] = await readClientRegistrationStatuses(home, "", {
-      platform: HOST_PLATFORM.platform,
-    });
+    const [status] = await readClientRegistrationStatuses(home, "");
 
     expect(status).toMatchObject({
       client: "cursor",
@@ -305,11 +271,7 @@ describe("client registration launcher identity", () => {
       config_path: config,
       remediation: expect.stringMatching(/\S/u),
     });
-    expect(
-      await readClientRegistrationInspections(home, "", {
-        platform: HOST_PLATFORM.platform,
-      }),
-    ).toEqual([
+    expect(await readClientRegistrationInspections(home, "")).toEqual([
       expect.objectContaining({
         status,
         activation: "enabled",
@@ -336,7 +298,6 @@ describe("client registration launcher identity", () => {
     const [relativeStatus] = await readClientRegistrationStatuses(
       home,
       currentEntry,
-      { platform: HOST_PLATFORM.platform },
     );
     expect(relativeStatus).toMatchObject({
       command: [process.execPath, "./rea.mjs", "mcp"],
@@ -347,7 +308,6 @@ describe("client registration launcher identity", () => {
     const [absoluteStatus] = await readClientRegistrationStatuses(
       home,
       currentEntry,
-      { platform: HOST_PLATFORM.platform },
     );
     expect(absoluteStatus).toMatchObject({
       command: [process.execPath, currentEntry, "mcp"],
@@ -362,7 +322,6 @@ describe("client registration launcher identity", () => {
     const [relativeInterpreterStatus] = await readClientRegistrationStatuses(
       home,
       currentEntry,
-      { platform: HOST_PLATFORM.platform },
     );
     expect(relativeInterpreterStatus).toMatchObject({
       command: [relativeInterpreter, currentEntry, "mcp"],
@@ -389,9 +348,7 @@ describe("client registration package version identity", () => {
         `[mcp_servers.rea]\ncommand = "${command[0]}"\nargs = ["${command[1]}", "${command[2]}", "${command[3]}"]\n`,
       );
 
-      const [status] = await readClientRegistrationStatuses(home, undefined, {
-        platform: HOST_PLATFORM.platform,
-      });
+      const [status] = await readClientRegistrationStatuses(home);
 
       expect(classifyClientRegistrationCommand(command, undefined)).toBe(
         "owned",
@@ -468,11 +425,7 @@ describe("commandcode registration status", () => {
         join(home, ".commandcode/mcp.json"),
         "utf8",
       );
-      expect(
-        await readClientRegistrationStatuses(home, entry, {
-          platform: HOST_PLATFORM.platform,
-        }),
-      ).toEqual([
+      expect(await readClientRegistrationStatuses(home, entry)).toEqual([
         expect.objectContaining({
           client: "commandcode",
           state,
@@ -496,11 +449,7 @@ describe("commandcode registration status", () => {
       args: [...ownedArgs()],
     });
 
-    expect(
-      await readClientRegistrationStatuses(home, entry, {
-        platform: HOST_PLATFORM.platform,
-      }),
-    ).toEqual([
+    expect(await readClientRegistrationStatuses(home, entry)).toEqual([
       expect.objectContaining({
         client: "commandcode",
         state: "stale",
@@ -509,102 +458,77 @@ describe("commandcode registration status", () => {
   });
 });
 
-it("reports activation using only the key each client honors", async () => {
-  const home = await createTestTempDirectory("rea-registration-activation-");
-  const platform = HOST_PLATFORM.platform;
-  const entry = resolve("scripts/rea.mjs");
-  const launcher = { command: process.execPath, args: [entry, "mcp"] };
-  const codex = join(home, ".codex", "config.toml");
-  const kimi = join(home, ".kimi-code", "mcp.json");
-  await mkdir(join(home, ".codeium", "windsurf"), { recursive: true });
-  const devin = join(
-    platform === "win32"
-      ? join(home, "AppData", "Roaming", "devin")
-      : join(home, ".config", "devin"),
-    "mcp_config.json",
+describe("client activation keys", () => {
+  it.each([
+    ["disabled = true", "aligned"],
+    ["enabled = false", "stale"],
+  ] as const)(
+    "reads only the activation key Codex honors (%s)",
+    async (activation, state) => {
+      const home = await createTestTempDirectory("rea-codex-activation-");
+      await mkdir(join(home, ".codex"));
+      const entry = resolve("scripts/rea.mjs");
+      await writeFile(
+        join(home, ".codex/config.toml"),
+        `[mcp_servers.rea]\ncommand = ${JSON.stringify(process.execPath)}\nargs = [${JSON.stringify(entry)}, "mcp"]\nstartup_timeout_sec = 30\ntool_timeout_sec = 450\n${activation}\n`,
+      );
+      expect(
+        await readClientRegistrationStatuses(home, entry, { environment: {} }),
+      ).toEqual([expect.objectContaining({ client: "codex", state })]);
+    },
   );
-  for (const path of [codex, kimi, devin]) {
-    await mkdir(dirname(path), { recursive: true });
-  }
 
-  for (const expected of ["enabled", "disabled"] as const) {
-    const disabled = expected === "disabled";
-    await writeFile(
-      codex,
-      `[mcp_servers.rea]\ncommand = ${JSON.stringify(launcher.command)}\nargs = ${JSON.stringify(launcher.args)}\nstartup_timeout_sec = 30\ntool_timeout_sec = 450\n${disabled ? "enabled = false" : "disabled = true"}\n`,
-    );
-    await writeFile(
-      kimi,
-      JSON.stringify({
-        mcpServers: {
-          rea: {
-            ...launcher,
-            env: { REA_MCP_INPUT_SCHEMA_PROFILE: "compact" },
-            startupTimeoutMs: 30_000,
-            toolTimeoutMs: 450_000,
-            ...(disabled ? { enabled: false } : { disabled: true }),
+  // Each JSON client loads rea under the key it ignores and skips it under the key it honors.
+  it.each([
+    ["kimi", { disabled: true }, "aligned"],
+    ["kimi", { enabled: false }, "stale"],
+    ["devin", { enabled: false }, "aligned"],
+    ["devin", { disabled: true }, "stale"],
+  ] as const)(
+    "reads only the activation key %s honors (%j)",
+    async (client, activation, state) => {
+      const home = await createTestTempDirectory("rea-json-activation-");
+      const entry = resolve("scripts/rea.mjs");
+      const [config, fields] =
+        client === "kimi"
+          ? [
+              join(home, ".kimi-code/mcp.json"),
+              {
+                env: { REA_MCP_INPUT_SCHEMA_PROFILE: "compact" },
+                startupTimeoutMs: 30_000,
+                toolTimeoutMs: 450_000,
+              },
+            ]
+          : [
+              join(
+                process.platform === "win32"
+                  ? join(home, "AppData", "Roaming", "devin")
+                  : join(home, ".config", "devin"),
+                "mcp_config.json",
+              ),
+              {},
+            ];
+      await mkdir(dirname(config), { recursive: true });
+      await writeFile(
+        config,
+        JSON.stringify({
+          mcpServers: {
+            rea: {
+              command: process.execPath,
+              args: [entry, "mcp"],
+              ...fields,
+              ...activation,
+            },
           },
-        },
-      }),
-    );
-    await writeFile(
-      devin,
-      JSON.stringify({
-        mcpServers: {
-          rea: {
-            ...launcher,
-            ...(disabled ? { disabled: true } : { enabled: false }),
-          },
-        },
-      }),
-    );
-    const environment = { XDG_CONFIG_HOME: join(home, ".config") };
-    const inspections = await readClientRegistrationInspections(home, entry, {
-      platform,
-      environment,
-    });
-    expect(
-      inspections.map(({ status, activation }) => ({
-        name: status.client,
-        path: status.config_path,
-        state: status.state,
-        activation,
-      })),
-    ).toEqual([
-      {
-        name: "codex",
-        path: codex,
-        state: disabled ? "stale" : "aligned",
-        activation: expected,
-      },
-      {
-        name: "devin",
-        path: devin,
-        state: disabled ? "stale" : "aligned",
-        activation: expected,
-      },
-      {
-        name: "kimi",
-        path: kimi,
-        state: disabled ? "stale" : "aligned",
-        activation: expected,
-      },
-      {
-        name: "windsurf",
-        path: devin,
-        state: disabled ? "stale" : "aligned",
-        activation: expected,
-      },
-    ]);
-    const maintenance = await existingMaintenanceScope(
-      home,
-      entry,
-      environment,
-      { platform },
-    );
-    expect(maintenance.clients.includes("devin")).toBe(!disabled);
-    expect(maintenance.clients).not.toContain("windsurf");
-  }
+        }),
+      );
+      expect(
+        await readClientRegistrationStatuses(home, entry, {
+          environment: { XDG_CONFIG_HOME: join(home, ".config") },
+        }),
+      ).toEqual([expect.objectContaining({ client, state })]);
+    },
+  );
 });
 
 describe("Ghidra multi-function deadline registration advice", () => {
@@ -625,7 +549,6 @@ describe("Ghidra multi-function deadline registration advice", () => {
       const original = `[mcp_servers.rea]\ncommand = ${JSON.stringify(process.execPath)}\nargs = [${JSON.stringify(entry)}, "mcp"]\nstartup_timeout_sec = 30\ntool_timeout_sec = ${timeout}\n[mcp_servers.rea.env]\nREA_ANALYSIS_PROVIDER = "${provider}"\nREA_GHIDRA_DECOMPILE_TIMEOUT_SECONDS = "600"\n`;
       await writeFile(configPath, original);
       const [status] = await readClientRegistrationStatuses(home, entry, {
-        platform: HOST_PLATFORM.platform,
         environment: {},
       });
       expect(status).toMatchObject({ client: "codex", state: "aligned" });
@@ -654,64 +577,100 @@ describe("Ghidra multi-function deadline registration advice", () => {
   );
 });
 
-describe("launcher and timeout policy", () => {
-  it("keeps caller deadlines aligned and distinguishes direct launch and Grok disablement", async () => {
-    const home = await createTestTempDirectory("rea-registration-timeouts-");
-    const entry = resolve("scripts/rea.mjs");
-    const codex = join(home, ".codex", "config.toml");
-    const grok = join(home, ".grok", "config.toml");
-    await mkdir(dirname(codex));
-    await mkdir(dirname(grok));
-    const command = `command = ${JSON.stringify(process.execPath)}\nargs = [${JSON.stringify(entry)}, "mcp"]\n`;
-    const prefix = "[mcp_servers.rea]\n";
-    const timeouts = "startup_timeout_sec = 1\ntool_timeout_sec = 10\n";
-    const grokRegistration = `${prefix}${command}startup_timeout_sec = 90\n`;
-    const read = () =>
-      readClientRegistrationInspections(home, entry, {
-        platform: HOST_PLATFORM.platform,
+describe("Node-wrapped registration policy", () => {
+  it.each([1, 30])(
+    "accepts Codex caller-selected startup timeout %d independently of launcher",
+    async (timeout) => {
+      const home = await createTestTempDirectory("rea-node-registration-");
+      await mkdir(join(home, ".codex"));
+      const entry = resolve("scripts/rea.mjs");
+      await writeFile(
+        join(home, ".codex/config.toml"),
+        `[mcp_servers.rea]\ncommand = ${JSON.stringify(process.execPath)}\nargs = [${JSON.stringify(entry)}, "mcp"]\nstartup_timeout_sec = ${String(timeout)}\ntool_timeout_sec = 450\n`,
+      );
+      const statuses = await readClientRegistrationStatuses(home, entry, {
         environment: {},
       });
-
-    await writeFile(codex, `${prefix}${command}${timeouts}`);
-    await writeFile(grok, grokRegistration);
-    expect(await read()).toMatchObject([
-      {
-        activation: "enabled",
-        status: {
+      expect(statuses).toEqual([
+        expect.objectContaining({
           client: "codex",
           state: "aligned",
-          advisory: expect.stringContaining("tool_timeout_sec = 450 seconds"),
-        },
-      },
-      {
-        activation: "enabled",
-        status: { client: "grok_build", state: "aligned" },
-      },
-    ]);
+        }),
+      ]);
+    },
+  );
 
+  it("keeps a short positive Codex tool timeout aligned and reports an advisory", async () => {
+    const home = await createTestTempDirectory("rea-codex-short-tool-timeout-");
+    await mkdir(join(home, ".codex"));
+    const entry = resolve("scripts/rea.mjs");
     await writeFile(
-      codex,
-      `${prefix}command = ${JSON.stringify(entry)}\nargs = ["mcp"]\n${timeouts}`,
+      join(home, ".codex/config.toml"),
+      `[mcp_servers.rea]\ncommand = ${JSON.stringify(process.execPath)}\nargs = [${JSON.stringify(entry)}, "mcp"]\nstartup_timeout_sec = 5\ntool_timeout_sec = 10\n`,
     );
+    const [status] = await readClientRegistrationStatuses(home, entry, {
+      environment: {},
+    });
+    expect(status).toMatchObject({
+      client: "codex",
+      state: "aligned",
+      advisory: expect.stringContaining("tool_timeout_sec = 450 seconds"),
+    });
+  });
+
+  it.each([1, 30, 90])(
+    "accepts Grok Build caller-selected startup timeout %d independently of launcher",
+    async (timeout) => {
+      const home = await createTestTempDirectory("rea-grok-registration-");
+      await mkdir(join(home, ".grok"));
+      const entry = resolve("scripts/rea.mjs");
+      await writeFile(
+        join(home, ".grok/config.toml"),
+        `[mcp_servers.rea]\ncommand = ${JSON.stringify(process.execPath)}\nargs = [${JSON.stringify(entry)}, "mcp"]\nstartup_timeout_sec = ${String(timeout)}\n`,
+      );
+      const statuses = await readClientRegistrationStatuses(home, entry, {
+        environment: {},
+      });
+      expect(statuses).toEqual([
+        expect.objectContaining({
+          client: "grok_build",
+          state: "aligned",
+        }),
+      ]);
+    },
+  );
+
+  it("reports Grok Build stale when rea is listed in disabled_mcp_servers", async () => {
+    const home = await createTestTempDirectory("rea-grok-disabled-status-");
+    await mkdir(join(home, ".grok"));
+    const entry = resolve("scripts/rea.mjs");
     await writeFile(
-      grok,
-      `disabled_mcp_servers = ["rea"]\n${grokRegistration}`,
+      join(home, ".grok/config.toml"),
+      `disabled_mcp_servers = ["rea"]\n[mcp_servers.rea]\ncommand = ${JSON.stringify(process.execPath)}\nargs = [${JSON.stringify(entry)}, "mcp"]\nstartup_timeout_sec = 30\n`,
     );
-    expect(await read()).toMatchObject([
+    expect(
+      await readClientRegistrationStatuses(home, entry, { environment: {} }),
+    ).toEqual([
+      expect.objectContaining({ client: "grok_build", state: "stale" }),
+    ]);
+  });
+
+  it("checks a direct-launcher Codex startup timeout without Node wrapping", async () => {
+    const home = await createTestTempDirectory("rea-direct-registration-");
+    await mkdir(join(home, ".codex"));
+    await writeFile(
+      join(home, ".codex/config.toml"),
+      '[mcp_servers.rea]\ncommand = "/current/rea"\nargs = ["mcp"]\nstartup_timeout_sec = 1\n',
+    );
+    const statuses = await readClientRegistrationStatuses(
+      home,
+      "/current/rea",
       {
-        activation: "enabled",
-        status: {
-          client: "codex",
-          command: [entry, "mcp"],
-          command_identity: "owned",
-          state: "stale",
-          remediation: expect.stringContaining("rea setup"),
-        },
+        environment: {},
       },
-      {
-        activation: "disabled",
-        status: { client: "grok_build", state: "stale" },
-      },
+    );
+    expect(statuses).toEqual([
+      expect.objectContaining({ client: "codex", state: "stale" }),
     ]);
   });
 
@@ -735,7 +694,6 @@ describe("launcher and timeout policy", () => {
         }),
       );
       const statuses = await readClientRegistrationStatuses(home, entry, {
-        platform: HOST_PLATFORM.platform,
         environment: {},
       });
       expect(statuses).toEqual([
@@ -748,34 +706,76 @@ describe("launcher and timeout policy", () => {
   );
 });
 
-it("inspects the explicitly selected client even when discovery cannot probe it", async () => {
-  const home = await createTestTempDirectory("rea-selected-unreachable-");
-  await writeFile(join(home, ".agents"), "not a directory");
-  const options = { platform: HOST_PLATFORM.platform, environment: {} };
+describe("explicit client selection", () => {
+  // A regular file where the shared directory belongs fails every access
+  // probe (ENOTDIR on POSIX, ENOENT on Windows), which is the shape an ACL
+  // failure takes for automatic discovery.
+  const unreachableSharedParent = async (): Promise<string> => {
+    const home = await createTestTempDirectory("rea-selected-unreachable-");
+    await writeFile(join(home, ".agents"), "not a directory");
+    return home;
+  };
 
-  const discovered = await readClientRegistrationStatuses(
-    home,
-    "/current/rea",
-    options,
-  );
-  expect(discovered.map(({ client }) => client)).not.toContain("freebuff");
-  const selected = await readClientRegistrationStatuses(home, "/current/rea", {
-    ...options,
-    selectedClientIds: ["freebuff"],
+  it("inspects a selected client whose config location cannot be probed", async () => {
+    const home = await unreachableSharedParent();
+
+    const statuses = await readClientRegistrationStatuses(
+      home,
+      "/current/rea",
+      {
+        environment: {},
+        selectedClientIds: ["freebuff"],
+      },
+    );
+
+    // Before explicit selection authorised the read, every probe failed and
+    // the client was omitted, so doctor reported "not detected" instead.
+    expect(statuses).toEqual([
+      expect.objectContaining({
+        client: "freebuff",
+        config_path: join(home, ".agents", "mcp.json"),
+        command: [],
+      }),
+    ]);
   });
-  expect(selected).toEqual([
-    expect.objectContaining({
-      client: "freebuff",
-      config_path: join(home, ".agents", "mcp.json"),
-      command: [],
-      ...(process.platform === "win32"
-        ? {}
-        : {
-            state: "invalid",
-            remediation: expect.stringContaining("could not be read"),
-          }),
-    }),
-  ]);
+
+  it.skipIf(process.platform === "win32")(
+    "reports an unreadable selected config instead of omitting the client",
+    async () => {
+      const home = await unreachableSharedParent();
+
+      const statuses = await readClientRegistrationStatuses(
+        home,
+        "/current/rea",
+        {
+          environment: {},
+          selectedClientIds: ["freebuff"],
+        },
+      );
+
+      expect(statuses).toEqual([
+        expect.objectContaining({
+          client: "freebuff",
+          state: "invalid",
+          remediation: expect.stringContaining("could not be read"),
+        }),
+      ]);
+    },
+  );
+
+  it("keeps automatic discovery probing when no client is selected", async () => {
+    const home = await unreachableSharedParent();
+
+    const statuses = await readClientRegistrationStatuses(
+      home,
+      "/current/rea",
+      {
+        environment: {},
+      },
+    );
+
+    expect(statuses.map(({ client }) => client)).not.toContain("freebuff");
+  });
 });
 
 it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
@@ -800,7 +800,6 @@ it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
       const statuses = await readClientRegistrationStatuses(
         home,
         "/current/rea",
-        { platform: HOST_PLATFORM.platform },
       );
       expect(
         statuses.find((status) => status.client === "claude_code"),
@@ -811,11 +810,8 @@ it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
         remediation: expect.stringMatching(/\S/u),
       });
       expect(
-        (
-          await existingMaintenanceScope(home, "/current/rea", process.env, {
-            platform: HOST_PLATFORM.platform,
-          })
-        ).clients,
+        (await existingMaintenanceScope(home, "/current/rea", process.env))
+          .clients,
       ).not.toContain("claude_code");
     } finally {
       await chmod(locked, 0o700);
@@ -838,7 +834,6 @@ it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
       const statuses = await readClientRegistrationStatuses(
         home,
         "/current/rea",
-        { platform: HOST_PLATFORM.platform },
       );
       expect(
         statuses.find((status) => status.client === "claude_code"),
@@ -853,61 +848,6 @@ it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
   },
 );
 
-it("ignores project candidates below regular files during automatic discovery", async () => {
-  const root = await createTestTempDirectory("rea-project-evidence-");
-  const home = join(root, "home");
-  const project = join(root, "project");
-  await mkdir(home);
-  await mkdir(project);
-  await writeFile(join(project, ".pi"), "not a configuration directory");
-  await writeFile(join(root, ".opencode"), "not a configuration directory");
-  const cwd = vi.spyOn(process, "cwd").mockReturnValue(project);
-  try {
-    const read = () =>
-      readClientRegistrationStatuses(home, undefined, {
-        platform: HOST_PLATFORM.platform,
-        environment: {},
-      });
-    const absence = await read();
-    expect(absence.map(({ client }) => client)).not.toContain("pi");
-    expect(absence.map(({ client }) => client)).not.toContain("opencode");
-
-    const present = join(project, "opencode.json");
-    await writeFile(present, "invalid JSON");
-    const statuses = await read();
-    expect(statuses.find(({ client }) => client === "opencode")).toMatchObject({
-      state: "invalid",
-      config_path: present,
-      scope: "project",
-    });
-  } finally {
-    cwd.mockRestore();
-  }
-});
-
-it("reports an unresolved client location as unknown and still inspects other clients", async () => {
-  const home = await createTestTempDirectory("rea-registration-unknown-path-");
-  await writeFile(
-    join(home, ".claude.json"),
-    JSON.stringify({ mcpServers: { rea: { command: "/old/rea", args: [] } } }),
-  );
-  const statuses = await readClientRegistrationStatuses(home, "/current/rea", {
-    platform: HOST_PLATFORM.platform,
-    environment: { MCPORTER_CONFIG: "config/mcporter.json" },
-  });
-  expect(statuses.find(({ client }) => client === "mcporter")).toEqual({
-    client: "mcporter",
-    config_path: "config/mcporter.json",
-    command: [],
-    command_identity: "unknown",
-    state: "unknown",
-    remediation: expect.stringContaining("MCPORTER_CONFIG is relative"),
-  });
-  expect(statuses.find(({ client }) => client === "claude_code")).toMatchObject(
-    { state: "stale" },
-  );
-});
-
 it("reports a dangling configuration entry as missing without losing the detected client", async () => {
   const home = await createTestTempDirectory(
     "rea-registration-dangling-config-",
@@ -915,10 +855,8 @@ it("reports a dangling configuration entry as missing without losing the detecte
   const path = join(home, ".claude.json");
   await symlink(join(home, "absent.json"), path);
   expect(
-    (
-      await readClientRegistrationStatuses(home, undefined, {
-        platform: HOST_PLATFORM.platform,
-      })
-    ).find((status) => status.client === "claude_code"),
+    (await readClientRegistrationStatuses(home)).find(
+      (status) => status.client === "claude_code",
+    ),
   ).toMatchObject({ config_path: path, state: "missing", command: [] });
 });

@@ -1,5 +1,3 @@
-import { unknownTarget } from "../../../src/domain/targetIdentity.js";
-import { canonicalOutputSchema } from "../../fixtures/canonicalOutputSchema.js";
 import { Ajv2020 } from "ajv/dist/2020.js";
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import {
@@ -10,24 +8,20 @@ import {
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
 
-import { createAnalysisExecution } from "../../../src/ports/AnalysisProvider.js";
-import { MCP_TRANSPORT_EVIDENCE_SUMMARY } from "../../../src/domain/analysisErrorPresentation.js";
+import { createAnalysisExecution } from "../../../src/application/AnalysisProvider.js";
 import { toolContract } from "../../../src/contracts/toolContracts.js";
 import {
   createEvidence,
   parseEvidence,
   type Evidence,
 } from "../../../src/domain/evidence.js";
-import { analysisErrorProjectionSchema } from "../../../src/domain/analysisErrorProjectionSchema.js";
 import {
   jsonObjectSchema,
   type JsonValue,
 } from "../../../src/domain/jsonValue.js";
 import { ok } from "../../../src/domain/result.js";
 import { silentLogger } from "../../../src/logger.js";
-import { registerServiceTools } from "../../../src/server/serviceToolBindings.js";
-import { OFFICIAL_TOOL_CONTRACTS } from "../../../src/contracts/officialToolContracts.js";
-import type { WithAdmittedAnalysis } from "../../../src/server/analysisAdmission.js";
+import { registerOfficialTools } from "../../../src/server/registerOfficialTools.js";
 import { createToolResultDelivery } from "../../../src/server/toolResult.js";
 import { mcpResponseOverflowProjection } from "../../../src/server/ToolResultDelivery.js";
 import {
@@ -42,7 +36,6 @@ import {
 } from "../../../src/server/toolResultEncoding.js";
 import { EvidenceMcpServer } from "../../../src/server/EvidenceMcpServer.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
-import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
 
 const delivery = createToolResultDelivery(STDIO_DEFAULT_MAX_BUFFER_SIZE);
 
@@ -66,33 +59,21 @@ const callPseudoCode = async (
     recordEvidence,
     delivery,
   );
-  const withAdmittedAnalysis: WithAdmittedAnalysis = async (
-    _operationName,
-    _signal,
-    operation,
-  ) =>
-    ok(
-      await operation({
-        execute: () =>
-          Promise.resolve(
-            ok(createAnalysisExecution(payload, provider, { rawResult })),
-          ),
-      }),
-    );
-  registerServiceTools(
-    server,
-    {
-      providerOperations: {
-        contracts: OFFICIAL_TOOL_CONTRACTS,
-        activeTarget: undefined,
-      },
-    },
-    { logger: silentLogger, recordEvidence, withAdmittedAnalysis },
-  );
-  const client = new Client(
-    { name: "complete-evidence-client", version: "1" },
-    { jsonSchemaValidator: createMcpSchemaValidation() },
-  );
+  registerOfficialTools(server, {
+    logger: silentLogger,
+    activeTarget: undefined,
+    recordEvidence,
+    withAdmittedAnalysis: async (_operationName, _signal, operation) =>
+      ok(
+        await operation({
+          execute: () =>
+            Promise.resolve(
+              ok(createAnalysisExecution(payload, provider, { rawResult })),
+            ),
+        }),
+      ),
+  });
+  const client = new Client({ name: "complete-evidence-client", version: "1" });
   const [clientTransport, serverTransport] =
     InMemoryTransport.createLinkedPair();
   const send = serverTransport.send.bind(serverTransport);
@@ -108,19 +89,17 @@ const callPseudoCode = async (
     const advertised = (await client.listTools()).tools.find(
       ({ name }) => name === "procedure_pseudo_code",
     );
-    if (advertised === undefined)
+    if (advertised?.outputSchema === undefined)
       throw new Error("Missing named procedure_pseudo_code output schema");
     const result = await client.callTool({
       name: "procedure_pseudo_code",
-      arguments: { detail: "complete", procedure: "main" },
+      arguments: { procedure: "main" },
     });
     return {
       result,
       responseWire,
       records,
-      outputSchema: jsonObjectSchema.parse(
-        canonicalOutputSchema(advertised.name),
-      ),
+      outputSchema: jsonObjectSchema.parse(advertised.outputSchema),
     };
   } finally {
     await Promise.all([client.close(), server.close()]);
@@ -188,7 +167,7 @@ describe("MCP response budget recovery", () => {
     );
   });
 
-  it("offers metadata pagination and export when the evidence summary exceeds the budget", () => {
+  it("keeps export advice when the evidence summary itself exceeds the budget", () => {
     const tight = createToolResultDelivery(2048);
     const delivered = tight.toCallToolResult(
       ok({
@@ -197,15 +176,12 @@ describe("MCP response budget recovery", () => {
       }),
       toolContract("get_evidence_bundle"),
     );
-    expect(delivered.isError).toBe(true);
-    const { error } = z
-      .object({ error: analysisErrorProjectionSchema })
-      .parse(delivered.structuredContent);
-    const action = error.remediation.action;
-    expect(error.details).toMatchObject({
-      reported_limits: { next_operation: "get_evidence_bundle" },
-    });
-    expect(action).toContain(MCP_TRANSPORT_EVIDENCE_SUMMARY);
+    const action = z
+      .object({
+        error: z.object({ remediation: z.object({ action: z.string() }) }),
+      })
+      .parse(delivered.structuredContent).error.remediation.action;
+    expect(action).not.toContain("get_evidence_bundle and detail: summary");
     expect(action).toContain("export_evidence_bundle");
     expect(action).toContain("caller-selected path");
     expect(action).toContain("or use complete CLI JSON output");
@@ -213,16 +189,11 @@ describe("MCP response budget recovery", () => {
 });
 
 describe("large complete Evidence MCP delivery", () => {
-  it("delivers two MiB of pseudocode and distinct raw observations with exact wire accounting", async () => {
-    const escaped = 'quote" slash\\ control\u0000 newline\n unicode☃';
-    const payload = "x".repeat(2 * 1024 * 1024) + escaped;
-    const raw = {
-      source: "y".repeat(2 * 1024 * 1024) + escaped,
-      decoder: "fixture-native-wire",
-    };
+  it("delivers a two MiB provider result with raw observations and one normalized payload", async () => {
+    const payload = "x".repeat(2 * 1024 * 1024);
     const { result, responseWire, outputSchema } = await callPseudoCode(
       payload,
-      raw,
+      payload,
       false,
     );
     expect(result.isError).not.toBe(true);
@@ -230,7 +201,7 @@ describe("large complete Evidence MCP delivery", () => {
       result.structuredContent,
     );
     expect(evidence.normalized_result).toBe(payload);
-    expect(evidence.raw_result).toEqual(raw);
+    expect(evidence.raw_result).toBe(payload);
     expect(parseEvidence(evidence)).toEqual(evidence);
     expect(evidence).not.toHaveProperty("result");
     expect(evidence).not.toHaveProperty("evidence");
@@ -253,6 +224,26 @@ describe("large complete Evidence MCP delivery", () => {
         evidence,
       }),
     ).toBe(false);
+  });
+
+  it("accounts for JSON escaping and preserves distinct raw and normalized observations", async () => {
+    const payload = 'quote" slash\\ control\u0000 newline\n unicode☃'.repeat(
+      8192,
+    );
+    const raw = { source: payload, decoder: "fixture-native-wire" };
+    const { result, responseWire } = await callPseudoCode(payload, raw, true);
+    expect(result.isError).not.toBe(true);
+    const evidence = toolContract("procedure_pseudo_code").outputSchema.parse(
+      result.structuredContent,
+    );
+    expect(evidence.normalized_result).toBe(payload);
+    expect(evidence.raw_result).toEqual(raw);
+    expect(result.content).toEqual([
+      { type: "text", text: JSON.stringify(evidence) },
+    ]);
+    expect(Buffer.byteLength(responseWire)).toBeLessThan(
+      STDIO_DEFAULT_MAX_BUFFER_SIZE,
+    );
     // Pseudocode is target content, so the delivered result carries the
     // untrusted provenance marker that the encoder must account for.
     expect(result._meta).toEqual({
@@ -264,14 +255,13 @@ describe("large complete Evidence MCP delivery", () => {
       "structured-and-text",
       toolContract("procedure_pseudo_code").returnsTargetContent,
     );
+    expect(encoded.ok).toBe(true);
     if (!encoded.ok)
       throw new Error("Expected complete escaped result delivery");
     expect(encoded.bytes).toBe(Buffer.byteLength(JSON.stringify(result)));
     expect(JSON.parse(responseWire).result.structuredContent).toEqual(evidence);
   });
-});
 
-describe("oversized Evidence MCP retention", () => {
   it("reports a true escaped-wire overrun and keeps acknowledged evidence recoverable", async () => {
     // Control characters expand once in structured JSON and again in the text mirror.
     const payload = "\u0000".repeat(
@@ -283,9 +273,6 @@ describe("oversized Evidence MCP retention", () => {
       true,
     );
     expect(result.isError).toBe(true);
-    expect(result._meta).toEqual({
-      provenance: { untrusted_content: true, source: "analysis_target" },
-    });
     const limits = z
       .object({
         error: z.object({
@@ -313,7 +300,7 @@ describe("oversized Evidence MCP retention", () => {
   });
 
   it("does not claim retention without a recording acknowledgment", () => {
-    const evidence = createEvidence(unknownTarget("not-observed"), provider, {
+    const evidence = createEvidence(undefined, provider, {
       operation: "procedure_pseudo_code",
       parameters: {},
       result: "x".repeat(Math.ceil(STDIO_DEFAULT_MAX_BUFFER_SIZE / 2)),
@@ -349,7 +336,6 @@ describe("oversized Evidence MCP retention", () => {
     expect(limits.details.reported_limits).not.toHaveProperty(
       "evidence_reference",
     );
-    expect(limits.details.reported_limits).not.toHaveProperty("next_operation");
     expect(limits.details.reported_limits).toHaveProperty(
       "evidence_id",
       evidence.evidence_id,

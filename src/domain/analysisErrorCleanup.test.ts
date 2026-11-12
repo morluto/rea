@@ -1,4 +1,3 @@
-import { unknownTarget } from "./targetIdentity.js";
 import { expect, it } from "vitest";
 import {
   AnalysisCancelledError,
@@ -8,12 +7,7 @@ import {
   AnalysisResourceConstraintError,
   AnalysisTimeoutError,
 } from "./analysisErrorCore.js";
-import {
-  analysisErrorWithCleanupFailure,
-  providerCleanupErrorFromFailures,
-  withInheritedCleanupOwnership,
-  withSecondaryCleanupFailure,
-} from "./analysisErrorCleanup.js";
+import { analysisErrorWithCleanupFailure } from "./analysisErrorCleanup.js";
 import {
   projectAnalysisError,
   projectAnalysisErrorWithoutCapturedOutput,
@@ -26,7 +20,6 @@ import {
 import { ProviderCleanupError } from "./providerCleanupError.js";
 import { createEvidence } from "./evidence.js";
 import { ArtifactOperationError } from "./artifactOperationError.js";
-import { releaseOwnedCleanup } from "../../tests/support/cleanupRelease.js";
 
 it.each([false, true])(
   "keeps each owner's capture without text-based deduplication (matching: %s)",
@@ -92,54 +85,14 @@ it("keeps dependency-owned resources empty after the final owner releases", () =
   expect(new Set(composed.cleanupResources)).toEqual(
     new Set(["file-owner", "trace-owner"]),
   );
-  releaseOwnedCleanup(file);
+  file.resolveCleanup();
   expect(composed.cleanupResources).toEqual(["trace-owner"]);
-  releaseOwnedCleanup(trace);
+  trace.resolveCleanup();
   expect(composed.cleanupIncomplete).toBe(false);
   expect(composed.cleanupResources).toEqual([]);
   expect(new Set(composed.cleanup?.resources)).toEqual(
     new Set(["file-owner", "trace-owner"]),
   );
-});
-
-it("reads completion through nested compositions from the releasing owner only", () => {
-  const owner = new ProviderCleanupError("fixture", ["owned-worker"], {});
-  const inner = new ProviderCleanupError(
-    "fixture",
-    ["owned-worker"],
-    {},
-  ).bindCleanupDependencies([owner]);
-  const outer = new ProviderCleanupError(
-    "fixture",
-    ["owned-worker"],
-    {},
-  ).bindCleanupDependencies([inner]);
-  // Cleanup state is not writable state of an error value.
-  expect(Reflect.set(outer, "cleanupIncomplete", false)).toBe(false);
-  expect(outer.cleanupIncomplete).toBe(true);
-  releaseOwnedCleanup(owner);
-  expect(outer.cleanupIncomplete).toBe(false);
-  expect(inner.cleanupIncomplete).toBe(false);
-  // Completion is monotonic: a later binding cannot reopen it.
-  outer.bindCleanupDependencies([
-    new ProviderCleanupError("fixture", ["later"], {}),
-  ]);
-  expect(outer.cleanupIncomplete).toBe(false);
-  expect(outer.cleanupResources).toEqual([]);
-});
-
-it("keeps completion when a dependency is bound after release without an intermediate read", () => {
-  const owner = new ProviderCleanupError("fixture", ["owned-worker"], {});
-  const outer = new ProviderCleanupError(
-    "fixture",
-    ["owned-worker"],
-    {},
-  ).bindCleanupDependencies([owner]);
-  releaseOwnedCleanup(owner);
-  outer.bindCleanupDependencies([
-    new ProviderCleanupError("fixture", ["later"], {}),
-  ]);
-  expect(outer.cleanupIncomplete).toBe(false);
 });
 
 it("keeps primary diagnostics separate from historical cleanup diagnostics with the same keys", () => {
@@ -154,7 +107,7 @@ it("keeps primary diagnostics separate from historical cleanup diagnostics with 
     primary,
     cleanup,
   ).bindCleanupDependencies([primary, cleanup]);
-  releaseOwnedCleanup(cleanup);
+  cleanup.resolveCleanup();
   const projected = projectAnalysisError(composed);
   expect(projected.details?.diagnostics).toEqual(primary.diagnostics);
   expect(projected.details?.cleanup_history).toMatchObject({
@@ -195,7 +148,7 @@ it.each([
       truncated: true,
     },
     partialObservation: createEvidence(
-      unknownTarget("not-observed"),
+      undefined,
       { id: "fixture", name: "Fixture", version: null },
       {
         operation: "inspect",
@@ -239,7 +192,7 @@ it.each([
     execution_failure: original.code,
     resources: ["owned-input"],
   });
-  releaseOwnedCleanup(cleanup);
+  cleanup.resolveCleanup();
   const projected = projectAnalysisError(composed);
   expect(projected).toMatchObject(original);
   expect(projected.details?.cleanup_history).toMatchObject({
@@ -290,11 +243,11 @@ it.each(["inner", "outer"] as const)(
         execution_failure: "invalid_request",
       },
     });
-    releaseOwnedCleanup(released);
+    released.resolveCleanup();
     expect(outer.cleanupIncomplete).toBe(true);
     expect(projectAnalysisError(outer).code).toBe("cleanup_incomplete");
     expect(projectAnalysisError(outer).category).toBe("invalid_input");
-    releaseOwnedCleanup(pending);
+    pending.resolveCleanup();
     expect(outer.cleanupIncomplete).toBe(false);
     expect(projectAnalysisError(outer)).toMatchObject(
       projectAnalysisError(primary),
@@ -331,12 +284,12 @@ it("preserves recovery and secondary failures owned by an intermediate cleanup",
 
 it("prefers the outer publication source over the nested primary observation", () => {
   const provider = { id: "fixture", name: "Fixture", version: null };
-  const source = createEvidence(unknownTarget("not-observed"), provider, {
+  const source = createEvidence(undefined, provider, {
     operation: "source",
     parameters: {},
     result: "source",
   });
-  const nested = createEvidence(unknownTarget("not-observed"), provider, {
+  const nested = createEvidence(undefined, provider, {
     operation: "nested",
     parameters: {},
     result: "nested",
@@ -363,7 +316,7 @@ it("does not infer cleanup success when a composition has no live owner binding"
   const primary = new AnalysisInputError("inspect");
   const cleanup = new ProviderCleanupError("fixture", ["input"], {});
   const composed = analysisErrorWithCleanupFailure(primary, cleanup);
-  releaseOwnedCleanup(cleanup);
+  cleanup.resolveCleanup();
   expect(projectAnalysisError(composed).code).toBe("cleanup_incomplete");
   expect(projectAnalysisError(composed).category).toBe("invalid_input");
   expect(composed.cleanupIncomplete).toBe(true);
@@ -405,7 +358,7 @@ it("keeps the physical failure primary when later cleanup observes cancellation"
     },
   });
   expect(composed.cleanupPrimary?.cause).toBe(physical);
-  releaseOwnedCleanup(cleanup);
+  cleanup.resolveCleanup();
   expect(projectAnalysisError(composed)).toMatchObject(
     projectAnalysisError(primary),
   );
@@ -419,7 +372,7 @@ it("retains an observation attached to the composite after the primary failed", 
     cleanup,
   ).bindCleanupDependencies([primary, cleanup]);
   const observation = createEvidence(
-    unknownTarget("not-observed"),
+    undefined,
     { id: "fixture", name: "Fixture", version: null },
     {
       operation: "inspect",
@@ -431,9 +384,9 @@ it("retains an observation attached to the composite after the primary failed", 
     },
   );
   composed.retainPartialObservation(observation);
-  releaseOwnedCleanup(composed);
+  composed.resolveCleanup();
   expect(projectAnalysisError(composed).code).toBe("cleanup_incomplete");
-  releaseOwnedCleanup(cleanup);
+  cleanup.resolveCleanup();
   expect(projectAnalysisError(composed)).toMatchObject({
     code: "invalid_request",
     details: { partial_observation: observation },
@@ -478,10 +431,10 @@ it("retains an owner's finalization report independently of pending primary sema
   assertReport(finalized);
   assertReport(outer);
   expect(outer.cleanupIncomplete).toBe(true);
-  releaseOwnedCleanup(later);
+  later.resolveCleanup();
   assertReport(outer);
   expect(outer.cleanupIncomplete).toBe(true);
-  releaseOwnedCleanup(finalized);
+  finalized.resolveCleanup();
   assertReport(outer);
   expect(outer.cleanupIncomplete).toBe(false);
 });
@@ -532,158 +485,3 @@ it.each(["primary", "cleanup", "default", "cleanup-continuing"] as const)(
     expect(projectAnalysisError(composed).code).toBe("cleanup_incomplete");
   },
 );
-
-it("tracks a shared resource until both cleanup owners release", () => {
-  const first = new ProviderCleanupError(
-    "fixture",
-    ["shared-handle", "first-handle"],
-    { reason: "first" },
-    { operation: "fixture_close" },
-  );
-  const second = new ProviderCleanupError(
-    "fixture",
-    ["shared-handle", "second-handle"],
-    { reason: "second" },
-    { operation: "fixture_close" },
-  );
-  const untyped = new Error("untyped close failure");
-
-  const composite = providerCleanupErrorFromFailures(
-    "fixture-provider",
-    [first, second],
-    "Fixture cleanup remains incomplete",
-    {
-      operation: "fixture_close",
-      causes: [first, untyped, second],
-      message: "Fixture cleanup failed",
-    },
-  );
-
-  expect(composite).toBeInstanceOf(ProviderCleanupError);
-  expect(composite).toMatchObject({
-    providerId: "fixture-provider",
-    operation: "fixture_close",
-    cleanupIncomplete: true,
-    cleanupResources: ["shared-handle", "first-handle", "second-handle"],
-    diagnostics: { reason: "Fixture cleanup remains incomplete" },
-  });
-  expect(composite.cause).toBeInstanceOf(AggregateError);
-  expect((composite.cause as AggregateError).errors).toEqual([
-    first,
-    untyped,
-    second,
-  ]);
-  expect((composite.cause as AggregateError).message).toBe(
-    "Fixture cleanup failed",
-  );
-
-  releaseOwnedCleanup(first);
-  expect(composite).toMatchObject({
-    cleanupIncomplete: true,
-    cleanupResources: ["shared-handle", "second-handle"],
-  });
-  releaseOwnedCleanup(second);
-  expect(composite).toMatchObject({
-    cleanupIncomplete: false,
-    cleanupResources: [],
-  });
-});
-
-it("defaults the aggregate cause to the owned failures", () => {
-  const only = new ProviderCleanupError(
-    "fixture",
-    ["only-handle"],
-    { reason: "only" },
-    { operation: "fixture_close" },
-  );
-  const composite = providerCleanupErrorFromFailures(
-    "fixture-provider",
-    [only],
-    "Fixture cleanup remains incomplete",
-    { operation: "fixture_close" },
-  );
-  expect((composite.cause as AggregateError).errors).toEqual([only]);
-  expect((composite.cause as AggregateError).message).toBe("");
-});
-
-it("follows an existing owner's release via withInheritedCleanupOwnership", () => {
-  const owner = new ProviderCleanupError("fixture", ["owned-handle"], {});
-  const cleanup = { reason: owner.message, resources: owner.cleanupResources };
-  const wrapper = withInheritedCleanupOwnership(
-    new AnalysisCapabilityUnavailableError("fixture", "open", "wrapped", {
-      cleanup,
-    }),
-    owner,
-  );
-  expect(wrapper.cleanupIncomplete).toBe(true);
-  expect(wrapper.cleanupResources).toEqual(["owned-handle"]);
-
-  releaseOwnedCleanup(owner);
-  expect(wrapper.cleanupIncomplete).toBe(false);
-  expect(wrapper.cleanupResources).toEqual([]);
-
-  const unownedCleanup = new AnalysisCapabilityUnavailableError(
-    "fixture",
-    "open",
-    "wrapped",
-    {
-      cleanup,
-    },
-  );
-  const retainedUnknown = withInheritedCleanupOwnership(unownedCleanup, owner);
-  expect(retainedUnknown.cleanupIncomplete).toBe(true);
-
-  const cleanOwner = new AnalysisInputError("open", undefined, []);
-  const cleanWrapper = withInheritedCleanupOwnership(
-    new AnalysisInputError("open", undefined, []),
-    cleanOwner,
-  );
-  expect(cleanWrapper.hasCleanupOwner).toBe(false);
-  expect(cleanWrapper.cleanupIncomplete).toBe(false);
-});
-
-it("reports a capability refusal as retryable once its cleanup settles", () => {
-  // The refusal is retryable only after the bound cleanup owner releases, so the
-  // flag has to follow the live cleanup state rather than the build-time one.
-  const error = new AnalysisCapabilityUnavailableError(
-    "ghidra",
-    "inspect",
-    "the selected provider is unavailable",
-    {
-      retryable: true,
-      cleanup: { reason: "close denied", resources: ["owned-worker"] },
-    },
-  );
-  expect(error.cleanupIncomplete).toBe(true);
-  expect(error.retryable).toBe(false);
-  releaseOwnedCleanup(error);
-  expect(error.cleanupIncomplete).toBe(false);
-  expect(error.retryable).toBe(true);
-});
-
-it("keeps a refusal the owner did not mark retryable non-retryable", () => {
-  const error = new AnalysisCapabilityUnavailableError(
-    "ghidra",
-    "inspect",
-    "the selected provider is unavailable",
-  );
-  expect(error.retryable).toBe(false);
-});
-
-it("keeps cleanupIncomplete and cleanupResources consistent when attaching secondary cleanup to a non-cleanup error", () => {
-  const primary = new AnalysisInputError("open", undefined, []);
-  const secondary = new ProviderCleanupError("fixture", ["leaked-fd"], {});
-  withSecondaryCleanupFailure(primary, secondary);
-  expect(primary.cleanupIncomplete).toBe(true);
-  expect(primary.cleanupResources).toEqual(["leaked-fd"]);
-
-  releaseOwnedCleanup(secondary);
-  expect(primary.cleanupIncomplete).toBe(false);
-  expect(primary.cleanupResources).toEqual([]);
-
-  primary.bindCleanupDependencies([
-    new ProviderCleanupError("fixture", ["after-settlement"], {}),
-  ]);
-  expect(primary.cleanupIncomplete).toBe(false);
-  expect(primary.cleanupResources).toEqual([]);
-});

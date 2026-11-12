@@ -2,8 +2,6 @@ import type { AnalysisPartialObservation } from "../domain/analysisErrorBase.js"
 import {
   AnalysisCancelledError,
   AnalysisTimeoutError,
-  cancelledBy,
-  carriedReason,
 } from "../domain/analysisErrorCore.js";
 import {
   DEFAULT_NATIVE_UI_DEADLINE_MS,
@@ -63,11 +61,12 @@ export class NativeUiInterruptionControl {
     operation: string,
     partialObservation?: AnalysisPartialObservation,
   ): AnalysisTimeoutError | AnalysisCancelledError {
-    return this.#errorFor(
-      this.#interrupt("deadline", this.#deadline.reason),
-      operation,
-      partialObservation,
-    );
+    if (this.#interruption === undefined)
+      this.#interrupt("deadline", this.#deadline.reason);
+    const error = this.error(operation, partialObservation);
+    if (error === undefined)
+      throw new Error("UI deadline failure requires an interruption.");
+    return error;
   }
 
   error(
@@ -75,23 +74,15 @@ export class NativeUiInterruptionControl {
     partialObservation?: AnalysisPartialObservation,
   ): AnalysisCancelledError | AnalysisTimeoutError | undefined {
     const interruption = this.#interruption;
-    return interruption === undefined
-      ? undefined
-      : this.#errorFor(interruption, operation, partialObservation);
-  }
-
-  #errorFor(
-    interruption: Interruption,
-    operation: string,
-    partialObservation: AnalysisPartialObservation | undefined,
-  ): AnalysisCancelledError | AnalysisTimeoutError {
+    if (interruption === undefined) return undefined;
     return interruption.kind === "deadline"
       ? new AnalysisTimeoutError(operation, this.#deadlineMs, {
           cause: interruption.reason,
           partialObservation,
           ...nativeDeadlineRecovery({
             timeoutMs: this.#deadlineMs,
-            parameter: "native_ui_deadline_ms",
+            setting: "native_ui_deadline_ms",
+            cliFlag: "--native-ui-deadline-ms",
             defaultMs: DEFAULT_NATIVE_UI_DEADLINE_MS,
             phase: "native UI observation deadline",
             detail: " A partial observation may already be retained.",
@@ -99,7 +90,8 @@ export class NativeUiInterruptionControl {
               "The 67108864-byte scenario output allowance and the 180000 ms cap on one wait step have no runtime override.",
           }),
         })
-      : cancelledBy(operation, carriedReason(interruption.reason), {
+      : new AnalysisCancelledError(operation, {
+          cause: interruption.reason,
           partialObservation,
         });
   }
@@ -109,12 +101,9 @@ export class NativeUiInterruptionControl {
     this.#deadline.removeEventListener("abort", this.#onDeadlineAbort);
   }
 
-  /** Record the first interruption; a later one leaves it primary. */
-  #interrupt(kind: Interruption["kind"], reason: unknown): Interruption {
-    if (this.#interruption !== undefined) return this.#interruption;
-    const interruption = { kind, reason };
-    this.#interruption = interruption;
+  #interrupt(kind: Interruption["kind"], reason: unknown): void {
+    if (this.#interruption !== undefined) return;
+    this.#interruption = { kind, reason };
     this.#controller.abort(reason);
-    return interruption;
   }
 }

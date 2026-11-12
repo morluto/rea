@@ -1,15 +1,9 @@
-import { decodeBinaryPropertyList } from "../../domain/apple/binaryPlistMaterializer.js";
-import { parseLastWinsJson } from "../../domain/jsonDuplicateMember.js";
-import {
-  plistDuplicateKeyLimitations,
-  type PlistDuplicateKeys,
-} from "../../domain/apple/plistDuplicateKeys.js";
+import { decodeBinaryPlistValue } from "../../artifacts/apple/BinaryPlistMaterializer.js";
 
 import {
   AnalysisOutputError,
-  type AnalysisResourceConstraintError,
+  AnalysisResourceConstraintError,
 } from "../../domain/analysisErrorCore.js";
-import { parseLimitConstraint } from "../../domain/parseFailureAnalysisError.js";
 import { fixedAllowanceOptions } from "../../domain/fixedAllowanceRemediation.js";
 import type { JsonValue } from "../../domain/jsonValue.js";
 import {
@@ -25,12 +19,6 @@ import {
   PlistNestingLimitError,
 } from "../../domain/apple/plistValue.js";
 import { parseXmlPropertyList } from "../../domain/propertyListKeys.js";
-import { xmlElementDepthConstraint } from "../../domain/xmlDocument.js";
-import {
-  malformedInput,
-  type ParseFailureError,
-} from "../../domain/parseFailure.js";
-import { InternalInvariantError } from "../../domain/internalInvariant.js";
 import { err, ok, type Result } from "../../domain/result.js";
 
 import {
@@ -39,19 +27,20 @@ import {
   resolvePlistNumberSource,
   type PlistNumberLiterals,
 } from "../../domain/apple/plistNumbers.js";
-import { UnsupportedBinaryPlistUidError } from "../../domain/apple/plistScalars.js";
+import {
+  scanBinaryPlistScalars,
+  UnsupportedBinaryPlistUidError,
+} from "../../artifacts/apple/PlistScalars.js";
 import {
   estimateBinaryPlistExpansion,
-  isPlistDecodeBudgetFailure,
   preflightPropertyListDecode,
-} from "../../domain/apple/propertyListDecodeBudget.js";
+  PropertyListDecodeBudgetFailure,
+} from "../../artifacts/apple/PropertyListDecodeBudget.js";
 import { hasBinaryPlistSignature } from "../../domain/apple/appleArchiveFormat.js";
 import {
   decodeXmlPlistText,
   XmlPlistTextDecodeError,
 } from "../../domain/propertyListXmlText.js";
-import { decodeStrictUtf8 } from "../../domain/strictUtf8.js";
-import { errorMessage } from "../../kernel/errorMessage.js";
 
 /**
  * Input ceiling matches native command output; projection is bounded separately.
@@ -61,12 +50,11 @@ export const MAX_NATIVE_PLIST_BYTES = 64 * 1024 * 1024;
 /** Provisional decode allowance. This release has no runtime override. */
 const MAX_NATIVE_PLIST_DECODE_BYTES = 64 * 1024 * 1024;
 
-/** Recovery for the fixed source-size ceiling. */
-export const nativePlistInputAllowance = () =>
-  fixedAllowanceOptions("The native plist input allowance", "input", {
-    limit: MAX_NATIVE_PLIST_BYTES,
-    unit: "bytes",
-  });
+const mebibytes = (bytes: number): string =>
+  `${String(bytes / (1024 * 1024))} MiB`;
+
+/** Recovery name for the fixed source-size ceiling. */
+export const NATIVE_PLIST_INPUT_ALLOWANCE = `the fixed ${mebibytes(MAX_NATIVE_PLIST_BYTES)} (${String(MAX_NATIVE_PLIST_BYTES)}-byte) native plist input allowance (no runtime override)`;
 
 /** Stable bundle metadata projected from one plist value. */
 export interface PlistBundleMetadata {
@@ -106,51 +94,29 @@ export interface PlistJsonParseAttempt {
 
 type PlistParseError = AnalysisOutputError | AnalysisResourceConstraintError;
 
-const plistNestingError = (
-  cause: PlistNestingLimitError,
-): AnalysisResourceConstraintError =>
-  parseLimitConstraint(
+const plistNestingError = (cause: unknown): AnalysisResourceConstraintError =>
+  new AnalysisResourceConstraintError(
     "inspect_plist",
     "memory",
-    cause,
-    fixedAllowanceOptions("The native plist nesting allowance", "parser", {
-      limit: MAX_NATIVE_PLIST_NESTING_DEPTH,
-      unit: "levels",
-    }),
-  );
-
-const plistDecodeBudgetError = (
-  cause: ParseFailureError<"limit">,
-  encoding: "XML" | "binary",
-): AnalysisResourceConstraintError =>
-  parseLimitConstraint(
-    "inspect_plist",
-    "memory",
-    cause,
-    fixedAllowanceOptions(
-      `The native ${encoding} plist decode allowance`,
-      "parser",
-      { limit: MAX_NATIVE_PLIST_DECODE_BYTES, unit: "bytes" },
-    ),
-  );
-
-/**
- * Project a decode failure. A broken internal assumption is a REA defect, not
- * a plist fault, so it is rethrown rather than reported as plist output.
- */
-const plistOutputError = (cause: unknown, reason?: string): PlistParseError => {
-  if (cause instanceof InternalInvariantError) throw cause;
-  if (cause instanceof PlistNestingLimitError) return plistNestingError(cause);
-  const xmlDepth = xmlElementDepthConstraint("inspect_plist", undefined, cause);
-  if (xmlDepth !== undefined) return xmlDepth;
-  return new AnalysisOutputError(
-    "inspect_plist",
-    reason ?? errorMessage(cause),
+    cause instanceof Error ? cause.message : String(cause),
+    { maximum_nesting_depth: MAX_NATIVE_PLIST_NESTING_DEPTH },
     {
       cause,
+      ...fixedAllowanceOptions(
+        `The ${String(MAX_NATIVE_PLIST_NESTING_DEPTH)}-level native plist nesting allowance (no runtime override)`,
+        "parser",
+      ),
     },
   );
-};
+
+const plistOutputError = (cause: unknown, reason?: string): PlistParseError =>
+  cause instanceof PlistNestingLimitError
+    ? plistNestingError(cause)
+    : new AnalysisOutputError(
+        "inspect_plist",
+        reason ?? (cause instanceof Error ? cause.message : String(cause)),
+        { cause },
+      );
 
 /**
  * Read plutil JSON once, retaining exact unsafe integral literals. Optional XML
@@ -164,7 +130,7 @@ export const readPlistJson = (output: string): PlistJsonParseAttempt => {
     // plutil output can carry a UTF-8 BOM, which JSON.parse rejects outright.
     const text = output.replace(/^\uFEFF/u, "");
     decoded = ok(
-      parseLastWinsJson(
+      JSON.parse(
         text,
         (
           _key: string,
@@ -209,7 +175,9 @@ export const readPlistJsonSource = (
   bytes: Buffer,
 ): PlistJsonParseAttempt | undefined => {
   try {
-    return readPlistJson(decodeStrictUtf8(bytes, "strip-signature"));
+    return readPlistJson(
+      new TextDecoder("utf-8", { fatal: true }).decode(bytes),
+    );
   } catch {
     return undefined;
   }
@@ -318,8 +286,22 @@ export const parsePlistXmlSource = (
     return projectPlistXml(text);
   } catch (cause: unknown) {
     if (cause instanceof XmlPlistTextDecodeError) return err(cause);
-    if (isPlistDecodeBudgetFailure(cause))
-      return err(plistDecodeBudgetError(cause, "XML"));
+    if (cause instanceof PropertyListDecodeBudgetFailure)
+      return err(
+        new AnalysisResourceConstraintError(
+          "inspect_plist",
+          "memory",
+          cause.message,
+          { maximum_decoded_bytes: MAX_NATIVE_PLIST_DECODE_BYTES },
+          {
+            cause,
+            ...fixedAllowanceOptions(
+              `The ${mebibytes(MAX_NATIVE_PLIST_DECODE_BYTES)} (${String(MAX_NATIVE_PLIST_DECODE_BYTES)}-byte) native XML plist decode allowance (no runtime override)`,
+              "parser",
+            ),
+          },
+        ),
+      );
     return err(plistOutputError(cause));
   }
 };
@@ -330,14 +312,12 @@ const projectPlistXml = (
 ): Result<ParsedPlist, PlistParseError> => {
   let projected: ProjectedPlistValue;
   let literals: PlistNumberLiterals;
-  let duplicateKeys: PlistDuplicateKeys;
   try {
     const decoded = parseXmlPropertyList(
       output,
       MAX_NATIVE_PLIST_NESTING_DEPTH,
     );
     literals = decoded.numberLiterals;
-    duplicateKeys = decoded.duplicateKeys;
     projected = projectPlistValue(
       decoded.value,
       undefined,
@@ -367,7 +347,6 @@ const projectPlistXml = (
       ...projectedScalarLimitations(projected),
       ...(literals.incomplete ? [incompletePlistNumberLimitation] : []),
       ...numberLimitations(exactIntegerCount, ambiguousNumberCount),
-      ...plistDuplicateKeyLimitations(duplicateKeys),
     ],
   });
 };
@@ -383,10 +362,7 @@ export const parsePlistBinary = (
 > => {
   try {
     if (!hasBinaryPlistSignature(bytes))
-      throw malformedInput(
-        "plist",
-        "selected file does not have a binary plist header",
-      );
+      throw new TypeError("selected file does not have a binary plist header");
     const expansion = estimateBinaryPlistExpansion(
       bytes,
       MAX_NATIVE_PLIST_DECODE_BYTES,
@@ -395,15 +371,22 @@ export const parsePlistBinary = (
         numberProjection: true,
         uidProjection: true,
         maximumDepth: MAX_NATIVE_PLIST_NESTING_DEPTH,
+        fail: (kind, message) =>
+          kind === "cycle"
+            ? new TypeError(
+                "binary plist object references form a cycle, which a property list cannot represent",
+              )
+            : new PropertyListDecodeBudgetFailure(kind, message),
       },
     );
-    const decoded = decodeBinaryPropertyList(bytes, expansion);
+    const scalarMetadata = scanBinaryPlistScalars(bytes, expansion);
+    const decoded = decodeBinaryPlistValue(bytes, expansion, scalarMetadata);
     const projected = projectPlistValue(
-      decoded.value,
+      decoded,
       undefined,
       MAX_NATIVE_PLIST_NESTING_DEPTH,
     );
-    const numbers = createPlistNumberProjection(decoded.numberLiterals);
+    const numbers = createPlistNumberProjection(scalarMetadata.literals);
     const value = numbers.project(projected.value);
     return ok({
       value,
@@ -418,14 +401,39 @@ export const parsePlistBinary = (
               ),
             ]),
         ...numbers.limitations(),
-        ...plistDuplicateKeyLimitations(decoded.duplicateKeys),
       ],
     });
   } catch (cause: unknown) {
     if (cause instanceof UnsupportedBinaryPlistUidError) return err(cause);
-    if (isPlistDecodeBudgetFailure(cause))
-      return err(plistDecodeBudgetError(cause, "binary"));
-    return err(plistOutputError(cause));
+    if (
+      cause instanceof PlistNestingLimitError ||
+      (cause instanceof PropertyListDecodeBudgetFailure &&
+        cause.kind === "depth")
+    )
+      return err(plistNestingError(cause));
+    if (cause instanceof PropertyListDecodeBudgetFailure)
+      return err(
+        new AnalysisResourceConstraintError(
+          "inspect_plist",
+          "memory",
+          cause.message,
+          { maximum_decoded_bytes: MAX_NATIVE_PLIST_DECODE_BYTES },
+          {
+            cause,
+            ...fixedAllowanceOptions(
+              `The ${mebibytes(MAX_NATIVE_PLIST_DECODE_BYTES)} (${String(MAX_NATIVE_PLIST_DECODE_BYTES)}-byte) native binary plist decode allowance (no runtime override)`,
+              "parser",
+            ),
+          },
+        ),
+      );
+    return err(
+      new AnalysisOutputError(
+        "inspect_plist",
+        cause instanceof Error ? cause.message : String(cause),
+        { cause },
+      ),
+    );
   }
 };
 

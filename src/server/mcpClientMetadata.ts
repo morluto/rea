@@ -7,8 +7,7 @@ import {
 } from "@modelcontextprotocol/server";
 
 import type { ClientFeatureAvailability } from "../contracts/toolOutputSchemaPrimitives.js";
-import type { ConnectedClientIdentity } from "../process/ServerIdentity.js";
-import { isRecord } from "../kernel/isRecord.js";
+import type { ConnectedClientIdentity } from "../serverIdentity.js";
 
 /** Initialize-scoped client metadata the SDK keeps for a 2025-era connection. */
 export type McpConnectionClientMetadata = Pick<
@@ -70,3 +69,6 @@ const capabilityFeatures = (value: unknown): ClientFeatureAvailability => {
     sampling: capabilities.sampling !== undefined,
   };
 };
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);

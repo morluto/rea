@@ -1,5 +1,6 @@
-import { writeFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 
 import { afterEach, expect, it, vi } from "vitest";
@@ -81,17 +82,15 @@ import { AnalysisCancelledError } from "../domain/analysisErrorCore.js";
 import { listElectronTargetsInputSchema } from "../domain/javascript/electronObservation.js";
 import { V8InspectorProvider } from "./V8InspectorProvider.js";
 import { startFakeCdpBrowser } from "../../tests/fixtures/fakeCdpBrowser.js";
-import {
-  nodeDiscoveryTargetUrl,
-  startFakeV8Inspector,
-} from "../../tests/fixtures/inspector/fakeV8Inspector.js";
-import { createNodeDiscoveryTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
-import { isRecord } from "../kernel/isRecord.js";
+import { startFakeV8Inspector } from "../../tests/fixtures/inspector/fakeV8Inspector.js";
 
+const roots: string[] = [];
 const fixtures: { close(): Promise<void> }[] = [];
 
 const record = (value: unknown): Record<string, unknown> | undefined =>
-  isRecord(value) ? (value as Record<string, unknown>) : undefined;
+  typeof value === "object" && value !== null && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : undefined;
 
 afterEach(async () => {
   fileAccess.path = undefined;
@@ -104,11 +103,14 @@ afterEach(async () => {
   fileAccess.discoveryGate = undefined;
   fileAccess.calls = [];
   await Promise.all(fixtures.splice(0).map((fixture) => fixture.close()));
+  await Promise.all(
+    roots.splice(0).map((root) => rm(root, { recursive: true, force: true })),
+  );
 });
 
 const targetFile = async (): Promise<string> => {
-  // Node discovery reports this path, so its root must be reported exactly.
-  const root = await createNodeDiscoveryTempDirectory("rea-inspector-cancel-");
+  const root = await mkdtemp(join(tmpdir(), "rea-inspector-cancel-"));
+  roots.push(root);
   const path = join(root, "entry.js");
   await writeFile(path, "// inert target file\n");
   fileAccess.path = path;
@@ -117,12 +119,12 @@ const targetFile = async (): Promise<string> => {
 
 it("stops Inspector target authorization after the current stat settles", async () => {
   const path = await targetFile();
-  const extraPath = join(dirname(path), "second.js");
+  const extraPath = join(roots[0]!, "second.js");
   await writeFile(extraPath, "// second inert target file\n");
   fileAccess.extraPath = extraPath;
   const fake = await startFakeV8Inspector({
-    targetUrl: nodeDiscoveryTargetUrl(path),
-    additionalTargets: [{ url: nodeDiscoveryTargetUrl(extraPath) }],
+    targetUrl: pathToFileURL(path).href,
+    additionalTargetUrl: pathToFileURL(extraPath).href,
     additionalTargetCount: 1,
   });
   fixtures.push(fake);

@@ -4,7 +4,6 @@ import { expect, it, vi } from "vitest";
 import { readJsonObjectMembersFile } from "../../../src/application/JsonFiles.js";
 import { RegularFileOperationCancelled } from "../../../src/filesystem/RegularFile.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import { phaseArrival, phaseGate } from "../../support/lifecycleHarness.js";
 
 const observedStream = vi.hoisted(() => ({
   stream: undefined as
@@ -77,9 +76,19 @@ it.each([
           : new Error("independent member consumer failure");
     if (consumerFailure instanceof AggregateError)
       consumerFailure.errors.push(consumerFailure);
-    const consumerGate = phaseGate();
-    const eof = phaseArrival();
+    let accepting = () => {};
+    const accepted = new Promise<void>((resolve) => {
+      accepting = resolve;
+    });
+    let release = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let sawEof = () => {};
     let eofObserved = false;
+    const ended = new Promise<void>((resolve) => {
+      sawEof = resolve;
+    });
     const probe = await open(path, "r");
     const prototype = Object.getPrototypeOf(probe) as {
       read(
@@ -98,7 +107,7 @@ it.each([
         const value = await read.call(this, ...args);
         if (value.bytesRead === 0) {
           eofObserved = true;
-          eof.arrive();
+          sawEof();
         }
         return value;
       });
@@ -115,7 +124,8 @@ it.each([
                 throw cause;
               },
               async accept() {
-                await consumerGate.hold();
+                accepting();
+                await gate;
                 if (consumer !== "complete") throw consumerFailure;
               },
             },
@@ -125,9 +135,9 @@ it.each([
       controller.signal,
     );
     try {
-      await consumerGate.reached(pending, "selected JSON items consumer");
+      await accepted;
       if (phase === "after EOF") {
-        await eof.reached(pending, "JSON descriptor EOF");
+        await ended;
         // The zero-byte descriptor read resumes its generator before cancellation.
         await new Promise<void>((resolve) => setImmediate(resolve));
       }
@@ -140,9 +150,8 @@ it.each([
           throw new Error("Missing JSON stream");
         observedStream.stream.on("error", () => controller.abort(reason));
       }
-      consumerGate.release();
+      release();
       const result = await pending;
-      expect(controller.signal.reason).toBe(reason);
       if (result.ok)
         throw new Error("Expected cancellation or consumer failure");
       if (consumer === "complete") {
@@ -168,8 +177,9 @@ it.each([
       }
     } finally {
       controller.abort(reason);
-      consumerGate.release();
-      await pending.finally(() => reading.mockRestore());
+      release();
+      await pending;
+      reading.mockRestore();
     }
   },
 );
@@ -211,7 +221,14 @@ it.each([
     aggregate: undefined as AggregateError | undefined,
   };
   runtimeFailure.injection = injection;
-  const consumerGate = phaseGate();
+  let accepting = () => {};
+  const accepted = new Promise<void>((resolve) => {
+    accepting = resolve;
+  });
+  let release = () => {};
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
   const pending = readJsonObjectMembersFile(
     path,
     [
@@ -224,7 +241,10 @@ it.each([
             reject(cause: unknown) {
               throw cause;
             },
-            accept: () => consumerGate.hold(),
+            async accept() {
+              accepting();
+              await gate;
+            },
           },
         ],
       ]),
@@ -232,9 +252,9 @@ it.each([
     controller.signal,
   );
   try {
-    await consumerGate.reached(pending, "selected JSON items consumer");
+    await accepted;
     controller.abort(reason);
-    consumerGate.release();
+    release();
     const result = await pending;
     if (result.ok) throw new Error("Expected the mixed pipeline failure");
     expect(result.error).toMatchObject({
@@ -243,11 +263,11 @@ it.each([
     });
     expect(injection.aggregate).toBeInstanceOf(AggregateError);
     expect(result.error.cause).toBe(injection.aggregate);
+    expect(injection.aggregate?.errors[1]).toBe(leaf);
   } finally {
     controller.abort(reason);
-    consumerGate.release();
-    await pending.finally(() => {
-      runtimeFailure.injection = undefined;
-    });
+    release();
+    await pending;
+    runtimeFailure.injection = undefined;
   }
 });

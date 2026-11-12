@@ -3,21 +3,21 @@ import {
   pythonPycSchema,
   type PythonPycCodeObject,
 } from "../python/pythonPyc.js";
-import { ok } from "../result.js";
+import { err, ok } from "../result.js";
 import type { AnalysisViewParent } from "./analysisViewParent.js";
 import {
   ownedView,
   type AdmittedView,
   type SummaryAnalysisView,
 } from "./analysisViewShape.js";
-import { invalidAnalysisView } from "./analysisViewErrors.js";
+import { analysisViewInputError } from "./analysisViewErrors.js";
 import { createAnalysisViewResultReader } from "./analysisViewParent.js";
 import {
-  boundedViewLimitations,
+  boundedViewMessages,
   completeWithinViewCoverage,
-  selectedViewPage,
+  pageViewCoverage,
 } from "./analysisViewCoverage.js";
-import { filterSet, selectViewRows } from "./selectViewRows.js";
+import { selectViewRows } from "./selectViewRows.js";
 
 const code = pythonPycSchema.shape.code_objects.element;
 
@@ -40,6 +40,10 @@ export const pythonPycSummaryDeliveryShape = {
   detail: z.literal("summary"),
   view: pythonPycViewRequestSchema.exactOptional(),
 };
+export const pythonPycDeliverySchema = z.discriminatedUnion("detail", [
+  z.strictObject(pythonPycCompleteDeliveryShape),
+  z.strictObject(pythonPycSummaryDeliveryShape),
+]);
 
 export const pythonPycViewItemsSchema = z.array(
   code.partial().extend({ source_index: z.int().nonnegative() }),
@@ -64,8 +68,14 @@ export const projectPythonPycView = (
     SummaryAnalysisView | z.output<typeof pythonPycViewRequestSchema>
   >(admitted, "summary", "python-pyc");
   if (view === undefined)
-    return invalidAnalysisView(
-      "Python pyc Evidence supports summary and python-pyc views.",
+    return err(
+      analysisViewInputError([
+        {
+          path: ["view"],
+          reason: "invalid_value",
+          message: "Python pyc Evidence supports summary and python-pyc views.",
+        },
+      ]),
     );
   const parsed = readReport(parent);
   if (!parsed.ok) return parsed;
@@ -79,7 +89,11 @@ export const projectPythonPycView = (
       path: identity.artifact.path,
       sha256: identity.artifact.sha256,
     },
-    limitations: boundedViewLimitations(parent, limitations),
+    limitations: boundedViewMessages(
+      [...parent.limitations, ...limitations],
+      parent.evidenceId,
+      "limitations",
+    ),
     unknowns: [],
   };
   if (view.kind === "summary")
@@ -88,10 +102,14 @@ export const projectPythonPycView = (
       kind: "summary" as const,
       view,
       summary,
-      coverage: completeWithinViewCoverage(code_objects.length),
+      coverage: completeWithinViewCoverage(
+        code_objects.length,
+        code_objects.length,
+      ),
     });
-  const names = filterSet(view.names);
-  const indices = filterSet(view.indices);
+  const names = view.names === undefined ? undefined : new Set(view.names);
+  const indices =
+    view.indices === undefined ? undefined : new Set(view.indices);
   const fields = new Set<string>(view.fields ?? code.keyof().options);
   const projectRow = (row: PythonPycCodeObject, source_index: number) => ({
     ...Object.fromEntries(
@@ -99,22 +117,32 @@ export const projectPythonPycView = (
     ),
     source_index,
   });
-  const matches =
-    names === undefined
-      ? undefined
-      : (row: PythonPycCodeObject) => names.has(row.name);
-  const selected = selectViewRows(
-    code_objects,
-    view,
-    matches,
-    projectRow,
-    indices,
-  );
+  const selected =
+    names === undefined && indices === undefined
+      ? {
+          rows: code_objects
+            .slice(view.offset, view.offset + view.limit)
+            .map((row, index) => projectRow(row, view.offset + index)),
+          total: code_objects.length,
+        }
+      : selectViewRows(
+          code_objects,
+          view,
+          (row, index) =>
+            (names === undefined || names.has(row.name)) &&
+            (indices === undefined || indices.has(index)),
+          projectRow,
+        );
   return ok({
     ...shared,
     kind: "python-pyc" as const,
     view,
     pyc: summary,
-    ...selectedViewPage(view.offset, selected),
+    items: selected.rows,
+    coverage: pageViewCoverage(
+      view.offset,
+      selected.rows.length,
+      selected.total,
+    ),
   });
 };

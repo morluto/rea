@@ -3,8 +3,7 @@
   "entry": [
     "src/main.ts!",
     "src/cli.ts!",
-    "src/cliOneShot.ts!",
-    "src/cli/cliOutput.ts!",
+    "src/cliOutput.ts!",
     "src/cliBuiltinArguments.ts!",
     "src/cli/cliResultOutput.ts!",
     "src/mcpDoctor.ts!",

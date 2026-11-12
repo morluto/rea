@@ -1,64 +1,55 @@
 import { IL2CPP_METADATA_PROVIDER_IDENTITY } from "./Il2CppMetadataProviderIdentity.js";
+import { isSelectedRegularFileError } from "../filesystem/RegularFile.js";
 import {
   Il2cppBinaryFormatFailure,
   IL2CPP_BINARY_BYTES,
-  IL2CPP_BINARY_FORMAT,
-  isIl2cppLinkConflict,
 } from "./Il2cppBinaryFormat.js";
-import {
-  isParseLimit,
-  parseFailureAnalysisError,
-  parseLimitConstraint,
-} from "../domain/parseFailureAnalysisError.js";
-import {
-  IL2CPP_METADATA_FORMAT,
-  Il2cppMetadataFormatFailure,
-} from "./Il2cppMetadataFormat.js";
+import { Il2cppMetadataFormatFailure } from "./Il2cppMetadataFormat.js";
 import { inspectIl2cppMetadataV108 } from "./Il2cppMetadataV108.js";
 import type { AnalysisPartialObservation } from "../domain/analysisErrorBase.js";
 import { jsonValueSchema } from "../domain/jsonValue.js";
 import { setImmediate } from "node:timers/promises";
 import {
-  closeArtifactResources,
   readStableArtifact,
   type StableArtifactSnapshot,
-  ArtifactResourceScope,
-  ArtifactReaderFailure,
-  projectOwnedArtifactIdentityFailure,
-  projectSelectedArtifactFileFailure,
-  stableArtifactInputFailure,
+} from "../artifacts/readStableArtifact.js";
+import { ArtifactResourceScope } from "../artifacts/ArtifactResourceScope.js";
+import { ArtifactReaderFailure } from "../artifacts/ArtifactReader.js";
+import { stableArtifactInputRecovery } from "../artifacts/StableArtifactFailure.js";
+import {
   artifactFilePrimaryFacts,
   type ArtifactFilePrimaryFacts,
   artifactFileCompletion,
-  withArtifactCleanupFailure,
+  bindArtifactFileCleanup,
+  artifactFileCancellationCause,
   assertArtifactReadActive,
-} from "../resources/index.js";
-import type { ExecutionOptions } from "../ports/AnalysisProvider.js";
-import type { Il2cppMetadataPort } from "../ports/il2cpp/Il2cppMetadataPort.js";
+} from "../artifacts/ArtifactFileOperation.js";
+import { analysisErrorWithCleanupFailure } from "../domain/analysisErrorCleanup.js";
+import type { ExecutionOptions } from "../application/AnalysisProvider.js";
+import type { Il2cppMetadataPort } from "../application/il2cpp/Il2cppMetadataPort.js";
 import { AnalysisError } from "../domain/analysisErrorBase.js";
 import { createEvidence } from "../domain/evidence.js";
 import { createIl2cppMetadataAdmission } from "./Il2cppMetadataAdmission.js";
-import {
-  hexAddress as hex,
-  requireIl2cppBinaryImage,
-} from "./Il2cppBinaryImage.js";
+import { hexAddress as hex } from "./Il2cppBinaryImage.js";
 import { jsonValueByteLength } from "../domain/jsonValueByteLength.js";
 import {
+  AnalysisAccessDeniedError,
+  AnalysisArtifactChangedError,
+  AnalysisCancelledError,
   AnalysisCapabilityUnavailableError,
-  AnalysisTargetFailureError,
+  AnalysisInputError,
   AnalysisOutputError,
   AnalysisResourceConstraintError,
-  cancelledBy,
+  AnalysisUnsupportedTargetError,
 } from "../domain/analysisErrorCore.js";
 import {
   il2cppMetadataSchema,
-  il2cppNativeIndexLimit,
   type Il2cppMetadata,
   type Il2cppMetadataProviderInput,
 } from "../domain/il2cpp/il2cppMetadata.js";
-import { ELF_VIRTUAL_POINTER_INDEX_LIMIT } from "../domain/native/elfPointerRelocations.js";
 import { fixedAllowanceOptions } from "../domain/fixedAllowanceRemediation.js";
 import { ProviderAdapterError } from "../domain/providerAdapterError.js";
+import { ProviderCleanupError } from "../domain/providerCleanupError.js";
 import { err, ok, type Result } from "../domain/result.js";
 import {
   readIl2cppMetadataForLinkingSteps,
@@ -66,10 +57,9 @@ import {
   type Il2cppMetadataRowCounts,
 } from "./Il2cppMetadataFile.js";
 import {
-  linkIl2cppBinaryCooperative,
+  linkIl2cppBinarySteps,
   type Il2cppBinaryLink,
 } from "./Il2cppBinaryFile.js";
-import { errorMessage } from "../kernel/errorMessage.js";
 
 const OPERATION = "inspect_il2cpp_metadata";
 const INPUT_BYTES = 256 * 1024 * 1024;
@@ -80,92 +70,68 @@ const inferredReferenceForm = (architecture: string) =>
   architecture === "arm64"
     ? "an adjacent ADRP+ADD pair"
     : "RIP-relative LEA/MOV";
-/**
- * Both files parsed, but the binary does not link to the metadata. They are
- * two well-formed records that disagree, and nothing establishes which one
- * is wrong, so neither is called malformed: the refusal lists both selecting
- * fields, and the caller's partial observation keeps both files' identities.
- */
-const linkConflict = (
-  binaryPath: string,
-  metadataPath: string,
-  cause: Il2cppBinaryFormatFailure,
-): AnalysisTargetFailureError =>
-  new AnalysisTargetFailureError(
-    OPERATION,
-    metadataPath,
-    {
-      kind: "conflict",
-      format: IL2CPP_BINARY_FORMAT,
-      detail: `Selected metadata does not link to the selected binary: ${cause.message}`,
-      inputs: [
-        { field: "path", path: metadataPath },
-        { field: "binary_path", path: binaryPath },
-      ],
-    },
-    { cause },
-  );
-
 const failureForPrimary = (
   facts: ArtifactFilePrimaryFacts,
   path: string,
-  field: "path" | "binary_path",
-  maximum: number,
-  metadataPath: string,
+  field: "path" | "binary_path" = "path",
+  maximum = INPUT_BYTES,
+  metadataPath = path,
 ): AnalysisError => {
   const { cause, origin } = facts;
   if (origin === "owned-or-classified" && cause instanceof AnalysisError)
     return cause;
-  if (
-    cause instanceof Il2cppBinaryFormatFailure &&
-    isParseLimit(cause, IL2CPP_BINARY_FORMAT) &&
-    cause.failure.limit.name === ELF_VIRTUAL_POINTER_INDEX_LIMIT
-  ) {
-    const selected = cause.failure.limit.maximum;
-    return parseLimitConstraint(OPERATION, "memory", cause, {
-      retryable: false,
-      limit: il2cppNativeIndexLimit(selected),
-      remediationAction: `The ELF pointer index allowance is max_native_index_bytes = ${String(selected)} bytes. Pass a larger max_native_index_bytes (up to ${String(Number.MAX_SAFE_INTEGER)}) on the next ${OPERATION} call with the same binary_path; no restart is required. Host memory and the binary file allowance are independent. Repeating the unchanged request fails the same way.`,
-    });
-  }
-  if (
-    cause instanceof Il2cppBinaryFormatFailure &&
-    isParseLimit(cause, IL2CPP_BINARY_FORMAT)
-  )
-    return parseLimitConstraint(
+  if (cause instanceof Il2cppBinaryFormatFailure && cause.kind === "capacity")
+    return new AnalysisResourceConstraintError(
       OPERATION,
       cause.reason === "native-type-text-capacity" ? "memory" : "capacity",
-      cause,
-      fixedAllowanceOptions(
-        "The IL2CPP native-link allowance",
-        cause.reason === "native-type-text-capacity" ? "parser" : "count",
-        {
-          limit: cause.failure.limit.maximum,
-          ...(cause.unit === undefined ? {} : { unit: cause.unit }),
-        },
-      ),
+      cause.message,
+      {},
+      {
+        cause,
+        ...fixedAllowanceOptions(
+          "The IL2CPP native-link allowance",
+          cause.reason === "native-type-text-capacity" ? "parser" : "count",
+        ),
+      },
     );
   if (
-    cause instanceof Il2cppBinaryFormatFailure &&
-    isIl2cppLinkConflict(cause.reason)
+    cause instanceof Il2cppBinaryFormatFailure ||
+    cause instanceof Il2cppMetadataFormatFailure
+  ) {
+    const binary = cause instanceof Il2cppBinaryFormatFailure;
+    // Metadata names are read on demand while linking, so a metadata failure
+    // can surface while path still names the binary.
+    const target = binary ? path : metadataPath;
+    return cause.kind === "unsupported"
+      ? new AnalysisUnsupportedTargetError(OPERATION, target, cause.message, {
+          cause,
+        })
+      : new AnalysisInputError(OPERATION, { cause }, [
+          {
+            path: [binary ? field : "path"],
+            reason: "invalid_format",
+            message: binary
+              ? `Selected binary ${target} does not link to the metadata: ${cause.message}`
+              : `Selected artifact ${target} is corrupt: ${cause.message}`,
+          },
+        ]);
+  }
+  if (
+    origin === "owned-or-classified" &&
+    cause instanceof ArtifactReaderFailure &&
+    cause.reason === "integrity"
   )
-    return linkConflict(path, metadataPath, cause);
-  // Each file's own format failure names that file. Metadata names are read
-  // on demand while linking, so a metadata failure can surface while `path`
-  // here still names the binary.
-  const ownFormatFailure =
-    cause instanceof Il2cppBinaryFormatFailure
-      ? parseFailureAnalysisError(OPERATION, path, cause)
-      : cause instanceof Il2cppMetadataFormatFailure
-        ? parseFailureAnalysisError(OPERATION, metadataPath, cause)
-        : undefined;
-  if (ownFormatFailure !== undefined) return ownFormatFailure;
-  const identityFailure = projectOwnedArtifactIdentityFailure(
-    facts,
-    OPERATION,
-    path,
-  );
-  if (identityFailure !== undefined) return identityFailure;
+    return new AnalysisArtifactChangedError(OPERATION, path, cause.message, {
+      cause,
+    });
+  if (
+    origin === "owned-or-classified" &&
+    cause instanceof ArtifactReaderFailure &&
+    cause.reason === "cancelled"
+  )
+    return new AnalysisCancelledError(OPERATION, {
+      cause: artifactFileCancellationCause(cause),
+    });
   if (
     origin === "owned-or-classified" &&
     cause instanceof ArtifactReaderFailure
@@ -178,27 +144,30 @@ const failureForPrimary = (
         { maximum_input_bytes: maximum },
         {
           cause,
-          ...fixedAllowanceOptions(
-            "the fixed IL2CPP input allowance",
-            "input",
-            {
-              limit: maximum,
-              unit: "bytes",
-            },
-          ),
+          ...fixedAllowanceOptions("the fixed IL2CPP input allowance", "input"),
         },
       );
     if (cause.reason === "path")
-      return stableArtifactInputFailure(cause, OPERATION, field);
+      return new AnalysisInputError(
+        OPERATION,
+        { cause, ...stableArtifactInputRecovery(cause) },
+        [{ path: [field], reason: "invalid_format", message: cause.message }],
+      );
   }
-  const fileFailure = projectSelectedArtifactFileFailure(
-    cause,
-    OPERATION,
-    path,
-    "artifact",
-    field,
-  );
-  if (fileFailure !== undefined) return fileFailure;
+  if (cause instanceof Error && "code" in cause) {
+    if (cause.code === "EACCES" || cause.code === "EPERM")
+      return new AnalysisAccessDeniedError(OPERATION, path, cause.code, {
+        cause,
+      });
+    if (isSelectedRegularFileError(cause))
+      return new AnalysisInputError(OPERATION, { cause }, [
+        {
+          path: [field],
+          reason: "invalid_value",
+          message: `Selected artifact could not be read (${String(cause.code)}): ${path}.`,
+        },
+      ]);
+  }
   return new ProviderAdapterError(
     IL2CPP_METADATA_PROVIDER_IDENTITY.id,
     OPERATION,
@@ -206,7 +175,7 @@ const failureForPrimary = (
       cause,
       diagnostics: {
         path,
-        reason: errorMessage(cause),
+        reason: cause instanceof Error ? cause.message : String(cause),
       },
     },
   );
@@ -226,18 +195,23 @@ const failureFor = (
     maximum,
     metadataPath,
   );
-  if (!(cause instanceof ArtifactReaderFailure)) return primary;
   if (
+    cause instanceof ArtifactReaderFailure &&
     cause.partialObservation !== undefined &&
     primary.partialObservation === undefined
   )
     primary.retainPartialObservation(cause.partialObservation);
-  return withArtifactCleanupFailure(
-    cause,
-    primary,
+  if (!(cause instanceof ArtifactReaderFailure) || cause.cleanup === undefined)
+    return primary;
+  const cleanup = new ProviderCleanupError(
     IL2CPP_METADATA_PROVIDER_IDENTITY.id,
-    OPERATION,
+    cause.cleanup.resources,
+    { reason: cause.cleanup.reason },
+    { operation: OPERATION, cause },
   );
+  const error = analysisErrorWithCleanupFailure(primary, cleanup, OPERATION);
+  bindArtifactFileCleanup(cause, error);
+  return error;
 };
 
 /** Report fields for a linked binary, with addresses as exact hexadecimal strings. */
@@ -415,15 +389,25 @@ export class Il2cppMetadataProvider implements Il2cppMetadataPort {
     private readonly yieldControl: () => Promise<void> = setImmediate,
   ) {}
 
-  close(): Promise<void> {
-    return closeArtifactResources(
-      () => {
-        this.#admissionStopped = true;
-        return this.#resources.close();
-      },
-      IL2CPP_METADATA_PROVIDER_IDENTITY,
-      OPERATION,
-    );
+  async close(): Promise<void> {
+    this.#admissionStopped = true;
+    try {
+      await this.#resources.close();
+    } catch (cause: unknown) {
+      if (
+        !(cause instanceof ArtifactReaderFailure) ||
+        cause.cleanup === undefined
+      )
+        throw cause;
+      const error = new ProviderCleanupError(
+        IL2CPP_METADATA_PROVIDER_IDENTITY.id,
+        cause.cleanup.resources,
+        { reason: cause.cleanup.reason },
+        { cause, operation: OPERATION },
+      );
+      bindArtifactFileCleanup(cause, error);
+      throw error;
+    }
   }
 
   /** Read every image, type and method name from one stable file snapshot. */
@@ -432,7 +416,9 @@ export class Il2cppMetadataProvider implements Il2cppMetadataPort {
     options?: ExecutionOptions,
   ): Promise<Result<Il2cppMetadata, AnalysisError>> {
     if (options?.signal?.aborted)
-      return err(cancelledBy(OPERATION, options.signal));
+      return err(
+        new AnalysisCancelledError(OPERATION, { cause: options.signal.reason }),
+      );
     if (this.#admissionStopped)
       return err(
         new AnalysisCapabilityUnavailableError(
@@ -501,17 +487,10 @@ export class Il2cppMetadataProvider implements Il2cppMetadataPort {
         );
         assertArtifactReadActive(options?.signal);
         if (v108 !== null) {
-          const failure = new AnalysisTargetFailureError(
+          const failure = new AnalysisUnsupportedTargetError(
             OPERATION,
             input.path,
-            {
-              kind: "unsupported",
-              format: IL2CPP_METADATA_FORMAT,
-              detail:
-                "unsupported-version: metadata version 108 has a partial header and string observation; type, method and binary layouts are not decoded",
-              field: "version",
-              undecodedContent: true,
-            },
+            "unsupported-version: metadata version 108 has a partial header and string observation; type, method and binary layouts are not decoded",
           );
           failure.partialObservation = metadataSourceEvidence(
             artifact,
@@ -551,7 +530,6 @@ export class Il2cppMetadataProvider implements Il2cppMetadataPort {
         const decoded = "metadata" in value ? value.metadata : value;
         const link = "metadata" in value ? value.link : undefined;
         const binaryPath = input.binary_path;
-        let sliceLimitations: readonly string[] = [];
         let linked: Pick<
           Il2cppMetadata,
           | "binary"
@@ -584,30 +562,23 @@ export class Il2cppMetadataProvider implements Il2cppMetadataPort {
               },
             );
             assertArtifactReadActive(options?.signal);
-            const selected = requireIl2cppBinaryImage(
-              OPERATION,
-              binaryPath,
+            const linking = linkIl2cppBinarySteps(
               binary.bytes,
-              input.binary_architecture,
-            );
-            sliceLimitations = selected.limitations;
-            const linking = await linkIl2cppBinaryCooperative(
-              selected.bytes,
               decoded,
               link,
+              input.binary_architecture,
               {
                 ...admission,
                 genericInstances: input.generic_instances === true,
-                ...(input.max_native_index_bytes === undefined
-                  ? {}
-                  : { maxNativeIndexBytes: input.max_native_index_bytes }),
-              },
-              async () => {
-                await this.yieldControl();
-                assertArtifactReadActive(options?.signal);
               },
             );
-            linked = binaryReport(linking, {
+            let linkStep = linking.next();
+            while (!linkStep.done) {
+              await this.yieldControl();
+              assertArtifactReadActive(options?.signal);
+              linkStep = linking.next();
+            }
+            linked = binaryReport(linkStep.value, {
               path: binaryPath,
               sha256: binary.sha256,
               bytes: binary.bytes.length,
@@ -638,11 +609,6 @@ export class Il2cppMetadataProvider implements Il2cppMetadataPort {
             binaryPath === undefined
               ? "Native code addresses and IL2CPP binary registration are not recovered without binary_path."
               : `Method addresses come from the binary's code-generation module methodPointers, matched by module name, method count and metadata token; ${input.generic_instances === true ? "" : "generic method instances (see generic_instances), "}adjustor thunks and invokers are not linked, no-body means an observed zero slot, and unknown means no module claimed the method or its slot has an unresolved relocation.`,
-            ...(linked.binary?.format === "elf"
-              ? [
-                  "ELF symbolic pointers use the selected file's defined symbols to derive link-image addresses; runtime symbol interposition, external definitions, TLS addresses and IFUNC results are not established.",
-                ]
-              : []),
             ...(binaryPath !== undefined && input.generic_instances === true
               ? [
                   "Generic method instances come from genericMethodTable, methodSpecs, genericInsts and genericMethodPointers, with names following Il2CppDumper's GetMethodSpecName (namespace on the declaring type, nested types joined with '.', arity cut, IntPtr/UIntPtr, no byref mark). The CodeRegistration layout is the only one of the known 27.0 to 31 layouts whose counts bound every genericMethodTable row; metadata versions 24 and 39 and builds without a static CodeRegistration are refused. A generic row is no-body for an observed zero pointer slot and unknown, with no address, exactly when an issue names its row: a contradicting method spec (its name is then null), a shared method spec, an unmapped or non-executable pointer, or an unresolved relocation.",
@@ -669,7 +635,6 @@ export class Il2cppMetadataProvider implements Il2cppMetadataPort {
               : [
                   "The binary/metadata pair is caller-selected. Module name/count/token agreement is structural evidence, not a cryptographic proof that both files come from the same build.",
                 ]),
-            ...sliceLimitations,
             "declaring_type for types is derived from the nestedTypes section, and member and parameter owners from the owners' index ranges; row positions are the metadata indices.",
           ],
         };

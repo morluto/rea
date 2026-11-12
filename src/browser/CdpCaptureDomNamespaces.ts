@@ -1,5 +1,4 @@
-import { appendToMapList } from "../domain/appendToMapList.js";
-import type { CdpCommandResult } from "./protocol/CdpCommands.js";
+import { recordValue } from "./CdpCaptureValues.js";
 import type {
   SnapshotDocumentNodes,
   SnapshotAttributes,
@@ -34,14 +33,22 @@ export interface DomSvgNodeQuery {
 /** Bind the browser's SVG flag to the exact snapshotted element. */
 export const capturedSvgNodeKind = (
   query: DomSvgNodeQuery,
-  { node }: CdpCommandResult<"DOM.describeNode">,
-): boolean | undefined =>
-  node.backendNodeId !== query.backendNodeId ||
-  node.nodeName !== query.nodeName ||
-  node.nodeType !== 1
-    ? undefined
-    : // CDP omits isSVG for non-SVG nodes.
-      (node.isSVG ?? false);
+  result: unknown,
+): boolean | undefined => {
+  const node = recordValue(recordValue(result)?.node);
+  if (
+    node?.backendNodeId !== query.backendNodeId ||
+    node.nodeName !== query.nodeName ||
+    node.nodeType !== 1
+  )
+    return undefined;
+  // CDP omits isSVG for non-SVG nodes. Other values are malformed, not false.
+  return node.isSVG === undefined
+    ? false
+    : typeof node.isSVG === "boolean"
+      ? node.isSVG
+      : undefined;
+};
 
 interface DomXmlElement {
   readonly svgElement: boolean;
@@ -153,7 +160,9 @@ const resolveXmlElements = (
     if (parent === undefined) continue;
     if (parent < 0) pending.push({ node });
     else {
-      appendToMapList(children, parent, node);
+      const siblings = children.get(parent);
+      if (siblings === undefined) children.set(parent, [node]);
+      else siblings.push(node);
     }
   }
   const bindings = new Map<string, string>();

@@ -2,9 +2,8 @@ import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { expect, it, vi } from "vitest";
-import { phaseGate } from "../../support/lifecycleHarness.js";
 
-import type { AnalysisClient } from "../../../src/ports/AnalysisProvider.js";
+import type { AnalysisClient } from "../../../src/application/AnalysisProvider.js";
 import { ProviderCleanupError } from "../../../src/domain/providerCleanupError.js";
 import { err, ok } from "../../../src/domain/result.js";
 import {
@@ -13,10 +12,10 @@ import {
 } from "../../fixtures/applicationMcpHarness.js";
 import {
   createCacheProvider,
+  createDeferred,
   createTestBinarySession,
 } from "../../fixtures/binarySession.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import { releaseOwnedCleanup } from "../../support/cleanupRelease.js";
 
 const failureLeaves = (reason: unknown): unknown[] =>
   reason instanceof AggregateError
@@ -65,12 +64,14 @@ it("reports a failed session close, joins concurrent attempts and retries the re
   const failure = new ProviderCleanupError("fixture", ["binary-owner"], {
     reason: "controlled binary close denial",
   });
-  const providerClose = phaseGate();
+  const entered = createDeferred<void>();
+  const release = createDeferred<void>();
   let allowClose = false;
   const closeProvider = vi.fn(async () => {
-    await providerClose.hold();
+    entered.resolve();
+    await release.promise;
     if (!allowClose) return err(failure);
-    releaseOwnedCleanup(failure);
+    failure.resolveCleanup();
     return ok(null);
   });
   let harness: ApplicationMcpHarness | undefined;
@@ -79,16 +80,17 @@ it("reports a failed session close, joins concurrent attempts and retries the re
     harness = acquired.harness;
     const closing = harness.close();
     const outcome = closing.catch((reason: unknown) => reason);
-    await providerClose.reached(outcome, "provider close");
+    await entered.promise;
     const concurrent = harness.close();
     const concurrentOutcome = concurrent.catch((reason: unknown) => reason);
     expect(closeProvider).toHaveBeenCalledTimes(1);
-    providerClose.release();
+    release.resolve();
     const reason: unknown = await outcome;
     expect(reason).toBeInstanceOf(AggregateError);
     if (!(reason instanceof AggregateError))
       throw new Error("Harness ignored the session close failure");
     expect(reason.errors).toContain(failure);
+    expect(concurrent).toBe(closing);
     expect(await concurrentOutcome).toBe(reason);
     expect(failure.cleanupIncomplete).toBe(true);
     expect(await harness.session.status()).toMatchObject({
@@ -107,7 +109,7 @@ it("reports a failed session close, joins concurrent attempts and retries the re
     expect(closeProvider).toHaveBeenCalledTimes(2);
   } finally {
     allowClose = true;
-    providerClose.release();
+    release.resolve();
     await harness?.close();
   }
 });
@@ -121,7 +123,7 @@ it("preserves independent MCP provider and session close failures and releases e
   let allowAdbClose = false;
   const closeBinary = vi.fn(async () => {
     if (!allowBinaryClose) return err(binaryFailure);
-    releaseOwnedCleanup(binaryFailure);
+    binaryFailure.resolveCleanup();
     return ok(null);
   });
   const closeAdb = vi.fn(async () => {

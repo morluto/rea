@@ -1,63 +1,22 @@
-import { strictUtf8Decoder } from "../domain/strictUtf8.js";
 import { decode } from "@msgpack/msgpack";
 import {
-  BinaryReader,
   BinaryResourceFailure,
   BinaryFormatFailure,
-} from "../domain/binaryContainer.js";
-import {
-  DEFAULT_GPU_METADATA_BYTES,
-  DEFAULT_GPU_PARSER_ENTRIES,
-  DEFAULT_GPU_PARSER_VISITS,
-  DEFAULT_GPU_TOKEN_BYTES,
-  GPU_METADATA_BYTES_LIMIT,
-  GPU_PARSER_ENTRIES_LIMIT,
-  GPU_TOKEN_BYTES_LIMIT,
-  type GpuCodeObjectsBudgets,
-} from "../domain/gpu/gpuCodeObjectsBudgets.js";
+} from "../native/metadata/BinaryContainer.js";
 import { rejectGpu } from "./GpuSource.js";
-import { isRecord } from "../kernel/isRecord.js";
 
+export const AMD_METADATA_BYTES = 8 * 1024 * 1024;
 const AMD_METADATA_DEPTH = 32;
-
-const metadataValueLimit = (maxValues: number) =>
-  new BinaryResourceFailure(
-    "structure",
-    maxValues,
-    `AMDGPU metadata exceeds its ${String(maxValues)}-value aggregate allowance`,
-    "amdgpu-metadata-values",
-    "entries",
-  );
+const AMD_METADATA_VALUES = 262144;
+const AMD_METADATA_CONTAINER_ENTRIES = 65536;
+const AMD_METADATA_VALUE_BYTES = 65536;
 
 /** Validate allocation and nesting costs before the standard decoder allocates containers. */
-const utf8 = strictUtf8Decoder("preserve");
-/**
- * HSA metadata maps use string keys. PAL `.registers` maps are keyed by
- * unsigned 32-bit register offsets, which normalize to their decimal spelling.
- */
-export type AmdMetadataKeys = "string" | "string-or-unsigned";
-/**
- * Decoded values one code object's notes may hold in total. Every retained or
- * projected fact derives from a decoded value, so sharing this allowance
- * across notes also bounds what consumers expand from them.
- */
-export class AmdMetadataValueBudget {
-  used = 0;
-}
-const preflight = (
-  bytes: Buffer,
-  keyKinds: AmdMetadataKeys,
-  budget: AmdMetadataValueBudget,
-  limits: {
-    readonly maxValues: number;
-    readonly maxContainerEntries: number;
-    readonly maxValueBytes: number;
-  },
-): Set<string> => {
+const utf8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+const preflight = (bytes: Buffer): Set<string> => {
   const strings = new Set<string>();
-  const reader = new BinaryReader(bytes, false, "amdgpu-metadata");
   let at = 0,
-    values = budget.used;
+    values = 0;
   const take = (size: number): number => {
     const start = at;
     if (size > bytes.length - at)
@@ -65,35 +24,39 @@ const preflight = (
     at += size;
     return start;
   };
-  // Strings return their text and non-negative integers their value, so map
-  // keys keep type identity until normalization.
-  const value = (depth: number): string | bigint | undefined => {
-    if (depth > AMD_METADATA_DEPTH)
+  const value = (depth: number): string | undefined => {
+    if (depth > AMD_METADATA_DEPTH || ++values > AMD_METADATA_VALUES)
       throw new BinaryResourceFailure(
         "structure",
-        AMD_METADATA_DEPTH,
-        `AMDGPU metadata exceeds its ${String(AMD_METADATA_DEPTH)}-level nesting allowance`,
-        "amdgpu-metadata-depth",
+        AMD_METADATA_VALUES,
+        `AMDGPU metadata exceeds depth ${String(AMD_METADATA_DEPTH)} or ${String(AMD_METADATA_VALUES)} decoded values`,
       );
-    if (++values > limits.maxValues) throw metadataValueLimit(limits.maxValues);
     const code = bytes[take(1)]!;
     const string =
       (code & 0xe0) === 0xa0 || code === 0xd9 || code === 0xda || code === 0xdb;
     const map = (code & 0xf0) === 0x80 || code === 0xde || code === 0xdf;
     let count = 0,
       payload = 0;
-    if (code <= 0x7f) return BigInt(code);
-    if (code >= 0xe0 || code === 0xc0 || code === 0xc2 || code === 0xc3) return;
+    if (
+      code <= 0x7f ||
+      code >= 0xe0 ||
+      code === 0xc0 ||
+      code === 0xc2 ||
+      code === 0xc3
+    )
+      return;
     if ((code & 0xe0) === 0xa0) payload = code & 31;
     else if ((code & 0xf0) === 0x90) count = code & 15;
     else if ((code & 0xf0) === 0x80) count = (code & 15) * 2;
     else if (code === 0xdc || code === 0xde)
-      count = reader.u16(take(2)) * (code === 0xde ? 2 : 1);
+      count = bytes.readUInt16BE(take(2)) * (code === 0xde ? 2 : 1);
     else if (code === 0xdd || code === 0xdf)
-      count = reader.u32(take(4)) * (code === 0xdf ? 2 : 1);
+      count = bytes.readUInt32BE(take(4)) * (code === 0xdf ? 2 : 1);
     else if (code === 0xd9 || code === 0xc4) payload = bytes[take(1)]!;
-    else if (code === 0xda || code === 0xc5) payload = reader.u16(take(2));
-    else if (code === 0xdb || code === 0xc6) payload = reader.u32(take(4));
+    else if (code === 0xda || code === 0xc5)
+      payload = bytes.readUInt16BE(take(2));
+    else if (code === 0xdb || code === 0xc6)
+      payload = bytes.readUInt32BE(take(4));
     else {
       const widths: Readonly<Record<number, number>> = {
         0xca: 4,
@@ -119,52 +82,28 @@ const preflight = (
       payload = width!;
     }
     const start = take(payload);
-    if (code === 0xca || code === 0xcb) return undefined;
-    if (code >= 0xcc && code <= 0xcf)
-      return code === 0xcf
-        ? BigInt.asUintN(64, reader.i64(start))
-        : BigInt(
-            code === 0xcc
-              ? reader.u8(start)
-              : code === 0xcd
-                ? reader.u16(start)
-                : reader.u32(start),
-          );
-    if (code >= 0xd0 && code <= 0xd3) {
-      const signed =
-        code === 0xd3
-          ? reader.i64(start)
-          : BigInt(
-              code === 0xd0
-                ? reader.i8(start)
-                : code === 0xd1
-                  ? reader.i16(start)
-                  : reader.i32(start),
-            );
-      return signed >= 0n ? signed : undefined;
-    }
     // Every declared child requires at least one encoded byte, regardless of
     // its type. Impossible extents are malformed independently of limits.
     if (count > bytes.length - at)
       rejectGpu("Truncated AMDGPU MessagePack metadata container");
-    if ((map ? count / 2 : count) > limits.maxContainerEntries)
+    if ((map ? count / 2 : count) > AMD_METADATA_CONTAINER_ENTRIES)
       throw new BinaryResourceFailure(
         "structure",
-        limits.maxContainerEntries,
-        `AMDGPU metadata container exceeds its ${String(limits.maxContainerEntries)}-entry allocation budget`,
-        GPU_PARSER_ENTRIES_LIMIT,
-        "entries",
+        AMD_METADATA_CONTAINER_ENTRIES,
+        `AMDGPU metadata container exceeds its ${String(AMD_METADATA_CONTAINER_ENTRIES)}-entry allocation budget`,
       );
-    if (payload > limits.maxValueBytes)
+    if (payload > AMD_METADATA_VALUE_BYTES)
       throw new BinaryResourceFailure(
         "structure",
-        limits.maxValueBytes,
-        `AMDGPU metadata value exceeds its ${String(limits.maxValueBytes)}-byte allocation budget`,
-        GPU_TOKEN_BYTES_LIMIT,
-        "bytes",
+        AMD_METADATA_VALUE_BYTES,
+        `AMDGPU metadata value exceeds its ${String(AMD_METADATA_VALUE_BYTES)}-byte allocation budget`,
       );
-    if (count > limits.maxValues - values)
-      throw metadataValueLimit(limits.maxValues);
+    if (count > AMD_METADATA_VALUES - values)
+      throw new BinaryResourceFailure(
+        "structure",
+        AMD_METADATA_VALUES,
+        "AMDGPU metadata container exceeds its aggregate value budget",
+      );
     if (string) {
       strings.add(`${bytes.byteOffset + start}:${payload}`);
       try {
@@ -174,24 +113,12 @@ const preflight = (
       }
     }
     if (map) {
-      const keys = new Set<string | bigint>(),
-        spellings = new Set<string>();
+      const keys = new Set<string>();
       for (let index = 0; index < count; index += 2) {
         const key = value(depth + 1);
-        if (
-          key === undefined ||
-          (typeof key === "bigint" && keyKinds === "string") ||
-          keys.has(key)
-        )
+        if (key === undefined || keys.has(key))
           rejectGpu("AMDGPU metadata map has non-string or duplicate keys");
-        const spelling = String(key);
-        if (spellings.has(spelling))
-          throw new BinaryFormatFailure(
-            "unsupported",
-            "AMDGPU metadata map has string and integer keys with the same spelling",
-          );
         keys.add(key!);
-        spellings.add(spelling);
         value(depth + 1);
       }
     } else for (let index = 0; index < count; index++) value(depth + 1);
@@ -199,38 +126,16 @@ const preflight = (
   };
   value(0);
   if (at !== bytes.length) rejectGpu("Trailing AMDGPU MessagePack values");
-  budget.used = values;
   return strings;
 };
-export const readAmdMetadata = (
-  bytes: Buffer,
-  keys: AmdMetadataKeys = "string",
-  budget = new AmdMetadataValueBudget(),
-  budgets?: Pick<
-    GpuCodeObjectsBudgets,
-    | "maxMetadataBytes"
-    | "maxParserVisits"
-    | "maxParserEntries"
-    | "maxTokenBytes"
-  >,
-): unknown => {
-  const maxMetadataBytes =
-    budgets?.maxMetadataBytes ?? DEFAULT_GPU_METADATA_BYTES;
-  const limits = {
-    maxValues: budgets?.maxParserVisits ?? DEFAULT_GPU_PARSER_VISITS,
-    maxContainerEntries:
-      budgets?.maxParserEntries ?? DEFAULT_GPU_PARSER_ENTRIES,
-    maxValueBytes: budgets?.maxTokenBytes ?? DEFAULT_GPU_TOKEN_BYTES,
-  };
-  if (bytes.length > maxMetadataBytes)
+export const readAmdMetadata = (bytes: Buffer): unknown => {
+  if (bytes.length > AMD_METADATA_BYTES)
     throw new BinaryResourceFailure(
       "structure",
-      maxMetadataBytes,
-      `AMDGPU metadata exceeds ${String(maxMetadataBytes)} bytes`,
-      GPU_METADATA_BYTES_LIMIT,
-      "bytes",
+      AMD_METADATA_BYTES,
+      "AMDGPU metadata exceeds 8 MiB",
     );
-  const strings = preflight(bytes, keys, budget, limits);
+  const strings = preflight(bytes);
   const stringValue = (value: unknown): string => {
     if (
       !(value instanceof Uint8Array) ||
@@ -269,20 +174,15 @@ export const readAmdMetadata = (
             utf8.decode(source.subarray(offset, offset + length)),
         },
         mapKeyConverter: (key) => {
-          if (typeof key === "string") return key;
-          // The preflight admitted only non-negative integer keys for this schema.
-          if (
-            keys === "string-or-unsigned" &&
-            (typeof key === "number" || typeof key === "bigint")
-          )
-            return String(key);
-          return rejectGpu("AMDGPU metadata map key is not a string");
+          if (typeof key !== "string")
+            return rejectGpu("AMDGPU metadata map key is not a string");
+          return key;
         },
         useBigInt64: true,
-        maxStrLength: limits.maxValueBytes,
-        maxBinLength: limits.maxValueBytes,
-        maxArrayLength: limits.maxContainerEntries,
-        maxMapLength: limits.maxContainerEntries,
+        maxStrLength: AMD_METADATA_VALUE_BYTES,
+        maxBinLength: AMD_METADATA_VALUE_BYTES,
+        maxArrayLength: AMD_METADATA_CONTAINER_ENTRIES,
+        maxMapLength: AMD_METADATA_CONTAINER_ENTRIES,
         maxExtLength: 0,
       }),
     );
@@ -290,9 +190,8 @@ export const readAmdMetadata = (
     return rejectGpu("Malformed AMDGPU MessagePack metadata");
   }
 };
-/** A MessagePack map; binary values decode to `Uint8Array` and are not maps. */
 export const amdRecord = (value: unknown): Record<string, unknown> | null =>
-  isRecord(value) && !(value instanceof Uint8Array)
+  typeof value === "object" && value !== null && !Array.isArray(value)
     ? (value as Record<string, unknown>)
     : null;
 export const amdCount = (value: unknown): number | null => {

@@ -5,11 +5,7 @@ import {
   type HopperRequestFailure,
 } from "./HopperDownload.js";
 import { HOPPER_LINUX_PRIMARY_FINGERPRINT } from "./HopperReleaseFeed.js";
-import {
-  unsupportedLinuxHopperSetupRemediation,
-  type LinuxDistribution,
-  type LinuxPackageInstallFailure,
-} from "./LinuxHopper.js";
+import type { LinuxPackageInstallFailure } from "./LinuxHopper.js";
 
 export type SetupFailureCode =
   | "unsupported_host"
@@ -58,7 +54,6 @@ export type HopperInstallFailureReason =
   | "release_metadata"
   | "download"
   | "integrity"
-  | "launcher_digest_mismatch"
   | "authorization_or_package_manager"
   | "launcher_missing"
   | "runtime_dependencies"
@@ -129,14 +124,12 @@ export const setupInstallFailure = (
     readonly packageFailure?: LinuxPackageInstallFailure | undefined;
     readonly platform?: NodeJS.Platform;
     readonly download?: HopperRequestFailure | undefined;
-    readonly distribution?: LinuxDistribution | undefined;
   } = {},
 ): SetupHopperInstallFailure => {
   const failure = stageFailure(
     reason,
     context.packageFailure,
     context.platform ?? "darwin",
-    context.distribution,
   );
   return context.download === undefined
     ? failure
@@ -151,17 +144,13 @@ const stageFailure = (
   reason: HopperInstallFailureReason,
   packageFailure: LinuxPackageInstallFailure | undefined,
   platform: NodeJS.Platform,
-  distribution: LinuxDistribution | undefined,
 ): SetupHopperInstallFailure => {
   switch (reason) {
     case "unsupported_host":
       return {
         status: "failed",
         code: "unsupported_host",
-        remediation:
-          platform === "linux"
-            ? unsupportedLinuxHopperSetupRemediation(distribution)
-            : "Use a supported host, then rerun rea setup.",
+        remediation: "Use a supported host, then rerun rea setup.",
       };
     case "incompatible_host_version":
       return {
@@ -176,13 +165,6 @@ const stageFailure = (
         code: "integrity_mismatch",
         remediation:
           "The Hopper download failed integrity verification. Retry setup; if it repeats, update REA before installing.",
-      };
-    case "launcher_digest_mismatch":
-      return {
-        status: "failed",
-        code: "integrity_mismatch",
-        remediation:
-          "The package signature verified, so the download is authentic, but the vendor release feed describes a different launcher build, so REA cannot identify this Hopper build and did not install it. Retrying setup or updating REA does not change the feed; report the mismatch to the Hopper vendor and rerun setup after the feed is corrected.",
       };
     case "authorization_or_package_manager":
       return {

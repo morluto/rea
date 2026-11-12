@@ -37,34 +37,9 @@ it.skipIf(process.platform !== "darwin")(
     const root = await createTestTempDirectory("rea-pascal-verifier-cancel-");
     const fakeCompiler = join(root, "fake-fpc");
     const pidFile = join(root, "compiler-pids.txt");
-    const readCompilerPids = async (): Promise<number[]> => {
-      const pids = (await readFile(pidFile, "utf8"))
-        .trim()
-        .split(/\s+/u)
-        .map(Number);
-      if (
-        pids.length !== 2 ||
-        pids.some((pid) => !Number.isSafeInteger(pid) || pid <= 0)
-      )
-        throw new Error("Expected two positive compiler process IDs");
-      return pids;
-    };
     await writeFile(
       fakeCompiler,
-      [
-        "#!/usr/bin/env node",
-        'import { spawn } from "node:child_process";',
-        'import { once } from "node:events";',
-        'import { renameSync, writeFileSync } from "node:fs";',
-        'const child = spawn(process.execPath, ["-e", "setInterval(() => undefined, 1000)"], { stdio: "ignore" });',
-        'await once(child, "spawn");',
-        "const receipt = process.env.REA_VERIFY_TEST_PID_FILE;",
-        'const staging = receipt + ".tmp";',
-        'writeFileSync(staging, process.pid + " " + child.pid + "\\n");',
-        "renameSync(staging, receipt);",
-        "await new Promise(() => undefined);",
-        "",
-      ].join("\n"),
+      '#!/usr/bin/env node\nimport { spawn } from "node:child_process";\nimport { writeFileSync } from "node:fs";\nconst child = spawn(process.execPath, ["-e", "setInterval(() => undefined, 1000)"], { stdio: "ignore" });\nwriteFileSync(process.env.REA_VERIFY_TEST_PID_FILE, `${process.pid} ${child.pid}\\n`);\nawait new Promise(() => undefined);\n',
     );
     await chmod(fakeCompiler, 0o700);
     const verifier = spawn(
@@ -86,15 +61,17 @@ it.skipIf(process.platform !== "darwin")(
       let pids: number[] | undefined;
       while (Date.now() < deadline) {
         try {
-          pids = await readCompilerPids();
+          pids = (await readFile(pidFile, "utf8"))
+            .trim()
+            .split(/\s+/u)
+            .map(Number);
           break;
         } catch (cause: unknown) {
           if ((cause as NodeJS.ErrnoException).code !== "ENOENT") throw cause;
           await new Promise((resolve) => setTimeout(resolve, 20));
         }
       }
-      if (pids === undefined)
-        throw new Error("Timed out waiting for the fake compiler to start");
+      expect(pids, "the fake compiler started").toHaveLength(2);
       verifier.kill("SIGTERM");
       const result = await new Promise<{
         code: number | null;
@@ -104,7 +81,8 @@ it.skipIf(process.platform !== "darwin")(
         verifier.once("close", (code, signal) => resolve({ code, signal }));
       });
       expect(result).toEqual({ code: 143, signal: null });
-      for (const pid of pids) expect(() => process.kill(pid, 0)).toThrow();
+      for (const pid of pids ?? [])
+        expect(() => process.kill(pid, 0)).toThrow();
       expect(
         (await readdir(root)).filter((name) =>
           name.startsWith("rea-pascal-calls-"),
@@ -125,7 +103,10 @@ it.skipIf(process.platform !== "darwin")(
         });
       }
       try {
-        const recorded = await readCompilerPids();
+        const recorded = (await readFile(pidFile, "utf8"))
+          .trim()
+          .split(/\s+/u)
+          .map(Number);
         for (const pid of recorded) {
           try {
             process.kill(pid, "SIGKILL");

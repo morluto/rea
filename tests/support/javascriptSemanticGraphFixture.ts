@@ -90,19 +90,18 @@ export const unknownSemanticGraphTestEvidence =
     evidence_ids: [],
   });
 
-export const fixtureNode = (
+const fixtureNode = (
   kind: (typeof JAVASCRIPT_SEMANTIC_NODE_KINDS)[number],
   role: string,
-  evidenceContexts: JavaScriptSemanticEvidenceContextRegistry,
   properties: Record<string, JsonValue> = {},
-  modulePath = "bundle.js",
+  evidenceContexts: JavaScriptSemanticEvidenceContextRegistry,
 ): JavaScriptSemanticGraphNode =>
   createJavaScriptSemanticGraphNode(
     {
       kind,
       identity: {
         artifact_sha256: SHA,
-        module_path: modulePath,
+        module_path: "bundle.js",
         source_range: {
           start: { line: 1, column: role.length },
           end: { line: 1, column: role.length + 1 },
@@ -122,15 +121,23 @@ export const semanticFixtureInput = (
   withUnknown = false,
 ): JavaScriptSemanticGraphInput => {
   const evidenceContexts = new JavaScriptSemanticEvidenceContextRegistry();
-  const module = fixtureNode("module", "module", evidenceContexts);
-  const literal = fixtureNode("literal", "literal", evidenceContexts, {
-    value: "TOKEN",
-  });
-  const binding = fixtureNode("binding", "binding", evidenceContexts);
-  const callable = fixtureNode("function", "function", evidenceContexts);
-  const request = fixtureNode("request", "request", evidenceContexts, {
-    endpoint: "https://example.invalid/v1",
-  });
+  const module = fixtureNode("module", "module", {}, evidenceContexts);
+  const literal = fixtureNode(
+    "literal",
+    "literal",
+    { value: "TOKEN" },
+    evidenceContexts,
+  );
+  const binding = fixtureNode("binding", "binding", {}, evidenceContexts);
+  const callable = fixtureNode("function", "function", {}, evidenceContexts);
+  const request = fixtureNode(
+    "request",
+    "request",
+    {
+      endpoint: "https://example.invalid/v1",
+    },
+    evidenceContexts,
+  );
   const relations = [
     createJavaScriptSemanticGraphRelation(
       {
@@ -257,18 +264,4 @@ export const resolveJavaScriptSemanticEvidence = (
     throw new TypeError("Semantic evidence reference names an absent context");
   const { context_id: _contextId, ...evidenceContext } = context;
   return { ...evidenceContext, location: reference.location };
-};
-
-export const registryForGraph = (
-  graph: JavaScriptSemanticGraph,
-): JavaScriptSemanticEvidenceContextRegistry => {
-  const registry = new JavaScriptSemanticEvidenceContextRegistry();
-  for (const { evidence: reference } of [
-    ...graph.nodes,
-    ...graph.relations,
-    ...graph.unknowns,
-    ...graph.fingerprints,
-  ])
-    registry.intern(resolveJavaScriptSemanticEvidence(graph, reference));
-  return registry;
 };

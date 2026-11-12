@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+
 import { z } from "zod";
 
 import {
@@ -7,23 +9,12 @@ import {
 
 import { decodeCanonicalBase64 } from "../webScreenshot.js";
 import { readPngHeaderDimensions } from "../pngHeader.js";
-import { sha256Hex } from "../../kernel/sha256Hex.js";
 
 const scope = {
   pid: z.int().positive(),
   window_id: z.int().positive(),
-  screenshot: z
-    .boolean()
-    .default(true)
-    .describe(
-      "Capture the selected window; screenshot or accessibility must be enabled.",
-    ),
-  accessibility: z
-    .boolean()
-    .default(true)
-    .describe(
-      "Read the selected window accessibility tree; screenshot or accessibility must be enabled.",
-    ),
+  screenshot: z.boolean().default(true),
+  accessibility: z.boolean().default(true),
   max_nodes: z
     .int()
     .positive()
@@ -78,7 +69,7 @@ const nativeUiScreenshotSchema = z
       .string()
       .min(4)
       .describe(
-        "Canonical base64 encoding of PNG bytes; the decoded bytes must have a PNG signature and a valid IHDR chunk.",
+        "Canonical base64 encoding of PNG bytes; the decoded bytes must have a PNG signature and IHDR chunk.",
       ),
     sha256: z
       .string()
@@ -102,7 +93,7 @@ const nativeUiScreenshotSchema = z
       });
       return;
     }
-    if (sha256Hex(bytes) !== screenshot.sha256)
+    if (createHash("sha256").update(bytes).digest("hex") !== screenshot.sha256)
       context.addIssue({
         code: "custom",
         message: "PNG screenshot digest mismatch",

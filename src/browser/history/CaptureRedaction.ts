@@ -1,24 +1,26 @@
-import { recordedJsonNumber } from "../../domain/exactJsonNumber.js";
-import { escapeJsonPointerToken } from "../../domain/jsonPointer.js";
-import type { LosslessNumber } from "lossless-json";
+import { isSafeNumber, type LosslessNumber } from "lossless-json";
 import type { WebNetworkCaptureRecord } from "../../domain/webNetworkCapture.js";
 import { parseRecordedTransportUrl } from "../../domain/recordedTransportUrl.js";
-import {
-  explicitUtf8Spellings,
-  explicitValuesOccurIn,
-  isTransportCredentialHeader,
-  TRANSPORT_CREDENTIAL_HEADERS,
-} from "../../domain/explicitSensitiveValues.js";
 
 type Redaction = WebNetworkCaptureRecord["redactions"][number];
 type TransportUrlContext = { readonly credentialBaseUrl?: string };
+const CREDENTIAL_HEADERS = new Set([
+  "authorization",
+  "proxy-authorization",
+  "cookie",
+  "set-cookie",
+]);
+/** HTTP credential names apply equally to recorded headers and gRPC-web trailers. */
+export const isCaptureCredentialHeader = (name: string): boolean =>
+  CREDENTIAL_HEADERS.has(name.toLowerCase());
+
 /** Match an ASCII header name without allocating a potentially enormous line. */
 export const isCaptureCredentialHeaderBytes = (
   bytes: Uint8Array,
   start: number,
   end: number,
 ): boolean => {
-  for (const name of TRANSPORT_CREDENTIAL_HEADERS) {
+  for (const name of CREDENTIAL_HEADERS) {
     if (end - start !== name.length) continue;
     let matches = true;
     for (let index = 0; index < name.length; index++) {
@@ -49,7 +51,12 @@ export class CaptureRedaction {
         : undefined;
     this.#requestUrl =
       typeof request?.url === "string" ? request.url : undefined;
-    this.#sensitiveByteValues = explicitUtf8Spellings(sensitiveValues);
+    // An unpaired surrogate has no UTF-8 representation. Buffer.from would
+    // invent replacement-character bytes and incorrectly discard real evidence.
+    this.#sensitiveByteValues = sensitiveValues.flatMap((value) => {
+      const encoded = Buffer.from(value, "utf8");
+      return encoded.toString("utf8") === value ? [encoded] : [];
+    });
   }
 
   /** Preserve exact text unless explicitly sensitive or known transport URL userinfo. */
@@ -68,10 +75,9 @@ export class CaptureRedaction {
       }
     }
     if (
-      this.sensitiveValues.length > 0 &&
-      (explicitValuesOccurIn(value, this.sensitiveValues) ||
-        (result !== value &&
-          explicitValuesOccurIn(result, this.sensitiveValues)))
+      this.sensitiveValues.some(
+        (literal) => value.includes(literal) || result.includes(literal),
+      )
     ) {
       this.redactions.push({ pointer, reason: "explicit-sensitive-value" });
       return null;
@@ -89,11 +95,13 @@ export class CaptureRedaction {
   number(
     value: LosslessNumber,
     pointer: string,
+    redact = true,
   ): { reported: number | null; literal: string } | null {
-    const reported = recordedJsonNumber(value.value);
+    const reported = isSafeNumber(value.value) ? Number(value.value) : null;
     if (
-      this.text(value.value, pointer) === null ||
-      (reported !== null && this.text(String(reported), pointer) === null)
+      redact &&
+      (this.text(value.value, pointer) === null ||
+        (reported !== null && this.text(String(reported), pointer) === null))
     )
       return null;
     return { reported, literal: value.value };
@@ -107,7 +115,7 @@ export class CaptureRedaction {
     return (
       (/^\/(request|response)\/headers\/\d+\/value$/.test(pointer) &&
         typeof parent.name === "string" &&
-        isTransportCredentialHeader(parent.name)) ||
+        isCaptureCredentialHeader(parent.name)) ||
       /^\/(request|response)\/cookies\/\d+\/value$/.test(pointer)
     );
   }
@@ -139,11 +147,12 @@ export class CaptureRedaction {
   }
 }
 
-import { isRecord } from "../../kernel/isRecord.js";
-
 /** Escape a producer property for an RFC 6901 location. */
 export const capturePointer = (parent: string, key: string): string =>
-  `${parent}/${escapeJsonPointerToken(key)}`;
+  `${parent}/${key.replaceAll("~", "~0").replaceAll("/", "~1")}`;
 
 /** Structural record guard does not duck-type number/byte sidecar markers. */
-export const captureObject = isRecord;
+export const captureObject = (
+  value: unknown,
+): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);

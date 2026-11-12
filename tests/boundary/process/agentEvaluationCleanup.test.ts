@@ -2,13 +2,16 @@ import { chmod, readFile, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { expect } from "vitest";
+import { expect, it } from "vitest";
 import { z } from "zod";
 
 import { withVerifierCleanup } from "../../../scripts/lib/verifier-cleanup.mjs";
 import { resolveSwiftcCompileTimeoutMs } from "../../../src/process/DarwinProcessRunTokenReader.js";
+import {
+  execFileOutput,
+  execFileOutputFailure,
+} from "../../../src/process/ExecFileOutput.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import { processTest } from "../../support/process/processFixture.js";
 
 const receiptSchema = z.object({ root: z.string(), codex: z.string() });
 const preparationBudgetMs =
@@ -22,14 +25,14 @@ for (const { denied, keep } of [
   { denied: false, keep: true },
   { denied: true, keep: true },
 ]) {
-  processTest.skipIf(
+  it.skipIf(
     process.platform === "win32" || (denied && process.getuid?.() === 0),
   )(
     `cleans independent evaluation files and retains failures (denied: ${String(denied)}, keep: ${String(keep)})`,
     process.platform === "darwin"
       ? { timeout: Math.min(2_147_483_647, preparationBudgetMs + 60_000) }
       : {},
-    async ({ processes }) => {
+    async () => {
       const directory = await createTestTempDirectory(
         "rea-agent-eval-cleanup-",
       );
@@ -58,29 +61,40 @@ process.exitCode = 1;
       );
       let run: { root: string; codex: string } | undefined;
       await withVerifierCleanup(async () => {
-        const result = await processes.run(
-          process.execPath,
-          [
-            fileURLToPath(
-              new URL(
-                "../../../scripts/verify-agent-experience.mjs",
-                import.meta.url,
+        let stderr: string;
+        try {
+          await execFileOutput(
+            process.execPath,
+            [
+              fileURLToPath(
+                new URL(
+                  "../../../scripts/verify-agent-experience.mjs",
+                  import.meta.url,
+                ),
               ),
-            ),
-          ],
-          {
-            env: {
-              ...process.env,
-              REA_CODEX_CLI: command,
-              REA_AGENT_EVAL_ROOT: parent,
-              REA_AGENT_EVAL_TIMEOUT_MS: "10000",
-              REA_AGENT_EVAL_KEEP_FIXTURES: String(keep),
+            ],
+            {
+              env: {
+                ...process.env,
+                REA_CODEX_CLI: command,
+                REA_AGENT_EVAL_ROOT: parent,
+                REA_AGENT_EVAL_TIMEOUT_MS: "10000",
+                REA_AGENT_EVAL_KEEP_FIXTURES: String(keep),
+              },
+              timeout: Math.min(2_147_483_647, preparationBudgetMs + 15_000),
+              stopSignal: "SIGTERM",
+              maxBuffer: 1024 * 1024,
             },
-          },
-        );
-        expect(result.signal, result.stderr).toBeNull();
-        expect(result.exitCode, result.stderr).toBe(1);
-        const { stderr } = result;
+          );
+          throw new Error(
+            "The synthetic version failure must reject verification",
+          );
+        } catch (cause) {
+          const failure = execFileOutputFailure(cause);
+          if (failure === undefined) throw cause;
+          expect(failure.code).toBe(1);
+          stderr = failure.stderr;
+        }
         // Cleanup must preserve the original version diagnostic too.
         expect(stderr).toContain(
           "--version failed with 1: synthetic version failure",

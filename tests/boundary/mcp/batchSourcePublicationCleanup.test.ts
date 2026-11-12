@@ -1,10 +1,9 @@
-import { unknownTarget } from "../../../src/domain/targetIdentity.js";
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import type { CallToolResult } from "@modelcontextprotocol/server";
 import { access, mkdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, it, vi } from "vitest";
-import { createAnalysisExecution } from "../../../src/ports/AnalysisProvider.js";
+import { createAnalysisExecution } from "../../../src/application/AnalysisProvider.js";
 import { BinarySession } from "../../../src/application/binary/BinarySession.js";
 import { InvestigationRecords } from "../../../src/application/investigation/InvestigationRecords.js";
 import { createEvidence } from "../../../src/domain/evidence.js";
@@ -14,9 +13,7 @@ import { createServer } from "../../../src/server/createServer.js";
 import { createTestProviderRouter } from "../../fixtures/binarySession.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
-import { phaseGate } from "../../support/lifecycleHarness.js";
-import { releaseOwnedCleanup } from "../../support/cleanupRelease.js";
-import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
+import { awaitAcknowledgement } from "../../fixtures/lifecycleAcknowledgement.js";
 
 const expectRecoveredBatch = (response: CallToolResult, owned: string) => {
   expect(parseMcpToolError(response).error).toMatchObject({
@@ -48,7 +45,7 @@ it("keeps a batch cleanup owner and its completed prefix after source retention 
     owned = join(root, "owned");
   await writeFile(target, Buffer.from([0xb8, 0, 0x4c, 0xcd, 0x21]));
   const provider = { id: "fixture", name: "Fixture", version: "1" };
-  const source = createEvidence(unknownTarget("not-observed"), provider, {
+  const source = createEvidence(undefined, provider, {
     operation: "health",
     parameters: {},
     result: "source",
@@ -60,7 +57,14 @@ it("keeps a batch cleanup owner and its completed prefix after source retention 
     pending = false,
     allow = false,
     closes = 0;
-  const finalCleanup = phaseGate();
+  let entered!: () => void;
+  let release!: () => void;
+  const closing = new Promise<void>((resolve) => {
+    entered = resolve;
+  });
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
   const session = new BinarySession(
     createTestProviderRouter(() => ({
       execute: async (operation) => {
@@ -86,13 +90,14 @@ it("keeps a batch cleanup owner and its completed prefix after source retention 
         closes++;
         if (!pending) return ok(null);
         if (closes === 2) {
-          await finalCleanup.hold();
+          entered();
+          await gate;
           return err(failure);
         }
         if (!allow) return err(failure);
         await rm(owned, { recursive: true });
         pending = false;
-        releaseOwnedCleanup(failure);
+        failure.resolveCleanup();
         return ok(null);
       },
     })),
@@ -117,10 +122,7 @@ it("keeps a batch cleanup owner and its completed prefix after source retention 
       ),
   );
   const server = createServer({ kind: "session", session });
-  const client = new Client(
-    { name: "batch-owned-cleanup", version: "1" },
-    { jsonSchemaValidator: createMcpSchemaValidation() },
-  );
+  const client = new Client({ name: "batch-owned-cleanup", version: "1" });
   const [ct, st] = InMemoryTransport.createLinkedPair();
   try {
     await server.connect(st);
@@ -151,12 +153,12 @@ it("keeps a batch cleanup owner and its completed prefix after source retention 
       { signal: controller.signal, timeout: 120000 },
     );
     try {
-      await finalCleanup.reached(cancelledClose, "final cleanup");
+      await awaitAcknowledgement(closing, cancelledClose, "final cleanup");
       controller.abort();
       await expect(cancelledClose).rejects.toThrow();
     } finally {
       controller.abort();
-      finalCleanup.release();
+      release();
       await Promise.allSettled([cancelledClose]);
     }
     allow = true;
@@ -168,7 +170,7 @@ it("keeps a batch cleanup owner and its completed prefix after source retention 
     await expect(access(owned)).rejects.toThrow();
   } finally {
     allow = true;
-    finalCleanup.release();
+    release();
     await client.close();
     await server.close();
     await session.close();

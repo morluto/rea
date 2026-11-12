@@ -1,9 +1,6 @@
 import { expect, it } from "vitest";
 import { inspectPacketFieldsInputSchema } from "../../../src/domain/captures/packetFields.js";
-import {
-  FIELD_RECORD_BUDGET,
-  parseFieldDiscovery,
-} from "../../../src/captures/parseFieldDiscovery.js";
+import { parseFieldDiscovery } from "../../../src/captures/parseFieldDiscovery.js";
 
 it("keeps duplicate registrations and source ordinals instead of overwriting abbreviations", () => {
   const text =
@@ -34,7 +31,6 @@ it("keeps duplicate registrations and source ordinals instead of overwriting abb
     matching: 2,
     returned: 1,
     has_more: false,
-    record_budget_reached: false,
   });
 });
 
@@ -54,48 +50,23 @@ it("rejects damaged records even outside the selected page", () => {
     ).toThrow();
 });
 
-it("ends an explicit full page at the record budget and continues it from offset + returned", () => {
+it("bounds explicit full-result expansion while allowing a page from the same large glossary", () => {
   const text = "P\t" + "Long name ".repeat(30) + "\tabbr\n";
   const glossary = text.repeat(6000);
-  // Each record is charged six bytes per source byte plus 512 bytes.
-  const perPage = Math.floor(
-    FIELD_RECORD_BUDGET / ((Buffer.byteLength(text) - 1) * 6 + 512),
-  );
-  const first = parseFieldDiscovery(
-    glossary,
-    inspectPacketFieldsInputSchema.parse({ limit: null }),
-  );
-  expect(first.output_window).toEqual({
-    examined: 6000,
-    matching: 6000,
-    returned: perPage,
-    has_more: true,
-    record_budget_reached: true,
-  });
-  const rest = parseFieldDiscovery(
-    glossary,
-    inspectPacketFieldsInputSchema.parse({ offset: perPage, limit: null }),
-  );
-  expect(rest.output_window).toEqual({
-    examined: 6000,
-    matching: 6000,
-    returned: 6000 - perPage,
-    has_more: false,
-    record_budget_reached: false,
-  });
-  expect(rest.records[0]?.source_line).toBe(perPage + 1);
-});
-
-it("returns one record above the record budget alone", () => {
-  const name = "n".repeat(Math.ceil(FIELD_RECORD_BUDGET / 6));
+  expect(() =>
+    parseFieldDiscovery(
+      glossary,
+      inspectPacketFieldsInputSchema.parse({ limit: null }),
+    ),
+  ).toThrow("representation budget");
   const result = parseFieldDiscovery(
-    `P\t${name}\tbig\nP\tsmall\tsmall\n`,
-    inspectPacketFieldsInputSchema.parse({ limit: null }),
+    glossary,
+    inspectPacketFieldsInputSchema.parse({ offset: 5999, limit: 1 }),
   );
-  expect(result.records.map((record) => record.abbreviation)).toEqual(["big"]);
-  expect(result.output_window).toMatchObject({
+  expect(result.output_window).toEqual({
+    examined: 6000,
+    matching: 6000,
     returned: 1,
-    has_more: true,
-    record_budget_reached: true,
+    has_more: false,
   });
 });

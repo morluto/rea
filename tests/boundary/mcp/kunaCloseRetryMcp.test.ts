@@ -17,7 +17,6 @@ import {
   session as kunaSession,
   unprovenCleanupLauncher,
 } from "../providers/kuna/kunaSessionFixture.js";
-import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
 
 const it = test.skipIf(process.platform === "win32");
 
@@ -51,10 +50,7 @@ it("names the same-connection close_binary retry for an unproven Kuna export sto
     { kind: "session", session },
     { logger: silentLogger },
   );
-  const client = new Client(
-    { name: "kuna-close-retry", version: "1" },
-    { jsonSchemaValidator: createMcpSchemaValidation() },
-  );
+  const client = new Client({ name: "kuna-close-retry", version: "1" });
   const [clientTransport, serverTransport] =
     InMemoryTransport.createLinkedPair();
   await server.connect(serverTransport);
@@ -64,10 +60,7 @@ it("names the same-connection close_binary retry for an unproven Kuna export sto
   const program = join(fixture.root, "program.elf");
   await writeFile(program, elfProgram());
   const targetBytes = await readFile(program);
-  const delivery = vi.spyOn(
-    ToolResultDelivery.prototype,
-    "toPartialErrorToolResult",
-  );
+  const delivery = vi.spyOn(ToolResultDelivery.prototype, "toCallToolResult");
   try {
     const opened = await call("open_binary", { path: program });
     expect(opened.isError, JSON.stringify(opened.content)).not.toBe(true);
@@ -78,9 +71,8 @@ it("names the same-connection close_binary retry for an unproven Kuna export sto
 
     const failed = parseMcpToolError(await call("close_binary"));
     const delivered = delivery.mock.calls.at(-1)?.[0];
-    if (delivered === undefined)
+    if (delivered === undefined || delivered.ok)
       throw new Error("Expected the typed close failure at delivery");
-    expect(delivered.cleanupIncomplete).toBe(true);
     expect(failed.error).toMatchObject({
       code: "cleanup_incomplete",
       retryable: false,
@@ -94,7 +86,7 @@ it("names the same-connection close_binary retry for an unproven Kuna export sto
     });
     // The owner's guidance stays first; the retry offer is appended once.
     expect(failed.error.remediation.action).toBe(
-      `${analysisErrorRemediationAction(delivered)} ${cleanupRetryRemediation({ operation: "close_binary" })}`,
+      `${analysisErrorRemediationAction(delivered.error)} ${cleanupRetryRemediation({ operation: "close_binary" })}`,
     );
     const pendingStatus = await sessionStatus(client);
     expect(pendingStatus).toMatchObject({

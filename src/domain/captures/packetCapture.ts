@@ -11,9 +11,6 @@ import {
 } from "../localPath.js";
 
 const argument = processArgumentSchema.min(1).max(8192);
-/** TShark parses `-c` as a C `int` packet count; this is not a timer delay. */
-const MAX_TSHARK_PACKET_COUNT = 2_147_483_647;
-
 const captureInputShape = z.strictObject({
   producer_limits: boundedProducerLimitsSchema,
   path: localPathStringSchema.describe("Absolute local capture path"),
@@ -39,7 +36,7 @@ const captureInputShape = z.strictObject({
     .number()
     .int()
     .positive()
-    .max(MAX_TSHARK_PACKET_COUNT)
+    .max(2147483647)
     .nullable()
     .default(null)
     .describe(
@@ -98,6 +95,9 @@ export const inspectPacketCaptureInputSchema =
   packetCaptureSelectionSchema.safeExtend({
     path: absoluteLocalPathStringSchema.describe("Absolute local capture path"),
   });
+export const packetCaptureOptionsSchema = captureInputShape
+  .omit({ path: true })
+  .refine(withinPacketCaptureSelectorBudget, packetCaptureSelectorBudgetIssue);
 export type InspectPacketCaptureInput = z.infer<
   typeof inspectPacketCaptureInputSchema
 >;

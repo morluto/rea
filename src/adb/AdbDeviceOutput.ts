@@ -21,16 +21,7 @@ import {
 
 import { parseAdbTransportIdentity } from "../domain/adb/adbTransportIdentity.js";
 
-/**
- * The serial column of a `devices` line, which is not always a single token.
- *
- * AOSP `transport.cpp append_transport()` substitutes the literal `(no serial number)` when the
- * transport has none to report — `client/usb_linux.cpp` keeps an empty serial for a device that
- * cannot report one during early bringup (http://b/20883914) and still registers the transport.
- * The long listing pads that column with `%-22s`, the short one separates it with a tab, and in
- * both forms the placeholder carries spaces, so `\S+` alone never matched it.
- */
-const DEVICE_LINE = /^(\(no serial number\)|\S+)\s+(.*)$/u;
+const DEVICE_LINE = /^(\S+)\s+(.*)$/u;
 
 /**
  * adb prints a wireless-debugging transport's serial as the mDNS instance
@@ -68,18 +59,8 @@ export const hasOnlySuccessfulAdbStartupNotices = (output: string): boolean => {
   return started;
 };
 
-const ADB_METADATA_PATTERNS = {
-  usb: /(?:^|\s)usb:(\S+)/u,
-  product: /(?:^|\s)product:(\S+)/u,
-  model: /(?:^|\s)model:(\S+)/u,
-  device: /(?:^|\s)device:(\S+)/u,
-} as const;
-
-const metadataValue = (
-  remainder: string,
-  key: keyof typeof ADB_METADATA_PATTERNS,
-): string | null => {
-  const match = ADB_METADATA_PATTERNS[key].exec(remainder);
+const metadataValue = (remainder: string, key: string): string | null => {
+  const match = new RegExp(`(?:^|\\s)${key}:(\\S+)`, "u").exec(remainder);
   return match === null ? null : match[1]!;
 };
 
@@ -126,10 +107,7 @@ export const parseAdbDevicesOutput = (
       if (rawLine.trim() !== "") unparsed.add(rawLine);
       continue;
     }
-    // The placeholder names no device; two transports without a serial would otherwise be
-    // indistinguishable, and the text cannot be passed to any device operation.
-    const placeholder = match[1]! === "(no serial number)";
-    const serial = placeholder ? null : match[1]!;
+    const serial = match[1]!;
     const remainder = match[2]!.slice(state.length);
     const usb = metadataValue(remainder, "usb");
     // AOSP appends the authoritative field last; earlier metadata may contain
@@ -140,7 +118,7 @@ export const parseAdbDevicesOutput = (
       transportToken,
       rawLine,
     );
-    const isEmulator = serial !== null && /^emulator-\d+$/u.test(serial);
+    const isEmulator = /^emulator-\d+$/u.test(serial);
     const kind = isEmulator
       ? ("emulator" as const)
       : usb !== null
@@ -152,9 +130,7 @@ export const parseAdbDevicesOutput = (
       transport:
         usb !== null
           ? "usb"
-          : isEmulator ||
-              (serial !== null &&
-                (serial.includes(":") || isAdbMdnsTcpSerial(serial)))
+          : isEmulator || serial.includes(":") || isAdbMdnsTcpSerial(serial)
             ? "tcp"
             : "unknown",
       product: metadataValue(remainder, "product"),
@@ -299,7 +275,7 @@ export interface AdbPackagePathEntry {
  */
 export const parsePmPathOutput = (
   stdout: string,
-  platform: NodeJS.Platform,
+  platform: NodeJS.Platform = process.platform,
 ): {
   paths: readonly AdbPackagePathEntry[];
   rejectedPaths: readonly {

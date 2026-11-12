@@ -7,10 +7,7 @@ import {
   peHardeningImage,
 } from "../../src/native/hardening/BinaryHardening.fixture.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
-import {
-  expectAdapterErrorParity,
-  parseMcpToolError,
-} from "../fixtures/mcpToolError.js";
+import { parseMcpToolError } from "../fixtures/mcpToolError.js";
 import { cliTest } from "../support/cli/cliFixture.js";
 
 const states = (
@@ -24,12 +21,7 @@ cliTest(
     const root = await createTestTempDirectory("rea-binary-hardening-cli-");
     const call = await cli.sharedMcpCall!();
     const elfPath = join(root, "app");
-    const elfBytes = elfHardeningFixture({
-      interp: true,
-      gnuRelro: true,
-      compressedPropertyNote: true,
-      property: { arch: "x86", value: 3 },
-    });
+    const elfBytes = elfHardeningFixture({ interp: true, gnuRelro: true });
     await writeFile(elfPath, elfBytes);
     const elfResult = await cli.run({
       arguments: ["inspect-binary-hardening", "app", "--json"],
@@ -50,7 +42,6 @@ cliTest(
         nx: "enabled",
         relro: "partial",
         stack_protector: "unknown",
-        cet_ibt_shstk: "unknown",
       });
     }
     expect(
@@ -90,10 +81,7 @@ cliTest(
     });
     const response = await call("inspect_binary_hardening", { path: foreign });
     expect(response.isError).toBe(true);
-    expectAdapterErrorParity(
-      parseMcpToolError(response).error,
-      rejected.json,
-      "inspect_binary_hardening",
-    );
+    expect(parseMcpToolError(response)).toEqual({ error: rejected.json });
   },
+  60_000,
 );

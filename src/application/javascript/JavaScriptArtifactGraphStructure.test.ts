@@ -1,6 +1,6 @@
 import { addElectronIpcBoundaries } from "./ElectronBoundaryGraphIpc.js";
 import { createElectronIpcContext } from "./ElectronBoundaryAnalysis.js";
-import { expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import { createHash } from "node:crypto";
 
 import type { ArtifactInventorySnapshot } from "../../domain/artifactInventorySnapshot.js";
@@ -8,7 +8,7 @@ import type { JavaScriptArtifactFile } from "../../domain/javascript/javascriptA
 import {
   analyzeJavaScriptStaticSource,
   analyzeParsedJavaScriptStaticSource,
-} from "../../../tests/fixtures/javascriptStaticAnalysis.js";
+} from "../../domain/javascript/javascriptStaticAnalysis.js";
 import { parseJavaScriptSource } from "../../domain/javascript/javascriptSourceParser.js";
 import type {
   AnalyzedJavaScriptArtifactFile,
@@ -80,6 +80,7 @@ const analysisFor = (
 });
 
 const contextFor = (
+  file: JavaScriptArtifactFile,
   analysis: JavaScriptArtifactAnalysis,
 ): JavaScriptArtifactGraphContext => {
   const accumulator = new JavaScriptArtifactGraphAccumulator();
@@ -96,12 +97,11 @@ const contextFor = (
     // remain on the individual files and do not imply missing inventory paths.
     coverage: { scope: "root", status: "complete" },
   } as unknown as ArtifactInventorySnapshot;
-  const files = analysis.files.map(({ file }) => file);
   const fileSet = {
-    files,
+    files: [file],
     unavailable_relevant_files: [],
     containers: [],
-    text_bytes_read: files.reduce((total, { bytes }) => total + bytes, 0),
+    text_bytes_read: file.bytes,
     invalid_utf8_files: 0,
   };
   return {
@@ -111,7 +111,7 @@ const contextFor = (
     analysis,
     directoryPaths: new Set<string>(),
     root: createJavaScriptArtifactRootNode(accumulator, snapshot),
-    filesByPath: new Map(files.map((entry) => [entry.path, entry])),
+    filesByPath: new Map([[file.path, file]]),
     unanalyzedFiles: undefined,
     fileNodes: new Map(),
     assetNodes: new Map(),
@@ -127,54 +127,80 @@ const contextFor = (
   };
 };
 
-it("distinguishes interrupted JavaScript analysis from unattempted analysis", () => {
-  const interrupted = skippedFile();
-  const text = "export const ignored = true;";
-  const unattempted: JavaScriptArtifactFile = {
-    ...interrupted,
-    path: "unattempted.js",
-    sha256: createHash("sha256").update(text).digest("hex"),
-    bytes: Buffer.byteLength(text),
-    text: { included: true, value: text },
-  };
-  const analysis = analysisFor([
-    skippedEntry(interrupted),
-    { file: unattempted, javascript: null, semantic: null },
-  ]);
-  const context = contextFor(analysis);
-  addJavaScriptArtifactFiles(context);
-
-  const observations = context.accumulator
+const fileObservation = (context: JavaScriptArtifactGraphContext) => {
+  const node = context.accumulator
     .nodes()
-    .filter(({ kind }) => kind === "javascript-asset")
-    .flatMap(({ observations }) => observations);
-  expect(observations).toHaveLength(2);
-  for (const [path, status, reason] of [
-    ["main.js", "skipped", "JavaScript analysis did not complete."],
-    ["unattempted.js", null, "JavaScript source analysis was not performed."],
-  ] as const) {
-    const observation = observations.find(
-      ({ properties }) => properties.path === path,
-    );
-    expect(observation?.properties).toMatchObject({
-      parse_status: status,
-      analysis_coverage: {
-        syntax: { status: "not-examined", error_count: null },
-        semantics: { unknown_findings: null },
-        examination: { status: "not-examined" },
-        unexamined_reason: reason,
-      },
+    .find(({ kind }) => kind === "javascript-asset");
+  if (node === undefined) throw new Error("Expected a javascript-asset node");
+  const observation = node.observations[0];
+  if (observation === undefined) throw new Error("Expected a file observation");
+  return observation.properties;
+};
+
+describe("skipped JavaScript parse reporting", () => {
+  it("marks parse_status skipped for a JavaScript file whose worker analysis failed", () => {
+    const file = skippedFile();
+    const context = contextFor(file, analysisFor([skippedEntry(file)]));
+    addJavaScriptArtifactFiles(context);
+    expect(fileObservation(context).parse_status).toBe("skipped");
+    expect(fileObservation(context).analysis_coverage).toMatchObject({
+      syntax: { status: "not-examined", error_count: null },
+      semantics: { unknown_findings: null },
+      examination: { status: "not-examined" },
     });
-  }
+  });
+
+  it("keeps parse_status null for a JavaScript file never attempted", () => {
+    const file = skippedFile();
+    const entry: AnalyzedJavaScriptArtifactFile = {
+      file,
+      javascript: null,
+      semantic: null,
+    };
+    const context = contextFor(file, analysisFor([entry]));
+    addJavaScriptArtifactFiles(context);
+    expect(fileObservation(context).parse_status).toBeNull();
+  });
+
+  it("keeps the parsed status for an analyzed JavaScript file", () => {
+    const file = skippedFile();
+    const javascript = analyzeJavaScriptStaticSource(
+      "const {ipcMain}=require('electron');\n",
+    );
+    const entry: AnalyzedJavaScriptArtifactFile = {
+      file,
+      javascript,
+      semantic: null,
+    };
+    const context = contextFor(file, analysisFor([entry]));
+    addJavaScriptArtifactFiles(context);
+    expect(fileObservation(context).parse_status).toBe(javascript.parse_status);
+    expect(fileObservation(context).analysis_coverage).toEqual(
+      javascript.analysis_coverage,
+    );
+  });
+
+  it("does not reconstruct coverage from a historical overall summary", () => {
+    const file = skippedFile();
+    const { analysis_coverage: _coverage, ...javascript } =
+      analyzeJavaScriptStaticSource(file.text.included ? file.text.value : "");
+    const context = contextFor(
+      file,
+      analysisFor([{ file, javascript, semantic: null }]),
+    );
+    addJavaScriptArtifactFiles(context);
+    expect(fileObservation(context)).not.toHaveProperty("analysis_coverage");
+  });
 });
 
 it("preserves omitted inventory facts on an unavailable artifact", () => {
   const file = skippedFile();
-  const base = contextFor(analysisFor([]));
+  const base = contextFor(file, analysisFor([]));
   const context: JavaScriptArtifactGraphContext = {
     ...base,
     fileSet: {
       ...base.fileSet,
+      files: [],
       unavailable_relevant_files: [
         {
           path: file.path,
@@ -246,7 +272,13 @@ it.each([false, true])(
       },
       { file: page, javascript: null, semantic: null },
     ]);
-    const context = contextFor(analysis);
+    const base = contextFor(window, analysis);
+    const files = [setter, window, page];
+    const context: JavaScriptArtifactGraphContext = {
+      ...base,
+      fileSet: { ...base.fileSet, files },
+      filesByPath: new Map(files.map((file) => [file.path, file])),
+    };
     context.applicationRootsBySource.set(setter.path, new Set(["a"]));
     context.applicationRootsBySource.set(window.path, new Set(["b"]));
     if (possibleOwner)
@@ -367,9 +399,12 @@ it.each([
       { file: otherPage, javascript: null, semantic: null },
     ];
     const analysis = analysisFor(entries);
-    const base = contextFor(analysis);
+    const base = contextFor(main, analysis);
+    const files = entries.map(({ file }) => file);
     const context: JavaScriptArtifactGraphContext = {
       ...base,
+      fileSet: { ...base.fileSet, files },
+      filesByPath: new Map(files.map((file) => [file.path, file])),
       unanalyzedFiles:
         gap === "opaque"
           ? {
@@ -437,11 +472,11 @@ it("attaches sender validation to the innermost handler after a long minified li
   const javascript = analyzeJavaScriptStaticSource(source);
   expect(javascript.electron.sender_validations).toHaveLength(1);
   const analysis = analysisFor([{ file, javascript, semantic: null }]);
-  const context = contextFor(analysis);
+  const context = contextFor(file, analysis);
   addJavaScriptArtifactFiles(context);
   addElectronIpcBoundaries(
     context,
-    createElectronIpcContext(analysis, () => "app", true),
+    createElectronIpcContext(analysis, () => "app"),
   );
   const handlers = context.accumulator
     .nodes()
@@ -489,7 +524,7 @@ it("projects package parse status from the package observation", () => {
       },
     ],
   };
-  const context = contextFor(analysis);
+  const context = contextFor(file, analysis);
   addJavaScriptArtifactFiles(context);
   const observation = context.accumulator
     .nodes()

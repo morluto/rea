@@ -2,8 +2,10 @@ import { expect, it } from "vitest";
 import { createEvidence } from "../evidence.js";
 import type { ErlangBeam } from "../erlang/beam.js";
 import type { ModelArtifact } from "../model/modelArtifact.js";
-import { projectAnalysisView } from "./analysisView.js";
-import type { AnalysisViewParent } from "./analysisViewParent.js";
+import {
+  projectAnalysisView,
+  type AnalysisViewParent,
+} from "./analysisView.js";
 
 const parent = (
   operation: string,
@@ -97,7 +99,7 @@ const model: ModelArtifact = {
   coverage: {
     header: "complete",
     tensor_data: "not-interpreted",
-    array_values: "partial",
+    array_values: "preview",
     tensor_ranges: "partial",
     storage_sizes: "partial",
   },
@@ -106,13 +108,18 @@ const model: ModelArtifact = {
   ],
 };
 
-it("retains model producer limitations with no envelope warnings", () => {
-  const result = projectAnalysisView(parent("inspect_model_artifact", model), {
-    kind: "model-artifact",
-    collection: "types",
-    offset: 0,
-    limit: 1,
-  });
-  if (!result.ok) throw result.error;
-  expect(result.value.limitations).toEqual(model.limitations);
-});
+it.each(["metadata", "tensors", "types"] as const)(
+  "retains producer limitations on model %s pages with no envelope warnings",
+  (collection) => {
+    const input = parent("inspect_model_artifact", model);
+    const result = projectAnalysisView(input, {
+      kind: "model-artifact",
+      collection,
+      offset: 0,
+      limit: 1,
+    });
+    if (!result.ok) throw result.error;
+    expect(result.value.limitations).toEqual(model.limitations);
+    expect(input.limitations).toEqual([]);
+  },
+);

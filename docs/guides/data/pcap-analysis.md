@@ -126,21 +126,15 @@ causality, process identity, absence of unrecorded traffic or current deployment
 
 One inspection is admitted at a time per provider. Concurrent calls return a
 capacity error; close drains active work before releasing resources. Captures
-are streamed into a read-only owned snapshot bounded by
-`producer_limits.input_bytes` (default 2 GiB; CLI `--producer-limits`). Native
+are streamed into a read-only owned snapshot with a 2 GiB disk budget. Native
 capture commands enforce Linux address-space ceilings of at most 1 GiB,
 300 CPU seconds, 64 MiB per file and no core dumps, preserving stricter inherited
 limits. Windows uses a 1 GiB committed-memory limit for each owned tool tree.
 These are not aggregate machine or filesystem quotas.
 
-Each TShark JSON pass is bounded by `producer_limits.output_bytes`, which counts its stdout and stderr together (default
-8 MiB, at most 128 MiB). Its known five-level selected-field shape and the fixed
-128 MiB graph-expansion estimate across both passes are checked before
-allocation, so raising the output budget does not raise that estimate. Retained
-facts have a separate fixed 16 MiB estimate. A refusal at either producer limit
-reports `details.limit` with `parameter: "producer_limits.<field>"`, the
-effective value, default and range; raise it on the next call. Capinfos output
-and version probes are limited to 64 KiB. Command
+TShark output is bounded at 8 MiB; its known five-level selected-field shape and
+128 MiB graph-expansion estimate are checked before allocation. Retained facts
+have a separate 16 MiB estimate. Capinfos output is limited to 64 KiB. Command
 wall deadlines are 300 s for dissection, 60 s for metadata and 20 s for probes.
 Native ownership preparation has its own bounded lifecycle.
 
@@ -154,15 +148,16 @@ retains owned resources for retry on close.
 
 ## Verification scope
 
-The recorded follow-up verification used Linux, Node 24.18.0 and Wireshark 4.0.17;
-that Node release is below REA's current 24.x floor (24.22.1).
+Current follow-up verification uses Linux/Node 24.18.0 and Wireshark 4.0.17.
 Private real recorded corpora are checked against independent raw-frame/IP
 parsing and Python aggregation, public CLI/stdio MCP parity, SDK schemas, source
 hashes and retained views. Synthetic native tools separately test malformed
 output, cancellation, source/snapshot mutation, capacity and cleanup; they do
 not establish real Wireshark or other-platform behavior.
 
-Actual Windows/Bun Wireshark execution is unverified here; macOS
+The original proposal reported Linux 4.6.6, macOS/Windows 4.6.9 verification on
+its earlier implementation. Those reports do not verify the new final memory
+boundary. Actual Windows/Bun Wireshark execution is unverified here; macOS
 capture support needs a separate enforceable-bound decision.
 
 ```sh

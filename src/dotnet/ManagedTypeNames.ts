@@ -1,28 +1,26 @@
-import type { ManagedTypeReferenceLookup } from "../domain/managed/managedTypeReferences.js";
+import type { ManagedTypeReferenceLookup } from "./ManagedTypeReferences.js";
 import type { ManagedParseIssue } from "../domain/managed/managedArtifact.js";
 import {
   fullName,
   specSignatureFacts,
-  type SignatureTypeName,
   type TypeRange,
-} from "../domain/managed/managedMemberInspectorCore.js";
+} from "./ManagedMemberInspectorCore.js";
 import {
   metadataRowOffset,
   type ManagedMetadataLayout,
-} from "../domain/managed/managedMetadataLayout.js";
+} from "./ManagedMetadataLayout.js";
 import {
   metadataRowCursor,
   type MetadataTokenFact,
   metadataToken,
   readMetadataBlob,
-} from "../domain/managed/managedMetadataHeaps.js";
-import { readManagedValue } from "../domain/managed/managedReaderFailure.js";
+} from "./ManagedMetadataHeaps.js";
+import { readManagedValue } from "./ManagedReaderFailure.js";
 
 /**
  * Name the type a TypeDef, TypeRef, or generic-instantiation TypeSpec token
  * denotes, in the namespace-qualified form TypeDef `full_name` uses, once per
- * token. Other decoded TypeSpecs retain a null display name while a resolved
- * signature can still establish a local row. Malformed or
+ * token. Other decoded TypeSpecs stay null: the type is unknown. Malformed or
  * unsupported rows and blobs are reported to `issues` and also stay null,
  * except that a TypeRef with an invalid ResolutionScope keeps its readable name.
  */
@@ -32,14 +30,10 @@ export const typeNameLookup = (
   ranges: readonly TypeRange[],
   issues: ManagedParseIssue[],
   references: ManagedTypeReferenceLookup,
-  signatureTypeName: SignatureTypeName,
-): {
-  readonly name: (reference: TypeReference) => string | null;
-  readonly isResolvedTypeSpec: (reference: TypeReference) => boolean;
-} => {
-  type Facts = { readonly name: string | null; readonly resolvedSpec: boolean };
-  const unknown: Facts = { name: null, resolvedSpec: false };
-  const names = new Map<string, Facts>();
+): ((
+  reference: Pick<MetadataTokenFact, "table" | "row" | "token"> | null,
+) => string | null) => {
+  const names = new Map<string, string | null>();
   const definitionName = (table: 1 | 2, row: number): string | null => {
     if (table === 2) {
       metadataRowOffset(layout, 2, row);
@@ -50,53 +44,39 @@ export const typeNameLookup = (
       ? null
       : fullName(reference.namespace, reference.name);
   };
-  const specName = (row: number): Facts => {
+  const specName = (row: number): string | null => {
     const cursor = metadataRowCursor(bytes, layout, 27, row);
     const spec = readMetadataBlob(
       bytes,
       layout,
       cursor.readIndex(layout.blobIndexSize),
+      layout.blob?.size ?? 0,
     );
     const owner = {
       form: "type",
       scope: `metadata.TypeSpec:${metadataToken(27, row)}`,
       offset: cursor.start,
     } as const;
-    const { nominalGenericType, resolvedSha256 } = specSignatureFacts(
-      layout,
-      spec,
-      owner,
-      signatureTypeName,
-    );
-    return {
-      name:
-        nominalGenericType === null
-          ? null
-          : definitionName(nominalGenericType.table, nominalGenericType.row),
-      resolvedSpec: resolvedSha256 !== null,
-    };
+    const { nominalGenericType } = specSignatureFacts(layout, spec, owner);
+    return nominalGenericType === null
+      ? null
+      : definitionName(nominalGenericType.table, nominalGenericType.row);
   };
-  const read = (reference: TypeReference): Facts => {
-    if (reference === null) return unknown;
+  return (reference) => {
+    if (reference === null) return null;
     const { token, table, row } = reference;
-    if (names.has(token)) return names.get(token) ?? unknown;
+    if (names.has(token)) return names.get(token) ?? null;
     const name =
       readManagedValue(
         () =>
           table === 27
             ? specName(row)
             : table === 1 || table === 2
-              ? { name: definitionName(table, row), resolvedSpec: false }
-              : unknown,
+              ? definitionName(table, row)
+              : null,
         issues,
-      ) ?? unknown;
+      ) ?? null;
     names.set(token, name);
     return name;
   };
-  return {
-    name: (reference) => read(reference).name,
-    isResolvedTypeSpec: (reference) => read(reference).resolvedSpec,
-  };
 };
-
-type TypeReference = Pick<MetadataTokenFact, "table" | "row" | "token"> | null;

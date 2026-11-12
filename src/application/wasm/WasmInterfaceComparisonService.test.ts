@@ -1,4 +1,3 @@
-import { constants as bufferConstants } from "node:buffer";
 import { expect, it, vi } from "vitest";
 import { setImmediate as nextTurn } from "node:timers/promises";
 import { createEvidence, parseEvidence } from "../../domain/evidence.js";
@@ -102,15 +101,10 @@ it("reports all five comparison states, including duplicate ambiguity and explic
 
 it("withholds absence claims for historical or partial inventories and unsupported signatures", async () => {
   const known = facts("f");
-  // A historical inspection without interface facts cannot tell what that
-  // side declares: the comparison is unknown, not a known gap.
   const absent = await compare(evidence(), evidence(known));
   expect(absent).toMatchObject({
-    coverage: "unknown",
+    coverage: "partial",
     changes: [{ state: "unknown" }],
-  });
-  expect(await compare(evidence(known), evidence())).toMatchObject({
-    coverage: "unknown",
   });
   const partial: WasmInterface = {
     state: "partial",
@@ -118,12 +112,7 @@ it("withholds absence claims for historical or partial inventories and unsupport
     entries: [],
   };
   expect(await compare(evidence(partial), evidence(known))).toMatchObject({
-    coverage: "partial",
     changes: [{ state: "unknown" }],
-  });
-  // Unknown wins beside a known gap on the other side.
-  expect(await compare(evidence(), evidence(partial))).toMatchObject({
-    coverage: "unknown",
   });
   const unsupported = facts("f");
   unsupported.entries[0]!.signature = null;
@@ -153,7 +142,7 @@ it("authenticates semantic Evidence and rejects altered artifact digests", async
     }),
   ).toMatchObject({ ok: false, error: { _tag: "AnalysisInputError" } });
   const rebound = JSON.parse(JSON.stringify(evidence(facts("f"))));
-  rebound.subject.identity.sha256 = "b".repeat(64);
+  rebound.subject.digest.sha256 = "b".repeat(64);
   expect(
     await compareWasmInterfaces({
       left: rebound,
@@ -269,30 +258,8 @@ it("admits each selected inventory independently and recovers a combined compari
   expect(projected).toMatchObject({
     code: "resource_constraint",
     retryable: false,
-    details: {
-      reported_limits: { maximum_bytes: 2048, source: "request" },
-      limit: {
-        control_kind: "parameter",
-        parameter: "max_interface_bytes",
-        effective_value: 2048,
-        unit: "bytes",
-        minimum: 1,
-        maximum: bufferConstants.MAX_STRING_LENGTH,
-        default_value: 33_554_432,
-        applies_at: "next_call",
-      },
-      refusal: {
-        kind: "adjustable_budget",
-        operation: "compare_wasm_interfaces",
-        control: "max_interface_bytes",
-        effective_value: 2048,
-        unit: "bytes",
-        range: { minimum: 1, maximum: bufferConstants.MAX_STRING_LENGTH },
-        default_value: 33_554_432,
-      },
-    },
+    details: { reported_limits: { maximum_bytes: 2048, source: "request" } },
   });
-  expect(projected.details?.limit).not.toHaveProperty("required_value");
   expect(projected.remediation.action).toContain("max_interface_bytes");
   const recovered = await compareWasmInterfaces({
     ...selected,

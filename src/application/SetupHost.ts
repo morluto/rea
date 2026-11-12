@@ -1,23 +1,13 @@
-import { omitEnvironmentSettings } from "../process/snapshotEnvironment.js";
-import { userConfigRegistrationFallback } from "./UserConfigurationLocation.js";
-import { HOST_PLATFORM } from "../platform/HostPlatform.js";
 import {
   isClientConfigurationCleanupFailure,
   retryClientConfigurationCleanup,
 } from "./ClientConfigurationCleanup.js";
 import { access } from "node:fs/promises";
 
-import {
-  ArtifactResourceScope,
-  ArtifactReaderFailure,
-  AnalysisCleanupLeaseGroup,
-  type AnalysisCleanupLease,
-} from "../resources/index.js";
+import { ArtifactResourceScope } from "../artifacts/ArtifactResourceScope.js";
+import { ArtifactReaderFailure } from "../artifacts/ArtifactReader.js";
 import { ConfigurationError } from "../domain/configurationErrors.js";
-import {
-  currentClientRegistrationCommand,
-  defaultClientRegistrationBlocker,
-} from "./ClientRegistrationIdentity.js";
+import { currentClientRegistrationCommand } from "./ClientRegistrationIdentity.js";
 import {
   SUPPORTED_NODE_VERSION_PROSE,
   supportsNodeVersion,
@@ -37,7 +27,7 @@ import { installMacHopper, systemMacHopperInstallHost } from "./MacHopper.js";
 import { linuxHopperReleaseCacheDirectory } from "./LinuxHopperCacheDirectory.js";
 import {
   clientEvidencePaths,
-  resolveSupportedClients,
+  supportedClients,
   type SetupClient,
 } from "./SupportedClients.js";
 import {
@@ -61,18 +51,25 @@ import {
   explicitSetupRegistrationEnvironment,
   providerRegistrationEnvironment,
 } from "./SetupRegistrationEnvironment.js";
+import {
+  msixPackagesDirectory,
+  packagePrivateLauncherBlocker,
+} from "./MsixPackageStorage.js";
 import type {
   SetupHost,
   SetupInitialState,
   SetupProviderEnvironment,
 } from "./SetupTypes.js";
 import { SetupCleanupOwner } from "./SetupCleanupOwner.js";
-import { bindRegularFileCleanup } from "../process/RegularFileRead.js";
+import {
+  AnalysisCleanupLeaseGroup,
+  type AnalysisCleanupLease,
+} from "../artifacts/AnalysisCleanupLease.js";
+import { bindRegularFileCleanup } from "./RegularFileRead.js";
 import { CURRENT_ENTRYPOINT_PATH } from "../process/CurrentEntrypointPath.js";
 import { analysisProviderSelectorSchema } from "../domain/providerSelection.js";
 import { systemDesktopBuildSetupHost } from "../desktop/DesktopBuildSetupHost.js";
 import { clientEnvironment } from "./SetupPlan.js";
-import { errorMessage } from "../kernel/errorMessage.js";
 
 /**
  * The launcher setup registers, and why it must not be registered when it
@@ -88,12 +85,15 @@ const setupRegistration = (
     entrypointPath: CURRENT_ENTRYPOINT_PATH,
     environment,
   });
-  const registrationCommandBlocker = defaultClientRegistrationBlocker(
-    registrationCommand,
-    platform,
-    homeDirectory,
-    environment,
-  );
+  const registrationCommandBlocker =
+    registrationCommand.length === 0
+      ? "REA could not determine the current executable entrypoint. Run setup through the installed REA CLI or a supported package runner before configuring clients."
+      : platform === "win32"
+        ? packagePrivateLauncherBlocker(
+            registrationCommand,
+            msixPackagesDirectory(homeDirectory, environment),
+          )
+        : undefined;
   return registrationCommandBlocker === undefined
     ? { registrationCommand }
     : { registrationCommand, registrationCommandBlocker };
@@ -127,11 +127,8 @@ export const hostRemediation = (host: SetupHost): string | undefined =>
 export const systemSetupHost = (
   selectedDoctorHost: DoctorHost | undefined = undefined,
   environment: Readonly<NodeJS.ProcessEnv> = process.env,
-  savedDefaults?: ReadonlySet<string>,
 ): SetupHost => {
-  const doctorHost =
-    selectedDoctorHost ??
-    systemDoctorHost({ environment, registrationScope: "user" });
+  const doctorHost = selectedDoctorHost ?? systemDoctorHost({ environment });
   const platform = doctorHost.platform;
   const { homeDirectory } = doctorHost;
   const macHopperHost =
@@ -192,25 +189,12 @@ export const systemSetupHost = (
       scope?: DoctorScope,
     ): Promise<SetupInitialState> => {
       const diagnosis = await runDoctor(undefined, doctorHost, scope);
-      const hopperSetting =
-        diagnosis.staticProviderSettings?.HOPPER_LAUNCHER_PATH;
       const providerEnvironment: SetupProviderEnvironment = {
-        ...omitEnvironmentSettings(
-          {
-            ...providerRegistrationEnvironment(
-              diagnosis.providerInspections ?? [],
-            ),
-            ...(diagnosis.hopperPath === undefined ||
-            hopperSetting?.source === "config"
-              ? {}
-              : { HOPPER_LAUNCHER_PATH: diagnosis.hopperPath }),
-            ...explicitSetupRegistrationEnvironment(environment),
-          },
-          savedDefaults,
-        ),
-        ...(savedDefaults !== undefined && savedDefaults.size > 0
-          ? userConfigRegistrationFallback(environment, platform)
-          : {}),
+        ...providerRegistrationEnvironment(diagnosis.providerInspections ?? []),
+        ...(diagnosis.hopperPath === undefined
+          ? {}
+          : { HOPPER_LAUNCHER_PATH: diagnosis.hopperPath }),
+        ...explicitSetupRegistrationEnvironment(environment),
       };
       const requestedProvider = analysisProviderSelectorSchema.safeParse(
         environment.REA_ANALYSIS_PROVIDER,
@@ -219,10 +203,9 @@ export const systemSetupHost = (
         ...(diagnosis.hopperPath === undefined
           ? {}
           : { hopperPath: diagnosis.hopperPath }),
-        ...(diagnosis.hopperPath !== undefined &&
-        (hopperSetting === undefined
-          ? diagnosis.hopperPath === environment.HOPPER_LAUNCHER_PATH
-          : hopperSetting.source !== "auto")
+        ...(typeof environment.HOPPER_LAUNCHER_PATH === "string" &&
+        environment.HOPPER_LAUNCHER_PATH.trim() !== "" &&
+        diagnosis.hopperPath === environment.HOPPER_LAUNCHER_PATH
           ? { hopperLauncherConfigured: true }
           : {}),
         providerConfigured:
@@ -257,7 +240,6 @@ export const systemSetupHost = (
               packageFailure: result.packageFailure,
               platform: "linux",
               download: result.download,
-              distribution: result.distribution,
             });
             // A failed vendor request is already described by its owned facts.
             const detail =
@@ -316,18 +298,10 @@ export const systemSetupHost = (
       }),
     detectedClients: () => detectClients(homeDirectory, platform, environment),
     supportedClients: () =>
-      resolveSupportedClients(
-        homeDirectory,
-        platform,
-        environment,
-        undefined,
-        resources,
-      ),
+      Promise.resolve(supportedClients(homeDirectory, platform, environment)),
     ...clientConfigurationOperations(
       resources,
       doctorHost.resolveProviderRequestBudget,
-      platform,
-      environment,
     ),
     skillNeedsInstall: (clientIds) =>
       canonicalSkillNeedsInstall(
@@ -388,8 +362,6 @@ const setupInstallerDiagnostic = (
 const clientConfigurationOperations = (
   resources: ArtifactResourceScope,
   resolveProviderRequestBudget: DoctorHost["resolveProviderRequestBudget"],
-  platform: NodeJS.Platform,
-  launcherEnvironment: Readonly<NodeJS.ProcessEnv>,
 ) => ({
   configureClient: (
     client: SetupClient,
@@ -404,8 +376,6 @@ const clientConfigurationOperations = (
             providerEnvironment,
             command,
             resolveProviderRequestBudget,
-            platform,
-            launcherEnvironment,
           ),
     ),
   clientNeedsConfigure: (
@@ -421,8 +391,6 @@ const clientConfigurationOperations = (
             providerEnvironment,
             command,
             resolveProviderRequestBudget,
-            platform,
-            launcherEnvironment,
           )),
     ),
   inspectClientConfiguration: (
@@ -436,8 +404,6 @@ const clientConfigurationOperations = (
         providerEnvironment,
         command,
         resolveProviderRequestBudget,
-        platform,
-        launcherEnvironment,
       ),
     ),
 });
@@ -494,23 +460,18 @@ const configurationCleanupError = (
   return error;
 };
 
+const errorMessage = (cause: unknown): string =>
+  cause instanceof Error ? cause.message : String(cause);
+
 /** Detect supported agents from their config files or stable installation markers. */
 export const detectClients = async (
   home: string,
-  platform: NodeJS.Platform = HOST_PLATFORM.platform,
+  platform: NodeJS.Platform = process.platform,
   environment: Readonly<NodeJS.ProcessEnv> = process.env,
 ): Promise<readonly SetupClient[]> => {
   const detected: SetupClient[] = [];
-  for (const candidate of await resolveSupportedClients(
-    home,
-    platform,
-    environment,
-  )) {
-    if (
-      candidate.configPathError !== undefined ||
-      candidate.registrationApplicability === true
-    )
-      continue;
+  for (const candidate of supportedClients(home, platform, environment)) {
+    if (candidate.configPathError !== undefined) continue;
     if (await clientEvidencePresent(candidate)) detected.push(candidate);
   }
   return detected;

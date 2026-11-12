@@ -1,8 +1,7 @@
 import { expect, it } from "vitest";
-import { InternalInvariantError } from "../internalInvariant.js";
 import { parseBinary } from "plist";
 
-import { PlistNestingLimitError, projectPlistValue } from "./plistValue.js";
+import { projectPlistValue } from "./plistValue.js";
 import { UnknownPlistScalar } from "./unknownPlistScalar.js";
 
 // Binary decoders build dates from seconds; beyond the Date range they are invalid.
@@ -50,7 +49,7 @@ it("rejects excessive plist nesting without exhausting the stack", () => {
     cursor.push(next);
     cursor = next;
   }
-  expect(() => projectPlistValue(deep)).toThrow(PlistNestingLimitError);
+  expect(() => projectPlistValue(deep)).toThrow(RangeError);
 });
 
 it("reports only generated scalar wrappers and keeps lookalike dictionaries distinct", () => {
@@ -109,7 +108,7 @@ it("rejects accessors, proxies, holes and symbol keys without invoking user code
     Array(1),
     { [Symbol("key")]: "value" },
   ])
-    expect(() => projectPlistValue(value)).toThrow(InternalInvariantError);
+    expect(() => projectPlistValue(value)).toThrow(TypeError);
   expect(accessed).toBe(0);
 });
 

@@ -1,4 +1,3 @@
-import { analysisViewPageFields } from "./analysisViewPageFields.js";
 import { z } from "zod";
 import { canonicalJson } from "../comparisonSemantics.js";
 import { jsonValueSchema } from "../jsonValue.js";
@@ -8,7 +7,7 @@ import {
   unresolvedCallSchema,
 } from "../native/nativeReference.js";
 import { procedureReferencesSchema } from "../native/procedureReferences.js";
-import { ok } from "../result.js";
+import { err, ok } from "../result.js";
 import {
   createAnalysisViewResultReader,
   type AnalysisViewParent,
@@ -18,24 +17,21 @@ import {
   type AdmittedView,
   type SummaryAnalysisView,
 } from "./analysisViewShape.js";
-import {
-  ANALYSIS_VIEW_PAGE_BYTES as PAGE_BYTES,
-  analysisViewPageTooLarge,
-  invalidAnalysisView,
-} from "./analysisViewErrors.js";
-import {
-  viewPageBytesWithDigest,
-  WIDEST_VIEW_PAGE_COVERAGE,
-} from "./analysisViewPageBudget.js";
+import { analysisViewInputError } from "./analysisViewErrors.js";
+import { AnalysisResourceConstraintError } from "../analysisErrorCore.js";
 import type { JsonValue } from "../jsonValue.js";
 import { jsonValueByteLength } from "../jsonValueByteLength.js";
 import {
-  boundedViewLimitations,
+  boundedViewMessages,
   completeWithinViewCoverage,
   pageViewCoverage,
 } from "./analysisViewCoverage.js";
 
-const page = analysisViewPageFields("native-procedure-references");
+const page = {
+  kind: z.literal("native-procedure-references"),
+  offset: z.int().nonnegative().default(0),
+  limit: z.int().positive().default(64),
+};
 export const procedureReferenceViewRequests = {
   references: z.strictObject({
     ...page,
@@ -100,6 +96,10 @@ export const procedureReferenceSummarySchema = z.strictObject({
   unresolved_call_count: z.int().nonnegative(),
 });
 const readSource = createAnalysisViewResultReader(procedureReferencesSchema);
+// The analysis-view projection allowance leaves room for Evidence and MCP
+// encoding expansion. Count JSON without serializing the full page.
+const PAGE_BYTES = 1024 * 1024;
+const DIGEST_BYTES = jsonValueByteLength({ view_digest: "0".repeat(64) }) - 1;
 
 /** Page the retained result without re-querying the provider or changing source coverage. */
 export const projectNativeProcedureReferencesView = (
@@ -107,8 +107,15 @@ export const projectNativeProcedureReferencesView = (
   view: AdmittedView,
 ) => {
   if (view.kind !== "summary" && view.kind !== "native-procedure-references")
-    return invalidAnalysisView(
-      "Procedure-reference Evidence supports summary and native-procedure-references views.",
+    return err(
+      analysisViewInputError([
+        {
+          path: ["view"],
+          reason: "invalid_value",
+          message:
+            "Procedure-reference Evidence supports summary and native-procedure-references views.",
+        },
+      ]),
     );
   assertOwnedView<
     | SummaryAnalysisView
@@ -132,19 +139,28 @@ export const projectNativeProcedureReferencesView = (
     source_provider: parent.provider ?? null,
     source_analysis_profile_digest: parent.analysisProfile?.digest ?? null,
     source_parameters: jsonValueSchema.parse(parent.parameters ?? null),
-    limitations: boundedViewLimitations(parent),
+    limitations: boundedViewMessages(
+      parent.limitations,
+      parent.evidenceId,
+      "limitations",
+    ),
     unknowns: [
       "Page coverage describes retained references, not provider discovery completeness or runtime execution.",
     ],
   };
   const tooLarge = () =>
-    analysisViewPageTooLarge(
-      parent.evidenceId,
-      "The selected procedure-reference view cannot fit the analysis-view byte budget.",
-      {
-        narrowing:
-          "Use the complete input Evidence or its local bundle, or retrieve or export the retained parent by the reported ID; if a CLI failure includes a partial observation, that observation is the completed parent.",
-      },
+    err(
+      new AnalysisResourceConstraintError(
+        "inspect_analysis_view",
+        "transport",
+        "The selected procedure-reference view cannot fit the analysis-view byte budget.",
+        { parent_evidence_id: parent.evidenceId, limit_bytes: PAGE_BYTES },
+        {
+          retryable: false,
+          remediationAction:
+            "An individual row or the page context exceeds the fixed 1,048,576-byte projection allowance. Use the complete input Evidence or its local bundle, or retrieve or export the retained parent by the reported ID. If a CLI failure includes a partial observation, that observation is the completed parent.",
+        },
+      ),
     );
   if (view.kind === "summary") {
     const result = {
@@ -152,9 +168,10 @@ export const projectNativeProcedureReferencesView = (
       kind: "summary" as const,
       view,
       summary,
-      coverage: completeWithinViewCoverage(1),
+      coverage: completeWithinViewCoverage(1, 1),
     };
-    return viewPageBytesWithDigest(result as JsonValue) > PAGE_BYTES
+    return jsonValueByteLength(result as JsonValue, PAGE_BYTES - DIGEST_BYTES) >
+      PAGE_BYTES - DIGEST_BYTES
       ? tooLarge()
       : ok(result);
   }
@@ -171,9 +188,17 @@ export const projectNativeProcedureReferencesView = (
         ? { collection: view.collection, endpoints: [], rows: [] }
         : { collection: view.collection, rows: [] },
     byte_limited: false,
-    coverage: WIDEST_VIEW_PAGE_COVERAGE,
+    coverage: {
+      status: "complete-within-view",
+      examined: Number.MAX_SAFE_INTEGER,
+      total: Number.MAX_SAFE_INTEGER,
+      next_offset: Number.MAX_SAFE_INTEGER,
+      exhausted: false,
+    },
   };
-  let bytes = viewPageBytesWithDigest(header as JsonValue);
+  let bytes =
+    DIGEST_BYTES +
+    jsonValueByteLength(header as JsonValue, PAGE_BYTES - DIGEST_BYTES);
   if (bytes > PAGE_BYTES) return tooLarge();
   const referenceRows: z.infer<typeof rowSchema>[] = [];
   const unresolvedRows: {

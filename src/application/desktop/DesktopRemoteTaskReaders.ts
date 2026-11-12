@@ -1,9 +1,6 @@
 import { randomUUID } from "node:crypto";
 
-import {
-  AnalysisCancelledError,
-  cancelledBy,
-} from "../../domain/analysisErrorCore.js";
+import { AnalysisCancelledError } from "../../domain/analysisErrorCore.js";
 import type { JsonValue } from "../../domain/jsonValue.js";
 import type { DesktopTaskReader } from "../../domain/desktop/appTask.js";
 import type { TaskFileView } from "../../domain/desktop/appTaskChecks.js";
@@ -17,15 +14,12 @@ import {
   type ReaderLease,
 } from "../../domain/desktop/appTaskReaders.js";
 import { ProviderCleanupError } from "../../domain/providerCleanupError.js";
-import { AnalysisCleanupRelease } from "../../domain/analysisCleanupRelease.js";
 import { ProviderAdapterError } from "../../domain/providerAdapterError.js";
-import { AGENTENV_PROVIDER } from "../../desktop/AgentEnvProviderIdentity.js";
-import type { ComputerRelease } from "../../domain/desktop/computerRelease.js";
 import {
-  AbortedWait,
-  waitForAbortable,
-} from "../../process/AbortablePromise.js";
-import { errorMessage } from "../../kernel/errorMessage.js";
+  AGENTENV_PROVIDER,
+  type ComputerRelease,
+} from "../../desktop/AgentEnvComputerHelper.js";
+import { ABORTED, waitForAbortable } from "../../process/AbortablePromise.js";
 
 type Exec = (
   argv: readonly string[],
@@ -52,10 +46,7 @@ interface PendingReader {
 /** Owns remote reader folders and joins interrupted commands before removing them. */
 export class DesktopRemoteTaskReaders {
   readonly #pending = new Set<PendingReader>();
-  /** Failures reported for the current pending readers, kept to retain late reader facts. */
   readonly #failures = new Set<WeakRef<ProviderCleanupError>>();
-  /** Confirmed once the readers pending when it was taken are all removed. */
-  #release = new AnalysisCleanupRelease();
 
   constructor(private readonly exec: Exec) {}
 
@@ -64,28 +55,6 @@ export class DesktopRemoteTaskReaders {
       lease.path,
       `${lease.path}.owner`,
     ]);
-  }
-
-  /**
-   * Whether any retained reader failure can still be retried against a live
-   * build computer. Once every remaining reader has an uncertain command or
-   * cleanup outcome, only container teardown can resolve it.
-   */
-  hasRetryablePending(): boolean {
-    if (this.#pending.size === 0) return true;
-    return [...this.#pending].some(
-      (pending) =>
-        pending.uncertain === undefined &&
-        pending.cleanupUncertain === undefined,
-    );
-  }
-
-  /** Confirm reader cleanup after verified build-computer container teardown. */
-  resolveAfterVerifiedComputerTeardown(): void {
-    this.#pending.clear();
-    this.#release.confirm();
-    this.#release = new AnalysisCleanupRelease();
-    this.#failures.clear();
   }
 
   async read(
@@ -126,7 +95,7 @@ export class DesktopRemoteTaskReaders {
           pending.requestId,
         );
         const observed = await waitForAbortable(pending.command, signal);
-        if (observed instanceof AbortedWait) throw observed.carried;
+        if (observed === ABORTED) throw signal.reason;
         result = observed;
         if (result.timed_out) {
           pending.uncertain = new Error(
@@ -172,7 +141,7 @@ export class DesktopRemoteTaskReaders {
       if (failure !== undefined)
         throw new ProviderAdapterError(AGENTENV_PROVIDER, "check_build_task", {
           cause: failure,
-          userMessage: `The task reader could not complete: ${errorMessage(failure)}`,
+          userMessage: `The task reader could not complete: ${failure instanceof Error ? failure.message : String(failure)}`,
           diagnostics: this.#facts(views, absent),
         });
     }
@@ -210,7 +179,8 @@ export class DesktopRemoteTaskReaders {
               } catch (cause: unknown) {
                 for (const reference of this.#failures)
                   reference.deref()?.retainDiagnostics({
-                    late_reader_failure: errorMessage(cause),
+                    late_reader_failure:
+                      cause instanceof Error ? cause.message : String(cause),
                   });
               }
             } else {
@@ -258,7 +228,7 @@ export class DesktopRemoteTaskReaders {
         }
         this.#pending.delete(pending);
       } catch (cause: unknown) {
-        errors.push(errorMessage(cause));
+        errors.push(cause instanceof Error ? cause.message : String(cause));
       }
     }
     if (errors.length > 0)
@@ -267,8 +237,7 @@ export class DesktopRemoteTaskReaders {
         reason: errors.join("; "),
         resources: this.cleanupResources,
       };
-    this.#release.confirm();
-    this.#release = new AnalysisCleanupRelease();
+    for (const failure of this.#failures) failure.deref()?.resolveCleanup();
     this.#failures.clear();
     return { verified: true, teardown: "agentenv" };
   }
@@ -300,9 +269,9 @@ export class DesktopRemoteTaskReaders {
     views: ReadonlyMap<string, TaskFileView>,
     absent: readonly string[],
   ) {
-    return cancelledBy("check_build_task", signal).retainDiagnostics(
-      this.#facts(views, absent),
-    );
+    return new AnalysisCancelledError("check_build_task", {
+      cause: signal.reason,
+    }).retainDiagnostics(this.#facts(views, absent));
   }
 
   #failure(
@@ -330,7 +299,7 @@ export class DesktopRemoteTaskReaders {
           "Retry the check or close the build computer to retry cleanup. If the command outcome is unknown, inspect the reported computer and confirm the reader has stopped before removing its folder.",
       },
     );
-    this.#release.bind(failure.bindCleanupResourceOwner(this));
+    failure.bindCleanupResourceOwner(this);
     this.#failures.add(new WeakRef(failure));
     return failure;
   }

@@ -1,9 +1,9 @@
 import { createHash } from "node:crypto";
-import { invariantViolation } from "../domain/internalInvariant.js";
 import type { Stats } from "node:fs";
 import type { FileHandle } from "node:fs/promises";
 
 import { MANAGED_STATIC_PROVIDER } from "../domain/investigationProviders.js";
+import { classifyBinaryTargetFilesystemFailure } from "../application/BinaryTargetResolver.js";
 import {
   RegularFileCleanupFailure,
   regularFileCancellation,
@@ -12,23 +12,20 @@ import {
   bindRegularFileCleanup,
   withRegularFileCompletion,
   type RegularFileReadOptions,
-} from "../process/RegularFileRead.js";
-import { ArtifactReaderFailure } from "../resources/index.js";
-import { analysisErrorWithCleanupDependencies } from "../domain/analysisErrorCleanup.js";
+} from "../application/RegularFileRead.js";
+import { ArtifactReaderFailure } from "../artifacts/ArtifactReader.js";
+import { analysisErrorWithCleanupFailure } from "../domain/analysisErrorCleanup.js";
 import { AnalysisError } from "../domain/analysisErrorBase.js";
 import {
   AnalysisArtifactChangedError,
+  AnalysisCancelledError,
   AnalysisResourceConstraintError,
-  cancelledBy,
-  carriedReason,
 } from "../domain/analysisErrorCore.js";
 import { err, ok, type Result } from "../domain/result.js";
 import { DEFAULT_MANAGED_SNAPSHOT_BYTES } from "../domain/managed/managedInspectionLimits.js";
 import { ProviderCleanupError } from "../domain/providerCleanupError.js";
 import { RegularFileChangedError } from "../filesystem/RegularFile.js";
 import { readBoundedFileBytes } from "../process/BoundedFileBytes.js";
-import { classifyBinaryTargetFilesystemFailure } from "../domain/binaryTargetFilesystemFailure.js";
-import { sha256Hex } from "../kernel/sha256Hex.js";
 
 interface ManagedSourceObservation {
   readonly byteLength: number;
@@ -79,17 +76,7 @@ const managedSnapshotCapacityError = (
     { max_snapshot_bytes: maxBytes },
     {
       retryable: false,
-      remediationAction: `Increase max_snapshot_bytes above ${String(maxBytes)} bytes on the next inspection to admit the complete selected file. No REA restart is required. Metadata representation, transport and host memory limits remain independent; repeating the unchanged request cannot raise this budget.`,
-      limit: {
-        control_kind: "parameter",
-        parameter: "max_snapshot_bytes",
-        effective_value: maxBytes,
-        unit: "bytes",
-        minimum: 1,
-        maximum: Number.MAX_SAFE_INTEGER,
-        default_value: DEFAULT_MANAGED_SNAPSHOT_BYTES,
-        applies_at: "next_call",
-      },
+      remediationAction: `Increase max_snapshot_bytes above ${String(maxBytes)} bytes on the next inspection (CLI --max-snapshot-bytes) to admit the complete selected file. No REA restart is required. Metadata representation, transport and host memory limits remain independent; repeating the unchanged request cannot raise this budget.`,
     },
   );
 
@@ -106,16 +93,13 @@ export const readManagedSnapshot = async (
       const signal = options.signal;
       if (metadata.size > maxBytes)
         throw managedSnapshotCapacityError(operation, maxBytes);
-      const bytes = await readBoundedFileBytes(handle, maxBytes, {
-        signal,
-        expectedSize: metadata.size,
-      });
+      const bytes = await readBoundedFileBytes(handle, maxBytes, { signal });
       if (bytes === undefined)
         throw managedSnapshotCapacityError(operation, maxBytes);
       signal?.throwIfAborted();
       return {
         byteLength: bytes.length,
-        sha256: sha256Hex(bytes),
+        sha256: createHash("sha256").update(bytes).digest("hex"),
         bytes,
       };
     },
@@ -138,7 +122,7 @@ export const hashManagedSource = async (
         throw managedSnapshotCapacityError(operation, maxBytes);
       const digest = createHash("sha256");
       let byteLength = 0;
-      const chunk = Buffer.allocUnsafe(256 * 1024);
+      const chunk = Buffer.allocUnsafe(64 * 1024);
       for (;;) {
         signal?.throwIfAborted();
         const { bytesRead } = await handle.read(
@@ -163,9 +147,7 @@ export const hashManagedSource = async (
 const snapshotBudget = (options: ManagedSnapshotReadOptions): number => {
   const maxBytes = options.maxBytes ?? DEFAULT_MANAGED_SNAPSHOT_BYTES;
   if (!Number.isSafeInteger(maxBytes) || maxBytes < 1)
-    throw invariantViolation(
-      "max_snapshot_bytes must be a positive safe integer",
-    );
+    throw new RangeError("max_snapshot_bytes must be a positive safe integer");
   return maxBytes;
 };
 
@@ -189,7 +171,9 @@ const readManagedFile = <Value extends ManagedSourceObservation>(
         const failure =
           identity !== undefined && !identity.ok
             ? identity.error
-            : cancelledBy(operation, carriedReason(cancellation.reason));
+            : new AnalysisCancelledError(operation, {
+                cause: cancellation.reason,
+              });
         throw failure.retainPartialObservation({
           kind: "file-snapshot-hash",
           path,
@@ -268,7 +252,9 @@ export const managedCleanupError = (
           ? identity.error
           : cancellation === undefined
             ? undefined
-            : cancelledBy(operation, carriedReason(cancellation.reason));
+            : new AnalysisCancelledError(operation, {
+                cause: cancellation.reason,
+              });
     // This boundary produces only these snapshot facts. The descriptor owner
     // confirms completion independently of a failed final close.
     if (cause.outcome.kind === "completed") {
@@ -284,7 +270,11 @@ export const managedCleanupError = (
         failure.retainPartialObservation(observation);
     }
     return failure instanceof AnalysisError
-      ? analysisErrorWithCleanupDependencies(failure, cleanup, operation)
+      ? analysisErrorWithCleanupFailure(
+          failure,
+          cleanup,
+          operation,
+        ).bindCleanupDependencies([failure, cleanup])
       : cleanup;
   }
   if (cause instanceof ArtifactReaderFailure && cause.cleanup !== undefined) {
@@ -298,16 +288,18 @@ export const managedCleanupError = (
     );
     bindRegularFileCleanup(cause, error);
     if (cause.reason === "cancelled") {
-      const cancelled = cancelledBy(
-        operation,
-        carriedReason(
+      const cancelled = new AnalysisCancelledError(operation, {
+        cause:
           cause.cancellation === undefined
             ? cause.cause
             : cause.cancellation.reason,
-        ),
-        { partialObservation: cause.partialObservation },
-      );
-      return analysisErrorWithCleanupDependencies(cancelled, error, operation);
+        partialObservation: cause.partialObservation,
+      });
+      return analysisErrorWithCleanupFailure(
+        cancelled,
+        error,
+        operation,
+      ).bindCleanupDependencies([cancelled, error]);
     }
     return error;
   }
@@ -321,7 +313,7 @@ const normalizeReadFailure = (
   signal?: AbortSignal,
 ): unknown => {
   if (signal?.aborted === true && cause === signal.reason)
-    return cancelledBy(operation, carriedReason(cause));
+    return new AnalysisCancelledError(operation, { cause });
   if (cause instanceof RegularFileChangedError)
     return new AnalysisArtifactChangedError(operation, path, cause.message, {
       cause,
@@ -330,7 +322,7 @@ const normalizeReadFailure = (
   return (
     classifyBinaryTargetFilesystemFailure(path, cause) ??
     (signal?.aborted === true
-      ? cancelledBy(operation, carriedReason(cause))
+      ? new AnalysisCancelledError(operation, { cause })
       : cause)
   );
 };

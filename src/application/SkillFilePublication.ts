@@ -1,14 +1,12 @@
 import { constants, type Stats } from "node:fs";
-import { link, mkdtemp, open, realpath, rename } from "node:fs/promises";
+import { link, lstat, mkdtemp, open, realpath, rename } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 
-import { AnalysisCleanupLease } from "../resources/index.js";
+import { AnalysisCleanupLease } from "../artifacts/AnalysisCleanupLease.js";
 import { fileHandleMatchesBytes } from "../filesystem/fileHandleMatchesBytes.js";
 import { OwnedFileHandle } from "../filesystem/OwnedFileHandle.js";
 import { OwnedStagedOutput } from "../filesystem/OwnedStagedOutput.js";
 import { sameRegularFileState } from "../filesystem/RegularFile.js";
-import { publicationPathMatchesSelection } from "./PublicationFileSelection.js";
-import { errorMessage } from "../kernel/errorMessage.js";
 
 /** The read owner's byte-exact original and selected identity. */
 export interface SkillFileSnapshot {
@@ -50,7 +48,7 @@ export class SkillFilePreparationFailure extends Error {
     readonly cleanupCause: unknown,
   ) {
     super(
-      `Skill staging cleanup failed for ${publication.path}: ${errorMessage(primary)}; cleanup: ${errorMessage(cleanupCause)}`,
+      `Skill staging cleanup failed for ${publication.path}: ${primary instanceof Error ? primary.message : String(primary)}; cleanup: ${cleanupCause instanceof Error ? cleanupCause.message : String(cleanupCause)}`,
       {
         cause: new AggregateError([primary, cleanupCause]),
       },
@@ -159,10 +157,7 @@ export class SkillFilePublication {
 
   async publish(): Promise<void> {
     await this.staging.assertReadyForPublication(this.stagedPath);
-    if (
-      !(await publicationPathMatchesSelection(this.path, this.original?.state))
-    )
-      throw new SkillDestinationChangedError(this.path);
+    await this.#assertSelected();
     this.#attempted = true;
     if (this.original === undefined) {
       // Exclusive creation preserves a file created after the absence check.
@@ -194,15 +189,26 @@ export class SkillFilePublication {
       !sameRegularFileState(before, await this.owner.handle.stat())
     )
       throw new SkillDestinationChangedError(this.path);
-    await this.#assertReadback(before, this.bytes);
+    await this.#assertNamed(before);
+    if (!(await fileHandleMatchesBytes(this.owner.handle, this.bytes)))
+      throw new SkillDestinationChangedError(this.path);
+    if (!sameRegularFileState(before, await this.owner.handle.stat()))
+      throw new SkillDestinationChangedError(this.path);
+    await this.#assertNamed(before);
   }
 
   /** Restore through the owned descriptor; a changed name never grants write authority. */
   async restore(): Promise<void> {
     if (!this.#attempted || this.#restored) return;
     // A rejected exclusive link or rename may leave the original selection intact.
-    if (await publicationPathMatchesSelection(this.path, this.original?.state))
+    const named = await optionalState(this.path);
+    if (
+      this.original !== undefined &&
+      named !== undefined &&
+      sameRegularFileState(this.original.state, named)
+    )
       return;
+    if (this.original === undefined && named === undefined) return;
     await this.assertCurrent();
     if (this.original === undefined)
       throw new Error(
@@ -223,7 +229,9 @@ export class SkillFilePublication {
     await this.owner.handle.truncate(original.bytes.length);
     await this.owner.handle.chmod(original.mode);
     await this.owner.handle.sync();
-    await this.#assertReadback(await this.owner.handle.stat(), original.bytes);
+    await this.#assertNamed(await this.owner.handle.stat());
+    if (!(await fileHandleMatchesBytes(this.owner.handle, original.bytes)))
+      throw new SkillDestinationChangedError(this.path);
     this.#restored = true;
   }
 
@@ -231,21 +239,36 @@ export class SkillFilePublication {
     return this.lease.release();
   }
 
-  async #assertReadback(expected: Stats, bytes: Buffer): Promise<void> {
-    await this.#assertNamed(expected);
+  async #assertNamed(expected: Stats): Promise<void> {
+    const named = await optionalState(this.path);
     if (
-      !(await fileHandleMatchesBytes(this.owner.handle, bytes)) ||
-      !sameRegularFileState(expected, await this.owner.handle.stat())
+      expected.ino === 0 ||
+      named === undefined ||
+      named.isSymbolicLink() ||
+      !sameRegularFileState(expected, named)
     )
       throw new SkillDestinationChangedError(this.path);
-    await this.#assertNamed(expected);
   }
 
-  async #assertNamed(expected: Stats): Promise<void> {
+  async #assertSelected(): Promise<void> {
+    const current = await optionalState(this.path);
     if (
-      !(await publicationPathMatchesSelection(this.path, expected)) ||
-      expected.ino === 0
+      this.original === undefined
+        ? current !== undefined
+        : current === undefined ||
+          current.isSymbolicLink() ||
+          !sameRegularFileState(this.original.state, current)
     )
       throw new SkillDestinationChangedError(this.path);
   }
 }
+
+const optionalState = async (path: string): Promise<Stats | undefined> => {
+  try {
+    return await lstat(path);
+  } catch (cause: unknown) {
+    if (cause instanceof Error && "code" in cause && cause.code === "ENOENT")
+      return undefined;
+    throw cause;
+  }
+};

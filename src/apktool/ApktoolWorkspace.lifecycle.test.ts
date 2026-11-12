@@ -8,15 +8,11 @@ import {
   artifactFilePrimaryFacts,
   ArtifactFileCleanupFailure,
   ArtifactFileCancelled,
-} from "../resources/ArtifactFileOperation.js";
-import { ArtifactReaderFailure } from "../resources/ArtifactReader.js";
+} from "../artifacts/ArtifactFileOperation.js";
+import { ArtifactReaderFailure } from "../artifacts/ArtifactReader.js";
 import { PrivateRuntimeRoot } from "../process/PrivateRuntimeRoot.js";
 import { ApktoolCommandCleanup } from "./ApktoolCommandCleanup.js";
 import { ApktoolWorkspace } from "./ApktoolWorkspace.js";
-import {
-  cancelDuringCleanup,
-  controlledCleanup,
-} from "../../tests/support/lifecycleHarness.js";
 
 vi.mock("node:fs/promises", async (original) => {
   const actual = await original<typeof import("node:fs/promises")>();
@@ -51,15 +47,17 @@ it.each(["source", "snapshot", "output"] as const)(
         : kind === "snapshot"
           ? join(root.path, "input.apk")
           : output;
-    const descriptor = controlledCleanup({
-      refused: true,
-      failure: new Error("authored close denial"),
-    });
+    let denied = true;
+    const closes = vi.fn();
     vi.mocked(fs.open).mockImplementation(async (path, flags, mode) => {
       const handle = await actual.open(path, flags, mode);
       if (String(path) === selected) {
         const close = handle.close.bind(handle);
-        handle.close = () => descriptor.close(close);
+        handle.close = async () => {
+          closes();
+          if (denied) throw new Error("authored close denial");
+          await close();
+        };
       }
       return handle;
     });
@@ -77,17 +75,17 @@ it.each(["source", "snapshot", "output"] as const)(
         ArtifactReaderFailure,
       );
       await expect(fs.stat(root.path)).resolves.toBeDefined();
-      descriptor.allow();
+      denied = false;
       await workspace.close();
       expect(failure.cleanupLease.released).toBe(true);
-      const count = descriptor.attempts;
+      const count = closes.mock.calls.length;
       await workspace.close();
-      expect(descriptor.attempts).toBe(count);
+      expect(closes).toHaveBeenCalledTimes(count);
       await expect(fs.stat(root.path)).rejects.toMatchObject({
         code: "ENOENT",
       });
     } finally {
-      descriptor.allow();
+      denied = false;
       await workspace.close();
       await commands.close();
     }
@@ -106,11 +104,10 @@ it("retains a physical decode-output failure when cancellation arrives during de
   vi.mocked(fs.open).mockImplementation(async (path, flags, mode) => {
     const handle = await actual.open(path, flags, mode);
     const close = handle.close.bind(handle);
-    handle.close = cancelDuringCleanup(
-      controller,
-      { caller: "after malformed bytes" },
-      close,
-    );
+    handle.close = async () => {
+      controller.abort({ caller: "after malformed bytes" });
+      await close();
+    };
     return handle;
   });
   try {
@@ -136,7 +133,10 @@ it("records cancellation observed during a successful output descriptor close", 
   vi.mocked(fs.open).mockImplementation(async (path, flags, mode) => {
     const handle = await actual.open(path, flags, mode);
     const close = handle.close.bind(handle);
-    handle.close = cancelDuringCleanup(controller, reason, close);
+    handle.close = async () => {
+      controller.abort(reason);
+      await close();
+    };
     return handle;
   });
   try {
@@ -188,10 +188,7 @@ it.each([false, true])(
     const workspace = new ApktoolWorkspace(root, commands);
     const path = join(root.path, "malformed.xml");
     const controller = new AbortController();
-    const descriptor = controlledCleanup({
-      refused: deniedInitially,
-      failure: new Error("authored denial"),
-    });
+    let denied = deniedInitially;
     await fs.writeFile(path, Buffer.from([0xff]));
     vi.mocked(fs.open).mockImplementation(async (name, flags, mode) => {
       const handle = await actual.open(name, flags, mode);
@@ -210,7 +207,10 @@ it.each([false, true])(
           return value;
         })) as typeof handle.stat;
       const close = handle.close.bind(handle);
-      handle.close = () => descriptor.close(close);
+      handle.close = async () => {
+        if (denied) throw new Error("authored denial");
+        await close();
+      };
       return handle;
     });
     try {
@@ -224,14 +224,14 @@ it.each([false, true])(
       expect(artifactFilePrimaryFacts(failure).origin).toBe(
         "owned-or-classified",
       );
-      if (deniedInitially)
+      if (denied)
         await expect(workspace.close()).rejects.toBeInstanceOf(
           ArtifactReaderFailure,
         );
-      descriptor.allow();
+      denied = false;
       await workspace.close();
     } finally {
-      descriptor.allow();
+      denied = false;
       await workspace.close();
       await commands.close();
     }

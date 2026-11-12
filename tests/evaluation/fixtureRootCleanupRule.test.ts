@@ -1,8 +1,13 @@
+import { describe, it } from "vitest";
 import { fileURLToPath } from "node:url";
-import { createRuleTester } from "../support/createRuleTester.js";
+import { RuleTester } from "oxlint/plugins-dev";
 import rule from "../../scripts/lint/rules/no-fixture-root-cleanup.mjs";
 
-const tester = createRuleTester();
+RuleTester.describe = describe;
+RuleTester.it = it;
+const tester = new RuleTester({
+  languageOptions: { parserOptions: { lang: "ts" } },
+});
 const filename = fileURLToPath(
   new URL("../boundary/ruleControl.test.ts", import.meta.url),
 );

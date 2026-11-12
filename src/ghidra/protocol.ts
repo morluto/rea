@@ -1,9 +1,8 @@
 import { GhidraAdmissionError } from "./GhidraAdmissionError.js";
 import { z } from "zod";
 
-import { ownedJsonValueSchema } from "../domain/jsonValue.js";
+import { ownedJsonValueSchema, type JsonValue } from "../domain/jsonValue.js";
 import { err, ok, type Result } from "../domain/result.js";
-import type { JsonLineBridgeEnvelope } from "../process/JsonLineBridgeReader.js";
 
 const responseSchema = z.discriminatedUnion("ok", [
   z.strictObject({
@@ -12,18 +11,12 @@ const responseSchema = z.discriminatedUnion("ok", [
     result: ownedJsonValueSchema,
   }),
   z.strictObject({
-    // Id 0 is BRIDGE_CONNECTION_FAILURE_ID: the bridge could not parse the
-    // request, so it cannot name the request id it rejects.
-    id: z.int().nonnegative(),
+    id: z.int().positive(),
     ok: z.literal(false),
     error: z
       .object({
         code: z.string().min(1),
         message: z.string().min(1),
-        /** Every matching candidate address, sent for an ambiguous selector only. */
-        candidates: z.array(z.string().min(1)).min(2).exactOptional(),
-        /** The measured value a per-call control must admit, for a bounded refusal only. */
-        required_value: z.int().positive().exactOptional(),
       })
       .strict(),
   }),
@@ -37,29 +30,14 @@ export class GhidraRemoteError extends Error {
   constructor(
     readonly code: string,
     message: string,
-    /** Every matching candidate address of an ambiguous selector. */
-    readonly candidates?: readonly string[],
-    /** The measured value a per-call control must admit. */
-    readonly requiredValue?: number,
   ) {
     super(message);
     this.name = "GhidraRemoteError";
   }
 }
 
-/** The remote failure one rejected request carries. */
-export const ghidraRemoteError = (
-  error: Extract<GhidraBridgeResponse, { ok: false }>["error"],
-): GhidraRemoteError =>
-  new GhidraRemoteError(
-    error.code,
-    error.message,
-    error.candidates,
-    error.required_value,
-  );
-
 /** Parse one complete Java-bridge response without accepting extra fields. */
-const parseGhidraResponseLine = (
+export const parseGhidraResponseLine = (
   line: string,
 ): Result<GhidraBridgeResponse, Error> => {
   try {
@@ -73,13 +51,10 @@ const parseGhidraResponseLine = (
   }
 };
 
-/** Ghidra's `ok`-discriminated envelope for the shared JSON-line reader. */
-export const ghidraReplyEnvelope: JsonLineBridgeEnvelope<
-  GhidraBridgeResponse,
-  GhidraRemoteError
-> = {
-  parse: parseGhidraResponseLine,
-  id: (response) => response.id,
-  remoteFailure: (response) =>
-    response.ok ? undefined : ghidraRemoteError(response.error),
-};
+/** Project one validated response into its result or remote failure. */
+export const ghidraResponseResult = (
+  response: GhidraBridgeResponse,
+): Result<JsonValue, GhidraRemoteError> =>
+  response.ok
+    ? ok(response.result)
+    : err(new GhidraRemoteError(response.error.code, response.error.message));

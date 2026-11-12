@@ -174,35 +174,6 @@ describe("historical source to bundle comparison", () => {
   });
 });
 
-describe("source to bundle coverage", () => {
-  it.each([
-    ["unknown", "complete"],
-    ["complete", "unknown"],
-    ["complete", "unavailable"],
-    ["partial", "unknown"],
-    ["unknown", "partial"],
-  ] as const)(
-    "keeps coverage unknown when the source inventory is %s and the graph is %s",
-    (inventory, graphCoverage) => {
-      const result = compareSourceToBundle({
-        reference: historicalGraph(inventory, ["src/removed.ts"]),
-        application: {
-          evidenceId: EVIDENCE_ID,
-          rootArtifactSha256: HASH.artifact,
-          graph: applicationGraph(graphCoverage),
-        },
-      });
-
-      expect(result.coverage).toMatchObject({
-        status: "unknown",
-        reference_inventory_state: inventory,
-        application_graph_status: graphCoverage,
-      });
-      expect(result.items[0]).toMatchObject({ status: "unknown" });
-    },
-  );
-});
-
 describe("source to bundle candidate evaluation", () => {
   it("evaluates all indexed candidates for each source file", () => {
     const result = compareSourceToBundle({
@@ -625,7 +596,7 @@ const comparePathToNodes = (
   });
 
 const historicalGraph = (
-  inventoryState: "complete" | "partial" | "unknown",
+  inventoryState: "complete" | "partial",
   paths = [
     "src/duplicated.ts",
     "src/merged-a.ts",
@@ -650,7 +621,7 @@ const historicalGraph = (
         limitations:
           inventoryState === "complete"
             ? []
-            : [`Fixture inventory is ${inventoryState}.`],
+            : ["Fixture inventory is partial."],
       },
       ...paths.map((path) => ({
         path,
@@ -675,14 +646,10 @@ const historicalGraph = (
       caller: "source-to-bundle-test",
     },
     limitations:
-      inventoryState === "complete"
-        ? []
-        : [`Fixture inventory is ${inventoryState}.`],
+      inventoryState === "complete" ? [] : ["Fixture inventory is partial."],
   });
 
-const applicationGraph = (
-  coverage: "complete" | "partial" | "unknown" | "unavailable",
-) => {
+const applicationGraph = (coverage: "complete" | "partial") => {
   const nodes = [
     moduleNode("duplicated-a", {
       path: "bundle-a.js",
@@ -732,21 +699,14 @@ const applicationGraph = (
             omitted_count: 0,
             limits: [],
           }
-        : coverage === "partial"
-          ? {
-              status: "partial",
-              truncated: true,
-              omitted_count: 1,
-              limits: [{ name: "fixture", value: 5, unit: "items" }],
-            }
-          : {
-              status: coverage,
-              truncated: false,
-              omitted_count: null,
-              limits: [],
-            },
+        : {
+            status: "partial",
+            truncated: true,
+            omitted_count: 1,
+            limits: [{ name: "fixture", value: 5, unit: "items" }],
+          },
     limitations:
-      coverage === "complete" ? [] : [`Fixture graph coverage is ${coverage}.`],
+      coverage === "complete" ? [] : ["Fixture graph coverage is partial."],
   });
 };
 

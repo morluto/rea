@@ -2,22 +2,24 @@ import type { ProviderProcessInspectionCleanup } from "../../process/ProviderPro
 import {
   AnalysisCleanupLease,
   AnalysisCleanupLeaseGroup,
+} from "../../artifacts/AnalysisCleanupLease.js";
+import {
   ArtifactResourceRetryFailure,
   ArtifactResourceScope,
-} from "../../resources/index.js";
+} from "../../artifacts/ArtifactResourceScope.js";
 import { AnalysisError } from "../../domain/analysisErrorBase.js";
-import { analysisErrorWithCleanupDependencies } from "../../domain/analysisErrorCleanup.js";
+import { analysisErrorWithCleanupFailure } from "../../domain/analysisErrorCleanup.js";
 import {
   ProviderAdapterError,
   type ProviderAdapterErrorOptions,
 } from "../../domain/providerAdapterError.js";
 import { describeValidationFailure } from "../../domain/validationFailure.js";
-import type { CaptureContentStore } from "../../ports/CaptureContentStore.js";
 import {
   DesktopSessionCleanupError,
-  XpropUnavailableError,
   type UnresolvedCleanup,
-} from "../../ports/DesktopApplicationSession.js";
+} from "../../desktop/DesktopApplicationSession.js";
+import type { DesktopContentStore } from "../../desktop/DesktopContentStore.js";
+import { XpropUnavailableError } from "../../desktop/X11WindowObserver.js";
 import type { CaptureFile } from "./DesktopCaptureOutput.js";
 import {
   DESKTOP_OPERATION,
@@ -28,7 +30,7 @@ import {
 
 /** The parts of the content store its cleanup uses. */
 type ContentOwner = Pick<
-  CaptureContentStore,
+  DesktopContentStore,
   "close" | "discard" | "directory"
 >;
 
@@ -228,7 +230,11 @@ export const failedCaptureError = (
     diagnostics: { phase: "desktop_capture" },
   }));
   return primary instanceof AnalysisError && primary.cleanupIncomplete
-    ? analysisErrorWithCleanupDependencies(primary, failure, DESKTOP_OPERATION)
+    ? analysisErrorWithCleanupFailure(
+        primary,
+        failure,
+        DESKTOP_OPERATION,
+      ).bindCleanupDependencies([primary, failure])
     : failure;
 };
 

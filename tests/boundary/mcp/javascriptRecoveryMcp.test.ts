@@ -1,7 +1,3 @@
-import {
-  canonicalOutputSchema,
-  withCanonicalOutputSchema,
-} from "../../fixtures/canonicalOutputSchema.js";
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { chmod, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -12,9 +8,10 @@ import { parseEvidence } from "../../../src/domain/evidence.js";
 import { createServer } from "../../../src/server/createServer.js";
 import { createTestBinarySession } from "../../fixtures/binarySession.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
-import { expectProviderLaunchCleanup } from "../../support/process/expectProviderLaunchCleanup.js";
-import { recoveryFixture } from "../../fixtures/javascript-recovery/provider.js";
-import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
+import {
+  assertRecoveryCleanup,
+  recoveryFixture,
+} from "../../fixtures/javascript-recovery/provider.js";
 
 it
   .skipIf(process.platform !== "linux" || process.arch !== "x64")
@@ -31,10 +28,7 @@ it
         javascriptRecovery: fixture.provider,
       },
     );
-    const client = new Client(
-      { name: "recovery-contract", version: "1" },
-      { jsonSchemaValidator: createMcpSchemaValidation() },
-    );
+    const client = new Client({ name: "recovery-contract", version: "1" });
     onTestFinished(async () => {
       await client.close();
       await server.close();
@@ -48,16 +42,11 @@ it
     const advertised = tools.tools.find(
       (tool) => tool.name === "recover_javascript_sources",
     );
-    if (
-      advertised === undefined ||
-      canonicalOutputSchema(advertised.name) === undefined
-    )
+    if (advertised === undefined || advertised.outputSchema === undefined)
       throw new Error("recovery tool must advertise both schemas");
     const ajv = new Ajv2020({ strict: false, validateFormats: false });
     const inputSchema: Record<string, unknown> = advertised.inputSchema;
-    const outputSchema: Record<string, unknown> = canonicalOutputSchema(
-      advertised.name,
-    );
+    const outputSchema: Record<string, unknown> = advertised.outputSchema;
     expect(ajv.validateSchema(inputSchema)).toBe(true);
     expect(ajv.validateSchema(outputSchema)).toBe(true);
     const additional = join(fixture.root, "chunk.js");
@@ -68,11 +57,15 @@ it
       ...(multiple ? { additional_paths: [additional] } : {}),
     };
     expect(ajv.validate(inputSchema, args)).toBe(true);
-    const response = await client.callTool(
-      { name: "recover_javascript_sources", arguments: args },
-      { toolDefinition: withCanonicalOutputSchema(advertised) },
-    );
+    const response = await client.callTool({
+      name: "recover_javascript_sources",
+      arguments: args,
+    });
     expect(response.isError, JSON.stringify(response)).not.toBe(true);
+    expect(
+      ajv.validate(outputSchema, response.structuredContent),
+      JSON.stringify(ajv.errors),
+    ).toBe(true);
     const parsed = toolContract(
       "recover_javascript_sources",
     ).outputSchema.parse(response.structuredContent);
@@ -88,7 +81,7 @@ it
       },
     });
     expect(session.evidenceById(evidence.evidence_id)).toEqual(evidence);
-    await expectProviderLaunchCleanup(fixture.launches);
+    await assertRecoveryCleanup(fixture.launches);
   },
 );
 
@@ -113,10 +106,7 @@ it.skipIf(process.platform !== "linux" || process.arch !== "x64")(
         javascriptRecovery: fixture.provider,
       },
     );
-    const client = new Client(
-      { name: "recovery-denied", version: "1" },
-      { jsonSchemaValidator: createMcpSchemaValidation() },
-    );
+    const client = new Client({ name: "recovery-denied", version: "1" });
     onTestFinished(async () => {
       await client.close();
       await server.close();

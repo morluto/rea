@@ -51,10 +51,8 @@ it("retains completed fuse Evidence when the provider completes after abort", as
       provider: identity,
       subject: {
         local_path: report.artifact.resolved_path,
-        identity: {
-          sha256: report.artifact.sha256,
-          format: report.artifact.format,
-        },
+        digest: { sha256: report.artifact.sha256 },
+        format: report.artifact.format,
       },
       parameters: { path: report.artifact.selected_path },
       confidence: "observed",

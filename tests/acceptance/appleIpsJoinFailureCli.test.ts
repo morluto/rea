@@ -26,7 +26,7 @@ cliTest(
     expect(result.json).toMatchObject({
       code: "invalid_request",
       details: {
-        issues: [expect.objectContaining({ path: ["joinPath"] })],
+        issues: [expect.objectContaining({ path: ["join_path"] })],
         partial_observation: {
           artifact: {
             path,

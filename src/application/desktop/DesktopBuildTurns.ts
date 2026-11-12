@@ -1,10 +1,7 @@
 import type { AnalysisError } from "../../domain/analysisErrorBase.js";
-import { cancelledBy } from "../../domain/analysisErrorCore.js";
+import { AnalysisCancelledError } from "../../domain/analysisErrorCore.js";
 import { err, type Result } from "../../domain/result.js";
-import {
-  AbortedWait,
-  waitForAbortable,
-} from "../../process/AbortablePromise.js";
+import { ABORTED, waitForAbortable } from "../../process/AbortablePromise.js";
 
 /**
  * One build computer's calls, each run alone in the order it arrived, so a
@@ -28,13 +25,10 @@ export class DesktopBuildTurns {
   ): Promise<Result<Value, AnalysisError>> {
     const turn = AbortSignal.any([signal, this.#closing.signal]);
     const { previous, release } = this.#enqueue();
-    if (
-      (await waitForAbortable(previous, turn)) instanceof AbortedWait ||
-      turn.aborted
-    ) {
+    if ((await waitForAbortable(previous, turn)) === ABORTED || turn.aborted) {
       // A call that never ran keeps its place until the one before it ends, so the next still waits for that one.
       void previous.then(release);
-      return err(cancelledBy(operation, turn));
+      return err(new AnalysisCancelledError(operation, { cause: turn.reason }));
     }
     try {
       return await work(turn);

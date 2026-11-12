@@ -5,7 +5,6 @@ import { promisify } from "node:util";
 
 import { describe, expect, it } from "vitest";
 
-import { parseReferenceSourceEntries } from "../../../src/application/ReferenceSourceImportEntries.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import {
   importReferenceSource,
@@ -82,46 +81,42 @@ describe("reference import native entry failure details", () => {
   );
 
   it.skipIf(process.platform === "win32")(
-    "reports an unsupported FIFO and excludes a secret-patterned sibling before projection",
+    "retains the unsupported file-type reason without suggesting another OS",
     async () => {
       const root = await createTestTempDirectory("rea-import-native-fifo-");
-      await promisify(execFile)(
-        "mkfifo",
-        [join(root, "events.pipe"), join(root, "secret-events.pipe")],
-        { timeout: 2_000 },
-      );
-      const read = await readReferenceSource(root, {
-        shouldExclude: (path) => path !== "events.pipe",
+      await promisify(execFile)("mkfifo", [join(root, "events.pipe")], {
+        timeout: 2_000,
       });
-      if (!read.ok) throw read.error;
-      expect(read.value.entries).toEqual([
-        expect.objectContaining({
-          path: "events.pipe",
-          kind: "other",
-          status: "failed",
-          code: "unsupported",
-        }),
-      ]);
-      const [projected] = parseReferenceSourceEntries(read.value, []).entries;
-      if (projected === undefined)
-        throw new Error("Expected projected FIFO diagnostics");
-      expect(projected.limitations).toContainEqual(
-        expect.stringMatching(/\S/u),
+      const imported = await importTree(root);
+      if (!imported.ok) throw new Error(imported.error.message);
+      const entry = imported.value.entries.find(
+        (item) => item.path === "events.pipe",
       );
+      expect(entry?.limitations.join(" ")).toContain(
+        "Entry is not a regular file",
+      );
+      expect(entry?.limitations.join(" ")).not.toContain("supported system");
+    },
+  );
 
+  it.skipIf(process.platform === "win32")(
+    "excludes secret-patterned paths before failure projection",
+    async () => {
+      const root = await createTestTempDirectory("rea-import-native-secret-");
+      await promisify(execFile)("mkfifo", [join(root, "secret-events.pipe")], {
+        timeout: 2_000,
+      });
       const imported = await importReferenceSource({
         root,
-        caller: "native-entry-failure-detail-test",
+        caller: "native-entry-secret-detail-test",
         policy: { secretPatterns: ["*secret*"] },
       });
-      if (!imported.ok) throw imported.error;
-      expect(imported.value.entries).toEqual([
-        expect.objectContaining({
-          path: "events.pipe",
-          kind: "unknown",
-          limitations: projected.limitations,
-        }),
-      ]);
+      if (!imported.ok) throw new Error(imported.error.message);
+      expect(
+        imported.value.entries.find(
+          (item) => item.path === "secret-events.pipe",
+        ),
+      ).toBeUndefined();
       expect(imported.value.exclusions).toContainEqual({
         path: "secret-events.pipe",
         entry_kind: "other",

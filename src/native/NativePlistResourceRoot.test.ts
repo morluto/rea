@@ -19,11 +19,11 @@ it("inspects a resolved app plist without executable identity", async () => {
   };
   expect(resolveBundleResourcePlistSelection(root, undefined)).toEqual({
     ok: true,
-    value: { path: infoPlist, origin: "default", bundleRoot: bundle },
+    value: { path: infoPlist, origin: "default" },
   });
   expect(resolveBundleResourcePlistSelection(root, "Info.plist")).toEqual({
     ok: true,
-    value: { path: infoPlist, origin: "selected", bundleRoot: bundle },
+    value: { path: infoPlist, origin: "selected" },
   });
   const client = new NativeMacOSProvider(
     {},

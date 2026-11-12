@@ -10,21 +10,15 @@ import {
   processInspectionCancellations,
   type ProcessInspectionFailure,
 } from "../process/ProcessInspectionCleanup.js";
-import {
-  type ArtifactResourceScope,
-  AnalysisCleanupLease,
-} from "../resources/index.js";
-import { analysisErrorWithCleanupDependencies } from "../domain/analysisErrorCleanup.js";
+import type { ArtifactResourceScope } from "../artifacts/ArtifactResourceScope.js";
+import { analysisErrorWithCleanupFailure } from "../domain/analysisErrorCleanup.js";
 import { jsonValueSchema } from "../domain/jsonValue.js";
-import type {
-  AnalysisCapturedOutput,
-  AnalysisError,
-} from "../domain/analysisErrorBase.js";
-import type { RetainedResourceScope } from "../ports/AnalysisProvider.js";
+import type { AnalysisError } from "../domain/analysisErrorBase.js";
+import type { RetainedResourceScope } from "../application/AnalysisProvider.js";
+import { AnalysisCleanupLease } from "../artifacts/AnalysisCleanupLease.js";
 import { ProviderCleanupError } from "../domain/providerCleanupError.js";
 import { DarwinProcessOwnershipInspectionError } from "../process/DarwinProcessRunTokenReader.js";
 import { OwnedCommandFailure } from "../process/OwnedCommand.js";
-import { errorMessage } from "../kernel/errorMessage.js";
 
 /** Transfer exact helper and command cleanup capabilities to the caller's scope. */
 export const retainOwnedCommandCleanup = (
@@ -32,11 +26,6 @@ export const retainOwnedCommandCleanup = (
   resourceOwner: RetainedResourceScope,
   providerId: string,
   operation: string,
-  /**
-   * Output of a run that completed, for a caller whose command cleanup error
-   * is the primary report; a secondary cleanup leaves output to its primary.
-   */
-  completed?: { readonly capturedOutput: AnalysisCapturedOutput },
 ): readonly AnalysisError[] => {
   const commandFailure =
     cause instanceof OwnedCommandFailure ? cause : undefined;
@@ -58,7 +47,10 @@ export const retainOwnedCommandCleanup = (
           providerId,
           [preparation.path],
           {
-            reason: errorMessage(preparation.cleanupCause),
+            reason:
+              preparation.cleanupCause instanceof Error
+                ? preparation.cleanupCause.message
+                : String(preparation.cleanupCause),
           },
           { cause: preparation, operation },
         );
@@ -98,13 +90,7 @@ export const retainOwnedCommandCleanup = (
                 process_cleanup: jsonValueSchema.parse(result),
               }),
         },
-        {
-          cause,
-          operation,
-          ...(completed === undefined
-            ? {}
-            : { capturedOutput: completed.capturedOutput }),
-        },
+        { cause, operation },
       );
     const cleanup = failureForStop(
       commandFailure.cleanupFailure ??
@@ -128,7 +114,7 @@ export const retainOwnedCommandCleanup = (
       {
         close: () => lease.release(),
         get cleanupResources() {
-          return lease.released ? [] : (lease.cleanupResources ?? []);
+          return cleanup.cleanupResources;
         },
       },
       commandFailure.resources[0] ?? "Provider prerequisite process",
@@ -138,7 +124,7 @@ export const retainOwnedCommandCleanup = (
 };
 
 /** A cancellation keeps its exact inspection record without exposing machine observations. */
-class ProcessInspectionAnalysisCancelledError extends AnalysisCancelledError {
+export class ProcessInspectionAnalysisCancelledError extends AnalysisCancelledError {
   constructor(
     operation: string,
     readonly inspectionFailure: ProcessInspectionFailure,
@@ -203,18 +189,14 @@ export const processInspectionCancellationError = (
   return undefined;
 };
 
-/**
- * Transfer helper and command cleanup owners to an artifact scope, which
- * retries them before its next operation and on close. Returns the unresolved
- * cleanup failures, each bound to its retained owner.
- */
-export const retainArtifactCommandCleanup = (
+/** Bind explicit inspection owners to an artifact scope while preserving the caller's primary. */
+export const retainProcessInspectionCleanup = (
   cause: unknown,
+  primary: AnalysisError,
   resources: ArtifactResourceScope,
   operation: string,
-  completed?: Parameters<typeof retainOwnedCommandCleanup>[4],
-): readonly AnalysisError[] =>
-  retainOwnedCommandCleanup(
+): AnalysisError => {
+  const failures = retainOwnedCommandCleanup(
     cause,
     {
       retain: (owner, resource) =>
@@ -227,19 +209,13 @@ export const retainArtifactCommandCleanup = (
     },
     "process-ownership",
     operation,
-    completed,
   );
-
-/** Bind explicit inspection owners to an artifact scope while preserving the caller's primary. */
-export const retainProcessInspectionCleanup = (
-  cause: unknown,
-  primary: AnalysisError,
-  resources: ArtifactResourceScope,
-  operation: string,
-): AnalysisError => {
-  const failures = retainArtifactCommandCleanup(cause, resources, operation);
   for (const failure of failures)
-    primary = analysisErrorWithCleanupDependencies(primary, failure, operation);
+    primary = analysisErrorWithCleanupFailure(
+      primary,
+      failure,
+      operation,
+    ).bindCleanupDependencies([primary, failure]);
   return bindProcessInspectionCancellations(cause, primary, operation);
 };
 

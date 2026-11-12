@@ -20,7 +20,7 @@ test.each([
     expected: ["kuna", "ghidra"],
   },
 ])(
-  "admits Kuna whatever its $cache cache health, but setup advertises only a healthy one",
+  "projects installation separately from $cache cache readiness",
   async ({ cache, version, expected }) => {
     const root = await createTestTempDirectory("rea-kuna-setup-readiness-");
     const command = await writeFakeKuna(root, {
@@ -34,19 +34,17 @@ test.each([
       REA_KUNA_COMMAND: command,
       REA_KUNA_CACHE_DIR: cachePath,
     });
-    // Readiness is runtime's admission; the cache is a health check beside it.
-    expect(inspection.available).toBe(true);
+    expect(inspection.available).toBe(cache === "ready");
     expect(inspection.checks[0]).toMatchObject({
       name: "installation",
       ok: true,
     });
-    expect(inspection.checks[2]).toMatchObject({
+    expect(inspection.checks[1]).toMatchObject({
       name: "cache",
       ok: cache === "ready",
     });
     if (version === "kuna 1.950\n")
-      expect(inspection.checks[1]).toMatchObject({
-        name: "version",
+      expect(inspection.checks[0]).toMatchObject({
         ok: true,
         detail: expect.stringContaining("project layout is unverified"),
       });
@@ -67,7 +65,7 @@ test.each([
             code: null,
             detail: "Ghidra installation passed its required checks.",
             remediation: null,
-            classification: "healthy",
+            classification: "config_drift",
           },
         ],
       },

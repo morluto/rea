@@ -9,14 +9,10 @@ import type { Result } from "../domain/result.js";
 import { ZodError } from "zod";
 import { finishAnalysisCommand } from "./finishAnalysisCommand.js";
 
-/**
- * Bind the CLI selection before final cleanup or publication can retain it.
- * An omitted `callerPath` keeps the Evidence's own, binding only the named
- * auxiliary paths.
- */
+/** Bind the CLI selection before final cleanup or publication can retain it. */
 export const bindCliEvidenceCallerPath =
   (
-    callerPath: string | undefined,
+    callerPath: string,
     run: () => Promise<Result<Evidence, AnalysisError>>,
     additionalPaths?: CallerInputPaths,
   ): (() => Promise<Result<Evidence, AnalysisError>>) =>

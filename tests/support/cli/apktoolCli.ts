@@ -1,8 +1,8 @@
-import type { RequestAnalysisPort } from "../../../src/ports/AnalysisProvider.js";
-import { createCommandCli } from "./commandCli.js";
+import { Cli } from "incur";
 import pino from "pino";
 
-import { createAnalysisExecution } from "../../../src/ports/AnalysisProvider.js";
+import type { ApktoolResourceAnalysisPort } from "../../../src/application/apktool/ApktoolResourceAnalysisPort.js";
+import { createAnalysisExecution } from "../../../src/application/AnalysisProvider.js";
 import { registerApktoolCommands } from "../../../src/cli/apktoolCommands.js";
 import { presentOmittableDefaults } from "../../../src/cli/omittableDefaults.js";
 import type { ApktoolRequest } from "../../../src/domain/apktool/apktoolResourceAnalysis.js";
@@ -11,7 +11,7 @@ import { serveInProcessCli } from "./serveInProcessCli.js";
 
 export const invokeApktoolCli = async (argv: readonly string[]) => {
   const requests: ApktoolRequest[] = [];
-  const provider: RequestAnalysisPort<ApktoolRequest> = {
+  const provider: ApktoolResourceAnalysisPort = {
     async inspectAvailability() {
       throw new Error("unexpected provider probe");
     },
@@ -26,7 +26,7 @@ export const invokeApktoolCli = async (argv: readonly string[]) => {
       );
     },
   };
-  const cli = createCommandCli();
+  const cli = Cli.create("rea", { sync: false });
   registerApktoolCommands(cli, pino({ level: "silent" }), {}, provider);
   presentOmittableDefaults(cli);
 

@@ -1,5 +1,4 @@
-import { getEventListeners } from "node:events";
-import { MAX_NODE_TIMER_DELAY_MS } from "../../../src/domain/analysisResourceLimits.js";
+import { createServer as createHttpServer } from "node:http";
 import { createServer, type Socket } from "node:net";
 
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -13,7 +12,10 @@ import {
 } from "../../../src/browser/PlaywrightScenarioServiceWorkers.js";
 import { AnalysisTimeoutError } from "../../../src/domain/analysisErrorCore.js";
 import { CdpWebRuntimeProvider } from "../../../src/browser/execution/CdpWebRuntimeProvider.js";
-import { CDP_DISCOVERY_RESPONSE_TIMEOUT_MS } from "../../../src/domain/browserDeadline.js";
+import {
+  CDP_DISCOVERY_RESPONSE_TIMEOUT_MS,
+  MAX_BROWSER_DEADLINE_MS,
+} from "../../../src/domain/browserDeadline.js";
 import { BrowserObservationError } from "../../../src/domain/browserObservationError.js";
 import { projectAnalysisError } from "../../../src/domain/analysisErrorProjection.js";
 import {
@@ -27,8 +29,6 @@ import { V8InspectorProvider } from "../../../src/inspector/V8InspectorProvider.
 import { startFakeCdpBrowser } from "../../fixtures/fakeCdpBrowser.js";
 import { startRuntimeBrowser } from "../../fixtures/webRuntime.js";
 import { startFakeV8Inspector } from "../../fixtures/inspector/fakeV8Inspector.js";
-import { phaseGate } from "../../support/lifecycleHarness.js";
-import { waitFor } from "../../support/testWait.js";
 
 // Keep real socket scheduling; expire only a timer whose owning phase is ready.
 beforeEach(() => {
@@ -60,6 +60,8 @@ const expireTimer = (milliseconds: number): void => {
   if (timer === undefined) throw new Error("Expected one active timer");
   try {
     timer.callback();
+    if (milliseconds === WEB_RUNTIME_LIMITS.commandTimeoutMs)
+      expect(globalThis.clearTimeout).toHaveBeenCalledWith(timer.timer);
   } finally {
     // The observation callback resolves naturally without cancelling its timer.
     clearTimeout(timer.timer);
@@ -75,7 +77,7 @@ const expireEveryTimer = (milliseconds: number): void => {
   }
 };
 
-const startStalledHandshake = async () => {
+it("bounds a stalled WebSocket handshake and releases its socket", async () => {
   const sockets = new Set<Socket>();
   const server = createServer((socket) => {
     sockets.add(socket);
@@ -86,60 +88,27 @@ const startStalledHandshake = async () => {
   const address = server.address();
   if (address === null || typeof address === "string")
     throw new Error("Expected a TCP address");
-  return {
-    sockets,
-    url: (path: string) => `ws://127.0.0.1:${String(address.port)}${path}`,
-    close: async () => {
-      for (const socket of sockets) socket.destroy();
-      await new Promise<void>((resolve) => server.close(() => resolve()));
-    },
-  };
-};
+  try {
+    const rejection = expect(
+      CdpConnection.connect(
+        `ws://127.0.0.1:${String(address.port)}/target`,
+        "inspect_web_page",
+        AbortSignal.timeout(10_000),
+      ),
+    ).rejects.toMatchObject({ reason: "timeout" });
+    await vi.waitFor(() => expect(sockets.size).toBe(1), { timeout: 5_000 });
+    expireTimer(WEB_RUNTIME_LIMITS.commandTimeoutMs);
+    await rejection;
+    await vi.waitFor(() => expect(sockets.size).toBe(0));
+  } finally {
+    for (const socket of sockets) socket.destroy();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+});
 
-it.each([
-  {
-    label: "default",
-    selected: undefined,
-    effective: WEB_RUNTIME_LIMITS.commandTimeoutMs,
-  },
-  { label: "selected", selected: 1_500, effective: 1_500 },
-])(
-  "times out a stalled handshake on the $label command deadline and releases its socket",
-  async ({ selected, effective }) => {
-    const server = await startStalledHandshake();
-    const controller = new AbortController();
-    try {
-      const rejection = expect(
-        CdpConnection.connect(
-          server.url("/target"),
-          "inspect_web_page",
-          controller.signal,
-          selected === undefined ? undefined : { commandTimeoutMs: selected },
-        ),
-      ).rejects.toMatchObject({
-        reason: "timeout",
-        userMessage: expect.stringContaining(
-          `CDP WebSocket handshake exceeded its ${String(effective)} ms command_timeout_ms`,
-        ),
-      });
-      await waitFor(() => expect(server.sockets.size).toBe(1));
-      expireTimer(effective);
-      await rejection;
-      await waitFor(() => expect(server.sockets.size).toBe(0));
-    } finally {
-      controller.abort();
-      await server.close();
-    }
-  },
-);
-
-it.each([
-  { hangOnMethod: "Target.attachToTarget", timeoutMs: undefined },
-  { hangOnMethod: "Page.enable", timeoutMs: 1_500 },
-  { hangOnMethod: "Runtime.enable", timeoutMs: undefined },
-])(
-  "times out $hangOnMethod after HTTP discovery and closes the target session",
-  async ({ hangOnMethod, timeoutMs }) => {
+it.each(["Target.attachToTarget", "Page.enable", "Runtime.enable"])(
+  "times out %s after HTTP discovery and closes the target session",
+  async (hangOnMethod) => {
     const browser = await startFakeCdpBrowser({ hangOnMethod });
     try {
       const pending = new CdpBrowserProvider().inspectPage(
@@ -147,114 +116,76 @@ it.each([
           cdp_endpoint: browser.endpoint,
           target_id: "allowed-page",
           observation_ms: 0,
-          ...(timeoutMs === undefined ? {} : { command_timeout_ms: timeoutMs }),
         }),
         { signal: AbortSignal.timeout(10_000) },
       );
-      await waitFor(() =>
-        expect(browser.commands.map(({ method }) => method)).toContain(
-          hangOnMethod,
-        ),
+      await vi.waitFor(
+        () =>
+          expect(browser.commands.map(({ method }) => method)).toContain(
+            hangOnMethod,
+          ),
+        { timeout: 5_000 },
       );
-      expireTimer(timeoutMs ?? WEB_RUNTIME_LIMITS.commandTimeoutMs);
+      expireTimer(WEB_RUNTIME_LIMITS.commandTimeoutMs);
       const result = await pending;
       if (result.ok) throw new Error("Expected a target command timeout");
       expect(projectAnalysisError(result.error)).toMatchObject({
         code: "provider_timeout",
         category: "timeout",
       });
-      if (timeoutMs !== undefined)
-        expect(result.error.userMessage).toContain(
-          "1500 ms command_timeout_ms",
-        );
-      await waitFor(() => expect(browser.activeConnectionCount()).toBe(0));
-    } finally {
-      await browser.close();
-    }
-  },
-);
-
-it.each(["timeout", "custom abort", "default abort"] as const)(
-  "releases a command after %s and ignores its late reply",
-  async (outcome) => {
-    const browser = await startFakeCdpBrowser({
-      hangOnMethod: "Storage.getStorageKey",
-    });
-    const connection = await CdpConnection.connect(
-      browser.browserWebSocketUrl,
-      "inspect_web_page",
-    );
-    const controller = new AbortController();
-    const reason = new Error("cancel the pending CDP command");
-    try {
-      const pending = connection
-        .send("Storage.getStorageKey", {}, undefined, controller.signal)
-        .catch((failure: unknown) => failure);
-      await waitFor(() => expect(browser.commands).toHaveLength(1));
-      if (outcome === "timeout") {
-        expireTimer(WEB_RUNTIME_LIMITS.commandTimeoutMs);
-        expect(await pending).toMatchObject({ reason: "timeout" });
-      } else {
-        controller.abort(outcome === "custom abort" ? reason : undefined);
-        const failure = await pending;
-        expect(failure).toMatchObject({
-          _tag: "AnalysisCancelledError",
-          operation: "inspect_web_page",
-        });
-        if (!(failure instanceof Error))
-          throw new Error("Expected cancellation error");
-        expect(failure.cause).toBe(
-          outcome === "custom abort" ? reason : controller.signal.reason,
-        );
-        if (outcome === "default abort")
-          expect(failure.cause).toMatchObject({ name: "AbortError" });
-      }
-      expect(activeTimers(WEB_RUNTIME_LIMITS.commandTimeoutMs)).toHaveLength(0);
-      expect(getEventListeners(controller.signal, "abort")).toEqual([]);
-
-      const next = expect(
-        connection.send("Storage.getStorageKey"),
-      ).resolves.toEqual({ storageKey: "following" });
-      await waitFor(() => expect(browser.commands).toHaveLength(2));
-      const [finished, following] = browser.commands;
-      if (finished === undefined || following === undefined)
-        throw new Error("Expected both commands");
-      browser.emitRawMessage(JSON.stringify({ id: finished.id, result: [] }));
-      browser.emitRawMessage(
-        JSON.stringify({
-          id: following.id,
-          result: { storageKey: "following" },
-        }),
+      expect(browser.commands.map(({ method }) => method)).toContain(
+        hangOnMethod,
       );
-      await next;
+      await vi.waitFor(() => expect(browser.activeConnectionCount()).toBe(0));
     } finally {
-      await connection.close();
       await browser.close();
     }
   },
 );
 
-it.each([
-  { outcome: "success", options: {}, failure: undefined },
-  {
-    outcome: "rejection",
-    options: { unsupportedMethods: ["Runtime.enable"] },
-    failure: {
-      reason: "protocol_error",
-      command: "Runtime.enable",
-      code: -32_601,
-    },
-  },
-  {
-    outcome: "disconnect",
-    options: { closeOnMethod: "Runtime.enable" },
-    failure: { reason: "disconnected" },
-  },
-])(
-  "releases handshake and command resources on $outcome",
-  async ({ options, failure }) => {
-    const browser = await startFakeCdpBrowser(options);
+it("ignores a late timed-out reply and keeps following commands correlated", async () => {
+  const browser = await startFakeCdpBrowser({ hangOnMethod: "Page.enable" });
+  const connection = await CdpConnection.connect(
+    browser.browserWebSocketUrl,
+    "inspect_web_page",
+  );
+  try {
+    const rejection = expect(
+      connection.send(
+        "Page.enable",
+        {},
+        undefined,
+        AbortSignal.timeout(10_000),
+      ),
+    ).rejects.toMatchObject({ reason: "timeout" });
+    await vi.waitFor(() => expect(browser.commands).toHaveLength(1), {
+      timeout: 5_000,
+    });
+    expireTimer(WEB_RUNTIME_LIMITS.commandTimeoutMs);
+    await rejection;
+    const command = browser.commands[0];
+    if (command === undefined)
+      throw new Error("Expected the timed-out command");
+    browser.emitRawMessage(JSON.stringify({ id: command.id, result: {} }));
+    await expect(connection.send("Runtime.enable")).resolves.toEqual({});
+  } finally {
+    await connection.close();
+    await browser.close();
+  }
+});
+
+it.each(["success", "rejection", "abort", "disconnect"])(
+  "releases handshake and command timers on %s",
+  async (outcome) => {
+    const cleared = vi.mocked(globalThis.clearTimeout);
+    const browser = await startFakeCdpBrowser({
+      ...(outcome === "abort" || outcome === "success"
+        ? { hangOnMethod: "Runtime.enable" }
+        : {}),
+      ...(outcome === "disconnect" ? { closeOnMethod: "Runtime.enable" } : {}),
+    });
     const controller = new AbortController();
+    const removeAbort = vi.spyOn(controller.signal, "removeEventListener");
     const connection = await CdpConnection.connect(
       browser.browserWebSocketUrl,
       "inspect_web_page",
@@ -262,15 +193,43 @@ it.each([
     );
     try {
       const pending = connection.send(
-        "Runtime.enable",
+        outcome === "rejection" ? "Fixture.unmodeledMethod" : "Runtime.enable",
         {},
         undefined,
         controller.signal,
       );
-      if (failure === undefined) await expect(pending).resolves.toEqual({});
-      else await expect(pending).rejects.toMatchObject(failure);
-      expect(activeTimers(WEB_RUNTIME_LIMITS.commandTimeoutMs)).toHaveLength(0);
-      expect(getEventListeners(controller.signal, "abort")).toEqual([]);
+      const assertion =
+        outcome === "success"
+          ? expect(pending).resolves.toEqual({})
+          : expect(pending).rejects.toMatchObject({
+              _tag:
+                outcome === "abort"
+                  ? "AnalysisCancelledError"
+                  : "BrowserObservationError",
+            });
+      if (outcome === "success") {
+        await vi.waitFor(() => expect(browser.commands).toHaveLength(1), {
+          timeout: 5_000,
+        });
+        // A healthy reply may take longer than the former 100 ms test budget.
+        await new Promise<void>((resolve) => setTimeout(resolve, 250));
+        const command = browser.commands[0];
+        if (command === undefined)
+          throw new Error("Expected a pending command");
+        browser.emitRawMessage(JSON.stringify({ id: command.id, result: {} }));
+      }
+      if (outcome === "abort") controller.abort();
+      await assertion;
+      const scheduled = vi.mocked(globalThis.setTimeout);
+      const deadlines = scheduled.mock.calls.flatMap((call, index) =>
+        call[1] === WEB_RUNTIME_LIMITS.commandTimeoutMs
+          ? [scheduled.mock.results[index]?.value]
+          : [],
+      );
+      expect(deadlines).toHaveLength(2);
+      for (const timer of deadlines)
+        expect(cleared).toHaveBeenCalledWith(timer);
+      expect(removeAbort).toHaveBeenCalledTimes(2);
     } finally {
       await connection.close();
       await browser.close();
@@ -294,10 +253,12 @@ it.each(["Runtime.enable", "Debugger.enable"])(
         },
         { signal: AbortSignal.timeout(10_000) },
       );
-      await waitFor(() =>
-        expect(inspector.commands.map(({ method }) => method)).toContain(
-          hangOnMethod,
-        ),
+      await vi.waitFor(
+        () =>
+          expect(inspector.commands.map(({ method }) => method)).toContain(
+            hangOnMethod,
+          ),
+        { timeout: 5_000 },
       );
       expireTimer(WEB_RUNTIME_LIMITS.commandTimeoutMs);
       const result = await pending;
@@ -334,7 +295,12 @@ it("keeps the chosen observation window independent of command deadlines", async
         observation_ms: observationMs,
       }),
     );
-    await waitFor(() => expect(activeTimers(observationMs)).toHaveLength(1));
+    await vi.waitFor(
+      () => expect(activeTimers(observationMs)).toHaveLength(1),
+      {
+        timeout: 5_000,
+      },
+    );
     expect(activeTimers(WEB_RUNTIME_LIMITS.commandTimeoutMs)).toHaveLength(0);
     expireTimer(observationMs);
     const result = await pending;
@@ -344,95 +310,67 @@ it("keeps the chosen observation window independent of command deadlines", async
   }
 });
 
-it("starts the frame-tree command deadline only after HTTP discovery", async () => {
-  const discovery = phaseGate<string>();
-  const commandTimeoutMs = 25_000;
+it("keeps a short command deadline off HTTP discovery and names Page.getFrameTree", async () => {
   const browser = await startFakeCdpBrowser({
     hangOnMethod: "Page.getFrameTree",
-    discoveryGate: discovery,
+    discoveryDelayMs: 180,
   });
   const provider = new CdpWebRuntimeProvider();
-  const controller = new AbortController();
-  const pending = provider.observeExecution(
-    observeWebExecutionInputSchema.parse({
-      cdp_endpoint: browser.endpoint,
-      target_id: "allowed-page",
-      observation_ms: 1,
-      command_timeout_ms: commandTimeoutMs,
-    }),
-    { signal: controller.signal },
-  );
+  const started = performance.now();
   try {
-    await discovery.reached(pending, "HTTP discovery");
-    expect(activeTimers(commandTimeoutMs)).toHaveLength(0);
-    discovery.release();
-    await waitFor(() =>
-      expect(browser.commands.map(({ method }) => method)).toContain(
-        "Page.getFrameTree",
-      ),
+    const pending = provider.observeExecution(
+      observeWebExecutionInputSchema.parse({
+        cdp_endpoint: browser.endpoint,
+        target_id: "allowed-page",
+        observation_ms: 1,
+        command_timeout_ms: 40,
+      }),
+      { signal: AbortSignal.timeout(10_000) },
     );
-    expireEveryTimer(commandTimeoutMs);
+    await new Promise<void>((resolve) => setTimeout(resolve, 50));
+    expect(activeTimers(40)).toHaveLength(0);
     const result = await pending;
+    expect(performance.now() - started).toBeGreaterThan(300);
     if (result.ok) throw new Error("Expected a command deadline");
-    expect(projectAnalysisError(result.error)).toMatchObject({
-      code: "provider_timeout",
-      message: expect.stringContaining(
-        `CDP command Page.getFrameTree exceeded its ${String(commandTimeoutMs)} ms command_timeout_ms`,
-      ),
-      details: {
-        limit: {
-          parameter: "command_timeout_ms",
-          effective_value: commandTimeoutMs,
-        },
-      },
-    });
+    const text = `${result.error.userMessage ?? ""}\n${result.error.message}`;
+    expect(text).toContain("40 ms command_timeout_ms");
+    expect(text).toContain("Page.getFrameTree");
+    expect(text).not.toContain("WebSocket handshake");
     expect(browser.httpRequests.map(({ url }) => url)).toEqual(
       expect.arrayContaining(["/json/version", "/json/list"]),
     );
-    await waitFor(() => expect(browser.activeConnectionCount()).toBe(0));
+    await vi.waitFor(() => expect(browser.activeConnectionCount()).toBe(0));
   } finally {
-    controller.abort();
-    discovery.release();
-    await pending.catch(() => undefined);
     await provider.close();
     await browser.close();
   }
 });
 
 it("gives browser-socket attach its own command deadline after the handshake", async () => {
-  const commandTimeoutMs = 25_000;
-  const handshake = phaseGate<string>();
-  const controller = new AbortController();
+  const commandTimeoutMs = 80;
   const browser = await startFakeCdpBrowser({
-    handshakeGate: handshake,
+    handshakeDelayMs: 50,
     hangOnMethod: "Target.attachToTarget",
   });
   const provider = new CdpWebRuntimeProvider();
-  const pending = provider.observeExecution(
-    observeWebExecutionInputSchema.parse({
-      cdp_endpoint: browser.endpoint,
-      target_id: "allowed-page",
-      observation_ms: 1,
-      command_timeout_ms: commandTimeoutMs,
-    }),
-    { signal: controller.signal },
-  );
   try {
-    expect(await handshake.reached(pending, "target WebSocket handshake")).toBe(
-      "/devtools/browser/fake",
+    const pending = provider.observeExecution(
+      observeWebExecutionInputSchema.parse({
+        cdp_endpoint: browser.endpoint,
+        target_id: "allowed-page",
+        observation_ms: 1,
+        command_timeout_ms: commandTimeoutMs,
+      }),
+      { signal: AbortSignal.timeout(10_000) },
     );
-    const handshakeTimers = activeTimers(commandTimeoutMs);
-    expect(handshakeTimers).toHaveLength(1);
-    expect(browser.commands).toHaveLength(0);
-    handshake.release();
-    await waitFor(() =>
-      expect(browser.commands.map(({ method }) => method)).toContain(
-        "Target.attachToTarget",
-      ),
+    await vi.waitFor(
+      () =>
+        expect(browser.commands.map(({ method }) => method)).toContain(
+          "Target.attachToTarget",
+        ),
+      { timeout: 5_000 },
     );
-    const attachTimers = activeTimers(commandTimeoutMs);
-    expect(attachTimers).toHaveLength(1);
-    expect(attachTimers[0]?.timer).not.toBe(handshakeTimers[0]?.timer);
+    expect(activeTimers(commandTimeoutMs)).toHaveLength(1);
     expireTimer(commandTimeoutMs);
     const result = await pending;
     if (result.ok) throw new Error("Expected an attach deadline");
@@ -441,11 +379,8 @@ it("gives browser-socket attach its own command deadline after the handshake", a
       `CDP command Target.attachToTarget exceeded its ${String(commandTimeoutMs)} ms command_timeout_ms`,
     );
     expect(text).not.toContain("WebSocket handshake exceeded");
-    await waitFor(() => expect(browser.activeConnectionCount()).toBe(0));
+    await vi.waitFor(() => expect(browser.activeConnectionCount()).toBe(0));
   } finally {
-    controller.abort();
-    handshake.release();
-    await pending.catch(() => undefined);
     await provider.close();
     await browser.close();
   }
@@ -475,7 +410,7 @@ it("stops a stalled blocked-service-worker check before discovery", async () => 
   const clock = vi.spyOn(performance, "now").mockReturnValue(1_000);
   const pending = workers.initialize();
   try {
-    await waitFor(() =>
+    await vi.waitFor(() =>
       expect(activeTimers(SERVICE_WORKER_POLICY_CHECK_TIMEOUT_MS)).toHaveLength(
         1,
       ),
@@ -529,10 +464,12 @@ it("keeps blocked service-worker attachment outside the discovery deadline", asy
   );
   const pending = workers.initialize();
   try {
-    await waitFor(() =>
-      expect(browser.commands.map(({ method }) => method)).toContain(
-        "Target.attachToTarget",
-      ),
+    await vi.waitFor(
+      () =>
+        expect(browser.commands.map(({ method }) => method)).toContain(
+          "Target.attachToTarget",
+        ),
+      { timeout: 5_000 },
     );
     expect(activeTimers(CDP_DISCOVERY_RESPONSE_TIMEOUT_MS)).toHaveLength(0);
     expect(activeTimers(commandTimeoutMs)).toHaveLength(1);
@@ -544,42 +481,121 @@ it("keeps blocked service-worker attachment outside the discovery deadline", asy
   }
 });
 
-it("reports a stalled browser-socket handshake on the discovery deadline", async () => {
-  const discoveryTimeoutMs = 20_000;
-  const commandTimeoutMs = 25_000;
-  const server = await startStalledHandshake();
-  const controller = new AbortController();
-  const pending = openCdpEndpoint(
-    browserObservationEndpointSchema.parse(
-      server.url("/devtools/browser/stalled"),
-    ),
-    "list_browser_targets",
-    controller.signal,
-    discoveryTimeoutMs,
-    undefined,
-    commandTimeoutMs,
-  ).catch((cause: unknown) => cause);
+it("reports browser-socket discovery on its own deadline", async () => {
+  const sockets = new Set<Socket>();
+  const server = createServer((socket) => {
+    sockets.add(socket);
+    socket.on("close", () => sockets.delete(socket));
+    socket.resume();
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const address = server.address();
+  if (address === null || typeof address === "string")
+    throw new Error("Expected a TCP address");
+  const started = performance.now();
   try {
-    await waitFor(() => expect(server.sockets.size).toBe(1));
-    expect(activeTimers(commandTimeoutMs)).toHaveLength(0);
-    expireTimer(discoveryTimeoutMs);
-    const failure = await pending;
+    const failure = await openCdpEndpoint(
+      browserObservationEndpointSchema.parse(
+        `ws://127.0.0.1:${String(address.port)}/devtools/browser/stalled`,
+      ),
+      "list_browser_targets",
+      undefined,
+      80,
+      undefined,
+      30,
+    ).catch((cause: unknown) => cause);
+    const elapsed = performance.now() - started;
+    expect(elapsed).toBeGreaterThan(60);
+    expect(elapsed).toBeLessThan(1_500);
     expect(failure).toBeInstanceOf(BrowserObservationError);
     if (!(failure instanceof BrowserObservationError))
       throw new Error("Expected a browser-socket discovery failure");
     const text = `${failure.userMessage ?? ""}\n${failure.message}`;
-    expect(text).toContain(
-      `CDP browser-socket discovery exceeded its ${String(discoveryTimeoutMs)} ms discovery_timeout_ms deadline`,
-    );
+    expect(text).toContain("80");
+    expect(text).not.toContain("30 ms");
+    expect(text).toContain("browser-socket discovery");
     expect(text).toContain(
       `${String(WEB_RUNTIME_LIMITS.protocolBytes)}-byte browser-socket message budget`,
     );
     expect(text).not.toContain("8388608-byte discovery document budget");
-    await waitFor(() => expect(server.sockets.size).toBe(0));
   } finally {
-    controller.abort();
-    await pending;
-    await server.close();
+    for (const socket of sockets) socket.destroy();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+});
+
+it("applies a non-default handshake deadline and releases its socket", async () => {
+  const sockets = new Set<Socket>();
+  const server = createServer((socket) => {
+    sockets.add(socket);
+    socket.on("close", () => sockets.delete(socket));
+    socket.resume();
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const address = server.address();
+  if (address === null || typeof address === "string")
+    throw new Error("Expected a TCP address");
+  try {
+    let captured: unknown;
+    const pending = CdpConnection.connect(
+      `ws://127.0.0.1:${String(address.port)}/target`,
+      "inspect_web_page",
+      AbortSignal.timeout(10_000),
+      { commandTimeoutMs: 1_500 },
+    ).then(
+      () => {
+        throw new Error("Expected a handshake deadline");
+      },
+      (cause: unknown) => {
+        captured = cause;
+        throw cause;
+      },
+    );
+    const rejection = expect(pending).rejects.toMatchObject({
+      reason: "timeout",
+    });
+    await vi.waitFor(() => expect(sockets.size).toBe(1), { timeout: 5_000 });
+    expireTimer(1_500);
+    await rejection;
+    expect(captured).toBeInstanceOf(BrowserObservationError);
+    if (!(captured instanceof BrowserObservationError))
+      throw new Error("Expected a handshake deadline");
+    expect(captured.userMessage).toContain("1500 ms command_timeout_ms");
+    await vi.waitFor(() => expect(sockets.size).toBe(0));
+  } finally {
+    for (const socket of sockets) socket.destroy();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+});
+
+it("applies a non-default command deadline after HTTP discovery", async () => {
+  const browser = await startFakeCdpBrowser({ hangOnMethod: "Page.enable" });
+  try {
+    const pending = new CdpBrowserProvider().inspectPage(
+      inspectWebPageInputSchema.parse({
+        cdp_endpoint: browser.endpoint,
+        target_id: "allowed-page",
+        observation_ms: 0,
+        command_timeout_ms: 1_500,
+      }),
+      { signal: AbortSignal.timeout(10_000) },
+    );
+    await vi.waitFor(
+      () =>
+        expect(browser.commands.map(({ method }) => method)).toContain(
+          "Page.enable",
+        ),
+      { timeout: 5_000 },
+    );
+    expireTimer(1_500);
+    const result = await pending;
+    if (result.ok) throw new Error("Expected a selected command timeout");
+    expect(result.error.userMessage ?? "").toContain(
+      "1500 ms command_timeout_ms",
+    );
+    await vi.waitFor(() => expect(browser.activeConnectionCount()).toBe(0));
+  } finally {
+    await browser.close();
   }
 });
 
@@ -593,7 +609,9 @@ it("reschedules a raised command deadline onto the fixed cleanup grace", async (
   );
   try {
     const pending = connection.send("Runtime.enable");
-    await waitFor(() => expect(browser.commands).toHaveLength(1));
+    await vi.waitFor(() => expect(browser.commands).toHaveLength(1), {
+      timeout: 5_000,
+    });
     expect(activeTimers(60_000)).toHaveLength(1);
     connection.beginCleanupGrace(5_000);
     expect(activeTimers(60_000)).toHaveLength(0);
@@ -611,15 +629,13 @@ it("reschedules a raised command deadline onto the fixed cleanup grace", async (
   }
 });
 
-it.each(["completed", "expired"] as const)(
-  "uses the fixed grace for %s runtime restoration",
-  async (outcome) => {
-    const commandTimeoutMs = 250;
-    const browser = await startRuntimeBrowser({
-      hangOnMethod: "Profiler.disable",
-    });
-    const provider = new CdpWebRuntimeProvider();
-    const controller = new AbortController();
+it("keeps runtime cleanup on the fixed grace when command_timeout_ms is shorter", async () => {
+  const commandTimeoutMs = 250;
+  const browser = await startRuntimeBrowser({
+    hangOnMethod: "Profiler.disable",
+  });
+  const provider = new CdpWebRuntimeProvider();
+  try {
     const pending = provider.observeExecution(
       observeWebExecutionInputSchema.parse({
         cdp_endpoint: browser.endpoint,
@@ -627,54 +643,77 @@ it.each(["completed", "expired"] as const)(
         observation_ms: 1,
         command_timeout_ms: commandTimeoutMs,
       }),
-      { signal: controller.signal },
+      { signal: AbortSignal.timeout(10_000) },
     );
-    try {
-      await waitFor(() =>
+    await vi.waitFor(
+      () =>
         expect(browser.commands.map(({ method }) => method)).toContain(
           "Profiler.disable",
         ),
-      );
-      expect(activeTimers(commandTimeoutMs)).toHaveLength(0);
-      if (outcome === "completed") {
-        expect(
-          activeTimers(WEB_RUNTIME_LIMITS.cleanupTimeoutMs).length,
-        ).toBeGreaterThan(0);
-        const hung = browser.commands.find(
-          ({ method }) => method === "Profiler.disable",
-        );
-        if (hung === undefined) throw new Error("Expected Profiler.disable");
-        browser.emitRawMessage(
-          JSON.stringify({
-            id: hung.id,
-            ...(hung.sessionId === undefined
-              ? {}
-              : { sessionId: hung.sessionId }),
-            result: {},
-          }),
-        );
-        expect(await pending).toMatchObject({ ok: true });
-      } else {
-        expireEveryTimer(WEB_RUNTIME_LIMITS.cleanupTimeoutMs);
-        const result = await pending;
-        if (result.ok) throw new Error("Expected cleanup grace failure");
-        const text = JSON.stringify(result.error.diagnostics);
-        expect(text).toContain("5000 ms");
-        expect(text).toContain("no runtime override");
-        expect(text).not.toContain(
-          `${String(commandTimeoutMs)} ms command_timeout_ms`,
-        );
-        expect(text).not.toContain("Increase command_timeout_ms");
-      }
-      await waitFor(() => expect(browser.activeConnectionCount()).toBe(0));
-    } finally {
-      controller.abort();
-      await pending.catch(() => undefined);
-      await provider.close();
-      await browser.close();
-    }
-  },
-);
+      { timeout: 5_000 },
+    );
+    expect(activeTimers(commandTimeoutMs)).toHaveLength(0);
+    expect(
+      activeTimers(WEB_RUNTIME_LIMITS.cleanupTimeoutMs).length,
+    ).toBeGreaterThan(0);
+    const hung = browser.commands.find(
+      ({ method }) => method === "Profiler.disable",
+    );
+    if (hung === undefined) throw new Error("Expected Profiler.disable");
+    browser.emitRawMessage(
+      JSON.stringify({
+        id: hung.id,
+        ...(hung.sessionId === undefined ? {} : { sessionId: hung.sessionId }),
+        result: {},
+      }),
+    );
+    const result = await pending;
+    expect(result.ok).toBe(true);
+  } finally {
+    await provider.close();
+    await browser.close();
+  }
+});
+
+it("names the fixed cleanup grace when runtime restoration stalls", async () => {
+  const commandTimeoutMs = 250;
+  const browser = await startRuntimeBrowser({
+    hangOnMethod: "Profiler.disable",
+  });
+  const provider = new CdpWebRuntimeProvider();
+  try {
+    const pending = provider.observeExecution(
+      observeWebExecutionInputSchema.parse({
+        cdp_endpoint: browser.endpoint,
+        target_id: "allowed-page",
+        observation_ms: 1,
+        command_timeout_ms: commandTimeoutMs,
+      }),
+      { signal: AbortSignal.timeout(10_000) },
+    );
+    await vi.waitFor(
+      () =>
+        expect(browser.commands.map(({ method }) => method)).toContain(
+          "Profiler.disable",
+        ),
+      { timeout: 5_000 },
+    );
+    expect(activeTimers(commandTimeoutMs)).toHaveLength(0);
+    expireEveryTimer(WEB_RUNTIME_LIMITS.cleanupTimeoutMs);
+    const result = await pending;
+    if (result.ok) throw new Error("Expected cleanup grace failure");
+    const text = JSON.stringify(result.error.diagnostics);
+    expect(text).toContain("5000 ms");
+    expect(text).toContain("no runtime override");
+    expect(text).not.toContain(
+      `${String(commandTimeoutMs)} ms command_timeout_ms`,
+    );
+    expect(text).not.toContain("Increase command_timeout_ms");
+  } finally {
+    await provider.close();
+    await browser.close();
+  }
+});
 
 it("applies caller-selected discovery_timeout_ms to browser-socket discovery", async () => {
   const discoveryTimeoutMs = 45_000;
@@ -689,10 +728,12 @@ it("applies caller-selected discovery_timeout_ms to browser-socket discovery", a
         discovery_timeout_ms: discoveryTimeoutMs,
       }),
     );
-    await waitFor(() =>
-      expect(browser.commands.map(({ method }) => method)).toContain(
-        "Target.getTargets",
-      ),
+    await vi.waitFor(
+      () =>
+        expect(browser.commands.map(({ method }) => method)).toContain(
+          "Target.getTargets",
+        ),
+      { timeout: 5_000 },
     );
     expect(activeTimers(CDP_DISCOVERY_RESPONSE_TIMEOUT_MS)).toHaveLength(0);
     expect(activeTimers(discoveryTimeoutMs)).not.toHaveLength(0);
@@ -705,14 +746,11 @@ it("applies caller-selected discovery_timeout_ms to browser-socket discovery", a
     expect(projected.message).toContain(
       `${String(discoveryTimeoutMs)} ms discovery_timeout_ms`,
     );
-    expect(projected.remediation?.action).not.toContain("--");
-    expect(projected.details?.limit).toMatchObject({
-      control_kind: "parameter",
-      parameter: "discovery_timeout_ms",
-      effective_value: discoveryTimeoutMs,
-      applies_at: "next_call",
-    });
-    await waitFor(() => expect(browser.activeConnectionCount()).toBe(0));
+    expect(projected.remediation?.action).toContain(
+      `Increase discovery_timeout_ms above ${String(discoveryTimeoutMs)}`,
+    );
+    expect(projected.remediation?.action).toContain("--discovery-timeout-ms");
+    await vi.waitFor(() => expect(browser.activeConnectionCount()).toBe(0));
   } finally {
     await provider.close();
     await browser.close();
@@ -722,26 +760,31 @@ it("applies caller-selected discovery_timeout_ms to browser-socket discovery", a
 it("applies caller-selected discovery_timeout_ms to HTTP discovery independently of command_timeout_ms", async () => {
   const discoveryTimeoutMs = 35_000;
   const commandTimeoutMs = 25_000;
-  const discovery = phaseGate<string>();
-  const browser = await startFakeCdpBrowser({ discoveryGate: discovery });
+  let versionRequested = false;
+  const server = createHttpServer((request) => {
+    if (request.url === "/json/version") versionRequested = true;
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const address = server.address();
+  if (address === null || typeof address === "string")
+    throw new Error("Expected an HTTP listener address");
   const provider = new CdpBrowserProvider();
-  const controller = new AbortController();
-  const pending = provider.inspectPage(
-    inspectWebPageInputSchema.parse({
-      cdp_endpoint: browser.endpoint,
-      target_id: "allowed-page",
-      observation_ms: 0,
-      discovery_timeout_ms: discoveryTimeoutMs,
-      command_timeout_ms: commandTimeoutMs,
-    }),
-    { signal: controller.signal },
-  );
   try {
-    expect(await discovery.reached(pending, "HTTP version discovery")).toBe(
-      "/json/version",
+    const pending = provider.inspectPage(
+      inspectWebPageInputSchema.parse({
+        cdp_endpoint: `http://127.0.0.1:${String(address.port)}`,
+        target_id: "allowed-page",
+        observation_ms: 0,
+        discovery_timeout_ms: discoveryTimeoutMs,
+        command_timeout_ms: commandTimeoutMs,
+      }),
     );
+    await vi.waitFor(() => expect(versionRequested).toBe(true), {
+      timeout: 5_000,
+    });
     expect(activeTimers(CDP_DISCOVERY_RESPONSE_TIMEOUT_MS)).toHaveLength(0);
     expect(activeTimers(commandTimeoutMs)).toHaveLength(0);
+    expect(activeTimers(discoveryTimeoutMs)).toHaveLength(1);
     expireTimer(discoveryTimeoutMs);
     const result = await pending;
     expect(result.ok).toBe(false);
@@ -751,82 +794,76 @@ it("applies caller-selected discovery_timeout_ms to HTTP discovery independently
     expect(projected.message).toContain(
       `${String(discoveryTimeoutMs)} ms discovery_timeout_ms`,
     );
-    expect(projected.remediation?.action).not.toContain("--");
-    expect(projected.details?.limit).toMatchObject({
-      control_kind: "parameter",
-      parameter: "discovery_timeout_ms",
-      effective_value: discoveryTimeoutMs,
-    });
+    expect(projected.remediation?.action).toContain("--discovery-timeout-ms");
     expect(projected.remediation?.action).toContain(
       "command_timeout_ms does not raise it",
     );
   } finally {
-    controller.abort();
-    discovery.release();
-    await pending.catch(() => undefined);
     await provider.close();
-    await browser.close();
+    server.closeAllConnections();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
   }
 });
 
-it("clamps browser-socket handshake timers at MAX_NODE_TIMER_DELAY_MS without 32-bit timer overflow", async () => {
-  const handshake = phaseGate<string>();
-  const browser = await startFakeCdpBrowser({ handshakeGate: handshake });
+it("clamps browser-socket handshake timers at MAX_BROWSER_DEADLINE_MS without 32-bit timer overflow", async () => {
+  const browser = await startFakeCdpBrowser({ handshakeDelayMs: 60 });
   const provider = new CdpBrowserProvider();
-  const controller = new AbortController();
-  const pending = provider.listTargets(
-    listBrowserTargetsInputSchema.parse({
-      cdp_endpoint: browser.browserWebSocketUrl,
-      discovery_timeout_ms: MAX_NODE_TIMER_DELAY_MS,
-    }),
-    { signal: controller.signal },
-  );
   try {
-    await handshake.reached(pending, "maximum-deadline browser handshake");
+    const listed = await provider.listTargets(
+      listBrowserTargetsInputSchema.parse({
+        cdp_endpoint: browser.browserWebSocketUrl,
+        discovery_timeout_ms: MAX_BROWSER_DEADLINE_MS,
+      }),
+    );
+    if (!listed.ok) throw listed.error;
+    expect(listed.value.targets.length).toBeGreaterThan(0);
     const scheduledDelays = vi
       .mocked(globalThis.setTimeout)
       .mock.calls.flatMap(([, delay]) =>
         typeof delay === "number" ? [delay] : [],
       );
-    expect(scheduledDelays).toContain(MAX_NODE_TIMER_DELAY_MS);
+    expect(scheduledDelays).toContain(MAX_BROWSER_DEADLINE_MS);
     expect(Math.max(...scheduledDelays)).toBeLessThanOrEqual(
-      MAX_NODE_TIMER_DELAY_MS,
+      MAX_BROWSER_DEADLINE_MS,
     );
-    handshake.release();
-    const listed = await pending;
-    if (!listed.ok) throw listed.error;
-    expect(listed.value.targets.length).toBeGreaterThan(0);
   } finally {
-    controller.abort();
-    handshake.release();
-    await pending.catch(() => undefined);
     await provider.close();
     await browser.close();
   }
 
-  const server = await startStalledHandshake();
+  const sockets = new Set<Socket>();
+  const server = createServer((socket) => {
+    sockets.add(socket);
+    socket.on("close", () => sockets.delete(socket));
+    socket.resume();
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const address = server.address();
+  if (address === null || typeof address === "string")
+    throw new Error("Expected a TCP address");
   try {
     const pending = openCdpEndpoint(
       browserObservationEndpointSchema.parse(
-        server.url("/devtools/browser/max-deadline"),
+        `ws://127.0.0.1:${String(address.port)}/devtools/browser/max-deadline`,
       ),
       "list_browser_targets",
       undefined,
-      MAX_NODE_TIMER_DELAY_MS,
+      MAX_BROWSER_DEADLINE_MS,
     ).catch((cause: unknown) => cause);
-    await waitFor(() => expect(server.sockets.size).toBe(1));
-    expireEveryTimer(MAX_NODE_TIMER_DELAY_MS);
+    await vi.waitFor(() => expect(sockets.size).toBe(1), { timeout: 5_000 });
+    expireEveryTimer(MAX_BROWSER_DEADLINE_MS);
     const failure = await pending;
     expect(failure).toBeInstanceOf(BrowserObservationError);
     if (!(failure instanceof BrowserObservationError))
       throw new Error("Expected maximum discovery deadline failure");
     expect(failure.userMessage).toContain(
-      `CDP browser-socket discovery exceeded its ${String(MAX_NODE_TIMER_DELAY_MS)} ms discovery_timeout_ms deadline`,
+      `CDP browser-socket discovery exceeded its ${String(MAX_BROWSER_DEADLINE_MS)} ms discovery_timeout_ms deadline`,
     );
     expect(failure.remediationAction).toContain(
-      `discovery_timeout_ms is already at the maximum ${String(MAX_NODE_TIMER_DELAY_MS)} ms`,
+      `discovery_timeout_ms is already at the maximum ${String(MAX_BROWSER_DEADLINE_MS)} ms`,
     );
   } finally {
-    await server.close();
+    for (const socket of sockets) socket.destroy();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
   }
 });

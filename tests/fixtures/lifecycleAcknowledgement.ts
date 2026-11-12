@@ -1,14 +1,9 @@
-import { testWaitDeadline } from "../support/testWait.js";
-
-/**
- * Fail if an operation settles, or the test's wait deadline passes, before it
- * reaches its controlled lifecycle boundary.
- */
+/** Fail promptly if an operation never reaches its controlled lifecycle boundary. */
 export const awaitAcknowledgement = async (
-  acknowledgement: Promise<unknown>,
+  acknowledgement: Promise<void>,
   operation: Promise<unknown>,
   boundary: string,
-  timeoutMs = testWaitDeadline(),
+  timeoutMs = 2_000,
 ): Promise<void> => {
   let deadline: ReturnType<typeof setTimeout> | undefined;
   try {

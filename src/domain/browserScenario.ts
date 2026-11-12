@@ -25,7 +25,7 @@ export const browserScenarioInputSchema = z.strictObject({
     "Required launch/connect selection. Launch uses the selected executable and an owned temporary profile; connect uses one loopback CDP endpoint and target.",
   ),
   start_url: browserScenarioUrlSchema.describe(
-    "Required initial HTTP(S) URL. Ordinary query values and fragments may be inline. Use structured query entries to supply declared secrets.",
+    "Required initial HTTP(S) URL. Query values must be declared separately as public literals or secret references.",
   ),
   environment: browserScenarioEnvironmentSchema,
   actions: z
@@ -223,20 +223,23 @@ const validateRequestSteps = (
   });
 };
 
-function* storageSecretReferences(scenario: ScenarioShape): Generator<string> {
-  for (const cookie of scenario.storage.cookies) {
-    yield* secretReferencesInValue(cookie.value);
-    yield* destinationSecretReferences(cookie.destination);
-  }
+const validateStorage = (scenario: ScenarioShape): readonly string[] => {
+  const references: string[] = [];
+  scenario.storage.cookies.forEach((cookie) => {
+    references.push(...secretReferencesInValue(cookie.value));
+    references.push(...destinationSecretReferences(cookie.destination));
+  });
   for (const collection of ["local_storage", "session_storage"] as const)
-    for (const storage of scenario.storage[collection])
+    scenario.storage[collection].forEach((storage) => {
       for (const entry of storage.entries)
-        yield* secretReferencesInValue(entry.value);
-}
+        references.push(...secretReferencesInValue(entry.value));
+    });
+  return references;
+};
 
 const validateSecretReferences = (
   scenario: ScenarioShape,
-  references: ReadonlySet<string>,
+  references: readonly string[],
   context: z.RefinementCtx,
 ): void => {
   const declared = new Set(scenario.secrets.map(({ secret_id: id }) => id));
@@ -283,12 +286,9 @@ const validateBrowserScenario = (
 
   validateRequestSteps(scenario, context);
   validateSavedValues(scenario, context);
-  // Reference identity is global; source uses remain in the parsed scenario.
-  const references = new Set(scenario.actions.flatMap(actionSecretReferences));
-  for (const reference of destinationSecretReferences(scenario.start_url))
-    references.add(reference);
-  for (const reference of storageSecretReferences(scenario))
-    references.add(reference);
+  const references = scenario.actions.flatMap(actionSecretReferences);
+  references.push(...destinationSecretReferences(scenario.start_url));
+  references.push(...validateStorage(scenario));
   validateSecretReferences(scenario, references, context);
 };
 

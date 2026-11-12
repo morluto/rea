@@ -1,4 +1,3 @@
-import { sha256File } from "../../lib/verifier-file-sha256.mjs";
 import assert from "node:assert/strict";
 import { constants } from "node:buffer";
 import { createHash } from "node:crypto";
@@ -6,23 +5,17 @@ import { once } from "node:events";
 import { createInterface } from "node:readline";
 import { Writable } from "node:stream";
 import { createReadStream, createWriteStream } from "node:fs";
-import { stat, statfs } from "node:fs/promises";
+import { mkdtemp, rm, stat, statfs } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { finished } from "node:stream/promises";
 
-import { createCliShell } from "#dist/cli/cliShell.js";
-import { registerCliCommand } from "#dist/cli/commandRegistry.js";
+import { Cli } from "incur";
 import { estimateTokenCount } from "tokenx";
 
-import { parseCliOutputArguments } from "#dist/cli/cliOutput.js";
-import { createCliResultOutput } from "#dist/cli/cliResultOutput.js";
-import { createEvidence } from "#dist/domain/evidence.js";
-import { unknownTarget } from "#dist/domain/targetIdentity.js";
-import {
-  VerifierFixture,
-  withVerifierFixture,
-} from "../../lib/verifier-fixture.mjs";
+import { parseCliOutputArguments } from "../../../dist/cliOutput.js";
+import { createCliResultOutput } from "../../../dist/cli/cliResultOutput.js";
+import { createEvidence } from "../../../dist/domain/evidence.js";
 
 // This opt-in format-boundary check writes one temporary file larger than the
 // actual engine string limit. Shared leaves keep the analysis input small.
@@ -36,12 +29,8 @@ assert.ok(
   volume.bavail * volume.bsize > count * encodedLeaf.length + 1024 ** 3,
   "Large-output verification needs room for one output file and a 1-GiB reserve",
 );
-const fixture = await VerifierFixture.open({
-  prefix: "rea-javascript-output-",
-});
-const workspace = fixture.path;
+const workspace = await mkdtemp(join(tmpdir(), "rea-javascript-output-"));
 const path = join(workspace, "result.json");
-/** @type {import("node:fs").WriteStream | undefined} */
 let destination;
 let peakRss = process.memoryUsage().rss;
 const sampleRss = () => {
@@ -51,19 +40,9 @@ const sampler = setInterval(sampleRss, 25);
 sampler.unref();
 let finalReport;
 
-// The output stream writes under the root: it closes before the root is
-// removed.
-fixture.releaseAfter(async () => {
-  clearInterval(sampler);
-  if (destination !== undefined && !destination.closed) {
-    const closed = once(destination, "close");
-    destination.destroy();
-    await closed;
-  }
-});
-await withVerifierFixture(fixture, async () => {
+try {
   const evidence = createEvidence(
-    unknownTarget("not-observed"),
+    undefined,
     { id: "large-output-fixture", name: "Large output fixture", version: "1" },
     {
       operation: "inspect_fixture",
@@ -132,24 +111,23 @@ await withVerifierFixture(fixture, async () => {
   assert.ok(output);
   let unexpectedOutputBytes = 0;
   let exitCode = 0;
-  const cli = createCliShell({
-    selectedEnvironment: {},
-    registrations: [],
-    resultOutput: output,
-  });
-  registerCliCommand(cli, metadata.command, {
-    run: async () => {
-      assert.equal(await output.write(evidence, metadata), true);
-    },
-  });
-  await cli.serve(argv, {
-    stdout: (text) => {
-      if (!output.handled) unexpectedOutputBytes += Buffer.byteLength(text);
-    },
-    exit: (code) => {
-      exitCode = code;
-    },
-  });
+  await Cli.create("rea-output-verifier", { sync: false })
+    .command(metadata.command, {
+      run: async ({ format: selectedFormat }) => {
+        assert.equal(
+          await output.write(evidence, { ...metadata, format: selectedFormat }),
+          true,
+        );
+      },
+    })
+    .serve(argv, {
+      stdout: (text) => {
+        if (!output.handled) unexpectedOutputBytes += Buffer.byteLength(text);
+      },
+      exit: (code) => {
+        exitCode = code;
+      },
+    });
   destination.end();
   await finished(destination);
   assert.equal(exitCode, 0);
@@ -158,7 +136,9 @@ await withVerifierFixture(fixture, async () => {
   assert.equal(output.error, undefined);
   assert.equal(unexpectedOutputBytes, 0);
 
-  const digest = await sha256File(path);
+  const actualHash = createHash("sha256");
+  for await (const chunk of createReadStream(path)) actualHash.update(chunk);
+  const digest = actualHash.digest("hex");
   assert.equal(digest, expectedHash.digest("hex"));
   assert.equal((await stat(path)).size, expectedBytes);
   let verifiedTokenCount;
@@ -188,7 +168,7 @@ await withVerifierFixture(fixture, async () => {
       counterDestination,
     );
     assert.ok(counter);
-    assert.equal(await counter.write(evidence, metadata), true);
+    assert.equal(await counter.write(evidence, { ...metadata, format }), true);
     assert.equal(counter.error, undefined);
     assert.equal(counter.failed, false);
     counterDestination.end();
@@ -209,5 +189,13 @@ await withVerifierFixture(fixture, async () => {
     evidence_id: evidence.evidence_id,
     rss: { method: "node-memoryUsage-rss-sampled", peak_bytes: peakRss },
   };
-});
+} finally {
+  clearInterval(sampler);
+  if (destination !== undefined && !destination.closed) {
+    const closed = once(destination, "close");
+    destination.destroy();
+    await closed;
+  }
+  await rm(workspace, { recursive: true, force: true });
+}
 process.stdout.write(`${JSON.stringify(finalReport)}\n`);

@@ -1,21 +1,41 @@
-import { cliCommand, cliCommands } from "../../../src/cli/commandRegistry.js";
+import { Cli } from "incur";
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
 
 import { createCli } from "../../../src/cli.js";
-import { serveInProcessCli as serve } from "../../support/cli/serveInProcessCli.js";
 import {
   cliCommandOptionNames,
   createCliInventory,
 } from "../../../scripts/lib/catalog-cli.mjs";
 
 type CliInstance = ReturnType<typeof createCli>;
+type CommandMap = NonNullable<ReturnType<typeof Cli.toCommands.get>>;
+
+const registeredCommands: WeakMap<object, CommandMap> = Cli.toCommands;
+
+const serve = async (
+  cli: CliInstance,
+  argv: readonly string[],
+): Promise<{ readonly stdout: string; readonly exitCode: number }> => {
+  let stdout = "";
+  let exitCode = 0;
+  await cli.serve([...argv], {
+    env: {},
+    exit: (code) => {
+      exitCode = code;
+    },
+    stdout: (text) => {
+      stdout += text;
+    },
+  });
+  return { stdout, exitCode };
+};
 
 const registeredAliases = (
   cli: CliInstance,
   command: string,
 ): Record<string, unknown> => {
-  const entry = cliCommand(cli, command)?.definition;
+  const entry = registeredCommands.get(cli)?.get(command);
   const alias: unknown =
     entry === undefined ? undefined : Reflect.get(entry, "alias");
   return typeof alias === "object" && alias !== null ? { ...alias } : {};
@@ -23,8 +43,10 @@ const registeredAliases = (
 
 describe("CLI option aliases", () => {
   it("rejects an empty primary command inventory", () => {
-    expect(() => createCliInventory([])).toThrow(
-      "REA exposed no primary CLI commands",
+    const cli = createCli({});
+    registeredCommands.set(cli, new Map());
+    expect(() => createCliInventory(cli)).toThrow(
+      "Incur exposed no primary REA CLI commands",
     );
   });
 
@@ -32,7 +54,7 @@ describe("CLI option aliases", () => {
     const cli = createCli({});
     const invalid: string[] = [];
     const undescribed: string[] = [];
-    for (const command of createCliInventory(cliCommands(cli)).primary) {
+    for (const command of createCliInventory(cli).primary) {
       for (const [option, short] of Object.entries(
         registeredAliases(cli, command),
       ))
@@ -46,12 +68,12 @@ describe("CLI option aliases", () => {
       for (const match of help.stdout.matchAll(/(?:^|[\s,])-([a-z][\w-]+)/gmu))
         invalid.push(`${command} help: -${match[1] ?? ""}`);
       const options = /^Options:\n((?: {2}.*\n?)*)/mu.exec(help.stdout)?.[1];
-      const entry = cliCommand(cli, command)?.definition;
+      const entry = registeredCommands.get(cli)?.get(command);
       expect(entry, `${command} registration`).toBeDefined();
       const schema: unknown = entry && Reflect.get(entry, "options");
       if (schema !== undefined)
         expect(schema, `${command} options schema`).toBeInstanceOf(z.ZodObject);
-      if (cliCommandOptionNames(cliCommands(cli), command).length > 0) {
+      if (cliCommandOptionNames(cli, command).length > 0) {
         expect(options, `${command} --help options`).toBeDefined();
         expect(options, `${command} --help option entries`).toMatch(/^  --/mu);
       }
@@ -74,24 +96,5 @@ describe("CLI option aliases", () => {
     ]);
     expect(result.stdout).not.toContain("Unknown flag");
     expect(result.stdout).toContain("/nonexistent/REA.app");
-  });
-
-  it("refuses the schema key spelling with the documented flag", async () => {
-    // argvParser.test.ts covers each token shape (bare, inline value,
-    // negation) against the structured flag_spelling failure; this case
-    // checks the public CLI projection documented in getting-started/cli.md.
-    const result = await serve(createCli({}), [
-      "inspect-plist",
-      "/nonexistent/REA.app",
-      "--relativePath",
-      "Contents/Info.plist",
-      "--json",
-    ]);
-    expect(result.exitCode).toBe(1);
-    expect(JSON.parse(result.stdout)).toEqual({
-      code: "PARSE_ERROR",
-      message: "Unknown flag: --relativePath. Did you mean --relative-path?",
-      retryable: false,
-    });
   });
 });

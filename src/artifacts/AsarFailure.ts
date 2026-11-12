@@ -1,8 +1,4 @@
-import {
-  ArtifactReaderFailure,
-  malformedArtifact,
-} from "../resources/index.js";
-import { InternalInvariantError } from "../domain/internalInvariant.js";
+import { ArtifactReaderFailure } from "./ArtifactReader.js";
 
 /** Preserve cancellation at the ASAR boundary with its original abort reason. */
 export const asarCancellationFailure = (
@@ -23,20 +19,16 @@ export const asarFailure = (
   cause: unknown,
 ): ArtifactReaderFailure => {
   if (cause instanceof ArtifactReaderFailure) return cause;
-  // A broken REA assumption is a defect, never a fact about the archive.
-  if (cause instanceof InternalInvariantError) throw cause;
   if (isFilesystemFailure(cause))
     return new ArtifactReaderFailure(
       "io",
       `Could not ${operation} ASAR at ${path}: ${cause.message}`,
       { cause },
     );
-  return malformedArtifact(
-    "asar",
+  return new ArtifactReaderFailure(
+    "format",
     `Malformed ASAR during ${operation}: ${path}`,
-    {
-      cause,
-    },
+    { cause },
   );
 };
 

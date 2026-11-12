@@ -23,22 +23,24 @@ cliTest.skipIf(process.platform !== "darwin")(
     const directory = await createTestTempDirectory("rea-foreign-fat-cli-");
     const thin = join(directory, "thin");
     const universal = join(directory, "universal");
-    const compiled = await processes.run("/usr/bin/xcrun", [
-      "clang",
-      "-arch",
-      foreign.name,
-      resolve("tests/conformance/c/fixture.c"),
-      "-o",
-      thin,
-    ]);
+    const compiled = await processes.run(
+      "/usr/bin/xcrun",
+      [
+        "clang",
+        "-arch",
+        foreign.name,
+        resolve("tests/conformance/c/fixture.c"),
+        "-o",
+        thin,
+      ],
+      { timeoutMs: 30_000 },
+    );
     expect(compiled.exitCode, compiled.stderr).toBe(0);
-    const created = await processes.run("/usr/bin/xcrun", [
-      "lipo",
-      "-create",
-      thin,
-      "-output",
-      universal,
-    ]);
+    const created = await processes.run(
+      "/usr/bin/xcrun",
+      ["lipo", "-create", thin, "-output", universal],
+      { timeoutMs: 30_000 },
+    );
     expect(created.exitCode, created.stderr).toBe(0);
 
     const result = await cli.run({
@@ -49,11 +51,11 @@ cliTest.skipIf(process.platform !== "darwin")(
     expect(result.exitCode, result.stderr).toBe(0);
     const evidence = z
       .object({
-        subject: z.object({ identity: z.object({ format: z.string() }) }),
+        subject: z.object({ format: z.string() }),
         normalized_result: listArchitecturesSchema,
       })
       .parse(result.json);
-    expect(evidence.subject.identity.format).toBe("mach-o-universal");
+    expect(evidence.subject.format).toBe("mach-o-universal");
     expect(evidence.normalized_result.architectures).toMatchObject({
       total: 1,
       exhaustive: true,
@@ -63,6 +65,7 @@ cliTest.skipIf(process.platform !== "darwin")(
       evidence.normalized_result.architectures.items[0]?.file_offset,
     ).toBeGreaterThan(0);
   },
+  60_000,
 );
 
 cliTest.skipIf(process.platform === "darwin")(

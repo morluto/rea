@@ -1,9 +1,13 @@
-import { UNKNOWN_EVIDENCE_SUBJECT } from "../../../tests/fixtures/evidenceSubject.js";
-import { expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import { freezeJsonSnapshot } from "../immutableJson.js";
-import { projectAnalysisView } from "./analysisView.js";
-import type { AnalysisViewParent } from "./analysisViewParent.js";
-import { analysisViewRequestSchema } from "./analysisViewRequest.js";
+import { nativeInventoryRowsSchemas } from "../native/nativeInventory.js";
+import {
+  analysisViewRequestSchema,
+  projectAnalysisView,
+  type AnalysisViewParent,
+} from "./analysisView.js";
+
+afterEach(() => vi.restoreAllMocks());
 
 const rows = () => [
   {
@@ -22,7 +26,7 @@ const parent = (normalizedResult: unknown): AnalysisViewParent => ({
   sealedResult: true,
   provider: { id: "fixture", name: "Fixture", version: "1" },
   artifact: null,
-  subject: UNKNOWN_EVIDENCE_SUBJECT,
+  subject: null,
   parameters: { pattern: "a", mode: "literal", case_sensitive: false },
   limitations: ["Provider discovery is partial."],
 });
@@ -71,8 +75,9 @@ it("pages exact source order and same-address alternatives, with selectable fiel
   expect(source.normalizedResult).toEqual(original);
 });
 
-it("binds provenance to the current parent when its inventory facts were already viewed", () => {
+it("reuses only authenticated immutable validation while rebinding provenance to the current parent", () => {
   const source = parent(freezeJsonSnapshot(rows()));
+  const parse = vi.spyOn(nativeInventoryRowsSchemas.names, "safeParse");
   project(source, { kind: "summary" });
   const next = project(
     {
@@ -82,6 +87,7 @@ it("binds provenance to the current parent when its inventory facts were already
     },
     { kind: "native-inventory", limit: 1 },
   );
+  expect(parse).toHaveBeenCalledOnce();
   expect(next).toMatchObject({
     parent_evidence_id: `ev_${"b".repeat(64)}`,
     source_provider: { id: "other", name: "Other", version: null },
@@ -91,17 +97,19 @@ it("binds provenance to the current parent when its inventory facts were already
   });
 });
 
-it("projects normalized inventory rows while retaining caller metadata in Evidence", () => {
+it("retains caller metadata in Evidence while reusing owner-normalized inventory rows", () => {
   const original = [{ ...rows()[0]!, caller_metadata: { label: "keep me" } }];
   const source = parent(freezeJsonSnapshot(original));
-  const page = project(source, { kind: "native-inventory", limit: 1 });
-  expect(page).toMatchObject({
-    rows: [{ source_index: 0, record: rows()[0] }],
-  });
+  const parse = vi.spyOn(nativeInventoryRowsSchemas.names, "safeParse");
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const page = project(source, { kind: "native-inventory", limit: 1 });
+    expect(page).toMatchObject({
+      rows: [{ source_index: 0, record: rows()[0] }],
+    });
+  }
+  expect(parse).toHaveBeenCalledOnce();
   expect(source.normalizedResult).toEqual(original);
-  expect(source.normalizedResult).toMatchObject([
-    { caller_metadata: { label: "keep me" } },
-  ]);
+  expect(original[0]?.caller_metadata).toEqual({ label: "keep me" });
 });
 
 it("revalidates mutable and shallow-frozen arrays despite a forged sealing flag", () => {

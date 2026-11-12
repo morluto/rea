@@ -1,9 +1,8 @@
 import { AnalysisError } from "../../domain/analysisErrorBase.js";
 import {
+  AnalysisCancelledError,
   AnalysisCapabilityUnavailableError,
   AnalysisInputError,
-  cancelledBy,
-  isAborted,
 } from "../../domain/analysisErrorCore.js";
 import type { ProcessScenario } from "../../domain/process/processScenario.js";
 import { admitFilesystemObservationRoots } from "../../process/capture/FilesystemSnapshot.js";
@@ -22,12 +21,16 @@ export type ResolvedProcessScenario = Omit<ProcessScenario, "dry_run">;
  */
 export const prepareProcessScenarioPlan = async (
   scenario: ProcessScenario,
-  environment: Readonly<Record<string, string | undefined>>,
-  platform: NodeJS.Platform,
+  environment: Readonly<Record<string, string | undefined>> = process.env,
+  platform: NodeJS.Platform = process.platform,
   signal?: AbortSignal,
 ): Promise<Result<ResolvedProcessScenario, AnalysisError>> => {
   if (signal?.aborted === true)
-    return err(cancelledBy("capture_process_scenario", signal));
+    return err(
+      new AnalysisCancelledError("capture_process_scenario", {
+        cause: signal.reason,
+      }),
+    );
   const ownershipReason = processCaptureOwnershipUnavailableReason(platform);
   if (ownershipReason !== undefined)
     return err(
@@ -38,24 +41,25 @@ export const prepareProcessScenarioPlan = async (
         { userMessage: ownershipReason },
       ),
     );
+  const cancelled = () =>
+    err(
+      new AnalysisCancelledError("capture_process_scenario", {
+        cause: signal?.reason,
+      }),
+    );
+  const aborted = () => signal?.aborted === true;
   try {
     const { dry_run: _dryRun, ...resolved } =
       await resolveProcessScenarioRuntimePaths(scenario, environment, platform);
-    if (isAborted(signal))
-      return err(cancelledBy("capture_process_scenario", signal));
+    if (aborted()) return cancelled();
     const privacy = createProcessSensitiveOutput(scenario);
-    if (!privacy.ok) return privacy;
+    if (!privacy.ok) return err(privacy.error);
     const admitted = await admitFilesystemObservationRoots(resolved, signal);
-    if (!admitted.ok)
-      return isAborted(signal)
-        ? err(cancelledBy("capture_process_scenario", signal))
-        : admitted;
-    if (isAborted(signal))
-      return err(cancelledBy("capture_process_scenario", signal));
+    if (!admitted.ok) return aborted() ? cancelled() : admitted;
+    if (aborted()) return cancelled();
     return ok(resolved);
   } catch (cause: unknown) {
-    if (isAborted(signal))
-      return err(cancelledBy("capture_process_scenario", signal));
+    if (aborted()) return cancelled();
     return err(
       cause instanceof AnalysisError
         ? cause

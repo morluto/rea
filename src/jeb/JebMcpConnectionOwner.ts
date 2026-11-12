@@ -4,16 +4,14 @@ import {
   SdkErrorCode,
   StreamableHTTPClientTransport,
 } from "@modelcontextprotocol/client";
-import { AnalysisCleanupLease } from "../resources/index.js";
+import { AnalysisCleanupLease } from "../artifacts/AnalysisCleanupLease.js";
 import { ProviderCleanupError } from "../domain/providerCleanupError.js";
-import { withDelegatedCleanupOwner } from "../domain/analysisErrorCleanup.js";
 import { SharedStartupAttempt } from "../process/SharedStartupAttempt.js";
 import type { Result } from "../domain/result.js";
 import {
   McpHttpUtf8Error,
   validateMcpHttpResponse,
 } from "../providers/Utf8McpResponse.js";
-import { errorMessage } from "../kernel/errorMessage.js";
 
 /** Physical SDK failure captured before any subsequent resource cleanup. */
 export class JebMcpPhysicalFailure extends Error {
@@ -48,7 +46,9 @@ export class JebMcpCleanupFailure extends ProviderCleanupError {
         ),
       },
     );
-    withDelegatedCleanupOwner(this, cleanupFailure);
+    this.bindCleanupDependencies([cleanupFailure]).bindCleanupResourceOwner(
+      cleanupFailure,
+    );
   }
 }
 
@@ -156,7 +156,11 @@ export class JebMcpConnectionOwner {
       "jeb",
       this.cleanupResources,
       {
-        reason: failures.map((cause) => errorMessage(cause)).join("; "),
+        reason: failures
+          .map((cause) =>
+            cause instanceof Error ? cause.message : String(cause),
+          )
+          .join("; "),
       },
       {
         operation: "close_jeb_connection",

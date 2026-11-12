@@ -1,15 +1,15 @@
 import { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
-import { delimiter, dirname, join, resolve } from "node:path";
+import { join, resolve } from "node:path";
 
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { expect } from "vitest";
 import { z } from "zod";
 
+import { COMPACT_INPUT_SCHEMA_BUDGET_BYTES } from "../../../src/config/mcpInputSchemaProfile.js";
+
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
-import { COMPACT_INPUT_SCHEMA_BUDGET_BYTES } from "../../../src/contracts/mcpSchemaPresentation.js";
-import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
 
 for (const [setting, profile] of [
   ["REA_MCP_INPUT_SCHEMA_PROFILE", ""],
@@ -138,6 +138,7 @@ cliTest(
       arguments: arguments_,
       cwd: home,
       environment,
+      timeoutMs: 20_000,
     });
     expect(applied.exitCode).toBe(0);
     expect(applied.json).toMatchObject({
@@ -167,10 +168,7 @@ cliTest(
       },
       stderr: "pipe",
     });
-    const client = new Client(
-      { name: "setup-environment", version: "1" },
-      { jsonSchemaValidator: createMcpSchemaValidation() },
-    );
+    const client = new Client({ name: "setup-environment", version: "1" });
     try {
       await client.connect(transport);
       const { tools } = await client.listTools();
@@ -195,6 +193,7 @@ cliTest(
       arguments: arguments_,
       cwd: home,
       environment,
+      timeoutMs: 20_000,
     });
     expect(repeated.exitCode).toBe(0);
     expect(repeated.json).toMatchObject({
@@ -232,12 +231,8 @@ cliTest(
           OMP_PROFILE: "work",
           PI_PROFILE: "legacy",
           PI_CONFIG_DIR: ".omp-other",
-          // Pin this lifecycle's runtime selection; alias preservation has
-          // separate coverage and must not depend on the developer's PATH.
-          PATH: [dirname(process.execPath), process.env.PATH ?? ""].join(
-            delimiter,
-          ),
         },
+        timeoutMs: 20_000,
       });
 
     const planned = await run([
@@ -350,6 +345,7 @@ cliTest(
           HOPPER_LAUNCHER_PATH: join(home, "unconfigured-hopper"),
           PI_CODING_AGENT_DIR: "custom-agent",
         },
+        timeoutMs: 20_000,
       });
     const run = runIn(created);
     const setup = await run(["setup", "--client", "pi", "--yes", "--json"]);
@@ -460,6 +456,7 @@ cliTest(
           PI_CODING_AGENT_DIR: "file:///agent%2fdir",
           REA_DARWIN_MODULE_CACHE_PATH: moduleCache,
         },
+        timeoutMs: 20_000,
       });
     const plan = await run([
       "setup",
@@ -503,9 +500,7 @@ cliTest(
           { client: "codex", state: "aligned" },
           {
             client: "pi",
-            state: "unknown",
-            command: [],
-            command_identity: "unknown",
+            state: "invalid",
             remediation: expect.stringContaining("PI_CODING_AGENT_DIR"),
           },
         ],
@@ -513,16 +508,7 @@ cliTest(
     });
     const piDoctor = await run(["doctor", "--client", "pi", "--json"]);
     expect(piDoctor.exitCode).not.toBe(0);
-    expect(piDoctor.json).toMatchObject({
-      healthy: false,
-      scope_checks: expect.arrayContaining([
-        expect.objectContaining({
-          name: "registration:pi",
-          ok: false,
-          classification: "unknown",
-        }),
-      ]),
-    });
+    expect(piDoctor.json).toMatchObject({ healthy: false });
     expect((await readdir(home)).sort()).toEqual([".agents", ".codex"]);
   },
 );

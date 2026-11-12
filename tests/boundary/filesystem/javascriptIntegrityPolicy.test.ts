@@ -185,7 +185,7 @@ it("rejects a nested ASAR introduced after inventory as artifact drift", async (
       readJavaScriptArtifactFiles(reader, snapshot),
     ).rejects.toMatchObject({
       reason: "integrity",
-      integrityCheck: "inventory-node",
+      message: "Nested ASAR was not present in inventory: new.asar",
     });
   } finally {
     await reader.close();

@@ -18,7 +18,7 @@ import type {
 } from "./javascriptExportShapeComparisonSchemas.js";
 import { compareUnicodeCodePoints } from "../unicodeCodePointOrder.js";
 import { semanticCallableIdForNode } from "./javascriptSemanticProjection.js";
-import { unwrapPureSemanticSequenceExpression } from "./javascriptSemanticCallResolution.js";
+import { unwrapJavaScriptExpression } from "./javascriptAstValues.js";
 import {
   resolveSemanticBindingState,
   type JavaScriptSemanticAnalysisState,
@@ -57,7 +57,7 @@ export const collectSemanticReturns = (
       const returned =
         expression.node === null
           ? null
-          : unwrapPureSemanticSequenceExpression(expression.node, state);
+          : unwrapJavaScriptExpression(expression.node).node;
       sites.push({
         returnSiteId: semanticReturnSiteId(
           callable.callableId,
@@ -191,7 +191,7 @@ const callableIdsForNode = (
   seen: ReadonlySet<string>,
   snapshot = false,
 ): string[] => {
-  const unwrapped = unwrapPureSemanticSequenceExpression(node, state);
+  const unwrapped = unwrapJavaScriptExpression(node).node;
   if (unwrapped !== node)
     return callableIdsForNode(unwrapped, state, admitted, seen, snapshot);
   const direct = semanticCallableIdForNode(node);

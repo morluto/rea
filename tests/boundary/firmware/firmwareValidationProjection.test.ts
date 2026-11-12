@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 
 import { FirmwareAnalysisService } from "../../../src/application/firmware/FirmwareAnalysisService.js";
-import { analysisErrorProjectionSchema } from "../../../src/domain/analysisErrorProjectionSchema.js";
+import { analysisErrorProjectionSchema } from "../../../src/contracts/errorSchemas.js";
 import { projectAnalysisError } from "../../../src/domain/analysisErrorProjection.js";
 
 describe("firmware request validation projection", () => {
@@ -49,9 +49,8 @@ describe("firmware request validation projection", () => {
             },
           ],
         },
-        recovery: {
-          kind: "inspect_input_contract",
-          operation: "extract_firmware",
+        remediation: {
+          action: expect.stringContaining("Correct the listed fields"),
         },
       });
       expect(execute).not.toHaveBeenCalled();

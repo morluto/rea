@@ -41,6 +41,7 @@ ${mutation}
         REA_KUNA_CACHE_DIR: join(root, "cache"),
         REA_LOG_LEVEL: "silent",
       },
+      timeoutMs: 20_000,
     });
     const after = await readFile(executable);
     const afterHash = createHash("sha256").update(after).digest("hex");
@@ -67,12 +68,11 @@ ${mutation}
         providerInspections: expect.arrayContaining([
           expect.objectContaining({
             id: "kuna",
-            // Admission decides availability; the version probe is its own check.
-            available: true,
+            available: false,
             providerVersion: null,
             checks: expect.arrayContaining([
               expect.objectContaining({
-                name: "version",
+                name: "installation",
                 ok: false,
                 code: "version_unresolved",
                 details: expect.objectContaining({

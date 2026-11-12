@@ -22,7 +22,7 @@ import {
 import { resolvedAnalysisError } from "../../../../src/domain/analysisErrorBase.js";
 import { parseBinaryTarget } from "../../../../src/application/BinaryTargetResolver.js";
 import { NativeMacOSProvider } from "../../../../src/native/NativeMacOSProvider.js";
-import { ArtifactResourceScope } from "../../../../src/resources/ArtifactResourceScope.js";
+import { ArtifactResourceScope } from "../../../../src/artifacts/ArtifactResourceScope.js";
 import {
   withSignatureTarget,
   verifySignatureTarget,
@@ -31,7 +31,7 @@ import {
   NativeCommandFailure,
   XcrunCommandRunner,
   type NativeCommandRunner,
-} from "../../../../src/providers/NativeCommandRunner.js";
+} from "../../../../src/native/CommandRunner.js";
 import { inspectSignatureSchema } from "../../../../src/domain/native/nativeInspection.js";
 import { err, ok } from "../../../../src/domain/result.js";
 import { projectAnalysisError } from "../../../../src/domain/analysisErrorProjection.js";
@@ -95,11 +95,10 @@ const registerSignatureObservationCases = () => {
       signed: true,
       identifier: "com.example.fixture",
       designated_requirement: "identifier com.example.fixture",
-      slices: {
-        architectures: target.availableArchitectures,
-        checked: target.availableArchitectures,
-        unsigned: [],
-      },
+      limitations: expect.arrayContaining([
+        "Inspected a digest-verified Mach-O byte snapshot; filesystem-bound signing context and trust validation are not examined.",
+        expect.stringContaining("Partial signature coverage:"),
+      ]),
     });
   });
 
@@ -264,7 +263,7 @@ it.each([
     const { path, target } = await fixture();
     const replay = new NativeFixtureRunner();
     const unsigned: NativeCommandRunner = {
-      async run(tool, args) {
+      async run(tool, args, options) {
         const diagnostic = `${args.at(-1)}: code object is not signed at all\n`;
         const capture = await new NativeFixtureRunner(
           { codesign: diagnostic },

@@ -1,24 +1,17 @@
 import { execFile } from "node:child_process";
-import { readFile, stat } from "node:fs/promises";
+import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { promisify } from "node:util";
 
 import { compareTestDiscovery } from "./lib/test-discovery.mjs";
-import {
-  VerifierFixture,
-  withVerifierFixture,
-} from "./lib/verifier-fixture.mjs";
 
 const execute = promisify(execFile);
 const root = resolve(import.meta.dirname, "..");
 
-const temporaryFixture = await VerifierFixture.open({
-  prefix: "rea-test-discovery-",
-  private: false,
-});
-const temporary = temporaryFixture.path;
+const temporary = await mkdtemp(join(tmpdir(), "rea-test-discovery-"));
 let discovered;
-await withVerifierFixture(temporaryFixture, async () => {
+try {
   const output = join(temporary, "discovery.json");
   await execute(
     process.execPath,
@@ -47,7 +40,7 @@ await withVerifierFixture(temporaryFixture, async () => {
   const expected = [];
   for (const path of files.stdout
     .split("\0")
-    .filter((path) => /\.(?:test|spec)\.[cm]?[jt]sx?$/u.test(path))) {
+    .filter((path) => path.endsWith(".test.ts"))) {
     try {
       if ((await stat(join(root, path))).isFile()) expected.push(path);
     } catch (cause) {
@@ -68,8 +61,8 @@ await withVerifierFixture(temporaryFixture, async () => {
     console.error(JSON.stringify(report, null, 2));
     process.exitCode = 1;
   } else discovered = report.discovered;
-});
+} finally {
+  await rm(temporary, { recursive: true, force: true });
+}
 if (discovered !== undefined)
-  console.log(
-    `Discovered all ${discovered} test and spec files in src and tests exactly once.`,
-  );
+  console.log(`Discovered all ${discovered} test files exactly once.`);

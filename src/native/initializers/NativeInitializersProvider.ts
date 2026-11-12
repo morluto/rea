@@ -1,62 +1,89 @@
 import {
-  closeArtifactResources,
+  projectArtifactCloseFailure,
   projectStableArtifactFailure,
-  ArtifactReaderFailure,
-  readStableArtifact,
+} from "../../artifacts/StableArtifactFailure.js";
+import { isSelectedRegularFileError } from "../../filesystem/RegularFile.js";
+import { ArtifactReaderFailure } from "../../artifacts/ArtifactReader.js";
+import { readStableArtifact } from "../../artifacts/readStableArtifact.js";
+import {
+  artifactFileCancellationCause,
   artifactFilePrimaryFacts,
   assertArtifactReadActive,
-  type StableArtifactSnapshot,
-  ArtifactResourceScope,
-} from "../../resources/index.js";
+  type ArtifactFilePrimaryFacts,
+} from "../../artifacts/ArtifactFileOperation.js";
+import { ArtifactResourceScope } from "../../artifacts/ArtifactResourceScope.js";
+import type { NativeInitializersPort } from "../../application/binaryDiagnostics/NativeInitializersPort.js";
+import type { ExecutionOptions } from "../../application/AnalysisProvider.js";
+import { AnalysisError } from "../../domain/analysisErrorBase.js";
 import {
-  hasElfMagic,
-  BinaryFormatFailure,
-  isNativeStructureFailure,
-} from "../../domain/binaryContainer.js";
-import { nativeStructureConstraint } from "../../domain/native/nativeStructureBudget.js";
-import type { NativeInitializersPort } from "../../ports/binaryDiagnostics/NativeInitializersPort.js";
-import type { ExecutionOptions } from "../../ports/AnalysisProvider.js";
-import type { AnalysisError } from "../../domain/analysisErrorBase.js";
-import { AnalysisResourceConstraintError } from "../../domain/analysisErrorCore.js";
-import { classifyProviderFailure } from "../../providers/classifyProviderFailure.js";
-import { offlineArtifactFailureDialect } from "../../providers/offlineArtifactFailure.js";
+  AnalysisAccessDeniedError,
+  AnalysisArtifactChangedError,
+  AnalysisCancelledError,
+  AnalysisInputError,
+  AnalysisResourceConstraintError,
+  AnalysisUnsupportedTargetError,
+} from "../../domain/analysisErrorCore.js";
+import { fixedAllowanceOptions } from "../../domain/fixedAllowanceRemediation.js";
 import {
-  nativeInitializersFileLimit,
+  MAX_INSPECT_NATIVE_INITIALIZERS_FILE_BYTES,
   type InspectNativeInitializersInput,
   type NativeInitializerInspection,
   type NativeInitializers,
   type NativeInitializerSlice,
 } from "../../domain/native/nativeInitializers.js";
+import { ProviderAdapterError } from "../../domain/providerAdapterError.js";
 import { err, ok } from "../../domain/result.js";
 import { NATIVE_INITIALIZERS_PROVIDER } from "../../domain/investigationProviders.js";
-import { hasMachoMagic } from "../../domain/apple/machoContainer.js";
-import { requireSelectedNativeImage } from "../../domain/apple/machoSliceSelection.js";
+import {
+  BinaryFormatFailure,
+  BinaryResourceFailure,
+} from "../metadata/BinaryContainer.js";
+import { ElfPointerRelocationFailure } from "../metadata/ElfPointerRelocations.js";
+import { requireSelectedNativeImage } from "../metadata/MachoSliceSelection.js";
 import { readElfInitializers } from "./ElfInitializers.js";
 import { readMachoInitializers } from "./MachoInitializers.js";
 
 const OPERATION = "inspect_native_initializers";
+
+const MACHO_MAGICS = new Set([
+  0xfeedface, 0xcefaedfe, 0xfeedfacf, 0xcffaedfe, 0xcafebabe, 0xbebafeca,
+  0xcafebabf, 0xbfbafeca,
+]);
+
+const isElf = (bytes: Buffer): boolean =>
+  bytes.length >= 4 &&
+  bytes[0] === 0x7f &&
+  bytes[1] === 0x45 &&
+  bytes[2] === 0x4c &&
+  bytes[3] === 0x46;
+
+const isMacho = (bytes: Buffer): boolean =>
+  bytes.length >= 4 && MACHO_MAGICS.has(bytes.readUInt32BE(0));
 
 /** Portable ELF and Mach-O initializer reader over one stable regular file. */
 export class NativeInitializersProvider implements NativeInitializersPort {
   readonly identity = NATIVE_INITIALIZERS_PROVIDER;
   readonly #resources = new ArtifactResourceScope();
 
-  close(): Promise<void> {
-    return closeArtifactResources(
-      () => this.#resources.close(),
-      NATIVE_INITIALIZERS_PROVIDER,
-      OPERATION,
-    );
+  async close(): Promise<void> {
+    try {
+      await this.#resources.close();
+    } catch (cause: unknown) {
+      throw projectArtifactCloseFailure(
+        cause,
+        NATIVE_INITIALIZERS_PROVIDER.id,
+        OPERATION,
+      );
+    }
   }
 
   async inspect(
     input: InspectNativeInitializersInput,
     options?: ExecutionOptions,
   ) {
-    let snapshot: StableArtifactSnapshot | undefined;
     try {
       return await this.#resources.run(async () => {
-        snapshot = await readStableArtifact(
+        const snapshot = await readStableArtifact(
           input.path,
           input.max_file_bytes,
           options?.signal,
@@ -78,7 +105,7 @@ export class NativeInitializersProvider implements NativeInitializersPort {
         return ok(report);
       });
     } catch (cause) {
-      return err(nativeInitializersFailure(cause, input, snapshot));
+      return err(nativeInitializersFailure(cause, input));
     }
   }
 }
@@ -89,7 +116,7 @@ export const readNativeInitializers = async (
   artifact: NativeInitializers["artifact"],
   input: Pick<
     InspectNativeInitializersInput,
-    "offset" | "limit" | "architecture" | "path" | "max_structure_bytes"
+    "offset" | "limit" | "architecture" | "path"
   >,
   signal?: AbortSignal,
 ): Promise<NativeInitializers> => {
@@ -101,18 +128,8 @@ export const readNativeInitializers = async (
     input.architecture,
   );
   const page = { offset: input.offset, limit: input.limit };
-  const inspection = await inspectSelected(
-    bytes,
-    selected,
-    page,
-    signal,
-    input.max_structure_bytes,
-  );
-  return {
-    artifact,
-    ...inspection,
-    limitations: [...inspection.limitations, ...selected.limitations],
-  };
+  const inspection = await inspectSelected(bytes, selected, page, signal);
+  return { artifact, ...inspection };
 };
 
 const inspectSelected = async (
@@ -120,20 +137,19 @@ const inspectSelected = async (
   selected: ReturnType<typeof requireSelectedNativeImage>,
   page: { readonly offset: number; readonly limit: number },
   signal: AbortSignal | undefined,
-  structureBytes: number | undefined,
 ): Promise<NativeInitializerInspection> => {
-  if (hasElfMagic(selected.bytes)) {
+  if (isElf(selected.bytes)) {
     if (selected.selection !== null)
       throw new BinaryFormatFailure(
         "malformed",
         "ELF bytes are not a Mach-O slice",
       );
-    return readElfInitializers(selected.bytes, page, signal, structureBytes);
+    return readElfInitializers(selected.bytes, page, signal);
   }
-  if (!hasMachoMagic(container) && !hasMachoMagic(selected.bytes))
+  if (!isMacho(container) && !isMacho(selected.bytes))
     throw new BinaryFormatFailure(
-      "unrecognized",
-      "The file is not an ELF or Mach-O image",
+      "malformed",
+      "Selected file is not an ELF or Mach-O image",
     );
   const selection = selected.selection;
   const slice: NativeInitializerSlice | null =
@@ -150,7 +166,6 @@ const inspectSelected = async (
     { bytes: selected.bytes, fileBase: selected.fileOffset, slice },
     page,
     signal,
-    structureBytes,
   );
 };
 
@@ -169,48 +184,135 @@ const architectureName = (cpuType: number): string => {
   }
 };
 
+const fileSizeRemediation = (input: InspectNativeInitializersInput): string =>
+  input.max_file_bytes >= MAX_INSPECT_NATIVE_INITIALIZERS_FILE_BYTES
+    ? `The image exceeds the ${String(MAX_INSPECT_NATIVE_INITIALIZERS_FILE_BYTES)}-byte input ceiling this operation accepts. This release has no runtime override. Select a smaller artifact.`
+    : `Raise max_file_bytes above ${String(input.max_file_bytes)} bytes or select a smaller artifact; the limit is the caller-selected input read budget.`;
+
+const failurePrimary = (
+  facts: ArtifactFilePrimaryFacts,
+  input: InspectNativeInitializersInput,
+): AnalysisError => {
+  const { cause, origin } = facts;
+  if (origin === "owned-or-classified" && cause instanceof AnalysisError)
+    return cause;
+  if (
+    origin === "owned-or-classified" &&
+    cause instanceof ArtifactReaderFailure &&
+    cause.reason === "integrity"
+  )
+    return new AnalysisArtifactChangedError(
+      OPERATION,
+      input.path,
+      cause.message,
+      { cause },
+    );
+  if (
+    origin === "owned-or-classified" &&
+    cause instanceof ArtifactReaderFailure &&
+    cause.reason === "cancelled"
+  )
+    return new AnalysisCancelledError(OPERATION, {
+      cause: artifactFileCancellationCause(cause),
+    });
+  if (
+    cause instanceof ElfPointerRelocationFailure &&
+    cause.reason === "native-index-capacity"
+  )
+    return new AnalysisResourceConstraintError(
+      OPERATION,
+      "capacity",
+      `Selected artifact ${input.path}: ${cause.message}`,
+      { boundary: "structure" },
+      {
+        cause,
+        ...fixedAllowanceOptions(
+          "The native initializer structural allowance",
+          "parser",
+        ),
+      },
+    );
+  if (cause instanceof BinaryResourceFailure)
+    return new AnalysisResourceConstraintError(
+      OPERATION,
+      "capacity",
+      `Selected artifact ${input.path}: ${cause.message}`,
+      { boundary: cause.boundary, maximum: cause.maximum_bytes },
+      {
+        cause,
+        ...fixedAllowanceOptions(
+          "The native initializer structural allowance",
+          "parser",
+        ),
+      },
+    );
+  if (cause instanceof BinaryFormatFailure)
+    return cause.kind === "unsupported"
+      ? new AnalysisUnsupportedTargetError(
+          OPERATION,
+          input.path,
+          cause.message,
+          { cause },
+        )
+      : new AnalysisInputError(OPERATION, { cause }, [
+          {
+            path: ["path"],
+            reason: "invalid_format",
+            message: `Selected artifact ${input.path}: ${cause.message}`,
+          },
+        ]);
+  if (
+    origin === "owned-or-classified" &&
+    cause instanceof ArtifactReaderFailure
+  ) {
+    if (cause.reason === "limit")
+      return new AnalysisResourceConstraintError(
+        OPERATION,
+        "file-size",
+        cause.message,
+        { max_file_bytes: input.max_file_bytes },
+        {
+          cause,
+          retryable: false,
+          remediationAction: fileSizeRemediation(input),
+        },
+      );
+    if (cause.reason === "path" || cause.reason === "format")
+      return new AnalysisInputError(OPERATION, { cause }, [
+        { path: ["path"], reason: "invalid_format", message: cause.message },
+      ]);
+  }
+  if (cause instanceof Error && "code" in cause) {
+    if (cause.code === "EACCES" || cause.code === "EPERM")
+      return new AnalysisAccessDeniedError(OPERATION, input.path, cause.code, {
+        cause,
+      });
+    if (isSelectedRegularFileError(cause))
+      return new AnalysisInputError(OPERATION, { cause }, [
+        {
+          path: ["path"],
+          reason: "invalid_value",
+          message: `Selected image could not be read (${String(cause.code)}): ${input.path}.`,
+        },
+      ]);
+  }
+  return new ProviderAdapterError(NATIVE_INITIALIZERS_PROVIDER.id, OPERATION, {
+    cause,
+    diagnostics: {
+      path: input.path,
+      reason: cause instanceof Error ? cause.message : String(cause),
+    },
+  });
+};
+
 const nativeInitializersFailure = (
   cause: unknown,
   input: InspectNativeInitializersInput,
-  snapshot?: StableArtifactSnapshot,
-): AnalysisError => {
-  const facts = artifactFilePrimaryFacts(cause);
-  const primary = classifyProviderFailure(
-    facts.cause,
-    offlineArtifactFailureDialect(facts, {
-      providerId: NATIVE_INITIALIZERS_PROVIDER.id,
-      operation: OPERATION,
-      path: input.path,
-      description: "image",
-      recognise: (failure, origin) => {
-        if (isNativeStructureFailure(failure))
-          return nativeStructureConstraint(OPERATION, failure, input.path);
-        if (
-          origin === "owned-or-classified" &&
-          failure instanceof ArtifactReaderFailure &&
-          failure.reason === "limit"
-        )
-          return new AnalysisResourceConstraintError(
-            OPERATION,
-            "file-size",
-            failure.message,
-            { max_file_bytes: input.max_file_bytes },
-            {
-              cause: failure,
-              retryable: false,
-              limit: nativeInitializersFileLimit(input.max_file_bytes),
-            },
-          );
-        return undefined;
-      },
-    }),
-  );
-  return projectStableArtifactFailure(
+): AnalysisError =>
+  projectStableArtifactFailure(
     cause,
-    primary,
+    failurePrimary(artifactFilePrimaryFacts(cause), input),
     input.path,
     NATIVE_INITIALIZERS_PROVIDER.id,
     OPERATION,
-    snapshot,
   );
-};

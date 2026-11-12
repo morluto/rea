@@ -1,12 +1,11 @@
-import { writeFile } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { expect, it } from "vitest";
-import { createTestTempDirectory } from "../../../tests/fixtures/temporaryDirectory.js";
 
-import { FridaScriptLoadCancelledError } from "../../ports/frida/FridaInstrumentationPort.js";
-import type { FridaInstrumentationPort } from "../../ports/frida/FridaInstrumentationPort.js";
+import { FridaScriptLoadCancelledError } from "./FridaInstrumentationPort.js";
+import type { FridaInstrumentationPort } from "./FridaInstrumentationPort.js";
 import { FridaInstrumentationService } from "./FridaInstrumentationService.js";
 import {
   AnalysisCancelledError,
@@ -16,8 +15,6 @@ import {
 import { ProviderAdapterError } from "../../domain/providerAdapterError.js";
 import type { Evidence } from "../../domain/evidence.js";
 import { ok } from "../../domain/result.js";
-import { releaseOwnedCleanup } from "../../../tests/support/cleanupRelease.js";
-import { phaseGate } from "../../../tests/support/lifecycleHarness.js";
 
 const createSession = () => ({
   sessionId: "00000000-0000-4000-8000-000000000001",
@@ -114,7 +111,7 @@ it.each(["startSession", "instrument"] as const)(
   },
 );
 
-it("keeps default Frida status identity and messages and refreshes every summary", async () => {
+it("keeps default Frida status identity and messages and refreshes every summary", () => {
   let reads = 0;
   const provider = createProvider({
     status() {
@@ -139,7 +136,7 @@ it("keeps default Frida status identity and messages and refreshes every summary
     },
   };
   const input = { session_id: createSession().sessionId };
-  const complete = await service.inspectStatus(input);
+  const complete = service.inspectStatus(input);
   if (!complete.ok) throw complete.error;
   expect(complete.value.normalized_result).toMatchObject({
     state: "paused",
@@ -150,7 +147,7 @@ it("keeps default Frida status identity and messages and refreshes every summary
   expect(complete.value.limitations.join("\n")).not.toContain(
     "no runtime override",
   );
-  const summary = await service.inspectStatus(
+  const summary = service.inspectStatus(
     { ...input, detail: "summary" },
     retention,
   );
@@ -186,7 +183,7 @@ it("keeps default Frida status identity and messages and refreshes every summary
   expect(parent?.raw_result).toBeNull();
 });
 
-it("names the Frida field cap and ignores flags inside a caller payload", async () => {
+it("names the Frida field cap and ignores flags inside a caller payload", () => {
   const service = new FridaInstrumentationService(
     createProvider({
       status() {
@@ -205,7 +202,7 @@ it("names the Frida field cap and ignores flags inside a caller payload", async 
       },
     }),
   );
-  const result = await service.inspectStatus({
+  const result = service.inspectStatus({
     session_id: createSession().sessionId,
   });
   if (!result.ok) throw result.error;
@@ -223,7 +220,7 @@ it.each([
   { recordEvidence: () => ok("added" as const), evidenceById: undefined },
 ])(
   "rejects missing Frida summary retention before reading live state: %j",
-  async (retention) => {
+  (retention) => {
     let reads = 0;
     const service = new FridaInstrumentationService(
       createProvider({
@@ -233,7 +230,7 @@ it.each([
         },
       }),
     );
-    const result = await service.inspectStatus(
+    const result = service.inspectStatus(
       { session_id: createSession().sessionId, detail: "summary" },
       retention,
     );
@@ -244,17 +241,17 @@ it.each([
   },
 );
 
-it("rejects malformed Frida status selections and preserves unknown-session errors", async () => {
+it("rejects malformed Frida status selections and preserves unknown-session errors", () => {
   const service = new FridaInstrumentationService(createProvider());
   for (const input of [
     { session_id: "invalid" },
     { session_id: createSession().sessionId, detail: "messages" },
   ]) {
-    const result = await service.inspectStatus(input);
+    const result = service.inspectStatus(input);
     expect(result.ok).toBe(false);
     if (!result.ok) expect(result.error._tag).toBe("AnalysisInputError");
   }
-  const unknown = await service.inspectStatus({
+  const unknown = service.inspectStatus({
     session_id: createSession().sessionId,
   });
   expect(unknown.ok).toBe(false);
@@ -484,15 +481,24 @@ it.each([false, true])(
       "native resume failed",
       { diagnostics: { native_status: "resume_rejected" } },
     );
-    const resume = phaseGate<
-      void,
-      { readonly ok: false; readonly error: AnalysisCapabilityUnavailableError }
-    >();
+    let markResumeEntered: (() => void) | undefined;
+    let finishResume:
+      | ((result: {
+          readonly ok: false;
+          readonly error: AnalysisCapabilityUnavailableError;
+        }) => void)
+      | undefined;
+    const resumeEntered = new Promise<void>((resolve) => {
+      markResumeEntered = resolve;
+    });
     let closes = 0;
     const service = new FridaInstrumentationService(
       createProvider({
         resumeSession() {
-          return resume.hold();
+          markResumeEntered?.();
+          return new Promise((resolve) => {
+            finishResume = resolve;
+          });
         },
         async closeSession() {
           closes += 1;
@@ -526,9 +532,9 @@ it.each([false, true])(
       },
       controller.signal,
     );
-    await resume.reached(pending, "native resume");
+    await resumeEntered;
     controller.abort(abortReason);
-    resume.release({ ok: false, error: primary });
+    finishResume?.({ ok: false, error: primary });
     const result = await pending;
 
     expect(result.ok).toBe(false);
@@ -987,7 +993,7 @@ it.each([false, true])(
           // The parent provider owns the script and confirms its release.
           if (released) {
             scriptOwner.cleanupResources = [];
-            releaseOwnedCleanup(failure);
+            failure.resolveCleanup();
           }
           return { ok: true, value: { targetResumeObserved: false } };
         },
@@ -1014,7 +1020,14 @@ it.each([false, true])(
 );
 
 it("cleans up a session and returns typed cancellation after a pending start", async () => {
-  const start = phaseGate();
+  let finishStart: (() => void) | undefined;
+  let markStartCalled: (() => void) | undefined;
+  const startGate = new Promise<void>((resolve) => {
+    finishStart = resolve;
+  });
+  const startCalled = new Promise<void>((resolve) => {
+    markStartCalled = resolve;
+  });
   const closed: string[] = [];
   const provider: FridaInstrumentationPort = {
     async listDevices() {
@@ -1027,7 +1040,8 @@ it("cleans up a session and returns typed cancellation after a pending start", a
       };
     },
     async startSession() {
-      await start.hold();
+      markStartCalled?.();
+      await startGate;
       return {
         ok: true,
         value: {
@@ -1067,9 +1081,9 @@ it("cleans up a session and returns typed cancellation after a pending start", a
     { mode: "attach", deviceId: "local", pid: 10 },
     controller.signal,
   );
-  await start.reached(pending, "provider session start");
+  await startCalled;
   controller.abort(new Error("caller cancelled"));
-  start.release();
+  finishStart?.();
 
   const result = await pending;
   expect(result.ok).toBe(false);
@@ -1200,83 +1214,87 @@ it.each([
 );
 
 it("preserves typed load cancellation cause, safe diagnostics, and decoded source representation in partial Evidence", async () => {
-  const directory = await createTestTempDirectory(
-    "rea-frida-cancelled-source-",
+  const directory = await mkdtemp(
+    join(tmpdir(), "rea-frida-cancelled-source-"),
   );
   const path = join(directory, "invalid-utf8.js");
   await writeFile(path, Buffer.from([0x2f, 0x2f, 0x20, 0xff, 0x0a]));
-  const controller = new AbortController();
-  const abortReason = new Error("native load cancelled after decoding");
-  const diagnostics = {
-    native_failure: "script load cancelled; transport_token=<redacted>",
-    read_attempt: 1,
-  };
-  const script = {
-    ...createScriptObservation(),
-    sourceKind: "file" as const,
-    sourcePath: path,
-    sourceRepresentation: {
-      encoding: "utf8" as const,
-      decoding: "replacement" as const,
-      loadedSourceSha256: "b".repeat(64),
-    },
-    messages: [{ type: "send", payload: "retained-before-cancel" }],
-  };
-  let closes = 0;
-  const service = new FridaInstrumentationService(
-    createProvider({
-      async loadScript() {
-        controller.abort(abortReason);
-        return {
-          ok: false,
-          error: new FridaScriptLoadCancelledError(script, {
-            cause: abortReason,
-            diagnostics,
-          }),
-        };
+  try {
+    const controller = new AbortController();
+    const abortReason = new Error("native load cancelled after decoding");
+    const diagnostics = {
+      native_failure: "script load cancelled; transport_token=<redacted>",
+      read_attempt: 1,
+    };
+    const script = {
+      ...createScriptObservation(),
+      sourceKind: "file" as const,
+      sourcePath: path,
+      sourceRepresentation: {
+        encoding: "utf8" as const,
+        decoding: "replacement" as const,
+        loadedSourceSha256: "b".repeat(64),
       },
-      async closeSession() {
-        closes += 1;
-        return { ok: true, value: { targetResumeObserved: false } };
-      },
-    }),
-  );
+      messages: [{ type: "send", payload: "retained-before-cancel" }],
+    };
+    let closes = 0;
+    const service = new FridaInstrumentationService(
+      createProvider({
+        async loadScript() {
+          controller.abort(abortReason);
+          return {
+            ok: false,
+            error: new FridaScriptLoadCancelledError(script, {
+              cause: abortReason,
+              diagnostics,
+            }),
+          };
+        },
+        async closeSession() {
+          closes += 1;
+          return { ok: true, value: { targetResumeObserved: false } };
+        },
+      }),
+    );
 
-  const result = await service.instrument(
-    {
-      mode: "spawn",
-      program: "/fixture",
-      source: { sourceKind: "file", path },
-      durationMs: 0,
-    },
-    controller.signal,
-  );
-
-  expect(result.ok).toBe(false);
-  if (result.ok) return;
-  expect(result.error).toBeInstanceOf(AnalysisCancelledError);
-  expect(result.error.cause).toBe(abortReason);
-  expect(result.error.diagnostics).toEqual(diagnostics);
-  expect(result.error.partialObservation).toMatchObject({
-    normalized_result: {
-      source_kind: "file",
-      source_path: path,
-      source_sha256: script.sourceSha256,
-      messages: script.messages,
-      instrumentation_cleanup: "released",
-    },
-    raw_result: {
-      source_representation: {
-        encoding: "utf8",
-        decoding: "replacement",
-        loaded_source_sha256: "b".repeat(64),
+    const result = await service.instrument(
+      {
+        mode: "spawn",
+        program: "/fixture",
+        source: { sourceKind: "file", path },
+        durationMs: 0,
       },
-    },
-    limitations: expect.arrayContaining([
-      expect.stringContaining("Invalid UTF-8"),
-    ]),
-  });
-  expect(closes).toBe(1);
+      controller.signal,
+    );
+
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.error).toBeInstanceOf(AnalysisCancelledError);
+    expect(result.error.cause).toBe(abortReason);
+    expect(result.error.diagnostics).toEqual(diagnostics);
+    expect(result.error.partialObservation).toMatchObject({
+      normalized_result: {
+        source_kind: "file",
+        source_path: path,
+        source_sha256: script.sourceSha256,
+        messages: script.messages,
+        instrumentation_cleanup: "released",
+      },
+      raw_result: {
+        source_representation: {
+          encoding: "utf8",
+          decoding: "replacement",
+          loaded_source_sha256: "b".repeat(64),
+        },
+      },
+      limitations: expect.arrayContaining([
+        expect.stringContaining("Invalid UTF-8"),
+      ]),
+    });
+    expect(closes).toBe(1);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
 });
 
 it("preserves a provider-committed load when cancellation arrives during result delivery", async () => {

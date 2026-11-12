@@ -1,7 +1,3 @@
-import { countValues } from "../valueCounts.js";
-import { boundedList } from "../boundedList.js";
-import { ellipsisExcerpt } from "../excerpt.js";
-import { escapeJsonPointerToken } from "../jsonPointer.js";
 import type { JsonValue } from "../jsonValue.js";
 import { isTimestamp, type DesktopTaskCheckInput } from "./appTask.js";
 import {
@@ -37,8 +33,7 @@ import {
 } from "./desktopState.js";
 import { diffNamedMembers, diffStateViews } from "./stateChanges.js";
 import { DRAFT_VIEW_CHARS } from "./valueCuts.js";
-import { resolvePointer } from "./viewPointer.js";
-import { isRecord } from "../../kernel/isRecord.js";
+import { escapeToken, resolvePointer } from "./viewPointer.js";
 
 type Version = DesktopStatePath["versions"][number];
 type Suggestion = DesktopTaskCheckInput;
@@ -56,6 +51,11 @@ const versions = (baseline: Version, final: Version) => ({
   final: final.view,
 });
 
+const isRecord = (
+  value: JsonValue | null | undefined,
+): value is Record<string, JsonValue> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
 /** A JSON value cut to a size an agent can read, and whether anything was cut. */
 const bounded = (
   value: JsonValue | null,
@@ -64,18 +64,17 @@ const bounded = (
   const visit = (node: JsonValue): JsonValue => {
     if (typeof node === "string" && node.length > MAX_CHARS) {
       cut = true;
-      return ellipsisExcerpt(node, MAX_CHARS);
+      return `${node.slice(0, MAX_CHARS)}…`;
     }
     if (Array.isArray(node)) {
-      const kept = boundedList(node, MAX_ITEMS);
-      cut ||= kept.omitted > 0;
-      return kept.items.map(visit);
+      cut ||= node.length > MAX_ITEMS;
+      return node.slice(0, MAX_ITEMS).map(visit);
     }
     if (!isRecord(node)) return node;
-    const kept = boundedList(Object.entries(node), MAX_ITEMS);
-    cut ||= kept.omitted > 0;
+    const entries = Object.entries(node);
+    cut ||= entries.length > MAX_ITEMS;
     return Object.fromEntries(
-      kept.items.map(([key, item]) => [key, visit(item)]),
+      entries.slice(0, MAX_ITEMS).map(([key, item]) => [key, visit(item)]),
     );
   };
   return { value: value === null ? null : visit(value), cut };
@@ -98,10 +97,16 @@ const linesOf = (version: Version): readonly string[] =>
     ? version.view.lines.filter((line) => typeof line === "string")
     : [];
 
+const counts = (lines: readonly string[]) => {
+  const result = new Map<string, number>();
+  for (const line of lines) result.set(line, (result.get(line) ?? 0) + 1);
+  return result;
+};
+
 /** Lines found at both ends whose number of occurrences changed. */
 const lineCounts = (baseline: Version, final: Version) => {
-  const before = countValues(linesOf(baseline));
-  return [...countValues(linesOf(final))]
+  const before = counts(linesOf(baseline));
+  return [...counts(linesOf(final))]
     .filter(([line, n]) => (before.get(line) ?? n) !== n)
     .map(([line, n]) => ({ line, baseline: before.get(line) ?? 0, final: n }));
 };
@@ -173,8 +178,8 @@ const keyPointers = (
         isRecord(view) && isRecord(view.groups) ? view.groups : {},
       ).flatMap(([group, keys]) =>
         Object.keys(isRecord(keys) ? keys : {}).map((key): [string, string] => [
-          `${group}/${escapeJsonPointerToken(key)}`,
-          `/groups/${escapeJsonPointerToken(group)}/${escapeJsonPointerToken(key)}`,
+          `${group}/${escapeToken(key)}`,
+          `/groups/${escapeToken(group)}/${escapeToken(key)}`,
         ]),
       ),
     ),
@@ -349,7 +354,6 @@ const valueSuggestions = (
     valuesCut: cut,
     // The count guard sits outside the cap, as for XML.
     guards: [
-      // generation-cap: suggested checks an author picks among
       ...recordGuards(file, suggested.slice(0, MAX_SUGGESTIONS), ends, added),
       ...counts.guards,
     ],
@@ -397,7 +401,6 @@ const suggestedChecks = (
           : valueSuggestions(file, baseline, final, document);
   return {
     ...content,
-    // generation-cap: suggested checks an author picks among
     suggested: [...created, ...content.suggested].slice(0, MAX_SUGGESTIONS),
   };
 };
@@ -523,11 +526,9 @@ export const draftTaskFiles = (
   return withinDraftBudget(
     changed.map(({ home, path, baseline, final, change }) => {
       const drafted = path.role === role && !isLeftOut(home);
-      const shape = changeShape(change, final);
-      const draft: FileDraft =
-        drafted && shape.kind !== "unreadable" && shape.kind !== "format"
-          ? suggestedChecks(home, baseline, final, role === "document")
-          : { suggested: [], ...NO_VALUES };
+      const draft: FileDraft = drafted
+        ? suggestedChecks(home, baseline, final, role === "document")
+        : { suggested: [], ...NO_VALUES };
       return {
         file: home,
         role: path.role,
@@ -539,7 +540,10 @@ export const draftTaskFiles = (
         values_cut: draft.valuesCut,
         guards: draft.guards,
         notes: drafted
-          ? [...fileNotes(home, shape, draft.facts), ...(draft.notes ?? [])]
+          ? [
+              ...fileNotes(home, changeShape(change, final), draft.facts),
+              ...(draft.notes ?? []),
+            ]
           : [],
       };
     }),

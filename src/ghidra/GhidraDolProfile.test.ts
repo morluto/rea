@@ -19,10 +19,7 @@ import {
   ghidraDolSectionFile,
 } from "./GhidraDolProfile.js";
 import { GhidraProvider } from "./GhidraProvider.js";
-import {
-  ghidraProfileInstallationHost as host,
-  simulatedInstallDirectory,
-} from "./GhidraInstallation.fixture.js";
+import { ghidraProfileInstallationHost as host } from "./GhidraInstallation.fixture.js";
 
 // Abbreviated from Ghidra 12.1.4 ppc.ldefs and x86.ldefs: the stock PowerPC
 // default, the optional Broadway variant, and one little-endian language to refuse.
@@ -50,7 +47,7 @@ const configFor = (environment: NodeJS.ProcessEnv) => {
 };
 
 const installedConfig = async (environment: NodeJS.ProcessEnv) => {
-  const installDir = await simulatedInstallDirectory("rea-ghidra-dol-");
+  const installDir = await createTestTempDirectory("rea-ghidra-dol-");
   const languages = join(
     installDir,
     "Ghidra/Processors/PowerPC/data/languages",
@@ -67,7 +64,7 @@ const dolTarget = async (
   await writeFile(join(directory, "game.dol"), buildGamecubeDol(options));
   const parsed = await parseBinaryTarget("game.dol", {
     cwd: directory,
-    loadSelection: { format: "gamecube-dol" },
+    formatHint: "gamecube-dol",
   });
   if (!parsed.ok) throw parsed.error;
   return parsed.value;
@@ -92,8 +89,9 @@ describe("GameCube DOL Ghidra profile", () => {
       loader: "BinaryLoader",
       language_id: "PowerPC:BE:32:default",
       compiler_spec_id: "default",
-      language_selection: "provider-pinned",
+      language_selection: "provider-pinned-v1",
       entry_point: "0x80003100",
+      dol_import: "binary-loader-sections-v2",
     });
     expect(ghidraPinnedLanguage(target)).toEqual(GHIDRA_GAMECUBE_DOL_LANGUAGE);
     expect(ghidraProfileLanguageOverride(parameters)).toEqual(
@@ -131,7 +129,7 @@ describe("GameCube DOL Ghidra profile", () => {
     expect(parameters).toMatchObject({
       language_id: "PowerPC:BE:32:Gekko_Broadway",
       compiler_spec_id: "language-default",
-      language_selection: "configured",
+      language_selection: "configured-v1",
     });
     expect(ghidraProfileLanguageOverride(parameters)).toEqual({
       languageId: "PowerPC:BE:32:Gekko_Broadway",
@@ -153,7 +151,7 @@ describe("GameCube DOL Ghidra profile", () => {
     expect(resolved.value.profile?.parameters).toMatchObject({
       language_id: "PowerPC:BE:32:Gekko_Broadway",
       compiler_spec_id: "default",
-      language_selection: "configured",
+      language_selection: "configured-v1",
     });
   });
 

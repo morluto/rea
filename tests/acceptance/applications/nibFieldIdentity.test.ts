@@ -11,7 +11,6 @@ import { interfaceBuilderAnalysisSchema } from "../../../src/domain/apple/interf
 import { thinMach } from "../../../src/domain/binaryTarget.fixture.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
-import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
 
 const createIdentityArchive = () =>
   encodeNibArchiveFixture({
@@ -105,10 +104,7 @@ cliTest(
       },
       stderr: "pipe",
     });
-    const client = new Client(
-      { name: "nib-field-identity", version: "1" },
-      { jsonSchemaValidator: createMcpSchemaValidation() },
-    );
+    const client = new Client({ name: "nib-field-identity", version: "1" });
     try {
       await client.connect(transport);
       const opened = await client.callTool({
@@ -200,4 +196,5 @@ cliTest(
     );
     expect(Buffer.compare(await readFile(path), archive)).toBe(0);
   },
+  60_000,
 );

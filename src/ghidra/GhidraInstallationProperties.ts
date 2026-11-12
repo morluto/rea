@@ -1,12 +1,12 @@
-import { classifyProviderFailure } from "../providers/classifyProviderFailure.js";
-import type { RetainedResourceScope } from "../ports/AnalysisProvider.js";
+import { createHash } from "node:crypto";
+import type { RetainedResourceScope } from "../application/AnalysisProvider.js";
 import {
   artifactFileCompletion,
   mapArtifactFileFailure,
   ArtifactFileCleanupFailure,
   artifactFilePrimaryFacts,
   withArtifactRegularFile,
-} from "../resources/index.js";
+} from "../artifacts/ArtifactFileOperation.js";
 import { jsonValueSchema } from "../domain/jsonValue.js";
 import {
   RegularFileCapacityError,
@@ -16,11 +16,10 @@ import { AnalysisResourceConstraintError } from "../domain/analysisErrorCore.js"
 import { fixedProducerInputAllowance } from "../domain/fixedAllowanceRemediation.js";
 import { NonRegularFileReadError } from "../filesystem/RegularFile.js";
 import { ghidraApplicationProperties } from "./GhidraInstallationPolicy.js";
-import { ghidraFileDialect } from "./GhidraFileArtifacts.js";
-import { sha256Hex } from "../kernel/sha256Hex.js";
+import { ghidraFileFailure } from "./GhidraFileArtifacts.js";
 
 /** Metadata admission budget, not a Java Properties format limit. */
-const MAX_GHIDRA_INSTALLATION_PROPERTIES_BYTES = 1024 * 1024;
+export const MAX_GHIDRA_INSTALLATION_PROPERTIES_BYTES = 1024 * 1024;
 export interface GhidraInstallationFileOptions {
   readonly resourceOwner: RetainedResourceScope;
   readonly signal?: AbortSignal;
@@ -83,7 +82,9 @@ export const readGhidraInstallationProperties = async (
         : {
             completed_properties: {
               bytes: Buffer.byteLength(completed, "latin1"),
-              sha256: sha256Hex(completed, "latin1"),
+              sha256: createHash("sha256")
+                .update(completed, "latin1")
+                .digest("hex"),
               properties: jsonValueSchema.parse(
                 ghidraApplicationProperties(completed),
               ),
@@ -111,9 +112,6 @@ export const readGhidraInstallationProperties = async (
           )
         : primary,
     );
-    throw classifyProviderFailure(
-      qualified,
-      ghidraFileDialect("ghidra:installation", diagnostics),
-    );
+    throw ghidraFileFailure(qualified, "ghidra:installation", diagnostics);
   }
 };

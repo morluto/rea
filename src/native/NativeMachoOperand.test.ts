@@ -1,18 +1,26 @@
 import { mkdtemp, readlink, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
-import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
+import { afterEach, describe, expect, it } from "vitest";
 import {
   NativeFixtureRunner,
   nativeMachoTargetForFile,
 } from "../../tests/fixtures/nativeCommands.js";
 import { NativeMacOSProvider } from "./NativeMacOSProvider.js";
 import type { NativeCallTracer } from "./LldbCallTracer.js";
-import { NativeCommandFailure } from "../providers/NativeCommandRunner.js";
+import { NativeCommandFailure } from "./CommandRunner.js";
 import { inspectMachoSchema } from "../domain/native/nativeInspection.js";
 import { err, ok } from "../domain/result.js";
+import { VTOOL_CONTAINER_REFUSAL_LIMITATION } from "./NativeMachoInspection.js";
 
+const targetDirectories: string[] = [];
+afterEach(async () => {
+  await Promise.all(
+    targetDirectories
+      .splice(0)
+      .map((directory) => rm(directory, { recursive: true, force: true })),
+  );
+});
 /** A FAT container whose arm64 row matches the canned lipo fixture. */
 const parenthesizedFatTarget = () => {
   const bytes = Buffer.alloc(40_960);
@@ -38,7 +46,8 @@ const parenthesizedFatTarget = () => {
   return bytes;
 };
 const parenthesizedTarget = async () => {
-  const directory = await createTestTempDirectory("rea-macho-target-");
+  const directory = await mkdtemp(join(tmpdir(), "rea-macho-target-"));
+  targetDirectories.push(directory);
   const path = join(directory, "app(foo)");
   await writeFile(path, parenthesizedFatTarget());
   return { directory, target: await nativeMachoTargetForFile(path) };
@@ -94,6 +103,7 @@ describe("private otool operand lifecycle", () => {
     } finally {
       await client.close();
       await rm(path, { recursive: true, force: true });
+      await rm(selected.directory, { recursive: true, force: true });
     }
   });
 
@@ -148,13 +158,7 @@ describe("private otool operand lifecycle", () => {
         exit: { code: 1, signal: null },
       });
       expect(vtool?.command.at(-1)).toBe(alias);
-      expect(report.limitations).toEqual(
-        expect.arrayContaining([
-          expect.stringMatching(
-            /vtool.*universal container.*build metadata.*binary load commands/iu,
-          ),
-        ]),
-      );
+      expect(report.limitations).toContain(VTOOL_CONTAINER_REFUSAL_LIMITATION);
       expect(
         report.provenance.find((entry) => entry.tool === "lipo"),
       ).toMatchObject({ exit: { code: 0, signal: null } });
@@ -162,6 +166,7 @@ describe("private otool operand lifecycle", () => {
     } finally {
       await client.close();
       await rm(path, { recursive: true, force: true });
+      await rm(selected.directory, { recursive: true, force: true });
     }
   });
 });

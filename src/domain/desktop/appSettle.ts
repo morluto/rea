@@ -1,4 +1,4 @@
-import { sha256Hex } from "../../kernel/sha256Hex.js";
+import { createHash } from "node:crypto";
 
 /** How an app's data/get is read until its files settle; the exported verifier renders the same values. */
 export interface SettleTiming {
@@ -51,7 +51,9 @@ export const appFileDigests = (parts: readonly unknown[]): string =>
         return [
           [
             textField(metadata?.[DATA_OBJECTS], "path") ?? `#${String(index)}`,
-            sha256Hex(content ?? ""),
+            createHash("sha256")
+              .update(content ?? "")
+              .digest("hex"),
           ],
         ];
       })

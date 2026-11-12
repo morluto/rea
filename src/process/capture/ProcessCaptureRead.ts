@@ -3,7 +3,7 @@ import type { FileHandle } from "node:fs/promises";
 import {
   AnalysisCleanupLease,
   AnalysisCleanupLeaseGroup,
-} from "../../resources/index.js";
+} from "../../artifacts/AnalysisCleanupLease.js";
 import {
   ProcessCaptureError,
   describeProcessCaptureExecutionFailure,

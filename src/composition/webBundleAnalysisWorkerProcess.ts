@@ -1,10 +1,17 @@
 import { analyzeCapturedWebScript } from "../domain/webBundleAnalyzer.js";
-import { serveWebBundleAnalysisWorker } from "../browser/WebBundleAnalysisWorkerServer.js";
-import { errorMessage } from "../kernel/errorMessage.js";
+import {
+  serveWebBundleAnalysisWorker,
+  type WebBundleScriptAnalyzer,
+} from "../browser/WebBundleAnalysisWorkerServer.js";
+
+const analyze: WebBundleScriptAnalyzer = (script, precision) =>
+  analyzeCapturedWebScript(script, precision);
 
 try {
-  await serveWebBundleAnalysisWorker(analyzeCapturedWebScript);
+  await serveWebBundleAnalysisWorker(analyze);
 } catch (cause: unknown) {
-  process.stderr.write(`${errorMessage(cause)}\n`);
+  process.stderr.write(
+    `${cause instanceof Error ? cause.message : String(cause)}\n`,
+  );
   process.exitCode = 1;
 }

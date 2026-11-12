@@ -1,13 +1,10 @@
 #!/usr/bin/env node
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { readFile, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
-import {
-  VerifierFixture,
-  withVerifierFixture,
-} from "../../lib/verifier-fixture.mjs";
-import { requireLaneToolchain } from "../../../tests/conformance/ghidra/fixture-toolchain.mjs";
+import { withVerifierWorkspace } from "../../lib/verifier-workspace.mjs";
 import {
   assertAgrees,
   buildElf,
@@ -28,12 +25,7 @@ import {
   readOtadata,
 } from "./esp-flash-tools.mjs";
 
-// Refuse a host without the RISC-V toolchain before allocating anything.
-await requireLaneToolchain("esp");
-// The verifier's commands may use files under the workspace until they close.
-const fixture = await VerifierFixture.open({ prefix: "rea-esp-flash-proof-" });
-fixture.releaseAfter(() => commands.close());
-const workspace = fixture.path;
+let workspace;
 const path = (name) => join(workspace, name);
 const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
 
@@ -403,6 +395,7 @@ const damaged = async (report) => {
 const verify = async () => {
   const tools = await checkTools("verify:esp-flash");
   const espIdf = await checkEspIdf();
+  workspace = await mkdtemp(join(tmpdir(), "rea-esp-flash-proof-"));
   const report = {
     esptool: tools.esptoolVersion,
     esp_idf: espIdf,
@@ -418,4 +411,4 @@ const verify = async () => {
   console.log(JSON.stringify(report, null, 2));
 };
 
-await withVerifierFixture(fixture, verify);
+await withVerifierWorkspace(verify, commands, () => workspace);

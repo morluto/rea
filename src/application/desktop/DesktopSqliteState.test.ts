@@ -1,8 +1,10 @@
-import { unknownTarget } from "../../domain/targetIdentity.js";
 import { describe, expect, it } from "vitest";
 
 import type { AnalysisError } from "../../domain/analysisErrorBase.js";
-import { AnalysisCancelledError } from "../../domain/analysisErrorCore.js";
+import {
+  AnalysisCancelledError,
+  AnalysisOutputError,
+} from "../../domain/analysisErrorCore.js";
 import { createEvidence } from "../../domain/evidence.js";
 import { err, ok } from "../../domain/result.js";
 import type { SqliteDatabase } from "../../domain/sqlite/sqliteDatabase.js";
@@ -33,22 +35,16 @@ const table = (name: string) => ({
   ],
 });
 
-type Rows = NonNullable<SqliteDatabase["rows"]>["values"];
-
-const report = (
-  selected: string | undefined,
-  values: Rows,
-  tables: string[],
-): SqliteDatabase => ({
+/** A SQLite report with two tables, and one row of the selected table. */
+const report = (selected: string | undefined): SqliteDatabase => ({
   artifact: { path: "/staged/state.db", sha256: "a".repeat(64), bytes: 4096 },
   wal: null,
   engine: { name: "SQLite", version: "3.50.2" },
-  worker_timeout_ms: 30_000,
   database_encoding: "UTF-8",
   schema: {
     scope: "database",
     completeness: "complete",
-    tables: tables.map(table),
+    tables: [table("notes"), table("broken")],
     indexes: [],
     views: [],
     triggers: [],
@@ -59,9 +55,9 @@ const report = (
       : {
           table: selected,
           columns: ["id"],
-          values,
+          values: [[{ type: "integer", value: "1" }]],
           row_limit: 500,
-          returned_rows: values.length,
+          returned_rows: 1,
           truncated: false,
           order: "unspecified",
           row_offset: 0,
@@ -70,22 +66,20 @@ const report = (
   limitations: [],
 });
 
-const service = (values: Rows, failure?: AnalysisError) => ({
+/** A SQLite service whose table reads fail where `failure` says so. */
+const service = (failure: (table: string) => AnalysisError | undefined) => ({
   inspect: async (input: unknown) => {
     const selected = (input as { readonly table?: string }).table;
-    if (selected === "broken" && failure !== undefined) return err(failure);
+    const refused = selected === undefined ? undefined : failure(selected);
+    if (refused !== undefined) return err(refused);
     return ok(
       createEvidence(
-        unknownTarget("not-observed"),
+        undefined,
         { id: "sqlite", name: "SQLite", version: "1" },
         {
           operation: OPERATION,
           parameters: {},
-          result: report(
-            selected,
-            values,
-            failure === undefined ? ["notes"] : ["notes", "broken"],
-          ),
+          result: report(selected),
           confidence: "observed",
         },
       ),
@@ -95,24 +89,46 @@ const service = (values: Rows, failure?: AnalysisError) => ({
 
 describe("readSqliteStateView", () => {
   it("distinguishes special REAL values from text when comparing captured rows", async () => {
-    const values = ["Infinity", "-Infinity", "-0"] as const;
-    const real = await readSqliteStateView(
-      service(values.map((value) => [{ type: "real", value }])),
-      "/staged/state.db",
-    );
-    const text = await readSqliteStateView(
-      service(
-        values.map((value) => [
-          {
-            type: "text",
-            value,
-            bytes_hex: Buffer.from(value).toString("hex"),
-            encoding: "UTF-8",
+    const read = async (type: "real" | "text") =>
+      readSqliteStateView(
+        {
+          inspect: async (input: unknown) => {
+            const selected = (input as { table?: string }).table;
+            const result: SqliteDatabase = report(selected);
+            result.schema.tables = [table("notes")];
+            if (result.rows !== null) {
+              result.rows.values = (
+                ["Infinity", "-Infinity", "-0"] as const
+              ).map((value) => [
+                type === "real"
+                  ? { type: "real", value }
+                  : {
+                      type: "text",
+                      value,
+                      bytes_hex: Buffer.from(value).toString("hex"),
+                      encoding: "UTF-8",
+                    },
+              ]);
+              result.rows.returned_rows = 3;
+            }
+            return ok(
+              createEvidence(
+                undefined,
+                { id: "sqlite", name: "SQLite", version: "1" },
+                {
+                  operation: OPERATION,
+                  parameters: {},
+                  result,
+                  confidence: "observed",
+                },
+              ),
+            );
           },
-        ]),
-      ),
-      "/staged/state.db",
-    );
+        },
+        "/staged/state.db",
+      );
+    const real = await read("real");
+    const text = await read("text");
     expect(real).toMatchObject({
       ok: true,
       view: {
@@ -145,6 +161,28 @@ describe("readSqliteStateView", () => {
     });
   });
 
+  it("keeps the tables that read and records the error of one that did not", async () => {
+    const read = await readSqliteStateView(
+      service((name) =>
+        name === "broken"
+          ? new AnalysisOutputError(OPERATION, "table unreadable")
+          : undefined,
+      ),
+      "/staged/state.db",
+    );
+
+    expect(read).toMatchObject({
+      ok: true,
+      view: {
+        tables: {
+          notes: { primary_key: ["id"], rows: [[1]], truncated: false },
+          broken: { error: expect.stringContaining("table unreadable") },
+        },
+        tables_truncated: false,
+      },
+    });
+  });
+
   it("propagates cancellation from a table read", async () => {
     const cancelled = new AnalysisCancelledError(OPERATION, {
       cause: "stopped",
@@ -152,7 +190,7 @@ describe("readSqliteStateView", () => {
 
     await expect(
       readSqliteStateView(
-        service([[{ type: "integer", value: "1" }]], cancelled),
+        service((name) => (name === "broken" ? cancelled : undefined)),
         "/staged/state.db",
       ),
     ).rejects.toBe(cancelled);

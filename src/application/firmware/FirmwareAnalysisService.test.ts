@@ -2,7 +2,7 @@ import { expect, it, vi } from "vitest";
 import { ZodError } from "zod";
 
 import { FirmwareAnalysisService } from "./FirmwareAnalysisService.js";
-import { createAnalysisExecution } from "../../ports/AnalysisProvider.js";
+import { createAnalysisExecution } from "../AnalysisProvider.js";
 import {
   firmwareResultSchemas,
   type FirmwareOperation,
@@ -30,7 +30,7 @@ const fixture = (
     source_revision: null,
     worker_count: 1,
   };
-  const facts =
+  const normalized = firmwareResultSchemas[operation].parse(
     operation === "inspect_firmware_regions"
       ? { engine, input_size: 1, regions: [], coverage: "signature_scan" }
       : {
@@ -47,14 +47,12 @@ const fixture = (
           extraction_gaps: [],
           extraction_continuations: [],
           published_bytes: 0,
-        };
+        },
+  );
   const execution = createAnalysisExecution(
     budget === null
-      ? facts
-      : firmwareResultSchemas[operation].parse({
-          ...facts,
-          analysis_timeout_ms: budget,
-        }),
+      ? normalized
+      : { ...normalized, analysis_timeout_ms: budget },
     { id: "fixture", name: "Fixture firmware", version: "1" },
     {
       subject: {
@@ -119,7 +117,6 @@ it.each(["inspect_firmware_regions", "extract_firmware"] as const)(
     const coverage = {
       status: "unknown",
       reason: "No call graph examined",
-      limited_directions: ["callers", "callees"] as ["callers", "callees"],
     } as const;
     const observation = {
       ...execution,
@@ -227,10 +224,10 @@ for (const operation of [
     },
   );
 
-  it(`refuses a ${operation} result without its analysis budget`, () => {
+  it(`keeps historical ${operation} budget omissions unknown`, () => {
     const { execution } = fixture(operation, null);
     expect(
-      firmwareResultSchemas[operation].safeParse(execution.result).success,
-    ).toBe(false);
+      firmwareResultSchemas[operation].parse(execution.result),
+    ).not.toHaveProperty("analysis_timeout_ms");
   });
 }

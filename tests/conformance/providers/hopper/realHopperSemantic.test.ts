@@ -85,11 +85,7 @@ describe("Hopper verifier fixture receipt", () => {
               .concat("identity")
               .map((dimension) => ({
                 dimension,
-                // Unknown caller/callee coverage leaves calls unknown too.
-                status:
-                  dimension === "references" || dimension === "calls"
-                    ? "unknown"
-                    : "unchanged",
+                status: dimension === "references" ? "unknown" : "unchanged",
               })),
           };
         const dossier = [...dossiers.values()].find(
@@ -100,12 +96,7 @@ describe("Hopper verifier fixture receipt", () => {
           return {
             normalized_result: dossier,
             structuredContent: {
-              // The coverage the Hopper provider declares for analyze_function.
-              relationship_coverage: {
-                status: "unknown",
-                limited_directions: ["callers", "callees"],
-                reason: "Hopper caller and callee completeness is unknown.",
-              },
+              relationship_coverage: { status: "complete" },
             },
           };
         if (request.name === "procedure_references")

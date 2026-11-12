@@ -1,7 +1,6 @@
-import { decodeStrictUtf8 } from "../../domain/strictUtf8.js";
 import { getHeapStatistics } from "node:v8";
 import { version } from "graphql";
-import type { ArtifactResourceScope } from "../../resources/index.js";
+import type { ArtifactResourceScope } from "../../artifacts/ArtifactResourceScope.js";
 import {
   primaryAnalysisError,
   type AnalysisError,
@@ -81,14 +80,15 @@ const decode = (
           available_heap_bytes: available,
         },
         {
-          measuredExhaustion: true,
           remediationAction:
             "Select a smaller complete document or free parser memory; reply paging does not reduce parsing work.",
         },
       ),
     );
   try {
-    return ok(decodeStrictUtf8(bytes, "preserve"));
+    return ok(
+      new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes),
+    );
   } catch (cause) {
     if (!(cause instanceof TypeError)) throw cause;
     return err(

@@ -1,11 +1,110 @@
 import { expect, it } from "vitest";
 import type { WebBundleAnalysis } from "../webBundleAnalysis.js";
-import { sampleWebBundleAnalysis } from "../../../tests/fixtures/webBundleAnalysis.js";
 import { AnalysisInputError } from "../analysisErrorCore.js";
 import { projectAnalysisError } from "../analysisErrorProjection.js";
-import { projectAnalysisView } from "./analysisView.js";
-import type { AnalysisViewParent } from "./analysisViewParent.js";
-import { analysisViewRequestSchema } from "./analysisViewRequest.js";
+import {
+  analysisViewRequestSchema,
+  projectAnalysisView,
+  type AnalysisViewParent,
+} from "./analysisView.js";
+
+const sampleAnalysis = (): WebBundleAnalysis => ({
+  capture: {
+    target_url: "https://example.test/app",
+    target_origin: "https://example.test",
+    scripts_observed: 3,
+    scripts_analyzed: 2,
+    source_artifacts: [],
+  },
+  observations: {
+    chunks: {
+      nodes: [
+        {
+          script_key: "app.js",
+          url: "https://example.test/app.js",
+          artifact_sha256: "a".repeat(64),
+          bytes: 1200,
+        },
+        {
+          script_key: "vendor.js",
+          url: "https://example.test/vendor.js",
+          artifact_sha256: "b".repeat(64),
+          bytes: 4500,
+        },
+      ],
+      edges: [],
+    },
+    routes: [],
+    endpoints: [
+      {
+        value: "/api/users",
+        mechanism: "call:fetch",
+        location: { script_key: "app.js", line: 10, column: 2 },
+      },
+      {
+        value: "/api/users",
+        mechanism: "call:fetch",
+        location: { script_key: "vendor.js", line: 42, column: 8 },
+      },
+      {
+        value: "/api/orders",
+        mechanism: "call:sendBeacon",
+        location: { script_key: "app.js", line: 85, column: 4 },
+      },
+    ],
+    webmcp_declarations: [],
+    source_maps: {
+      status: "not_requested",
+      requested: 0,
+      processed: 0,
+      items: [],
+    },
+  },
+  inferences: [
+    {
+      kind: "endpoint_candidate",
+      value: "/api/dynamic-user",
+      confidence: "low",
+      basis: [
+        {
+          script_key: "app.js",
+          artifact_sha256: "a".repeat(64),
+          line: 25,
+          column: 4,
+          detector: "call:client.get:unverified-network-receiver",
+        },
+      ],
+    },
+    {
+      kind: "vendor_fingerprint",
+      value: "React",
+      confidence: "high",
+      basis: [
+        {
+          script_key: "vendor.js",
+          artifact_sha256: "b".repeat(64),
+          line: 1,
+          column: 0,
+          detector: "vendor:react",
+        },
+      ],
+    },
+  ],
+  unknowns: [
+    {
+      dimension: "network",
+      reason: "Unverified client receiver",
+      affected_script_keys: ["app.js"],
+    },
+  ],
+  completeness: {
+    status: "partial",
+    parsed_scripts: 2,
+    parse_failures: 1,
+    visited_ast_nodes: 150,
+  },
+  limitations: ["Script evaluation was omitted"],
+});
 
 const makeParent = (
   overrides?: Partial<WebBundleAnalysis>,
@@ -15,7 +114,7 @@ const makeParent = (
   operation: "analyze_web_bundle",
   limitations: ["Parent run was bounded"],
   normalizedResult: {
-    ...sampleWebBundleAnalysis(),
+    ...sampleAnalysis(),
     ...overrides,
   },
 });
@@ -32,11 +131,12 @@ const query = (
   return result.value;
 };
 
-it.each([null, "https://example.test"])(
-  "projects the recorded target origin: %s",
+it.each([undefined, null, "https://example.test"])(
+  "preserves historical omitted and explicit target origins: %s",
   (origin) => {
-    const report = sampleWebBundleAnalysis();
-    report.capture.target_origin = origin;
+    const report = sampleAnalysis();
+    if (origin === undefined) delete report.capture.target_origin;
+    else report.capture.target_origin = origin;
     const parent = makeParent(report);
     for (const selection of [
       { kind: "summary" },
@@ -44,23 +144,20 @@ it.each([null, "https://example.test"])(
       { kind: "web-bundle", collection: "endpoints", fields: ["value"] },
     ]) {
       const view = query(parent, selection);
-      expect(view).toHaveProperty("target_origin", origin);
+      if (origin === undefined)
+        expect(view).not.toHaveProperty("target_origin");
+      else expect(view).toHaveProperty("target_origin", origin);
       if (
         view.kind === "summary" ||
         (view.kind === "web-bundle" && view.summary !== null)
-      )
-        expect(view.summary).toHaveProperty("target_origin", origin);
+      ) {
+        if (origin === undefined)
+          expect(view.summary).not.toHaveProperty("target_origin");
+        else expect(view.summary).toHaveProperty("target_origin", origin);
+      }
     }
   },
 );
-
-it("refuses a web-bundle report without its target origin", () => {
-  const report = sampleWebBundleAnalysis();
-  Reflect.deleteProperty(report.capture, "target_origin");
-  expect(() =>
-    query(makeParent(report), { kind: "web-bundle", collection: "summary" }),
-  ).toThrow(AnalysisInputError);
-});
 
 it("counts the distinct full parent/report limitation union before bounding", () => {
   const base = makeParent({
@@ -84,35 +181,6 @@ it("counts the distinct full parent/report limitation union before bounding", ()
     expect(view.limitations).toContainEqual(
       expect.stringContaining("additional limitations omitted"),
     );
-  }
-});
-
-it("bounds repeated call sites of a source unknown in every view while the parent keeps them all", () => {
-  const callSites = Array.from({ length: 12_000 }, (_, index) => ({
-    mechanism: "call:fetch",
-    location: { script_key: "app.js", line: index + 1, column: 0 },
-  }));
-  const unknown = {
-    dimension: "endpoints",
-    reason: "A browser request's URL argument is not a string literal.",
-    affected_script_keys: ["app.js"],
-    call_sites: callSites,
-  };
-  const parent = makeParent({ unknowns: [unknown] });
-  for (const selection of [
-    { kind: "summary" },
-    { kind: "web-bundle", collection: "endpoints", fields: ["value"] },
-  ]) {
-    const view = query(parent, selection);
-    const [projected] = (
-      view as {
-        source_unknowns: (typeof unknown & {
-          call_sites_omitted?: number;
-        })[];
-      }
-    ).source_unknowns;
-    expect(projected?.call_sites).toEqual(callSites.slice(0, 20));
-    expect(projected?.call_sites_omitted).toBe(callSites.length - 20);
   }
 });
 
@@ -179,7 +247,7 @@ it("pages endpoints and concatenated pages match original records exactly, prese
   });
 
   const concatenated = [...page1.items, ...page2.items];
-  const original = sampleWebBundleAnalysis().observations.endpoints;
+  const original = sampleAnalysis().observations.endpoints;
   expect(concatenated).toEqual(
     original.map((row, source_index) => ({ source_index, ...row })),
   );
@@ -221,99 +289,6 @@ it("filters endpoints by values, script_keys, mechanisms, and field projections"
     throw new Error("Expected endpoint row with location");
   }
   expect(item.location).toMatchObject({ script_key: "vendor.js" });
-});
-
-it("returns merged endpoint occurrences and script_keys on an unfiltered page", () => {
-  const parent = makeParent({
-    observations: {
-      ...sampleWebBundleAnalysis().observations,
-      endpoints: [
-        {
-          value: "/api/shared",
-          mechanism: "call:fetch",
-          location: { script_key: "app.js", line: 10, column: 2 },
-          occurrences: 2,
-          script_keys: ["app.js", "vendor.js"],
-        },
-        {
-          value: "/api/orders",
-          mechanism: "call:sendBeacon",
-          location: { script_key: "app.js", line: 85, column: 4 },
-        },
-      ],
-    },
-  });
-
-  const page = query(parent, {
-    kind: "web-bundle",
-    collection: "endpoints",
-  });
-  if (page.kind !== "web-bundle") throw new Error("Expected web-bundle page");
-  expect(page.items).toEqual([
-    {
-      source_index: 0,
-      value: "/api/shared",
-      mechanism: "call:fetch",
-      location: { script_key: "app.js", line: 10, column: 2 },
-      occurrences: 2,
-      script_keys: ["app.js", "vendor.js"],
-    },
-    {
-      source_index: 1,
-      value: "/api/orders",
-      mechanism: "call:sendBeacon",
-      location: { script_key: "app.js", line: 85, column: 4 },
-    },
-  ]);
-});
-
-it("matches a merged endpoint by any retained script key", () => {
-  const parent = makeParent({
-    observations: {
-      ...sampleWebBundleAnalysis().observations,
-      endpoints: [
-        {
-          value: "/api/shared",
-          mechanism: "call:fetch",
-          location: { script_key: "app.js", line: 10, column: 2 },
-          occurrences: 2,
-          script_keys: ["app.js", "vendor.js"],
-        },
-        {
-          value: "/api/orders",
-          mechanism: "call:sendBeacon",
-          location: { script_key: "vendor.js", line: 85, column: 4 },
-        },
-      ],
-    },
-  });
-
-  const bySecondScript = query(parent, {
-    kind: "web-bundle",
-    collection: "endpoints",
-    script_keys: ["vendor.js"],
-    fields: ["value"],
-  });
-  if (bySecondScript.kind !== "web-bundle")
-    throw new Error("Expected web-bundle page");
-  expect(bySecondScript.items).toEqual([
-    { source_index: 0, value: "/api/shared" },
-    { source_index: 1, value: "/api/orders" },
-  ]);
-
-  // The merged row also matches its first script; the unmerged row matches
-  // by its location script key.
-  const byFirstScript = query(parent, {
-    kind: "web-bundle",
-    collection: "endpoints",
-    script_keys: ["app.js"],
-    fields: ["value"],
-  });
-  if (byFirstScript.kind !== "web-bundle")
-    throw new Error("Expected web-bundle page");
-  expect(byFirstScript.items).toEqual([
-    { source_index: 0, value: "/api/shared" },
-  ]);
 });
 
 it("pages inference records and filters by kind (endpoint_candidate)", () => {
@@ -424,7 +399,7 @@ it("returns typed AnalysisResourceConstraintError when a single record exceeds 1
   };
   const parent = makeParent({
     observations: {
-      ...sampleWebBundleAnalysis().observations,
+      ...sampleAnalysis().observations,
       endpoints: [hugeEndpoint],
     },
   });
@@ -455,7 +430,7 @@ it.each([undefined, ["call:fetch"]])(
     });
     const parent = makeParent({
       observations: {
-        ...sampleWebBundleAnalysis().observations,
+        ...sampleAnalysis().observations,
         endpoints: [
           largeRecord(1),
           largeRecord(2),
@@ -505,7 +480,7 @@ it("rejects non-web-bundle parent operation with invalid_value", () => {
     evidenceId: `ev_${"d".repeat(64)}`,
     operation: "analyze_javascript_application",
     limitations: [],
-    normalizedResult: sampleWebBundleAnalysis(),
+    normalizedResult: sampleAnalysis(),
   };
 
   const result = projectAnalysisView(
@@ -525,7 +500,7 @@ it("rejects non-web-bundle parent operation with invalid_value", () => {
 });
 
 it("continues filtered pages by matching ordinal while preserving original indices", () => {
-  const report = sampleWebBundleAnalysis();
+  const report = sampleAnalysis();
   const row = report.observations.endpoints[0]!;
   const endpoints = [
     { ...row, mechanism: "call:sendBeacon" },

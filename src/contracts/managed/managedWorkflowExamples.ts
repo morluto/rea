@@ -1,4 +1,3 @@
-import { unknownTarget } from "../../domain/targetIdentity.js";
 import { createEvidence } from "../../domain/evidence.js";
 import type {
   ManagedMemberInspection,
@@ -65,17 +64,13 @@ const emptyManagedMembers = (
 });
 
 const evidence = (result: ManagedMemberInspection) =>
-  createEvidence(
-    unknownTarget("not-observed"),
-    MANAGED_STATIC_EXAMPLE_PROVIDER,
-    {
-      operation: "inspect_managed_members",
-      parameters: {},
-      result,
-      rawResult: null,
-      limitations: result.limitations,
-    },
-  );
+  createEvidence(undefined, MANAGED_STATIC_EXAMPLE_PROVIDER, {
+    operation: "inspect_managed_members",
+    parameters: {},
+    result,
+    rawResult: null,
+    limitations: result.limitations,
+  });
 
 const runtimeMembers = (): ManagedMemberInspection => {
   const result = emptyManagedMembers(
@@ -84,7 +79,6 @@ const runtimeMembers = (): ManagedMemberInspection => {
   );
   return {
     ...result,
-    signature_resolution: "type-names-v2",
     method_rows: { offset: 0, count: 1, total: 1 },
     methods: [
       {
@@ -227,17 +221,13 @@ const boundaryEvidence = () => {
     coverage: { state: "complete", issues: [] },
     limitations: [],
   };
-  return createEvidence(
-    unknownTarget("not-observed"),
-    MANAGED_STATIC_EXAMPLE_PROVIDER,
-    {
-      operation: "inspect_managed_native_boundaries",
-      parameters: {},
-      result,
-      rawResult: null,
-      limitations: result.limitations,
-    },
-  );
+  return createEvidence(undefined, MANAGED_STATIC_EXAMPLE_PROVIDER, {
+    operation: "inspect_managed_native_boundaries",
+    parameters: {},
+    result,
+    rawResult: null,
+    limitations: result.limitations,
+  });
 };
 
 const nativeExportEvidence = () => {

@@ -1,12 +1,5 @@
-import { createRequire } from "node:module";
 import { valid } from "semver";
 import { z } from "zod";
-import {
-  githubReleaseReference,
-  plainReleaseNumbers,
-  releaseBullets,
-  releaseSection,
-} from "./release-markdown.mjs";
 
 const sha = z.string().regex(/^[a-f0-9]{40}$/u);
 const actor = z.object({
@@ -183,44 +176,47 @@ export function contributionSummary(raw) {
   return `Full contribution record: [${inventory.commits.length} commits and ${inventory.pullRequests.length} merged PR${inventory.pullRequests.length === 1 ? "" : "s"}](https://github.com/${inventory.repository}/blob/rea-agents-${inventory.version}/docs/releases/${inventory.version}.contributions.json).\n`;
 }
 
-function readReleaseSection(text, version) {
-  const section = releaseSection(text, version);
-  if (section === undefined)
+export function selectedReleaseNotes(text, version) {
+  const headings = [...text.matchAll(/^## \[([^\]]+)\].*$/gmu)];
+  if (headings[0]?.[1] !== version)
     throw new Error(`Notes must start with release [${version}]`);
-  return section;
+  return text
+    .slice(headings[0].index, headings[1]?.index ?? text.length)
+    .trim();
 }
 
-function bulletCredits(parts, repository) {
-  const references = new Set();
-  const links = [];
-  let prose = "";
-  let localProse = "";
-  for (const { text, href } of parts) {
-    prose += text;
-    if (href) links.push(href);
-    const reference = githubReleaseReference(href);
-    if (reference?.number !== undefined) {
-      if (reference.repository === repository.toLowerCase())
-        references.add(reference.number);
-      localProse += " ";
-    } else {
-      localProse += text;
+// Notes have one Markdown list item per line; fenced examples are never credit sources.
+function proseBullets(text) {
+  let fence;
+  return text.split("\n").filter((line) => {
+    const marker = /^\s*(`{3,}|~{3,})/u.exec(line)?.[1];
+    if (marker) {
+      if (!fence) fence = marker;
+      else if (marker[0] === fence[0] && marker.length >= fence.length)
+        fence = undefined;
+      return false;
     }
-  }
-  for (const number of plainReleaseNumbers(localProse)) references.add(number);
-  const start = prose.indexOf("Thanks ");
-  const thanked = new Set(
-    Array.from(
-      prose
-        .slice(start < 0 ? prose.length : start)
-        .matchAll(/@([A-Za-z0-9-]+(?:\[bot\])?)/gu),
-      (match) => match[1].toLowerCase(),
-    ),
-  );
-  return { references, links, prose, thanked };
+    return !fence && /^[-*] /u.test(line);
+  });
 }
 
-function requiredCredits(inventory, { references, links, prose }) {
+function bulletPrs(bullet, repository) {
+  // Resolve explicit links first so cross-repository numbers cannot acquire local credit.
+  const local = [];
+  const withoutLinks = bullet.replace(
+    /\[([^\]]*)\]\(https:\/\/github\.com\/([^/]+\/[^/]+)\/(?:pull|issues)\/(\d+)\)/gu,
+    (_match, _label, repo, number) => {
+      if (repo.toLowerCase() === repository.toLowerCase())
+        local.push(Number(number));
+      return "";
+    },
+  );
+  for (const match of withoutLinks.matchAll(/(?<![\w/])#(\d+)\b/gu))
+    local.push(Number(match[1]));
+  return new Set(local);
+}
+
+function requiredCredits(inventory, bullet, references) {
   const required = [];
   for (const pr of inventory.pullRequests.filter((item) =>
     references.has(item.number),
@@ -233,7 +229,7 @@ function requiredCredits(inventory, { references, links, prose }) {
       (issue.repository.nameWithOwner.toLowerCase() ===
         inventory.repository.toLowerCase() &&
         references.has(issue.number)) ||
-      links.includes(issue.url);
+      bullet.includes(`](${issue.url})`);
     const handle = human(issue.author);
     if (mentioned && handle)
       required.push({
@@ -241,11 +237,9 @@ function requiredCredits(inventory, { references, links, prose }) {
         context: `issue ${issue.repository.nameWithOwner}#${issue.number}`,
       });
   }
-  for (const match of [prose, ...links]
-    .join(" ")
-    .matchAll(
-      /https:\/\/github\.com\/([^/]+\/[^/]+)\/commit\/([a-f0-9]{7,40})\b/gu,
-    )) {
+  for (const match of bullet.matchAll(
+    /https:\/\/github\.com\/([^/]+\/[^/]+)\/commit\/([a-f0-9]{7,40})\b/gu,
+  )) {
     if (match[1].toLowerCase() !== inventory.repository.toLowerCase()) continue;
     const matches = inventory.commits.filter((item) =>
       item.sha.startsWith(match[2]),
@@ -262,7 +256,7 @@ function requiredCredits(inventory, { references, links, prose }) {
   return required;
 }
 
-function verifyEditorialCredits(inventory, bullets) {
+function verifyEditorialCredits(inventory, prose) {
   const known = new Set(inventory.pullRequests.map((pr) => pr.number));
   const issues = new Set(
     inventory.pullRequests.flatMap((pr) =>
@@ -286,13 +280,24 @@ function verifyEditorialCredits(inventory, bullets) {
   const errors = [];
   const requiredByContext = new Map();
   const thankedByContext = new Map();
-  for (const parts of bullets) {
-    const bullet = bulletCredits(parts, inventory.repository);
-    const { references, thanked } = bullet;
+  for (const bullet of proseBullets(prose)) {
+    const references = bulletPrs(bullet, inventory.repository);
+    const start = bullet.indexOf("Thanks ");
+    const thanked = new Set(
+      [
+        ...bullet
+          .slice(start < 0 ? bullet.length : start)
+          .matchAll(/@([A-Za-z0-9-]+(?:\[bot\])?)/gu),
+      ].map((match) => match[1].toLowerCase()),
+    );
     for (const number of references)
       if (!known.has(number) && !issues.has(number))
         errors.push(`Unknown release reference #${number}`);
-    for (const { handle, context } of requiredCredits(inventory, bullet)) {
+    for (const { handle, context } of requiredCredits(
+      inventory,
+      bullet,
+      references,
+    )) {
       const required = requiredByContext.get(context) ?? new Set();
       required.add(handle);
       requiredByContext.set(context, required);
@@ -311,29 +316,9 @@ function verifyEditorialCredits(inventory, bullets) {
   return errors;
 }
 
-function editorialReleaseBlocks(notes, blocks, inventory) {
-  const record = contributionRecord(inventory).trim();
-  const summary = contributionSummary(inventory).trim();
-  const summaryOffset = notes.length - summary.length;
-  const expected = notes.endsWith(summary) ? summary : record;
-  const contributionStart =
-    expected === summary
-      ? blocks.find(({ offset }) => offset === summaryOffset)
-      : blocks.find(
-          ({ heading }) => heading === "### Complete contribution record",
-        );
-  const start = contributionStart?.offset;
-  if (start === undefined || notes.slice(start).trim() !== expected)
-    throw new Error(
-      "Contribution record differs from inventory; regenerate it with release-notes record",
-    );
-  return blocks.filter(({ offset }) => offset < start);
-}
-
 export function verifyReleaseNotes(raw, text, body) {
   const inventory = releaseInventorySchema.parse(raw);
-  const { source, blocks } = readReleaseSection(text, inventory.version);
-  const notes = source.trim();
+  const notes = selectedReleaseNotes(text, inventory.version);
   // Release Please's inline issue/PR body limit (pull-request-overflow-handler).
   if (notes.length > 65_536 || (body !== undefined && body.length > 65_536))
     throw new Error(
@@ -343,47 +328,46 @@ export function verifyReleaseNotes(raw, text, body) {
     throw new Error(
       "Release notes exceed GitHub's body budget; shorten prose without dropping credit",
     );
-  const editorial = editorialReleaseBlocks(notes, blocks, inventory);
-  const errors = verifyEditorialCredits(inventory, releaseBullets(editorial));
+  const record = contributionRecord(inventory).trim();
+  const summary = contributionSummary(inventory).trim();
+  const start = notes.endsWith(summary)
+    ? notes.length - summary.length
+    : notes.indexOf("### Complete contribution record");
+  if (
+    start < 0 ||
+    (notes.slice(start).trim() !== record &&
+      notes.slice(start).trim() !== summary)
+  )
+    throw new Error(
+      "Contribution record differs from inventory; regenerate it with release-notes record",
+    );
+  const prose = notes.slice(0, start);
+  const errors = verifyEditorialCredits(inventory, prose);
   for (const heading of ["Highlights", "Changes", "Fixes"])
-    if (!editorial.some((block) => block.heading === `### ${heading}`))
+    if (!prose.includes(`### ${heading}\n`))
       errors.push(`Missing ${heading} section`);
   if (body !== undefined) {
-    // Use the publisher's parser: finding a heading alone does not establish
-    // that Release Please will extract notes from its PR envelope.
-    const { PullRequestBody } = createRequire(import.meta.url)(
-      "release-please/build/src/util/pull-request-body.js",
-    );
-    const releases = PullRequestBody.parse(body)?.releaseData ?? [];
-    if (
-      releases.length !== 1 ||
-      releases[0].version?.toString() !== inventory.version
-    )
-      errors.push(
-        `Release Please cannot extract ${inventory.version} notes from the PR body; keep Author readiness and other metadata outside the notes delimiters`,
-      );
-    else if (releases[0].notes.trim() !== notes)
+    const bodyNotes = selectedReleaseNotes(body, inventory.version)
+      .replace(
+        /\n---\nThis PR was generated with \[Release Please\][\s\S]*$/u,
+        "",
+      )
+      .trim();
+    if (bodyNotes !== notes)
       errors.push("Release PR body differs from CHANGELOG.md");
   }
   if (errors.length) throw new Error(errors.join("\n"));
   return {
-    notes,
-    report: {
-      version: inventory.version,
-      pullRequests: inventory.pullRequests.length,
-      commits: inventory.commits.length,
-      unresolvedAuthors: inventory.commits.flatMap((item) =>
-        item.authors
-          .filter((identity) => identity.user === null)
-          .map((identity) => ({ sha: item.sha, ...identity })),
-      ),
-    },
+    version: inventory.version,
+    pullRequests: inventory.pullRequests.length,
+    commits: inventory.commits.length,
+    unresolvedAuthors: inventory.commits.flatMap((item) =>
+      item.authors
+        .filter((identity) => identity.user === null)
+        .map((identity) => ({ sha: item.sha, ...identity })),
+    ),
   };
 }
-
-const GITHUB_ACTIONS_EXAMPLE = "examples/github-actions/rea-analysis.yml";
-const GITHUB_ACTIONS_EXAMPLE_PIN =
-  /(?<=--save-exact rea-agents@)\S+(?= # x-release-please-version$)/mu;
 
 const VERSION_ONLY_PLUGIN_METADATA = new Set([
   ".claude-plugin/plugin.json",
@@ -424,23 +408,22 @@ function pluginMetadataWithoutVersions(path, text) {
   return JSON.stringify(manifest);
 }
 
-/** Check the release-owned version fields in files that also specify behavior. */
-async function changesOnlyReleaseVersions(run, path, from, to, version) {
+/**
+ * Plugin metadata also carries behavior, so a release may change only
+ * its version, pinned server launch, and exact REA marketplace version. Any other difference, an unreadable
+ * side, or a manifest added by the release counts as a product change.
+ */
+async function changesOnlyPluginVersions(run, path, from, to) {
   try {
-    const before = await run("git", ["show", `${from}:${path}`]);
-    const after = await run("git", ["show", `${to}:${path}`]);
-    if (path === GITHUB_ACTIONS_EXAMPLE) {
-      const pin = GITHUB_ACTIONS_EXAMPLE_PIN.exec(before)?.[0];
-      return (
-        pin !== undefined &&
-        valid(pin) === pin &&
-        pin !== version &&
-        after === before.replace(GITHUB_ACTIONS_EXAMPLE_PIN, version)
-      );
-    }
     return (
-      pluginMetadataWithoutVersions(path, before) ===
-      pluginMetadataWithoutVersions(path, after)
+      pluginMetadataWithoutVersions(
+        path,
+        await run("git", ["show", `${from}:${path}`]),
+      ) ===
+      pluginMetadataWithoutVersions(
+        path,
+        await run("git", ["show", `${to}:${path}`]),
+      )
     );
   } catch {
     return false;
@@ -520,15 +503,8 @@ export async function verifyInventoryHistory(run, raw, source) {
     for (const path of paths) {
       if (allowed.has(path)) continue;
       if (
-        (VERSION_ONLY_PLUGIN_METADATA.has(path) ||
-          path === GITHUB_ACTIONS_EXAMPLE) &&
-        (await changesOnlyReleaseVersions(
-          run,
-          path,
-          inventory.target,
-          resolved,
-          inventory.version,
-        ))
+        VERSION_ONLY_PLUGIN_METADATA.has(path) &&
+        (await changesOnlyPluginVersions(run, path, inventory.target, resolved))
       )
         continue;
       product.push(path);

@@ -5,6 +5,7 @@ import { digestSchema } from "../digests.js";
 import { isImmutableJsonSnapshot } from "../immutableJson.js";
 import { err, ok, type Result } from "../result.js";
 import type { AnalysisError } from "../analysisErrorBase.js";
+import { AnalysisResourceConstraintError } from "../analysisErrorCore.js";
 import type { JsonValue } from "../jsonValue.js";
 import { jsonValueByteLength } from "../jsonValueByteLength.js";
 import {
@@ -21,23 +22,16 @@ import {
 } from "../javascript/javascriptRouteInventory.js";
 import { javaScriptRouteMechanismSchema } from "../javascript/javascriptRouteFacts.js";
 import type { AnalysisViewParent } from "./analysisViewParent.js";
-import { filterSet } from "./selectViewRows.js";
 import { assertOwnedView, type AdmittedView } from "./analysisViewShape.js";
 import {
-  ANALYSIS_VIEW_PAGE_BYTES as PAGE_BYTES,
-  analysisViewPageTooLarge,
+  ANALYSIS_VIEW_PAGE_BUDGET_RECOVERY,
   analysisViewInputError,
 } from "./analysisViewErrors.js";
 import {
-  viewPageBytesWithDigest,
-  WIDEST_VIEW_PAGE_COVERAGE,
-} from "./analysisViewPageBudget.js";
-import {
-  boundedViewLimitations,
+  boundedViewMessages,
   completeWithinViewCoverage,
   pageViewCoverage,
 } from "./analysisViewCoverage.js";
-import { evidenceFileTarget } from "../evidence.js";
 
 const identity = { kind: z.literal("javascript-routes") };
 const paging = {
@@ -129,11 +123,19 @@ export const javaScriptRoutesSummaryDeliveryShape = {
 };
 export const webRoutesSummaryDeliveryShape = {
   detail: z.literal("summary"),
-  // Omitted, the summary view of the retained analysis is returned.
-  view: z
-    .union([javaScriptRoutesViewRequestSchema, webBundleViewRequestSchema])
-    .exactOptional(),
+  view: z.union([
+    javaScriptRoutesViewRequestSchema,
+    webBundleViewRequestSchema,
+  ]),
 };
+export const javaScriptRoutesDeliverySchema = z.discriminatedUnion("detail", [
+  z.strictObject(javaScriptRoutesCompleteDeliveryShape),
+  z.strictObject(javaScriptRoutesSummaryDeliveryShape),
+]);
+export const webRoutesDeliverySchema = z.discriminatedUnion("detail", [
+  z.strictObject(javaScriptRoutesCompleteDeliveryShape),
+  z.strictObject(webRoutesSummaryDeliveryShape),
+]);
 export const javaScriptRouteProvenanceSchema = z.strictObject({
   source_id: javaScriptRouteInventorySourceSchema.shape.id,
   occurrence_id: javaScriptRouteOccurrenceSchema.shape.id.nullable(),
@@ -273,16 +275,16 @@ const read = (parent: AnalysisViewParent): Result<Checked, AnalysisError> => {
 const candidates = <T extends { id: string }>(
   rows: Table<T>,
   selected: readonly string[] | undefined,
-): readonly T[] => {
-  if (selected === undefined) return rows.rows;
-  const entries: { row: T; index: number }[] = [];
-  for (const id of new Set(selected)) {
-    const entry = rows.byId.get(id);
-    if (entry !== undefined) entries.push(entry);
-  }
-  entries.sort((a, b) => a.index - b.index);
-  return entries.map((entry) => entry.row);
-};
+): readonly T[] =>
+  selected === undefined
+    ? rows.rows
+    : [...new Set(selected)]
+        .flatMap((id) => {
+          const entry = rows.byId.get(id);
+          return entry === undefined ? [] : [entry];
+        })
+        .sort((a, b) => a.index - b.index)
+        .map((entry) => entry.row);
 const choose = (
   row: Record<string, JsonValue>,
   fields: readonly string[],
@@ -296,7 +298,13 @@ const matches = (
   values: ReadonlySet<string> | undefined,
   value: string | null,
 ): boolean => values === undefined || (value !== null && values.has(value));
+const selectedSet = (values: readonly string[] | undefined) =>
+  values === undefined ? undefined : new Set(values);
 const ranks = { low: 0, medium: 1, high: 2 };
+const PAGE_BYTES = 1024 * 1024;
+// Sealing appends this field to a nonempty JSON object after projection.
+const DIGEST_BYTES = jsonValueByteLength({ view_digest: "0".repeat(64) }) - 1;
+const PROJECTION_BYTES = PAGE_BYTES - DIGEST_BYTES;
 const appIdentity = z.object({
   input_path: z.string().min(1),
   root_artifact_sha256: digestSchema,
@@ -340,8 +348,8 @@ export const projectJavaScriptRoutesView = (
       path: identity.data.input_path,
       sha256: identity.data.root_artifact_sha256,
     };
-    const subject = evidenceFileTarget(parent);
-    if (subject != null && subject.sha256 !== artifact.sha256)
+    const subject = parent.subject;
+    if (subject != null && subject.digest.sha256 !== artifact.sha256)
       return err(
         inputError(
           "Parent subject does not match its application artifact identity.",
@@ -375,7 +383,11 @@ export const projectJavaScriptRoutesView = (
     source_coverage: { ...inventory.coverage },
     inventory_capacity:
       inventory.capacity === null ? null : { ...inventory.capacity },
-    limitations: boundedViewLimitations(parent, inventory.limitations),
+    limitations: boundedViewMessages(
+      [...parent.limitations, ...inventory.limitations],
+      parent.evidenceId,
+      "limitations",
+    ),
     unknowns: [
       "The complete application route set, reachability and runtime permissions remain unknown.",
       ...(inventory.coverage.candidate_enumeration === "partial"
@@ -386,10 +398,18 @@ export const projectJavaScriptRoutesView = (
     ],
   };
   const tooLarge = (): Result<never, AnalysisError> =>
-    analysisViewPageTooLarge(
-      parent.evidenceId,
-      "The requested route page cannot fit the analysis-view byte budget; select fewer fields or a smaller selection. The complete parent is retained.",
-      { collection: view.collection },
+    err(
+      new AnalysisResourceConstraintError(
+        "inspect_analysis_view",
+        "transport",
+        "The requested route page cannot fit the analysis-view byte budget; select fewer fields or a smaller selection. The complete parent is retained.",
+        {
+          parent_evidence_id: parent.evidenceId,
+          limit_bytes: PAGE_BYTES,
+          collection: view.collection,
+        },
+        ANALYSIS_VIEW_PAGE_BUDGET_RECOVERY,
+      ),
     );
   if (view.collection === "summary") {
     const summary = {
@@ -405,9 +425,12 @@ export const projectJavaScriptRoutesView = (
         },
       },
       byte_limited: false,
-      coverage: completeWithinViewCoverage(inventory.routes.length),
+      coverage: completeWithinViewCoverage(
+        inventory.routes.length,
+        inventory.routes.length,
+      ),
     };
-    return viewPageBytesWithDigest(summary) > PAGE_BYTES
+    return jsonValueByteLength(summary, PROJECTION_BYTES) > PROJECTION_BYTES
       ? tooLarge()
       : ok(summary);
   }
@@ -431,32 +454,38 @@ export const projectJavaScriptRoutesView = (
       sources: readonly string[];
     },
   ) => {
-    const rows = candidates(source, ids),
+    const rows = candidates(source, ids).filter(predicate),
       items: Record<string, JsonValue>[] = [],
       refs = new Map<string, JavaScriptRouteInventorySource>();
     // Count the fixed envelope once. Counter widths and status text reserve the
     // largest representation, so growing a page never rescans earlier sources.
-    let bytes = viewPageBytesWithDigest({
-        ...shared,
-        items: [],
-        sources: [],
-        summary: null,
-        byte_limited: false,
-        coverage: WIDEST_VIEW_PAGE_COVERAGE,
-      }),
+    let bytes =
+        DIGEST_BYTES +
+        jsonValueByteLength(
+          {
+            ...shared,
+            items: [],
+            sources: [],
+            summary: null,
+            byte_limited: false,
+            coverage: {
+              status: "complete-within-view",
+              examined: Number.MAX_SAFE_INTEGER,
+              total: Number.MAX_SAFE_INTEGER,
+              next_offset: Number.MAX_SAFE_INTEGER,
+              exhausted: false,
+            },
+          },
+          PROJECTION_BYTES,
+        ),
       byte_limited = false;
     if (bytes > PAGE_BYTES) return tooLarge();
-    let total = 0;
-    for (const row of rows) {
-      if (!predicate(row)) continue;
-      const matchedIndex = total++;
-      if (
-        matchedIndex < page.offset ||
-        items.length >= page.limit ||
-        byte_limited
-      )
-        continue;
-      const projected = project(row),
+    for (
+      let index = page.offset;
+      index < rows.length && items.length < page.limit;
+      index++
+    ) {
+      const projected = project(rows[index]!),
         additions: JavaScriptRouteInventorySource[] = [];
       let addedBytes =
         jsonValueByteLength(projected.item, PAGE_BYTES - bytes) +
@@ -476,11 +505,11 @@ export const projectJavaScriptRoutesView = (
       if (bytes + addedBytes > PAGE_BYTES) {
         if (items.length === 0) return tooLarge();
         byte_limited = true;
-        continue;
+        break;
       }
       bytes += addedBytes;
       items.push(projected.item);
-      for (const sourceRow of additions) refs.set(sourceRow.id, sourceRow);
+      for (const row of additions) refs.set(row.id, row);
     }
     const result = {
       ...shared,
@@ -488,18 +517,19 @@ export const projectJavaScriptRoutesView = (
       sources: [...refs.values()],
       summary: null,
       byte_limited,
-      coverage: pageViewCoverage(page.offset, items.length, total),
+      coverage: pageViewCoverage(page.offset, items.length, rows.length),
     };
-    return viewPageBytesWithDigest({ ...result, items }) > PAGE_BYTES
+    return jsonValueByteLength({ ...result, items }, PROJECTION_BYTES) >
+      PROJECTION_BYTES
       ? tooLarge()
       : ok(result);
   };
   if (page.collection === "routes") {
     const where = page.where,
       filters = {
-        paths: filterSet(where.paths),
-        classifications: filterSet(where.classifications),
-        mechanisms: filterSet(where.mechanisms),
+        paths: selectedSet(where.paths),
+        classifications: selectedSet(where.classifications),
+        mechanisms: selectedSet(where.mechanisms),
       },
       fields = page.fields ?? [
         "path",
@@ -542,9 +572,9 @@ export const projectJavaScriptRoutesView = (
   if (page.collection === "occurrences") {
     const where = page.where,
       filters = {
-        route_ids: filterSet(where.route_ids),
-        source_ids: filterSet(where.source_ids),
-        mechanisms: filterSet(where.mechanisms),
+        route_ids: selectedSet(where.route_ids),
+        source_ids: selectedSet(where.source_ids),
+        mechanisms: selectedSet(where.mechanisms),
       },
       fields = page.fields ?? [
         "mechanism",
@@ -577,8 +607,8 @@ export const projectJavaScriptRoutesView = (
   if (page.collection === "sources") {
     const where = page.where,
       filters = {
-        keys: filterSet(where.keys),
-        statuses: filterSet(where.statuses),
+        keys: selectedSet(where.keys),
+        statuses: selectedSet(where.statuses),
       },
       fields = page.fields ?? [
         "path",
@@ -607,8 +637,8 @@ export const projectJavaScriptRoutesView = (
   }
   const where = page.where,
     filters = {
-      source_ids: filterSet(where.source_ids),
-      kinds: filterSet(where.kinds),
+      source_ids: selectedSet(where.source_ids),
+      kinds: selectedSet(where.kinds),
     },
     fields = page.fields ?? ["source_range", "reason"];
   return deliver(

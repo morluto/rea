@@ -1,12 +1,9 @@
-import { decodeStrictUtf8 } from "../domain/strictUtf8.js";
 import { GhidraAdmissionError } from "./GhidraAdmissionError.js";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
-import {
-  type ArtifactResourceScope,
-  ArtifactReaderFailure,
-  withArtifactRegularFile,
-} from "../resources/index.js";
+import type { ArtifactResourceScope } from "../artifacts/ArtifactResourceScope.js";
+import { ArtifactReaderFailure } from "../artifacts/ArtifactReader.js";
+import { withArtifactRegularFile } from "../artifacts/ArtifactFileOperation.js";
 import { RegularFileOperationCancelled } from "../filesystem/RegularFile.js";
 import { readBoundedFileBytes } from "../process/BoundedFileBytes.js";
 import { writeGhidraRuntimeFile } from "./GhidraRuntimeFile.js";
@@ -150,7 +147,10 @@ const readArgumentFile = (
         throw new GhidraAdmissionError("argument_files_exceed_bound", {
           budget_bytes: OPTIONS_BYTES,
         });
-      const text = decodeStrictUtf8(data, "preserve");
+      const text = new TextDecoder("utf-8", {
+        fatal: true,
+        ignoreBOM: true,
+      }).decode(data);
       const tokens = argumentFileTokens(text);
       if (tokens.some(fileReference))
         throw new GhidraAdmissionError("nested_argument_file");

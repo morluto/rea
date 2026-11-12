@@ -1,12 +1,13 @@
 #!/usr/bin/env node
 import {
-  VerifierFixture,
-  withVerifierFixture,
-} from "../../lib/verifier-fixture.mjs";
+  closeVerifierResources,
+  withVerifierCleanup,
+} from "../../lib/verifier-cleanup.mjs";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
-import { readFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
@@ -16,7 +17,6 @@ import { parseEvidence } from "../../../dist/domain/evidence.js";
 import { javascriptRecoveryResultSchema } from "../../../dist/domain/javascript/javascriptRecovery.js";
 import { buildRecoveryFixtures } from "../../fixtures/javascript-recovery/build.mjs";
 import { mcpTextValue } from "../../lib/mcp-verifier-results.mjs";
-import { completeEvidenceClient } from "../../lib/complete-evidence.mjs";
 
 const OFFICIAL_BINARY_SHA256 =
   "664fa06782a61eda7ed15885134b52525fd565dd77607e642062ceb6cd927c38";
@@ -26,10 +26,7 @@ if (!process.env.REA_WAKARU_COMMAND)
   );
 const entrypoint =
   process.argv[2] ?? fileURLToPath(new URL("../../rea.mjs", import.meta.url));
-const rootFixture = await VerifierFixture.open({
-  prefix: "rea-real-recovery-",
-});
-const root = rootFixture.path;
+const root = await mkdtemp(join(tmpdir(), "rea-real-recovery-"));
 const environment = { ...process.env, REA_LOG_LEVEL: "silent" };
 const transport = new StdioClientTransport({
   command: process.execPath,
@@ -37,9 +34,7 @@ const transport = new StdioClientTransport({
   env: environment,
   stderr: "pipe",
 });
-const client = completeEvidenceClient(
-  new Client({ name: "real-recovery", version: "1" }),
-);
+const client = new Client({ name: "real-recovery", version: "1" });
 const run = promisify(execFile);
 const cli = async (...args) => {
   const { stdout } = await run(
@@ -60,11 +55,7 @@ const call = async (name, args) => {
 const fingerprint = (bytes) => createHash("sha256").update(bytes).digest("hex");
 const counts = [];
 let finalReport;
-// The MCP server reads the built fixtures and writes recovered output under
-// the root: the client and its transport close before the root is removed.
-rootFixture.releaseAfter(() => client.close());
-rootFixture.releaseAfter(() => transport.close());
-await withVerifierFixture(rootFixture, async () => {
+await withVerifierCleanup(async () => {
   const fixtures = await buildRecoveryFixtures(
     root,
     process.env.REA_JAVASCRIPT_FIXTURE_TOOLS,
@@ -111,13 +102,8 @@ await withVerifierFixture(rootFixture, async () => {
           ? await cli(
               "analyze-javascript-application",
               result.analysis_input.input_path,
-              "--detail",
-              "complete",
             )
-          : await call("analyze_javascript_application", {
-              ...result.analysis_input,
-              detail: "complete",
-            });
+          : await call("analyze_javascript_application", result.analysis_input);
       assert.equal(analysis.normalized_result.statistics.parse_failures, 0);
       assert.equal(
         analysis.normalized_result.statistics.parsed_javascript_files,
@@ -183,7 +169,15 @@ await withVerifierFixture(rootFixture, async () => {
     results: counts,
     verified: true,
   };
-});
+}, [
+  async () => {
+    await closeVerifierResources([
+      () => client.close(),
+      () => transport.close(),
+    ]);
+    await rm(root, { recursive: true, force: true });
+  },
+]);
 console.log(JSON.stringify(finalReport));
 
 async function assertRecoveredArtifacts(evidence, result, fixture) {

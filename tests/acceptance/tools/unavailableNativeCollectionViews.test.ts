@@ -1,9 +1,8 @@
-import { unknownTarget } from "../../../src/domain/targetIdentity.js";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect } from "vitest";
 
-import { analysisViewResultSchema } from "../../../src/domain/analysisView/analysisViewResult.js";
+import { analysisViewResultSchema } from "../../../src/domain/analysisView/analysisView.js";
 import { createEvidence, parseEvidence } from "../../../src/domain/evidence.js";
 import {
   nativeLoadImageObservationFixture,
@@ -22,7 +21,7 @@ cliTest(
       version: "1",
     };
     const load = (result: unknown) =>
-      createEvidence(unknownTarget("not-observed"), provider, {
+      createEvidence(undefined, provider, {
         operation: "inspect_native_load_image",
         parameters: {},
         result,
@@ -40,12 +39,12 @@ cliTest(
       limitations: [],
     });
     const raw = load(nativeRawLoadImageFixture());
-    const primitive = createEvidence(unknownTarget("not-observed"), provider, {
+    const primitive = createEvidence(undefined, provider, {
       operation: "procedure_callees",
       parameters: {},
       result: [],
     });
-    const graph = createEvidence(unknownTarget("not-observed"), provider, {
+    const graph = createEvidence(undefined, provider, {
       operation: "get_call_graph",
       parameters: {},
       result: { graph: {}, limitations: [] },
@@ -125,7 +124,7 @@ cliTest(
       },
     ];
     const call = await cli.sharedMcpCall!();
-    const run = cli.run.bind(cli);
+    const run = cli.sharedCliRun!.bind(cli);
     for (const test of cases) {
       const request = {
         source: { kind: "inline", evidence: test.evidence },

@@ -4,8 +4,7 @@ import { expect, it } from "vitest";
 import { OwnedCommandFailure } from "../../../src/process/OwnedCommand.js";
 import { retainOwnedCommandCleanup } from "../../../src/providers/OwnedCommandCleanup.js";
 import { createInspectionResources } from "../../fixtures/inspectionResources.js";
-import { ArtifactResourceRetryFailure } from "../../../src/resources/ArtifactResourceScope.js";
-import { releaseOwnedCleanup } from "../../support/cleanupRelease.js";
+import { ArtifactResourceRetryFailure } from "../../../src/artifacts/ArtifactResourceScope.js";
 
 it("retains every owned label without inventing a missing cleanup capability", async () => {
   // Model unavailable capabilities only; these labels name no real resources.
@@ -53,7 +52,7 @@ it("reports only live helper peers across partial cleanup and retry", async () =
             throw cleanup;
           }
           labels = [];
-          releaseOwnedCleanup(cleanup);
+          cleanup.resolveCleanup();
         },
       },
     },
@@ -76,7 +75,7 @@ it("reports only live helper peers across partial cleanup and retry", async () =
     expect(cleanup.cleanupIncomplete).toBe(false);
   } finally {
     labels = [];
-    releaseOwnedCleanup(cleanup);
+    cleanup.resolveCleanup();
     await resources.close();
   }
 });

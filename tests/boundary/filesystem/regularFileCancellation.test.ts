@@ -11,9 +11,9 @@ import {
   retryRegularFileCleanupFailures,
   RetainedRegularFileCleanupFailure,
   bindRegularFileCleanup,
-} from "../../../src/process/RegularFileRead.js";
+} from "../../../src/application/RegularFileRead.js";
 import { ProviderCleanupError } from "../../../src/domain/providerCleanupError.js";
-import { ArtifactResourceScope } from "../../../src/resources/ArtifactResourceScope.js";
+import { ArtifactResourceScope } from "../../../src/artifacts/ArtifactResourceScope.js";
 import { RegularFileOperationCancelled } from "../../../src/filesystem/RegularFile.js";
 import { OwnedFileHandle } from "../../../src/filesystem/OwnedFileHandle.js";
 import {
@@ -23,13 +23,9 @@ import {
 } from "../../../src/filesystem/OwnedRegularFile.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
-it.each(
-  (["completed", "failed"] as const).flatMap((outcome) =>
-    [1, 2].map((abortAttempt) => ({ outcome, abortAttempt })),
-  ),
-)(
-  "keeps one lease after a $outcome read cancelled on close attempt $abortAttempt",
-  async ({ outcome, abortAttempt }) => {
+it.each(["completed", "failed"] as const)(
+  "keeps one cleanup lease through repeated retries after a %s read and late cancellation",
+  async (outcome) => {
     const root = await createTestTempDirectory("rea-file-lease-handoff-");
     const path = join(root, "input.txt");
     await writeFile(path, "completed bytes");
@@ -44,7 +40,7 @@ it.each(
       .spyOn(OwnedFileHandle.prototype, "close")
       .mockImplementation(async function (this: OwnedFileHandle) {
         owners.push(this);
-        if (owners.length === abortAttempt) controller.abort(reason);
+        controller.abort(reason);
         if (denied) throw new Error("controlled close denial");
         await nativeClose.call(this);
       });

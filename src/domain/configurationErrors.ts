@@ -2,7 +2,6 @@ import {
   AnalysisError,
   type AnalysisErrorOptions,
 } from "./analysisErrorBase.js";
-import type { LoadSelectionIssue } from "./rawBinary.js";
 
 /** One rejected configuration setting and the constraint it failed. */
 export interface ConfigurationSettingIssue {
@@ -19,8 +18,6 @@ export interface ConfigurationErrorOptions extends AnalysisErrorOptions {
   readonly settings?: readonly ConfigurationSettingIssue[];
   /** Producer-owned recovery when this setting can be repaired in a running session. */
   readonly remediationAction?: string;
-  /** Caller-facing outcome. The generic doctor sentence is used when this is absent. */
-  readonly userMessage?: string;
 }
 
 /** Runtime configuration could not be parsed safely. */
@@ -28,11 +25,9 @@ export class ConfigurationError extends AnalysisError {
   readonly _tag = "ConfigurationError";
   readonly settings: readonly ConfigurationSettingIssue[];
   readonly remediationAction: string | undefined;
-  override readonly userMessage: string | undefined;
   constructor(message: string, options?: ConfigurationErrorOptions) {
     super(message, options);
     this.remediationAction = options?.remediationAction;
-    this.userMessage = options?.userMessage;
     this.settings = (options?.settings ?? []).map((issue) => ({
       setting: issue.setting,
       constraint: issue.constraint,
@@ -59,7 +54,6 @@ export class NoBinaryOpenError extends AnalysisError {
 /** Apple bundle resolution outcomes that leave no program file to open. */
 export type BundleTargetConstraint =
   | "bundle_type_unsupported"
-  | "bundle_info_plist_decode_budget_exceeded"
   | "bundle_info_plist_missing"
   | "bundle_layout_ambiguous"
   | "bundle_executable_undeclared"
@@ -75,8 +69,6 @@ export interface BinaryTargetErrorOptions extends AnalysisErrorOptions {
     | "file_format_rejected"
     | "load_selection_rejected"
     | BundleTargetConstraint;
-  /** The load-selection input to correct, when one input is to blame. */
-  readonly field?: LoadSelectionIssue["field"];
   /** Info.plist whose declaration selected, or failed to select, the program file. */
   readonly infoPlist?: string;
   /** Bundle paths examined before resolution failed. */
@@ -88,7 +80,6 @@ export interface BinaryTargetErrorOptions extends AnalysisErrorOptions {
 export class BinaryTargetError extends AnalysisError {
   readonly _tag = "BinaryTargetError";
   readonly constraint: BinaryTargetErrorOptions["constraint"];
-  readonly field: BinaryTargetErrorOptions["field"];
   readonly infoPlist: string | undefined;
   readonly probedPaths: readonly string[] | undefined;
   readonly remediationAction: string | undefined;
@@ -101,7 +92,6 @@ export class BinaryTargetError extends AnalysisError {
   ) {
     super(`Cannot open artifact: ${reason}`, options);
     this.constraint = options?.constraint;
-    this.field = options?.field;
     this.infoPlist = options?.infoPlist;
     this.probedPaths = options?.probedPaths;
     this.remediationAction = options?.remediationAction;

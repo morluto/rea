@@ -1,16 +1,17 @@
-import { canonicalOutputSchema } from "../../fixtures/canonicalOutputSchema.js";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { Ajv2020 } from "ajv/dist/2020.js";
-import { expect, it } from "vitest";
+import { expect, it, onTestFinished } from "vitest";
 import { z } from "zod";
 
 import { connectLocalToolsMcp } from "../../fixtures/localToolsMcp.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
-import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
 it("delivers typed tool failures without violating the advertised success schema over stdio", async () => {
-  const root = await createTestTempDirectory("rea-tool-error-schema-");
+  const root = await mkdtemp(join(tmpdir(), "rea-tool-error-schema-"));
+  onTestFinished(() => rm(root, { recursive: true, force: true }));
   const missing = join(root, "not-present.bin");
   const { client, call } = await connectLocalToolsMcp();
   const tools = (await client.listTools()).tools;
@@ -26,7 +27,7 @@ it("delivers typed tool failures without violating the advertised success schema
   ];
   for (const request of requests) {
     const tool = tools.find(({ name }) => name === request.name);
-    if (tool === undefined)
+    if (tool?.outputSchema === undefined)
       throw new Error(`${request.name} omitted its output schema`);
     const reply = await client.callTool(request, { toolDefinition: tool });
     const diagnostic = parseMcpToolError(reply);
@@ -39,7 +40,7 @@ it("delivers typed tool failures without violating the advertised success schema
       const validate = new Ajv2020({
         strict: false,
         validateFormats: false,
-      }).compile(canonicalOutputSchema(tool.name));
+      }).compile(z.record(z.string(), z.unknown()).parse(tool.outputSchema));
       if (!validate(reply.structuredContent)) failures.push(request.name);
     }
   }

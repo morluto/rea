@@ -217,11 +217,7 @@ for (const full of [false, true]) {
                   }),
                 ],
               }
-            : {
-                code: "PARSE_ERROR",
-                message: "Unknown flag: --zzz-bogus",
-                retryable: false,
-              };
+            : { code: "UNKNOWN", message: "Unknown flag: --zzz-bogus" };
         expect(JSON.parse(invalid.stdout)).toMatchObject({
           $rea: "jsonl/v1",
           type: "error",

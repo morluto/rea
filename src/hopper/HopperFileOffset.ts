@@ -1,17 +1,16 @@
 import { createHash } from "node:crypto";
 import { constants } from "node:fs";
 import { open, type FileHandle } from "node:fs/promises";
+import { z } from "zod";
 
 import type { AnalysisError } from "../domain/analysisErrorBase.js";
-import { analysisErrorWithCleanupDependencies } from "../domain/analysisErrorCleanup.js";
+import { analysisErrorWithCleanupFailure } from "../domain/analysisErrorCleanup.js";
 import {
   AnalysisAccessDeniedError,
   AnalysisArtifactChangedError,
   AnalysisCancelledError,
   AnalysisCapabilityUnavailableError,
-  cancelledBy,
-  carriedReason,
-  type CancellationReason,
+  AnalysisOutputError,
 } from "../domain/analysisErrorCore.js";
 import { BinaryTargetError } from "../domain/configurationErrors.js";
 import { ProviderCleanupError } from "../domain/providerCleanupError.js";
@@ -28,7 +27,6 @@ import type { JsonValue } from "../domain/jsonValue.js";
 import type { FileOffsetPartialObservation } from "../domain/native/fileOffsetPartialObservation.js";
 import {
   findOverlappingFatSlices,
-  inspectFatSliceBounds,
   readFatSliceDeclarations,
   readFatHeaderPrefix,
   readMachoHeaderPrefixFacts,
@@ -37,33 +35,45 @@ import {
   validateFatSliceIdentity,
 } from "../domain/apple/machoContainer.js";
 import { err, ok, type Result } from "../domain/result.js";
-import {
-  classifyProviderFailure,
-  type ProviderFailureDialect,
-} from "../providers/classifyProviderFailure.js";
-import type { HopperReply } from "./HopperReplyContracts.js";
-import { errorMessage } from "../kernel/errorMessage.js";
 
 const OPERATION = "address_to_file_offset";
 const MAX_FAT_ARCHITECTURES = 128;
 const PREFIX_BYTES = 8 + MAX_FAT_ARCHITECTURES * 32;
-type Observation = HopperReply<"address_to_file_offset">;
+const observationSchema = z.strictObject({
+  address: z.string().regex(/^0x[0-9a-f]+$/u),
+  provider_file_offset: z.int().nonnegative().max(Number.MAX_SAFE_INTEGER),
+  provider_source_path: z.string().nullable(),
+  provider_image_header_hex: z
+    .string()
+    .regex(/^[a-f0-9]{24}$/u)
+    .nullable(),
+});
+type Observation = z.infer<typeof observationSchema>;
 
 /** Exact descriptor owner the caller retries after a rejected source close. */
 export interface HopperFileOffsetOwnership {
   readonly signal?: AbortSignal;
   /** Adopt the handle whose close rejected; the caller owns later retries. */
-  readonly retainFailedClose: (owner: OwnedFileHandle) => void;
+  readonly retainFailedClose?: (owner: OwnedFileHandle) => void;
   /** Bind the typed cleanup marker to that same owner before it is returned. */
-  readonly onCleanupMarker: (marker: ProviderCleanupError) => void;
+  readonly onCleanupMarker?: (marker: ProviderCleanupError) => void;
 }
 
 /** Bind native image-relative offsets to coordinates in the admitted source bytes. */
 export async function mapHopperFileOffset(
   target: BinaryTarget,
-  observation: Observation,
-  ownership: HopperFileOffsetOwnership,
+  value: JsonValue,
+  ownership?: HopperFileOffsetOwnership,
 ): Promise<Result<JsonValue, AnalysisError>> {
+  const parsed = observationSchema.safeParse(value);
+  if (!parsed.success)
+    return err(
+      new AnalysisOutputError(
+        OPERATION,
+        "Hopper's native file mapping observation is malformed",
+      ),
+    );
+  const observation = parsed.data;
   const partial = (reason: string): FileOffsetPartialObservation => ({
     operation: OPERATION,
     ...observation,
@@ -79,10 +89,10 @@ export async function mapHopperFileOffset(
     return unavailable(
       "The selected database digest does not identify its original executable bytes. Open that executable to verify original-file coordinates; read_bytes still exposes the database's native bytes.",
     );
-  const signal = ownership.signal;
-  if (signal?.aborted) return err(cancelled(partial, signal));
+  const signal = ownership?.signal;
+  if (signal?.aborted) return err(cancelled(partial, signal.reason));
   const publish = (marker: ProviderCleanupError): ProviderCleanupError => {
-    ownership.onCleanupMarker(marker);
+    ownership?.onCleanupMarker?.(marker);
     return marker;
   };
   const verification: OffsetVerification = {
@@ -92,13 +102,17 @@ export async function mapHopperFileOffset(
     unavailable,
     publish,
     withCleanup: (primary, marker) =>
-      analysisErrorWithCleanupDependencies(primary, publish(marker), OPERATION),
+      analysisErrorWithCleanupFailure(
+        primary,
+        publish(marker),
+        OPERATION,
+      ).bindCleanupDependencies([marker]),
   };
   try {
     const captured = await snapshotFromPath(
       target.path,
       signal,
-      ownership.retainFailedClose,
+      ownership?.retainFailedClose,
     );
     return coordinatesForSnapshot(verification, captured).result;
   } catch (cause: unknown) {
@@ -122,16 +136,14 @@ export async function mapHopperFileOffset(
         );
       return err(
         retainSnapshot(
-          cancelled(partial, carriedReason(cause.reason)),
+          cancelled(partial, cause.reason),
           captured.value,
           verification.observation,
           verified.fileOffset,
         ),
       );
     }
-    return err(
-      classifyProviderFailure(cause, sourceAccessDialect(target.path, partial)),
-    );
+    return err(sourceAccessFailure(target.path, cause, partial));
   }
 }
 
@@ -146,7 +158,7 @@ async function snapshotFromPath(
     new OwnedFileHandle(handle),
     {
       ...(signal === undefined ? {} : { signal }),
-      retainFailedClose,
+      ...(retainFailedClose === undefined ? {} : { retainFailedClose }),
     },
     async (file) => {
       if (!(await file.stat()).isFile())
@@ -168,9 +180,10 @@ const isSourceRead = (
 
 const cancelled = (
   partial: (reason: string) => FileOffsetPartialObservation,
-  reason: CancellationReason,
+  cause?: unknown,
 ): AnalysisCancelledError =>
-  cancelledBy(OPERATION, reason, {
+  new AnalysisCancelledError(OPERATION, {
+    ...(cause === undefined ? {} : { cause }),
     partialObservation: partial("Source verification was cancelled"),
   });
 
@@ -183,42 +196,37 @@ const artifactChanged = (
     partialObservation,
   });
 
-/**
- * How a failed original-source read is reported. A rejected close never
- * reaches it; every report keeps the coordinate observation made so far.
- */
-const sourceAccessDialect = (
+/** Classify a failed read. A rejected close never reaches this helper. */
+const sourceAccessFailure = (
   path: string,
+  cause: unknown,
   partial: (reason: string) => FileOffsetPartialObservation,
-): ProviderFailureDialect => ({
-  providerId: "hopper",
-  operation: OPERATION,
-  recognise: (cause) =>
-    cause instanceof RegularFileOperationCancelled
-      ? cancelled(partial, carriedReason(cause.reason))
-      : undefined,
-  unclassified: (cause) => {
-    const reason = `Cannot verify original source bytes: ${errorMessage(cause)}`;
-    const code =
-      typeof cause === "object" && cause !== null && "code" in cause
-        ? cause.code
-        : undefined;
-    return code === "EACCES" || code === "EPERM"
-      ? new AnalysisAccessDeniedError(OPERATION, path, code, {
-          cause,
-          partialObservation: partial(reason),
-        })
-      : new BinaryTargetError(path, reason, {
-          cause,
-          partialObservation: partial(reason),
-        });
-  },
-});
+): AnalysisError => {
+  if (cause instanceof RegularFileOperationCancelled)
+    return cancelled(partial, cause.reason);
+  const reason = `Cannot verify original source bytes: ${cause instanceof Error ? cause.message : String(cause)}`;
+  const code =
+    typeof cause === "object" && cause !== null && "code" in cause
+      ? cause.code
+      : undefined;
+  if (code === "EACCES" || code === "EPERM")
+    return new AnalysisAccessDeniedError(OPERATION, path, code, {
+      cause,
+      partialObservation: partial(reason),
+    });
+  return new BinaryTargetError(path, reason, {
+    cause,
+    partialObservation: partial(reason),
+  });
+};
 
 const descriptorCleanup = (
   failure: RegularFileCleanupFailure<unknown>,
 ): ProviderCleanupError => {
-  const reason = errorMessage(failure.cleanupCause);
+  const reason =
+    failure.cleanupCause instanceof Error
+      ? failure.cleanupCause.message
+      : String(failure.cleanupCause);
   return new ProviderCleanupError(
     "hopper",
     [failure.path],
@@ -248,10 +256,7 @@ const cleanupAfterSnapshot = (
   if (failure.outcome.kind === "failed")
     return err(
       withCleanup(
-        classifyProviderFailure(
-          failure.outcome.cause,
-          sourceAccessDialect(target.path, partial),
-        ),
+        sourceAccessFailure(target.path, failure.outcome.cause, partial),
         marker,
       ),
     );
@@ -280,10 +285,7 @@ const cleanupAfterSnapshot = (
     return err(
       withCleanup(
         retainSnapshot(
-          cancelled(
-            partial,
-            carriedReason(failure.completionCancellation.reason),
-          ),
+          cancelled(partial, failure.completionCancellation.reason),
           captured.value,
           verification.observation,
           verified.fileOffset,
@@ -376,6 +378,11 @@ function fatLayout(prefix: Buffer): Result<FatLayout | null, string> {
   const table = prefix.subarray(8, tableEnd);
   const parsed = readFatSliceDeclarations(table, { count, wide, littleEndian });
   if (parsed.status !== "parsed") return err(parsed.reason);
+  for (const slice of parsed.slices)
+    if (slice.reserved !== null && slice.reserved !== 0)
+      return err(
+        `FAT64 architecture ${slice.index} has a nonzero reserved field`,
+      );
   return ok({ slices: parsed.slices, tableEnd });
 }
 
@@ -408,7 +415,7 @@ async function readSourceSnapshot(file: FileHandle, signal?: AbortSignal) {
     signal,
     cancellationFailure: (reason) => new RegularFileOperationCancelled(reason),
   })) {
-    const bytes = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+    const bytes = Buffer.from(chunk);
     hash.update(bytes);
     if (size < prefix.length)
       bytes.copy(prefix, size, 0, Math.min(bytes.length, prefix.length - size));
@@ -448,49 +455,36 @@ function originalOffset(
     return err(
       "Hopper did not expose the loaded Mach-O header needed to identify its FAT slice",
     );
-  // Check whole-container bounds and overlaps across all slices, then validate
-  // alignment, FAT64 reserved word, and thin header identity only on the
-  // selected slice matching Hopper's loaded image.
-  const matches: FatSliceDeclaration[] = [];
+  const matches = [];
+  if (findOverlappingFatSlices(layout.value.slices) !== null)
+    return err("Original FAT slices overlap");
   for (const slice of layout.value.slices) {
-    const boundsIssue = inspectFatSliceBounds(
-      slice,
-      size,
-      layout.value.tableEnd,
-    );
-    if (boundsIssue !== null) return err(boundsIssue.detail);
+    const reason = validateFatSlice(slice, size, layout.value.tableEnd);
+    if (reason !== null) return err(reason);
+    const embedded = headers.get(slice.index);
+    if (slice.size < 12 || embedded === undefined)
+      return err(
+        `FAT architecture ${slice.index} has a truncated Mach-O header`,
+      );
+    const embeddedIdentity = readMachoHeaderPrefixFacts(embedded).identity;
+    if (embeddedIdentity === null)
+      return err(
+        `FAT architecture ${slice.index} does not contain a Mach-O image`,
+      );
+    const identityError = validateFatSliceIdentity(slice, embeddedIdentity);
+    if (identityError !== null) return err(identityError);
     if (
       slice.cpuType === loadedIdentity.cpuType &&
       slice.cpuSubtype === loadedIdentity.cpuSubtype
     )
       matches.push(slice);
   }
-  if (findOverlappingFatSlices(layout.value.slices) !== null)
-    return err("Original FAT slices overlap");
   const selected = matches.length === 1 ? matches[0] : undefined;
   if (selected === undefined)
     return err(
       `Original FAT slice matching Hopper's loaded header is ${matches.length === 0 ? "missing" : "ambiguous"}`,
     );
-  const reason = validateFatSlice(selected, size, layout.value.tableEnd);
-  if (reason !== null) return err(reason);
-  if (selected.reserved !== null && selected.reserved !== 0)
-    return err(
-      `FAT64 architecture ${selected.index} has a nonzero reserved field`,
-    );
-  const embedded = headers.get(selected.index);
-  if (selected.size < 12 || embedded === undefined)
-    return err(
-      `FAT architecture ${selected.index} has a truncated Mach-O header`,
-    );
-  const embeddedIdentity = readMachoHeaderPrefixFacts(embedded).identity;
-  if (embeddedIdentity === null)
-    return err(
-      `FAT architecture ${selected.index} does not contain a Mach-O image`,
-    );
-  const identityError = validateFatSliceIdentity(selected, embeddedIdentity);
-  if (identityError !== null) return err(identityError);
-  if (!embedded.equals(header))
+  if (headers.get(selected.index)?.equals(header) !== true)
     return err(
       "Original FAT slice header disagrees with Hopper's loaded header",
     );

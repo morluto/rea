@@ -39,13 +39,6 @@ it("checks escaped complete JSON against serialization capacity independently of
     ok: false,
     error: {
       retryable: false,
-      fixedAllowance: {
-        name: "The single-string JSON serialization limit",
-        kind: "report",
-        limit: encodedLength - 1,
-        unit: "code_units",
-        narrowing: "Reduce the selected facts before serialization.",
-      },
       reportedLimits: {
         serialized_json_code_units: encodedLength,
         maximum_serialized_json_code_units: encodedLength - 1,
@@ -72,53 +65,48 @@ describe("JSON authentication headroom", () => {
           total.serializedUtf16Bytes + entry.serializedUtf16Bytes,
       };
     }, empty);
-    expect(incremental.valueBytes).toBe(
-      estimateJsonStorage({ evidence_links: values }).valueBytes,
-    );
-    expect(incremental.serializedUtf16Bytes).toBe(
-      Buffer.byteLength(JSON.stringify({ evidence_links: values }), "utf16le"),
+    expect(incremental).toEqual(
+      estimateJsonStorage({ evidence_links: values }),
     );
   });
-
-  it("accounts for parsed and escaped storage reserved by a caller", () => {
+  it("accounts for a measured representation that has not yet been allocated", () => {
     const value = { result: "small" };
+    const base = estimateJsonStorage(value);
+    const additional = { valueBytes: 8192, serializedUtf16Bytes: 2048 };
+    const total =
+      (base.valueBytes +
+        base.serializedUtf16Bytes +
+        additional.valueBytes +
+        additional.serializedUtf16Bytes) *
+      2;
     const request = {
       operation: "address_name",
       path: "recovery",
       description: "Cannot authenticate",
-      availableBytes: 18_000,
-    };
-    const additional = { valueBytes: 8192, serializedUtf16Bytes: 2048 };
-    expect(requireAuthenticationHeadroom(value, request)).toEqual({
-      ok: true,
-      value: undefined,
-    });
-    const actual = requireAuthenticationHeadroom(value, {
-      ...request,
       additional,
-    });
-    expect(actual).toMatchObject({
+    };
+    expect(
+      requireAuthenticationHeadroom(value, {
+        ...request,
+        availableBytes: total - 1,
+      }),
+    ).toMatchObject({
       ok: false,
       error: {
         resource: "memory",
-        reportedLimits: {
-          serialized_json_utf16_bytes:
-            Buffer.byteLength(JSON.stringify(value), "utf16le") + 2048,
-          available_heap_bytes: 18_000,
-        },
+        reportedLimits: { authentication_bytes: total },
       },
     });
     expect(
       requireAuthenticationHeadroom(value, {
         ...request,
-        additional,
-        availableBytes: 24_000,
+        availableBytes: total,
       }),
     ).toEqual({ ok: true, value: undefined });
   });
-
   it("does not queue every row while deciding whether a wide report can fit", () => {
     let pending = 0;
+    let peak = 0;
     const rows: { admission_probe: boolean }[] = [];
     for (let index = 0; index < 512; index++) {
       const row = {
@@ -132,7 +120,8 @@ describe("JSON authentication headroom", () => {
       Object.defineProperty(rows, index, {
         enumerable: true,
         get: () => {
-          if (++pending > 32)
+          peak = Math.max(peak, ++pending);
+          if (pending > 32)
             throw new Error(
               "Admission queued report rows before refusing their allocation",
             );
@@ -148,6 +137,7 @@ describe("JSON authentication headroom", () => {
       availableBytes: 0,
     });
     expect(pending).toBe(0);
+    expect(peak).toBe(1);
     expect(result).toMatchObject({
       ok: false,
       error: {
@@ -157,6 +147,59 @@ describe("JSON authentication headroom", () => {
         },
       },
     });
+  });
+  it("reports parsed storage in authentication refusals", () => {
+    const text = "x".repeat(1000);
+    const projectedBytes: number[] = [];
+    for (const value of [text, { outer: [text, { inner: text }] }]) {
+      const result = requireAuthenticationHeadroom(value, {
+        operation: "inspect_analysis_view",
+        path: "/tmp/bundle.json",
+        description: "Cannot authenticate bundle",
+        availableBytes: 0,
+      });
+      if (result.ok) throw new Error("Expected authentication refusal");
+      expect(result.error).toBeInstanceOf(AnalysisResourceConstraintError);
+      const bytes = result.error.reportedLimits?.projected_value_bytes;
+      if (typeof bytes !== "number")
+        throw new Error("Expected parsed storage bytes in refusal diagnostics");
+      projectedBytes.push(bytes);
+    }
+    const [scalar, nested] = projectedBytes;
+    if (scalar === undefined || nested === undefined)
+      throw new Error("Expected scalar and nested refusal diagnostics");
+    expect(scalar).toBeGreaterThanOrEqual(2000);
+    expect(nested).toBeGreaterThan(2 * scalar);
+  });
+
+  it("refuses authentication when live heap headroom cannot hold its copies", () => {
+    const value = { normalized_result: "y".repeat(10_000) };
+    expect(
+      requireAuthenticationHeadroom(value, {
+        operation: "compare_source_to_bundle",
+        path: "/tmp/capture.json",
+        description: "Cannot authenticate graph",
+        availableBytes: 1024,
+      }),
+    ).toMatchObject({
+      ok: false,
+      error: {
+        _tag: "AnalysisResourceConstraintError",
+        resource: "memory",
+        reportedLimits: {
+          input_path: "/tmp/capture.json",
+          available_heap_bytes: 1024,
+        },
+      },
+    });
+    expect(
+      requireAuthenticationHeadroom(value, {
+        operation: "compare_source_to_bundle",
+        path: "/tmp/capture.json",
+        description: "Cannot authenticate graph",
+        availableBytes: 1 << 30,
+      }),
+    ).toEqual({ ok: true, value: undefined });
   });
 });
 

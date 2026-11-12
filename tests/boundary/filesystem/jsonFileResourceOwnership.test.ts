@@ -3,7 +3,7 @@ import { join } from "node:path";
 
 import { expect, it, vi } from "vitest";
 
-import { ArtifactResourceScope } from "../../../src/resources/ArtifactResourceScope.js";
+import { ArtifactResourceScope } from "../../../src/artifacts/ArtifactResourceScope.js";
 import { readJsonFile } from "../../../src/application/JsonFiles.js";
 import { RegularFileCleanupFailure } from "../../../src/filesystem/OwnedRegularFile.js";
 import { OwnedFileHandle } from "../../../src/filesystem/OwnedFileHandle.js";
@@ -131,14 +131,20 @@ it("returns parsed JSON when a failed file close is recovered by the resource sc
   await writeFile(path, '{"value":"retained"}');
   const resources = new ArtifactResourceScope();
   const closeFailure = new Error("injected transient close failure");
+  const originalClose = OwnedFileHandle.prototype.close;
+  let attempts = 0;
   const close = vi
     .spyOn(OwnedFileHandle.prototype, "close")
-    .mockRejectedValueOnce(closeFailure);
+    .mockImplementation(async function (this: OwnedFileHandle) {
+      attempts += 1;
+      if (attempts === 1) throw closeFailure;
+      await originalClose.call(this);
+    });
   try {
     const parsed = await readJsonFile(path, undefined, resources);
     if (!parsed.ok) throw parsed.error;
     expect(parsed.value).toEqual({ value: "retained" });
-    expect(close).toHaveBeenCalledTimes(2);
+    expect(attempts).toBe(2);
   } finally {
     close.mockRestore();
     await resources.close();

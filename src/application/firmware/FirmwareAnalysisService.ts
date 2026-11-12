@@ -1,6 +1,6 @@
-import type { ExecutionOptions } from "../../ports/AnalysisProvider.js";
+import type { ExecutionOptions } from "../AnalysisProvider.js";
 import { createAnalysisExecutionEvidence } from "../../domain/analysisObservation.js";
-import type { FirmwareAnalysisPort } from "../../ports/firmware/FirmwareAnalysisPort.js";
+import type { FirmwareAnalysisPort } from "./FirmwareAnalysisPort.js";
 import {
   firmwareRequestSchema,
   firmwareExecutionBudgetSchema,
@@ -8,8 +8,8 @@ import {
   type FirmwareOperation,
 } from "../../domain/firmware/firmwareAnalysis.js";
 import {
+  AnalysisCancelledError,
   AnalysisOutputError,
-  cancelledBy,
 } from "../../domain/analysisErrorCore.js";
 import type { AnalysisError } from "../../domain/analysisErrorBase.js";
 import type { Evidence } from "../../domain/evidence.js";
@@ -32,7 +32,9 @@ export class FirmwareAnalysisService {
     options?: ExecutionOptions,
   ): Promise<Result<Evidence, AnalysisError>> {
     if (options?.signal?.aborted === true)
-      return err(cancelledBy(operation, options.signal));
+      return err(
+        new AnalysisCancelledError(operation, { cause: options.signal.reason }),
+      );
     const parsed = firmwareRequestSchema.safeParse({ operation, input });
     if (!parsed.success)
       return err(

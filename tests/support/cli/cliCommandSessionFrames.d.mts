@@ -6,12 +6,8 @@ export function encodeCliSessionFrame(value: unknown): Buffer;
 
 /**
  * Parse complete frames from a byte stream. An oversized or malformed frame
- * fails the reader instead of resynchronizing on a later length. Call finish
- * at EOF to require the stream to end on a frame boundary.
+ * fails the reader instead of resynchronizing on a later length.
  */
 export function createCliSessionFrameReader(
   onFrame: (value: unknown) => void,
-): {
-  (chunk: Buffer | string): void;
-  finish(): void;
-};
+): (chunk: Buffer | string) => void;

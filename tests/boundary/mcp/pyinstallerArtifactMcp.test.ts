@@ -1,4 +1,3 @@
-import { withCanonicalOutputSchema } from "../../fixtures/canonicalOutputSchema.js";
 import { access, readFile, rm, writeFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { join } from "node:path";
@@ -9,7 +8,7 @@ import { mcpTest } from "../../support/mcp/mcpFixture.js";
 import { ownArtifactSession } from "../../support/mcp/artifactSession.js";
 import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
 
-import { createArtifactBinarySession } from "../../../src/composition/artifactSession.js";
+import { createArtifactBinarySession } from "../../../src/composition/binary.js";
 import {
   PYTHON_39_MAGIC,
   cArchiveExecutable,
@@ -19,10 +18,9 @@ import {
 import { artifactExtractionResultSchema } from "../../../src/domain/artifactGraph.js";
 import { artifactInspectionResultSchema } from "../../../src/domain/artifactInspection.js";
 import { parseEvidence, type Evidence } from "../../../src/domain/evidence.js";
-import { analysisViewResultSchema } from "../../../src/domain/analysisView/analysisViewResult.js";
+import { analysisViewResultSchema } from "../../../src/domain/analysisView/analysisView.js";
 import { createServer } from "../../../src/server/createServer.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import { expectCarrierProbes } from "../../fixtures/nativeCarrierProbes.js";
 
 const schemaValidation = createMcpSchemaValidation();
 afterAll(() => schemaValidation.clear());
@@ -35,10 +33,10 @@ const assertMetadataQueries = async (
   const definition = (await client.listTools()).tools.find(
     (tool) => tool.name === "inspect_analysis_view",
   );
-  if (definition === undefined)
-    throw new Error("Analysis view output schema is missing");
+  expect(definition?.outputSchema).toBeDefined();
   const ajv = schemaValidation.assertions;
-  const inputSchema: Record<string, unknown> = definition.inputSchema;
+  const inputSchema: Record<string, unknown> = definition!.inputSchema;
+  const outputSchema: Record<string, unknown> = definition!.outputSchema!;
   const ids: string[] = [];
   const selected: unknown[] = [];
   for (const offset of [0, 1, 2, 3]) {
@@ -56,11 +54,15 @@ const assertMetadataQueries = async (
     expect(ajv.validate(inputSchema, args), JSON.stringify(ajv.errors)).toBe(
       true,
     );
-    const reply = await client.callTool(
-      { name: "inspect_analysis_view", arguments: args },
-      { toolDefinition: withCanonicalOutputSchema(definition) },
-    );
+    const reply = await client.callTool({
+      name: "inspect_analysis_view",
+      arguments: args,
+    });
     expect(reply.isError).not.toBe(true);
+    expect(
+      ajv.validate(outputSchema, reply.structuredContent),
+      JSON.stringify(ajv.errors),
+    ).toBe(true);
     const evidence = parseEvidence(reply.structuredContent);
     const view = analysisViewResultSchema.parse(evidence.normalized_result);
     if (view.kind !== "inventory") throw new Error("Expected inventory page");
@@ -225,8 +227,7 @@ mcpTest.for([false, true])(
       parseEvidence(inspected.structuredContent).normalized_result,
     );
     expect(inspection.subject.root_format).toBe("pyinstaller");
-    // The archive has no package reader; its ELF carrier keeps its readers.
-    if (!opaque) expectCarrierProbes(inspection.next_probes, "elf");
+    if (!opaque) expect(inspection.next_probes).toEqual([]);
     expect(
       inspection.substeps[0]?.evidence.normalized_result.coverage.status,
     ).toBe(opaque ? "unknown" : "complete");

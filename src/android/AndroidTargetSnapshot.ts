@@ -58,7 +58,7 @@ export const androidSnapshotCopy = (
     : undefined;
 
 /** Adopt a snapshot descriptor whose close rejected, keyed by its exact path. */
-type AndroidSnapshotCloseRetention = (
+export type AndroidSnapshotCloseRetention = (
   path: string,
   owner: OwnedFileHandle,
 ) => void;
@@ -69,8 +69,8 @@ export const snapshotAndroidTarget = async (
   sha256: string,
   root: string,
   operation: AndroidOperation,
-  signal: AbortSignal | undefined,
-  retainFailedClose: AndroidSnapshotCloseRetention,
+  signal?: AbortSignal,
+  retainFailedClose?: AndroidSnapshotCloseRetention,
 ): Promise<string> => {
   const snapshot = join(root, "target.apk");
   try {
@@ -105,8 +105,8 @@ export const snapshotAndroidEngine = async (
   sha256: string,
   root: string,
   operation: AndroidOperation,
-  signal: AbortSignal | undefined,
-  retainFailedClose: AndroidSnapshotCloseRetention,
+  signal?: AbortSignal,
+  retainFailedClose?: AndroidSnapshotCloseRetention,
 ): Promise<{ path: string; sha256: string }> => {
   const path = join(root, "engine.jar");
   try {
@@ -159,14 +159,17 @@ const copyAndroidSnapshot = async (
   snapshotPath: string,
   expectedSha256: string,
   signal: AbortSignal | undefined,
-  retainFailedClose: AndroidSnapshotCloseRetention,
+  retainFailedClose: AndroidSnapshotCloseRetention | undefined,
 ): Promise<AndroidSnapshotCopy> => {
   assertRegularFileActive(signal);
   let removeSnapshot = false;
-  const retain = (path: string) => ({
-    retainFailedClose: (owner: OwnedFileHandle) =>
-      retainFailedClose(path, owner),
-  });
+  const retain = (path: string) =>
+    retainFailedClose === undefined
+      ? {}
+      : {
+          retainFailedClose: (owner: OwnedFileHandle) =>
+            retainFailedClose(path, owner),
+        };
   try {
     // Close each descriptor through its owner. A rejected close keeps the
     // copy outcome and stays retained until that owner is retried; the
@@ -284,7 +287,7 @@ const openSnapshotSource = async (
   path: string,
   signal: AbortSignal | undefined,
   retention: {
-    readonly retainFailedClose: (owner: OwnedFileHandle) => void;
+    readonly retainFailedClose?: (owner: OwnedFileHandle) => void;
   },
 ): Promise<StableRegularFileDescriptor> => {
   try {
@@ -302,9 +305,10 @@ const openSnapshotSource = async (
 };
 
 const retainAdmissionOwner = (
-  retain: (owner: OwnedFileHandle) => void,
+  retain: ((owner: OwnedFileHandle) => void) | undefined,
   owner: OwnedFileHandle,
 ): RegularFileCleanupFailure["retention"] => {
+  if (retain === undefined) return { kind: "not_requested" };
   try {
     retain(owner);
     return { kind: "callback_returned" };

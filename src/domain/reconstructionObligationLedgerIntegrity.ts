@@ -1,7 +1,5 @@
-import { CoverageAccumulator } from "./coverageAccumulator.js";
 import { digestCanonicalValue } from "./canonicalDigest.js";
 import { canonicalJson } from "./comparisonSemantics.js";
-import { obligationCategories } from "./reconstructionObligationCategories.js";
 import { evidenceAuthoritySchema } from "./evidence.js";
 import { compareUnicodeCodePoints } from "./unicodeCodePointOrder.js";
 
@@ -22,12 +20,32 @@ export const summarizeReconstructionObligations = (
   ).length,
   by_status: countBy(
     obligations,
-    obligationCategories.statuses,
+    [
+      "unowned",
+      "characterized",
+      "implemented",
+      "verified",
+      "contradicted",
+      "blocked",
+      "out-of-scope",
+      "unknown",
+    ],
     ({ status }) => status,
   ),
   by_application_layer: countBy(
     obligations,
-    obligationCategories.applicationLayers,
+    [
+      "cli",
+      "protocol",
+      "electron",
+      "persistence",
+      "process",
+      "runtime",
+      "packaging",
+      "native-abi",
+      "application",
+      "other",
+    ],
     ({ application_layer }) => application_layer,
   ),
   by_evidence_authority: countBy(
@@ -38,7 +56,7 @@ export const summarizeReconstructionObligations = (
   ),
   by_source_state: countBy(
     obligations,
-    obligationCategories.sourceStates,
+    ["candidate", "observed", "reviewed", "unknown"],
     ({ source_state }) => source_state,
   ),
 });
@@ -68,11 +86,9 @@ export const reconstructionObligationLedgerStatus = (
 
 export const reconstructionObligationCoverage = (
   limitations: readonly string[],
-): ReconstructionObligationLedger["coverage"] => {
-  const coverage = new CoverageAccumulator().recordComplete();
-  for (const limitation of limitations) coverage.recordOmission(limitation);
-  return { status: coverage.finalizeKnown() };
-};
+): ReconstructionObligationLedger["coverage"] => ({
+  status: limitations.length === 0 ? "complete" : "partial",
+});
 
 export const reconstructionObligationReports = (
   obligations: readonly ReconstructionObligation[],

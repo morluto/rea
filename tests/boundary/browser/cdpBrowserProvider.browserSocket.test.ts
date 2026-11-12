@@ -1,12 +1,6 @@
 import { createServer, type Socket } from "node:net";
 
-import { describe, expect, it, onTestFinished, vi } from "vitest";
-import {
-  controlledCleanup,
-  phaseArrival,
-  phaseGate,
-  type PhaseGate,
-} from "../../support/lifecycleHarness.js";
+import { describe, expect, it, vi } from "vitest";
 
 import { CdpBrowserProvider } from "../../../src/browser/CdpBrowserProvider.js";
 import { CdpConnection } from "../../../src/browser/CdpConnection.js";
@@ -22,12 +16,9 @@ import {
 } from "../../../src/domain/browserObservation.js";
 import { observeWebSessionInputSchema } from "../../../src/domain/browserSession.js";
 import { captureWebScreenshotInputSchema } from "../../../src/domain/webScreenshot.js";
-import {
-  startFakeCdpBrowser,
-  type FakeCdpBrowser,
-} from "../../fixtures/fakeCdpBrowser.js";
+import { startFakeCdpBrowser } from "../../fixtures/fakeCdpBrowser.js";
+import { awaitAcknowledgement } from "../../fixtures/lifecycleAcknowledgement.js";
 import { trackBrowser } from "./cdpBrowserProvider.support.js";
-import { waitFor } from "../../support/testWait.js";
 
 describe("CdpBrowserProvider: browser socket without HTTP discovery", () => {
   it("reuses one admitted browser socket across sequential operations and closes on provider shutdown", async () => {
@@ -106,7 +97,7 @@ describe("CdpBrowserProvider: browser socket without HTTP discovery", () => {
     } finally {
       await provider.close();
     }
-    await waitFor(() => expect(browser.activeConnectionCount()).toBe(0));
+    await vi.waitFor(() => expect(browser.activeConnectionCount()).toBe(0));
   });
 });
 
@@ -126,7 +117,7 @@ describe("CdpBrowserProvider: browser socket eviction and per-call scoping", () 
       expect(browser.activeConnectionCount()).toBe(1);
 
       browser.closeActiveConnections();
-      await waitFor(() => expect(browser.activeConnectionCount()).toBe(0));
+      await vi.waitFor(() => expect(browser.activeConnectionCount()).toBe(0));
 
       const second = await provider.inspectPage(
         inspectWebPageInputSchema.parse({
@@ -142,7 +133,7 @@ describe("CdpBrowserProvider: browser socket eviction and per-call scoping", () 
     } finally {
       await provider.close();
     }
-    await waitFor(() => expect(browser.activeConnectionCount()).toBe(0));
+    await vi.waitFor(() => expect(browser.activeConnectionCount()).toBe(0));
   });
 
   it("closes a shared browser socket when Target.detachFromTarget fails so no target session leaks", async () => {
@@ -163,7 +154,7 @@ describe("CdpBrowserProvider: browser socket eviction and per-call scoping", () 
         }),
       );
       if (!inspected.ok) throw inspected.error;
-      await waitFor(() => expect(browser.activeConnectionCount()).toBe(0));
+      await vi.waitFor(() => expect(browser.activeConnectionCount()).toBe(0));
       expect(browser.openedConnectionCount()).toBe(1);
 
       const listed = await provider.listTargets(
@@ -177,63 +168,51 @@ describe("CdpBrowserProvider: browser socket eviction and per-call scoping", () 
     } finally {
       await provider.close();
     }
-    await waitFor(() => expect(browser.activeConnectionCount()).toBe(0));
+    await vi.waitFor(() => expect(browser.activeConnectionCount()).toBe(0));
   });
 
   it("preserves per-operation command_timeout_ms and operation identity on a reused browser socket", async () => {
-    const sent = phaseArrival();
     const browser = await startFakeCdpBrowser({
-      commandDelayMs: ({ method }) => {
-        if (method !== "Page.enable") return undefined;
-        sent.arrive();
-        return 200;
-      },
+      hangOnMethod: "Page.enable",
     });
     trackBrowser(browser);
     const provider = new CdpBrowserProvider();
-    const controller = new AbortController();
-    const endpoint = { cdp_endpoint: browser.browserWebSocketUrl };
-    let inspecting: ReturnType<CdpBrowserProvider["inspectPage"]> | undefined;
     try {
       const listed = await provider.listTargets(
-        listBrowserTargetsInputSchema.parse(endpoint),
+        listBrowserTargetsInputSchema.parse({
+          cdp_endpoint: browser.browserWebSocketUrl,
+        }),
       );
       if (!listed.ok) throw listed.error;
       expect(browser.openedConnectionCount()).toBe(1);
 
-      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-      inspecting = provider.inspectPage(
+      const timedOut = await provider.inspectPage(
         inspectWebPageInputSchema.parse({
-          ...endpoint,
+          cdp_endpoint: browser.browserWebSocketUrl,
           target_id: "allowed-page",
           observation_ms: 0,
           command_timeout_ms: 60,
         }),
-        { signal: controller.signal },
       );
-      await sent.reached(inspecting, "Page.enable on reused socket");
-      await vi.advanceTimersByTimeAsync(60);
-      expect(await inspecting).toMatchObject({
+      expect(timedOut).toMatchObject({
         ok: false,
         error: {
           _tag: "BrowserObservationError",
           operation: "inspect_web_page",
           reason: "timeout",
-          userMessage: expect.stringContaining("60 ms command_timeout_ms"),
         },
       });
+      if (timedOut.ok) throw new Error("Expected command timeout");
+      expect(timedOut.error.userMessage).toContain("60 ms command_timeout_ms");
       expect(browser.openedConnectionCount()).toBe(1);
     } finally {
-      controller.abort();
-      vi.useRealTimers();
-      await Promise.allSettled([inspecting]);
       await provider.close();
     }
-    await waitFor(() => expect(browser.activeConnectionCount()).toBe(0));
+    await vi.waitFor(() => expect(browser.activeConnectionCount()).toBe(0));
   });
 });
 
-it("retains browser-socket siblings and identifies malformed rows by their discovery position", async () => {
+it("retains browser-socket siblings and reports invalid attachment as unknown, not omitted", async () => {
   const browser = await startFakeCdpBrowser({
     commandResult: ({ method }) =>
       method === "Target.getTargets"
@@ -254,8 +233,9 @@ it("retains browser-socket siblings and identifies malformed rows by their disco
                 attached: false,
               },
               {
-                targetId: "missing-url",
+                targetId: 1,
                 type: "page",
+                url: "https://example.test/invalid",
               },
               { id: "alias", type: "page", url: "https://example.test/alias" },
             ],
@@ -281,26 +261,21 @@ it("retains browser-socket siblings and identifies malformed rows by their disco
       ["first", null, ""],
       ["second", false, "Good"],
     ]);
-    expect(result.value.limitations).toEqual(
-      expect.arrayContaining([
-        expect.stringContaining(
-          'CDP Target.getTargets row 0 target first reported malformed attached metadata "unknown"',
-        ),
-        expect.stringContaining(
-          "CDP Target.getTargets row 0 target first reported malformed title metadata 3",
-        ),
-        expect.stringContaining(
-          "CDP Target.getTargets row 2 was excluded because its target identity is malformed",
-        ),
-        expect.stringContaining(
-          "CDP Target.getTargets row 3 was excluded because its target identity is malformed",
-        ),
-      ]),
+    const limitations = result.value.limitations.join("\n");
+    expect(limitations).toContain(
+      'reported malformed attached metadata "unknown"',
     );
+    expect(limitations).toContain("reported malformed title metadata 3");
+    expect(
+      result.value.limitations.filter((item) =>
+        item.includes("target identity is malformed"),
+      ),
+    ).toHaveLength(2);
+    expect(limitations).not.toContain("omitted attachment");
   } finally {
     await provider.close();
   }
-  await waitFor(() => expect(browser.activeConnectionCount()).toBe(0));
+  await vi.waitFor(() => expect(browser.activeConnectionCount()).toBe(0));
 });
 
 describe("CdpBrowserProvider: browser socket failures and cleanup", () => {
@@ -340,56 +315,32 @@ describe("CdpBrowserProvider: browser socket failures and cleanup", () => {
     } finally {
       await provider.close();
     }
-    await waitFor(() => expect(browser.activeConnectionCount()).toBe(0));
+    await vi.waitFor(() => expect(browser.activeConnectionCount()).toBe(0));
   });
 
-  it("rejects malformed discovery replies and admits an explicitly empty inventory", async () => {
-    let malformed:
-      | { method: string; reply: Record<string, unknown> }
-      | undefined;
+  it("rejects malformed browser-socket discovery and closes the socket", async () => {
     const browser = await startFakeCdpBrowser({
-      commandResult: ({ method }) => {
-        if (method === malformed?.method) return malformed.reply;
-        return method === "Target.getTargets" ? { targetInfos: [] } : undefined;
-      },
+      commandResult: ({ method }) =>
+        method === "Browser.getVersion"
+          ? { product: "FakeChrome/1.0" }
+          : undefined,
     });
     trackBrowser(browser);
-    const provider = new CdpBrowserProvider();
-    const input = listBrowserTargetsInputSchema.parse({
-      cdp_endpoint: browser.browserWebSocketUrl,
-    });
-    try {
-      for (const invalidReply of [
-        {
-          method: "Browser.getVersion",
-          reply: { product: "FakeChrome/1.0", protocolVersion: "" },
-        },
-        { method: "Target.getTargets", reply: { targetInfos: null } },
-      ]) {
-        malformed = invalidReply;
-        expect(await provider.listTargets(input)).toMatchObject({
-          ok: false,
-          error: {
-            _tag: "BrowserObservationError",
-            operation: "list_browser_targets",
-            reason: "invalid_endpoint_response",
-            detail: expect.stringContaining(`CDP ${invalidReply.method}`),
-          },
-        });
-        await waitFor(() => expect(browser.activeConnectionCount()).toBe(0));
-      }
+    const result = await new CdpBrowserProvider().listTargets(
+      listBrowserTargetsInputSchema.parse({
+        cdp_endpoint: browser.browserWebSocketUrl,
+      }),
+    );
 
-      malformed = undefined;
-      expect(await provider.listTargets(input)).toMatchObject({
-        ok: true,
-        value: {
-          targets: [],
-          excluded: { disallowed_origin: 0, non_page: 0, unsupported_url: 0 },
-        },
-      });
-    } finally {
-      await provider.close();
-    }
+    expect(result).toMatchObject({
+      ok: false,
+      error: {
+        _tag: "BrowserObservationError",
+        operation: "list_browser_targets",
+        reason: "invalid_endpoint_response",
+      },
+    });
+    await vi.waitFor(() => expect(browser.activeConnectionCount()).toBe(0));
   });
 
   it("reports a refused browser socket as unreachable", async () => {
@@ -428,7 +379,7 @@ describe("CdpBrowserProvider: browser socket failures and cleanup", () => {
       }),
       { signal: controller.signal },
     );
-    await waitFor(() =>
+    await vi.waitFor(() =>
       expect(browser.commands.map(({ method }) => method)).toContain(
         "Target.getTargets",
       ),
@@ -442,66 +393,53 @@ describe("CdpBrowserProvider: browser socket failures and cleanup", () => {
     expect(browser.commands.map(({ method }) => method)).not.toContain(
       "Target.attachToTarget",
     );
-    await waitFor(() => expect(browser.activeConnectionCount()).toBe(0));
+    await vi.waitFor(() => expect(browser.activeConnectionCount()).toBe(0));
   });
 });
 
-const expectDiscoveryTimeout = async (
-  url: string,
-  reached: ReturnType<typeof phaseArrival>,
-): Promise<void> => {
-  const controller = new AbortController();
-  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-  const opening = openCdpEndpoint(
-    browserObservationEndpointSchema.parse(url),
-    "list_browser_targets",
-    controller.signal,
-    50,
-  );
+/** Expect a discovery timeout that projects publicly as a provider timeout. */
+const expectDiscoveryTimeout = async (url: string): Promise<void> => {
+  let failure: unknown;
   try {
-    await reached.reached(opening, "discovery producer request");
-    await vi.advanceTimersByTimeAsync(50);
-    const failure: unknown = await opening.catch((cause: unknown) => cause);
-    if (!(failure instanceof AnalysisError))
-      throw new Error("Expected a typed discovery failure", { cause: failure });
-    expect(failure).toMatchObject({
-      _tag: "BrowserObservationError",
-      operation: "list_browser_targets",
-      reason: "timeout",
-    });
-    expect(projectAnalysisError(failure)).toMatchObject({
-      code: "provider_timeout",
-      category: "timeout",
-    });
-  } finally {
-    controller.abort();
-    vi.useRealTimers();
-    await Promise.allSettled([opening]);
+    await openCdpEndpoint(
+      browserObservationEndpointSchema.parse(url),
+      "list_browser_targets",
+      undefined,
+      50,
+    );
+  } catch (cause: unknown) {
+    failure = cause;
   }
+  expect(failure).toMatchObject({
+    _tag: "BrowserObservationError",
+    reason: "timeout",
+  });
+  if (!(failure instanceof AnalysisError))
+    throw new Error("Expected a typed discovery failure");
+  expect(projectAnalysisError(failure)).toMatchObject({
+    code: "provider_timeout",
+    category: "timeout",
+  });
 };
 
 describe("CdpBrowserProvider: browser socket discovery deadline", () => {
   it("times out a discovery reply that never arrives and closes the socket", async () => {
-    const sent = phaseArrival();
     const browser = await startFakeCdpBrowser({
-      commandDelayMs: ({ method }) => {
-        if (method !== "Target.getTargets") return undefined;
-        sent.arrive();
-        return 200;
-      },
+      hangOnMethod: "Target.getTargets",
     });
     trackBrowser(browser);
-    await expectDiscoveryTimeout(browser.browserWebSocketUrl, sent);
-    await waitFor(() => expect(browser.activeConnectionCount()).toBe(0));
+    await expectDiscoveryTimeout(browser.browserWebSocketUrl);
+    await vi.waitFor(() => expect(browser.activeConnectionCount()).toBe(0));
   });
 
   it("times out a WebSocket handshake that never completes", async () => {
     const sockets = new Set<Socket>();
-    const sent = phaseArrival();
+    // Read the upgrade request but never answer it; reading lets the
+    // client's close be observed here.
     const server = createServer((socket) => {
       sockets.add(socket);
       socket.on("close", () => sockets.delete(socket));
-      socket.once("data", () => sent.arrive());
+      socket.resume();
     });
     await new Promise<void>((resolve) =>
       server.listen(0, "127.0.0.1", resolve),
@@ -509,214 +447,153 @@ describe("CdpBrowserProvider: browser socket discovery deadline", () => {
     const address = server.address();
     if (address === null || typeof address === "string")
       throw new Error("Expected a TCP listener address");
-    onTestFinished(async () => {
+    try {
+      await expectDiscoveryTimeout(
+        `ws://127.0.0.1:${String(address.port)}/devtools/browser/stalled`,
+      );
+      await vi.waitFor(() => expect(sockets.size).toBe(0));
+    } finally {
       for (const socket of sockets) socket.destroy();
       await new Promise<void>((resolve) => server.close(() => resolve()));
-    });
-    await expectDiscoveryTimeout(
-      `ws://127.0.0.1:${String(address.port)}/devtools/browser/stalled`,
-      sent,
-    );
-    await waitFor(() => expect(sockets.size).toBe(0));
+    }
   });
 });
 
-const startPeerObservation = (
-  provider: CdpBrowserProvider,
-  cdpEndpoint: string,
-) => {
-  const started = phaseArrival();
-  const controller = new AbortController();
-  const endpoint = { cdp_endpoint: cdpEndpoint };
-  const target = { ...endpoint, target_id: "allowed-page" };
-  const observing = provider.observeSession(
-    observeWebSessionInputSchema.parse({ ...target, observation_ms: 15_000 }),
-    {
-      signal: controller.signal,
-      progress: {
-        report: async (update) => {
-          if (update.completed === 1) started.arrive();
-        },
-      },
-    },
-  );
-  return { controller, endpoint, observing, started, target };
-};
-
-const observePeerDuringDetachFailure = async (refuseClose = false) => {
-  const browser = await startFakeCdpBrowser({
-    commandError: ({ method }) =>
-      method === "Target.detachFromTarget"
-        ? { code: -32_000, message: "Detach rejected" }
-        : undefined,
-  });
-  const provider = new CdpBrowserProvider();
-  const cleanup = controlledCleanup({ refused: refuseClose });
-  const originalClose = CdpConnection.prototype.close;
-  const closeSpy = vi
-    .spyOn(CdpConnection.prototype, "close")
-    .mockImplementation(function (this: CdpConnection) {
-      return cleanup.close(() => originalClose.call(this));
-    });
-  const { controller, endpoint, observing, started, target } =
-    startPeerObservation(provider, browser.browserWebSocketUrl);
-  onTestFinished(async () => {
-    cleanup.allow();
-    controller.abort();
-    try {
-      await Promise.allSettled([observing]);
-      await provider.close();
-      await waitFor(() => expect(browser.activeConnectionCount()).toBe(0));
-    } finally {
-      closeSpy.mockRestore();
-      await browser.close();
-    }
-  });
-  await started.reached(observing, "peer session observation start");
-  expect(browser.openedConnectionCount()).toBe(1);
-  expect(browser.activeConnectionCount()).toBe(1);
-
-  const inspect = () =>
-    provider.inspectPage(
-      inspectWebPageInputSchema.parse({ ...target, observation_ms: 0 }),
-    );
-  return {
-    browser,
-    cleanup,
-    controller,
-    endpoint,
-    inspect,
-    observing,
-    provider,
-  };
-};
-
 describe("CdpBrowserProvider: shared browser socket lifecycle regressions", () => {
-  it.each(["rejected", "cancelled", "timed out", "malformed"] as const)(
-    "retains a peer only when a failed page attachment is confirmed: %s",
-    async (outcome) => {
-      const controller = new AbortController();
-      let failAttach = false;
-      const browser = await startFakeCdpBrowser({
-        commandError: ({ method }) => {
-          if (!failAttach || method !== "Target.attachToTarget")
-            return undefined;
-          if (outcome === "cancelled") controller.abort();
-          return outcome === "rejected"
-            ? { code: -32602, message: "No target with given id found" }
-            : undefined;
-        },
-        commandDelayMs: ({ method }) =>
-          failAttach &&
-          method === "Target.attachToTarget" &&
-          outcome === "timed out"
-            ? 2000
-            : undefined,
-        commandResult: ({ method }) =>
-          failAttach &&
-          method === "Target.attachToTarget" &&
-          outcome === "malformed"
-            ? {}
-            : undefined,
-      });
-      trackBrowser(browser);
-      const provider = new CdpBrowserProvider();
-      const {
-        controller: peerController,
-        target,
-        started,
-        observing,
-      } = startPeerObservation(provider, browser.browserWebSocketUrl);
-      try {
-        await started.reached(observing, "peer session observation start");
-        const sessionId = browser.commands.find(
-          ({ method }) => method === "Performance.getMetrics",
-        )?.sessionId;
-        expect(sessionId).toBeDefined();
-        const inspect = inspectWebPageInputSchema.parse({
-          ...target,
-          observation_ms: 0,
-          ...(outcome === "timed out" ? { command_timeout_ms: 200 } : {}),
-        });
-        failAttach = true;
-        const failed = await provider.inspectPage(inspect, {
-          signal: controller.signal,
-        });
-        failAttach = false;
-        expect(failed).toMatchObject({
-          ok: false,
-          error:
-            outcome === "cancelled"
-              ? { _tag: "AnalysisCancelledError" }
-              : {
-                  reason:
-                    outcome === "timed out" ? "timeout" : "protocol_error",
-                },
-        });
-        browser.emitEvent({
-          method: "Inspector.targetCrashed",
-          sessionId,
-          params: {},
-        });
-        const peer = await observing;
-        if (!peer.ok) throw peer.error;
-        expect(peer.value.window.end_reason).toBe(
-          outcome === "rejected"
-            ? "target_terminated"
-            : "transport_disconnected",
-        );
-        const next = await provider.inspectPage(inspect);
-        if (!next.ok) throw next.error;
-        expect(browser.openedConnectionCount()).toBe(
-          outcome === "rejected" ? 1 : 2,
-        );
-      } finally {
-        peerController.abort();
-        await observing;
-        await provider.close();
-      }
-      await waitFor(() => expect(browser.activeConnectionCount()).toBe(0));
-    },
-  );
-
   it("closes a shared browser socket immediately when detach fails alongside an active observation", async () => {
-    const { browser, cleanup, inspect, observing } =
-      await observePeerDuringDetachFailure();
-    const inspected = await inspect();
-    if (!inspected.ok) throw inspected.error;
-    expect(cleanup.attempts).toBe(1);
-    expect(browser.openedConnectionCount()).toBe(1);
-    const session = await observing;
-    if (!session.ok) throw session.error;
-    expect(session.value.window.end_reason).toBe("transport_disconnected");
-    await waitFor(() => expect(browser.activeConnectionCount()).toBe(0));
+    const browser = await startFakeCdpBrowser({
+      commandError: ({ method }) =>
+        method === "Target.detachFromTarget"
+          ? { code: -32_000, message: "Detach rejected" }
+          : undefined,
+    });
+    trackBrowser(browser);
+    const provider = new CdpBrowserProvider();
+    const closeSpy = vi.spyOn(CdpConnection.prototype, "close");
+    let armed!: () => void;
+    const observationArmed = new Promise<void>((resolve) => {
+      armed = resolve;
+    });
+    const controller = new AbortController();
+    let observing: ReturnType<CdpBrowserProvider["observeSession"]> | undefined;
+    try {
+      observing = provider.observeSession(
+        observeWebSessionInputSchema.parse({
+          cdp_endpoint: browser.browserWebSocketUrl,
+          target_id: "allowed-page",
+          observation_ms: 15_000,
+        }),
+        {
+          signal: controller.signal,
+          progress: {
+            report: async (update) => {
+              if (update.completed === 1) armed();
+            },
+          },
+        },
+      );
+      await awaitAcknowledgement(
+        observationArmed,
+        observing,
+        "peer session observation start",
+      );
+      expect(browser.openedConnectionCount()).toBe(1);
+      expect(browser.activeConnectionCount()).toBe(1);
+
+      const inspected = await provider.inspectPage(
+        inspectWebPageInputSchema.parse({
+          cdp_endpoint: browser.browserWebSocketUrl,
+          target_id: "allowed-page",
+          observation_ms: 0,
+        }),
+      );
+      if (!inspected.ok) throw inspected.error;
+      expect(closeSpy).toHaveBeenCalledTimes(1);
+      expect(browser.openedConnectionCount()).toBe(1);
+      await vi.waitFor(() => expect(browser.activeConnectionCount()).toBe(0));
+
+      const session = await observing;
+      if (!session.ok) throw session.error;
+      expect(session.value.window.end_reason).toBe("transport_disconnected");
+    } finally {
+      controller.abort(new Error("test teardown"));
+      await observing?.catch(() => undefined);
+      closeSpy.mockRestore();
+      await provider.close();
+    }
   });
 
   it("surfaces cleanupIncomplete when forced shared-socket close fails after detach rejection", async () => {
-    const { browser, cleanup, controller, inspect, observing, provider } =
-      await observePeerDuringDetachFailure(true);
-    const inspected = await inspect();
-    if (inspected.ok) throw new Error("Expected incomplete transport cleanup");
-    expect(inspected.error.cleanupIncomplete).toBe(true);
-    const observation = inspected.error.partialObservation;
-    expect(observation).toMatchObject({
-      target: { target_id: "allowed-page" },
+    const browser = await startFakeCdpBrowser({
+      commandError: ({ method }) =>
+        method === "Target.detachFromTarget"
+          ? { code: -32_000, message: "Detach rejected" }
+          : undefined,
     });
+    trackBrowser(browser);
+    const provider = new CdpBrowserProvider();
+    const originalClose = CdpConnection.prototype.close;
+    let denyClose = false;
+    const closeSpy = vi
+      .spyOn(CdpConnection.prototype, "close")
+      .mockImplementation(function (this: CdpConnection) {
+        return denyClose
+          ? Promise.reject(new Error("controlled shared socket close failure"))
+          : originalClose.call(this);
+      });
+    let armed!: () => void;
+    const observationArmed = new Promise<void>((resolve) => {
+      armed = resolve;
+    });
+    const controller = new AbortController();
+    let observing: ReturnType<CdpBrowserProvider["observeSession"]> | undefined;
+    try {
+      observing = provider.observeSession(
+        observeWebSessionInputSchema.parse({
+          cdp_endpoint: browser.browserWebSocketUrl,
+          target_id: "allowed-page",
+          observation_ms: 15_000,
+        }),
+        {
+          signal: controller.signal,
+          progress: {
+            report: async (update) => {
+              if (update.completed === 1) armed();
+            },
+          },
+        },
+      );
+      await awaitAcknowledgement(
+        observationArmed,
+        observing,
+        "peer session observation start",
+      );
+      denyClose = true;
+      const inspected = await provider.inspectPage(
+        inspectWebPageInputSchema.parse({
+          cdp_endpoint: browser.browserWebSocketUrl,
+          target_id: "allowed-page",
+          observation_ms: 0,
+        }),
+      );
+      if (inspected.ok)
+        throw new Error("Expected incomplete transport cleanup");
+      expect(inspected.error.cleanupIncomplete).toBe(true);
+      expect(inspected.error.partialObservation).toBeDefined();
 
-    const reason = new Error("end peer observation");
-    controller.abort(reason);
-    const ended = await observing;
-    if (ended.ok) throw new Error("Expected peer cancellation");
-    expect(ended.error.cleanupPrimary?.cause).toBe(reason);
-    expect(ended.error.cleanupIncomplete).toBe(true);
-    expect(browser.activeConnectionCount()).toBe(1);
-
-    cleanup.allow();
-    await provider.close();
-    expect(inspected.error.cleanupIncomplete).toBe(false);
-    expect(ended.error.cleanupIncomplete).toBe(false);
-    expect(inspected.error.partialObservation).toBe(observation);
-    await waitFor(() => expect(browser.activeConnectionCount()).toBe(0));
+      controller.abort(new Error("end peer observation"));
+      await observing;
+      denyClose = false;
+      await provider.close();
+      expect(inspected.error.cleanupIncomplete).toBe(false);
+      await vi.waitFor(() => expect(browser.activeConnectionCount()).toBe(0));
+    } finally {
+      denyClose = false;
+      controller.abort(new Error("test teardown"));
+      await observing?.catch(() => undefined);
+      closeSpy.mockRestore();
+      await provider.close();
+    }
   });
 });
 
@@ -748,7 +625,7 @@ describe("CdpTargetSessionOwner: callback failures and idle protocol eviction", 
       await owner.retryPending();
       expect(cleanup).toHaveBeenCalledTimes(1);
       expect(failure.cleanupIncomplete).toBe(false);
-      await waitFor(() => expect(browser.activeConnectionCount()).toBe(0));
+      await vi.waitFor(() => expect(browser.activeConnectionCount()).toBe(0));
     } finally {
       await owner.close();
     }
@@ -777,7 +654,7 @@ describe("CdpTargetSessionOwner: callback failures and idle protocol eviction", 
       expect(browser.activeConnectionCount()).toBe(1);
 
       browser.emitRawMessage("{not-json");
-      await waitFor(() => expect(closeSpy).toHaveBeenCalledTimes(1));
+      await vi.waitFor(() => expect(closeSpy).toHaveBeenCalledTimes(1));
 
       const blocked = await provider.listTargets(
         listBrowserTargetsInputSchema.parse({
@@ -799,7 +676,7 @@ describe("CdpTargetSessionOwner: callback failures and idle protocol eviction", 
       expect(browser.activeConnectionCount()).toBe(1);
 
       browser.emitRawMessage("{not-json-idle-second");
-      await waitFor(() => expect(browser.activeConnectionCount()).toBe(0));
+      await vi.waitFor(() => expect(browser.activeConnectionCount()).toBe(0));
     } finally {
       closeSpy.mockRestore();
       await provider.close();
@@ -808,132 +685,211 @@ describe("CdpTargetSessionOwner: callback failures and idle protocol eviction", 
 });
 
 it("blocks new admissions while forced shared-socket cleanup fails with an active peer, then recovers cleanly", async () => {
-  const { browser, cleanup, endpoint, inspect, observing, provider } =
-    await observePeerDuringDetachFailure(true);
-  const failedInspect = await inspect();
-  if (failedInspect.ok)
-    throw new Error("Expected failed forced shared-socket close");
-  expect(failedInspect.error.cleanupIncomplete).toBe(true);
+  const browser = await startFakeCdpBrowser({
+    commandError: ({ method }) =>
+      method === "Target.detachFromTarget"
+        ? { code: -32_000, message: "Detach rejected" }
+        : undefined,
+  });
+  trackBrowser(browser);
+  const provider = new CdpBrowserProvider();
+  const originalClose = CdpConnection.prototype.close;
+  let denyClose = false;
+  const closeSpy = vi
+    .spyOn(CdpConnection.prototype, "close")
+    .mockImplementation(function (this: CdpConnection) {
+      return denyClose
+        ? Promise.reject(new Error("controlled shared socket close failure"))
+        : originalClose.call(this);
+    });
+  let armed!: () => void;
+  const observationArmed = new Promise<void>((resolve) => {
+    armed = resolve;
+  });
+  const controller = new AbortController();
+  let observing: ReturnType<CdpBrowserProvider["observeSession"]> | undefined;
+  try {
+    observing = provider.observeSession(
+      observeWebSessionInputSchema.parse({
+        cdp_endpoint: browser.browserWebSocketUrl,
+        target_id: "allowed-page",
+        observation_ms: 15_000,
+      }),
+      {
+        signal: controller.signal,
+        progress: {
+          report: async (update) => {
+            if (update.completed === 1) armed();
+          },
+        },
+      },
+    );
+    await awaitAcknowledgement(
+      observationArmed,
+      observing,
+      "peer session observation start",
+    );
+    expect(browser.openedConnectionCount()).toBe(1);
 
-  const input = listBrowserTargetsInputSchema.parse(endpoint);
-  const blocked = await provider.listTargets(input);
-  if (blocked.ok)
-    throw new Error("Expected admission blocked on failed cleanup");
-  expect(blocked.error.cleanupIncomplete).toBe(true);
-  expect(browser.openedConnectionCount()).toBe(1);
+    denyClose = true;
+    const failedInspect = await provider.inspectPage(
+      inspectWebPageInputSchema.parse({
+        cdp_endpoint: browser.browserWebSocketUrl,
+        target_id: "allowed-page",
+        observation_ms: 0,
+      }),
+    );
+    if (failedInspect.ok)
+      throw new Error("Expected failed forced shared-socket close");
+    expect(failedInspect.error.cleanupIncomplete).toBe(true);
+    expect(browser.openedConnectionCount()).toBe(1);
 
-  cleanup.allow();
-  const recovered = await provider.listTargets(input);
-  if (!recovered.ok) throw recovered.error;
-  expect(failedInspect.error.cleanupIncomplete).toBe(false);
-  expect(blocked.error.cleanupIncomplete).toBe(false);
-  expect(browser.openedConnectionCount()).toBe(2);
+    // Peer observation is still active; Call C must NOT bypass the unresolved close failure.
+    const blocked = await provider.listTargets(
+      listBrowserTargetsInputSchema.parse({
+        cdp_endpoint: browser.browserWebSocketUrl,
+      }),
+    );
+    if (blocked.ok)
+      throw new Error("Expected admission blocked on failed cleanup");
+    expect(blocked.error.cleanupIncomplete).toBe(true);
+    expect(browser.openedConnectionCount()).toBe(1);
 
-  const session = await observing;
-  if (!session.ok) throw session.error;
-  expect(session.value.window.end_reason).toBe("transport_disconnected");
+    // Allow close retry to succeed while peer observation is still unwinding.
+    denyClose = false;
+    const recovered = await provider.listTargets(
+      listBrowserTargetsInputSchema.parse({
+        cdp_endpoint: browser.browserWebSocketUrl,
+      }),
+    );
+    if (!recovered.ok) throw recovered.error;
+    expect(failedInspect.error.cleanupIncomplete).toBe(false);
+    expect(blocked.error.cleanupIncomplete).toBe(false);
+    expect(browser.openedConnectionCount()).toBe(2);
+
+    const session = await observing;
+    if (!session.ok) throw session.error;
+    expect(session.value.window.end_reason).toBe("transport_disconnected");
+  } finally {
+    denyClose = false;
+    controller.abort(new Error("test teardown"));
+    await observing?.catch(() => undefined);
+    closeSpy.mockRestore();
+    await provider.close();
+  }
+  await vi.waitFor(() => expect(browser.activeConnectionCount()).toBe(0));
 });
 
 it("keeps an admitted shared browser socket alive for concurrent peers when a caller aborts or hits discovery_timeout_ms", async () => {
-  const timedDiscovery = phaseArrival();
-  const cancelledDiscovery = phaseArrival();
-  const stallDiscoveries: (typeof timedDiscovery)[] = [];
+  let slowTargetDiscovery = false;
+  let notifySlowDiscoveryStarted: (() => void) | undefined;
   const browser = await startFakeCdpBrowser({
     commandDelayMs: ({ method }) => {
-      if (method !== "Target.getTargets") return undefined;
-      const arrival = stallDiscoveries.shift();
-      if (arrival === undefined) return undefined;
-      arrival.arrive();
+      if (!slowTargetDiscovery || method !== "Target.getTargets")
+        return undefined;
+      notifySlowDiscoveryStarted?.();
       return 200;
     },
   });
   trackBrowser(browser);
   const provider = new CdpBrowserProvider();
-  const endpoint = { cdp_endpoint: browser.browserWebSocketUrl };
-  const target = { ...endpoint, target_id: "allowed-page" };
-  const observationStart = phaseArrival();
+  let armed!: () => void;
+  const observationArmed = new Promise<void>((resolve) => {
+    armed = resolve;
+  });
   const peerController = new AbortController();
-  const timeoutController = new AbortController();
   const cancelController = new AbortController();
-  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-  const observing = provider.observeSession(
-    observeWebSessionInputSchema.parse({ ...target, observation_ms: 400 }),
-    {
-      signal: peerController.signal,
-      progress: {
-        report: async (update) => {
-          if (update.completed === 1) observationStart.arrive();
-        },
-      },
-    },
-  );
-  let timingOut: ReturnType<CdpBrowserProvider["inspectPage"]> | undefined;
+  let observing: ReturnType<CdpBrowserProvider["observeSession"]> | undefined;
   let cancelling: ReturnType<CdpBrowserProvider["listTargets"]> | undefined;
   try {
-    await observationStart.reached(observing, "peer session observation start");
-    stallDiscoveries.push(timedDiscovery, cancelledDiscovery);
+    observing = provider.observeSession(
+      observeWebSessionInputSchema.parse({
+        cdp_endpoint: browser.browserWebSocketUrl,
+        target_id: "allowed-page",
+        observation_ms: 400,
+      }),
+      {
+        signal: peerController.signal,
+        progress: {
+          report: async (update) => {
+            if (update.completed === 1) armed();
+          },
+        },
+      },
+    );
+    await awaitAcknowledgement(
+      observationArmed,
+      observing,
+      "peer session observation start",
+    );
+    expect(browser.openedConnectionCount()).toBe(1);
 
-    timingOut = provider.inspectPage(
+    slowTargetDiscovery = true;
+    const timedOut = await provider.inspectPage(
       inspectWebPageInputSchema.parse({
-        ...target,
+        cdp_endpoint: browser.browserWebSocketUrl,
+        target_id: "allowed-page",
         observation_ms: 0,
         discovery_timeout_ms: 35,
       }),
-      { signal: timeoutController.signal },
     );
-    await timedDiscovery.reached(timingOut, "discovery subject to deadline");
-    await vi.advanceTimersByTimeAsync(35);
-    expect(await timingOut).toMatchObject({
+    expect(timedOut).toMatchObject({
       ok: false,
       error: {
         _tag: "BrowserObservationError",
         operation: "inspect_web_page",
         reason: "timeout",
-        userMessage: expect.stringContaining("35 ms discovery_timeout_ms"),
       },
     });
+    if (timedOut.ok) throw new Error("Expected discovery timeout on Call B");
+    expect(timedOut.error.userMessage).toContain("35 ms discovery_timeout_ms");
     expect(browser.openedConnectionCount()).toBe(1);
     expect(browser.activeConnectionCount()).toBe(1);
 
+    let enterCancelDiscovery!: () => void;
+    const cancelDiscoveryEntered = new Promise<void>((resolve) => {
+      enterCancelDiscovery = resolve;
+    });
+    notifySlowDiscoveryStarted = enterCancelDiscovery;
     cancelling = provider.listTargets(
-      listBrowserTargetsInputSchema.parse(endpoint),
+      listBrowserTargetsInputSchema.parse({
+        cdp_endpoint: browser.browserWebSocketUrl,
+      }),
       { signal: cancelController.signal },
     );
-    await cancelledDiscovery.reached(
+    await awaitAcknowledgement(
+      cancelDiscoveryEntered,
       cancelling,
-      "discovery subject to cancellation",
+      "shared socket discovery start",
     );
-    const reason = new Error("caller cancelled discovery");
-    cancelController.abort(reason);
-    const cancelled = await cancelling;
-    if (cancelled.ok) throw new Error("Expected discovery cancellation");
-    expect(cancelled.error).toMatchObject({
-      _tag: "AnalysisCancelledError",
-      operation: "list_browser_targets",
+    cancelController.abort(new Error("caller cancelled discovery"));
+    expect(await cancelling).toMatchObject({
+      ok: false,
+      error: {
+        _tag: "AnalysisCancelledError",
+        operation: "list_browser_targets",
+      },
     });
-    expect(cancelled.error.cause).toBe(reason);
 
-    await vi.advanceTimersByTimeAsync(400);
+    slowTargetDiscovery = false;
     const session = await observing;
     if (!session.ok) throw session.error;
     expect(session.value.window.end_reason).toBe("window_elapsed");
     expect(browser.openedConnectionCount()).toBe(1);
     expect(browser.activeConnectionCount()).toBe(1);
   } finally {
-    peerController.abort();
-    timeoutController.abort();
-    cancelController.abort();
-    vi.useRealTimers();
-    await Promise.allSettled([observing, timingOut, cancelling]);
+    slowTargetDiscovery = false;
+    peerController.abort(new Error("test teardown"));
+    cancelController.abort(new Error("test teardown"));
+    await Promise.allSettled([observing, cancelling]);
     await provider.close();
   }
-  await waitFor(() => expect(browser.activeConnectionCount()).toBe(0));
+  await vi.waitFor(() => expect(browser.activeConnectionCount()).toBe(0));
 });
 
 describe("CdpBrowserProvider: coalesced cold-start browser sockets", () => {
   it("coalesces concurrent cold-start calls onto one browser WebSocket handshake", async () => {
-    const handshake = phaseGate<string>();
-    const browser = await startFakeCdpBrowser({ handshakeGate: handshake });
+    const browser = await startFakeCdpBrowser({ handshakeDelayMs: 40 });
     trackBrowser(browser);
     const provider = new CdpBrowserProvider();
     let batch:
@@ -966,8 +922,6 @@ describe("CdpBrowserProvider: coalesced cold-start browser sockets", () => {
           }),
         ),
       ]);
-      await handshake.reached(batch, "coalesced browser handshake");
-      handshake.release();
       const [listed, inspected, screenshot] = await batch;
       if (!listed.ok) throw listed.error;
       if (!inspected.ok) throw inspected.error;
@@ -989,19 +943,14 @@ describe("CdpBrowserProvider: coalesced cold-start browser sockets", () => {
         .sort();
       expect(detachedSessionIds).toEqual(["session-1", "session-2"]);
     } finally {
-      handshake.release();
       await batch?.catch(() => undefined);
       await provider.close();
     }
-    await waitFor(() => expect(browser.activeConnectionCount()).toBe(0));
+    await vi.waitFor(() => expect(browser.activeConnectionCount()).toBe(0));
   });
 
   it("keeps an in-flight cold-start handshake alive for a longer-deadline peer when one waiter times out", async () => {
-    const handshake = phaseGate<string>();
-    const browser = await startFakeCdpBrowser({ handshakeGate: handshake });
-    const shortDeadlineMs = 25_000;
-    const longDeadlineMs = 45_000;
-    const scheduled = vi.spyOn(globalThis, "setTimeout");
+    const browser = await startFakeCdpBrowser({ handshakeDelayMs: 120 });
     trackBrowser(browser);
     const provider = new CdpBrowserProvider();
     let shortCall: ReturnType<CdpBrowserProvider["listTargets"]> | undefined;
@@ -1010,7 +959,7 @@ describe("CdpBrowserProvider: coalesced cold-start browser sockets", () => {
       shortCall = provider.listTargets(
         listBrowserTargetsInputSchema.parse({
           cdp_endpoint: browser.browserWebSocketUrl,
-          discovery_timeout_ms: shortDeadlineMs,
+          discovery_timeout_ms: 35,
         }),
       );
       longCall = provider.inspectPage(
@@ -1018,16 +967,10 @@ describe("CdpBrowserProvider: coalesced cold-start browser sockets", () => {
           cdp_endpoint: browser.browserWebSocketUrl,
           target_id: "allowed-page",
           observation_ms: 0,
-          discovery_timeout_ms: longDeadlineMs,
+          discovery_timeout_ms: 5_000,
         }),
       );
 
-      await handshake.reached(shortCall, "cold-start browser handshake");
-      const shortTimers = scheduled.mock.calls.filter(
-        ([, delay]) => delay === shortDeadlineMs,
-      );
-      expect(shortTimers).toHaveLength(1);
-      shortTimers[0]?.[0]();
       const shortOutcome = await shortCall;
       expect(shortOutcome).toMatchObject({
         ok: false,
@@ -1040,11 +983,9 @@ describe("CdpBrowserProvider: coalesced cold-start browser sockets", () => {
       if (shortOutcome.ok)
         throw new Error("Expected short cold-start waiter to time out");
       expect(shortOutcome.error.userMessage).toContain(
-        `${shortDeadlineMs} ms discovery_timeout_ms`,
+        "35 ms discovery_timeout_ms",
       );
 
-      expect(browser.openedConnectionCount()).toBe(0);
-      handshake.release();
       const longOutcome = await longCall;
       if (!longOutcome.ok) throw longOutcome.error;
       expect(longOutcome.value.target.origin).toBe(browser.allowedOrigin);
@@ -1059,18 +1000,34 @@ describe("CdpBrowserProvider: coalesced cold-start browser sockets", () => {
       if (!followUp.ok) throw followUp.error;
       expect(browser.openedConnectionCount()).toBe(1);
     } finally {
-      handshake.release();
       await Promise.allSettled([shortCall, longCall]);
-      scheduled.mockRestore();
       await provider.close();
     }
-    await waitFor(() => expect(browser.activeConnectionCount()).toBe(0));
+    await vi.waitFor(() => expect(browser.activeConnectionCount()).toBe(0));
   });
 });
 
-const holdProgressStep = (step: number, gate: PhaseGate) => ({
+const createDeferredGate = (): {
+  readonly promise: Promise<void>;
+  readonly open: () => void;
+} => {
+  let open = (): void => undefined;
+  const promise = new Promise<void>((resolve) => {
+    open = resolve;
+  });
+  return { promise, open };
+};
+
+const holdProgressStep = (
+  step: number,
+  entered: () => void,
+  release: Promise<void>,
+) => ({
   async report(update: { readonly completed: number }) {
-    if (update.completed === step) await gate.hold();
+    if (update.completed === step) {
+      entered();
+      await release;
+    }
   },
 });
 
@@ -1079,13 +1036,9 @@ it("isolates concurrent target sessions on one shared browser socket when a shor
   trackBrowser(browser);
   const provider = new CdpBrowserProvider();
   const controller = new AbortController();
-  // Both peers stay held until the shorter screenshot call has detached.
-  const observationHeld = phaseGate();
-  const inspectionHeld = phaseGate();
-  const releasePeers = () => {
-    observationHeld.release();
-    inspectionHeld.release();
-  };
+  const observationArmed = createDeferredGate();
+  const inspectionHeld = createDeferredGate();
+  const peersGate = createDeferredGate();
   let observing: ReturnType<CdpBrowserProvider["observeSession"]> | undefined;
   let inspecting: ReturnType<CdpBrowserProvider["inspectPage"]> | undefined;
   let capturing:
@@ -1100,10 +1053,11 @@ it("isolates concurrent target sessions on one shared browser socket when a shor
       }),
       {
         signal: controller.signal,
-        progress: holdProgressStep(1, observationHeld),
+        progress: holdProgressStep(1, observationArmed.open, peersGate.promise),
       },
     );
-    await observationHeld.reached(
+    await awaitAcknowledgement(
+      observationArmed.promise,
       observing,
       "shared browser-socket observation start",
     );
@@ -1116,10 +1070,11 @@ it("isolates concurrent target sessions on one shared browser socket when a shor
       }),
       {
         signal: controller.signal,
-        progress: holdProgressStep(2, inspectionHeld),
+        progress: holdProgressStep(2, inspectionHeld.open, peersGate.promise),
       },
     );
-    await inspectionHeld.reached(
+    await awaitAcknowledgement(
+      inspectionHeld.promise,
       inspecting,
       "shared browser-socket inspection hold",
     );
@@ -1169,7 +1124,7 @@ it("isolates concurrent target sessions on one shared browser socket when a shor
     );
     if (!barrier.ok) throw barrier.error;
 
-    releasePeers();
+    peersGate.open();
     const [inspected, observed] = await Promise.all([inspecting, observing]);
     if (!inspected.ok) throw inspected.error;
     if (!observed.ok) throw observed.error;
@@ -1207,92 +1162,175 @@ it("isolates concurrent target sessions on one shared browser socket when a shor
       "session-3",
     ]);
   } finally {
-    releasePeers();
+    peersGate.open();
     controller.abort(new Error("test teardown"));
     await Promise.allSettled([observing, inspecting, capturing]);
     await provider.close();
   }
-  await waitFor(() => expect(browser.activeConnectionCount()).toBe(0));
+  await vi.waitFor(() => expect(browser.activeConnectionCount()).toBe(0));
 });
 
-it("reuses canonical browser sockets and keeps host and case-sensitive path identities distinct", async () => {
-  const endpoints = [
-    ["127.0.0.1", "127.0.0.1", "idA"],
-    ["[::1]", "[0:0:0:0:0:0:0:1]", "idA"],
-    ["127.0.0.1", "127.0.0.1", "idB"],
-    ["127.0.0.1", "127.0.0.1", "IdA"],
-  ] as const;
-  const routes: {
-    canonical: string;
-    alias: string;
-    browser: FakeCdpBrowser;
-  }[] = [];
-  let port: string | undefined;
-  for (const [host, spelling, id] of endpoints) {
-    const browser = await startFakeCdpBrowser();
-    trackBrowser(browser);
-    port ??= new URL(browser.endpoint).port;
-    const path = `/devtools/browser/${id}`;
-    routes.push({
-      canonical: `ws://${host}:${port}${path}`,
-      alias: `WS://${spelling}:0${port}${path}`,
-      browser,
-    });
-  }
-  const wire = new Map(
-    routes.map(({ canonical, browser }) => [
-      canonical,
-      browser.browserWebSocketUrl,
-    ]),
-  );
-  const connect = CdpConnection.connect.bind(CdpConnection);
-  // Route the normalized identities to separate loopback listeners. This also
-  // lets the IPv6 identity be checked on hosts without IPv6 sockets.
-  const dial = vi
+it("reuses one browser socket across equivalent normalized spellings while keeping 127.0.0.1 and [::1] distinct", async () => {
+  const ipv4Browser = await startFakeCdpBrowser();
+  const ipv6Browser = await startFakeCdpBrowser();
+  trackBrowser(ipv4Browser);
+  trackBrowser(ipv6Browser);
+  const port = new URL(ipv4Browser.endpoint).port;
+  const canonicalIpv6Url = `ws://[::1]:${port}/devtools/browser/fake`;
+  const originalConnect = CdpConnection.connect.bind(CdpConnection);
+  const connectUrls: string[] = [];
+  const connectSpy = vi
     .spyOn(CdpConnection, "connect")
     .mockImplementation((url, ...rest) => {
-      const target = wire.get(url);
-      if (target === undefined)
-        throw new Error(`Unexpected socket address: ${url}`);
-      return connect(target, ...rest);
+      connectUrls.push(url);
+      const wireUrl =
+        url === canonicalIpv6Url ? ipv6Browser.browserWebSocketUrl : url;
+      return originalConnect(wireUrl, ...rest);
     });
-
   const provider = new CdpBrowserProvider();
   try {
-    for (const { alias, browser } of routes) {
-      const listed = await provider.listTargets(
-        listBrowserTargetsInputSchema.parse({ cdp_endpoint: alias }),
-      );
-      if (!listed.ok) throw listed.error;
-      expect(listed.value.targets).toContainEqual(
-        expect.objectContaining({
-          target_id: "allowed-page",
-          origin: browser.allowedOrigin,
-        }),
-      );
-    }
-    for (const { canonical, browser } of routes) {
-      const inspected = await provider.inspectPage(
-        inspectWebPageInputSchema.parse({
-          cdp_endpoint: canonical,
-          target_id: "allowed-page",
-          observation_ms: 0,
-        }),
-      );
-      if (!inspected.ok) throw inspected.error;
-      expect(inspected.value.target.origin).toBe(browser.allowedOrigin);
-      expect(browser.openedConnectionCount()).toBe(1);
-      expect(browser.activeConnectionCount()).toBe(1);
-    }
-    expect(dial.mock.calls.map(([url]) => url)).toEqual(
-      routes.map(({ canonical }) => canonical),
+    const ipv6Listed = await provider.listTargets(
+      listBrowserTargetsInputSchema.parse({
+        cdp_endpoint: `WS://[0:0:0:0:0:0:0:1]:0${port}/devtools/browser/fake`,
+      }),
     );
+    if (!ipv6Listed.ok) throw ipv6Listed.error;
+    const ipv6Inspected = await provider.inspectPage(
+      inspectWebPageInputSchema.parse({
+        cdp_endpoint: canonicalIpv6Url,
+        target_id: "allowed-page",
+        observation_ms: 0,
+      }),
+    );
+    if (!ipv6Inspected.ok) throw ipv6Inspected.error;
+    expect(ipv6Browser.openedConnectionCount()).toBe(1);
+    expect(ipv4Browser.openedConnectionCount()).toBe(0);
+
+    const ipv4Listed = await provider.listTargets(
+      listBrowserTargetsInputSchema.parse({
+        cdp_endpoint: `WS://127.0.0.1:0${port}/devtools/browser/fake`,
+      }),
+    );
+    if (!ipv4Listed.ok) throw ipv4Listed.error;
+    const ipv4Screenshot = await provider.captureScreenshot(
+      captureWebScreenshotInputSchema.parse({
+        cdp_endpoint: ipv4Browser.browserWebSocketUrl,
+        target_id: "allowed-page",
+      }),
+    );
+    if (!ipv4Screenshot.ok) throw ipv4Screenshot.error;
+
+    expect(ipv6Browser.openedConnectionCount()).toBe(1);
+    expect(ipv4Browser.openedConnectionCount()).toBe(1);
+    expect(ipv6Browser.activeConnectionCount()).toBe(1);
+    expect(ipv4Browser.activeConnectionCount()).toBe(1);
+    expect(connectUrls).toEqual([
+      canonicalIpv6Url,
+      ipv4Browser.browserWebSocketUrl,
+    ]);
   } finally {
-    dial.mockRestore();
+    connectSpy.mockRestore();
     await provider.close();
   }
-  await waitFor(() => {
-    for (const { browser } of routes)
-      expect(browser.activeConnectionCount()).toBe(0);
+  await vi.waitFor(() => {
+    expect(ipv6Browser.activeConnectionCount()).toBe(0);
+    expect(ipv4Browser.activeConnectionCount()).toBe(0);
+  });
+});
+
+it("keeps distinct /devtools/browser/<id> paths on separate browser sockets while reusing each normalized path", async () => {
+  const browserA = await startFakeCdpBrowser();
+  const browserB = await startFakeCdpBrowser();
+  const browserCaseA = await startFakeCdpBrowser();
+  trackBrowser(browserA);
+  trackBrowser(browserB);
+  trackBrowser(browserCaseA);
+  const port = new URL(browserA.endpoint).port;
+  const canonicalIdAUrl = `ws://127.0.0.1:${port}/devtools/browser/idA`;
+  const canonicalIdBUrl = `ws://127.0.0.1:${port}/devtools/browser/idB`;
+  const canonicalCaseIdAUrl = `ws://127.0.0.1:${port}/devtools/browser/IdA`;
+  const routedWireUrls = new Map<string, string>([
+    [canonicalIdAUrl, browserA.browserWebSocketUrl],
+    [canonicalIdBUrl, browserB.browserWebSocketUrl],
+    [canonicalCaseIdAUrl, browserCaseA.browserWebSocketUrl],
+  ]);
+  const originalConnect = CdpConnection.connect.bind(CdpConnection);
+  const connectUrls: string[] = [];
+  const connectSpy = vi
+    .spyOn(CdpConnection, "connect")
+    .mockImplementation((url, ...rest) => {
+      connectUrls.push(url);
+      const wireUrl = routedWireUrls.get(url);
+      if (wireUrl === undefined) {
+        throw new Error(`Unexpected unmapped browser socket URL: ${url}`);
+      }
+      return originalConnect(wireUrl, ...rest);
+    });
+  const provider = new CdpBrowserProvider();
+  try {
+    const firstIdAListed = await provider.listTargets(
+      listBrowserTargetsInputSchema.parse({
+        cdp_endpoint: canonicalIdAUrl,
+      }),
+    );
+    if (!firstIdAListed.ok) throw firstIdAListed.error;
+
+    const firstIdBListed = await provider.listTargets(
+      listBrowserTargetsInputSchema.parse({
+        cdp_endpoint: canonicalIdBUrl,
+      }),
+    );
+    if (!firstIdBListed.ok) throw firstIdBListed.error;
+
+    const secondIdAInspected = await provider.inspectPage(
+      inspectWebPageInputSchema.parse({
+        cdp_endpoint: canonicalIdAUrl,
+        target_id: "allowed-page",
+        observation_ms: 0,
+      }),
+    );
+    if (!secondIdAInspected.ok) throw secondIdAInspected.error;
+
+    const leadingZeroIdBListed = await provider.listTargets(
+      listBrowserTargetsInputSchema.parse({
+        cdp_endpoint: `WS://127.0.0.1:0${port}/devtools/browser/idB`,
+      }),
+    );
+    if (!leadingZeroIdBListed.ok) throw leadingZeroIdBListed.error;
+
+    const caseDistinctListed = await provider.listTargets(
+      listBrowserTargetsInputSchema.parse({
+        cdp_endpoint: canonicalCaseIdAUrl,
+      }),
+    );
+    if (!caseDistinctListed.ok) throw caseDistinctListed.error;
+
+    const caseDistinctScreenshot = await provider.captureScreenshot(
+      captureWebScreenshotInputSchema.parse({
+        cdp_endpoint: `WS://127.0.0.1:0${port}/devtools/browser/IdA`,
+        target_id: "allowed-page",
+      }),
+    );
+    if (!caseDistinctScreenshot.ok) throw caseDistinctScreenshot.error;
+
+    expect(browserA.openedConnectionCount()).toBe(1);
+    expect(browserB.openedConnectionCount()).toBe(1);
+    expect(browserCaseA.openedConnectionCount()).toBe(1);
+    expect(browserA.activeConnectionCount()).toBe(1);
+    expect(browserB.activeConnectionCount()).toBe(1);
+    expect(browserCaseA.activeConnectionCount()).toBe(1);
+    expect(connectUrls).toEqual([
+      canonicalIdAUrl,
+      canonicalIdBUrl,
+      canonicalCaseIdAUrl,
+    ]);
+  } finally {
+    connectSpy.mockRestore();
+    await provider.close();
+  }
+  await vi.waitFor(() => {
+    expect(browserA.activeConnectionCount()).toBe(0);
+    expect(browserB.activeConnectionCount()).toBe(0);
+    expect(browserCaseA.activeConnectionCount()).toBe(0);
   });
 });

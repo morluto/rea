@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { copyFile, lstat, mkdir, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { appendCallerPath } from "../filesystem/callerPath.js";
@@ -7,10 +7,12 @@ import { z } from "zod";
 import {
   ArtifactResourceScope,
   type ArtifactResourceOwner,
-  type AnalysisCleanupLease,
+} from "../artifacts/ArtifactResourceScope.js";
+import type { AnalysisCleanupLease } from "../artifacts/AnalysisCleanupLease.js";
+import {
   ArtifactReaderFailure,
   artifactPrimaryCleanupLeases,
-} from "../resources/index.js";
+} from "../artifacts/ArtifactReader.js";
 import { linuxHopperReleaseCacheDirectory } from "./LinuxHopperCacheDirectory.js";
 import { err, ok, type Result } from "../domain/result.js";
 import {
@@ -31,17 +33,14 @@ import {
 } from "../process/ExecFileOutput.js";
 import { PrivateRuntimeRoot } from "../process/PrivateRuntimeRoot.js";
 import { waitForAbortableDelay } from "../process/ProviderDeadline.js";
-import {
-  acquireHopperReleaseCacheLease,
-  hopperLeaseMessage,
-} from "../process/HopperLease.js";
+import { acquireHopperReleaseCacheLease } from "../process/HopperLease.js";
 import type { OwnedLease } from "../process/OwnedLease.js";
 import {
   downloadHopperPackage,
+  isHopperRequestCancellation,
   HOPPER_DOWNLOAD_BYTES,
   HOPPER_METADATA_TIMEOUT_MS,
 } from "./HopperDownload.js";
-import { isAbortOf } from "../process/SignalAbort.js";
 import {
   HOPPER_LINUX_PRIMARY_FINGERPRINT,
   HOPPER_PUBLIC_KEY_URL,
@@ -54,9 +53,7 @@ import {
   type LinuxHopperRelease,
   type LinuxPackageFamily,
 } from "./HopperReleaseFeed.js";
-import { withRegularFile } from "../process/RegularFileRead.js";
-import { decodeStrictUtf8 } from "../domain/strictUtf8.js";
-import { sha256Hex } from "../kernel/sha256Hex.js";
+import { withRegularFile } from "./RegularFileRead.js";
 
 /** Metadata/key inspection budget, independent of the compressed package budget. */
 const RELEASE_METADATA_BYTES = 1024 * 1024;
@@ -201,18 +198,20 @@ export class LinuxHopperPublisher {
           });
         publicKey = decodeUtf8(response.value);
       }
-      const packageSha256 = sha256Hex(bytes);
+      const packageSha256 = createHash("sha256").update(bytes).digest("hex");
       // Every read still validates file identity, byte bounds and selected metadata.
       // Reuse only proof of the exact signed bytes/key/signature/payload interpretation.
-      const proofKey = sha256Hex(
-        JSON.stringify([
-          family,
-          packageSha256,
-          publicKey,
-          release.signature,
-          release.main_exe_hash,
-        ]),
-      );
+      const proofKey = createHash("sha256")
+        .update(
+          JSON.stringify([
+            family,
+            packageSha256,
+            publicKey,
+            release.signature,
+            release.main_exe_hash,
+          ]),
+        )
+        .digest("hex");
       signal?.throwIfAborted();
       const existingProof = packageProofs.get(proofKey);
       if (existingProof !== undefined)
@@ -262,7 +261,7 @@ export class LinuxHopperPublisher {
       if (mainExeHash !== release.main_exe_hash)
         return err(
           new HopperReleaseError(
-            "launcher_digest_mismatch",
+            "integrity",
             `The signed ${family} package launcher SHA-256 ${mainExeHash} differs from the release main_exe_hash ${release.main_exe_hash}.`,
           ),
         );
@@ -435,12 +434,6 @@ export class LinuxHopperPublisher {
         launcherSha256: digest,
         runId,
         resources,
-        failure: (failure, cause) =>
-          new HopperReleaseError(
-            "verification_unavailable",
-            hopperLeaseMessage(failure),
-            { cause },
-          ),
       });
       if (acquired.acquired) return acquired.lease;
       const remaining = deadline - performance.now();
@@ -538,7 +531,7 @@ export class LinuxHopperPublisher {
         return err(
           new HopperReleaseError(
             "unsupported_hopper_build",
-            `The selected Hopper launcher does not match an authenticated cached release or the current official Linux demo (${selected.value.version}). Unset or update HOPPER_LAUNCHER_PATH, then run rea setup --install-hopper to install and retain the current authenticated build.`,
+            "The selected Hopper launcher does not match an authenticated cached release or the official current Linux demo.",
           ),
         );
       const verified = await this.#withTemporary(
@@ -909,7 +902,6 @@ export class LinuxHopperPublisher {
           );
         const bytes = await readBoundedFileBytes(handle, stats.size, {
           signal,
-          expectedSize: stats.size,
         });
         if (bytes === undefined)
           throw new HopperReleaseError(
@@ -1090,13 +1082,13 @@ export const retryLinuxHopperPublisherCleanup = async (): Promise<void> => {
 };
 
 const decodeUtf8 = (bytes: Uint8Array): string =>
-  decodeStrictUtf8(bytes, "strip-signature");
+  new TextDecoder("utf-8", { fatal: true }).decode(bytes);
 const releaseFailure = (
   cause: unknown,
   signal: AbortSignal | undefined,
   fallback: HopperReleaseError["reason"],
 ): HopperReleaseError => {
-  if (isAbortOf(cause, signal))
+  if (isHopperRequestCancellation(cause, signal))
     return new HopperReleaseError(
       "cancelled",
       "Hopper publisher verification was cancelled.",

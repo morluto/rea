@@ -3,18 +3,18 @@ import { readFileSync } from "node:fs";
 import { access } from "node:fs/promises";
 
 import { expect, it, vi } from "vitest";
-import { phaseGate } from "../../support/lifecycleHarness.js";
 import { withVerifierCleanup } from "../../../scripts/lib/verifier-cleanup.mjs";
 
 import { GhidraClient } from "../../../src/ghidra/GhidraClient.js";
 import { HopperClient } from "../../../src/hopper/HopperClient.js";
 import { PrivateRuntimeRoot } from "../../../src/process/PrivateRuntimeRoot.js";
+import { createDeferred } from "../../fixtures/binarySession.js";
+import { awaitAcknowledgement } from "../../fixtures/lifecycleAcknowledgement.js";
 import {
   GhidraFixtureLauncher,
   ghidraFixturePath,
 } from "./ghidra/ghidraClient.fixture.js";
 import { HopperFixtureLauncher } from "./hopper/hopperClient.fixture.js";
-import { waitFor } from "../../support/testWait.js";
 
 const providers = [
   {
@@ -61,13 +61,15 @@ it.each(providers)(
   "cancels a $name restart wait without taking ownership of pending close",
   async ({ create, cancelled }) => {
     const { client, roots, children } = create();
-    const providerClose = phaseGate();
+    const entered = createDeferred<void>();
+    const gate = createDeferred<void>();
     const originalClose = PrivateRuntimeRoot.prototype.close;
     const close = vi
       .spyOn(PrivateRuntimeRoot.prototype, "close")
       .mockImplementation(async function (this: PrivateRuntimeRoot) {
         if (this.path === roots[0]) {
-          await providerClose.hold();
+          entered.resolve();
+          await gate.promise;
         }
         await originalClose.call(this);
       });
@@ -77,7 +79,7 @@ it.each(providers)(
     await withVerifierCleanup(async () => {
       await expect(client.start()).resolves.toMatchObject({ ok: true });
       closing = client.close();
-      await providerClose.reached(closing, "provider close");
+      await awaitAcknowledgement(entered.promise, closing, "provider close");
       retry = client.start(controller.signal);
       let settled: Awaited<typeof retry> | undefined;
       void retry.then(
@@ -87,12 +89,12 @@ it.each(providers)(
         () => undefined,
       );
       controller.abort();
-      await waitFor(() =>
+      await vi.waitFor(() =>
         expect(settled).toMatchObject({ ok: false, error: cancelled }),
       );
       await expect(access(roots[0] ?? "")).resolves.toBeUndefined();
       expect(children).toHaveLength(1);
-      providerClose.release();
+      gate.resolve();
       await expect(closing).resolves.toMatchObject({ ok: true });
       await retry;
       await expect(access(roots[0] ?? "")).rejects.toMatchObject({
@@ -101,7 +103,7 @@ it.each(providers)(
       await expect(client.start()).resolves.toMatchObject({ ok: true });
       expect(children).toHaveLength(2);
     }, [
-      () => providerClose.release(),
+      () => gate.resolve(),
       () => controller.abort(),
       async () => {
         await retry;

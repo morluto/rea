@@ -1,4 +1,3 @@
-import { unknownTarget } from "../../domain/targetIdentity.js";
 import { expect, it } from "vitest";
 import { createEvidence } from "../../domain/evidence.js";
 import { AnalysisCancelledError } from "../../domain/analysisErrorCore.js";
@@ -10,34 +9,32 @@ import {
 } from "./recordEvidenceSources.js";
 
 const source = createEvidence(
-  unknownTarget("not-observed"),
+  undefined,
   { id: "fixture", name: "Fixture", version: "1" },
   { operation: "health", parameters: {}, result: "historical" },
 );
 
 it.each([
-  { operation: "analyze_function", cancelled: false, sourceOwner: undefined },
-  {
-    operation: "compare_wasm_interfaces",
-    cancelled: true,
-    sourceOwner: "caller" as const,
-  },
+  { cancelled: false, sourceOwner: undefined },
+  { cancelled: true, sourceOwner: undefined },
+  { cancelled: false, sourceOwner: "caller" as const },
+  { cancelled: true, sourceOwner: "caller" as const },
 ])(
-  "preserves the source recording failure for $operation (cancelled=$cancelled)",
-  ({ operation, cancelled, sourceOwner }) => {
-    const primary = new AnalysisCancelledError(operation, {
+  "reports source recording failure without replacing earlier cancellation (cancelled=$cancelled, owner=$sourceOwner)",
+  ({ cancelled, sourceOwner }) => {
+    const primary = new AnalysisCancelledError("analyze_function", {
       cause: "caller",
     });
     const failure = new EvidenceIntegrityError("Recorder failed");
     const result = retainAnalysisResultSources(
-      operation,
+      "analyze_function",
       () => err(failure),
       withEvidenceSources(cancelled ? err(primary) : ok("complete"), [source]),
       sourceOwner === undefined ? undefined : { sourceOwner },
     );
     if (result.ok) throw new Error("Expected recording failure");
     expect(result.error).toBe(cancelled ? primary : failure);
-    if (cancelled) expect(result.error.secondaryFailures).toEqual([failure]);
+    expect(primary.secondaryFailures).toEqual(cancelled ? [failure] : []);
   },
 );
 
@@ -82,15 +79,9 @@ it.each([false, true])(
       outcome,
       { sourceOwner: "caller" },
     );
-    expect(result).toMatchObject({
-      ok: !cancelled,
-      sourceEvidence: [source],
-    });
-    if (result.ok) expect(result.value).toBe("complete");
-    else {
-      expect(result.error).toBe(primary);
-      expect(result.error.secondaryFailures).toEqual([]);
-    }
+    expect(result).toBe(outcome);
+    expect(outcome.sourceEvidence).toEqual([source]);
+    expect(primary.secondaryFailures).toEqual([]);
   },
 );
 

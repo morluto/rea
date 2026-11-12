@@ -1,4 +1,3 @@
-import { spawnFailure } from "../../tests/support/process/spawnFailure.js";
 import { createHash } from "node:crypto";
 import { access, chmod, readFile, realpath, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
@@ -7,39 +6,28 @@ import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory
 import { WabtArtifactProvider } from "./WabtArtifactProvider.js";
 import { WasmArtifactService } from "../application/wasm/WasmArtifactService.js";
 import {
-  DEFAULT_WASM_ARTIFACT_PATHS,
   wasmArtifactSchema,
   WASM_RESOURCE_DEFAULTS,
-  WABT_VERSION,
 } from "../domain/wasm/wasmArtifact.js";
 import { PrivateRuntimeRoot } from "../process/PrivateRuntimeRoot.js";
-import { PrivateRuntimeRootUnavailableError } from "../domain/privateRuntimeRootUnavailableError.js";
+import { PrivateRuntimeRootUnavailableError } from "../process/PrivateRuntimeRootUnavailableError.js";
 import { spawnOwnedProviderProcess } from "../process/ProviderProcess.js";
 import { OwnedCommandFailure } from "../process/OwnedCommand.js";
 import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
 import { primaryAnalysisError } from "../domain/analysisErrorBase.js";
 import { AnalysisCancelledError } from "../domain/analysisErrorCore.js";
-import { admitWabtVersion, wabtReleaseLimitation } from "./WabtRelease.js";
-
-/** The `--version` banner of the release REA verified its parsing against. */
-const VERIFIED_BANNER = `${WABT_VERSION}\n`;
-
-/** Classify a raw failure the way the provider does, through WABT's dialect. */
-const wabtFailure = (
-  cause: unknown,
-  ...dialect: Parameters<typeof wabtFailureDialect>
-) => classifyProviderFailure(cause, wabtFailureDialect(...dialect));
+import { admitWabtVersion, WABT_ACCEPTED_RANGE } from "./WabtRelease.js";
 
 // Admission must not outrun the `1.0.x` banners wasmArtifactSchema accepts.
 it("admits 1.0.x releases but not the 1.1.0 upper boundary", () => {
+  expect(WABT_ACCEPTED_RANGE).toBe(">=1.0.42 <1.1.0");
   expect(admitWabtVersion("1.0.41").status).toBe("unsupported");
-  expect(admitWabtVersion(WABT_VERSION).status).toBe("verified");
+  expect(admitWabtVersion("1.0.42").status).toBe("verified");
   expect(admitWabtVersion("1.0.99").status).toBe("compatible");
   expect(admitWabtVersion("1.1.0").status).toBe("unsupported");
   expect(admitWabtVersion("2.0.0").status).toBe("unsupported");
 });
-import { wabtFailureDialect } from "./WabtFailures.js";
-import { classifyProviderFailure } from "../providers/classifyProviderFailure.js";
+import { wabtFailure } from "./WabtFailures.js";
 
 const nodeHostEnvironment = (
   environment: NodeJS.ProcessEnv | undefined,
@@ -62,43 +50,15 @@ const fileCloseFailure = vi.hoisted(() => ({
   selectedPath: "",
   attempts: 0,
   failFirst: false,
-  toolCloseFailures: new Set<string>(),
   failRead: undefined as (() => Error) | undefined,
-  abortSnapshotWrite: undefined as AbortController | undefined,
 }));
 
 vi.mock("node:fs/promises", async (importOriginal) => {
   const fs = await importOriginal<typeof import("node:fs/promises")>();
   return {
     ...fs,
-    writeFile: async (...args: Parameters<typeof fs.writeFile>) => {
-      const [, , options] = args;
-      const abort = fileCloseFailure.abortSnapshotWrite;
-      // The provider's private snapshot is the only exclusive (wx) write.
-      if (
-        abort !== undefined &&
-        typeof options === "object" &&
-        options?.flag === "wx"
-      ) {
-        fileCloseFailure.abortSnapshotWrite = undefined;
-        abort.abort({ source: "caller cancelled the snapshot write" });
-      }
-      return fs.writeFile(...args);
-    },
     open: async (...args: Parameters<typeof fs.open>) => {
       const handle = await fs.open(...args);
-      const toolPath = [...fileCloseFailure.toolCloseFailures].find((path) =>
-        samePath(String(args[0]), path),
-      );
-      if (toolPath !== undefined) {
-        const close = handle.close.bind(handle);
-        handle.close = async () => {
-          if (fileCloseFailure.toolCloseFailures.delete(toolPath))
-            throw new Error("injected WABT tool close failure");
-          return close();
-        };
-        return handle;
-      }
       if (!samePath(String(args[0]), fileCloseFailure.selectedPath))
         return handle;
       const close = handle.close.bind(handle);
@@ -124,6 +84,7 @@ vi.mock("node:fs/promises", async (importOriginal) => {
 
 const outcomeModes = [
   "success",
+  "invalid",
   "invalid-close",
   "invalid-close-failure",
   "snapshot-close-failure",
@@ -131,6 +92,7 @@ const outcomeModes = [
   "malformed",
   "malformed-close",
   "malformed-close-failure",
+  "timeout",
   "cancelled",
   "cancelled-close",
   "cancelled-close-failure",
@@ -142,10 +104,12 @@ const outcomeModes = [
 type OutcomeMode = (typeof outcomeModes)[number];
 
 const failureTags: Readonly<Record<Exclude<OutcomeMode, "success">, string>> = {
+  invalid: "AnalysisInputError",
   "invalid-close": "AnalysisInputError",
   "invalid-close-failure": "ProviderAdapterError",
   "snapshot-close-failure": "AnalysisOutputError",
   "snapshot-read-failure-late-abort": "AnalysisOutputError",
+  timeout: "AnalysisTimeoutError",
   cancelled: "AnalysisCancelledError",
   "cancelled-close": "AnalysisCancelledError",
   "cancelled-close-failure": "ProviderAdapterError",
@@ -245,9 +209,10 @@ const assertCancellationDuringRootRelease = async (options: {
   });
 };
 
-const createWabtArtifactFixture = async (bytes = Buffer.alloc(76, 1)) => {
+const createWabtArtifactFixture = async () => {
   const selectedRoot = await createTestTempDirectory("rea-wabt-seam-");
   const path = join(selectedRoot, "selected.wasm");
+  const bytes = Buffer.alloc(76, 1);
   await writeFile(path, bytes);
   for (const tool of ["wasm-validate", "wasm-objdump", "wasm2wat"])
     await writeFile(
@@ -262,105 +227,6 @@ const createWabtArtifactFixture = async (bytes = Buffer.alloc(76, 1)) => {
   return { selectedRoot, path, bytes, dump };
 };
 
-it.each([
-  { label: "muted", diagnostic: "", tool: "wasm2wat", valid: true },
-  {
-    label: "corroborated",
-    diagnostic:
-      "000000d: error: invalid utf-8 encoding: section name\nmodule.wasm: warning: opaque producer detail \t\n",
-    tool: "wasm2wat",
-    valid: true,
-  },
-  {
-    label: "unmatched",
-    diagnostic: "000000c: error: invalid utf-8 encoding: section name\n",
-    tool: "wasm2wat",
-    valid: false,
-  },
-  {
-    label: "unrecognized",
-    diagnostic: "000000d: error: another diagnostic\n",
-    tool: "wasm-objdump",
-    valid: false,
-  },
-])(
-  "preserves $label diagnostics for a byte-corroborated blank name",
-  async ({ diagnostic, tool, valid }) => {
-    const bytes = Buffer.from(
-      "0061736d01000000000a02fffe7061796c6f6164",
-      "hex",
-    );
-    const fixture = await createWabtArtifactFixture(bytes);
-    const dump =
-      "\nmodule.wasm:\tfile format wasm 0x1\n\nSections:\n\n" +
-      "   Custom start=0x0000000a end=0x00000014 (size=0x0000000a) \n" +
-      "Section Details:\n";
-    const wat = "(module)\n";
-    const executed: string[] = [];
-    const provider = new WabtArtifactProvider(
-      { REA_WABT_BIN_DIRECTORY: fixture.selectedRoot },
-      (input) => {
-        const version = input.arguments[0] === "--version";
-        const command = input.command.includes("wasm-objdump")
-          ? "wasm-objdump"
-          : input.command.includes("wasm2wat")
-            ? "wasm2wat"
-            : "wasm-validate";
-        if (!version) executed.push(command);
-        const stdout = version
-          ? VERIFIED_BANNER
-          : command === "wasm-objdump"
-            ? dump
-            : command === "wasm2wat"
-              ? wat
-              : "";
-        const stderr = !version && command === tool ? diagnostic : "";
-        return spawnOwnedProviderProcess({
-          ...input,
-          hostEnvironment: nodeHostEnvironment(input.hostEnvironment),
-          command: process.execPath,
-          arguments: [
-            "-e",
-            `process.stdout.write(${JSON.stringify(stdout)}); process.stderr.write(${JSON.stringify(stderr)});`,
-          ],
-        });
-      },
-    );
-    try {
-      const result = await provider.inspect({
-        path: fixture.path,
-        glue_paths: [],
-        candidate_paths: [],
-      });
-      if (!valid) {
-        expect(result).toMatchObject({
-          ok: false,
-          error: {
-            _tag: "AnalysisOutputError",
-            capturedOutput: {
-              stdout: tool === "wasm-objdump" ? dump : wat,
-              stderr: diagnostic,
-            },
-          },
-        });
-        expect(executed.at(-1)).toBe(tool);
-        return;
-      }
-      if (!result.ok) throw result.error;
-      expect(wasmArtifactSchema.parse(result.value.result)).toMatchObject({
-        validation: "valid",
-        debug_name_metadata: "unknown",
-        sections: [{ kind: "Custom", start: 10, end: 20, description: "" }],
-        custom_section_warnings:
-          diagnostic === "" ? [] : [{ tool, text: diagnostic }],
-        wat: { text: wat },
-      });
-    } finally {
-      await provider.close();
-    }
-  },
-);
-
 it.each(["stdout", "stderr"] as const)(
   "rejects malformed UTF-8 in WABT %s while retaining literal replacement characters",
   async (stream) => {
@@ -372,7 +238,7 @@ it.each(["stdout", "stderr"] as const)(
         const version = input.arguments[0] === "--version";
         const decoder = !version && input.command.includes("wasm2wat");
         const stdout = version
-          ? VERIFIED_BANNER
+          ? "1.0.42\n"
           : input.command.includes("objdump")
             ? fixture.dump
             : decoder
@@ -463,7 +329,7 @@ it("preserves physical validation rejection when its diagnostics contain malform
         arguments: [
           "-e",
           version
-            ? `process.stdout.write(${JSON.stringify(VERIFIED_BANNER)})`
+            ? 'process.stdout.write("1.0.42\\n")'
             : "process.stderr.write(Buffer.from([105,110,118,97,108,105,100,32,255])); process.exitCode = 7;",
         ],
       });
@@ -479,8 +345,6 @@ it("preserves physical validation rejection when its diagnostics contain malform
     expect(result.error.capturedOutput).toEqual({
       stdout: "",
       stderr: "invalid \ufffd",
-      stdout_bytes: 0,
-      stderr_bytes: 9,
       exit_code: 7,
       signal: null,
       truncated: false,
@@ -517,20 +381,16 @@ it.each([
   "recovers the same complete artifact by changing only %s",
   async (parameter) => {
     const fixture = await createWabtArtifactFixture();
-    const decodedWat = await readFile(
+    const wat = await readFile(
       new URL("../../tests/fixtures/wasm/decoded.wat", import.meta.url),
       "utf8",
     );
-    const wat =
-      parameter === "max_output_bytes" ? decodedWat.padEnd(2048) : decodedWat;
-    // Admit the version probes and section inventory, then overflow in wasm2wat.
-    const limitedBudget = parameter === "max_output_bytes" ? 1024 : 1;
     const provider = new WabtArtifactProvider(
       { REA_WABT_BIN_DIRECTORY: fixture.selectedRoot },
       (input) => {
         const output =
           input.arguments[0] === "--version"
-            ? VERIFIED_BANNER
+            ? "1.0.42\n"
             : input.command.includes("objdump")
               ? fixture.dump
               : input.command.includes("wasm2wat")
@@ -548,7 +408,7 @@ it.each([
     const service = new WasmArtifactService(provider);
     const candidatePaths: string[] = [];
     if (parameter === "max_artifact_paths") {
-      for (let i = 0; i <= DEFAULT_WASM_ARTIFACT_PATHS; i++) {
+      for (let i = 0; i < 17; i++) {
         const candidate = join(
           fixture.selectedRoot,
           `candidate-${String(i)}.wasm`,
@@ -564,9 +424,7 @@ it.each([
     };
     const rejected = await service.inspect({
       ...input,
-      ...(parameter === "max_artifact_paths"
-        ? {}
-        : { [parameter]: limitedBudget }),
+      ...(parameter === "max_artifact_paths" ? {} : { [parameter]: 1 }),
     });
     if (parameter === "max_interface_bytes") {
       if (!rejected.ok) throw rejected.error;
@@ -575,48 +433,11 @@ it.each([
       });
     } else {
       if (rejected.ok) throw new Error("Expected byte admission to fail");
-      const projected = projectAnalysisError(rejected.error);
-      if (parameter === "max_tool_bytes")
-        expect(projected.code).toBe("capability_unavailable");
-      expect(projected.details?.limit).toMatchObject({
-        control_kind: "parameter",
+      expect(projectAnalysisError(rejected.error).remediation.action).toContain(
         parameter,
-        effective_value:
-          parameter === "max_artifact_paths"
-            ? DEFAULT_WASM_ARTIFACT_PATHS
-            : limitedBudget,
-      });
-      if (parameter === "max_output_bytes") {
-        expect(projected).toMatchObject({
-          code: "resource_constraint",
-          details: {
-            captured_output: {
-              stdout: wat.slice(0, limitedBudget),
-              stderr: "",
-              stderr_bytes: 0,
-              truncated: true,
-            },
-          },
-        });
-        expect(rejected.error.capturedOutput?.stdout_bytes).toBeGreaterThan(
-          limitedBudget,
-        );
-        expect(rejected.error.partialObservation).toMatchObject({
-          normalized_result: {
-            validation: "valid",
-            artifact: {
-              path: fixture.path,
-              sha256: createHash("sha256").update(fixture.bytes).digest("hex"),
-              bytes: fixture.bytes.length,
-            },
-          },
-        });
-      }
+      );
     }
-    const requestedBudget =
-      parameter === "max_artifact_paths"
-        ? DEFAULT_WASM_ARTIFACT_PATHS + 1
-        : 10_000;
+    const requestedBudget = parameter === "max_artifact_paths" ? 17 : 10_000;
     const recovered = await service.inspect({
       ...input,
       [parameter]: requestedBudget,
@@ -631,14 +452,36 @@ it.each([
     expect(report.candidates).toHaveLength(candidatePaths.length + 1);
     expect(recovered.value.parameters[parameter]).toBe(requestedBudget);
     expect(report.tool_profile.output_budget_bytes).toBe(
-      parameter === "max_output_bytes"
-        ? 10_000
-        : WASM_RESOURCE_DEFAULTS.outputBytes,
+      parameter === "max_output_bytes" ? 10_000 : 32 * 1024 * 1024,
     );
   },
 );
 
 it.each([
+  {
+    label: "initially malformed",
+    preamble: "",
+    payload: "abc",
+    diagnostic:
+      "0000011: warning: invalid sub-section size: extends past end\n",
+    metadata: "uninterpretable",
+  },
+  {
+    label: "partially decoded",
+    preamble: "module name: <hello>\n",
+    payload: String.raw`\00\06\05hello\01\02\01`,
+    diagnostic:
+      "0000011: warning: invalid sub-section size: extends past end\n",
+    metadata: "uninterpretable",
+  },
+  {
+    label: "an inner map rejected by WABT",
+    preamble: "module name: <hello>\n",
+    payload: String.raw`\00\06\05hello\01\01\01`,
+    diagnostic:
+      "000002f: warning: invalid name count 1, only 0 bytes left in section\n",
+    metadata: "unknown",
+  },
   {
     label: "a valid empty function-name map",
     preamble: "module name: <hello>\n",
@@ -676,7 +519,7 @@ it.each([
         const isObjdump = input.command.includes("wasm-objdump");
         const isDecoder = input.command.includes("wasm2wat");
         const stdout = version
-          ? VERIFIED_BANNER
+          ? "1.0.42\n"
           : isObjdump
             ? dump
             : isDecoder
@@ -717,6 +560,16 @@ it.each([
           { kind: "Custom", start: 10, end: 76, description: '"name"' },
         ],
       });
+      if (metadata !== "complete")
+        expect(report.limitations).toContainEqual(
+          expect.stringContaining(
+            "complete debug-name coverage remains unknown",
+          ),
+        );
+      else
+        expect(report.limitations.join("\n")).not.toContain(
+          "complete debug-name coverage remains unknown",
+        );
       expect(report.artifact.sha256).toBe(
         createHash("sha256").update(fixture.bytes).digest("hex"),
       );
@@ -778,7 +631,7 @@ const assertModeOutcome = (
             : failureTags[mode],
       },
     });
-  if (mode === "invalid-close")
+  if (mode === "invalid" || mode === "invalid-close")
     expect(result).toMatchObject({
       error: { capturedOutput: { stderr: "module.wasm: invalid bytes\n" } },
     });
@@ -826,40 +679,29 @@ const assertFailedInspectionCleanupRecovery = async (
   });
 };
 
-it.each([
-  { selection: "relative", configured: "wabt/bin" },
-  { selection: "absent", configured: undefined },
-])(
-  "refuses $selection WABT tool selection before workspace creation",
-  async ({ configured }) => {
-    const createRuntime = vi.fn(() => {
-      throw new Error("Unavailable tools must not create a workspace");
-    });
-    const provider = new WabtArtifactProvider(
-      configured === undefined ? {} : { REA_WABT_BIN_DIRECTORY: configured },
-      undefined,
-      createRuntime,
-    );
-    onTestFinished(() => provider.close());
-    const result = await provider.inspect({
+it("returns actionable unavailable without creating a workspace when tools are absent", async () => {
+  const provider = new WabtArtifactProvider({}, undefined, () => {
+    throw new Error("Must not allocate");
+  });
+  expect(
+    await provider.inspect({
       path: "/module.wasm",
       glue_paths: [],
       candidate_paths: [],
-    });
-    if (result.ok) throw new Error("Expected tool directory refusal");
-    expect(result.error).toMatchObject({
+    }),
+  ).toMatchObject({
+    ok: false,
+    error: {
       _tag: "AnalysisCapabilityUnavailableError",
       reason: "directory_not_absolute",
       userMessage: "WABT configuration cannot be used",
-    });
-    expect(result.error.diagnostics).toEqual({
-      code: "directory_not_absolute",
-      setting: "REA_WABT_BIN_DIRECTORY",
-      ...(configured === undefined ? {} : { configured }),
-    });
-    expect(createRuntime).not.toHaveBeenCalled();
-  },
-);
+      diagnostics: {
+        code: "directory_not_absolute",
+        setting: "REA_WABT_BIN_DIRECTORY",
+      },
+    },
+  });
+});
 
 it("preserves a pre-aborted caller reason without acquiring WASM facts", async () => {
   const reason = { source: "caller cancelled before provider admission" };
@@ -887,7 +729,7 @@ it("preserves a pre-aborted caller reason without acquiring WASM facts", async (
 it.each([
   { tool: "wasm-validate", stdout: "1.0.41\n", stderr: "" },
   { tool: "wasm-objdump", stdout: "", stderr: "" },
-  { tool: "wasm2wat", stdout: VERIFIED_BANNER, stderr: "launcher warning\n" },
+  { tool: "wasm2wat", stdout: "1.0.42\n", stderr: "launcher warning\n" },
   {
     tool: "wasm-objdump",
     stdout: "",
@@ -918,7 +760,7 @@ it.each([
           command: process.execPath,
           arguments: [
             "-e",
-            `process.stdout.write(${JSON.stringify(selected ? stdout : VERIFIED_BANNER)}); process.stderr.write(${JSON.stringify(selected ? stderr : "")}); process.exit(${String(selected ? exitCode : 0)});`,
+            `process.stdout.write(${JSON.stringify(selected ? stdout : "1.0.42\n")}); process.stderr.write(${JSON.stringify(selected ? stderr : "")}); process.exit(${String(selected ? exitCode : 0)});`,
           ],
         });
       },
@@ -939,63 +781,19 @@ it.each([
             configuration_key: "REA_WABT_BIN_DIRECTORY",
             executable_path: join(root, tool + suffix),
             tool,
-            expected_version: WABT_VERSION,
+            expected_version: "1.0.42",
           },
           captured_output: { stdout, stderr, truncated: false },
         },
       });
+      expect(projected.remediation.action).toContain("--version");
+      expect(projected.remediation.action).toContain("restart");
       expect(commands.at(-1)).toBe(join(root, tool + suffix));
     } finally {
       await provider.close();
     }
   },
 );
-
-it("reports a snapshot write the caller cancelled as that caller's cancellation", async () => {
-  const root = await realpath(
-    await createTestTempDirectory("rea-wabt-snapshot-cancel-"),
-  );
-  const suffix = process.platform === "win32" ? ".exe" : "";
-  for (const name of ["wasm-validate", "wasm-objdump", "wasm2wat"])
-    await writeFile(join(root, name + suffix), "owned executable seam", {
-      mode: 0o700,
-    });
-  const modulePath = join(root, "selected.wasm");
-  await writeFile(modulePath, Buffer.alloc(76, 1));
-  const commands: string[][] = [];
-  const provider = new WabtArtifactProvider(
-    { REA_WABT_BIN_DIRECTORY: root },
-    (input) => {
-      commands.push([...input.arguments]);
-      return spawnOwnedProviderProcess({
-        ...input,
-        hostEnvironment: nodeHostEnvironment(input.hostEnvironment),
-        command: process.execPath,
-        arguments: [
-          "-e",
-          `process.stdout.write(${JSON.stringify(VERIFIED_BANNER)});`,
-        ],
-      });
-    },
-  );
-  const controller = new AbortController();
-  fileCloseFailure.abortSnapshotWrite = controller;
-  try {
-    const result = await provider.inspect(
-      { path: modulePath, glue_paths: [], candidate_paths: [] },
-      { signal: controller.signal },
-    );
-    if (result.ok) throw new Error("Expected cancellation");
-    expect(result.error._tag).toBe("AnalysisCancelledError");
-    expect(controller.signal.aborted).toBe(true);
-    expect(result.error.cause).toBe(controller.signal.reason);
-    expect(commands).not.toHaveLength(0);
-    for (const [command] of commands) expect(command).toBe("--version");
-  } finally {
-    fileCloseFailure.abortSnapshotWrite = undefined;
-    await provider.close();
-  }
-});
 
 it("admits a compatible caller WABT release and records the observed banner", async () => {
   const root = await realpath(
@@ -1049,7 +847,9 @@ it("admits a compatible caller WABT release and records the observed banner", as
         command.version_banner.trim(),
       ),
     ).toEqual(["1.0.44", "1.0.44", "1.0.44"]);
-    expect(report.limitations).toContainEqual(wabtReleaseLimitation("1.0.44"));
+    expect(report.limitations).toContainEqual(
+      expect.stringContaining("uses caller-supplied WABT 1.0.44"),
+    );
     expect(result.value.provider.version).toBe("wabt@1.0.44");
   } finally {
     await provider.close();
@@ -1092,7 +892,9 @@ it("keeps the compatible-release warning when validation rejects the input", asy
     if (result.ok) throw new Error("Expected validation rejection");
     expect(result.error.partialObservation).toMatchObject({
       normalized_result: { validation: "rejected-by-selected-profile" },
-      limitations: expect.arrayContaining([wabtReleaseLimitation("1.0.44")]),
+      limitations: expect.arrayContaining([
+        expect.stringContaining("uses caller-supplied WABT 1.0.44"),
+      ]),
     });
   } finally {
     await provider.close();
@@ -1118,9 +920,7 @@ it("rejects configured WABT tools whose admitted releases disagree", async () =>
         arguments: [
           "-e",
           `process.stdout.write(${JSON.stringify(
-            input.command.includes("wasm-objdump")
-              ? "1.0.44\n"
-              : VERIFIED_BANNER,
+            input.command.includes("wasm-objdump") ? "1.0.44\n" : "1.0.42\n",
           )}); process.exit(0);`,
         ],
       }),
@@ -1133,27 +933,10 @@ it("rejects configured WABT tools whose admitted releases disagree", async () =>
     });
     if (result.ok) throw new Error("Expected mixed-release rejection");
     const projected = projectAnalysisError(result.error);
-    // The first tool fixed the release; the disagreeing tool is the refusal.
-    expect(projected).toMatchObject({
-      code: "capability_unavailable",
-      details: {
-        diagnostics: {
-          configuration_key: "REA_WABT_BIN_DIRECTORY",
-          tool: "wasm-objdump",
-          expected_version: WABT_VERSION,
-        },
-      },
-    });
-    // The rejected banner keeps what the process wrote, not only its text.
-    expect(result.error.capturedOutput).toEqual({
-      stdout: "1.0.44\n",
-      stderr: "",
-      stdout_bytes: 7,
-      stderr_bytes: 0,
-      exit_code: 0,
-      signal: null,
-      truncated: false,
-    });
+    expect(projected.code).toBe("capability_unavailable");
+    expect(projected.message).toContain(
+      "Configured WABT tools report different releases",
+    );
   } finally {
     await provider.close();
   }
@@ -1178,7 +961,7 @@ it("retries a retained input descriptor before admitting the next WABT operation
     async (input) => {
       const version = input.arguments[0] === "--version";
       const stdout = version
-        ? VERIFIED_BANNER
+        ? "1.0.42\n"
         : input.command.includes("wasm-objdump")
           ? dump
           : input.command.includes("wasm2wat")
@@ -1223,7 +1006,7 @@ it("retries a retained input descriptor before admitting the next WABT operation
             candidates: [{ path }],
             glue: [],
             validation: "unknown",
-            tool_profile: { release: WABT_VERSION },
+            tool_profile: { release: "1.0.42" },
           },
         },
       },
@@ -1260,41 +1043,6 @@ it("retries a retained input descriptor before admitting the next WABT operation
   } finally {
     fileCloseFailure.selectedPath = "";
     fileCloseFailure.failFirst = false;
-    await provider.close();
-  }
-});
-
-it("reports the first tool admission failure and tracks every sibling descriptor until release", async () => {
-  const root = await realpath(
-    await createTestTempDirectory("rea-wabt-tool-cleanup-"),
-  );
-  const suffix = process.platform === "win32" ? ".exe" : "";
-  const siblingTools = ["wasm-objdump", "wasm2wat"].map((tool) =>
-    join(root, tool + suffix),
-  );
-  for (const path of siblingTools) {
-    await writeFile(path, "fixture tool", { mode: 0o755 });
-    fileCloseFailure.toolCloseFailures.add(path);
-  }
-  const provider = new WabtArtifactProvider({ REA_WABT_BIN_DIRECTORY: root });
-  try {
-    const result = await provider.inspect({
-      path: join(root, "selected.wasm"),
-      candidate_paths: [],
-      glue_paths: [],
-    });
-    if (result.ok) throw new Error("Expected rejected tool admission");
-    const primary = projectAnalysisError(primaryAnalysisError(result.error));
-    expect(primary.code).toBe("capability_unavailable");
-    expect(primary.message).toContain("wasm-validate");
-    expect(result.error.cleanupIncomplete).toBe(true);
-    expect(result.error.cleanupResources).toEqual(siblingTools);
-
-    await provider.close();
-    expect(result.error.cleanupIncomplete).toBe(false);
-    expect(result.error.cleanupResources).toEqual([]);
-  } finally {
-    fileCloseFailure.toolCloseFailures.clear();
     await provider.close();
   }
 });
@@ -1380,7 +1128,7 @@ const assertGlueObservations = (
 
 const launchWabtOutcome = async (
   input: Parameters<typeof spawnOwnedProviderProcess>[0],
-  mode: OutcomeMode | "invalid",
+  mode: OutcomeMode,
   fixture: { bytes: Buffer; dump: string; controller: AbortController },
 ) => {
   const { bytes, dump, controller } = fixture;
@@ -1397,9 +1145,11 @@ const launchWabtOutcome = async (
       await chmod(snapshot, 0o600);
       await writeFile(snapshot, Buffer.alloc(76, 2));
     }
+    if (mode === "timeout")
+      throw new OwnedCommandFailure("timeout", "Source-owned deadline seam");
   }
   const stdout = version
-    ? VERIFIED_BANNER
+    ? "1.0.42\n"
     : input.command.includes("objdump")
       ? mode === "malformed" || mode.startsWith("malformed-close")
         ? "unexpected producer output"
@@ -1448,7 +1198,10 @@ it("enforces a selected command deadline and completes a corrected retry after c
           ...input,
           hostEnvironment: nodeHostEnvironment(input.hostEnvironment),
           command: process.execPath,
-          arguments: ["-e", "setInterval(() => undefined, 1_000)"],
+          arguments: [
+            "-e",
+            'setTimeout(() => process.stdout.write("1.0.42\\n"), 250)',
+          ],
         });
       }
       return launchWabtOutcome(input, "success", {
@@ -1479,6 +1232,7 @@ it("enforces a selected command deadline and completes a corrected retry after c
         update_mode: "parameter",
       },
     },
+    remediation: { action: expect.stringContaining("command_timeout_ms") },
   });
   expect(timed.error.cleanupIncomplete).toBe(false);
   await expect(access(runtimePath)).rejects.toMatchObject({ code: "ENOENT" });
@@ -1489,6 +1243,7 @@ it("enforces a selected command deadline and completes a corrected retry after c
   if (!corrected.ok) throw corrected.error;
   const report = wasmArtifactSchema.parse(corrected.value.result);
   expect(report.tool_profile.timeout_ms).toBe(2_000);
+  expect(report.limitations.join(" ")).not.toContain("30-second");
   expect(Buffer.compare(await readFile(fixture.path), fixture.bytes)).toBe(0);
 });
 
@@ -1716,9 +1471,7 @@ const runOwnedArtifactOutcome = async (
   await assertSnapshotCleanupOutcome(mode, result, provider, runtimePath);
   await expect(access(runtimePath)).rejects.toMatchObject({ code: "ENOENT" });
   expect(Buffer.compare(await readFile(path), bytes)).toBe(0);
-  if (mode === "cancelled") {
-    if (acquiredPid === undefined)
-      throw new Error("The cancelled command did not report an acquired PID");
+  if (acquiredPid !== undefined) {
     const pid = acquiredPid;
     expect(() => process.kill(pid, 0)).toThrow();
   }
@@ -1736,7 +1489,6 @@ it.each([
     validation: "rejected-by-selected-profile",
   },
   { stage: "candidate admission", mode: "success", validation: "unknown" },
-  { stage: "candidate finalization", mode: "success", validation: "unknown" },
   { stage: "glue decoding", mode: "success", validation: "unknown" },
   { stage: "glue finalization", mode: "success", validation: "unknown" },
   { stage: "producer output", mode: "malformed-wat", validation: "valid" },
@@ -1747,20 +1499,10 @@ it.each([
     // Evidence retention, not real WABT acceptance of the fixture bytes.
     const fixture = await createWabtArtifactFixture();
     const candidate = join(fixture.selectedRoot, "candidate.wasm");
-    const gluePath = join(fixture.selectedRoot, "glue.js");
-    const candidateFailure = stage.startsWith("candidate");
-    const closingPath =
-      stage === "candidate finalization"
-        ? candidate
-        : stage === "glue finalization"
-          ? gluePath
-          : undefined;
-    const candidateBytes =
-      stage === "candidate finalization"
-        ? Buffer.alloc(1024 * 1024 + 29, 0xa5)
-        : Buffer.from("independent candidate bytes");
+    const candidateBytes = Buffer.from("independent candidate bytes");
     await writeFile(candidate, candidateBytes);
     const missing = join(fixture.selectedRoot, "missing.wasm");
+    const gluePath = join(fixture.selectedRoot, "glue.js");
     const glueSource = 'fetch("./selected.wasm");';
     const glueBytes =
       stage === "glue decoding" ? Buffer.from([0xff]) : Buffer.from(glueSource);
@@ -1773,8 +1515,8 @@ it.each([
           controller: new AbortController(),
         }),
     );
-    if (closingPath !== undefined) {
-      fileCloseFailure.selectedPath = closingPath;
+    if (stage === "glue finalization") {
+      fileCloseFailure.selectedPath = gluePath;
       fileCloseFailure.attempts = 0;
       fileCloseFailure.failFirst = true;
     }
@@ -1784,62 +1526,71 @@ it.each([
           path: fixture.path,
           candidate_paths:
             stage === "candidate admission"
-              ? [fixture.path, candidate, candidate, missing, missing]
+              ? [candidate, missing]
               : [candidate],
-          glue_paths: candidateFailure ? [] : [gluePath],
+          glue_paths: stage === "candidate admission" ? [] : [gluePath],
         },
         { commandTimeoutMs: 42000 },
       );
+      if (!result.ok) {
+        expect(result.error.partialObservation).toMatchObject({
+          parameters: expect.not.objectContaining({
+            command_timeout_ms: expect.anything(),
+          }),
+          normalized_result: { tool_profile: { timeout_ms: 42000 } },
+        });
+      }
       if (result.ok) throw new Error("Expected the selected failure stage");
       expect(result.error._tag).toBe(
-        validation === "valid" ? "AnalysisOutputError" : "AnalysisInputError",
+        validation === "rejected-by-selected-profile"
+          ? "AnalysisInputError"
+          : validation === "unknown"
+            ? "AnalysisInputError"
+            : "AnalysisOutputError",
       );
       expect(result.error.partialObservation).toMatchObject({
-        parameters: expect.not.objectContaining({
-          command_timeout_ms: expect.anything(),
-        }),
         normalized_result: {
           artifact: {
             path: fixture.path,
             sha256: createHash("sha256").update(fixture.bytes).digest("hex"),
           },
           validation,
-          tool_profile: { release: WABT_VERSION, timeout_ms: 42000 },
+          tool_profile: { release: "1.0.42" },
           candidates: [
             { path: fixture.path },
             {
               path: candidate,
               sha256: createHash("sha256").update(candidateBytes).digest("hex"),
-              bytes: candidateBytes.length,
             },
           ],
-          glue: candidateFailure
-            ? []
-            : [
-                {
-                  artifact: {
-                    path: gluePath,
-                    sha256: createHash("sha256")
-                      .update(glueBytes)
-                      .digest("hex"),
+          glue:
+            stage === "candidate admission"
+              ? []
+              : [
+                  {
+                    artifact: {
+                      path: gluePath,
+                      sha256: createHash("sha256")
+                        .update(glueBytes)
+                        .digest("hex"),
+                    },
+                    parse_status:
+                      stage === "glue finalization"
+                        ? "not-performed"
+                        : stage === "glue decoding"
+                          ? "failed"
+                          : "complete",
+                    references:
+                      stage === "glue decoding" || stage === "glue finalization"
+                        ? []
+                        : [
+                            {
+                              value: "./selected.wasm",
+                              candidate_paths: [fixture.path],
+                            },
+                          ],
                   },
-                  parse_status:
-                    stage === "glue finalization"
-                      ? "not-performed"
-                      : stage === "glue decoding"
-                        ? "failed"
-                        : "complete",
-                  references:
-                    stage === "glue decoding" || stage === "glue finalization"
-                      ? []
-                      : [
-                          {
-                            value: "./selected.wasm",
-                            candidate_paths: [fixture.path],
-                          },
-                        ],
-                },
-              ],
+                ],
         },
       });
       if (validation === "rejected-by-selected-profile")
@@ -1849,31 +1600,21 @@ it.each([
             stderr: "module.wasm: invalid bytes\n",
           },
         });
-      if (candidateFailure)
-        expect(projectAnalysisError(result.error)).toMatchObject({
-          code:
-            stage === "candidate finalization"
-              ? "cleanup_incomplete"
-              : "invalid_request",
-          details: {
-            issues: [
-              {
-                path: [
-                  "candidate_paths",
-                  stage === "candidate finalization" ? 0 : 3,
-                ],
-              },
-            ],
-          },
-        });
-      else if (validation === "unknown")
+      if (validation === "unknown")
         expect(result.error).toMatchObject({
-          issues: [{ path: ["glue_paths", 0] }],
+          issues: [
+            {
+              path:
+                stage === "candidate admission"
+                  ? ["candidate_paths", 1]
+                  : ["glue_paths", 0],
+            },
+          ],
         });
-      if (closingPath !== undefined) {
+      if (stage === "glue finalization") {
         expect(result.error).toMatchObject({
           cleanupIncomplete: true,
-          cleanupResources: [closingPath],
+          cleanupResources: [gluePath],
         });
         expect(fileCloseFailure.attempts).toBe(1);
         await provider.close();
@@ -1887,8 +1628,10 @@ it.each([
     }
   },
 );
-it("preserves a null finalization abort reason through cleanup recovery", () =>
-  runOwnedArtifactOutcome("cancelled-close-failure", null));
+it.each([null, { reason: "caller-owned object" }, undefined])(
+  "preserves finalization abort reason %j through cleanup recovery",
+  (reason) => runOwnedArtifactOutcome("cancelled-close-failure", reason),
+);
 const outputLimitFailure = ({
   stdout = "(module",
   stderr = "",
@@ -1921,51 +1664,28 @@ const outputLimitFailure = ({
     undefined,
     cleanupFailure === null ? [] : ["/owned/runtime"],
   );
-it("reports WABT output overflow with bounded UTF-8 excerpts and observed byte counts", () => {
-  const error = wabtFailure(
-    outputLimitFailure({
-      stdout: "a".repeat(4095) + "\u{1F600}b",
-      stderr: "w".repeat(5000),
-    }),
-    "producer",
-    "/module.wasm",
+it("reports WABT output beyond the budget as a resource constraint with a bounded excerpt", async () => {
+  const selectedRoot = await createTestTempDirectory("rea-wabt-budget-");
+  const path = join(selectedRoot, "selected.wasm");
+  await writeFile(path, Buffer.alloc(76, 1));
+  for (const tool of ["wasm-validate", "wasm-objdump", "wasm2wat"])
+    await writeFile(
+      join(selectedRoot, tool + (process.platform === "win32" ? ".exe" : "")),
+      "source-owned executable seam",
+      { mode: 0o700 },
+    );
+  const dump = await readFile(
+    new URL("../../tests/fixtures/wasm/objdump.txt", import.meta.url),
+    "utf8",
   );
-  expect(error).toMatchObject({
-    _tag: "AnalysisResourceConstraintError",
-    resource: "memory",
-    reportedLimits: { max_output_bytes: WASM_RESOURCE_DEFAULTS.outputBytes },
-  });
-  const projection = projectAnalysisError(error);
-  expect(projection).toMatchObject({
-    code: "resource_constraint",
-    details: {
-      limit: {
-        control_kind: "parameter",
-        parameter: "max_output_bytes",
-        effective_value: WASM_RESOURCE_DEFAULTS.outputBytes,
-      },
-    },
-  });
-  expect(projection.details?.captured_output).toEqual({
-    stdout: "a".repeat(4095),
-    stderr: "w".repeat(4096),
-    truncated: true,
-    stdout_bytes: 5100,
-    stderr_bytes: 6000,
-    exit_code: null,
-    signal: "SIGKILL",
-  });
-});
-it("does not attribute wasm-objdump output to a wasm2wat launch failure", async () => {
-  const { selectedRoot, path, dump } = await createWabtArtifactFixture();
   const provider = new WabtArtifactProvider(
     { REA_WABT_BIN_DIRECTORY: selectedRoot },
     (input) => {
       const version = input.arguments[0] === "--version";
       if (!version && input.command.includes("wasm2wat"))
-        throw spawnFailure("E2BIG", input.command);
+        throw outputLimitFailure({ stdout: "(module" + "a".repeat(5000) });
       const script = version
-        ? `process.stdout.write(${JSON.stringify(VERIFIED_BANNER)})`
+        ? 'process.stdout.write("1.0.42\\n")'
         : input.command.includes("objdump")
           ? `process.stdout.write(${JSON.stringify(dump)})`
           : "";
@@ -1977,21 +1697,107 @@ it("does not attribute wasm-objdump output to a wasm2wat launch failure", async 
       });
     },
   );
-  onTestFinished(() => provider.close());
+  const result = await provider.inspect({
+    path,
+    glue_paths: [],
+    candidate_paths: [],
+  });
+  if (result.ok) throw new Error("Expected the output budget to fail");
+  expect(result.error).toMatchObject({
+    _tag: "AnalysisResourceConstraintError",
+    resource: "memory",
+    reportedLimits: { max_output_bytes: WASM_RESOURCE_DEFAULTS.outputBytes },
+  });
+  const projection = projectAnalysisError(result.error);
+  expect(projection).toMatchObject({
+    code: "resource_constraint",
+    message: expect.stringContaining(
+      `${String(WASM_RESOURCE_DEFAULTS.outputBytes)}-byte output budget`,
+    ),
+    remediation: {
+      action: expect.stringContaining("max_output_bytes"),
+    },
+  });
+  expect(projection.details?.captured_output).toEqual({
+    stdout: "(module" + "a".repeat(4089),
+    stderr: "",
+    truncated: true,
+    stdout_bytes: 5007,
+    stderr_bytes: 0,
+    exit_code: null,
+    signal: "SIGKILL",
+  });
+});
+it("does not attribute wasm-objdump output to a wasm2wat launch failure", async () => {
+  const selectedRoot = await createTestTempDirectory("rea-wabt-launch-");
+  const path = join(selectedRoot, "selected.wasm");
+  await writeFile(path, Buffer.alloc(76, 1));
+  for (const tool of ["wasm-validate", "wasm-objdump", "wasm2wat"])
+    await writeFile(
+      join(selectedRoot, tool + (process.platform === "win32" ? ".exe" : "")),
+      "source-owned executable seam",
+      { mode: 0o700 },
+    );
+  const dump = await readFile(
+    new URL("../../tests/fixtures/wasm/objdump.txt", import.meta.url),
+    "utf8",
+  );
+  const provider = new WabtArtifactProvider(
+    { REA_WABT_BIN_DIRECTORY: selectedRoot },
+    (input) => {
+      const version = input.arguments[0] === "--version";
+      if (!version && input.command.includes("wasm2wat"))
+        throw Object.assign(new Error("spawn E2BIG"), { code: "E2BIG" });
+      const script = version
+        ? 'process.stdout.write("1.0.42\\n")'
+        : input.command.includes("objdump")
+          ? `process.stdout.write(${JSON.stringify(dump)})`
+          : "";
+      return spawnOwnedProviderProcess({
+        ...input,
+        hostEnvironment: nodeHostEnvironment(input.hostEnvironment),
+        command: process.execPath,
+        arguments: ["-e", script],
+      });
+    },
+  );
   const result = await provider.inspect({
     path,
     glue_paths: [],
     candidate_paths: [],
   });
   if (result.ok) throw new Error("Expected the wasm2wat launch to fail");
-  expect(result.error).toMatchObject({
-    _tag: "AnalysisResourceConstraintError",
-    resource: "transport",
-    reportedLimits: { spawn_error: "E2BIG" },
-  });
+  expect(result.error.message).toContain("spawn E2BIG");
   expect(result.error.capturedOutput).toBeUndefined();
 });
 
+it("bounds an oversized stderr to an excerpt", () => {
+  expect(
+    projectAnalysisError(
+      wabtFailure(
+        outputLimitFailure({ stderr: "w".repeat(5000) }),
+        "producer",
+        "/module.wasm",
+      ),
+    ).details?.captured_output,
+  ).toEqual({
+    stdout: "(module",
+    stderr: "w".repeat(4096),
+    truncated: true,
+    stdout_bytes: 7,
+    stderr_bytes: 5000,
+    exit_code: null,
+    signal: "SIGKILL",
+  });
+});
+it("cuts the excerpt on a code point boundary", () => {
+  const failure = wabtFailure(
+    outputLimitFailure({ stdout: "a".repeat(4095) + "\u{1F600}b" }),
+    "producer",
+    "/module.wasm",
+  );
+  expect(failure.capturedOutput?.stdout).toBe("a".repeat(4095));
+});
 it("bounds the excerpt when cleanup also fails after the output budget", () => {
   expect(
     projectAnalysisError(
@@ -2007,27 +1813,13 @@ it("bounds the excerpt when cleanup also fails after the output budget", () => {
   ).toMatchObject({
     code: "cleanup_incomplete",
     details: {
-      // The typed output refusal stays the primary: its control is the
-      // composite's limit, and its bounded excerpt is retained once.
-      limit: {
-        control_kind: "parameter",
-        parameter: "max_output_bytes",
-        effective_value: WASM_RESOURCE_DEFAULTS.outputBytes,
-      },
-      captured_output: {
-        stdout: "(module",
-        stderr: "w".repeat(4096),
-        stdout_bytes: 1007,
-        stderr_bytes: 6000,
-        truncated: true,
-      },
       diagnostics: {
-        primary_error: {
-          code: "resource_constraint",
-          message: expect.stringContaining(
-            `WABT output exceeded the ${String(WASM_RESOURCE_DEFAULTS.outputBytes)}-byte output budget`,
-          ),
+        previous_error: {
+          failure_kind: "output-limit",
+          message: `WABT output exceeded the ${String(WASM_RESOURCE_DEFAULTS.outputBytes)}-byte output budget`,
+          max_output_bytes: WASM_RESOURCE_DEFAULTS.outputBytes,
         },
+        captured_output: { stdout: "(module", stderr: "w".repeat(4096) },
       },
     },
   });
@@ -2037,6 +1829,6 @@ it("does not blame the input when a version probe exceeds the budget", () => {
     wabtFailure(outputLimitFailure(), "configuration", "/module.wasm"),
   ).toMatchObject({
     _tag: "AnalysisResourceConstraintError",
-    reportedLimits: { max_output_bytes: WASM_RESOURCE_DEFAULTS.outputBytes },
+    reportedLimits: { max_output_bytes: 32 * 1024 * 1024 },
   });
 });

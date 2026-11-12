@@ -1,8 +1,10 @@
 import { describe, expect, it } from "vitest";
 
-import type { ReferenceSourceEntry } from "./ReferenceSourceReaderTypes.js";
-import type { TraversalState } from "./ReferenceSourceReaderTraversal.js";
-import { reconcileUnobservedSymlinkTargets } from "./ReferenceSourceSymlinkTargets.js";
+import type {
+  ReferenceSourceEntry,
+  TraversalState,
+} from "./ReferenceSourceReaderTypes.js";
+import { reconcileUnobservedSymlinkTargets } from "./ReferenceSourceReader.js";
 
 const failedDirectory = (
   path: string,
@@ -55,10 +57,9 @@ describe("unobserved internal symlink reconciliation", () => {
     ]);
   });
 
-  it("retains unreadable targets below a failed directory unless the exact target is excluded", () => {
+  it("retains unreadable targets below a failed directory", () => {
     const entries: ReferenceSourceEntry[] = [
       internalLink("alias.txt", "hidden/target.txt"),
-      internalLink("excluded-alias.txt", "hidden/excluded.txt"),
       failedDirectory("hidden", "io"),
       {
         status: "read",
@@ -69,10 +70,7 @@ describe("unobserved internal symlink reconciliation", () => {
       },
     ];
 
-    reconcileUnobservedSymlinkTargets(
-      entries,
-      exclusions({ path: "hidden/excluded.txt", kind: "file" }),
-    );
+    reconcileUnobservedSymlinkTargets(entries);
 
     expect(entries[0]).toMatchObject({
       status: "failed",
@@ -80,10 +78,7 @@ describe("unobserved internal symlink reconciliation", () => {
       code: "io",
       message: expect.stringContaining("directory failure io"),
     });
-    expect(entries[1]).toEqual(
-      internalLink("excluded-alias.txt", "hidden/excluded.txt"),
-    );
-    expect(entries[3]).toMatchObject({ status: "read", path: "visible.txt" });
+    expect(entries[2]).toMatchObject({ status: "read", path: "visible.txt" });
   });
 
   it("matches Unicode-equivalent failed ancestor identities", () => {
@@ -125,7 +120,14 @@ describe("unobserved internal symlink reconciliation", () => {
     });
   });
 
-  it("leaves a link observation untouched after cancellation", () => {
+  it("keeps exact exclusions and leaves observations untouched after cancellation", () => {
+    const entries = [internalLink("alias.txt", "hidden/target.txt")];
+    reconcileUnobservedSymlinkTargets(
+      entries,
+      exclusions({ path: "hidden/target.txt", kind: "file" }),
+    );
+    expect(entries[0]).toMatchObject({ targetState: "internal" });
+
     const cancelledEntries: ReferenceSourceEntry[] = [
       internalLink("alias.txt", "hidden/target.txt"),
       failedDirectory("hidden", "io"),

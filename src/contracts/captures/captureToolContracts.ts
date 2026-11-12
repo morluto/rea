@@ -7,21 +7,12 @@ import {
   packetCaptureSchema,
 } from "../../domain/captures/packetCapture.js";
 import type { ToolContract } from "../toolContractTypes.js";
-import { toolContractMetadata, toolEffects } from "../toolEffects.js";
+import { toolContractMetadata } from "../toolEffects.js";
 import { evidenceResultOf } from "../toolOutputSchemaPrimitives.js";
 export const CAPTURE_TOOL_CONTRACTS = [
   {
     name: "inspect_packet_fields",
-    availability: { host: "packetCapture" },
-    cli: true,
-    ...toolContractMetadata(
-      "inspect_packet_fields",
-      toolEffects({
-        mutatesSession: true,
-        launchesProcess: true,
-        writesFilesystem: true,
-      }),
-    ),
+    ...toolContractMetadata("inspect_packet_fields"),
     kind: "artifact-provider",
     requiresActiveTarget: true,
     description:
@@ -38,16 +29,7 @@ export const CAPTURE_TOOL_CONTRACTS = [
   },
   {
     name: "inspect_packet_capture",
-    availability: { host: "packetCapture" },
-    cli: true,
-    ...toolContractMetadata(
-      "inspect_packet_capture",
-      toolEffects({
-        mutatesSession: true,
-        launchesProcess: true,
-        writesFilesystem: true,
-      }),
-    ),
+    ...toolContractMetadata("inspect_packet_capture"),
     kind: "artifact-provider",
     requiresActiveTarget: true,
     description:

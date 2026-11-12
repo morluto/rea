@@ -1,25 +1,23 @@
-import {
-  parseFailureAnalysisError,
-  parseLimitConstraint,
-} from "../domain/parseFailureAnalysisError.js";
 import { ELECTRON_FUSE_PROVIDER_IDENTITY } from "./ElectronFuseProviderIdentity.js";
+import { ArtifactReaderFailure } from "../artifacts/ArtifactReader.js";
 import {
-  artifactFileCleanupError,
-  ArtifactReaderFailure,
   ArtifactFileCleanupFailure,
   artifactFileCompletion,
-  artifactFileCancellationError,
-} from "../resources/index.js";
-import { analysisErrorWithCleanupDependencies } from "../domain/analysisErrorCleanup.js";
+  artifactFileCancellationCause,
+  bindArtifactFileCleanup,
+} from "../artifacts/ArtifactFileOperation.js";
+import { ProviderCleanupError } from "../domain/providerCleanupError.js";
+import { analysisErrorWithCleanupFailure } from "../domain/analysisErrorCleanup.js";
 import { regularFileCancellation } from "../filesystem/OwnedRegularFile.js";
 import { AnalysisError } from "../domain/analysisErrorBase.js";
 import {
   AnalysisAccessDeniedError,
   AnalysisArtifactChangedError,
+  AnalysisCancelledError,
   AnalysisInputError,
   AnalysisOutputError,
-  cancelledBy,
-  carriedReason,
+  AnalysisResourceConstraintError,
+  AnalysisUnsupportedTargetError,
 } from "../domain/analysisErrorCore.js";
 import { fixedAllowanceOptions } from "../domain/fixedAllowanceRemediation.js";
 import { ProviderAdapterError } from "../domain/providerAdapterError.js";
@@ -29,8 +27,10 @@ import {
   NonRegularFileReadError,
 } from "../filesystem/RegularFile.js";
 import { ElectronFusePathFailure } from "./ElectronFusePath.js";
-import { ElectronFuseResourceFailure } from "./ElectronFuseReader.js";
-import { errorMessage } from "../kernel/errorMessage.js";
+import {
+  ElectronFuseFormatFailure,
+  ElectronFuseResourceFailure,
+} from "./ElectronFuseReader.js";
 
 const OPERATION = "inspect_electron_fuses";
 
@@ -41,12 +41,14 @@ export const electronFuseFailure = (
   operation = OPERATION,
 ): AnalysisError => {
   if (cause instanceof AnalysisError) return cause;
-  const cleanup = artifactFileCleanupError(
-    cause,
-    ELECTRON_FUSE_PROVIDER_IDENTITY.id,
-    operation,
-  );
-  if (cleanup !== undefined) {
+  if (cause instanceof ArtifactReaderFailure && cause.cleanup !== undefined) {
+    const cleanup = new ProviderCleanupError(
+      ELECTRON_FUSE_PROVIDER_IDENTITY.id,
+      cause.cleanup.resources,
+      { reason: cause.cleanup.reason },
+      { operation, cause },
+    );
+    bindArtifactFileCleanup(cause, cleanup);
     if (cause instanceof ArtifactFileCleanupFailure) {
       const outcome = cause.fileCleanupFailure.outcome;
       const cancellation = artifactFileCompletion(cause)?.cancellation;
@@ -55,46 +57,61 @@ export const electronFuseFailure = (
           ? electronFuseFailure(outcome.cause, path, operation)
           : cancellation === undefined
             ? undefined
-            : cancelledBy(operation, carriedReason(cancellation.reason));
+            : new AnalysisCancelledError(operation, {
+                cause: cancellation.reason,
+              });
       if (primary !== undefined)
-        return analysisErrorWithCleanupDependencies(
+        return analysisErrorWithCleanupFailure(
           primary,
           cleanup,
           operation,
-        );
+        ).bindCleanupDependencies([primary, cleanup]);
     }
     return cleanup;
   }
   if (cause instanceof ArtifactReaderFailure && cause.reason === "cancelled")
-    return artifactFileCancellationError(operation, cause);
+    return new AnalysisCancelledError(operation, {
+      cause: artifactFileCancellationCause(cause),
+    });
   const cancellation = regularFileCancellation(cause);
   if (cancellation !== undefined)
-    return cancelledBy(operation, carriedReason(cancellation.reason));
+    return new AnalysisCancelledError(operation, {
+      cause: cancellation.reason,
+    });
   if (cause instanceof ElectronFusePathFailure)
     return new AnalysisInputError(operation, { cause }, [
       { path: ["path"], reason: cause.reason, message: cause.message },
     ]);
-  if (cause instanceof ElectronFuseResourceFailure) {
-    const { name, maximum } = cause.limit;
-    const fileSize = name === "maximum_input_bytes";
-    return parseLimitConstraint(
+  if (cause instanceof ElectronFuseResourceFailure)
+    return new AnalysisResourceConstraintError(
       operation,
-      fileSize ? "file-size" : "capacity",
-      cause,
+      cause.boundary === "file-size" ? "file-size" : "capacity",
+      cause.message,
+      cause.boundary === "file-size"
+        ? { maximum_input_bytes: 1024 * 1024 * 1024 }
+        : { maximum_sentinels_per_slice: 32 },
       {
-        legacyMaximumKey: name,
+        cause,
         ...fixedAllowanceOptions(
-          fileSize
-            ? "the Electron fuse input allowance"
+          cause.boundary === "file-size"
+            ? "the 1 GiB Electron fuse input allowance"
             : "The Electron fuse sentinel inventory",
-          fileSize ? "input" : "count",
-          { limit: maximum, unit: fileSize ? "bytes" : "sentinels per slice" },
+          cause.boundary === "file-size" ? "input" : "count",
         ),
       },
     );
-  }
-  const formatFailure = parseFailureAnalysisError(operation, path, cause);
-  if (formatFailure !== undefined) return formatFailure;
+  if (cause instanceof ElectronFuseFormatFailure)
+    return cause.kind === "unsupported"
+      ? new AnalysisUnsupportedTargetError(operation, path, cause.message, {
+          cause,
+        })
+      : new AnalysisInputError(operation, { cause }, [
+          {
+            path: ["path"],
+            reason: "invalid_format",
+            message: `Selected artifact ${path}: ${cause.message}`,
+          },
+        ]);
   if (cause instanceof RegularFileChangedError)
     return new AnalysisArtifactChangedError(operation, path, cause.message, {
       cause,
@@ -138,7 +155,7 @@ export const electronFuseFailure = (
       cause,
       diagnostics: {
         path,
-        reason: errorMessage(cause),
+        reason: cause instanceof Error ? cause.message : String(cause),
       },
     },
   );

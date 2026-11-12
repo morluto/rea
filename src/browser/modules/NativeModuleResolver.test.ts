@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   NativeModuleResolver,
   type ModuleResolverLauncher,
@@ -7,10 +7,6 @@ import { webModuleResolutionObservationSchema } from "../../domain/webModuleTrac
 import { projectAnalysisError } from "../../domain/analysisErrorProjection.js";
 
 import { completedModuleResolverLauncher } from "../../../tests/fixtures/webModuleTrace.js";
-import {
-  controlledCleanup,
-  phaseGate,
-} from "../../../tests/support/lifecycleHarness.js";
 
 const input = {
   importerUrl: "https://app.test/main.js",
@@ -18,156 +14,133 @@ const input = {
   specifiers: ["./dep.js"],
 };
 describe("native module resolver cleanup ownership", () => {
-  it("awaits and closes the late browser connection after cancellation", async () => {
-    for (const cleanupFails of [false, true]) {
+  it.each([false, true])(
+    "awaits owned cleanup when acquisition is cancelled (cleanup fails: %s)",
+    async (cleanupFails) => {
       const controller = new AbortController();
-      const reason = { request: "cancelled during browser handshake" };
-      const cleanup = controlledCleanup({ refused: cleanupFails });
-      const browser = {
-        version: () => "fixture",
-        newContext: () => {
-          throw new Error("Unexpected context acquisition after cancellation");
-        },
-        close: () => cleanup.close(),
-      };
-      const handshake = phaseGate<void, typeof browser>();
+      let closed = false;
       const provider = new NativeModuleResolver(
         { REA_BROWSER_EXECUTABLE: "/browser" },
-        () => handshake.hold(),
+        () => {
+          controller.abort();
+          return Promise.resolve({
+            version: () => "fixture",
+            newContext: () => {
+              throw new Error("must not acquire context");
+            },
+            close: () => {
+              closed = true;
+              if (cleanupFails)
+                return Promise.reject(new Error("fixture cleanup refusal"));
+              return Promise.resolve();
+            },
+          });
+        },
       );
-      const pending = provider.resolve(input, { signal: controller.signal });
-      onTestFinished(async () => {
-        handshake.release(browser);
-        cleanup.allow();
-        await pending.catch(() => undefined);
-        await provider.close();
+      const result = await provider.resolve(input, {
+        signal: controller.signal,
       });
-      await handshake.reached(pending, "browser handshake");
-      controller.abort(reason);
-      await new Promise((resolve) => setImmediate(resolve));
-      expect(await Promise.race([pending, null])).toBeNull();
-      handshake.release(browser);
-
-      const result = await pending;
-      if (result.ok) throw new Error("Expected cancelled result");
-      expect(cleanup.attempts).toBe(1);
-      expect((result.error.cleanupPrimary ?? result.error).cause).toBe(reason);
-      expect(projectAnalysisError(result.error).code).toBe(
+      expect(closed).toBe(true);
+      if (result.ok) throw new Error("expected cancelled result");
+      const projected = projectAnalysisError(result.error);
+      expect(projected.code).toBe(
         cleanupFails ? "cleanup_incomplete" : "cancelled",
       );
-      expect(result.error.cleanupResources).toEqual(
-        cleanupFails ? ["chromium-browser"] : [],
-      );
-      cleanup.allow();
-      await provider.close();
-      expect(cleanup.attempts).toBe(cleanupFails ? 2 : 1);
-      expect(result.error.cleanupIncomplete).toBe(false);
-      expect(projectAnalysisError(result.error).code).toBe("cancelled");
-    }
-  });
-});
-
-describe("native module resolver cleanup retry", () => {
-  it("retries retained browser cleanup before launching the next resolution", async () => {
+      if (cleanupFails) {
+        expect(projected.details).toMatchObject({
+          diagnostics: { primary_error: { code: "cancelled" } },
+        });
+      }
+    },
+  );
+  it("returns cleanup_incomplete when owned cleanup fails after an engine error", async () => {
     let launches = 0;
-    const engineFailure = new Error("fixture context failure");
-    const closeFailure = new Error("fixture owned cleanup refusal");
-    const cleanup = controlledCleanup({ refused: true, failure: closeFailure });
-    const retriedClose = phaseGate<number>();
-    const completed = completedModuleResolverLauncher(input, async () => {});
+    let closes = 0;
+    let cleanupAllowed = false;
     const provider = new NativeModuleResolver(
       { REA_BROWSER_EXECUTABLE: "/browser" },
-      async (...args) => {
+      () => {
         launches += 1;
-        if (launches > 1) return completed(...args);
-        return {
+        return Promise.resolve({
           version: () => "fixture",
-          newContext: () => Promise.reject(engineFailure),
-          close: () => cleanup.close(() => retriedClose.hold(launches)),
-        };
+          newContext: () =>
+            Promise.reject(new Error("fixture context failure")),
+          close: async () => {
+            closes += 1;
+            if (!cleanupAllowed)
+              throw new Error("fixture owned cleanup refusal");
+          },
+        });
       },
-      "linux",
     );
-    let retrying: ReturnType<NativeModuleResolver["resolve"]> | undefined;
-    // Release the held close and join the gated request even when an
-    // assertion fails while it is held.
-    onTestFinished(async () => {
-      cleanup.allow();
-      retriedClose.release();
-      await retrying?.catch(() => undefined);
-      await provider.close();
-    });
-    const first = await provider.resolve(input);
-    if (first.ok) throw new Error("expected retained browser cleanup");
-    expect(first.error.cleanupResources).toEqual(["chromium-browser"]);
-    expect(first.error.cleanupPrimary).toMatchObject({
-      cause: engineFailure,
-      remediationAction: undefined,
-    });
-    expect(projectAnalysisError(first.error)).toMatchObject({
-      code: "cleanup_incomplete",
-      details: {
-        diagnostics: {
-          primary_error: {
-            details: { diagnostics: { error_message: engineFailure.message } },
+    const result = await provider.resolve(input);
+    if (result.ok) throw new Error("expected cleanup failure");
+    expect(projectAnalysisError(result.error).code).toBe("cleanup_incomplete");
+    expect(result.error.cleanupIncomplete).toBe(true);
+    expect(projectAnalysisError(result.error).details).toMatchObject({
+      diagnostics: {
+        primary_error: {
+          details: {
+            diagnostics: { error_message: "fixture context failure" },
           },
-          cleanup_error: {
-            details: { diagnostics: { reason: closeFailure.message } },
-          },
+        },
+        cleanup_error: {
+          details: { diagnostics: { reason: "fixture owned cleanup refusal" } },
         },
       },
     });
     const blocked = await provider.resolve(input);
-    if (blocked.ok) throw new Error("expected another retained close refusal");
-    expect(blocked.error.cleanupResources).toEqual(["chromium-browser"]);
-    expect(projectAnalysisError(blocked.error).code).toBe("cleanup_incomplete");
+    expect(blocked.ok).toBe(false);
+    if (!blocked.ok) expect(blocked.error.cleanupIncomplete).toBe(true);
     expect(launches).toBe(1);
-    cleanup.allow();
-    retrying = provider.resolve(input);
-    // The retained close is still running: no replacement browser yet.
-    expect(
-      await retriedClose.reached(retrying, "retained browser close retry"),
-    ).toBe(1);
-    await new Promise((resolve) => setImmediate(resolve));
-    expect(launches).toBe(1);
-    retriedClose.release();
-    const retried = await retrying;
-    if (!retried.ok) throw retried.error;
-    expect(launches).toBe(2);
-    for (const { error } of [first, blocked]) {
-      expect(error.cleanupIncomplete).toBe(false);
-      expect(error.cleanupResources).toEqual([]);
-    }
+    await expect(provider.close()).rejects.toMatchObject({
+      cleanupIncomplete: true,
+    });
+    cleanupAllowed = true;
     await provider.close();
     await provider.close();
-    expect(cleanup.attempts).toBe(3);
+    expect(closes).toBe(4);
+    expect(launches).toBe(1);
+    expect(result.error.cleanupIncomplete).toBe(false);
+    expect(result.error.cleanupResources).toEqual([]);
+    if (!blocked.ok) expect(blocked.error.cleanupIncomplete).toBe(false);
   });
 });
 
 describe("native module resolver shutdown admission", () => {
   it("awaits acquisition and cleanup while refusing queued work during shutdown", async () => {
-    const acquisition = phaseGate();
-    const cleanup = phaseGate();
+    let acquired: () => void = () => {
+      throw new Error("acquisition gate missing");
+    };
+    const acquiring = new Promise<void>((resolve) => {
+      acquired = resolve;
+    });
+    let release: () => void = () => {
+      throw new Error("release gate missing");
+    };
+    const released = new Promise<void>((resolve) => {
+      release = resolve;
+    });
     let launches = 0;
-    const completed = completedModuleResolverLauncher(input, () =>
-      cleanup.hold(),
-    );
+    let closes = 0;
     const provider = new NativeModuleResolver(
       { REA_BROWSER_EXECUTABLE: "/browser" },
-      async (options) => {
+      async () => {
         launches += 1;
-        await acquisition.hold();
-        return completed(options);
+        acquired();
+        await released;
+        return {
+          version: () => "fixture",
+          newContext: () =>
+            Promise.reject(new Error("fixture context failure")),
+          close: async () => {
+            closes += 1;
+          },
+        };
       },
     );
     const first = provider.resolve(input);
-    onTestFinished(async () => {
-      acquisition.release();
-      cleanup.release();
-      await first;
-      await provider.close();
-    });
-    await acquisition.reached(first, "browser launch in progress");
+    await acquiring;
     const queued = provider.resolve(input);
     const closing = provider.close();
     let closed = false;
@@ -176,49 +149,65 @@ describe("native module resolver shutdown admission", () => {
     });
     await Promise.resolve();
     expect(closed).toBe(false);
-    acquisition.release();
-    await cleanup.reached(first, "physical browser close in progress");
-    expect(closed).toBe(false);
-    cleanup.release();
-    expect(await first).toMatchObject({ ok: true });
-    await closing;
-    expect(closed).toBe(true);
-    for (const blocked of [await queued, await provider.resolve(input)]) {
-      if (blocked.ok) throw new Error("expected shutdown admission refusal");
+    release();
+    await first;
+    const blocked = await queued;
+    expect(blocked.ok).toBe(false);
+    if (!blocked.ok) {
       expect(blocked.error.cleanupIncomplete).toBe(false);
       expect(blocked.error.cleanupResources).toEqual([]);
       expect(projectAnalysisError(blocked.error).code).toBe(
         "capability_unavailable",
       );
     }
-    expect(launches).toBe(1);
+    await closing;
+    expect(closed).toBe(true);
+    expect([launches, closes]).toEqual([1, 1]);
+    const afterClose = await provider.resolve(input);
+    expect(afterClose.ok).toBe(false);
+    if (!afterClose.ok) {
+      expect(afterClose.error.cleanupIncomplete).toBe(false);
+      expect(afterClose.error.cleanupResources).toEqual([]);
+      expect(projectAnalysisError(afterClose.error).code).toBe(
+        "capability_unavailable",
+      );
+    }
   });
 });
 
 describe("optional native resolution acquisition", () => {
-  it("distinguishes missing browser configuration from unusable selected paths", async () => {
-    for (const executable of [undefined, "relative/chromium", ""]) {
-      const provider = new NativeModuleResolver(
-        { REA_BROWSER_EXECUTABLE: executable },
-        () => {
-          throw new Error("Unexpected browser launch");
-        },
-      );
-      const result = await provider.resolve(input);
-      if (result.ok) throw new Error("Expected configuration refusal");
+  it("does not load the browser engine when the selected operation lacks its configuration", async () => {
+    const provider = new NativeModuleResolver({}, () => {
+      throw new Error("must not launch");
+    });
+    const result = await provider.resolve(input);
+    expect(result.ok).toBe(false);
+    if (!result.ok)
       expect(projectAnalysisError(result.error)).toMatchObject({
         code: "capability_unavailable",
         message: expect.stringContaining("REA_BROWSER_EXECUTABLE"),
-        details:
-          executable === undefined
-            ? { reason: "missing_browser_executable" }
-            : {
-                reason: "invalid_browser_executable",
-                diagnostics: { executable },
-              },
       });
-    }
   });
+  it.each(["relative/chromium", ""])(
+    "retains an invalid selected browser path %j without launching",
+    async (executable) => {
+      const provider = new NativeModuleResolver(
+        { REA_BROWSER_EXECUTABLE: executable },
+        () => {
+          throw new Error("must not launch");
+        },
+      );
+      const result = await provider.resolve(input);
+      if (result.ok) throw new Error("expected configuration refusal");
+      expect(projectAnalysisError(result.error)).toMatchObject({
+        code: "capability_unavailable",
+        details: {
+          reason: "invalid_browser_executable",
+          diagnostics: { executable },
+        },
+      });
+    },
+  );
   it("does not acquire a browser after caller cancellation", async () => {
     const controller = new AbortController();
     const reason = { request: "opaque admission cancellation" };
@@ -251,6 +240,11 @@ describe("optional native resolution acquisition", () => {
 });
 
 describe("native resolution Chromium sandbox", () => {
+  const hostPlatform = process.platform;
+  afterEach(() => {
+    Object.defineProperty(process, "platform", { value: hostPlatform });
+  });
+
   it.each([
     { environment: {}, sandbox: true },
     { environment: { REA_BROWSER_NO_SANDBOX: "false" }, sandbox: true },
@@ -258,6 +252,7 @@ describe("native resolution Chromium sandbox", () => {
   ])(
     "launches Chromium with sandbox $sandbox for $environment",
     async ({ environment, sandbox }) => {
+      Object.defineProperty(process, "platform", { value: "linux" });
       let launchOptions: Parameters<ModuleResolverLauncher>[0] | undefined;
       const provider = new NativeModuleResolver(
         { REA_BROWSER_EXECUTABLE: "/browser", ...environment },
@@ -265,7 +260,6 @@ describe("native resolution Chromium sandbox", () => {
           launchOptions = options;
           return Promise.reject(new Error("launch boundary reached"));
         },
-        "linux",
       );
       const result = await provider.resolve(input);
       if (result.ok) throw new Error("expected startup failure");
@@ -278,6 +272,26 @@ describe("native resolution Chromium sandbox", () => {
       });
     },
   );
+
+  it("keeps the default recovery for engine failures after a sandboxed launch", async () => {
+    Object.defineProperty(process, "platform", { value: "linux" });
+    const provider = new NativeModuleResolver(
+      { REA_BROWSER_EXECUTABLE: "/browser" },
+      () =>
+        Promise.resolve({
+          version: () => "fixture",
+          newContext: () =>
+            Promise.reject(new Error("fixture context failure")),
+          close: () => Promise.resolve(),
+        }),
+    );
+    const result = await provider.resolve(input);
+    if (result.ok) throw new Error("expected engine failure");
+    expect(result.error).toMatchObject({
+      remediationAction: undefined,
+      diagnostics: { error_message: "fixture context failure" },
+    });
+  });
 });
 
 describe("completed native resolution finalization", () => {
@@ -328,13 +342,9 @@ describe("completed native resolution finalization", () => {
         },
       });
       if (cleanupFails) {
-        const failures = await Promise.all(
-          [provider.close(), provider.close()].map((attempt) =>
-            attempt.catch((cause: unknown) => cause),
-          ),
-        );
-        expect(failures[0]).toMatchObject({ cleanupIncomplete: true });
-        expect(failures[1]).toBe(failures[0]);
+        await expect(provider.close()).rejects.toMatchObject({
+          cleanupIncomplete: true,
+        });
         expect(result.error.cleanupIncomplete).toBe(true);
         allowClose = true;
       }
@@ -397,42 +407,47 @@ it.each([
 it.each(["caller", "deadline"] as const)(
   "attributes an in-flight SDK rejection to the owned %s stop",
   async (control) => {
-    const controller = new AbortController();
-    const reason = { request: "cancel active browser operation" };
-    const active = phaseGate<undefined, never>();
-    let closes = 0;
-    const provider = new NativeModuleResolver(
-      { REA_BROWSER_EXECUTABLE: "/browser" },
-      async () => ({
-        version: () => "controlled-browser",
-        newContext: () => active.hold(undefined),
-        close: async () => {
-          closes += 1;
-          active.reject(new Error("controlled SDK target closed"));
-        },
-      }),
-    );
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
     try {
+      const controller = new AbortController();
+      const reason = { request: "cancel active browser operation" };
+      let started!: () => void;
+      const active = new Promise<void>((resolve) => {
+        started = resolve;
+      });
+      let rejectCall!: (cause: unknown) => void;
+      let closes = 0;
+      const provider = new NativeModuleResolver(
+        { REA_BROWSER_EXECUTABLE: "/browser" },
+        async () => ({
+          version: () => "controlled-browser",
+          newContext: () => {
+            started();
+            return new Promise((_resolve, reject) => {
+              rejectCall = reject;
+            });
+          },
+          close: async () => {
+            closes += 1;
+            rejectCall(new Error("controlled SDK target closed"));
+          },
+        }),
+      );
       const pending = provider.resolve(input, { signal: controller.signal });
-      try {
-        await active.reached(pending, "active SDK call");
-        if (control === "caller") controller.abort(reason);
-        else await vi.advanceTimersByTimeAsync(20001);
-        const result = await pending;
-        if (result.ok) throw new Error("expected interrupted active call");
-        expect(projectAnalysisError(result.error).code).toBe(
-          control === "caller" ? "cancelled" : "provider_timeout",
-        );
-        if (control === "caller") expect(result.error.cause).toBe(reason);
-        expect(result.error.partialObservation).toBeUndefined();
-      } finally {
-        active.reject(new Error("test finished"));
-        await pending.finally(() => provider.close());
-      }
+      await active;
+      if (control === "caller") controller.abort(reason);
+      else await vi.advanceTimersByTimeAsync(20001);
+      const result = await pending;
+      if (result.ok) throw new Error("expected interrupted active call");
+      expect(projectAnalysisError(result.error).code).toBe(
+        control === "caller" ? "cancelled" : "provider_timeout",
+      );
+      if (control === "caller") expect(result.error.cause).toBe(reason);
+      expect(result.error.partialObservation).toBeUndefined();
+      await provider.close();
+      expect(closes).toBe(1);
     } finally {
       vi.useRealTimers();
     }
-    expect(closes).toBe(1);
   },
 );

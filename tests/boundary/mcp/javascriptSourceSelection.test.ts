@@ -1,7 +1,3 @@
-import {
-  canonicalInputSchema,
-  canonicalOutputSchema,
-} from "../../fixtures/canonicalOutputSchema.js";
 import { Client } from "@modelcontextprotocol/client";
 import { createPackageWithOptions } from "@electron/asar";
 import { Ajv2020 } from "ajv/dist/2020.js";
@@ -9,7 +5,7 @@ import { createHash } from "node:crypto";
 import { readFile, rm, writeFile } from "node:fs/promises";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { join, resolve } from "node:path";
-import { afterAll, expect, it } from "vitest";
+import { expect, it } from "vitest";
 import { z } from "zod";
 import { closeVerifierResources } from "../../../scripts/lib/verifier-cleanup.mjs";
 
@@ -23,20 +19,12 @@ import {
 import { createStrippedAsarAddon } from "../../fixtures/strippedAsarAddon.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { writeFixtureFiles } from "../../support/javascriptApplicationFixture.js";
-import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
-
-// Compile SDK output validators for the tools a test calls, not the whole catalog.
-const schemaValidation = createMcpSchemaValidation();
-afterAll(() => schemaValidation.clear());
 
 const createSelectionClient = () => {
-  const client = new Client(
-    {
-      name: "javascript-source-selection",
-      version: "1",
-    },
-    { jsonSchemaValidator: schemaValidation },
-  );
+  const client = new Client({
+    name: "javascript-source-selection",
+    version: "1",
+  });
   const transport = new StdioClientTransport({
     command: process.execPath,
     args: [resolve("scripts/rea.mjs"), "mcp"],
@@ -45,6 +33,7 @@ const createSelectionClient = () => {
       PATH: process.env.PATH ?? "",
       NODE_OPTIONS: "--max-old-space-size=512 --max-semi-space-size=8",
       // Exact advertised constraints require the complete schema profile.
+      REA_MCP_INPUT_SCHEMA_PROFILE: "full",
     },
     stderr: "pipe",
   });
@@ -65,7 +54,7 @@ it("resolves ESM whitespace specifiers through the public application tool", asy
     await client.connect(transport);
     const output = await client.callTool({
       name: "analyze_javascript_application",
-      arguments: { detail: "complete", input_path: root },
+      arguments: { input_path: root },
     });
     expect(output.isError, JSON.stringify(output.content)).not.toBe(true);
     const result = javascriptApplicationAnalysisResultSchema.parse(
@@ -93,7 +82,7 @@ it("resolves ESM whitespace specifiers through the public application tool", asy
       () => transport.close(),
     ]);
   }
-});
+}, 60_000);
 
 it("retains missing ASAR native-addon inventory through the public application tool", async () => {
   const { archive, addon } = await createStrippedAsarAddon();
@@ -103,7 +92,7 @@ it("retains missing ASAR native-addon inventory through the public application t
     await client.connect(transport);
     const output = await client.callTool({
       name: "analyze_javascript_application",
-      arguments: { detail: "complete", input_path: archive },
+      arguments: { input_path: archive },
     });
     expect(output.isError, JSON.stringify(output.content)).not.toBe(true);
     const result = javascriptApplicationAnalysisResultSchema.parse(
@@ -126,7 +115,7 @@ it("retains missing ASAR native-addon inventory through the public application t
       () => transport.close(),
     ]);
   }
-});
+}, 60_000);
 
 it("advertises exact source selection and retains its scope through summary, Evidence retrieval and invalid-input recovery", async () => {
   const root = await createTestTempDirectory("rea-js-selected-mcp-");
@@ -145,7 +134,7 @@ it("advertises exact source selection and retains its scope through summary, Evi
     const validate = new Ajv2020({
       strict: false,
       validateFormats: false,
-    }).compile(canonicalInputSchema("analyze_javascript_application"));
+    }).compile(schema);
     expect(validate({ input_path: root, source_paths: ["main.mjs"] })).toBe(
       true,
     );
@@ -160,12 +149,14 @@ it("advertises exact source selection and retains its scope through summary, Evi
       },
     });
     expect(selected.isError, JSON.stringify(selected.content)).not.toBe(true);
-    if (definition === undefined)
+    if (definition?.outputSchema === undefined)
       throw new Error("Missing advertised application output contract");
     const validateOutput = new Ajv2020({
       strict: false,
       validateFormats: false,
-    }).compile(canonicalOutputSchema(definition.name));
+    }).compile(
+      z.record(z.string(), z.unknown()).parse(definition.outputSchema),
+    );
     expect(
       validateOutput(selected.structuredContent),
       JSON.stringify(validateOutput.errors),
@@ -220,7 +211,7 @@ it("advertises exact source selection and retains its scope through summary, Evi
     ]) {
       const invalid = await client.callTool({
         name: "analyze_javascript_application",
-        arguments: { detail: "complete", input_path: root, source_paths },
+        arguments: { input_path: root, source_paths },
       });
       expect(invalid.isError).toBe(true);
       const text = invalid.content.find((item) => item.type === "text");
@@ -238,11 +229,7 @@ it("advertises exact source selection and retains its scope through summary, Evi
     }
     const next = await client.callTool({
       name: "analyze_javascript_application",
-      arguments: {
-        detail: "complete",
-        input_path: root,
-        source_paths: ["main.mjs"],
-      },
+      arguments: { input_path: root, source_paths: ["main.mjs"] },
     });
     expect(next.isError).not.toBe(true);
     expect(
@@ -257,7 +244,7 @@ it("advertises exact source selection and retains its scope through summary, Evi
       () => transport.close(),
     ]);
   }
-});
+}, 60_000);
 
 it("selects nested ASAR paths and distinguishes missing inventoried bytes from invalid paths", async () => {
   const root = await createTestTempDirectory("rea-js-selected-containers-");
@@ -274,7 +261,6 @@ it("selects nested ASAR paths and distinguishes missing inventoried bytes from i
     const nested = await client.callTool({
       name: "analyze_javascript_application",
       arguments: {
-        detail: "complete",
         input_path: nestedRoot,
         source_paths: ["nested.asar/main.mjs"],
       },
@@ -308,11 +294,7 @@ it("selects nested ASAR paths and distinguishes missing inventoried bytes from i
     await rm(join(unpacked + ".unpacked", "main.mjs"));
     const unavailable = await client.callTool({
       name: "analyze_javascript_application",
-      arguments: {
-        detail: "complete",
-        input_path: unpacked,
-        source_paths: ["main.mjs"],
-      },
+      arguments: { input_path: unpacked, source_paths: ["main.mjs"] },
     });
     expect(unavailable.isError).toBe(true);
     const unavailableText = unavailable.content.find(
@@ -333,7 +315,7 @@ it("selects nested ASAR paths and distinguishes missing inventoried bytes from i
       () => transport.close(),
     ]);
   }
-});
+}, 60_000);
 
 it("accepts ASAR headers with long legal JSON whitespace through the public application tool", async () => {
   const root = await createTestTempDirectory("rea-js-asar-whitespace-mcp-");
@@ -349,11 +331,7 @@ it("accepts ASAR headers with long legal JSON whitespace through the public appl
     await client.connect(transport);
     const output = await client.callTool({
       name: "analyze_javascript_application",
-      arguments: {
-        detail: "complete",
-        input_path: archive,
-        source_paths: ["main.mjs"],
-      },
+      arguments: { input_path: archive, source_paths: ["main.mjs"] },
     });
     expect(output.isError, JSON.stringify(output.content)).not.toBe(true);
     const result = javascriptApplicationAnalysisResultSchema.parse(
@@ -380,7 +358,7 @@ it("accepts ASAR headers with long legal JSON whitespace through the public appl
       () => transport.close(),
     ]);
   }
-});
+}, 60_000);
 
 it("does not parse ASAR-looking JSON beyond the declared JSON extent through MCP", async () => {
   const archive = join(
@@ -398,7 +376,7 @@ it("does not parse ASAR-looking JSON beyond the declared JSON extent through MCP
     await client.connect(transport);
     const output = await client.callTool({
       name: "analyze_javascript_application",
-      arguments: { detail: "complete", input_path: archive },
+      arguments: { input_path: archive },
     });
     expect(output.isError).toBe(true);
     const message = output.content.find((item) => item.type === "text");
@@ -406,8 +384,8 @@ it("does not parse ASAR-looking JSON beyond the declared JSON extent through MCP
       throw new Error("Missing invalid ASAR response");
     expect(JSON.parse(message.text)).toMatchObject({
       error: {
-        code: "unsupported_target",
-        details: { path: archive, failure_kind: "unsupported" },
+        code: "artifact_operation_failed",
+        details: { reason: "format" },
       },
     });
     await client.ping();
@@ -417,4 +395,4 @@ it("does not parse ASAR-looking JSON beyond the declared JSON extent through MCP
       () => transport.close(),
     ]);
   }
-});
+}, 60_000);

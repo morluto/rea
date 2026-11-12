@@ -5,24 +5,28 @@ import { ProviderCleanupError } from "../domain/providerCleanupError.js";
 import {
   ArtifactFileCleanupFailure,
   bindArtifactFileCleanup,
-} from "../resources/ArtifactFileOperation.js";
+} from "../artifacts/ArtifactFileOperation.js";
 import { createHash } from "node:crypto";
 import * as fs from "node:fs/promises";
 import { readFile, writeFile, type FileHandle } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, it, onTestFinished, vi } from "vitest";
 
-import { ArtifactResourceScope } from "../resources/ArtifactResourceScope.js";
-import { ArtifactReaderFailure } from "../resources/ArtifactReader.js";
+import { ArtifactResourceScope } from "../artifacts/ArtifactResourceScope.js";
+import { ArtifactReaderFailure } from "../artifacts/ArtifactReader.js";
 import { copyAndHash, kunaCopyFailureFacts } from "./KunaCommand.js";
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
-import {
-  phaseArrival,
-  phaseGate,
-} from "../../tests/support/lifecycleHarness.js";
-import { withKunaProjectDeadline } from "../../tests/boundary/providers/kuna/kunaProjectRequest.js";
+import { awaitAcknowledgement } from "../../tests/fixtures/lifecycleAcknowledgement.js";
 
 vi.mock("node:fs/promises", { spy: true });
+
+const copyGate = () => {
+  let resolve!: () => void;
+  const promise = new Promise<void>((acknowledge) => {
+    resolve = acknowledge;
+  });
+  return { promise, resolve };
+};
 
 it.each([null, { caller: "active input copy" }])(
   "attributes cancellation after an actual copied chunk to its file owner (%j)",
@@ -33,20 +37,23 @@ it.each([null, { caller: "active input copy" }])(
     const resources = new ArtifactResourceScope();
     onTestFinished(() => resources.close());
     const controller = new AbortController();
-    const prefix = phaseArrival();
+    let acknowledge!: () => void;
+    const entered = new Promise<void>((resolve) => {
+      acknowledge = resolve;
+    });
     const copying = copyAndHash(source, join(root, "destination"), {
       signal: controller.signal,
       resources,
       keep: {
         probeBytes: 32,
         length: () => {
-          prefix.arrive();
+          acknowledge();
           return 32;
         },
       },
     });
     const result = copying.catch((cause: unknown) => cause);
-    await prefix.reached(result, "actual input prefix");
+    await awaitAcknowledgement(entered, result, "actual input prefix");
     controller.abort(reason);
     const failure = await result;
     expect(failure).toBeInstanceOf(ArtifactReaderFailure);
@@ -93,7 +100,8 @@ it.each(["read", "write"] as const)(
     await writeFile(source, Buffer.alloc(100, 0x61));
     const resources = new ArtifactResourceScope();
     const controller = new AbortController();
-    const held = phaseGate();
+    const entered = copyGate();
+    const release = copyGate();
     const handles: FileHandle[] = [];
     const native =
       await vi.importActual<typeof import("node:fs/promises")>(
@@ -108,7 +116,8 @@ it.each(["read", "write"] as const)(
         const original = file[stage];
         vi.spyOn(file, stage).mockImplementationOnce(
           async (...ioArgs: unknown[]) => {
-            await held.hold();
+            entered.resolve();
+            await release.promise;
             return Reflect.apply(original, file, ioArgs);
           },
         );
@@ -116,7 +125,7 @@ it.each(["read", "write"] as const)(
       return file;
     });
     onTestFinished(async () => {
-      held.release();
+      release.resolve();
       vi.restoreAllMocks();
       await resources.close();
       for (const handle of handles) await handle.close();
@@ -130,13 +139,13 @@ it.each(["read", "write"] as const)(
       .finally(() => {
         settled = true;
       });
-    await held.reached(result, `native ${stage}`);
+    await awaitAcknowledgement(entered.promise, result, `native ${stage}`);
     const reason = { stage };
     controller.abort(reason);
     await new Promise<void>((resolve) => setImmediate(resolve));
     expect(settled).toBe(false);
     expect(handles.every(({ fd }) => fd >= 0)).toBe(true);
-    held.release();
+    release.resolve();
     const failure = await result;
     expect(failure).toBeInstanceOf(ArtifactReaderFailure);
     if (!(failure instanceof ArtifactReaderFailure))
@@ -265,7 +274,6 @@ it("keeps staging until both copy descriptors close, then retires the exact work
     sha256: "0".repeat(64),
     bytes: 0,
     script: false,
-    externalSpecIdentities: [],
     configuration: {
       command: join(root, "never-launched"),
       cacheRoot,
@@ -275,8 +283,6 @@ it("keeps staging until both copy descriptors close, then retires the exact work
       projectTimeoutSource: "default",
       functionTimeoutMs: 1000,
       functionTimeoutSource: "default",
-      platform: "linux",
-      externalSpecs: [],
     },
   };
   const cache = new KunaProjectCache(cacheRoot, { maxBytes: 1024 * 1024 });
@@ -299,13 +305,11 @@ it("keeps staging until both copy descriptors close, then retires the exact work
     await cache.close();
     vi.restoreAllMocks();
   });
-  const built = await cache.build(
-    withKunaProjectDeadline({
-      installation,
-      targetPath,
-      targetSha256: createHash("sha256").update("owned input").digest("hex"),
-    }),
-  );
+  const built = await cache.build({
+    installation,
+    targetPath,
+    targetSha256: createHash("sha256").update("owned input").digest("hex"),
+  });
   if (built.ok)
     throw new Error(
       "Expected copy descriptor cleanup failure before any engine call",
@@ -343,7 +347,8 @@ it.each([false, true])(
     await writeFile(source, input);
     const resources = new ArtifactResourceScope();
     const controller = new AbortController();
-    const held = phaseGate();
+    const entered = copyGate();
+    const release = copyGate();
     const original = OwnedFileHandle.prototype.close;
     let first = true;
     let rejectClose = refuse;
@@ -351,14 +356,15 @@ it.each([false, true])(
       async function (this: OwnedFileHandle) {
         if (first) {
           first = false;
-          await held.hold();
+          entered.resolve();
+          await release.promise;
         }
         if (rejectClose) throw new Error("final descriptor close refused");
         await original.call(this);
       },
     );
     onTestFinished(async () => {
-      held.release();
+      release.resolve();
       rejectClose = false;
       await resources.close();
       vi.restoreAllMocks();
@@ -368,11 +374,15 @@ it.each([false, true])(
       resources,
       keep: { probeBytes: 1, length: () => 8 },
     }).catch((cause: unknown) => cause);
-    await held.reached(result, "final copy descriptor close");
+    await awaitAcknowledgement(
+      entered.promise,
+      result,
+      "final copy descriptor close",
+    );
     expect((await readFile(destination)).equals(input)).toBe(true);
     const reason = { phase: "final copy close" };
     controller.abort(reason);
-    held.release();
+    release.resolve();
     const failure = await result;
     expect(failure).toBeInstanceOf(ArtifactReaderFailure);
     const { completion } = kunaCopyFailureFacts(failure);

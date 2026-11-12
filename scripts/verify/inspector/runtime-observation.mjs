@@ -1,38 +1,29 @@
-import { withVerifierCleanup } from "../../lib/verifier-cleanup.mjs";
 import {
-  VerifierFixture,
-  onceConfirmed,
-  withVerifierFixture,
-} from "../../lib/verifier-fixture.mjs";
+  closeVerifierResources,
+  withVerifierCleanup,
+} from "../../lib/verifier-cleanup.mjs";
 import assert from "node:assert/strict";
 import { execFile, spawn } from "node:child_process";
 import { once } from "node:events";
-import { realpath, writeFile } from "node:fs/promises";
+import { mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
-import { completeEvidenceClient } from "../../lib/complete-evidence.mjs";
 
 const execute = promisify(execFile);
 const repository = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
-// A plain directory, as before: this verifier also runs on Windows CI.
-const rootFixture = await VerifierFixture.open({
-  prefix: "rea-inspector-",
-  private: false,
-});
-const root = rootFixture.path;
+const root = await realpath(await mkdtemp(join(tmpdir(), "rea-inspector-")));
 const environment = {
   ...process.env,
 };
-const client = completeEvidenceClient(
-  new Client({
-    name: "rea-inspector-conformance",
-    version: "1.0.0",
-  }),
-);
+const client = new Client({
+  name: "rea-inspector-conformance",
+  version: "1.0.0",
+});
 const transport = new StdioClientTransport({
   command: process.execPath,
   args: ["scripts/rea.mjs", "mcp"],
@@ -51,11 +42,7 @@ const names = [
   ...(process.platform === "win32" ? [] : ['with"quote.cjs']),
 ];
 
-// The MCP server may still read target files under the root: the client and
-// its transport close before the root is removed.
-rootFixture.releaseAfter(() => client.close());
-rootFixture.releaseAfter(() => transport.close());
-await withVerifierFixture(rootFixture, async () => {
+await withVerifierCleanup(async () => {
   await client.connect(transport);
   for (const name of names) {
     const targetPath =
@@ -71,17 +58,20 @@ await withVerifierFixture(rootFixture, async () => {
         stdio: ["ignore", "ignore", "pipe"],
       },
     );
-    // The target runs from the fixture root: the root is removed only after
-    // it is confirmed stopped, and it still stops after its own check.
-    const stop = rootFixture.releaseAfter(
-      onceConfirmed(() => terminate(child)),
-    );
     await withVerifierCleanup(
       () => verifyTarget(child, targetPath, name),
-      [stop],
+      [() => terminate(child)],
     );
   }
-});
+}, [
+  async () => {
+    await closeVerifierResources([
+      () => client.close(),
+      () => transport.close(),
+    ]);
+    await rm(root, { recursive: true, force: true });
+  },
+]);
 
 async function verifyTarget(child, targetPath, name) {
   const socket = new URL(await inspectorUrl(child));

@@ -1,5 +1,3 @@
-import { unknownTarget } from "../../../src/domain/targetIdentity.js";
-import { canonicalOutputSchema } from "../../fixtures/canonicalOutputSchema.js";
 import { createHash } from "node:crypto";
 
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
@@ -22,7 +20,6 @@ import { toolRegistrationOptions } from "../../../src/server/toolRegistrationOpt
 import { verifyManagedNativeVerificationSource } from "../../../src/domain/managed/managedNativeVerification.js";
 import { readManagedNativeVerificationSource } from "../../../src/domain/managed/managedNativeVerificationSource.js";
 import { processCaptureSchema } from "../../../src/domain/process/processCapture.js";
-import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
 const record = (value: unknown): Record<string, unknown> => {
   if (typeof value !== "object" || value === null || Array.isArray(value))
     throw new Error("Expected a schema object");
@@ -58,10 +55,7 @@ it("advertises semantic output invariants and keeps producers aligned with Zod",
     name: "output-schema-semantics",
     version: "1",
   });
-  const client = new Client(
-    { name: "output-schema-semantics", version: "1" },
-    { jsonSchemaValidator: createMcpSchemaValidation() },
-  );
+  const client = new Client({ name: "output-schema-semantics", version: "1" });
   const [clientTransport, serverTransport] =
     InMemoryTransport.createLinkedPair();
   for (const contract of contracts)
@@ -79,8 +73,9 @@ it("advertises semantic output invariants and keeps producers aligned with Zod",
     );
     const outputResultSchema = (name: (typeof contracts)[number]["name"]) => {
       const tool = advertised.get(name);
-      if (tool === undefined) throw new Error(`${name} output schema missing`);
-      const outputSchema = record(canonicalOutputSchema(tool.name));
+      if (tool?.outputSchema === undefined)
+        throw new Error(`${name} output schema missing`);
+      const outputSchema = record(tool.outputSchema);
       const result = record(record(outputSchema.properties).normalized_result);
       const standaloneResultSchema = z.record(z.string(), z.unknown()).parse({
         ...result,
@@ -223,7 +218,7 @@ mcpTest(
     };
     const evidence = (result: JsonValue) =>
       createEvidence(
-        unknownTarget("not-observed"),
+        undefined,
         { id: "ghidra", name: "Controlled bridge result", version: "12.1.4" },
         { operation: contract.name, parameters: {}, result },
       );
@@ -240,10 +235,12 @@ mcpTest(
     const advertised = (await client.listTools()).tools.find(
       ({ name }) => name === contract.name,
     );
-    if (advertised === undefined)
+    if (advertised?.outputSchema === undefined)
       throw new Error("Load-image output schema missing");
     const ajv = new Ajv2020({ strict: false, validateFormats: false });
-    const outputSchema = canonicalOutputSchema(advertised.name);
+    const outputSchema = z
+      .record(z.string(), z.unknown())
+      .parse(advertised.outputSchema);
     expect(ajv.validateSchema(outputSchema)).toBe(true);
     const validate = ajv.compile(outputSchema);
     expect(nativeLoadImageSchema.parse(image)).toEqual(image);

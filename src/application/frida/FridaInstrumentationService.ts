@@ -1,4 +1,3 @@
-import { unknownTarget } from "../../domain/targetIdentity.js";
 import { constants } from "node:fs";
 import { access, stat } from "node:fs/promises";
 import { setTimeout as delay } from "node:timers/promises";
@@ -8,27 +7,24 @@ import {
   resolvedAnalysisError,
   type AnalysisError,
 } from "../../domain/analysisErrorBase.js";
-import { analysisErrorWithCleanupDependencies } from "../../domain/analysisErrorCleanup.js";
+import { analysisErrorWithCleanupFailure } from "../../domain/analysisErrorCleanup.js";
 import { analysisErrorWithCancellation } from "../../domain/analysisErrorCancellation.js";
 import {
   AnalysisAccessDeniedError,
   AnalysisCancelledError,
   AnalysisInputError,
-  cancelledBy,
-  carriedReason,
-  isAborted,
 } from "../../domain/analysisErrorCore.js";
 import { err, ok, type Result } from "../../domain/result.js";
 import { fridaSessionStatusInputSchema } from "../../domain/fridaSessionStatus.js";
 import { parseAnalysisInput } from "../AnalysisInput.js";
-import { summarizeRetainedAnalysis } from "../analysisView/AnalysisViewService.js";
 import {
   requireAnalysisViewRetention,
+  summarizeRetainedAnalysis,
   type AnalysisViewRetention,
-} from "../analysisView/AnalysisViewRetention.js";
-import { fridaCaptureLimitations } from "../../domain/fridaCaptureLimits.js";
-import { unknownFridaSession } from "../../domain/fridaInputErrors.js";
-import { FridaScriptLoadCancelledError } from "../../ports/frida/FridaInstrumentationPort.js";
+} from "../analysisView/AnalysisViewService.js";
+import { fridaCaptureLimitations } from "../../frida/fridaCaptureLimits.js";
+import { unknownFridaSession } from "./fridaInputErrors.js";
+import { FridaScriptLoadCancelledError } from "./FridaInstrumentationPort.js";
 import type {
   FridaDeviceList,
   FridaProcessList,
@@ -42,7 +38,7 @@ import type {
   FridaSessionObservation,
   FridaSessionStatus,
   StartFridaSessionInput,
-} from "../../ports/frida/FridaInstrumentationPort.js";
+} from "./FridaInstrumentationPort.js";
 
 type FridaSessionCloseResult = Awaited<
   ReturnType<FridaInstrumentationPort["closeSession"]>
@@ -106,11 +102,14 @@ const rejectBeforeStart = async (
   source: FridaScriptSource,
   signal: AbortSignal | undefined,
 ): Promise<AnalysisError | undefined> => {
-  if (isAborted(signal)) return cancelledBy("instrument_with_frida", signal);
+  const cancelled = () =>
+    new AnalysisCancelledError(
+      "instrument_with_frida",
+      signal?.reason === undefined ? {} : { cause: signal.reason },
+    );
+  if (signal?.aborted) return cancelled();
   const unreadable = await unreadableScriptFile(source);
-  return isAborted(signal)
-    ? cancelledBy("instrument_with_frida", signal)
-    : unreadable;
+  return signal?.aborted ? cancelled() : unreadable;
 };
 
 /** Shared CLI/MCP workflows for Frida's device and instrumentation operations. */
@@ -139,33 +138,15 @@ export class FridaInstrumentationService {
 
   async listProcesses(
     selector: FridaDeviceSelector,
-    paging?: {
-      readonly limit?: number | undefined;
-      readonly offset?: number | undefined;
-    },
   ): Promise<Result<FridaProcessList, AnalysisError>> {
     const result = await this.#provider.listProcesses(selector);
-    if (!result.ok) return result;
-    const all = result.value.processes;
-    const limit = paging?.limit;
-    const hasPaging = limit !== undefined || paging?.offset !== undefined;
-    const offset = paging?.offset ?? 0;
-    const processes = hasPaging
-      ? all
-          .toSorted((left, right) => left.pid - right.pid)
-          .slice(offset, limit === undefined ? undefined : offset + limit)
-      : [...all];
-    return ok({
-      device_id: result.value.deviceId,
-      processes,
-      ...(hasPaging
-        ? {
-            total_processes: all.length,
-            truncated: processes.length < all.length,
-          }
-        : {}),
-      cleanup_error: result.value.cleanupError,
-    });
+    return result.ok
+      ? ok({
+          device_id: result.value.deviceId,
+          processes: [...result.value.processes],
+          cleanup_error: result.value.cleanupError,
+        })
+      : result;
   }
 
   async startSession(input: StartFridaSessionInput, signal?: AbortSignal) {
@@ -177,13 +158,19 @@ export class FridaInstrumentationService {
     signal: AbortSignal | undefined,
     operation: string,
   ) {
-    if (signal?.aborted) return err(cancelledBy(operation, signal));
+    if (signal?.aborted)
+      return err(
+        new AnalysisCancelledError(
+          operation,
+          signal.reason === undefined ? {} : { cause: signal.reason },
+        ),
+      );
     const started = await this.#provider.startSession(input);
     if (!started.ok && signal?.aborted)
       return err(
         analysisErrorWithCancellation(
           started.error,
-          cancelledBy(operation, signal),
+          new AnalysisCancelledError(operation, { cause: signal.reason }),
         ),
       );
     if (!started.ok || !signal?.aborted) return started;
@@ -230,7 +217,12 @@ export class FridaInstrumentationService {
     source: FridaScriptSource,
     signal?: AbortSignal,
   ): Promise<Result<Evidence, AnalysisError>> {
-    if (signal?.aborted) return err(cancelledBy("load_frida_script", signal));
+    if (signal?.aborted)
+      return err(
+        new AnalysisCancelledError("load_frida_script", {
+          cause: signal.reason,
+        }),
+      );
     const loaded = await this.#provider.loadScript(sessionId, source, signal);
     if (!loaded.ok && loaded.error instanceof FridaScriptLoadCancelledError)
       return err(cancelledScriptEvidence(sessionId, loaded.error));
@@ -260,13 +252,13 @@ export class FridaInstrumentationService {
     return this.#provider.status(sessionId);
   }
 
-  async inspectStatus(
+  inspectStatus(
     rawInput: unknown,
     retention: AnalysisViewRetention = {
       recordEvidence: undefined,
       evidenceById: undefined,
     },
-  ): Promise<Result<Evidence, AnalysisError>> {
+  ): Result<Evidence, AnalysisError> {
     const input = parseAnalysisInput(
       "frida_session_status",
       rawInput,
@@ -293,9 +285,7 @@ export class FridaInstrumentationService {
       },
     );
     return input.value.detail === "summary"
-      ? (
-          await import("../analysisView/AnalysisViewService.js")
-        ).summarizeRetainedAnalysis(evidence, retention)
+      ? summarizeRetainedAnalysis(evidence, retention)
       : ok(evidence);
   }
 
@@ -444,16 +434,18 @@ export class FridaInstrumentationService {
     const closed = await this.#provider.closeSession(sessionId);
     const failure = closed.ok
       ? resolvedAnalysisError(primary)
-      : analysisErrorWithCleanupDependencies(
+      : analysisErrorWithCleanupFailure(
           primary,
           closed.error,
           "instrument_with_frida",
-        );
+        ).bindCleanupDependencies([primary, closed.error]);
     return err(
       signal?.aborted
         ? analysisErrorWithCancellation(
             failure,
-            cancelledBy("instrument_with_frida", signal),
+            new AnalysisCancelledError("instrument_with_frida", {
+              cause: signal.reason,
+            }),
           )
         : failure,
     );
@@ -475,7 +467,7 @@ const fridaEvidence = (
   script?: FridaScriptObservation,
 ): Evidence =>
   createEvidence(
-    unknownTarget("not-observed"),
+    undefined,
     { id: "frida", name: "Frida", version: null },
     {
       predicateType: "rea.frida.instrumentation-observation",
@@ -520,7 +512,8 @@ const cancelledFridaSession = ({
   script,
 }: FridaSessionCancellation): AnalysisCancelledError => {
   const cleanupError = closed.ok ? null : closed.error.message;
-  const failure = cancelledBy(operation, carriedReason(cause), {
+  const failure = new AnalysisCancelledError(operation, {
+    ...(cause === undefined ? {} : { cause }),
     diagnostics,
     partialObservation: fridaEvidence(
       operation,
@@ -623,7 +616,8 @@ const cancelledScriptEvidence = (
   sessionId: string,
   error: FridaScriptLoadCancelledError,
 ): AnalysisCancelledError =>
-  cancelledBy(error.operation, carriedReason(error.cause), {
+  new AnalysisCancelledError(error.operation, {
+    cause: error.cause,
     diagnostics: error.diagnostics,
     cleanup: error.cleanup,
     partialObservation: fridaEvidence(

@@ -1,16 +1,19 @@
 import {
-  artifactFileCancellationError,
+  artifactFileCancellationCause,
   artifactFilePrimaryFacts,
-  ArtifactReaderFailure,
-  type ArtifactResourceScope,
-  readStableArtifact,
+} from "../../artifacts/ArtifactFileOperation.js";
+import { ArtifactReaderFailure } from "../../artifacts/ArtifactReader.js";
+import type { ArtifactResourceScope } from "../../artifacts/ArtifactResourceScope.js";
+import { readStableArtifact } from "../../artifacts/readStableArtifact.js";
+import {
   projectStableArtifactFailure,
   stableArtifactInputRecovery,
-  readerIntegrityFailure,
-} from "../../resources/index.js";
+} from "../../artifacts/StableArtifactFailure.js";
 import type { AnalysisError } from "../../domain/analysisErrorBase.js";
 import {
   AnalysisAccessDeniedError,
+  AnalysisArtifactChangedError,
+  AnalysisCancelledError,
   AnalysisInputError,
   AnalysisResourceConstraintError,
 } from "../../domain/analysisErrorCore.js";
@@ -19,7 +22,6 @@ import {
   API_CONTRACT_OPERATION as operation,
   API_CONTRACT_PROVIDER,
 } from "../../domain/apiContract/apiContract.js";
-import { apiContractFileBytesLimit } from "../../domain/apiContract/apiContractQuery.js";
 import { isSelectedRegularFileError } from "../../filesystem/RegularFile.js";
 import { err, ok } from "../../domain/result.js";
 
@@ -61,9 +63,16 @@ const readFailure = (
     cause instanceof ArtifactReaderFailure
   ) {
     if (cause.reason === "cancelled")
-      return artifactFileCancellationError(operation, cause);
+      return new AnalysisCancelledError(operation, {
+        cause: artifactFileCancellationCause(cause),
+      });
     if (cause.reason === "integrity")
-      return readerIntegrityFailure(operation, input.path, cause);
+      return new AnalysisArtifactChangedError(
+        operation,
+        input.path,
+        cause.message,
+        { cause },
+      );
     if (cause.reason === "limit")
       return new AnalysisResourceConstraintError(
         operation,
@@ -73,24 +82,11 @@ const readFailure = (
         {
           cause,
           retryable: false,
-          ...(cause.boundary === undefined || cause.boundary === "file-size"
-            ? {
-                limit: apiContractFileBytesLimit(
-                  input.max_file_bytes,
-                  cause.observedBytes !== undefined &&
-                    cause.observedBytes <= BigInt(Number.MAX_SAFE_INTEGER)
-                    ? Number(cause.observedBytes)
-                    : undefined,
-                ),
-              }
-            : {
-                measuredExhaustion: true,
-                remediationAction:
-                  "Reduce the API contract document size or inspect a smaller file before retrying.",
-              }),
+          remediationAction:
+            "Select a complete document within max_file_bytes; increasing reply limits or paging does not change this file admission.",
         },
       );
-    if (cause.reason === "path")
+    if (cause.reason === "path" || cause.reason === "format")
       return inputFailure(input.path, cause, cause.message, input.parameter);
   }
   if (cause instanceof Error && "code" in cause) {

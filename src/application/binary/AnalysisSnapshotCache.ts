@@ -1,8 +1,6 @@
-import { HOST_PLATFORM } from "../../platform/HostPlatform.js";
 import type { BinaryTarget } from "../../domain/binaryTargetTypes.js";
 import type { AnalysisProfileCommitment } from "../../domain/analysisProfile.js";
 import type { JsonValue } from "../../domain/jsonValue.js";
-import { isImmutableJsonSnapshot } from "../../domain/immutableJson.js";
 import type { EvidenceBundle } from "../../domain/evidenceBundle.js";
 import {
   EvidenceIntegrityError,
@@ -11,17 +9,9 @@ import {
 import { NoBinaryOpenError } from "../../domain/configurationErrors.js";
 import type { AnalysisError } from "../../domain/analysisErrorBase.js";
 import {
-  evidenceSubject,
-  evidenceSubjectDisplay,
-  evidenceSubjectTarget,
   rebindEvidenceSubjectTargetPath,
   type Evidence,
-  type EvidenceSubjectTarget,
 } from "../../domain/evidence.js";
-import {
-  sameTargetIdentity,
-  unknownTarget,
-} from "../../domain/targetIdentity.js";
 import { err, ok, type Result } from "../../domain/result.js";
 import {
   analysisQueryId,
@@ -47,7 +37,7 @@ import type {
   AnalysisOperation,
   CapabilityDescriptor,
   ExecutionOptions,
-} from "../../ports/AnalysisProvider.js";
+} from "../AnalysisProvider.js";
 import { OFFICIAL_TOOL_CONTRACTS } from "../../contracts/officialToolContracts.js";
 import { compareUnicodeCodePoints } from "../../domain/unicodeCodePointOrder.js";
 
@@ -97,13 +87,7 @@ const DOCUMENT_SCOPED_OPERATIONS: ReadonlySet<string> = new Set(
 );
 
 /** Maximum duplicated result bindings retained across direct and workflow queries. */
-const SNAPSHOT_CACHE_ENTRY_CEILING = 10_000;
-
-/** A file target without its recorded display name, which follows the replayed path. */
-const withoutDisplayName = ({
-  name: _name,
-  ...target
-}: EvidenceSubjectTarget): EvidenceSubjectTarget => target;
+export const SNAPSHOT_CACHE_ENTRY_CEILING = 10_000;
 
 const replayDocumentSelected = (
   operation: AnalysisOperation,
@@ -112,17 +96,15 @@ const replayDocumentSelected = (
   !DOCUMENT_SCOPED_OPERATIONS.has(operation) ||
   typeof parameters.document === "string";
 
-/**
- * A headless Ghidra session holds exactly one private Program, bound to the
- * caller's target, so a caller's own read without a document selector still
- * names it; GUI defaults do not. Workflow-internal reads carry no context and
- * stay out of the ledger. Whether the read may replay stays with the declared
- * cache policy and effects.
- */
-const isSoleProgramRead = (
+/** Ghidra's private Program belongs to this one-shot target; GUI defaults do not. */
+const isOneShotPseudocode = (
+  operation: AnalysisOperation,
   descriptor: CapabilityDescriptor | undefined,
   context: ExecutionOptions["snapshotContext"],
-): boolean => context !== undefined && descriptor?.provider.id === "ghidra";
+): boolean =>
+  context === "one-shot-target" &&
+  operation === "procedure_pseudo_code" &&
+  descriptor?.provider.id === "ghidra";
 
 /**
  * Caller and callee walks omit `document`. Their observations are still
@@ -153,7 +135,7 @@ export const isSourceEvidenceRetainable = (
     typeof parameters.document === "string" ||
     DOCUMENTLESS_SOURCE_EVIDENCE_OPERATIONS.has(operation) ||
     options.requiresSourceEvidence === true ||
-    isSoleProgramRead(descriptor, options.snapshotContext)) &&
+    isOneShotPseudocode(operation, descriptor, options.snapshotContext)) &&
   (!CURSOR_DEFAULT_OPERATIONS.has(operation) ||
     typeof parameters.address === "string") &&
   descriptor?.effects.mutatesArtifact === false &&
@@ -162,28 +144,13 @@ export const isSourceEvidenceRetainable = (
     descriptor.effects.mayWriteFilesystem === false) &&
   descriptor.effects.changesPermissions === false;
 
-/**
- * A session's own read without a document selector is recorded, so a saved
- * snapshot carries it, but it replays only in a session the caller opened from
- * a snapshot. Without one, the same call still asks the live engine, whose own
- * caches make a repeat cheap.
- */
-export const replaysOnlyFromImportedSnapshot = (
-  operation: AnalysisOperation,
-  parameters: Readonly<Record<string, JsonValue>>,
-  context: ExecutionOptions["snapshotContext"],
-): boolean =>
-  context === "session-target" &&
-  !replayDocumentSelected(operation, parameters);
-
-/** Explicit standalone decompiles must run even if a snapshot has a matching entry. */
-export const requestsStandaloneDecompile = (
+/** Explicit independent decompiles must run even if a snapshot has a matching entry. */
+export const requestsFreshIndependentDecompile = (
   operation: string,
   parameters: Readonly<Record<string, JsonValue>>,
 ): boolean =>
   operation === "procedure_pseudo_code" &&
-  (parameters.analysis === "independent_fresh" ||
-    parameters.analysis === "call_destination");
+  parameters.analysis === "independent_fresh";
 
 /** Whether an observation can additionally be replayed as a snapshot. */
 export const isSnapshotCacheable = (
@@ -192,77 +159,22 @@ export const isSnapshotCacheable = (
   parameters: Readonly<Record<string, JsonValue>>,
   context?: ExecutionOptions["snapshotContext"],
 ): descriptor is CapabilityDescriptor =>
-  !requestsStandaloneDecompile(operation, parameters) &&
+  !requestsFreshIndependentDecompile(operation, parameters) &&
   isSourceEvidenceRetainable(operation, descriptor, parameters, {
     snapshotContext: context,
   }) &&
   (replayDocumentSelected(operation, parameters) ||
-    isSoleProgramRead(descriptor, context)) &&
+    isOneShotPseudocode(operation, descriptor, context)) &&
   descriptor.cachePolicy !== "live";
-
-/**
- * Why a one-shot read the caller asked to snapshot cannot replay, or
- * undefined when the snapshot can replay it. The same predicates decide
- * whether the session records the replay entry.
- */
-export const oneShotSnapshotReplayRefusal = ({
-  operation,
-  descriptor,
-  parameters,
-  execution,
-  profiled,
-}: {
-  readonly operation: AnalysisOperation;
-  readonly descriptor: CapabilityDescriptor;
-  readonly parameters: Readonly<Record<string, JsonValue>>;
-  readonly execution: Pick<AnalysisExecution, "cachePolicy">;
-  /** The selected profile belongs to the executing provider. */
-  readonly profiled: boolean;
-}): string | undefined => {
-  const context = "one-shot-target" as const;
-  if (
-    profiled &&
-    isSnapshotCacheable(operation, descriptor, parameters, context) &&
-    execution.cachePolicy !== "live"
-  )
-    return undefined;
-  const reason =
-    descriptor.cachePolicy === "live" || execution.cachePolicy === "live"
-      ? `${descriptor.provider.id} declares this result live, so it must be observed again`
-      : requestsStandaloneDecompile(operation, parameters)
-        ? "a standalone decompile always runs"
-        : `${descriptor.provider.id} does not bind this read to the snapshot's target and profile`;
-  return snapshotNotSavedLimitation(reason);
-};
-
-/** The limitation a caller who asked for a snapshot gets when its answer cannot replay. */
-export const snapshotNotSavedLimitation = (reason: string): string =>
-  `Not saved for snapshot replay: ${reason}. The snapshot records this Evidence, and repeating the call runs the provider again.`;
-
-/**
- * Why `record` would skip an execution's replay entry, or undefined when it
- * would keep it. `record` uses the same answer, so the notice cannot drift.
- */
-const executionReplayRefusal = (
-  execution: AnalysisExecution,
-): string | undefined =>
-  // The snapshot format does not carry reference truncation or stored-pointer
-  // classifications. Replaying either would present a capped or untyped read
-  // as the live observation.
-  execution.referencesTruncated === true ||
-  execution.referenceClassifications !== undefined ||
-  execution.referenceCoverageGaps !== undefined
-    ? "the snapshot format cannot keep this result's reference truncation or classifications"
-    : undefined;
-
-/** Limitation that marks every observation replayed from a snapshot. */
-const SNAPSHOT_REPLAY_LIMITATION =
-  "Loaded from a local REA analysis snapshot; this call did not re-run the provider.";
 
 /** Windows Ghidra must admit the selected source through its native snapshot owner. */
 export const requiresNativeSourceAdmissionBeforeReplay = (
   providerId: string | undefined,
-): boolean => HOST_PLATFORM.platform === "win32" && providerId === "ghidra";
+): boolean => process.platform === "win32" && providerId === "ghidra";
+
+/** Limitation that marks every observation replayed from a snapshot. */
+export const SNAPSHOT_REPLAY_LIMITATION =
+  "Loaded from a local REA analysis snapshot; this call did not re-run the provider.";
 
 /** Bounded in-memory cache for one immutable binary identity. */
 export class AnalysisSnapshotCache {
@@ -276,12 +188,6 @@ export class AnalysisSnapshotCache {
   readonly #workflowEntries = new Map<string, AnalysisSnapshotWorkflowEntry>();
   #target: AnalysisSnapshotTarget | undefined;
   #binding: AnalysisSnapshotBinding | undefined;
-  #imported = false;
-
-  /** Whether the caller staged a snapshot into the current entries. */
-  get holdsImportedSnapshot(): boolean {
-    return this.#imported;
-  }
 
   /** Whether staged entries belong to the supplied target and profile. */
   matches(
@@ -319,7 +225,7 @@ export class AnalysisSnapshotCache {
     snapshot = immutableAnalysisSnapshot(snapshot);
     if (
       (this.#target !== undefined &&
-        !sameTargetIdentity(this.#target.identity, snapshot.target.identity)) ||
+        JSON.stringify(this.#target) !== JSON.stringify(snapshot.target)) ||
       (this.#binding !== undefined &&
         !snapshotMatchesProfile(
           this.#binding,
@@ -429,10 +335,9 @@ export class AnalysisSnapshotCache {
     }
     const header = { target: this.#target, binding: this.#binding };
     for (const { previous, current } of replacements) {
-      const display = evidenceSubjectDisplay(current);
       if (
-        display === undefined ||
-        evidenceSubjectDisplay(previous)?.local_path === display.local_path
+        current.subject === null ||
+        previous.subject?.local_path === current.subject.local_path
       )
         continue;
       const queryId = analysisQueryId(
@@ -442,31 +347,35 @@ export class AnalysisSnapshotCache {
         previous.parameters,
       );
       const entry = this.#entries.get(queryId);
-      const entryIdentity = entry?.execution.subject.identity;
       if (
         entry !== undefined &&
-        entryIdentity?.kind === "file" &&
+        entry.execution.subject !== null &&
         evidenceMatchesEntry(previous, entry, header)
       )
         this.#entries.set(queryId, {
           ...entry,
           execution: {
             ...entry.execution,
-            subject: { identity: entryIdentity, ...display },
+            subject: {
+              ...entry.execution.subject,
+              path: current.subject.local_path,
+            },
           },
         });
       const workflow = this.#workflowEntries.get(queryId);
-      const workflowIdentity = workflow?.execution.subject.identity;
       if (
         workflow !== undefined &&
-        workflowIdentity?.kind === "file" &&
+        workflow.execution.subject !== null &&
         evidenceMatchesWorkflowEntry(previous, workflow, header)
       )
         this.#workflowEntries.set(queryId, {
           ...workflow,
           execution: {
             ...workflow.execution,
-            subject: { identity: workflowIdentity, ...display },
+            subject: {
+              ...workflow.execution.subject,
+              path: current.subject.local_path,
+            },
           },
         });
     }
@@ -481,21 +390,18 @@ export class AnalysisSnapshotCache {
     if (target === undefined || profile === undefined)
       return err(new NoBinaryOpenError());
     try {
-      const persistedTarget = snapshotTarget(target);
-      const namesTarget = (subject: Evidence["subject"]): boolean =>
-        subject.identity.kind === "file" &&
-        subject.identity.sha256 === target.sha256;
+      const snapshotTargetIdentity = snapshotTarget(target);
       const binding = snapshotBinding(profile);
       // In-memory replay can preserve unbound and child-artifact observations.
       // A persisted target snapshot can authenticate only rows whose Evidence
       // has that target subject; the record owner applies the same scope to its bundle.
       const entries = [...this.#entries.values()]
-        .filter((entry) => namesTarget(entry.execution.subject))
+        .filter((entry) => entry.execution.subject?.sha256 === target.sha256)
         .sort((left, right) =>
           compareUnicodeCodePoints(left.query_id, right.query_id),
         );
       const workflows = [...this.#workflowEntries.values()]
-        .filter((entry) => namesTarget(entry.execution.subject))
+        .filter((entry) => entry.execution.subject?.sha256 === target.sha256)
         .sort((left, right) =>
           compareUnicodeCodePoints(left.query_id, right.query_id),
         );
@@ -503,7 +409,7 @@ export class AnalysisSnapshotCache {
       // payloads here only adds another full materialization.
       return ok(
         parseAnalysisSnapshot({
-          target: persistedTarget,
+          target: snapshotTargetIdentity,
           binding,
           entries,
           workflow_entries: workflows,
@@ -555,10 +461,7 @@ export class AnalysisSnapshotCache {
         );
     }
     const importedEvidence = mergeEvidence(validated.evidence_bundle);
-    if (!importedEvidence.ok) return importedEvidence;
-    const staged = this.stage(validated);
-    this.#imported = true;
-    return ok(staged);
+    return importedEvidence.ok ? ok(this.stage(validated)) : importedEvidence;
   }
 
   /** Return canonical entries for persistence. */
@@ -593,22 +496,20 @@ export class AnalysisSnapshotCache {
       readonly limitations: readonly string[];
       readonly relationshipCoverage?: AnalysisExecution["relationshipCoverage"];
       readonly locations: AnalysisExecution["locations"];
-      readonly subject: Evidence["subject"];
+      readonly subject: NonNullable<AnalysisExecution["subject"]> | null;
     };
   }): void {
     this.select(input.target, input.profile);
-    const resolvedTarget = this.#target ?? snapshotTarget(input.target);
-    const resolvedBinding = this.#binding ?? snapshotBinding(input.profile);
     const queryId = analysisQueryId(
-      resolvedTarget,
-      resolvedBinding,
+      snapshotTarget(input.target),
+      snapshotBinding(input.profile),
       input.operation,
       input.parameters,
     );
     if (!this.#workflowEntries.has(queryId) && !this.#hasCapacity()) return;
     const entry = createAnalysisSnapshotWorkflowEntry({
-      target: resolvedTarget,
-      binding: resolvedBinding,
+      target: snapshotTarget(input.target),
+      binding: snapshotBinding(input.profile),
       operation: input.operation,
       parameters: input.parameters,
       execution: input.execution,
@@ -644,27 +545,26 @@ export class AnalysisSnapshotCache {
       this.#replayBindings.set(queryId, restored);
       binding = restored;
     }
-    // Replay names the file at the current path; its display name follows
-    // that path, as the live observation's would.
-    const cachedTarget = evidenceSubjectTarget(cached.execution.subject);
+    const cachedSubject = cached.execution.subject;
     const subject =
-      cachedTarget === undefined
+      cachedSubject == null
         ? null
         : rebindEvidenceSubjectTargetPath(
-            withoutDisplayName(cachedTarget),
+            {
+              path: cachedSubject.path,
+              sha256: cachedSubject.sha256,
+              format: cachedSubject.format,
+              ...(cachedSubject.architecture === null
+                ? {}
+                : { architecture: cachedSubject.architecture }),
+            },
             target,
           );
-    const resultPayload = isImmutableJsonSnapshot(cached.execution.result)
-      ? cached.execution.result
-      : structuredClone(cached.execution.result);
-    const rawPayload = isImmutableJsonSnapshot(cached.execution.raw_result)
-      ? cached.execution.raw_result
-      : structuredClone(cached.execution.raw_result);
-    const execution: AnalysisExecution = {
+    const execution: AnalysisExecution = structuredClone({
       ...(binding === undefined ? {} : { evidenceId: binding.evidenceId }),
-      result: resultPayload,
-      rawResult: rawPayload,
-      provider: structuredClone(cached.execution.provider),
+      result: cached.execution.result,
+      rawResult: cached.execution.raw_result,
+      provider: cached.execution.provider,
       analysisProfile: structuredClone(profile),
       limitations: [
         ...cached.execution.limitations,
@@ -674,26 +574,18 @@ export class AnalysisSnapshotCache {
       RELATIONSHIP_OPERATIONS.has(operation)
         ? {
             relationshipCoverage: {
-              status: "unknown" as const,
+              status: "unknown",
               reason: "Snapshot entry does not report relationship coverage.",
-              limited_directions:
-                operation === "procedure_callers"
-                  ? (["callers"] as ["callers"])
-                  : operation === "procedure_callees"
-                    ? (["callees"] as ["callees"])
-                    : (["callers", "callees"] as ["callers", "callees"]),
             },
           }
         : cached.execution.relationship_coverage === null
           ? {}
           : {
-              relationshipCoverage: structuredClone(
-                cached.execution.relationship_coverage,
-              ),
+              relationshipCoverage: cached.execution.relationship_coverage,
             }),
-      locations: structuredClone(cached.execution.locations),
-      subject: subject === null ? null : structuredClone(subject),
-    };
+      locations: cached.execution.locations,
+      subject: subject ?? null,
+    });
     return binding?.sourceEvidence === undefined
       ? execution
       : { ...execution, sourceEvidence: binding.sourceEvidence };
@@ -713,7 +605,15 @@ export class AnalysisSnapshotCache {
   ): void {
     const { target, profile, operation, parameters, execution } = input;
     this.select(target, profile);
-    if (executionReplayRefusal(execution) !== undefined) return;
+    // The snapshot format does not carry reference truncation or stored-pointer
+    // classifications. Replaying either would present a capped or untyped read
+    // as the live observation.
+    if (
+      execution.referencesTruncated === true ||
+      execution.referenceClassifications !== undefined ||
+      execution.referenceCoverageGaps !== undefined
+    )
+      return;
     let sourceBinding: SnapshotReplayBinding | undefined;
     if ((execution.sourceEvidence?.length ?? 0) > 0) {
       if (execution.evidenceId === undefined || lookup === undefined) return;
@@ -723,27 +623,31 @@ export class AnalysisSnapshotCache {
       if (closed === null) return;
       sourceBinding = closed;
     }
-    const resolvedTarget = this.#target ?? snapshotTarget(target);
-    const resolvedBinding = this.#binding ?? snapshotBinding(profile);
     const queryId = analysisQueryId(
-      resolvedTarget,
-      resolvedBinding,
+      snapshotTarget(target),
+      snapshotBinding(profile),
       operation,
       parameters,
     );
     if (!this.#entries.has(queryId) && !this.#hasCapacity()) return;
     const entry = createAnalysisSnapshotEntry({
-      target: resolvedTarget,
-      binding: resolvedBinding,
+      target: snapshotTarget(target),
+      binding: snapshotBinding(profile),
       operation,
       parameters,
       execution: {
         ...execution,
-        subject: evidenceSubject(
+        subject:
           execution.subject === undefined
-            ? target
-            : (execution.subject ?? unknownTarget("not-observed")),
-        ),
+            ? {
+                path: target.path,
+                sha256: target.sha256,
+                format: target.format,
+                ...(target.architecture === undefined
+                  ? {}
+                  : { architecture: target.architecture }),
+              }
+            : execution.subject,
       },
     });
     this.#entries.set(entry.query_id, entry);
@@ -761,32 +665,6 @@ export class AnalysisSnapshotCache {
       );
   }
 
-  /**
-   * Why recording this execution would keep no replay entry: its reference
-   * facts, or a full cache that holds no entry for this query yet.
-   */
-  recordingRefusal(input: {
-    readonly target: BinaryTarget;
-    readonly profile: AnalysisProfileCommitment;
-    readonly operation: AnalysisOperation;
-    readonly parameters: Readonly<Record<string, JsonValue>>;
-    readonly execution: AnalysisExecution;
-  }): string | undefined {
-    const refused = executionReplayRefusal(input.execution);
-    if (refused !== undefined) return refused;
-    if (this.#hasCapacity() || !this.matches(input.target, input.profile))
-      return undefined;
-    const queryId = analysisQueryId(
-      this.#target ?? snapshotTarget(input.target),
-      this.#binding ?? snapshotBinding(input.profile),
-      input.operation,
-      input.parameters,
-    );
-    return this.#entries.has(queryId)
-      ? undefined
-      : `the snapshot already holds its ${String(SNAPSHOT_CACHE_ENTRY_CEILING)}-entry maximum`;
-  }
-
   /** Forget all target-bound entries. */
   clear(): void {
     this.#clearEntries();
@@ -798,7 +676,6 @@ export class AnalysisSnapshotCache {
     this.#entries.clear();
     this.#replayBindings.clear();
     this.#workflowEntries.clear();
-    this.#imported = false;
   }
 
   #hasCapacity(): boolean {

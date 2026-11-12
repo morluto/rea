@@ -16,12 +16,7 @@ import { describe, expect, it, onTestFinished } from "vitest";
 import { z } from "zod";
 import { parse as parseToml } from "smol-toml";
 
-import { manualRegistrationRemediation } from "../../../src/application/SupportedClients.js";
-import type {
-  SetupClientState,
-  SetupResult,
-} from "../../../src/application/SetupTypes.js";
-import { supportedClientRegistrationProfile } from "../../fixtures/clientRegistrationProfile.js";
+import type { SetupResult } from "../../../src/application/SetupTypes.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { cliTest, type TestCli } from "../../support/cli/cliFixture.js";
 
@@ -101,10 +96,9 @@ const clientStates = [
   {
     client: {
       name: "codex",
-      registrationProfile: supportedClientRegistrationProfile("codex"),
       format: "toml",
-      configPath: join(".codex", "config.toml"),
-      markerPath: ".codex",
+      configPath: [".codex", "config.toml"],
+      marker: [".codex"],
     },
     detected: true,
     configured: false,
@@ -113,20 +107,24 @@ const clientStates = [
   {
     client: {
       name: "opencode",
-      registrationProfile: supportedClientRegistrationProfile("opencode"),
       format: "opencode",
-      configPath: join(".config", "opencode", "opencode.json"),
-      markerPath: join(".config", "opencode"),
+      configPath: [".config", "opencode", "opencode.json"],
+      marker: [".config", "opencode"],
     },
     detected: false,
     configured: false,
     status: "missing",
   },
-] as const satisfies readonly SetupClientState[];
+] as const;
 
 const agentActions = actions.filter(({ kind }) => kind !== "install_hopper");
 
-cliTest.for(["--dry-run=abc", "--dry-run=", "--dry-run=ab\ncd"] as const)(
+cliTest.for([
+  "--dry-run=abc",
+  "--dry-run=",
+  "--dryRun=abc",
+  "--dry-run=ab\ncd",
+] as const)(
   "rejects malformed setup dry-run value %s before approved changes are written",
   async (dryRun, { cli }) => {
     const home = await createTestTempDirectory("rea-cli-invalid-dry-run-");
@@ -135,11 +133,7 @@ cliTest.for(["--dry-run=abc", "--dry-run=", "--dry-run=ab\ncd"] as const)(
 
     await expect(access(config)).rejects.toMatchObject({ code: "ENOENT" });
     expect(result.exitCode).not.toBe(0);
-    expect(result.json).toMatchObject({
-      code: "PARSE_ERROR",
-      message: "Invalid --dry-run value; use true or false.",
-    });
-    expect(`${result.stdout}\n${result.stderr}`).not.toMatch(/^ +at /mu);
+    expect(`${result.stdout}\n${result.stderr}`).toContain("--dry-run");
   },
 );
 
@@ -158,6 +152,25 @@ cliTest.for(["--dry-run=true", "--dry-run=false"] as const)(
       expect(result.json).toMatchObject({ status: "ready" });
       await expect(access(config)).resolves.toBeUndefined();
     }
+  },
+);
+
+cliTest(
+  "reports invalid dry-run through the public CLI without a stack trace",
+  async ({ cli }) => {
+    const home = await createTestTempDirectory(
+      "rea-cli-public-invalid-dry-run-",
+    );
+    const config = join(home, ".codex", "config.toml");
+    const result = await runSetup(cli, home, "--dry-run=abc");
+
+    expect(result.exitCode).not.toBe(0);
+    expect(result.json).toMatchObject({ code: "PARSE_ERROR" });
+    expect(result.stdout).toContain("--dry-run");
+    expect(`${result.stdout}\n${result.stderr}`).not.toContain(
+      "Incur.ParseError",
+    );
+    await expect(access(config)).rejects.toMatchObject({ code: "ENOENT" });
   },
 );
 
@@ -198,78 +211,50 @@ cliTest(
         "codex",
         "--skill=false",
         "--dry-run=abc",
-        "--dry-run=false",
+        "--dryRun=false",
         "--json",
       ],
       cwd: selectedHome,
       environment: isolatedSetupEnvironment(selectedHome),
     });
     expect(result.exitCode, result.stderr).toBe(1);
-    expect(result.json).toMatchObject({
-      code: "PARSE_ERROR",
-      message: "Invalid --dry-run value; use true or false.",
-    });
+    expect(result.json).toMatchObject({ code: "PARSE_ERROR" });
     expect(await readFile(config, "utf8")).toBe(original);
     expect((await lstat(config)).mtimeMs).toBe(before.mtimeMs);
     expect(await readdir(dirname(config))).toEqual(["config.toml"]);
   },
 );
 
-/**
- * Approval asks about one change, or names the count when the host can also
- * install Hopper. Either question is the consent prompt.
- */
-const setupApprovalQuestion = /Apply this change\?|Apply these \d+ changes\?/u;
-
-const runSetupInTty = async (
+const runSetupDryRunInTty = async (
   home: string,
   arguments_: readonly string[],
-  approval?: boolean,
-  environment: NodeJS.ProcessEnv = {},
-  { terminalStdin = true }: { readonly terminalStdin?: boolean } = {},
 ): Promise<{ readonly exitCode: number; readonly output: string }> => {
-  // Without a terminal stdin, only stdout and stderr stay on the terminal.
-  const command = terminalStdin
-    ? { file: process.execPath, args: ["scripts/rea.mjs", "setup"] }
-    : {
-        file: "/bin/sh",
-        args: [
-          "-c",
-          'exec "$0" scripts/rea.mjs setup "$@" < /dev/null',
-          process.execPath,
-        ],
-      };
-  const terminal = spawn(command.file, [...command.args, ...arguments_], {
-    cwd: process.cwd(),
-    // Client locations such as CODEX_HOME must follow the temporary home.
-    env: {
-      ...process.env,
-      ...isolatedSetupEnvironment(home),
-      REA_LOG_LEVEL: "silent",
-      NO_COLOR: "1",
-      ...environment,
+  const terminal = spawn(
+    process.execPath,
+    ["scripts/rea.mjs", "setup", "--dry-run", ...arguments_],
+    {
+      cwd: process.cwd(),
+      env: {
+        ...process.env,
+        HOME: home,
+        USERPROFILE: home,
+        XDG_CONFIG_HOME: join(home, ".config"),
+        REA_LOG_LEVEL: "silent",
+        NO_COLOR: "1",
+      },
+      name: "xterm-256color",
+      cols: 120,
+      rows: 40,
     },
-    name: "xterm-256color",
-    cols: 120,
-    rows: 40,
-  });
+  );
   let output = "";
-  let answered = false;
   terminal.onData((data) => {
     output += data;
-    if (
-      approval !== undefined &&
-      !answered &&
-      setupApprovalQuestion.test(output)
-    ) {
-      answered = true;
-      terminal.write(approval ? "\r" : "\u001b[C\r");
-    }
   });
   const exitCode = await new Promise<number>((resolvePromise, reject) => {
     const timeout = setTimeout(() => {
       terminal.kill();
-      reject(new Error(`TTY setup timed out after output:\n${output}`));
+      reject(new Error(`TTY dry run timed out after output:\n${output}`));
     }, 15_000);
     terminal.onExit(({ exitCode: code }) => {
       clearTimeout(timeout);
@@ -279,91 +264,10 @@ const runSetupInTty = async (
   return { exitCode, output };
 };
 
-const manualConnectorFixture = async (): Promise<{
-  readonly home: string;
-  readonly environment: NodeJS.ProcessEnv;
-}> => {
-  const home = await createTestTempDirectory("rea-cli-setup-manual-");
-  const bin = join(home, "bin");
-  await mkdir(bin);
-  const hopper = join(bin, "hopper");
-  await writeFile(hopper, "#!/bin/sh\necho 'Hopper Disassembler v6.0.0'\n", {
-    mode: 0o755,
-  });
-  // Linux's executable probe runs ldd before accepting this inert launcher.
-  await writeFile(join(bin, "ldd"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
-  for (const runner of ["npx", "npm", "bun"])
-    await writeFile(join(bin, runner), "#!/bin/sh\nexit 99\n", {
-      mode: 0o755,
-    });
-  return {
-    home,
-    environment: {
-      PATH: `${bin}:${process.env.PATH ?? ""}`,
-      HOPPER_LAUNCHER_PATH: hopper,
-      DSH_HOME: join(home, ".dsh"),
-      DSH_AGENTS_HOME: join(home, ".dsh-agents"),
-      XDG_DATA_HOME: join(home, ".local/share"),
-      XDG_CACHE_HOME: join(home, ".cache"),
-      XDG_STATE_HOME: join(home, ".local/state"),
-    },
-  };
-};
-
-describe("manual connector approval", () => {
-  it.skipIf(process.platform === "win32").each([true, false])(
-    "discloses the manual step before approval (apply: %s)",
-    async (approved) => {
-      const { home, environment } = await manualConnectorFixture();
-      const { output, exitCode } = await runSetupInTty(
-        home,
-        ["--client", "grok_bot"],
-        approved,
-        environment,
-      );
-      const prompt = output.indexOf("Apply this change?");
-      const remediation = manualRegistrationRemediation("grok_bot");
-      expect(remediation).toBeDefined();
-      expect(prompt, output).toBeGreaterThan(0);
-      expect(output.slice(0, prompt)).toContain(remediation);
-      const skill = join(
-        home,
-        ".agents/skills/reverse-engineer-anything/SKILL.md",
-      );
-      if (approved) {
-        expect(exitCode, output).toBe(1);
-        expect(await readFile(skill, "utf8")).not.toBe("");
-      } else {
-        expect(exitCode, output).toBe(0);
-        await expect(access(skill)).rejects.toMatchObject({ code: "ENOENT" });
-      }
-    },
-  );
-
-  it.skipIf(process.platform === "win32")(
-    "shows the manual step in a TTY dry run",
-    async () => {
-      const { home, environment } = await manualConnectorFixture();
-      const { output, exitCode } = await runSetupInTty(
-        home,
-        ["--dry-run", "--client", "grok_bot"],
-        undefined,
-        environment,
-      );
-      const remediation = manualRegistrationRemediation("grok_bot");
-      expect(remediation).toBeDefined();
-      expect(exitCode, output).toBe(0);
-      expect(output).toContain(remediation);
-      expect(output).toContain("Dry run complete. No changes were made.");
-    },
-  );
-});
-
 describe("TTY setup dry run", () => {
   it("prints the plan and no-mutation notice for a TTY dry run", async () => {
     const home = await createTestTempDirectory("rea-cli-setup-dry-run-");
-    const { exitCode, output } = await runSetupInTty(home, [
-      "--dry-run",
+    const { exitCode, output } = await runSetupDryRunInTty(home, [
       "--client",
       "codex",
       "--skill=false",
@@ -380,82 +284,6 @@ describe("TTY setup dry run", () => {
     });
   });
 
-  it.skipIf(process.platform === "win32")(
-    "shows the unapproved plan it asks a terminal reader to review",
-    async () => {
-      const home = await createTestTempDirectory("rea-cli-setup-unapproved-");
-      const { exitCode, output } = await runSetupInTty(
-        home,
-        ["--client", "codex", "--skill=false"],
-        undefined,
-        {},
-        { terminalStdin: false },
-      );
-
-      expect(output).toContain(
-        "Review the setup plan, then rerun interactively or with --yes.",
-      );
-      expect(output).toContain("CREATE  Codex");
-      expect(output).toContain(join(home, ".codex/config.toml"));
-      expect(output).toContain("No changes were made.");
-      expect(exitCode, output).not.toBe(0);
-      await expect(
-        access(join(home, ".codex/config.toml")),
-      ).rejects.toMatchObject({ code: "ENOENT" });
-    },
-  );
-
-  it.each([
-    { flag: "--full-output", document: /plannedActions/u },
-    { flag: "--token-count", document: /^\d+$/u },
-  ])(
-    "writes only the requested document for a TTY dry run with $flag",
-    async ({ flag, document }) => {
-      const home = await createTestTempDirectory("rea-cli-setup-document-");
-      const { exitCode, output } = await runSetupInTty(home, [
-        "--dry-run",
-        "--client",
-        "codex",
-        "--skill=false",
-        flag,
-      ]);
-
-      expect(exitCode, output).toBe(0);
-      expect(output.trim()).toMatch(document);
-      expect(output).not.toContain("Dry run complete. No changes were made.");
-    },
-  );
-
-  it("opens the setup rail once when a scoped run starts at approval", async () => {
-    const home = await createTestTempDirectory("rea-cli-setup-scoped-");
-    const { output } = await runSetupInTty(
-      home,
-      ["--client", "codex", "--skill=false"],
-      false,
-    );
-
-    const prompt = output.search(setupApprovalQuestion);
-    expect(prompt, output).toBeGreaterThanOrEqual(0);
-    const beforePrompt = output.slice(0, prompt);
-    expect(beforePrompt.split("REA setup").length - 1, output).toBe(1);
-  });
-
-  it("prints the applied result for a non-interactive TTY setup", async () => {
-    const home = await createTestTempDirectory("rea-cli-setup-yes-");
-    const { exitCode, output } = await runSetupInTty(home, [
-      "--yes",
-      "--client",
-      "codex",
-      "--skill=false",
-    ]);
-
-    expect(exitCode, output).toBe(0);
-    expect(output).toContain("Restart Codex to load REA.");
-    await expect(
-      access(join(home, ".codex/config.toml")),
-    ).resolves.toBeUndefined();
-  });
-
   it("shows the refusal instead of a blocked skill plan for a TTY dry run", async () => {
     const home = await createTestTempDirectory("rea-cli-setup-linked-dry-run-");
     const managed = join(home, "managed-skill");
@@ -470,8 +298,7 @@ describe("TTY setup dry run", () => {
       process.platform === "win32" ? "junction" : "dir",
     );
 
-    const { exitCode, output } = await runSetupInTty(home, [
-      "--dry-run",
+    const { exitCode, output } = await runSetupDryRunInTty(home, [
       "--client",
       "claude_code",
     ]);
@@ -538,6 +365,7 @@ cliTest.skipIf(process.platform === "win32")(
           XDG_DATA_HOME: join(home, ".local", "share"),
           XDG_CACHE_HOME: join(home, ".cache"),
         },
+        timeoutMs: 20_000,
       });
 
     const planned = await setup("--dry-run");
@@ -635,13 +463,11 @@ describe("interactive setup journey", () => {
     expect(result.decision.approved).toBe(true);
   });
 
-  it("shows the selected changes before consent and leaves Hopper unselected", async () => {
-    const approvalPrompt = "Apply these 2 changes?";
+  it("shows the launcher, backup, and path before final approval", async () => {
     const result = await runJourney(
       [
         step("Which agents should use REA?", " \r"),
-        step("Install Hopper for deep binary analysis?", "\r"),
-        step(approvalPrompt, "\r"),
+        step("Apply these 2 changes?", "\r"),
       ],
       false,
       [
@@ -652,18 +478,13 @@ describe("interactive setup journey", () => {
           commands: ["npx -y rea-agents@3.2.1 mcp"],
         },
         actions[1],
-        actions[2],
       ],
     );
-    const preflight = result.output.split(approvalPrompt, 1)[0];
-    expect(preflight).toContain("UPDATE  Codex");
-    expect(preflight).toMatch(/\/isolated\/\.codex\/config\.toml\r?\n/u);
-    expect(preflight).toContain("backup: /isolated/.codex/config.toml.bak");
-    expect(preflight).toContain("command: npx -y rea-agents@3.2.1 mcp");
-    expect(result.decision).toEqual({
-      approved: true,
-      selectedActionIds: ["configure_client:codex", "install_skill"],
-    });
+    expect(result.output).toContain("/isolated/.codex/config.toml.bak");
+    expect(result.output).toContain("command: npx -y rea-agents@3.2.1 mcp");
+    expect(result.output.indexOf("command:")).toBeLessThan(
+      result.output.indexOf("Apply these 2 changes?"),
+    );
   });
 
   it("treats final No as cancellation", async () => {
@@ -694,6 +515,22 @@ describe("interactive setup journey", () => {
     expect(result.decision.approved).toBe(true);
   });
 
+  it("offers Hopper separately and defaults against installing it", async () => {
+    const result = await runJourney(
+      [
+        step("Which agents should use REA?", " \r"),
+        step("Install Hopper for deep binary analysis?", "\r"),
+        step("Apply these 2 changes?", "\r"),
+      ],
+      false,
+      actions,
+    );
+    expect(result.decision.selectedActionIds).toEqual([
+      "configure_client:codex",
+      "install_skill",
+    ]);
+  });
+
   it("uses sequential prompts without auto-selecting detected agents in accessible mode", async () => {
     const result = await runJourney(
       [
@@ -717,76 +554,13 @@ describe("interactive setup journey", () => {
       ],
       false,
       agentActions,
-      { initialClientIds: ["codex"] },
+      ["codex"],
     );
     expect(result.decision.selectedActionIds).toEqual([
       "configure_client:codex",
       "install_skill",
     ]);
   });
-});
-
-describe("interactive setup client hints", () => {
-  const manual =
-    "Found migrated Claude Desktop storage. Register REA manually in the active file.";
-  const repairOverride =
-    "Invalid PI_CODING_AGENT_DIR: encoded slash. Repair the override before configuring Pi.";
-  const repairConfiguration =
-    "Existing configuration needs repair before setup";
-  it.for([
-    {
-      name: "claude_desktop",
-      format: "json",
-      status: "unknown",
-      configPathError: manual,
-      expected: manual,
-    },
-    {
-      name: "claude_desktop",
-      format: "json",
-      status: "invalid",
-      configPathError: manual,
-      expected: manual,
-    },
-    {
-      name: "pi",
-      format: "pi",
-      status: "unknown",
-      configPathError: repairOverride,
-      expected: repairOverride,
-    },
-    {
-      name: "codex",
-      format: "toml",
-      status: "invalid",
-      configPathError: undefined,
-      expected: repairConfiguration,
-    },
-  ] as const)(
-    "shows the recovery for $name when setup reports $status",
-    async ({ name, format, status, configPathError, expected }) => {
-      const state: SetupClientState = {
-        client: {
-          name,
-          registrationProfile: supportedClientRegistrationProfile(name),
-          format,
-          configPath: join(name, "config"),
-          ...(configPathError === undefined ? {} : { configPathError }),
-        },
-        detected: true,
-        configured: false,
-        status,
-      };
-      const result = await runJourney(
-        [step("Which agents should use REA?", "\r")],
-        false,
-        [actions[0]],
-        { states: [state, clientStates[1]] },
-      );
-      expect(result.output).toContain(expected);
-      expect(result.decision.selectedActionIds).toEqual([]);
-    },
-  );
 });
 
 describe("interactive setup completion", () => {
@@ -948,24 +722,17 @@ const runJourney = async (
   steps: readonly JourneyStep[],
   accessible = false,
   journeyActions: readonly object[] = agentActions,
-  {
-    initialClientIds = [],
-    states = clientStates,
-  }: {
-    readonly initialClientIds?: readonly string[];
-    readonly states?: readonly SetupClientState[];
-  } = {},
+  initialClientIds: readonly string[] = [],
 ): Promise<JourneyResult> => {
   const isolatedHome = await createTestTempDirectory("rea-cli-setup-test-");
   const script = [
-    'import { confirmInteractiveSetup, createSetupJourney } from "./dist/cli/interactiveSetup.js";',
-    "const journey = createSetupJourney();",
+    'import { confirmInteractiveSetup } from "./dist/cli/interactiveSetup.js";',
     `const actions = ${JSON.stringify(journeyActions)};`,
-    `const context = ${JSON.stringify({ stage: "select", clientStates: states, selectedClientIds: initialClientIds, clientSelectionAllowed: true })};`,
-    `let decision = await confirmInteractiveSetup(actions, ${JSON.stringify(accessible)}, context, undefined, journey);`,
+    `const context = ${JSON.stringify({ stage: "select", clientStates, selectedClientIds: initialClientIds, clientSelectionAllowed: true })};`,
+    `let decision = await confirmInteractiveSetup(actions, ${JSON.stringify(accessible)}, context);`,
     "if (!decision.cancelled && decision.selectedActionIds.length > 0) {",
     "  const selected = new Set(decision.selectedActionIds);",
-    `  decision = await confirmInteractiveSetup(actions.filter(({ id }) => selected.has(id)), ${JSON.stringify(accessible)}, { ...context, stage: "confirm", clientSelectionAllowed: false }, undefined, journey);`,
+    `  decision = await confirmInteractiveSetup(actions.filter(({ id }) => selected.has(id)), ${JSON.stringify(accessible)}, { ...context, stage: "confirm", clientSelectionAllowed: false });`,
     "}",
     `process.stdout.write(${JSON.stringify(`\n${decisionMarker}`)} + JSON.stringify(decision) + "\\n");`,
   ].join("\n");

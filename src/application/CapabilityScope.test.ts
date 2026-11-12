@@ -1,6 +1,6 @@
 import { expect, it, vi } from "vitest";
 
-import { phaseGate } from "../../tests/support/lifecycleHarness.js";
+import { awaitAcknowledgement } from "../../tests/fixtures/lifecycleAcknowledgement.js";
 import { CapabilityScope } from "./CapabilityScope.js";
 
 it("retains each failed cleanup while releasing successful peers across retries", async () => {
@@ -75,25 +75,30 @@ it("retains each failed cleanup while releasing successful peers across retries"
 
 it("joins concurrent shutdowns and seals ownership before asynchronous cleanup settles", async () => {
   const scope = new CapabilityScope();
-  const cleanup = phaseGate();
-  const close = vi.fn(() => cleanup.hold());
+  let acknowledge = () => {};
+  const entered = new Promise<void>((resolve) => {
+    acknowledge = resolve;
+  });
+  let release = () => {};
+  const released = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const close = vi.fn(async () => {
+    acknowledge();
+    await released;
+  });
   scope.own("controlled-owner", {}, close);
   const first = scope.close();
   let second: Promise<void> | undefined;
   try {
-    await cleanup.reached(first, "capability cleanup");
+    await awaitAcknowledgement(entered, first, "capability cleanup");
     second = scope.close();
-    let secondSettled = false;
-    void second.then(() => {
-      secondSettled = true;
-    });
-    await Promise.resolve();
-    expect(secondSettled).toBe(false);
+    expect(second).toBe(first);
     expect(close).toHaveBeenCalledTimes(1);
     expect(() => scope.own("later-owner", {}, async () => undefined)).toThrow(
       "after host shutdown",
     );
-    cleanup.release();
+    release();
     await Promise.all([first, second]);
     expect(() =>
       scope.own("post-shutdown-owner", {}, async () => undefined),
@@ -101,7 +106,7 @@ it("joins concurrent shutdowns and seals ownership before asynchronous cleanup s
     await scope.close();
     expect(close).toHaveBeenCalledTimes(1);
   } finally {
-    cleanup.release();
+    release();
     await Promise.allSettled([
       first,
       ...(second === undefined ? [] : [second]),

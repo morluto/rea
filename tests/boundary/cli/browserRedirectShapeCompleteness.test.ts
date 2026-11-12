@@ -17,7 +17,7 @@ cliTest(
   async ({ cli }) => {
     const browser = await startFakeCdpBrowser({
       malformedRedirectResponse: true,
-      eventsBeforeReply: ["Network.enable"],
+      redirectResponseEnvelope: null,
     });
     browsers.push(browser);
     const commonArgs = [

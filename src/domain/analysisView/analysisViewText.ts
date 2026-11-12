@@ -1,6 +1,6 @@
-import { invalidAnalysisView } from "./analysisViewErrors.js";
+import { analysisViewInputError } from "./analysisViewErrors.js";
 import type { AnalysisError } from "../analysisErrorBase.js";
-import { ok, type Result } from "../result.js";
+import { err, ok, type Result } from "../result.js";
 import { z } from "zod";
 import {
   pageViewCoverage,
@@ -12,6 +12,11 @@ export const analysisTextPageItemSchema = z.strictObject({
   text: z.string(),
   unit: z.literal("utf16-code-units"),
 });
+
+const viewError = (message: string): AnalysisError =>
+  analysisViewInputError([
+    { path: ["view"], reason: "invalid_value", message },
+  ]);
 
 /** Slice text by UTF-16 code units without losing a partial Unicode character. */
 export const analysisTextPage = (
@@ -35,9 +40,7 @@ export const analysisTextPage = (
     high(body.charCodeAt(start - 1)) &&
     low(body.charCodeAt(start))
   )
-    return invalidAnalysisView(
-      `${label} offset splits a UTF-16 surrogate pair.`,
-    );
+    return err(viewError(`${label} offset splits a UTF-16 surrogate pair.`));
   let end = Math.min(start + limit, body.length);
   if (
     end > start &&
@@ -47,8 +50,10 @@ export const analysisTextPage = (
   )
     end--;
   if (end === start && start < body.length)
-    return invalidAnalysisView(
-      `Increase ${label.toLowerCase()} limit to include the next complete Unicode character.`,
+    return err(
+      viewError(
+        `Increase ${label.toLowerCase()} limit to include the next complete Unicode character.`,
+      ),
     );
   return ok({
     item: { text: body.slice(start, end), unit: "utf16-code-units" },

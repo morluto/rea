@@ -1,7 +1,6 @@
 import type { JsonValue } from "../jsonValue.js";
 import type { StateRecordChronology } from "./StateRecordChronology.js";
 import {
-  succeeded,
   ownMember,
   at,
   collectionPathOf,
@@ -222,6 +221,9 @@ export const projectedRead = (
   });
 };
 
+const succeeded = (record: StateRecordFacts): boolean =>
+  record.status !== null && record.status >= 200 && record.status < 300;
+
 /**
  * The first later read, before the next write, that shows a written entity: an item read of
  * `id` when given, else an item read of an unheld id or a collection read listing exactly one.
@@ -244,15 +246,16 @@ export const laterObservation = (
     ) => boolean;
   },
 ): Observed | undefined => {
-  const { records } = search;
-  const source = records[search.from]!;
+  const source = search.records[search.from]!;
   if (search.overlapsWrite(source, source.ordinal)) return undefined;
-  for (let index = search.from + 1; index < records.length; index++) {
-    const record = records[index]!;
+  for (const record of search.records.slice(search.from + 1)) {
     if (target.isWrite(record)) return undefined;
     // The same overlap the check path ignores: the write was still running when this read began.
     if (
-      !search.chronology.completedBefore(source, record) ||
+      !search.chronology.completedBefore(
+        search.records[search.from]!,
+        record,
+      ) ||
       search.overlapsWrite(record)
     )
       continue;

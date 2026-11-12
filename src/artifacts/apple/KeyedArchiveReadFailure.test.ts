@@ -7,16 +7,16 @@ import { describe, expect, it, vi } from "vitest";
 import {
   ArtifactReaderFailure,
   type ArtifactEntry,
-} from "../../resources/ArtifactReader.js";
-import { inspectBundleKeyedArchive } from "./KeyedArchiveReader.js";
-import { AnalysisAccessDeniedError } from "../../domain/analysisErrorCore.js";
-import { projectAnalysisError } from "../../domain/analysisErrorProjection.js";
-import { createTestTempDirectory } from "../../../tests/fixtures/temporaryDirectory.js";
+} from "../ArtifactReader.js";
 import {
   DirectoryArtifactEntryAccessDenied,
   DirectoryArtifactReader,
   DirectoryArtifactRootFailure,
-} from "../../resources/index.js";
+} from "../DirectoryArtifactReader.js";
+import { inspectBundleKeyedArchive } from "./KeyedArchiveReader.js";
+import { AnalysisAccessDeniedError } from "../../domain/analysisErrorCore.js";
+import { projectAnalysisError } from "../../domain/analysisErrorProjection.js";
+import { createTestTempDirectory } from "../../../tests/fixtures/temporaryDirectory.js";
 
 const archive = build({
   $archiver: "NSKeyedArchiver",

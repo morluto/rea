@@ -1,5 +1,4 @@
 import { expect, it, onTestFinished } from "vitest";
-import { phaseGate, type PhaseGate } from "../../support/lifecycleHarness.js";
 
 import {
   createAnalysisExecution,
@@ -8,7 +7,7 @@ import {
   type AnalysisProvider,
   type CapabilityDescriptor,
   type ProviderIdentity,
-} from "../../../src/ports/AnalysisProvider.js";
+} from "../../../src/application/AnalysisProvider.js";
 import { toolContract } from "../../../src/contracts/toolContracts.js";
 import { expandToolAvailability } from "../../../src/contracts/toolOutputSchemaPrimitives.js";
 import type { AnalysisError } from "../../../src/domain/analysisErrorBase.js";
@@ -18,15 +17,17 @@ import {
   AnalysisTimeoutError,
 } from "../../../src/domain/analysisErrorCore.js";
 import { createAnalysisProfile } from "../../../src/domain/analysisProfile.js";
+import {
+  inferredUnavailabilityReason,
+  runtimeFailureReason,
+} from "../../../src/application/binary/SessionRuntimeAvailability.js";
 import { ProviderAdapterError } from "../../../src/domain/providerAdapterError.js";
 import { ProviderCleanupError } from "../../../src/domain/providerCleanupError.js";
 import { err, ok, type Result } from "../../../src/domain/result.js";
 import { silentLogger } from "../../../src/logger.js";
-import {
-  createFixtureProviderIdentity,
-  observed,
-} from "../../fixtures/analysisExecution.js";
+import { observed } from "../../fixtures/analysisExecution.js";
 import { createApplicationMcpHarness } from "../../fixtures/applicationMcpHarness.js";
+import { awaitAcknowledgement } from "../../fixtures/lifecycleAcknowledgement.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import {
   createBinarySessionTargets,
@@ -37,7 +38,8 @@ import {
 
 it("restores MCP tool availability after cancelling a target switch", async () => {
   const [first, second] = await createBinarySessionTargets();
-  const providerClose = phaseGate();
+  const closing = createDeferred<void>();
+  const release = createDeferred<void>();
   const cancellationObserved = createDeferred<void>();
   const provider = createCacheProvider([]);
   const resolveProfile = provider.resolveAnalysisProfile;
@@ -60,7 +62,8 @@ it("restores MCP tool availability after cancelling a target switch", async () =
       close: async () => {
         state.closed += 1;
         if (firstClient) {
-          await providerClose.hold();
+          closing.resolve();
+          await release.promise;
         }
         return ok(null);
       },
@@ -119,10 +122,10 @@ it("restores MCP tool availability after cancelling a target switch", async () =
       { signal: controller.signal },
     );
     const cancelled = expect(switching).rejects.toThrow();
-    await providerClose.reached(switching, "provider close");
+    await closing.promise;
     controller.abort();
     await cancellationObserved.promise;
-    providerClose.release();
+    release.resolve();
     await cancelled;
 
     // Cancellation ends the client's wait before the server restores its session.
@@ -162,7 +165,7 @@ it("restores MCP tool availability after cancelling a target switch", async () =
     ]);
   } finally {
     controller.abort();
-    providerClose.release();
+    release.resolve();
     await close();
   }
 });
@@ -329,7 +332,11 @@ it("keeps provider tools available after one request reaches its deadline", asyn
 type Reply = Result<AnalysisExecution, AnalysisError>;
 type Responder = (operation: string) => Promise<Reply>;
 
-const FIXTURE = createFixtureProviderIdentity() satisfies ProviderIdentity;
+const FIXTURE = {
+  id: "fixture",
+  name: "Fixture analysis provider",
+  version: "1",
+} as const satisfies ProviderIdentity;
 const AUXILIARY = {
   id: "fixture-auxiliary",
   name: "Auxiliary fixture provider",
@@ -361,24 +368,32 @@ const liveCapability = (
 
 const adapterFailure = (provider: ProviderIdentity, operation: string) =>
   Promise.resolve(err(new ProviderAdapterError(provider.id, operation)));
+const recordedReason = (failure: AnalysisError): string => {
+  const reason = runtimeFailureReason(failure);
+  if (reason === undefined) throw new Error(`${failure._tag} is not recorded`);
+  return reason;
+};
+// Compare remediation with its owning formatters; the facts are their inputs.
 const observedFailure = (operation: string, provider: string = FIXTURE.id) =>
-  expect.stringContaining(
-    `Provider ${provider} adapter failed during ${operation}`,
-  );
+  recordedReason(new ProviderAdapterError(provider, operation));
 const inferredFailure = (operation: string, provider: string = FIXTURE.id) =>
-  expect.stringContaining(
-    `Inferred from the ${operation} failure (ProviderAdapterError: Provider ${provider} adapter failed during ${operation}). Retry after repairing the provider; a later successful ${provider} request clears this.`,
-  );
+  inferredUnavailabilityReason(provider, {
+    operation,
+    reason: observedFailure(operation, provider),
+  });
 const refusal = (operation: string, reason: string) =>
-  expect.stringContaining(
-    `Provider ${FIXTURE.id} cannot execute ${operation}: ${reason}`,
+  recordedReason(
+    new AnalysisCapabilityUnavailableError(FIXTURE.id, operation, reason),
   );
 
 /** Hold provider replies; release and join every launched call. */
 const heldCalls = (
   client: Awaited<ReturnType<typeof createApplicationMcpHarness>>["client"],
 ) => {
-  const held = new Map<string, PhaseGate<void, Reply>>();
+  const held = new Map<
+    string,
+    { readonly reply: Promise<Reply>; readonly received: () => void }
+  >();
   const launched: {
     readonly release: (reply: Reply) => void;
     readonly response: Promise<unknown>;
@@ -389,16 +404,18 @@ const heldCalls = (
       const entry = held.get(operation);
       if (entry === undefined) return undefined;
       held.delete(operation);
-      return entry.hold();
+      entry.received();
+      return entry.reply;
     },
     dispatch: async (name: string, arguments_: Record<string, unknown>) => {
-      const reply = phaseGate<void, Reply>();
-      held.set(name, reply);
+      const reply = createDeferred<Reply>();
+      const received = createDeferred<void>();
+      held.set(name, { reply: reply.promise, received: received.resolve });
       const response = client.callTool({ name, arguments: arguments_ });
-      launched.push({ release: reply.release, response });
-      await reply.reached(response, name);
+      launched.push({ release: reply.resolve, response });
+      await awaitAcknowledgement(received.promise, response, name);
       return {
-        release: reply.release,
+        release: reply.resolve,
         isError: async () => (await response).isError === true,
       };
     },

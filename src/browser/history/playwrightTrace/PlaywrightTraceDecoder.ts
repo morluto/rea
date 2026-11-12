@@ -1,27 +1,24 @@
 import type { StableRegularFileDescriptor } from "../../../filesystem/RegularFile.js";
-import type { PlaywrightTracePort } from "../../../ports/playwrightTrace/PlaywrightTracePort.js";
+import type { PlaywrightTracePort } from "../../../application/playwrightTrace/PlaywrightTracePort.js";
+import { ArtifactResourceScope } from "../../../artifacts/ArtifactResourceScope.js";
+import type { ArtifactEntry } from "../../../artifacts/ArtifactReader.js";
+import { ZipArtifactReader } from "../../../artifacts/ZipArtifactReader.js";
 import {
-  ArtifactResourceScope,
-  type ArtifactEntry,
   artifactFilePrimaryFacts,
   assertArtifactReadActive,
   withArtifactRegularFile,
-  projectStableArtifactFailure,
-  hashStableRootArtifactHandle,
-  assertArtifactFileSelectedSource,
-  ZipArtifactReader,
-} from "../../../resources/index.js";
+} from "../../../artifacts/ArtifactFileOperation.js";
+import { projectStableArtifactFailure } from "../../../artifacts/StableArtifactFailure.js";
+import { assertArtifactFileSelectedSource } from "../../../artifacts/ArtifactFileSource.js";
+import { hashStableRootArtifactHandle } from "../../../artifacts/inventory/hashStableRootArtifact.js";
 import {
   AnalysisResourceConstraintError,
-  cancelledBy,
-  unrecognizedTarget,
+  AnalysisCancelledError,
+  AnalysisUnsupportedTargetError,
 } from "../../../domain/analysisErrorCore.js";
-import { analysisErrorWithCancellation } from "../../../domain/analysisErrorCancellation.js";
-import { fixedAllowanceOptions } from "../../../domain/fixedAllowanceRemediation.js";
 import { err, ok } from "../../../domain/result.js";
 import {
-  playwrightTraceLimitRecovery,
-  type PlaywrightTraceLimits,
+  PLAYWRIGHT_TRACE_LIMITS,
   PLAYWRIGHT_TRACE_OPERATION as operation,
   PLAYWRIGHT_TRACE_PROVIDER,
   type PlaywrightTrace,
@@ -32,9 +29,6 @@ import type { FileSnapshotPartialObservation } from "../../../domain/fileSnapsho
 import { TraceInventory } from "./TraceInventory.js";
 import { readTraceStream } from "./TraceStream.js";
 import { traceFailure } from "./TraceFailure.js";
-import type { AnalysisSettingsReader } from "../../../domain/analysisSettings.js";
-import type { ArtifactMemberCount } from "../../../domain/artifactReaderLimits.js";
-import { operationZipMemberCount } from "../../../config/artifactMemberCount.js";
 
 type SelectedMember = { entry: ArtifactEntry; member: TraceMember };
 
@@ -44,7 +38,7 @@ const readStreams = async (
   selected: SelectedMember[],
   signal?: AbortSignal,
 ) => {
-  const budget = { decodedBytes: 0, limits: inventory.limits };
+  const budget = { decodedBytes: 0 };
   const profiles = new Map<string, TraceStream[]>();
   for (const { entry, member } of selected.filter((row) =>
     row.member.path.endsWith(".trace"),
@@ -92,13 +86,9 @@ class TraceArchiveRead {
   identity: FileSnapshotPartialObservation | undefined;
   primary: unknown;
   complete: PlaywrightTrace | undefined;
-  memberCount: ArtifactMemberCount | undefined = undefined;
   constructor(
     readonly resources: ArtifactResourceScope,
     readonly path: string,
-    readonly limits: PlaywrightTraceLimits,
-    readonly environment: Readonly<Record<string, string | undefined>>,
-    readonly settings: AnalysisSettingsReader | undefined,
     readonly signal?: AbortSignal,
   ) {}
 
@@ -118,8 +108,6 @@ class TraceArchiveRead {
       const error = traceFailure(
         this.primary ?? artifactFilePrimaryFacts(cause).cause,
         this.path,
-        this.limits,
-        this.memberCount,
       );
       const partial =
         this.complete ??
@@ -127,11 +115,6 @@ class TraceArchiveRead {
           ? this.inventory.finish(true)
           : this.identity);
       if (partial !== undefined) error.retainPartialObservation(partial);
-      if (this.signal?.aborted)
-        analysisErrorWithCancellation(
-          error,
-          cancelledBy(operation, this.signal),
-        );
       return err(
         projectStableArtifactFailure(
           cause,
@@ -145,16 +128,15 @@ class TraceArchiveRead {
   }
 
   async readSource(source: StableRegularFileDescriptor) {
-    if (source.initial.size > this.limits.archive_bytes)
+    if (source.initial.size > PLAYWRIGHT_TRACE_LIMITS.archiveBytes)
       throw new AnalysisResourceConstraintError(
         operation,
         "file-size",
-        `Trace archive exceeds the ${String(this.limits.archive_bytes)}-byte input allowance.`,
+        "Trace archive exceeds the 256 MiB input allowance.",
         {
           input_bytes: source.initial.size,
-          max_archive_bytes: this.limits.archive_bytes,
+          max_archive_bytes: PLAYWRIGHT_TRACE_LIMITS.archiveBytes,
         },
-        playwrightTraceLimitRecovery("archive_bytes", this.limits),
       );
     const hash = await hashStableRootArtifactHandle(
       this.path,
@@ -168,27 +150,17 @@ class TraceArchiveRead {
       sha256: hash.sha256,
       bytes: hash.bytes,
     };
-    const facts = new TraceInventory(
-      {
-        path: this.path,
-        sha256: hash.sha256,
-        bytes: hash.bytes,
-      },
-      this.limits,
-    );
+    const facts = new TraceInventory({
+      path: this.path,
+      sha256: hash.sha256,
+      bytes: hash.bytes,
+    });
     this.inventory = facts;
-    const memberCount = operationZipMemberCount(
-      this.environment,
-      this.settings,
-    );
-    this.memberCount = memberCount;
     const reader = new ZipArtifactReader(
       this.path,
       "zip",
-      this.limits.metadata_bytes,
+      PLAYWRIGHT_TRACE_LIMITS.metadataBytes,
       source,
-      undefined,
-      memberCount.value,
     );
     let outcome:
       | { kind: "completed"; value: PlaywrightTrace }
@@ -201,10 +173,9 @@ class TraceArchiveRead {
           selected.push({ entry, member });
       }
       if (selected.length === 0)
-        throw unrecognizedTarget(
+        throw new AnalysisUnsupportedTargetError(
           operation,
           this.path,
-          "playwright-trace",
           "Archive contains no Playwright trace or network stream members.",
         );
       if (!selected.some((row) => row.member.path.endsWith(".network")))
@@ -232,7 +203,8 @@ class TraceArchiveRead {
       reader,
     });
     if (outcome.kind === "completed" && this.signal?.aborted) {
-      const cancellation = cancelledBy(operation, this.signal, {
+      const cancellation = new AnalysisCancelledError(operation, {
+        cause: this.signal.reason,
         partialObservation: this.complete ?? this.identity,
       });
       this.primary = cancellation;
@@ -252,19 +224,12 @@ class TraceArchiveRead {
 /** Offline decoder; failed cleanup stays with the caller's shared scope. */
 export class PlaywrightTraceDecoder implements PlaywrightTracePort {
   #running = false;
-  constructor(
-    readonly resources: ArtifactResourceScope,
-    readonly environment: Readonly<
-      Record<string, string | undefined>
-    > = process.env,
-    readonly settings?: AnalysisSettingsReader,
-  ) {}
-  async inspect(
-    path: string,
-    limits: PlaywrightTraceLimits,
-    signal?: AbortSignal,
-  ) {
-    if (signal?.aborted) return err(cancelledBy(operation, signal));
+  constructor(readonly resources: ArtifactResourceScope) {}
+  async inspect(path: string, signal?: AbortSignal) {
+    if (signal?.aborted)
+      return err(
+        new AnalysisCancelledError(operation, { cause: signal.reason }),
+      );
     if (this.#running)
       return err(
         new AnalysisResourceConstraintError(
@@ -274,8 +239,6 @@ export class PlaywrightTraceDecoder implements PlaywrightTracePort {
           { maximum_concurrent_trace_imports: 1 },
           {
             retryable: true,
-            // An occupied admission: the slot frees when the import ends.
-            measuredExhaustion: true,
             remediationAction:
               "Wait for the active import to finish, then retry. Queries against retained Evidence do not need another import.",
           },
@@ -283,14 +246,7 @@ export class PlaywrightTraceDecoder implements PlaywrightTracePort {
       );
     this.#running = true;
     try {
-      return await new TraceArchiveRead(
-        this.resources,
-        path,
-        limits,
-        this.environment,
-        this.settings,
-        signal,
-      ).run();
+      return await new TraceArchiveRead(this.resources, path, signal).run();
     } finally {
       this.#running = false;
     }

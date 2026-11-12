@@ -3,7 +3,6 @@ import {
   type Evidence,
   type EvidenceProvider,
 } from "./evidence.js";
-import { unknownTarget } from "./targetIdentity.js";
 import type {
   DesktopApplication,
   InspectDesktopApplicationInput,
@@ -15,12 +14,20 @@ export const createDesktopApplicationEvidence = (
   report: DesktopApplication,
   provider: EvidenceProvider,
 ): Evidence =>
-  createEvidence(unknownTarget("not-observed"), provider, {
-    operation: "inspect_desktop_application",
-    parameters: input,
-    result: report,
-    rawResult: null,
-    confidence: "observed",
-    limitations: report.limitations,
-    locations: [{ kind: "artifact-path", path: input.path }],
-  });
+  createEvidence(
+    {
+      path: report.root.path,
+      format: "directory",
+      sha256: report.root.snapshot_sha256,
+    },
+    provider,
+    {
+      operation: "inspect_desktop_application",
+      parameters: input,
+      result: report,
+      rawResult: null,
+      confidence: "observed",
+      limitations: report.limitations,
+      locations: [{ kind: "artifact-path", path: input.path }],
+    },
+  );

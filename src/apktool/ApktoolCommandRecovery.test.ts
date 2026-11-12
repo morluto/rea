@@ -15,7 +15,6 @@ import {
 } from "../process/OwnedCommand.js";
 import type { ProviderProcessSupervisor } from "../process/ProviderProcess.js";
 import { ApktoolProvider } from "./ApktoolProvider.js";
-import { releaseOwnedCleanup } from "../../tests/support/cleanupRelease.js";
 
 vi.mock("../process/OwnedCommand.js", async (original) => ({
   ...(await original<typeof import("../process/OwnedCommand.js")>()),
@@ -27,11 +26,9 @@ afterEach(() => {
   vi.mocked(prepareOwnedCommand).mockReset().mockResolvedValue(undefined);
   vi.useRealTimers();
 });
-const AUTHORED_APKTOOL =
-  process.platform === "win32" ? "C:\\authored\\apktool" : "/authored/apktool";
 const provider = () =>
   new ApktoolProvider({
-    environment: { REA_APKTOOL_COMMAND: AUTHORED_APKTOOL },
+    environment: { REA_APKTOOL_COMMAND: "/authored/apktool" },
   });
 const version = {
   stdout: { text: "2.9.3\n", bytes: 6, observedBytes: 6 },
@@ -64,7 +61,7 @@ it.each(["process", "helper"] as const)(
     );
     const helperClose = vi.fn(async () => {
       if (denied) throw helperCleanup;
-      releaseOwnedCleanup(helperCleanup);
+      helperCleanup.resolveCleanup();
     });
     const compilerOutput = {
       stdout: "authored compiler stdout",
@@ -279,7 +276,7 @@ it("retries failed command peers without repeating successful helper cleanup", a
   const commands = new ApktoolCommandCleanup();
   const helper = new ProviderCleanupError("process-ownership", ["helper"], {});
   const close = vi.fn(async () => {
-    releaseOwnedCleanup(helper);
+    helper.resolveCleanup();
   });
   let denied = true;
   const stop = vi.fn(async () =>
@@ -332,7 +329,7 @@ it("joins preparation during close and retains a late helper handoff", async () 
     {},
   );
   const close = vi.fn(async () => {
-    releaseOwnedCleanup(cleanup);
+    cleanup.resolveCleanup();
   });
   vi.mocked(prepareOwnedCommand).mockImplementationOnce(async () => {
     entered.resolve();
@@ -462,17 +459,17 @@ it.each([
       if (result.ok) throw new Error("Expected authored failure");
       if (kind === "refusal") {
         expect(result.error).toMatchObject({
-          _tag: "AnalysisTargetFailureError",
+          _tag: "AnalysisUnsupportedTargetError",
           path,
         });
         expect(result.error.message).toContain(path);
-        expect(result.error.message).not.toContain(AUTHORED_APKTOOL);
+        expect(result.error.message).not.toContain("/authored/apktool");
       } else
         expect(result.error).toMatchObject({
           _tag: "ProviderAdapterError",
           diagnostics: {
             target_path: path,
-            selected_command: AUTHORED_APKTOOL,
+            selected_command: "/authored/apktool",
           },
         });
       expect(result.error.capturedOutput).toMatchObject(

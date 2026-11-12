@@ -5,27 +5,19 @@ import { jsonValueSchema } from "../jsonValue.js";
 import {
   addressedValueSchema,
   isNativeInventoryOperation,
-  type NativeInventoryOperation,
+  nativeInventoryRowsSchemas,
 } from "../native/nativeInventory.js";
-import {
-  listNamesFact,
-  listProceduresFact,
-  listStringsFact,
-  searchProceduresFact,
-  searchStringsFact,
-} from "../native/nativeOperationFacts.js";
-import { ok } from "../result.js";
+import { err, ok } from "../result.js";
 import type { AnalysisViewParent } from "./analysisViewParent.js";
 import {
   assertOwnedView,
   type AdmittedView,
   type SummaryAnalysisView,
 } from "./analysisViewShape.js";
-import { invalidAnalysisView } from "./analysisViewErrors.js";
-import { pickFields } from "./selectViewRows.js";
+import { analysisViewInputError } from "./analysisViewErrors.js";
 import { createAnalysisViewResultReader } from "./analysisViewParent.js";
 import {
-  boundedViewLimitations,
+  boundedViewMessages,
   completeWithinViewCoverage,
   pageViewCoverage,
 } from "./analysisViewCoverage.js";
@@ -67,16 +59,12 @@ export const nativeInventorySummarySchema = z.strictObject({
   selectable_fields: z.array(fieldSchema),
 });
 
-/** Retained inventory Evidence reads through its parent operation's contract. */
-const readInventory = {
-  list_names: createAnalysisViewResultReader(listNamesFact.schema),
-  list_procedures: createAnalysisViewResultReader(listProceduresFact.schema),
-  search_procedures: createAnalysisViewResultReader(
-    searchProceduresFact.schema,
-  ),
-  list_strings: createAnalysisViewResultReader(listStringsFact.schema),
-  search_strings: createAnalysisViewResultReader(searchStringsFact.schema),
-} satisfies Record<NativeInventoryOperation, unknown>;
+const readNames = createAnalysisViewResultReader(
+  nativeInventoryRowsSchemas.names,
+);
+const readStrings = createAnalysisViewResultReader(
+  nativeInventoryRowsSchemas.strings,
+);
 
 /** Project already completed provider observations without another provider read or sort. */
 export const projectNativeInventoryView = (
@@ -87,8 +75,15 @@ export const projectNativeInventoryView = (
     !isNativeInventoryOperation(parent.operation) ||
     (view.kind !== "summary" && view.kind !== "native-inventory")
   )
-    return invalidAnalysisView(
-      "Native inventory Evidence supports summary and native-inventory views.",
+    return err(
+      analysisViewInputError([
+        {
+          path: ["view"],
+          reason: "invalid_value",
+          message:
+            "Native inventory Evidence supports summary and native-inventory views.",
+        },
+      ]),
     );
   assertOwnedView<
     SummaryAnalysisView | z.output<typeof nativeInventoryViewRequestSchema>
@@ -96,7 +91,7 @@ export const projectNativeInventoryView = (
   const strings =
     parent.operation === "list_strings" ||
     parent.operation === "search_strings";
-  const parsed = readInventory[parent.operation](parent);
+  const parsed = strings ? readStrings(parent) : readNames(parent);
   if (!parsed.ok) return parsed;
   const rows: readonly InventoryRecord[] = parsed.value;
   const shared = {
@@ -107,7 +102,11 @@ export const projectNativeInventoryView = (
     source_provider: parent.provider ?? null,
     source_analysis_profile_digest: parent.analysisProfile?.digest ?? null,
     source_parameters: jsonValueSchema.parse(parent.parameters ?? null),
-    limitations: boundedViewLimitations(parent),
+    limitations: boundedViewMessages(
+      parent.limitations,
+      parent.evidenceId,
+      "limitations",
+    ),
     unknowns: [
       "Counts and paging describe the retained provider-reported rows, not complete discovery of every program object. Missing matches do not establish absence outside that observation.",
       ...(parent.artifact == null
@@ -130,7 +129,7 @@ export const projectNativeInventoryView = (
         discovery_coverage: "unknown" as const,
         selectable_fields: fieldSchema.options,
       },
-      coverage: completeWithinViewCoverage(rows.length),
+      coverage: completeWithinViewCoverage(rows.length, rows.length),
     });
   // Normalize the selection once: repeated caller fields must not multiply
   // work or temporary entries for every retained row. Keep the original view.
@@ -157,7 +156,11 @@ export const projectNativeInventoryView = (
               ...(selectingValue && record.decoding !== undefined
                 ? { decoding: record.decoding }
                 : {}),
-              ...pickFields(record, fields),
+              ...Object.fromEntries(
+                fields
+                  .filter((field) => Object.hasOwn(record, field))
+                  .map((field) => [field, record[field]]),
+              ),
             },
     })),
     coverage: pageViewCoverage(view.offset, selected.length, rows.length),

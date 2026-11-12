@@ -1,10 +1,11 @@
-import { lateCancellationEvidence } from "../../../tests/support/lateCancellationEvidence.js";
+import { parseEvidence } from "../../domain/evidence.js";
 import { expect, it } from "vitest";
 import { NativeInitializersService } from "./NativeInitializersService.js";
 import { NATIVE_INITIALIZERS_PROVIDER } from "../../domain/investigationProviders.js";
 import type { NativeInitializers } from "../../domain/native/nativeInitializers.js";
 import { ok } from "../../domain/result.js";
 import {
+  AnalysisCancelledError,
   AnalysisInputError,
   AnalysisOutputError,
 } from "../../domain/analysisErrorCore.js";
@@ -100,7 +101,7 @@ it("records the selected image and each slot range as Evidence", async () => {
   if (!result.ok) throw result.error;
   expect(result.value).toMatchObject({
     confidence: "observed",
-    subject: { identity: { format: "elf", architecture: "x86_64" } },
+    subject: { format: "elf", architecture: "x86_64" },
     normalized_result: report,
     locations: [
       { kind: "artifact-path", path: report.artifact.path },
@@ -133,9 +134,7 @@ it.each(["arm64", "x86_64", undefined] as const)(
       return;
     }
     expect(result.value).toMatchObject({
-      subject: {
-        identity: { format: "mach-o-universal", architecture: "arm64" },
-      },
+      subject: { format: "mach-o-universal", architecture: "arm64" },
       normalized_result: parsed,
       parameters: { architecture: "arm64" },
     });
@@ -156,8 +155,7 @@ it("rejects an architecture selection when the report has no universal slice", a
 it.each([
   ["a page that does not match the request", { offset: 1 }],
   ["a returned count that differs from the entries", { returned_entries: 0 }],
-  ["partial coverage on a parsed report", { status: "partial" }],
-  ["unknown coverage on a parsed report", { status: "unknown" }],
+  ["complete coverage on an incomplete report", { status: "incomplete" }],
 ] as const)("rejects provider output with %s", async (_label, coverage) => {
   const result = await serviceFor({
     ...report,
@@ -178,12 +176,23 @@ it("rejects a slot offset outside the artifact", async () => {
 });
 
 it("retains a completed observation when the caller cancels as the provider completes", async () => {
-  const evidence = await lateCancellationEvidence(
-    report,
-    "late native initializer cancellation",
-    (inspect) => new NativeInitializersService({ identity, inspect }),
+  const controller = new AbortController();
+  const reason = { request: "late native initializer cancellation" };
+  const service = new NativeInitializersService({
+    identity,
+    inspect: () => {
+      controller.abort(reason);
+      return Promise.resolve(ok(report));
+    },
+  });
+  const result = await service.inspect(
+    { path: report.artifact.path },
+    { signal: controller.signal },
   );
-  expect(evidence).toMatchObject({
+  if (result.ok) throw new Error("Expected late cancellation");
+  expect(result.error).toBeInstanceOf(AnalysisCancelledError);
+  expect(result.error.cause).toBe(reason);
+  expect(parseEvidence(result.error.partialObservation)).toMatchObject({
     operation: "inspect_native_initializers",
     normalized_result: report,
   });
@@ -231,37 +240,6 @@ it("refuses a slice architecture label that disagrees with the selected image", 
     ok: false,
     error: { _tag: "AnalysisOutputError" },
   });
-});
-
-it("accepts an arm64e or arm64e.x1 request only for a report of that subtype", async () => {
-  const selected = await selectedArm64Report();
-  const inspect = (
-    cpuSubtype: number,
-    architecture: "arm64e" | "arm64e.x1" = "arm64e",
-  ) =>
-    serviceFor({
-      ...selected,
-      slice: { ...selected.slice, cpu_subtype: cpuSubtype },
-    }).inspect({ path: report.artifact.path, architecture });
-  // arm64 (0x0), arm64v8 (0x1) and arm64e.x1 (0xc) are not what arm64e names.
-  for (const cpuSubtype of [0, 1, 0x8000000c])
-    expect(await inspect(cpuSubtype)).toMatchObject({
-      ok: false,
-      error: { _tag: "AnalysisOutputError" },
-    });
-  // arm64e with capability bits.
-  expect((await inspect(0x80000002)).ok).toBe(true);
-  expect((await inspect(0x8000000c, "arm64e.x1")).ok).toBe(true);
-  expect(await inspect(0x80000002, "arm64e.x1")).toMatchObject({
-    ok: false,
-    error: { _tag: "AnalysisOutputError" },
-  });
-  // A family name may read the family's only slice, such as /bin/ls's arm64e.
-  const lone = await serviceFor({
-    ...selected,
-    slice: { ...selected.slice, cpu_subtype: 0x80000002 },
-  }).inspect({ path: report.artifact.path, architecture: "arm64" });
-  expect(lone.ok).toBe(true);
 });
 
 it.each([

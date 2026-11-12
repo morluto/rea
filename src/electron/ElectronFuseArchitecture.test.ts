@@ -1,4 +1,3 @@
-import { fileIdentity } from "../../tests/fixtures/evidenceSubject.js";
 import { createHash } from "node:crypto";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -73,7 +72,7 @@ it("keeps a truncated COFF header unknown without refusing a recognized PE conta
   expect(result).toMatchObject({
     ok: true,
     value: {
-      subject: { identity: { architecture: null } },
+      subject: { architecture: null },
       normalized_result: {
         slices: [{ architecture: null, sentinel_count: 0 }],
       },
@@ -98,8 +97,8 @@ const assertArchitecture = async (
     new ElectronFuseProvider(),
   ).inspect({ path });
   if (!result.ok) throw result.error;
-  expect(fileIdentity(result.value.subject).architecture).toBe(architecture);
-  expect(fileIdentity(result.value.subject).sha256).toBe(
+  expect(result.value.subject?.architecture).toBe(architecture);
+  expect(result.value.subject?.digest.sha256).toBe(
     createHash("sha256").update(image.bytes).digest("hex"),
   );
   expect(result.value.normalized_result).toMatchObject({

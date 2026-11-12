@@ -1,12 +1,10 @@
-import { HOST_PLATFORM } from "../../platform/HostPlatform.js";
 import type { ArtifactReaderAdmission } from "../ArtifactReaderAdmission.js";
 import type { ArtifactReaderLimits } from "../../domain/artifactReaderLimits.js";
 import type { AsarHeaderAdmission } from "../../config/asarHeaderAdmission.js";
-import type { ArtifactIntegrityPolicyName } from "../../domain/artifactIntegrityPolicy.js";
 import type {
   ArtifactReader,
   ArtifactReaderTraversal,
-} from "../../resources/index.js";
+} from "../ArtifactReader.js";
 import { artifactFormatDescriptor } from "../artifactFormats.js";
 import { createArtifactReader } from "../createArtifactReader.js";
 import type {
@@ -25,11 +23,10 @@ export const createReader = (
   asarHeaderAdmission?: AsarHeaderAdmission,
   selectedPath?: string,
   readerLimits?: ArtifactReaderLimits,
-  integrity?: ArtifactIntegrityPolicyName,
 ): ArtifactReader | undefined => {
   if (
     artifactFormatDescriptor(format)?.requiresDarwin === true &&
-    HOST_PLATFORM.platform !== "darwin"
+    process.platform !== "darwin"
   )
     return undefined;
   return createArtifactReader(path, format, {
@@ -39,7 +36,6 @@ export const createReader = (
     asarHeaderAdmission,
     selectedPath,
     readerLimits,
-    integrity,
   });
 };
 
@@ -67,7 +63,7 @@ export const inventoryCoverage = (
       ],
     };
   const absent = artifactFormatDescriptor(format)?.absentInventory ?? "root";
-  // dmg reaches here only after classifyRootFormat matched its bytes.
+  // dmg and pkg reach here only after classifyRootFormat matched their bytes.
   if (absent === "platform")
     return {
       coverage: { scope: "container-entries", status: "unknown" },

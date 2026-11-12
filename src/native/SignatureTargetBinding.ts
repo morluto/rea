@@ -1,4 +1,3 @@
-import { fixedAllowanceOptions } from "../domain/fixedAllowanceRemediation.js";
 import { createHash } from "node:crypto";
 import { constants, type BigIntStats } from "node:fs";
 import { lstat, open, type FileHandle } from "node:fs/promises";
@@ -13,32 +12,27 @@ import { AnalysisError } from "../domain/analysisErrorBase.js";
 import {
   AnalysisAccessDeniedError,
   AnalysisArtifactChangedError,
+  AnalysisCancelledError,
   AnalysisOutputError,
-  cancelledBy,
-  carriedReason,
-  isAborted,
   AnalysisResourceConstraintError,
 } from "../domain/analysisErrorCore.js";
-import { InternalInvariantError } from "../domain/internalInvariant.js";
 import { ProviderAdapterError } from "../domain/providerAdapterError.js";
 import { ProviderCleanupError } from "../domain/providerCleanupError.js";
-import { analysisErrorWithCleanupDependencies } from "../domain/analysisErrorCleanup.js";
+import { analysisErrorWithCleanupFailure } from "../domain/analysisErrorCleanup.js";
 import { analysisErrorWithCancellation } from "../domain/analysisErrorCancellation.js";
 import { err, ok, type Result } from "../domain/result.js";
 import { OwnedFileHandle } from "../filesystem/OwnedFileHandle.js";
+import { ArtifactResourceScope } from "../artifacts/ArtifactResourceScope.js";
+import { PrivateRuntimeRoot } from "../process/PrivateRuntimeRoot.js";
+import { ArtifactReaderFailure } from "../artifacts/ArtifactReader.js";
 import {
-  ArtifactResourceScope,
-  ArtifactReaderFailure,
   AnalysisCleanupLease,
   AnalysisCleanupLeaseGroup,
-  bindArtifactFileCleanup,
-  type ArtifactResourceOwner,
-} from "../resources/index.js";
-import { PrivateRuntimeRoot } from "../process/PrivateRuntimeRoot.js";
-import { finalizedResult, runOwned } from "../providers/runOwned.js";
+} from "../artifacts/AnalysisCleanupLease.js";
+import { bindArtifactFileCleanup } from "../artifacts/ArtifactFileOperation.js";
+import type { ArtifactResourceOwner } from "../artifacts/ArtifactResourceScope.js";
 
 import { NATIVE_MACOS_PROVIDER_IDENTITY } from "./NativeMacosProviderIdentity.js";
-import { errorMessage } from "../kernel/errorMessage.js";
 
 type SignatureOwner = Extract<
   ArtifactResourceOwner,
@@ -67,7 +61,9 @@ const signatureReadFailure = (
   cause: unknown,
 ): AnalysisError => {
   if (cause instanceof RegularFileOperationCancelled)
-    return cancelledBy("inspect_signature", carriedReason(cause.reason));
+    return new AnalysisCancelledError("inspect_signature", {
+      cause: cause.reason,
+    });
   if (cause instanceof AnalysisError) return cause;
   const code =
     cause instanceof Error && "code" in cause ? cause.code : undefined;
@@ -94,7 +90,7 @@ const signatureReadFailure = (
         path: target.path,
         phase: "target-version-binding",
         system_code: typeof code === "string" ? code : null,
-        reason: errorMessage(cause),
+        reason: cause instanceof Error ? cause.message : String(cause),
       },
     },
   );
@@ -123,10 +119,12 @@ export const withSignatureTarget = async (
             ? signatureReadFailure(target, cause)
             : snapshotFailure(target, "create", cause);
         return err(
-          isAborted(signal)
+          signal?.aborted
             ? analysisErrorWithCancellation(
                 cause === signal.reason ? undefined : failure,
-                cancelledBy("inspect_signature", signal),
+                new AnalysisCancelledError("inspect_signature", {
+                  cause: signal.reason,
+                }),
               )
             : failure,
         );
@@ -147,29 +145,20 @@ export const withSignatureTarget = async (
         ),
         resource: root.path,
       };
-      let completed: InspectSignature | undefined;
-      const finalized = await runOwned(
-        async (): Promise<Result<InspectSignature, AnalysisError>> => {
-          let binding: Result<SignatureTargetBinding, AnalysisError>;
+      let result: Result<InspectSignature, AnalysisError>;
+      try {
+        const binding = await bindSignatureTarget(
+          target,
+          join(root.path, basename(target.path)),
+          children,
+          signal,
+        );
+        if (!binding.ok) result = binding;
+        else {
           try {
-            binding = await bindSignatureTarget(
-              target,
-              join(root.path, basename(target.path)),
-              children,
-              signal,
-            );
+            result = await inspect(binding.value);
           } catch (cause: unknown) {
-            return err(signatureReadFailure(target, cause));
-          }
-          if (!binding.ok) return binding;
-          try {
-            return await inspect(binding.value);
-          } catch (cause: unknown) {
-            // A defect is REA's, not the command output's. runOwned releases
-            // the private copy first, reports the defect as this provider's
-            // adapter failure, and joins a failed release to it.
-            if (cause instanceof InternalInvariantError) throw cause;
-            return err(
+            result = err(
               new AnalysisOutputError(
                 "inspect_signature",
                 "Native output parsing failed",
@@ -177,37 +166,42 @@ export const withSignatureTarget = async (
               ),
             );
           }
-        },
-        {
-          providerId: NATIVE_MACOS_PROVIDER_IDENTITY.id,
-          operation: "inspect_signature",
-          signal,
-          inspectPrimary: (primary) => {
-            if (primary.ok) completed = primary.value;
-          },
-          close: async () => {
-            const cleanup = await resources.release(owner);
-            if (cleanup.kind === "failed")
-              throw signatureCleanupFailure(
-                target,
-                [root.path],
-                cleanup.cause,
-                "cleanup",
-                completed,
-              );
-          },
-          cleanupLeases: [owner.lease],
-          partial: (inspected) => inspected,
-        },
-      );
-      return finalizedResult(finalized);
+        }
+      } catch (cause: unknown) {
+        result = err(signatureReadFailure(target, cause));
+      }
+      const cleanup = await resources.release(owner);
+      if (signal?.aborted)
+        result = err(
+          analysisErrorWithCancellation(
+            result.ok ? undefined : result.error,
+            new AnalysisCancelledError("inspect_signature", {
+              cause: signal.reason,
+              ...(result.ok ? { partialObservation: result.value } : {}),
+            }),
+          ),
+        );
+      if (cleanup.kind === "failed") {
+        const failure = signatureCleanupFailure(
+          target,
+          [root.path],
+          cleanup.cause,
+          "cleanup",
+          result.ok ? result.value : undefined,
+        );
+        new AnalysisCleanupLeaseGroup(failure, [owner.lease]);
+        return combineCleanupFailure(result, failure);
+      }
+      return result;
     });
   } catch (cause: unknown) {
     const primary = signatureReadFailure(target, cause);
-    const outcome = isAborted(signal)
+    const outcome = signal?.aborted
       ? analysisErrorWithCancellation(
           cause === signal.reason ? undefined : primary,
-          cancelledBy("inspect_signature", signal),
+          new AnalysisCancelledError("inspect_signature", {
+            cause: signal.reason,
+          }),
         )
       : primary;
     const retained =
@@ -222,17 +216,26 @@ export const withSignatureTarget = async (
         "retry",
       );
       bindArtifactFileCleanup(cause, failure);
-      return err(
-        analysisErrorWithCleanupDependencies(
-          outcome,
-          failure,
-          "inspect_signature",
-        ),
-      );
+      return combineCleanupFailure(err(outcome), failure);
     }
     return err(outcome);
   }
 };
+
+/** Each composed error follows the exact primary and secondary cleanup owners. */
+const combineCleanupFailure = <T>(
+  primary: Result<T, AnalysisError>,
+  cleanup: AnalysisError,
+): Result<T, AnalysisError> =>
+  primary.ok
+    ? err(cleanup)
+    : err(
+        analysisErrorWithCleanupFailure(
+          primary.error,
+          cleanup,
+          "inspect_signature",
+        ).bindCleanupDependencies([primary.error, cleanup]),
+      );
 
 const signatureCleanupFailure = (
   target: BinaryTarget,
@@ -245,7 +248,7 @@ const signatureCleanupFailure = (
     NATIVE_MACOS_PROVIDER_IDENTITY.id,
     resources,
     {
-      reason: errorMessage(cause),
+      reason: cause instanceof Error ? cause.message : String(cause),
       phase: `signature-snapshot-${phase}`,
       path: target.path,
     },
@@ -271,7 +274,7 @@ const snapshotFailure = (
       diagnostics: {
         path: target.path,
         phase: `signature-snapshot-${phase}`,
-        reason: errorMessage(cause),
+        reason: cause instanceof Error ? cause.message : String(cause),
       },
     },
   );
@@ -288,33 +291,6 @@ const snapshotIO = async <T>(
   }
 };
 
-const SIGNATURE_COPY_CHUNK_BYTES = 1024 * 1024;
-
-const writeAllSignatureBytes = async (
-  target: BinaryTarget,
-  snapshot: FileHandle,
-  chunk: Buffer,
-  length: number,
-  fileOffset: number,
-  signal?: AbortSignal,
-): Promise<void> => {
-  let written = 0;
-  while (written < length) {
-    assertRegularFileActive(signal);
-    const { bytesWritten } = await snapshotIO(target, "write", () =>
-      snapshot.write(chunk, written, length - written, fileOffset + written),
-    );
-    assertRegularFileActive(signal);
-    if (bytesWritten === 0)
-      throw snapshotFailure(
-        target,
-        "write",
-        "Signature snapshot write made no progress",
-      );
-    written += bytesWritten;
-  }
-};
-
 const copySignatureBytes = async (
   target: BinaryTarget,
   source: { readonly file: FileHandle; readonly stat: BigIntStats },
@@ -328,18 +304,11 @@ const copySignatureBytes = async (
       "file-size",
       `Signature target size is not exactly representable: ${target.path}`,
       null,
-      fixedAllowanceOptions("The exactly representable file size", "input", {
-        limit: Number.MAX_SAFE_INTEGER,
-        unit: "bytes",
-      }),
     );
   const hash = createHash("sha256");
-  const chunk =
-    size === 0
-      ? null
-      : Buffer.allocUnsafe(Math.min(SIGNATURE_COPY_CHUNK_BYTES, size));
+  const chunk = Buffer.alloc(64 * 1024);
   let position = 0;
-  while (position < size && chunk !== null) {
+  while (position < size) {
     assertRegularFileActive(signal);
     const { bytesRead } = await source.file.read(
       chunk,
@@ -354,17 +323,10 @@ const copySignatureBytes = async (
         target.path,
         `Signature target was truncated while hashing: ${target.path}`,
       );
-    const bytes =
-      bytesRead === chunk.length ? chunk : chunk.subarray(0, bytesRead);
+    const bytes = chunk.subarray(0, bytesRead);
     hash.update(bytes);
-    await writeAllSignatureBytes(
-      target,
-      snapshot,
-      chunk,
-      bytesRead,
-      position,
-      signal,
-    );
+    // writeFile retries short writes; memory remains bounded to this chunk.
+    await snapshotIO(target, "write", () => snapshot.writeFile(bytes));
     position += bytesRead;
   }
   return hash.digest("hex");
@@ -467,47 +429,47 @@ const bindSignatureTarget = async (
       return err(signatureReadFailure(target, cause));
     }
   };
-  return finalizedResult(
-    await runOwned(perform, {
-      providerId: NATIVE_MACOS_PROVIDER_IDENTITY.id,
-      operation: "inspect_signature",
-      signal,
-      close: async () => {
-        const failed: SignatureOwner[] = [];
-        const causes: unknown[] = [];
-        for (const owner of [snapshotOwner, sourceOwner]) {
-          if (owner === undefined) continue;
-          const cleanup = await resources.release(owner);
-          if (cleanup.kind === "failed") {
-            failed.push(owner);
-            causes.push(cleanup.cause);
-          }
-        }
-        if (failed.length === 0) return;
-        const cleanup = signatureCleanupFailure(
-          target,
-          failed.map((owner) => owner.resource),
-          new AggregateError(
-            causes,
-            "Signature snapshot file handles could not be closed",
-          ),
-          "close",
-        );
-        // Only the leases that failed hold resources; they alone resolve it.
-        new AnalysisCleanupLeaseGroup(
-          cleanup,
-          failed.map((owner) => owner.lease),
-        );
-        throw cleanup;
-      },
-      diagnostics: (binding) => ({
-        snapshot_binding: {
-          identity: binding.identity,
-          snapshot_path: binding.snapshotPath,
+  let result = await perform();
+  const cleanupFailures: {
+    readonly owner: SignatureOwner;
+    readonly cause: unknown;
+  }[] = [];
+  for (const owner of [snapshotOwner, sourceOwner]) {
+    if (owner === undefined) continue;
+    const cleanup = await resources.release(owner);
+    if (cleanup.kind === "failed")
+      cleanupFailures.push({ owner, cause: cleanup.cause });
+  }
+  if (result.ok && signal?.aborted)
+    result = err(
+      new AnalysisCancelledError("inspect_signature", {
+        cause: signal.reason,
+        diagnostics: {
+          snapshot_binding: {
+            identity: result.value.identity,
+            snapshot_path: result.value.snapshotPath,
+          },
         },
       }),
-    }),
-  );
+    );
+  if (cleanupFailures.length > 0) {
+    const cause = new AggregateError(
+      cleanupFailures.map(({ cause: failure }) => failure),
+      "Signature snapshot file handles could not be closed",
+    );
+    const cleanup = signatureCleanupFailure(
+      target,
+      cleanupFailures.map(({ owner }) => owner.resource),
+      cause,
+      "close",
+    );
+    new AnalysisCleanupLeaseGroup(
+      cleanup,
+      cleanupFailures.map(({ owner }) => owner.lease),
+    );
+    result = combineCleanupFailure(result, cleanup);
+  }
+  return result;
 };
 
 /** Reject target drift across signature command captures. */

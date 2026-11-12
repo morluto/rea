@@ -1,4 +1,3 @@
-import { timerDurationMsSchema } from "./analysisResourceLimits.js";
 import { z } from "zod";
 
 import { IDENTIFIER_PATTERN } from "./stringPatterns.js";
@@ -15,7 +14,6 @@ import {
 import {
   browserEndpointSchema,
   browserOriginSchema,
-  browserResponseStatusSchema,
 } from "./browserObservation.js";
 
 export const scenarioIdentifierSchema = z.string().regex(IDENTIFIER_PATTERN);
@@ -36,11 +34,7 @@ const browserScenarioBaseUrlSchema = z
     } catch (cause: unknown) {
       // Invalid input is reported through the zod issue.
       void cause;
-      context.addIssue({
-        code: "custom",
-        message:
-          "Browser URLs must be absolute HTTP(S) URLs, such as https://app.example.test/",
-      });
+      context.addIssue({ code: "custom", message: "Invalid browser URL" });
       return z.NEVER;
     }
     if (
@@ -113,21 +107,13 @@ const FORBIDDEN_REQUEST_HEADERS = new Set([
 /** Characters an HTTP field value may carry: visible ASCII, space, tab and obs-text. */
 export const HEADER_FIELD_VALUE = /^[\t\x20-\x7e\x80-\xff]*$/u;
 
-/**
- * Why a page's fetch cannot set this header name, or undefined when it can.
- * The reason names the rule that applies, so one refusal is enough to correct
- * the request step.
- */
-const unsettableRequestHeaderReason = (name: string): string | undefined => {
+const settableRequestHeader = (name: string): boolean => {
   const lower = name.toLowerCase();
-  if (FORBIDDEN_REQUEST_HEADERS.has(lower))
-    return `A page's fetch cannot set ${name}: the browser controls it. Remove it from the request step.`;
-  const prefix = ["proxy-", "sec-"].find((reserved) =>
-    lower.startsWith(reserved),
+  return (
+    !FORBIDDEN_REQUEST_HEADERS.has(lower) &&
+    !lower.startsWith("proxy-") &&
+    !lower.startsWith("sec-")
   );
-  return prefix === undefined
-    ? undefined
-    : `A page's fetch cannot set ${name}: names starting with Proxy- or Sec- are reserved for the browser. Remove it from the request step.`;
 };
 
 /** A header value a request step reads from the page as it runs; it is redacted like a declared secret. */
@@ -248,10 +234,8 @@ const requestHeaderSchema = z.strictObject({
     .string()
     // Hex escapes retain HTTP token characters in Unicode-set client regexes.
     .regex(/^[!#$%&'*+.^_`\x7C~0-9A-Za-z\x2D]+$/u)
-    .superRefine((name, context) => {
-      const reason = unsettableRequestHeaderReason(name);
-      if (reason !== undefined)
-        context.addIssue({ code: "custom", message: reason });
+    .refine(settableRequestHeader, {
+      message: "A page's fetch cannot set this header",
     }),
   value: z.discriminatedUnion("source", [
     ...browserScenarioValueSchema.options,
@@ -357,12 +341,7 @@ const locatorSchema = z.discriminatedUnion("kind", [
       "tab",
       "textbox",
     ]),
-    name: z
-      .string()
-      .min(1)
-      .describe(
-        "The exact full accessible name of the element with this role.",
-      ),
+    name: z.string().min(1),
   }),
   z.strictObject({
     kind: z.literal("css"),
@@ -370,9 +349,15 @@ const locatorSchema = z.discriminatedUnion("kind", [
   }),
 ]);
 
+// Playwright forwards these intervals to Node timers.
+const MAX_BROWSER_SCENARIO_TIMEOUT_MS = 2_147_483_647;
+
 const stepBase = {
   step_id: scenarioIdentifierSchema,
-  timeout_ms: timerDurationMsSchema
+  timeout_ms: z
+    .int()
+    .min(1)
+    .max(MAX_BROWSER_SCENARIO_TIMEOUT_MS)
     .optional()
     .describe(
       "Optional action deadline in milliseconds; omitted means wait until completion or request cancellation.",
@@ -449,26 +434,31 @@ export const browserScenarioActionSchema = z.discriminatedUnion("action", [
       ),
     expected_status: z
       .array(
-        browserResponseStatusSchema.refine(
-          (status) => status < 300 || status > 399,
-          {
+        z
+          .int()
+          .min(100)
+          .max(999)
+          .refine((status) => status < 300 || status > 399, {
             message:
               "Request steps follow no redirects, so a 3xx status cannot complete one",
-          },
-        ),
+          }),
       )
       .min(1)
       .optional()
       .describe(
-        "Statuses that complete the step. When omitted, any non-redirect response can complete the step.",
+        "Statuses that complete the step; any other status fails it. Omitted means any response completes it.",
       ),
   }),
   z.strictObject({
     step_id: scenarioIdentifierSchema,
     action: z.literal("wait_for_timeout"),
-    duration_ms: timerDurationMsSchema.describe(
-      "Wait this many milliseconds; the wait ends early on cancellation.",
-    ),
+    duration_ms: z
+      .int()
+      .min(1)
+      .max(MAX_BROWSER_SCENARIO_TIMEOUT_MS)
+      .describe(
+        "Wait this many milliseconds; the wait ends early on cancellation.",
+      ),
   }),
 ]);
 export type BrowserScenarioAction = z.infer<typeof browserScenarioActionSchema>;
@@ -511,7 +501,7 @@ export const browserScenarioStorageSchema = z
   })
   .default({ cookies: [], local_storage: [], session_storage: [] })
   .describe(
-    "Optional initial cookies, local storage, or session storage. Select each cookie destination and each storage origin directly. Defaults to empty.",
+    "Optional initial cookies, local storage, or session storage. Defaults to empty; every supplied value and origin must be declared and within the allowed origins.",
   );
 
 export const browserScenarioSecretSchema = z.strictObject({
@@ -519,13 +509,8 @@ export const browserScenarioSecretSchema = z.strictObject({
   environment_variable: z
     .string()
     .min(1)
-    // A `.refine` states a refusal a caller reads only after sending a request,
-    // and both characters break the child process's environment before any
-    // action runs, so the check is the pattern itself: an anchored complement
-    // class is one portable `pattern` keyword, which the compact presentation
-    // keeps at the leaf instead of reducing it to a plain string.
-    .regex(
-      /^[^=\x00]+$/u,
+    .refine(
+      (name) => !name.includes("=") && !name.includes("\0"),
       "Environment variable names cannot contain '=' or NUL",
     ),
 });

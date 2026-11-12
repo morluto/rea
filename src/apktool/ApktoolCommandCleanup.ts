@@ -5,12 +5,14 @@ import {
 import {
   AnalysisCleanupLease,
   AnalysisCleanupLeaseGroup,
+} from "../artifacts/AnalysisCleanupLease.js";
+import {
   ArtifactResourceRetryFailure,
   ArtifactResourceScope,
-  ArtifactReaderFailure,
-} from "../resources/index.js";
+} from "../artifacts/ArtifactResourceScope.js";
+import { ArtifactReaderFailure } from "../artifacts/ArtifactReader.js";
 import { AnalysisError } from "../domain/analysisErrorBase.js";
-import { analysisErrorWithCleanupDependencies } from "../domain/analysisErrorCleanup.js";
+import { analysisErrorWithCleanupFailure } from "../domain/analysisErrorCleanup.js";
 import { ProviderCleanupError } from "../domain/providerCleanupError.js";
 import { RegularFileCleanupFailure } from "../filesystem/OwnedRegularFile.js";
 import { processInspectionCleanupFailures } from "../process/ProcessInspectionCleanup.js";
@@ -140,7 +142,11 @@ export class ApktoolCommandCleanup {
     this.#bind(cleanup, retained);
     return bindProcessInspectionCancellations(
       cause,
-      analysisErrorWithCleanupDependencies(primary, cleanup, operation),
+      analysisErrorWithCleanupFailure(
+        primary,
+        cleanup,
+        operation,
+      ).bindCleanupDependencies([primary, cleanup]),
       operation,
     );
   }

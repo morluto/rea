@@ -1,5 +1,5 @@
 import * as t from "@babel/types";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 
 import {
   analyzeJavaScriptSemantics,
@@ -17,25 +17,26 @@ const ancestryReads = (
 ): number => {
   const original = WeakMap.prototype.get;
   let reads = 0;
-  let ir: JavaScriptSemanticIr;
+  const get = vi.spyOn(WeakMap.prototype, "get").mockImplementation(function (
+    this: WeakMap<object, unknown>,
+    key,
+  ) {
+    const value: unknown = original.call(this, key);
+    if (
+      typeof value === "object" &&
+      value !== null &&
+      "type" in value &&
+      typeof value.type === "string"
+    )
+      reads++;
+    return value;
+  });
   try {
-    WeakMap.prototype.get = function (key) {
-      const value: unknown = original.call(this, key);
-      if (
-        typeof value === "object" &&
-        value !== null &&
-        "type" in value &&
-        typeof value.type === "string"
-      )
-        reads++;
-      return value;
-    };
-    ir = analyzeJavaScriptSemantics(source);
+    inspect(analyzeJavaScriptSemantics(source));
+    return reads;
   } finally {
-    WeakMap.prototype.get = original;
+    get.mockRestore();
   }
-  inspect(ir);
-  return reads;
 };
 
 it.each(["const a=1;", "let a; a=1;"])(

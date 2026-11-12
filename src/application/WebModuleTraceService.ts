@@ -7,17 +7,17 @@ import {
   type AnalysisError,
 } from "../domain/analysisErrorBase.js";
 import {
+  AnalysisCancelledError,
   AnalysisCapabilityUnavailableError,
   AnalysisInputError,
   AnalysisOutputError,
-  cancelledBy,
 } from "../domain/analysisErrorCore.js";
 import { createEvidence, type Evidence } from "../domain/evidence.js";
 import { jsonObjectSchema } from "../domain/jsonValue.js";
 import { err, ok, type Result } from "../domain/result.js";
 import {
   collectWebModuleImports,
-  createCapturedModuleMatcher,
+  matchCapturedModules,
 } from "../domain/webModuleImports.js";
 import {
   webModuleTraceInputSchema,
@@ -34,11 +34,11 @@ import {
   capturedWebManifestIdentity,
   validateSelectedWebScript,
 } from "./ValidateSelectedWebScript.js";
-import type { ExecutionOptions } from "../ports/AnalysisProvider.js";
+import type { ExecutionOptions } from "./AnalysisProvider.js";
 import type {
   WebModuleArtifactPort,
   WebModuleResolutionPort,
-} from "../ports/WebModulePorts.js";
+} from "./WebModulePorts.js";
 
 import { completeProviderEvidence } from "./ProviderOperationExecution.js";
 import { parseAnalysisInput } from "./AnalysisInput.js";
@@ -157,7 +157,11 @@ export class WebModuleTraceService {
     let resolutionFailure: AnalysisError | undefined;
     if (literals.length > 0) {
       if (options?.signal?.aborted)
-        return incomplete(cancelledBy(OPERATION, options.signal));
+        return incomplete(
+          new AnalysisCancelledError(OPERATION, {
+            cause: options.signal.reason,
+          }),
+        );
       const request = {
         importerUrl,
         importMap:
@@ -204,7 +208,6 @@ export class WebModuleTraceService {
         );
     }
     let literalIndex = 0;
-    const matchCaptured = createCapturedModuleMatcher(data.manifest.scripts);
     const imports: WebModuleTraceResult["imports"] = [];
     for (const reference of syntax.imports) {
       let resolved:
@@ -227,7 +230,9 @@ export class WebModuleTraceService {
         ...reference,
         resolution: resolved,
         captured_candidates:
-          resolved.state === "resolved" ? matchCaptured(resolved.url) : [],
+          resolved.state === "resolved"
+            ? matchCapturedModules(resolved.url, data.manifest.scripts)
+            : [],
         execution: "unknown",
       });
     }

@@ -1,9 +1,9 @@
 import {
   AnalysisCleanupLease,
   AnalysisCleanupLeaseGroup,
-  ArtifactReaderFailure,
-  type ArtifactResourceScope,
-} from "../resources/index.js";
+} from "../artifacts/AnalysisCleanupLease.js";
+import { ArtifactReaderFailure } from "../artifacts/ArtifactReader.js";
+import type { ArtifactResourceScope } from "../artifacts/ArtifactResourceScope.js";
 import type { AnalysisError } from "../domain/analysisErrorBase.js";
 import type { PrivateRuntimeRoot } from "../process/PrivateRuntimeRoot.js";
 import type { ProviderProcessSupervisor } from "../process/ProviderProcess.js";

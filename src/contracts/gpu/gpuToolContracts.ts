@@ -4,18 +4,16 @@ import {
   gpuCodeObjectsSchema,
 } from "../../domain/gpu/gpuCodeObjects.js";
 import {
-  gpuCodeObjectsPageViewResultSchema,
   gpuCodeObjectsSummaryViewResultSchema,
-} from "../../domain/analysisView/summarySchemas/gpuCodeObjectsSummarySchemas.js";
+  gpuCodeObjectsPageViewResultSchema,
+} from "../../domain/analysisView/analysisView.js";
 import type { ToolContract } from "../toolContractTypes.js";
-import { toolContractMetadata, evidenceEffects } from "../toolEffects.js";
+import { toolContractMetadata } from "../toolEffects.js";
 import { evidenceResultOf } from "../toolOutputSchemaPrimitives.js";
 export const GPU_TOOL_CONTRACTS = [
   {
     name: "inspect_gpu_code_objects",
-    availability: "standalone",
-    cli: true,
-    ...toolContractMetadata("inspect_gpu_code_objects", evidenceEffects),
+    ...toolContractMetadata("inspect_gpu_code_objects"),
     kind: "artifact-provider",
     requiresActiveTarget: true,
     description:

@@ -11,13 +11,13 @@ import { join } from "node:path";
 import { buffer } from "node:stream/consumers";
 import { setImmediate } from "node:timers/promises";
 import { afterEach, expect, it, vi } from "vitest";
-import { phaseGate } from "../support/lifecycleHarness.js";
 
-import * as streamDigest from "../../src/resources/StreamDigest.js";
+import { ArtifactFileSource } from "../../src/artifacts/ArtifactFileSource.js";
+import * as artifactHash from "../../src/artifacts/ArtifactHash.js";
 import {
   ArtifactReaderFailure,
   type ArtifactEntry,
-} from "../../src/resources/ArtifactReader.js";
+} from "../../src/artifacts/ArtifactReader.js";
 import { MachOSliceArtifactReader } from "../../src/artifacts/MachOSliceArtifactReader.js";
 import {
   CPU,
@@ -25,9 +25,10 @@ import {
   machoImage,
 } from "../../src/artifacts/apple/MachoImage.fixture.js";
 import * as regularFile from "../../src/filesystem/RegularFile.js";
+import { createDeferred } from "../fixtures/binarySession.js";
+import { awaitAcknowledgement } from "../fixtures/lifecycleAcknowledgement.js";
 import { NativeFixtureRunner } from "../fixtures/nativeCommands.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
-import { ArtifactFileSource } from "../../src/resources/index.js";
 
 interface OpenControl {
   path: string | undefined;
@@ -133,10 +134,12 @@ const expectDescriptorUnchanged = async (
 
 it("joins late Mach-O admission before releasing its descriptor and dispatches no lipo after closure", async () => {
   const fixture = await machoCarrier();
-  const admission = phaseGate();
+  const entered = createDeferred<void>();
+  const release = createDeferred<void>();
   control.onOpen = async (handle) => {
     vi.spyOn(handle, "close");
-    await admission.hold();
+    entered.resolve();
+    await release.promise;
   };
   const run = vi.spyOn(fixture.runner, "run");
   const reader = new MachOSliceArtifactReader(fixture.path, {}, fixture.runner);
@@ -145,7 +148,7 @@ it("joins late Mach-O admission before releasing its descriptor and dispatches n
     const operation = entries(reader);
     const reading = operation.catch((cause: unknown) => cause);
     operations.push(reading);
-    await admission.reached(operation, "Mach-O admission");
+    await awaitAcknowledgement(entered.promise, operation, "Mach-O admission");
     const handle = openedHandle();
     let closed = false;
     const closings = [reader.close(), reader.close()];
@@ -158,7 +161,7 @@ it("joins late Mach-O admission before releasing its descriptor and dispatches n
     expect(closed).toBe(false);
     expect(handle.fd).toBeGreaterThanOrEqual(0);
     expect(handle.close).not.toHaveBeenCalled();
-    admission.release();
+    release.resolve();
     expect(await reading).toMatchObject({ reason: "unavailable" });
     await closing;
     expect(handle.fd).toBe(-1);
@@ -171,7 +174,7 @@ it("joins late Mach-O admission before releasing its descriptor and dispatches n
     await reader.close();
     expect(handle.close).toHaveBeenCalledOnce();
   } finally {
-    admission.release();
+    release.resolve();
     await Promise.allSettled(operations);
     await reader.close();
   }
@@ -293,14 +296,16 @@ it.each([false, true])(
   "rejects selected pathname replacement after real hashing even with a late abort (%s)",
   async (abort) => {
     const fixture = await machoCarrier();
-    const hashCompletion = phaseGate();
+    const completed = createDeferred<void>();
+    const release = createDeferred<void>();
     const controller = new AbortController();
-    const originalHash = streamDigest.digestReadableToCompletion;
-    vi.spyOn(streamDigest, "digestReadableToCompletion").mockImplementation(
+    const originalHash = artifactHash.hashReadable;
+    vi.spyOn(artifactHash, "hashReadable").mockImplementation(
       async (...args) => {
         const hashed = await originalHash(...args);
         expect(hashed.sha256).toBe(fixture.sha256);
-        await hashCompletion.hold();
+        completed.resolve();
+        await release.promise;
         return hashed;
       },
     );
@@ -312,26 +317,30 @@ it.each([false, true])(
         controller.signal,
       );
       binding = operation.catch((cause: unknown) => cause);
-      await hashCompletion.reached(operation, "selected carrier hash");
+      await awaitAcknowledgement(
+        completed.promise,
+        operation,
+        "selected carrier hash",
+      );
       const handle = openedHandle();
       const initial = await handle.stat();
       await replaceSelectedDirectory(fixture);
       await expectDescriptorUnchanged(handle, initial);
       if (abort)
         controller.abort({ request: "cancel after completed carrier hash" });
-      hashCompletion.release();
+      release.resolve();
       const failure = await binding;
       if (!(failure instanceof ArtifactReaderFailure))
         throw new Error("Expected a selected-path identity failure");
-      expect(failure).toMatchObject({
-        reason: "integrity",
-        integrityCheck: "container-identity",
-      });
+      expect(failure.reason).toBe("integrity");
+      expect(failure.message).toBe(
+        `Selected carrier source identity changed: ${fixture.path}`,
+      );
       expect(failure.cancellation).toBeUndefined();
       await source.close();
       expect(handle.fd).toBe(-1);
     } finally {
-      hashCompletion.release();
+      release.resolve();
       await binding;
       await source.close();
     }

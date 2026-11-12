@@ -431,9 +431,14 @@ it.skipIf(process.platform === "win32").each(["header", "launcher"] as const)(
   },
 );
 
-it.each([false, true] as const)(
-  "retains the launcher descriptor through failed close, late cancellation and retry (read failed: %s)",
-  async (readFails) => {
+it.each([
+  ["header", false],
+  ["header", true],
+  ["launcher", false],
+  ["launcher", true],
+] as const)(
+  "retains the %s descriptor through failed close, late cancellation and retry (read failed: %s)",
+  async (kind, readFails) => {
     const directory = await createTestTempDirectory(
       "rea-hopper-profile-close-",
     );
@@ -468,7 +473,7 @@ it.each([false, true] as const)(
       path,
       sha256: "a".repeat(64),
       kind: "executable" as const,
-      format: "elf" as const,
+      format: kind === "header" ? ("mach-o" as const) : ("elf" as const),
       architecture: "x86_64" as const,
       availableArchitectures: ["x86_64" as const],
     };
@@ -495,15 +500,22 @@ it.each([false, true] as const)(
     });
     if (!readFails)
       expect(first.error.diagnostics).toMatchObject({
-        completed_profile_read: {
-          sha256: createHash("sha256")
-            .update(Buffer.from([0xfe, 0xed, 0xfa, 0xcf]))
-            .digest("hex"),
-          bytes: 4,
-        },
+        completed_profile_read:
+          kind === "header"
+            ? 0xfeedfacf
+            : {
+                sha256: createHash("sha256")
+                  .update(Buffer.from([0xfe, 0xed, 0xfa, 0xcf]))
+                  .digest("hex"),
+                bytes: 4,
+              },
       });
     expect(first.error._tag).toBe(
-      readFails ? "ProviderAdapterError" : "AnalysisCancelledError",
+      readFails
+        ? kind === "header"
+          ? "BinaryTargetError"
+          : "ProviderAdapterError"
+        : "AnalysisCancelledError",
     );
     const retry = await resolveHopperAnalysisProfile(target, options);
     if (retry.ok) throw new Error("Failed cleanup retry was accepted");
@@ -519,89 +531,94 @@ it.each([false, true] as const)(
   },
 );
 
-it("retains completed launcher facts when cancellation arrives during successful final close", async () => {
-  const directory = await createTestTempDirectory(
-    "rea-hopper-profile-late-abort-",
-  );
-  const path = join(directory, "selected-file");
-  const bytes = Buffer.from([0xfe, 0xed, 0xfa, 0xcf]);
-  await writeFile(path, bytes);
-  const controller = new AbortController();
-  const reason = { request: "cancel-on-final-close" };
-  const actualFs =
-    await vi.importActual<typeof import("node:fs/promises")>(
-      "node:fs/promises",
-    );
-  vi.mocked(open).mockImplementationOnce(async (...args) => {
-    const handle = await actualFs.open(...args);
-    const close = handle.close.bind(handle);
-    vi.spyOn(handle, "close").mockImplementation(async () => {
-      await close();
-      controller.abort(reason);
-    });
-    return handle;
-  });
-  const result = await resolveHopperAnalysisProfile(
-    {
-      path,
-      sha256: "a".repeat(64),
-      kind: "executable",
-      format: "elf",
-      architecture: "x86_64",
-      availableArchitectures: ["x86_64"],
-    },
-    {
-      launcherPath: path,
-      loaderArgsOverride: ["--fixture"],
-      provider: { id: "hopper", name: "Hopper", version: null },
-      resourceScope: inspectionResources.owner,
-      signal: controller.signal,
-    },
-  );
-  expect(result).toMatchObject({
-    ok: false,
-    error: {
-      _tag: "AnalysisCancelledError",
-      cause: reason,
-      cleanupIncomplete: false,
-      diagnostics: {
-        completed_profile_read: {
-          sha256: createHash("sha256").update(bytes).digest("hex"),
-          bytes: 4,
-        },
-      },
-    },
-  });
-});
-
-it.each([
-  ["fat32", "fat32"],
-  ["fat64", "fat64"],
-  [undefined, "fat"],
-] as const)(
-  "derives FAT container kind %s -> %s from target metadata without re-opening target.path",
-  async (universalContainerKind, expectedContainer) => {
+it.each(["header", "launcher"] as const)(
+  "retains completed %s facts when cancellation arrives during successful final close",
+  async (kind) => {
     const directory = await createTestTempDirectory(
-      "rea-hopper-derived-container-",
+      "rea-hopper-profile-late-abort-",
     );
-    const launcherPath = join(directory, "hopper");
-    await writeFile(launcherPath, "launcher");
-    const unopenedTargetPath = join(directory, "unopened.macho");
+    const path = join(directory, "selected-file");
+    const bytes = Buffer.from([0xfe, 0xed, 0xfa, 0xcf]);
+    await writeFile(path, bytes);
+    const controller = new AbortController();
+    const reason = { request: "cancel-on-final-close" };
+    const actualFs =
+      await vi.importActual<typeof import("node:fs/promises")>(
+        "node:fs/promises",
+      );
+    vi.mocked(open).mockImplementationOnce(async (...args) => {
+      const handle = await actualFs.open(...args);
+      const close = handle.close.bind(handle);
+      vi.spyOn(handle, "close").mockImplementation(async () => {
+        await close();
+        controller.abort(reason);
+      });
+      return handle;
+    });
     const result = await resolveHopperAnalysisProfile(
       {
-        path: unopenedTargetPath,
+        path,
         sha256: "a".repeat(64),
+        kind: "executable",
+        format: kind === "header" ? "mach-o" : "elf",
+        architecture: "x86_64",
+        availableArchitectures: ["x86_64"],
+      },
+      {
+        launcherPath: path,
+        loaderArgsOverride: ["--fixture"],
+        provider: { id: "hopper", name: "Hopper", version: null },
+        resourceScope: inspectionResources.owner,
+        signal: controller.signal,
+      },
+    );
+    expect(result).toMatchObject({
+      ok: false,
+      error: {
+        _tag: "AnalysisCancelledError",
+        cause: reason,
+        cleanupIncomplete: false,
+        diagnostics: {
+          completed_profile_read:
+            kind === "header"
+              ? 0xfeedfacf
+              : {
+                  sha256: createHash("sha256").update(bytes).digest("hex"),
+                  bytes: 4,
+                },
+        },
+      },
+    });
+  },
+);
+
+it.each([
+  [0xcafebabe, "fat32"],
+  [0xbebafeca, "fat32"],
+  [0xcafebabf, "fat64"],
+  [0xbfbafeca, "fat64"],
+] as const)(
+  "retains FAT width from a four-byte profile prefix %i",
+  async (magic, container) => {
+    const directory = await createTestTempDirectory(
+      "rea-hopper-prefix-profile-",
+    );
+    const bytes = Buffer.alloc(4);
+    bytes.writeUInt32BE(magic);
+    const path = join(directory, "container.macho");
+    await writeFile(path, bytes);
+    const result = await resolveHopperAnalysisProfile(
+      {
+        path,
+        sha256: createHash("sha256").update(bytes).digest("hex"),
         kind: "executable",
         format: "mach-o-universal",
         architecture: "arm64",
         availableArchitectures: ["arm64"],
         universalSlice: { offset: 4096, size: 64 },
-        ...(universalContainerKind === undefined
-          ? {}
-          : { universalContainerKind }),
       },
       {
-        launcherPath,
+        launcherPath: path,
         loaderArgsOverride: ["-l", "Mach-O"],
         provider: { id: "hopper", name: "Hopper Disassembler", version: null },
         resourceScope: inspectionResources.owner,
@@ -609,13 +626,8 @@ it.each([
     );
     if (!result.ok) throw new Error(result.error.message);
     expect(result.value.profile?.parameters).toMatchObject({
-      macho_container: expectedContainer,
+      macho_container: container,
       loader: { source: "configured_override", arguments: ["-l", "Mach-O"] },
     });
-    expect(
-      vi
-        .mocked(open)
-        .mock.calls.some(([opened]) => opened === unopenedTargetPath),
-    ).toBe(false);
   },
 );

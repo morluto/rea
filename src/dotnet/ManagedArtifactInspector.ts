@@ -1,7 +1,7 @@
 import {
   admitManagedProjection,
   managedDecodeBudget,
-} from "../domain/managed/managedDecodeBudget.js";
+} from "./ManagedDecodeBudget.js";
 import type { BinaryTarget } from "../domain/binaryTargetTypes.js";
 import {
   managedArtifactInspectionSchema,
@@ -14,25 +14,23 @@ import {
   readManagedPeLayout,
   type ManagedCliHeader,
   type ManagedPeLayout,
-} from "../domain/managed/managedPeReader.js";
+} from "./ManagedPeReader.js";
 import {
   managedTableRowCounts,
-  unresolvedModuleMetadata,
   readManagedMetadataInventory,
   type ManagedMetadataInventory,
   readManagedResourceDirectory,
-} from "../domain/managed/managedMetadataInventory.js";
+} from "./ManagedMetadataInventory.js";
 import {
   readManagedMetadataLayout,
   type ManagedMetadataLayout,
-} from "../domain/managed/managedMetadataLayout.js";
-import { readTypeMemberListFacts } from "../domain/managed/managedTypeMemberLists.js";
+} from "./ManagedMetadataLayout.js";
+import { readTypeMemberListFacts } from "./ManagedTypeMemberLists.js";
 import {
   ManagedReaderFailure,
-  isManagedCoverageGap,
   managedMetadataFailureStatus,
   type ManagedMetadataHeaderFacts,
-} from "../domain/managed/managedReaderFailure.js";
+} from "./ManagedReaderFailure.js";
 
 const flagNames = (flags: number): string[] => {
   const names: string[] = [];
@@ -113,12 +111,13 @@ const unavailableResult = (
 ): ManagedArtifactInspection => {
   const malformed = layout.cliDirectoryState !== "absent";
   const issues = layout.cliIssue === null ? [] : [layout.cliIssue];
-  const limitation =
-    layout.cliDirectoryState === "unreadable"
-      ? (layout.cliIssue?.detail ?? "The PE CLI directory could not be read.")
-      : malformed
-        ? "The PE declares a CLI directory, but its CLI header could not be admitted."
-        : "The PE has no CLI data directory; managed metadata and CIL are unavailable.";
+  const limitations = malformed
+    ? [
+        "The PE declares a CLI directory, but its CLI header could not be admitted.",
+      ]
+    : [
+        "The PE has no CLI data directory; managed metadata and CIL are unavailable.",
+      ];
   return managedArtifactInspectionSchema.parse(
     admitManagedProjection({
       ...base(target, bytes, layout),
@@ -133,7 +132,7 @@ const unavailableResult = (
             code: malformed
               ? "cli-directory-malformed"
               : "cli-directory-absent",
-            detail: limitation,
+            detail: limitations[0],
             file_offset: layout.cliIssue?.offset ?? null,
           },
         ],
@@ -154,15 +153,13 @@ const unavailableResult = (
         state: malformed ? "partial" : "unavailable",
         issues,
       },
-      limitations: [limitation],
+      limitations,
     }),
   );
 };
 
 interface RuntimeClassificationInput {
   readonly layout: ManagedPeLayout;
-  /** The layout's CLI header, which a managed classification requires. */
-  readonly cli: ManagedCliHeader;
   readonly metadata: ManagedMetadataLayout;
   readonly inventory: ManagedMetadataInventory;
 }
@@ -286,13 +283,14 @@ const managedArchitectureFor = (
 
 const runtimeClassification = ({
   layout,
-  cli,
   metadata,
   inventory,
 }: RuntimeClassificationInput): Pick<
   ManagedArtifactInspection["classification"],
   "runtime_family" | "implementation" | "managed_architecture" | "evidence"
 > => {
+  const cli = layout.cli;
+  if (cli === null) throw new TypeError("Managed classification requires CLI");
   const { runtime_family: runtimeFamily, evidence } = runtimeFamilyFor(
     cli,
     inventory,
@@ -361,11 +359,11 @@ const partialMetadataResult = ({
   attributes: [],
   coverage: { state: "partial", issues: [issue] },
   limitations: [
-    isManagedCoverageGap(issue.code)
+    issue.code === "unsupported-metadata"
       ? issue.detail
       : issue.code === "resource-limit"
         ? "CLI metadata inspection stopped at its representation budget; omitted facts are unknown."
-        : "CLI metadata could not be read because the PE/CLI structure is malformed.",
+        : "CLI metadata could not be read because the PE/CLI structure is malformed or unsupported.",
   ],
 });
 
@@ -434,14 +432,13 @@ export const inspectManagedArtifactBytes = (
           classification: {
             status: "managed",
             container: "pe",
-            ...runtimeClassification({ layout, cli, metadata, inventory }),
+            ...runtimeClassification({ layout, metadata, inventory }),
           },
           metadata: {
             status: issues.length === 0 ? "complete" : "partial",
             version: metadata.version,
             stream_names: metadata.streamNames,
             table_row_counts: managedTableRowCounts(metadata),
-            ...unresolvedModuleMetadata(inventory),
           },
           module: inventory.module,
           assembly: inventory.assembly,

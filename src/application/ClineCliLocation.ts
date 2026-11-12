@@ -1,54 +1,33 @@
 import { posix, win32 } from "node:path";
 
+import { ConfigurationError } from "../domain/configurationErrors.js";
 import { err, ok, type Result } from "../domain/result.js";
-import {
-  absoluteClientRoot,
-  type ClientRootFailure,
-} from "./ClientConfigRoots.js";
 
-/**
- * Cline CLI's settings selection, shared by setup and explicit MCP
- * registration. Its override variables resolve against Cline's working
- * directory, so a relative one is refused like the other client roots.
- */
+/** Cline CLI's settings selection, shared by setup and explicit MCP registration. */
 export const resolveClineCliSettingsPath = (context: {
   readonly home: string;
   readonly platform: NodeJS.Platform;
   readonly environment: Readonly<NodeJS.ProcessEnv>;
-}): Result<string, ClientRootFailure> => {
+}): Result<string, ConfigurationError> => {
   const { environment, home, platform } = context;
   const pathApi = platform === "win32" ? win32 : posix;
-  const explicit = (variable: string) => {
-    const value = environment[variable]?.trim();
-    return value
-      ? absoluteClientRoot(value, variable, "Cline CLI", platform)
-      : undefined;
-  };
-  const explicitPath = explicit("CLINE_MCP_SETTINGS_PATH");
-  if (explicitPath) return explicitPath;
-  const explicitData = explicit("CLINE_DATA_DIR");
+  const explicitPath = environment.CLINE_MCP_SETTINGS_PATH?.trim();
+  if (explicitPath) return ok(explicitPath);
+  const explicitData = environment.CLINE_DATA_DIR?.trim();
   if (explicitData)
-    return explicitData.ok
-      ? ok(
-          pathApi.join(
-            explicitData.value,
-            "settings",
-            "cline_mcp_settings.json",
-          ),
-        )
-      : explicitData;
-  const explicitDirectory = explicit("CLINE_DIR");
+    return ok(
+      pathApi.join(explicitData, "settings", "cline_mcp_settings.json"),
+    );
+  const explicitDirectory = environment.CLINE_DIR?.trim();
   if (explicitDirectory)
-    return explicitDirectory.ok
-      ? ok(
-          pathApi.join(
-            explicitDirectory.value,
-            "data",
-            "settings",
-            "cline_mcp_settings.json",
-          ),
-        )
-      : explicitDirectory;
+    return ok(
+      pathApi.join(
+        explicitDirectory,
+        "data",
+        "settings",
+        "cline_mcp_settings.json",
+      ),
+    );
   const envHome = environment.HOME?.trim();
   const profile = environment.USERPROFILE?.trim();
   const drive = environment.HOMEDRIVE?.trim();
@@ -77,11 +56,11 @@ export const resolveClineCliSettingsPath = (context: {
     (drive && path ? `${drive}${path}` : undefined) ||
     nativeHome;
   if (!clineHome)
-    return err({
-      path: "",
-      message:
+    return err(
+      new ConfigurationError(
         "Cannot determine Cline CLI's system home from the selected environment. Set CLINE_MCP_SETTINGS_PATH, CLINE_DATA_DIR, or CLINE_DIR to select its configuration location.",
-    });
+      ),
+    );
   return ok(
     pathApi.join(
       clineHome,
