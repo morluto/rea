@@ -1,22 +1,18 @@
 import { requireMcpToolError } from "./lib/mcp-verifier-results.mjs";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { writeFile } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 
 import {
   artifactCli,
-  artifactCliFailure,
   artifactMcpResult,
   artifactMcpCall,
   withArtifactMcp,
 } from "./lib/artifact-e2e.mjs";
-import {
-  VerifierFixture,
-  withVerifierFixture,
-} from "./lib/verifier-fixture.mjs";
 
 const exec = promisify(execFile);
 
@@ -205,10 +201,29 @@ const checkBounds = async (binary) => {
   assert.equal(alive(elapsed.process.pid), false);
 };
 
-const cliFailure = (binary) =>
-  artifactCliFailure("observe-native-calls", binary, [JSON.stringify(INPUT)], {
-    timeoutMs: CLI_TIMEOUT_MS,
-  });
+const cliFailure = async (binary) => {
+  let output;
+  try {
+    const completed = await exec(
+      process.execPath,
+      [
+        fileURLToPath(new URL("rea.mjs", import.meta.url)),
+        "observe-native-calls",
+        binary,
+        JSON.stringify(INPUT),
+        "--json",
+      ],
+      {
+        env: { ...process.env, REA_LOG_LEVEL: "silent" },
+        timeout: CLI_TIMEOUT_MS,
+      },
+    );
+    output = completed.stdout;
+  } catch (cause) {
+    return JSON.parse(cause.stdout);
+  }
+  throw new Error(`observe-native-calls unexpectedly succeeded: ${output}`);
+};
 
 /** Hardened runtime blocks the debugger unless get-task-allow is granted. */
 const checkHardenedRuntime = async (directory, binary) => {
@@ -250,8 +265,6 @@ const checkHardenedRuntime = async (directory, binary) => {
     '<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>com.apple.security.get-task-allow</key><true/></dict></plist>',
   );
   await exec("/bin/cp", [binary, allowed]);
-  // The copy keeps its UUID, but LLDB finds its DWARF only in an adjacent dSYM.
-  await exec("/bin/cp", ["-R", `${binary}.dSYM`, `${allowed}.dSYM`]);
   await exec("/usr/bin/xcrun", [
     "codesign",
     "-f",
@@ -267,12 +280,8 @@ const checkHardenedRuntime = async (directory, binary) => {
   assert.equal(traced.process.exit_status, 0);
 };
 
-const directoryFixture = await VerifierFixture.open({
-  prefix: "rea-native-calls-",
-  private: false,
-});
-const directory = directoryFixture.path;
-await withVerifierFixture(directoryFixture, async () => {
+const directory = await mkdtemp(join(tmpdir(), "rea-native-calls-"));
+try {
   const binary = join(directory, "ReaCalls");
   await exec("/usr/bin/xcrun", [
     "clang",
@@ -353,4 +362,6 @@ await withVerifierFixture(directoryFixture, async () => {
       },
     }),
   );
-});
+} finally {
+  await rm(directory, { recursive: true, force: true });
+}

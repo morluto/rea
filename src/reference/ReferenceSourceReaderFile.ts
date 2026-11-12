@@ -1,4 +1,3 @@
-import { sameFileStatStamp } from "../filesystem/FileStatStamp.js";
 import { regularFileCancellation } from "../filesystem/OwnedRegularFile.js";
 import type { BigIntStats } from "node:fs";
 import type { FileHandle } from "node:fs/promises";
@@ -10,7 +9,7 @@ import {
   openRegularFile,
 } from "../filesystem/RegularFile.js";
 import { OwnedFileHandle } from "../filesystem/OwnedFileHandle.js";
-import { ArtifactReaderFailure } from "../resources/index.js";
+import { ArtifactReaderFailure } from "../artifacts/ArtifactReader.js";
 import type { AnalysisCleanupObservation } from "../domain/analysisErrorBase.js";
 
 import {
@@ -20,10 +19,13 @@ import {
 } from "./ReferenceSourceReaderErrors.js";
 import {
   isAborted,
+  sameFile,
   validateDirectory,
 } from "./ReferenceSourceReaderValidate.js";
-import type { ReferenceSourceEntry } from "./ReferenceSourceReaderTypes.js";
-import type { StableFileRequest } from "./ReferenceSourceReaderTraversal.js";
+import type {
+  ReferenceSourceEntry,
+  StableFileRequest,
+} from "./ReferenceSourceReaderTypes.js";
 
 const READ_CHUNK_BYTES = 64 * 1024;
 
@@ -69,7 +71,7 @@ const prepareFileRead = async (
     };
   }
   const before = await handle.stat({ bigint: true });
-  if (!sameFileStatStamp(expected, before)) {
+  if (!sameFile(expected, before)) {
     return {
       status: "failed",
       entry: entryFailure(
@@ -180,7 +182,7 @@ const finalizeFileRead = async (
       total,
       parentAfter.localDiagnostic,
     );
-  if (!sameFileStatStamp(parentBefore.stats, parentAfter.stats))
+  if (!sameFile(parentBefore.stats, parentAfter.stats))
     return entryFailure(
       path,
       "file",
@@ -188,7 +190,7 @@ const finalizeFileRead = async (
       "Parent directory changed while file was read",
       total,
     );
-  if (!sameFileStatStamp(before, after) || BigInt(total) !== after.size)
+  if (!sameFile(before, after) || BigInt(total) !== after.size)
     return entryFailure(
       path,
       "file",
@@ -281,8 +283,7 @@ const readStableFileEntry = async (
       total: contents.total,
       ...(signal === undefined ? {} : { signal }),
     });
-  } catch (caught: unknown) {
-    let cause = caught;
+  } catch (cause: unknown) {
     if (cause instanceof RegularFileAdmissionFailure) {
       retain(cause.owner);
       cause = cause.cause;

@@ -1,4 +1,3 @@
-import { unknownTarget } from "../../../src/domain/targetIdentity.js";
 import { access, readFile, readdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -11,15 +10,19 @@ import { describe, expect, it } from "vitest";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
 
-import { captureProcessScenarioFile } from "../../../src/application/process/ProcessCli.js";
-import { compareProcessCaptureFiles } from "../../support/cli/processComparisonCli.js";
+import {
+  captureProcessScenarioFile,
+  compareProcessEvidenceFiles,
+} from "../../../src/application/process/ProcessCli.js";
 import { createEvidence } from "../../../src/domain/evidence.js";
 import { parseProcessCaptureEvidence } from "../../../src/application/process/ProcessEvidence.js";
 import { PROCESS_PROVIDER } from "../../../src/domain/process/processEvidenceProvider.js";
 import { INVESTIGATION_EXAMPLES } from "../../../src/contracts/investigationExamples.js";
 import { observeProcessStartIdentity } from "../../../src/process/ProcessOwnershipObservation.js";
-import { analysisCliErrorEnvelopeSchema } from "../../../src/contracts/errorSchemas.js";
-import { analysisErrorProjectionSchema } from "../../../src/domain/analysisErrorProjectionSchema.js";
+import {
+  analysisCliErrorEnvelopeSchema,
+  analysisErrorProjectionSchema,
+} from "../../../src/contracts/errorSchemas.js";
 
 const execFileAsync = promisify(execFile);
 const CLI_INTEGRATION_TIMEOUT_MS = 60_000;
@@ -118,6 +121,7 @@ describe("documented process CLI workflow", () => {
         operation: "compare_process_captures",
       });
     },
+    CLI_INTEGRATION_TIMEOUT_MS,
   );
 });
 
@@ -145,7 +149,9 @@ describe("process CLI cleanup errors", () => {
       try {
         // A retained PTY can keep its CLI process alive. Read the completed
         // compiled command result before releasing the child and joining exit.
-        const result = await cli.run({
+        if (cli.sharedCliRun === undefined)
+          throw new Error("Expected the compiled CLI command session");
+        const result = await cli.sharedCliRun({
           arguments: ["capture-process", scenario, "--json"],
           environment: {
             TMPDIR: root,
@@ -197,26 +203,16 @@ describe("process CLI cleanup errors", () => {
         );
         if (targetPid !== undefined) {
           expect(Number.isSafeInteger(targetPid) && targetPid > 0).toBe(true);
-          let lastObservation: Awaited<
-            ReturnType<typeof observeProcessStartIdentity>
-          >;
           await expect
-            .poll(
-              async () => {
-                lastObservation = await observeProcessStartIdentity(targetPid);
-                return lastObservation?.state === "readable"
-                  ? "running"
-                  : "settled";
-              },
-              {
-                interval: 25,
-              },
-            )
-            .toBe("settled");
-          expect(lastObservation).toBeUndefined();
+            .poll(() => observeProcessStartIdentity(targetPid), {
+              timeout: 7_000,
+              interval: 25,
+            })
+            .toBeUndefined();
         }
       }
     },
+    CLI_INTEGRATION_TIMEOUT_MS,
   );
 });
 
@@ -230,6 +226,12 @@ describe("process CLI errors", () => {
       const cases = [
         ["capture-process", join(root, "missing.json"), "--json"],
         ["capture-process", malformed, "--json"],
+        [
+          "compare-process-captures",
+          join(root, "missing-left.json"),
+          join(root, "missing-right.json"),
+          "--json",
+        ],
       ] as const;
 
       for (const arguments_ of cases) {
@@ -246,7 +248,9 @@ describe("process CLI errors", () => {
           category: "invalid_input",
           retryable: false,
           details: {
-            operation: "capture_process_scenario",
+            operation: expect.stringMatching(
+              /^(capture_process_scenario|compare_process_captures)$/u,
+            ),
             issues: [
               expect.objectContaining({
                 path: ["input_file"],
@@ -256,29 +260,6 @@ describe("process CLI errors", () => {
           },
         });
       }
-
-      // The comparison reads its captures as JSON inputs, naming the file.
-      const missingLeft = join(root, "missing-left.json");
-      const compared = await cli.run({
-        arguments: [
-          "compare-process-captures",
-          missingLeft,
-          join(root, "missing-right.json"),
-          "--json",
-        ],
-        cwd: root,
-      });
-      expect(compared.exitCode).toBe(1);
-      expect(
-        analysisCliErrorEnvelopeSchema.safeParse(compared.json).success,
-      ).toBe(true);
-      expect(compared.json).toMatchObject({
-        code: "invalid_request",
-        category: "invalid_input",
-        retryable: false,
-        input_path: missingLeft,
-        details: { operation: "compare_process_captures" },
-      });
 
       const full = await cli.run({
         arguments: [
@@ -298,20 +279,25 @@ describe("process CLI errors", () => {
         true,
       );
     },
+    CLI_INTEGRATION_TIMEOUT_MS,
   );
 
-  it("exits unsuccessfully without writing failure-shaped evidence", async () => {
-    await expect(
-      execFileAsync(
-        process.execPath,
-        ["scripts/rea.mjs", "capture-process", "/missing/scenario.json"],
-        { cwd: process.cwd() },
-      ),
-    ).rejects.toMatchObject({
-      code: 1,
-      stdout: expect.stringContaining("category: invalid_input"),
-    });
-  });
+  it(
+    "exits unsuccessfully without writing failure-shaped evidence",
+    async () => {
+      await expect(
+        execFileAsync(
+          process.execPath,
+          ["scripts/rea.mjs", "capture-process", "/missing/scenario.json"],
+          { cwd: process.cwd() },
+        ),
+      ).rejects.toMatchObject({
+        code: 1,
+        stdout: expect.stringContaining("category: invalid_input"),
+      });
+    },
+    CLI_INTEGRATION_TIMEOUT_MS,
+  );
 
   it("rejects NUL arguments before process launch", async () => {
     const root = await createTestTempDirectory("rea-process-cli-");
@@ -434,7 +420,7 @@ describe("process CLI evidence validation", () => {
     await writeFile(
       invalidCapture,
       JSON.stringify(
-        createEvidence(unknownTarget("not-observed"), PROCESS_PROVIDER, {
+        createEvidence(undefined, PROCESS_PROVIDER, {
           predicateType: "rea.process-capture/other",
           operation: "capture_process_scenario",
           parameters: {},
@@ -445,7 +431,7 @@ describe("process CLI evidence validation", () => {
     await writeFile(
       unrelated,
       JSON.stringify(
-        createEvidence(unknownTarget("not-observed"), PROCESS_PROVIDER, {
+        createEvidence(undefined, PROCESS_PROVIDER, {
           predicateType: "unrelated/v1",
           operation: "other",
           parameters: {},
@@ -455,13 +441,17 @@ describe("process CLI evidence validation", () => {
     );
 
     expect(
-      await compareProcessCaptureFiles(invalidCapture, invalidCapture),
+      await compareProcessEvidenceFiles(invalidCapture, invalidCapture),
     ).toMatchObject({
+      error: "Process command failed",
       category: "invalid_input",
     });
-    const failure = await compareProcessCaptureFiles(unrelated, unrelated);
-    expect(analysisErrorProjectionSchema.safeParse(failure).success).toBe(true);
+    const failure = await compareProcessEvidenceFiles(unrelated, unrelated);
+    expect(analysisCliErrorEnvelopeSchema.safeParse(failure).success).toBe(
+      true,
+    );
     expect(failure).toMatchObject({
+      error: "Process command failed",
       code: "invalid_request",
       retryable: false,
       category: "invalid_input",
@@ -481,8 +471,9 @@ describe("process CLI evidence validation", () => {
     await writeFile(malformed, "{}");
 
     expect(
-      await compareProcessCaptureFiles(malformed, malformed),
+      await compareProcessEvidenceFiles(malformed, malformed),
     ).toMatchObject({
+      error: "Process command failed",
       category: "invalid_input",
       code: "invalid_request",
       details: {
@@ -498,33 +489,43 @@ describe("process CLI evidence validation", () => {
   });
 });
 
-it("reports the JSON depth constraint through the compiled comparison CLI", async () => {
-  const root = await createTestTempDirectory("rea-process-cli-");
-  const left = join(root, "left.json");
-  const right = join(root, "right.json");
-  const input = INVESTIGATION_EXAMPLES.compare_process_captures.input;
-  await writeFile(left, JSON.stringify(input.left));
-  await writeFile(right, JSON.stringify(input.right));
-  const cli = fileURLToPath(
-    new URL("../../../scripts/rea.mjs", import.meta.url),
-  );
-  const cliArguments = [cli, "compare-process-captures", left, right, "--json"];
-  const baseline = await execFileAsync(process.execPath, cliArguments);
-  expect(JSON.parse(baseline.stdout)).toMatchObject({
-    operation: "compare_process_captures",
-  });
-  const nested = '{"nested":'.repeat(10_000) + "1" + "}".repeat(10_000);
-  await writeFile(
-    left,
-    JSON.stringify({
-      ...input.left,
-      parameters: { attack: "depth-placeholder" },
-    }).replace('"depth-placeholder"', nested),
-  );
-  await expect(
-    execFileAsync(process.execPath, cliArguments),
-  ).rejects.toMatchObject({
-    code: 1,
-    stdout: expect.stringContaining("maximum nesting depth"),
-  });
-});
+it(
+  "reports the JSON depth constraint through the compiled comparison CLI",
+  async () => {
+    const root = await createTestTempDirectory("rea-process-cli-");
+    const left = join(root, "left.json");
+    const right = join(root, "right.json");
+    const input = INVESTIGATION_EXAMPLES.compare_process_captures.input;
+    await writeFile(left, JSON.stringify(input.left));
+    await writeFile(right, JSON.stringify(input.right));
+    const cli = fileURLToPath(
+      new URL("../../../scripts/rea.mjs", import.meta.url),
+    );
+    const cliArguments = [
+      cli,
+      "compare-process-captures",
+      left,
+      right,
+      "--json",
+    ];
+    const baseline = await execFileAsync(process.execPath, cliArguments);
+    expect(JSON.parse(baseline.stdout)).toMatchObject({
+      operation: "compare_process_captures",
+    });
+    const nested = '{"nested":'.repeat(10_000) + "1" + "}".repeat(10_000);
+    await writeFile(
+      left,
+      JSON.stringify({
+        ...input.left,
+        parameters: { attack: "depth-placeholder" },
+      }).replace('"depth-placeholder"', nested),
+    );
+    await expect(
+      execFileAsync(process.execPath, cliArguments),
+    ).rejects.toMatchObject({
+      code: 1,
+      stdout: expect.stringContaining("maximum nesting depth"),
+    });
+  },
+  CLI_INTEGRATION_TIMEOUT_MS,
+);

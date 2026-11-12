@@ -1,6 +1,5 @@
 import { z } from "zod";
-import { analysisErrorProjectionSchema } from "../analysisErrorProjectionSchema.js";
-import { pseudocodeAbsenceSchema } from "./pseudocodeAbsence.js";
+import { analysisErrorProjectionSchema } from "../../contracts/errorSchemas.js";
 
 /** Identity facts attached to one requested batch selector. */
 export const batchProcedureIdentitySchema = z.discriminatedUnion("status", [
@@ -28,7 +27,7 @@ export const batchItemLimitationsSchema = z
   .array(z.string())
   .exactOptional()
   .describe(
-    "Caveats of this item's own provider observation, including any reason the provider reported when it supplied no pseudocode.",
+    "Caveats of this item's own provider observation when it supplied no pseudocode, including any reason the provider reported.",
   );
 
 /** One ordered batch outcome; array position keeps duplicate selectors distinct. */
@@ -38,16 +37,12 @@ export const batchDecompileItemSchema = z.discriminatedUnion("status", [
     procedure: batchProcedureIdentitySchema,
     status: z.literal("ok"),
     pseudocode: z.string().min(1),
-    limitations: batchItemLimitationsSchema,
   }),
   z.object({
     address: batchSelectorSchema,
     procedure: batchProcedureIdentitySchema,
     status: z.literal("unavailable"),
     reason: z.literal("no_pseudocode"),
-    pseudocode_absence: pseudocodeAbsenceSchema
-      .exactOptional()
-      .describe("The provider's reported reason for null pseudocode."),
     limitations: batchItemLimitationsSchema,
   }),
   z.object({

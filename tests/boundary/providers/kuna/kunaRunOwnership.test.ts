@@ -1,7 +1,6 @@
 import { setImmediate } from "node:timers/promises";
 
 import { expect, it as test, vi } from "vitest";
-import { phaseGate } from "../../../support/lifecycleHarness.js";
 
 import { inspectKunaInstallationOwned as inspectKunaInstallation } from "./kunaResourceScope.js";
 import { KunaRunSlots } from "../../../../src/kuna/KunaRunSlots.js";
@@ -11,11 +10,19 @@ import { fakeKunaCalls } from "./fakeKuna.js";
 import { run, session, unprovenCleanupLauncher } from "./kunaSessionFixture.js";
 
 const it = test.skipIf(process.platform === "win32");
+const barrier = () => {
+  let release = () => {};
+  const promise = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  return { promise, release };
+};
 
 it.each(["procedure_callees", "xrefs"] as const)(
   "shares foreground admission between a decompile and %s",
   async (operation) => {
-    const decompileLaunch = phaseGate();
+    const started = barrier();
+    const proceed = barrier();
     const grants: { owner: KunaRunSlots }[] = [];
     const acquire = KunaRunSlots.prototype.acquire;
     const spy = vi
@@ -30,7 +37,8 @@ it.each(["procedure_callees", "xrefs"] as const)(
       {},
       async (options) => {
         if (options.arguments[0] === "decompile") {
-          await decompileLaunch.hold();
+          started.release();
+          await proceed.promise;
         }
         return spawnOwnedProviderProcess(options);
       },
@@ -40,7 +48,7 @@ it.each(["procedure_callees", "xrefs"] as const)(
     const text = run(client, "procedure_pseudo_code", { procedure: "main" });
     let reference: ReturnType<typeof run> | undefined;
     try {
-      await decompileLaunch.reached(text, "Kuna decompile admission");
+      await started.promise;
       const budget = grants[0]?.owner;
       expect(budget).toBeDefined();
       reference = run(
@@ -58,13 +66,13 @@ it.each(["procedure_callees", "xrefs"] as const)(
           ({ argv }) => argv[0] === "decompile-graph" || argv[0] === "xrefs",
         ),
       ).toBe(false);
-      decompileLaunch.release();
+      proceed.release();
       expect((await text).result).toContain("single-function");
       expect((await reference).result).toEqual([
         operation === "xrefs" ? "0x1004" : "0x1040",
       ]);
     } finally {
-      decompileLaunch.release();
+      proceed.release();
       await Promise.allSettled([text, reference]);
       await client.close();
       spy.mockRestore();

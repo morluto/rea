@@ -1,4 +1,4 @@
-import { parsePointerFixupsSteps } from "../domain/apple/appleMachoFixups.js";
+import { parsePointerFixupsSteps } from "./AppleMachoFixups.js";
 
 export const parsePointerFixups = (
   ...args: Parameters<typeof parsePointerFixupsSteps>

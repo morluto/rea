@@ -10,6 +10,8 @@ const documentationRoot = fileURLToPath(new URL("..", import.meta.url));
 const rewrites: Record<string, string> = {
   ...documentationRewrites,
   "README.md": "documentation.md",
+  "specs/README.md": "specs/index.md",
+  "adr/README.md": "adr/index.md",
 };
 
 export default defineConfig({
@@ -84,12 +86,17 @@ export default defineConfig({
       { text: "Get started", link: "/installation" },
       { text: "Documentation", link: "/documentation" },
       { text: "Reference", link: "/mcp-contracts" },
-      { text: "Issues", link: "https://github.com/morluto/rea/issues" },
+      { text: "Roadmap", link: "/roadmap" },
     ],
     sidebar: [
       {
         text: "Documentation directory",
-        items: [{ text: "All guides", link: "/documentation" }],
+        items: [
+          { text: "All guides", link: "/documentation" },
+          { text: "Authoring conventions", link: "/development/documentation" },
+          { text: "Feature specifications", link: "/specs/" },
+          { text: "Architecture decisions", link: "/adr/" },
+        ],
       },
       ...documentationSections.map((section) => ({
         text: section.text,

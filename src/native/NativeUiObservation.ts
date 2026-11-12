@@ -16,14 +16,13 @@ import {
   nativeUiResultSchema,
 } from "../domain/native/nativeUiObservation.js";
 import {
+  AnalysisCancelledError,
   AnalysisCapabilityUnavailableError,
   AnalysisInputError,
-  cancelledBy,
-  carriedReason,
 } from "../domain/analysisErrorCore.js";
 import { ProviderAdapterError } from "../domain/providerAdapterError.js";
 import { AnalysisError } from "../domain/analysisErrorBase.js";
-import { analysisErrorWithCleanupDependencies } from "../domain/analysisErrorCleanup.js";
+import { analysisErrorWithCleanupFailure } from "../domain/analysisErrorCleanup.js";
 import { ExecFileOutputCancelledError } from "../process/ExecFileOutput.js";
 import { NativeUiCleanupError } from "./NativeUiCleanupError.js";
 import { err, ok, type Result } from "../domain/result.js";
@@ -36,7 +35,6 @@ import {
   NATIVE_UI_OUTPUT_WEIGHT,
 } from "./NativeUiOutputBudget.js";
 import { NativeUiInterruptionControl } from "./NativeUiInterruptionControl.js";
-import { errorMessage } from "../kernel/errorMessage.js";
 
 const helper = fileURLToPath(
   new URL("../../bridge/native/ReaNativeUI.swift", import.meta.url),
@@ -128,11 +126,11 @@ export const observeNativeUi = async (
         return result.ok
           ? err(cleanup)
           : err(
-              analysisErrorWithCleanupDependencies(
+              analysisErrorWithCleanupFailure(
                 result.error,
                 cleanup,
                 operation,
-              ),
+              ).bindCleanupDependencies([result.error, cleanup]),
             );
       }
     }
@@ -161,27 +159,9 @@ const observeWithHelper = async (
     );
   if (!input.screenshot && !input.accessibility)
     return err(
-      new AnalysisInputError(
-        operation,
-        {
-          userMessage:
-            "Enable screenshot or accessibility capture; both cannot be disabled.",
-          remediationAction:
-            "Set screenshot or accessibility to true, then retry.",
-        },
-        [
-          {
-            path: ["screenshot"],
-            reason: "invalid_value",
-            message: "Enable screenshot or accessibility capture",
-          },
-          {
-            path: ["accessibility"],
-            reason: "invalid_value",
-            message: "Enable screenshot or accessibility capture",
-          },
-        ],
-      ),
+      new AnalysisInputError(operation, {
+        cause: new Error("Enable screenshot or accessibility capture"),
+      }),
     );
   const steps = input.steps;
   const interruption = options.interruption;
@@ -280,12 +260,12 @@ const observeWithHelper = async (
           ? ((signal.aborted && cause.cause === signal.reason
               ? interruption.error(operation)
               : undefined) ??
-              cancelledBy(operation, carriedReason(cause.cause)))
+              new AnalysisCancelledError(operation, { cause: cause.cause }))
           : new ProviderAdapterError("native-macos", operation, {
               cause,
               diagnostics: {
                 helper_path: helper,
-                reason: errorMessage(cause),
+                reason: cause instanceof Error ? cause.message : String(cause),
                 remediation:
                   "Native helper failed, timed out, or returned malformed capture data; install compatible Xcode command-line tools and inspect local OS permissions",
               },

@@ -13,33 +13,11 @@ export interface ZeroFillMapping {
   readonly size: bigint;
 }
 
-/** Index of the last sorted value at or below `value`, or -1. */
-export const lastAtOrBelow = (
-  sorted: readonly bigint[],
-  value: bigint,
-): number => {
-  let low = 0;
-  let high = sorted.length;
-  while (low < high) {
-    const middle = Math.floor((low + high) / 2);
-    if ((sorted[middle] as bigint) <= value) low = middle + 1;
-    else high = middle;
-  }
-  return low - 1;
-};
-
 /** Why a declared virtual span does not establish one contiguous file span. */
-export type VirtualFileMappingFailure =
-  | {
-      readonly reason: "invalid-size" | "ambiguous";
-      readonly message: string;
-    }
-  | {
-      readonly reason: "unmapped";
-      readonly message: string;
-      /** A gap does not erase the zero-initialized ranges within the request. */
-      readonly overlapsZeroFill: boolean;
-    };
+export interface VirtualFileMappingFailure {
+  readonly reason: "invalid-size" | "unmapped" | "ambiguous";
+  readonly message: string;
+}
 
 /** Map a physically contiguous virtual span across consistent adjacent ranges. */
 export const resolveMappedFileOffset = (
@@ -53,18 +31,7 @@ export const resolveMappedFileOffset = (
       reason: "invalid-size",
       message: "Virtual span size is invalid",
     });
-  const spanBytes = BigInt(size);
-  const end = address + spanBytes;
-  const overlapsZeroFill = () =>
-    zeroFills.some(({ address: start, size: bytes }) =>
-      spansOverlap(address, spanBytes, start, bytes),
-    );
-  const unmapped = () =>
-    err({
-      reason: "unmapped" as const,
-      message: "Virtual address or string range is not file mapped",
-      overlapsZeroFill: overlapsZeroFill(),
-    });
+  const end = address + BigInt(size);
   let found: number | undefined;
   const covered: { start: bigint; end: bigint }[] = [];
   let whollyCovered = size === 0;
@@ -88,27 +55,41 @@ export const resolveMappedFileOffset = (
     if (start === address && overlapEnd === end) whollyCovered = true;
     else if (!whollyCovered) covered.push({ start, end: overlapEnd });
   }
-  if (found === undefined) return unmapped();
+  if (found === undefined)
+    return err({
+      reason: "unmapped",
+      message: "Virtual address or string range is not file mapped",
+    });
   if (!whollyCovered) {
     covered.sort((left, right) =>
       left.start < right.start ? -1 : left.start > right.start ? 1 : 0,
     );
     let cursor = address;
     for (const span of covered) {
-      if (span.start > cursor) return unmapped();
+      if (span.start > cursor)
+        return err({
+          reason: "unmapped",
+          message: "Virtual address or string range is not file mapped",
+        });
       if (span.end > cursor) cursor = span.end;
     }
-    if (cursor < end) return unmapped();
+    if (cursor < end)
+      return err({
+        reason: "unmapped",
+        message: "Virtual address or string range is not file mapped",
+      });
   }
-  if (overlapsZeroFill())
-    return err({
-      reason: "ambiguous",
-      message: "Virtual address has ambiguous file and zero-fill mappings",
-    });
+  for (const zeroFill of zeroFills) {
+    if (spansOverlap(address, BigInt(size), zeroFill.address, zeroFill.size))
+      return err({
+        reason: "ambiguous",
+        message: "Virtual address has ambiguous file and zero-fill mappings",
+      });
+  }
   return ok(found);
 };
 
-export const spansOverlap = (
+const spansOverlap = (
   address: bigint,
   size: bigint,
   otherAddress: bigint,

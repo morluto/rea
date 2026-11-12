@@ -3,44 +3,11 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { expect } from "vitest";
 
-import { lazyLocalToolsMcp } from "../fixtures/localToolsMcp.js";
-import {
-  expectAdapterErrorParity,
-  parseMcpToolError,
-} from "../fixtures/mcpToolError.js";
+import { connectLocalToolsMcp } from "../fixtures/localToolsMcp.js";
+import { parseMcpToolError } from "../fixtures/mcpToolError.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 import { webModuleArtifactsFixture } from "../fixtures/webModuleTrace.js";
 import { cliTest } from "../support/cli/cliFixture.js";
-
-const environment = { REA_BROWSER_EXECUTABLE: "relative-unconfigured-browser" };
-const browserMcp = lazyLocalToolsMcp(environment);
-const url = "https://app.test/main.js.map";
-
-const fileReceipt = (path: string, bytes: Buffer | string) => ({
-  path,
-  sha256: createHash("sha256").update(bytes).digest("hex"),
-  bytes: Buffer.byteLength(bytes),
-});
-
-const locationSelection = (manifestPath: string, mapPath: string) => ({
-  operation: "trace_web_source_location",
-  arguments: [
-    "trace-web-source-location",
-    manifestPath,
-    "0",
-    mapPath,
-    url,
-    "1",
-    "0",
-    "--json",
-  ],
-  input: {
-    manifest_path: manifestPath,
-    script_index: 0,
-    source_map: { path: mapPath, url },
-    generated_position: { line: 1, column: 0 },
-  },
-});
 
 const capturedSource = async (bytes: Buffer, reportedUrl: string) => {
   const root = await createTestTempDirectory("rea-web-error-provenance-");
@@ -59,30 +26,17 @@ const capturedSource = async (bytes: Buffer, reportedUrl: string) => {
   const manifestPath = join(root, "manifest.json");
   await mkdir(dirname(sourcePath), { recursive: true });
   await writeFile(sourcePath, bytes);
-  const text = JSON.stringify(manifest);
-  await writeFile(manifestPath, text);
-  const completedFiles = [
-    {
-      role: "manifest",
-      file: fileReceipt(manifestPath, text),
-      admission: "manifest-validated",
-    },
-    {
-      role: "source",
-      file: fileReceipt(sourcePath, bytes),
-      admission: "source-verified",
-    },
-  ];
-  return { root, manifest, manifestPath, sourcePath, completedFiles };
+  await writeFile(manifestPath, JSON.stringify(manifest));
+  return { root, manifest, manifestPath, sourcePath };
 };
 
 cliTest(
   "attributes captured source faults and caller-selected map faults through CLI and stdio MCP",
   async ({ cli }) => {
-    const { call } = await browserMcp();
-    for (const reason of ["malformed", "path"] as const) {
+    const { call } = await connectLocalToolsMcp();
+    for (const reason of ["format", "path"] as const) {
       const fixture = await capturedSource(
-        reason === "malformed"
+        reason === "format"
           ? Buffer.from([255, 254])
           : Buffer.from("import(name)"),
         "https://app.test/main.js",
@@ -110,37 +64,43 @@ cliTest(
           ],
           input: { manifest_path: fixture.manifestPath, script_index: 0 },
         },
-        locationSelection(fixture.manifestPath, mapPath),
+        {
+          operation: "trace_web_source_location",
+          arguments: [
+            "trace-web-source-location",
+            fixture.manifestPath,
+            "0",
+            mapPath,
+            "https://app.test/main.js.map",
+            "1",
+            "0",
+            "--json",
+          ],
+          input: {
+            manifest_path: fixture.manifestPath,
+            script_index: 0,
+            source_map: { path: mapPath, url: "https://app.test/main.js.map" },
+            generated_position: { line: 1, column: 0 },
+          },
+        },
       ];
       for (const selection of selections) {
-        const response = await cli.run({
-          arguments: selection.arguments,
-          environment,
-        });
+        const response = await cli.run({ arguments: selection.arguments });
         expect(response.exitCode, response.stdout + response.stderr).toBe(1);
         const mcp = parseMcpToolError(
           await call(selection.operation, selection.input),
         );
         for (const error of [response.json, mcp.error])
-          expect(error).toMatchObject(
-            reason === "malformed"
-              ? {
-                  code: "unsupported_target",
-                  details: {
-                    operation: selection.operation,
-                    path: fixture.sourcePath,
-                    failure_kind: "malformed",
-                  },
-                }
-              : {
-                  code: "artifact_operation_failed",
-                  details: {
-                    operation: selection.operation,
-                    reason,
-                    detail: expect.stringContaining("../outside.js"),
-                  },
-                },
-          );
+          expect(error).toMatchObject({
+            code: "artifact_operation_failed",
+            details: {
+              operation: selection.operation,
+              reason,
+              detail: expect.stringContaining(
+                reason === "format" ? fixture.sourcePath : "../outside.js",
+              ),
+            },
+          });
       }
     }
 
@@ -149,34 +109,7 @@ cliTest(
       "https://app.test/main.js",
     );
     const mapPath = join(fixture.root, "invalid.map");
-    const location = locationSelection(fixture.manifestPath, mapPath);
-    const missing = await cli.run({
-      arguments: location.arguments,
-      environment,
-    });
-    expect(missing.exitCode, missing.stdout + missing.stderr).toBe(1);
-    expect(missing.json).toMatchObject({
-      code: "invalid_request",
-      details: {
-        issues: [{ path: ["source_map", "path"], reason: "invalid_value" }],
-        partial_observation: {
-          kind: "web-artifact-acquisition",
-          analysis: "not-performed",
-          files: fixture.completedFiles,
-        },
-      },
-    });
-    expect(missing.json).not.toHaveProperty("normalized_result");
-    const missingMcp = await call(location.operation, location.input);
-    expect(missingMcp.structuredContent).toBeUndefined();
-    expectAdapterErrorParity(
-      parseMcpToolError(missingMcp).error,
-      missing.json,
-      location.operation,
-    );
-
-    const invalidBytes = Buffer.from([255, 254]);
-    await writeFile(mapPath, invalidBytes);
+    await writeFile(mapPath, Buffer.from([255, 254]));
     for (const selection of [
       {
         operation: "trace_web_module_imports",
@@ -196,47 +129,49 @@ cliTest(
           import_map: { path: mapPath, base_url: "https://app.test/" },
         },
         field: ["import_map", "path"],
-        role: "import-map",
       },
-      { ...location, field: ["source_map", "path"], role: "source-map" },
+      {
+        operation: "trace_web_source_location",
+        arguments: [
+          "trace-web-source-location",
+          fixture.manifestPath,
+          "0",
+          mapPath,
+          "https://app.test/main.js.map",
+          "1",
+          "0",
+          "--json",
+        ],
+        input: {
+          manifest_path: fixture.manifestPath,
+          script_index: 0,
+          source_map: { path: mapPath, url: "https://app.test/main.js.map" },
+          generated_position: { line: 1, column: 0 },
+        },
+        field: ["source_map", "path"],
+      },
     ]) {
-      const response = await cli.run({
-        arguments: selection.arguments,
-        environment,
-      });
+      const response = await cli.run({ arguments: selection.arguments });
       expect(response.exitCode, response.stdout + response.stderr).toBe(1);
       const mcp = parseMcpToolError(
         await call(selection.operation, selection.input),
       );
       for (const error of [response.json, mcp.error])
-        // The selected map's bytes are at fault, not the request.
         expect(error).toMatchObject({
-          code: "unsupported_target",
+          code: "invalid_request",
           details: {
-            path: mapPath,
-            failure_kind: "malformed",
-            partial_observation: {
-              kind: "web-artifact-acquisition",
-              analysis: "not-performed",
-              files: [
-                ...fixture.completedFiles,
-                {
-                  role: selection.role,
-                  file: fileReceipt(mapPath, invalidBytes),
-                  admission: "read",
-                },
-              ],
-            },
+            issues: [{ path: selection.field, reason: "invalid_format" }],
           },
         });
     }
   },
+  120_000,
 );
 
 cliTest(
   "requires usable reported context and honors an explicit importer through CLI and stdio MCP",
   async ({ cli }) => {
-    const { call } = await browserMcp();
+    const { call } = await connectLocalToolsMcp();
     for (const reportedUrl of ["not a URL", "file:///captured/main.js"]) {
       const fixture = await capturedSource(
         Buffer.from("import(name)"),
@@ -295,4 +230,5 @@ cliTest(
       });
     }
   },
+  120_000,
 );

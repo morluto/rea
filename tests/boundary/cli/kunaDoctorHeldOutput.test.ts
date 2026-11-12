@@ -125,11 +125,10 @@ process.exit(0);
         providerInspections: expect.arrayContaining([
           expect.objectContaining({
             id: "kuna",
-            // Admission decides availability; the version probe is its own check.
-            available: true,
+            available: false,
             checks: expect.arrayContaining([
               expect.objectContaining({
-                name: "version",
+                name: "installation",
                 ok: false,
                 code: "version_unresolved",
                 details: expect.objectContaining({

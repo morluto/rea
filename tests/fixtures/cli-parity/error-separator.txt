@@ -1,9 +1,0 @@
-$ rea inspect-byte-entropy <workspace>/sample.bin -- --block-size
-exit: 1
---- stdout
-code: PARSE_ERROR
-message: "Unknown flag: --"
-retryable: false
-<end>
---- stderr
-<end>

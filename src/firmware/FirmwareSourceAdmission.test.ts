@@ -1,13 +1,28 @@
 import { createHash } from "node:crypto";
-import { mkdir, readFile, symlink, writeFile } from "node:fs/promises";
+import {
+  mkdir,
+  mkdtemp,
+  readFile,
+  rm,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { expect, it } from "vitest";
-import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
+import { afterEach, expect, it } from "vitest";
 import { firmwareRequestSchema } from "../domain/firmware/firmwareAnalysis.js";
 import { FirmwareFileAccess } from "./FirmwareFiles.js";
 
+const roots: string[] = [];
+afterEach(async () => {
+  await Promise.all(
+    roots.splice(0).map((root) => rm(root, { recursive: true, force: true })),
+  );
+});
+
 const workspace = async () => {
-  const root = await createTestTempDirectory("rea-firmware-source-");
+  const root = await mkdtemp(join(tmpdir(), "rea-firmware-source-"));
+  roots.push(root);
   const staging = join(root, "stage");
   await mkdir(staging);
   return { root, staging };

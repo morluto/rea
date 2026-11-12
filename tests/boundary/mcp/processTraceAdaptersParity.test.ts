@@ -1,15 +1,14 @@
-import { connectFixtureClient } from "../../support/mcp/mcpFixture.js";
-import { unknownTarget } from "../../../src/domain/targetIdentity.js";
 import { ok as resultOk } from "../../../src/domain/result.js";
 import { rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
+import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { INLINE_EVIDENCE_MCP_ENVIRONMENT } from "../../../scripts/lib/mcp-verification-environment.mjs";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { createTestBinarySession } from "../../fixtures/binarySession.js";
-import type { AnalysisClient } from "../../../src/ports/AnalysisProvider.js";
-import { compareProcessCaptureFiles } from "../../support/cli/processComparisonCli.js";
+import type { AnalysisClient } from "../../../src/application/AnalysisProvider.js";
+import { compareProcessEvidenceFiles } from "../../../src/application/process/ProcessCli.js";
 import { PROCESS_PROVIDER } from "../../../src/domain/process/processEvidenceProvider.js";
 import { processTraceCaptureFixture } from "../../../src/domain/process/processCapture.fixture.js";
 import { createEvidence, parseEvidence } from "../../../src/domain/evidence.js";
@@ -23,7 +22,7 @@ const temporaryRoots: string[] = [];
 const { capture, traceSpecification } = processTraceCaptureFixture();
 
 const captureEvidence = (side: "left" | "right") =>
-  createEvidence(unknownTarget("not-observed"), PROCESS_PROVIDER, {
+  createEvidence(undefined, PROCESS_PROVIDER, {
     predicateType: "rea.process-capture",
     operation: "capture_process_scenario",
     parameters: { side },
@@ -50,11 +49,13 @@ const comparisonClient = async (
     { kind: "session", session },
     { environment: { ...process.env, ...INLINE_EVIDENCE_MCP_ENVIRONMENT } },
   );
-  return connectFixtureClient(
-    server,
-    { name: "trace-parity", version: "1" },
-    resources,
-  );
+  const client = new Client({ name: "trace-parity", version: "1" });
+  const [clientTransport, serverTransport] =
+    InMemoryTransport.createLinkedPair();
+  resources.push(client, server);
+  await server.connect(serverTransport);
+  await client.connect(clientTransport);
+  return client;
 };
 
 afterEach(async () => {
@@ -81,7 +82,7 @@ describe("declared trace adapter parity", () => {
       writeFile(specificationPath, JSON.stringify(traceSpecification)),
     ]);
     const cliEvidence = parseEvidence(
-      await compareProcessCaptureFiles(leftPath, rightPath, specificationPath),
+      await compareProcessEvidenceFiles(leftPath, rightPath, specificationPath),
     );
     const client = await comparisonClient(left, right);
     const response = await client.callTool({
@@ -133,7 +134,7 @@ describe("declared trace adapter parity", () => {
     ]);
     const message =
       "19900 event pairs must be explicitly ordered or unordered; first undeclared pair: e0/e1";
-    const cli = await compareProcessCaptureFiles(
+    const cli = await compareProcessEvidenceFiles(
       leftPath,
       rightPath,
       specificationPath,
@@ -141,7 +142,7 @@ describe("declared trace adapter parity", () => {
     expect(cli).toMatchObject({
       category: "invalid_input",
       details: {
-        issues: [{ path: ["traceSpec", "language"], message }],
+        issues: [{ path: ["trace_spec", "language"], message }],
       },
     });
     const client = await comparisonClient(left, right);
@@ -190,12 +191,12 @@ describe("declared trace adapter parity", () => {
     ]);
     const message = "finite trace variants must not duplicate a trace";
     expect(
-      await compareProcessCaptureFiles(leftPath, rightPath, specificationPath),
+      await compareProcessEvidenceFiles(leftPath, rightPath, specificationPath),
     ).toMatchObject({
       category: "invalid_input",
       details: {
         issues: [
-          { path: ["traceSpec", "language", "variants", 1, "trace"], message },
+          { path: ["trace_spec", "language", "variants", 1, "trace"], message },
         ],
       },
     });

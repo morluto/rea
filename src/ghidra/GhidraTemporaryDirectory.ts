@@ -1,17 +1,15 @@
-import { systemCodeFromError } from "../kernel/reportedSystemCode.js";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { open, unlink } from "node:fs/promises";
 
-import type { RetainedResourceScope } from "../ports/AnalysisProvider.js";
+import type { RetainedResourceScope } from "../application/AnalysisProvider.js";
+import { ArtifactResourceScope } from "../artifacts/ArtifactResourceScope.js";
 import {
-  ArtifactResourceScope,
   ArtifactFileCleanupFailure,
   artifactFilePrimaryFacts,
   withArtifactFileHandle,
-} from "../resources/index.js";
+} from "../artifacts/ArtifactFileOperation.js";
 import { ghidraSessionRoot } from "./GhidraSessionRoot.js";
-import { errorMessage } from "../kernel/errorMessage.js";
 
 /**
  * Remediation for a host that denies writes under the session temporary root.
@@ -36,27 +34,46 @@ export type GhidraTemporaryDirectoryProbe =
       readonly retainedPath?: string;
     };
 
-const writeProbe = async (
-  path: string,
-  resourceOwner: RetainedResourceScope,
-) => {
-  const resources = new ArtifactResourceScope();
-  try {
-    await withArtifactFileHandle(
-      path,
-      await open(path, "wx", 0o600),
-      resources,
-      undefined,
-      (handle) => handle.writeFile("rea doctor probe\n"),
-    );
-  } finally {
-    if (resources.hasPending)
-      resourceOwner.retain(
-        { close: () => resources.close(), cleanupResources: [path] },
+/** Filesystem seam so classification is testable without a restricted host. */
+export interface GhidraTemporaryDirectoryHost {
+  readonly sessionRoot: () => string;
+  readonly writeProbe: (
+    path: string,
+    resourceOwner: RetainedResourceScope,
+  ) => Promise<void>;
+  readonly removeProbe: (path: string) => Promise<void>;
+}
+
+const systemHost: GhidraTemporaryDirectoryHost = {
+  sessionRoot: () => ghidraSessionRoot(),
+  writeProbe: async (path, resourceOwner) => {
+    const resources = new ArtifactResourceScope();
+    try {
+      await withArtifactFileHandle(
         path,
+        await open(path, "wx", 0o600),
+        resources,
+        undefined,
+        (handle) => handle.writeFile("rea doctor probe\n"),
       );
-  }
+    } finally {
+      if (resources.hasPending)
+        resourceOwner.retain(
+          { close: () => resources.close(), cleanupResources: [path] },
+          path,
+        );
+    }
+  },
+  removeProbe: unlink,
 };
+
+const errorCode = (cause: unknown): string | undefined =>
+  cause instanceof Error && "code" in cause && typeof cause.code === "string"
+    ? cause.code
+    : undefined;
+
+const errorMessage = (cause: unknown): string =>
+  cause instanceof Error ? cause.message : String(cause);
 
 /**
  * Create and delete one file under the Ghidra session root from the REA
@@ -67,17 +84,19 @@ const writeProbe = async (
  */
 export const probeGhidraTemporaryDirectory = async (
   resourceOwner: RetainedResourceScope,
+  overrides: Partial<GhidraTemporaryDirectoryHost> = {},
 ): Promise<GhidraTemporaryDirectoryProbe> => {
-  const directory = ghidraSessionRoot();
+  const host = { ...systemHost, ...overrides };
+  const directory = host.sessionRoot();
   const path = join(directory, `rea-doctor-probe-${randomUUID()}`);
   const remove = () =>
-    unlink(path).catch((cause: unknown) => {
-      if (systemCodeFromError(cause) !== "ENOENT") throw cause;
+    host.removeProbe(path).catch((cause: unknown) => {
+      if (errorCode(cause) !== "ENOENT") throw cause;
     });
   const retain = () =>
     resourceOwner.retain({ close: remove, cleanupResources: [path] }, path);
   try {
-    await writeProbe(path, resourceOwner);
+    await host.writeProbe(path, resourceOwner);
   } catch (cause: unknown) {
     const cleanupOnly =
       cause instanceof ArtifactFileCleanupFailure &&
@@ -96,23 +115,47 @@ export const probeGhidraTemporaryDirectory = async (
       ok: false,
       directory,
       stage,
-      code: systemCodeFromError(primary),
+      code: errorCode(primary),
       message: errorMessage(primary),
       ...(removed ? {} : { retainedPath: path }),
     };
   }
   try {
-    await unlink(path);
+    await host.removeProbe(path);
   } catch (cause: unknown) {
     retain();
     return {
       ok: false,
       directory,
       stage: "cleanup",
-      code: systemCodeFromError(cause),
+      code: errorCode(cause),
       message: errorMessage(cause),
       retainedPath: path,
     };
   }
   return { ok: true, directory };
+};
+
+/** A denied `java_home.save` write reported in Ghidra launcher output. */
+export interface GhidraJavaHomeSaveDenial {
+  readonly path: string;
+}
+
+const JAVA_HOME_SAVE_DENIED =
+  /FileNotFoundException:\s*(.*?java_home\.save)\s*\(Access is denied\)/iu;
+
+/**
+ * Recognize the JVM's access-denied refusal to open `java_home.save` (Win32
+ * error 5). Only a line naming that file and the denial counts; other output,
+ * including other denied paths, is not classified.
+ */
+export const ghidraJavaHomeSaveDenial = (
+  text: readonly string[],
+): GhidraJavaHomeSaveDenial | undefined => {
+  for (const block of text)
+    for (const line of block.split(/\r?\n/u)) {
+      const path = JAVA_HOME_SAVE_DENIED.exec(line)?.[1]?.trim();
+      if (path !== undefined && path !== "") return { path };
+    }
+  return undefined;
 };

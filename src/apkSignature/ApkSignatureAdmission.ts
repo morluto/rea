@@ -1,7 +1,6 @@
 import {
+  AnalysisCancelledError,
   AnalysisResourceConstraintError,
-  cancelledBy,
-  carriedReason,
 } from "../domain/analysisErrorCore.js";
 import { APK_SIGNATURE_LIMITS } from "./ApkSignatureRelease.js";
 
@@ -14,7 +13,10 @@ class ApkSignatureAdmission {
   readonly #waiting: (() => void)[] = [];
 
   acquire(signal?: AbortSignal): Promise<Release> {
-    if (signal?.aborted) return Promise.reject(cancelledBy(OPERATION, signal));
+    if (signal?.aborted)
+      return Promise.reject(
+        new AnalysisCancelledError(OPERATION, { cause: signal.reason }),
+      );
     if (!this.#active) {
       this.#active = true;
       return Promise.resolve(this.#release());
@@ -29,7 +31,6 @@ class ApkSignatureAdmission {
             max_active_scans: 1,
             max_waiting_scans: APK_SIGNATURE_LIMITS.waitingScans,
           },
-          { measuredExhaustion: true },
         ),
       );
     return new Promise((resolve, reject) => {
@@ -40,7 +41,9 @@ class ApkSignatureAdmission {
       const onAbort = () => {
         const index = this.#waiting.indexOf(grant);
         if (index !== -1) this.#waiting.splice(index, 1);
-        reject(cancelledBy(OPERATION, carriedReason(signal?.reason)));
+        reject(
+          new AnalysisCancelledError(OPERATION, { cause: signal?.reason }),
+        );
       };
       signal?.addEventListener("abort", onAbort, { once: true });
       this.#waiting.push(grant);

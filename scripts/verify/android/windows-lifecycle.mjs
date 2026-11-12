@@ -1,23 +1,21 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { readdir, realpath, symlink, unlink } from "node:fs/promises";
+import {
+  mkdtemp,
+  readdir,
+  realpath,
+  rmdir,
+  symlink,
+  unlink,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { resolveJadxConfigurationInputs } from "../../../dist/android/JadxConfiguration.js";
-import { HOST_PLATFORM } from "../../../dist/platform/HostPlatform.js";
 import { validateVerifierJadxConfiguration } from "../../lib/jadx-configuration-inspection.mjs";
 import { verifyWindowsGuardianIsolation } from "./windows-guardian-isolation.mjs";
-import {
-  VerifierFixture,
-  withVerifierFixture,
-} from "../../lib/verifier-fixture.mjs";
-import {
-  completeEvidenceCliArguments,
-  completeEvidenceClient,
-} from "../../lib/complete-evidence.mjs";
 
 /** Verify real Windows cancellation, disconnect and abrupt CLI owner exit. */
 export async function verifyWindowsAndroidLifecycle(options) {
@@ -44,39 +42,26 @@ async function verifyJavaSelection(environment) {
   const selected = await resolveJadxConfigurationInputs(
     environment,
     "inspect_android_package",
-    HOST_PLATFORM,
   );
   await validateVerifierJadxConfiguration(
     selected,
     environment,
     "inspect_android_package",
   );
-  // A plain directory, as before: the junction below is created in it.
-  const rootFixture = await VerifierFixture.open({
-    prefix: "rea-windows-java-selection-",
-    private: false,
-  });
-  const alias = join(rootFixture.path, "JDK 路径 with spaces");
-  // Unlink the junction before the root is removed, so removal never follows
-  // it into the borrowed JDK.
-  rootFixture.releaseAfter(() =>
-    unlink(alias).catch((cause) => {
-      if (cause.code !== "ENOENT") throw cause;
-    }),
-  );
+  const root = await mkdtemp(join(tmpdir(), "rea-windows-java-selection-"));
+  const alias = join(root, "JDK 路径 with spaces");
   const pathEnvironment = Object.fromEntries(
     Object.entries(environment).filter(
       ([key]) => !["path", "java_home"].includes(key.toLowerCase()),
     ),
   );
-  await withVerifierFixture(rootFixture, async () => {
+  try {
     // The owned junction borrows the selected JDK directory without copying it.
     await symlink(dirname(selected.java), alias, "junction");
     pathEnvironment.Path = `"${alias}"`;
     const onPath = await resolveJadxConfigurationInputs(
       pathEnvironment,
       "inspect_android_package",
-      HOST_PLATFORM,
     );
     await validateVerifierJadxConfiguration(
       onPath,
@@ -87,7 +72,12 @@ async function verifyJavaSelection(environment) {
     console.log(
       "PASS Windows JAVA_HOME and quoted Unicode/space Path selection",
     );
-  });
+  } finally {
+    await unlink(alias).catch((cause) => {
+      if (cause.code !== "ENOENT") throw cause;
+    });
+    await rmdir(root);
+  }
 }
 
 async function verifyMcp({ entrypoint, environment, path, repository }, mode) {
@@ -103,12 +93,10 @@ async function verifyMcp({ entrypoint, environment, path, repository }, mode) {
   transport.stderr?.on("data", (chunk) => {
     stderr = (stderr + chunk.toString()).slice(-65536);
   });
-  const client = completeEvidenceClient(
-    new Client({
-      name: `rea-windows-android-${mode}`,
-      version: "1",
-    }),
-  );
+  const client = new Client({
+    name: `rea-windows-android-${mode}`,
+    version: "1",
+  });
   let observer;
   try {
     await client.connect(transport);
@@ -117,10 +105,7 @@ async function verifyMcp({ entrypoint, environment, path, repository }, mode) {
     const controller = new AbortController();
     const pending = client
       .callTool(
-        {
-          name: "inspect_android_package",
-          arguments: { detail: "complete", path },
-        },
+        { name: "inspect_android_package", arguments: { path } },
         { timeout: 150000, signal: controller.signal },
       )
       .then(
@@ -153,10 +138,7 @@ async function verifyMcp({ entrypoint, environment, path, repository }, mode) {
       );
       await client.ping();
       const next = await client.callTool(
-        {
-          name: "inspect_android_package",
-          arguments: { detail: "complete", path },
-        },
+        { name: "inspect_android_package", arguments: { path } },
         { timeout: 150000 },
       );
       assert.notEqual(next.isError, true, JSON.stringify(next));
@@ -182,15 +164,7 @@ async function verifyCliOwnerExit({
   const baseline = new Set(await runtimeRoots());
   const child = spawn(
     process.execPath,
-    [
-      entrypoint,
-      ...(await completeEvidenceCliArguments([
-        "inspect-android-package",
-        path,
-        "--format",
-        "json",
-      ])),
-    ],
+    [entrypoint, "inspect-android-package", path, "--format", "json"],
     { cwd: repository, env: environment, stdio: ["ignore", "pipe", "pipe"] },
   );
   let output = "";

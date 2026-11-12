@@ -34,10 +34,14 @@ const uf2Regions: RegionDecoding<Uf2Image> = {
       },
       bytes: region.bytes,
     })),
-    coverage: {
-      status: image.complete ? "complete" : "unknown",
-      limitations: image.limitations,
-    },
+    ...(image.complete && image.limitations.length === 0
+      ? {}
+      : {
+          coverage: {
+            status: image.complete ? "complete" : "unknown",
+            limitations: image.limitations,
+          },
+        }),
   }),
 };
 

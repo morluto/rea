@@ -1,18 +1,21 @@
 import { expect, it } from "vitest";
-import {
-  controlledCleanup,
-  phaseGate,
-  settledCause,
-} from "../../tests/support/lifecycleHarness.js";
-import { ArtifactResourceScope } from "../resources/ArtifactResourceScope.js";
+import { awaitAcknowledgement } from "../../tests/fixtures/lifecycleAcknowledgement.js";
+import { ArtifactResourceScope } from "../artifacts/ArtifactResourceScope.js";
 import { RegularFileCleanupFailure } from "../filesystem/OwnedRegularFile.js";
-import { RetainedRegularFileCleanupFailure } from "../process/RegularFileRead.js";
+import { RetainedRegularFileCleanupFailure } from "./RegularFileRead.js";
 import { MANAGED_SKILL_FILES } from "./SetupSkill.js";
 import {
   readGuidanceSectionWithReader,
   searchGuidanceWithReader,
 } from "./GuidanceAccess.js";
 
+const gate = () => {
+  let release = () => {};
+  const promise = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  return { promise, release };
+};
 const content = (path: string) =>
   path === MANAGED_SKILL_FILES[0] ? "# needle\nInstructions\n" : "# Other\n";
 
@@ -21,12 +24,16 @@ it.each(["search", "read"] as const)(
   async (action) => {
     const resources = new ArtifactResourceScope();
 
-    const secondRead = phaseGate();
+    const reached = gate();
+    const resume = gate();
     const paths: string[] = [];
     const reader = (path: string, admitted = resources) =>
       admitted.run(async () => {
         paths.push(path);
-        if (path === MANAGED_SKILL_FILES[1]) await secondRead.hold();
+        if (path === MANAGED_SKILL_FILES[1]) {
+          reached.release();
+          await resume.promise;
+        }
         return content(path);
       });
     const launched: Promise<unknown>[] = [];
@@ -47,7 +54,11 @@ it.each(["search", "read"] as const)(
               resources,
             );
       launched.push(operation);
-      await secondRead.reached(operation, "second guidance read");
+      await awaitAcknowledgement(
+        reached.promise,
+        operation,
+        "second guidance read",
+      );
       let closed = false;
       const closing = resources.close().then(() => {
         closed = true;
@@ -55,7 +66,7 @@ it.each(["search", "read"] as const)(
       launched.push(closing);
       await Promise.resolve();
       expect(closed).toBe(false);
-      secondRead.release();
+      resume.release();
       expect(await operation).toMatchObject({
         ok: true,
         value: { status: action === "search" ? "matches" : "section" },
@@ -65,7 +76,7 @@ it.each(["search", "read"] as const)(
       expect(closed).toBe(true);
       expect(resources.hasPending).toBe(false);
     } finally {
-      secondRead.release();
+      resume.release();
       await Promise.allSettled(launched);
       await resources.close();
     }
@@ -74,16 +85,18 @@ it.each(["search", "read"] as const)(
 
 it("retains a failed child while another admitted request reaches later reads", async () => {
   const resources = new ArtifactResourceScope();
-  const overlappingRead = phaseGate();
-  const descriptor = controlledCleanup({
-    refused: true,
-    failure: new Error("close denied"),
-  });
+  const reached = gate();
+  const resume = gate();
   const paths: string[] = [];
+  let blocked = true;
   const failure = new RetainedRegularFileCleanupFailure(
     new RegularFileCleanupFailure({
       path: "owned guidance descriptor",
-      owner: { close: () => descriptor.close() } as never,
+      owner: {
+        close: async () => {
+          if (blocked) throw new Error("close denied");
+        },
+      } as never,
       outcome: { kind: "failed", cause: new Error("read failed") },
       cleanupCause: new Error("close denied"),
     }),
@@ -95,13 +108,20 @@ it("retains a failed child while another admitted request reaches later reads", 
       (path, child) =>
         child.run(async () => {
           paths.push(path);
-          if (path === MANAGED_SKILL_FILES[1]) await overlappingRead.hold();
+          if (path === MANAGED_SKILL_FILES[1]) {
+            reached.release();
+            await resume.promise;
+          }
           return content(path);
         }),
       resources,
     );
     launched.push(active);
-    await overlappingRead.reached(active, "overlapping guidance read");
+    await awaitAcknowledgement(
+      reached.promise,
+      active,
+      "overlapping guidance read",
+    );
     const failing = searchGuidanceWithReader(
       { query: "needle" },
       async (_path, child) => {
@@ -117,9 +137,12 @@ it("retains a failed child while another admitted request reaches later reads", 
       "owned guidance descriptor",
     ]);
     expect(failed.error.cleanupIncomplete).toBe(true);
-    const closing = settledCause(resources.close());
+    const closing = resources.close().then(
+      () => undefined,
+      (cause: unknown) => cause,
+    );
     launched.push(closing);
-    overlappingRead.release();
+    resume.release();
     expect(await active).toMatchObject({
       ok: true,
       value: { status: "matches" },
@@ -130,13 +153,13 @@ it("retains a failed child while another admitted request reaches later reads", 
     });
     expect(resources.hasPending).toBe(true);
     expect(failed.error.cleanupIncomplete).toBe(true);
-    descriptor.allow();
+    blocked = false;
     await resources.close();
     expect(resources.hasPending).toBe(false);
     expect(failed.error.cleanupIncomplete).toBe(false);
   } finally {
-    overlappingRead.release();
-    descriptor.allow();
+    resume.release();
+    blocked = false;
     await Promise.allSettled(launched);
     await resources.close();
   }

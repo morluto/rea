@@ -42,14 +42,10 @@ export const readBoundedFileBytes = async (
   )
     throw new RangeError("Expected file size must fit the byte limit");
   assertActive();
-  const readChunks = async (
-    chunks: Buffer[],
-    initialTotal: number,
-  ): Promise<Buffer | undefined> => {
-    const buffer = Buffer.allocUnsafe(
-      Math.min(64 * 1_024, maxBytes - initialTotal + 1),
-    );
-    let total = initialTotal;
+  if (expectedSize === undefined) {
+    const chunks: Buffer[] = [];
+    const buffer = Buffer.allocUnsafe(Math.min(64 * 1_024, maxBytes + 1));
+    let total = 0;
     for (;;) {
       assertActive();
       const { bytesRead } = await read(
@@ -63,19 +59,17 @@ export const readBoundedFileBytes = async (
       if (total > maxBytes) return undefined;
       chunks.push(Buffer.from(buffer.subarray(0, bytesRead)));
     }
-  };
-  if (expectedSize === undefined) return readChunks([], 0);
-  // Allocate one extra probe byte so an unchanged file is read in a single
-  // buffer without Buffer.concat while still proving EOF (or detecting growth).
-  const buffer = Buffer.allocUnsafe(expectedSize + 1);
+  }
+  const buffer = Buffer.allocUnsafe(expectedSize);
+  if (expectedSize === 0) return buffer;
   let total = 0;
   for (;;) {
     assertActive();
-    const { bytesRead } = await read(buffer, total, buffer.length - total);
+    const { bytesRead } = await read(buffer, total, expectedSize - total);
     assertActive();
     if (bytesRead === 0) return buffer.subarray(0, total);
     total += bytesRead;
     if (total > maxBytes) return undefined;
-    if (total === buffer.length) return readChunks([buffer], total);
+    if (total === expectedSize) return buffer;
   }
 };

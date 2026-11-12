@@ -1,5 +1,3 @@
-import { OwnerCancellation } from "../domain/analysisErrorCore.js";
-import { HOST_PLATFORM } from "../platform/HostPlatform.js";
 import {
   assertProcessOwnershipInspectionActive,
   ProcessOwnershipInspectionCancelled,
@@ -8,7 +6,7 @@ import {
 } from "./ProcessInspectionCancellation.js";
 import { ProcessAdmissionError } from "./ProcessAdmissionError.js";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
-import { rmSync, writeSync } from "node:fs";
+import { rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -19,17 +17,15 @@ import {
   providerStartupTimeoutSchema,
 } from "../config/providerStartupTimeout.js";
 import { MAX_NODE_TIMER_DELAY_MS } from "../domain/analysisResourceLimits.js";
-import type { AnalysisControlLimit } from "../domain/analysisSettings.js";
 import { err, ok, type Result } from "../domain/result.js";
 import { ProviderCleanupError } from "../domain/providerCleanupError.js";
-import { AnalysisCleanupRelease } from "../domain/analysisCleanupRelease.js";
 import type {
   AnalysisCapturedOutput,
   AnalysisError,
 } from "../domain/analysisErrorBase.js";
-import { analysisErrorWithCleanupDependencies } from "../domain/analysisErrorCleanup.js";
+import { analysisErrorWithCleanupFailure } from "../domain/analysisErrorCleanup.js";
 import { safeParseJson } from "../domain/safeJson.js";
-import { utf8HeadExcerpt } from "../domain/utf8HeadExcerpt.js";
+import { boundedUtf8Text } from "./boundedUtf8Text.js";
 import { createDarwinHelperCache } from "./DarwinHelperCache.js";
 import { snapshotEnvironment } from "./snapshotEnvironment.js";
 import {
@@ -42,31 +38,6 @@ import type {
   ProcessRunTokenObservation,
   ProcessTableEntry,
 } from "./ProcessOwnership.js";
-import { errorMessage } from "../kernel/errorMessage.js";
-
-/**
- * Remove a per-run helper root while the process exits. Nothing can repair or
- * report this failure to a caller, and Node turns an exception raised from an
- * exit listener into an uncaught error that changes the exit status, so the
- * remaining root is named once on stderr instead.
- */
-const removeHelperRootAtExit = (path: string): void => {
-  try {
-    rmSync(path, { recursive: true, force: true });
-  } catch (cause: unknown) {
-    // Node cannot drain a queued stderr chunk from an exit listener, so the
-    // last report names the retained root with a synchronous write. A closed
-    // or full descriptor leaves nothing else this process can do.
-    try {
-      writeSync(
-        2,
-        `REA could not remove the Darwin ownership helper root ${path} at exit: ${errorMessage(cause)}\n`,
-      );
-    } catch {
-      // Exit is not the place to report a failed report.
-    }
-  }
-};
 
 const responseSchema = z.strictObject({
   results: z.array(
@@ -212,40 +183,6 @@ export class DarwinProcessOwnershipInspectionError extends Error {
   readonly cleanupFailure: AnalysisError | undefined;
   readonly cancellation: { readonly reason: unknown } | undefined;
 
-  /** Whether helper preparation failed because its compiler hit its deadline. */
-  get compilerTimedOut(): boolean {
-    return this.compilerOutcome?.outcome === "timed_out";
-  }
-
-  /** The compiler deadline and its recovery, when it is known. */
-  get compileTimeout():
-    | {
-        readonly timeoutMs: number;
-        readonly userMessage: string;
-        readonly remediationAction: string;
-        readonly limit: AnalysisControlLimit;
-      }
-    | undefined {
-    const outcome = this.compilerOutcome;
-    if (outcome?.outcome !== "timed_out" || outcome.timeoutMs === undefined)
-      return undefined;
-    return {
-      timeoutMs: outcome.timeoutMs,
-      userMessage: `The macOS process ownership helper compiler reached its REA_SWIFTC_COMPILE_TIMEOUT_MS deadline of ${String(outcome.timeoutMs)} ms.`,
-      remediationAction: swiftcCompileTimeoutRecovery(outcome.timeoutMs),
-      limit: {
-        control_kind: "environment",
-        environment: "REA_SWIFTC_COMPILE_TIMEOUT_MS",
-        effective_value: outcome.timeoutMs,
-        unit: "ms",
-        minimum: 1,
-        maximum: MAX_NODE_TIMER_DELAY_MS,
-        default_value: DEFAULT_SWIFTC_COMPILE_TIMEOUT_MS,
-        applies_at: "next_startup",
-      },
-    };
-  }
-
   /** Preserve the physical preparation failure while following the exact cleanup owner. */
   withCleanupFailure(
     cleanup: AnalysisError,
@@ -254,7 +191,10 @@ export class DarwinProcessOwnershipInspectionError extends Error {
     const combined =
       this.cleanupFailure === undefined || this.cleanupFailure === cleanup
         ? cleanup
-        : analysisErrorWithCleanupDependencies(this.cleanupFailure, cleanup);
+        : analysisErrorWithCleanupFailure(
+            this.cleanupFailure,
+            cleanup,
+          ).bindCleanupDependencies([this.cleanupFailure, cleanup]);
     return new DarwinProcessOwnershipInspectionError(this.message, {
       ...(Object.hasOwn(this, "cause") ? { cause: this.cause } : {}),
       ...(this.compilerOutcome === undefined
@@ -303,8 +243,8 @@ const compilerFailureFacts = (
   | undefined => {
   const failure = execFileOutputFailure(cause);
   if (failure === undefined) return undefined;
-  const stderr = utf8HeadExcerpt(failure.stderr, MAX_COMPILER_OUTPUT_BYTES);
-  const stdout = utf8HeadExcerpt(failure.stdout, MAX_COMPILER_OUTPUT_BYTES);
+  const stderr = boundedUtf8Text(failure.stderr, MAX_COMPILER_OUTPUT_BYTES);
+  const stdout = boundedUtf8Text(failure.stdout, MAX_COMPILER_OUTPUT_BYTES);
   const outcome =
     failure.code === "ETIMEDOUT"
       ? "timed_out"
@@ -373,7 +313,7 @@ const compilerInspectionError = (
     code === "ENOENT"
       ? `macOS process ownership inspection requires the Apple Swift compiler via ${launcher}`
       : `macOS process ownership helper compilation failed via ${launcher}`;
-  const stderr = utf8HeadExcerpt(outcome?.stderr ?? "", STDERR_EXCERPT_LIMIT);
+  const stderr = boundedUtf8Text(outcome?.stderr ?? "", STDERR_EXCERPT_LIMIT);
   const diagnostics = stderr.text.trim();
   const truncated =
     stderr.truncated ||
@@ -387,7 +327,7 @@ const compilerInspectionError = (
   const suffix = diagnostics
     ? `: ${diagnostics}${truncationNote}`
     : outcome === undefined
-      ? `: ${errorMessage(cause)}`
+      ? `: ${cause instanceof Error ? cause.message : String(cause)}`
       : ": no compiler diagnostics were captured";
   return new DarwinProcessOwnershipInspectionError(
     `${prefix} (${description})${suffix}`,
@@ -406,10 +346,8 @@ const compilerInspectionError = (
 /** One allocated helper root, including its shared finalization and live cleanup status. */
 interface ProcessReaderRoot {
   readonly path: string;
-  close(): Promise<void>;
   cleanupPromise?: Promise<void> | undefined;
-  /** Reported by every removal failure until a retry removes the root. */
-  cleanupRelease?: AnalysisCleanupRelease | undefined;
+  cleanupAnchor?: ProviderCleanupError | undefined;
 }
 
 interface ProcessReaderCompilation {
@@ -501,10 +439,7 @@ export const createDarwinProcessRunTokenReader = (
     kind: "xcrun",
     executable: "/usr/bin/xcrun",
   };
-  const environment = snapshotEnvironment(
-    options.environment ?? process.env,
-    HOST_PLATFORM.platform,
-  );
+  const environment = snapshotEnvironment(options.environment ?? process.env);
   const compilerTimeoutMs = resolveSwiftcCompileTimeoutMs({
     ...options,
     environment,
@@ -532,9 +467,10 @@ export const createDarwinProcessRunTokenReader = (
   const activeCommands = new Set<Promise<string>>();
 
   const cleanupAtExit = () => {
-    if (root !== undefined) removeHelperRootAtExit(root.path);
+    if (root !== undefined) rmSync(root.path, { recursive: true, force: true });
   };
-  const cleanupRoot = (target: ProcessReaderRoot): Promise<void> => {
+  const cleanupRoot = (target = root): Promise<void> => {
+    if (target === undefined) return Promise.resolve();
     target.cleanupPromise ??= Promise.resolve()
       .then(async () => {
         try {
@@ -549,12 +485,13 @@ export const createDarwinProcessRunTokenReader = (
             },
             { cause, operation: "prepare_owned_process" },
           );
-          throw (target.cleanupRelease ??= new AnalysisCleanupRelease()).bind(
-            failure,
-          );
+          if (target.cleanupAnchor === undefined)
+            target.cleanupAnchor = failure;
+          else failure.bindCleanupDependencies([target.cleanupAnchor]);
+          throw failure;
         }
-        target.cleanupRelease?.confirm();
-        target.cleanupRelease = undefined;
+        target.cleanupAnchor?.resolveCleanup();
+        target.cleanupAnchor = undefined;
         if (root !== target) return;
         root = undefined;
         executable = undefined;
@@ -566,33 +503,6 @@ export const createDarwinProcessRunTokenReader = (
         throw cause;
       });
     return target.cleanupPromise;
-  };
-  const cleanupFailedCompilationRoot = async (
-    target: ProcessReaderRoot,
-    primaryFailure?: ProcessReaderCompilation["primaryFailure"],
-  ): Promise<void> => {
-    try {
-      await target.close();
-    } catch (cleanup: unknown) {
-      if (!(cleanup instanceof ProviderCleanupError)) throw cleanup;
-      const cause =
-        primaryFailure === undefined ? cleanup : primaryFailure.cause;
-      const primary =
-        cause instanceof DarwinProcessOwnershipInspectionError
-          ? cause
-          : new DarwinProcessOwnershipInspectionError(
-              primaryFailure === undefined
-                ? "Darwin process ownership helper root cleanup retry failed"
-                : "Darwin process ownership helper preparation failed",
-              {
-                cause,
-                ...(cause instanceof ProcessOwnershipInspectionCancelled
-                  ? { cancellation: { reason: cause.reason } }
-                  : {}),
-              },
-            );
-      throw primary.withCleanupFailure(cleanup, target);
-    }
   };
   const runCompilation = async (
     operation: ProcessReaderCompilation,
@@ -619,12 +529,10 @@ export const createDarwinProcessRunTokenReader = (
         executable = cached.executable;
         return cached.executable;
       }
-      const allocatedRoot: ProcessReaderRoot = {
+      operationRoot = {
         path: await mkdtemp(join(tmpdir(), "rea-process-token-")),
-        close: () => cleanupRoot(allocatedRoot),
       };
-      operationRoot = allocatedRoot;
-      root = allocatedRoot;
+      root = operationRoot;
       process.once("exit", cleanupAtExit);
       exitCleanupInstalled = true;
       if (signal.aborted || closed)
@@ -683,10 +591,26 @@ export const createDarwinProcessRunTokenReader = (
         // The extra pipe keeps settlement pending for Swift frontend writers
         // that inherit it after the driver and its standard streams close.
         // It cannot establish completion of a child that did not inherit it.
-        await cleanupFailedCompilationRoot(
-          operationRoot,
-          operation.primaryFailure,
-        );
+        try {
+          await cleanupRoot(operationRoot);
+        } catch (cleanup: unknown) {
+          if (!(cleanup instanceof ProviderCleanupError)) throw cleanup;
+          const primary =
+            cause instanceof DarwinProcessOwnershipInspectionError
+              ? cause
+              : new DarwinProcessOwnershipInspectionError(
+                  "Darwin process ownership helper preparation failed",
+                  {
+                    cause,
+                    ...(cause instanceof ProcessOwnershipInspectionCancelled
+                      ? { cancellation: { reason: cause.reason } }
+                      : {}),
+                  },
+                );
+          throw primary.withCleanupFailure(cleanup, {
+            close: () => cleanupRoot(operationRoot),
+          });
+        }
       }
       throw cause;
     }
@@ -719,7 +643,7 @@ export const createDarwinProcessRunTokenReader = (
       assertProcessOwnershipInspectionActive(signal);
       if (executable !== undefined) return executable;
       if (compilation === undefined && root !== undefined) {
-        await cleanupFailedCompilationRoot(root);
+        await cleanupRoot();
         continue;
       }
       let operation = compilation;
@@ -750,7 +674,7 @@ export const createDarwinProcessRunTokenReader = (
         !operation.aborting
       ) {
         operation.aborting = true;
-        operation.controller.abort(OwnerCancellation.noLongerNeeded);
+        operation.controller.abort();
         const finalized = await operation.promise;
         if (
           waited.kind === "cancelled" &&
@@ -926,14 +850,14 @@ export const createDarwinProcessRunTokenReader = (
       const operation = compilation;
       if (operation !== undefined && !operation.settled) {
         operation.aborting = true;
-        operation.controller.abort(OwnerCancellation.ownerClosed);
+        operation.controller.abort();
         await operation.promise;
       }
       await Promise.allSettled(activeCommands);
       // Each owner keeps its own failed cleanup for the next close attempt;
       // a failure of both stays incomplete until both owners recover.
       const [rootCleanup, cacheCleanup] = await Promise.allSettled([
-        root?.close(),
+        cleanupRoot(),
         helperCache?.close(),
       ]);
       if (
@@ -942,10 +866,10 @@ export const createDarwinProcessRunTokenReader = (
         rootCleanup.reason instanceof ProviderCleanupError &&
         cacheCleanup.reason instanceof ProviderCleanupError
       )
-        throw analysisErrorWithCleanupDependencies(
+        throw analysisErrorWithCleanupFailure(
           rootCleanup.reason,
           cacheCleanup.reason,
-        );
+        ).bindCleanupDependencies([rootCleanup.reason, cacheCleanup.reason]);
       if (rootCleanup.status === "rejected") throw rootCleanup.reason;
       if (cacheCleanup.status === "rejected") throw cacheCleanup.reason;
     })().catch((cause: unknown) => {

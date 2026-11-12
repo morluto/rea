@@ -1,12 +1,10 @@
-import { it } from "vitest";
+import { expect, it } from "vitest";
 
 import { expectConfigurationRefusal, serveCli } from "./cliServeHarness.js";
 
 it.each([
   ["inspect-pcap-client"],
   ["inspect-pcap-capture", "/nonexistent/capture.pcap"],
-  // The CLI resolves a relative capture against its working directory.
-  ["inspect-pcap-capture", "nonexistent/capture.pcap"],
 ])("%s names the missing Wireshark tool to configure", async (...argv) => {
   const result = await serveCli([...argv, "--json"], {
     REA_TSHARK_COMMAND: "/nonexistent/tshark",

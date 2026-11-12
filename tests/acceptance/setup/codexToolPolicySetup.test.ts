@@ -83,7 +83,6 @@ cliTest(
     const configured = await readFile(config, "utf8");
     expect(configured).toContain("# retained root comment");
     expect(configured).toContain("# caller approval");
-    expect(configured).not.toContain("startup_timeout_sec");
     expect(
       parseToml(configured, { integersAsBigInt: "asNeeded" }),
     ).toMatchObject({
@@ -92,7 +91,7 @@ cliTest(
         other: { command: "other" },
         rea: {
           ...codexToolPolicy,
-          startup_timeout_ms: 75500,
+          startup_timeout_sec: 19,
           tool_timeout_sec: 999,
           env: {
             CALLER_SETTING: "kept exactly",

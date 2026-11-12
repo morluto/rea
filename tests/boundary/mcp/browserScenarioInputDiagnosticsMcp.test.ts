@@ -2,25 +2,17 @@ import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { Ajv2020 } from "ajv/dist/2020.js";
 import { join, resolve } from "node:path";
-import { afterAll, expect } from "vitest";
+import { expect } from "vitest";
 import { z } from "zod";
 
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import {
-  expectAdapterErrorParity,
-  parseMcpToolError,
-} from "../../fixtures/mcpToolError.js";
-import { cliTest } from "../../support/cli/cliFixture.js";
-import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
-
-// Compile SDK output validators for the tools a test calls, not the whole catalog.
-const schemaValidation = createMcpSchemaValidation();
-afterAll(() => schemaValidation.clear());
+import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
+import { cliTest, runFileCli } from "../../support/cli/cliFixture.js";
 
 const scenarios = [
   {
     name: "undeclared secret references",
-    canonicalRefinement: true,
+    fullSchemaValid: true,
     issue: {
       path: ["secrets"],
       reason: "invalid_value",
@@ -37,7 +29,7 @@ const scenarios = [
   },
   {
     name: "duplicate action step IDs",
-    canonicalRefinement: true,
+    fullSchemaValid: true,
     issue: {
       path: ["actions"],
       reason: "invalid_value",
@@ -50,7 +42,7 @@ const scenarios = [
   },
   {
     name: "overflowing wait duration",
-    canonicalRefinement: false,
+    fullSchemaValid: false,
     issue: {
       path: ["actions", 0, "duration_ms"],
       reason: "out_of_range",
@@ -66,7 +58,7 @@ const scenarios = [
   },
   {
     name: "overflowing action deadline",
-    canonicalRefinement: false,
+    fullSchemaValid: false,
     issue: {
       path: ["actions", 0, "timeout_ms"],
       reason: "out_of_range",
@@ -84,19 +76,17 @@ const scenarios = [
   },
 ] as const;
 
-cliTest(
-  "projects browser scenario input diagnostics over stdio MCP (compact)",
-  async ({ cli }) => {
+cliTest.for(["full", "compact"] as const)(
+  "projects browser scenario input diagnostics over stdio MCP (%s)",
+  { timeout: 60_000 },
+  async (profile, { cli }) => {
     const home = await createTestTempDirectory(
       "rea-browser-scenario-mcp-home-",
     );
-    const client = new Client(
-      {
-        name: "browser-scenario-input-diagnostics",
-        version: "1",
-      },
-      { jsonSchemaValidator: schemaValidation },
-    );
+    const client = new Client({
+      name: "browser-scenario-input-diagnostics",
+      version: "1",
+    });
     const transport = new StdioClientTransport({
       command: process.execPath,
       args: [resolve("scripts/rea.mjs"), "mcp"],
@@ -105,7 +95,7 @@ cliTest(
         PATH: process.env.PATH ?? "",
         HOME: home,
         REA_LOG_LEVEL: "silent",
-        REA_MCP_INPUT_SCHEMA_PROFILE: "compact",
+        REA_MCP_INPUT_SCHEMA_PROFILE: profile,
       },
       stderr: "pipe",
     });
@@ -135,9 +125,9 @@ cliTest(
         expect(
           validate(input),
           `${scenario.name}: ${JSON.stringify(validate.errors)}`,
-        ).toBe(true);
+        ).toBe(scenario.fullSchemaValid || profile === "compact");
 
-        const cliResult = await cli.run({
+        const cliResult = await runFileCli(cli, {
           arguments: [
             "capture-browser-scenario",
             JSON.stringify(input),
@@ -156,7 +146,7 @@ cliTest(
           category: "invalid_input",
           retryable: false,
           remediation: {
-            action: expect.stringContaining("rea capture-browser-scenario"),
+            action: expect.stringContaining("capture_browser_scenario"),
           },
           recovery: {
             kind: "inspect_input_contract",
@@ -174,17 +164,7 @@ cliTest(
         });
         expect(mcpResult.structuredContent).toBeUndefined();
         const mcpError = parseMcpToolError(mcpResult).error;
-        const cliAction = z
-          .object({ remediation: z.object({ action: z.string() }) })
-          .parse(cliDiagnostic).remediation.action;
-        expect(cliAction).not.toContain("capture_browser_scenario");
-        expect(cliAction).not.toContain("tools/list");
-        if (scenario.canonicalRefinement)
-          expectAdapterErrorParity(
-            mcpError,
-            cliDiagnostic,
-            "capture_browser_scenario",
-          );
+        if (scenario.fullSchemaValid) expect(mcpError).toEqual(cliDiagnostic);
         else {
           // The SDK validates the canonical schema before invoking the handler.
           expect(mcpError).toMatchObject({

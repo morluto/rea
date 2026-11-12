@@ -1,16 +1,14 @@
-import type { RequestAnalysisPort } from "../../../src/ports/AnalysisProvider.js";
-import type { PcapRequest } from "../../../src/domain/pcap/pcapAnalysis.js";
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { expect, it, onTestFinished } from "vitest";
 
-import { createAnalysisExecution } from "../../../src/ports/AnalysisProvider.js";
+import type { PcapAnalysisPort } from "../../../src/application/pcap/PcapAnalysisPort.js";
+import { createAnalysisExecution } from "../../../src/application/AnalysisProvider.js";
 import { assertAdvertisedMcpContracts } from "./mcpContractHarness.js";
 import { parseEvidence } from "../../../src/domain/evidence.js";
 import { ok } from "../../../src/domain/result.js";
 import { createServer } from "../../../src/server/createServer.js";
 import { createTestBinarySession } from "../../fixtures/binarySession.js";
 import { parseMcpEvidenceBundle } from "../../fixtures/mcpEvidenceBundle.js";
-import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
 
 const identity = { id: "pcap", name: "Packet capture analysis", version: null };
 
@@ -30,7 +28,7 @@ const clientIdentity = {
 };
 
 it("advertises exact valid pcap schemas and records inline evidence through MCP", async () => {
-  const provider: RequestAnalysisPort<PcapRequest> = {
+  const provider: PcapAnalysisPort = {
     async inspectAvailability() {
       return { status: "available", code: null, reason: null, diagnostics: {} };
     },
@@ -64,7 +62,6 @@ it("advertises exact valid pcap schemas and records inline evidence through MCP"
             dns_queries: [
               {
                 query: "example.com",
-                query_labels_hex: ["6578616d706c65", "636f6d"],
                 response_addresses: ["93.184.216.34"],
                 response_address_count: 1,
               },
@@ -101,10 +98,7 @@ it("advertises exact valid pcap schemas and records inline evidence through MCP"
   const [clientTransport, serverTransport] =
     InMemoryTransport.createLinkedPair();
   await server.connect(serverTransport);
-  const client = new Client(
-    { name: "pcap-boundary", version: "0.0.0" },
-    { jsonSchemaValidator: createMcpSchemaValidation() },
-  );
+  const client = new Client({ name: "pcap-boundary", version: "0.0.0" });
   onTestFinished(() => client.close());
   await client.connect(clientTransport);
 

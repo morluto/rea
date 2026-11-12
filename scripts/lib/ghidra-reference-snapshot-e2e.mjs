@@ -12,9 +12,15 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import { parseBinaryTarget } from "../../dist/application/BinaryTargetResolver.js";
 import { createAnalysisProfile } from "../../dist/domain/analysisProfile.js";
-import { serializeAnalysisSnapshot } from "../../dist/domain/analysisSnapshot.js";
-import { createLegacyGhidraSnapshot } from "./ghidra-legacy-snapshot-e2e.mjs";
-import { completeEvidenceCliArguments } from "./complete-evidence.mjs";
+import {
+  createAnalysisSnapshotEntry,
+  parseAnalysisSnapshot,
+  serializeAnalysisSnapshot,
+  snapshotBinding,
+  snapshotTarget,
+} from "../../dist/domain/analysisSnapshot.js";
+import { createEvidence } from "../../dist/domain/evidence.js";
+import { createEvidenceBundle } from "../../dist/domain/evidenceBundle.js";
 
 /** Reject a valid older snapshot whose instruction-only collector omitted a real edge. */
 export async function verifyLegacyGhidraReferenceSnapshot(
@@ -33,17 +39,17 @@ export async function verifyLegacyGhidraReferenceSnapshot(
       record.parameters.procedure === procedure,
   );
   assert.ok(observed);
-  // A snapshot from an earlier bridge: same profile, another producer digest.
-  const { producer } = observed.analysis_profile.parameters;
-  assert.match(
-    producer?.sources_sha256 ?? "",
-    /^[0-9a-f]{64}$/u,
-    "The producer identity must participate in snapshot identity",
+  const { function_references: coverage, ...legacyParameters } =
+    observed.analysis_profile.parameters;
+  assert.equal(
+    typeof coverage,
+    "string",
+    "Reference semantics must participate in snapshot identity",
   );
-  const legacyProfile = createAnalysisProfile(observed.provider, {
-    ...observed.analysis_profile.parameters,
-    producer: { ...producer, sources_sha256: "0".repeat(64) },
-  });
+  const legacyProfile = createAnalysisProfile(
+    observed.provider,
+    legacyParameters,
+  );
   assert.notEqual(legacyProfile.digest, observed.analysis_profile.digest);
   const parsed = await parseBinaryTarget(target.path, {
     cwd: process.cwd(),
@@ -63,11 +69,39 @@ export async function verifyLegacyGhidraReferenceSnapshot(
     result.incoming_references.length,
     observed.normalized_result.incoming_references.length - 1,
   );
-  const snapshot = createLegacyGhidraSnapshot({
-    nativeTarget,
-    observed,
+  const evidence = createEvidence(nativeTarget, observed.provider, {
+    operation: observed.operation,
+    parameters: observed.parameters,
     result,
-    legacyProfile,
+    rawResult: result,
+    analysisProfile: legacyProfile,
+    limitations: observed.limitations,
+    locations: observed.locations,
+  });
+  const binding = snapshotBinding(legacyProfile);
+  const identity = snapshotTarget(nativeTarget);
+  const snapshot = parseAnalysisSnapshot({
+    target: identity,
+    binding,
+    entries: [
+      createAnalysisSnapshotEntry({
+        target: identity,
+        binding,
+        operation: observed.operation,
+        parameters: observed.parameters,
+        execution: {
+          result,
+          rawResult: result,
+          provider: observed.provider,
+          analysisProfile: legacyProfile,
+          limitations: observed.limitations,
+          locations: observed.locations,
+          subject: nativeTarget,
+        },
+      }),
+    ],
+    workflow_entries: [],
+    evidence_bundle: createEvidenceBundle([evidence]),
   });
   assert.equal(
     snapshot.entries.length,
@@ -125,16 +159,14 @@ export async function verifyLegacyGhidraReferenceSnapshot(
         process.execPath,
         [
           entrypoint,
-          ...(await completeEvidenceCliArguments([
-            "function",
-            target.path,
-            procedure,
-            "--provider",
-            "ghidra",
-            "--snapshot",
-            path,
-            "--json",
-          ])),
+          "function",
+          target.path,
+          procedure,
+          "--provider",
+          "ghidra",
+          "--snapshot",
+          path,
+          "--json",
         ],
         { env, timeout: 240000, maxBuffer: 72 * 1024 * 1024 },
       ),

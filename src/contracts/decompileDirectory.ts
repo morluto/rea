@@ -62,11 +62,6 @@ const failureFields = {
   address: z.string().min(1),
   code: z.string().min(1),
   message: z.string().min(1),
-  pseudocode_absence: pseudocodeAbsenceSchema
-    .exactOptional()
-    .describe(
-      "The provider's reported reason for null pseudocode; omitted after the name to fit the inline text budget, and always kept in the index.",
-    ),
 };
 
 const failureSchema = z.union([
@@ -220,9 +215,7 @@ export const decompileDirectoryManifestSchema = z
       ),
     limitations: z
       .array(z.string())
-      .describe(
-        "Limits of this export directory. The body-coverage caveat counts every retained function record, including records earlier runs wrote. Pseudocode is not included.",
-      ),
+      .describe("Limits of this export. Pseudocode is not included."),
     resume: z.boolean().describe("Whether this call continued a journal."),
   })
   .superRefine((manifest, context) => {
@@ -373,11 +366,7 @@ export const decompileDirectoryIndexSchema = z.strictObject({
     .describe(
       "Selection and inventory limitations owned by the run that last rewrote this index. Absent in indexes written before this field existed.",
     ),
-  limitations: z
-    .array(z.string())
-    .describe(
-      "Limits of this export directory. The body-coverage caveat counts every retained function record, including records earlier runs wrote.",
-    ),
+  limitations: z.array(z.string()),
   functions: z.array(decompileDirectoryFunctionSchema),
 });
 

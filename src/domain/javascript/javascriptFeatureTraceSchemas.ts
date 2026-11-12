@@ -1,14 +1,13 @@
 import { z } from "zod";
-import { coverageStatusSchema } from "../coverage.js";
 
 import { evidenceSchema, providerSchema } from "../evidence.js";
 import { javascriptApplicationGraphSchema } from "./javascriptApplicationGraph.js";
 import { digestSchema, prefixedDigestSchema } from "../digests.js";
-import { nonEmptyTextSchema } from "../textSchemas.js";
 
 const evidenceIdSchema = prefixedDigestSchema("ev");
 const nodeIdSchema = prefixedDigestSchema("jag_node");
 const edgeIdSchema = prefixedDigestSchema("jag_edge");
+const boundedTextSchema = z.string().min(1);
 
 /** Matching mode for a literal seed: string seeds default to containment. */
 export const featureSeedMatchMode = (seed: {
@@ -20,7 +19,7 @@ export const featureSeedMatchMode = (seed: {
 const apiSeedSchema = z.union([
   z.strictObject({
     kind: z.literal("api"),
-    value: nonEmptyTextSchema,
+    value: boundedTextSchema,
     match: z.enum(["exact", "contains"]).nullable().default(null),
     case_sensitive: z.boolean().default(false),
   }),
@@ -35,7 +34,7 @@ const apiSeedSchema = z.union([
 const apiPathSeedSchema = z.union([
   z.strictObject({
     kind: z.literal("api"),
-    value: nonEmptyTextSchema,
+    value: boundedTextSchema,
     match: z.enum(["exact", "contains"]).nullable().default(null),
     case_sensitive: z.boolean().default(false),
     entry_path: z.array(z.string()).min(1),
@@ -64,7 +63,7 @@ export const applicationFeatureSeedSchema = z.union([
       "module",
       "native-export",
     ]),
-    value: nonEmptyTextSchema,
+    value: boundedTextSchema,
     match: z.enum(["exact", "contains"]).nullable().default(null),
     case_sensitive: z.boolean().default(false),
   }),
@@ -171,7 +170,12 @@ export const applicationFeatureTraceResultSchema = z.strictObject({
   semantic_discovery: z
     .strictObject({
       source_graph_id: prefixedDigestSchema("jsrg"),
-      source_coverage: z.enum([...coverageStatusSchema.options, "unavailable"]),
+      source_coverage: z.enum([
+        "complete",
+        "partial",
+        "unknown",
+        "unavailable",
+      ]),
       total: z.int().nonnegative(),
       offset: z.int().nonnegative(),
       limit: z.int().positive(),
@@ -208,13 +212,15 @@ export const applicationFeatureTraceResultSchema = z.strictObject({
   coverage: z.strictObject({
     status: z.enum(["complete-within-source", "partial", "no-match"]),
     source_graph_status: z.enum([
-      ...coverageStatusSchema.options,
+      "complete",
+      "partial",
+      "unknown",
       "unavailable",
     ]),
     total_seed_matches: z.int().min(0),
   }),
   evidence_links: z.array(evidenceIdSchema).min(1),
-  limitations: z.array(nonEmptyTextSchema),
+  limitations: z.array(boundedTextSchema),
 });
 
 export type TraceApplicationFeatureInput = z.infer<

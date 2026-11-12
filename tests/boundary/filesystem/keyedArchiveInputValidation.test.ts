@@ -1,4 +1,3 @@
-import { xmlKeyedArchiveLeaf } from "../../fixtures/keyedArchiveXmlLeaf.js";
 import { createHash } from "node:crypto";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -18,7 +17,12 @@ it.each(["bundle", "standalone"] as const)(
     const info = join(bundle, "Info.plist");
     await writeFile(info, build({ CFBundleIdentifier: "org.example.static" }));
     const path = join(bundle, "Resources", "Model.plist");
-    const bytes = xmlKeyedArchiveLeaf;
+    const bytes = build({
+      $archiver: "NSKeyedArchiver",
+      $version: 100000,
+      $objects: ["$null", "leaf"],
+      $top: { root: { CF$UID: 1 } },
+    });
     await writeFile(path, bytes);
     const provider = new ArtifactProvider({}, "linux");
     const client =

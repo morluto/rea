@@ -8,15 +8,14 @@ import {
 } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, it, vi } from "vitest";
-import { ArtifactResourceScope } from "../../resources/ArtifactResourceScope.js";
-import * as stableArtifact from "../../resources/readStableArtifact.js";
+import { ArtifactResourceScope } from "../../artifacts/ArtifactResourceScope.js";
+import * as stableArtifact from "../../artifacts/readStableArtifact.js";
 import * as mftDecoder from "../../domain/windows/ntfsMft.js";
 import { projectAnalysisError } from "../../domain/analysisErrorProjection.js";
 import { parseEvidence } from "../../domain/evidence.js";
 import { ntfsJournalResultSchema } from "../../domain/windows/ntfsJournalQuery.js";
 import { inspectNtfsJournalEvidence } from "./NtfsJournalService.js";
 import { createDeferred } from "../../../tests/fixtures/binarySession.js";
-import { awaitAcknowledgement } from "../../../tests/fixtures/lifecycleAcknowledgement.js";
 import { createTestTempDirectory } from "../../../tests/fixtures/temporaryDirectory.js";
 
 const acquisitions = async () => {
@@ -171,11 +170,7 @@ it("keeps an active acquisition independent of a cancelled peer, bounds concurre
     });
   try {
     const active = inspectNtfsJournalEvidence(fixture.input, resources);
-    await awaitAcknowledgement(
-      entered.promise,
-      active,
-      "provider lifecycle boundary",
-    );
+    await entered.promise;
     const cancelled = new AbortController();
     cancelled.abort("peer cancelled");
     const peer = await inspectNtfsJournalEvidence(

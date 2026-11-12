@@ -1,13 +1,14 @@
 #!/usr/bin/env node
 
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { execFile } from "node:child_process";
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 
-import { sha256File } from "../../lib/verifier-file-sha256.mjs";
 import {
   artifactCli,
   artifactCliEvidence,
@@ -15,16 +16,9 @@ import {
   withArtifactMcp,
   withBundleResourcesMcp,
 } from "../../lib/artifact-e2e.mjs";
-import {
-  VerifierFixture,
-  withVerifierFixture,
-} from "../../lib/verifier-fixture.mjs";
 
 const exec = promisify(execFile);
-const fixture = await VerifierFixture.open({
-  prefix: "rea-interface-builder-",
-});
-const fixtureRoot = fixture.path;
+const fixtureRoot = await mkdtemp(join(tmpdir(), "rea-interface-builder-"));
 const appPath = join(fixtureRoot, "Fixture.app");
 const resourcesPath = join(appPath, "Contents", "Resources");
 const executablePath = join(appPath, "Contents", "MacOS", "Fixture");
@@ -84,7 +78,7 @@ const decodedButtonBooleans = (result) => {
 };
 
 let report;
-await withVerifierFixture(fixture, async () => {
+try {
   await mkdir(join(appPath, "Contents", "MacOS"), { recursive: true });
   await mkdir(resourcesPath, { recursive: true });
   await writeFile(
@@ -101,7 +95,9 @@ await withVerifierFixture(fixture, async () => {
     appPath,
   );
   const decoded = evidence.normalized_result;
-  const executableSha256 = await sha256File(executablePath);
+  const executableSha256 = createHash("sha256")
+    .update(await readFile(executablePath))
+    .digest("hex");
   await withBundleResourcesMcp(appPath, async (client) => {
     const mcp = await artifactMcpResult(client, "decode_interface_builder");
     assert.deepEqual(
@@ -221,5 +217,7 @@ await withVerifierFixture(fixture, async () => {
     hierarchy_complete: decoded.documents[0].hierarchy_complete,
     truncated: decoded.graph.truncated,
   };
-});
+} finally {
+  await rm(fixtureRoot, { recursive: true, force: true });
+}
 process.stdout.write(`${JSON.stringify(report)}\n`);

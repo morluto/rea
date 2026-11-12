@@ -9,9 +9,8 @@ import {
   symlink,
   writeFile,
 } from "node:fs/promises";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
-import { phaseArrival, phaseGate } from "../support/lifecycleHarness.js";
 
 const writers = vi.hoisted(() => ({
   before: undefined as undefined | ((path: string) => Promise<void>),
@@ -65,10 +64,9 @@ vi.mock("../../src/process/BoundedFileBytes.js", async (importOriginal) => {
   };
 });
 
-import * as transactions from "../../src/application/ClientConfigurationTransaction.js";
 import { configureClientConfiguration } from "../../src/application/SetupClientConfiguration.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
-import { supportedClientRegistrationProfile } from "../fixtures/clientRegistrationProfile.js";
+import { supportedClientRegistrationProfile } from "../../src/application/SupportedClients.js";
 
 afterEach(() => {
   writers.before = undefined;
@@ -172,6 +170,24 @@ it("preserves an unrelated concurrent edit when a matching recovery backup alrea
       format: "json",
     }),
   ).toEqual({ status: "unchanged" });
+});
+
+it("does not overwrite a file created by another writer during first-run setup", async () => {
+  const root = await createTestTempDirectory("rea-config-first-run-conflict-");
+  const path = join(root, "config.json");
+  const changed = '{"theme":"light"}\n';
+  writers.before = (target) => writeFile(target, changed);
+
+  expect(
+    await configureClientConfiguration({
+      name: "cursor",
+      registrationProfile: supportedClientRegistrationProfile("cursor"),
+      configPath: path,
+      format: "json",
+    }),
+  ).toMatchObject({ status: "failed", reason: "conflict" });
+  expect(await readFile(path, "utf8")).toBe(changed);
+  expect(await readdir(root)).toEqual(["config.json"]);
 });
 
 it("does not recreate a configuration deleted during setup", async () => {
@@ -282,36 +298,37 @@ it.skipIf(process.platform === "win32")(
   },
 );
 
-it("merges queued setup requests through absolute and relative paths to the same file", async () => {
-  const root = await createTestTempDirectory("rea-config-queued-");
-  const path = join(root, "config.json");
-  const client = {
-    name: "cursor",
-    registrationProfile: supportedClientRegistrationProfile("cursor"),
-    configPath: path,
-    format: "json",
-  } as const;
-  const callerDirectory = process.cwd();
-  process.chdir(root);
-  try {
+it.each(["absolute", "relative"])(
+  "merges queued setup requests using a %s path to the same configuration",
+  async (pathKind) => {
+    const root = await createTestTempDirectory("rea-config-queued-");
+    const path = join(root, "config.json");
+    const client = {
+      name: "cursor",
+      registrationProfile: supportedClientRegistrationProfile("cursor"),
+      configPath: path,
+      format: "json",
+    } as const;
     const results = await Promise.all([
       configureClientConfiguration(client, { FIRST: "1" }),
       configureClientConfiguration(
-        { ...client, configPath: "./config.json" },
+        {
+          ...client,
+          configPath:
+            pathKind === "relative" ? relative(process.cwd(), path) : path,
+        },
         { SECOND: "2" },
       ),
     ]);
-    expect(results.map(({ status }) => status)).toEqual([
-      "configured",
-      "configured",
-    ]);
+
+    expect(results.every((result) => result.status === "configured")).toBe(
+      true,
+    );
     expect(JSON.parse(await readFile(path, "utf8"))).toMatchObject({
       mcpServers: { rea: { env: { FIRST: "1", SECOND: "2" } } },
     });
-  } finally {
-    process.chdir(callerDirectory);
-  }
-});
+  },
+);
 
 it.skipIf(process.platform === "win32")(
   "serializes setup through a directory symlink and its real directory",
@@ -329,24 +346,21 @@ it.skipIf(process.platform === "win32")(
       if (presence === "existing") await writeFile(realPath, "{}\n");
 
       const entered: string[] = [];
-      const queued = phaseArrival<string>();
-      const writer = phaseGate();
-      writers.before = () => writer.hold();
-      const withTransaction = transactions.withClientConfigurationTransaction;
-      let requests = 0;
-      const observe = vi
-        .spyOn(transactions, "withClientConfigurationTransaction")
-        .mockImplementation(
-          <Value>(path: string, operation: () => Promise<Value>) => {
-            const attempt = withTransaction(path, () => {
-              entered.push(path);
-              return operation();
-            });
-            // Receipt from the real owner after the queue lookup.
-            if (++requests === 2) queued.arrive(path);
-            return attempt;
-          },
-        );
+      let releaseFirst!: () => void;
+      const release = new Promise<void>((resolve) => {
+        releaseFirst = resolve;
+      });
+      let markStarted!: () => void;
+      const started = new Promise<void>((resolve) => {
+        markStarted = resolve;
+      });
+      writers.before = async (target) => {
+        entered.push(target);
+        if (entered.length === 1) {
+          markStarted();
+          await release;
+        }
+      };
 
       const first = configureClientConfiguration(
         {
@@ -357,10 +371,9 @@ it.skipIf(process.platform === "win32")(
         },
         { FIRST: "1" },
       );
-      let second: ReturnType<typeof configureClientConfiguration> | undefined;
       try {
-        await writer.reached(first, "setup configuration writer");
-        second = configureClientConfiguration(
+        await started;
+        const second = configureClientConfiguration(
           {
             name: "cursor",
             registrationProfile: supportedClientRegistrationProfile("cursor"),
@@ -369,11 +382,23 @@ it.skipIf(process.platform === "win32")(
           },
           { SECOND: "2" },
         );
-        await expect(
-          queued.reached(second, "second configuration transaction"),
-        ).resolves.toBe(realPath);
+        const secondReachedWriter = await new Promise<boolean>((resolve) => {
+          let giveUp: ReturnType<typeof setTimeout> | undefined;
+          const timer = setInterval(() => {
+            if (entered.length > 1) {
+              clearInterval(timer);
+              clearTimeout(giveUp);
+              resolve(true);
+            }
+          }, 15);
+          giveUp = setTimeout(() => {
+            clearInterval(timer);
+            resolve(false);
+          }, 1_000);
+        });
+        expect(secondReachedWriter).toBe(false);
         expect(entered).toEqual([realPath]);
-        writer.release();
+        releaseFirst();
         const [firstResult, secondResult] = await Promise.all([first, second]);
         expect([firstResult.status, secondResult.status]).toEqual([
           "configured",
@@ -386,10 +411,8 @@ it.skipIf(process.platform === "win32")(
           await readFile(realPath, "utf8"),
         );
       } finally {
-        writer.release();
+        releaseFirst();
         writers.before = undefined;
-        await Promise.allSettled([first, second]);
-        observe.mockRestore();
       }
     }
   },
@@ -427,43 +450,42 @@ it("releases a failed setup transaction so a queued request can configure the fi
     configPath: path,
     format: "json",
   } as const;
-  const writer = phaseGate();
+  let markStarted!: () => void;
+  const started = new Promise<void>((resolve) => {
+    markStarted = resolve;
+  });
+  let releaseWriter!: () => void;
+  const release = new Promise<void>((resolve) => {
+    releaseWriter = resolve;
+  });
   writers.before = async () => {
     writers.before = undefined;
-    await writer.hold();
+    markStarted();
+    await release;
     throw new Error("The first writer could not stage its configuration");
   };
 
   const first = configureClientConfiguration(client, { FIRST: "1" });
-  let second: ReturnType<typeof configureClientConfiguration> | undefined;
-  try {
-    await writer.reached(first, "setup configuration writer");
-    second = configureClientConfiguration(client, { SECOND: "2" });
-    writer.release();
-    const [failed, queued] = await Promise.all([first, second]);
+  await started;
+  const second = configureClientConfiguration(client, { SECOND: "2" });
+  releaseWriter();
+  const [failed, queued] = await Promise.all([first, second]);
 
-    expect(failed).toMatchObject({
-      status: "failed",
-      reason: "write",
-      failure: {
-        operation: "publish",
-        path,
-        detail: "The first writer could not stage its configuration",
-      },
-    });
-    expect(queued.status).toBe("configured");
-    expect(JSON.parse(await readFile(path, "utf8")).mcpServers.rea.env).toEqual(
-      {
-        SECOND: "2",
-      },
-    );
-    expect(await readdir(root)).toEqual(["config.json"]);
-    expect(await configureClientConfiguration(client)).toEqual({
-      status: "unchanged",
-    });
-  } finally {
-    writer.release();
-    writers.before = undefined;
-    await Promise.allSettled([first, second]);
-  }
+  expect(failed).toMatchObject({
+    status: "failed",
+    reason: "write",
+    failure: {
+      operation: "publish",
+      path,
+      detail: "The first writer could not stage its configuration",
+    },
+  });
+  expect(queued.status).toBe("configured");
+  expect(JSON.parse(await readFile(path, "utf8")).mcpServers.rea.env).toEqual({
+    SECOND: "2",
+  });
+  expect(await readdir(root)).toEqual(["config.json"]);
+  expect(await configureClientConfiguration(client)).toEqual({
+    status: "unchanged",
+  });
 });

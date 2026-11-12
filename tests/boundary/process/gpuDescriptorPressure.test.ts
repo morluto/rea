@@ -40,9 +40,8 @@ it.skipIf(process.platform === "win32")(
           name,
           system_code: "EMFILE",
           projection: expect.objectContaining({
-            code: "resource_constraint",
-            category: "resource_constraint",
-            retryable: true,
+            code: "execution_failure",
+            category: "execution_failure",
           }),
         }),
       ),

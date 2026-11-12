@@ -6,23 +6,19 @@ import { expect } from "vitest";
 import { parseEvidence } from "../../src/domain/evidence.js";
 import { pythonPycFixture } from "../../src/python/PythonPyc.fixture.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
-import { cliTest } from "../support/cli/cliFixture.js";
+import { cliTest, runFileCli } from "../support/cli/cliFixture.js";
 
 const fileCommands = [
   "inspect-sqlite-database",
   "inspect-python-pyc",
-  "inspect-deb-package",
   "inspect-apk-signature",
   "inspect-packet-capture",
   "decode-signal-recording",
   "inspect-model-artifact",
   "inspect-elf-notes",
-  "inspect-dwarf-units",
-  "inspect-elf-debug-link",
   "inspect-native-initializers",
   "inspect-elf-unwind-ranges",
   "inspect-kernel-module",
-  "inspect-elf-dependencies",
   "inspect-kernel-build-config",
   "inspect-byte-entropy",
   "inspect-pe-resources",
@@ -55,7 +51,7 @@ cliTest(
       },
     ];
     for (const selection of selections) {
-      const result = await cli.run({
+      const result = await runFileCli(cli, {
         arguments: [...selection.arguments, "--json"],
         cwd,
       });
@@ -79,10 +75,6 @@ cliTest(
   async ({ cli }) => {
     const cwd = await createTestTempDirectory("rea-empty-auxiliary-path-");
     const selections = [
-      {
-        arguments: ["inspect-elf-debug-link", "unread", "--candidate-path", ""],
-        field: "candidatePath",
-      },
       {
         arguments: ["inspect-il2cpp-metadata", "unread", "--binary", ""],
         field: "binary",
@@ -169,7 +161,7 @@ cliTest(
       },
     ];
     for (const selection of selections) {
-      const result = await cli.run({
+      const result = await runFileCli(cli, {
         arguments: [...selection.arguments, "--json"],
         cwd,
       });
@@ -191,7 +183,7 @@ cliTest(
     const bytes = pythonPycFixture();
     const path = join(cwd, "selected.pyc");
     await writeFile(path, bytes);
-    const result = await cli.run({
+    const result = await runFileCli(cli, {
       arguments: ["inspect-python-pyc", "./selected.pyc", "--json"],
       cwd,
     });
@@ -200,7 +192,7 @@ cliTest(
       operation: "inspect_python_pyc",
       subject: {
         local_path: path,
-        identity: { sha256: createHash("sha256").update(bytes).digest("hex") },
+        digest: { sha256: createHash("sha256").update(bytes).digest("hex") },
       },
     });
   },

@@ -28,14 +28,8 @@ export const verifyKunaReferences = async ({
     entries(join(cacheRoot, "projects")),
     entries(join(cacheRoot, "staging")),
   ]);
-  const callers = await call("procedure_callers", {
-    detail: "complete",
-    procedure: address,
-  });
-  const callees = await call("procedure_callees", {
-    detail: "complete",
-    procedure: address,
-  });
+  const callers = await call("procedure_callers", { procedure: address });
+  const callees = await call("procedure_callees", { procedure: address });
   const incoming = await call("xrefs", { address });
   for (const [label, result] of [
     ["callers", callers],
@@ -78,7 +72,6 @@ export const verifyKunaReferences = async ({
       `${name} incoming references differ from exact-target native sites`,
     );
     const graph = await call("get_call_graph", {
-      detail: "complete",
       address: expectedCaller,
       direction: "forward",
     });
@@ -91,10 +84,7 @@ export const verifyKunaReferences = async ({
     assert.equal(path.value.goal_status, "reached");
     let traceMs;
     if (verifyNamedTrace) {
-      const trace = await call("trace_feature", {
-        detail: "complete",
-        query: name,
-      });
+      const trace = await call("trace_feature", { query: name });
       traceMs = trace.ms;
       assert.ok(
         trace.value.matches.some(
@@ -179,10 +169,7 @@ export const verifyKunaReferences = async ({
     before,
     "A reference-only workflow started a C project export",
   );
-  const repeated = await call("procedure_callees", {
-    detail: "complete",
-    procedure: address,
-  });
+  const repeated = await call("procedure_callees", { procedure: address });
   assert.deepEqual(repeated.value, callees.value);
   return {
     callers: callers.value.length,

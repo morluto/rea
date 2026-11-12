@@ -23,20 +23,23 @@ import { fileURLToPath } from "node:url";
 import { createMessage, generateKey, readPrivateKey, sign } from "openpgp";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { withVerifierCleanup } from "../../../scripts/lib/verifier-cleanup.mjs";
-import { phaseGate } from "../../support/lifecycleHarness.js";
+import { awaitAcknowledgement } from "../../fixtures/lifecycleAcknowledgement.js";
 
 import {
   LinuxHopperPublisher,
   retryLinuxHopperPublisherCleanup,
 } from "../../../src/application/LinuxHopperPublisher.js";
-import { ArtifactReaderFailure } from "../../../src/resources/ArtifactReader.js";
+import { ArtifactReaderFailure } from "../../../src/artifacts/ArtifactReader.js";
 import {
   HOPPER_LINUX_PRIMARY_FINGERPRINT,
   HOPPER_RELEASES_URL,
   type LinuxHopperRelease,
 } from "../../../src/application/HopperReleaseFeed.js";
 import * as signatures from "../../../src/process/DetachedPgpSignature.js";
-import { HOPPER_METADATA_TIMEOUT_MS } from "../../../src/application/HopperDownload.js";
+import {
+  downloadHopperPackage,
+  HOPPER_METADATA_TIMEOUT_MS,
+} from "../../../src/application/HopperDownload.js";
 import { PrivateRuntimeRoot } from "../../../src/process/PrivateRuntimeRoot.js";
 import { OwnedFileHandle } from "../../../src/filesystem/OwnedFileHandle.js";
 import * as leases from "../../../src/process/HopperLease.js";
@@ -254,41 +257,6 @@ it.each([false, true])(
   },
 );
 
-it("reports the current release and selected-path recovery for an unmatched launcher", async () => {
-  const root = await createTestTempDirectory("rea-linux-launcher-mismatch-");
-  const launcher = join(root, "inert-launcher");
-  await writeFile(launcher, "unmatched launcher bytes");
-  const publisher = new LinuxHopperPublisher(
-    { XDG_CACHE_HOME: root },
-    async () => "deb",
-  );
-  const release = feedRelease();
-  const network = vi.fn(
-    async () => new Response(JSON.stringify({ "Ubuntu / Mint": release })),
-  );
-  vi.stubGlobal("fetch", network);
-  try {
-    const result = await publisher.inspectLauncher(launcher);
-    expect(result).toMatchObject({
-      ok: false,
-      error: { reason: "unsupported_hopper_build" },
-    });
-    if (result.ok) throw new Error("Expected a launcher mismatch");
-    expect(result.error.message).toContain(`(${release.version})`);
-    expect(result.error.message).toContain(
-      "Unset or update HOPPER_LAUNCHER_PATH",
-    );
-    expect(result.error.message).toContain("rea setup --install-hopper");
-    expect(network).toHaveBeenCalledOnce();
-    expect(network).toHaveBeenCalledWith(
-      HOPPER_RELEASES_URL,
-      expect.any(Object),
-    );
-  } finally {
-    await publisher.close();
-  }
-});
-
 it("rejects malformed UTF-8 fetched release metadata without repairing a vendor value", async () => {
   const root = await createTestTempDirectory("rea-linux-feed-bytes-");
   const publisher = new LinuxHopperPublisher(
@@ -318,47 +286,6 @@ it("rejects malformed UTF-8 fetched release metadata without repairing a vendor 
 });
 
 describe("Linux signed package retention boundary", () => {
-  linux(
-    "reports a package download failure after the current release matches the launcher",
-    async () => {
-      const f = await fixture();
-      const response = vi.fn(async (input: string | URL | Request) => {
-        const url =
-          typeof input === "string"
-            ? input
-            : input instanceof URL
-              ? input.href
-              : input.url;
-        if (url === HOPPER_RELEASES_URL)
-          return new Response(
-            JSON.stringify({
-              "Ubuntu / Mint": f.release,
-              Fedora: {
-                ...f.release,
-                filename: f.release.filename.replace(".deb", ".rpm"),
-              },
-              Arch: {
-                ...f.release,
-                filename: f.release.filename.replace(".deb", ".pkg.tar.xz"),
-              },
-            }),
-          );
-        expect(url).toBe(f.release.filename);
-        return new Response("unavailable", { status: 503 });
-      });
-      vi.stubGlobal("fetch", response);
-      try {
-        expect(await f.publisher.inspectLauncher(f.launcher)).toMatchObject({
-          ok: false,
-          error: { reason: "download" },
-        });
-        expect(response).toHaveBeenCalledTimes(2);
-      } finally {
-        await f.publisher.close();
-      }
-    },
-  );
-
   linux(
     "rejects a cryptographically valid package signed by another publisher",
     async () => {
@@ -782,8 +709,7 @@ linux(
       ).toMatchObject({
         ok: false,
         error: {
-          // The signature verified; only the feed's launcher digest differs.
-          reason: "launcher_digest_mismatch",
+          reason: "integrity",
           message: expect.stringContaining(f.release.main_exe_hash),
         },
       });
@@ -835,8 +761,6 @@ linux(
         cacheDirectory: f.publisher.cacheRoot,
         launcherSha256: f.release.main_exe_hash,
         runId: "fixture-competing-writer",
-        failure: (failure: { readonly kind: string }) =>
-          new Error(`Fixture cache lease failed: ${failure.kind}`),
       };
       expect(await acquire(input)).toMatchObject({ acquired: false });
       await expect(f.publisher.close()).rejects.toMatchObject({
@@ -855,6 +779,43 @@ linux(
   },
 );
 
+it("bounds a stalled metadata fetch and preserves caller cancellation", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(
+      (_url, options: RequestInit) =>
+        new Promise((_resolve, reject) => {
+          const signal = options.signal;
+          signal?.addEventListener("abort", () => reject(signal.reason), {
+            once: true,
+          });
+          signal?.throwIfAborted();
+        }),
+    ),
+  );
+  // REA's own deadline is a returned transport fact; only caller cancellation rejects.
+  expect(
+    await downloadHopperPackage("https://www.hopperapp.com/fixture", {
+      timeoutMs: 10,
+    }),
+  ).toEqual({
+    ok: false,
+    error: {
+      url: "https://www.hopperapp.com/fixture",
+      kind: "timeout",
+      limit: "deadline",
+      timeoutMs: 10,
+      receivedBytes: 0,
+    },
+  });
+  const controller = new AbortController();
+  const reason = new Error("Caller cancelled metadata inspection");
+  const pending = downloadHopperPackage("https://www.hopperapp.com/fixture", {
+    signal: controller.signal,
+  });
+  controller.abort(reason);
+  await expect(pending).rejects.toBe(reason);
+});
 it("names the release feed and its limit when the metadata fetch times out", async () => {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   try {
@@ -880,7 +841,6 @@ it("names the release feed and its limit when the metadata fetch times out", asy
         reason: "release_metadata",
         download: {
           request: "release_feed",
-          url: HOPPER_RELEASES_URL,
           kind: "timeout",
           limit: "deadline",
           timeoutMs: HOPPER_METADATA_TIMEOUT_MS,
@@ -892,6 +852,37 @@ it("names the release feed and its limit when the metadata fetch times out", asy
     vi.useRealTimers();
   }
 });
+it("cancels an oversized chunked metadata response before retaining it", async () => {
+  const cancelled = vi.fn();
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(
+      async () =>
+        new Response(
+          new ReadableStream({
+            start(controller) {
+              controller.enqueue(new Uint8Array(4));
+            },
+            cancel: cancelled,
+          }),
+        ),
+    ),
+  );
+  expect(
+    await downloadHopperPackage("https://www.hopperapp.com/fixture", {
+      maxBytes: 3,
+    }),
+  ).toEqual({
+    ok: false,
+    error: {
+      url: "https://www.hopperapp.com/fixture",
+      kind: "response_too_large",
+      maxBytes: 3,
+    },
+  });
+  expect(cancelled).toHaveBeenCalledOnce();
+});
+
 portableTar(
   "retains the temporary root until its failed hash descriptor closes",
   async () => {
@@ -1081,7 +1072,14 @@ portableTar(
       await f.publisher.retainVerifiedArchive(verifiedArchive, f.archive),
     ).toMatchObject({ ok: true });
 
-    const metadataClose = phaseGate();
+    let reachedMetadataClose!: () => void;
+    const metadataCloseStarted = new Promise<void>((resolve) => {
+      reachedMetadataClose = resolve;
+    });
+    let releaseMetadataClose!: () => void;
+    const metadataCloseGate = new Promise<void>((resolve) => {
+      releaseMetadataClose = resolve;
+    });
     const metadataIdentity = await stat(join(f.cache, "release.json"));
     const launcherIdentity = await stat(f.launcher);
     let metadataOwner: OwnedFileHandle | undefined;
@@ -1100,7 +1098,8 @@ portableTar(
           observed.ino === metadataIdentity.ino
         ) {
           metadataOwner = this;
-          await metadataClose.hold();
+          reachedMetadataClose();
+          await metadataCloseGate;
         }
         if (
           hashActive &&
@@ -1118,7 +1117,11 @@ portableTar(
       });
     const inspection = f.publisher.inspectLauncher(f.launcher);
     await withVerifierCleanup(async () => {
-      await metadataClose.reached(inspection, "metadata close");
+      await awaitAcknowledgement(
+        metadataCloseStarted,
+        inspection,
+        "metadata close",
+      );
       hashActive = true;
       const hashFailure = await f.publisher.hashLauncher(f.launcher).then(
         () => undefined,
@@ -1136,7 +1139,7 @@ portableTar(
       expect(hashOwner?.handle.fd).toBeGreaterThanOrEqual(0);
       expect(hashCloseAttempts).toBeGreaterThanOrEqual(2);
       allowHashClose = true;
-      metadataClose.release();
+      releaseMetadataClose();
       await expect(inspection).resolves.toMatchObject({
         ok: true,
         value: { source: "signed_package_cache" },
@@ -1147,7 +1150,7 @@ portableTar(
     }, [
       () => {
         allowHashClose = true;
-        metadataClose.release();
+        releaseMetadataClose();
       },
       async () => {
         await inspection;

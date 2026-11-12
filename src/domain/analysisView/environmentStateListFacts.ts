@@ -1,4 +1,3 @@
-import { jsonPointerTokens } from "../jsonPointer.js";
 import { identifierWords } from "./environmentStateWords.js";
 import type { JsonValue } from "../jsonValue.js";
 import { compareUnicodeCodePoints as compare } from "../unicodeCodePointOrder.js";
@@ -15,6 +14,7 @@ import {
   listItems,
   listsIds,
   pointerTo,
+  pointerTokens,
   recordedItemCount,
   same,
   scalarText,
@@ -52,12 +52,11 @@ export const listFacts = (
       if (items.length >= 2)
         for (const [name, value] of Object.entries(parent))
           if (
-            name !== jsonPointerTokens(plan.pointer)[0] &&
+            name !== pointerTokens(plan.pointer)[0] &&
             listsIds(value, items, field)
           )
             listing.add(name);
-      const totals = itemTotals(parent, plan.pointer);
-      const counted = totals.filter(
+      const counted = itemTotals(parent, plan.pointer).filter(
         ([, value]) => recordedItemCount(value) !== undefined,
       );
       counting.set(
@@ -70,9 +69,8 @@ export const listFacts = (
       // the number listed, or a next page, shows it is partial.
       if (
         !startsAtBeginning(record.query) ||
-        totals.some(
-          ([, value]) =>
-            value !== undefined && recordedItemCount(value) !== items.length,
+        counted.some(
+          ([, value]) => recordedItemCount(value) !== items.length,
         ) ||
         hasContinuation(parent, plan.pointer)
       )
@@ -103,7 +101,7 @@ export const itemTotals = (
   parent: JsonObject,
   listPointer: string,
 ): [counter: string, value: JsonValue | undefined][] => {
-  const root = jsonPointerTokens(listPointer)[0];
+  const root = pointerTokens(listPointer)[0];
   const totals: [string, JsonValue | undefined][] = [];
   for (const [name, value] of Object.entries(parent))
     if (isItemTotal(name))
@@ -155,7 +153,7 @@ const continues = (name: string, value: JsonValue | undefined): boolean =>
 
 /** Continuation facts in the envelope or its sibling paging objects, never inside the list payload. */
 const hasContinuation = (parent: JsonObject, listPointer: string): boolean => {
-  const root = jsonPointerTokens(listPointer)[0];
+  const root = pointerTokens(listPointer)[0];
   return Object.entries(parent).some(
     ([name, value]) =>
       continues(name, value) ||

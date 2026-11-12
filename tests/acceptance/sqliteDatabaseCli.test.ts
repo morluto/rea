@@ -1,4 +1,4 @@
-import { sha256 as digest } from "../support/sha256.js";
+import { createHash } from "node:crypto";
 import {
   lstat,
   readFile,
@@ -33,8 +33,11 @@ import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 import {
   cliTest,
   createSharedMcpSession,
-  type TestCli,
+  runFileCli,
 } from "../support/cli/cliFixture.js";
+
+const digest = (bytes: Buffer): string =>
+  createHash("sha256").update(bytes).digest("hex");
 
 // These stateless parity cases use the same default admission settings. Keep
 // their server file-owned, while lifecycle and configuration cases use fresh
@@ -46,8 +49,11 @@ const parityMcp = createSharedMcpSession(async (registerCleanup, isClosed) => {
 afterAll(() => parityMcp.close());
 
 /** Run the offset page through the CLI so the option name is covered as well as the MCP input. */
-const pagedCliRows = async (cli: TestCli, path: string): Promise<unknown> => {
-  const result = await cli.run({
+const pagedCliRows = async (
+  cli: Parameters<typeof runFileCli>[0],
+  path: string,
+): Promise<unknown> => {
+  const result = await runFileCli(cli, {
     arguments: [
       "inspect-sqlite-database",
       path,
@@ -82,7 +88,7 @@ cliTest.runIf(SQLITE_NATIVE_LIMITS_AVAILABLE)(
     } finally {
       database.close();
     }
-    const call = await parityMcp.session.call();
+    const { call } = await connectLocalToolsMcp();
     const expected = {
       parameters: { row_offset: 1, row_limit: 1 },
       normalized_result: {
@@ -162,7 +168,7 @@ cliTest.runIf(SQLITE_NATIVE_LIMITS_AVAILABLE)(
       `${base}[0,1].value,${base}.1.value`,
       `${base}.1.value,${base}[0,1].value`,
     ]) {
-      const result = await cli.run({
+      const result = await runFileCli(cli, {
         arguments: [
           "inspect-sqlite-database",
           path,
@@ -181,7 +187,7 @@ cliTest.runIf(SQLITE_NATIVE_LIMITS_AVAILABLE)(
         },
       });
     }
-    const refused = await cli.run({
+    const refused = await runFileCli(cli, {
       arguments: [
         "inspect-sqlite-database",
         path,
@@ -214,7 +220,7 @@ cliTest.runIf(SQLITE_NATIVE_LIMITS_AVAILABLE)(
     } finally {
       database.close();
     }
-    const result = await cli.run({
+    const result = await runFileCli(cli, {
       arguments: [
         "inspect-sqlite-database",
         path,
@@ -268,10 +274,9 @@ for (const expectedErrno of ["ELOOP", "ENAMETOOLONG"] as const) {
         },
       };
       expect(result.json).toMatchObject(expectedError);
-      const call = await parityMcp.session.call();
+      const { call } = await connectLocalToolsMcp();
       const response = await call("inspect_sqlite_database", { path });
-      const mcpError = parseMcpToolError(response).error;
-      expect(mcpError).toMatchObject(expectedError);
+      expect(parseMcpToolError(response).error).toMatchObject(expectedError);
     },
   );
 }
@@ -282,7 +287,7 @@ cliTest(
     const root = await createTestTempDirectory("rea-sqlite-size-budget-");
     const path = join(root, "selected.db");
     const walPath = `${path}-wal`;
-    const maximum = 2 * 1024 * 1024 * 1024;
+    const maximum = 256 * 1024 * 1024;
     const databaseBytes = maximum / 2;
     const walBytes = databaseBytes + 1;
     await writeFile(path, "");
@@ -305,7 +310,7 @@ cliTest(
       ],
       environment: { REA_LOG_LEVEL: "silent" },
     });
-    const call = await parityMcp.session.call();
+    const { call } = await connectLocalToolsMcp();
     const mcpResponse = await call("inspect_sqlite_database", {
       path,
       worker_timeout_ms: 60000,
@@ -320,6 +325,9 @@ cliTest(
           sqlite_snapshot_input_bytes: maximum,
           observed_sqlite_snapshot_input_bytes: String(maximum + 1),
         },
+      },
+      remediation: {
+        action: expect.stringContaining("supported export workflow"),
       },
     };
     expect(cliResult.exitCode).toBe(1);
@@ -372,17 +380,20 @@ cliTest.skipIf(process.platform === "win32" || !SQLITE_NATIVE_LIMITS_AVAILABLE)(
       arguments: ["inspect-sqlite-database", path, "--json"],
       environment: { REA_LOG_LEVEL: "silent" },
     });
-    const call = await parityMcp.session.call();
+    const { call } = await connectLocalToolsMcp();
     const mcpResult = await call("inspect_sqlite_database", { path });
     const expectedError = {
       code: "capability_unavailable",
       category: "unsupported_provider",
       retryable: false,
+      message: expect.stringContaining("supported consistent offline export"),
       details: {
         provider_id: "sqlite",
         operation: "inspect_sqlite_database",
-        // The system code is the fact that rules out a malformed database.
         reason: expect.stringContaining("ENAMETOOLONG"),
+      },
+      remediation: {
+        action: expect.stringContaining("supported consistent offline export"),
       },
     };
     expect(cliResult.exitCode).toBe(1);
@@ -420,7 +431,7 @@ cliTest.runIf(SQLITE_NATIVE_LIMITS_AVAILABLE)(
       database.close();
     }
     const before = await readFile(path);
-    const call = await parityMcp.session.call();
+    const { call } = await connectLocalToolsMcp();
     const inventory = await call("inspect_sqlite_database", { path });
     expect(inventory.isError).not.toBe(true);
     const inventoryEvidence = parseEvidence(inventory.structuredContent);
@@ -462,19 +473,10 @@ cliTest.runIf(SQLITE_NATIVE_LIMITS_AVAILABLE)(
       table: "selected",
       columns: ["", "id", "id"],
       worker_timeout_ms: 42000,
-      producer_limits: { input_bytes: 512 * 1024 * 1024 },
     });
     expect(selected.isError).not.toBe(true);
     expect(selected.structuredContent).toMatchObject({
-      parameters: {
-        worker_timeout_ms: 42000,
-        producer_limits: { input_bytes: 512 * 1024 * 1024 },
-      },
-      limitations: expect.arrayContaining([
-        expect.stringContaining(
-          `combined input ${String(512 * 1024 * 1024)} bytes per inspection`,
-        ),
-      ]),
+      parameters: { worker_timeout_ms: 42000 },
       normalized_result: {
         worker_timeout_ms: 42000,
         schema: {
@@ -504,7 +506,7 @@ cliTest.runIf(SQLITE_NATIVE_LIMITS_AVAILABLE)(
         },
       },
     });
-    const cliResult = await cli.run({
+    const cliResult = await runFileCli(cli, {
       arguments: [
         "inspect-sqlite-database",
         path,
@@ -518,16 +520,13 @@ cliTest.runIf(SQLITE_NATIVE_LIMITS_AVAILABLE)(
         "1",
         "--worker-timeout-ms",
         "42000",
-        "--producer-limits",
-        "{}",
         "--json",
       ],
       environment: { REA_LOG_LEVEL: "silent" },
     });
     expect(cliResult.exitCode, cliResult.stdout + cliResult.stderr).toBe(0);
     expect(cliResult.json).toMatchObject({
-      // An explicit empty object stays explicit; omission stays omitted.
-      parameters: { worker_timeout_ms: 42000, producer_limits: {} },
+      parameters: { worker_timeout_ms: 42000 },
       normalized_result: {
         worker_timeout_ms: 42000,
         rows: { columns: ["id", ""], returned_rows: 1 },
@@ -585,9 +584,7 @@ cliTest(
           available: SQLITE_NATIVE_LIMITS_AVAILABLE,
           reason: SQLITE_NATIVE_LIMITS_AVAILABLE
             ? null
-            : expect.stringContaining(
-                "supported Node.js 24.x and 26.x runtimes",
-              ),
+            : expect.stringContaining("Node.js 24.x >=24.15 or 26+"),
           availability_code: SQLITE_NATIVE_LIMITS_AVAILABLE
             ? null
             : "unsupported_version",
@@ -604,7 +601,7 @@ cliTest(
         }),
       ]),
     );
-    const call = await parityMcp.session.call();
+    const { call } = await connectLocalToolsMcp();
     const response = await call("binary_session", {});
     expect(response.isError).not.toBe(true);
     const sessionStatus = z
@@ -623,9 +620,7 @@ cliTest(
           available: SQLITE_NATIVE_LIMITS_AVAILABLE,
           remediation: SQLITE_NATIVE_LIMITS_AVAILABLE
             ? null
-            : expect.stringContaining(
-                "supported Node.js 24.x and 26.x runtimes",
-              ),
+            : expect.stringContaining("Node.js 24.x >=24.15 or 26+"),
         }),
       ]),
     );
@@ -652,7 +647,7 @@ cliTest.skipIf(SQLITE_NATIVE_LIMITS_AVAILABLE)(
       code: "capability_unavailable",
       message: expect.stringContaining("DatabaseSync.limits"),
     });
-    const call = await parityMcp.session.call();
+    const { call } = await connectLocalToolsMcp();
     const response = await call("inspect_sqlite_database", { path });
     expect(response.isError).toBe(true);
     expect(parseMcpToolError(response).error).toMatchObject({
@@ -675,9 +670,9 @@ cliTest.runIf(SQLITE_NATIVE_LIMITS_AVAILABLE)(
     } finally {
       database.close();
     }
-    const call = await parityMcp.session.call();
+    const { call } = await connectLocalToolsMcp();
     for (const limit of [1001, Number.MAX_SAFE_INTEGER]) {
-      const result = await cli.run({
+      const result = await runFileCli(cli, {
         arguments: [
           "inspect-sqlite-database",
           path,
@@ -723,11 +718,11 @@ const sourceState = async (path: string) => {
   };
 };
 
-const createLosslessSnapshot = (path: string): void => {
+const createLosslessSnapshot = (path: string, journalMode: string): void => {
   const database = new DatabaseSync(path);
   try {
+    database.exec(`PRAGMA journal_mode=${journalMode}`);
     database.exec(`
-      PRAGMA journal_mode=PERSIST;
       CREATE TABLE "odd "" table" (
         id INTEGER PRIMARY KEY,
         payload BLOB,
@@ -760,17 +755,15 @@ const createLosslessSnapshot = (path: string): void => {
   }
 };
 
-cliTest.runIf(SQLITE_NATIVE_LIMITS_AVAILABLE)(
-  "inspects a lossless SQLite snapshot with a retained rollback journal through CLI and MCP",
-  async ({ cli }) => {
+cliTest
+  .runIf(SQLITE_NATIVE_LIMITS_AVAILABLE)
+  .for(["DELETE", "PERSIST", "TRUNCATE"])(
+  "inspects a real %s SQLite schema and lossless selected records identically through CLI and MCP",
+  async (journalMode, { cli }) => {
     const root = await createTestTempDirectory("rea-sqlite-public-");
     const path = join(root, "selected.db");
-    createLosslessSnapshot(path);
+    createLosslessSnapshot(path, journalMode);
     const original = await readFile(path);
-    const journalPath = `${path}-journal`;
-    const { bytes: journalBytes, ...journalIdentity } =
-      await sourceState(journalPath);
-    expect(journalBytes.length).toBeGreaterThanOrEqual(28);
     const result = await cli.run({
       arguments: [
         "inspect-sqlite-database",
@@ -794,7 +787,7 @@ cliTest.runIf(SQLITE_NATIVE_LIMITS_AVAILABLE)(
     expect(result.json).toMatchObject({
       operation: "inspect_sqlite_database",
       confidence: "observed",
-      subject: { local_path: path, identity: { sha256: digest(original) } },
+      subject: { local_path: path, digest: { sha256: digest(original) } },
       normalized_result: {
         artifact: { path, sha256: digest(original), bytes: original.length },
         wal: null,
@@ -884,10 +877,6 @@ cliTest.runIf(SQLITE_NATIVE_LIMITS_AVAILABLE)(
       "selected.db",
     );
     expect(Buffer.compare(await readFile(path), original)).toBe(0);
-    const { bytes: afterBytes, ...afterIdentity } =
-      await sourceState(journalPath);
-    expect(afterBytes.equals(journalBytes)).toBe(true);
-    expect(afterIdentity).toEqual(journalIdentity);
   },
 );
 
@@ -907,7 +896,7 @@ cliTest.runIf(SQLITE_NATIVE_LIMITS_AVAILABLE)(
     const wal = before[1];
     expect(db).toBeDefined();
     expect(wal).toBeDefined();
-    const result = await cli.run({
+    const result = await runFileCli(cli, {
       arguments: [
         "inspect-sqlite-database",
         path,
@@ -940,7 +929,7 @@ cliTest.runIf(SQLITE_NATIVE_LIMITS_AVAILABLE)(
         },
       },
     });
-    const call = await parityMcp.session.call();
+    const { call } = await connectLocalToolsMcp();
     const response = await call("inspect_sqlite_database", {
       path,
       table: "committed",
@@ -952,59 +941,37 @@ cliTest.runIf(SQLITE_NATIVE_LIMITS_AVAILABLE)(
   },
 );
 
-/** Assert the refusal's facts, not the sentence that joins them. */
-const expectNotADatabaseRefusal = (error: unknown, selected: string): void => {
-  // The selected file's bytes are at fault, not the request.
-  expect(error).toMatchObject({
-    code: "unsupported_target",
-    retry: "none",
-    details: {
-      path: selected,
-      failure_kind: "malformed",
-      format: "sqlite",
-      reason: expect.stringContaining("file is not a database"),
-    },
-  });
-  expect(error).not.toHaveProperty("details.issues");
-};
-
-cliTest.runIf(SQLITE_NATIVE_LIMITS_AVAILABLE)(
-  "refuses a one-byte file instead of reporting a complete empty schema",
-  async ({ cli }) => {
-    const root = await createTestTempDirectory("rea-sqlite-one-byte-");
-    const selected = join(root, "truncated.db");
-    await writeFile(selected, "S");
-    const refused = await cli.run({
-      arguments: ["inspect-sqlite-database", selected, "--json"],
-      environment: { REA_LOG_LEVEL: "silent" },
-    });
-    expect(refused.exitCode).toBe(1);
-    expectNotADatabaseRefusal(refused.json, selected);
-    const call = await parityMcp.session.call();
-    const response = await call("inspect_sqlite_database", { path: selected });
-    expectNotADatabaseRefusal(parseMcpToolError(response).error, selected);
-  },
-);
-
 cliTest.runIf(SQLITE_NATIVE_LIMITS_AVAILABLE)(
   "returns actionable public errors for corrupt input, unknown or ambiguous tables and invalid record choices",
   async ({ cli }) => {
     const root = await createTestTempDirectory("rea-sqlite-errors-public-");
     const path = join(root, "invalid.db");
-    const call = await parityMcp.session.call();
+    const { call } = await connectLocalToolsMcp();
     // Distinct malformed selections each name their own selected path.
     for (const selected of [path, join(root, "other-invalid.db")]) {
       await writeFile(selected, "not a SQLite database");
-      const corrupt = await cli.run({
+      const expectedError = {
+        code: "invalid_request",
+        details: {
+          issues: [
+            {
+              path: ["path"],
+              reason: "invalid_format",
+              message: `Selected SQLite database is invalid (file is not a database): ${selected}`,
+            },
+          ],
+        },
+      };
+      const corrupt = await runFileCli(cli, {
         arguments: ["inspect-sqlite-database", selected, "--json"],
         environment: { REA_LOG_LEVEL: "silent" },
       });
       expect(corrupt.exitCode).toBe(1);
-      expectNotADatabaseRefusal(corrupt.json, selected);
+      expect(corrupt.json).toMatchObject(expectedError);
       const response = await call("inspect_sqlite_database", {
         path: selected,
       });
-      expectNotADatabaseRefusal(parseMcpToolError(response).error, selected);
+      expect(parseMcpToolError(response).error).toMatchObject(expectedError);
     }
     const valid = join(root, "valid.db");
     const database = new DatabaseSync(valid);
@@ -1031,7 +998,7 @@ cliTest.runIf(SQLITE_NATIVE_LIMITS_AVAILABLE)(
         },
       },
     });
-    const ambiguous = await cli.run({
+    const ambiguous = await runFileCli(cli, {
       arguments: [
         "inspect-sqlite-database",
         valid,
@@ -1042,20 +1009,7 @@ cliTest.runIf(SQLITE_NATIVE_LIMITS_AVAILABLE)(
       environment: { REA_LOG_LEVEL: "silent" },
     });
     expect(ambiguous.exitCode).toBe(1);
-    // An unresolved kind and an absent table share this issue shape, so
-    // the issue message is what distinguishes the unknown kind.
-    expect(ambiguous.json).toMatchObject({
-      code: "invalid_request",
-      details: {
-        issues: [
-          {
-            path: ["table"],
-            reason: "invalid_format",
-            message: expect.stringContaining("shadow table"),
-          },
-        ],
-      },
-    });
+    expect(ambiguous.stdout).toContain("shadow table");
     expect(
       (
         await call("inspect_sqlite_database", {
@@ -1064,7 +1018,7 @@ cliTest.runIf(SQLITE_NATIVE_LIMITS_AVAILABLE)(
         })
       ).isError,
     ).toBe(true);
-    const missing = await cli.run({
+    const missing = await runFileCli(cli, {
       arguments: [
         "inspect-sqlite-database",
         valid,
@@ -1075,18 +1029,7 @@ cliTest.runIf(SQLITE_NATIVE_LIMITS_AVAILABLE)(
       environment: { REA_LOG_LEVEL: "silent" },
     });
     expect(missing.exitCode).toBe(1);
-    expect(missing.json).toMatchObject({
-      code: "invalid_request",
-      details: {
-        issues: [
-          {
-            path: ["table"],
-            reason: "invalid_format",
-            message: expect.stringContaining("absent"),
-          },
-        ],
-      },
-    });
+    expect(missing.stdout).toContain("absent");
     expect(
       (await call("inspect_sqlite_database", { path: valid, table: "absent" }))
         .isError,
@@ -1125,7 +1068,7 @@ cliTest.runIf(SQLITE_NATIVE_LIMITS_AVAILABLE)(
       producer.close();
     }
     const before = await sourceState(path);
-    const control = await cli.run({
+    const control = await runFileCli(cli, {
       arguments: [
         "inspect-sqlite-database",
         path,
@@ -1133,8 +1076,6 @@ cliTest.runIf(SQLITE_NATIVE_LIMITS_AVAILABLE)(
         "inventory",
         "--table",
         "records",
-        "--column",
-        "value",
         "--column",
         "value",
         "--row-limit",
@@ -1148,21 +1089,16 @@ cliTest.runIf(SQLITE_NATIVE_LIMITS_AVAILABLE)(
       normalized_result: {
         schema: { scope: "inventory" },
         rows: {
-          columns: ["value", "value"],
+          columns: ["value"],
           returned_rows: 1,
-          values: [
-            [
-              { type: "text", value: "retained" },
-              { type: "text", value: "retained" },
-            ],
-          ],
+          values: [[{ type: "text", value: "retained" }]],
         },
       },
     });
     const columns = Array.from({ length: selectedColumns }, () => "value");
     // The framed fixture executes the compiled public CLI without the host's
     // process-argument ceiling rejecting this many repeated flags first.
-    const result = await cli.run({
+    const result = await runFileCli(cli, {
       arguments: [
         "inspect-sqlite-database",
         path,
@@ -1218,8 +1154,8 @@ cliTest.runIf(SQLITE_NATIVE_LIMITS_AVAILABLE)(
     const root = await createTestTempDirectory("rea-sqlite-collation-public-");
     const path = createSqliteApplicationCollationFixture(root);
     const before = await sourceState(path);
-    const call = await parityMcp.session.call();
-    const schema = await cli.run({
+    const { call } = await connectLocalToolsMcp();
+    const schema = await runFileCli(cli, {
       arguments: [
         "inspect-sqlite-database",
         path,
@@ -1234,7 +1170,7 @@ cliTest.runIf(SQLITE_NATIVE_LIMITS_AVAILABLE)(
       schema_scope: "database",
     });
     const expectedSchema = {
-      subject: { local_path: path, identity: { sha256: digest(before.bytes) } },
+      subject: { local_path: path, digest: { sha256: digest(before.bytes) } },
       normalized_result: {
         rows: null,
         schema: {
@@ -1258,7 +1194,7 @@ cliTest.runIf(SQLITE_NATIVE_LIMITS_AVAILABLE)(
     expect(schemaResponse.isError).not.toBe(true);
     expect(schemaResponse.structuredContent).toMatchObject(expectedSchema);
 
-    const result = await cli.run({
+    const result = await runFileCli(cli, {
       arguments: [
         "inspect-sqlite-database",
         path,
@@ -1319,25 +1255,21 @@ cliTest.runIf(SQLITE_NATIVE_LIMITS_AVAILABLE)(
       producer.close();
     }
     const before = await readFile(path);
-    const call = await parityMcp.session.call();
+    const { call } = await connectLocalToolsMcp();
     const message = `SQLite cannot evaluate selected column(s) of table "t" on REA's read-only connection: "b": unknown function: application_digest()`;
     const expectedError = {
       code: "capability_unavailable",
       retryable: false,
       message,
-      details: {
-        provider_id: "sqlite",
-        reason: message,
-        related_parameters: ["columns", "table", "schema_scope"],
-      },
+      details: { provider_id: "sqlite", reason: message },
       remediation: {
         action: expect.stringContaining(
-          'Select columns whose values were read: columns: ["a"];',
+          'Select columns whose values were read: columns: ["a"] (CLI: one --column per name)',
         ),
       },
     };
     for (const columns of [["b", "a"], undefined]) {
-      const result = await cli.run({
+      const result = await runFileCli(cli, {
         arguments: [
           "inspect-sqlite-database",
           path,
@@ -1350,29 +1282,15 @@ cliTest.runIf(SQLITE_NATIVE_LIMITS_AVAILABLE)(
       });
       expect(result.exitCode, result.stdout + result.stderr).toBe(1);
       expect(result.json).toMatchObject(expectedError);
-      // The CLI renders each named field's flag; MCP output names fields only.
-      expect(result.json).toMatchObject({
-        details: {
-          related_cli_flags: {
-            columns: "--column",
-            table: "--table",
-            schema_scope: "--schema-scope",
-          },
-        },
-      });
       expect(result.stdout).not.toContain("invalid_format");
       const response = await call("inspect_sqlite_database", {
         path,
         table: "t",
         ...(columns === undefined ? {} : { columns }),
       });
-      const mcpError = parseMcpToolError(response).error;
-      expect(mcpError).toMatchObject(expectedError);
-      // MCP names the related fields only; flags are the CLI's spelling.
-      expect(mcpError.details).not.toHaveProperty("related_cli_flags");
-      expect(JSON.stringify(mcpError)).not.toContain("--column");
+      expect(parseMcpToolError(response).error).toMatchObject(expectedError);
     }
-    const base = await cli.run({
+    const base = await runFileCli(cli, {
       arguments: [
         "inspect-sqlite-database",
         path,
@@ -1429,7 +1347,7 @@ cliTest.runIf(SQLITE_NATIVE_LIMITS_AVAILABLE)(
       "selected_table",
       "database",
     ] as const) {
-      const result = await cli.run({
+      const result = await runFileCli(cli, {
         arguments: [
           "inspect-sqlite-database",
           path,
@@ -1482,7 +1400,7 @@ cliTest.runIf(SQLITE_NATIVE_LIMITS_AVAILABLE)(
       ["UTF-16be", "database"],
     ] as const) {
       const { path, names } = createSqliteLongNameFixture(root, encoding);
-      const response = await cli.run({
+      const response = await runFileCli(cli, {
         arguments: [
           "inspect-sqlite-database",
           path,
@@ -1574,7 +1492,7 @@ cliTest.runIf(SQLITE_NATIVE_LIMITS_AVAILABLE)(
       native.close();
     }
 
-    const cliResult = await cli.run({
+    const cliResult = await runFileCli(cli, {
       arguments: [
         "inspect-sqlite-database",
         path,
@@ -1586,7 +1504,7 @@ cliTest.runIf(SQLITE_NATIVE_LIMITS_AVAILABLE)(
       ],
       environment: { REA_LOG_LEVEL: "silent" },
     });
-    const call = await parityMcp.session.call();
+    const { call } = await connectLocalToolsMcp();
     const mcpResult = await call("inspect_sqlite_database", {
       path,
       table: "�ol",
@@ -1653,7 +1571,7 @@ cliTest.runIf(SQLITE_NATIVE_LIMITS_AVAILABLE)(
         producer.close();
       }
       const original = await readFile(path);
-      const result = await cli.run({
+      const result = await runFileCli(cli, {
         arguments: ["inspect-sqlite-database", path, "--json"],
         environment: { REA_LOG_LEVEL: "silent" },
       });

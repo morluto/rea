@@ -1,10 +1,9 @@
 import { mkdtemp, realpath, rm, stat } from "node:fs/promises";
-import { HOST_PLATFORM } from "../platform/HostPlatform.js";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { WindowsPrivateRuntime } from "../windows/WindowsPrivateRuntime.js";
-import { PrivateRuntimeRootUnavailableError } from "../domain/privateRuntimeRootUnavailableError.js";
+import { PrivateRuntimeRootUnavailableError } from "./PrivateRuntimeRootUnavailableError.js";
 
 import {
   windowsNativeCapabilities,
@@ -30,7 +29,7 @@ export type PrivateRuntimeRootCapability =
 
 /** Report whether this process can establish a private runtime root. */
 export const privateRuntimeRootCapability = (
-  platform: NodeJS.Platform,
+  platform: NodeJS.Platform = process.platform,
 ): PrivateRuntimeRootCapability =>
   platform === "win32"
     ? windowsNativeCapabilities(platform).private_runtime_dacl
@@ -55,7 +54,7 @@ export class PrivateRuntimeRoot {
   static async create(
     options: PrivateRuntimeRootOptions = {},
   ): Promise<PrivateRuntimeRoot> {
-    const platform = options.platform ?? HOST_PLATFORM.platform;
+    const platform = options.platform ?? process.platform;
     const capability = privateRuntimeRootCapability(platform);
     if (!capability.available)
       throw new PrivateRuntimeRootUnavailableError(capability.reason, {

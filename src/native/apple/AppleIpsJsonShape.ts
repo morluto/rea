@@ -1,7 +1,7 @@
 import type { InspectAppleIpsInput } from "../../domain/native/appleIps.js";
 import {
-  APPLE_IPS_FORMAT,
-  appleIpsLimit,
+  AppleIpsFormatFailure,
+  AppleIpsResourceFailure,
   type AppleIpsFixedBoundary,
 } from "./AppleIps.errors.js";
 import {
@@ -10,10 +10,6 @@ import {
   type JsonShape,
   type LosslessJson,
 } from "./losslessJson.js";
-import {
-  malformedInput,
-  ParseFailureError,
-} from "../../domain/parseFailure.js";
 
 /** IPS JSON is at most a handful of levels deep; deeper input is not a crash report shape. */
 const MAX_IPS_JSON_DEPTH = 64;
@@ -33,7 +29,7 @@ const fixedAllowance =
   (boundary: AppleIpsFixedBoundary, maximum: number, noun: string) =>
   (count: number) => {
     if (count > maximum)
-      throw appleIpsLimit(
+      throw new AppleIpsResourceFailure(
         boundary,
         maximum,
         `Crash report lists more than ${String(maximum)} ${noun}`,
@@ -53,7 +49,7 @@ const selectedAllowances = (input: InspectAppleIpsInput) => {
     (boundary: keyof typeof counts, maximum: number, noun: string) => () => {
       counts[boundary] += 1;
       if (counts[boundary] > maximum)
-        throw appleIpsLimit(
+        throw new AppleIpsResourceFailure(
           boundary,
           maximum,
           `Crash report lists more than ${String(maximum)} ${noun}, above the selected ${String(maximum)}-entry ${boundary} allowance`,
@@ -93,7 +89,6 @@ const threadShape = (
             "symbolLocation",
             "inline",
           ),
-          beforeUnlisted: unlistedKeys,
         },
         beforeItem: take.frames,
       },
@@ -114,7 +109,6 @@ const threadShape = (
         beforeRest: take.registers,
       },
     },
-    beforeUnlisted: unlistedKeys,
   };
 };
 
@@ -198,7 +192,6 @@ export const ipsBodyShape = (input: InspectAppleIpsInput): JsonShape => {
             "name",
             "path",
           ),
-          beforeUnlisted: unlistedKeys,
         },
         beforeItem: take.images,
       },
@@ -234,21 +227,25 @@ export const consumeJson = (
       maxDepth: MAX_IPS_JSON_DEPTH,
     });
     if (!/^[\u0020\u0009\u000a\u000d]*$/u.test(text.slice(parsed.end)))
-      throw malformedInput(
-        APPLE_IPS_FORMAT,
+      throw new AppleIpsFormatFailure(
+        "malformed",
         `${label} has trailing JSON text after the first complete value`,
       );
     return parsed.value;
   } catch (cause) {
-    if (cause instanceof ParseFailureError) throw cause;
+    if (
+      cause instanceof AppleIpsFormatFailure ||
+      cause instanceof AppleIpsResourceFailure
+    )
+      throw cause;
     if (cause instanceof LosslessJsonFailure && cause.reason === "depth")
-      throw appleIpsLimit(
+      throw new AppleIpsResourceFailure(
         "nesting",
         cause.maximum ?? MAX_IPS_JSON_DEPTH,
         `${label}: ${cause.message}`,
       );
     const message =
       cause instanceof LosslessJsonFailure ? cause.message : String(cause);
-    throw malformedInput(APPLE_IPS_FORMAT, `${label}: ${message}`);
+    throw new AppleIpsFormatFailure("malformed", `${label}: ${message}`);
   }
 };

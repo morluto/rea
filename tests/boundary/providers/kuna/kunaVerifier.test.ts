@@ -1,85 +1,19 @@
+import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { copyFile, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
-import { afterAll, beforeAll, expect } from "vitest";
+import { expect, it as test } from "vitest";
 
 import { KUNA_VERIFIED_VERSION } from "../../../../src/kuna/KunaRelease.js";
 
 import { createTestTempDirectory } from "../../../fixtures/temporaryDirectory.js";
-import {
-  createTestWorkspace,
-  removeTestWorkspace,
-} from "../../../support/workspace/workspaceFixture.js";
-import {
-  processTest as test,
-  type TestProcesses,
-} from "../../../support/process/processFixture.js";
 import { fakeKunaCalls, writeFakeKuna } from "./fakeKuna.js";
 
 const it = test.skipIf(process.platform === "win32");
 
-let compileCacheWorkspace = "";
-let compileCache = "";
-let retainCompileCache = false;
-
-beforeAll(async () => {
-  if (process.platform === "win32") return;
-  compileCacheWorkspace = (
-    await createTestWorkspace("rea-kuna-verifier-compile-")
-  ).root;
-  compileCache = join(compileCacheWorkspace, "node-compile");
-});
-
-afterAll(async () => {
-  if (compileCacheWorkspace !== "" && !retainCompileCache) {
-    await removeTestWorkspace(compileCacheWorkspace);
-  }
-});
-
-const compileCacheEnv = (): Record<string, string> =>
-  compileCache === "" || process.env.NODE_V8_COVERAGE !== undefined
-    ? {}
-    : { NODE_COMPILE_CACHE: compileCache };
-
-const runVerifier = async (
-  processes: TestProcesses,
-  args: readonly string[],
-  env: NodeJS.ProcessEnv,
-) => {
-  const result = await processes
-    .run(process.execPath, args, { env })
-    .catch((error: unknown) => {
-      retainCompileCache = true;
-      throw error;
-    });
-  if (result.signal !== null) {
-    retainCompileCache = true;
-    return result;
-  }
-  try {
-    const parsed = JSON.parse(result.stdout) as {
-      verifier_run?: {
-        process_lineage?: { status?: string; descendants?: unknown[] };
-      };
-    };
-    const lineage = parsed.verifier_run?.process_lineage;
-    if (
-      lineage !== undefined &&
-      (lineage.status !== "verified" ||
-        !Array.isArray(lineage.descendants) ||
-        lineage.descendants.length > 0)
-    ) {
-      retainCompileCache = true;
-    }
-  } catch {
-    retainCompileCache = true;
-  }
-  return result;
-};
-
-const createCallerMatrix = async (processes: TestProcesses, root: string) => {
+const createCallerMatrix = async (root: string) => {
   const targets = join(root, "targets");
   const binaries: string[] = [];
   for (const [flavor, name, multiplier] of [
@@ -95,19 +29,21 @@ const createCallerMatrix = async (processes: TestProcesses, root: string) => {
       source,
       `__attribute__((noinline,used)) int ${name}(int x) { return x * ${multiplier} + 1; }\nint main(void) { return ${name}(2); }\n`,
     );
-    const compiled = await processes.run(process.env.REA_CC ?? "cc", [
-      "-O1",
-      "-o",
-      binary,
-      source,
-    ]);
-    expect(compiled.exitCode, compiled.stderr).toBe(0);
+    const compiled = spawnSync(
+      process.env.REA_CC ?? "cc",
+      ["-O1", "-o", binary, source],
+      { encoding: "utf8", timeout: 30_000 },
+    );
+    expect(compiled.error).toBeUndefined();
+    expect(compiled.status, compiled.stderr).toBe(0);
     const stripped = `${binary}.stripped`;
     await copyFile(binary, stripped);
-    const strip = await processes.run(process.env.REA_STRIP ?? "strip", [
-      stripped,
-    ]);
-    expect(strip.exitCode, strip.stderr).toBe(0);
+    const strip = spawnSync(process.env.REA_STRIP ?? "strip", [stripped], {
+      encoding: "utf8",
+      timeout: 30_000,
+    });
+    expect(strip.error).toBeUndefined();
+    expect(strip.status, strip.stderr).toBe(0);
     binaries.push(binary, stripped);
   }
   return { targets, binaries };
@@ -137,16 +73,14 @@ const expectedCallerSelection = (targets: string) => ({
   ],
 });
 
-it("accepts requested functions distributed across caller targets", async ({
-  processes,
-}) => {
+it("accepts requested functions distributed across caller targets", async () => {
   const root = await createTestTempDirectory(
     "rea-kuna-verifier-matrix-boundary-",
   );
-  const { targets } = await createCallerMatrix(processes, root);
+  const { targets } = await createCallerMatrix(root);
   const kuna = await writeFakeKuna(root);
-  const result = await runVerifier(
-    processes,
+  const result = spawnSync(
+    process.execPath,
     [
       "scripts/verify-real-kuna.mjs",
       "--targets",
@@ -155,29 +89,35 @@ it("accepts requested functions distributed across caller targets", async ({
       "audit_left,audit_right",
     ],
     {
-      ...compileCacheEnv(),
-      PATH: process.env.PATH,
-      HOME: root,
-      REA_KUNA_COMMAND: kuna,
-      REA_CC: join(root, "compiler-must-not-run"),
+      encoding: "utf8",
+      // The verifier's version probe alone permits 10s; this outer deadline
+      // also covers startup, symbol selection and owned cleanup/reporting.
+      timeout: 30_000,
+      env: {
+        PATH: process.env.PATH,
+        HOME: root,
+        REA_KUNA_COMMAND: kuna,
+        REA_CC: join(root, "compiler-must-not-run"),
+      },
     },
   );
-  expect(result.exitCode, result.stderr).toBe(1);
+  expect(result.error).toBeUndefined();
+  expect(result.status).toBe(1);
   expect(result.stderr).toContain("compiler-must-not-run");
   expect(JSON.parse(result.stdout)).toMatchObject({
     status: "failed",
     cleanup: "complete",
     caller_target_selection: expectedCallerSelection(targets),
   });
-});
+}, 45_000);
 
 test.skipIf(
   process.platform === "win32" || process.env.REA_KUNA_COMMAND === undefined,
 )(
   "reports the complete selection of a passing real-provider matrix",
-  async ({ processes }) => {
+  async () => {
     const root = await createTestTempDirectory("rea-kuna-verifier-matrix-");
-    const { targets, binaries } = await createCallerMatrix(processes, root);
+    const { targets, binaries } = await createCallerMatrix(root);
     const hashes = async () =>
       Promise.all(
         binaries.map(async (path) =>
@@ -188,16 +128,26 @@ test.skipIf(
       );
     const before = await hashes();
     const reportPath = join(root, "report.json");
-    const result = await processes.run(process.execPath, [
-      "scripts/verify-real-kuna.mjs",
-      "--targets",
-      targets,
-      "--functions",
-      "audit_left,audit_right",
-      "--report",
-      reportPath,
-    ]);
-    expect(result.exitCode, result.stderr).toBe(0);
+    const result = spawnSync(
+      process.execPath,
+      [
+        "scripts/verify-real-kuna.mjs",
+        "--targets",
+        targets,
+        "--functions",
+        "audit_left,audit_right",
+        "--report",
+        reportPath,
+      ],
+      {
+        encoding: "utf8",
+        timeout: 100_000,
+        maxBuffer: 10 * 1024 * 1024,
+        env: process.env,
+      },
+    );
+    expect(result.error).toBeUndefined();
+    expect(result.status, result.stderr).toBe(0);
     const report = JSON.parse(await readFile(reportPath, "utf8"));
     expect(JSON.parse(result.stdout)).toEqual(report);
     expect(report).toMatchObject({
@@ -220,16 +170,17 @@ test.skipIf(
     ]);
     expect(await hashes()).toEqual(before);
   },
+  120_000,
 );
 
-it("accepts empty caller inventories but requires source-owned fixture literals", async ({
-  processes,
-}) => {
+it("accepts empty caller inventories but requires source-owned fixture literals", async () => {
   const root = await createTestTempDirectory("rea-kuna-verifier-empty-");
-  const result = await processes.run(process.execPath, [
-    "--input-type=module",
-    "-e",
-    `
+  const result = spawnSync(
+    process.execPath,
+    [
+      "--input-type=module",
+      "-e",
+      `
 import assert from "node:assert/strict";
 import { verifyKunaStrings } from ${JSON.stringify(pathToFileURL(resolve("scripts/lib/kuna-string-verifier.mjs")).href)};
 const calls = [];
@@ -251,12 +202,15 @@ assert.ok(calls.some(call => call.name === "search_strings"));
 assert.ok(calls.every(call => call.input?.address === undefined));
 await assert.rejects(() => verifyKunaStrings({ ...options, expectedStrings: ["required fixture literal"] }), /Source-owned string fixture/);
 `,
-  ]);
+    ],
+    { encoding: "utf8", timeout: 10_000 },
+  );
+  expect(result.error).toBeUndefined();
   expect(result.stderr).toBe("");
-  expect(result.exitCode, result.stderr).toBe(0);
+  expect(result.status).toBe(0);
 });
 
-it.for([
+it.each([
   {
     populated: false,
     names: "main",
@@ -289,7 +243,7 @@ it.for([
   },
 ])(
   "rejects an unverified caller matrix: $names, populated=$populated",
-  async ({ populated, names, reason, examined }, { processes }) => {
+  async ({ populated, names, reason, examined }) => {
     const root = await createTestTempDirectory("rea-kuna-verifier-selection-");
     const kuna = await writeFakeKuna(root);
     const targets = join(root, "targets");
@@ -309,8 +263,8 @@ it.for([
         mode: 0o755,
       },
     );
-    const result = await runVerifier(
-      processes,
+    const result = spawnSync(
+      process.execPath,
       [
         "scripts/verify-real-kuna.mjs",
         "--targets",
@@ -320,16 +274,20 @@ it.for([
         "--compare-ghidra",
       ],
       {
-        ...compileCacheEnv(),
-        PATH: process.env.PATH,
-        HOME: root,
-        REA_KUNA_COMMAND: kuna,
-        REA_NM: nm,
-        REA_CC: join(root, "compiler-must-not-run"),
-        GHIDRA_INSTALL_DIR: join(root, "ghidra-must-not-run"),
+        encoding: "utf8",
+        timeout: 10_000,
+        env: {
+          PATH: process.env.PATH,
+          HOME: root,
+          REA_KUNA_COMMAND: kuna,
+          REA_NM: nm,
+          REA_CC: join(root, "compiler-must-not-run"),
+          GHIDRA_INSTALL_DIR: join(root, "ghidra-must-not-run"),
+        },
       },
     );
-    expect(result.exitCode, result.stderr).toBe(1);
+    expect(result.error).toBeUndefined();
+    expect(result.status).toBe(1);
     expect(result.stderr).toContain(reason);
     expect(result.stderr).not.toContain("compiler-must-not-run");
     const report = JSON.parse(result.stdout);
@@ -347,9 +305,7 @@ it.for([
   },
 );
 
-it("retains examined caller targets when a later symbol inspection fails", async ({
-  processes,
-}) => {
+it("retains examined caller targets when a later symbol inspection fails", async () => {
   const root = await createTestTempDirectory("rea-kuna-verifier-inspection-");
   const kuna = await writeFakeKuna(root);
   const targets = join(root, "targets");
@@ -364,8 +320,8 @@ it("retains examined caller targets when a later symbol inspection fails", async
     { mode: 0o755 },
   );
   const reportPath = join(root, "report.json");
-  const result = await runVerifier(
-    processes,
+  const result = spawnSync(
+    process.execPath,
     [
       "scripts/verify-real-kuna.mjs",
       "--targets",
@@ -376,15 +332,19 @@ it("retains examined caller targets when a later symbol inspection fails", async
       reportPath,
     ],
     {
-      ...compileCacheEnv(),
-      PATH: process.env.PATH,
-      HOME: root,
-      REA_KUNA_COMMAND: kuna,
-      REA_NM: nm,
-      REA_CC: join(root, "compiler-must-not-run"),
+      encoding: "utf8",
+      timeout: 10_000,
+      env: {
+        PATH: process.env.PATH,
+        HOME: root,
+        REA_KUNA_COMMAND: kuna,
+        REA_NM: nm,
+        REA_CC: join(root, "compiler-must-not-run"),
+      },
     },
   );
-  expect(result.exitCode, result.stderr).toBe(1);
+  expect(result.error).toBeUndefined();
+  expect(result.status).toBe(1);
   const report = JSON.parse(await readFile(reportPath, "utf8"));
   expect(JSON.parse(result.stdout)).toEqual(report);
   expect(report).toMatchObject({
@@ -415,7 +375,7 @@ it("retains examined caller targets when a later symbol inspection fails", async
   ]);
 });
 
-it.for([
+it.each([
   {
     rejectClose: false,
     rejectRead: true,
@@ -453,10 +413,7 @@ it.for([
   },
 ])(
   "reports failure-path lineage (cleanup: $rejectClose, read: $rejectRead, wrong xrefs: $wrongXrefs, wrong strings: $wrongStrings)",
-  async (
-    { rejectClose, rejectRead, wrongXrefs, wrongStrings, version },
-    { processes },
-  ) => {
+  async ({ rejectClose, rejectRead, wrongXrefs, wrongStrings, version }) => {
     const root = await createTestTempDirectory("rea-kuna-verifier-cleanup-");
     const kuna = await writeFakeKuna(root, {
       version: { stdout: `kuna ${version}\n` },
@@ -534,8 +491,8 @@ await exited;
 `,
     );
     const reportPath = join(root, "report.json");
-    const result = await runVerifier(
-      processes,
+    const result = spawnSync(
+      process.execPath,
       [
         "scripts/verify-real-kuna.mjs",
         "--entrypoint",
@@ -544,14 +501,18 @@ await exited;
         reportPath,
       ],
       {
-        ...compileCacheEnv(),
-        PATH: process.env.PATH,
-        HOME: root,
-        REA_KUNA_COMMAND: kuna,
-        REA_NM: nm,
+        encoding: "utf8",
+        timeout: 25_000,
+        env: {
+          PATH: process.env.PATH,
+          HOME: root,
+          REA_KUNA_COMMAND: kuna,
+          REA_NM: nm,
+        },
       },
     );
-    expect(result.exitCode, result.stderr).toBe(1);
+    expect(result.error).toBeUndefined();
+    expect(result.status).toBe(1);
     const report = JSON.parse(await readFile(reportPath, "utf8"));
     expect(report).toMatchObject({
       status: "failed",

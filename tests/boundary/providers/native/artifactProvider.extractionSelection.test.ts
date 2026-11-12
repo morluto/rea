@@ -29,7 +29,8 @@ import {
   artifactInventoryResultSchema,
 } from "../../../../src/domain/artifactGraph.js";
 import type { BinaryTarget } from "../../../../src/domain/binaryTargetTypes.js";
-import type { ArtifactEntry } from "../../../../src/resources/ArtifactReader.js";
+import type { ArtifactEntry } from "../../../../src/artifacts/ArtifactReader.js";
+import { ZipArtifactReader } from "../../../../src/artifacts/ZipArtifactReader.js";
 import {
   cArchiveExecutable,
   pyzArchive,
@@ -43,7 +44,6 @@ import {
   scanArtifactInventory,
 } from "../../../fixtures/artifactInventory.js";
 import { createTestTempDirectory } from "../../../fixtures/temporaryDirectory.js";
-import { ZipArtifactReader } from "../../../../src/resources/index.js";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -534,13 +534,7 @@ describe("selected extraction ownership and rollback", () => {
     const result = await extract(data.target, output, [
       data.selected.occurrence_id,
     ]);
-    expect(result).toMatchObject({
-      ok: false,
-      error: {
-        _tag: "AnalysisInputError",
-        issues: [expect.objectContaining({ path: ["output_root"] })],
-      },
-    });
+    expect(result).toMatchObject({ ok: false, error: { reason: "path" } });
     expect(await readFile(join(output, "keep.txt"), "utf8")).toBe(
       "caller data",
     );

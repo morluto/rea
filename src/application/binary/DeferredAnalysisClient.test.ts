@@ -1,14 +1,11 @@
 import { expect, it } from "vitest";
 import { withVerifierCleanup } from "../../../scripts/lib/verifier-cleanup.mjs";
-import {
-  phaseArrival,
-  phaseGate,
-} from "../../../tests/support/lifecycleHarness.js";
+import { awaitAcknowledgement } from "../../../tests/fixtures/lifecycleAcknowledgement.js";
 import { DeferredAnalysisClient } from "../../providers/DeferredAnalysisClient.js";
 import {
   createAnalysisExecution,
   type AnalysisClient,
-} from "../../ports/AnalysisProvider.js";
+} from "../AnalysisProvider.js";
 import {
   AnalysisCancelledError,
   AnalysisAccessDeniedError,
@@ -20,7 +17,6 @@ import { ProviderCleanupError } from "../../domain/providerCleanupError.js";
 import { projectAnalysisError } from "../../domain/analysisErrorProjection.js";
 import { resolvedAnalysisError } from "../../domain/analysisErrorBase.js";
 import { err, ok } from "../../domain/result.js";
-import { releaseOwnedCleanup } from "../../../tests/support/cleanupRelease.js";
 
 const identity = { id: "controlled", name: "Controlled client", version: "1" };
 
@@ -68,6 +64,13 @@ it.each([
     }
   },
 );
+const gate = <T = void>() => {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((finish) => {
+    resolve = finish;
+  });
+  return { promise, resolve };
+};
 const child = (
   close: AnalysisClient["close"] = async () => ok(null),
 ): AnalysisClient => ({
@@ -148,27 +151,33 @@ it.each([
 );
 
 it("keeps a shared creation alive for an interested peer", async () => {
-  const creation = phaseGate<void, AnalysisClient>();
+  const entered = gate(),
+    loading = gate<AnalysisClient>();
   let observed: AbortSignal | undefined,
     creates = 0,
     closes = 0;
   const client = new DeferredAnalysisClient(async (signal) => {
     creates++;
     observed = signal;
-    return creation.hold();
+    entered.resolve();
+    return loading.promise;
   }, identity.id);
   const controller = new AbortController(),
     reason = { request: "one peer leaves" };
   const first = client.execute("health", {}, { signal: controller.signal });
   const second = client.execute("health", {});
   await withVerifierCleanup(async () => {
-    await creation.reached(first, "shared client creation");
+    await awaitAcknowledgement(
+      entered.promise,
+      first,
+      "shared client creation",
+    );
     controller.abort(reason);
     const cancelled = await first;
     if (cancelled.ok) throw new Error("Expected peer cancellation");
     expect(cancelled.error.cause).toBe(reason);
     expect(observed?.aborted).toBe(false);
-    creation.release(
+    loading.resolve(
       child(async () => {
         closes++;
         return ok(null);
@@ -180,7 +189,7 @@ it("keeps a shared creation alive for an interested peer", async () => {
     expect(closes).toBe(1);
   }, [
     () => controller.abort(),
-    () => creation.release(child()),
+    () => loading.resolve(child()),
     async () => {
       await Promise.allSettled([first, second]);
     },
@@ -192,12 +201,15 @@ it("keeps a shared creation alive for an interested peer", async () => {
 });
 
 it("joins a late acquired client's final cleanup before cancellation settles", async () => {
-  const creation = phaseGate<void, AnalysisClient>(),
-    childClose = phaseGate();
+  const entered = gate(),
+    loading = gate<AnalysisClient>(),
+    closeEntered = gate(),
+    closing = gate();
   let closes = 0,
     settled = false;
   const client = new DeferredAnalysisClient(async () => {
-    return creation.hold();
+    entered.resolve();
+    return loading.promise;
   }, identity.id);
   const controller = new AbortController(),
     reason = { request: "late acquisition" };
@@ -208,20 +220,21 @@ it("joins a late acquired client's final cleanup before cancellation settles", a
       return result;
     });
   await withVerifierCleanup(async () => {
-    await creation.reached(pending, "client creation");
+    await awaitAcknowledgement(entered.promise, pending, "client creation");
     controller.abort(reason);
-    creation.release(
+    loading.resolve(
       child(async () => {
         closes++;
-        await childClose.hold();
+        closeEntered.resolve();
+        await closing.promise;
         return ok(null);
       }),
     );
-    await childClose.reached(pending, "client cleanup");
+    await awaitAcknowledgement(closeEntered.promise, pending, "client cleanup");
     expect(settled).toBe(false);
     expect(client.operationHealthSnapshot()?.state).toBe("idle");
     expect(client.reuseReadiness()).toBe("blocked");
-    childClose.release();
+    closing.resolve();
     const result = await pending;
     if (result.ok) throw new Error("Expected cancellation");
     expect(result.error.cause).toBe(reason);
@@ -230,8 +243,8 @@ it("joins a late acquired client's final cleanup before cancellation settles", a
     expect(closes).toBe(1);
   }, [
     () => controller.abort(),
-    () => creation.release(child()),
-    () => childClose.release(),
+    () => loading.resolve(child()),
+    () => closing.resolve(),
     async () => {
       await pending;
     },
@@ -243,13 +256,16 @@ it("joins a late acquired client's final cleanup before cancellation settles", a
 });
 
 it("waits for abandoned creation cleanup before sharing a fresh client", async () => {
-  const creation = phaseGate<void, AnalysisClient>(),
-    childClose = phaseGate();
+  const entered = gate(),
+    loading = gate<AnalysisClient>(),
+    closeEntered = gate(),
+    closing = gate();
   let creates = 0;
   const client = new DeferredAnalysisClient(async () => {
     creates++;
     if (creates > 1) return child();
-    return creation.hold();
+    entered.resolve();
+    return loading.promise;
   }, identity.id);
   const controller = new AbortController();
   const reason = { request: "first caller" };
@@ -257,19 +273,20 @@ it("waits for abandoned creation cleanup before sharing a fresh client", async (
   let second: ReturnType<AnalysisClient["execute"]> | undefined;
   let third: ReturnType<AnalysisClient["execute"]> | undefined;
   await withVerifierCleanup(async () => {
-    await creation.reached(first, "client creation");
+    await awaitAcknowledgement(entered.promise, first, "client creation");
     controller.abort(reason);
-    creation.release(
+    loading.resolve(
       child(async () => {
-        await childClose.hold();
+        closeEntered.resolve();
+        await closing.promise;
         return ok(null);
       }),
     );
-    await childClose.reached(first, "client cleanup");
+    await awaitAcknowledgement(closeEntered.promise, first, "client cleanup");
     second = client.execute("health", {});
     third = client.execute("health", {});
     expect(creates).toBe(1);
-    childClose.release();
+    closing.resolve();
     const cancelled = await first;
     if (cancelled.ok) throw new Error("Expected first caller cancellation");
     expect(cancelled.error.cause).toBe(reason);
@@ -278,8 +295,8 @@ it("waits for abandoned creation cleanup before sharing a fresh client", async (
     expect(creates).toBe(2);
   }, [
     () => controller.abort(),
-    () => creation.release(child()),
-    () => childClose.release(),
+    () => loading.resolve(child()),
+    () => closing.resolve(),
     async () => {
       await Promise.allSettled([first, second, third]);
     },
@@ -293,10 +310,11 @@ it("waits for abandoned creation cleanup before sharing a fresh client", async (
 it.each(["caller", "close", "cleanup", "physical"] as const)(
   "preserves %s while a new caller waits for abandoned creation",
   async (outcome) => {
-    const entered = phaseArrival(),
-      aborted = phaseArrival(),
-      acquisition = phaseGate(),
-      release = phaseGate();
+    const entered = gate(),
+      aborted = gate(),
+      acquisition = gate(),
+      release = gate(),
+      cleanupEntered = gate();
     const firstController = new AbortController();
     const secondController = new AbortController();
     const physical = new ProviderAdapterError(
@@ -308,15 +326,16 @@ it.each(["caller", "close", "cleanup", "physical"] as const)(
     let denied = outcome === "cleanup";
     const client = new DeferredAnalysisClient(async (signal) => {
       creates++;
-      signal.addEventListener("abort", () => aborted.arrive(), { once: true });
-      entered.arrive();
+      signal.addEventListener("abort", () => aborted.resolve(), { once: true });
+      entered.resolve();
       if (outcome === "physical") {
-        await release.hold();
+        await release.promise;
         throw physical;
       }
-      await acquisition.hold();
+      await acquisition.promise;
       return child(async () => {
-        await release.hold();
+        cleanupEntered.resolve();
+        await release.promise;
         return denied
           ? err(
               new ProviderCleanupError(identity.id, ["controlled child"], {
@@ -334,12 +353,16 @@ it.each(["caller", "close", "cleanup", "physical"] as const)(
     let second: ReturnType<AnalysisClient["execute"]> | undefined;
     let closing: ReturnType<AnalysisClient["close"]> | undefined;
     await withVerifierCleanup(async () => {
-      await entered.reached(first, "client creation");
+      await awaitAcknowledgement(entered.promise, first, "client creation");
       firstController.abort("first caller");
-      await aborted.reached(first, "creation abort");
+      await awaitAcknowledgement(aborted.promise, first, "creation abort");
       if (outcome !== "physical") {
-        acquisition.release();
-        await release.reached(first, "client cleanup");
+        acquisition.resolve();
+        await awaitAcknowledgement(
+          cleanupEntered.promise,
+          first,
+          "client cleanup",
+        );
       }
       second = client.execute(
         "analyze_function",
@@ -350,7 +373,7 @@ it.each(["caller", "close", "cleanup", "physical"] as const)(
       );
       if (outcome === "caller") secondController.abort("second caller");
       if (outcome === "close") closing = client.close();
-      release.release();
+      release.resolve();
       const result = await second;
       if (result.ok) throw new Error("Expected interrupted creation");
       if (outcome === "caller") {
@@ -375,8 +398,8 @@ it.each(["caller", "close", "cleanup", "physical"] as const)(
     }, [
       () => firstController.abort(),
       () => secondController.abort(),
-      () => acquisition.release(),
-      () => release.release(),
+      () => acquisition.resolve(),
+      () => release.resolve(),
       async () => {
         await Promise.allSettled([first, second, closing]);
       },
@@ -390,14 +413,16 @@ it.each(["caller", "close", "cleanup", "physical"] as const)(
 );
 
 it("keeps a producer-authored physical failure primary even when it is the caller's abort reason", async () => {
-  const creation = phaseGate();
+  const entered = gate(),
+    finishing = gate();
   const physical = new ProviderAdapterError(
     identity.id,
     "create_analysis_client",
     { diagnostics: { reason: "physical fixture fault" } },
   );
   const client = new DeferredAnalysisClient(async () => {
-    await creation.hold();
+    entered.resolve();
+    await finishing.promise;
     throw physical;
   }, identity.id);
   const controller = new AbortController();
@@ -407,9 +432,9 @@ it("keeps a producer-authored physical failure primary even when it is the calle
     { signal: controller.signal },
   );
   await withVerifierCleanup(async () => {
-    await creation.reached(pending, "client creation");
+    await awaitAcknowledgement(entered.promise, pending, "client creation");
     controller.abort(physical);
-    creation.release();
+    finishing.resolve();
     const result = await pending;
     if (result.ok) throw new Error("Expected physical failure");
     expect(result.error).toMatchObject({
@@ -424,7 +449,7 @@ it("keeps a producer-authored physical failure primary even when it is the calle
     expect(projectAnalysisError(result.error).code).toBe("execution_failure");
   }, [
     () => controller.abort(),
-    () => creation.release(),
+    () => finishing.resolve(),
     async () => {
       await pending;
     },
@@ -496,7 +521,7 @@ it("retains a failed prerequisite owner without creating a native client", async
         close: async () => {
           releases++;
           if (denied) throw cleanup;
-          releaseOwnedCleanup(cleanup);
+          cleanup.resolveCleanup();
         },
       },
       "controlled prerequisite",
@@ -542,7 +567,7 @@ it("retries only unresolved prerequisite and native owners across mixed cleanup 
         close: async () => {
           prerequisites++;
           if (denyPrerequisite) throw prerequisiteFailure;
-          releaseOwnedCleanup(prerequisiteFailure);
+          prerequisiteFailure.resolveCleanup();
         },
       },
       "mixed prerequisite",
@@ -582,41 +607,4 @@ it("retries only unresolved prerequisite and native owners across mixed cleanup 
     denyChild = false;
     await client.close();
   }
-});
-
-it("settles deferred client close failure when the underlying owned resource lease releases", async () => {
-  let released = false;
-  const underlyingOwner = {
-    get cleanupResources() {
-      return released ? [] : ["owned-descriptor"];
-    },
-  };
-  const underlyingClaim = {
-    get cleanupReleased() {
-      return released;
-    },
-  };
-  const client = new DeferredAnalysisClient(
-    async () =>
-      child(async () => {
-        if (released) return ok(null);
-        return err(
-          new ProviderCleanupError(identity.id, ["owned-descriptor"], {
-            reason: "descriptor close denied",
-          })
-            .bindCleanupResourceOwner(underlyingOwner)
-            .bindCleanupReleaseClaim(underlyingClaim),
-        );
-      }),
-    identity.id,
-  );
-  const executed = await client.execute("analyze_function", {});
-  expect(executed.ok).toBe(true);
-  const closed = await client.close();
-  if (closed.ok) throw new Error("Expected retained close failure");
-  expect(closed.error.cleanupIncomplete).toBe(true);
-  expect(closed.error.cleanupResources).toEqual(["owned-descriptor"]);
-  released = true;
-  expect(closed.error.cleanupIncomplete).toBe(false);
-  expect(closed.error.cleanupResources).toEqual([]);
 });

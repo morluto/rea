@@ -1,17 +1,17 @@
-import {
-  createKeyedArchiveLeafBundle,
-  inspectKeyedArchiveLeafBundle as inspect,
-  keyedArchiveLeafPath as selectedPath,
-} from "./KeyedArchiveReader.fixture.js";
+import { writeFile, mkdir } from "node:fs/promises";
 import type { FileHandle } from "node:fs/promises";
 import { join } from "node:path";
 
+import { build } from "plist";
 import { expect, it, vi } from "vitest";
 
 import { AnalysisAccessDeniedError } from "../../domain/analysisErrorCore.js";
 import { projectAnalysisError } from "../../domain/analysisErrorProjection.js";
-import { ArtifactReaderFailure } from "../../resources/ArtifactReader.js";
-import { translateArtifactFailure } from "../../resources/index.js";
+import { ArtifactReaderFailure } from "../ArtifactReader.js";
+import { translateArtifactFailure } from "../ArtifactOperationFailure.js";
+import { DirectoryArtifactEntryAccessDenied } from "../DirectoryArtifactReader.js";
+import { inspectBundleKeyedArchive } from "./KeyedArchiveReader.js";
+import { createTestTempDirectory } from "../../../tests/fixtures/temporaryDirectory.js";
 
 /**
  * The reader still opens real descriptors; only the host result for the
@@ -24,15 +24,37 @@ vi.mock("node:fs/promises", async (importOriginal) => ({
   open: mockOpen,
 }));
 
+const archive = build({
+  $archiver: "NSKeyedArchiver",
+  $version: 100000,
+  $objects: ["$null", "leaf"],
+  $top: { root: { CF$UID: 1 } },
+});
+const selectedPath = "Contents/Resources/Model.plist";
+
+const bundle = async () => {
+  const root = await createTestTempDirectory("rea-keyed-raw-denial-");
+  await mkdir(join(root, "Contents", "Resources"), { recursive: true });
+  const path = join(root, "Contents", "Resources", "Model.plist");
+  await writeFile(path, Buffer.from(archive));
+  return { root, path };
+};
+
+const inspect = (bundlePath: string) =>
+  inspectBundleKeyedArchive({
+    bundlePath,
+    targetSha256: "a".repeat(64),
+    parameters: { path: selectedPath },
+    platform: "darwin",
+  });
+
 /** Reject the selected entry's open with the host error under test. */
 const hostOpenRefusal = async (systemCode: string) => {
   const actual =
     await vi.importActual<typeof import("node:fs/promises")>(
       "node:fs/promises",
     );
-  const { root, path } = await createKeyedArchiveLeafBundle(
-    "rea-keyed-raw-denial-",
-  );
+  const { root, path } = await bundle();
   mockOpen.mockImplementation(
     async (file: Parameters<typeof actual.open>[0], ...rest: never[]) => {
       if (String(file) === path) {
@@ -79,11 +101,7 @@ it("keeps the reader's raw EIO refusal an artifact failure", async () => {
     expect(rejected.reason).toBe("io");
     expect(
       projectAnalysisError(
-        translateArtifactFailure(
-          "inspect_keyed_archive",
-          "/selected/artifact",
-          rejected,
-        ),
+        translateArtifactFailure("inspect_keyed_archive", rejected),
       ),
     ).toMatchObject({
       code: "artifact_operation_failed",

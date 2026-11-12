@@ -6,14 +6,13 @@ import {
 import { setImmediate } from "node:timers/promises";
 
 import { artifactExpansionBudgetBytes } from "../domain/artifactExpansionBudget.js";
-import type { NodeSeaMetadata } from "../domain/formatMetadata/packageAndGameMetadata.js";
+import type { NodeSeaMetadata } from "../domain/artifactFormatMetadata.js";
 import {
   ArtifactPathRegistry,
   normalizeArtifactPath,
-  ArtifactReaderFailure,
-  malformedArtifact,
-  artifactReaderLimitFailure,
-} from "../resources/index.js";
+} from "./ArtifactPaths.js";
+import { ArtifactReaderFailure } from "./ArtifactReader.js";
+import { artifactReaderLimitFailure } from "./ArtifactReaderLimits.js";
 import {
   decodeNodeSeaBlob,
   type DecodedNodeSeaBlob,
@@ -33,13 +32,15 @@ import {
 
 const SNAPSHOT_PATH = "__node_sea__/snapshot";
 const CODE_CACHE_PATH = "__node_sea__/code-cache";
+const MAIN_FALLBACK_PATH = "__node_sea__/main.cjs";
 const ASSET_FALLBACK_PREFIX = "__node_sea__/assets/";
 
 type NodeSeaRole = "main-script" | "snapshot" | "code-cache" | "asset";
 
 /** Read a Node.js SEA blob out of a Mach-O, ELF, or PE carrier without running it. */
-export class NodeSeaArtifactReader extends PositionalArtifactReader<NodeSeaMetadata> {
+export class NodeSeaArtifactReader extends PositionalArtifactReader {
   override readonly format = "node-sea" as const;
+  #header: NodeSeaMetadata | undefined;
   #admission: NodeSeaAdmission | undefined;
 
   constructor(
@@ -59,9 +60,8 @@ export class NodeSeaArtifactReader extends PositionalArtifactReader<NodeSeaMetad
   }
 
   formatMetadata(): NodeSeaMetadata | undefined {
-    const metadata = this.preparedFormatMetadata;
-    if (metadata === undefined) return undefined;
-    return { ...metadata, exec_argv: [...metadata.exec_argv] };
+    if (this.#header === undefined) return undefined;
+    return { ...this.#header, exec_argv: [...this.#header.exec_argv] };
   }
 
   /** Also drop the admitted decode, which only a completed preparation releases. */
@@ -101,7 +101,7 @@ export class NodeSeaArtifactReader extends PositionalArtifactReader<NodeSeaMetad
 
   protected override async prepareEntries(
     signal?: AbortSignal,
-  ): Promise<PositionalArtifactEntries<NodeSeaMetadata>> {
+  ): Promise<PositionalArtifactEntries> {
     const { handle, initial } = await this.verifyCarrier(signal);
     const { location, decoded } = await this.#readBlob(
       { handle, initial },
@@ -152,7 +152,7 @@ export class NodeSeaArtifactReader extends PositionalArtifactReader<NodeSeaMetad
       entries.push(entry);
       index += 1;
     }
-    const metadata: NodeSeaMetadata = {
+    this.#header = {
       kind: "node-sea",
       magic: decoded.magic,
       flags: decoded.flags,
@@ -163,9 +163,6 @@ export class NodeSeaArtifactReader extends PositionalArtifactReader<NodeSeaMetad
       include_exec_argv: decoded.includeExecArgv,
       exec_argv_extension: decoded.execArgvExtension,
       exec_argv: [...decoded.execArgv],
-      ...(decoded.mainCodeFormat === undefined
-        ? {}
-        : { main_code_format: decoded.mainCodeFormat }),
       code_path: decoded.codePath,
       carrier: location.carrier,
       blob_offset: location.blobOffset,
@@ -178,12 +175,10 @@ export class NodeSeaArtifactReader extends PositionalArtifactReader<NodeSeaMetad
     this.#admission = undefined;
     return {
       entries,
-      formatMetadata: metadata,
-      coverage: {
-        status: "complete",
-        limitations:
-          fuse.fuseContradiction === null ? [] : [fuse.fuseContradiction],
-      },
+      coverage:
+        fuse.fuseContradiction === null
+          ? undefined
+          : { status: "complete", limitations: [fuse.fuseContradiction] },
     };
   }
 }
@@ -222,12 +217,7 @@ function* seaMembers(decoded: DecodedNodeSeaBlob): Generator<{
   };
   if (decoded.mainScript !== null)
     yield {
-      path: mappedPath(
-        decoded.codePath,
-        decoded.mainCodeFormat === "module"
-          ? "__node_sea__/main.mjs"
-          : "__node_sea__/main.cjs",
-      ),
+      path: mappedPath(decoded.codePath, MAIN_FALLBACK_PATH),
       sourcePath: decoded.codePath,
       role: "main-script",
       range: decoded.mainScript,
@@ -259,4 +249,4 @@ function* seaMembers(decoded: DecodedNodeSeaBlob): Generator<{
 }
 
 const formatFailure = (detail: string): ArtifactReaderFailure =>
-  malformedArtifact("node-sea", `Node SEA blob is malformed: ${detail}`);
+  new ArtifactReaderFailure("format", `Node SEA blob is malformed: ${detail}`);

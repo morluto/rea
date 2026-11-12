@@ -1,19 +1,18 @@
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { afterAll, expect, it as test } from "vitest";
+import { afterAll, expect, it as test, vi } from "vitest";
 import { AnalysisProviderRegistry } from "../../../../src/application/binary/AnalysisProviderRegistry.js";
 import { composeBinarySession } from "../../../../src/application/binary/BinarySessionComposition.js";
 import { parseEvidence } from "../../../../src/domain/evidence.js";
 import { KunaProvider } from "../../../../src/kuna/KunaProvider.js";
 import { elfNoteFixture } from "../../../../src/native/elf/ElfNotes.fixture.js";
 import { createApplicationMcpHarness } from "../../../fixtures/applicationMcpHarness.js";
-import { callAdvertisedMcpTool } from "../../../fixtures/advertisedMcpTool.js";
+import { advertisedMcpToolSchemas } from "../../../fixtures/advertisedMcpTool.js";
 import { createMcpSchemaValidation } from "../../../fixtures/mcpSchemaValidation.js";
 import { awaitAcknowledgement } from "../../../fixtures/lifecycleAcknowledgement.js";
 import { createTestTempDirectory } from "../../../fixtures/temporaryDirectory.js";
 import { fakeKunaCalls, writeFakeKuna } from "./fakeKuna.js";
 import { FUNCTIONS, unprovenCleanupLauncher } from "./kunaSessionFixture.js";
-import { waitFor } from "../../../support/testWait.js";
 
 const it = test.skipIf(process.platform === "win32");
 const schemas = createMcpSchemaValidation();
@@ -45,7 +44,7 @@ const expectPriorFailureInJournal = async (output: string) => {
   expect(latest?.limitations).not.toContain(failed?.pseudocode_absence?.reason);
 };
 
-it.each(["compact"] as const)(
+it.each(["compact", "full"] as const)(
   "guides resume and retries only reported project failures (%s)",
   async (profile) => {
     const root = await createTestTempDirectory("rea-directory-independent-");
@@ -72,8 +71,23 @@ it.each(["compact"] as const)(
       },
     });
     try {
-      const call = (name: string, args: Record<string, unknown>) =>
-        callAdvertisedMcpTool(harness.client, name, args, schemas.assertions);
+      const call = async (name: string, args: Record<string, unknown>) => {
+        const schema = await advertisedMcpToolSchemas(
+          harness.client,
+          name,
+          schemas.assertions,
+        );
+        const result = await harness.client.callTool(
+          { name, arguments: args },
+          { toolDefinition: schema.toolDefinition },
+        );
+        expect(result.isError, JSON.stringify(result)).not.toBe(true);
+        expect(
+          schema.ajv.validate(schema.outputSchema, result.structuredContent),
+          JSON.stringify(schema.ajv.errors),
+        ).toBe(true);
+        return result.structuredContent;
+      };
       await call("open_binary", { path: target, provider_id: "kuna" });
       await call("procedure_assembly", { procedure: "main" });
       const initial = parseEvidence(
@@ -310,7 +324,7 @@ it("retains the project failure when cancellation stops the independent retry", 
         { signal: controller.signal, timeout: 15000 },
       )
       .catch(() => undefined);
-    const launched = waitFor(
+    const launched = vi.waitFor(
       async () => {
         expect(
           (await fakeKunaCalls(kuna)).some(
@@ -318,9 +332,14 @@ it("retains the project failure when cancellation stops the independent retry", 
           ),
         ).toBe(true);
       },
-      { interval: 20 },
+      { timeout: 5000, interval: 20 },
     );
-    await awaitAcknowledgement(launched, pending, "independent retry launch");
+    await awaitAcknowledgement(
+      launched,
+      pending,
+      "independent retry launch",
+      6000,
+    );
     controller.abort();
     await pending;
     expect(

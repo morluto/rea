@@ -1,9 +1,8 @@
-import { isManagedUserStringLoad } from "../domain/managed/managedMemberInstructionFacts.js";
 import {
   admitManagedProjection,
   managedDecodeBudget,
   ManagedRepresentationFailure,
-} from "../domain/managed/managedDecodeBudget.js";
+} from "./ManagedDecodeBudget.js";
 import type { BinaryTarget } from "../domain/binaryTargetTypes.js";
 import {
   managedMemberInspectionSchema,
@@ -12,18 +11,16 @@ import {
 } from "../domain/managed/managedArtifact.js";
 import {
   readManagedPeLayout,
-  type ManagedCliHeader,
   type ManagedPeLayout,
-} from "../domain/managed/managedPeReader.js";
-import { invariantViolation } from "../domain/internalInvariant.js";
+} from "./ManagedPeReader.js";
 import {
   readManagedResourceDirectory,
   readManagedMetadataInventory,
   readManagedModuleIdentity,
-} from "../domain/managed/managedMetadataInventory.js";
-import { managedMetadataTypeNames } from "../domain/managed/managedMetadataInventoryRows.js";
+} from "./ManagedMetadataInventory.js";
+import { managedMetadataTypeNames } from "./ManagedMetadataInventoryRows.js";
 import { managedPeInspectionEnvelope } from "./ManagedPeInspectionEnvelope.js";
-import { readManagedMetadataLayout } from "../domain/managed/managedMetadataLayout.js";
+import { readManagedMetadataLayout } from "./ManagedMetadataLayout.js";
 import {
   appendManagedParseIssues,
   ManagedReaderFailure,
@@ -31,18 +28,18 @@ import {
   uniqueManagedParseIssues,
   managedMetadataFailureStatus,
   type ManagedMetadataHeaderFacts,
-} from "../domain/managed/managedReaderFailure.js";
+} from "./ManagedReaderFailure.js";
 import {
   parseTypes,
   readTypeDefinitions,
   type DecodedTypeDefinition,
-} from "../domain/managed/managedMemberInspectorCore.js";
+} from "./ManagedMemberInspectorCore.js";
 import { edgeTargets, methodSpecMethod } from "./ManagedMethodSpecs.js";
-import { managedSignatureTypeNames } from "../domain/managed/managedSignatureTypeNames.js";
+import { managedSignatureTypeNames } from "./ManagedSignatureTypeNames.js";
 import { typeNameLookup } from "./ManagedTypeNames.js";
-import { managedTypeReferences } from "../domain/managed/managedTypeReferences.js";
+import { managedTypeReferences } from "./ManagedTypeReferences.js";
 import { parseUserStrings } from "./ManagedUserStrings.js";
-import { readTypeMemberListFacts } from "../domain/managed/managedTypeMemberLists.js";
+import { readTypeMemberListFacts } from "./ManagedTypeMemberLists.js";
 import { prepareManagedMemberRecovery } from "./ManagedMemberRecovery.js";
 import {
   edges,
@@ -53,7 +50,7 @@ import {
   readReferencedMemberCores,
   type SelectedTypeTokens,
 } from "./ManagedMemberRows.js";
-import type { MetadataTokenFact } from "../domain/managed/managedMetadataHeaps.js";
+import type { MetadataTokenFact } from "./ManagedMetadataHeaps.js";
 
 const unavailable = (
   target: BinaryTarget,
@@ -88,7 +85,6 @@ const unavailable = (
       },
       types: [],
       signature_resolution: "type-names-v2",
-      assembly: null,
       nesting_read: false,
       exported_types: null,
       user_strings: null,
@@ -118,9 +114,11 @@ const unavailable = (
 const readMemberLayout = (
   bytes: Buffer,
   pe: ManagedPeLayout,
-  cli: ManagedCliHeader,
   maxRepresentationBytes?: number,
 ) => {
+  const cli = pe.cli;
+  if (cli === null)
+    throw new TypeError("Managed inventory requires CLI metadata");
   const rootOffset = pe.rvaToOffset(
     cli.metadata.rva,
     cli.metadata.size,
@@ -135,16 +133,6 @@ const readMemberLayout = (
   const memberLists = readTypeMemberListFacts(bytes, layout);
   return { layout, memberLists };
 };
-
-/** ECMA-335 MemberRef table number. */
-const MEMBER_REF_TABLE = 0x0a;
-
-/** The spelling a type_names selector matches against an ExportedType row. */
-const exportedTypeName = (type: {
-  readonly namespace: string;
-  readonly name: string;
-}): string =>
-  type.namespace.length === 0 ? type.name : `${type.namespace}.${type.name}`;
 
 const selectTypes = (
   types: readonly DecodedTypeDefinition[],
@@ -205,7 +193,7 @@ export const inspectManagedMembersBytes = (
     !Number.isSafeInteger(methodLimit) ||
     methodLimit < 0
   )
-    throw invariantViolation(
+    throw new RangeError(
       "methodOffset and methodLimit must be non-negative safe integers",
     );
   const pe = readManagedPeLayout(bytes);
@@ -217,7 +205,6 @@ export const inspectManagedMembersBytes = (
     const { layout, memberLists } = readMemberLayout(
       bytes,
       pe,
-      pe.cli,
       maxRepresentationBytes,
     );
     const methodTotal = layout.table(6)?.rowCount ?? 0;
@@ -256,7 +243,7 @@ export const inspectManagedMembersBytes = (
       target,
       bytes.length,
       layout,
-      identity,
+      identity.module,
       issues,
     );
     const unnamedTypes = types.reduce(
@@ -273,7 +260,7 @@ export const inspectManagedMembersBytes = (
       ...(selection === null
         ? []
         : [
-            "Types, fields, methods, member references, call edges, field accesses, and user strings cover only the selected declaring types; coverage describes that selection. Member references are the MemberRef rows the selected method bodies use, and exported types are the ExportedType rows whose full name was selected. Edge targets outside the selection keep their names but are not described.",
+            "Types, fields, methods, call edges, field accesses, and user strings cover only the selected declaring types; coverage describes that selection. Edge targets outside it keep their names but are not described.",
           ]),
       ...(unreadableNames === 0
         ? []
@@ -288,10 +275,6 @@ export const inspectManagedMembersBytes = (
         nesting_read: parsedTypes.nesting.complete,
         selection,
         method_rows: methodRows,
-        unresolved_definitions: {
-          rows: parsedTypes.unresolvedDefinitions,
-          method_names_examined: false,
-        },
         limitations: [...typeIdentityLimitations, ...selectionLimitations],
       },
       uniqueManagedParseIssues(issues),
@@ -320,31 +303,20 @@ export const inspectManagedMembersBytes = (
       declarationTypeName,
       selected,
     });
-    const { name: resolveTypeName, isResolvedTypeSpec } = typeNameLookup(
+    const resolveTypeName = typeNameLookup(
       bytes,
       layout,
       ranges,
       issues,
       typeReferences,
-      signatureTypeName,
     );
     const memberRefs = parseMemberRefs(bytes, layout, {
       typeName: resolveTypeName,
-      isResolvedTypeSpec,
       signatureTypeName,
       displayTypeName,
       declarationTypeName,
     });
     appendManagedParseIssues(issues, memberRefs.issues);
-    const memberRefKinds = new Map<string, "field" | "method">();
-    for (let index = 0; index < memberRefs.refs.length; index += 1) {
-      const memberRef = memberRefs.refs[index]!;
-      if (
-        memberRef.signature.kind === "field" ||
-        memberRef.signature.kind === "method"
-      )
-        memberRefKinds.set(memberRef.token, memberRef.signature.kind);
-    }
     const methods = parseMethods({
       bytes,
       layout,
@@ -353,7 +325,14 @@ export const inspectManagedMembersBytes = (
       signatureTypeName,
       displayTypeName,
       declarationTypeName,
-      memberRefKinds,
+      memberRefKinds: new Map(
+        memberRefs.refs.flatMap((memberRef) =>
+          memberRef.signature.kind === "field" ||
+          memberRef.signature.kind === "method"
+            ? [[memberRef.token, memberRef.signature.kind] as const]
+            : [],
+        ),
+      ),
       memberLists,
       selected,
       methodOffset,
@@ -374,17 +353,11 @@ export const inspectManagedMembersBytes = (
       reference.table === 4
         ? !fields.core.has(reference.token)
         : reference.table === 6 && !methods.core.has(reference.token);
-    // A selection narrows MemberRef rows to those its method bodies use,
-    // directly or as the generic method a MethodSpec instantiates.
-    const usedMemberRefs = selected === null ? null : new Set<string>();
     // Unscoped inspection already read every core. Selected members also
     // retain their cores; only missing edge targets need the recovery pass.
     if (selected !== null)
       for (const { tokenInstructions } of methods.methods)
-        for (const { opcode, reference } of tokenInstructions) {
-          if (isManagedUserStringLoad(opcode)) continue;
-          if (reference.table === MEMBER_REF_TABLE)
-            usedMemberRefs?.add(reference.token);
+        for (const { reference } of tokenInstructions) {
           if (needsCore(reference)) referenced.set(reference.token, reference);
           else if (
             reference.table === 0x2b &&
@@ -399,27 +372,11 @@ export const inspectManagedMembersBytes = (
             if (
               generic !== undefined &&
               generic.kind === "valid" &&
-              generic.table === MEMBER_REF_TABLE
-            )
-              usedMemberRefs?.add(generic.token);
-            if (
-              generic !== undefined &&
-              generic.kind === "valid" &&
               needsCore(generic)
             )
               referenced.set(generic.token, generic);
           }
         }
-    const selectedMemberRefs =
-      usedMemberRefs === null
-        ? memberRefs.refs
-        : memberRefs.refs.filter((ref) => usedMemberRefs.has(ref.token));
-    const selectedExportedTypes =
-      selection === null || exportedTypes.exportedTypes === null
-        ? exportedTypes.exportedTypes
-        : exportedTypes.exportedTypes.filter((type) =>
-            selection.type_names.includes(exportedTypeName(type)),
-          );
     const referencedCores = readReferencedMemberCores(
       bytes,
       layout,
@@ -459,6 +416,14 @@ export const inspectManagedMembersBytes = (
         ),
       },
     }));
+    // #US literals sit beside the member inventory and carry their own
+    // coverage, so their issues never make member facts partial.
+    const userStrings = readUserStrings
+      ? parseUserStrings(bytes, layout, {
+          ...methods,
+          unreadableSelectedTypes: unreadableNames,
+        })
+      : null;
     const targets = edgeTargets(
       bytes,
       layout,
@@ -468,107 +433,65 @@ export const inspectManagedMembersBytes = (
     );
     appendManagedParseIssues(issues, targets.issues);
     const incompleteMembers =
-      fields.fields.some(
-        (member) => member.signature.parse_status !== "decoded",
-      ) ||
-      selectedMemberRefs.some(
+      [...fields.fields, ...memberRefs.refs].some(
         (member) => member.signature.parse_status !== "decoded",
       ) ||
       resolvedMethods.some(
+        (method) => method.signature.parse_status !== "decoded",
+      ) ||
+      resolvedMethods.some(
         (method) =>
-          method.signature.parse_status !== "decoded" ||
           method.body.status === "partial" ||
           method.body.status === "malformed",
       );
-    const budget = managedDecodeBudget(layout);
-    const related = edges(methods.methods, targets.members, budget);
-    const coverageIssues = uniqueManagedParseIssues(issues);
-    // Admit the member projection before reading #US literals so an overflow
-    // in #US preserves the already-decoded members without re-decoding them.
-    const baseInspection = admitManagedProjection(
-      {
-        ...envelope,
-        metadata: {
-          ...envelope.metadata,
-          status: issues.length === 0 ? "complete" : "partial",
-        },
-        assembly: inventory.assembly,
-        types,
-        signature_resolution: "type-names-v2",
-        nesting_read: parsedTypes.nesting.complete,
-        exported_types: selectedExportedTypes,
-        fields: fields.fields,
-        methods: resolvedMethods,
-        member_refs: selectedMemberRefs,
-        call_edges: related.callEdges,
-        field_accesses: related.fieldAccesses,
-        user_strings: null,
-        selection,
-        method_rows: methodRows,
-        unresolved_definitions: {
-          rows: parsedTypes.unresolvedDefinitions.concat(
-            methods.unresolvedDefinitions,
-          ),
-          method_names_examined: true,
-        },
-        coverage: {
-          state:
-            issues.length === 0 && !incompleteMembers ? "complete" : "partial",
-          issues: coverageIssues,
-        },
-        limitations: [
-          ...typeIdentityLimitations,
-          "Metadata tokens are build-local coordinates and are only meaningful with the reported artifact SHA-256 and MVID.",
-          "CIL instruction anchors are decoded from file-backed method bodies only; no target assembly is loaded or executed.",
-          "Field constants are file-backed Constant-table declarations, not runtime field values. Parameter and property defaults and enum-name mappings are not decoded.",
-          "Exported types are reported from ExportedType rows as declared; forwarded types are not resolved in their implementing assemblies.",
-          "User strings are the #US literals loaded by ldstr in the inspected method bodies, with their own coverage; instruction anchors and normalized CIL digests keep their build-local tokens.",
-          "Member signatures decode ECMA-335 primitive, class, valuetype, generic instantiation, generic variable, pointer, byref, single-dimension and general array, function pointer including VARARG sentinels, custom modifier, and typed reference forms; type operands keep their encoded TypeDefOrRefOrSpec values and append readable TypeDef/TypeRef names when resolved.",
-          ...selectionLimitations,
-        ],
-      },
-      budget,
+    const related = edges(
+      methods.methods,
+      targets.members,
+      managedDecodeBudget(layout),
     );
-    if (!readUserStrings)
-      return managedMemberInspectionSchema.parse(baseInspection);
-    let userStrings: ManagedMemberInspection["user_strings"];
-    try {
-      // #US literals sit beside the member inventory and carry their own
-      // coverage, so their issues never make member facts partial.
-      userStrings = admitManagedProjection(
-        parseUserStrings(bytes, layout, {
-          ...methods,
-          unreadableSelectedTypes: unreadableNames,
-        }),
-        budget,
-      );
-    } catch (cause: unknown) {
-      if (!(cause instanceof ManagedRepresentationFailure)) throw cause;
-      // Keep admitted member facts and report the #US overflow separately.
-      if (
-        coverageIssues.some(
-          ({ code, scope }) =>
-            code === cause.issue.code && scope === cause.issue.scope,
-        )
-      )
-        return managedMemberInspectionSchema.parse(baseInspection);
-      return managedMemberInspectionSchema.parse({
-        ...baseInspection,
-        user_strings: {
-          state: "partial",
-          literals: [],
-          issues: [{ ...cause.issue, scope: "metadata.#US" }],
+    const coverageIssues = uniqueManagedParseIssues(issues);
+    return managedMemberInspectionSchema.parse(
+      admitManagedProjection(
+        {
+          ...envelope,
+          metadata: {
+            ...envelope.metadata,
+            status: issues.length === 0 ? "complete" : "partial",
+          },
+          assembly: inventory.assembly,
+          types,
+          signature_resolution: "type-names-v2",
+          nesting_read: parsedTypes.nesting.complete,
+          exported_types: exportedTypes.exportedTypes,
+          fields: fields.fields,
+          methods: resolvedMethods,
+          member_refs: memberRefs.refs,
+          call_edges: related.callEdges,
+          field_accesses: related.fieldAccesses,
+          user_strings: userStrings,
+          selection,
+          method_rows: methodRows,
+          coverage: {
+            state:
+              issues.length === 0 && !incompleteMembers
+                ? "complete"
+                : "partial",
+            issues: coverageIssues,
+          },
+          limitations: [
+            ...typeIdentityLimitations,
+            "Metadata tokens are build-local coordinates and are only meaningful with the reported artifact SHA-256 and MVID.",
+            "CIL instruction anchors are decoded from file-backed method bodies only; no target assembly is loaded or executed.",
+            "Field constants are file-backed Constant-table declarations, not runtime field values. Parameter and property defaults and enum-name mappings are not decoded.",
+            "Exported types are reported from ExportedType rows as declared; forwarded types are not resolved in their implementing assemblies.",
+            "User strings are the #US literals loaded by ldstr in the inspected method bodies, with their own coverage; instruction anchors and normalized CIL digests keep their build-local tokens.",
+            "Member signatures decode ECMA-335 primitive, class, valuetype, generic instantiation, generic variable, pointer, byref, single-dimension and general array, function pointer including VARARG sentinels, custom modifier, and typed reference forms; type operands keep their encoded TypeDefOrRefOrSpec values and append readable TypeDef/TypeRef names when resolved.",
+            ...selectionLimitations,
+          ],
         },
-        limitations: [
-          ...baseInspection.limitations,
-          "User string decoding exceeded max_metadata_representation_bytes after the member facts were decoded; the members are kept and the #US literals are not examined. Select fewer type_names or raise max_metadata_representation_bytes to read them.",
-        ],
-      });
-    }
-    return managedMemberInspectionSchema.parse({
-      ...baseInspection,
-      user_strings: userStrings,
-    });
+        managedDecodeBudget(layout),
+      ),
+    );
   } catch (cause: unknown) {
     if (cause instanceof ManagedReaderFailure) {
       if (

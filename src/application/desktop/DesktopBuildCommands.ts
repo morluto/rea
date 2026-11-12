@@ -7,8 +7,8 @@ import {
 } from "../../domain/desktop/buildCapture.js";
 import { parseEvidence } from "../../domain/evidence.js";
 import {
+  jsonObjectSchema,
   jsonValueSchema,
-  ownedJsonObjectSchema,
   type JsonValue,
 } from "../../domain/jsonValue.js";
 import { ProviderAdapterError } from "../../domain/providerAdapterError.js";
@@ -16,12 +16,16 @@ import {
   guestFileAnswerCeiling,
   guestFileAnswerRefusal,
 } from "../../desktop/AgentEnvComputer.js";
-import { AGENTENV_PROVIDER } from "../../desktop/AgentEnvProviderIdentity.js";
+import { AGENTENV_PROVIDER } from "../../desktop/AgentEnvComputerHelper.js";
 import {
-  parseBuildComputerJson,
   runRea as runControllerRea,
+  type ControlledComputer,
 } from "../../desktop/BuildComputerController.js";
-import type { ControlledComputer } from "../../ports/BuildComputerControl.js";
+
+export {
+  controller,
+  type Answer,
+} from "../../desktop/BuildComputerController.js";
 
 /** The work folder REA keeps under the computer user's home; every capture leaves it out. */
 export const WORK = ".rea-build";
@@ -50,6 +54,9 @@ export interface CommandFailure {
 export type CommandOutput =
   | { readonly kind: "result"; readonly result: unknown }
   | ({ readonly kind: "failure" } & CommandFailure);
+
+export const errorText = (cause: unknown): string =>
+  cause instanceof Error ? cause.message : String(cause);
 
 export const adapterError = (
   operation: string,
@@ -157,11 +164,12 @@ export const readOutput = async (
   if (refusal !== undefined) throw refusal;
   const content = (await computer.homeFiles([path], bytes, signal)).get(path);
   if (content === undefined) throw new Error(`The computer has no ${path}.`);
-  const value = parseBuildComputerJson(content, "REA output");
+  const value: unknown = JSON.parse(content.toString("utf8"));
   const redact = (text: string) => computer.redacted(text);
   if (cliFailureSchema.safeParse(value).success) {
-    const parsed = ownedJsonObjectSchema.parse(value);
-    const reported = redactedJson(parsed, redact) as Record<string, JsonValue>;
+    const reported = jsonObjectSchema.parse(
+      redactedJson(jsonObjectSchema.parse(value), redact),
+    );
     return {
       kind: "failure",
       failure: cliFailureSchema.parse(reported),

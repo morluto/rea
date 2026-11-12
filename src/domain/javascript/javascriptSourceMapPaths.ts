@@ -3,8 +3,6 @@ import { domainToASCII, fileURLToPath, pathToFileURL } from "node:url";
 
 import { z } from "zod";
 
-import { createSyntheticUrlRoot } from "./javascriptSyntheticUrlRoot.js";
-
 /** Map-scoped source declaration and its path interpretation for matching. */
 export const javascriptSourceMapReferenceSchema = z.strictObject({
   source_name: z.string(),
@@ -27,22 +25,24 @@ export type JavaScriptSourceMapReference = z.infer<
   typeof javascriptSourceMapReferenceSchema
 >;
 
-/** Interpret a declaration once at the source-map ingestion boundary. */
-export const resolveJavaScriptSourceMapReference = (
-  sourceName: string | null,
+/** Interpret declarations together once at their source-map ingestion boundary. */
+export const resolveJavaScriptSourceMapReferences = (
+  sourceNames: readonly (string | null)[],
   sourceRoot: string | null,
   mapPath: string,
-): JavaScriptSourceMapReference | null => {
-  if (sourceName === null) return null;
-  return {
-    source_name: sourceName,
-    source_root: sourceRoot,
-    map_path: mapPath,
-    resolution: resolveJavaScriptSourceMapPath(
-      sourceMapReference(sourceName, sourceRoot),
-      mapPath,
-    ),
-  };
+): (JavaScriptSourceMapReference | null)[] => {
+  return sourceNames.map((sourceName) => {
+    if (sourceName === null) return null;
+    return {
+      source_name: sourceName,
+      source_root: sourceRoot,
+      map_path: mapPath,
+      resolution: resolveJavaScriptSourceMapPath(
+        sourceMapReference(sourceName, sourceRoot),
+        mapPath,
+      ),
+    };
+  });
 };
 
 /** Resolve one source declaration with ECMA-426's WHATWG URL parsing rule. */
@@ -80,20 +80,12 @@ const resolveJavaScriptSourceMapPath = (
 ): JavaScriptSourceMapReference["resolution"] => {
   const portable = source.replaceAll("\\", "/");
   const windowsPath = /^[a-z]:\//iu.test(portable) || source.startsWith("\\\\");
-  const declaredText = windowsPath
-    ? source
-    : (source.split(/[?#]/u, 1)[0] ?? "");
-  // The URL parser can discard a literal NUL at the edge of the input.
-  if (declaredText.includes("\0")) return nulPath();
-  const anchor = createSyntheticUrlRoot(source);
-  const mapDirectory = posix.dirname(mapPath);
-  const resolve = (root: string): URL | null =>
-    URL.parse(
-      source,
-      pathToFileURL(`${posix.join(root, mapDirectory)}/`, { windows: false }),
-    );
+  // Preserve parent traversal rather than letting URL resolution clamp at '/'.
+  const anchor = `/${"source/".repeat(portable.split("/").length + 1)}`;
+  const directory = posix.join(anchor, posix.dirname(mapPath));
+  const base = pathToFileURL(`${directory}/`, { windows: false });
   const absolute = windowsPath ? windowsFileUrl(source) : URL.parse(source);
-  const resolved = windowsPath ? absolute : resolve(anchor.root);
+  const resolved = windowsPath ? absolute : URL.parse(source, base);
   if (resolved === null)
     return {
       kind: "unresolved",
@@ -124,15 +116,15 @@ const resolveJavaScriptSourceMapPath = (
       ? !portable.startsWith("/")
       : absolute.href !== resolved.href;
   const path = decodedUrlPath(resolved);
-  if (path === null) return invalidDecodedPath();
-  if (path.includes("\0")) return nulPath();
+  if (path === null)
+    return {
+      kind: "unresolved",
+      reason:
+        "Source reference has malformed URL encoding or an invalid file URL.",
+    };
   const value = relative
-    ? anchor.relativePath(path, (root) => {
-        const alternate = resolve(root);
-        return alternate === null ? null : decodedUrlPath(alternate);
-      })
+    ? posix.relative(anchor, path)
     : path.replace(/^\/+/, "");
-  if (value === null) return invalidDecodedPath();
   if (value === "" || value === ".." || value.startsWith("../"))
     return {
       kind: "unresolved",
@@ -140,17 +132,6 @@ const resolveJavaScriptSourceMapPath = (
     };
   return { path: value, kind: relative ? "artifact-relative" : "suffix" };
 };
-
-const invalidDecodedPath = (): JavaScriptSourceMapReference["resolution"] => ({
-  kind: "unresolved",
-  reason: "Source reference has malformed URL encoding or an invalid file URL.",
-});
-
-const nulPath = (): JavaScriptSourceMapReference["resolution"] => ({
-  kind: "unresolved",
-  reason:
-    "Source reference contains a NUL byte and cannot name a filesystem path.",
-});
 
 // Reject URL delimiters/escapes before IDNA can truncate or decode the host.
 const unusableHost = /[\0\t\n\r #/:<>?@[\\\]^|%]/u;

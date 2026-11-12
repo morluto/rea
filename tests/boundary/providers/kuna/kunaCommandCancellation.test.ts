@@ -26,10 +26,12 @@ it.each([
     );
     try {
       await expect
-        .poll(async () =>
-          (await fakeKunaCalls(fixture.kuna)).some(
-            ({ argv }) => argv[0] === "strings",
-          ),
+        .poll(
+          async () =>
+            (await fakeKunaCalls(fixture.kuna)).some(
+              ({ argv }) => argv[0] === "strings",
+            ),
+          { timeout: 5000 },
         )
         .toBe(true);
       caller.abort(reason);
@@ -68,10 +70,12 @@ it.each(["peer", "last"] as const)(
         : undefined;
     try {
       await expect
-        .poll(async () =>
-          (await fakeKunaCalls(fixture.kuna)).some(
-            ({ argv }) => argv[0] === "decompile",
-          ),
+        .poll(
+          async () =>
+            (await fakeKunaCalls(fixture.kuna)).some(
+              ({ argv }) => argv[0] === "decompile",
+            ),
+          { timeout: 5000 },
         )
         .toBe(true);
       caller.abort(reason);
@@ -143,20 +147,6 @@ it("keeps cancellation output and primary reason while exact command cleanup is 
       client.close(),
     ]);
     if (rootFailure.ok) throw new Error("Expected workspace cleanup failure");
-    expect(rootFailure.error.cause).toBeInstanceOf(AggregateError);
-    expect(rootFailure.error).toMatchObject({
-      operation: "close_binary",
-      cleanupResources: [workspace.path],
-      cause: {
-        errors: [
-          {
-            operation: "close_binary",
-            cleanupResources: [workspace.path],
-            cause: expect.any(AggregateError),
-          },
-        ],
-      },
-    });
     expect(result.error.cleanupIncomplete).toBe(true);
     expect(result.error.cleanupResources).toEqual([workspace.path]);
     expect(refuseRootClose).toHaveBeenCalledTimes(1);

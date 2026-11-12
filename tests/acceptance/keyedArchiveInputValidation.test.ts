@@ -1,4 +1,3 @@
-import { xmlKeyedArchiveLeaf as archive } from "../fixtures/keyedArchiveXmlLeaf.js";
 import { mkdir, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 
@@ -7,6 +6,13 @@ import { build } from "plist";
 import { expect } from "vitest";
 
 import { workspaceCliTest } from "../support/cli/workspaceCliFixture.js";
+
+const archive = build({
+  $archiver: "NSKeyedArchiver",
+  $version: 100000,
+  $objects: ["$null", "leaf"],
+  $top: { root: { CF$UID: 1 } },
+});
 
 workspaceCliTest(
   "advertises the shared nonempty, NUL-free archive selector",

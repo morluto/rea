@@ -1,13 +1,18 @@
 import type { AnalysisError } from "../../domain/analysisErrorBase.js";
 import { AnalysisCapabilityUnavailableError } from "../../domain/analysisErrorCore.js";
 import type { Result } from "../../domain/result.js";
-import type { CapabilityDescriptor } from "../../ports/AnalysisProvider.js";
+import type { CapabilityDescriptor } from "../AnalysisProvider.js";
+
+/** Failures of the provider adapter or process rather than of one request. */
+const PROVIDER_WIDE_FAILURES: ReadonlySet<string> = new Set([
+  "ProviderAdapterError",
+  "HopperProcessError",
+  "HopperStartError",
+]);
 
 interface Failure {
   readonly dispatch: number;
   readonly reason: string;
-  /** Repair instruction the refusing owner supplied, when it supplied one. */
-  readonly remediation?: string;
 }
 
 interface ProviderFailure extends Failure {
@@ -25,30 +30,19 @@ type RoutedOperation = Pick<
   "operation" | "provider" | "available"
 >;
 
-// Any refusal that publishes a repair can carry one, not only a capability
-// refusal, so read the fact from the error rather than from its tag.
-const publishedRemediation = (error: AnalysisError): string | undefined =>
-  error.ownPresentation()?.remediation ??
-  ("remediationAction" in error && typeof error.remediationAction === "string"
-    ? error.remediationAction
-    : undefined);
-
 /** Reason recorded for an operation's own refusal or provider-wide failure. */
-const runtimeFailureReason = (failure: AnalysisError): string | undefined => {
+export const runtimeFailureReason = (
+  failure: AnalysisError,
+): string | undefined => {
   if (failure._tag === "AnalysisCapabilityUnavailableError")
-    // A provider may build userMessage from the same repair sentence that now
-    // travels in remediation, so prefer the refusal alone when a repair is
-    // published separately.
-    return publishedRemediation(failure) === undefined
-      ? (failure.userMessage ?? failure.message)
-      : failure.message;
-  return failure.providerWide
+    return failure.userMessage ?? failure.message;
+  return PROVIDER_WIDE_FAILURES.has(failure._tag)
     ? `${failure._tag}: ${failure.message}`
     : undefined;
 };
 
 /** Explain unavailability inferred for an operation no request failed for. */
-const inferredUnavailabilityReason = (
+export const inferredUnavailabilityReason = (
   providerId: string,
   failure: Pick<ProviderFailure, "operation" | "reason">,
 ): string =>
@@ -74,18 +68,11 @@ const inferredUnavailabilityReason = (
 export class SessionRuntimeAvailability {
   readonly #operations = new Map<string, Outcomes<Failure>>();
   readonly #providers = new Map<string, Outcomes<ProviderFailure>>();
-  /** Observed reason plus the repair instruction the refusal owner supplied. */
-  #projected: ReadonlyMap<
-    string,
-    { readonly reason: string; readonly remediation?: string }
-  > = new Map();
+  #projected: ReadonlyMap<string, { readonly reason: string }> = new Map();
   #dispatched = 0;
 
   /** Current runtime unavailability keyed by operation. */
-  get entries(): ReadonlyMap<
-    string,
-    { readonly reason: string; readonly remediation?: string }
-  > {
+  get entries(): ReadonlyMap<string, { readonly reason: string }> {
     return this.#projected;
   }
 
@@ -130,12 +117,7 @@ export class SessionRuntimeAvailability {
     } else {
       const reason = runtimeFailureReason(result.error);
       if (reason === undefined) return false;
-      const remediation = publishedRemediation(result.error);
-      operation.failure = newer(operation.failure, {
-        dispatch,
-        reason,
-        ...(remediation === undefined ? {} : { remediation }),
-      });
+      operation.failure = newer(operation.failure, { dispatch, reason });
       if (
         result.error instanceof AnalysisCapabilityUnavailableError &&
         result.error.siblingOperations !== undefined
@@ -146,12 +128,11 @@ export class SessionRuntimeAvailability {
           result.error,
         );
       }
-      if (result.error.providerWide)
+      if (PROVIDER_WIDE_FAILURES.has(result.error._tag))
         provider.failure = newer(provider.failure, {
           dispatch,
           reason,
           operation: capability.operation,
-          ...(remediation === undefined ? {} : { remediation }),
         });
     }
     return this.#project(route);
@@ -171,18 +152,15 @@ export class SessionRuntimeAvailability {
           siblingOutcomes.failure.dispatch > siblingOutcomes.succeeded
             ? siblingOutcomes.failure
             : undefined;
-        // Keep one owner's facts together, including an absent repair.
-        const failure = activeFailure ?? {
-          reason:
-            error.siblingReasons?.[sibling] ??
-            `Provider ${error.providerId} cannot execute ${sibling}: ${error.reason}`,
-          ...(error.remediationAction === undefined
-            ? {}
-            : { remediation: error.remediationAction }),
-        };
+        const reason =
+          activeFailure?.reason ??
+          error.siblingReasons?.[sibling] ??
+          (error.remediationAction !== undefined
+            ? `Provider ${error.providerId} cannot execute ${sibling}: ${error.reason}. ${error.remediationAction}`
+            : `Provider ${error.providerId} cannot execute ${sibling}: ${error.reason}`);
         siblingOutcomes.failure = newer(siblingOutcomes.failure, {
-          ...failure,
           dispatch,
+          reason,
         });
       }
     }
@@ -198,56 +176,34 @@ export class SessionRuntimeAvailability {
   }
 
   #project(route: Iterable<RoutedOperation>): boolean {
-    const projected = new Map<
-      string,
-      { readonly reason: string; readonly remediation?: string }
-    >();
+    const projected = new Map<string, { readonly reason: string }>();
     for (const descriptor of route) {
-      const observation = this.#unavailableObservation(descriptor);
-      if (observation !== undefined)
-        projected.set(descriptor.operation, observation);
+      const reason = this.#unavailableReason(descriptor);
+      if (reason !== undefined) projected.set(descriptor.operation, { reason });
     }
     const changed =
       projected.size !== this.#projected.size ||
-      [...projected].some(([operation, observation]) => {
-        const previous = this.#projected.get(operation);
-        return (
-          previous?.reason !== observation.reason ||
-          previous?.remediation !== observation.remediation
-        );
-      });
+      [...projected].some(
+        ([operation, { reason }]) =>
+          this.#projected.get(operation)?.reason !== reason,
+      );
     this.#projected = projected;
     return changed;
   }
 
-  #unavailableObservation(
-    descriptor: RoutedOperation,
-  ): { readonly reason: string; readonly remediation?: string } | undefined {
+  #unavailableReason(descriptor: RoutedOperation): string | undefined {
     const operation = this.#operations.get(descriptor.operation);
     if (
       operation?.failure !== undefined &&
       operation.failure.dispatch > operation.succeeded
     )
-      return {
-        reason: operation.failure.reason,
-        ...(operation.failure.remediation === undefined
-          ? {}
-          : { remediation: operation.failure.remediation }),
-      };
+      return operation.failure.reason;
     // A declared refusal already explains its operation and is never dispatched.
     if (!descriptor.available) return undefined;
     const provider = this.#providers.get(descriptor.provider.id);
     return provider?.failure !== undefined &&
       provider.failure.dispatch > provider.succeeded
-      ? {
-          reason: inferredUnavailabilityReason(
-            descriptor.provider.id,
-            provider.failure,
-          ),
-          ...(provider.failure.remediation === undefined
-            ? {}
-            : { remediation: provider.failure.remediation }),
-        }
+      ? inferredUnavailabilityReason(descriptor.provider.id, provider.failure)
       : undefined;
   }
 }

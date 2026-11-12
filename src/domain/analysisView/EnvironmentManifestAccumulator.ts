@@ -1,4 +1,3 @@
-import { isSuccessfulHttpStatus } from "../httpResponseStatus.js";
 import type { AnalysisError } from "../analysisErrorBase.js";
 import { jsonValueType, parseJsonObject } from "../jsonShape.js";
 import { ok, type Result } from "../result.js";
@@ -109,7 +108,8 @@ const manifestResponseIsEmpty = (record: WebNetworkCaptureRecord): boolean => {
 };
 /** A write group every response of which had no body, at least one of them a success. */
 const answeredEmpty = (group: GroupState): boolean =>
-  group.bodiless && [...group.statuses].some(isSuccessfulHttpStatus);
+  group.bodiless &&
+  [...group.statuses].some((status) => status >= 200 && status < 300);
 const ASSET_ESSENCES = new Set([
   "text/html",
   "application/xhtml+xml",
@@ -229,7 +229,7 @@ export class EnvironmentManifestAccumulator extends WebNetworkProjectionAccumula
       const releaseGrouping = this.temporaryCheckpoint();
       if (line.kind === "excluded") {
         releaseGrouping();
-        const prepared = this.prepareRecordedRequestLine(record, line, null);
+        const prepared = this.prepareRecordedRequestLine(record, line);
         if (!prepared.ok) return prepared;
         prepared.value();
         limitations.value();
@@ -262,29 +262,22 @@ export class EnvironmentManifestAccumulator extends WebNetworkProjectionAccumula
       ]);
       const group = this.#groups.get(key);
       const bodyShape =
-        this.reportsBodyShapes &&
-        group === undefined &&
-        WRITE_METHODS.has(line.method)
+        group === undefined && WRITE_METHODS.has(line.method)
           ? this.#bodyShape(record.reported)
           : ok(null);
       if (!bodyShape.ok) return bodyShape;
-      const mime = mediaTypeEssence(line.rawMime);
       const grouped = this.#prepareAppend(
         record.ordinal,
         line,
         route,
         queryNames,
         { key, group },
-        {
-          shape: bodyShape.value,
-          empty: manifestResponseIsEmpty(record),
-          mime,
-        },
+        { shape: bodyShape.value, empty: manifestResponseIsEmpty(record) },
       );
       if (!grouped.ok) return grouped;
       // Keep the parsed line's admission while releasing grouping-only scratch.
       releaseGrouping();
-      const prepared = this.prepareRecordedRequestLine(record, line, mime);
+      const prepared = this.prepareRecordedRequestLine(record, line);
       if (!prepared.ok) return prepared;
       // Both owners admitted their facts; neither commit can reject the record.
       grouped.value();
@@ -309,7 +302,6 @@ export class EnvironmentManifestAccumulator extends WebNetworkProjectionAccumula
   protected prepareRecordedRequestLine(
     _record: WebNetworkCaptureRecord,
     _line: RecordedRequestLine,
-    _mime: string | null,
   ): Result<() => void, AnalysisError> {
     return ok(() => {});
   }
@@ -345,13 +337,10 @@ export class EnvironmentManifestAccumulator extends WebNetworkProjectionAccumula
     route: RouteTemplate,
     queryNames: ReadonlySet<string> | undefined,
     bucket: { readonly key: string; readonly group: GroupState | undefined },
-    exchange: {
-      readonly shape: BodyShape | null;
-      readonly empty: boolean;
-      readonly mime: string | null;
-    },
+    exchange: { readonly shape: BodyShape | null; readonly empty: boolean },
   ): Result<() => void, AnalysisError> {
-    const { shape: bodyShape, mime } = exchange;
+    const bodyShape = exchange.shape;
+    const mime = mediaTypeEssence(line.rawMime);
     let group = bucket.group;
     // One retained record pointer, including its projected output.
     let bytes =
@@ -594,7 +583,7 @@ export class EnvironmentManifestAccumulator extends WebNetworkProjectionAccumula
       templated_groups:
         tools.filter((tool) => tool.params.length > 0).length +
         excluded.filter((exclusion) => exclusion.templated).length,
-      coverage: completeWithinViewCoverage(tools.length),
+      coverage: completeWithinViewCoverage(tools.length, tools.length),
       limitations: limitations.value,
     });
   }

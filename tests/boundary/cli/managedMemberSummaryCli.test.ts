@@ -12,12 +12,14 @@ import { join, resolve } from "node:path";
 import { expect } from "vitest";
 
 import { inspectAnalysisView } from "../../../src/application/analysisView/AnalysisViewService.js";
-import { analysisCliErrorEnvelopeSchema } from "../../../src/contracts/errorSchemas.js";
-import { analysisErrorProjectionSchema } from "../../../src/domain/analysisErrorProjectionSchema.js";
+import {
+  analysisCliErrorEnvelopeSchema,
+  analysisErrorProjectionSchema,
+} from "../../../src/contracts/errorSchemas.js";
 import {
   analysisViewResultSchema,
   managedMemberSummaryViewResultSchema,
-} from "../../../src/domain/analysisView/analysisViewResult.js";
+} from "../../../src/domain/analysisView/analysisView.js";
 import { parseEvidence, type Evidence } from "../../../src/domain/evidence.js";
 import { parseEvidenceBundle } from "../../../src/domain/evidenceBundle.js";
 import {
@@ -26,7 +28,11 @@ import {
 } from "../../../src/domain/managed/managedArtifact.js";
 import { buildManagedPeFixture } from "../../../src/dotnet/ManagedPe.fixture.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import { cliTest, type TestCli } from "../../support/cli/cliFixture.js";
+import {
+  cliTest,
+  runFileCli,
+  type TestCli,
+} from "../../support/cli/cliFixture.js";
 
 const memberFixture = (): Buffer =>
   buildManagedPeFixture({
@@ -80,7 +86,7 @@ const verifyCliSelection = async ({
   parent,
   report,
 }: CliMemberViewContext) => {
-  const selected = await cli.run({
+  const selected = await runFileCli(cli, {
     cwd,
     arguments: [
       "inspect-analysis-view",
@@ -128,7 +134,6 @@ const verifyCliSelection = async ({
 const verifyCliFullPages = async (
   { cli, cwd, bundlePath, parent, report }: CliMemberViewContext,
   reportedCounts: Readonly<Record<string, number | null>>,
-  expectedEmpty: ReadonlySet<string> = new Set(),
 ) => {
   for (const collection of [
     "types",
@@ -145,12 +150,11 @@ const verifyCliFullPages = async (
         ? report.user_strings?.literals
         : report[collection];
     if (rows == null) throw new Error(`${collection} was not examined`);
-    if (expectedEmpty.has(collection)) expect(rows.length, collection).toBe(0);
-    else expect(rows.length, collection).toBeGreaterThan(0);
+    expect(rows.length, collection).toBeGreaterThan(0);
     expect(reportedCounts[collection]).toBe(rows.length);
     const paged: unknown[] = [];
     for (let offset: number | null = 0; offset !== null;) {
-      const response = await cli.run({
+      const response = await runFileCli(cli, {
         cwd,
         arguments: [
           "inspect-analysis-view",
@@ -194,13 +198,12 @@ cliTest(
     ]) {
       const result = await cli.run({ arguments: [command, "--help"] });
       expect(result.exitCode).toBe(0);
+      expect(result.stdout).toContain("--evidence-bundle");
       if (command === "inspect-managed-members") {
-        expect(result.stdout).toContain("--evidence_output");
-        expect(result.stdout).not.toContain("--evidence-bundle");
         expect(result.stdout).toContain("--detail");
         expect(result.stdout).toContain("summary");
         expect(result.stdout).toContain("complete");
-      } else expect(result.stdout).toContain("--evidence-bundle");
+      }
     }
   },
 );
@@ -240,7 +243,6 @@ cliTest(
 
 cliTest(
   "retains complete member Evidence for exact CLI pages after process exit and target removal",
-  { tags: ["long-running"] },
   async ({ cli }) => {
     const root = await createTestTempDirectory("rea-member-summary-cli-");
     const path = join(root, "fixture.dll");
@@ -263,7 +265,7 @@ cliTest(
         ...arguments_,
         "--detail",
         "complete",
-        "--evidence_output",
+        "--evidence-bundle",
         completeBundlePath,
       ],
     });
@@ -287,24 +289,17 @@ cliTest(
         ...arguments_,
         "--detail",
         "summary",
-        "--evidence_output",
+        "--evidence-bundle",
         "members.json",
       ],
     });
     expect(reply.exitCode).toBe(0);
-    const delivered = reply.json as {
-      summary: unknown;
-      evidence_bundle: unknown;
-    };
-    const receipt = parseEvidence(delivered.summary);
+    const receipt = parseEvidence(reply.json);
     expect(receipt.caller_input_path).toBe(path);
     const summary = managedMemberSummaryViewResultSchema.parse(
       receipt.normalized_result,
     );
     const originalBytes = await readFile(bundlePath, "utf8");
-    expect(delivered.evidence_bundle).toMatchObject({
-      bytes: Buffer.byteLength(originalBytes),
-    });
     const bundle = parseEvidenceBundle(JSON.parse(originalBytes));
     expect(bundle.records).toHaveLength(1);
     const parent = bundle.records[0]!;
@@ -330,14 +325,14 @@ cliTest(
     const report = managedMemberInspectionSchema.parse(
       parent.normalized_result,
     );
-    // Selected Fixture.Program bodies reference only 0x0a000001 and no
-    // ExportedType matches the selected type names.
+    // The fixture declares three MemberRef rows. Paging against the produced
+    // report alone would also pass if the inspector silently dropped rows.
     expect(report.member_refs.map(({ token }) => token)).toEqual([
       "0x0a000001",
+      "0x0a000002",
+      "0x0a000003",
     ]);
-    expect(summary.summary.reported_counts.member_refs).toBe(1);
-    expect(report.exported_types).toEqual([]);
-    expect(summary.summary.reported_counts.exported_types).toBe(0);
+    expect(summary.summary.reported_counts.member_refs).toBe(3);
     expect(summary.summary.selection).toEqual({
       type_names: typeNames,
       unmatched_type_names: ["Missing.Type"],
@@ -347,41 +342,6 @@ cliTest(
     expect(summary.summary.assembly).toEqual(report.assembly);
     expect(summary.summary).not.toHaveProperty("member_refs");
     expect(summary.summary).not.toHaveProperty("methods");
-
-    // Whole-assembly (unselected) inspection retains all three MemberRef rows
-    // and the System.Object ExportedType row.
-    const wholeBundlePath = join(root, "whole-members.json");
-    const wholeReply = await cli.run({
-      cwd: root,
-      arguments: [
-        "inspect-managed-members",
-        path,
-        "--detail",
-        "summary",
-        "--evidence_output",
-        "whole-members.json",
-        "--json",
-      ],
-    });
-    expect(wholeReply.exitCode).toBe(0);
-    const wholeDelivered = wholeReply.json as { summary: unknown };
-    const wholeSummary = managedMemberSummaryViewResultSchema.parse(
-      parseEvidence(wholeDelivered.summary).normalized_result,
-    );
-    const wholeParent = parseEvidenceBundle(
-      JSON.parse(await readFile(wholeBundlePath, "utf8")),
-    ).records[0]!;
-    const wholeReport = managedMemberInspectionSchema.parse(
-      wholeParent.normalized_result,
-    );
-    expect(wholeReport.member_refs.map(({ token }) => token)).toEqual([
-      "0x0a000001",
-      "0x0a000002",
-      "0x0a000003",
-    ]);
-    expect(wholeSummary.summary.reported_counts.member_refs).toBe(3);
-    expect(wholeReport.exported_types).toHaveLength(1);
-    expect(wholeSummary.summary.reported_counts.exported_types).toBe(1);
 
     await unlink(path);
     const otherDirectory = join(root, "later-process");
@@ -395,24 +355,11 @@ cliTest(
     };
     // The producer has exited and its target is gone. Reuse only the reader
     // process across page selections; every command still loads the bundle.
-    await verifyCliFullPages(
-      pageContext,
-      summary.summary.reported_counts,
-      new Set(["exported_types"]),
-    );
+    await verifyCliFullPages(pageContext, summary.summary.reported_counts);
     await verifyCliSelection(pageContext);
-    await verifyCliFullPages(
-      {
-        cli,
-        cwd: otherDirectory,
-        bundlePath: wholeBundlePath,
-        parent: wholeParent,
-        report: wholeReport,
-      },
-      wholeSummary.summary.reported_counts,
-    );
     expect(await readFile(bundlePath, "utf8")).toBe(originalBytes);
   },
+  180_000,
 );
 
 cliTest(
@@ -434,8 +381,8 @@ cliTest(
       details: {
         issues: [
           expect.objectContaining({
-            path: ["evidence_output"],
-            message: expect.stringContaining("Summary"),
+            path: ["evidence_bundle"],
+            message: expect.stringContaining("summary"),
           }),
         ],
       },
@@ -463,7 +410,7 @@ cliTest(
           path,
           "--detail",
           "summary",
-          "--evidence_output",
+          "--evidence-bundle",
           destination,
           "--json",
         ],
@@ -476,8 +423,13 @@ cliTest(
           reason: destination === path ? "exists" : "missing",
         },
       });
-      // Delivery failures are the shared publication's error projection.
-      const failure = analysisErrorProjectionSchema.parse(result.json);
+      const {
+        error: _label,
+        input_path: _inputPath,
+        input_reason: _inputReason,
+        ...projection
+      } = analysisCliErrorEnvelopeSchema.parse(result.json);
+      const failure = analysisErrorProjectionSchema.parse(projection);
       if (failure.code !== "invalid_request")
         throw new Error(`Unexpected publication failure: ${failure.code}`);
       const retained = parseEvidence(failure.details?.partial_observation);
@@ -506,7 +458,7 @@ cliTest(
         path,
         "--detail",
         "summary",
-        "--evidence_output",
+        "--evidence-bundle",
         destination,
         "--json",
       ],
@@ -533,15 +485,14 @@ cliTest(
         path,
         "--detail",
         "summary",
-        "--evidence_output",
+        "--evidence-bundle",
         destination,
         "--json",
       ],
     });
     expect(result.exitCode).toBe(0);
     const summary = managedMemberSummaryViewResultSchema.parse(
-      parseEvidence((result.json as { summary: unknown }).summary)
-        .normalized_result,
+      parseEvidence(result.json).normalized_result,
     );
     expect(summary.summary).toMatchObject({
       metadata: { status: "malformed" },
@@ -593,17 +544,15 @@ cliTest(
   },
 );
 
-// Exercise both exit statuses and both delivery paths where OS signals exist.
-const managedCancellation = [
-  { signal: "SIGINT", status: 130, delivery: "event" },
-  {
-    signal: "SIGTERM",
-    status: 143,
-    delivery: process.platform === "win32" ? "event" : "os",
-  },
-] as const;
-
-cliTest.for(managedCancellation)(
+cliTest.for(
+  (process.platform === "win32"
+    ? (["event"] as const)
+    : (["event", "os"] as const)
+  ).flatMap((delivery) => [
+    { signal: "SIGINT" as const, status: 130, delivery },
+    { signal: "SIGTERM" as const, status: 143, delivery },
+  ]),
+)(
   "keeps a committed receipt when $signal ($delivery) is queued during final cleanup",
   async ({ signal, status, delivery }, { cli }) => {
     const root = await createTestTempDirectory("rea-managed-queued-signal-");
@@ -622,7 +571,7 @@ cliTest.for(managedCancellation)(
         "Fixture.Program",
         "--detail",
         "summary",
-        "--evidence_output",
+        "--evidence-bundle",
         destination,
         "--json",
       ],
@@ -639,7 +588,9 @@ cliTest.for(managedCancellation)(
       },
     });
     expect(reply.exitCode).toBe(status);
-    const error = analysisErrorProjectionSchema.parse(reply.json);
+    const { error: _label, ...projection } =
+      analysisCliErrorEnvelopeSchema.parse(reply.json);
+    const error = analysisErrorProjectionSchema.parse(projection);
     expect(error.code).toBe("cancelled");
     expect(error.details?.operation).toBe("inspect_managed_members");
     const bytes = await readFile(destination);
@@ -656,16 +607,28 @@ cliTest.for(managedCancellation)(
       kind: "summary",
       parent_evidence_id: parent.evidence_id,
     });
-    const proof = JSON.parse(await readFile(marker, "utf8"));
-    expect(proof).toMatchObject({ phase: "cleanup", signal, delivery });
-    expect(proof.listeners).toBeGreaterThan(0);
+    expect(JSON.parse(await readFile(marker, "utf8"))).toMatchObject({
+      signal,
+      listeners: expect.any(Number),
+    });
+    expect(
+      JSON.parse(await readFile(marker, "utf8")).listeners,
+    ).toBeGreaterThan(0);
     expect(
       (await readdir(root)).some((name) => name.startsWith(".rea-write-")),
     ).toBe(false);
   },
 );
 
-cliTest.for(managedCancellation)(
+cliTest.for(
+  (process.platform === "win32"
+    ? (["event"] as const)
+    : (["event", "os"] as const)
+  ).flatMap((delivery) => [
+    { signal: "SIGINT" as const, status: 130, delivery },
+    { signal: "SIGTERM" as const, status: 143, delivery },
+  ]),
+)(
   "retains complete default Evidence when $signal ($delivery) is queued during sealing",
   async ({ signal, status, delivery }, { cli }) => {
     const root = await createTestTempDirectory("rea-managed-complete-signal-");

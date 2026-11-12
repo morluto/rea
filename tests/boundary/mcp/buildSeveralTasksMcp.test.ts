@@ -13,8 +13,7 @@ import {
   BUILD_TASK as ADD_EGGS,
   buildCaptureFakes as fakes,
 } from "../../fixtures/buildCaptureFakes.js";
-import { startBuildComputer } from "../../fixtures/buildComputerMcp.js";
-import { callOk } from "../../support/mcp/toolResult.js";
+import { callOk, startBuildComputer } from "../../fixtures/buildComputerMcp.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 

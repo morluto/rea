@@ -1,17 +1,9 @@
-import {
-  isJavaScriptMemberMutationRefusal,
-  type JavaScriptMemberMutationAllowance,
-} from "./javascript/javascriptSemanticWorkAllowance.js";
 import type { File, Node } from "@babel/types";
 import { traverseJavaScriptAst } from "./javascript/javascriptSemanticTraversal.js";
-import {
-  readExactJavaScriptLiteral,
-  stringValue,
-} from "./javascript/javascriptAstValues.js";
+import { readExactJavaScriptLiteral } from "./javascript/javascriptAstValues.js";
 import {
   parseRecoveredJavaScript,
-  JavaScriptLoaderSyntaxError,
-  javaScriptSourceLoaderCondition,
+  parserPluginsForPath,
   type JavaScriptPackageType,
 } from "./javascript/javascriptSourceParser.js";
 import {
@@ -34,7 +26,6 @@ import {
   isTSImportEqualsDeclaration,
   isTSModuleDeclaration,
 } from "@babel/types";
-import { decodeStrictUtf8 } from "./strictUtf8.js";
 
 type ReferenceSourceImportKind =
   | "imports"
@@ -80,6 +71,16 @@ export const PARSEABLE_REFERENCE_SOURCE_LANGUAGES: ReadonlySet<string> =
 const safeModuleName = (node: Node | null | undefined): string | undefined => {
   if (isStringLiteral(node)) return node.value;
   return undefined;
+};
+
+const exactStringModuleName = (
+  node: Node | null | undefined,
+): string | undefined => {
+  if (node === null || node === undefined) return undefined;
+  const literal = readExactJavaScriptLiteral(node);
+  return literal.found && typeof literal.value === "string"
+    ? literal.value
+    : undefined;
 };
 
 const resolveSpecifier = (
@@ -182,7 +183,7 @@ const extractImports = (
             resolution: "unknown",
           });
       } else if (isImportExpression(node) || isTSImportType(node)) {
-        const specifier = stringValue(node.source);
+        const specifier = exactStringModuleName(node.source);
         appendRelationship(relationships, limitations, {
           fromPath: from_path,
           to: specifier ?? "<dynamic-import>",
@@ -246,9 +247,12 @@ const parseWithBabel = (
   packageType: JavaScriptPackageType | undefined,
 ): {
   ast: File | undefined;
-  reasons: readonly Pick<ReferenceSourceParseFailure, "parser" | "reason">[];
+  reasons: readonly string[];
   moduleOnlyErrors: readonly string[];
 } => {
+  // The shared parser owns filename precedence and observed package context.
+  const plugins = parserPluginsForPath(path);
+
   try {
     const { file: ast, moduleOnlyErrors } = parseRecoveredJavaScript(
       source,
@@ -257,53 +261,21 @@ const parseWithBabel = (
         allowImportExportEverywhere: false,
         allowReturnOutsideFunction: true,
         allowUndeclaredExports: true,
+        plugins,
       },
       packageType,
     );
     return {
       ast,
-      reasons: ast.errors.map((error) => ({
-        parser:
-          error instanceof JavaScriptLoaderSyntaxError
-            ? "rea-node-loader"
-            : "babel",
-        reason: error.message,
-      })),
+      reasons: ast.errors.map((error) => error.message),
       moduleOnlyErrors,
     };
   } catch (cause: unknown) {
     return {
       ast: undefined,
-      reasons: [
-        {
-          parser: "babel",
-          reason: cause instanceof Error ? cause.message : "Parse failed",
-        },
-      ],
+      reasons: [cause instanceof Error ? cause.message : "Parse failed"],
       moduleOnlyErrors: [],
     };
-  }
-};
-
-/**
- * CommonJS require calls need the member-mutation index to prove the loader.
- * When that phase is refused, the file keeps its declaration-level imports and
- * records which requests were not examined instead of failing the import.
- */
-const requireCallsOrRefusal = (
-  ast: File,
-  path: string,
-  limitations: string[],
-  memberMutationAllowance: JavaScriptMemberMutationAllowance | undefined,
-): ReturnType<typeof referenceSourceRequireCalls> => {
-  try {
-    return referenceSourceRequireCalls(ast, path, memberMutationAllowance);
-  } catch (cause: unknown) {
-    if (!isJavaScriptMemberMutationRefusal(cause)) throw cause;
-    limitations.push(
-      `CommonJS require calls in ${path} were not examined because the member-mutation phase was refused (${cause.reason}). ${cause.remediationAction ?? ""}`.trimEnd(),
-    );
-    return new Map();
   }
 };
 
@@ -313,15 +285,13 @@ export const parseReferenceSourceImports = (
   bytes: Uint8Array,
   language: string | null,
   packageType?: JavaScriptPackageType,
-  memberMutationAllowance?: JavaScriptMemberMutationAllowance,
 ): ReferenceSourceImportParseResult => {
   if (language !== null && !PARSEABLE_REFERENCE_SOURCE_LANGUAGES.has(language))
     return { relationships: [], parse_failures: [], limitations: [] };
 
   let source: string;
   try {
-    // The shared parser owns loader-specific BOM/hashbang preprocessing.
-    source = decodeStrictUtf8(bytes, "preserve");
+    source = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
   } catch {
     return {
       relationships: [],
@@ -341,20 +311,16 @@ export const parseReferenceSourceImports = (
     source,
     packageType,
   );
-  const loaderCondition =
-    ast === undefined
-      ? undefined
-      : javaScriptSourceLoaderCondition(ast.program);
   const limitations =
     moduleOnlyErrors.length === 0
       ? []
       : [
           `Strict-mode errors apply only if this file is an ES module: ${moduleOnlyErrors.join("; ")}`,
         ];
-  if (loaderCondition !== undefined) limitations.push(loaderCondition);
   const parseFailures = reasons.map((reason) => ({
     path,
-    ...reason,
+    parser: "babel",
+    reason,
   }));
 
   if (ast === undefined) {
@@ -371,15 +337,14 @@ export const parseReferenceSourceImports = (
     path,
     relationships,
     limitations,
-    requireCallsOrRefusal(ast, path, limitations, memberMutationAllowance),
+    referenceSourceRequireCalls(ast, path),
   );
 
   return {
     relationships: relationships.map((relationship) => ({
       ...relationship,
       parse_state:
-        (parseFailures.length > 0 || loaderCondition !== undefined) &&
-        relationship.parse_state === "parsed"
+        parseFailures.length > 0 && relationship.parse_state === "parsed"
           ? "partial"
           : relationship.parse_state,
     })),

@@ -1,15 +1,15 @@
+import { createHash } from "node:crypto";
+
 import * as t from "@babel/types";
 
 import { semanticBindingAtRead } from "./javascriptSemanticMutationInitializers.js";
-import { isUnmodifiedGlobalReference } from "./javascriptSemanticGlobalReference.js";
+import { isUnmodifiedGlobalReference } from "./javascriptSemanticAmbientWrites.js";
 
 import { traverseJavaScriptAst } from "./javascriptSemanticTraversal.js";
 
 import { compareUnicodeCodePoints } from "../unicodeCodePointOrder.js";
-import {
-  stringValue,
-  semanticStaticPropertyKey,
-} from "./javascriptAstValues.js";
+import { semanticStaticPropertyKey } from "./javascriptAstValues.js";
+import { stringValue } from "./javascriptStaticAnalysisHelpers.js";
 import {
   withoutUnusedFactoryDefaults,
   type JavaScriptBundlerFactoryRoles,
@@ -18,10 +18,9 @@ import {
   resolveSemanticBindingState,
   type JavaScriptBindingIndex,
 } from "./javascriptSemanticState.js";
-import { sha256Hex } from "../../kernel/sha256Hex.js";
 
 /** Static CommonJS export names. */
-interface StaticExports {
+export interface StaticExports {
   readonly values: readonly string[];
   /** Export-shaped writes whose receiver role could not be resolved. */
   readonly unknown: number;
@@ -36,13 +35,13 @@ export const fingerprintJavaScriptAst = (node: t.Node): string => {
       return undefined;
     },
   });
-  return sha256Hex(JSON.stringify(tokens));
+  return createHash("sha256").update(JSON.stringify(tokens)).digest("hex");
 };
 
 /** Collect statically declared CommonJS/bundler export names from one factory. */
 export const collectJavaScriptExports = (
   node: t.Node,
-  factory: {
+  factory?: {
     readonly roles: Pick<
       JavaScriptBundlerFactoryRoles,
       "module" | "exports" | "loader" | "unusedDefaults"
@@ -53,13 +52,20 @@ export const collectJavaScriptExports = (
     >;
   },
 ): StaticExports => {
-  const { roles, index } = factory;
-  const { bindings } = index;
+  const roles = factory?.roles;
+  const index = factory?.index;
+  const bindings = index?.bindings;
   const exports = new Set<string>();
   let unknown = 0;
   const bindingId = (reference: t.Identifier): string | undefined =>
-    resolveSemanticBindingState(bindings, reference, reference.name)?.bindingId;
-  const identity = (parameters: readonly (t.Identifier | undefined)[]) => {
+    bindings === undefined
+      ? undefined
+      : resolveSemanticBindingState(bindings, reference, reference.name)
+          ?.bindingId;
+  const identity = (
+    parameters: readonly (t.Identifier | undefined)[],
+    fallback: string,
+  ) => {
     const ids = new Set(
       parameters.flatMap((parameter) => {
         const id = parameter === undefined ? undefined : bindingId(parameter);
@@ -68,6 +74,9 @@ export const collectJavaScriptExports = (
     );
     return (reference: t.Node | null): ReceiverRole => {
       if (!t.isIdentifier(reference)) return undefined;
+      if (roles === undefined)
+        return reference.name === fallback ? "role" : undefined;
+      if (bindings === undefined) return undefined;
       const binding = resolveSemanticBindingState(
         bindings,
         reference,
@@ -89,9 +98,9 @@ export const collectJavaScriptExports = (
         : undefined;
     };
   };
-  const isExportsAlias = identity(roles.exports);
-  const isModuleAlias = identity([roles.module]);
-  const isLoaderAlias = identity([roles.loader]);
+  const isExportsAlias = identity(roles?.exports ?? [], "exports");
+  const isModuleAlias = identity([roles?.module], "module");
+  const isLoaderAlias = identity([roles?.loader], "__webpack_require__");
   const receivers: ExportReceivers = {
     isExportsAlias,
     isModuleAlias,
@@ -101,7 +110,7 @@ export const collectJavaScriptExports = (
   };
   traverseJavaScriptAst(node, {
     // A default the calling convention never runs declares no exports.
-    skip: (current) => roles.unusedDefaults.has(current),
+    skip: (current) => roles?.unusedDefaults.has(current) === true,
     enter: (current) => {
       if (t.isAssignmentExpression(current))
         collectAssignmentExports(
@@ -111,14 +120,16 @@ export const collectJavaScriptExports = (
           receivers,
         );
       if (t.isCallExpression(current)) {
-        const intrinsic = isUnmodifiedGlobalReference(
-          current.callee,
-          bindings,
-          ["Object", "defineProperty"],
-        );
+        const intrinsic =
+          bindings !== undefined &&
+          isUnmodifiedGlobalReference(current.callee, bindings, [
+            "Object",
+            "defineProperty",
+          ]);
         collectCallExports(current, exports, receivers, intrinsic, (root) => {
           const loader = isLoaderAlias(root);
           if (loader !== "role" || root === null) return loader;
+          if (index === undefined) return "role";
           const facts = index.effectsForReferenceWithinActivationAt(
             current,
             root,

@@ -35,7 +35,7 @@ export default {
         text: "response.current_file === undefined",
       },
     ]),
-    ...mutationRanges("src/rizin/RizinDebugFrames.ts", [
+    ...mutationRanges("src/rizin/RizinDebugSessionManager.ts", [
       {
         kind: "expression",
         text: "remaining <= 0",
@@ -45,8 +45,6 @@ export default {
         name: "snapshot",
         withinBlockWithBinding: "output",
       },
-    ]),
-    ...mutationRanges("src/rizin/RizinDebugEvidence.ts", [
       {
         kind: "declaration",
         name: "createRizinCommandTimeoutEvidence",

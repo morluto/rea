@@ -1,5 +1,3 @@
-import type { WorkflowAnalysisPort } from "./WorkflowEvidence.js";
-import { unknownTarget } from "../domain/targetIdentity.js";
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
 
@@ -17,7 +15,7 @@ import { err, ok } from "../domain/result.js";
 import {
   createAnalysisExecution,
   type AnalysisOperationPort,
-} from "../ports/AnalysisProvider.js";
+} from "./AnalysisProvider.js";
 import {
   AnalysisCancelledError,
   AnalysisResourceConstraintError,
@@ -75,7 +73,7 @@ it.each([0, 1, 100])(
   "admits enough recovery representation for %i completed batch items",
   (count) => {
     const provider = { id: "fixture", name: "Fixture", version: "1" };
-    const source = createEvidence(unknownTarget("not-observed"), provider, {
+    const source = createEvidence(undefined, provider, {
       operation: "health",
       parameters: {},
       result: "source",
@@ -151,7 +149,7 @@ it.each([0, 1, 100])(
 
 it("links shared provider source Evidence once without copying its payload into the workflow", async () => {
   const source = createEvidence(
-    unknownTarget("not-observed"),
+    undefined,
     { id: "fixture", name: "Fixture", version: "1" },
     {
       operation: "health",
@@ -240,7 +238,7 @@ it.each([false, true])(
 const provider = { id: "fixture", name: "Fixture", version: "1" };
 
 it("retains requested live observations and links their original producer sources", async () => {
-  const upstream = createEvidence(unknownTarget("not-observed"), provider, {
+  const upstream = createEvidence(undefined, provider, {
     operation: "health",
     parameters: {},
     result: "source",
@@ -278,7 +276,7 @@ it("retains requested live observations and links their original producer source
 });
 
 it("keeps an existing session-issued source identity on replay", async () => {
-  const original = createEvidence(unknownTarget("not-observed"), provider, {
+  const original = createEvidence(undefined, provider, {
     operation: "analyze_function",
     parameters: { procedure: "0x1" },
     result: "original",
@@ -477,16 +475,6 @@ it("deduplicates exact source caveats without merging providers or operations", 
   );
 });
 
-const useItem = async (
-  observed: WorkflowAnalysisPort,
-  operation: "procedure_info" | "procedure_pseudo_code",
-  procedure: string,
-) => {
-  const result = await observed.execute(operation, { procedure });
-  if (!result.ok) throw result.error;
-  observed.recordItemLimitations?.(operation, result.value);
-};
-
 it("bounds per-item caveat retention while preserving inventory caveats", async () => {
   const result = await executeComposedWorkflow(
     {
@@ -506,7 +494,7 @@ it("bounds per-item caveat retention while preserving inventory caveats", async 
     async (observed) => {
       await observed.execute("list_procedures", {});
       for (const procedure of ["0x1", "0x2", "0x3"])
-        await useItem(observed, "procedure_pseudo_code", procedure);
+        await observed.execute("procedure_pseudo_code", { procedure });
       return ok({ count: 3 });
     },
     {
@@ -542,8 +530,8 @@ it("spends one budget slot on a caveat that two per-item operations share", asyn
         ),
     },
     async (observed) => {
-      await useItem(observed, "procedure_info", "0x1");
-      await useItem(observed, "procedure_pseudo_code", "0x1");
+      await observed.execute("procedure_info", { procedure: "0x1" });
+      await observed.execute("procedure_pseudo_code", { procedure: "0x1" });
       return ok(null);
     },
     {
@@ -579,9 +567,9 @@ it("counts repeated omitted observations without retaining their text for rankin
         ),
     },
     async (observed) => {
-      await useItem(observed, "procedure_pseudo_code", "first");
+      await observed.execute("procedure_pseudo_code", { procedure: "first" });
       for (let index = 0; index < 30; index += 1)
-        await useItem(observed, "procedure_pseudo_code", "later");
+        await observed.execute("procedure_pseudo_code", { procedure: "later" });
       return ok(null);
     },
     {
@@ -618,7 +606,7 @@ it("bounds retained caveat text while preserving smaller later observations", as
         ),
     },
     async (observed) => {
-      await useItem(observed, "procedure_pseudo_code", "0x1");
+      await observed.execute("procedure_pseudo_code", {});
       return ok(null);
     },
     {
@@ -887,9 +875,7 @@ it.each([
 it("shares temporary provider state only within a single completed workflow", async () => {
   const owner = {};
   const scopes: Array<
-    NonNullable<
-      import("../ports/AnalysisProvider.js").ExecutionOptions["workScope"]
-    >
+    NonNullable<import("./AnalysisProvider.js").ExecutionOptions["workScope"]>
   > = [];
   const provider = { id: "fixture", name: "Fixture", version: "1" };
   const analysis: AnalysisOperationPort = {
@@ -920,7 +906,7 @@ it("shares temporary provider state only within a single completed workflow", as
 
 it("clears workflow state when its callback throws", async () => {
   const owner = {};
-  let captured: import("../ports/AnalysisProvider.js").ExecutionOptions["workScope"];
+  let captured: import("./AnalysisProvider.js").ExecutionOptions["workScope"];
   const analysis: AnalysisOperationPort = {
     execute: async (_operation, _parameters, options) => {
       captured = options?.workScope;

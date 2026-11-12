@@ -1,18 +1,18 @@
 import { z } from "zod";
 
 import { emptyArraySchema } from "./emptyArraySchema.js";
-import { presentCompleteObservation } from "./schemaAnnotations.js";
 import { webPageInspectionSchema } from "./browserObservationSchemas.js";
 import { webMcpDiscoverySchema } from "./webMcpDiscovery.js";
 
 /** One normalized passive page snapshot accepted by capture comparison. */
 export const captureSnapshotSchema = z.object({
-  inspection: presentCompleteObservation(
-    webPageInspectionSchema.describe(
+  inspection: webPageInspectionSchema
+    .describe(
       "Complete normalized_result from inspect_web_page, including capture identity, observations, completeness, and limitations.",
-    ),
-  ),
-  webmcp: presentCompleteObservation(webMcpDiscoverySchema)
+    )
+    .meta({ "x-rea-complete-observation": true }),
+  webmcp: webMcpDiscoverySchema
+    .meta({ "x-rea-complete-observation": true })
     .nullable()
     .default(null)
     .describe(

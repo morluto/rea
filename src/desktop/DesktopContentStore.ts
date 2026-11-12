@@ -1,11 +1,9 @@
-import {
-  ArtifactReaderFailure,
-  ArtifactResourceScope,
-} from "../resources/index.js";
+import { ArtifactReaderFailure } from "../artifacts/ArtifactReader.js";
+import { createHash } from "node:crypto";
 import { mkdir, open, rename, rm, rmdir } from "node:fs/promises";
 import { join } from "node:path";
 
-import { Budget } from "../domain/budget.js";
+import { ArtifactResourceScope } from "../artifacts/ArtifactResourceScope.js";
 import type { DesktopApplicationCapture } from "../domain/desktop/desktopCapture.js";
 import type { DesktopPathState } from "../domain/desktop/desktopStateDiff.js";
 import { OwnedFileHandle } from "../filesystem/OwnedFileHandle.js";
@@ -24,13 +22,17 @@ import {
   RegularFileCapacityError,
   readStableFileBytes,
 } from "../filesystem/readStableFileBytes.js";
-import { sha256Hex } from "../kernel/sha256Hex.js";
-import type {
-  DesktopCaptureStore,
-  RetainOutcome,
-} from "../ports/CaptureContentStore.js";
 
 type Omission = DesktopApplicationCapture["state"]["omitted_content"][number];
+
+/** A stored file, or why its bytes were left out. */
+export type RetainOutcome =
+  | {
+      readonly kind: "retained";
+      readonly sha256: string;
+      readonly size: number;
+    }
+  | { readonly kind: "omitted"; readonly reason: Omission["reason"] };
 
 class ChangedSinceWalk extends Error {}
 
@@ -38,7 +40,7 @@ class ChangedSinceWalk extends Error {}
 const DENIED_CODES = new Set(["EACCES", "EPERM", "ENXIO"]);
 
 /** Content-addressed copies of observed files under `<capture>/content`. */
-export class DesktopContentStore implements DesktopCaptureStore {
+export class DesktopContentStore {
   readonly #directory: string;
   readonly #maxFileBytes: number;
   readonly #stored = new Map<string, number>();
@@ -48,7 +50,7 @@ export class DesktopContentStore implements DesktopCaptureStore {
   readonly #unclosed = new ArtifactResourceScope();
   /** Every partial file this store created but has not published or removed. */
   readonly #unpublished = new Set<string>();
-  readonly #bytes: Budget;
+  #remainingBytes: number;
 
   constructor(
     captureDirectory: string,
@@ -57,7 +59,7 @@ export class DesktopContentStore implements DesktopCaptureStore {
   ) {
     this.#directory = join(captureDirectory, "content");
     this.#maxFileBytes = maxFileBytes;
-    this.#bytes = new Budget(maxBytes);
+    this.#remainingBytes = maxBytes;
   }
 
   /** Create the private content directory; it must not exist yet. */
@@ -138,26 +140,13 @@ export class DesktopContentStore implements DesktopCaptureStore {
 
   /** Store bytes already read, such as a verified apt key; over the per-file limit or the remaining budget they are omitted. */
   async retainBytes(bytes: Buffer): Promise<RetainOutcome> {
-    const sha256 = sha256Hex(bytes);
+    const sha256 = createHash("sha256").update(bytes).digest("hex");
     const size = bytes.byteLength;
     if (size > this.#maxFileBytes)
       return { kind: "omitted", reason: "too_large" };
     if (this.#stored.has(sha256)) return { kind: "retained", sha256, size };
-    // Reserve before writing; a write that fails retains nothing.
-    if (!this.#bytes.tryCharge(size))
+    if (size > this.#remainingBytes)
       return { kind: "omitted", reason: "budget_exhausted" };
-    try {
-      await this.#publish(sha256, bytes);
-    } catch (error) {
-      this.#bytes.refund(size);
-      throw error;
-    }
-    this.#stored.set(sha256, size);
-    this.#storedSizes.add(size);
-    return { kind: "retained", sha256, size };
-  }
-
-  async #publish(sha256: string, bytes: Buffer): Promise<void> {
     const target = join(this.#directory, sha256);
     const partial = `${target}.partial`;
     const owner = new OwnedFileHandle(await open(partial, "wx", 0o600));
@@ -178,6 +167,10 @@ export class DesktopContentStore implements DesktopCaptureStore {
     );
     await rename(partial, target);
     this.#unpublished.delete(partial);
+    this.#stored.set(sha256, size);
+    this.#storedSizes.add(size);
+    this.#remainingBytes -= size;
+    return { kind: "retained", sha256, size };
   }
 
   async #read(
@@ -194,7 +187,7 @@ export class DesktopContentStore implements DesktopCaptureStore {
       return { kind: "omitted", reason: "too_large" };
     // Over budget, only a size some stored content has can still be a duplicate.
     if (
-      expected.size > this.#bytes.remaining &&
+      expected.size > this.#remainingBytes &&
       !this.#storedSizes.has(expected.size)
     )
       return { kind: "omitted", reason: "budget_exhausted" };

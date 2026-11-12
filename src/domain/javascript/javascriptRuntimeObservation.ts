@@ -190,7 +190,10 @@ export const javascriptRuntimeObservationSchema = z.strictObject({
     parse_failed_total: z
       .int()
       .min(0)
-      .describe("Valid scriptFailedToParse events observed."),
+      .optional()
+      .describe(
+        "Valid scriptFailedToParse events observed; absent in legacy snapshots.",
+      ),
     excluded: z.strictObject({
       unsupported_location: z.int().min(0),
       invalid_protocol_value: z.int().min(0),

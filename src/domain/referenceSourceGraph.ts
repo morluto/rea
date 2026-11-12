@@ -1,4 +1,3 @@
-import { coverageStatusSchema } from "./coverage.js";
 import { posix } from "node:path";
 
 import { z } from "zod";
@@ -9,10 +8,9 @@ import {
   createReferenceSourcePathLookup,
   isPortableAbsoluteReferenceTarget,
 } from "./referenceSourcePathIdentity.js";
-import { firstNonIncreasingIndex } from "./canonicalOrdering.js";
 import { compareUnicodeCodePoints } from "./unicodeCodePointOrder.js";
-import { digestSchema, prefixedDigestSchema } from "./digests.js";
-import { nonEmptyTextSchema } from "./textSchemas.js";
+import { digestSchema, prefixedDigestSchema } from "./../domain/digests.js";
+const boundedTextSchema = z.string().min(1);
 const relativePathSchema = z
   .string()
   .min(1)
@@ -40,9 +38,9 @@ const classificationSchema = z.enum([
 const entryBaseShape = {
   path: relativePathSchema,
   classifications: z.array(classificationSchema).min(1),
-  limitations: z.array(nonEmptyTextSchema),
+  limitations: z.array(boundedTextSchema),
   // Host presentation is retained evidence, separate from relocatable semantics.
-  local_diagnostics: z.array(nonEmptyTextSchema).exactOptional(),
+  local_diagnostics: z.array(boundedTextSchema).exactOptional(),
 };
 
 const sourceFileBaseShape = {
@@ -51,7 +49,7 @@ const sourceFileBaseShape = {
   language: z.string().min(1).nullable(),
 };
 
-const sourceFileSchema = z.discriminatedUnion("content_state", [
+const sourceFileSchema = z.union([
   z.strictObject({
     ...sourceFileBaseShape,
     sha256: digestSchema,
@@ -94,7 +92,7 @@ const symlinkTargetSchema = z
     "Expected a normalized POSIX symlink target",
   );
 
-const sourceSymlinkSchema = z.discriminatedUnion("target_state", [
+const sourceSymlinkSchema = z.union([
   z.strictObject({
     ...entryBaseShape,
     kind: z.literal("symlink"),
@@ -109,7 +107,7 @@ const sourceSymlinkSchema = z.discriminatedUnion("target_state", [
   }),
 ]);
 
-const sourceEntrySchema = z.discriminatedUnion("kind", [
+const sourceEntrySchema = z.union([
   sourceFileSchema,
   sourceDirectorySchema,
   sourceSymlinkSchema,
@@ -131,24 +129,28 @@ const sourceRelationshipSchema = z.strictObject({
 const parseFailureSchema = z.strictObject({
   path: relativePathSchema,
   parser: z.string().min(1),
-  reason: nonEmptyTextSchema,
+  reason: boundedTextSchema,
 });
 
 const exclusionSchema = z.discriminatedUnion("reason", [
   z.strictObject({
     path: relativePathSchema,
-    entry_kind: z.enum(["file", "directory", "symlink", "other", "unknown"]),
+    entry_kind: z
+      .enum(["file", "directory", "symlink", "other", "unknown"])
+      .exactOptional(),
     reason: z.enum([
       "configured-secret",
       "project-ignored",
       "default-ignored",
       "caller-excluded",
     ]),
-    pattern: nonEmptyTextSchema,
+    pattern: boundedTextSchema,
   }),
   z.strictObject({
     path: relativePathSchema,
-    entry_kind: z.enum(["file", "directory", "symlink", "other", "unknown"]),
+    entry_kind: z
+      .enum(["file", "directory", "symlink", "other", "unknown"])
+      .exactOptional(),
     reason: z.enum(["symlink-escape", "unreadable"]),
   }),
 ]);
@@ -178,7 +180,7 @@ const graphShape = {
   authority: z.literal("historical-reference"),
   root_alias: z.literal("$REFERENCE_ROOT"),
   root_sha256: digestSchema,
-  inventory_state: coverageStatusSchema,
+  inventory_state: z.enum(["complete", "partial", "unknown"]),
   entries: z.array(sourceEntrySchema),
   relationships: z.array(sourceRelationshipSchema),
   parse_failures: z.array(parseFailureSchema),
@@ -194,23 +196,18 @@ const graphShape = {
       .min(1)
       .regex(/^[\w .:@\x2f+\x2d]+$/u),
   }),
-  limitations: z.array(nonEmptyTextSchema),
+  limitations: z.array(boundedTextSchema),
 };
 
-/** A graph whose fields and invariants hold, before its commitment is checked. */
-export const historicalSourceGraphStructureSchema = z
+const historicalSourceGraphStructureSchema = z
   .strictObject(graphShape)
   .superRefine(checkGraphInvariants);
 
-/** Whether a structurally valid graph's root commitment matches its entries. */
-export const historicalSourceGraphCommitmentHolds = (
-  graph: z.infer<typeof historicalSourceGraphStructureSchema>,
-): boolean =>
-  computeRootSha256(graph.entries, graph.exclusions) === graph.root_sha256;
-
 export const historicalSourceGraphSchema =
   historicalSourceGraphStructureSchema.superRefine((graph, context) => {
-    if (!historicalSourceGraphCommitmentHolds(graph))
+    if (
+      computeRootSha256(graph.entries, graph.exclusions) !== graph.root_sha256
+    )
       context.addIssue({
         code: "custom",
         message: "Historical source root commitment does not match entries",
@@ -229,7 +226,7 @@ const historicalSourceManifestBaseSchema = z.strictObject({
   manifest_id: prefixedDigestSchema("hsm"),
   graph_sha256: digestSchema,
   root_sha256: digestSchema,
-  inventory_state: coverageStatusSchema,
+  inventory_state: z.enum(["complete", "partial", "unknown"]),
   entry_count: z.int().min(0).max(Number.MAX_SAFE_INTEGER),
   relationship_count: z.int().min(0).max(Number.MAX_SAFE_INTEGER),
 });
@@ -287,13 +284,18 @@ const checkSortedUnique = (
   field: string,
   context: z.RefinementCtx,
 ): void => {
-  const index = firstNonIncreasingIndex(values);
-  if (index !== undefined)
-    context.addIssue({
-      code: "custom",
-      message: `${field} must be sorted and unique by Unicode code point`,
-      path: [field, index],
-    });
+  for (let index = 1; index < values.length; index += 1)
+    if (
+      compareUnicodeCodePoints(values[index - 1] ?? "", values[index] ?? "") >=
+      0
+    ) {
+      context.addIssue({
+        code: "custom",
+        message: `${field} must be sorted and unique by Unicode code point`,
+        path: [field, index],
+      });
+      return;
+    }
 };
 
 /** Derive the canonical language index from inventoried source files. */
@@ -364,7 +366,7 @@ const checkSymlinks = (
   );
   const excludedKinds = new Map<
     string,
-    Set<"file" | "directory" | "symlink" | "other" | "unknown">
+    Set<"file" | "directory" | "symlink" | "other" | "unknown" | undefined>
   >();
   for (const { path, entry_kind } of graph.exclusions) {
     const kinds = excludedKinds.get(path) ?? new Set();
@@ -564,6 +566,11 @@ export const createHistoricalSourceGraph = (
   });
 };
 
+/** Parse a graph and reject stale or caller-invented root commitments. */
+export const parseHistoricalSourceGraph = (
+  input: unknown,
+): HistoricalSourceGraph => historicalSourceGraphSchema.parse(input);
+
 /** Commit semantic graph facts while retaining host-local diagnostic metadata separately. */
 const computeHistoricalSourceGraphSha256 = (
   graph: HistoricalSourceGraph,
@@ -582,7 +589,7 @@ const computeHistoricalSourceGraphSha256 = (
 export const createHistoricalSourceManifest = (
   input: unknown,
 ): HistoricalSourceManifest => {
-  const graph = historicalSourceGraphSchema.parse(input);
+  const graph = parseHistoricalSourceGraph(input);
   const semantic = {
     schema: "HistoricalSourceManifest" as const,
     authority: "historical-reference" as const,

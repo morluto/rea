@@ -2,10 +2,9 @@ import { expect, it } from "vitest";
 import type { JsonValue } from "../domain/jsonValue.js";
 import { AnalysisCapabilityUnavailableError } from "../domain/analysisErrorCore.js";
 import { err, ok } from "../domain/result.js";
-import { createAnalysisExecution } from "../ports/AnalysisProvider.js";
+import { createAnalysisExecution } from "./AnalysisProvider.js";
 import { buildCapabilityInventory } from "./CapabilityInventory.js";
 import { EnhancedTools } from "./EnhancedTools.js";
-import type { ValidatedEnhancedCall } from "./EnhancedToolTypes.js";
 
 const provider = { id: "fixture", name: "Fixture", version: "1" };
 const inventory = (
@@ -42,41 +41,38 @@ const inventory = (
 
 it.each([
   {
-    call: { name: "batch_decompile", input: { addresses: ["entry"] } },
+    tool: "batch_decompile",
     optional: "address_name",
     required: "procedure_pseudo_code",
+    input: { addresses: ["entry"] },
   },
   {
-    call: { name: "get_objc_classes", input: { pattern: "" } },
+    tool: "get_objc_classes",
     optional: "inspect_native_dispatch_metadata",
     required: "list_names",
+    input: {},
   },
   {
-    call: { name: "analyze_swift_types", input: {} },
+    tool: "analyze_swift_types",
     optional: "list_names",
     required: "list_procedures",
+    input: {},
   },
   {
-    call: {
-      name: "trace_feature",
-      input: { query: "needle", case_sensitive: false },
-    },
+    tool: "trace_feature",
     optional: "resolve_containing_procedure",
     required: "search_strings",
+    input: { query: "needle" },
   },
   {
-    call: { name: "binary_overview", input: {} },
+    tool: "binary_overview",
     optional: "list_segments",
     required: "current_document",
+    input: {},
   },
-] satisfies {
-  call: ValidatedEnhancedCall;
-  optional: string;
-  required: string;
-}[])(
-  "reports the effects of $call.name's dispatched optional $optional read without requiring it for readiness",
-  async ({ call, optional, required }) => {
-    const tool = call.name;
+] as const)(
+  "reports the effects of $tool's dispatched optional $optional read without requiring it for readiness",
+  async ({ tool, optional, required, input }) => {
     const calls: string[] = [];
     const tools = new EnhancedTools({
       execute: async (operation) => {
@@ -112,7 +108,7 @@ it.each([
         return ok(createAnalysisExecution(value, provider));
       },
     });
-    const result = await tools.executeValidated(call);
+    const result = await tools.execute(tool, input);
     expect(result.ok).toBe(true);
     expect(calls).toContain(optional);
     const operations = [...new Set(calls)].filter(

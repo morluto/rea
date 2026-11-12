@@ -1,32 +1,24 @@
-import { finalizedResult, runOwned } from "../providers/runOwned.js";
-import { providerCleanupErrorFromFailures } from "../domain/analysisErrorCleanup.js";
 import {
   createAnalysisExecution,
   type AnalysisExecution,
   type ExecutionOptions,
-} from "../ports/AnalysisProvider.js";
-import { classifyProviderFailure } from "../providers/classifyProviderFailure.js";
-import type { SqliteDatabasePort } from "../ports/sqlite/SqliteDatabasePort.js";
-import {
-  ArtifactResourceScope,
-  ArtifactReaderFailure,
-  bindArtifactFileCleanup,
-} from "../resources/index.js";
+} from "../application/AnalysisProvider.js";
+import type { SqliteDatabasePort } from "../application/sqlite/SqliteDatabasePort.js";
+import { ArtifactResourceScope } from "../artifacts/ArtifactResourceScope.js";
+import { ArtifactReaderFailure } from "../artifacts/ArtifactReader.js";
+import { bindArtifactFileCleanup } from "../artifacts/ArtifactFileOperation.js";
 import type {
   AnalysisCapturedOutput,
   AnalysisError,
 } from "../domain/analysisErrorBase.js";
-import { AnalysisCleanupRelease } from "../domain/analysisCleanupRelease.js";
-import { analysisErrorWithCancellation } from "../domain/analysisErrorCancellation.js";
 import {
+  AnalysisCancelledError,
   AnalysisOutputError,
   AnalysisResourceConstraintError,
-  cancelledBy,
-  OwnerCancellation,
 } from "../domain/analysisErrorCore.js";
 import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
 import type { JsonValue } from "../domain/jsonValue.js";
-import { createAnalysisExecutionEvidence } from "../domain/analysisObservation.js";
+import { createEvidence } from "../domain/evidence.js";
 import { ProviderCleanupError } from "../domain/providerCleanupError.js";
 import { err, ok, type Result } from "../domain/result.js";
 import {
@@ -49,7 +41,7 @@ import type {
 } from "../process/ProviderProcess.js";
 import {
   createSqliteCleanupError,
-  sqliteDatabaseDialect,
+  sqliteDatabaseFailure,
 } from "./SqliteDatabaseFailures.js";
 import { captureSqliteDatabaseSnapshot } from "./SqliteDatabaseSnapshot.js";
 import { SQLITE_DATABASE_LIMITS } from "./SqliteDatabaseLimits.js";
@@ -59,46 +51,18 @@ import {
   sqliteReplyFinalizationFailure,
   type SqliteWorkerLauncher,
 } from "./SqliteDatabaseWorkerExecution.js";
-import { errorMessage } from "../kernel/errorMessage.js";
 
 const operation = "inspect_sqlite_database";
-const sqliteDatabaseEnvelopeSchema = sqliteDatabaseSchema.pick({
-  artifact: true,
-  wal: true,
-  worker_timeout_ms: true,
-});
 type SqliteOutcome = Result<AnalysisExecution, AnalysisError>;
 type SqliteRuntimeRoot = Pick<PrivateRuntimeRoot, "path" | "close">;
 interface PendingSnapshotCleanup {
   readonly input: InspectSqliteDatabaseInput;
   readonly result: SqliteOutcome;
   readonly output: AnalysisCapturedOutput | undefined;
-  /** Reports the runtime root until its removal confirms `rootRelease`. */
   readonly rootFailure: AnalysisError;
-  readonly rootRelease: AnalysisCleanupRelease;
-  /** Reports the worker until a verified stop confirms `processRelease`. */
   readonly processFailure: AnalysisError | undefined;
-  readonly processRelease: AnalysisCleanupRelease;
   process: ProviderProcessSupervisor | undefined;
 }
-/** Keep each cleanup failure available alongside its published diagnostics. */
-const sqliteCleanupFailures = (failures: readonly AnalysisError[]) =>
-  providerCleanupErrorFromFailures(
-    SQLITE_PROVIDER_IDENTITY.id,
-    failures,
-    { failures: failures.map((failure) => projectAnalysisError(failure)) },
-    { operation, message: "SQLite cleanup failures" },
-  );
-
-/** The runtime root a retained cleanup still owns. */
-const sqliteRootFailure = (root: SqliteRuntimeRoot): ProviderCleanupError =>
-  new ProviderCleanupError(
-    SQLITE_PROVIDER_IDENTITY.id,
-    [root.path],
-    { reason: "SQLite runtime root cleanup remains unresolved." },
-    { operation },
-  );
-
 /** Inspect a provider-owned copy through a cancellable SQLite child, without source writes. */
 export class SqliteDatabaseProvider implements SqliteDatabasePort {
   readonly #active = new Set<Promise<SqliteOutcome>>();
@@ -124,9 +88,12 @@ export class SqliteDatabaseProvider implements SqliteDatabasePort {
     options?: ExecutionOptions,
   ): Promise<SqliteOutcome> {
     if (options?.signal?.aborted)
-      return err(cancelledBy(operation, options.signal));
-    if (this.#closed)
-      return err(cancelledBy(operation, OwnerCancellation.ownerClosed));
+      return err(
+        new AnalysisCancelledError(operation, {
+          cause: options.signal.reason,
+        }),
+      );
+    if (this.#closed) return err(new AnalysisCancelledError(operation));
     if (this.#active.size >= SQLITE_DATABASE_LIMITS.concurrentInspections)
       return err(
         new AnalysisResourceConstraintError(
@@ -137,10 +104,9 @@ export class SqliteDatabaseProvider implements SqliteDatabasePort {
             active_inspections: this.#active.size,
             max_concurrent_inspections:
               SQLITE_DATABASE_LIMITS.concurrentInspections,
+            input_bytes_per_inspection: SQLITE_DATABASE_LIMITS.inputBytes,
           },
           {
-            // Occupied slots are measured capacity, not a request over a budget.
-            measuredExhaustion: true,
             remediationAction: `The concurrent SQLite inspection allowance is ${String(SQLITE_DATABASE_LIMITS.concurrentInspections)}. This release has no runtime override. Waiting for an active inspection to finish can free a slot. worker_timeout_ms does not raise it. Retry after an active SQLite inspection completes.`,
           },
         ),
@@ -149,9 +115,11 @@ export class SqliteDatabaseProvider implements SqliteDatabasePort {
       .run(() => this.#inspect(input, options))
       .catch((cause: unknown) =>
         err(
-          classifyProviderFailure(
+          sqliteDatabaseFailure(
             cause,
-            sqliteDatabaseDialect(input.path, "artifact-read", options?.signal),
+            input.path,
+            "artifact-read",
+            options?.signal,
           ),
         ),
       );
@@ -186,7 +154,22 @@ export class SqliteDatabaseProvider implements SqliteDatabasePort {
         }
         const cleaned = await this.#retryCleanup();
         if (descriptorFailure !== undefined && !cleaned.ok) {
-          throw sqliteCleanupFailures([descriptorFailure, cleaned.error]);
+          const failure = new ProviderCleanupError(
+            SQLITE_PROVIDER_IDENTITY.id,
+            [
+              ...descriptorFailure.cleanupResources,
+              ...cleaned.error.cleanupResources,
+            ],
+            {
+              failures: [
+                projectAnalysisError(descriptorFailure),
+                projectAnalysisError(cleaned.error),
+              ],
+            },
+            { operation },
+          );
+          failure.bindCleanupDependencies([descriptorFailure, cleaned.error]);
+          throw failure;
         }
         if (descriptorFailure !== undefined) throw descriptorFailure;
         if (!cleaned.ok) throw cleaned.error;
@@ -235,7 +218,7 @@ export class SqliteDatabaseProvider implements SqliteDatabasePort {
           continue;
         }
         pending.process = undefined;
-        pending.processRelease.confirm();
+        pending.processFailure?.resolveCleanup();
       }
       const cleaned = await cleanupSqliteRoot(
         root,
@@ -244,7 +227,7 @@ export class SqliteDatabaseProvider implements SqliteDatabasePort {
         pending.output,
       );
       if (cleaned.ok) {
-        pending.rootRelease.confirm();
+        pending.rootFailure.resolveCleanup();
         this.#pendingCleanup.delete(root);
       } else {
         cleaned.error.bindCleanupDependencies([pending.rootFailure]);
@@ -255,7 +238,18 @@ export class SqliteDatabaseProvider implements SqliteDatabasePort {
       return err(failures[0]);
     return failures.length === 0
       ? ok(null)
-      : err(sqliteCleanupFailures(failures));
+      : err(
+          new ProviderCleanupError(
+            SQLITE_PROVIDER_IDENTITY.id,
+            failures.flatMap((failure) => failure.cleanupResources),
+            {
+              failures: failures.map((failure) =>
+                projectAnalysisError(failure),
+              ),
+            },
+            { operation },
+          ).bindCleanupDependencies(failures),
+        );
   }
 
   async #inspect(
@@ -274,14 +268,17 @@ export class SqliteDatabaseProvider implements SqliteDatabasePort {
       input.worker_timeout_ms ?? DEFAULT_SQLITE_WORKER_TIMEOUT_MS;
     try {
       if (options?.signal?.aborted)
-        throw cancelledBy(operation, options.signal);
+        throw new AnalysisCancelledError(operation, {
+          cause: options.signal.reason,
+        });
       validateSqliteInput(input);
       const retired = await this.#retryCleanup();
       if (!retired.ok) return retired;
       if (options?.signal?.aborted)
-        throw cancelledBy(operation, options.signal);
-      if (this.#closed)
-        throw cancelledBy(operation, OwnerCancellation.ownerClosed);
+        throw new AnalysisCancelledError(operation, {
+          cause: options.signal.reason,
+        });
+      if (this.#closed) throw new AnalysisCancelledError(operation);
       root = await this.createRuntime();
       phase = "artifact-read";
       const snapshot = await captureSqliteDatabaseSnapshot(
@@ -289,8 +286,6 @@ export class SqliteDatabaseProvider implements SqliteDatabasePort {
         root.path,
         this.#artifactResources,
         options?.signal,
-        undefined,
-        input.producer_limits?.input_bytes,
       );
       phase = "worker";
       const completed = await executeSqliteDatabaseWorker({
@@ -310,9 +305,10 @@ export class SqliteDatabaseProvider implements SqliteDatabasePort {
           processCleanup = result;
         },
       });
-      const validated = sqliteDatabaseEnvelopeSchema.safeParse({
+      const validated = sqliteDatabaseSchema.safeParse({
         artifact: snapshot.artifact,
         wal: snapshot.wal,
+        ...completed.inspection,
         worker_timeout_ms: workerTimeoutMs,
       });
       if (!validated.success)
@@ -326,10 +322,7 @@ export class SqliteDatabaseProvider implements SqliteDatabasePort {
           ),
           completed.finalization,
         );
-      const execution = createSqliteObservation(
-        { ...validated.data, ...completed.inspection },
-        input.path,
-      );
+      const execution = createSqliteObservation(validated.data, input.path);
       result =
         completed.finalization === undefined
           ? ok(execution)
@@ -346,140 +339,126 @@ export class SqliteDatabaseProvider implements SqliteDatabasePort {
         cause.cleanupOwner !== undefined
       )
         processOwner = cause.cleanupOwner;
-      const failure = classifyProviderFailure(
+      const failure = sqliteDatabaseFailure(
         cause,
-        sqliteDatabaseDialect(
-          input.path,
-          phase,
-          options?.signal,
-          workerTimeoutMs,
-        ),
+        input.path,
+        phase,
+        options?.signal,
+        workerTimeoutMs,
       );
       retainedOutput ??= failure.capturedOutput;
       result = err(failure);
     }
-    if (root !== undefined && processOwner !== undefined) {
-      // This branch keeps the worker instead of finalizing through runOwned;
-      // retain a late caller cancellation as runOwned would.
-      const signal = options?.signal;
-      const withLateCancellation = (failure: AnalysisError): AnalysisError =>
-        signal?.aborted === true
-          ? analysisErrorWithCancellation(
-              failure,
-              cancelledBy(operation, signal),
-            )
-          : failure;
-      const ownership = processOwner.launch.ownership;
-      const rootRelease = new AnalysisCleanupRelease();
-      const rootFailure = rootRelease.bind(sqliteRootFailure(root));
-      const processReason =
-        processCleanup?.reason ?? "SQLite worker cleanup remains unresolved.";
-      const processRelease = new AnalysisCleanupRelease();
-      const processFailure = processRelease.bind(
-        new ProviderCleanupError(
+    if (root !== undefined) {
+      if (processOwner !== undefined) {
+        const ownership = processOwner.launch.ownership;
+        const rootFailure = new ProviderCleanupError(
+          SQLITE_PROVIDER_IDENTITY.id,
+          [root.path],
+          { reason: "SQLite runtime root cleanup remains unresolved." },
+          { operation },
+        );
+        const processReason =
+          processCleanup?.reason ?? "SQLite worker cleanup remains unresolved.";
+        const processFailure = new ProviderCleanupError(
           SQLITE_PROVIDER_IDENTITY.id,
           ownership === undefined
             ? ["owned-sqlite-worker"]
             : ownedCommandResources(ownership),
           { reason: processReason },
           { operation },
-        ),
-      );
-      this.#pendingCleanup.set(root, {
-        input,
-        result,
-        output: retainedOutput,
-        rootFailure,
-        rootRelease,
-        processFailure,
-        processRelease,
-        process: processOwner,
-      });
-      if (processCleanup !== undefined) {
+        );
+        this.#pendingCleanup.set(root, {
+          input,
+          result,
+          output: retainedOutput,
+          rootFailure,
+          processFailure,
+          process: processOwner,
+        });
+        if (processCleanup !== undefined) {
+          const failure = sqliteCleanupFailure(
+            ownership === undefined
+              ? ["owned-sqlite-worker", root.path]
+              : ownedCommandResources(ownership, root.path),
+            processCleanup.reason,
+            result,
+            input,
+            retainedOutput,
+            processCleanup.cleanupResult === undefined
+              ? undefined
+              : {
+                  ...(processCleanup.cleanupResult.failures === undefined
+                    ? {}
+                    : {
+                        failures: processCleanup.cleanupResult.failures.map(
+                          (failure) => ({ ...failure }),
+                        ),
+                      }),
+                  ...(processCleanup.cleanupResult.unverified === undefined
+                    ? {}
+                    : {
+                        unverified: processCleanup.cleanupResult.unverified.map(
+                          (process) => ({ ...process }),
+                        ),
+                      }),
+                },
+          );
+          failure.bindCleanupDependencies([processFailure, rootFailure]);
+          return err(failure);
+        }
+        if (!result.ok) {
+          result.error.bindCleanupDependencies([processFailure, rootFailure]);
+          return result;
+        }
         const failure = sqliteCleanupFailure(
-          ownership === undefined
-            ? ["owned-sqlite-worker", root.path]
-            : ownedCommandResources(ownership, root.path),
-          processCleanup.reason,
+          [
+            ...(ownership === undefined
+              ? ["owned-sqlite-worker"]
+              : ownedCommandResources(ownership)),
+            root.path,
+          ],
+          processReason,
           result,
           input,
           retainedOutput,
-          processCleanup.cleanupResult === undefined
-            ? undefined
-            : {
-                ...(processCleanup.cleanupResult.failures === undefined
-                  ? {}
-                  : {
-                      failures: processCleanup.cleanupResult.failures.map(
-                        (failure) => ({ ...failure }),
-                      ),
-                    }),
-                ...(processCleanup.cleanupResult.unverified === undefined
-                  ? {}
-                  : {
-                      unverified: processCleanup.cleanupResult.unverified.map(
-                        (process) => ({ ...process }),
-                      ),
-                    }),
-              },
         );
         failure.bindCleanupDependencies([processFailure, rootFailure]);
-        return err(withLateCancellation(failure));
+        return err(failure);
       }
-      if (!result.ok) {
-        result.error.bindCleanupDependencies([processFailure, rootFailure]);
-        return err(withLateCancellation(result.error));
-      }
-      const failure = sqliteCleanupFailure(
-        [
-          ...(ownership === undefined
-            ? ["owned-sqlite-worker"]
-            : ownedCommandResources(ownership)),
-          root.path,
-        ],
-        processReason,
+      const cleaned = await cleanupSqliteRoot(
+        root,
         result,
         input,
         retainedOutput,
       );
-      failure.bindCleanupDependencies([processFailure, rootFailure]);
-      return err(withLateCancellation(failure));
-    }
-    const finalized = await runOwned(async () => result, {
-      providerId: SQLITE_PROVIDER_IDENTITY.id,
-      operation,
-      signal: options?.signal,
-      partial: (execution) => completedSqliteEvidence(input, execution),
-      cleanupFailureBeforeCancellation: true,
-      close: async () => {
-        if (root === undefined) return;
-        const cleaned = await cleanupSqliteRoot(
-          root,
-          result,
-          input,
-          retainedOutput,
+      if (!cleaned.ok) {
+        const rootFailure = new ProviderCleanupError(
+          SQLITE_PROVIDER_IDENTITY.id,
+          [root.path],
+          { reason: "SQLite runtime root cleanup remains unresolved." },
+          { operation },
         );
-        if (cleaned.ok) return;
-        const rootRelease = new AnalysisCleanupRelease();
-        const rootFailure = rootRelease.bind(sqliteRootFailure(root));
         cleaned.error.bindCleanupDependencies([rootFailure]);
         this.#pendingCleanup.set(root, {
           input,
           result,
           output: retainedOutput,
           rootFailure,
-          rootRelease,
           processFailure: undefined,
-          processRelease: new AnalysisCleanupRelease(),
           process: undefined,
         });
-        throw cleaned.error;
-      },
-      // The SQLite adapter already owns a compact cleanup envelope with its
-      // primary diagnostic and exact root release claim.
-      composeCleanupFailure: (_primary, cleanup) => cleanup,
-    });
-    return finalizedResult(finalized);
+        return cleaned;
+      }
+    }
+    if (result.ok && options?.signal?.aborted)
+      return err(
+        new AnalysisCancelledError(operation, {
+          cause: options.signal.reason,
+          partialObservation: completedSqliteEvidence(input, result.value),
+        }),
+      );
+    return result;
   }
 }
 
@@ -516,7 +495,7 @@ const cleanupSqliteRoot = async (
     return err(
       sqliteCleanupFailure(
         [root.path],
-        errorMessage(cause),
+        cause instanceof Error ? cause.message : String(cause),
         result,
         input,
         output,
@@ -558,12 +537,14 @@ const completedSqliteEvidence = (
   input: InspectSqliteDatabaseInput,
   execution: AnalysisExecution,
 ) =>
-  createAnalysisExecutionEvidence(
+  createEvidence(execution.subject ?? undefined, execution.provider, {
     operation,
-    sqliteInspectionParameters(input),
-    execution,
-    "observed",
-  );
+    parameters: sqliteInspectionParameters(input),
+    result: execution.result,
+    confidence: "observed",
+    locations: execution.locations,
+    limitations: execution.limitations,
+  });
 
 const validateSqliteInput = (input: InspectSqliteDatabaseInput): void => {
   const parsed = inspectSqliteDatabaseInputSchema.safeParse(input);

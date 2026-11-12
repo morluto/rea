@@ -1,9 +1,8 @@
-import { writeFile } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { TextReader, Uint8ArrayWriter, ZipWriter } from "@zip.js/zip.js";
 import { expect, it } from "vitest";
-import { createTestTempDirectory } from "../../../tests/fixtures/temporaryDirectory.js";
 
 import { ApkSignatureProvider } from "../../apkSignature/ApkSignatureProvider.js";
 import { AnalysisCancelledError } from "../../domain/analysisErrorCore.js";
@@ -32,7 +31,7 @@ it("preserves pre-aborted cancellation reasons without starting the provider", a
 it.each([false, true])(
   "retains completed APK provenance with late cancellation=%s",
   async (cancelled) => {
-    const root = await createTestTempDirectory("rea-apk-service-");
+    const root = await mkdtemp(join(tmpdir(), "rea-apk-service-"));
     const provider = new ApkSignatureProvider();
     try {
       const path = join(root, "unsigned.apk");
@@ -46,7 +45,6 @@ it.each([false, true])(
       const relationshipCoverage = {
         status: "unknown",
         reason: "Relationships were not inspected",
-        limited_directions: ["callers", "callees"] as ["callers", "callees"],
       } as const;
       const source = createEvidence(completed.value.subject, identity, {
         operation: "read_apk_signing_block",
@@ -88,6 +86,7 @@ it.each([false, true])(
       });
     } finally {
       await provider.close();
+      await rm(root, { recursive: true, force: true });
     }
   },
 );
@@ -109,7 +108,7 @@ it("refuses summary acquisition before reading when complete Evidence cannot be 
 });
 
 it("rejects a live provider subject path that differs from the selected APK", async () => {
-  const root = await createTestTempDirectory("rea-apk-subject-");
+  const root = await mkdtemp(join(tmpdir(), "rea-apk-subject-"));
   const provider = new ApkSignatureProvider();
   try {
     const path = join(root, "selected.apk");
@@ -133,5 +132,6 @@ it("rejects a live provider subject path that differs from the selected APK", as
     });
   } finally {
     await provider.close();
+    await rm(root, { recursive: true, force: true });
   }
 });

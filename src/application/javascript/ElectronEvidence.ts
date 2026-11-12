@@ -1,7 +1,6 @@
-import { unknownTarget } from "../../domain/targetIdentity.js";
 import { isDeepStrictEqual } from "node:util";
 import type { JsonValue } from "../../domain/jsonValue.js";
-import type { ProviderIdentity } from "../../ports/AnalysisProvider.js";
+import type { ProviderIdentity } from "../AnalysisProvider.js";
 import {
   createEvidence,
   type Evidence,
@@ -30,7 +29,7 @@ export const createElectronEvidence = (
   provider: ProviderIdentity,
 ): Evidence => {
   const result = report.facts;
-  return createEvidence(unknownTarget("not-observed"), provider, {
+  return createEvidence(undefined, provider, {
     predicateType:
       operation === "list_electron_targets"
         ? "rea.electron-target-list"

@@ -1,4 +1,4 @@
-import { admitManagedProjection } from "../domain/managed/managedDecodeBudget.js";
+import { admitManagedProjection } from "./ManagedDecodeBudget.js";
 import type { BinaryTarget } from "../domain/binaryTargetTypes.js";
 import {
   managedNativeBoundaryInspectionSchema,
@@ -8,33 +8,32 @@ import {
 import {
   readManagedMetadataInventory,
   readManagedResourceDirectory,
-} from "../domain/managed/managedMetadataInventory.js";
+} from "./ManagedMetadataInventory.js";
 import {
   readManagedMetadataLayout,
   type ManagedMetadataLayout,
-} from "../domain/managed/managedMetadataLayout.js";
-import { readTypeMemberListFacts } from "../domain/managed/managedTypeMemberLists.js";
+} from "./ManagedMetadataLayout.js";
+import { readTypeMemberListFacts } from "./ManagedTypeMemberLists.js";
 import {
   readManagedPeLayout,
   type ManagedCliHeader,
   type ManagedPeLayout,
-} from "../domain/managed/managedPeReader.js";
+} from "./ManagedPeReader.js";
 import {
   appendManagedParseIssues,
   ManagedReaderFailure,
   managedMetadataFailureStatus,
   type ManagedMetadataHeaderFacts,
-} from "../domain/managed/managedReaderFailure.js";
+} from "./ManagedReaderFailure.js";
 import {
   buildNativeBoundaryInspection,
   cliNative,
   nativeBoundarySummary,
   nativeImplementations,
+  parseFields,
+  parseImplMaps,
+  parseMethods,
   parseModuleRefs,
-  readReferencedFieldNames,
-  resolveImplMapMemberNames,
-  scanImplMaps,
-  scanNativeMethods,
 } from "./ManagedNativeBoundaryHelpers.js";
 
 type Inventory = ReturnType<typeof readManagedMetadataInventory>;
@@ -167,33 +166,30 @@ export const inspectManagedNativeBoundariesBytes = (
     });
   }
   try {
+    const heapExtent = Math.max(layout.strings.size, layout.blob?.size ?? 0);
     appendManagedParseIssues(issues, inventory.issues);
-    const moduleRefs = parseModuleRefs(bytes, layout, issues);
-    const implMaps = scanImplMaps(bytes, layout, moduleRefs);
-    const fieldNames = readReferencedFieldNames(
+    const moduleRefs = parseModuleRefs(bytes, layout, heapExtent, issues);
+    const members = new Map([
+      ...parseFields(bytes, layout, heapExtent, issues),
+      ...parseMethods(bytes, layout, heapExtent, issues),
+    ]);
+    const imports = parseImplMaps({
       bytes,
       layout,
-      implMaps.referencedFieldRows,
+      heapExtent,
+      modules: moduleRefs,
+      members,
       issues,
-    );
-    const { methodNames, methods } = scanNativeMethods(
-      bytes,
-      layout,
-      implMaps.referencedMethodRows,
-      issues,
-    );
-    appendManagedParseIssues(issues, implMaps.issues);
-    const imports = resolveImplMapMemberNames(
-      implMaps.imports,
-      fieldNames,
-      methodNames,
-    );
+    });
     const pinvokeTokens = new Set(
       imports
         .map(({ member_token }) => member_token)
         .filter((token): token is string => token !== null),
     );
-    const implementations = nativeImplementations(methods, pinvokeTokens);
+    const implementations = nativeImplementations(
+      members.values(),
+      pinvokeTokens,
+    );
     return buildNativeBoundaryInspection({
       target,
       bytes,

@@ -48,13 +48,11 @@ it.each(["plist", "pe"] as const)(
     expect(result).toMatchObject({
       ok: false,
       error: {
-        _tag: "AnalysisTargetFailureError",
+        _tag: "AnalysisUnsupportedTargetError",
         operation: "extract_artifact",
-        failure: {
-          detail: expect.stringContaining(
-            "Artifact format has no extraction reader:",
-          ),
-        },
+        reason: expect.stringContaining(
+          "Artifact format has no extraction reader:",
+        ),
       },
     });
     await expect(access(output)).rejects.toThrow();
@@ -141,10 +139,10 @@ describe("artifact extraction format support", () => {
     expect(await extract()).toMatchObject({
       ok: false,
       error: {
-        _tag: "AnalysisTargetFailureError",
+        _tag: "AnalysisUnsupportedTargetError",
         operation: "extract_artifact",
         path: alias,
-        failure: { detail: "Artifact format has no extraction reader: dmg" },
+        reason: "Artifact format has no extraction reader: dmg",
       },
     });
     const controller = new AbortController();
@@ -171,10 +169,10 @@ describe("artifact extraction executable formats", () => {
     ).toMatchObject({
       ok: false,
       error: {
-        _tag: "AnalysisTargetFailureError",
+        _tag: "AnalysisUnsupportedTargetError",
         operation: "extract_artifact",
         path: binary,
-        failure: { detail: "Artifact format has no extraction reader: mach-o" },
+        reason: "Artifact format has no extraction reader: mach-o",
       },
     });
     await expect(access(output)).rejects.toThrow();

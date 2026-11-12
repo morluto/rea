@@ -8,7 +8,6 @@ import {
 } from "./GhidraSessionError.js";
 import { GhidraLaunchError } from "./GhidraLauncher.js";
 import { createGhidraDiagnostics } from "./GhidraDiagnostics.js";
-import { releaseOwnedCleanup } from "../../tests/support/cleanupRelease.js";
 
 it.each(["decompile_failed", "future_remote_failure"])(
   "retains complete session diagnostics for non-input remote code %s",
@@ -42,36 +41,6 @@ it.each(["decompile_failed", "future_remote_failure"])(
   },
 );
 
-it("scopes a byte-search cursor mismatch to the request", () => {
-  const factory = bindGhidraSessionFailure((scope) =>
-    createGhidraDiagnostics({
-      scope,
-      targetPath: "/selected/target",
-      targetSha256: "a".repeat(64),
-      transport: "unix-socket",
-      providerVersion: "12.1.4",
-      profileDigest: "b".repeat(64),
-      runtimeRoot: "/owned/runtime",
-      snapshot: {
-        stdout: { text: "engine diagnostic", bytes: 17, observedBytes: 17 },
-        stderr: { text: "", bytes: 0, observedBytes: 0 },
-        exitCode: null,
-        signal: null,
-      },
-      previous: {},
-    }),
-  );
-  const failure = factory("remote", "cursor mismatch", undefined, {
-    remoteCode: "byte_search_cursor_mismatch",
-  });
-  expect(failure.diagnostics).toMatchObject({
-    diagnostic_scope: "request",
-    remote_code: "byte_search_cursor_mismatch",
-  });
-  expect(failure.diagnostics).not.toHaveProperty("stdout");
-  expect(failure.diagnostics).not.toHaveProperty("stderr");
-});
-
 it("reports truncated cyclic causes in serializable diagnostics", () => {
   const cause = new Error("cyclic launcher failure");
   cause.cause = cause;
@@ -92,8 +61,45 @@ it("reports truncated cyclic causes in serializable diagnostics", () => {
   expect(nested).toMatchObject({ cause_truncated: true });
 });
 
-it("keeps a nested launcher errno in diagnostics", () => {
+it("keeps bounded compiler and nested launcher outcomes in diagnostics", () => {
+  const compiler = new DarwinProcessOwnershipInspectionError(
+    "macOS process ownership helper compilation failed via xcrun (compiler result: 7)",
+    {
+      cause: Object.assign(new Error("compiler exited"), { code: 7 }),
+      compilerOutcome: {
+        outcome: "exited",
+        code: 7,
+        signal: null,
+        stderr: "SDK mismatch",
+        stderrBytes: 12,
+        stderrTruncated: false,
+        outputTruncated: false,
+        killed: false,
+      },
+    },
+  );
+  const launch = new GhidraLaunchError("Ghidra headless launch failed", {
+    cause: compiler,
+  });
   const projectFailure = bindGhidraSessionFailure(() => ({}));
+
+  expect(
+    projectFailure("start", "Ghidra launcher failed", launch).diagnostics,
+  ).toMatchObject({
+    failure_cause: {
+      name: "GhidraLaunchError",
+      cause: {
+        name: "DarwinProcessOwnershipInspectionError",
+        compiler_outcome: {
+          outcome: "exited",
+          code: 7,
+          stderr: "SDK mismatch",
+        },
+        cause: { code: 7 },
+      },
+    },
+  });
+
   const spawnFailure = Object.assign(
     new Error("spawn analyzeHeadless ENOENT"),
     { code: "ENOENT" },
@@ -112,21 +118,19 @@ it("keeps a nested launcher errno in diagnostics", () => {
   });
 });
 
-it("bounds nested compiler stderr after explicit redaction at the UTF-8 boundary", () => {
+it("bounds compiler stderr after explicit redaction at UTF-8 boundaries", () => {
   const sensitiveValue = "caller-selected-secret";
-  const replacement = "[REDACTED]".repeat(100);
-  const beginning = " SDK mismatch ";
-  const body =
-    beginning + "x".repeat(8191 - replacement.length - beginning.length);
-  const stderr = sensitiveValue + body + "éunretained";
-
+  const projectFailure = bindGhidraSessionFailure(
+    () => ({}),
+    (value) => value.replaceAll(sensitiveValue, "replacement".repeat(100)),
+  );
+  const stderr = `${"é".repeat(3900)}${sensitiveValue}`;
   const compiler = new DarwinProcessOwnershipInspectionError(
     "compiler failed",
     {
-      cause: Object.assign(new Error("compiler exited"), { code: 7 }),
       compilerOutcome: {
         outcome: "exited",
-        code: 7,
+        code: 1,
         signal: null,
         stderr,
         stderrBytes: Buffer.byteLength(stderr, "utf8"),
@@ -136,31 +140,23 @@ it("bounds nested compiler stderr after explicit redaction at the UTF-8 boundary
       },
     },
   );
-  const launch = new GhidraLaunchError("Ghidra headless launch failed", {
-    cause: compiler,
-  });
-  const project = bindGhidraSessionFailure(
-    () => ({}),
-    (value) => value.replaceAll(sensitiveValue, replacement),
-  );
+  const failureCause = projectFailure(
+    "start",
+    "Ghidra launcher failed",
+    compiler,
+  ).diagnostics.failure_cause as {
+    readonly compiler_outcome: {
+      readonly stderr: string;
+      readonly stderrTruncated: boolean;
+    };
+  };
+
   expect(
-    project("start", "Ghidra launcher failed", launch).diagnostics,
-  ).toMatchObject({
-    failure_cause: {
-      name: "GhidraLaunchError",
-      cause: {
-        name: "DarwinProcessOwnershipInspectionError",
-        cause: { code: 7 },
-        compiler_outcome: {
-          outcome: "exited",
-          code: 7,
-          stderr: replacement + body,
-          stderrBytes: Buffer.byteLength(stderr, "utf8"),
-          stderrTruncated: true,
-        },
-      },
-    },
-  });
+    Buffer.byteLength(failureCause.compiler_outcome.stderr, "utf8"),
+  ).toBeLessThanOrEqual(8 * 1024);
+  expect(failureCause.compiler_outcome.stderrTruncated).toBe(true);
+  expect(failureCause.compiler_outcome.stderr).not.toContain(sensitiveValue);
+  expect(failureCause.compiler_outcome.stderr).not.toContain("\uFFFD");
 });
 
 it.each([null, undefined, new Error("original cause")])(
@@ -206,7 +202,7 @@ it.each([null, undefined, new Error("original cause")])(
       },
     });
     expect(refreshed.cleanupFailure).toBe(cleanup);
-    releaseOwnedCleanup(cleanup);
+    cleanup.resolveCleanup();
     expect(refreshed.cleanupFailure?.cleanupIncomplete).toBe(false);
     expect(
       Object.hasOwn(
@@ -234,7 +230,7 @@ it("preserves the compiler root cleanup dependency through launch and session pr
     launch,
   );
   expect(session.cleanupFailure).toBe(cleanup);
-  releaseOwnedCleanup(cleanup);
+  cleanup.resolveCleanup();
   expect(session.cleanupFailure?.cleanupIncomplete).toBe(false);
 });
 

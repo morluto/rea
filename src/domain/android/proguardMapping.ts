@@ -1,9 +1,6 @@
-import { appendToMapList } from "../appendToMapList.js";
 import { err, ok, type Result } from "../result.js";
 import { dexDescriptorSchema, dexTypeSchema } from "./dexTypes.js";
-import { parseJsonWithDuplicatePolicy } from "../jsonDuplicateMember.js";
 import { jsonStringByteLength } from "../jsonStringByteLength.js";
-import { decodeLimit, type ParseFailureError } from "../parseFailure.js";
 
 /** Retained representation and per-residual-class claim budgets, not file-size limits. */
 export const PROGUARD_MAPPING_LIMITS = Object.freeze({
@@ -19,7 +16,8 @@ export type ProguardMappingFailure =
   | { readonly kind: "no-class-records" }
   | {
       readonly kind: "capacity";
-      readonly cause: ParseFailureError<"limit">;
+      readonly resource: "index" | "projection";
+      readonly limit_bytes: number;
       readonly line: number;
     };
 
@@ -117,26 +115,11 @@ export type ProguardResolution<Mapped, Verifier extends string> =
 
 const HEADER =
   /^#\s*(compiler|compiler_version|min_api|pg_map_id|pg_map_hash):\s*(.*)$/u;
-const MAPPING_NAME = /^[^\s:()]+$/u;
-const FIELD_DECLARATION = /^\s+([^\s:()]+)[ \t]+([^\s:()]+)$/u;
-const METHOD_DECLARATION =
-  /^\s+(?:(\d+):(?:(\d+):)?)?([^\s:()]+)[ \t]+([^\s:()]+)\(([^()]*)\)(?::(\d+)(?::(\d+))?)?$/u;
+const CLASS_LINE = /^([^\s:()]+) -> ([^\s:()]+):$/u;
+const FIELD_LINE = /^\s+([^\s:()]+) ([^\s:()]+) -> ([^\s:()]+)$/u;
+const METHOD_LINE =
+  /^\s+(?:(\d+):(?:(\d+):)?)?([^\s:()]+) ([^\s:()]+)\(([^()]*)\)(?::(\d+)(?::(\d+))?)? -> ([^\s:()]+)$/u;
 const TYPE_TOKEN = /^[^\s(),;<>:[\]]+(?:\[\])*$/u;
-
-interface MappingDeclaration {
-  readonly original: string;
-  readonly residual: string;
-}
-
-/** A single arrow separates both forms of declaration, with optional spacing. */
-const splitDeclaration = (line: string): MappingDeclaration | undefined => {
-  const arrow = line.indexOf("->");
-  if (arrow < 0 || line.indexOf("->", arrow + 2) >= 0) return undefined;
-  return {
-    original: line.slice(0, arrow).trimEnd(),
-    residual: line.slice(arrow + 2).trimStart(),
-  };
-};
 const DEX_PRIMITIVES = new Map([
   ["boolean", "Z"],
   ["byte", "B"],
@@ -235,18 +218,12 @@ const capacity = (
 ): false => {
   state.failure ??= {
     kind: "capacity",
+    resource,
     line,
-    cause: decodeLimit(
-      "proguard-mapping",
-      `The mapping exceeds its ${resource} admission budget.`,
-      {
-        name: resource,
-        maximum:
-          resource === "index"
-            ? state.limits.indexBytes
-            : state.limits.projectionBytes,
-      },
-    ),
+    limit_bytes:
+      resource === "index"
+        ? state.limits.indexBytes
+        : state.limits.projectionBytes,
   };
   return false;
 };
@@ -317,6 +294,16 @@ const malformed = (
   state.records.malformed++;
   if (state.malformed.length < state.sampleLimit && chargeIndex(state, 96))
     state.malformed.push({ line, reason });
+};
+
+const append = <Value>(
+  map: Map<string, Value[]>,
+  key: string,
+  value: Value,
+): void => {
+  const list = map.get(key);
+  if (list === undefined) map.set(key, [value]);
+  else list.push(value);
 };
 
 // Validated names and types hold no whitespace, so spaces separate safely.
@@ -392,7 +379,7 @@ const closeGroup = (state: ParseState): void => {
       group.residual === undefined ? undefined : ownString(group.residual),
     residualConflict: group.residualConflict,
   };
-  appendToMapList(group.record.methods, ownString(group.obfuscated), record);
+  append(group.record.methods, ownString(group.obfuscated), record);
   const identity = indexed ?? { first: record, byResidual: new Map() };
   if (record.residual !== undefined)
     identity.byResidual.set(record.residual, record);
@@ -404,20 +391,13 @@ const parseClassLine = (state: ParseState, line: string, number: number) => {
   closeGroup(state);
   if (state.failure !== undefined) return;
   state.last = undefined;
-  const declaration = splitDeclaration(line);
-  const residual = declaration?.residual.endsWith(":")
-    ? declaration.residual.slice(0, -1)
-    : "";
-  if (
-    declaration === undefined ||
-    !MAPPING_NAME.test(declaration.original) ||
-    !MAPPING_NAME.test(residual)
-  ) {
+  const match = CLASS_LINE.exec(line);
+  if (match === null) {
     state.current = null;
     malformed(state, number, "class-line");
     return;
   }
-  const { original } = declaration;
+  const [, original = "", residual = ""] = match;
   if (
     !chargeIndex(
       state,
@@ -436,7 +416,7 @@ const parseClassLine = (state: ParseState, line: string, number: number) => {
     return;
   state.current = record;
   state.records.classes++;
-  appendToMapList(state.classes, record.residualName, record);
+  append(state.classes, record.residualName, record);
   const alias = state.residualAliases.get(record.name);
   if (alias === undefined)
     state.residualAliases.set(record.name, record.residualName);
@@ -444,14 +424,10 @@ const parseClassLine = (state: ParseState, line: string, number: number) => {
     state.residualAliases.set(record.name, null);
 };
 
-const parseField = (
-  state: ParseState,
-  record: ClassRecord,
-  { original, residual: obfuscated }: MappingDeclaration,
-) => {
-  const match = FIELD_DECLARATION.exec(original);
+const parseField = (state: ParseState, record: ClassRecord, line: string) => {
+  const match = FIELD_LINE.exec(line);
   if (match === null) return false;
-  const [, type = "", name = ""] = match;
+  const [, type = "", name = "", obfuscated = ""] = match;
   if (!validType(type, false)) return false;
   closeGroup(state);
   if (state.failure !== undefined) return true;
@@ -469,7 +445,7 @@ const parseField = (
     residual: undefined,
     residualConflict: false,
   };
-  appendToMapList(record.fields, ownString(obfuscated), field);
+  append(record.fields, ownString(obfuscated), field);
   state.records.fields++;
   state.last = field;
   return true;
@@ -481,12 +457,8 @@ const methodRange = (start?: string, end?: string): string | null | false => {
   return Number(start) > Number(last) ? false : `${start}:${last}`;
 };
 
-const parseMethod = (
-  state: ParseState,
-  record: ClassRecord,
-  { original, residual: obfuscated }: MappingDeclaration,
-) => {
-  const match = METHOD_DECLARATION.exec(original);
+const parseMethod = (state: ParseState, record: ClassRecord, line: string) => {
+  const match = METHOD_LINE.exec(line);
   if (match === null) return false;
   const [
     ,
@@ -497,6 +469,7 @@ const parseMethod = (
     args = "",
     originalStart,
     originalEnd,
+    obfuscated = "",
   ] = match;
   // Count before split: a small source string can otherwise allocate millions
   // of parameter slots before the retained-representation admission runs.
@@ -569,13 +542,7 @@ const parseMember = (state: ParseState, line: string, number: number) => {
     malformed(state, number, "member-without-class");
     return;
   }
-  const declaration = splitDeclaration(line);
-  if (
-    declaration !== undefined &&
-    MAPPING_NAME.test(declaration.residual) &&
-    (parseField(state, record, declaration) ||
-      parseMethod(state, record, declaration))
-  )
+  if (parseField(state, record, line) || parseMethod(state, record, line))
     return;
   if (state.failure !== undefined) return;
   closeGroup(state);
@@ -583,26 +550,21 @@ const parseMember = (state: ParseState, line: string, number: number) => {
   malformed(state, number, "member-line");
 };
 
-const metadataObject = (
-  body: string,
-):
-  | { readonly kind: "valid"; readonly record: Record<string, unknown> }
-  | { readonly kind: "duplicate" }
-  | undefined => {
+const metadataObject = (body: string): Record<string, unknown> | undefined => {
   if (!body.startsWith("{")) return undefined;
-  const parsed = parseJsonWithDuplicatePolicy(body, "reject");
-  if (!parsed.ok)
-    return parsed.duplicate === undefined ? undefined : { kind: "duplicate" };
-  const value = parsed.value;
-  if (
-    value === null ||
-    typeof value !== "object" ||
-    Array.isArray(value) ||
-    !("id" in value) ||
-    typeof value.id !== "string"
-  )
+  let value: unknown;
+  try {
+    value = JSON.parse(body);
+  } catch {
     return undefined;
-  return { kind: "valid", record: value as Record<string, unknown> };
+  }
+  return value !== null &&
+    typeof value === "object" &&
+    !Array.isArray(value) &&
+    "id" in value &&
+    typeof value.id === "string"
+    ? (value as Record<string, unknown>)
+    : undefined;
 };
 
 const setReported = (
@@ -646,10 +608,7 @@ const parseMetadata = (
   }
   if (metadata.id !== "com.android.tools.r8.residualsignature") return;
   const target = state.last;
-  if (target === undefined) {
-    malformed(state, number, "metadata");
-    return;
-  }
+  if (target === undefined) return;
   const schema = "outermost" in target ? dexDescriptorSchema : dexTypeSchema;
   const signature = schema.safeParse(metadata.signature);
   if (!signature.success) {
@@ -688,8 +647,7 @@ const parseComment = (state: ParseState, line: string, number: number) => {
   }
   const metadata = metadataObject(body);
   if (metadata !== undefined) {
-    if (metadata.kind === "duplicate") malformed(state, number, "metadata");
-    else parseMetadata(state, metadata.record, number);
+    parseMetadata(state, metadata, number);
     return;
   }
   const header = state.current === undefined ? HEADER.exec(line) : null;
@@ -746,19 +704,13 @@ export const parseProguardMapping = (
   if (state.indexBytes > state.limits.indexBytes) capacity(state, "index");
   if (state.headerBytes > state.limits.projectionBytes)
     capacity(state, "projection");
-  // R8’s BufferedReader-based mapping reader treats CR, LF, and CRLF as
-  // one line ending each. Find boundaries incrementally to keep memory bounded.
-  const lineEnd = /\r\n?|\n/gu;
   let start = 0;
   while (start <= text.length && state.failure === undefined) {
-    const newline = lineEnd.exec(text);
-    parseLine(
-      state,
-      text.slice(start, newline?.index ?? text.length),
-      state.line,
-    );
-    if (newline === null) break;
-    start = lineEnd.lastIndex;
+    const newline = text.indexOf("\n", start);
+    const end = newline < 0 ? text.length : newline;
+    parseLine(state, text.slice(start, end), state.line);
+    if (newline < 0) break;
+    start = newline + 1;
     state.line++;
   }
   if (state.failure !== undefined) return err(state.failure);

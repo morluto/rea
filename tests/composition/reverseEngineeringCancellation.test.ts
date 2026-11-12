@@ -1,10 +1,10 @@
-import { chmod, readFile, writeFile } from "node:fs/promises";
+import { chmod, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { expect, it } from "vitest";
 
 import { TestReverseEngineeringService as ReverseEngineeringService } from "../support/reverseEngineeringService.js";
-import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 
 type PromiseOutcome<Value> =
   | { readonly status: "fulfilled"; readonly value: Value }
@@ -147,11 +147,10 @@ const expectCancelledResult = (result: CancellationResult): void => {
   });
   expect(result.error.cause).toBeInstanceOf(Error);
   expect(result.error.partialObservation).toMatchObject({
-    normalized_result: {
+    raw_result: {
       stdout: "provider output before cancellation",
       completion_status: "unknown",
     },
-    raw_result: null,
   });
 };
 
@@ -160,44 +159,68 @@ const cleanupCancellationScenario = async (options: {
   readonly pending: Promise<CancellationResult> | undefined;
   readonly service: ReverseEngineeringService;
   readonly processIds: CancellationProcessIds | undefined;
+  readonly directory: string;
 }): Promise<void> => {
   options.controller.abort();
-  if (options.pending !== undefined) {
-    try {
-      if (options.processIds !== undefined)
-        await settleCancelledProvider(options.pending);
-      else await settleWithin(options.pending, 10_000);
-    } catch {
-      // Main assertions report operation failures; continue cleanup.
+  try {
+    if (options.pending !== undefined) {
+      try {
+        if (options.processIds !== undefined)
+          await settleCancelledProvider(options.pending);
+        else await settleWithin(options.pending, 10_000);
+      } catch {
+        // Main assertions report operation failures; continue cleanup.
+      }
     }
-  }
-  let cleanup = await settleWithin(options.service.close(), 7_000);
-  if (cleanup.status === "timeout" && options.processIds !== undefined) {
-    await killCancellationProcesses(options.processIds);
-    cleanup = await settleWithin(options.service.close(), 3_000);
-  }
-  if (cleanup.status === "timeout")
-    throw new Error("Service cleanup did not settle within its deadline.");
-  if (cleanup.status === "rejected") throw cleanup.reason;
-  if (options.processIds !== undefined) {
-    for (const pid of [
-      options.processIds.providerPid,
-      options.processIds.descendantPid,
-    ]) {
-      if (processIsRunning(pid)) await killProcessAndWait(pid, 2_000);
+    let cleanup = await settleWithin(options.service.close(), 7_000);
+    if (cleanup.status === "timeout" && options.processIds !== undefined) {
+      await killCancellationProcesses(options.processIds);
+      cleanup = await settleWithin(options.service.close(), 3_000);
     }
+    if (cleanup.status === "timeout")
+      throw new Error("Service cleanup did not settle within its deadline.");
+    if (cleanup.status === "rejected") throw cleanup.reason;
+    if (options.processIds !== undefined) {
+      for (const pid of [
+        options.processIds.providerPid,
+        options.processIds.descendantPid,
+      ]) {
+        if (processIsRunning(pid)) await killProcessAndWait(pid, 2_000);
+      }
+    }
+  } finally {
+    await rm(options.directory, { recursive: true, force: true });
   }
 };
 
-it.skipIf(process.platform === "win32").each(["command", "version probe"])(
-  "waits for a Rizin process cancelled during its %s to exit before returning",
-  async (phase) => {
-    const directory = await createTestTempDirectory("rea-rizin-cancel-settle-");
+it("uses stoppable process mode for caller-selected provider commands", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "rea-rizin-stoppable-"));
+  const path = join(directory, "fixture.bin");
+  await writeFile(path, "fixture");
+  let received: Record<string, unknown> | undefined;
+  const service = new ReverseEngineeringService({
+    run: async (_command, _args, options) => {
+      received = options as Record<string, unknown>;
+      return { stdout: "", stderr: "" };
+    },
+  });
+
+  try {
+    await service.executeRizinCommand({ path, command: "iI" });
+    expect(received?.stopSignal).toBe("SIGTERM");
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+it.skipIf(process.platform === "win32")(
+  "waits for a cancelled Rizin process to exit before returning",
+  async () => {
+    const directory = await mkdtemp(join(tmpdir(), "rea-rizin-cancel-settle-"));
     const path = join(directory, "fixture.bin");
     const providerPidMarker = join(directory, "provider-pid");
     const descendantStartedMarker = join(directory, "descendant-started");
     const descendantPidMarker = join(directory, "descendant-pid");
-    const invocations = join(directory, "invocations");
     const provider = join(directory, "slow-rizin.mjs");
     const descendantScript = [
       "const fs = require('node:fs');",
@@ -210,13 +233,7 @@ it.skipIf(process.platform === "win32").each(["command", "version probe"])(
       provider,
       `#!${process.execPath}
 import { spawn } from "node:child_process";
-import { appendFileSync, writeFileSync } from "node:fs";
-const versionProbe = process.argv.includes("-v");
-appendFileSync(process.env.REA_TEST_INVOCATIONS, versionProbe ? "probe\\n" : "command\\n");
-if (versionProbe && process.env.REA_TEST_HANG !== "version probe") {
-  process.stdout.write("rizin 0.9.1 @ linux-x86-64\\n");
-  process.exit(0);
-}
+import { writeFileSync } from "node:fs";
 writeFileSync(process.env.REA_TEST_PROVIDER_PID, String(process.pid));
 process.stdout.write("provider output before cancellation");
 const child = spawn(process.execPath, ["-e", ${JSON.stringify(descendantScript)}], { env: process.env, stdio: "ignore" });
@@ -230,8 +247,6 @@ setInterval(() => {}, 1000);
       environment: {
         REA_RIZIN_COMMAND: provider,
         REA_TEST_ARTIFACT: path,
-        REA_TEST_HANG: phase,
-        REA_TEST_INVOCATIONS: invocations,
         REA_TEST_PROVIDER_PID: providerPidMarker,
         REA_TEST_DESCENDANT_STARTED: descendantStartedMarker,
         REA_TEST_DESCENDANT_PID: descendantPidMarker,
@@ -252,17 +267,7 @@ setInterval(() => {}, 1000);
       });
       controller.abort();
 
-      const result = await settleCancelledProvider(pending);
-      if (phase === "command") expectCancelledResult(result);
-      else {
-        if (result.ok) throw new Error("Expected cancellation");
-        expect(result.error._tag).toBe("AnalysisCancelledError");
-        expect(result.error.cleanup).toBeUndefined();
-        expect(result.error.cause).toBe(controller.signal.reason);
-      }
-      expect(await readFile(invocations, "utf8")).toBe(
-        phase === "command" ? "probe\ncommand\n" : "probe\n",
-      );
+      expectCancelledResult(await settleCancelledProvider(pending));
       expect(await readFile(path, "utf8")).toBe("before");
       expect(await waitForProcessExit(processIds.descendantPid, 2_000)).toBe(
         true,
@@ -276,6 +281,7 @@ setInterval(() => {}, 1000);
         pending,
         service,
         processIds,
+        directory,
       });
     }
   },

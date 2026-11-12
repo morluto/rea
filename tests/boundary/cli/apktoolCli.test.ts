@@ -5,21 +5,16 @@ import {
   serveCli as serve,
 } from "./cliServeHarness.js";
 
-const MISSING_APKTOOL =
-  process.platform === "win32"
-    ? "C:\\nonexistent\\apktool"
-    : "/nonexistent/apktool";
-
 it.each([
   [
     ["inspect-apktool-client", "--json"],
-    MISSING_APKTOOL,
-    `The selected apktool launcher was not found: ${MISSING_APKTOOL}. Set REA_APKTOOL_COMMAND`,
+    "/nonexistent/apktool",
+    "The selected apktool launcher was not found: /nonexistent/apktool. Set REA_APKTOOL_COMMAND",
   ],
   [
     ["decode-android-resources", "/targets/app.apk", "--json"],
-    MISSING_APKTOOL,
-    `The selected apktool launcher was not found: ${MISSING_APKTOOL}. Set REA_APKTOOL_COMMAND`,
+    "/nonexistent/apktool",
+    "The selected apktool launcher was not found: /nonexistent/apktool. Set REA_APKTOOL_COMMAND",
   ],
   [
     ["decode-android-resources", "/targets/app.apk", "--json"],
@@ -58,7 +53,7 @@ it("reports each invocation's effective exit status and restores the host status
   const originalExitCode = process.exitCode;
   process.exitCode = 23;
   try {
-    const environment = { REA_APKTOOL_COMMAND: MISSING_APKTOOL };
+    const environment = { REA_APKTOOL_COMMAND: "/nonexistent/apktool" };
     const failed = await serve(
       ["inspect-apktool-client", "--json"],
       environment,

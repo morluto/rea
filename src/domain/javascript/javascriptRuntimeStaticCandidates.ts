@@ -1,4 +1,3 @@
-import { appendToMapList } from "../appendToMapList.js";
 import {
   isJavaScriptModuleUnit,
   isJavaScriptSourceModule,
@@ -182,7 +181,10 @@ const indexStaticPaths = (
     if (edge.relation !== "maps_to") continue;
     const target = nodes.get(edge.target_node_id);
     if (target === undefined) continue;
-    appendToMapList(relatedBySource, edge.source_node_id, target);
+    const related = relatedBySource.get(edge.source_node_id);
+    if (related === undefined)
+      relatedBySource.set(edge.source_node_id, [target]);
+    else related.push(target);
   }
   return new Map(
     graph.nodes.map((node) => [

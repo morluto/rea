@@ -1,36 +1,32 @@
 import {
   artifactFileCancellationCause,
   artifactFilePrimaryFacts,
-  ArtifactReaderFailure,
-  projectStableArtifactFailure,
-  stableArtifactInputOptions,
-  readerIntegrityFailure,
-  type ArtifactResourceScope,
-  readStableArtifact,
-} from "../resources/index.js";
+  bindArtifactFileCleanup,
+} from "../artifacts/ArtifactFileOperation.js";
+import { ArtifactReaderFailure } from "../artifacts/ArtifactReader.js";
+import { stableArtifactInputRecovery } from "../artifacts/StableArtifactFailure.js";
+import type { ArtifactResourceScope } from "../artifacts/ArtifactResourceScope.js";
+import { readStableArtifact } from "../artifacts/readStableArtifact.js";
 import {
   ANDROID_MAPPING_LIMITS,
   type AndroidMappingSource,
 } from "../domain/android/androidMapping.js";
 import { parseProguardMapping } from "../domain/android/proguardMapping.js";
 import type { AnalysisError } from "../domain/analysisErrorBase.js";
+import { analysisErrorWithCleanupFailure } from "../domain/analysisErrorCleanup.js";
 import {
   AnalysisAccessDeniedError,
+  AnalysisArtifactChangedError,
   AnalysisCancelledError,
   AnalysisInputError,
   AnalysisResourceConstraintError,
   AnalysisTimeoutError,
-  cancelledBy,
-  carriedReason,
 } from "../domain/analysisErrorCore.js";
-import { fixedAllowanceOptions } from "../domain/fixedAllowanceRemediation.js";
-import type { LimitRef } from "../domain/parseFailure.js";
 import { ProviderAdapterError } from "../domain/providerAdapterError.js";
+import { ProviderCleanupError } from "../domain/providerCleanupError.js";
 import { err, ok, type Result } from "../domain/result.js";
 import { isSelectedRegularFileError } from "../filesystem/RegularFile.js";
 import { jadxOperationTimeoutGuidance } from "./JadxOperationTimeout.js";
-import { decodeStrictUtf8 } from "../domain/strictUtf8.js";
-import { errorMessage } from "../kernel/errorMessage.js";
 
 export interface AndroidMappingReadDeadline {
   readonly timeout: AbortSignal;
@@ -55,7 +51,7 @@ const mappingInterruption = (
         cause,
         ...jadxOperationTimeoutGuidance(read.deadline.timeoutMs),
       })
-    : cancelledBy(read.operation, carriedReason(cause));
+    : new AnalysisCancelledError(read.operation, { cause });
 
 const invalidMapping = (
   read: MappingRead,
@@ -66,23 +62,6 @@ const invalidMapping = (
   new AnalysisInputError(read.operation, options, [
     { path: ["mapping_path"], reason, message },
   ]);
-
-const mappingCapacityAllowance = (limit: LimitRef) =>
-  limit.name === "projection"
-    ? fixedAllowanceOptions(
-        "The Android mapping projection allowance",
-        "parser",
-        {
-          limit: limit.maximum,
-          unit: "bytes",
-          narrowing: "Select a mapping with a smaller per-class projection.",
-        },
-      )
-    : fixedAllowanceOptions("The Android mapping index allowance", "parser", {
-        limit: limit.maximum,
-        unit: "bytes",
-        narrowing: "Select a smaller mapping index.",
-      });
 
 /** Classify the read's primary failure as the caller's selection where it is one. */
 const readFailurePrimary = (
@@ -106,27 +85,23 @@ const readFailurePrimary = (
       { maximum_bytes: ANDROID_MAPPING_LIMITS.fileBytes },
       {
         cause: owned,
-        ...fixedAllowanceOptions(
-          "The Android mapping file byte allowance",
-          "input",
-          {
-            limit: ANDROID_MAPPING_LIMITS.fileBytes,
-            unit: "bytes",
-            narrowing:
-              "Select a mapping file within the fixed mapping byte limit.",
-          },
-        ),
+        retryable: false,
+        remediationAction:
+          "Select a mapping file within the fixed mapping byte limit.",
       },
     );
   if (owned?.reason === "integrity")
-    return readerIntegrityFailure(read.operation, read.path, owned);
-  if (owned?.reason === "path")
-    return invalidMapping(
-      read,
-      "invalid_value",
+    return new AnalysisArtifactChangedError(
+      read.operation,
+      read.path,
       owned.message,
-      stableArtifactInputOptions(owned),
+      { cause: owned },
     );
+  if (owned?.reason === "path")
+    return invalidMapping(read, "invalid_value", owned.message, {
+      cause: owned,
+      ...stableArtifactInputRecovery(owned),
+    });
   if (primary instanceof Error && "code" in primary) {
     if (primary.code === "EACCES" || primary.code === "EPERM")
       return new AnalysisAccessDeniedError(
@@ -143,40 +118,35 @@ const readFailurePrimary = (
         { cause: primary },
       );
   }
-  // The scope can refuse admission during shutdown before any physical read.
-  if (
-    owned?.reason === "unavailable" &&
-    owned.cleanup === undefined &&
-    read.signal.aborted
-  )
-    return mappingInterruption(read, read.signal.reason);
+  // A closed resource scope during shutdown is cancellation, not a file fault.
+  if (read.signal.aborted) return mappingInterruption(read, read.signal.reason);
   return new ProviderAdapterError("jadx", read.operation, {
     cause: primary,
     diagnostics: {
       mapping_path: read.path,
-      reason: errorMessage(primary),
+      reason: primary instanceof Error ? primary.message : String(primary),
     },
   });
 };
 
-/** Preserve the read's outcome, any later interruption, and its descriptor lease. */
+/** Compose the read failure with any descriptor cleanup the scope retained. */
 const readFailure = (cause: unknown, read: MappingRead): AnalysisError => {
   const primary = readFailurePrimary(cause, read);
-  if (
-    read.signal.aborted &&
-    !(primary instanceof AnalysisCancelledError) &&
-    !(primary instanceof AnalysisTimeoutError)
-  )
-    primary.retainSecondaryFailure(
-      mappingInterruption(read, read.signal.reason),
-    );
-  return projectStableArtifactFailure(
-    cause,
-    primary,
-    read.path,
-    "jadx",
-    read.operation,
-  );
+  const error =
+    cause instanceof ArtifactReaderFailure && cause.cleanup !== undefined
+      ? analysisErrorWithCleanupFailure(
+          primary,
+          new ProviderCleanupError(
+            "jadx",
+            cause.cleanup.resources,
+            { reason: cause.cleanup.reason },
+            { operation: read.operation, cause },
+          ),
+          read.operation,
+        )
+      : primary;
+  bindArtifactFileCleanup(cause, error);
+  return error;
 };
 
 /**
@@ -221,30 +191,27 @@ export const readAndroidMapping = async (
     );
   let text: string;
   try {
-    // A mapping file saved by an editor may start with a BOM signature.
-    text = decodeStrictUtf8(snapshot.bytes, "strip-signature");
+    text = new TextDecoder("utf-8", { fatal: true }).decode(snapshot.bytes);
   } catch {
     return malformed(`Mapping file is not valid UTF-8: ${path}`);
   }
   const mapping = parseProguardMapping(text, ANDROID_MAPPING_LIMITS);
   if (!mapping.ok) {
-    if (mapping.error.kind === "capacity") {
-      const { cause, line } = mapping.error;
-      const { detail, limit } = cause.failure;
+    if (mapping.error.kind === "capacity")
       return err(
         new AnalysisResourceConstraintError(
           operation,
-          limit.name === "projection" ? "transport" : "memory",
-          detail,
-          { limit_bytes: limit.maximum, line },
+          mapping.error.resource === "index" ? "memory" : "transport",
+          `The mapping exceeds its ${mapping.error.resource} admission budget.`,
+          { limit_bytes: mapping.error.limit_bytes, line: mapping.error.line },
           {
-            cause,
+            retryable: false,
             diagnostics: { mapping_path: path, mapping_sha256: file.sha256 },
-            ...mappingCapacityAllowance(limit),
+            remediationAction:
+              "Select a smaller mapping index or a mapping with a smaller per-class projection.",
           },
         ),
       );
-    }
     return malformed(`Mapping file has no R8/ProGuard class records: ${path}`);
   }
   return ok({ file, mapping: mapping.value });

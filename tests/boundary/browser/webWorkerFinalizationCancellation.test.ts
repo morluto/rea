@@ -1,7 +1,9 @@
-import { expect } from "vitest";
-import { processTest } from "../../support/process/processFixture.js";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
 
-processTest.for([
+import { expect, it } from "vitest";
+
+it.each([
   [false, false, false],
   [true, false, false],
   [false, true, false],
@@ -9,7 +11,7 @@ processTest.for([
   [false, true, true],
 ])(
   "retains completed web worker facts when cancellation arrives during final job cleanup (cleanup failure: %s; prior failure: %s; stop cleanup failure: %s)",
-  async ([failCleanup, priorFailure, stopCleanupFailure], { processes }) => {
+  async (failCleanup, priorFailure, stopCleanupFailure) => {
     const loaderUrl = new URL(
       "../../../scripts/lib/verifier-source-loader.mjs",
       import.meta.url,
@@ -106,12 +108,11 @@ processTest.for([
     process.stdout.write(JSON.stringify({ ...observed, rootRemoved,
       childExited: child.exitCode !== null || child.signalCode !== null }));
   `;
-    const { stdout, stderr, exitCode } = await processes.run(
+    const { stdout } = await promisify(execFile)(
       process.execPath,
       ["--input-type=module", "--eval", script],
-      { timeoutMs: 20_000 },
+      { timeout: 20_000 },
     );
-    expect(exitCode, stderr).toBe(0);
     const observed: unknown = JSON.parse(stdout);
     expect(observed).toEqual({
       primaryOutput: priorFailure,

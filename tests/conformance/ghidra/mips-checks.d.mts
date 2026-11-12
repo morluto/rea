@@ -24,7 +24,7 @@ export function parseMipsReadelf(
   text: string,
   byteOrder: string,
   floatAbi?: MipsFloatAbi,
-  objectType?: "exec" | "rel" | "dyn",
+  objectType?: "exec" | "rel",
 ): MipsReadelfFacts;
 export function inspectMipsReadelf(
   path: string,

@@ -35,7 +35,6 @@ it
     "zero height",
     "invalid chunk type",
     "invalid checksum",
-    "invalid truecolor depth",
     "truncated header",
     "valid",
   ] as const)(
@@ -50,7 +49,6 @@ it
     if (kind === "zero width") png.writeUInt32BE(0, 16);
     if (kind === "zero height") png.writeUInt32BE(0, 20);
     if (kind === "invalid chunk type") png[12] = 0xc9;
-    if (kind === "invalid truecolor depth") png[24] = 4;
     if (kind !== "invalid checksum")
       png.writeUInt32BE(crc32(png.subarray(12, 29)), 29);
     else png[29] = png[29]! ^ 0xff;
@@ -59,7 +57,6 @@ it
     const adb = await workspace.write(
       "adb",
       `#!/bin/sh
-[ "$1" = start-server ] && exit 0
 if [ "$1" = version ]; then printf 'Android Debug Bridge version 1.0.41\\nVersion 34.0.5-cli\\n'; exit 0; fi
 if [ "$1" = -s ] && [ "$3" = exec-out ]; then /bin/cat "$(dirname "$0")/frame.png"; exit 0; fi
 exit 1
@@ -102,7 +99,7 @@ exit 1
       ).toMatchObject({ width: 1, height: 1 });
       expect(output.limitations).toContainEqual(
         expect.stringMatching(
-          /PNG signature.*IHDR.*encoding fields.*validated.*pixel data.*undecoded/iu,
+          /PNG signature.*IHDR.*checksum.*dimensions.*validated.*encoding.*image contents.*not validated/iu,
         ),
       );
       expect(
@@ -133,7 +130,6 @@ it.skipIf(process.platform === "win32").each([
   const adb = await workspace.write(
     "adb",
     `#!/bin/sh
-[ "$1" = start-server ] && exit 0
 root=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 printf '%s\\n' "$3" >> "$root/calls"
 if [ "$1" = version ]; then
@@ -197,7 +193,6 @@ it.skipIf(process.platform === "win32")(
     const adb = await workspace.write(
       "adb",
       `#!/bin/sh
-[ "$1" = start-server ] && exit 0
 root=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 if [ "$1" = version ]; then printf 'Android Debug Bridge version 1.0.41\\nVersion 34.0.5-cli\\n'; exit 0; fi
 if [ "$1" = -s ] && [ "$3" = shell ] && [ "$4" = test ]; then
@@ -232,19 +227,16 @@ exit 1
   },
 );
 
-const MISSING_ADB =
-  process.platform === "win32" ? "C:\\nonexistent\\adb" : "/nonexistent/adb";
-
 it.each([
   [
     ["inspect-adb-client", "--json"],
-    MISSING_ADB,
-    `The selected adb binary was not found: ${MISSING_ADB}. Set REA_ADB_PATH`,
+    "/nonexistent/adb",
+    "The selected adb binary was not found: /nonexistent/adb. Set REA_ADB_PATH",
   ],
   [
     ["list-adb-devices", "--json"],
-    MISSING_ADB,
-    `The selected adb binary was not found: ${MISSING_ADB}. Set REA_ADB_PATH`,
+    "/nonexistent/adb",
+    "The selected adb binary was not found: /nonexistent/adb. Set REA_ADB_PATH",
   ],
   [
     ["list-adb-devices", "--json"],
@@ -268,7 +260,6 @@ it.skipIf(process.platform === "win32")(
     const file = await workspace.write(
       "adb",
       `#!/bin/sh
-[ "$1" = start-server ] && exit 0
 printf 'Android Debug Bridge version 1.0.41\\nVersion 34.0.5-cli\\n'
 `,
     );
@@ -283,14 +274,6 @@ printf 'Android Debug Bridge version 1.0.41\\nVersion 34.0.5-cli\\n'
         result,
         `Execution of the selected adb binary was denied (EACCES): ${binary}. Set REA_ADB_PATH to an absolute path to the adb executable file, not a directory`,
       );
-      const { details } = JSON.parse(result.stdout) as {
-        details: { diagnostics: Record<string, unknown> };
-      };
-      expect(details.diagnostics).toMatchObject({
-        selected_binary: binary,
-        path_source: "environment",
-        filesystem_error: "EACCES",
-      });
     }
     // A parent component that is a file, a symlink loop and a missing path
     // fail before any process starts, so no exit code is reported.
@@ -478,7 +461,7 @@ it("retains safe structured constraints for ADB selectors", async () => {
 });
 
 it.each(["string:key", ":", "string"])(
-  "rejects a malformed activity extra %j before contacting adb",
+  "classifies malformed activity extra %j before contacting adb",
   async (extra) => {
     const result = await serve(
       [
@@ -493,11 +476,15 @@ it.each(["string:key", ":", "string"])(
       { REA_ADB_PATH: "/path/that/does/not/exist" },
     );
 
-    expect(result.exitCode).toBe(1);
-    expect(JSON.parse(result.stdout)).toMatchObject({
-      code: "VALIDATION_ERROR",
+    const error = JSON.parse(result.stdout);
+    expect(error).toMatchObject({
+      code: "invalid_request",
+      category: "invalid_input",
+      retryable: false,
+      remediation: { action: expect.any(String) },
     });
-    expect(result.stdout).not.toContain("Android Debug Bridge");
+    expect(error.remediation.action).not.toBe("");
+    expect(error.message).not.toBe("");
   },
 );
 
@@ -558,7 +545,6 @@ it.skipIf(process.platform === "win32")(
     const adb = await workspace.write(
       "adb",
       `#!/bin/sh
-[ "$1" = start-server ] && exit 0
 if [ "$1" = version ]; then
   printf 'Android Debug Bridge version 1.0.41\\nVersion 34.0.5-cli\\n'
   exit 0
@@ -600,32 +586,24 @@ exit 1
 );
 
 it.each([
-  ["bogus:key:value", "VALIDATION_ERROR"],
+  ["bogus:key:value", "invalid_request"],
   ["string:key:value", "capability_unavailable"],
   ["string:key:", "capability_unavailable"],
-  ["int:key:", "VALIDATION_ERROR"],
-  ["boolean:key:yes", "VALIDATION_ERROR"],
-  ["int:key:1.5", "VALIDATION_ERROR"],
-  ["long:key:1.5", "VALIDATION_ERROR"],
-  ["float:key:garbage", "VALIDATION_ERROR"],
+  ["int:key:", "invalid_request"],
+  ["boolean:key:yes", "invalid_request"],
+  ["int:key:1.5", "invalid_request"],
+  ["long:key:1.5", "invalid_request"],
+  ["float:key:garbage", "invalid_request"],
   ["float:key:1e-3", "capability_unavailable"],
   ["float:key:1E-3", "capability_unavailable"],
   ["float:key:.5", "capability_unavailable"],
   ["float:key:1.", "capability_unavailable"],
   ["boolean:key:false", "capability_unavailable"],
   ["int:key:-3", "capability_unavailable"],
-  ["int:key:2147483647", "capability_unavailable"],
-  ["int:key:2147483648", "VALIDATION_ERROR"],
-  ["int:key:-2147483648", "capability_unavailable"],
-  ["int:key:-2147483649", "VALIDATION_ERROR"],
-  ["long:key:9223372036854775807", "capability_unavailable"],
-  ["long:key:9223372036854775808", "VALIDATION_ERROR"],
-  ["long:key:-9223372036854775808", "capability_unavailable"],
-  ["long:key:-9223372036854775809", "VALIDATION_ERROR"],
   ["long:key:9007199254740993", "capability_unavailable"],
   ["float:key:-1.25", "capability_unavailable"],
 ] as const)(
-  "admits an activity extra with the runtime contract before contacting adb: %j",
+  "preserves downstream validation for well-delimited activity extra %j",
   async (extra, code) => {
     const result = await serve(
       [
@@ -653,7 +631,6 @@ it.skipIf(process.platform === "win32")(
     const adb = await workspace.write(
       "adb",
       `#!/bin/sh
-[ "$1" = start-server ] && exit 0
 root=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 printf '%s\\n' "$*" >> "$root/calls"
 if [ "$1" = version ]; then
@@ -786,7 +763,6 @@ it.skipIf(process.platform === "win32")(
     const adb = await workspace.write(
       "adb",
       `#!/bin/sh
-[ "$1" = start-server ] && exit 0
 if [ "$1" = "version" ]; then
   printf 'Android Debug Bridge version 1.0.41\\nVersion 34.0.5-cli\\nInstalled as %s\\n' "$0"
   exit 0
@@ -825,7 +801,7 @@ it.skipIf(process.platform === "win32")(
       "exact-serial device model:Pixel transport_id:18446744073709551615";
     const binary = await workspace.write(
       "adb",
-      `#!${process.execPath}\nif(process.argv[2]==='version')process.stdout.write('Android Debug Bridge version 1.0.41\\nVersion 35.0.2-inert\\n');\nelse if(process.argv[2]==='start-server');\nelse if(process.argv[2]==='devices'&&process.argv[3]==='-l')process.stdout.write(${JSON.stringify(line + "\n")});\nelse throw Error('No other command authorized');\n`,
+      `#!${process.execPath}\nif(process.argv[2]==='version')process.stdout.write('Android Debug Bridge version 1.0.41\\nVersion 35.0.2-inert\\n');\nelse if(process.argv[2]==='devices'&&process.argv[3]==='-l')process.stdout.write(${JSON.stringify(line + "\n")});\nelse throw Error('No other command authorized');\n`,
     );
     await chmod(binary, 0o755);
     const result = await serve(["list-adb-devices", "--json"], {

@@ -47,10 +47,7 @@ declare module "frida" {
 
   export interface Session {
     readonly pid: number;
-    /** Frida emits the detach reason and, when the target crashed, its crash. */
-    readonly detached: Signal<
-      (reason: unknown, crash: { readonly summary?: unknown } | null) => void
-    >;
+    readonly detached: Signal<() => void>;
     isDetached(): boolean;
     createScript(
       source: string,

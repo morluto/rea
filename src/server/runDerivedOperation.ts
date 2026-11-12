@@ -2,7 +2,7 @@ import type { ServerContext } from "@modelcontextprotocol/server";
 import { setImmediate } from "node:timers/promises";
 
 import { AnalysisError } from "../domain/analysisErrorBase.js";
-import { cancelledBy } from "../domain/analysisErrorCore.js";
+import { AnalysisCancelledError } from "../domain/analysisErrorCore.js";
 import { err, ok } from "../domain/result.js";
 import { mcpProgressReporter, type McpProgressContext } from "./mcpProgress.js";
 import type { EvidenceWorkflowExecution } from "../application/investigation/EvidenceWorkflowExecution.js";
@@ -32,7 +32,11 @@ export const runDerivedOperation = async <Value>(
   });
   await setImmediate();
   if (context.mcpReq.signal.aborted)
-    return err(cancelledBy(operation, context.mcpReq.signal));
+    return err(
+      new AnalysisCancelledError(operation, {
+        cause: context.mcpReq.signal.reason,
+      }),
+    );
   let value: Value;
   try {
     value = compute();
@@ -45,13 +49,12 @@ export const runDerivedOperation = async <Value>(
     const completed = retainCompleted?.(value);
     return withEvidenceSources(
       err(
-        cancelledBy(
-          operation,
-          context.mcpReq.signal,
-          completed === undefined
+        new AnalysisCancelledError(operation, {
+          cause: context.mcpReq.signal.reason,
+          ...(completed === undefined
             ? {}
-            : { partialObservation: completed.evidence },
-        ),
+            : { partialObservation: completed.evidence }),
+        }),
       ),
       completed?.sources ?? [],
     );

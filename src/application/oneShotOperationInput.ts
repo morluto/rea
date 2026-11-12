@@ -13,13 +13,11 @@ import {
   managedMembersInputSchema,
   type ManagedToolName,
 } from "../contracts/managed/managedToolContracts.js";
-import {
-  enhancedInputSchemas,
-  type EnhancedToolName,
-} from "../contracts/enhancedInputs.js";
+import { enhancedInputSchemas } from "../contracts/enhancedInputs.js";
 import type { NativeToolName } from "../contracts/native/nativeToolContracts.js";
 import type { JsonValue } from "../domain/jsonValue.js";
-import { admitSelectedAnalysisInput } from "./AnalysisInput.js";
+import { parseAnalysisInput } from "./AnalysisInput.js";
+import { ok } from "../domain/result.js";
 
 /** Operations the direct workflow can perform without a persistent session. */
 export type DirectAnalysisTool =
@@ -45,12 +43,6 @@ export type DirectAnalysisTool =
   | "trace_native_ui_action"
   | "trace_native_values"
   | "decompile_all";
-
-/** Direct workflows composed by EnhancedTools. The dossier has its own path. */
-export type DirectEnhancedToolName = Exclude<
-  Extract<DirectAnalysisTool, EnhancedToolName>,
-  "analyze_function"
->;
 
 type OneShotOperation =
   | DirectAnalysisTool
@@ -100,10 +92,20 @@ export const admitOneShotOperation = <Name extends OneShotOperation>(
   input: Readonly<Record<string, JsonValue>>,
   signal?: AbortSignal,
 ) => {
-  return admitSelectedAnalysisInput(
+  type SelectedInput = Partial<z.output<(typeof schemas)[Name]>> &
+    Readonly<Record<string, JsonValue>>;
+  const parsed = parseAnalysisInput(
     name,
     input,
-    schemas[name] as unknown as z.ZodType<z.output<(typeof schemas)[Name]>>,
+    schemas[name] as Schema,
     signal,
   );
+  if (!parsed.ok) return parsed;
+  // Admission owns the selected request: preserve top-level omissions for
+  // Evidence and snapshot identity while carrying each selected parsed value.
+  // Nested defaults remain in the owning field's parsed value.
+  const selected = Object.fromEntries(
+    Object.entries(parsed.value).filter(([key]) => Object.hasOwn(input, key)),
+  ) as SelectedInput;
+  return ok({ name, input: selected });
 };

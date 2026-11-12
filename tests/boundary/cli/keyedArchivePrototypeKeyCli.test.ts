@@ -9,7 +9,7 @@ import {
   expectKeyedArchivePrototypeKeys,
   keyedArchivePrototypeKeyFixture,
 } from "../../fixtures/keyedArchivePrototypeKeys.js";
-import { cliTest } from "../../support/cli/cliFixture.js";
+import { cliTest, runFileCli } from "../../support/cli/cliFixture.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { keyedArchiveResultSchema } from "../../../src/domain/apple/keyedArchive.js";
 import { connectLocalToolsMcp } from "../../fixtures/localToolsMcp.js";
@@ -86,10 +86,9 @@ cliTest(
             USERPROFILE: directory,
           },
         };
-        const output = await cli.run({
-          ...invocation,
-          freshProcess: name !== "plain" && rootArguments.length === 0,
-        });
+        const output = await (name !== "plain" && rootArguments.length === 0
+          ? cli.run(invocation)
+          : runFileCli(cli, invocation));
         expect(output.exitCode, output.stdout).toBe(0);
         const result = keyedArchiveResultSchema.parse(
           parseEvidence(output.json).normalized_result,

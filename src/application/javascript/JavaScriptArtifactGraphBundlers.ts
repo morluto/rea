@@ -5,8 +5,9 @@ import { compositeKey } from "../../domain/unicodeCodePointOrder.js";
 import {
   addAstContainsEdge,
   artifactLocalIdentity,
-  bundlerLookupKey,
+  chunkLookupKey,
   javascriptAnalysisCoverage,
+  moduleLookupKey,
   selfReferenceOmissions,
   type JavaScriptArtifactGraphContext,
   type JavaScriptArtifactGraphCoverage,
@@ -45,7 +46,7 @@ export const addJavaScriptBundlerNodes = (
       });
       for (const key of registration.chunk_keys)
         context.chunkNodes.set(
-          bundlerLookupKey(file.path, registration.runtime, key),
+          chunkLookupKey(file.path, registration.runtime, key),
           chunk,
         );
       records.push({ file, registration, chunk, coverage });
@@ -120,7 +121,6 @@ const addBundlerModuleNodes = (
   input: BundlerModuleProjectionInput,
 ): void => {
   const { file, registration, chunk, coverage, limitations } = input;
-  const entryModuleKeys = new Set(registration.entry_module_keys);
   for (const moduleValue of registration.modules) {
     const module = context.accumulator.addNode({
       kind: "javascript-module",
@@ -139,7 +139,9 @@ const addBundlerModuleNodes = (
             chunk_keys: registration.chunk_keys,
             module_key: moduleValue.module_key,
             factory_require_name: moduleValue.factory_require_name,
-            runtime_entry: entryModuleKeys.has(moduleValue.module_key),
+            runtime_entry: registration.entry_module_keys.includes(
+              moduleValue.module_key,
+            ),
             source_sha256: moduleValue.source_sha256,
             structural_fingerprint_sha256:
               moduleValue.structural_fingerprint_sha256,
@@ -159,7 +161,7 @@ const addBundlerModuleNodes = (
       ],
     });
     context.moduleNodes.set(
-      bundlerLookupKey(file.path, registration.runtime, moduleValue.module_key),
+      moduleLookupKey(file.path, registration.runtime, moduleValue.module_key),
       module,
     );
     addAstContainsEdge(context, {
@@ -193,10 +195,10 @@ const addBundlerRuntimeEdges = (
   const { file, registration, chunk, coverage } = record;
   for (const moduleKey of registration.entry_module_keys) {
     const resolved = context.moduleNodes.get(
-      bundlerLookupKey(file.path, registration.runtime, moduleKey),
+      moduleLookupKey(file.path, registration.runtime, moduleKey),
     );
     const target =
-      resolved ?? unresolvedBundlerNode(context, record, "module", moduleKey);
+      resolved ?? unresolvedBundlerModuleNode(context, record, moduleKey);
     context.accumulator.addEdge({
       source_node_id: chunk.node_id,
       target_node_id: target.node_id,
@@ -219,14 +221,14 @@ const addBundlerRuntimeEdges = (
     });
   }
   for (const chunkKey of registration.async_chunk_keys) {
-    const lookup = bundlerLookupKey(file.path, registration.runtime, chunkKey);
+    const lookup = chunkLookupKey(file.path, registration.runtime, chunkKey);
     const resolved = context.chunkNodes.get(lookup);
     if (resolved?.node_id === chunk.node_id) {
       selfAsyncChunks++;
       continue;
     }
     const target =
-      resolved ?? unresolvedBundlerNode(context, record, "chunk", chunkKey);
+      resolved ?? unresolvedBundlerChunkNode(context, record, chunkKey);
     context.accumulator.addEdge({
       source_node_id: chunk.node_id,
       target_node_id: target.node_id,
@@ -251,39 +253,70 @@ const addBundlerRuntimeEdges = (
   return selfAsyncChunks;
 };
 
-const unresolvedBundlerNode = (
+const unresolvedBundlerModuleNode = (
   context: JavaScriptArtifactGraphContext,
   record: BundlerGraphRecord,
-  kind: "module" | "chunk",
-  key: string,
-): ApplicationNode => {
-  const reference = kind === "module" ? "entry-module" : "async-chunk";
-  return context.accumulator.addNode({
-    kind: `javascript-${kind}`,
+  moduleKey: string,
+): ApplicationNode =>
+  context.accumulator.addNode({
+    kind: "javascript-module",
     identity: artifactLocalIdentity(
       record.file.sha256,
-      `${record.registration.runtime}:unresolved-${reference}`,
-      key,
+      `${record.registration.runtime}:unresolved-entry-module`,
+      moduleKey,
     ),
     observations: [
       {
-        label: key,
+        label: moduleKey,
         properties: {
-          semantic_role: `bundler-${kind}-reference`,
+          semantic_role: "bundler-module-reference",
           bundler: record.registration.bundler,
           runtime: record.registration.runtime,
-          [`${kind}_key`]: key,
+          module_key: moduleKey,
           resolution_status: "not-found",
         },
         evidence: staticInferenceEvidence({
           sha256: record.file.sha256,
           path: record.file.path,
           range: record.registration.location,
-          operation: `retain-unresolved-bundler-${reference}`,
+          operation: "retain-unresolved-bundler-entry-module",
           coverage: record.coverage,
           confidence: "low",
         }),
       },
     ],
   });
-};
+
+const unresolvedBundlerChunkNode = (
+  context: JavaScriptArtifactGraphContext,
+  record: BundlerGraphRecord,
+  chunkKey: string,
+): ApplicationNode =>
+  context.accumulator.addNode({
+    kind: "javascript-chunk",
+    identity: artifactLocalIdentity(
+      record.file.sha256,
+      `${record.registration.runtime}:unresolved-async-chunk`,
+      chunkKey,
+    ),
+    observations: [
+      {
+        label: chunkKey,
+        properties: {
+          semantic_role: "bundler-chunk-reference",
+          bundler: record.registration.bundler,
+          runtime: record.registration.runtime,
+          chunk_key: chunkKey,
+          resolution_status: "not-found",
+        },
+        evidence: staticInferenceEvidence({
+          sha256: record.file.sha256,
+          path: record.file.path,
+          range: record.registration.location,
+          operation: "retain-unresolved-bundler-async-chunk",
+          coverage: record.coverage,
+          confidence: "low",
+        }),
+      },
+    ],
+  });

@@ -1,19 +1,10 @@
 import {
-  canBorrowParsedJsonSnapshot,
-  freezeJsonSnapshot,
-  immutableJsonSnapshotMember,
-  isImmutableJsonSnapshot,
-} from "../../domain/immutableJson.js";
-import type { JsonValue } from "../../domain/jsonValue.js";
-import {
   JAVASCRIPT_APPLICATION_PROVIDER,
   JAVASCRIPT_RUNTIME_RECONCILIATION_PROVIDER,
   MANAGED_WORKFLOW_PROVIDER,
 } from "../../domain/investigationProviders.js";
 import {
   isImmutableEvidence,
-  evidenceFileTarget,
-  evidenceSubjectDisplay,
   evidenceSubjectTarget,
   type Evidence,
   type EvidenceSubjectTarget,
@@ -65,13 +56,14 @@ export const applicationGraphSubjectTarget = (
           ({ evidence }) => evidence.extractor.operation === "inventory-root",
         ),
     );
-  const file = evidenceFileTarget({ subject });
-  return staticRootObserved ||
-    (source.kind === "managed-application" &&
-      file?.format === "pe" &&
-      file.sha256 === source.rootArtifactSha256)
-    ? evidenceSubjectTarget(subject)
-    : undefined;
+  return evidenceSubjectTarget(
+    staticRootObserved ||
+      (source.kind === "managed-application" &&
+        subject?.format === "pe" &&
+        subject.digest.sha256 === source.rootArtifactSha256)
+      ? subject
+      : null,
+  );
 };
 
 /** Caller-owned Evidence failed validation at the application graph boundary. */
@@ -132,70 +124,41 @@ export const parseApplicationGraphEvidence = (
     const evidence = parseEvidenceInput(input);
     const owned = ownedApplicationSources.get(evidence);
     if (owned !== undefined) return owned;
-    const immutable =
-      isImmutableEvidence(evidence) && isImmutableJsonSnapshot(evidence);
-    let source: ApplicationGraphEvidenceSource;
     if (evidence.operation === "analyze_javascript_application") {
       requirePredicate(evidence, "rea.javascript-application-analysis", path);
       requireProvider(evidence, JAVASCRIPT_APPLICATION_PROVIDER, path);
-      source = staticApplicationSource(evidence, path, immutable);
-    } else if (evidence.operation === "reconcile_javascript_runtime") {
+      return staticApplicationSource(evidence, path);
+    }
+    if (evidence.operation === "reconcile_javascript_runtime") {
       requirePredicate(evidence, "rea.javascript-runtime-reconciliation", path);
       requireProvider(
         evidence,
         JAVASCRIPT_RUNTIME_RECONCILIATION_PROVIDER,
         path,
       );
-      source = staticRuntimeSource(evidence, path, immutable);
-    } else if (evidence.operation === "project_managed_application_graph") {
+      return staticRuntimeSource(evidence, path);
+    }
+    if (evidence.operation === "project_managed_application_graph") {
       requirePredicate(evidence, "rea.managed-application-graph", path);
       requireProvider(evidence, MANAGED_WORKFLOW_PROVIDER, path);
-      source = managedApplicationSource(evidence, path, immutable);
-    } else {
-      throw invalidEvidence(
-        path,
-        "operation",
-        "Expected authenticated JavaScript analysis, runtime reconciliation, or managed application graph Evidence.",
-      );
+      return managedApplicationSource(evidence, path);
     }
-    if (immutable) {
-      const cached = Object.freeze(source);
-      ownedApplicationSources.set(evidence, cached);
-      return cached;
-    }
-    return source;
+    throw invalidEvidence(
+      path,
+      "operation",
+      "Expected authenticated JavaScript analysis, runtime reconciliation, or managed application graph Evidence.",
+    );
   });
-
-const borrowOrSealNormalizedResult = <Parsed extends JsonValue>(
-  evidence: Evidence,
-  parsed: Parsed,
-  immutable: boolean,
-  memberKeys: readonly string[],
-): Parsed => {
-  if (!immutable) return parsed;
-  const snapshot = immutableJsonSnapshotMember(evidence, "normalized_result");
-  const owned =
-    snapshot !== undefined && canBorrowParsedJsonSnapshot(snapshot, parsed)
-      ? (snapshot as Parsed)
-      : freezeJsonSnapshot(parsed);
-  for (const key of memberKeys) immutableJsonSnapshotMember(owned, key);
-  return owned;
-};
 
 const staticApplicationSource = (
   evidence: Evidence,
   path: readonly (string | number)[],
-  immutable: boolean,
 ): ApplicationGraphEvidenceSource => {
-  const parsed = parseCallerValue(
+  const result = parseCallerValue(
     (input) => javascriptApplicationAnalysisResultSchema.parse(input),
     evidence.normalized_result,
     [...path, "normalized_result"],
   );
-  const result = borrowOrSealNormalizedResult(evidence, parsed, immutable, [
-    "graph",
-    "semantic_graph",
-  ]);
   return staticApplicationSourceForResult(evidence, result, path);
 };
 
@@ -237,7 +200,6 @@ const staticApplicationSourceForResult = (
 const staticRuntimeSource = (
   evidence: Evidence,
   path: readonly (string | number)[],
-  immutable: boolean,
 ): ApplicationGraphEvidenceSource => {
   if (
     evidence.authority !== "analyst-inference" ||
@@ -248,14 +210,11 @@ const staticRuntimeSource = (
       "authority",
       "Runtime reconciliation Evidence must use analyst-inference authority and inferred confidence.",
     );
-  const parsed = parseCallerValue(
+  const result = parseCallerValue(
     (input) => javascriptRuntimeReconciliationResultSchema.parse(input),
     evidence.normalized_result,
     [...path, "normalized_result"],
   );
-  const result = borrowOrSealNormalizedResult(evidence, parsed, immutable, [
-    "graph",
-  ]);
   assertResultEvidenceLinksInEnvelope(
     result.evidence_links,
     evidence,
@@ -283,7 +242,6 @@ const staticRuntimeSource = (
 const managedApplicationSource = (
   evidence: Evidence,
   path: readonly (string | number)[],
-  immutable: boolean,
 ): ApplicationGraphEvidenceSource => {
   if (
     evidence.authority !== "analyst-inference" ||
@@ -294,14 +252,11 @@ const managedApplicationSource = (
       "authority",
       "Managed application graph Evidence must use analyst-inference authority and inferred confidence.",
     );
-  const parsed = parseCallerValue(
+  const result = parseCallerValue(
     (input) => managedApplicationGraphResultSchema.parse(input),
     evidence.normalized_result,
     [...path, "normalized_result"],
   );
-  const result = borrowOrSealNormalizedResult(evidence, parsed, immutable, [
-    "graph",
-  ]);
   assertResultEvidenceLinksInEnvelope(
     result.evidence_links,
     evidence,
@@ -341,12 +296,11 @@ const assertApplicationSubject = (
   result: JavaScriptApplicationAnalysisResult,
   path: readonly (string | number)[],
 ): void => {
-  const target = evidenceFileTarget(evidence);
   if (
-    target === undefined ||
-    target.sha256 !== result.root_artifact_sha256 ||
-    target.format !== result.format ||
-    evidenceSubjectDisplay(evidence)?.local_path !== result.input_path
+    evidence.subject === null ||
+    evidence.subject.digest.sha256 !== result.root_artifact_sha256 ||
+    evidence.subject.format !== result.format ||
+    evidence.subject.local_path !== result.input_path
   )
     throw invalidEvidence(
       path,
@@ -407,9 +361,7 @@ export const parseNativeApplicationEvidence = (
 > =>
   captureInputValidation(() => {
     const parsed = inputs.map((input) => parseEvidenceInput(input));
-    const withoutSubject = parsed.findIndex(
-      (evidence) => evidenceFileTarget(evidence) === undefined,
-    );
+    const withoutSubject = parsed.findIndex(({ subject }) => subject === null);
     if (withoutSubject !== -1)
       throw invalidEvidence(
         [...path, withoutSubject],

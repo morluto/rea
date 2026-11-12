@@ -56,15 +56,15 @@ const isCommandHandler = (node, command) => {
   )
     return false;
   const call = property.parent.parent;
-  // Commands register through src/cli/commandRegistry.ts:
-  // registerCliCommand(cli, CLI_COMMANDS.<command>, { run: ... }).
   if (
     !ts.isCallExpression(call) ||
-    !ts.isIdentifier(call.expression) ||
-    call.expression.text !== "registerCliCommand"
+    !ts.isPropertyAccessExpression(call.expression) ||
+    !ts.isIdentifier(call.expression.expression) ||
+    call.expression.expression.text !== "cli" ||
+    call.expression.name.text !== "command"
   )
     return false;
-  const selected = call.arguments[1];
+  const selected = call.arguments[0];
   return (
     selected !== undefined &&
     ts.isPropertyAccessExpression(selected) &&

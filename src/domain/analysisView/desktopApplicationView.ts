@@ -1,4 +1,3 @@
-import { viewParentIdentity } from "./viewParentIdentity.js";
 import { z } from "zod";
 import {
   desktopApplicationSchema,
@@ -7,16 +6,12 @@ import {
   desktopCandidateSchema,
   desktopComponentSchema,
   desktopProbeSchema,
-  desktopDeferredProbeSchema,
   desktopFamilySchema,
   desktopCoverageSchema,
   type DesktopApplication,
 } from "../desktopApplication.js";
-import {
-  invalidAnalysisViewSubject,
-  invalidAnalysisView,
-} from "./analysisViewErrors.js";
-import { createAnalysisViewResultReader } from "./analysisViewParent.js";
+import { analysisViewInputError } from "./analysisViewErrors.js";
+import { parseAnalysisViewResult } from "./analysisViewParent.js";
 import {
   completeWithinViewCoverage,
   pageViewCoverage,
@@ -27,8 +22,7 @@ import {
   type AdmittedView,
   type SummaryAnalysisView,
 } from "./analysisViewShape.js";
-import { filterSet, pickFields, selectViewRows } from "./selectViewRows.js";
-import { ok } from "../result.js";
+import { ok, err } from "../result.js";
 
 // Bound diagnostic context independently of the retained report size. Previews
 // are display values; stable file IDs select the original paths and all issues.
@@ -143,17 +137,13 @@ export const desktopSummarySchema = z.strictObject({
       example: desktopProbeSchema,
     }),
   ),
-  /** Probes counted rather than listed: one bounded group per operation and reason. */
-  deferred_probes: z.array(desktopDeferredProbeSchema),
 });
 
 type DesktopCollection = z.infer<typeof desktopViewRequestSchema>["collection"];
 type DesktopViewRow = DesktopApplication[DesktopCollection][number];
 
 // Only immutable authenticated parent objects are reused. They are not live filesystem caches.
-const readDesktopApplication = createAnalysisViewResultReader(
-  desktopApplicationSchema,
-);
+const validatedParents = new WeakSet<object>();
 export const projectDesktopApplicationView = (
   parent: AnalysisViewParent,
   admitted: AdmittedView,
@@ -162,25 +152,58 @@ export const projectDesktopApplicationView = (
     SummaryAnalysisView | z.output<typeof desktopViewRequestSchema>
   >(admitted, "summary", "desktop-application");
   if (view === undefined)
-    return invalidAnalysisView(
-      "Desktop directory Evidence supports summary and desktop-application views.",
+    return err(
+      analysisViewInputError([
+        {
+          path: ["view"],
+          reason: "invalid_value",
+          message:
+            "Desktop directory Evidence supports summary and desktop-application views.",
+        },
+      ]),
     );
-  const parsed = readDesktopApplication(parent);
-  if (!parsed.ok) return parsed;
-  const report = parsed.value;
-  const target = parent.subject?.identity;
-  const unobserved =
-    target?.kind === "unknown" && target.reason === "not-observed";
-  const legacySnapshot =
-    (target?.kind === "directory" ||
-      (target?.kind === "file" && target.format === "directory")) &&
-    target.sha256 === report.root.snapshot_sha256;
-  if (!unobserved && !legacySnapshot)
-    return invalidAnalysisViewSubject(
-      "Parent must identify the same examined directory snapshot.",
+  const key =
+    typeof parent.normalizedResult === "object" &&
+    parent.normalizedResult !== null
+      ? parent.normalizedResult
+      : undefined;
+  const reusable =
+    parent.sealedResult === true && key !== undefined && Object.isFrozen(key);
+  let report =
+    reusable && validatedParents.has(key)
+      ? (key as DesktopApplication)
+      : undefined;
+  if (report === undefined) {
+    const parsed = parseAnalysisViewResult(desktopApplicationSchema, parent);
+    if (!parsed.ok) return parsed;
+    report = parsed.value;
+    if (reusable) {
+      // The schema has no coercions or transforms. Borrow the validated frozen
+      // owner value instead of retaining a second unaccounted copy of its files.
+      report = key as DesktopApplication;
+      validatedParents.add(key);
+    }
+  }
+  const subject = parent.subject;
+  if (
+    subject === undefined ||
+    subject === null ||
+    subject.format !== "directory" ||
+    subject.digest.sha256 !== report.root.snapshot_sha256
+  )
+    return err(
+      analysisViewInputError([
+        {
+          path: ["source", "subject"],
+          reason: "invalid_value",
+          message: "Parent must identify the same examined directory snapshot.",
+        },
+      ]),
     );
   const shared = {
-    ...viewParentIdentity(parent, "inspect_desktop_application"),
+    parent_evidence_id: parent.evidenceId,
+    parent_operation: "inspect_desktop_application" as const,
+    parent_digest: parent.evidenceId.slice(3),
     artifact: { path: report.root.path, sha256: report.root.snapshot_sha256 },
     limitations: [...new Set([...parent.limitations, ...report.limitations])],
     unknowns: [
@@ -269,17 +292,18 @@ export const projectDesktopApplicationView = (
         candidates: report.candidates.map(summarizeBasis),
         components: report.components.map(summarizeBasis),
         next_probe_groups: [...groups.values()],
-        deferred_probes: report.deferred_probes,
       },
-      coverage: completeWithinViewCoverage(report.files.length),
+      coverage: completeWithinViewCoverage(
+        report.files.length,
+        report.files.length,
+      ),
     });
   }
-  const rows: readonly DesktopViewRow[] = report[view.collection];
-  let matches: ((row: DesktopViewRow) => boolean) | undefined;
+  let rows: readonly DesktopViewRow[] = report[view.collection];
   if (view.collection === "files" || view.collection === "omissions") {
-    const paths = filterSet(view.paths);
+    const paths = view.paths === undefined ? undefined : new Set(view.paths);
     const ids = view.collection === "files" ? view.file_ids : view.omission_ids;
-    const selected = filterSet(ids);
+    const selected = ids === undefined ? undefined : new Set(ids);
     const withIssues =
       view.collection === "files" ? view.has_issues : undefined;
     if (
@@ -287,17 +311,18 @@ export const projectDesktopApplicationView = (
       selected !== undefined ||
       withIssues !== undefined
     )
-      matches = (row) =>
-        (paths === undefined || ("path" in row && paths.has(row.path))) &&
-        (selected === undefined ||
-          ("file_id" in row
-            ? selected.has(row.file_id)
-            : "omission_id" in row && selected.has(row.omission_id))) &&
-        (withIssues === undefined ||
-          ("issues" in row && hasProbeIssues(row) === withIssues));
-  } else if (view.collection === "candidates" && view.families !== undefined) {
+      rows = report[view.collection].filter(
+        (row) =>
+          (paths === undefined || paths.has(row.path)) &&
+          (selected === undefined ||
+            selected.has("file_id" in row ? row.file_id : row.omission_id)) &&
+          (withIssues === undefined ||
+            ("issues" in row && hasProbeIssues(row) === withIssues)),
+      );
+  }
+  if (view.collection === "candidates" && view.families !== undefined) {
     const selected = new Set(view.families);
-    matches = (row) => "family" in row && selected.has(row.family);
+    rows = report.candidates.filter((row) => selected.has(row.family));
   }
   const idField = {
     files: "file_id",
@@ -310,21 +335,21 @@ export const projectDesktopApplicationView = (
     view.fields === undefined
       ? undefined
       : new Set<string>([idField, ...view.fields]);
-  const selected = selectViewRows(rows, view, matches, (row) =>
-    fields === undefined
-      ? row
-      : pickFields(row as Record<string, unknown>, fields),
-  );
+  const items = rows
+    .slice(view.offset, view.offset + view.limit)
+    .map((row) =>
+      fields === undefined
+        ? row
+        : Object.fromEntries(
+            Object.entries(row).filter(([field]) => fields.has(field)),
+          ),
+    );
   return ok({
     kind: "desktop-application" as const,
     view,
     ...shared,
     source_coverage: report.coverage,
-    items: desktopViewItemsSchema.parse(selected.rows),
-    coverage: pageViewCoverage(
-      view.offset,
-      selected.rows.length,
-      selected.total,
-    ),
+    items: desktopViewItemsSchema.parse(items),
+    coverage: pageViewCoverage(view.offset, items.length, rows.length),
   });
 };

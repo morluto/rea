@@ -12,11 +12,10 @@ import type { Il2cppMetadata } from "../../domain/il2cpp/il2cppMetadata.js";
 import { err, ok } from "../../domain/result.js";
 import { EvidenceFileError } from "../../domain/evidenceErrors.js";
 import { ProviderCleanupError } from "../../domain/providerCleanupError.js";
-import type { Il2cppSeedWriterPort } from "../../ports/il2cpp/Il2cppSeedWriterPort.js";
+import type { Il2cppSeedWriterPort } from "./Il2cppSeedWriterPort.js";
 import { toolContract } from "../../contracts/toolContracts.js";
 import { z } from "zod";
 import { Ajv2020 } from "ajv/dist/2020.js";
-import { releaseOwnedCleanup } from "../../../tests/support/cleanupRelease.js";
 
 const identity = {
   id: "fixture-il2cpp",
@@ -100,8 +99,9 @@ it("returns explicit complete artifact-bound Evidence without retention", async 
   expect(result.value.parameters).toEqual({ path: report.artifact.path });
   expect(result.value.normalized_result).toEqual(report);
   expect(result.value.subject).toMatchObject({
+    format: "file",
     local_path: report.artifact.path,
-    identity: { format: "file", sha256: report.artifact.sha256 },
+    digest: { sha256: report.artifact.sha256 },
   });
 });
 
@@ -290,9 +290,9 @@ it("closes both ports and keeps combined cleanup incomplete until both owners re
     "metadata-reader",
     "seed-output",
   ]);
-  releaseOwnedCleanup(output);
+  output.resolveCleanup();
   expect(failure.cleanupIncomplete).toBe(true);
-  releaseOwnedCleanup(metadata);
+  metadata.resolveCleanup();
   expect(failure.cleanupIncomplete).toBe(false);
 });
 it.each([

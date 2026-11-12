@@ -1,8 +1,7 @@
-import { unknownTarget } from "../../../src/domain/targetIdentity.js";
 import { join } from "node:path";
 import { expect, it } from "vitest";
 import { createEvidence, parseEvidence } from "../../../src/domain/evidence.js";
-import { analysisViewResultSchema } from "../../../src/domain/analysisView/analysisViewResult.js";
+import { analysisViewResultSchema } from "../../../src/domain/analysisView/analysisView.js";
 import { createApplicationMcpHarness } from "../../fixtures/applicationMcpHarness.js";
 import { createTestBinarySession } from "../../fixtures/binarySession.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
@@ -34,7 +33,7 @@ const fixture = {
   unresolved_calls: [{ address: "0x1003", reason: "indirect destination" }],
 };
 
-const setup = async (profile: "compact") => {
+const setup = async (profile: "full" | "compact") => {
   const session = createTestBinarySession(() => {
     throw new Error("View opened provider");
   });
@@ -54,11 +53,11 @@ const setup = async (profile: "compact") => {
   };
 };
 
-it.each(["compact"] as const)(
+it.each(["full", "compact"] as const)(
   "pages procedure reference Evidence across a %s offline handoff",
   async (profile) => {
     const parent = createEvidence(
-      unknownTarget("not-observed"),
+      undefined,
       { id: "fixture", name: "Fixture", version: "1" },
       {
         operation: "procedure_references",
@@ -204,12 +203,12 @@ it("bounds a requested page by bytes and keeps oversized-row recovery available"
     kind: { available: false as const, reason: largeReason },
   }));
   const provider = { id: "fixture", name: "Fixture", version: "1" };
-  const parent = createEvidence(unknownTarget("not-observed"), provider, {
+  const parent = createEvidence(undefined, provider, {
     operation: "procedure_references",
     parameters: {},
     result: { ...fixture, references: rows },
   });
-  const oversize = createEvidence(unknownTarget("not-observed"), provider, {
+  const oversize = createEvidence(undefined, provider, {
     operation: "procedure_references",
     parameters: {},
     result: {

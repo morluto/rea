@@ -1,4 +1,3 @@
-import { sameFileStatStamp } from "../filesystem/FileStatStamp.js";
 import type { BigIntStats } from "node:fs";
 import { constants } from "node:fs";
 import { lstat, realpath } from "node:fs/promises";
@@ -8,16 +7,23 @@ import {
   cancelled,
   failure,
   filesystemFailureDetail,
+  rootFilesystemFailure,
 } from "./ReferenceSourceReaderErrors.js";
 import { isPathWithinRoot } from "../domain/localPath.js";
 import type {
   ReferenceSourceFailureCode,
   ReferenceSourceResult,
 } from "./ReferenceSourceReaderTypes.js";
-import { rootFilesystemFailure } from "./ReferenceSourceFailureBuilders.js";
 
 export const bigLstat = (path: string): Promise<BigIntStats> =>
   lstat(path, { bigint: true });
+
+export const sameFile = (left: BigIntStats, right: BigIntStats): boolean =>
+  left.dev === right.dev &&
+  left.ino === right.ino &&
+  left.size === right.size &&
+  left.mtimeNs === right.mtimeNs &&
+  left.ctimeNs === right.ctimeNs;
 
 export const isAborted = (signal?: AbortSignal): boolean =>
   signal?.aborted === true;
@@ -25,22 +31,20 @@ export const isAborted = (signal?: AbortSignal): boolean =>
 export const noFollowOpenSupported = (): boolean =>
   Number.isSafeInteger(constants.O_NOFOLLOW) && constants.O_NOFOLLOW !== 0;
 
-/** A directory's identity admission: its metadata, or why it was refused. */
-export type DirectoryValidation =
+export const validateDirectory = async (
+  root: string,
+  rootIdentity: BigIntStats,
+  path: string,
+  signal?: AbortSignal,
+): Promise<
   | { readonly ok: true; readonly stats: BigIntStats }
   | {
       readonly ok: false;
       readonly code: ReferenceSourceFailureCode;
       readonly message: string;
       readonly localDiagnostic?: string;
-    };
-
-export const validateDirectory = async (
-  root: string,
-  rootIdentity: BigIntStats,
-  path: string,
-  signal?: AbortSignal,
-): Promise<DirectoryValidation> => {
+    }
+> => {
   if (isAborted(signal))
     return {
       ok: false,
@@ -49,9 +53,9 @@ export const validateDirectory = async (
     };
   try {
     const rootNow = await bigLstat(root);
-    if (!sameFileStatStamp(rootIdentity, rootNow))
+    if (!sameFile(rootIdentity, rootNow))
       return { ok: false, code: "changed", message: "Reference root changed" };
-    const stats = path === root ? rootNow : await bigLstat(path);
+    const stats = await bigLstat(path);
     if (stats.isSymbolicLink())
       return {
         ok: false,
@@ -108,7 +112,7 @@ export const prepareRoot = async (
     const canonicalRoot = await realpath(root);
     if (isAborted(signal)) return err(cancelled(signal));
     const canonicalMetadata = await bigLstat(canonicalRoot);
-    if (!sameFileStatStamp(metadata, canonicalMetadata))
+    if (!sameFile(metadata, canonicalMetadata))
       return err(
         failure(
           "invalid-root",

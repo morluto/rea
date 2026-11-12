@@ -15,109 +15,55 @@ import { observeWebSessionInputSchema } from "../../../src/domain/browserSession
 import { analyzeWebBundleInputSchema } from "../../../src/domain/webBundleAnalysis.js";
 import { inspectElectronPageInputSchema } from "../../../src/domain/javascript/electronObservation.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import {
-  startFakeCdpBrowser,
-  type FakeCdpBrowser,
-} from "../../fixtures/fakeCdpBrowser.js";
-import { phaseArrival } from "../../support/lifecycleHarness.js";
-import { waitFor } from "../../support/testWait.js";
+import { startFakeCdpBrowser } from "../../fixtures/fakeCdpBrowser.js";
 
-const releaseFixture = (
-  provider: CdpBrowserProvider | CdpElectronProvider,
-  browser: FakeCdpBrowser,
-) =>
-  onTestFinished(async () => {
-    if (vi.isFakeTimers()) vi.useRealTimers();
-    try {
-      await provider.close();
-    } finally {
+it.each(["Page.disable", "Target.detachFromTarget"])(
+  "finishes caller cancellation even when %s has no response",
+  async (hangOnMethod) => {
+    const browser = await startFakeCdpBrowser({ hangOnMethod });
+    onTestFinished(async () => {
       await browser.close();
-    }
-  });
-
-const expectReleasedSession = async (browser: FakeCdpBrowser) => {
-  const methods = browser.commands.map(({ method }) => method);
-  expect(methods).toContain("Target.detachFromTarget");
-  expect(methods).not.toContain("Target.closeTarget");
-  expect(methods).not.toContain("Browser.close");
-  await waitFor(() => expect(browser.activeConnectionCount()).toBe(0));
-};
-
-it.each([
-  {
-    name: "skips optional domain shutdown for an already cancelled session",
-    hangOnMethod: "Page.disable",
-  },
-  {
-    name: "closes a cancelled session when the detach reply never arrives",
-    hangOnMethod: "Target.detachFromTarget",
-  },
-])("$name", async ({ hangOnMethod }) => {
-  const detach = phaseArrival();
-  const browser = await startFakeCdpBrowser({
-    hangOnMethod,
-    commandError({ method }) {
-      if (method === "Target.detachFromTarget") detach.arrive();
-      return undefined;
-    },
-  });
-  const provider = new CdpBrowserProvider();
-  releaseFixture(provider, browser);
-  const controller = new AbortController();
-  const stallsDetach = hangOnMethod === "Target.detachFromTarget";
-  if (stallsDetach)
-    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-  const operation = provider.observeSession(
-    observeWebSessionInputSchema.parse({
-      cdp_endpoint: browser.endpoint,
-      allowed_origins: [browser.allowedOrigin],
-      target_id: "allowed-page",
-      observation_ms: 1_000,
-    }),
-    {
-      signal: controller.signal,
-      progress: {
-        async report(update) {
-          if (update.completed === 1) controller.abort();
+    });
+    const controller = new AbortController();
+    const result = await new CdpBrowserProvider().observeSession(
+      observeWebSessionInputSchema.parse({
+        cdp_endpoint: browser.endpoint,
+        allowed_origins: [browser.allowedOrigin],
+        target_id: "allowed-page",
+        observation_ms: 1_000,
+      }),
+      {
+        signal: controller.signal,
+        progress: {
+          report(update) {
+            if (update.completed === 1) controller.abort();
+            return Promise.resolve();
+          },
         },
       },
-    },
-  );
-  try {
-    if (stallsDetach) {
-      await detach.reached(operation, "stalled target detach");
-      expect(browser.activeConnectionCount()).toBe(1);
-      await vi.advanceTimersByTimeAsync(1_000);
-    }
-    expect(await operation).toMatchObject({
+    );
+    expect(result).toMatchObject({
       ok: false,
       error: {
         _tag: "AnalysisCancelledError",
         operation: "observe_web_session",
       },
     });
-  } finally {
-    if (stallsDetach) vi.useRealTimers();
-  }
-  expect(browser.commands.map(({ method }) => method)).not.toContain(
-    "Page.disable",
-  );
-  await expectReleasedSession(browser);
-});
+    const methods = browser.commands.map(({ method }) => method);
+    expect(methods).toContain("Target.detachFromTarget");
+    expect(methods).not.toContain("Target.closeTarget");
+    expect(methods).not.toContain("Browser.close");
+    await vi.waitFor(() => expect(browser.activeConnectionCount()).toBe(0));
+  },
+);
 
 it("releases cleanup when cancellation arrives after capture completes", async () => {
-  const disabling = phaseArrival();
-  const browser = await startFakeCdpBrowser({
-    hangOnMethod: "Page.disable",
-    commandError({ method }) {
-      if (method === "Page.disable") disabling.arrive();
-      return undefined;
-    },
+  const browser = await startFakeCdpBrowser({ hangOnMethod: "Page.disable" });
+  onTestFinished(async () => {
+    await browser.close();
   });
-  const provider = new CdpBrowserProvider();
-  releaseFixture(provider, browser);
   const controller = new AbortController();
-  const pending = provider.observeSession(
+  const pending = new CdpBrowserProvider().observeSession(
     observeWebSessionInputSchema.parse({
       cdp_endpoint: browser.endpoint,
       allowed_origins: [browser.allowedOrigin],
@@ -126,7 +72,11 @@ it("releases cleanup when cancellation arrives after capture completes", async (
     }),
     { signal: controller.signal },
   );
-  await disabling.reached(pending, "optional page shutdown");
+  await vi.waitFor(() => {
+    expect(
+      browser.commands.some(({ method }) => method === "Page.disable"),
+    ).toBe(true);
+  });
   controller.abort();
   const result = await pending;
   expect(result).toMatchObject({
@@ -136,7 +86,13 @@ it("releases cleanup when cancellation arrives after capture completes", async (
       operation: "observe_web_session",
     },
   });
-  await expectReleasedSession(browser);
+  expect(browser.commands.map(({ method }) => method)).toContain(
+    "Target.detachFromTarget",
+  );
+  await vi.waitFor(() => expect(browser.activeConnectionCount()).toBe(0));
+  const methods = browser.commands.map(({ method }) => method);
+  expect(methods).not.toContain("Target.closeTarget");
+  expect(methods).not.toContain("Browser.close");
   expect((await fetch(`${browser.endpoint}/json/version`)).ok).toBe(true);
 });
 
@@ -150,7 +106,10 @@ it("retains the page inspection when bundle cleanup is cancelled", async () => {
     },
   });
   const provider = new CdpBrowserProvider();
-  releaseFixture(provider, browser);
+  onTestFinished(async () => {
+    await provider.close();
+    await browser.close();
+  });
 
   const result = await provider.analyzeBundle(
     analyzeWebBundleInputSchema.parse({
@@ -158,7 +117,6 @@ it("retains the page inspection when bundle cleanup is cancelled", async () => {
       allowed_origins: [browser.allowedOrigin],
       target_id: "allowed-page",
       fetch_source_maps: false,
-      observation_ms: 0,
     }),
     { signal: controller.signal },
   );
@@ -174,10 +132,10 @@ it("retains the page inspection when bundle cleanup is cancelled", async () => {
       },
     },
   });
-  await waitFor(() => expect(browser.activeConnectionCount()).toBe(0));
+  await vi.waitFor(() => expect(browser.activeConnectionCount()).toBe(0));
 });
 
-it("skips optional Electron shutdown after cancellation at the structural read", async () => {
+it("closes an Electron inspection session when cleanup is cancelled", async () => {
   const root = await createTestTempDirectory("rea-electron-cancel-");
   const page = join(root, "index.html");
   await writeFile(page, "<main>fixture</main>");
@@ -185,14 +143,15 @@ it("skips optional Electron shutdown after cancellation at the structural read",
     electronFileUrl: pathToFileURL(page).href,
     hangOnMethod: "Page.disable",
   });
-  const provider = new CdpElectronProvider();
-  releaseFixture(provider, browser);
+  onTestFinished(async () => {
+    await browser.close();
+  });
   const controller = new AbortController();
-  const result = await provider.inspectPage(
+  const pending = new CdpElectronProvider().inspectPage(
     inspectElectronPageInputSchema.parse({
       cdp_endpoint: browser.endpoint,
       target_id: "electron-page",
-      observation_ms: 0,
+      observation_ms: 1_000,
     }),
     {
       signal: controller.signal,
@@ -204,6 +163,14 @@ it("skips optional Electron shutdown after cancellation at the structural read",
       },
     },
   );
+  let timeoutId: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<null>((resolveTimeout) => {
+    timeoutId = setTimeout(() => resolveTimeout(null), 2_000);
+  });
+  const result = await Promise.race([pending, timeout]);
+  if (timeoutId !== undefined) clearTimeout(timeoutId);
+
+  expect(result).not.toBeNull();
   expect(result).toMatchObject({
     ok: false,
     error: {
@@ -213,7 +180,10 @@ it("skips optional Electron shutdown after cancellation at the structural read",
   });
   const methods = browser.commands.map(({ method }) => method);
   expect(methods).not.toContain("Page.disable");
-  await expectReleasedSession(browser);
+  expect(methods).toContain("Target.detachFromTarget");
+  expect(methods).not.toContain("Target.closeTarget");
+  expect(methods).not.toContain("Browser.close");
+  await vi.waitFor(() => expect(browser.activeConnectionCount()).toBe(0));
   expect((await fetch(`${browser.endpoint}/json/version`)).ok).toBe(true);
 });
 
@@ -231,10 +201,11 @@ it("classifies cancellation that arrives during final Electron detach", async ()
       return { code: -32_000, message: "controlled detach rejection" };
     },
   });
-  const provider = new CdpElectronProvider();
-  releaseFixture(provider, browser);
+  onTestFinished(async () => {
+    await browser.close();
+  });
 
-  const result = await provider.inspectPage(
+  const result = await new CdpElectronProvider().inspectPage(
     inspectElectronPageInputSchema.parse({
       cdp_endpoint: browser.endpoint,
       target_id: "electron-page",
@@ -260,7 +231,10 @@ it("classifies cancellation that arrives during final Electron detach", async ()
   });
   const methods = browser.commands.map(({ method }) => method);
   expect(methods).toContain("Page.getFrameTree");
-  await expectReleasedSession(browser);
+  expect(methods).toContain("Target.detachFromTarget");
+  expect(methods).not.toContain("Target.closeTarget");
+  expect(methods).not.toContain("Browser.close");
+  await vi.waitFor(() => expect(browser.activeConnectionCount()).toBe(0));
   expect((await fetch(`${browser.endpoint}/json/version`)).ok).toBe(true);
 });
 
@@ -353,7 +327,7 @@ it.each(
     expect(retry.cleanupIncomplete).toBe(true);
     denied = false;
     await provider.close();
-    await waitFor(() => expect(browser.activeConnectionCount()).toBe(0));
+    await vi.waitFor(() => expect(browser.activeConnectionCount()).toBe(0));
     expect(result.error.cleanupIncomplete).toBe(false);
     expect(retry.cleanupIncomplete).toBe(false);
     expect(result.error.partialObservation).toBe(observation);

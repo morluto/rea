@@ -21,10 +21,7 @@ export const GUIDED_WORKFLOWS_OPERATION = "guided_workflows";
 /** Validate and perform a provider-free list or render request. */
 export const accessGuidedWorkflows = (
   input: unknown,
-  options: {
-    readonly contracts?: readonly PromptContract[];
-    readonly listRemediation?: string;
-  } = {},
+  contracts: readonly PromptContract[] = PROMPT_CONTRACTS,
 ): Result<GuidedWorkflowsResult, AnalysisInputError> => {
   const parsed = guidedWorkflowsInputSchema.safeParse(input);
   if (!parsed.success)
@@ -36,22 +33,17 @@ export const accessGuidedWorkflows = (
       ),
     );
 
-  const contracts = options.contracts ?? PROMPT_CONTRACTS;
   if (parsed.data.action === "list")
     return ok({ action: "list", workflows: guidedPromptInventory(contracts) });
 
-  const listRemediation =
-    options.listRemediation ??
-    'Call `guided_workflows` with `{"action":"list"}` to see workflow identifiers and argument requirements in this connection.';
   const id = parsed.data.workflow_id;
   const contract = contracts.find(({ name }) => name === id);
   if (contract === undefined)
-    return invalidWorkflowSelection(
+    return invalidInput(
       PROMPT_CONTRACTS.some(({ name }) => name === id)
-        ? `Workflow '${id}' is not available in the selected tool-family scope.`
-        : `Unknown workflow_id '${id}'.`,
+        ? `Workflow '${id}' is not available in the selected tool-family scope. Use action=list to see the available identifiers.`
+        : `Unknown workflow_id '${id}'. Use action=list to see the available identifiers.`,
       [{ path: ["workflow_id"], reason: "invalid_value" }],
-      listRemediation,
     );
 
   const arguments_ = parsed.data.arguments ?? {};
@@ -67,12 +59,11 @@ export const accessGuidedWorkflows = (
     const missing = issues
       .filter(({ reason }) => reason === "missing_argument")
       .map(({ path }) => String(path.at(-1)));
-    return invalidWorkflowSelection(
+    return invalidInput(
       missing.length === 0
-        ? "The selected workflow does not accept the supplied arguments."
+        ? "Correct the named guided workflow arguments and retry."
         : `Missing required arguments for ${id}: ${missing.join(", ")}.`,
       issues,
-      listRemediation,
     );
   }
 
@@ -90,19 +81,14 @@ export const accessGuidedWorkflows = (
   });
 };
 
-const invalidWorkflowSelection = (
+const invalidInput = (
   userMessage: string,
   additionalIssues: ConstructorParameters<typeof AnalysisInputError>[2],
-  remediationAction: string,
 ): Result<never, AnalysisInputError> =>
   err(
     new AnalysisInputError(
       GUIDED_WORKFLOWS_OPERATION,
-      {
-        userMessage,
-        conformsToInputContract: true,
-        remediationAction,
-      },
+      { userMessage },
       additionalIssues,
     ),
   );

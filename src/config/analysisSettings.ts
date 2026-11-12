@@ -1,4 +1,3 @@
-import { artifactMemberCountSchema } from "./artifactMemberCount.js";
 import { err, ok } from "../domain/result.js";
 import type { z } from "zod";
 import type { AnalysisSettingId } from "../domain/analysisSettings.js";
@@ -20,11 +19,8 @@ import {
 import { regexMatchingDeadlineMsSchema } from "./regexMatchingDeadline.js";
 import { regexWorkerHeapRequestMiBSchema } from "./regexWorkerHeapRequest.js";
 import { captureDecoderOldGenerationMiBSchema } from "./captureDecoderHeap.js";
-import { capturePacketJsonExpansionBytesSchema } from "./capturePacketJsonExpansion.js";
 import { parseNativeMatchingAllowance } from "./nativeMatchingAllowance.js";
-import { javaScriptMemberMutationAliasStatesSchema } from "./javascriptMemberMutationAllowance.js";
 import { bridgeMaxRequestBytesSchema } from "./bridgeMaxRequestBytes.js";
-import { bridgeMaxReplyBytesSchema } from "./bridgeMaxReplyBytes.js";
 import {
   debuggerCommandDeadlineMsSchema,
   debuggerMaxCommandOutputBytesSchema,
@@ -34,17 +30,9 @@ import {
   windowsChangeTimeSettleMaxPollsSchema,
   windowsChangeTimeSettlePollMsSchema,
 } from "./windowsChangeTimeSettle.js";
-import { pwntoolsInputBytesSchema } from "./pwntoolsInputLimit.js";
-import { YARA_SETTING_SEEDS } from "./yaraSettingSeeds.js";
-import { producerOutputBytesSchema } from "./producerOutputBytesSeed.js";
-import { zstandardMaxFramesSchema } from "../domain/compression/zstandardFrameAllowance.js";
-import {
-  agentResultBudgetBytesSchema,
-  cliRetainedEvidenceBytesSchema,
-} from "../domain/agentResultBudget.js";
+import { pwntoolsInputBytesSchema } from "../native/pwntools/PwntoolsInputLimit.js";
 const environmentSchemas: Readonly<Record<string, z.ZodType<number, string>>> =
   {
-    REA_ARTIFACT_MEMBER_COUNT: artifactMemberCountSchema,
     REA_ASAR_MAX_HEADER_BYTES: asarMaxHeaderBytesSchema,
     REA_ASAR_MAX_LISTING_BYTES: asarMaxListingBytesSchema,
     REA_GHIDRA_VALUE_FLOW_MAX_OPERATIONS: ghidraValueFlowCountSchema,
@@ -59,12 +47,7 @@ const environmentSchemas: Readonly<Record<string, z.ZodType<number, string>>> =
     REA_REGEX_WORKER_HEAP_REQUEST_MIB: regexWorkerHeapRequestMiBSchema,
     REA_CAPTURE_DECODER_OLD_GENERATION_MIB:
       captureDecoderOldGenerationMiBSchema,
-    REA_CAPTURE_PACKET_JSON_EXPANSION_BYTES:
-      capturePacketJsonExpansionBytesSchema,
-    REA_JAVASCRIPT_MEMBER_MUTATION_ALIAS_STATES:
-      javaScriptMemberMutationAliasStatesSchema,
     REA_BRIDGE_MAX_REQUEST_BYTES: bridgeMaxRequestBytesSchema,
-    REA_BRIDGE_MAX_REPLY_BYTES: bridgeMaxReplyBytesSchema,
     REA_DEBUGGER_COMMAND_DEADLINE_MS: debuggerCommandDeadlineMsSchema,
     REA_DEBUGGER_MAX_COMMAND_OUTPUT_BYTES: debuggerMaxCommandOutputBytesSchema,
     REA_HOPPER_CALLER_SCAN_BUDGET_MS: providerStartupTimeoutSchema,
@@ -72,15 +55,10 @@ const environmentSchemas: Readonly<Record<string, z.ZodType<number, string>>> =
     REA_KUNA_PROJECT_TIMEOUT_MS: providerStartupTimeoutSchema,
     REA_KUNA_TIMEOUT_MS: providerStartupTimeoutSchema,
     REA_PWNTOOLS_MAX_INPUT_BYTES: pwntoolsInputBytesSchema,
-    REA_PRODUCER_OUTPUT_BYTES: producerOutputBytesSchema,
     REA_WINDOWS_CHANGE_TIME_DRIFT_MS: windowsChangeTimeDriftMsSchema,
     REA_WINDOWS_CHANGE_TIME_SETTLE_POLL_MS: windowsChangeTimeSettlePollMsSchema,
     REA_WINDOWS_CHANGE_TIME_SETTLE_MAX_POLLS:
       windowsChangeTimeSettleMaxPollsSchema,
-    REA_ZSTD_MAX_FRAMES: zstandardMaxFramesSchema,
-    ...YARA_SETTING_SEEDS,
-    REA_AGENT_RESULT_BUDGET_BYTES: agentResultBudgetBytesSchema,
-    REA_CLI_RETAINED_EVIDENCE_BYTES: cliRetainedEvidenceBytesSchema,
   };
 export const launchAnalysisSetting = (
   id: AnalysisSettingId,

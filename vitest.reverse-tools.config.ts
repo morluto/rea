@@ -9,14 +9,10 @@ const REVERSE_TOOL_MODULES = [
   "src/objdump/ObjdumpCommand.ts",
   "src/process/ownedDebuggerSession.ts",
   "src/process/ExecFileOutput.ts",
-  "src/server/externalMutationToolHandler.ts",
-  "src/server/serviceToolBindings.ts",
-  "src/server/debuggerToolBindings.ts",
+  "src/server/registerReverseEngineeringTools.ts",
   "src/server/externalMutationAdmission.ts",
-  "src/server/createServer.ts",
+  "src/server/providerEnvironment.ts",
   "src/rizin/RizinCommand.ts",
-  "src/rizin/RizinDebugEvidence.ts",
-  "src/rizin/RizinDebugFrames.ts",
   "src/rizin/RizinDebugSessionManager.ts",
 ];
 

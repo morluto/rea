@@ -1,12 +1,16 @@
-import { splitCliErrorEnvelope } from "./contracts/errorSchemas.js";
-import { analysisErrorProjectionSchema } from "./domain/analysisErrorProjectionSchema.js";
+import {
+  analysisCliErrorEnvelopeSchema,
+  analysisErrorProjectionSchema,
+} from "./contracts/errorSchemas.js";
 import { AnalysisError } from "./domain/analysisErrorBase.js";
 import {
   projectAnalysisError,
   type AnalysisErrorProjection,
 } from "./domain/analysisErrorProjection.js";
 import type { Logger } from "pino";
-import { isRecord } from "./kernel/isRecord.js";
+
+const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
 
 type CliFailureIdentity = Pick<
   AnalysisErrorProjection,
@@ -15,13 +19,6 @@ type CliFailureIdentity = Pick<
 interface CliOperationFailure {
   readonly payload: unknown;
   readonly identity?: CliFailureIdentity;
-  /**
-   * The command completed and returned its whole report, whose verdict is a
-   * failure (an unhealthy doctor report). Output controls select from it as
-   * from any result; only the exit status and full-output envelope record the
-   * failure.
-   */
-  readonly completedReport?: true;
 }
 const loggedFailures = new WeakMap<object, CliOperationFailure | undefined>();
 
@@ -43,17 +40,25 @@ const projectCliOperationFailure = (
   if (!isRecord(value)) return undefined;
   const direct = analysisErrorProjectionSchema.safeParse(value);
   if (direct.success) return value as AnalysisErrorProjection;
-  const split = splitCliErrorEnvelope(value);
-  if (split !== undefined) {
-    const { envelope, projection: parsed } = split;
-    const { input_path: inputPath, input_reason: inputReason } = envelope;
-    if (inputPath === undefined && inputReason === undefined) return parsed;
+  const envelope = analysisCliErrorEnvelopeSchema.safeParse(value);
+  if (envelope.success) {
+    const {
+      error: _label,
+      input_path: inputPath,
+      input_reason: inputReason,
+      ...projection
+    } = value;
+    const parsed = projection as AnalysisErrorProjection;
+    if (typeof inputPath !== "string" && typeof inputReason !== "string")
+      return parsed;
     return {
       ...parsed,
       details: {
         ...parsed.details,
-        ...(inputPath === undefined ? {} : { input_path: inputPath }),
-        ...(inputReason === undefined ? {} : { input_reason: inputReason }),
+        ...(typeof inputPath === "string" ? { input_path: inputPath } : {}),
+        ...(typeof inputReason === "string"
+          ? { input_reason: inputReason }
+          : {}),
       },
     };
   }
@@ -70,8 +75,7 @@ const inferCliOperationFailure = (
 ): CliOperationFailure | undefined => {
   const projection = projectCliOperationFailure(value);
   if (projection !== undefined) return canonicalFailure(projection);
-  if (isRecord(value) && value.healthy === false)
-    return { payload: value, completedReport: true };
+  if (isRecord(value) && value.healthy === false) return { payload: value };
   return undefined;
 };
 
@@ -86,13 +90,6 @@ export const cliOperationFailurePayload = (
   return failure?.payload;
 };
 
-/** Whether a failed outcome is a completed report rather than an error payload. */
-export const isCliCompletedFailureReport = (value: unknown): boolean => {
-  if (cliOperationFailurePayload(value) === undefined || !isRecord(value))
-    return false;
-  return loggedFailures.get(value)?.completedReport === true;
-};
-
 /** Identify caller-visible CLI outcomes that mean the requested operation failed. */
 export const isCliOperationFailure = (value: unknown): boolean =>
   cliOperationFailurePayload(value) !== undefined;
@@ -102,19 +99,6 @@ export const cliOperationFailureIdentity = (
   value: unknown,
 ): CliFailureIdentity | undefined =>
   isRecord(value) ? loggedFailures.get(value)?.identity : undefined;
-
-/** Keep failure classification and recovery identity when a CLI wrapper projects an error record. */
-export const rebindLoggedCliFailure = (
-  previous: unknown,
-  next: unknown,
-): void => {
-  if (previous === next || !isRecord(previous) || !isRecord(next)) return;
-  if (!loggedFailures.has(previous)) return;
-  loggedFailures.set(
-    next,
-    inferCliOperationFailure(next) ?? loggedFailures.get(previous),
-  );
-};
 
 /** Log one CLI command with duration and a stable success or failure status. */
 export const logCliCommand = async <Value>(

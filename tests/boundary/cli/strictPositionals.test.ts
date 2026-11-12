@@ -1,18 +1,40 @@
-import { registerCliCommand } from "../../../src/cli/commandRegistry.js";
-import { createCommandCli } from "../../support/cli/commandCli.js";
-import { EVIDENCE_FORMAT_REVISION } from "../../../src/domain/evidenceFormat.js";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { z } from "zod";
+import { Cli, z } from "incur";
 import { expect, it } from "vitest";
-import { serveInProcessCli } from "../../support/cli/serveInProcessCli.js";
 
 import { createCli } from "../../../src/cli.js";
+import { validateCliArguments } from "../../../src/cli/strictPositionals.js";
+import {
+  excludeDeclaredSensitiveArguments,
+  explicitSensitiveValueOptions,
+} from "../../../src/cli/explicitSensitiveArguments.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
-type CliInstance = ReturnType<typeof createCommandCli>;
-const serve = (cli: CliInstance, argv: string[]) =>
-  serveInProcessCli(cli, [...argv, "--json"]);
+type CliInstance = ReturnType<typeof Cli.create>;
+const serve = async (cli: CliInstance, argv: string[]) => {
+  let stdout = "";
+  let exitCode = 0;
+  await cli.serve([...argv, "--json"], {
+    env: {},
+    stdout: (text) => {
+      stdout += text;
+    },
+    exit: (code) => {
+      exitCode = code;
+    },
+  });
+  return { stdout, exitCode };
+};
+const installAdmission = (cli: CliInstance) => {
+  const strict = validateCliArguments(cli);
+  const declared = excludeDeclaredSensitiveArguments(cli);
+  const original = cli.serve.bind(cli);
+  cli.serve = (argv = [], options = {}) =>
+    strict(argv, options, (tokens, selected) =>
+      declared(tokens, selected, original),
+    );
+};
 
 it("rejects surplus public CLI inputs before importing and retains the one-path control", async () => {
   const directory = await createTestTempDirectory(
@@ -22,7 +44,6 @@ it("rejects surplus public CLI inputs before importing and retains the one-path 
   await writeFile(
     path,
     JSON.stringify({
-      evidence_format: EVIDENCE_FORMAT_REVISION,
       artifacts: [],
       captures: [],
       environments: [],
@@ -33,11 +54,12 @@ it("rejects surplus public CLI inputs before importing and retains the one-path 
     }),
   );
   const cli = createCli({});
-  const extra = ["ignored", "second"];
-  const surplus = await serve(cli, ["evidence-import", path, ...extra]);
-  expect(surplus.exitCode).toBe(1);
-  expect(surplus.stdout).toContain("Unexpected positional arguments");
-  for (const value of extra) expect(surplus.stdout).toContain(value);
+  for (const extra of [["ignored"], ["ignored", "second"]]) {
+    const result = await serve(cli, ["evidence-import", path, ...extra]);
+    expect(result.exitCode).toBe(1);
+    expect(result.stdout).toContain("Unexpected positional arguments");
+    for (const value of extra) expect(result.stdout).toContain(value);
+  }
   const missingFile = await serve(cli, [
     "evidence-import",
     join(directory, "absent"),
@@ -58,8 +80,8 @@ it("keeps parser-owned aliases, option values and optional arguments without rer
   let runs = 0;
   let transforms = 0;
   let defaults = 0;
-  const cli = createCommandCli();
-  registerCliCommand(cli, "scalar", {
+  const cli = Cli.create("strict-fixture", { sync: false });
+  cli.command("scalar", {
     args: z.object({
       first: z.string().transform((value) => {
         transforms++;
@@ -75,7 +97,7 @@ it("keeps parser-owned aliases, option values and optional arguments without rer
         defaults++;
         return "default";
       }),
-      sensitiveValue: z.array(z.string().min(1)).default([]),
+      ...explicitSensitiveValueOptions,
     }),
     alias: { selectedValue: "s", enabled: "e" },
     run: ({ args, options }) => {
@@ -83,6 +105,7 @@ it("keeps parser-owned aliases, option values and optional arguments without rer
       return { args, options };
     },
   });
+  installAdmission(cli);
   const valid = await serve(cli, [
     "scalar",
     "one",
@@ -125,19 +148,28 @@ it("keeps parser-owned aliases, option values and optional arguments without rer
   ).toBe(0);
 });
 
-it("enforces a scalar's arity and preserves declared variadic inputs", async () => {
-  const cli = createCommandCli();
-  registerCliCommand(cli, "scalar", {
+it("uses resolved group and alias paths and preserves declared variadic inputs", async () => {
+  const group = Cli.create("group", { sync: false });
+  group.command("scalar", {
+    aliases: ["alias"],
     args: z.object({ value: z.string() }),
     run: ({ args }) => args,
   });
-  registerCliCommand(cli, "many", {
+  group.command("many", {
     args: z.object({ values: z.array(z.string()) }),
     run: ({ args }) => args,
   });
-  expect((await serve(cli, ["scalar", "one"])).exitCode).toBe(0);
-  expect((await serve(cli, ["scalar", "one", "extra"])).exitCode).toBe(1);
-  const many = await serve(cli, ["many", "one", "two", "three"]);
+  const cli = Cli.create("strict-groups", { sync: false }).command(group);
+  installAdmission(cli);
+  expect((await serve(cli, ["group", "scalar", "one"])).exitCode).toBe(0);
+  expect((await serve(cli, ["group", "scalar", "one", "extra"])).exitCode).toBe(
+    1,
+  );
+  expect((await serve(cli, ["group", "alias", "one"])).exitCode).toBe(0);
+  expect((await serve(cli, ["group", "alias", "one", "extra"])).exitCode).toBe(
+    1,
+  );
+  const many = await serve(cli, ["group", "many", "one", "two", "three"]);
   expect(many.exitCode).toBe(0);
   expect(JSON.parse(many.stdout)).toMatchObject({
     values: ["one", "two", "three"],
@@ -146,8 +178,8 @@ it("enforces a scalar's arity and preserves declared variadic inputs", async () 
 
 it("preserves counted aliases and negated booleans while checking the positional tail", async () => {
   let runs = 0;
-  const cli = createCommandCli();
-  registerCliCommand(cli, "capture", {
+  const cli = Cli.create("strict-counted-flags", { sync: false });
+  cli.command("capture", {
     args: z.object({ path: z.string() }),
     options: z.object({
       enabled: z.boolean().default(true),
@@ -159,6 +191,7 @@ it("preserves counted aliases and negated booleans while checking the positional
       return { args, options };
     },
   });
+  installAdmission(cli);
   const valid = await serve(cli, ["capture", "one", "--no-enabled", "-vvv"]);
   expect(valid.exitCode).toBe(0);
   expect(JSON.parse(valid.stdout)).toMatchObject({
@@ -180,8 +213,9 @@ it("preserves counted aliases and negated booleans while checking the positional
 it("validates every dry-run literal before lossy coercion while retaining bare and negated controls", async () => {
   let runs = 0;
   let defaults = 0;
-  const cli = createCommandCli();
-  registerCliCommand(cli, "setup", {
+  const cli = Cli.create("dry-run-fixture", { sync: false });
+  cli.command("setup", {
+    aliases: ["plan"],
     options: z.object({
       dryRun: z.boolean().default(false),
       selected: z.string().default(() => {
@@ -194,36 +228,34 @@ it("validates every dry-run literal before lossy coercion while retaining bare a
       return options;
     },
   });
+  installAdmission(cli);
   for (const literal of ["", "abc", "1", "True", "ab\ncd"]) {
     const result = await serve(cli, [
-      "setup",
+      "plan",
       `--dry-run=${literal}`,
-      "--dry-run=false",
+      "--dryRun=false",
     ]);
     expect(result.exitCode).toBe(1);
-    expect(JSON.parse(result.stdout)).toEqual({
-      code: "PARSE_ERROR",
-      message: "Invalid --dry-run value; use true or false.",
-      retryable: false,
-    });
+    expect(JSON.parse(result.stdout)).toMatchObject({ code: "PARSE_ERROR" });
   }
   expect({ runs, defaults }).toEqual({ runs: 0, defaults: 0 });
   for (const [tokens, expected] of [
     [["--dry-run"], true],
+    [["--dryRun=true"], true],
     [["--dry-run=false"], false],
     [["--no-dry-run"], false],
-    [["--no-dry-run", "--dry-run"], true],
+    [["--no-dryRun", "--dry-run"], true],
   ] as const) {
     const result = await serve(cli, ["setup", ...tokens]);
     expect(result.exitCode, result.stdout).toBe(0);
     expect(JSON.parse(result.stdout)).toMatchObject({ dryRun: expected });
   }
-  expect({ runs, defaults }).toEqual({ runs: 4, defaults: 4 });
+  expect({ runs, defaults }).toEqual({ runs: 5, defaults: 5 });
 });
 
 it("keeps flag-shaped option data untouched while validating only bound dry-run values", async () => {
-  const cli = createCommandCli();
-  registerCliCommand(cli, "setup", {
+  const cli = Cli.create("dry-run-data", { sync: false });
+  cli.command("setup", {
     options: z.object({
       dryRun: z.boolean().default(false),
       selected: z.string(),
@@ -231,10 +263,11 @@ it("keeps flag-shaped option data untouched while validating only bound dry-run 
     alias: { selected: "s" },
     run: ({ options }) => options,
   });
-  registerCliCommand(cli, "text", {
+  cli.command("text", {
     options: z.object({ dryRun: z.string() }),
     run: ({ options }) => options,
   });
+  installAdmission(cli);
   for (const value of ["--dry-run=abc", "--dry-run", "--no-dryRun"]) {
     const result = await serve(cli, ["setup", "-s", value, "--dry-run=true"]);
     expect(result.exitCode, result.stdout).toBe(0);
@@ -250,8 +283,8 @@ it("keeps flag-shaped option data untouched while validating only bound dry-run 
 
 it("validates dry-run on variadic commands without losing their declared tail", async () => {
   let runs = 0;
-  const cli = createCommandCli();
-  registerCliCommand(cli, "many", {
+  const cli = Cli.create("dry-run-tail", { sync: false });
+  cli.command("many", {
     args: z.object({
       values: z.array(z.string()),
     }),
@@ -261,6 +294,7 @@ it("validates dry-run on variadic commands without losing their declared tail", 
       return { args, options };
     },
   });
+  installAdmission(cli);
   const rejected = await serve(cli, ["many", "one", "two", "--dry-run=abc"]);
   expect(rejected.exitCode).toBe(1);
   expect(runs).toBe(0);

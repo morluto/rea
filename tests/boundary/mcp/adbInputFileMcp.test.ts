@@ -8,7 +8,6 @@ import { createServer } from "../../../src/server/createServer.js";
 import { createTestBinarySession } from "../../fixtures/binarySession.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
 
 it.skipIf(process.platform === "win32")(
   "reports each refused local file before device commands",
@@ -40,10 +39,7 @@ it.skipIf(process.platform === "win32")(
     const [clientTransport, serverTransport] =
       InMemoryTransport.createLinkedPair();
     await server.connect(serverTransport);
-    const client = new Client(
-      { name: "adb-input-refusal", version: "1" },
-      { jsonSchemaValidator: createMcpSchemaValidation() },
-    );
+    const client = new Client({ name: "adb-input-refusal", version: "1" });
     onTestFinished(() => client.close());
     await client.connect(clientTransport);
     for (const { selected, hostCode } of [
@@ -103,13 +99,12 @@ it.skipIf(process.platform === "win32")(
         );
         expect(cli.status).toBe(1);
         expect(cli.stderr).toBe("");
-        // The CLI names the argument by its CLI key.
         expect(JSON.parse(cli.stdout)).toMatchObject({
           code: "invalid_request",
           details: {
             issues: [
               {
-                path: [field.replaceAll("_", "-")],
+                path: [field],
                 reason: "invalid_value",
                 observed: {
                   path: selected,

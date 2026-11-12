@@ -1,5 +1,4 @@
 import { uniqueSorted } from "../canonicalOrdering.js";
-import type { AnalysisViewParent } from "./analysisViewParent.js";
 import { z } from "zod";
 
 export const analysisViewCoverageSchema = z.strictObject({
@@ -19,10 +18,10 @@ const unavailableViewCoverageSchema = z.strictObject({
 });
 
 /** Only views with nullable collections can report unavailable page coverage. */
-export const nullableCollectionViewCoverageSchema = z.discriminatedUnion(
-  "status",
-  [analysisViewCoverageSchema, unavailableViewCoverageSchema],
-);
+export const nullableCollectionViewCoverageSchema = z.union([
+  analysisViewCoverageSchema,
+  unavailableViewCoverageSchema,
+]);
 
 export type AnalysisViewCoverage = z.output<typeof analysisViewCoverageSchema>;
 
@@ -37,18 +36,14 @@ export const unavailableViewCoverage = (): z.output<
   exhausted: false,
 });
 
-/**
- * Coverage for a summary, facet, or single selected object that returns every
- * record of its source collection. The view examined exactly the records it
- * returns; whether the producer's collection is complete stays in the parent
- * Evidence's own coverage and limitations.
- */
+/** Coverage for a summary, facet, or single selected object. */
 export const completeWithinViewCoverage = (
-  returned: number,
+  examined: number,
+  total: number,
 ): AnalysisViewCoverage => ({
   status: "complete-within-view",
-  examined: returned,
-  total: returned,
+  examined,
+  total,
   next_offset: null,
   exhausted: true,
 });
@@ -68,17 +63,6 @@ export const pageViewCoverage = (
     exhausted,
   };
 };
-
-/** Pair a page's selected items with coverage over all matching rows. */
-export const selectedViewPage = <
-  Page extends { readonly rows: readonly unknown[]; readonly total: number },
->(
-  offset: number,
-  { rows, total }: Page,
-): { items: Page["rows"]; coverage: AnalysisViewCoverage } => ({
-  items: rows,
-  coverage: pageViewCoverage(offset, rows.length, total),
-});
 
 /** Per-field repeated MCP message budget, independent of the selected page. */
 export const ANALYSIS_VIEW_MESSAGE_BYTE_LIMIT = 256 * 1024;
@@ -121,18 +105,3 @@ export const boundedViewMessages = (
     ? unique
     : [...uniqueSorted([...retained]), notice(omitted)];
 };
-
-/** Bound parent and report limitations together and link omissions to the parent Evidence. */
-export const boundedViewLimitations = (
-  parent: Pick<AnalysisViewParent, "evidenceId" | "limitations">,
-  reportLimitations?: readonly string[],
-  required?: readonly string[],
-): string[] =>
-  boundedViewMessages(
-    reportLimitations === undefined
-      ? parent.limitations
-      : [...parent.limitations, ...reportLimitations],
-    parent.evidenceId,
-    "limitations",
-    required,
-  );

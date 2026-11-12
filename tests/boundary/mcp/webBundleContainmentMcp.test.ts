@@ -11,7 +11,6 @@ import { createTestBinarySession } from "../../fixtures/binarySession.js";
 import { observed } from "../../fixtures/analysisExecution.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { startFakeCdpBrowser } from "../../fixtures/fakeCdpBrowser.js";
-import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
 
 const capturedSource = `
   fetch("/api/orders");
@@ -55,13 +54,10 @@ it("retains timeout Evidence and recovers on the same MCP server", async () => {
       }),
     },
   );
-  const client = new Client(
-    {
-      name: "web-bundle-containment-test",
-      version: "1",
-    },
-    { jsonSchemaValidator: createMcpSchemaValidation() },
-  );
+  const client = new Client({
+    name: "web-bundle-containment-test",
+    version: "1",
+  });
   const [clientTransport, serverTransport] =
     InMemoryTransport.createLinkedPair();
   resources.push(client, server, session);
@@ -161,4 +157,4 @@ it("retains timeout Evidence and recovers on the same MCP server", async () => {
   });
   await client.ping();
   expect(browser.activeConnectionCount()).toBe(0);
-});
+}, 60_000);

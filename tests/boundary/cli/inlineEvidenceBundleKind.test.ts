@@ -1,4 +1,3 @@
-import { unknownTarget } from "../../../src/domain/targetIdentity.js";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect } from "vitest";
@@ -14,7 +13,7 @@ cliTest(
   "inline reconstruction distinguishes an authenticated record from a corrupt bundle",
   async ({ cli }) => {
     const record = createEvidence(
-      unknownTarget("not-observed"),
+      undefined,
       { id: "fixture", name: "Fixture", version: "1" },
       {
         operation: "observe",
@@ -62,7 +61,7 @@ cliTest(
             {
               path: scenario.path,
               reason: "invalid_value",
-              observed: { detected_kind: "evidence-record" },
+              message: expect.stringContaining("one Evidence record"),
             },
           ],
         },
@@ -72,7 +71,11 @@ cliTest(
       };
       expect(result.json).toMatchObject(expected);
       expect(response.isError).toBe(true);
-      expect(parseMcpToolError(response).error).toMatchObject(expected);
+      // The advertised MCP schema rejects the wrong shape before the domain reader.
+      expect(parseMcpToolError(response).error).toMatchObject({
+        code: "invalid_request",
+        category: "invalid_input",
+      });
     }
 
     // A record with a changed payload is not authenticated as a standalone record.
@@ -92,11 +95,12 @@ cliTest(
       malformed,
     );
     expect(result.exitCode).toBe(1);
-    const integrity = {
+    expect(result.json).toMatchObject({
       code: "evidence_integrity_mismatch",
       category: "integrity_mismatch",
-    };
-    expect(result.json).toMatchObject(integrity);
-    expect(parseMcpToolError(response).error).toMatchObject(integrity);
+    });
+    expect(parseMcpToolError(response).error).toMatchObject({
+      code: "invalid_request",
+    });
   },
 );

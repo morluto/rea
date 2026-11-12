@@ -1,8 +1,12 @@
-import { createRuleTester } from "../../support/createRuleTester.js";
+import { RuleTester } from "oxlint/plugins-dev";
+import { describe, it } from "vitest";
 
 import noBufferDeepEquality from "../../../scripts/lint/no-buffer-deep-equality.mjs";
 
-createRuleTester({
+RuleTester.describe = describe;
+RuleTester.it = it;
+
+new RuleTester({
   languageOptions: { sourceType: "module", env: { node: true } },
 }).run("no-buffer-deep-equality", noBufferDeepEquality, {
   valid: [

@@ -1,4 +1,7 @@
-import type { ManagedComparisonScope } from "./managedMemberComparisonCoverage.js";
+import {
+  hasCompleteMethodRows,
+  type ManagedComparisonScope,
+} from "./managedMemberComparisonCoverage.js";
 import { digestCanonicalValue } from "../canonicalDigest.js";
 import {
   managedMemberInspectionSchema,
@@ -9,7 +12,10 @@ import type {
   ManagedMemberComparisonResult,
   ManagedMemberComparisonSide,
 } from "./managedMemberComparison.js";
-import { signatureIdentity } from "./managedMemberSignatureIdentity.js";
+import {
+  comparableSides,
+  signatureIdentity,
+} from "./managedMemberSignatureIdentity.js";
 type Method = ManagedMemberInspection["methods"][number];
 type Field = ManagedMemberInspection["fields"][number];
 
@@ -43,13 +49,15 @@ interface Ambiguous<Item> {
   readonly basis: ConcreteMatchBasis;
 }
 
-/** A declared type's tagged observed nominal digest; null when unresolved. */
-type DeclaredName = readonly ["nominal-name-sha256", string] | null;
+/** A declared type: a historical bare name or a tagged observed nominal digest. */
+type DeclaredName = string | string[] | null;
+type DeclaredNameOf = (item: Method | Field) => DeclaredName;
 const keyIdentity = (
   item: Method | Field,
-  declaringType: DeclaredName,
+  declared: DeclaredNameOf,
   kind: "method" | "field",
 ) => {
+  const declaringType = declared(item);
   const signatureId = signatureIdentity(item.signature);
   return {
     identity: digestCanonicalValue(
@@ -68,7 +76,7 @@ const keyIdentity = (
   };
 };
 
-const keyMethod = (item: Method, declared: DeclaredName): Keyed<Method> => ({
+const keyMethod = (item: Method, declared: DeclaredNameOf): Keyed<Method> => ({
   item,
   ...keyIdentity(item, declared, "method"),
   exactKey:
@@ -116,7 +124,7 @@ const keyMethod = (item: Method, declared: DeclaredName): Keyed<Method> => ({
       : null,
 });
 
-const keyField = (item: Field, declared: DeclaredName): Keyed<Field> => ({
+const keyField = (item: Field, declared: DeclaredNameOf): Keyed<Field> => ({
   item,
   ...keyIdentity(item, declared, "field"),
   exactKey:
@@ -498,60 +506,62 @@ const matchObserved = <Item extends Declared>(
 };
 
 export const keyMembers = (
-  left: ManagedMemberComparisonSide,
-  right: ManagedMemberComparisonSide,
+  observedLeft: ManagedMemberComparisonSide,
+  observedRight: ManagedMemberComparisonSide,
   scope: ManagedComparisonScope,
 ): {
   readonly methodMatches: ReturnType<typeof matchMethods>;
   readonly fieldMatches: ReturnType<typeof matchFields>;
 } => {
+  const [left, right] = comparableSides(observedLeft, observedRight);
+  const modern =
+    left.result.nesting_read !== null && right.result.nesting_read !== null;
   const declared = (
     inspection: ManagedMemberInspection,
-    side: ManagedComparisonScope["left"],
-  ): ((item: Method | Field) => DeclaredName) => {
+    names: ReadonlyMap<string, string | null>,
+  ): DeclaredNameOf => {
     return (item) => {
-      if (!inspection.nesting_read || side.emptyMemberNames.has(item))
-        return null;
-      const digest = side.names.get(item.declaring_type_token ?? "");
+      if (inspection.nesting_read === false) return null;
+      const digest = names.get(item.declaring_type_token ?? "");
+      // A historical counterpart cannot repair an observed current name gap.
+      if (inspection.nesting_read !== null && digest == null) return null;
+      // Historical observations retain their explicitly limited bare-name mode.
+      if (!modern) return item.declaring_type;
       return digest == null ? null : ["nominal-name-sha256", digest];
     };
   };
-  const declaredLeft = declared(left.result, scope.left);
-  const declaredRight = declared(right.result, scope.right);
-  const matchable = {
-    inLeft: (item: Method | Field) =>
-      !scope.right.emptyMemberNames.has(item) && scope.inLeft(item),
-    inRight: (item: Method | Field) =>
-      !scope.left.emptyMemberNames.has(item) && scope.inRight(item),
-  };
+  const declaredLeft = declared(left.result, scope.left.names);
+  const declaredRight = declared(right.result, scope.right.names);
   return {
     methodMatches: matchObserved(
       left.result.methods,
       right.result.methods,
-      matchable,
+      scope,
       (a, b) =>
         matchMethods(
           a,
           b,
-          scope.left.inventoryComplete.method &&
-            scope.right.inventoryComplete.method,
+          left.result.metadata.status === "complete" &&
+            right.result.metadata.status === "complete" &&
+            hasCompleteMethodRows(left.result) &&
+            hasCompleteMethodRows(right.result),
         ),
-      (item) => keyMethod(item, declaredLeft(item)),
-      (item) => keyMethod(item, declaredRight(item)),
+      (item) => keyMethod(item, declaredLeft),
+      (item) => keyMethod(item, declaredRight),
     ),
     fieldMatches: matchObserved(
       left.result.fields,
       right.result.fields,
-      matchable,
+      scope,
       (a, b) =>
         matchFields(
           a,
           b,
-          scope.left.inventoryComplete.field &&
-            scope.right.inventoryComplete.field,
+          left.result.metadata.status === "complete" &&
+            right.result.metadata.status === "complete",
         ),
-      (item) => keyField(item, declaredLeft(item)),
-      (item) => keyField(item, declaredRight(item)),
+      (item) => keyField(item, declaredLeft),
+      (item) => keyField(item, declaredRight),
     ),
   };
 };

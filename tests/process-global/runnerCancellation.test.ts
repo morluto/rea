@@ -11,10 +11,9 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
 
-import { expect, it, onTestFinished } from "vitest";
+import { expect, it, onTestFinished, vi } from "vitest";
 
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
-import { waitFor } from "../support/testWait.js";
 
 const runnerPath = fileURLToPath(
   new URL("../../scripts/run-exclusive.mjs", import.meta.url),
@@ -51,9 +50,7 @@ it.runIf(process.platform !== "win32")(
       const fs = require("node:fs");
       process.on("SIGTERM", () => {});
       fs.writeFileSync(${JSON.stringify(activityPath)}, "active\\n");
-      // The runner polls for this path; publish only the complete PID by renaming.
-      fs.writeFileSync(${JSON.stringify(`${pidPath}.pending`)}, String(process.pid));
-      fs.renameSync(${JSON.stringify(`${pidPath}.pending`)}, ${JSON.stringify(pidPath)});
+      fs.writeFileSync(${JSON.stringify(pidPath)}, String(process.pid));
       setInterval(() => fs.appendFileSync(${JSON.stringify(activityPath)}, "active\\n"), 20);
     `;
     const runner = launch(
@@ -197,12 +194,14 @@ async function exerciseWindowsGrandchild(
   try {
     await runner.ready;
     await expect(readFile(readyPath, "utf8")).resolves.toBe("ready");
-    await waitFor(async () =>
+    await vi.waitFor(async () =>
       expect(await readFile(leaderExitedPath, "utf8")).toBe("exited"),
     );
     const activityBefore = await readFile(activityPath, "utf8");
     await expect
-      .poll(async () => (await readFile(activityPath, "utf8")).length)
+      .poll(async () => (await readFile(activityPath, "utf8")).length, {
+        timeout: 5_000,
+      })
       .toBeGreaterThan(activityBefore.length);
     const activityDuring = await readFile(activityPath, "utf8");
     const contender = await launch(

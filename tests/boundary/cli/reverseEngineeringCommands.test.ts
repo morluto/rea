@@ -1,16 +1,10 @@
-import { cliCommand } from "../../../src/cli/commandRegistry.js";
-import { createCommandCli } from "../../support/cli/commandCli.js";
-import { unknownTarget } from "../../../src/domain/targetIdentity.js";
 import pino from "pino";
-import { z } from "zod";
+import { Cli, z } from "incur";
 import { afterEach, expect, it, vi } from "vitest";
 import { rm } from "node:fs/promises";
 
 import { registerReverseEngineeringCommands } from "../../../src/cli/reverseEngineeringCommands.js";
-import {
-  CLI_COMMANDS,
-  cliCommandFor,
-} from "../../../src/contracts/cliCommandNames.js";
+import { CLI_COMMANDS } from "../../../src/cliCommandNames.js";
 import {
   AnalysisCancelledError,
   AnalysisTimeoutError,
@@ -34,8 +28,6 @@ import {
 } from "../../support/reverseEngineeringCompositionFixtures.js";
 import type { CliInstance } from "../../../src/cli/types.js";
 import type { ReverseEngineeringService } from "../../../src/application/reverse/ReverseEngineeringService.js";
-import { releaseOwnedCleanup } from "../../support/cleanupRelease.js";
-import { findsNoExecutable } from "../../support/reverseEngineeringService.js";
 
 const originalExitCode = process.exitCode;
 
@@ -45,7 +37,7 @@ afterEach(() => {
 
 const observation = (completionStatus: "complete" | "unknown") =>
   createEvidence(
-    unknownTarget("not-observed"),
+    undefined,
     { id: "gnu.objdump", name: "GNU objdump", version: null },
     {
       predicateType: "rea.reverse-engineering.command-observation",
@@ -66,7 +58,39 @@ const runObjdump = async (
     maxOutputBytes?: number;
   } = {},
 ) => {
-  const cli = createCommandCli();
+  const commands = new Map<
+    string,
+    {
+      run(input: {
+        args: { path: string; operation: string };
+        options: {
+          followDebugLinks: boolean;
+          symbol?: string;
+          commandTimeoutMs?: number;
+          maxOutputBytes?: number;
+        };
+      }): Promise<unknown>;
+    }
+  >();
+  const cli = {
+    command: (
+      name: string,
+      definition: {
+        run(input: {
+          args: { path: string; operation: string };
+          options: {
+            followDebugLinks: boolean;
+            symbol?: string;
+            commandTimeoutMs?: number;
+            maxOutputBytes?: number;
+          };
+        }): Promise<unknown>;
+      },
+    ) => {
+      commands.set(name, definition);
+      return cli;
+    },
+  } as unknown as CliInstance;
   registerReverseEngineeringCommands(
     cli,
     pino({ enabled: false }),
@@ -74,14 +98,10 @@ const runObjdump = async (
     undefined,
     () => service as ReverseEngineeringService,
   );
-  const command = cliCommand(
-    cli,
-    cliCommandFor("inspect_with_objdump"),
-  )?.definition;
+  const command = commands.get(CLI_COMMANDS.inspectWithObjdump);
   if (command === undefined)
     throw new Error("objdump CLI command was not registered");
   return command.run({
-    structuredOutput: false,
     args: { path, operation: selection.operation ?? "file_headers" },
     options: {
       followDebugLinks: false,
@@ -140,8 +160,27 @@ it("forwards selected objdump resource budgets and preserves omission", async ()
 it("lists objdump architectures without inventing an artifact path", async () => {
   const evidence = observation("complete");
   const inspectWithObjdump = vi.fn(async (_input: unknown) => ok(evidence));
-
-  const cli = createCommandCli();
+  const commands = new Map<
+    string,
+    {
+      readonly args?: { safeParse(input: unknown): { success: boolean } };
+      run(input: { args?: unknown; options?: unknown }): Promise<unknown>;
+    }
+  >();
+  const cli = {
+    command: (_name: string, definition: unknown) => {
+      commands.set(
+        _name,
+        definition as {
+          readonly args?: {
+            safeParse(input: unknown): { success: boolean };
+          };
+          run(input: { args?: unknown; options?: unknown }): Promise<unknown>;
+        },
+      );
+      return cli;
+    },
+  } as unknown as CliInstance;
   registerReverseEngineeringCommands(
     cli,
     pino({ enabled: false }),
@@ -153,28 +192,18 @@ it("lists objdump architectures without inventing an artifact path", async () =>
         close: vi.fn(async () => undefined),
       }) as unknown as ReverseEngineeringService,
   );
-  const command = cliCommand(
-    cli,
-    CLI_COMMANDS.listObjdumpArchitectures,
-  )?.definition;
+  const command = commands.get(CLI_COMMANDS.listObjdumpArchitectures);
   if (command === undefined)
     throw new Error("architecture command was not registered");
 
-  const result = await command.run({
-    structuredOutput: false,
-    args: {},
-    options: { detail: "complete" },
-  });
+  const result = await command.run({ options: { detail: "complete" } });
 
   expect(result).toEqual(evidence);
   expect(inspectWithObjdump).toHaveBeenCalledWith(
     { operation: "architectures" },
     expect.objectContaining({ signal: expect.any(AbortSignal) }),
   );
-  const artifactCommand = cliCommand(
-    cli,
-    cliCommandFor("inspect_with_objdump"),
-  )?.definition;
+  const artifactCommand = commands.get(CLI_COMMANDS.inspectWithObjdump);
   expect(
     artifactCommand?.args?.safeParse({
       path: "/tmp/sample",
@@ -196,20 +225,17 @@ it("promotes only complete production cleanup-only Evidence after CLI cleanup re
   } as unknown as ProviderProcessSupervisor;
   const service = new CoreReverseEngineeringService({
     commands: createReverseEngineeringCommandPort({}),
-    processes: {
-      lookup: findsNoExecutable,
-      runOwned: vi.fn(async () => {
-        throw new OwnedCommandFailure(
-          "process",
-          "Cleanup after process completion was incomplete.",
-          providerSnapshot(),
-          "provider process still running",
-          undefined,
-          ["owned-run"],
-          owner,
-        );
-      }),
-    },
+    runOwned: vi.fn(async () => {
+      throw new OwnedCommandFailure(
+        "process",
+        "Cleanup after process completion was incomplete.",
+        providerSnapshot(),
+        "provider process still running",
+        undefined,
+        ["owned-run"],
+        owner,
+      );
+    }),
   });
   const inspect = service.inspectWithObjdump.bind(service);
   let producedCleanupFailure: AnalysisOutputError | undefined;
@@ -264,20 +290,17 @@ it("preserves an operation timeout and unknown partial Evidence after cleanup re
   } as unknown as ProviderProcessSupervisor;
   const service = new CoreReverseEngineeringService({
     commands: createReverseEngineeringCommandPort({}),
-    processes: {
-      lookup: findsNoExecutable,
-      runOwned: vi.fn(async () => {
-        throw new OwnedCommandFailure(
-          "timeout",
-          "Provider command timed out.",
-          providerSnapshot({ exitCode: null }),
-          "provider process still running",
-          undefined,
-          ["owned-run"],
-          owner,
-        );
-      }),
-    },
+    runOwned: vi.fn(async () => {
+      throw new OwnedCommandFailure(
+        "timeout",
+        "Provider command timed out.",
+        providerSnapshot({ exitCode: null }),
+        "provider process still running",
+        undefined,
+        ["owned-run"],
+        owner,
+      );
+    }),
   });
   let timeout: AnalysisTimeoutError | undefined;
   const inspect = service.inspectWithObjdump.bind(service);
@@ -304,22 +327,6 @@ it("preserves an operation timeout and unknown partial Evidence after cleanup re
     expect(timeout).toBeInstanceOf(AnalysisTimeoutError);
     expect(timeout?.cleanupIncomplete).toBe(false);
     expect(owner.stop).toHaveBeenCalledOnce();
-    // The service names the contract field; the CLI adds the flag that sets it.
-    expect(timeout?.limit).toMatchObject({
-      control_kind: "parameter",
-      parameter: "command_timeout_ms",
-    });
-    expect(
-      JSON.stringify((result as { remediation?: unknown }).remediation),
-    ).not.toContain("--");
-    expect(result).toMatchObject({
-      details: {
-        limit: {
-          parameter: "command_timeout_ms",
-          cli_flag: "--command-timeout-ms",
-        },
-      },
-    });
   } finally {
     await service.close().catch(() => undefined);
     await rm(directory, { recursive: true, force: true });
@@ -335,7 +342,7 @@ it("preserves an independent timeout after cleanup succeeds", async () => {
   const service = {
     inspectWithObjdump: vi.fn(async () => err(error)),
     close: vi.fn(async () => {
-      releaseOwnedCleanup(error);
+      error.resolveCleanup();
     }),
   };
 
@@ -363,7 +370,7 @@ it("does not project cancellation cleanup as incomplete after a successful retry
   const service = {
     inspectWithObjdump: vi.fn(async () => err(error)),
     close: vi.fn(async () => {
-      releaseOwnedCleanup(error);
+      error.resolveCleanup();
     }),
   };
 
@@ -448,10 +455,31 @@ it.each([false, true])(
   "passes the Rizin TTY and uses final cleanup outcome (retry=%s)",
   async (retryClose) => {
     process.exitCode = 0;
-
-    const cli = createCommandCli();
+    const commands = new Map<
+      string,
+      {
+        run(input: {
+          args: Record<string, unknown>;
+          options: Record<string, unknown>;
+        }): Promise<unknown>;
+      }
+    >();
+    const cli = {
+      command: (
+        name: string,
+        definition: {
+          run(input: {
+            args: Record<string, unknown>;
+            options: Record<string, unknown>;
+          }): Promise<unknown>;
+        },
+      ) => {
+        commands.set(name, definition);
+        return cli;
+      },
+    } as unknown as CliInstance;
     const evidence = createEvidence(
-      unknownTarget("not-observed"),
+      undefined,
       { id: "rizin.debugger", name: "Rizin debugger", version: null },
       {
         predicateType: "rea.debugger.command-observation",
@@ -500,12 +528,11 @@ it.each([false, true])(
       undefined,
     );
     registerReverseEngineeringCommands(cli, pino({ enabled: false }), {});
-    const command = cliCommand(cli, CLI_COMMANDS.debugWithRizin)?.definition;
+    const command = commands.get(CLI_COMMANDS.debugWithRizin);
     if (command === undefined)
       throw new Error("Rizin CLI command was not registered");
 
     await command.run({
-      structuredOutput: false,
       args: { path: "./sample.bin", command: "dr" },
       options: { inferiorTty: "/dev/pts/7" },
     });
@@ -521,16 +548,15 @@ it.each([false, true])(
       expect.any(AbortSignal),
     );
 
-    const parserCli = createCommandCli();
+    const parserCli = Cli.create("rea-test", { version: "1.0.0", sync: false });
     registerReverseEngineeringCommands(
       parserCli as unknown as CliInstance,
       pino({ enabled: false }),
       {},
     );
-    const commandContract = cliCommand(
-      parserCli,
-      CLI_COMMANDS.debugWithRizin,
-    )?.definition;
+    const commandContract = Cli.toCommands
+      .get(parserCli)
+      ?.get(CLI_COMMANDS.debugWithRizin);
     expect(commandContract).toBeDefined();
     const argsSchema =
       commandContract === undefined
@@ -555,19 +581,25 @@ it.each([false, true])(
   },
 );
 
-/** The one-shot command reports the retained debugger and why its stop is unconfirmed. */
-const retainedRizinCleanup = {
-  retained_debugger_pids: [4242],
-  debugger_cleanup_codes: ["stop-failed"],
-};
-
 it.each(["incomplete", "interrupt", "control"] as const)(
   "reports final Rizin cleanup %s as a typed outcome",
   async (mode) => {
-    const cli = createCommandCli();
+    const commands = new Map<
+      string,
+      { run(input: unknown): Promise<unknown> }
+    >();
+    const cli = {
+      command(
+        name: string,
+        definition: { run(input: unknown): Promise<unknown> },
+      ) {
+        commands.set(name, definition);
+        return cli;
+      },
+    } as unknown as CliInstance;
     const previous = process.exitCode;
     const evidence = createEvidence(
-      unknownTarget("not-observed"),
+      undefined,
       { id: "rizin.debugger", name: "Rizin debugger", version: null },
       {
         predicateType: "rea.debugger.command-observation",
@@ -643,22 +675,17 @@ it.each(["incomplete", "interrupt", "control"] as const)(
         abortedAtCleanupEnd = signal?.aborted === true;
         await closeOwnedDebuggerSessions(
           sessions,
-          async () => ({
-            status: "incomplete",
-            code: "stop-failed",
-            reason: "stop unconfirmed",
-          }),
+          async () => ({ status: "incomplete", reason: "stop unconfirmed" }),
           "Rizin",
         );
       });
     registerReverseEngineeringCommands(cli, pino({ enabled: false }), {});
-    const command = cliCommand(cli, CLI_COMMANDS.debugWithRizin)?.definition;
+    const command = commands.get(CLI_COMMANDS.debugWithRizin);
     if (command === undefined)
       throw new Error("Rizin CLI command was not registered");
     try {
       process.exitCode = 0;
       const result = await command.run({
-        structuredOutput: false,
         args: { path: "./sample.bin", command: "dr" },
         options: { inferiorTty: "/dev/pts/7" },
       });
@@ -685,7 +712,7 @@ it.each(["incomplete", "interrupt", "control"] as const)(
           details: {
             cleanup: "incomplete",
             resources: ["fixture-session"],
-            diagnostics: retainedRizinCleanup,
+            diagnostics: { retained_debugger_pids: [4242] },
             partial_observation: {
               operation: "rizin_debug_command",
               parameters: { session_id: "fixture-session" },

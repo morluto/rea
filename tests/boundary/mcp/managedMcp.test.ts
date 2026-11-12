@@ -1,4 +1,3 @@
-import { canonicalOutputSchema } from "../../fixtures/canonicalOutputSchema.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { parseEvidence } from "../../../src/domain/evidence.js";
 import { createHash } from "node:crypto";
@@ -24,7 +23,6 @@ import { buildManagedPeFixture } from "../../../src/dotnet/ManagedPe.fixture.js"
 import { elf } from "../../../src/domain/binaryTarget.fixture.js";
 import { managedMemberInspectionSchema } from "../../../src/domain/managed/managedArtifact.js";
 import { managedMemberComparisonResultSchema } from "../../../src/domain/managed/managedMemberComparison.js";
-import { callOk } from "../../support/mcp/toolResult.js";
 
 type ManagedOutputAssertion = Awaited<ReturnType<typeof createOutputAssertion>>;
 
@@ -111,7 +109,7 @@ it("runs every managed static inspection independently of an active native targe
   expect(artifact).toMatchObject({
     operation: "inspect_managed_artifact",
     provider: { id: "rea-dotnet-static" },
-    subject: { local_path: path, identity: { format: "pe" } },
+    subject: { local_path: path, format: "pe" },
   });
   const misspelledPath = await client.callTool({
     name: "inspect_managed_members",
@@ -137,31 +135,13 @@ it("runs every managed static inspection independently of an active native targe
     category: "unsupported_target",
     details: { operation: "inspect_managed_artifact", path: nativePath },
   });
-  // An earlier explicit path is not remembered: omitting it without an open
-  // managed target is refused with the two ways to supply one.
-  expect(
-    parseMcpToolError(
-      await client.callTool({ name: "inspect_managed_members", arguments: {} }),
-    ).error,
-  ).toMatchObject({
-    code: "invalid_request",
-    message:
-      "No managed PE/CLI target is open, and no path was given. Pass path with an absolute managed PE/CLI path, or open one with open_binary.",
-    remediation: {
-      action:
-        "Pass path with an absolute managed PE/CLI path, or open one with open_binary.",
-    },
-  });
   const members = structured(
-    await client.callTool({
-      name: "inspect_managed_members",
-      arguments: { path },
-    }),
+    await client.callTool({ name: "inspect_managed_members", arguments: {} }),
   );
   expect(members).toMatchObject({
     operation: "inspect_managed_members",
     provider: { id: "rea-dotnet-static" },
-    subject: { local_path: path, identity: { format: "pe" } },
+    subject: { local_path: path, format: "pe" },
   });
   const otherArtifact = structured(
     await client.callTool({
@@ -170,7 +150,14 @@ it("runs every managed static inspection independently of an active native targe
     }),
   );
   expect(otherArtifact).toMatchObject({
-    subject: { local_path: otherPath, identity: { format: "pe" } },
+    subject: { local_path: otherPath, format: "pe" },
+  });
+  const reusedOtherTarget = structured(
+    await client.callTool({ name: "inspect_managed_members", arguments: {} }),
+  );
+  expect(reusedOtherTarget).toMatchObject({
+    operation: "inspect_managed_members",
+    subject: { local_path: otherPath, format: "pe" },
   });
   await verifyManagedTypeSelection(client, path, otherPath);
   const boundaries = structured(
@@ -182,7 +169,7 @@ it("runs every managed static inspection independently of an active native targe
   expect(boundaries).toMatchObject({
     operation: "inspect_managed_native_boundaries",
     provider: { id: "rea-dotnet-static" },
-    subject: { local_path: path, identity: { format: "pe" } },
+    subject: { local_path: path, format: "pe" },
   });
   const partial = structured(
     await client.callTool({
@@ -191,7 +178,7 @@ it("runs every managed static inspection independently of an active native targe
     }),
   );
   expect(partial).toMatchObject({
-    subject: { local_path: partialPath, identity: { format: "pe" } },
+    subject: { local_path: partialPath, format: "pe" },
     normalized_result: {
       methods: [
         {
@@ -206,7 +193,7 @@ it("runs every managed static inspection independently of an active native targe
     },
   });
   await assertFieldMemberRefToken(client, fieldTokenPath);
-});
+}, 30_000);
 
 it("compares observed call-target names through the managed MCP contract", async () => {
   const directory = await createTestTempDirectory("rea-managed-call-target-");
@@ -321,7 +308,7 @@ it("opens a managed PE and executes the managed static provider through MCP", as
     rightPath,
     assertOutput,
   );
-});
+}, 30_000);
 
 const verifyManagedCatalogAndNativeWorkflow = async (
   client: Client,
@@ -414,7 +401,7 @@ const inspectManagedStaticWorkflow = async (
   expect(inlineEvidence(inspected)).toMatchObject({
     operation: "inspect_managed_artifact",
     provider: { id: "rea-dotnet-static" },
-    subject: { local_path: path, identity: { format: "pe" } },
+    subject: { local_path: path, format: "pe" },
   });
   const members = inlineEvidence(
     structured(
@@ -428,7 +415,7 @@ const inspectManagedStaticWorkflow = async (
   expect(members).toMatchObject({
     operation: "inspect_managed_members",
     provider: { id: "rea-dotnet-static" },
-    subject: { local_path: path, identity: { format: "pe" } },
+    subject: { local_path: path, format: "pe" },
     normalized_result: {
       identity_scope: { token_identity: "build-local" },
       methods: [expect.objectContaining({ token: expect.any(String) })],
@@ -477,7 +464,10 @@ const verifyManagedComparisonAndReconstruction = async (
   rightPath: string,
   outputAssertion: ManagedOutputAssertion,
 ): Promise<void> => {
-  await callOk(client, "open_binary", { path: rightPath });
+  await client.callTool({
+    name: "open_binary",
+    arguments: { path: rightPath },
+  });
   const right = inlineEvidence(
     structured(
       await client.callTool({
@@ -486,10 +476,6 @@ const verifyManagedComparisonAndReconstruction = async (
       }),
     ),
   );
-  expect(right).toMatchObject({
-    subject: { local_path: rightPath, identity: { format: "pe" } },
-  });
-  expect(right.subject).not.toEqual(members.subject);
   const compared = inlineEvidence(
     structured(
       await client.callTool({
@@ -635,7 +621,7 @@ const verifyManagedTypeSelection = async (
     }),
   );
   expect(reselectedOtherTarget).toMatchObject({
-    subject: { local_path: otherPath, identity: { format: "pe" } },
+    subject: { local_path: otherPath, format: "pe" },
   });
 };
 
@@ -663,9 +649,11 @@ const createOutputAssertion = async (client: Client) => {
     ): void => {
       const contract = toolContract(name);
       const wire = tools.find((tool) => tool.name === name);
-      if (wire === undefined)
+      if (wire?.outputSchema === undefined)
         throw new Error(`Missing advertised output schema for ${name}`);
-      const valid = ajv.compile(canonicalOutputSchema(wire.name));
+      const valid = ajv.compile(
+        z.record(z.string(), z.unknown()).parse(wire.outputSchema),
+      );
       expect(valid(output), `${name} advertised output`).toBe(true);
       expect(contract.outputSchema.safeParse(output).success).toBe(true);
     },

@@ -1,8 +1,10 @@
 import * as t from "@babel/types";
 import { expect, it } from "vitest";
 
-import { analyzeParsedJavaScriptSemantics } from "./javascriptSemanticAnalysis.js";
-import { indexJavaScriptBindingsSteps } from "../../../tests/fixtures/javascriptSemanticIndex.js";
+import {
+  analyzeParsedJavaScriptSemantics,
+  indexJavaScriptBindingsSteps,
+} from "./javascriptSemanticAnalysis.js";
 import { createSemanticExpressionShapeResolver } from "./javascriptSemanticExpressionShapes.js";
 import { parseJavaScriptSource } from "./javascriptSourceParser.js";
 import {
@@ -87,7 +89,7 @@ it("bounds long array aliases without invoking the shared callable resolver", ()
     },
   });
   expect(results).toEqual([false, true, true]);
-  expect(state.observations.valueResourceLimits).toContain("expression-depth");
+  expect(state.valueResourceLimits).toContain("expression-depth");
 });
 
 it.each([

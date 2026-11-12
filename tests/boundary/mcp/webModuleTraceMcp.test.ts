@@ -1,10 +1,9 @@
-import { withCanonicalOutputSchema } from "../../fixtures/canonicalOutputSchema.js";
 import { AnalysisError } from "../../../src/domain/analysisErrorBase.js";
 import { ProviderCleanupError } from "../../../src/domain/providerCleanupError.js";
-import { ArtifactResourceScope } from "../../../src/resources/ArtifactResourceScope.js";
+import { ArtifactResourceScope } from "../../../src/artifacts/ArtifactResourceScope.js";
 import { WebArtifactCleanup } from "../../../src/browser/WebArtifactCleanup.js";
 import { LocalWebScriptArtifacts } from "../../../src/browser/assets/LocalWebScriptArtifacts.js";
-import type { ExecutionOptions } from "../../../src/ports/AnalysisProvider.js";
+import type { ExecutionOptions } from "../../../src/application/AnalysisProvider.js";
 import { NativeModuleResolver } from "../../../src/browser/modules/NativeModuleResolver.js";
 import { projectAnalysisError } from "../../../src/domain/analysisErrorProjection.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
@@ -22,8 +21,6 @@ import {
   completedModuleResolverLauncher,
   webModuleResolverFixture,
 } from "../../fixtures/webModuleTrace.js";
-import { releaseOwnedCleanup } from "../../support/cleanupRelease.js";
-import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
 
 it("publishes valid SDK schemas and records the named module trace without a binary target", async () => {
   const artifacts = webModuleArtifactsFixture();
@@ -38,10 +35,7 @@ it("publishes valid SDK schemas and records the named module trace without a bin
     { kind: "session", session },
     { webModuleTrace: service },
   );
-  const client = new Client(
-    { name: "module-contract", version: "1" },
-    { jsonSchemaValidator: createMcpSchemaValidation() },
-  );
+  const client = new Client({ name: "module-contract", version: "1" });
   onTestFinished(async () => {
     await client.close();
     await server.close();
@@ -54,17 +48,22 @@ it("publishes valid SDK schemas and records the named module trace without a bin
   const advertised = (await client.listTools()).tools.find(
     (tool) => tool.name === "trace_web_module_imports",
   );
-  if (advertised === undefined)
+  if (advertised?.outputSchema === undefined)
     throw new Error("module trace must advertise both schemas");
   const ajv = new Ajv2020({ strict: false, validateFormats: false });
   const inputSchema: Record<string, unknown> = advertised.inputSchema;
+  const outputSchema: Record<string, unknown> = advertised.outputSchema;
   const args = { manifest_path: "/analysis/manifest.json", script_index: 0 };
   expect(ajv.validate(inputSchema, args)).toBe(true);
-  const response = await client.callTool(
-    { name: "trace_web_module_imports", arguments: args },
-    { toolDefinition: withCanonicalOutputSchema(advertised) },
-  );
+  const response = await client.callTool({
+    name: "trace_web_module_imports",
+    arguments: args,
+  });
   expect(response.isError).not.toBe(true);
+  expect(
+    ajv.validate(outputSchema, response.structuredContent),
+    JSON.stringify(ajv.errors),
+  ).toBe(true);
   const parsed = toolContract("trace_web_module_imports").outputSchema.parse(
     response.structuredContent,
   );
@@ -143,14 +142,12 @@ it.each(["opaque", "resolved-typed"] as const)(
     const unowned =
       kind === "opaque"
         ? new Error("unattributed resolver close rejection")
-        : releaseOwnedCleanup(
-            new ProviderCleanupError(
-              "fixture-resolver",
-              [],
-              { reason: "resolver rejected an already-resolved cleanup error" },
-              { operation: "trace_web_module_imports" },
-            ),
-          );
+        : new ProviderCleanupError(
+            "fixture-resolver",
+            [],
+            { reason: "resolver rejected an already-resolved cleanup error" },
+            { operation: "trace_web_module_imports" },
+          ).resolveCleanup();
     const service = new WebModuleTraceService(
       {
         load: async () => ok(webModuleArtifactsFixture()),
@@ -409,10 +406,7 @@ const createModuleFinalizationHarness = async (
     { kind: "session", session },
     { webModuleTrace: service },
   );
-  const client = new Client(
-    { name: "module-finalization", version: "1" },
-    { jsonSchemaValidator: createMcpSchemaValidation() },
-  );
+  const client = new Client({ name: "module-finalization", version: "1" });
   onTestFinished(async () => {
     allowClose = true;
     allowArtifactClose = true;

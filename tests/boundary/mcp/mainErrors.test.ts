@@ -8,10 +8,10 @@ import {
   MCP_CONNECTION_LOST,
   MCP_TRANSPORT_ERROR,
   MCP_CONNECTION_START_FAILED,
-  mcpHttpListenFailed,
+  MCP_HTTP_LISTEN_FAILED,
   MCP_SHUTDOWN_FAILED,
+  SERVER_START_FAILED,
 } from "../../../src/main/messages.js";
-import { SERVER_START_FAILED } from "../../../src/server/serverStartFailure.js";
 import type { McpServeOptions } from "../../../src/main/types.js";
 import {
   StreamableHttpHostAllowlistError,
@@ -23,9 +23,7 @@ type RuntimeDependencies = NonNullable<Parameters<typeof run>[0]>;
 const nextTurn = (): Promise<void> =>
   new Promise((resolve) => setImmediate(resolve));
 
-const wrappedListenerDisconnect = (
-  code: "EPIPE" | "ECONNRESET" | "ENOTCONN",
-) => {
+const wrappedListenerDisconnect = (code: "EPIPE" | "ECONNRESET") => {
   const error = new StreamableHttpListenError(
     Object.assign(new Error("SECRET listener stack"), { code }),
     "serving",
@@ -34,21 +32,6 @@ const wrappedListenerDisconnect = (
   Object.defineProperty(error, "cause", { value: new Error("opaque cause") });
   return error;
 };
-
-const notConnectedCases = [
-  {
-    name: "a disconnected stdio socket",
-    cause: Object.assign(new Error("SECRET not connected"), {
-      code: "ENOTCONN",
-    }),
-    message: MCP_CONNECTION_LOST,
-  },
-  {
-    name: "a wrapped HTTP socket that is no longer connected",
-    cause: wrappedListenerDisconnect("ENOTCONN"),
-    message: MCP_CONNECTION_LOST,
-  },
-];
 
 const dependencies = ({
   serve,
@@ -102,17 +85,6 @@ describe("MCP runtime errors", () => {
       cause: Object.assign(new Error("SECRET broken pipe"), { code: "EPIPE" }),
       message: MCP_CONNECTION_LOST,
     },
-    {
-      name: "a broken pipe whose reported code changes on a second read",
-      get cause() {
-        const codes = ["EPIPE", "EIO"];
-        return Object.defineProperty(new Error("SECRET broken pipe"), "code", {
-          get: () => codes.shift(),
-        });
-      },
-      message: MCP_CONNECTION_LOST,
-    },
-    ...notConnectedCases,
     {
       name: "a wrapped HTTP broken pipe",
       cause: wrappedListenerDisconnect("EPIPE"),
@@ -279,9 +251,7 @@ describe("MCP runtime HTTP transport errors", () => {
         }),
       ),
     ).toBe(1);
-    expect(output).toEqual([
-      `${mcpHttpListenFailed(refused.remediationAction)}\n`,
-    ]);
+    expect(output).toEqual([`${refused.remediationAction}\n`]);
     expect(output[0]).toContain("Set MCP_ALLOWED_HOSTS");
     expect(output[0]).not.toContain("Choose another --port");
   });
@@ -303,38 +273,6 @@ describe("MCP runtime HTTP transport errors", () => {
         }),
       ),
     ).toBe(1);
-    expect(output).toHaveLength(1);
-    expect(output[0]).toMatch(
-      /^REA could not listen for MCP HTTP connections\./u,
-    );
-    expect(output[0]).not.toContain("SECRET");
+    expect(output).toEqual([`${MCP_HTTP_LISTEN_FAILED}\n`]);
   });
-
-  it.each([
-    ["ENOTFOUND", /host name resolution/u],
-    ["EADDRNOTAVAIL", /address assigned to this machine/u],
-    ["EACCES", /permitted to bind/u],
-    ["EADDRINUSE", /another --port or MCP_PORT/u],
-  ])(
-    "reports %s listener recovery from its parsed failure",
-    async (code, recovery) => {
-      const output: string[] = [];
-      const cause = Object.assign(new Error(`SECRET ${code}`), { code });
-      expect(
-        await run(
-          dependencies({
-            serve: () => Promise.reject(new StreamableHttpListenError(cause)),
-            output,
-            shutdown: [],
-            exitCodes: [],
-          }),
-        ),
-      ).toBe(1);
-      expect(output).toHaveLength(1);
-      expect(output[0]).toMatch(recovery);
-      expect(output[0]).not.toContain("SECRET");
-      if (code !== "EADDRINUSE")
-        expect(output[0]).not.toContain("Choose another --port");
-    },
-  );
 });

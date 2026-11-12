@@ -1,7 +1,3 @@
-import {
-  canonicalOutputSchema,
-  withCanonicalOutputSchema,
-} from "../../fixtures/canonicalOutputSchema.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { Ajv2020 } from "ajv/dist/2020.js";
@@ -16,7 +12,6 @@ import { webNetworkCaptureSchema } from "../../../src/domain/webNetworkCapture.j
 import { createServer } from "../../../src/server/createServer.js";
 import { createTestBinarySession } from "../../fixtures/binarySession.js";
 import { createTestMcp } from "../../support/mcp/mcpFixture.js";
-import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
 
 const syntheticCaptureService = () =>
   new WebNetworkCaptureService({
@@ -49,13 +44,10 @@ it("publishes valid SDK schemas and retains historical inline Evidence with the 
     { kind: "session", session },
     { webNetworkCapture: service },
   );
-  const client = new Client(
-    {
-      name: "historical-capture-contract",
-      version: "1",
-    },
-    { jsonSchemaValidator: createMcpSchemaValidation() },
-  );
+  const client = new Client({
+    name: "historical-capture-contract",
+    version: "1",
+  });
   onTestFinished(async () => {
     await client.close();
     await server.close();
@@ -68,22 +60,24 @@ it("publishes valid SDK schemas and retains historical inline Evidence with the 
   const advertised = (await client.listTools()).tools.find(
     (tool) => tool.name === "inspect_web_network_capture",
   );
-  if (advertised === undefined)
+  if (advertised?.outputSchema === undefined)
     throw new Error("Capture inspection must advertise both schemas");
   const ajv = new Ajv2020({ strict: false, validateFormats: false });
   const inputSchema: Record<string, unknown> = advertised.inputSchema;
-  const outputSchema: Record<string, unknown> = canonicalOutputSchema(
-    advertised.name,
-  );
+  const outputSchema: Record<string, unknown> = advertised.outputSchema;
   expect(ajv.validateSchema(inputSchema)).toBe(true);
   expect(ajv.validateSchema(outputSchema)).toBe(true);
   const args = { capture_path: "/capture.har", format: "har" };
   expect(ajv.validate(inputSchema, args)).toBe(true);
-  const response = await client.callTool(
-    { name: "inspect_web_network_capture", arguments: args },
-    { toolDefinition: withCanonicalOutputSchema(advertised) },
-  );
+  const response = await client.callTool({
+    name: "inspect_web_network_capture",
+    arguments: args,
+  });
   expect(response.isError).not.toBe(true);
+  expect(
+    ajv.validate(outputSchema, response.structuredContent),
+    JSON.stringify(ajv.errors),
+  ).toBe(true);
   const parsed = toolContract("inspect_web_network_capture").outputSchema.parse(
     response.structuredContent,
   );

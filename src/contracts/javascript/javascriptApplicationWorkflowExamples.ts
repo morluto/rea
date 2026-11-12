@@ -1,4 +1,3 @@
-import { unknownTarget } from "../../domain/targetIdentity.js";
 import type { JsonValue } from "../../domain/jsonValue.js";
 import { createEvidence } from "../../domain/evidence.js";
 import {
@@ -24,7 +23,7 @@ if (!reconciliationInput.ok)
   );
 const reconciliation = reconcileJavaScriptRuntime(reconciliationInput.value);
 const reconciliationEvidence = createEvidence(
-  unknownTarget("derived-from-linked-evidence"),
+  undefined,
   {
     id: "rea-javascript-runtime-reconciliation",
     name: "REA JavaScript runtime reconciliation",

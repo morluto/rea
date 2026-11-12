@@ -1,34 +1,21 @@
-import { MAX_NODE_TIMER_DELAY_MS } from "../domain/analysisResourceLimits.js";
 import {
   SUPPORTED_NODE_VERSION_PROSE,
   supportsJavaScriptRuntime,
 } from "../domain/runtimeVersion.js";
-import { hopperLauncherDiscovery } from "../hopperPaths/HopperLauncherDiscovery.js";
-import { selectedHomeDirectorySettings } from "../config/homeDirectory.js";
-import { ok, err, type Result } from "../domain/result.js";
+import { hopperLauncherDiscovery } from "./HopperLauncherDiscovery.js";
 import { macosMajorVersion } from "../domain/macosVersion.js";
-import type { HopperReleaseError } from "./HopperReleaseFeed.js";
 import { LINUX_HOPPER_SETUP_HOSTS, supportsReaHost } from "./LinuxHopper.js";
-import { linuxHopperReleaseCacheLocationSettings } from "./LinuxHopperCacheDirectory.js";
-import { isDesktopBuildCheck } from "../domain/doctorProviderIds.js";
-import type {
-  DoctorHost,
-  DoctorProviderConfiguration,
-  DoctorProviderProbeHost,
-  StaticDoctorProviderSettings,
-} from "./Doctor.js";
+import { isDesktopBuildCheck } from "./DoctorProviderIds.js";
 import type {
   DoctorCheck,
+  DoctorHost,
   DoctorProviderInspection,
-} from "../ports/DoctorProviderInspection.js";
-import { settleConcurrent } from "./settleConcurrent.js";
+} from "./Doctor.js";
 
 /** Ordered environment diagnostics consumed by the Doctor report assembler. */
 export interface DoctorDiagnostics {
   readonly checks: readonly DoctorCheck[];
   readonly hopperPath?: string;
-  readonly configuredHopperPath?: string;
-  readonly staticProviderSettings?: StaticDoctorProviderSettings;
   readonly providerInspections?: readonly DoctorProviderInspection[];
 }
 
@@ -39,157 +26,32 @@ export const collectDoctorDiagnostics = async (
   clients: readonly string[] = [],
 ): Promise<DoctorDiagnostics> => {
   const checks: DoctorCheck[] = [nodeCheck(host)];
-  const [resolvedHostCheck, providers, targetCheck] = await settleConcurrent([
-    hostCheck(host),
-    collectProviderDiagnostics(host, clients),
-    optionalTargetCheck(target, host),
-  ]);
-  checks.push(resolvedHostCheck, ...providers.checks);
-  if (targetCheck !== undefined) checks.push(targetCheck);
-  return { ...providers, checks };
-};
+  checks.push(await hostCheck(host));
 
-const collectProviderDiagnostics = async (
-  host: DoctorHost,
-  clients: readonly string[],
-): Promise<DoctorDiagnostics> => {
-  const selection = await host.forProviderDiagnostics?.(clients);
-  const providerHost = selection?.host ?? host;
-  const configuration = selection?.configuration;
-  const configuredHopperFailure = staticProviderFailure(
-    configuration,
-    "hopper",
-    "HOPPER_LAUNCHER_PATH",
-  );
-  const ilspyFailure = staticProviderFailure(
-    configuration,
-    "ilspycmd",
-    "REA_ILSPY_CMD_PATH",
-  );
-  const [hopperOutcome, providerInspections, ilspyCheck] =
-    await settleConcurrent([
-      (async () => {
-        if (configuredHopperFailure !== undefined)
-          return { hopperFailure: configuredHopperFailure };
-        const location = await findHopper(providerHost, configuration);
-        if (!location.ok) return { hopperFailure: location.error };
-        const hopperPath = location.value;
-        const [hopperVersionCheck, hopperDemoCheck] = await settleConcurrent([
-          optionalHopperVersionCheck(providerHost, hopperPath, configuration),
-          optionalHopperDemoCheck(providerHost, hopperPath),
-        ]);
-        return { hopperPath, hopperVersionCheck, hopperDemoCheck };
-      })(),
-      Promise.resolve(providerHost.providerInspections?.(clients)),
-      ilspyFailure === undefined
-        ? optionalIlspyCheck(providerHost)
-        : Promise.resolve(ilspyFailure),
-    ]);
-
-  const { hopperPath, hopperVersionCheck, hopperDemoCheck, hopperFailure } =
-    hopperOutcome;
-  const checks = [hopperFailure ?? hopperCheck(providerHost, hopperPath)];
-  const timeout = optionalHopperStartupTimeoutCheck(
-    providerHost,
-    configuration,
-  );
-  if (timeout !== undefined) checks.push(timeout);
-  // Process admission still describes the original terminal invocation.
+  const hopperPath = await findHopper(host);
+  checks.push(hopperCheck(host, hopperPath));
+  const hopperTimeoutCheck = optionalHopperStartupTimeoutCheck(host);
+  if (hopperTimeoutCheck !== undefined) checks.push(hopperTimeoutCheck);
   checks.push(...runtimeConfigurationChecks(host));
+  const hopperVersionCheck = await optionalHopperVersionCheck(host, hopperPath);
   if (hopperVersionCheck !== undefined) checks.push(hopperVersionCheck);
+
+  const providerInspections = await host.providerInspections?.(clients ?? []);
   if (providerInspections !== undefined)
     checks.push(...providerInspections.flatMap(providerDoctorChecks));
-  if (ilspyCheck !== undefined) checks.push(ilspyCheck);
-  if (hopperDemoCheck !== undefined) checks.push(hopperDemoCheck);
 
-  const { configuredHopperPath, configuredIlspyCmdPath } = providerHost;
-  const settings =
-    configuration === undefined
-      ? {}
-      : {
-          ...staticSetting(
-            configuration,
-            "HOPPER_LAUNCHER_PATH",
-            configuredHopperPath,
-            hopperPath,
-          ),
-          ...staticSetting(
-            configuration,
-            "REA_ILSPY_CMD_PATH",
-            configuredIlspyCmdPath,
-          ),
-        };
+  const ilspyCheck = await optionalIlspyCheck(host);
+  if (ilspyCheck !== undefined) checks.push(ilspyCheck);
+  const hopperDemoCheck = await optionalHopperDemoCheck(host, hopperPath);
+  if (hopperDemoCheck !== undefined) checks.push(hopperDemoCheck);
+  const targetCheck = await optionalTargetCheck(target, host);
+  if (targetCheck !== undefined) checks.push(targetCheck);
+
   return {
     checks,
     ...(hopperPath === undefined ? {} : { hopperPath }),
-    ...(configuredHopperPath === undefined ? {} : { configuredHopperPath }),
-    ...(Object.keys(settings).length === 0
-      ? {}
-      : { staticProviderSettings: settings }),
     ...(providerInspections === undefined ? {} : { providerInspections }),
   };
-};
-
-type StaticProviderSettingName = keyof StaticDoctorProviderSettings;
-
-const staticProviderFailure = (
-  configuration: DoctorProviderConfiguration | undefined,
-  name: string,
-  setting: StaticProviderSettingName,
-): DoctorCheck | undefined => {
-  const failure = configuration?.failure;
-  if (failure !== undefined)
-    return {
-      name,
-      ok: false,
-      classification: failure.classification,
-      detail: failure.detail,
-      remediation: failure.remediation,
-    };
-  return configuration?.unresolved?.has(setting) === true
-    ? unresolvedSettingCheck(name, setting)
-    : undefined;
-};
-
-const firstUnresolvedSetting = (
-  configuration: DoctorProviderConfiguration | undefined,
-  consulted: (environment: Readonly<NodeJS.ProcessEnv>) => readonly string[],
-): string | undefined => {
-  if (configuration?.unresolved === undefined) return undefined;
-  const { environment, unresolved } = configuration;
-  return unresolved.size === 0
-    ? undefined
-    : consulted(environment).find((name) => unresolved.has(name));
-};
-
-const unresolvedSettingCheck = (
-  name: string,
-  setting: string,
-): DoctorCheck => ({
-  name,
-  ok: false,
-  classification: "unknown",
-  detail: `The selected client's registration has an unresolved ${setting}.`,
-  remediation:
-    "Resolve the setting in the selected client's registration, then rerun doctor.",
-});
-
-const staticSetting = (
-  configuration: DoctorProviderConfiguration,
-  name: StaticProviderSettingName,
-  configured: string | undefined,
-  discovered?: string,
-): StaticDoctorProviderSettings => {
-  if (configuration.failure !== undefined) return {};
-  const value = configured ?? discovered;
-  if (value === undefined) return {};
-  const source =
-    configured === undefined
-      ? "auto"
-      : configuration.savedDefaults?.has(name)
-        ? "config"
-        : "env";
-  return { [name]: { value, source } };
 };
 
 /** Evaluate core health while treating unconfigured providers as optional. */
@@ -302,37 +164,24 @@ const hostCheck = async (host: DoctorHost): Promise<DoctorCheck> => {
   });
 };
 
-const findHopper = async (
-  host: DoctorProviderProbeHost,
-  configuration: DoctorProviderConfiguration | undefined,
-): Promise<Result<string | undefined, DoctorCheck>> => {
+const findHopper = async (host: DoctorHost): Promise<string | undefined> => {
   if (host.configuredHopperPath !== undefined)
-    return ok(await firstExecutable(host, [host.configuredHopperPath]));
-  const unresolvedHome = firstUnresolvedSetting(configuration, (environment) =>
-    selectedHomeDirectorySettings(host.platform, environment),
-  );
-  const discovery = hopperLauncherDiscovery(
-    host.platform,
-    unresolvedHome === undefined ? host.homeDirectory : undefined,
-  );
+    return firstExecutable(host, [host.configuredHopperPath]);
+  const discovery = hopperLauncherDiscovery(host.platform, host.homeDirectory);
   const fixed = await firstExecutable(host, discovery.candidates);
-  if (fixed !== undefined) return ok(fixed);
-  if (unresolvedHome !== undefined && discovery.stopsAtUnresolvedHome)
-    return err(unresolvedSettingCheck("hopper", unresolvedHome));
-  if (!discovery.probesMacApplicationBundles) return ok(undefined);
+  if (fixed !== undefined || !discovery.probesMacApplicationBundles)
+    return fixed;
   const renamed = await firstExecutable(host, await host.manualHopperPaths());
-  if (renamed !== undefined) return ok(renamed);
+  if (renamed !== undefined) return renamed;
   const brewCandidate = await host.brewHopperPath();
-  return ok(
-    await firstExecutable(
-      host,
-      brewCandidate === undefined ? [] : [brewCandidate],
-    ),
+  return firstExecutable(
+    host,
+    brewCandidate === undefined ? [] : [brewCandidate],
   );
 };
 
 const firstExecutable = async (
-  host: DoctorProviderProbeHost,
+  host: DoctorHost,
   candidates: readonly string[],
 ): Promise<string | undefined> => {
   for (const candidate of new Set(candidates))
@@ -341,7 +190,7 @@ const firstExecutable = async (
 };
 
 const hopperCheck = (
-  host: DoctorProviderProbeHost,
+  host: DoctorHost,
   hopperPath: string | undefined,
 ): DoctorCheck =>
   check(
@@ -361,14 +210,8 @@ const hopperCheck = (
   );
 
 const optionalHopperStartupTimeoutCheck = (
-  host: DoctorProviderProbeHost,
-  configuration: DoctorProviderConfiguration | undefined,
+  host: DoctorHost,
 ): DoctorCheck | undefined => {
-  if (configuration?.unresolved?.has("REA_HOPPER_STARTUP_TIMEOUT_MS") === true)
-    return unresolvedSettingCheck(
-      "hopper-startup-timeout",
-      "REA_HOPPER_STARTUP_TIMEOUT_MS",
-    );
   const parsed = host.nativeConfiguration?.configuredHopperStartupTimeout;
   if (parsed === undefined) return undefined;
   return check(
@@ -379,7 +222,8 @@ const optionalHopperStartupTimeoutCheck = (
       : `REA_HOPPER_STARTUP_TIMEOUT_MS: ${parsed.error.settings.map(({ constraint }) => constraint).join("; ")}`,
     {
       classification: "config_drift",
-      remediation: `Unset REA_HOPPER_STARTUP_TIMEOUT_MS to use the default, or set it to a positive decimal integer from 1 to ${String(MAX_NODE_TIMER_DELAY_MS)} milliseconds.`,
+      remediation:
+        "Unset REA_HOPPER_STARTUP_TIMEOUT_MS to use the default, or set it to a positive decimal integer from 1 to 2147483647 milliseconds.",
     },
   );
 };
@@ -423,25 +267,15 @@ const runtimeConfigurationChecks = (
 };
 
 const optionalHopperVersionCheck = async (
-  host: DoctorProviderProbeHost,
+  host: DoctorHost,
   hopperPath: string | undefined,
-  configuration: DoctorProviderConfiguration | undefined,
 ): Promise<DoctorCheck | undefined> => {
   if (host.platform !== "linux" || hopperPath === undefined) return undefined;
-  const cacheSetting = firstUnresolvedSetting(
-    configuration,
-    linuxHopperReleaseCacheLocationSettings,
-  );
-  if (cacheSetting !== undefined)
-    return unresolvedSettingCheck("hopper-version", cacheSetting);
   const inspected = await host.inspectLinuxHopper(hopperPath);
   const buildCheck = check("hopper-version", inspected.ok, hopperPath, {
-    remediation: inspected.ok
-      ? ""
-      : hopperVerificationRemediation(
-          inspected.error,
-          host.configuredHopperPath === hopperPath,
-        ),
+    remediation: unsupportedHopperRemediation(
+      host.configuredHopperPath === hopperPath,
+    ),
     classification:
       !inspected.ok &&
       [
@@ -468,7 +302,7 @@ const optionalHopperVersionCheck = async (
 };
 
 const optionalHopperDemoCheck = async (
-  host: DoctorProviderProbeHost,
+  host: DoctorHost,
   hopperPath: string | undefined,
 ): Promise<DoctorCheck | undefined> =>
   host.platform !== "linux" || hopperPath === undefined
@@ -476,7 +310,7 @@ const optionalHopperDemoCheck = async (
     : host.linuxDemoRuntimeCheck();
 
 const optionalIlspyCheck = async (
-  host: DoctorProviderProbeHost,
+  host: DoctorHost,
 ): Promise<DoctorCheck | undefined> => {
   if (host.configuredIlspyCmdPath === undefined) return undefined;
   const version = await host.ilspyCmdVersion?.(host.configuredIlspyCmdPath);
@@ -498,7 +332,14 @@ const optionalTargetCheck = async (
   target: string | undefined,
   host: DoctorHost,
 ): Promise<DoctorCheck | undefined> =>
-  target === undefined ? undefined : host.inspectTarget(target);
+  target === undefined
+    ? undefined
+    : host.inspectTarget !== undefined
+      ? host.inspectTarget(target)
+      : check("target", await host.validTarget(target), target, {
+          remediation: "Supply a readable local app or program path.",
+          classification: "config_drift",
+        });
 
 const check = (
   name: string,
@@ -525,7 +366,7 @@ const providerDoctorChecks = (
         ? inspection.id
         : `${inspection.id}-${candidate.name}`,
     ok: candidate.ok,
-    classification: candidate.classification,
+    classification: candidate.ok ? "healthy" : candidate.classification,
     detail: candidate.detail,
     ...(candidate.remediation === null
       ? {}
@@ -535,16 +376,8 @@ const providerDoctorChecks = (
 
 const unsupportedHopperRemediation = (configured: boolean): string =>
   configured
-    ? "The configured HOPPER_LAUNCHER_PATH binary does not match the current official Linux demo or any retained authenticated package. Unset or update HOPPER_LAUNCHER_PATH in the environment that starts REA, then run rea setup --yes --install-hopper to install and retain the current authenticated build."
-    : "Run rea setup --yes --install-hopper to install and retain an authenticated official Hopper package for offline use.";
-
-const hopperVerificationRemediation = (
-  error: HopperReleaseError,
-  configured: boolean,
-): string =>
-  error.reason === "unsupported_hopper_build"
-    ? unsupportedHopperRemediation(configured)
-    : `Hopper publisher verification could not complete: ${error.message} Resolve the reported verification failure, then rerun rea doctor.`;
+    ? "Check HOPPER_LAUNCHER_PATH and its publisher verification evidence. Run rea setup to install and retain an authenticated official Hopper package for offline use."
+    : "Run rea setup to install and retain an authenticated official Hopper package for offline use.";
 
 const providerCheckName = (providerId: string, name: string): boolean =>
   name === providerId || name.startsWith(`${providerId}-`);

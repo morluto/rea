@@ -2,16 +2,12 @@ import { appendFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { setTimeout } from "node:timers/promises";
-import { gt, prerelease, valid } from "semver";
+import { prerelease, valid } from "semver";
 import { releaseNpmTag } from "../release-npm-tag.mjs";
 import {
   readQualifiedNpmRelease,
   requireMatchingNpmRelease,
 } from "./npm-release-state.mjs";
-
-const windowMinutes = 75;
-const windowMs = windowMinutes * 60_000;
-const intervalMs = 30_000;
 
 /** Read-only callers derive the channel through the canonical SemVer owner. */
 export async function readNpmRelease(version, request = fetch) {
@@ -19,27 +15,9 @@ export async function readNpmRelease(version, request = fetch) {
 }
 
 /** REA update follows stable latest even when the candidate is published on next. */
-export function stableUpdateVersion(
-  version,
-  published,
-  { allowSuperseded = false } = {},
-) {
-  const mismatch = () =>
-    new Error(`npm does not select ${version} on its release channel`);
-  if (published.status !== "published") throw mismatch();
-  const tagged = published.taggedVersion;
-  if (
-    tagged !== version &&
-    !(
-      allowSuperseded &&
-      typeof tagged === "string" &&
-      valid(tagged) === tagged &&
-      valid(version) === version &&
-      releaseNpmTag(tagged) === published.tag &&
-      gt(tagged, version)
-    )
-  )
-    throw mismatch();
+export function stableUpdateVersion(version, published) {
+  if (published.status !== "published" || published.taggedVersion !== version)
+    throw new Error(`npm does not select ${version} on its release channel`);
   const stable = published.stableVersion;
   if (
     typeof stable !== "string" ||
@@ -55,32 +33,17 @@ export function stableUpdateVersion(
 /** Retry only confirmed absence during the existing registry propagation window. */
 export async function waitForNpmRelease(
   version,
-  lookup = (candidate, signal) =>
-    readNpmRelease(candidate, (url, init) =>
-      fetch(url, { ...init, signal: AbortSignal.any([init.signal, signal]) }),
-    ),
-  pause = (milliseconds, signal) =>
-    setTimeout(milliseconds, undefined, { signal }),
-  signal = AbortSignal.timeout(windowMs),
+  lookup = readNpmRelease,
+  pause = setTimeout,
 ) {
-  const attempts = windowMs / intervalMs + 1;
-  try {
-    for (let attempt = 1; attempt <= attempts; attempt++) {
-      signal.throwIfAborted();
-      const published = await lookup(version, signal);
-      signal.throwIfAborted();
-      if (published.status === "published") return published;
-      if (attempt < attempts) await pause(intervalMs, signal);
-    }
-  } catch (cause) {
-    if (!signal.aborted) throw cause;
-    throw new Error(
-      `npm registry visibility deadline reached for rea-agents@${version} after ${windowMinutes} minutes. Re-run the failed verification after the version becomes visible.`,
-      { cause },
-    );
+  const attempts = 120;
+  for (let attempt = 1; attempt <= attempts; attempt++) {
+    const published = await lookup(version);
+    if (published.status === "published") return published;
+    if (attempt < attempts) await pause(15_000);
   }
   throw new Error(
-    `rea-agents@${version} was not visible on npm after ${attempts} attempts over ${windowMinutes} minutes. Re-run the failed verification after the version becomes visible.`,
+    `rea-agents@${version} was not visible on npm after 120 attempts over 30 minutes`,
   );
 }
 

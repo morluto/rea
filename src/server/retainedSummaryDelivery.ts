@@ -1,40 +1,48 @@
 import type { EvidenceWriter } from "../application/investigation/InvestigationRecordPort.js";
 import type { EvidenceLookup } from "../application/EvidenceInputResolver.js";
-import { summarizeRetainedAnalysis } from "../application/analysisView/AnalysisViewService.js";
-import { requireAnalysisViewRetention } from "../application/analysisView/AnalysisViewRetention.js";
+import {
+  requireAnalysisViewRetention,
+  summarizeRetainedAnalysis,
+} from "../application/analysisView/AnalysisViewService.js";
+import type { BinaryTarget } from "../domain/binaryTargetTypes.js";
 import type { Evidence } from "../domain/evidence.js";
 import type { JsonValue } from "../domain/jsonValue.js";
 import { ok } from "../domain/result.js";
+import type { Logger } from "pino";
+import type { WithAdmittedAnalysis } from "./analysisAdmission.js";
+
+/** Registration inputs shared by provider-backed Evidence tool families. */
+export interface EvidenceToolFamilyOptions {
+  readonly logger: Logger;
+  readonly activeTarget: (() => BinaryTarget | undefined) | undefined;
+  readonly recordEvidence: EvidenceWriter["recordEvidence"] | undefined;
+  readonly evidenceById?: EvidenceLookup | undefined;
+  readonly withAdmittedAnalysis: WithAdmittedAnalysis;
+}
 
 type Parameters = Readonly<Record<string, JsonValue>>;
 
-/** The view tool that pages a retained summary. */
-export const RETAINED_SUMMARY_VIEW_TOOL = "inspect_analysis_view";
-
 /**
- * Requested summary delivery for one named operation: refuse it before
- * analysis when this server retains no Evidence, then return the retained
- * summary view. An omitted detail is left to the agent result budget, which
- * tool-result delivery applies to every budgeted operation.
+ * Summary delivery for one named operation: refuse it before analysis when
+ * this server retains no Evidence, then return the retained summary view.
  */
 export const retainedSummaryDelivery = (
   operation: string,
-  options: {
-    readonly recordEvidence: EvidenceWriter["recordEvidence"] | undefined;
-    readonly evidenceById?: EvidenceLookup | undefined;
-  },
+  options: Pick<EvidenceToolFamilyOptions, "recordEvidence" | "evidenceById">,
 ) => {
   const retention = {
     recordEvidence: options.recordEvidence,
     evidenceById: options.evidenceById,
   };
+  const selected = (parameters: Parameters): boolean =>
+    parameters.detail === "summary";
   return {
     preflight: (parameters: Parameters) =>
-      parameters.detail === "summary"
+      selected(parameters)
         ? requireAnalysisViewRetention(operation, retention)
         : ok(null),
     projectEvidence: (parameters: Parameters, evidence: Evidence) =>
-      parameters.detail === "summary"
+      selected(parameters)
         ? summarizeRetainedAnalysis(evidence, retention)
         : ok(evidence),
   };

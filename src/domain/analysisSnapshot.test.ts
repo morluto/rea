@@ -1,7 +1,7 @@
-import { fileIdentity } from "../../tests/fixtures/evidenceSubject.js";
 import { describe, expect, it } from "vitest";
 
 import {
+  type AnalysisSnapshot,
   analysisSnapshotSchema,
   analysisQueryId,
   parseAnalysisSnapshot,
@@ -16,23 +16,12 @@ import {
   ANALYSIS_SNAPSHOT_PROVIDER,
   ANALYSIS_SNAPSHOT_TARGET,
 } from "./analysisSnapshot.fixture.js";
-import { createAnalysisProfile } from "./analysisProfile.js";
-import { createEvidence, evidenceSubject } from "./evidence.js";
-import { unknownTarget } from "./targetIdentity.js";
-import {
-  createEvidenceBundle,
-  createImmutableEvidenceBundle,
-} from "./evidenceBundle.js";
-import { freezeJsonSnapshot } from "./immutableJson.js";
+import { createEvidence } from "./evidence.js";
+import { createEvidenceBundle } from "./evidenceBundle.js";
 import {
   RAW_ONLY_ARCHITECTURES,
   type BinaryTarget,
 } from "./binaryTargetTypes.js";
-import {
-  admittedRawLoad,
-  rawLoadAtEntry,
-  vectorTableWords,
-} from "./rawBinary.fixture.js";
 
 const snapshotWithHistoricalEvidence = () => {
   const target = snapshotTarget(ANALYSIS_SNAPSHOT_TARGET);
@@ -57,7 +46,12 @@ const snapshotWithHistoricalEvidence = () => {
       limitations: [],
       relationship_coverage: null,
       locations: [],
-      subject: current.subject,
+      subject: {
+        path: ANALYSIS_SNAPSHOT_TARGET.path,
+        sha256: ANALYSIS_SNAPSHOT_TARGET.sha256,
+        format: ANALYSIS_SNAPSHOT_TARGET.format,
+        architecture: ANALYSIS_SNAPSHOT_TARGET.architecture ?? null,
+      },
     },
   };
   return {
@@ -127,71 +121,49 @@ describe("analysis snapshot target identity", () => {
   it.each(RAW_ONLY_ARCHITECTURES)(
     "keeps %s confined to executable raw snapshots",
     (architecture) => {
-      const identity = {
-        kind: "file",
+      const target = {
         sha256: ANALYSIS_SNAPSHOT_TARGET.sha256,
+        kind: "executable",
         architecture,
       };
       expect(
         analysisSnapshotSchema.shape.target.safeParse({
-          kind: "executable",
-          identity: { ...identity, format: "pe", selection: null },
+          ...target,
+          format: "pe",
         }).success,
       ).toBe(false);
       expect(
         analysisSnapshotSchema.shape.target.safeParse({
-          kind: "executable",
-          identity: {
-            ...identity,
-            format: "raw-binary",
-            selection: { kind: "entry-point", entry_point: "0x8000" },
-          },
+          ...target,
+          format: "raw-binary",
+          entry_point: "0x8000",
         }).success,
       ).toBe(true);
     },
   );
 
   it("partitions raw snapshots and query identities by the canonical entry", () => {
-    const target: Extract<BinaryTarget, { format: "raw-binary" }> = {
+    const target: BinaryTarget = {
       path: "/fixture/image.bin",
       sha256: ANALYSIS_SNAPSHOT_TARGET.sha256,
       kind: "executable",
       format: "raw-binary",
       architecture: "arm",
       availableArchitectures: ["arm"],
-      rawLoad: {
-        baseAddress: "0x8000000",
-        entryPoint: "0x8000000",
-        entrySource: { kind: "caller" },
-      },
+      entryPoint: "0x8000000",
+      entryPointSource: "0x08000000",
     };
     const snapshot = snapshotTarget(target);
     const binding = snapshotBinding(ANALYSIS_SNAPSHOT_PROFILE);
-    // A load based at its caller-selected entry selects its entry only, as
-    // before separate bases and variants existed.
-    expect(snapshot).toStrictEqual({
-      kind: "executable",
-      identity: {
-        kind: "file",
-        sha256: ANALYSIS_SNAPSHOT_TARGET.sha256,
-        format: "raw-binary",
-        architecture: "arm",
-        selection: { kind: "entry-point", entry_point: "0x8000000" },
-      },
-    });
-    const changed: Extract<BinaryTarget, { format: "raw-binary" }> = {
+    const changed = {
       ...target,
-      rawLoad: {
-        baseAddress: "0x9000000",
-        entryPoint: "0x9000000",
-        entrySource: { kind: "caller" },
-      },
+      entryPoint: "0x9000000",
+      entryPointSource: "0x09000000",
     };
-    // Another spelling of the same entry is the same load.
     expect(
       snapshotMatchesTarget(snapshot, {
         ...target,
-        rawLoad: rawLoadAtEntry("0x08000000"),
+        entryPointSource: "0x8000000",
       }),
     ).toBe(true);
     expect(snapshotMatchesTarget(snapshot, changed)).toBe(false);
@@ -205,119 +177,18 @@ describe("analysis snapshot target identity", () => {
       workflow_entries: [],
       evidence_bundle: createEvidenceBundle([]),
     });
-    expect(parsed.target.identity.selection).toEqual({
-      kind: "entry-point",
-      entry_point: target.rawLoad.entryPoint,
-    });
-    // A raw target without its entry selection is not one REA can open.
-    expect(
-      analysisSnapshotSchema.safeParse({
-        ...parsed,
-        target: {
-          ...parsed.target,
-          identity: { ...parsed.target.identity, selection: null },
-        },
-      }).success,
-    ).toBe(false);
-    expect(snapshotTarget(ANALYSIS_SNAPSHOT_TARGET).identity.selection).toBe(
-      null,
-    );
-  });
-});
-
-describe("analysis snapshot M-profile raw identity", () => {
-  const target = (
-    baseAddress: string,
-  ): Extract<BinaryTarget, { format: "raw-binary" }> => ({
-    path: "/fixture/flash.bin",
-    sha256: ANALYSIS_SNAPSHOT_TARGET.sha256,
-    kind: "executable",
-    format: "raw-binary",
-    architecture: "arm",
-    availableArchitectures: ["arm"],
-    rawLoad: admittedRawLoad(
-      {
-        architecture: "arm",
-        architectureVariant: "armv7-m",
-        entryPoint: undefined,
-        baseAddress,
-        fileBytes: 0x400,
-      },
-      vectorTableWords(0x20005000, 0x080001c5),
-    ),
-  });
-
-  it("commits the resolved load and keeps spellings out of identity", () => {
-    const snapshot = snapshotTarget(target("0x08000000"));
-    expect(snapshot.identity.selection).toStrictEqual({
-      kind: "entry-point",
-      entry_point: "0x80001c4",
-      raw_load: {
-        version: 1,
-        base_address: "0x8000000",
-        architecture_variant: "armv7-m",
-        vector_table_address: "0x8000000",
-        entries: [
-          {
-            address: "0x80001c4",
-            isa_mode: "thumb",
-            role: "reset",
-            basis: "vector-table",
-          },
-        ],
-      },
-    });
-    const binding = snapshotBinding(ANALYSIS_SNAPSHOT_PROFILE);
-    expect(
-      analysisSnapshotSchema.parse({
-        target: snapshot,
-        binding,
-        entries: [],
-        workflow_entries: [],
-        evidence_bundle: createEvidenceBundle([]),
-      }).target,
-    ).toStrictEqual(snapshot);
-    expect(snapshotMatchesTarget(snapshot, target("0x8000000"))).toBe(true);
-  });
-
-  it("partitions by base and from a legacy load at the same entry", () => {
-    const snapshot = snapshotTarget(target("0x08000000"));
-    const moved = target("0x07ffff00");
-    expect(moved.rawLoad.entryPoint).toBe("0x80001c4");
-    expect(snapshotMatchesTarget(snapshot, moved)).toBe(false);
-    const selection = snapshot.identity.selection;
-    if (selection?.kind !== "entry-point") throw new Error("expected raw");
-    const { raw_load: _identity, ...legacySelection } = selection;
-    const legacy = {
+    expect(parsed.target).toHaveProperty("entry_point", target.entryPoint);
+    const { entry_point: _entry, ...legacy } = {
       ...snapshot,
-      identity: { ...snapshot.identity, selection: legacySelection },
+      entry_point: target.entryPoint,
     };
-    expect(snapshotMatchesTarget(legacy, target("0x08000000"))).toBe(false);
-    const binding = snapshotBinding(ANALYSIS_SNAPSHOT_PROFILE);
-    expect(analysisQueryId(snapshot, binding, "list_procedures", {})).not.toBe(
-      analysisQueryId(legacy, binding, "list_procedures", {}),
+    expect(
+      analysisSnapshotSchema.safeParse({ ...parsed, target: legacy }).success,
+    ).toBe(false);
+    expect(snapshotTarget(ANALYSIS_SNAPSHOT_TARGET)).not.toHaveProperty(
+      "entry_point",
     );
   });
-});
-
-it("refuses a snapshot target whose kind its format cannot have", () => {
-  const target = snapshotTarget(ANALYSIS_SNAPSHOT_TARGET);
-  const snapshot = {
-    target,
-    binding: snapshotBinding(ANALYSIS_SNAPSHOT_PROFILE),
-    entries: [],
-    workflow_entries: [],
-    evidence_bundle: createEvidenceBundle([]),
-  };
-  expect(analysisSnapshotSchema.safeParse(snapshot).success).toBe(true);
-  // Query IDs commit to the kind: such a header would import entries that no
-  // lookup or export of the executable can reach.
-  expect(
-    analysisSnapshotSchema.safeParse({
-      ...snapshot,
-      target: { ...target, kind: "archive" },
-    }).success,
-  ).toBe(false);
 });
 
 describe("analysis snapshot nested subject contract", () => {
@@ -329,11 +200,8 @@ describe("analysis snapshot nested subject contract", () => {
       if (entry === undefined) throw new Error("Fixture has no snapshot entry");
       const malformedSubject = {
         ...entry.execution.subject,
-        identity: {
-          ...entry.execution.subject.identity,
-          format: "pe",
-          architecture,
-        },
+        format: "pe",
+        architecture,
       };
       expect(
         analysisSnapshotSchema.safeParse({
@@ -421,29 +289,25 @@ describe("analysis snapshot contract", () => {
               limitations: [],
               relationship_coverage: null,
               locations: [],
-              subject: evidence.subject,
+              subject: target,
             },
           },
         ],
         workflow_entries: [],
         evidence_bundle: createEvidenceBundle([evidence]),
       });
-      expect(parsed.target.identity).toMatchObject({
+      expect(parsed.target).toMatchObject({
         format,
         architecture,
       });
-      expect(fileIdentity(parsed.entries[0]?.execution.subject).format).toBe(
-        format,
-      );
-      expect(
-        fileIdentity(parsed.evidence_bundle.records[0]?.subject).format,
-      ).toBe(format);
+      expect(parsed.entries[0]?.execution.subject?.format).toBe(format);
+      expect(parsed.evidence_bundle.records[0]?.subject?.format).toBe(format);
     },
   );
 
   it("rejects a snapshot subject path containing NUL", () => {
     const binding = snapshotBinding(ANALYSIS_SNAPSHOT_PROFILE);
-    const entry = (localPath: string) => ({
+    const entry = {
       query_id: `query_${"0".repeat(64)}`,
       operation: "analyze_function",
       parameters: {},
@@ -455,28 +319,22 @@ describe("analysis snapshot contract", () => {
         relationship_coverage: null,
         locations: [],
         subject: {
-          identity: {
-            kind: "file",
-            sha256: "a".repeat(64),
-            format: "elf",
-            architecture: null,
-            selection: null,
-          },
-          name: "b",
-          local_path: localPath,
+          path: "a\u0000b",
+          sha256: "a".repeat(64),
+          format: "elf" as const,
+          architecture: null,
         },
       },
-    });
-    const parsed = (localPath: string) =>
+    };
+    expect(
       analysisSnapshotSchema.safeParse({
         target: snapshotTarget(ANALYSIS_SNAPSHOT_TARGET),
         binding,
-        entries: [entry(localPath)],
+        entries: [entry],
         workflow_entries: [],
         evidence_bundle: createEvidenceBundle([]),
-      }).success;
-    expect(parsed("/fixture/ab")).toBe(true);
-    expect(parsed("a\u0000b")).toBe(false);
+      }).success,
+    ).toBe(false);
   });
 
   it("accepts snapshots with more than ten thousand analysis entries", () => {
@@ -492,7 +350,7 @@ describe("analysis snapshot contract", () => {
         limitations: [],
         relationship_coverage: null,
         locations: [],
-        subject: evidenceSubject(unknownTarget("not-observed")),
+        subject: null,
       },
     };
 
@@ -608,6 +466,51 @@ describe("analysis snapshot canonical ordering and scope", () => {
   });
 });
 
+it("does not select arbitrary provenance when multiple authenticated records match one replay entry", () => {
+  const { current, snapshot } = snapshotWithHistoricalEvidence();
+  const source = snapshot.evidence_bundle.records.find(
+    (record) => record.operation === "unprofiled_query",
+  )!;
+  const alternative = createEvidence(
+    ANALYSIS_SNAPSHOT_TARGET,
+    ANALYSIS_SNAPSHOT_PROVIDER,
+    {
+      operation: current.operation,
+      parameters: current.parameters,
+      result: current.normalized_result,
+      analysisProfile: ANALYSIS_SNAPSHOT_PROFILE,
+      evidenceLinks: [source.evidence_id],
+    },
+  );
+  expect(alternative.evidence_id).not.toBe(current.evidence_id);
+  const ambiguous = parseAnalysisSnapshot({
+    ...snapshot,
+    evidence_bundle: createEvidenceBundle([
+      ...snapshot.evidence_bundle.records,
+      alternative,
+    ]),
+  });
+  expect(ambiguous.entries).toEqual(snapshot.entries);
+  const reversedInsertion = parseAnalysisSnapshot({
+    ...ambiguous,
+    evidence_bundle: createEvidenceBundle(
+      [...ambiguous.evidence_bundle.records].reverse(),
+    ),
+  });
+  expect(reversedInsertion).toEqual(ambiguous);
+  for (const candidate of [ambiguous, reversedInsertion])
+    expect(
+      snapshotEvidenceForQuery(candidate, {
+        target: ANALYSIS_SNAPSHOT_TARGET,
+        bindingProfile: ANALYSIS_SNAPSHOT_PROFILE,
+        operation: current.operation,
+        parameters: current.parameters,
+        provider: ANALYSIS_SNAPSHOT_PROVIDER,
+        evidenceProfile: ANALYSIS_SNAPSHOT_PROFILE,
+      }),
+    ).toBeUndefined();
+});
+
 it("retains linked foreign Evidence without treating it as selected-target replay", () => {
   const { current, snapshot } = snapshotWithHistoricalEvidence();
   const foreignTarget = { ...ANALYSIS_SNAPSHOT_TARGET, sha256: "b".repeat(64) };
@@ -639,37 +542,16 @@ it("retains linked foreign Evidence without treating it as selected-target repla
     ...snapshot,
     evidence_bundle: bundle,
   });
-  const query = {
-    target: ANALYSIS_SNAPSHOT_TARGET,
-    bindingProfile: ANALYSIS_SNAPSHOT_PROFILE,
-    operation: linked.operation,
-    parameters: linked.parameters,
-    provider: ANALYSIS_SNAPSHOT_PROVIDER,
-    evidenceProfile: ANALYSIS_SNAPSHOT_PROFILE,
-  };
-  expect(snapshotEvidenceForQuery(admitted, query)).toEqual(linked);
-  const differentProfile = createAnalysisProfile(ANALYSIS_SNAPSHOT_PROVIDER, {
-    fixture: "other",
-  });
   expect(
     snapshotEvidenceForQuery(admitted, {
-      ...query,
-      evidenceProfile: differentProfile,
+      target: ANALYSIS_SNAPSHOT_TARGET,
+      bindingProfile: ANALYSIS_SNAPSHOT_PROFILE,
+      operation: linked.operation,
+      parameters: linked.parameters,
+      provider: ANALYSIS_SNAPSHOT_PROVIDER,
+      evidenceProfile: ANALYSIS_SNAPSHOT_PROFILE,
     }),
-  ).toBeUndefined();
-  expect(
-    snapshotEvidenceForQuery(admitted, {
-      ...query,
-      bindingProfile: differentProfile,
-    }),
-  ).toBeUndefined();
-  expect(
-    snapshotEvidenceForQuery(admitted, {
-      ...query,
-      operation: "unprofiled_query",
-      parameters: {},
-    }),
-  ).toBeUndefined();
+  ).toEqual(linked);
   expect(snapshotMatchesTarget(admitted.target, foreignTarget)).toBe(false);
   const unrelated = createEvidence(foreignTarget, ANALYSIS_SNAPSHOT_PROVIDER, {
     operation: "unrelated",
@@ -684,80 +566,43 @@ it("retains linked foreign Evidence without treating it as selected-target repla
   ).toThrow("unrelated to the selected target and its linked sources");
 });
 
-it("binds raw Evidence only when its entry point matches the snapshot target", () => {
-  const raw = (entryPoint: string): BinaryTarget => ({
-    path: "/fixture/image.bin",
-    sha256: ANALYSIS_SNAPSHOT_TARGET.sha256,
-    kind: "executable",
-    format: "raw-binary",
-    architecture: "arm",
-    availableArchitectures: ["arm"],
-    rawLoad: rawLoadAtEntry(entryPoint),
-  });
-  const selected = raw("0x8000000");
-  const target = snapshotTarget(selected);
-  const binding = snapshotBinding(ANALYSIS_SNAPSHOT_PROFILE);
-  const parameters = { procedure: "main" };
-  const observe = (observed: BinaryTarget) =>
-    createEvidence(observed, ANALYSIS_SNAPSHOT_PROVIDER, {
-      operation: "analyze_function",
-      parameters,
-      result: { summary: "cached" },
-      analysisProfile: ANALYSIS_SNAPSHOT_PROFILE,
-    });
-  const snapshotWith = (evidence: ReturnType<typeof observe>) =>
-    analysisSnapshotSchema.parse({
-      target,
-      binding,
-      entries: [
-        {
-          query_id: analysisQueryId(
-            target,
-            binding,
-            "analyze_function",
-            parameters,
-          ),
-          operation: "analyze_function",
-          parameters,
-          execution: {
-            result: { summary: "cached" },
-            raw_result: null,
-            provider: binding.provider,
-            limitations: [],
-            relationship_coverage: null,
-            locations: [],
-            subject: evidenceSubject(selected),
-          },
-        },
-      ],
-      workflow_entries: [],
-      evidence_bundle: createEvidenceBundle([evidence]),
-    });
-  const query = {
-    target: selected,
-    bindingProfile: ANALYSIS_SNAPSHOT_PROFILE,
-    operation: "analyze_function",
-    parameters,
-    provider: ANALYSIS_SNAPSHOT_PROVIDER,
-    evidenceProfile: ANALYSIS_SNAPSHOT_PROFILE,
-  };
-  const matching = observe(selected);
-  expect(snapshotEvidenceForQuery(snapshotWith(matching), query)).toEqual(
-    matching,
-  );
-  expect(
-    snapshotEvidenceForQuery(snapshotWith(observe(raw("0x9000000"))), query),
-  ).toBeUndefined();
-});
-
 describe("analysis snapshot Evidence binding", () => {
+  it("finds only Evidence committed to the exact binding and profile", () => {
+    const { current, snapshot } = snapshotWithHistoricalEvidence();
+    expect(
+      snapshotEvidenceForQuery(snapshot, {
+        target: ANALYSIS_SNAPSHOT_TARGET,
+        bindingProfile: ANALYSIS_SNAPSHOT_PROFILE,
+        operation: "analyze_function",
+        parameters: { procedure: "main" },
+        provider: ANALYSIS_SNAPSHOT_PROVIDER,
+        evidenceProfile: ANALYSIS_SNAPSHOT_PROFILE,
+      }),
+    ).toEqual(current);
+    expect(
+      snapshotEvidenceForQuery(snapshot, {
+        target: ANALYSIS_SNAPSHOT_TARGET,
+        bindingProfile: ANALYSIS_SNAPSHOT_PROFILE,
+        operation: "unprofiled_query",
+        parameters: {},
+        provider: ANALYSIS_SNAPSHOT_PROVIDER,
+        evidenceProfile: ANALYSIS_SNAPSHOT_PROFILE,
+      }),
+    ).toBeUndefined();
+  });
+
   it("rejects cached execution data that differs from its bundled Evidence", () => {
     const target = snapshotTarget(ANALYSIS_SNAPSHOT_TARGET);
     const binding = snapshotBinding(ANALYSIS_SNAPSHOT_PROFILE);
     const parameters = { address: "0x1000", document: "main" };
     const result = { name: "main" };
     const rawResult = { name: "provider-main" };
-    const subject = evidenceSubject(ANALYSIS_SNAPSHOT_TARGET);
+    const subject = {
+      path: ANALYSIS_SNAPSHOT_TARGET.path,
+      sha256: ANALYSIS_SNAPSHOT_TARGET.sha256,
+      format: ANALYSIS_SNAPSHOT_TARGET.format,
+      architecture: ANALYSIS_SNAPSHOT_TARGET.architecture ?? null,
+    };
     const entry = {
       query_id: analysisQueryId(target, binding, "address_name", parameters),
       operation: "address_name",
@@ -830,8 +675,8 @@ describe("analysis snapshot Evidence binding", () => {
       },
       (altered: typeof snapshot) => {
         const subject = altered.entries[0]?.execution.subject;
-        if (subject === undefined) throw new TypeError("missing fixture entry");
-        Reflect.set(subject, "local_path", "/different/path");
+        if (subject !== null && subject !== undefined)
+          subject.path = "/different/path";
       },
       (altered: typeof snapshot) => {
         const entry = altered.entries[0];
@@ -939,59 +784,4 @@ describe("analysis snapshot payload ownership", () => {
       expect(Object.isFrozen(tamperedEntry.execution.result)).toBe(false);
     },
   );
-});
-
-describe("detached snapshot exports", () => {
-  it("detaches sealed nested JSON payloads while keeping immutable snapshots shared", () => {
-    const { snapshot } = snapshotWithHistoricalEvidence();
-    const entry = snapshot.entries[0];
-    if (entry === undefined) throw new Error("Missing fixture entry");
-    const frozenResult = freezeJsonSnapshot({ summary: "cached", items: [1] });
-    const frozenRaw = freezeJsonSnapshot({ source: ["raw"] });
-    const frozenParams = freezeJsonSnapshot({ procedure: "main" });
-    const evidence = createEvidence(
-      ANALYSIS_SNAPSHOT_TARGET,
-      ANALYSIS_SNAPSHOT_PROVIDER,
-      {
-        operation: entry.operation,
-        parameters: frozenParams,
-        result: frozenResult,
-        rawResult: frozenRaw,
-        analysisProfile: ANALYSIS_SNAPSHOT_PROFILE,
-      },
-    );
-    const sealedBundle = createImmutableEvidenceBundle([evidence]);
-    const input = {
-      ...snapshot,
-      entries: [
-        {
-          ...entry,
-          parameters: frozenParams,
-          execution: {
-            ...entry.execution,
-            result: frozenResult,
-            raw_result: frozenRaw,
-          },
-        },
-      ],
-      evidence_bundle: sealedBundle,
-    };
-    const detached = parseAnalysisSnapshot(input);
-    const detachedEntry = detached.entries[0]!;
-    const detachedRecord = detached.evidence_bundle.records[0]!;
-    expect(Object.isFrozen(detachedEntry.execution.result)).toBe(false);
-    expect(Object.isFrozen(detachedEntry.execution.raw_result)).toBe(false);
-    expect(Object.isFrozen(detachedEntry.parameters)).toBe(false);
-    expect(Object.isFrozen(detachedRecord.normalized_result)).toBe(false);
-    expect(Object.isFrozen(detachedRecord.raw_result)).toBe(false);
-    expect(Object.isFrozen(detachedRecord.parameters)).toBe(false);
-    (detachedRecord.normalized_result as { items: number[] }).items.push(2);
-    expect(sealedBundle.records[0]?.normalized_result).toEqual({
-      summary: "cached",
-      items: [1],
-    });
-    expect(Object.isFrozen(sealedBundle.records[0]?.normalized_result)).toBe(
-      true,
-    );
-  });
 });

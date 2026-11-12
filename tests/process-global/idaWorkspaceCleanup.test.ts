@@ -2,10 +2,9 @@ import { createHash } from "node:crypto";
 import { access, readFile, writeFile, type FileHandle } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
-import { phaseGate } from "../support/lifecycleHarness.js";
 
-import { ArtifactFileCleanupFailure } from "../../src/resources/ArtifactFileOperation.js";
-import { ArtifactReaderFailure } from "../../src/resources/ArtifactReader.js";
+import { ArtifactFileCleanupFailure } from "../../src/artifacts/ArtifactFileOperation.js";
+import { ArtifactReaderFailure } from "../../src/artifacts/ArtifactReader.js";
 import { parseBinaryTarget } from "../../src/application/BinaryTargetResolver.js";
 import { elf } from "../../src/domain/binaryTarget.fixture.js";
 import { AnalysisProtocolError } from "../../src/domain/analysisErrorCore.js";
@@ -13,6 +12,8 @@ import { IdaWorkspace } from "../../src/ida/IdaWorkspace.js";
 import { IdaSessionClient } from "../../src/ida/IdaSessionClient.js";
 import { PrivateRuntimeRoot } from "../../src/process/PrivateRuntimeRoot.js";
 import { RecordingIdaMcp } from "../fixtures/idaMcp.js";
+import { createDeferred } from "../fixtures/binarySession.js";
+import { awaitAcknowledgement } from "../fixtures/lifecycleAcknowledgement.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 
 interface ObservedHandle {
@@ -278,7 +279,6 @@ it("projects retained workspace descriptors through the real IDA session and cle
       args: [],
       env: {},
       mode: "headless",
-      protocol: "modern",
       timeoutMs: 1000,
       workspaceRoot: root,
     },
@@ -375,7 +375,6 @@ it("keeps shared IDA startup owned when the caller leaves during source finaliza
       args: [],
       env: {},
       mode: "headless",
-      protocol: "modern",
       timeoutMs: 1000,
       workspaceRoot: root,
     },
@@ -410,20 +409,22 @@ it("keeps shared IDA startup owned when the caller leaves during source finaliza
 
 it("joins an admitted copy before removing its root and refuses new copy admission", async () => {
   const { workspace, target } = await fixture();
-  const copyRead = phaseGate();
+  const entered = createDeferred<void>();
+  const release = createDeferred<void>();
   control.install = ({ handle, path }) => {
     if (path !== target.path) return;
     const reading: CopyReadPort = handle;
     const read = reading.read.bind(handle);
     vi.spyOn(reading, "read").mockImplementation(async (...args) => {
-      await copyRead.hold();
+      entered.resolve();
+      await release.promise;
       return read(...args);
     });
   };
   const copying = workspace.copyInput();
   let removing: Promise<void> | undefined;
   try {
-    await copyRead.reached(copying, "selected copy read");
+    await awaitAcknowledgement(entered.promise, copying, "selected copy read");
     let removed = false;
     removing = workspace.remove().then(() => {
       removed = true;
@@ -433,12 +434,12 @@ it("joins an admitted copy before removing its root and refuses new copy admissi
     });
     expect(removed).toBe(false);
     await access(workspace.directory);
-    copyRead.release();
+    release.resolve();
     await copying;
     await removing;
     expect(workspace.inputSha256).toBe(target.sha256);
   } finally {
-    copyRead.release();
+    release.resolve();
     await Promise.allSettled([copying, removing]);
   }
 });

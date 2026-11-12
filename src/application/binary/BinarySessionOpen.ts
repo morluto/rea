@@ -1,6 +1,9 @@
 import type { EspFlashSelection } from "../../domain/firmware/espFlashLocation.js";
-import type { BinaryTarget } from "../../domain/binaryTargetTypes.js";
-import type { NativeLoadSelection } from "../../domain/rawBinary.js";
+import type { ExecutableFormatHint } from "../../domain/dosCom.js";
+import type {
+  BinaryArchitecture,
+  BinaryTarget,
+} from "../../domain/binaryTargetTypes.js";
 import { artifactTargetSelectedPath } from "../../domain/binaryTargetTypes.js";
 import type { AnalysisProviderSelector } from "../../domain/providerSelection.js";
 import type { AnalysisProfileCommitment } from "../../domain/analysisProfile.js";
@@ -12,7 +15,7 @@ import {
   type AnalysisSnapshot,
 } from "../../domain/analysisSnapshot.js";
 import { parseBinaryTarget } from "../BinaryTargetResolver.js";
-import type { ArtifactResourceScope } from "../../resources/index.js";
+import type { ArtifactResourceScope } from "../../artifacts/ArtifactResourceScope.js";
 import {
   EvidenceIntegrityError,
   AnalysisSnapshotMismatchError,
@@ -34,7 +37,9 @@ export type AnalysisSnapshotLoader = () => Promise<
 export interface BinarySessionOpenOptions {
   readonly signal?: AbortSignal;
   readonly targetKind?: BinaryTarget["kind"];
-  readonly loadSelection?: NativeLoadSelection;
+  readonly formatHint?: ExecutableFormatHint;
+  readonly architecture?: BinaryArchitecture;
+  readonly entryPoint?: string;
   /** Inputs for format=esp-flash-image. */
   readonly espFlash?: EspFlashSelection;
   readonly snapshot?: AnalysisSnapshot;
@@ -91,9 +96,15 @@ export const resolveSessionOpen = async (
     ...(options.targetKind === undefined
       ? {}
       : { targetKind: options.targetKind }),
-    ...(options.loadSelection === undefined
+    ...(options.formatHint === undefined
       ? {}
-      : { loadSelection: options.loadSelection }),
+      : { formatHint: options.formatHint }),
+    ...(options.architecture === undefined
+      ? {}
+      : { architecture: options.architecture }),
+    ...(options.entryPoint === undefined
+      ? {}
+      : { entryPoint: options.entryPoint }),
     ...(options.espFlash === undefined ? {} : { espFlash: options.espFlash }),
     ...(options.signal === undefined ? {} : { signal: options.signal }),
   });

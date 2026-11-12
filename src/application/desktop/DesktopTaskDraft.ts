@@ -1,4 +1,3 @@
-import { unknownTarget } from "../../domain/targetIdentity.js";
 import type { DesktopViewPolicyInput } from "../../domain/desktop/desktopViewPolicy.js";
 import { AnalysisError } from "../../domain/analysisErrorBase.js";
 import { exportedStateFiles } from "../../domain/desktop/appExport.js";
@@ -8,8 +7,8 @@ import {
   type WithholdSelection,
 } from "../../domain/desktop/appWithheld.js";
 import {
+  AnalysisCancelledError,
   AnalysisInputError,
-  cancelledBy,
 } from "../../domain/analysisErrorCore.js";
 import { draftTaskFiles } from "../../domain/desktop/appTaskDraft.js";
 import { draftNotes } from "../../domain/desktop/appTaskDraftNotes.js";
@@ -63,10 +62,9 @@ const draft = async (
   selection: DraftSelection,
   viewPolicy: DesktopViewPolicyInput | undefined,
 ): Promise<Evidence> => {
-  const source = await readDesktopCapture(folder, signal);
-  const { evidence, capture } = source;
+  const { evidence, capture } = await readDesktopCapture(folder, signal);
   const stateEvidence = await inspectDesktopApplicationState(
-    source,
+    folder,
     readers,
     signal,
     { viewPolicy },
@@ -90,8 +88,6 @@ const draft = async (
   if (!withheld.ok)
     throw new AnalysisInputError(OPERATION, {
       userMessage: `REA cannot withhold the sign-in state: ${withheld.error}.`,
-      remediationAction:
-        "Take the step the refusal names: mark the missing or misordered sign-in checkpoint, capture again when a walk may have missed a file, or name only captured paths under the app's home directory. Then draft the task again.",
       conformsToInputContract: true,
     });
   const held = (home: string) => isWithinAny(home, withheld.value);
@@ -124,7 +120,9 @@ const draft = async (
   });
   const environment = exportEnvironmentName(capture, undefined);
   const result = {
-    effective_view_policy: state.effective_view_policy,
+    ...(state.effective_view_policy === undefined
+      ? {}
+      : { effective_view_policy: state.effective_view_policy }),
     application: {
       environment,
       title: capture.application.desktop_entry?.name ?? environment,
@@ -163,8 +161,9 @@ const draft = async (
       .filter((home) => isWithinAny(home, paths) && held(home))
       .sort(),
   } as unknown as JsonValue;
-  if (signal?.aborted === true) throw cancelledBy(OPERATION, signal);
-  return createEvidence(unknownTarget("not-observed"), DESKTOP_PROVIDER, {
+  if (signal?.aborted === true)
+    throw new AnalysisCancelledError(OPERATION, { cause: signal.reason });
+  return createEvidence(undefined, DESKTOP_PROVIDER, {
     predicateType: "rea.desktop-application-task-draft",
     operation: OPERATION,
     parameters: {

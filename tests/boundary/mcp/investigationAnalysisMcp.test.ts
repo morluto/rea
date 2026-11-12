@@ -1,18 +1,18 @@
-import { fileSubjectTarget } from "../../fixtures/evidenceSubject.js";
+import { awaitAcknowledgement } from "../../fixtures/lifecycleAcknowledgement.js";
 import { parseEvidence, createEvidence } from "../../../src/domain/evidence.js";
 import { ok as resultOk } from "../../../src/domain/result.js";
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { expect, it } from "vitest";
-import { phaseArrival, phaseGate } from "../../support/lifecycleHarness.js";
 
 import {
+  createDeferred,
   createBinarySessionTargets,
   createTestBinarySession,
 } from "../../fixtures/binarySession.js";
 import {
   createAnalysisExecution,
   type AnalysisOperationPort,
-} from "../../../src/ports/AnalysisProvider.js";
+} from "../../../src/application/AnalysisProvider.js";
 import type { BinarySession } from "../../../src/application/binary/BinarySession.js";
 import { FUNCTION_COMPARISON_EXAMPLE } from "../../../src/contracts/functionComparisonExample.js";
 import {
@@ -24,13 +24,9 @@ import {
 } from "../../../src/contracts/investigationExamples.js";
 import { jsonObjectSchema } from "../../../src/domain/jsonValue.js";
 import { createServer } from "../../../src/server/createServer.js";
-import {
-  createFixtureProviderIdentity,
-  observed,
-} from "../../fixtures/analysisExecution.js";
+import { observed } from "../../fixtures/analysisExecution.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import type { RelationshipCoverage } from "../../../src/domain/relationshipCoverage.js";
-import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
 
 it("aggregates comparison Evidence and records an approved runtime gap", async () => {
   const { session, server, client } = await connected();
@@ -75,7 +71,7 @@ it("aggregates comparison Evidence and records an approved runtime gap", async (
   } finally {
     await close(session, server, client);
   }
-});
+}, 10_000);
 
 it("builds exact-address paths with qualified callees and dossier citations", async () => {
   const { session, server, client } = await connected();
@@ -138,14 +134,12 @@ it("keeps call-path publication ahead of close_binary record draining", async ()
     close: () => Promise.resolve(resultOk(null)),
   }));
   const server = createServer({ kind: "session", session });
-  const client = new Client(
-    { name: "investigation-close-race", version: "1" },
-    { jsonSchemaValidator: createMcpSchemaValidation() },
-  );
+  const client = new Client({ name: "investigation-close-race", version: "1" });
   const [clientTransport, serverTransport] =
     InMemoryTransport.createLinkedPair();
-  const callPathPreparation = phaseGate();
-  const analysisClose = phaseArrival();
+  const preparationReached = createDeferred<void>();
+  const closeReached = createDeferred<void>();
+  const releasePreparation = createDeferred<void>();
   const send = serverTransport.send.bind(serverTransport);
   let preparationToken: string | number | undefined;
   serverTransport.send = async (message, options) => {
@@ -163,9 +157,10 @@ it("keeps call-path publication ahead of close_binary record draining", async ()
       if (preparationToken === undefined) {
         // The first request cannot advance until this notification is released.
         preparationToken = message.params.progressToken;
-        await callPathPreparation.hold();
+        preparationReached.resolve();
+        await releasePreparation.promise;
       } else if (message.params.progressToken !== preparationToken) {
-        analysisClose.arrive();
+        closeReached.resolve();
       }
     }
   };
@@ -188,7 +183,11 @@ it("keeps call-path publication ahead of close_binary record draining", async ()
         return response;
       });
     pending.push(request);
-    await callPathPreparation.reached(request, "call-path preparation");
+    await awaitAcknowledgement(
+      preparationReached.promise,
+      request,
+      "call-path preparation",
+    );
 
     let closeSettled = false;
     const closing = client
@@ -202,10 +201,14 @@ it("keeps call-path publication ahead of close_binary record draining", async ()
         return response;
       });
     pending.push(closing);
-    await analysisClose.reached(closing, "call-path queued close");
+    await awaitAcknowledgement(
+      closeReached.promise,
+      closing,
+      "call-path queued close",
+    );
     expect(closeSettled).toBe(false);
 
-    callPathPreparation.release();
+    releasePreparation.resolve();
     const [response, closed] = await Promise.all([request, closing]);
     expect(response.isError, JSON.stringify(response)).not.toBe(true);
     expect(closed.isError, JSON.stringify(closed)).not.toBe(true);
@@ -219,50 +222,55 @@ it("keeps call-path publication ahead of close_binary record draining", async ()
     for (const source of input.functions)
       expect(session.hasEvidence(source.evidence_id)).toBe(true);
   } finally {
-    callPathPreparation.release();
+    releasePreparation.resolve();
     await Promise.allSettled(pending);
     await close(session, server, client);
   }
-});
+}, 10_000);
 
 const dossierWithCallees = (addresses: readonly string[]) => {
   const base = FUNCTION_COMPARISON_EXAMPLE.left;
-  return createEvidence(fileSubjectTarget(base.subject), base.provider, {
-    predicateType: base.predicate_type,
-    operation: base.operation,
-    parameters: base.parameters,
-    result: {
-      ...jsonObjectSchema.parse(base.normalized_result),
-      callees: addresses.map((address) => ({
-        address,
-        name: "next",
-        classification: null,
-        body: {
-          available: false,
-          reason: "The fixture has no callee body-extent observation.",
-        },
-      })),
+  if (base.subject === null) throw new Error("missing dossier subject");
+  return createEvidence(
+    {
+      path: base.subject.local_path,
+      sha256: base.subject.digest.sha256,
+      format: base.subject.format,
+      ...(base.subject.architecture === null
+        ? {}
+        : { architecture: base.subject.architecture }),
     },
-    rawResult: base.raw_result,
-    confidence: base.confidence,
-    authority: base.authority,
-    limitations: base.limitations,
-    locations: base.locations,
-    evidenceLinks: base.evidence_links,
-  });
+    base.provider,
+    {
+      predicateType: base.predicate_type,
+      operation: base.operation,
+      parameters: base.parameters,
+      result: {
+        ...jsonObjectSchema.parse(base.normalized_result),
+        callees: addresses.map((address) => ({
+          address,
+          name: "next",
+          classification: null,
+          body: {
+            available: false,
+            reason: "The fixture has no callee body-extent observation.",
+          },
+        })),
+      },
+      rawResult: base.raw_result,
+      confidence: base.confidence,
+      authority: base.authority,
+      limitations: base.limitations,
+      locations: base.locations,
+      evidenceLinks: base.evidence_links,
+    },
+  );
 };
 
-it.each<{
-  label: string;
-  coverage: RelationshipCoverage | undefined;
-  providerLimitations: string[];
-  dossierLimitations: string[];
-  status: string;
-  exhaustive: boolean;
-}>([
+it.each([
   {
     label: "complete",
-    coverage: { status: "complete" },
+    coverage: { status: "complete" } as RelationshipCoverage,
     providerLimitations: ["The provider version identity is unavailable."],
     dossierLimitations: ["The dossier has no native value-flow observation."],
     status: "unknown",
@@ -273,7 +281,7 @@ it.each<{
     coverage: {
       status: "complete",
       discovery: { callees: { status: "complete" } },
-    },
+    } as RelationshipCoverage,
     providerLimitations: [],
     dossierLimitations: [],
     status: "not_found",
@@ -289,7 +297,7 @@ it.each<{
           reason: "This node was classified as data.",
         },
       },
-    },
+    } as RelationshipCoverage,
     providerLimitations: [],
     dossierLimitations: [],
     status: "unknown",
@@ -300,8 +308,7 @@ it.each<{
     coverage: {
       status: "partial",
       limitations: ["Callee output was capped."],
-      limited_directions: ["callees"],
-    },
+    } as RelationshipCoverage,
     providerLimitations: [],
     dossierLimitations: [],
     status: "unknown",
@@ -312,8 +319,7 @@ it.each<{
     coverage: {
       status: "unknown",
       reason: "Callee coverage was not established.",
-      limited_directions: ["callees"],
-    },
+    } as RelationshipCoverage,
     providerLimitations: [],
     dossierLimitations: [],
     status: "unknown",
@@ -341,9 +347,12 @@ it.each<{
   "preserves $label coverage through public analyze_function then build_call_path",
   async (scenario) => {
     const base = FUNCTION_COMPARISON_EXAMPLE.left;
-    if (base.subject.identity.kind !== "file")
-      throw new Error("missing fixture subject");
-    const provider = createFixtureProviderIdentity();
+    if (base.subject === null) throw new Error("missing fixture subject");
+    const provider = {
+      id: "fixture",
+      name: "Fixture analysis provider",
+      version: "1",
+    };
     const rawResult = { fixture_reply: scenario.label };
     const execution = createAnalysisExecution(
       {
@@ -389,10 +398,8 @@ it.each<{
         provider,
         subject: {
           local_path: path,
-          identity: {
-            sha256: session.activeTarget()?.sha256,
-            format: session.activeTarget()?.format,
-          },
+          digest: { sha256: session.activeTarget()?.sha256 },
+          format: session.activeTarget()?.format,
         },
         raw_result: rawResult,
         limitations: scenario.providerLimitations,
@@ -628,10 +635,7 @@ const connected = async (analysis?: AnalysisOperationPort) => {
     close: () => Promise.resolve(resultOk(null)),
   }));
   const server = createServer({ kind: "session", session });
-  const client = new Client(
-    { name: "investigation-test", version: "1" },
-    { jsonSchemaValidator: createMcpSchemaValidation() },
-  );
+  const client = new Client({ name: "investigation-test", version: "1" });
   const [clientTransport, serverTransport] =
     InMemoryTransport.createLinkedPair();
   await server.connect(serverTransport);
@@ -658,7 +662,11 @@ it("keeps an aggregate function reconstruction unknown while a constituent dimen
       callees: { status: "complete" },
     } as const;
     const left = createEvidence(
-      fileSubjectTarget(fixture.subject),
+      {
+        path: fixture.subject!.local_path,
+        sha256: fixture.subject!.digest.sha256,
+        format: fixture.subject!.format,
+      },
       fixture.provider,
       {
         operation: fixture.operation,

@@ -2,7 +2,6 @@ import { expect, it } from "vitest";
 
 import { CdpCaptureEvents } from "./CdpCaptureEvents.js";
 import { inspectWebPageInputSchema } from "../domain/browserObservation.js";
-import { receiveCdpEvent } from "./CdpConnection.js";
 
 it("preserves an already captured response shape without marking it unavailable", () => {
   const origin = "http://127.0.0.1:43127";
@@ -15,35 +14,31 @@ it("preserves an already captured response shape without marking it unavailable"
     }),
     new Set([origin]),
   );
-  events.ingest(
-    receiveCdpEvent({
-      method: "Network.requestWillBeSent",
-      params: {
-        requestId: "request-1",
-        initiator: { type: "other" },
-        request: {
-          url: `${origin}/prior`,
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          postData: '{"request":true}',
-        },
-        timestamp: 1,
+  events.ingest({
+    method: "Network.requestWillBeSent",
+    params: {
+      requestId: "request-1",
+      initiator: { type: "other" },
+      request: {
+        url: `${origin}/prior`,
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        postData: '{"request":true}',
       },
-    }),
-  );
-  events.ingest(
-    receiveCdpEvent({
-      method: "Network.responseReceived",
-      params: {
-        requestId: "request-1",
-        response: {
-          url: `${origin}/prior`,
-          status: 200,
-          mimeType: "application/json",
-        },
+      timestamp: 1,
+    },
+  });
+  events.ingest({
+    method: "Network.responseReceived",
+    params: {
+      requestId: "request-1",
+      response: {
+        url: `${origin}/prior`,
+        status: 200,
+        mimeType: "application/json",
       },
-    }),
-  );
+    },
+  });
   const candidate = events.responseBodyRequests()[0];
   expect(candidate).toBeDefined();
   events.ingestResponseBody(candidate!, {
@@ -54,18 +49,16 @@ it("preserves an already captured response shape without marking it unavailable"
   expect(capturedShape).toBeDefined();
   expect(capturedShape).not.toBeNull();
 
-  events.ingest(
-    receiveCdpEvent({
-      method: "Network.requestWillBeSent",
-      params: {
-        requestId: "request-1",
-        request: { url: `${origin}/continuation`, method: "GET" },
-        initiator: { type: "other" },
-        redirectResponse: null,
-        timestamp: 2,
-      },
-    }),
-  );
+  events.ingest({
+    method: "Network.requestWillBeSent",
+    params: {
+      requestId: "request-1",
+      request: { url: `${origin}/continuation`, method: "GET" },
+      initiator: { type: "other" },
+      redirectResponse: null,
+      timestamp: 2,
+    },
+  });
 
   expect(events.network.get("request-1")?.body_shapes.response).toEqual(
     capturedShape,

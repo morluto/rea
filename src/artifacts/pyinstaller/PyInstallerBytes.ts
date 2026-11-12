@@ -1,6 +1,7 @@
 import type { FileHandle } from "node:fs/promises";
 import { err, ok, type Result } from "../../domain/result.js";
-import { ArtifactReaderFailure, abortIfNeeded } from "../../resources/index.js";
+import { ArtifactReaderFailure } from "../ArtifactReader.js";
+import { abortIfNeeded } from "../ArtifactHash.js";
 import {
   pyInstallerFailure,
   type PyInstallerFailure,
@@ -14,12 +15,6 @@ export const readPyInstallerBytes = async (
     readonly length: number;
     readonly label: string;
     readonly signal?: AbortSignal | undefined;
-    /**
-     * The end the caller measured for this range's file. A zero-byte read
-     * before it means the file changed during the read; without it, EOF is
-     * the format's truncation.
-     */
-    readonly measuredEnd?: number;
   },
 ): Promise<Result<Buffer, PyInstallerFailure>> => {
   abortIfNeeded(input.signal);
@@ -32,7 +27,7 @@ export const readPyInstallerBytes = async (
   )
     return err(
       pyInstallerFailure(
-        "malformed",
+        "format",
         `${input.label} has an invalid source range`,
       ),
     );
@@ -57,20 +52,8 @@ export const readPyInstallerBytes = async (
       );
     }
     abortIfNeeded(input.signal);
-    if (count === 0) {
-      if (
-        input.measuredEnd !== undefined &&
-        input.position + input.length <= input.measuredEnd
-      )
-        throw new ArtifactReaderFailure(
-          "integrity",
-          `${input.label} ended before the measured file size`,
-          { integrityCheck: "read-coverage" },
-        );
-      return err(
-        pyInstallerFailure("truncated", `${input.label} is truncated`),
-      );
-    }
+    if (count === 0)
+      return err(pyInstallerFailure("format", `${input.label} is truncated`));
     offset += count;
   }
   return ok(bytes);

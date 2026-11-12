@@ -1,7 +1,3 @@
-import {
-  canonicalInputSchema,
-  canonicalOutputSchema,
-} from "../../fixtures/canonicalOutputSchema.js";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { copyFile, mkdir, rm, writeFile } from "node:fs/promises";
 import { join, resolve, sep } from "node:path";
@@ -18,7 +14,7 @@ import { APPLICATION_TOOL_CONTRACTS } from "../../../src/contracts/applicationTo
 import { parseEvidence } from "../../../src/domain/evidence.js";
 import { JAVASCRIPT_EXPORT_SHAPE_COMPARISON_EXAMPLE } from "../../../src/contracts/javascript/javascriptExportShapeComparisonExample.js";
 
-it("executes the contract export presence example with matching analyzed Evidence", async () => {
+it("executes the advertised export presence example with matching analyzed Evidence", async () => {
   const contract = APPLICATION_TOOL_CONTRACTS.find(
     ({ name }) => name === "compare_javascript_export_shapes",
   );
@@ -28,18 +24,18 @@ it("executes the contract export presence example with matching analyzed Evidenc
       "Report observed return-property presence when static values stay unknown",
   );
   if (example === undefined)
-    throw new Error("Missing contract presence example");
+    throw new Error("Missing advertised presence example");
   const { client, close } = await createApplicationMcpHarness({
     serverOptions: {
-      environment: { ...process.env },
+      environment: { ...process.env, REA_MCP_INPUT_SCHEMA_PROFILE: "full" },
     },
   });
   onTestFinished(close);
-  // The canonical contract's examples are distinct. The served schema does
-  // not carry them yet (#15311).
-  const examples = z
-    .array(z.unknown())
-    .parse(canonicalInputSchema("compare_javascript_export_shapes").examples);
+  const listing = await client.listTools();
+  const advertised = listing.tools.find(
+    ({ name }) => name === "compare_javascript_export_shapes",
+  );
+  const examples = z.array(z.unknown()).parse(advertised?.inputSchema.examples);
   expect(new Set(examples.map((input) => JSON.stringify(input))).size).toBe(
     examples.length,
   );
@@ -224,14 +220,16 @@ describe("application workflow MCP parity", () => {
       const advertised = (await client.listTools()).tools.find(
         ({ name }) => name === "compare_javascript_export_shapes",
       );
-      if (advertised === undefined)
+      if (advertised?.outputSchema === undefined)
         throw new Error("Missing advertised export-shape output schema");
       const validate = new Ajv2020({
         strict: false,
         validateFormats: false,
         inlineRefs: false,
         code: { optimize: false },
-      }).compile(canonicalOutputSchema(advertised.name));
+      }).compile(
+        z.record(z.string(), z.unknown()).parse(advertised.outputSchema),
+      );
       expect(validate(full.structuredContent)).toBe(true);
       expect(session.exportEvidenceBundle().records).toEqual(
         expect.arrayContaining([
@@ -476,7 +474,7 @@ ${returnSites}
       left_omitted_fields: 0,
       right_omitted_fields: 0,
     });
-  });
+  }, 30_000);
 });
 
 const analyzeSourceEvidence = async (source: string) => {

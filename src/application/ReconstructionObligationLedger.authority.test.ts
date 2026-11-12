@@ -1,4 +1,3 @@
-import { unknownTarget } from "../domain/targetIdentity.js";
 import { describe, expect, it } from "vitest";
 import { reconstructionProofApplicabilityCases } from "../../tests/fixtures/reconstructionProofApplicability.js";
 
@@ -11,9 +10,8 @@ import {
   request,
   reviewedObligation,
   readyReviewedLedgerRequest,
-  packagedProcessManifest,
 } from "./ReconstructionObligationLedger.fixture.js";
-import { createEvidence, evidenceSubjectInput } from "../domain/evidence.js";
+import { createEvidence } from "../domain/evidence.js";
 import type { ReviewedReconstructionObligation } from "../domain/reconstructionObligationLedgerSchemas.js";
 
 describe("selected reconstruction fixture outcomes", () => {
@@ -67,7 +65,7 @@ const registerOriginalProcessAuthorityCases = (): void => {
     ({ defect, state, qualifies }) => {
       const capture = processEvidence();
       const original = createEvidence(
-        evidenceSubjectInput(capture.subject),
+        undefined,
         defect === "provider"
           ? { id: "foreign", name: "Foreign observer", version: "1" }
           : capture.provider,
@@ -146,12 +144,40 @@ describe("reconstruction obligation ledger", () => {
       throw new Error("Expected process obligation");
     const result = build(
       request([capture, proof], {
-        manifest: packagedProcessManifest(obligation, {
-          ownerSha256: "5".repeat(64),
-          originalCases: originalCases(obligation, capture.evidence_id),
-          proofEvidenceId: proof.evidence_id,
-          specification: "Fixture scheduling is partially ordered.",
-        }),
+        manifest: {
+          bindings: [
+            {
+              obligation_id: obligation.obligation_id,
+              owner: {
+                module_path: "src/processOwner.ts",
+                symbol: "runProcess",
+                owner_sha256: "5".repeat(64),
+              },
+              parser_type: null,
+              original_cases: originalCases(obligation, capture.evidence_id),
+              fixtures: obligation.required_case_kinds.map((caseKind) => ({
+                fixture_id: `packaged.${caseKind}`,
+                case_kind: caseKind,
+                authority: "packaged-process",
+                evidence_ids: [proof.evidence_id],
+              })),
+              verifier: {
+                verifier_id: "verifier.packaged",
+                claim_id: "claim.process",
+                command: "npm run verify:package -- process",
+                authority: "packaged-process",
+                status: "pass",
+                result_evidence_id: proof.evidence_id,
+                enumerated_obligation_ids: [obligation.obligation_id],
+                nondeterminism: {
+                  mode: "partial-order",
+                  specification: "Fixture scheduling is partially ordered.",
+                },
+              },
+            },
+          ],
+          contradictions: [],
+        },
       }),
     );
 
@@ -275,7 +301,7 @@ describe("reconstruction obligation ledger fail-closed behavior", () => {
 
   it("fails closed on ambiguous ownership and contradiction", () => {
     const original = createEvidence(
-      unknownTarget("not-observed"),
+      undefined,
       { id: "external", name: "External protocol observer", version: "1" },
       {
         predicateType: "rea.protocol-observation",

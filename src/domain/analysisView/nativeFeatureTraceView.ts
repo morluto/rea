@@ -1,5 +1,3 @@
-import { viewParentIdentity } from "./viewParentIdentity.js";
-import { analysisViewPageFields } from "./analysisViewPageFields.js";
 import { z } from "zod";
 import { literalFeatureMatchSchema } from "../native/literalFeatureMatch.js";
 import {
@@ -7,8 +5,8 @@ import {
   literalFeatureTraceSchema,
 } from "../native/literalFeatureTrace.js";
 import { jsonValueSchema } from "../jsonValue.js";
-import { ok } from "../result.js";
-import { invalidAnalysisView } from "./analysisViewErrors.js";
+import { err, ok } from "../result.js";
+import { analysisViewInputError } from "./analysisViewErrors.js";
 import { selectViewRows } from "./selectViewRows.js";
 import {
   createAnalysisViewResultReader,
@@ -20,12 +18,16 @@ import {
   type SummaryAnalysisView,
 } from "./analysisViewShape.js";
 import {
-  boundedViewLimitations,
+  boundedViewMessages,
   completeWithinViewCoverage,
   pageViewCoverage,
 } from "./analysisViewCoverage.js";
 
-const page = analysisViewPageFields("native-feature-trace");
+const page = {
+  kind: z.literal("native-feature-trace"),
+  offset: z.int().nonnegative().default(0),
+  limit: z.int().positive().default(64),
+};
 export const nativeFeatureTraceRequests = {
   matches: z.strictObject({
     ...page,
@@ -94,8 +96,15 @@ export const projectNativeFeatureTraceView = (
   view: AdmittedView,
 ) => {
   if (view.kind !== "summary" && view.kind !== "native-feature-trace")
-    return invalidAnalysisView(
-      "Native feature traces support summary and native-feature-trace views.",
+    return err(
+      analysisViewInputError([
+        {
+          path: ["view"],
+          reason: "invalid_value",
+          message:
+            "Native feature traces support summary and native-feature-trace views.",
+        },
+      ]),
     );
   assertOwnedView<
     SummaryAnalysisView | z.output<typeof nativeFeatureTraceViewRequestSchema>
@@ -104,12 +113,18 @@ export const projectNativeFeatureTraceView = (
   if (!parsed.ok) return parsed;
   const trace = parsed.value;
   const shared = {
-    ...viewParentIdentity(parent, "trace_feature"),
+    parent_evidence_id: parent.evidenceId,
+    parent_operation: "trace_feature" as const,
+    parent_digest: parent.evidenceId.slice(3),
     artifact: parent.artifact ?? null,
     source_provider: parent.provider ?? null,
     source_analysis_profile_digest: parent.analysisProfile?.digest ?? null,
     source_parameters: jsonValueSchema.parse(parent.parameters ?? null),
-    limitations: boundedViewLimitations(parent),
+    limitations: boundedViewMessages(
+      parent.limitations,
+      parent.evidenceId,
+      "limitations",
+    ),
     unknowns: [
       "Page coverage describes retained trace rows, not completeness of provider discovery. See the retained unknowns and source Evidence for limitations.",
     ],
@@ -128,6 +143,9 @@ export const projectNativeFeatureTraceView = (
       kind: "summary" as const,
       view,
       coverage: completeWithinViewCoverage(
+        trace.matches.length +
+          trace.references.length +
+          trace.residual_unknowns.length,
         trace.matches.length +
           trace.references.length +
           trace.residual_unknowns.length,

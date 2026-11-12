@@ -1,8 +1,6 @@
 import { err, ok, type Result } from "../result.js";
-import { strictUtf8Decoder } from "../strictUtf8.js";
-import { invariantViolation } from "../internalInvariant.js";
 
-const UTF8 = strictUtf8Decoder("preserve");
+const UTF8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 
 export interface DecodedMarshalUtf8 {
   readonly text: string;
@@ -32,7 +30,7 @@ export const decodeMarshalUtf8 = (
     maximumPrefixUnits !== Infinity &&
     (!Number.isSafeInteger(maximumPrefixUnits) || maximumPrefixUnits < 0)
   )
-    throw invariantViolation(
+    throw new RangeError(
       "Marshal prefix limit must be a nonnegative safe integer.",
     );
   const chunks: string[] = [];

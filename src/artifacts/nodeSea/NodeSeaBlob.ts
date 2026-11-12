@@ -1,25 +1,15 @@
 import { setImmediate } from "node:timers/promises";
 
-import {
-  assertArtifactReadActive,
-  ArtifactReaderFailure,
-  malformedArtifact,
-  truncatedArtifact,
-  artifactReaderLimitFailure,
-} from "../../resources/index.js";
+import { assertArtifactReadActive } from "../ArtifactFileOperation.js";
+import { ArtifactReaderFailure } from "../ArtifactReader.js";
 import {
   DEFAULT_NODE_SEA_READER_LIMITS,
   type NodeSeaReaderLimits,
 } from "../../domain/artifactReaderLimits.js";
-import { BinaryReader } from "../../domain/binaryContainer.js";
-import type { NodeSeaMainCodeFormat } from "../../domain/formatMetadata/packageAndGameMetadata.js";
-import { hostRangeErrorKind } from "../../domain/parseFailure.js";
-import { strictUtf8Decoder } from "../../domain/strictUtf8.js";
+import { artifactReaderLimitFailure } from "../ArtifactReaderLimits.js";
 
 /** Node `SeaBlob::kMagic` from `src/node_sea.h` (v24). */
-const NODE_SEA_MAGIC = 0x143da20;
-const SIZE_BYTES = 8;
-const MIN_ASSET_ROW_BYTES = 2 * SIZE_BYTES;
+export const NODE_SEA_MAGIC = 0x143da20;
 
 const FLAG_DISABLE_EXPERIMENTAL_SEA_WARNING = 1 << 0;
 const FLAG_USE_SNAPSHOT = 1 << 1;
@@ -72,7 +62,7 @@ export interface NodeSeaAsset {
 
 export type NodeSeaExecArgvExtension = "none" | "env" | "cli";
 
-/** Decoded SEA blob. Ranges are relative to the start of the blob. */
+/** Decoded Node 24 SEA blob. Ranges are relative to the start of the blob. */
 export interface DecodedNodeSeaBlob {
   readonly magic: typeof NODE_SEA_MAGIC;
   readonly flags: number;
@@ -82,7 +72,6 @@ export interface DecodedNodeSeaBlob {
   readonly includeAssets: boolean;
   readonly includeExecArgv: boolean;
   readonly execArgvExtension: NodeSeaExecArgvExtension;
-  readonly mainCodeFormat?: NodeSeaMainCodeFormat;
   readonly codePath: string;
   readonly mainScript: NodeSeaByteRange | null;
   readonly snapshot: NodeSeaByteRange | null;
@@ -101,13 +90,14 @@ const formatFailure = (
   message: string,
   cause?: unknown,
 ): ArtifactReaderFailure =>
-  malformedArtifact("node-sea", message, cause === undefined ? {} : { cause });
-
-const truncatedFailure = (message: string): ArtifactReaderFailure =>
-  truncatedArtifact("node-sea", message);
+  new ArtifactReaderFailure(
+    "format",
+    message,
+    cause === undefined ? undefined : { cause },
+  );
 
 /**
- * Decode either SEA layout with an exec-argv extension byte.
+ * Decode one SEA blob the way Node 24's `SeaDeserializer` reads it.
  * Lengths are 64-bit little-endian `size_t` values. Trailing zero padding is
  * admitted; any other trailing byte fails closed. 32-bit `size_t` producers
  * are outside this reader.
@@ -127,36 +117,21 @@ export const decodeNodeSeaBlob = async (
       "memory",
     );
   const cursor = new BlobCursor(bytes, limits);
-  if (cursor.remaining < 4) throw truncatedFailure(NODE_SEA_TRUNCATED);
+  if (cursor.remaining < 4) throw formatFailure(NODE_SEA_TRUNCATED);
   const magic = cursor.u32();
   if (magic !== NODE_SEA_MAGIC) throw formatFailure(NODE_SEA_BAD_MAGIC);
-  if (cursor.remaining < 5) throw truncatedFailure(NODE_SEA_TRUNCATED);
+  if (cursor.remaining < 5) throw formatFailure(NODE_SEA_TRUNCATED);
   const flags = cursor.u32();
   if ((flags & ~KNOWN_FLAGS) !== 0) throw formatFailure(NODE_SEA_UNKNOWN_FLAGS);
   const execArgvExtension = extensionName(cursor.u8());
-  const mainCodeFormat = cursor.mainCodeFormat();
+  const codePath = cursor.text(false, NODE_SEA_EMPTY_CODE_PATH);
   const useSnapshot = (flags & FLAG_USE_SNAPSHOT) !== 0;
+  const body = cursor.byteRange();
   const useCodeCache = (flags & FLAG_USE_CODE_CACHE) !== 0;
+  const codeCache = useCodeCache ? cursor.byteRange() : null;
   const includeAssets = (flags & FLAG_INCLUDE_ASSETS) !== 0;
+  const assets = includeAssets ? await cursor.assets(signal) : [];
   const includeExecArgv = (flags & FLAG_INCLUDE_EXEC_ARGV) !== 0;
-  const argumentHeaderBytes = includeExecArgv ? SIZE_BYTES : 0;
-  const collectionHeaderBytes =
-    (includeAssets ? SIZE_BYTES : 0) + argumentHeaderBytes;
-  const afterBody = (useCodeCache ? SIZE_BYTES : 0) + collectionHeaderBytes;
-  const codePath = cursor.text(
-    false,
-    NODE_SEA_EMPTY_CODE_PATH,
-    SIZE_BYTES + afterBody,
-  );
-  if (codePath.startsWith("\0"))
-    throw formatFailure("Node SEA code path begins with a NUL byte");
-  const body = cursor.byteRange(afterBody);
-  const codeCache = useCodeCache
-    ? cursor.byteRange(collectionHeaderBytes)
-    : null;
-  const assets = includeAssets
-    ? await cursor.assets(argumentHeaderBytes, signal)
-    : [];
   const execArgv = includeExecArgv ? await cursor.execArgv(signal) : [];
   if (await cursor.hasNonZeroTail(signal))
     throw formatFailure(NODE_SEA_TRAILING_BYTES);
@@ -170,7 +145,6 @@ export const decodeNodeSeaBlob = async (
     includeAssets,
     includeExecArgv,
     execArgvExtension,
-    ...(mainCodeFormat === undefined ? {} : { mainCodeFormat }),
     codePath,
     mainScript: useSnapshot ? null : body,
     snapshot: useSnapshot ? body : null,
@@ -228,56 +202,40 @@ const extensionName = (value: number): NodeSeaExecArgvExtension => {
 /** Sequential little-endian reader over one owned blob buffer. */
 class BlobCursor {
   #offset = 0;
-  readonly #reader: BinaryReader;
 
   constructor(
     private readonly bytes: Buffer,
     private readonly limits: NodeSeaReaderLimits,
-  ) {
-    this.#reader = new BinaryReader(bytes, true, "Node SEA");
-  }
+  ) {}
 
   get remaining(): number {
     return this.bytes.length - this.#offset;
   }
 
   u32(): number {
-    return this.#reader.u32(this.#takeOffset(4));
+    return this.#demand(4).readUInt32LE(0);
   }
 
   u8(): number {
-    return this.bytes[this.#takeOffset(1)]!;
-  }
-
-  /** The byte after the legacy size field is either the first path byte or the
-   * high byte of the newer size field. A producer cannot open a path that
-   * starts with NUL, and a readable blob cannot fit a size of 2^56 or more.
-   */
-  mainCodeFormat(): NodeSeaMainCodeFormat | undefined {
-    if (this.bytes[this.#offset + SIZE_BYTES] !== 0) return undefined;
-
-    const value = this.u8();
-    if (value === 0) return "commonjs";
-    if (value === 1) return "module";
-    throw formatFailure("Node SEA main code format is unknown");
+    return this.#demand(1).readUInt8(0);
   }
 
   /** `charge` sees the raw byte length before decoding allocates a string. */
   text(
     allowEmpty: boolean,
     emptyMessage: string,
-    minimumTailBytes: number,
     charge?: (bytes: number) => void,
   ): string {
-    const length = this.#size(minimumTailBytes);
+    const length = this.#size();
     charge?.(length);
-    const offset = this.#takeOffset(length);
-    const raw = this.bytes.subarray(offset, offset + length);
+    const raw = this.#demand(length);
     let text: string;
     try {
-      text = strictUtf8Decoder("preserve").decode(raw);
+      text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(
+        raw,
+      );
     } catch (cause: unknown) {
-      if (hostRangeErrorKind(cause) === "host-capacity")
+      if (cause instanceof RangeError)
         throw new ArtifactReaderFailure(
           "limit",
           "Node SEA UTF-8 text exceeds this runtime's string or memory capacity. Admission budgets do not raise runtime representation limits or reserve host memory.",
@@ -289,20 +247,15 @@ class BlobCursor {
     return text;
   }
 
-  byteRange(minimumTailBytes: number): NodeSeaByteRange {
-    const length = this.#size(minimumTailBytes);
-    return { offset: this.#takeOffset(length), length };
+  byteRange(): NodeSeaByteRange {
+    const length = this.#size();
+    const offset = this.#offset;
+    this.#offset += length;
+    return { offset, length };
   }
 
-  async assets(
-    minimumTailBytes: number,
-    signal?: AbortSignal,
-  ): Promise<NodeSeaAsset[]> {
-    const count = this.#count(
-      "asset_count",
-      MIN_ASSET_ROW_BYTES,
-      minimumTailBytes,
-    );
+  async assets(signal?: AbortSignal): Promise<NodeSeaAsset[]> {
+    const count = this.#count("asset_count", 16);
     const seen = new Set<string>();
     const assets: NodeSeaAsset[] = [];
     let nameBytes = 0;
@@ -322,23 +275,17 @@ class BlobCursor {
         await setImmediate();
         assertArtifactReadActive(signal);
       }
-      const tail = (count - index - 1) * MIN_ASSET_ROW_BYTES + minimumTailBytes;
-      const name = this.text(
-        true,
-        NODE_SEA_INVALID_UTF8,
-        SIZE_BYTES + tail,
-        charge,
-      );
+      const name = this.text(true, NODE_SEA_INVALID_UTF8, charge);
       if (seen.has(name))
         throw formatFailure(`Node SEA asset name collides: ${name}`);
       seen.add(name);
-      assets.push({ name, range: this.byteRange(tail) });
+      assets.push({ name, range: this.byteRange() });
     }
     return assets;
   }
 
   async execArgv(signal?: AbortSignal): Promise<string[]> {
-    const count = this.#count("argument_count", SIZE_BYTES, 0);
+    const count = this.#count("argument_count", 8);
     const values: string[] = [];
     let textBytes = 0;
     const charge = (bytes: number): void => {
@@ -357,8 +304,7 @@ class BlobCursor {
         await setImmediate();
         assertArtifactReadActive(signal);
       }
-      const tail = (count - index - 1) * SIZE_BYTES;
-      values.push(this.text(true, NODE_SEA_INVALID_UTF8, tail, charge));
+      values.push(this.text(true, NODE_SEA_INVALID_UTF8, charge));
     }
     return values;
   }
@@ -379,28 +325,25 @@ class BlobCursor {
     return false;
   }
 
-  #readSizeField(): bigint {
-    return this.#reader.word(this.#takeOffset(SIZE_BYTES), 64);
-  }
-
-  #size(minimumTailBytes: number): number {
-    const value = this.#readSizeField();
-    if (value > BigInt(this.remaining - minimumTailBytes))
-      throw truncatedFailure(NODE_SEA_TRUNCATED);
+  #size(): number {
+    if (this.remaining < 8) throw formatFailure(NODE_SEA_TRUNCATED);
+    const value = this.#demand(8).readBigUInt64LE(0);
+    if (
+      value > BigInt(Number.MAX_SAFE_INTEGER) ||
+      value > BigInt(this.remaining)
+    )
+      throw formatFailure(NODE_SEA_TRUNCATED);
     return Number(value);
   }
 
   #count(
     field: "asset_count" | "argument_count",
     minimumRowBytes: number,
-    minimumTailBytes: number,
   ): number {
-    const value = this.#readSizeField();
-    if (
-      value >
-      BigInt(Math.floor((this.remaining - minimumTailBytes) / minimumRowBytes))
-    )
-      throw truncatedFailure(NODE_SEA_TRUNCATED);
+    if (this.remaining < 8) throw formatFailure(NODE_SEA_TRUNCATED);
+    const value = this.#demand(8).readBigUInt64LE(0);
+    if (value > BigInt(Math.floor(this.remaining / minimumRowBytes)))
+      throw formatFailure(NODE_SEA_TRUNCATED);
     const count = Number(value);
     if (count > this.limits[field])
       throw artifactReaderLimitFailure(
@@ -412,10 +355,10 @@ class BlobCursor {
     return count;
   }
 
-  #takeOffset(length: number): number {
-    if (length > this.remaining) throw truncatedFailure(NODE_SEA_TRUNCATED);
+  #demand(length: number): Buffer {
+    if (length > this.remaining) throw formatFailure(NODE_SEA_TRUNCATED);
     const start = this.#offset;
     this.#offset += length;
-    return start;
+    return this.bytes.subarray(start, this.#offset);
   }
 }

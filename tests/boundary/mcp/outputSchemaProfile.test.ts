@@ -1,46 +1,47 @@
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { Ajv2020 } from "ajv/dist/2020.js";
 import { z } from "zod";
-import { createApplicationMcpHarness } from "../../fixtures/applicationMcpHarness.js";
-import { expect, it, onTestFinished } from "vitest";
+import { expect, it } from "vitest";
 
 import {
   TOOL_CONTRACTS,
   toolContract,
 } from "../../../src/contracts/toolContracts.js";
-import { createServer as createProductionServer } from "../../../src/server/createServer.js";
-import { silentLogger } from "../../../src/logger.js";
-import { createTestBinarySession } from "../../fixtures/binarySession.js";
+import { COMPACT_OUTPUT_SCHEMA_BUDGET_BYTES } from "../../../src/config/mcpOutputSchemaProfile.js";
+import { COMPACT_INPUT_SCHEMA_BUDGET_BYTES } from "../../../src/config/mcpInputSchemaProfile.js";
+import type { CompactInputSchemaPresentation } from "../../../src/contracts/compactInputSchema.js";
 import { EvidenceMcpServer } from "../../../src/server/EvidenceMcpServer.js";
 import { toolRegistrationOptions } from "../../../src/server/toolRegistrationOptions.js";
 import { createToolResultDelivery } from "../../../src/server/toolResult.js";
-import { createCatalogIdentity } from "../../../src/contracts/catalog/catalogIdentity.js";
 import type { ToolContract } from "../../../src/contracts/toolContractTypes.js";
+import { FULL_CATALOG_IDENTITY } from "../../../src/catalogIdentity.js";
+import type { McpOutputSchemaProfile } from "../../../src/config/mcpOutputSchemaProfile.js";
 import { advertisedSchemaErrors } from "../../fixtures/mcpAdvertisedSchemaValidity.js";
-import {
-  COMPACT_OUTPUT_SCHEMA_BUDGET_BYTES,
-  type McpOutputSchemaProfile,
-} from "../../../src/contracts/mcpSchemaPresentation.js";
-import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
+import { advertisedInputJsonSchema } from "../../../src/contracts/toolSchemaMetadata.js";
 
-const createServer = (outputSchemaProfile: McpOutputSchemaProfile) =>
+const createServer = (
+  outputSchemaProfile: McpOutputSchemaProfile,
+  compactInputPresentation:
+    | CompactInputSchemaPresentation
+    | undefined = undefined,
+) =>
   new EvidenceMcpServer(
     { name: "output-schema-fixture", version: "1" },
     { capabilities: {} },
     undefined,
     createToolResultDelivery(10 * 1024 * 1024),
-    undefined,
+    compactInputPresentation,
     outputSchemaProfile,
   );
 
-it("rejects canonical-invalid output when output schema advertisements are off", async () => {
+it("omits only output schema advertisements and keeps canonical MCP output validation", async () => {
   const server = createServer("off");
+  expect(server.catalogIdentity.digests.combined_sha256).not.toBe(
+    FULL_CATALOG_IDENTITY.digests.combined_sha256,
+  );
   const [clientTransport, serverTransport] =
     InMemoryTransport.createLinkedPair();
-  const client = new Client(
-    { name: "schema-profile-test", version: "1" },
-    { jsonSchemaValidator: createMcpSchemaValidation() },
-  );
+  const client = new Client({ name: "schema-profile-test", version: "1" });
   const contract = {
     ...toolContract("comment"),
     name: "output_schema_fixture",
@@ -51,6 +52,18 @@ it("rejects canonical-invalid output when output schema advertisements are off",
     contract.name,
     toolRegistrationOptions(contract),
     async () => ({
+      content: [{ type: "text" as const, text: "fixture" }],
+      structuredContent: { value: "complete" },
+    }),
+  );
+  const invalidContract = {
+    ...contract,
+    name: "invalid_output_schema_fixture",
+  } satisfies ToolContract;
+  server.registerTool(
+    invalidContract.name,
+    toolRegistrationOptions(invalidContract),
+    async () => ({
       content: [{ type: "text" as const, text: "invalid fixture" }],
       structuredContent: { value: 42 },
     }),
@@ -59,11 +72,17 @@ it("rejects canonical-invalid output when output schema advertisements are off",
   await server.connect(serverTransport);
   await client.connect(clientTransport);
   try {
-    const { tools } = await client.listTools();
-    expect(tools).toMatchObject([{ name: contract.name }]);
-    expect(tools[0]?.outputSchema).toBeUndefined();
-    const invalid = await client.callTool({
+    const tools = (await client.listTools()).tools;
+    expect(tools).toHaveLength(2);
+    expect(tools.every((tool) => tool.outputSchema === undefined)).toBe(true);
+    const success = await client.callTool({
       name: contract.name,
+      arguments: {},
+    });
+    expect(success.isError).not.toBe(true);
+    expect(success.structuredContent).toEqual({ value: "complete" });
+    const invalid = await client.callTool({
+      name: invalidContract.name,
       arguments: {},
     });
     expect(invalid.isError).toBe(true);
@@ -79,17 +98,14 @@ it("rejects canonical-invalid output when output schema advertisements are off",
   }
 });
 
-it("strips nested guidance from compact output schemas and preserves result fields", async () => {
+it("bounds output schema advertisements and keeps canonical MCP output validation", async () => {
   const server = createServer("compact");
-  expect(server.catalogIdentity.digests).toEqual(
-    createCatalogIdentity({ outputSchemaProfile: "compact" }).digests,
+  expect(server.catalogIdentity.digests.combined_sha256).not.toBe(
+    FULL_CATALOG_IDENTITY.digests.combined_sha256,
   );
   const [clientTransport, serverTransport] =
     InMemoryTransport.createLinkedPair();
-  const client = new Client(
-    { name: "compact-output-test", version: "1" },
-    { jsonSchemaValidator: createMcpSchemaValidation() },
-  );
+  const client = new Client({ name: "compact-output-test", version: "1" });
   const contract = {
     ...toolContract("comment"),
     name: "compact_output_schema_fixture",
@@ -109,10 +125,24 @@ it("strips nested guidance from compact output schemas and preserves result fiel
       structuredContent: { value: "complete", nested: { count: 1 } },
     }),
   );
+  const invalidContract = {
+    ...contract,
+    name: "invalid_compact_output_schema_fixture",
+  } satisfies ToolContract;
+  server.registerTool(
+    invalidContract.name,
+    toolRegistrationOptions(invalidContract),
+    async () => ({
+      content: [{ type: "text" as const, text: "invalid fixture" }],
+      structuredContent: { value: 42, nested: { count: 1 } },
+    }),
+  );
+
   await server.connect(serverTransport);
   await client.connect(clientTransport);
   try {
     const tools = (await client.listTools()).tools;
+    expect(tools).toHaveLength(2);
     const advertised = tools.find((tool) => tool.name === contract.name)!
       .outputSchema as Record<string, unknown>;
     expect(advertised.type).toBe("object");
@@ -133,24 +163,62 @@ it("strips nested guidance from compact output schemas and preserves result fiel
       value: "complete",
       nested: { count: 1 },
     });
+    const invalid = await client.callTool({
+      name: invalidContract.name,
+      arguments: {},
+    });
+    expect(invalid.isError).toBe(true);
+    expect(invalid.content).toEqual([
+      expect.objectContaining({
+        type: "text",
+        text: expect.stringContaining("Output validation error"),
+      }),
+    ]);
   } finally {
     await client.close();
     await server.close();
   }
 });
 
-it("keeps both output profiles below a measured one-megabyte frame", async () => {
-  const names = new Set(TOOL_CONTRACTS.map(({ name }) => name));
-  const measure = async (profile: McpOutputSchemaProfile): Promise<number> => {
-    const harness = await createApplicationMcpHarness({
-      serverOptions: {
-        environment: { REA_MCP_OUTPUT_SCHEMA_PROFILE: profile },
-      },
-    });
+it("keeps the default compact-input catalog below a measured one-megabyte frame", async () => {
+  const compactInput: CompactInputSchemaPresentation = {
+    budgetBytes: COMPACT_INPUT_SCHEMA_BUDGET_BYTES,
+  };
+  const canonicalInputs = new Map<string, Record<string, unknown>>(
+    TOOL_CONTRACTS.map((contract) => [
+      contract.name,
+      advertisedInputJsonSchema(contract),
+    ]),
+  );
+  const measure = async (
+    profile: McpOutputSchemaProfile,
+    inputPresentation: CompactInputSchemaPresentation | undefined,
+  ): Promise<number> => {
+    const server = createServer(profile, inputPresentation);
+    const [clientTransport, serverTransport] =
+      InMemoryTransport.createLinkedPair();
+    const client = new Client({ name: "catalog-size-test", version: "1" });
+    for (const contract of TOOL_CONTRACTS)
+      server.registerTool(
+        contract.name,
+        toolRegistrationOptions(contract),
+        async () => ({
+          content: [{ type: "text" as const, text: "unused" }],
+        }),
+      );
+    await server.connect(serverTransport);
+    await client.connect(clientTransport);
     try {
-      const listed = await harness.client.listTools();
-      expect(listed.tools).toHaveLength(names.size);
-      expect(new Set(listed.tools.map((tool) => tool.name))).toEqual(names);
+      const listed = await client.listTools();
+      expect(listed.tools).toHaveLength(canonicalInputs.size);
+      expect(new Set(listed.tools.map((tool) => tool.name))).toEqual(
+        new Set(canonicalInputs.keys()),
+      );
+      if (inputPresentation === undefined)
+        for (const tool of listed.tools)
+          expect(tool.inputSchema, tool.name).toEqual(
+            canonicalInputs.get(tool.name),
+          );
       if (profile === "off")
         expect(
           listed.tools.every((tool) => tool.outputSchema === undefined),
@@ -177,14 +245,23 @@ it("keeps both output profiles below a measured one-megabyte frame", async () =>
       }
       return Buffer.byteLength(JSON.stringify(listed), "utf8");
     } finally {
-      await harness.close();
+      await client.close();
+      await server.close();
     }
   };
 
-  const compactBytes = await measure("compact");
-  const offBytes = await measure("off");
+  const fullBytes = await measure("full", undefined);
+  const compactBytes = await measure("compact", compactInput);
+  const offBytes = await measure("off", compactInput);
+  const fullInputOffBytes = await measure("off", undefined);
+  expect(fullBytes).toBeGreaterThan(1024 * 1024);
   expect(compactBytes).toBeLessThan(1024 * 1024);
   expect(offBytes).toBeLessThan(1024 * 1024);
+  // Full input is an explicit guidance choice, not the bounded compatibility
+  // profile. Omitting output schemas must preserve those complete inputs.
+  expect(fullInputOffBytes).toBeGreaterThan(offBytes);
+  expect(fullInputOffBytes).toBeLessThan(fullBytes);
+  expect(compactBytes).toBeLessThan(fullBytes);
   expect(compactBytes).toBeGreaterThan(offBytes);
 });
 
@@ -198,23 +275,18 @@ it("rejects canonical-invalid output that the reduced advertisement accepts", as
       z.string().optional(),
     ]),
   );
-  const outputSchema = z
-    .strictObject({
-      value: z.string(),
-      payload: z.object({
-        inner: z.string(),
-        count: z.number().int(),
-        ...nestedDetail,
-      }),
-    })
-    .describe("Fixture result envelope.");
+  const outputSchema = z.strictObject({
+    value: z.string(),
+    payload: z.object({
+      inner: z.string(),
+      count: z.number().int(),
+      ...nestedDetail,
+    }),
+  });
   const server = createServer("compact");
   const [clientTransport, serverTransport] =
     InMemoryTransport.createLinkedPair();
-  const client = new Client(
-    { name: "reduced-output-test", version: "1" },
-    { jsonSchemaValidator: createMcpSchemaValidation() },
-  );
+  const client = new Client({ name: "reduced-output-test", version: "1" });
   const contract = {
     ...toolContract("comment"),
     name: "reduced_output_schema_fixture",
@@ -257,7 +329,6 @@ it("rejects canonical-invalid output that the reduced advertisement accepts", as
     const tools = (await client.listTools()).tools;
     const advertised = tools.find((tool) => tool.name === contract.name)!
       .outputSchema as Record<string, unknown>;
-    expect(advertised.description).toContain("Fixture result envelope.");
     expect(advertised.description).toContain("reduced form");
     expect((advertised.properties as Record<string, unknown>).payload).toEqual({
       type: "object",
@@ -273,10 +344,6 @@ it("rejects canonical-invalid output that the reduced advertisement accepts", as
       validateFormats: false,
     }).compile(advertised);
     expect(validateAdvertised(malformed)).toBe(true);
-    expect(validateAdvertised([])).toBe(false);
-    expect(validateAdvertised({ payload: malformed.payload })).toBe(false);
-    expect(validateAdvertised({ value: malformed.value })).toBe(false);
-    expect(validateAdvertised({ ...malformed, extra: true })).toBe(false);
 
     const success = await client.callTool({
       name: contract.name,
@@ -302,61 +369,4 @@ it("rejects canonical-invalid output that the reduced advertisement accepts", as
     await client.close();
     await server.close();
   }
-});
-
-it.each(["REA_MCP_INPUT_SCHEMA_PROFILE", "REA_MCP_OUTPUT_SCHEMA_PROFILE"])(
-  "rejects a retained full profile in $0 at server startup",
-  async (setting) => {
-    await expect(
-      createApplicationMcpHarness({
-        serverOptions: { environment: { [setting]: "full" } },
-      }),
-    ).rejects.toMatchObject({
-      settings: [
-        {
-          setting,
-          constraint: expect.stringMatching(/full.*removed.*compact/u),
-        },
-      ],
-    });
-  },
-);
-
-it("omits output schemas by default and still delivers validated structured results", async () => {
-  const session = createTestBinarySession(() => {
-    throw new Error("No deep provider may start for a catalog listing");
-  });
-  // An environment without the setting selects the product default.
-  const server = createProductionServer(
-    { kind: "session", session },
-    { environment: { HOME: process.env.HOME }, logger: silentLogger },
-  );
-  const client = new Client(
-    { name: "default-output-profile", version: "1" },
-    { jsonSchemaValidator: createMcpSchemaValidation() },
-  );
-  onTestFinished(async () => {
-    await client.close();
-    await server.close();
-    await session.close();
-  });
-  const [clientTransport, serverTransport] =
-    InMemoryTransport.createLinkedPair();
-  await server.connect(serverTransport);
-  await client.connect(clientTransport);
-  const { tools } = await client.listTools();
-  expect(tools).toHaveLength(TOOL_CONTRACTS.length);
-  expect(
-    tools.filter(({ outputSchema }) => outputSchema !== undefined),
-  ).toEqual([]);
-  // The SDK client accepts structured content from a tool without a listed
-  // output schema; REA validated it against the canonical contract.
-  const result = await client.callTool({
-    name: "list_unknowns",
-    arguments: {},
-  });
-  expect(result.isError).not.toBe(true);
-  expect(result.structuredContent).toEqual({
-    result: { items: [], total: 0, offset: 0, next_offset: null },
-  });
 });

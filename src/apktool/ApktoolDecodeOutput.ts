@@ -1,12 +1,6 @@
-import type { Node } from "@xmldom/xmldom";
-import { parseDecodedAndroidManifest } from "../domain/android/decodedAndroidManifest.js";
-import {
-  isUnqualifiedXmlElement,
-  parseXmlDocument,
-  type XmlParseFailure,
-} from "../domain/xmlDocument.js";
+import type { Element, Node } from "@xmldom/xmldom";
+import { parseXmlDocument } from "../domain/xmlDocument.js";
 import { ok, err, type Result } from "../domain/result.js";
-import { malformedInput } from "../domain/parseFailure.js";
 import {
   isMap,
   isScalar,
@@ -16,7 +10,6 @@ import {
 
 /** Project only the Apktool metadata fields REA publishes. */
 export interface ApktoolMetadata {
-  readonly packageName: string | null;
   readonly versionName: string | null;
   readonly versionCode: string | null;
   readonly minSdkVersion: string | null;
@@ -43,7 +36,7 @@ export const parseApktoolYml = (yml: string): ApktoolMetadata => {
       header,
     )
   )
-    return parseLineMetadata(source, header.startsWith("version: 3."));
+    return parseApktool3Metadata(source);
   const document = parseDocument(yml, {
     schema: "core",
     customTags: [metaInfoTag],
@@ -57,9 +50,6 @@ export const parseApktoolYml = (yml: string): ApktoolMetadata => {
   if (!isMap(document.contents))
     throw new TypeError("apktool.yml root must be an Apktool metadata mapping");
   return {
-    packageName:
-      yamlPackageName(document, "cur_package") ??
-      yamlPackageName(document, "orig_package"),
     versionName: yamlScalar(document, ["versionInfo", "versionName"], yml),
     versionCode: yamlScalar(document, ["versionInfo", "versionCode"], yml),
     minSdkVersion: yamlScalar(document, ["sdkInfo", "minSdkVersion"], yml),
@@ -71,9 +61,8 @@ export const parseApktoolYml = (yml: string): ApktoolMetadata => {
   };
 };
 
-/** Direct fields written by the line-oriented metadata producers. */
+/** Fields written by VersionInfo.write and SdkInfo.write in Apktool 3. */
 const apktool3Fields = new Map<string, keyof ApktoolMetadata>([
-  ["resourcesInfo.packageName", "packageName"],
   ["versionInfo.versionName", "versionName"],
   ["versionInfo.versionCode", "versionCode"],
   ["sdkInfo.minSdkVersion", "minSdkVersion"],
@@ -86,10 +75,7 @@ const apktool3Fields = new Map<string, keyof ApktoolMetadata>([
  * records before a YAML parser can discard hashes, consume quotes, or
  * reinterpret an empty string or literal `null`.
  */
-const parseLineMetadata = (
-  source: string,
-  hasResourcesInfo: boolean,
-): ApktoolMetadata => {
+const parseApktool3Metadata = (source: string): ApktoolMetadata => {
   const values = new Map<keyof ApktoolMetadata, string>();
   const sections = new Set<string>();
   let section: string | undefined;
@@ -104,12 +90,7 @@ const parseLineMetadata = (
         sections.add(section);
         continue;
       }
-      if (
-        section !== "versionInfo" &&
-        section !== "sdkInfo" &&
-        !(hasResourcesInfo && section === "resourcesInfo")
-      )
-        continue;
+      if (section !== "versionInfo" && section !== "sdkInfo") continue;
       if (line.slice(separator + 1).trim() !== "" || sections.has(section))
         throw new TypeError(`apktool.yml has an invalid ${section} mapping`);
       sections.add(section);
@@ -119,7 +100,6 @@ const parseLineMetadata = (
     if (record === null) continue;
     const path = `${section ?? ""}.${record[1] ?? ""}`;
     const field = apktool3Fields.get(path);
-    if (field === "packageName" && !hasResourcesInfo) continue;
     if (field === undefined) continue;
     if (values.has(field))
       throw new TypeError(`apktool.yml has a duplicate ${path} field`);
@@ -127,7 +107,6 @@ const parseLineMetadata = (
     values.set(field, field === "versionCode" ? value : apktool3String(value));
   }
   return {
-    packageName: values.get("packageName") || null,
     versionName: values.get("versionName") ?? null,
     versionCode: values.get("versionCode") ?? null,
     minSdkVersion: values.get("minSdkVersion") ?? null,
@@ -158,26 +137,37 @@ const apktool3String = (source: string): string => {
 };
 
 /** Read the package attribute from the decoded Android manifest root. */
-export const parseManifestPackage = (
-  manifest: string,
-  packageNameWhenAbsent: string | null = null,
-): string | null => {
-  const parsed = parseDecodedAndroidManifest(manifest, "allow");
-  if (parsed.ok)
-    return parsed.value.hasPackageAttribute
-      ? parsed.value.packageName
-      : packageNameWhenAbsent;
-  if (parsed.error.kind === "unexpected-root")
+export const parseManifestPackage = (manifest: string): string | null => {
+  const parsed = parseXmlDocument(manifest, {
+    doctype: "allow",
+    lineEndings: "preserve",
+  });
+  if (!parsed.ok)
+    throw new TypeError(
+      `AndroidManifest.xml is not well-formed XML: ${parsed.error.message}`,
+      { cause: parsed.error },
+    );
+  const root = parsed.value.documentElement;
+  if (root === null || root.nodeName !== "manifest")
     throw new TypeError("AndroidManifest.xml root must be <manifest>");
-  throw new TypeError(
-    `AndroidManifest.xml is not well-formed XML: ${parsed.error.message}`,
-    { cause: parsed.error },
-  );
+  return root.getAttribute("package") || null;
 };
 
 export interface DecodedStringEntry {
   readonly name: string;
   readonly value: string;
+}
+
+/** A whole-document failure does not establish an omitted-entry count. */
+export class ApktoolStringsDocumentError extends Error {
+  readonly _tag = "ApktoolStringsDocumentError";
+  constructor(
+    readonly reason: "malformed" | "wrong_root",
+    message: string,
+    options?: ErrorOptions,
+  ) {
+    super(message, options);
+  }
 }
 
 /**
@@ -193,21 +183,24 @@ export const parseDecodedStrings = (
     readonly entries: readonly DecodedStringEntry[];
     readonly unparsedCount: number;
   },
-  // A whole-document failure does not establish an omitted-entry count.
-  XmlParseFailure
+  ApktoolStringsDocumentError
 > => {
   const parsed = parseXmlDocument(stringsXml, {
     doctype: "allow",
     lineEndings: "preserve",
   });
-  if (!parsed.ok) return err(parsed.error);
-  const root = parsed.value.documentElement;
-  if (!isUnqualifiedXmlElement(root) || root.localName !== "resources")
+  if (!parsed.ok)
     return err(
-      malformedInput(
-        "android-string-resources",
+      new ApktoolStringsDocumentError("malformed", parsed.error.message, {
+        cause: parsed.error,
+      }),
+    );
+  const root = parsed.value.documentElement;
+  if (root === null || root.nodeName !== "resources")
+    return err(
+      new ApktoolStringsDocumentError(
+        "wrong_root",
         "String resource document root must be <resources>",
-        { field: "documentElement" },
       ),
     );
 
@@ -215,14 +208,15 @@ export const parseDecodedStrings = (
   let unparsedCount = 0;
   const offsets = sourceLineOffsets(stringsXml);
   for (const child of childNodes(root)) {
-    if (!isUnqualifiedXmlElement(child) || child.localName !== "string")
-      continue;
-    const name = child.getAttributeNS(null, "name");
+    if (child.nodeType !== 1) continue;
+    const element = child as Element;
+    if (element.nodeName !== "string") continue;
+    const name = element.getAttribute("name");
     if (name === null || name.length === 0) {
       unparsedCount += 1;
       continue;
     }
-    const content = childNodes(child);
+    const content = childNodes(element);
     if (content.some((node) => node.nodeType !== 3 && node.nodeType !== 8)) {
       unparsedCount += 1;
       continue;
@@ -249,14 +243,6 @@ export const parseDecodedStrings = (
     entries.push({ name, value: value.join("") });
   }
   return ok({ entries, unparsedCount });
-};
-
-const yamlPackageName = (
-  document: YamlDocument,
-  key: "cur_package" | "orig_package",
-): string | null => {
-  const value = document.getIn(["packageInfo", key]);
-  return typeof value === "string" && value !== "" ? value : null;
 };
 
 const yamlScalar = (

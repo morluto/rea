@@ -5,6 +5,7 @@ import {
   dosMz,
   nonPeWindowsMz,
 } from "../../../src/domain/binaryTarget.fixture.js";
+import { connectLocalToolsMcp } from "../../fixtures/localToolsMcp.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
@@ -28,7 +29,10 @@ cliTest.for(cases)(
               ? format
               : "NE",
           );
-    const malformed = format === "truncated PE" || format === "truncated MZ";
+    const malformed =
+      format === "unknown" ||
+      format === "truncated PE" ||
+      format === "truncated MZ";
     if (format === "truncated MZ") bytes = Buffer.from("MZ");
     if (format === "unknown") bytes.write("ZZ", 128, "ascii");
     if (format === "truncated PE") {
@@ -39,9 +43,7 @@ cliTest.for(cases)(
     if (format === "LE") bytes = bytes.subarray(0, 130);
     await writeFile(path, bytes);
     const mcp =
-      surface === "stdio MCP"
-        ? { call: await cli.sharedMcpCall!() }
-        : undefined;
+      surface === "stdio MCP" ? await connectLocalToolsMcp() : undefined;
     for (const operation of ["resources", "certificates"] as const) {
       let error: unknown;
       if (surface === "CLI") {
@@ -56,18 +58,14 @@ cliTest.for(cases)(
         error = parseMcpToolError(response).error;
       }
       expect(error).toMatchObject({
-        // Malformed bytes and unsupported layouts are both target refusals.
-        code: "unsupported_target",
-        category: "unsupported_target",
+        code: malformed ? "invalid_request" : "unsupported_target",
+        category: malformed ? "invalid_input" : "unsupported_target",
         retryable: false,
         details: { operation: `inspect_pe_${operation}` },
       });
       if (malformed) {
         expect(error).toMatchObject({
-          details: {
-            path,
-            failure_kind: expect.stringMatching(/^(?:malformed|truncated)$/u),
-          },
+          details: { issues: [{ path: ["path"], reason: "invalid_format" }] },
         });
       } else {
         expect(error).toMatchObject({ details: { path } });

@@ -12,10 +12,6 @@ import {
   scenarioProfiles,
 } from "./browser-scenario-verifier.mjs";
 import { withVerifierCleanup } from "./verifier-cleanup.mjs";
-import {
-  completeEvidenceClient,
-  completeEvidenceToolArguments,
-} from "./complete-evidence.mjs";
 
 const secretVariable = "REA_BROWSER_FINGERPRINT_VERIFIER_SECRET";
 const secret = "rea-storage-fingerprint-private";
@@ -32,9 +28,6 @@ const scenarioFor = (executable, origin, value) => {
   return {
     browser: { mode: "launch", executable_path: executable },
     start_url: { url: `${origin}/scenario-environment` },
-    // The literal cookie seeds are fingerprint fixtures, not credentials; a
-    // literal cookie seed is otherwise redacted like a declared secret.
-    retain_literal_credentials: true,
     actions: [
       { step_id: "settle", action: "wait_for_timeout", duration_ms: 1 },
     ],
@@ -147,12 +140,10 @@ export async function verifyScenarioStorageFingerprints(executable, origin) {
     env: process.env,
     stderr: "pipe",
   });
-  const client = completeEvidenceClient(
-    new Client({
-      name: "browser-storage-fingerprints-e2e",
-      version: "1",
-    }),
-  );
+  const client = new Client({
+    name: "browser-storage-fingerprints-e2e",
+    version: "1",
+  });
   return withVerifierCleanup(async () => {
     const cli = await verifyValues(
       (value) => runScenarioCli(scenarioFor(executable, origin, value)),
@@ -175,10 +166,7 @@ export async function verifyScenarioStorageFingerprints(executable, origin) {
         parseEvidence(
           await call(
             "capture_browser_scenario",
-            await completeEvidenceToolArguments(
-              "capture_browser_scenario",
-              scenarioFor(executable, origin, value),
-            ),
+            scenarioFor(executable, origin, value),
           ),
         ),
       async (before, after) =>

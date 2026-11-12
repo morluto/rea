@@ -1,14 +1,12 @@
-import { noProviderEffects } from "../../fixtures/analysisExecution.js";
-import { createCommandCli } from "../../support/cli/commandCli.js";
-import { unknownTarget } from "../../../src/domain/targetIdentity.js";
 import { readFile, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { Cli } from "incur";
 import pino from "pino";
 import { expect, it } from "vitest";
 import {
   createAnalysisExecution,
   type AnalysisProvider,
-} from "../../../src/ports/AnalysisProvider.js";
+} from "../../../src/application/AnalysisProvider.js";
 import { runDirectAnalysis } from "../../../src/application/DirectAnalysis.js";
 import type { DirectAnalysisDependencies } from "../../../src/application/DirectAnalysisDependencies.js";
 import { registerCoreBinaryCommands } from "../../../src/cli/coreBinaryCommands.js";
@@ -21,10 +19,18 @@ import { createTestBinarySession } from "../../fixtures/binarySession.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
 const identity = { id: "fixture", name: "Fixture", version: "1" } as const;
-const effects = noProviderEffects();
+const effects = {
+  mutatesArtifact: false,
+  launchesProcess: false,
+  mayShowUi: false,
+  mayAccessNetwork: false,
+  mayWriteFilesystem: false,
+  changesPermissions: false,
+  requiresRoot: false,
+};
 
 const verifyReplay = async (
-  cli: ReturnType<typeof createCommandCli>,
+  cli: ReturnType<typeof Cli.create>,
   path: string,
   snapshot: string,
   root: string,
@@ -81,7 +87,7 @@ it.each([
     const snapshot = join(root, "snapshot.json");
     let allowProvider = true;
     await writeFile(path, "synthetic analysis database");
-    const history = createEvidence(unknownTarget("not-observed"), identity, {
+    const history = createEvidence(undefined, identity, {
       operation: "health",
       parameters: { facet: "historical-project-analysis-reports" },
       result: { origin: "caller-project" },
@@ -148,7 +154,7 @@ it.each([
       createNativeBinarySession: createSession,
       createManagedBinarySession: createSession,
     };
-    const cli = createCommandCli();
+    const cli = Cli.create("rea-native-trace-cli-source", { sync: false });
     registerCoreBinaryCommands(
       cli,
       pino({ enabled: false }),

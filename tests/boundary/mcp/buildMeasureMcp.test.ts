@@ -11,8 +11,7 @@ import {
   renderTaskVerifier,
   taskVerifierArtifact,
 } from "../../../src/domain/desktop/appTaskPython.js";
-import { connectBuildServer } from "../../fixtures/buildComputerMcp.js";
-import { callOk } from "../../support/mcp/toolResult.js";
+import { callOk, connectBuildServer } from "../../fixtures/buildComputerMcp.js";
 import { fakeAgentEnvSolves } from "../../fixtures/fakeAgentEnvSolves.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";

@@ -3,12 +3,7 @@ import { fileURLToPath } from "node:url";
 
 import { z } from "zod";
 
-import { withParsedStdout, type CliResult } from "./cliResult.js";
 import { waitForExit } from "../process/processFixture.js";
-import {
-  completeEvidenceCliArguments,
-  type TestDelivery,
-} from "../completeEvidenceByDefault.js";
 import {
   createCliSessionFrameReader,
   encodeCliSessionFrame,
@@ -39,13 +34,20 @@ export interface CliCommandRequest {
   readonly arguments: readonly string[];
   readonly cwd: string;
   readonly environment: Readonly<Record<string, string>>;
-  /** The harness requests complete Evidence unless this is `"budgeted"`. */
-  readonly delivery?: TestDelivery;
+}
+
+/** Captured result from one shared CLI command. */
+export interface CliCommandResult {
+  readonly exitCode: number | null;
+  readonly signal: NodeJS.Signals | null;
+  readonly stdout: string;
+  readonly stderr: string;
+  readonly json: unknown | undefined;
 }
 
 /** File-scoped compiled CLI process. */
 export interface CliCommandSession {
-  run(request: CliCommandRequest): Promise<CliResult>;
+  run(request: CliCommandRequest): Promise<CliCommandResult>;
   /** PID of the live process, when one is running. */
   processId(): number | undefined;
   close(): Promise<void>;
@@ -68,7 +70,7 @@ interface CliCommandSessionDependencies {
 
 interface PendingCommand {
   readonly id: number;
-  readonly resolve: (result: CliResult) => void;
+  readonly resolve: (result: CliCommandResult) => void;
   readonly reject: (error: unknown) => void;
   readonly timer: ReturnType<typeof setTimeout> | undefined;
 }
@@ -99,6 +101,16 @@ const envKey = (environment: Readonly<Record<string, string>>): string =>
       .map((key) => [key, environment[key]]),
   );
 
+const parseCliStdout = (stdout: string): unknown | undefined => {
+  const document = stdout.trim();
+  if (document.length === 0) return undefined;
+  try {
+    return JSON.parse(document) as unknown;
+  } catch {
+    return undefined;
+  }
+};
+
 const signalChild = (
   child: ChildProcessWithoutNullStreams,
   signal: NodeJS.Signals,
@@ -112,16 +124,12 @@ const signalChild = (
   }
 };
 
-/**
- * Stop an owned test child process via EOF, SIGTERM, and SIGKILL, throwing
- * when the process still has not exited so the caller retains ownership.
- */
-export const stopOwnedChildProcess = async (
+const stopChild = async (
   child: ChildProcessWithoutNullStreams,
   graceMs: number,
-  label = "shared CLI process",
 ): Promise<void> => {
   if (child.exitCode !== null || child.signalCode !== null) return;
+  // EOF lets the worker await closeCliResources before exiting.
   if (!child.stdin.writableEnded) child.stdin.end();
   if (await waitForExit(child, graceMs)) return;
   signalChild(child, "SIGTERM");
@@ -129,21 +137,18 @@ export const stopOwnedChildProcess = async (
   if (child.exitCode !== null || child.signalCode !== null) return;
   signalChild(child, "SIGKILL");
   if (await waitForExit(child, graceMs)) return;
-  throw new Error(`${label} ${String(child.pid)} did not exit after SIGKILL`);
+  throw new Error(
+    `shared CLI process ${String(child.pid)} did not exit after SIGKILL`,
+  );
 };
 
-const stopChild = (
-  child: ChildProcessWithoutNullStreams,
-  graceMs: number,
-): Promise<void> => stopOwnedChildProcess(child, graceMs, "shared CLI process");
-
-const commandResult = (message: SessionResponse): CliResult =>
-  withParsedStdout({
-    exitCode: message.exitCode ?? null,
-    signal: null,
-    stdout: message.stdout ?? "",
-    stderr: message.stderr ?? "",
-  });
+const commandResult = (message: SessionResponse): CliCommandResult => ({
+  exitCode: message.exitCode ?? null,
+  signal: null,
+  stdout: message.stdout ?? "",
+  stderr: message.stderr ?? "",
+  json: parseCliStdout(message.stdout ?? ""),
+});
 
 const writeChild = (
   child: ChildProcessWithoutNullStreams,
@@ -207,20 +212,8 @@ class SharedCliProcess implements CliCommandSession {
     );
   }
 
-  run(request: CliCommandRequest): Promise<CliResult> {
-    const result = this.#queue.then(async () => {
-      const selected =
-        request.delivery === "budgeted"
-          ? request
-          : {
-              ...request,
-              arguments: await completeEvidenceCliArguments(
-                request.arguments,
-                request.cwd,
-              ),
-            };
-      return this.#invoke(selected);
-    });
+  run(request: CliCommandRequest): Promise<CliCommandResult> {
+    const result = this.#queue.then(() => this.#invoke(request));
     this.#queue = result.then(
       () => undefined,
       () => undefined,
@@ -262,7 +255,7 @@ class SharedCliProcess implements CliCommandSession {
     if (pendingStart !== undefined) await pendingStart.catch(() => undefined);
   }
 
-  async #invoke(request: CliCommandRequest): Promise<CliResult> {
+  async #invoke(request: CliCommandRequest): Promise<CliCommandResult> {
     if (this.#closed) throw closedError();
     await this.#finishRetirement();
     const current = this.#child;
@@ -274,7 +267,7 @@ class SharedCliProcess implements CliCommandSession {
       await this.#finishRetirement();
     }
     if (this.#closed) throw closedError();
-    let result: CliResult;
+    let result: CliCommandResult;
     try {
       if (this.#child === undefined) await this.#start(request.environment);
       result = await this.#run(request);
@@ -298,12 +291,12 @@ class SharedCliProcess implements CliCommandSession {
     return result;
   }
 
-  async #run(request: CliCommandRequest): Promise<CliResult> {
+  async #run(request: CliCommandRequest): Promise<CliCommandResult> {
     const owner = this.#child;
     if (this.#closed || owner === undefined) throw closedError();
     const id = this.#nextId;
     this.#nextId += 1;
-    const result = new Promise<CliResult>((resolve, reject) => {
+    const result = new Promise<CliCommandResult>((resolve, reject) => {
       const timer =
         this.#requestTimeoutMs === undefined
           ? undefined
@@ -410,13 +403,6 @@ class SharedCliProcess implements CliCommandSession {
     started.stdout.on("data", (chunk: Buffer) => {
       try {
         reader(chunk);
-      } catch (error) {
-        this.#failTransport(started, error);
-      }
-    });
-    started.stdout.once("end", () => {
-      try {
-        reader.finish();
       } catch (error) {
         this.#failTransport(started, error);
       }

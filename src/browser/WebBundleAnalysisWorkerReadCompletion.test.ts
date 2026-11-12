@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { access } from "node:fs/promises";
 import { expect, it, vi } from "vitest";
 
@@ -75,7 +76,8 @@ vi.mock("node:fs/promises", async (importOriginal) => {
   };
 });
 
-import { webBundleWorkerScript as makeScript } from "../../tests/fixtures/webBundleAnalysis.js";
+import { createWebTextArtifact } from "../domain/webContentArtifact.js";
+import type { IncludedScript } from "../domain/webBundleAnalyzerState.js";
 import {
   AnalysisOutputError,
   AnalysisCancelledError,
@@ -89,7 +91,26 @@ import {
 import { OwnedWorkerRuntime } from "../process/OwnedWorkerRuntime.js";
 import { WebBundleAnalysisWorker } from "./WebBundleAnalysisWorker.js";
 import { WEB_BUNDLE_WORKER_LIMITS } from "./WebBundleAnalysisWorkerProtocol.js";
-import { expectRemoved } from "../../tests/support/expectRemoved.js";
+
+const makeScript = (text: string): IncludedScript => ({
+  script_key: `scr_${createHash("sha256").update(text).digest("hex")}`,
+  frame_id: "frame-1",
+  url: "https://app.example.test/app.js",
+  origin: "https://app.example.test",
+  cdp_hash: null,
+  length: Buffer.byteLength(text),
+  is_module: false,
+  language: "JavaScript",
+  source_map_url: null,
+  resource_reconciliation: {
+    status: "unmatched",
+    reason: "no_exact_sanitized_url",
+  },
+  source: {
+    included: true,
+    artifact: createWebTextArtifact(text, "application/javascript"),
+  },
+});
 
 const ownedSourceLauncher = (
   failCleanupOnce = false,
@@ -178,7 +199,7 @@ it("retains completed facts and resolves a result-file lease through another cle
     expect(result.error.error.cleanupIncomplete).toBe(false);
     expect(closeFailure.resultCloseAttempts).toBeGreaterThanOrEqual(2);
     expect(closeFailure.rootRemovedBeforeResultClose).toBe(false);
-    await expectRemoved(closeFailure.root);
+    await expect(access(closeFailure.root ?? "")).rejects.toThrow();
   } finally {
     await worker.close().catch(() => undefined);
     await OwnedWorkerRuntime.retryPending().catch(() => undefined);

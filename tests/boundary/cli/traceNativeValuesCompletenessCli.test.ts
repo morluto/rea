@@ -1,7 +1,6 @@
-import { noProviderEffects } from "../../fixtures/analysisExecution.js";
-import { createCommandCli } from "../../support/cli/commandCli.js";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { Cli } from "incur";
 import pino from "pino";
 import { expect, it } from "vitest";
 import { z } from "zod";
@@ -11,11 +10,11 @@ import {
   type AnalysisClient,
   type AnalysisOperationPort,
   type AnalysisProvider,
-} from "../../../src/ports/AnalysisProvider.js";
+} from "../../../src/application/AnalysisProvider.js";
 import { runDirectAnalysis } from "../../../src/application/DirectAnalysis.js";
 import type { DirectAnalysisDependencies } from "../../../src/application/DirectAnalysisDependencies.js";
+import { CLEANUP_STOPPED_VALUE_TRACE } from "../../../src/application/native/NativeValueTrace.js";
 import {
-  EXPECTED_CLEANUP_STOPPED_TRACE,
   failingValueTraceReads,
   valueTraceDiamond,
   valueTraceProvider,
@@ -33,7 +32,15 @@ import { err, ok } from "../../../src/domain/result.js";
 import { createTestBinarySession } from "../../fixtures/binarySession.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
-const effects = noProviderEffects();
+const effects = {
+  mutatesArtifact: false,
+  launchesProcess: false,
+  mayShowUi: false,
+  mayAccessNetwork: false,
+  mayWriteFilesystem: false,
+  changesPermissions: false,
+  requiresRoot: false,
+};
 
 /** One-shot CLI analysis over a simulated value-trace provider; returns parsed stdout. */
 const serveTraceCli = async (
@@ -78,7 +85,7 @@ const serveTraceCli = async (
     createNativeBinarySession: createSession,
     createManagedBinarySession: createSession,
   };
-  const cli = createCommandCli();
+  const cli = Cli.create("rea-value-trace-cli-test", { sync: false });
   registerCoreNativeCommands(
     cli,
     pino({ enabled: false }),
@@ -247,7 +254,7 @@ it.each([
     expect(admitted.unknowns).toContainEqual({
       procedure: "0x2000",
       address: null,
-      reason: EXPECTED_CLEANUP_STOPPED_TRACE,
+      reason: CLEANUP_STOPPED_VALUE_TRACE,
     });
   },
 );

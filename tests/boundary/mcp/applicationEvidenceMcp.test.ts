@@ -1,6 +1,3 @@
-import { fileIdentity } from "../../fixtures/evidenceSubject.js";
-import { unknownTarget } from "../../../src/domain/targetIdentity.js";
-import { canonicalOutputSchema } from "../../fixtures/canonicalOutputSchema.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import type { Client } from "@modelcontextprotocol/client";
 import { describe, expect, it } from "vitest";
@@ -37,8 +34,7 @@ async function runUnicodeSourceMapComparison(
 ): Promise<void> {
   const baseApplication = SOURCE_TO_BUNDLE_COMPARISON_EXAMPLE.application;
   const subject = baseApplication.subject;
-  if (subject.identity.kind !== "file")
-    throw new Error("Application Evidence has no subject");
+  if (subject === null) throw new Error("Application Evidence has no subject");
   const baseResult = javascriptApplicationAnalysisResultSchema.parse(
     baseApplication.normalized_result,
   );
@@ -84,8 +80,8 @@ async function runUnicodeSourceMapComparison(
   const unicodeApplication = createEvidence(
     {
       path: baseResult.input_path,
-      sha256: fileIdentity(subject).sha256,
-      format: fileIdentity(subject).format,
+      sha256: subject.digest.sha256,
+      format: subject.format,
     },
     baseApplication.provider,
     {
@@ -145,21 +141,14 @@ async function runUnicodeSourceMapComparison(
   const advertised = (await harness.client.listTools()).tools.find(
     ({ name }) => name === "compare_source_to_bundle",
   );
-  if (advertised === undefined)
+  if (advertised?.outputSchema === undefined)
     throw new Error("Comparison tool output schema is missing");
   const ajv = new Ajv2020({ strict: false, validateFormats: false });
-  const outputSchema = canonicalOutputSchema(advertised.name) as AnySchema;
+  const outputSchema = advertised.outputSchema as AnySchema;
   expect(ajv.validateSchema(outputSchema)).toBe(true);
   const validateOutput = ajv.compile(outputSchema);
   expect(validateOutput(reply.structuredContent)).toBe(true);
 }
-
-/** A project-ignored exclusion without the pattern that admission requires. */
-const exclusionWithoutPattern = {
-  path: "vendor/removed.ts",
-  entry_kind: "file",
-  reason: "project-ignored",
-} as const;
 
 async function runInlineWorkflowScenarios(
   harness: ApplicationMcpHarness,
@@ -257,7 +246,13 @@ async function runInlineWorkflowScenarios(
     ...SOURCE_TO_BUNDLE_COMPARISON_EXAMPLE.reference,
     root_sha256: undefined,
     inventory_state: "partial",
-    exclusions: [{ ...exclusionWithoutPattern, pattern: "vendor/" }],
+    exclusions: [
+      {
+        path: "vendor/removed.ts",
+        reason: "project-ignored",
+        pattern: "vendor/",
+      },
+    ],
   });
   const argumentsWithExclusion = {
     ...SOURCE_TO_BUNDLE_COMPARISON_EXAMPLE,
@@ -275,7 +270,7 @@ async function runInlineWorkflowScenarios(
     ...argumentsWithExclusion,
     reference: {
       ...referenceWithExclusion,
-      exclusions: [exclusionWithoutPattern],
+      exclusions: [{ path: "vendor/removed.ts", reason: "project-ignored" }],
     },
   };
   expect(
@@ -312,12 +307,12 @@ async function assertRejectedEvidenceReferences(
   session: BinarySession,
 ): Promise<void> {
   const wrongOperation = createEvidence(
-    unknownTarget("not-observed"),
+    undefined,
     { id: "fixture", name: "Fixture", version: "1" },
     { operation: "inventory_artifact", parameters: {}, result: {} },
   );
   const wrongPredicate = createEvidence(
-    unknownTarget("not-observed"),
+    undefined,
     { id: "fixture", name: "Fixture", version: "1" },
     {
       predicateType: "fixture.application/v1",
@@ -348,7 +343,19 @@ async function assertRejectedEvidenceReferences(
   }
 }
 
-async function assertRejectedSpoofedEvidence(client: Client): Promise<void> {
+async function assertRejectedInlineEvidence(client: Client): Promise<void> {
+  const duplicateNative = await client.callTool({
+    name: "trace_application_feature",
+    arguments: {
+      ...JAVASCRIPT_FEATURE_TRACE_EXAMPLE,
+      native_observations: [
+        JAVASCRIPT_FEATURE_TRACE_EXAMPLE.application,
+        JAVASCRIPT_FEATURE_TRACE_EXAMPLE.application,
+      ],
+    },
+  });
+  expect(duplicateNative.isError).toBe(true);
+
   const spoofed = await client.callTool({
     name: "trace_application_feature",
     arguments: {
@@ -368,7 +375,7 @@ describe("application workflow MCP parity", () => {
     try {
       await runInlineWorkflowScenarios(harness);
       await assertRejectedEvidenceReferences(harness.client, harness.session);
-      await assertRejectedSpoofedEvidence(harness.client);
+      await assertRejectedInlineEvidence(harness.client);
     } finally {
       await harness.close();
     }

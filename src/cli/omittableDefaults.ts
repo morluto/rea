@@ -1,23 +1,23 @@
-import { z } from "zod";
+import { z } from "incur";
 
 import type { CliInstance } from "./types.js";
-import { cliCommands } from "./commandRegistry.js";
+import { visitRegisteredCommands } from "./visitRegisteredCommands.js";
 
 type CommandInputs = Partial<Record<(typeof INPUT_GROUPS)[number], unknown>>;
 
-const INPUT_GROUPS = ["args", "options"] as const;
+const INPUT_GROUPS = ["args", "env", "options"] as const;
 
 /**
  * Advertise parser-filled defaults as omittable CLI inputs.
  *
- * The CLI derives `--schema`, the `--llms` manifests, and help synopses from
+ * Incur derives `--schema`, the `--llms` manifests, and help synopses from
  * Zod's output view, where a defaulted field always has a value and is
  * therefore listed as required. Callers may omit such a field, so each one is
  * wrapped as optional while its default, constraints, metadata, and parsed
  * value stay unchanged.
  */
 export const presentOmittableDefaults = (cli: CliInstance): void => {
-  for (const { definition } of cliCommands(cli)) presentInputs(definition);
+  visitRegisteredCommands(cli, (command) => presentInputs(command));
 };
 
 const presentInputs = (command: CommandInputs): void => {
@@ -42,11 +42,10 @@ const withOmittableDefaults = (schema: z.ZodObject): z.ZodObject => {
   return metadata === undefined ? result : result.meta(metadata);
 };
 
-/** Check input omission without allocating an object wrapper per required field. */
+/** Let the object parser decide omission; Incur advertises required outputs. */
 const fillsOmission = (field: z.ZodType): boolean =>
   field._zod.optout === undefined &&
-  field._zod.optin !== undefined &&
-  field.safeParse(undefined).success;
+  z.object({ value: field }).safeParse({}).success;
 
 const optionalWithMetadata = (field: z.ZodType): z.ZodType => {
   const metadata = field.meta();

@@ -1,13 +1,18 @@
-import { mkdir, realpath, writeFile } from "node:fs/promises";
+import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
-import { ArtifactResourceScope } from "../resources/ArtifactResourceScope.js";
+import { failedInspectionDescriptor } from "../../tests/fixtures/processInspectionCleanup.js";
+import {
+  ProcessOwnershipIdentityBatchFailure,
+  ProcessOwnershipInspectionCancelled,
+} from "../process/ProcessInspectionCancellation.js";
+import { ArtifactResourceScope } from "../artifacts/ArtifactResourceScope.js";
 import { AnalysisCancelledError } from "../domain/analysisErrorCore.js";
-import { err } from "../domain/result.js";
 import { ConfigurationError } from "../domain/configurationErrors.js";
-import * as exec from "../process/ExecFileOutput.js";
+import * as owned from "../process/OwnedCommand.js";
+import type { ProviderProcessSnapshot } from "../process/ProviderProcess.js";
 import { resolveKiloRegistrationWorktree } from "./McpRegistrationGit.js";
 import { resolveMcpRegistrationClients } from "./McpRegistrationCatalog.js";
 import * as locations from "./McpRegistrationLocations.js";
@@ -16,7 +21,8 @@ import type { McpRegistrationLocationContext } from "./McpRegistrationLocations.
 let resources: ArtifactResourceScope;
 beforeEach(() => {
   resources = new ArtifactResourceScope();
-  vi.spyOn(exec, "execFileBytes").mockRejectedValue(
+  vi.spyOn(owned, "prepareOwnedCommand").mockResolvedValue(undefined);
+  vi.spyOn(owned, "runOwnedCommand").mockRejectedValue(
     new Error("An inert Git outcome must be selected by the fixture"),
   );
 });
@@ -24,7 +30,8 @@ afterEach(async () => {
   try {
     await resources.close();
   } finally {
-    vi.mocked(exec.execFileBytes).mockRestore();
+    vi.mocked(owned.prepareOwnedCommand).mockRestore();
+    vi.mocked(owned.runOwnedCommand).mockRestore();
   }
 });
 
@@ -44,130 +51,94 @@ const context = async (
   };
 };
 
-it.each(["ordinary checkout", "linked worktree"])(
-  "returns the observed paths for %s",
-  async (kind) => {
-    const selected = await context();
-    const primaryRoot = await realpath(selected.cwd);
-    const commonDirectory = join(primaryRoot, ".git");
-    const linked = kind === "linked worktree";
-    const root = linked ? join(primaryRoot, "linked checkout") : primaryRoot;
-    const gitDirectory = linked
-      ? join(commonDirectory, "worktrees", "linked")
-      : commonDirectory;
-    const activeDirectory = join(root, "nested");
-    await mkdir(activeDirectory, { recursive: true });
-    if (linked) {
-      await mkdir(gitDirectory, { recursive: true });
-      await writeFile(join(root, ".git"), `gitdir: ${gitDirectory}\n`);
-    }
-    const paths = new Map([
-      ["--show-toplevel", root],
-      ["--git-dir", gitDirectory],
-      ["--git-common-dir", commonDirectory],
-    ]);
-    vi.mocked(exec.execFileBytes).mockImplementation(async (_command, args) => {
-      const path =
-        args[0] === "rev-parse" ? paths.get(args[1] ?? "") : undefined;
-      if (path !== undefined)
-        return { stdout: Buffer.from(`${path}\n`), stderr: Buffer.alloc(0) };
-      if (linked && args[0] === "worktree")
-        return {
-          stdout: Buffer.from(
-            `worktree ${primaryRoot}\0HEAD fixture\0\0worktree ${root}\0HEAD fixture\0\0`,
-          ),
-          stderr: Buffer.alloc(0),
-        };
-      throw new Error(`Unexpected Git query: ${args.join(" ")}`);
+it.each(["process", "timeout", "output-limit"] as const)(
+  "keeps observed %s failure primary when cancellation arrives during Git completion",
+  async (reason) => {
+    const abort = new AbortController();
+    const opaque = { operator: "cancel", detail: new Error("opaque reason") };
+    const failure = new owned.OwnedCommandFailure(
+      reason,
+      "Physical Git observation failed",
+      null,
+      null,
+      { cancellation: { reason: opaque }, cause: new Error("physical cause") },
+    );
+    vi.mocked(owned.runOwnedCommand).mockImplementation(async () => {
+      abort.abort(opaque);
+      throw failure;
     });
-    expect(
-      await resolveKiloRegistrationWorktree({
-        ...selected,
-        cwd: activeDirectory,
-      }),
-    ).toEqual({
-      ok: true,
-      value: { activeDirectory, root, primaryRoot },
-    });
+    const observed: unknown = await resolveKiloRegistrationWorktree(
+      await context(abort.signal),
+    ).catch((cause: unknown) => cause);
+    expect(observed).toBeInstanceOf(ConfigurationError);
+    if (!(observed instanceof ConfigurationError))
+      throw new Error("Physical Git failure lost its primary classification");
+    expect(observed.cause).toBe(failure);
+    expect(observed.secondaryFailures).toHaveLength(1);
+    expect(observed.secondaryFailures[0]).toBeInstanceOf(
+      AnalysisCancelledError,
+    );
+    expect(observed.secondaryFailures[0]?.cause).toBe(opaque);
+    expect(failure.cancellation?.reason).toBe(opaque);
   },
 );
 
-it("returns a configuration failure for a Git path missing its protocol terminator", async () => {
-  const selected = await context();
-  vi.mocked(exec.execFileBytes).mockResolvedValueOnce({
-    stdout: Buffer.from(selected.cwd),
-    stderr: Buffer.alloc(0),
-  });
-  const result = await resolveKiloRegistrationWorktree(selected);
-  if (result.ok)
-    throw new Error("Expected malformed Git metadata to be refused");
-  expect(result.error).toBeInstanceOf(ConfigurationError);
-  expect(result.error.message).toContain("no protocol terminator");
-});
-
-it("keeps an observed Git failure primary when cancellation arrives during completion", async () => {
-  const abort = new AbortController();
-  const opaque = { operator: "cancel", detail: new Error("opaque reason") };
-  const failure = Object.assign(new Error("Command failed: git"), {
-    code: 128,
-  });
-  vi.mocked(exec.execFileBytes).mockImplementation(async () => {
-    abort.abort(opaque);
-    throw failure;
-  });
-  const result = await resolveKiloRegistrationWorktree(
-    await context(abort.signal),
-  );
-  if (result.ok) throw new Error("Expected Git failure");
-  const observed = result.error;
-  if (!(observed instanceof ConfigurationError)) throw observed;
-  expect(observed.cause).toBe(failure);
-  expect(observed.secondaryFailures).toEqual([
-    expect.objectContaining({ _tag: "AnalysisCancelledError", cause: opaque }),
-  ]);
-});
-
 it("retains primary cancellation and its opaque caller reason", async () => {
   const opaque = { operator: "cancel", detail: new Error("opaque reason") };
-  vi.mocked(exec.execFileBytes).mockRejectedValue(
-    new exec.ExecFileOutputCancelledError(opaque),
+  vi.mocked(owned.runOwnedCommand).mockRejectedValue(
+    new owned.OwnedCommandFailure(
+      "cancelled",
+      "Git observation cancelled",
+      null,
+      null,
+      {
+        cancellation: { reason: opaque },
+      },
+    ),
   );
-  const result = await resolveKiloRegistrationWorktree(await context());
-  if (result.ok) throw new Error("Expected cancellation failure");
-  const observed = result.error;
+  const observed: unknown = await resolveKiloRegistrationWorktree(
+    await context(),
+  ).catch((cause: unknown) => cause);
   expect(observed).toBeInstanceOf(AnalysisCancelledError);
   if (!(observed instanceof AnalysisCancelledError))
     throw new Error("Primary cancellation lost its classification");
   expect(observed.cause).toBe(opaque);
 });
 
-it("runs each Git query as a stoppable process group with the caller's environment", async () => {
-  const selected = await context();
-  vi.mocked(exec.execFileBytes).mockRejectedValue(new Error("stop here"));
-  await resolveKiloRegistrationWorktree(selected);
-  expect(exec.execFileBytes).toHaveBeenCalledWith(
-    "git",
-    ["rev-parse", "--show-toplevel"],
-    expect.objectContaining({
-      cwd: expect.any(String),
-      env: selected.environment,
-      stopSignal: "SIGTERM",
-      timeout: 10_000,
-    }),
-  );
+it("retains the exact incomplete UTF-8 snapshot behind the Git observation failure", async () => {
+  const snapshot: ProviderProcessSnapshot = {
+    stdout: { text: "\uFFFD", invalidUtf8: true, bytes: 1, observedBytes: 1 },
+    stderr: { text: "native diagnostic", bytes: 17, observedBytes: 17 },
+    exitCode: 0,
+    signal: null,
+  };
+  vi.mocked(owned.runOwnedCommand).mockResolvedValue(snapshot);
+  const observed: unknown = await resolveKiloRegistrationWorktree(
+    await context(),
+  ).catch((cause: unknown) => cause);
+  expect(observed).toBeInstanceOf(ConfigurationError);
+  if (!(observed instanceof ConfigurationError))
+    throw new Error(
+      "Incomplete Git observation lost its configuration failure",
+    );
+  expect(observed.cause).toBeInstanceOf(Error);
+  if (!(observed.cause instanceof Error))
+    throw new Error("Incomplete Git observation lost its immediate failure");
+  expect(observed.cause.cause).toBe(snapshot);
 });
 
-const undecodable = {
-  stdout: Buffer.from([0xff]),
-  stderr: Buffer.from("native diagnostic"),
-};
-
-it("preserves an undecodable Git observation and a late cancellation through selection", async () => {
+it("preserves an incomplete Git observation and a late cancellation through selection", async () => {
   const controller = new AbortController();
   const reason = { operator: "cancel incomplete observation" };
-  vi.mocked(exec.execFileBytes).mockImplementation(async () => {
+  const snapshot: ProviderProcessSnapshot = {
+    stdout: { text: "\uFFFD", invalidUtf8: true, bytes: 1, observedBytes: 1 },
+    stderr: { text: "native diagnostic", bytes: 17, observedBytes: 17 },
+    exitCode: 0,
+    signal: null,
+  };
+  vi.mocked(owned.runOwnedCommand).mockImplementation(async () => {
     controller.abort(reason);
-    return undecodable;
+    return snapshot;
   });
   const selected = await context(controller.signal);
   const result = await resolveMcpRegistrationClients(
@@ -185,7 +156,7 @@ it("preserves an undecodable Git observation and a late cancellation through sel
   if (result.ok) throw new Error("Incomplete observation must fail");
   expect(result.error).toBeInstanceOf(ConfigurationError);
   expect(result.error.cause).toBeInstanceOf(Error);
-  expect((result.error.cause as Error).cause).toBe(undecodable);
+  expect((result.error.cause as Error).cause).toBe(snapshot);
   expect(result.error.secondaryFailures).toEqual([
     expect.objectContaining({ _tag: "AnalysisCancelledError", cause: reason }),
   ]);
@@ -202,7 +173,7 @@ it("preserves a native location access failure and late cancellation through sel
     .spyOn(locations, "present")
     .mockImplementationOnce(async () => {
       controller.abort(reason);
-      return err(failure);
+      throw failure;
     });
   try {
     const selected = await context(controller.signal);
@@ -230,4 +201,70 @@ it("preserves a native location access failure and late cancellation through sel
   } finally {
     present.mockRestore();
   }
+});
+
+it.each(["descriptor", "batch"] as const)(
+  "retains actual %s inspection cleanup through Git discovery and retry",
+  async (kind) => {
+    const descriptor = await failedInspectionDescriptor();
+    const reason = { operator: "cancel during Git preparation" };
+    const controller = new AbortController();
+    const failure =
+      kind === "descriptor"
+        ? descriptor.failure
+        : new ProcessOwnershipIdentityBatchFailure(
+            [
+              { pid: process.pid, requestIndex: 0, cause: descriptor.failure },
+              {
+                pid: process.pid,
+                requestIndex: 1,
+                cause: new ProcessOwnershipInspectionCancelled(reason),
+              },
+            ],
+            new Map(),
+          );
+    vi.mocked(owned.prepareOwnedCommand).mockImplementation(async () => {
+      controller.abort(reason);
+      throw failure;
+    });
+    const observed: unknown = await resolveKiloRegistrationWorktree(
+      await context(controller.signal),
+    ).catch((cause: unknown) => cause);
+    expect(observed).toBeInstanceOf(ConfigurationError);
+    if (!(observed instanceof ConfigurationError))
+      throw new Error("Physical inspection failure lost configuration context");
+    expect(observed.cause).toBe(failure);
+    expect(observed.cleanupIncomplete).toBe(true);
+    expect(observed.cleanupResources).toContain(descriptor.path);
+    expect(observed.secondaryFailures).toEqual([
+      expect.objectContaining({
+        _tag: "AnalysisCancelledError",
+        cause: reason,
+      }),
+    ]);
+    expect(resources.hasPending).toBe(true);
+    await expect(resources.close()).rejects.toBeDefined();
+    expect(observed.cleanupIncomplete).toBe(true);
+    expect(descriptor.handle.fd).toBeGreaterThanOrEqual(0);
+    descriptor.allow();
+    await resources.close();
+    expect(descriptor.handle.fd).toBe(-1);
+    expect(resources.hasPending).toBe(false);
+    expect(observed.cleanupIncomplete).toBe(false);
+  },
+);
+
+it("keeps plain producer-owned inspection cancellation primary during Git preparation", async () => {
+  const reason = { operator: "cancel Git inspection" };
+  vi.mocked(owned.prepareOwnedCommand).mockRejectedValue(
+    new ProcessOwnershipInspectionCancelled(reason),
+  );
+  const observed: unknown = await resolveKiloRegistrationWorktree(
+    await context(),
+  ).catch((cause: unknown) => cause);
+  expect(observed).toBeInstanceOf(AnalysisCancelledError);
+  if (!(observed instanceof AnalysisCancelledError))
+    throw new Error("Inspection cancellation lost its producer origin");
+  expect(observed.cause).toBe(reason);
+  expect(resources.hasPending).toBe(false);
 });

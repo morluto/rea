@@ -1,19 +1,13 @@
-import {
-  malformedInput,
-  parseFailureFromCause,
-  unsupportedInput,
-} from "../domain/parseFailure.js";
-import { BinaryReader } from "../domain/binaryContainer.js";
 import type { ManagedMethodImplementationFlags } from "./ManagedMethodDefinitionRows.js";
 import {
   admitManagedProjection,
   type ManagedDecodeBudget,
-} from "../domain/managed/managedDecodeBudget.js";
-import type { ManagedPeLayout } from "../domain/managed/managedPeReader.js";
+} from "./ManagedDecodeBudget.js";
+import type { ManagedPeLayout } from "./ManagedPeReader.js";
 import type {
   ManagedMethodBody,
   ParsedTokenInstruction,
-} from "../domain/managed/managedMemberInspectorCore.js";
+} from "./ManagedMemberInspectorCore.js";
 import {
   decodeInstructions,
   parseExceptionRegions,
@@ -24,18 +18,15 @@ import {
   metadataTokenFact,
   type MetadataTokenFact,
   readMetadataBlob,
-} from "../domain/managed/managedMetadataHeaps.js";
+  sha256Bytes,
+} from "./ManagedMetadataHeaps.js";
 import {
   readLocalSignatureFacts,
   isParsedTokenInstruction,
-} from "../domain/managed/managedMemberInspectorCore.js";
-import {
-  ManagedHeapAmbiguityFailure,
-  ManagedReaderFailure,
-} from "../domain/managed/managedReaderFailure.js";
-import type { ManagedMetadataLayout } from "../domain/managed/managedMetadataLayout.js";
+} from "./ManagedMemberInspectorCore.js";
+import { ManagedReaderFailure } from "./ManagedReaderFailure.js";
+import type { ManagedMetadataLayout } from "./ManagedMetadataLayout.js";
 import type { ManagedParseIssue } from "../domain/managed/managedArtifact.js";
-import { sha256Hex } from "../kernel/sha256Hex.js";
 
 const EMPTY_CATCH_TOKENS: ReadonlyMap<number, MetadataTokenFact> = new Map();
 
@@ -65,16 +56,11 @@ interface MethodBodyHeader {
   readonly localSig: number;
 }
 
-const requireMethodBodyBytes = (available: number, required: number): void => {
-  if (required > available)
-    throw malformedInput(
-      "cil-method-body",
-      "Method body leaves file-backed PE section data",
-    );
-};
-
-const readMethodBodyHeader = (reader: BinaryReader): MethodBodyHeader => {
-  const first = reader.u8(0);
+const readMethodBodyHeader = (
+  bytes: Buffer,
+  offset: number,
+): MethodBodyHeader => {
+  const first = bytes.readUInt8(offset);
   if ((first & 3) === 2)
     return {
       format: "tiny",
@@ -84,23 +70,23 @@ const readMethodBodyHeader = (reader: BinaryReader): MethodBodyHeader => {
       ilSize: first >> 2,
       localSig: 0,
     };
-  if ((first & 3) !== 3)
-    throw unsupportedInput("cil-method-body", "Unsupported method body header");
-  requireMethodBodyBytes(reader.bytes.length, 12);
-  const flagsAndSize = reader.u16(0);
+  if ((first & 3) !== 3) throw new RangeError("Unsupported method body header");
+  if (offset > bytes.length - 12)
+    throw new RangeError("Fat method body header leaves artifact");
+  const flagsAndSize = bytes.readUInt16LE(offset);
   const headerDwords = flagsAndSize >>> 12;
   if (headerDwords < 3)
-    throw malformedInput(
-      "cil-method-body",
-      "Fat method body header is smaller than 12 bytes",
-    );
+    throw new RangeError("Fat method body header is smaller than 12 bytes");
+  const size = headerDwords * 4;
+  if (offset > bytes.length - size)
+    throw new RangeError("Method body header leaves artifact");
   return {
     format: "fat",
-    size: headerDwords * 4,
+    size,
     flags: flagsAndSize & 0x0fff,
-    maxStack: reader.u16(2),
-    ilSize: reader.u32(4),
-    localSig: reader.u32(8),
+    maxStack: bytes.readUInt16LE(offset + 2),
+    ilSize: bytes.readUInt32LE(offset + 4),
+    localSig: bytes.readUInt32LE(offset + 8),
   };
 };
 
@@ -160,13 +146,16 @@ export const methodBody = (
       rva,
       "method.body",
     );
-    const methodBytes = bytes.subarray(offset, offset + methodExtent);
-    const reader = new BinaryReader(methodBytes, true, "cil-method-body");
-    const header = readMethodBodyHeader(reader);
-    const bodySize = header.size + header.ilSize;
-    requireMethodBodyBytes(methodExtent, bodySize);
+    const header = readMethodBodyHeader(bytes, offset);
+    if (
+      header.size > methodExtent ||
+      header.ilSize > methodExtent - header.size
+    )
+      throw new RangeError("Method body leaves file-backed PE section data");
     const ilOffset = offset + header.size;
-    const il = methodBytes.subarray(header.size, bodySize);
+    if (ilOffset > bytes.length - header.ilSize)
+      throw new RangeError("Method IL bytes leave artifact");
+    const il = bytes.subarray(ilOffset, ilOffset + header.ilSize);
     // Bound the actual instruction records before allocating them. One raw
     // byte is only an upper bound on count; wide operands do not create a
     // separate instruction for every byte. Retained output is charged below.
@@ -245,6 +234,7 @@ export const methodBody = (
             bytes,
             context.metadataLayout,
             cursor.readIndex(context.metadataLayout.blobIndexSize),
+            context.metadataLayout.blob?.size ?? 0,
           );
           const signatureFacts = readLocalSignatureFacts(
             context.metadataLayout,
@@ -273,12 +263,8 @@ export const methodBody = (
             throw cause;
           if (!(cause instanceof ManagedReaderFailure)) throw cause;
           localSigIssue = cause.issue.detail;
-          if (cause instanceof ManagedHeapAmbiguityFailure)
-            localSigFailure = "partial";
-          else {
-            localSigFailure = "malformed";
-            issues.push({ ...cause.issue, scope: signatureScope });
-          }
+          localSigFailure = "malformed";
+          issues.push({ ...cause.issue, scope: signatureScope });
         }
       }
     }
@@ -308,8 +294,9 @@ export const methodBody = (
       local_var_sig_token: localSignature?.token ?? null,
       local_var_signature: localVarSignature,
       il_size: header.ilSize,
-      il_sha256: sha256Hex(il),
-      normalized_il_sha256: status === "present" ? sha256Hex(normalized) : null,
+      il_sha256: sha256Bytes(il),
+      normalized_il_sha256:
+        status === "present" ? sha256Bytes(normalized) : null,
       instruction_count: decoded.count,
       decoded_instruction_count: decoded.parsed.length,
       truncated_instructions: decoded.truncated,
@@ -349,7 +336,7 @@ export const methodBody = (
       throw cause;
     if (
       !(cause instanceof ManagedReaderFailure) &&
-      parseFailureFromCause(cause) === undefined
+      !(cause instanceof RangeError)
     )
       throw cause;
     return {

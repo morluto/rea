@@ -8,7 +8,8 @@ import {
 } from "./javascriptApplicationEvidenceSchemas.js";
 import { jsonValueSchema } from "../jsonValue.js";
 import { prefixedDigestSchema } from "../digests.js";
-import { nonEmptyTextSchema } from "../textSchemas.js";
+
+const boundedTextSchema = z.string().min(1);
 
 /** An observed IPC channel match whose uniqueness is not established. */
 export const IPC_COVERAGE_LIMITED_PAIRING_BASIS =
@@ -147,7 +148,7 @@ export const javascriptApplicationGraphInputSchema = z.strictObject({
   nodes: z.array(applicationNodeSchema).min(1),
   edges: z.array(applicationEdgeSchema),
   coverage: applicationCoverageSchema,
-  limitations: z.array(nonEmptyTextSchema),
+  limitations: z.array(boundedTextSchema),
 });
 
 /** Strict stored shape for a JavaScript Application Graph. */

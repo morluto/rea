@@ -9,7 +9,7 @@ export interface WxapkgMember {
   readonly size?: number;
 }
 
-interface WxapkgOptions {
+export interface WxapkgOptions {
   readonly firstMark?: number;
   readonly lastMark?: number;
   readonly info?: number;

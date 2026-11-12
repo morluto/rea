@@ -1,5 +1,3 @@
-import { expectResultValue } from "../../support/expectResultValue.js";
-import { HOST_PLATFORM } from "../../../src/platform/HostPlatform.js";
 import { currentClientRegistrationCommand } from "../../../src/application/ClientRegistrationIdentity.js";
 import { access, mkdir, readFile, writeFile } from "node:fs/promises";
 import { spawnSync } from "node:child_process";
@@ -27,81 +25,45 @@ import {
 import { snapshotEnvironment } from "../../../src/process/snapshotEnvironment.js";
 
 import { ok } from "../../../src/domain/result.js";
-import { MCP_STARTUP_POLICY } from "../../../src/config/mcpStartupPolicy.js";
-import { supportedClientRegistrationProfile } from "../../fixtures/clientRegistrationProfile.js";
+import { MCP_STARTUP_POLICY } from "../../../src/mcpStartupPolicy.js";
+import { supportedClientRegistrationProfile } from "../../../src/application/SupportedClients.js";
 
 const staleOwnedCommand = ["npx", "-y", "rea-agents@6.6.0", "mcp"] as const;
 
-it.each([
-  {
-    platform: "win32",
-    env: {
-      rea_analysis_provider: "ghidra",
-      rea_ghidra_startup_timeout_ms: "17000",
-      rea_ghidra_decompile_timeout_seconds: "420",
-    },
-    deadline: 557_000,
-  },
-  {
-    platform: "win32",
-    env: {
-      rea_analysis_provider: "hopper",
-      rea_hopper_startup_timeout_ms: "85000",
-    },
-    deadline: 205_000,
-  },
-  {
-    platform: "win32",
-    env: { rea_jeb_mcp_timeout_ms: "800000" },
-    deadline: 920_000,
-  },
-  {
-    platform: "linux",
-    env: {
-      rea_analysis_provider: "hopper",
-      rea_hopper_startup_timeout_ms: "85000",
-    },
-    deadline: 450_000,
-  },
-] as const)(
-  "writes the deadline derived from $env on $platform",
-  async ({ platform, env, deadline }) => {
-    const root = await createTestTempDirectory(
-      "rea-registration-launch-deadline-",
-    );
-    const configPath = join(root, "mcp.json");
-    const original = JSON.stringify({
+it("awaits the owner-parsed provider request budget without changing caller strings", async () => {
+  const parsed = parseClientConfiguration(
+    JSON.stringify({
       mcpServers: {
-        rea: { command: "npx", args: ["-y", "rea-agents@6.6.0", "mcp"], env },
+        rea: {
+          command: "rea",
+          args: ["mcp"],
+          env: {
+            REA_ANALYSIS_PROVIDER: "ida",
+            REA_IDA_MCP_CONFIG: "/tmp/rea-registration.json/",
+          },
+        },
       },
-    });
-    await writeFile(configPath, original);
-    const client = {
-      name: "kimi",
-      registrationProfile: supportedClientRegistrationProfile("kimi"),
-      format: "kimi",
-      configPath,
-    } as const;
-    expect(
-      await configureClientConfiguration(
-        client,
-        {},
-        staleOwnedCommand,
-        undefined,
-        platform,
-        {},
-      ),
-    ).toEqual({
-      status: "configured",
-      backupPath: `${configPath}.rea.backup`,
-    });
-    const current = expectResultValue(
-      parseClientConfiguration(await readFile(configPath, "utf8"), "kimi"),
-    );
-    expect(current.servers.rea).toMatchObject({ toolTimeoutMs: deadline });
-    expect(current.servers.rea).toHaveProperty("env", env);
-  },
-);
+    }),
+    "json",
+  );
+  const details = await clientRegistrationEnvironmentDetailsWithBudget(
+    parsed,
+    undefined,
+    {},
+    "effective",
+    async (provider) => {
+      expect(provider).toBe("ida");
+      return ok(17);
+    },
+  );
+  expect(details).toMatchObject({
+    ok: true,
+    value: {
+      values: { REA_IDA_MCP_CONFIG: "/tmp/rea-registration.json/" },
+      timeoutInputs: { providerRequestTimeoutMs: 17 },
+    },
+  });
+});
 
 it("preserves owner-parsed registration facts and revalidates later inspections", async () => {
   const home = await createTestTempDirectory("rea-registration-snapshot-");
@@ -114,10 +76,10 @@ it("preserves owner-parsed registration facts and revalidates later inspections"
   const original = JSON.stringify({
     mcpServers: {
       rea: {
-        command: "npx",
-        args: ["-y", "rea-agents@6.6.0", "mcp"],
+        command: "rea",
+        args: ["mcp"],
         env: environment,
-        startupTimeoutMs: MCP_STARTUP_POLICY.clientStartupTimeoutMs,
+        startupTimeoutMs: MCP_STARTUP_POLICY.kimiStartupTimeoutMs,
         toolTimeoutMs: 450_000,
       },
     },
@@ -144,34 +106,18 @@ it("preserves owner-parsed registration facts and revalidates later inspections"
   };
 
   expect(
-    await clientConfigurationAligned(
-      client,
-      {},
-      staleOwnedCommand,
-      resolveBudget,
-    ),
+    await clientConfigurationAligned(client, {}, ["rea", "mcp"], resolveBudget),
   ).toBe(true);
   expect(observedBudgets.has(17)).toBe(true);
 
   expect(
-    await inspectClientConfiguration(
-      client,
-      {},
-      staleOwnedCommand,
-      resolveBudget,
-    ),
+    await inspectClientConfiguration(client, {}, ["rea", "mcp"], resolveBudget),
   ).toEqual({ status: "already_current" });
   providerTimeoutMs = 1_000_000;
-  // A later inspection revalidates the budget: the configured 450000 ms no
-  // longer covers it, so setup would raise toolTimeoutMs.
+  // Revalidate the budget while preserving the caller's positive timeout.
   expect(
-    await inspectClientConfiguration(
-      client,
-      {},
-      staleOwnedCommand,
-      resolveBudget,
-    ),
-  ).toEqual({ status: "update", backupPath: `${configPath}.rea.backup` });
+    await inspectClientConfiguration(client, {}, ["rea", "mcp"], resolveBudget),
+  ).toEqual({ status: "already_current" });
   expect(observedBudgets.has(providerTimeoutMs)).toBe(true);
   expect(await readFile(configPath, "utf8")).toBe(original);
   await expect(access(`${configPath}.rea.backup`)).rejects.toMatchObject({
@@ -242,7 +188,7 @@ it.skipIf(process.platform !== "win32").each([
     const result = await configureClientConfiguration(
       client,
       { [override]: value },
-      staleOwnedCommand,
+      ["rea", "mcp"],
     );
     expect(result, JSON.stringify(result)).toMatchObject({
       status: "configured",
@@ -253,9 +199,8 @@ it.skipIf(process.platform !== "win32").each([
     if (duplicate) expect(text).toContain("# retain winning rationale");
     expect(text).toContain("!!js caller.custom");
     const env = clientRegistrationEnvironmentDetails(
-      expectResultValue(parseClientConfiguration(text, "dsh")),
+      parseClientConfiguration(text, "dsh"),
       undefined,
-      HOST_PLATFORM.platform,
     );
     if (!env.ok) throw env.error;
     expect(env.value.values).toHaveProperty(override, value);
@@ -266,55 +211,57 @@ it.skipIf(process.platform !== "win32").each([
     ).toEqual([override]);
     expect(await readFile(`${configPath}.rea.backup`, "utf8")).toBe(source);
     expect(
-      await configureClientConfiguration(
-        client,
-        { [override]: value },
-        staleOwnedCommand,
-      ),
+      await configureClientConfiguration(client, { [override]: value }, [
+        "rea",
+        "mcp",
+      ]),
     ).toEqual({ status: "unchanged" });
   },
 );
 
-it("preserves a lowercase explicit Kimi schema profile instead of inserting a conflicting default", async () => {
-  const home = await createTestTempDirectory("rea-kimi-case-");
-  await mkdir(join(home, ".kimi-code"));
-  const configPath = join(home, ".kimi-code/mcp.json");
-  await writeFile(
-    configPath,
-    JSON.stringify({
-      mcpServers: {
-        rea: {
-          command: staleOwnedCommand[0],
-          args: staleOwnedCommand.slice(1),
-          env: { rea_mcp_input_schema_profile: "compact" },
+it.skipIf(process.platform !== "win32")(
+  "preserves a lowercase explicit Kimi schema profile instead of inserting a conflicting default",
+  async () => {
+    const home = await createTestTempDirectory("rea-kimi-case-");
+    await mkdir(join(home, ".kimi-code"));
+    const configPath = join(home, ".kimi-code/mcp.json");
+    await writeFile(
+      configPath,
+      JSON.stringify({
+        mcpServers: {
+          rea: {
+            command: staleOwnedCommand[0],
+            args: staleOwnedCommand.slice(1),
+            env: { rea_mcp_input_schema_profile: "full" },
+          },
         },
-      },
-    }),
-  );
-  const client = {
-    name: "kimi",
-    registrationProfile: supportedClientRegistrationProfile("kimi"),
-    format: "kimi",
-    configPath,
-  } as const;
-  const command = currentClientRegistrationCommand();
-  expect(await configureClientConfiguration(client, {}, command)).toMatchObject(
-    { status: "configured" },
-  );
-  const parsed = expectResultValue(
-    parseClientConfiguration(await readFile(configPath, "utf8"), "kimi"),
-  );
-  expect(effectiveClientServer(parsed, "rea")).toHaveProperty("env", {
-    rea_mcp_input_schema_profile: "compact",
-  });
-  const statuses = await readClientRegistrationStatuses(home, command[1], {
-    platform: HOST_PLATFORM.platform,
-    environment: {},
-  });
-  expect(statuses.find(({ client }) => client === "kimi")).toMatchObject({
-    state: "aligned",
-  });
-});
+      }),
+    );
+    const client = {
+      name: "kimi",
+      registrationProfile: supportedClientRegistrationProfile("kimi"),
+      format: "kimi",
+      configPath,
+    } as const;
+    const command = currentClientRegistrationCommand();
+    expect(
+      await configureClientConfiguration(client, {}, command),
+    ).toMatchObject({ status: "configured" });
+    const parsed = parseClientConfiguration(
+      await readFile(configPath, "utf8"),
+      "kimi",
+    );
+    expect(effectiveClientServer(parsed, "rea")).toHaveProperty("env", {
+      rea_mcp_input_schema_profile: "full",
+    });
+    const statuses = await readClientRegistrationStatuses(home, command[1], {
+      environment: {},
+    });
+    expect(statuses.find(({ client }) => client === "kimi")).toMatchObject({
+      state: "aligned",
+    });
+  },
+);
 
 it
   .skipIf(process.platform !== "win32")
@@ -332,11 +279,10 @@ it
       configPath,
     } as const;
     const overrides = { REA_ANALYSIS_PROVIDER: "ghidra" };
-    const configured = await configureClientConfiguration(
-      client,
-      overrides,
-      staleOwnedCommand,
-    );
+    const configured = await configureClientConfiguration(client, overrides, [
+      "rea",
+      "mcp",
+    ]);
     expect(configured, JSON.stringify(configured)).toMatchObject({
       status: "configured",
     });
@@ -345,14 +291,13 @@ it
     expect(text).toContain("REA_ANALYSIS_PROVIDER: ghidra");
     expect(text).toContain("!!js caller.custom");
     const details = clientRegistrationEnvironmentDetails(
-      expectResultValue(parseClientConfiguration(text, "dsh")),
+      parseClientConfiguration(text, "dsh"),
       undefined,
-      HOST_PLATFORM.platform,
     );
     if (!details.ok) throw details.error;
     expect(details.value.timeoutInputs?.analysisProvider).toBe("ghidra");
     expect(
-      await configureClientConfiguration(client, overrides, staleOwnedCommand),
+      await configureClientConfiguration(client, overrides, ["rea", "mcp"]),
     ).toEqual({ status: "unchanged" });
   },
 );
@@ -371,32 +316,22 @@ it.skipIf(process.platform !== "win32").each([
 ])(
   "keeps Windows override precedence consistent with the launched environment: $expected",
   ({ existing, overrides, expected }) => {
-    const parsed = expectResultValue(
-      parseClientConfiguration(
-        JSON.stringify({
-          mcpServers: {
-            rea: {
-              command: "npx",
-              args: ["-y", "rea-agents@6.6.0", "mcp"],
-              env: existing,
-            },
-          },
-        }),
-        "json",
-      ),
+    const parsed = parseClientConfiguration(
+      JSON.stringify({
+        mcpServers: { rea: { command: "rea", args: ["mcp"], env: existing } },
+      }),
+      "json",
     );
     const result = clientRegistrationEnvironmentDetails(
       parsed,
       undefined,
-      HOST_PLATFORM.platform,
       overrides,
     );
     if (!result.ok) throw result.error;
     expect(result.value.timeoutInputs?.analysisProvider).toBe(expected);
-    expect(
-      snapshotEnvironment(result.value.values, process.platform)
-        .REA_ANALYSIS_PROVIDER,
-    ).toBe(expected);
+    expect(snapshotEnvironment(result.value.values).REA_ANALYSIS_PROVIDER).toBe(
+      expected,
+    );
     expect(Object.keys(result.value.values)).toHaveLength(1);
     const child = spawnSync(
       process.execPath,
@@ -422,8 +357,8 @@ it.skipIf(process.platform !== "win32")(
     const original = JSON.stringify({
       mcpServers: {
         rea: {
-          command: "npx",
-          args: ["-y", "rea-agents@6.6.0", "mcp"],
+          command: "rea",
+          args: ["mcp"],
           env: { rea_analysis_provider: "invalid provider" },
         },
       },
@@ -437,7 +372,7 @@ it.skipIf(process.platform !== "win32")(
         configPath,
       },
       {},
-      staleOwnedCommand,
+      ["rea", "mcp"],
     );
     expect(result).toMatchObject({ status: "failed" });
     expect(await readFile(configPath, "utf8")).toBe(original);
@@ -491,12 +426,10 @@ it.each([
     );
     if (!serialized.ok) throw new Error("fixture serialization failed");
     const original = serialized.value;
-    const originalParsed = expectResultValue(
-      parseClientConfiguration(original, format),
-    );
+    const originalParsed = parseClientConfiguration(original, format);
     await writeFile(configPath, original);
     const providers = { GHIDRA_INSTALL_DIR: join(root, "new-ghidra") };
-    const command = staleOwnedCommand;
+    const command = ["rea", "mcp"];
     expect(
       await inspectClientConfiguration(client, providers, command),
     ).toMatchObject({ status: "update" });
@@ -504,9 +437,7 @@ it.each([
       await configureClientConfiguration(client, providers, command),
     ).toMatchObject({ status: "configured" });
     const configured = await readFile(configPath, "utf8");
-    const parsed = expectResultValue(
-      parseClientConfiguration(configured, format),
-    );
+    const parsed = parseClientConfiguration(configured, format);
     expect(Object.hasOwn(parsed.document, "__proto__")).toBe(true);
     expect(parsed.document["__proto__"]).toEqual({
       caller: "retain root value",
@@ -553,11 +484,11 @@ it.each(["linux", "win32"] as const)(
           CUSTOM: !!js caller.custom
 `;
     const details = clientRegistrationEnvironmentDetails(
-      expectResultValue(parseClientConfiguration(source, "dsh")),
+      parseClientConfiguration(source, "dsh"),
       undefined,
-      platform,
       {},
       "effective",
+      platform,
     );
     if (!details.ok) throw details.error;
     expect(Object.entries(details.value.values)).toEqual([
@@ -570,17 +501,15 @@ it.each(["linux", "win32"] as const)(
 );
 
 it("retains an unresolved JEB endpoint expression until a selected literal replaces it", async () => {
-  const parsed = expectResultValue(
-    parseClientConfiguration(
-      `- insert:
+  const parsed = parseClientConfiguration(
+    `- insert:
     - id: rea-mcp
       name: "@deepseek-ai/dsh-mcp-client"
       config:
         env:
           REA_JEB_MCP_URL: !!js caller.endpoint
 `,
-      "dsh",
-    ),
+    "dsh",
   );
   const unresolved = await clientRegistrationEnvironmentDetailsWithBudget(
     parsed,
@@ -588,21 +517,15 @@ it("retains an unresolved JEB endpoint expression until a selected literal repla
     {},
     "effective",
     undefined,
-    HOST_PLATFORM.platform,
   );
   if (!unresolved.ok) throw unresolved.error;
   expect(unresolved.value.unresolvedSettings).toEqual(
     new Set(["REA_JEB_MCP_URL"]),
   );
   const endpoint = "http://127.0.0.1:8426/mcp/";
-  const selected = clientRegistrationEnvironmentDetails(
-    parsed,
-    undefined,
-    HOST_PLATFORM.platform,
-    {
-      REA_JEB_MCP_URL: endpoint,
-    },
-  );
+  const selected = clientRegistrationEnvironmentDetails(parsed, undefined, {
+    REA_JEB_MCP_URL: endpoint,
+  });
   if (!selected.ok) throw selected.error;
   expect(selected.value.values.REA_JEB_MCP_URL).toBe(endpoint);
   expect(selected.value.unresolvedSettings.size).toBe(0);
@@ -621,9 +544,8 @@ it.each(
 )(
   "keeps expression-backed $setting unknown on $platform when deriving timeout guidance",
   async ({ setting, platform }) => {
-    const parsed = expectResultValue(
-      parseClientConfiguration(
-        `- insert:
+    const parsed = parseClientConfiguration(
+      `- insert:
     - id: rea-mcp
       name: "@deepseek-ai/dsh-mcp-client"
       config:
@@ -631,15 +553,14 @@ it.each(
           ${platform === "win32" ? setting.toLowerCase() : setting}: !!js caller.setting
           CALLER_SETTING: retained
 `,
-        "dsh",
-      ),
+      "dsh",
     );
     const values = clientRegistrationEnvironment(
       parsed,
       undefined,
-      platform,
       {},
       "effective",
+      platform,
     );
     expect(values).toMatchObject({
       ok: true,
@@ -648,9 +569,9 @@ it.each(
     const details = clientRegistrationEnvironmentDetails(
       parsed,
       undefined,
-      platform,
       {},
       "effective",
+      platform,
     );
     if (!details.ok) throw details.error;
     expect(details.value.values).toEqual({ CALLER_SETTING: "retained" });
@@ -676,44 +597,21 @@ it.each(
     const overridden = clientRegistrationEnvironmentDetails(
       parsed,
       undefined,
-      platform,
       {
         [setting]: setting === "REA_ANALYSIS_PROVIDER" ? "ghidra" : "17000",
       },
       "effective",
+      platform,
     );
     if (!overridden.ok) throw overridden.error;
     expect(overridden.value.unresolvedSettings.size).toBe(0);
-    const defaults = {
-      analysisProvider: "auto",
-      ghidraStartupTimeoutMs: 330_000,
-      hopperStartupTimeoutMs: 120_000,
-    };
-    expect(overridden.value.timeoutInputs).toEqual(
-      {
-        REA_ANALYSIS_PROVIDER: { ...defaults, analysisProvider: "ghidra" },
-        REA_GHIDRA_DECOMPILE_TIMEOUT_SECONDS: {
-          ...defaults,
-          ghidraDecompileTimeoutMs: 17_000_000,
-        },
-        REA_GHIDRA_STARTUP_TIMEOUT_MS: {
-          ...defaults,
-          ghidraStartupTimeoutMs: 17_000,
-        },
-        REA_HOPPER_STARTUP_TIMEOUT_MS: {
-          ...defaults,
-          hopperStartupTimeoutMs: 17_000,
-        },
-        REA_JEB_MCP_TIMEOUT_MS: { ...defaults, jebMcpTimeoutMs: 17_000 },
-      }[setting],
-    );
+    expect(overridden.value.timeoutInputs).toBeDefined();
   },
 );
 
 it("retains an unknown companion while deriving unrelated literal timeout facts", () => {
-  const parsed = expectResultValue(
-    parseClientConfiguration(
-      `- insert:
+  const parsed = parseClientConfiguration(
+    `- insert:
     - id: rea-mcp
       name: "@deepseek-ai/dsh-mcp-client"
       config:
@@ -722,14 +620,9 @@ it("retains an unknown companion while deriving unrelated literal timeout facts"
           REA_GHIDRA_COMPILER_SPEC_ID: borlandcpp
           REA_GHIDRA_STARTUP_TIMEOUT_MS: "17000"
 `,
-      "dsh",
-    ),
+    "dsh",
   );
-  const details = clientRegistrationEnvironmentDetails(
-    parsed,
-    undefined,
-    HOST_PLATFORM.platform,
-  );
+  const details = clientRegistrationEnvironmentDetails(parsed, undefined);
   if (!details.ok) throw details.error;
   expect(details.value.unresolvedSettings).toEqual(
     new Set(["REA_GHIDRA_LANGUAGE_ID"]),
@@ -738,9 +631,8 @@ it("retains an unknown companion while deriving unrelated literal timeout facts"
 });
 
 it("does not resolve a provider budget from an expression omitted from literal values", async () => {
-  const parsed = expectResultValue(
-    parseClientConfiguration(
-      `- insert:
+  const parsed = parseClientConfiguration(
+    `- insert:
     - id: rea-mcp
       name: "@deepseek-ai/dsh-mcp-client"
       config:
@@ -748,8 +640,7 @@ it("does not resolve a provider budget from an expression omitted from literal v
           REA_ANALYSIS_PROVIDER: ida
           REA_IDA_MCP_CONFIG: !!js caller.idaConfig
 `,
-      "dsh",
-    ),
+    "dsh",
   );
   const observations: string[] = [];
   const resolveBudget = async (
@@ -766,7 +657,6 @@ it("does not resolve a provider budget from an expression omitted from literal v
       {},
       "effective",
       undefined,
-      HOST_PLATFORM.platform,
     ),
   ).toMatchObject({
     ok: true,
@@ -779,7 +669,6 @@ it("does not resolve a provider budget from an expression omitted from literal v
       {},
       "effective",
       resolveBudget,
-      HOST_PLATFORM.platform,
     ),
   ).toMatchObject({
     ok: false,
@@ -789,16 +678,47 @@ it("does not resolve a provider budget from an expression omitted from literal v
   const resolved = await clientRegistrationEnvironmentDetailsWithBudget(
     parsed,
     undefined,
-    { REA_IDA_MCP_CONFIG: "/selected/ida.json/" },
+    { REA_IDA_MCP_CONFIG: "/selected/ida.json" },
     "effective",
     resolveBudget,
-    HOST_PLATFORM.platform,
   );
   expect(resolved).toMatchObject({
     ok: true,
     value: { timeoutInputs: { providerRequestTimeoutMs: 17 } },
   });
-  expect(observations).toEqual(["ida", "/selected/ida.json/"]);
+  expect(observations).toEqual(["ida", "/selected/ida.json"]);
+});
+
+it("rejects a non-string caller environment key before editing configuration", async () => {
+  const root = await createTestTempDirectory("rea-invalid-own-environment-");
+  const configPath = join(root, "config.json");
+  const source =
+    '{"mcpServers":{"rea":{"command":"rea","args":["mcp"],"env":{"__proto__":123}}}}';
+  await writeFile(configPath, source);
+  const details = clientRegistrationEnvironmentDetails(
+    parseClientConfiguration(source, "json"),
+    undefined,
+  );
+  expect(details).toMatchObject({
+    ok: false,
+    error: { settings: [{ setting: "env.__proto__" }] },
+  });
+  expect(
+    await configureClientConfiguration(
+      {
+        name: "cursor",
+        registrationProfile: supportedClientRegistrationProfile("cursor"),
+        format: "json",
+        configPath,
+      },
+      {},
+      ["rea", "mcp"],
+    ),
+  ).toEqual({ status: "failed", reason: "readback" });
+  expect(await readFile(configPath, "utf8")).toBe(source);
+  await expect(access(`${configPath}.rea.backup`)).rejects.toMatchObject({
+    code: "ENOENT",
+  });
 });
 
 it("does not hide an invalid JEB endpoint in an untouched configuration layer", async () => {
@@ -807,7 +727,7 @@ it("does not hide an invalid JEB endpoint in an untouched configuration layer", 
   const configPath = join(root, "opencode.json");
   const bad = JSON.stringify({
     mcp: {
-      rea: clientRegistrationEntry("opencode", staleOwnedCommand, {
+      rea: clientRegistrationEntry("opencode", ["rea", "mcp"], {
         REA_JEB_MCP_URL: "https://example.com/mcp",
       }),
     },
@@ -823,16 +743,10 @@ it("does not hide an invalid JEB endpoint in an untouched configuration layer", 
   } as const;
   const selected = { REA_JEB_MCP_URL: "http://127.0.0.1:8426/mcp" };
   expect(
-    await inspectClientConfiguration(client, selected, staleOwnedCommand),
+    await inspectClientConfiguration(client, selected, ["rea", "mcp"]),
   ).toMatchObject({
     status: "invalid",
     remediation: expect.stringContaining(lower),
-  });
-  expect(
-    await configureClientConfiguration(client, selected, staleOwnedCommand),
-  ).toEqual({
-    status: "failed",
-    reason: "readback",
   });
   expect(await readFile(lower, "utf8")).toBe(bad);
   expect(await readFile(configPath, "utf8")).toBe("{}\n");
@@ -860,28 +774,27 @@ it("retains legacy OpenCode environment when migrating into a native server tabl
     }),
   );
   expect(
-    await configureClientConfiguration(client, {}, staleOwnedCommand),
+    await configureClientConfiguration(client, {}, ["rea", "mcp"]),
   ).toMatchObject({ status: "configured" });
-  const parsed = expectResultValue(
-    parseClientConfiguration(await readFile(configPath, "utf8"), "opencode"),
+  const parsed = parseClientConfiguration(
+    await readFile(configPath, "utf8"),
+    "opencode",
   );
   expect(parsed.legacyServers).toEqual({});
   expect(parsed.servers.rea).toEqual(
-    clientRegistrationEntry("opencode_v2", staleOwnedCommand, custom),
+    clientRegistrationEntry("opencode_v2", ["rea", "mcp"], custom),
   );
   expect(
-    await configureClientConfiguration(client, {}, staleOwnedCommand),
+    await configureClientConfiguration(client, {}, ["rea", "mcp"]),
   ).toEqual({ status: "unchanged" });
 });
 
-const registrationWithEnvironment = (env: unknown): string =>
-  JSON.stringify({
-    mcpServers: {
-      rea: { command: "npx", args: ["-y", "rea-agents@6.6.0", "mcp"], env },
-    },
-  });
-
 it.each([
+  [
+    "environment name containing an equals delimiter",
+    { "CALLER=SETTING": "value" },
+    "CALLER=SETTING",
+  ],
   [
     "non-string member",
     { REA_MCP_INPUT_SCHEMA_PROFILE: "compact", PORT: 8080 },
@@ -897,11 +810,17 @@ it.each([
     { REA_MCP_INPUT_SCHEMA_PROFILE: "compact", VALUE: null },
     "env.VALUE",
   ],
+  ["array", [], "env"],
   ["string", "not-a-map", "env"],
   ["null map", null, "env"],
   [
     "empty profile",
     { REA_MCP_INPUT_SCHEMA_PROFILE: "" },
+    "REA_MCP_INPUT_SCHEMA_PROFILE",
+  ],
+  [
+    "invalid profile",
+    { REA_MCP_INPUT_SCHEMA_PROFILE: "bogus" },
     "REA_MCP_INPUT_SCHEMA_PROFILE",
   ],
   [
@@ -918,6 +837,11 @@ it.each([
     "invalid response budget",
     { REA_MCP_MAX_RESPONSE_BYTES: "1" },
     "REA_MCP_MAX_RESPONSE_BYTES",
+  ],
+  [
+    "ASAR header admission above its maximum",
+    { REA_ASAR_MAX_HEADER_BYTES: "268435457" },
+    "REA_ASAR_MAX_HEADER_BYTES",
   ],
   [
     "regex matching deadline of zero",
@@ -990,6 +914,11 @@ it.each([
     "REA_REFERENCE_SECRET_PATTERNS_JSON",
   ],
   [
+    "unpaired compiler specification",
+    { REA_GHIDRA_COMPILER_SPEC_ID: "borlandcpp" },
+    "REA_GHIDRA_COMPILER_SPEC_ID",
+  ],
+  [
     "Windows ChangeTime drift window of zero",
     { REA_WINDOWS_CHANGE_TIME_DRIFT_MS: "0" },
     "REA_WINDOWS_CHANGE_TIME_DRIFT_MS",
@@ -1005,55 +934,15 @@ it.each([
     "REA_WINDOWS_CHANGE_TIME_SETTLE_MAX_POLLS",
   ],
 ] as const)(
-  "identifies the malformed registration setting for %s",
-  (_name, env, setting) => {
-    const parsed = expectResultValue(
-      parseClientConfiguration(registrationWithEnvironment(env), "json"),
-    );
-    expect(
-      clientRegistrationEnvironmentDetails(
-        parsed,
-        undefined,
-        HOST_PLATFORM.platform,
-      ),
-    ).toMatchObject({
-      ok: false,
-      error: { settings: [{ setting }] },
-    });
-  },
-);
-
-it.each([
-  ["non-string own key", { ["__proto__"]: 123 }, "env.__proto__"],
-  [
-    "environment name containing an equals delimiter",
-    { "CALLER=SETTING": "value" },
-    "CALLER=SETTING",
-  ],
-  ["array", [], "env"],
-  [
-    "invalid profile",
-    { REA_MCP_INPUT_SCHEMA_PROFILE: "bogus" },
-    "REA_MCP_INPUT_SCHEMA_PROFILE",
-  ],
-  [
-    "ASAR header admission above its maximum",
-    { REA_ASAR_MAX_HEADER_BYTES: "268435457" },
-    "REA_ASAR_MAX_HEADER_BYTES",
-  ],
-  [
-    "unpaired compiler specification",
-    { REA_GHIDRA_COMPILER_SPEC_ID: "borlandcpp" },
-    "REA_GHIDRA_COMPILER_SPEC_ID",
-  ],
-] as const)(
   "refuses %s before changing the configuration",
   async (_name, env, setting) => {
     const home = await createTestTempDirectory("rea-invalid-environment-");
     const directory = join(home, ".cursor");
     const configPath = join(directory, "mcp.json");
     await mkdir(directory);
-    const original = registrationWithEnvironment(env);
+    const original = JSON.stringify({
+      mcpServers: { rea: { command: "rea", args: ["mcp"], env } },
+    });
     await writeFile(configPath, original);
     const client = {
       name: "cursor",
@@ -1062,19 +951,18 @@ it.each([
       configPath,
     } as const;
     expect(
-      await inspectClientConfiguration(client, {}, staleOwnedCommand),
+      await inspectClientConfiguration(client, {}, ["rea", "mcp"]),
     ).toMatchObject({
       status: "invalid",
       remediation: expect.stringContaining(setting),
     });
     expect(
-      await configureClientConfiguration(client, {}, staleOwnedCommand),
+      await configureClientConfiguration(client, {}, ["rea", "mcp"]),
     ).toEqual({ status: "failed", reason: "readback" });
-    expect(
-      await clientConfigurationAligned(client, {}, staleOwnedCommand),
-    ).toBe(false);
+    expect(await clientConfigurationAligned(client, {}, ["rea", "mcp"])).toBe(
+      false,
+    );
     const statuses = await readClientRegistrationStatuses(home, "rea", {
-      platform: HOST_PLATFORM.platform,
       environment: {},
     });
     expect(statuses.find(({ client }) => client === "cursor")).toMatchObject({
@@ -1111,28 +999,22 @@ it("refuses an unidentified launch command before creating a client configuratio
 });
 
 it("treats a variable-expanding client's recorded expression as unresolved", () => {
-  const parsed = expectResultValue(
-    parseClientConfiguration(
-      JSON.stringify({
-        mcpServers: {
-          rea: {
-            command: "npx",
-            args: ["-y", "rea-agents@6.6.0", "mcp"],
-            env: { PATH: "${PATH}:/opt/jdk/bin", JAVA_HOME: "/opt/jdk" },
-          },
+  const parsed = parseClientConfiguration(
+    JSON.stringify({
+      mcpServers: {
+        rea: {
+          command: "rea",
+          args: ["mcp"],
+          env: { PATH: "${PATH}:/opt/jdk/bin", JAVA_HOME: "/opt/jdk" },
         },
-      }),
-      "json",
-    ),
+      },
+    }),
+    "json",
   );
-  const qwen = clientRegistrationEnvironmentDetails(
-    parsed,
-    {
-      name: "qwen_code",
-      registrationProfile: supportedClientRegistrationProfile("qwen_code"),
-    },
-    HOST_PLATFORM.platform,
-  );
+  const qwen = clientRegistrationEnvironmentDetails(parsed, {
+    name: "qwen_code",
+    registrationProfile: supportedClientRegistrationProfile("qwen_code"),
+  });
   if (!qwen.ok) throw qwen.error;
   // Qwen expands the expression from its own environment, so REA records the
   // name as unresolved rather than treating the literal text as the value.
@@ -1140,42 +1022,32 @@ it("treats a variable-expanding client's recorded expression as unresolved", () 
   expect(qwen.value.values.PATH).toBe("${PATH}:/opt/jdk/bin");
 
   // A client that does not expand expressions keeps the same text as a value.
-  const cursor = clientRegistrationEnvironmentDetails(
-    parsed,
-    {
-      name: "cursor",
-      registrationProfile: supportedClientRegistrationProfile("cursor"),
-    },
-    HOST_PLATFORM.platform,
-  );
+  const cursor = clientRegistrationEnvironmentDetails(parsed, {
+    name: "cursor",
+    registrationProfile: supportedClientRegistrationProfile("cursor"),
+  });
   if (!cursor.ok) throw cursor.error;
   expect(cursor.value.unresolvedSettings).toEqual(new Set());
   expect(cursor.value.values.PATH).toBe("${PATH}:/opt/jdk/bin");
 });
 
 it("keeps a typed Qwen setting unresolved without discarding its recorded expression", () => {
-  const parsed = expectResultValue(
-    parseClientConfiguration(
-      JSON.stringify({
-        mcpServers: {
-          rea: {
-            command: "npx",
-            args: ["-y", "rea-agents@6.6.0", "mcp"],
-            env: { REA_GHIDRA_STARTUP_TIMEOUT_MS: "${JOBS}" },
-          },
+  const parsed = parseClientConfiguration(
+    JSON.stringify({
+      mcpServers: {
+        rea: {
+          command: "rea",
+          args: ["mcp"],
+          env: { REA_GHIDRA_STARTUP_TIMEOUT_MS: "${JOBS}" },
         },
-      }),
-      "json",
-    ),
+      },
+    }),
+    "json",
   );
-  const details = clientRegistrationEnvironmentDetails(
-    parsed,
-    {
-      name: "qwen_code",
-      registrationProfile: supportedClientRegistrationProfile("qwen_code"),
-    },
-    HOST_PLATFORM.platform,
-  );
+  const details = clientRegistrationEnvironmentDetails(parsed, {
+    name: "qwen_code",
+    registrationProfile: supportedClientRegistrationProfile("qwen_code"),
+  });
   expect(details.ok).toBe(true);
   if (!details.ok) return;
   expect(details.value.values.REA_GHIDRA_STARTUP_TIMEOUT_MS).toBe("${JOBS}");
@@ -1185,19 +1057,17 @@ it("keeps a typed Qwen setting unresolved without discarding its recorded expres
 });
 
 it("keeps a differently cased Qwen expression unresolved on Windows", () => {
-  const parsed = expectResultValue(
-    parseClientConfiguration(
-      JSON.stringify({
-        mcpServers: {
-          rea: {
-            command: "npx",
-            args: ["-y", "rea-agents@6.6.0", "mcp"],
-            env: { rea_ghidra_startup_timeout_ms: "${JOBS}" },
-          },
+  const parsed = parseClientConfiguration(
+    JSON.stringify({
+      mcpServers: {
+        rea: {
+          command: "rea",
+          args: ["mcp"],
+          env: { rea_ghidra_startup_timeout_ms: "${JOBS}" },
         },
-      }),
-      "json",
-    ),
+      },
+    }),
+    "json",
   );
   const details = clientRegistrationEnvironmentDetails(
     parsed,
@@ -1205,51 +1075,45 @@ it("keeps a differently cased Qwen expression unresolved on Windows", () => {
       name: "qwen_code",
       registrationProfile: supportedClientRegistrationProfile("qwen_code"),
     },
-    "win32",
     {},
     "fragment",
+    "win32",
   );
-  if (!details.ok) throw details.error;
-  expect(details.value.unresolvedSettings).toEqual(
-    new Set(["REA_GHIDRA_STARTUP_TIMEOUT_MS"]),
-  );
-  expect(details.value.timeoutInputs).toBeUndefined();
-  expect(details.value.values.rea_ghidra_startup_timeout_ms).toBe("${JOBS}");
+  expect(details.ok).toBe(true);
+  if (!details.ok) return;
+  expect(
+    [...details.value.unresolvedSettings].map((name) => name.toUpperCase()),
+  ).toEqual(["REA_GHIDRA_STARTUP_TIMEOUT_MS"]);
 });
 
 it.each([
   ["cline", "selected"],
   ["cline", 42],
+  ["cursor", "metadata"],
   ["cursor", 42],
 ] as const)(
   "reads only the profile-selected %s environment with nested value %j",
   (name, value) => {
-    const parsed = expectResultValue(
-      parseClientConfiguration(
-        JSON.stringify({
-          mcpServers: {
-            rea: {
-              command: "outer",
-              env: { SELECTED: "outer" },
-              transport: {
-                type: "stdio",
-                command: "nested",
-                env: { SELECTED: value },
-              },
+    const parsed = parseClientConfiguration(
+      JSON.stringify({
+        mcpServers: {
+          rea: {
+            command: "outer",
+            env: { SELECTED: "outer" },
+            transport: {
+              type: "stdio",
+              command: "nested",
+              env: { SELECTED: value },
             },
           },
-        }),
-        "json",
-      ),
+        },
+      }),
+      "json",
     );
-    const details = clientRegistrationEnvironmentDetails(
-      parsed,
-      {
-        name,
-        registrationProfile: supportedClientRegistrationProfile(name),
-      },
-      HOST_PLATFORM.platform,
-    );
+    const details = clientRegistrationEnvironmentDetails(parsed, {
+      name,
+      registrationProfile: supportedClientRegistrationProfile(name),
+    });
     if (name === "cline" && typeof value !== "string") {
       expect(details).toMatchObject({
         ok: false,

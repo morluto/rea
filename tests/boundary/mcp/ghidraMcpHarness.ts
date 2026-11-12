@@ -1,14 +1,9 @@
 import { ok as javaProbeOk, ok } from "../../../src/domain/result.js";
-import {
-  verifiedGhidraApplicationProperties,
-  verifiedGhidraJavaObservation,
-} from "../../../src/ghidra/GhidraInstallation.fixture.js";
-import { SUPPORTED_GHIDRA_VERSION } from "../../../src/ghidra/GhidraReleasePolicy.js";
+import type { GhidraJavaObservation } from "../../../src/ghidra/GhidraJavaProbe.js";
 import { expect } from "vitest";
 import { parseEvidence } from "../../../src/domain/evidence.js";
 import { createApplicationMcpHarness } from "../../fixtures/applicationMcpHarness.js";
 import type { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
-import type { TestDelivery } from "../../support/completeEvidenceByDefault.js";
 import { composeBinarySession } from "../../../src/application/binary/BinarySessionComposition.js";
 import type { BinarySession } from "../../../src/application/binary/BinarySession.js";
 import { AnalysisProviderRegistry } from "../../../src/application/binary/AnalysisProviderRegistry.js";
@@ -29,7 +24,7 @@ import {
   ghidraReferenceEdge,
 } from "../../../src/domain/ghidraValues.fixture.js";
 
-const INSTALL = `/opt/ghidra_${SUPPORTED_GHIDRA_VERSION}_PUBLIC`;
+const INSTALL = "/opt/ghidra_12.1.4_PUBLIC";
 
 export const connectGhidraMcp = async (
   name: string,
@@ -41,9 +36,7 @@ export const connectGhidraMcp = async (
     readonly attestDosTargetSnapshot?: ReturnType<GhidraProviderClientFactory>["attestDosTargetSnapshot"];
     readonly close?: ReturnType<GhidraProviderClientFactory>["close"];
     readonly delivery?: ToolResultDelivery;
-    /** "budgeted" leaves an omitted detail to the agent result budget. */
-    readonly testDelivery?: TestDelivery;
-    readonly environment?: Readonly<NodeJS.ProcessEnv>;
+    readonly environment?: Readonly<Record<string, string>>;
     readonly schemaValidator?: ReturnType<typeof createMcpSchemaValidation>;
   } = {},
 ) => {
@@ -87,9 +80,6 @@ export const connectGhidraMcp = async (
     ...(fixture.schemaValidator === undefined
       ? {}
       : { schemaValidator: fixture.schemaValidator }),
-    ...(fixture.testDelivery === undefined
-      ? {}
-      : { testDelivery: fixture.testDelivery }),
     serverOptions: {
       logger: silentLogger,
       environment: {
@@ -130,24 +120,20 @@ export const sessionEvidence = (session: BinarySession, value: unknown) => {
   return evidence;
 };
 
-export const ghidraInstallationHost = (
-  platform: NodeJS.Platform = "linux",
-): GhidraInstallationHost => ({
-  platform,
+export const ghidraInstallationHost = (): GhidraInstallationHost => ({
+  platform: "linux",
   architecture: "x64",
-  readText: () => verifiedGhidraApplicationProperties,
+  readText: () => "application.version=12.1.4\napplication.java.min=21\n",
   executable: () => true,
   probeJava: () =>
-    javaProbeOk({
-      ...verifiedGhidraJavaObservation(
-        platform === "win32" ? "C:\\fixture\\jdk-25" : "/usr/lib/jvm/jdk-25",
-      ),
-      osName:
-        platform === "win32"
-          ? "Windows 11"
-          : platform === "darwin"
-            ? "Mac OS X"
-            : "Linux",
+    javaProbeOk<GhidraJavaObservation>({
+      osArch: "amd64",
+      osName: "Linux",
+      version: "21.0.11",
+      major: 21,
+      home: "/usr/lib/jvm/jdk-21",
+      bits: 64,
+      runtime: "jdk",
     }),
 });
 
@@ -155,7 +141,7 @@ const sessionInfo = (profileDigest: string, targetSha256: string) => ({
   name: "REA Ghidra bridge" as const,
   run_id: "11111111-1111-4111-8111-111111111111",
   profile_digest: profileDigest,
-  provider: { id: "ghidra" as const, version: SUPPORTED_GHIDRA_VERSION },
+  provider: { id: "ghidra" as const, version: "12.1.4" },
   read_only: false as const,
   analysis_complete: true,
   analysis_timed_out: false,

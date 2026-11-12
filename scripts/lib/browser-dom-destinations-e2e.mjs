@@ -8,10 +8,6 @@ import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { parseEvidence } from "../../dist/domain/evidence.js";
 import { assertFormDestinations } from "./browser-verifier-assertions.mjs";
 import { mcpTextValue } from "./mcp-verifier-results.mjs";
-import {
-  completeEvidenceCliArguments,
-  completeEvidenceClient,
-} from "./complete-evidence.mjs";
 
 /** Verify the real fixture's form destinations through CLI and stdio MCP. */
 export async function verifyBrowserDomDestinations(
@@ -24,14 +20,12 @@ export async function verifyBrowserDomDestinations(
     process.execPath,
     [
       entrypoint,
-      ...(await completeEvidenceCliArguments([
-        "inspect-web-page",
-        attachment.cdp_endpoint,
-        attachment.target_id,
-        "--observation-ms",
-        "100",
-        "--json",
-      ])),
+      "inspect-web-page",
+      attachment.cdp_endpoint,
+      attachment.target_id,
+      "--observation-ms",
+      "100",
+      "--json",
     ],
     { env, timeout: 60000, maxBuffer: 32 * 1024 * 1024 },
   );
@@ -45,9 +39,7 @@ export async function verifyBrowserDomDestinations(
     env,
     stderr: "pipe",
   });
-  const client = completeEvidenceClient(
-    new Client({ name: "browser-dom-destinations", version: "1" }),
-  );
+  const client = new Client({ name: "browser-dom-destinations", version: "1" });
   try {
     await client.connect(transport);
     const result = await client.callTool({

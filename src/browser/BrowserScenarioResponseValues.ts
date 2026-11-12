@@ -1,5 +1,3 @@
-import { decodeStrictUtf8 } from "../domain/strictUtf8.js";
-import { jsonPointerTokens } from "../domain/jsonPointer.js";
 import { visit, type JSONPath } from "jsonc-parser";
 import { isExactJsonNumber } from "../domain/exactJsonNumber.js";
 import { safeParseJson } from "../domain/safeJson.js";
@@ -24,6 +22,14 @@ export interface ResponseValue {
   readonly value: string | number;
 }
 
+const pointerTokens = (pointer: string): readonly string[] =>
+  pointer === ""
+    ? []
+    : pointer
+        .slice(1)
+        .split("/")
+        .map((token) => token.replaceAll("~1", "/").replaceAll("~0", "~"));
+
 /** Keep unrelated fields usable while marking numbers that cannot be selected exactly. */
 export const parseScenarioValueJson = (text: string) =>
   safeParseJson(text, (_key, value, context) =>
@@ -38,7 +44,7 @@ export const responsePointerValue = (
   pointer: string,
 ): unknown => {
   let current = value;
-  for (const key of jsonPointerTokens(pointer)) {
+  for (const key of pointerTokens(pointer)) {
     if (Array.isArray(current)) {
       if (!/^(?:0|[1-9][0-9]*)(?![\s\S])/u.test(key)) return undefined;
       current = current[Number(key)];
@@ -69,7 +75,12 @@ export const readResponseValues = (
     return err(issue("the response is too large to save values from."));
   let text: string;
   try {
-    text = typeof body === "string" ? body : decodeStrictUtf8(body, "preserve");
+    text =
+      typeof body === "string"
+        ? body
+        : new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(
+            body,
+          );
   } catch {
     return err(
       issue(
@@ -120,11 +131,10 @@ export const decodedBodyBound = (
   headers: Readonly<Record<string, string>>,
 ): number | undefined => {
   const declared = headers["content-length"]?.trim();
-  // Content-Length allows leading zeros; only significant digits bound precision.
   const bytes =
     received !== undefined && Number.isSafeInteger(received) && received > 0
       ? received
-      : declared !== undefined && /^0*[1-9]\d{0,14}$/u.test(declared)
+      : declared !== undefined && /^[1-9]\d{0,14}$/u.test(declared)
         ? Number(declared)
         : undefined;
   if (bytes === undefined) return undefined;
@@ -177,14 +187,10 @@ export const redactResponseSource = (
   redact: (value: string) => string,
   maxBytes: number,
   maxAllocationBytes: number,
-  acceptNonJson = false,
-): Result<
-  { readonly json: boolean; readonly bytes?: Buffer },
-  ResponseValueIssue
-> => {
+): Result<Buffer | undefined, ResponseValueIssue> => {
   const markers = new Map(
     values.map(({ entry, value }) => [
-      JSON.stringify(jsonPointerTokens(entry.json_pointer)),
+      JSON.stringify(pointerTokens(entry.json_pointer)),
       redact(String(value)),
     ]),
   );
@@ -217,7 +223,6 @@ export const redactResponseSource = (
         "A marked source field has conflicting scalar/container representations; its source content was withheld.",
       );
   };
-  const malformedJson = new Error("The marked source is not valid JSON.");
   try {
     visit(
       text,
@@ -254,16 +259,15 @@ export const redactResponseSource = (
           if (redacted !== property) replace(offset, length, redacted);
         },
         onError: () => {
-          throw malformedJson;
+          throw new Error("The marked source is not valid JSON.");
         },
       },
       { disallowComments: true, allowTrailingComma: false },
     );
-    if (parts.length === 0) return ok({ json: true });
+    if (parts.length === 0) return ok(undefined);
     parts.push(text.slice(cursor));
-    return ok({ json: true, bytes: Buffer.from(parts.join("")) });
+    return ok(Buffer.from(parts.join("")));
   } catch (cause: unknown) {
-    if (acceptNonJson && cause === malformedJson) return ok({ json: false });
     return err(
       issue(
         cause instanceof Error

@@ -1,8 +1,8 @@
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { McpServer } from "@modelcontextprotocol/server";
 import { expect, it, vi } from "vitest";
-import { phaseGate } from "../../support/lifecycleHarness.js";
 
+import { createDeferred } from "../../fixtures/binarySession.js";
 import { createTestMcp } from "../../support/mcp/mcpFixture.js";
 
 /** Keep real SDK objects recoverable even when a red ownership assertion fails. */
@@ -44,11 +44,13 @@ const createSdkFixture = () => {
 it("joins an accepted late handshake and refuses to publish it after shutdown", async () => {
   const fixture = createSdkFixture();
   const server = fixture.server("late-handshake");
-  const lateHandshake = phaseGate();
+  const connected = createDeferred<void>();
+  const release = createDeferred<void>();
   const connect = server.connect.bind(server);
   server.connect = async (transport) => {
     await connect(transport);
-    await lateHandshake.hold();
+    connected.resolve();
+    await release.promise;
   };
   const serverClose = vi.spyOn(server, "close");
   const opening = fixture.mcp.connect(server).then(
@@ -58,7 +60,7 @@ it("joins an accepted late handshake and refuses to publish it after shutdown", 
   let closeSettled = false;
   let closing: Promise<void> | undefined;
   try {
-    await lateHandshake.reached(opening, "late handshake");
+    await connected.promise;
     closing = fixture.mcp.close().then(() => {
       closeSettled = true;
     });
@@ -67,13 +69,13 @@ it("joins an accepted late handshake and refuses to publish it after shutdown", 
     await Promise.resolve();
     await Promise.resolve();
     expect(closeSettled).toBe(false);
-    lateHandshake.release();
+    release.resolve();
     expect(await opening).toMatchObject({ ok: false });
     await closing;
     expect(serverClose).toHaveBeenCalledTimes(1);
     expect(fixture.clientCloses).toHaveBeenCalledTimes(1);
   } finally {
-    lateHandshake.release();
+    release.resolve();
     await opening;
     await closing?.catch(() => undefined);
     await fixture.dispose();
@@ -83,7 +85,8 @@ it("joins an accepted late handshake and refuses to publish it after shutdown", 
 it("registers acquisition before a producer can reenter shutdown and attach its transport late", async () => {
   const fixture = createSdkFixture();
   const server = fixture.server("reentrant-shutdown");
-  const reentrantShutdown = phaseGate();
+  const entered = createDeferred<void>();
+  const release = createDeferred<void>();
   const connect = server.connect.bind(server);
   const close = server.close.bind(server);
   const lifecycle: string[] = [];
@@ -93,7 +96,8 @@ it("registers acquisition before a producer can reenter shutdown and attach its 
     closing = fixture.mcp.close().then(() => {
       closeSettled = true;
     });
-    await reentrantShutdown.hold();
+    entered.resolve();
+    await release.promise;
     await connect(transport);
     lifecycle.push("attached");
   };
@@ -106,13 +110,13 @@ it("registers acquisition before a producer can reenter shutdown and attach its 
     (reason: unknown) => ({ ok: false as const, reason }),
   );
   try {
-    await reentrantShutdown.reached(opening, "MCP lifecycle boundary");
+    await entered.promise;
     await Promise.resolve();
     await Promise.resolve();
     expect(closeSettled).toBe(false);
     expect(serverClose).not.toHaveBeenCalled();
     expect(fixture.clientCloses).not.toHaveBeenCalled();
-    reentrantShutdown.release();
+    release.resolve();
     const outcome = await opening;
     if (outcome.ok) throw new Error("Shutdown published a late MCP client");
     expect(outcome.reason).toMatchObject({
@@ -124,7 +128,7 @@ it("registers acquisition before a producer can reenter shutdown and attach its 
     expect(serverClose).toHaveBeenCalledTimes(1);
     expect(fixture.clientCloses).toHaveBeenCalledTimes(1);
   } finally {
-    reentrantShutdown.release();
+    release.resolve();
     await opening;
     await closing?.catch(() => undefined);
     await fixture.dispose();
@@ -134,7 +138,8 @@ it("registers acquisition before a producer can reenter shutdown and attach its 
 it("shares one concurrent close attempt and does not reclose released SDK objects", async () => {
   const fixture = createSdkFixture();
   const server = fixture.server("concurrent-close");
-  const serverCloseHold = phaseGate();
+  const entered = createDeferred<void>();
+  const release = createDeferred<void>();
   let first: Promise<void> | undefined;
   let second: Promise<void> | undefined;
   try {
@@ -144,23 +149,24 @@ it("shares one concurrent close attempt and does not reclose released SDK object
     const serverClose = vi
       .spyOn(server, "close")
       .mockImplementation(async () => {
-        await serverCloseHold.hold();
+        entered.resolve();
+        await release.promise;
         await close();
       });
     first = fixture.mcp.close();
-    await serverCloseHold.reached(first, "MCP lifecycle boundary");
+    await entered.promise;
     second = fixture.mcp.close();
     await Promise.resolve();
     await Promise.resolve();
     expect(serverClose).toHaveBeenCalledTimes(1);
     expect(fixture.clientCloses).toHaveBeenCalledTimes(1);
-    serverCloseHold.release();
+    release.resolve();
     await Promise.all([first, second]);
     await fixture.mcp.close();
     expect(serverClose).toHaveBeenCalledTimes(1);
     expect(fixture.clientCloses).toHaveBeenCalledTimes(1);
   } finally {
-    serverCloseHold.release();
+    release.resolve();
     await Promise.allSettled([first, second]);
     await fixture.dispose();
   }
@@ -169,9 +175,11 @@ it("shares one concurrent close attempt and does not reclose released SDK object
 it("cancels a real initialize handshake before awaiting its held server handler", async () => {
   const fixture = createSdkFixture();
   const server = fixture.server("stalled-initialize");
-  const initializeHandler = phaseGate();
+  const entered = createDeferred<void>();
+  const release = createDeferred<void>();
   server.server.setRequestHandler("initialize", async () => {
-    await initializeHandler.hold();
+    entered.resolve();
+    await release.promise;
     throw new Error("Held initialize handler released during test cleanup");
   });
   let openingSettled = false;
@@ -187,54 +195,39 @@ it("cancels a real initialize handshake before awaiting its held server handler"
   );
   const serverClose = vi.spyOn(server, "close");
   try {
-    await initializeHandler.reached(opening, "MCP lifecycle boundary");
+    await entered.promise;
     await fixture.mcp.close();
     expect(openingSettled).toBe(true);
     expect(await opening).toMatchObject({ ok: false });
     expect(serverClose).toHaveBeenCalledTimes(1);
   } finally {
-    initializeHandler.release();
+    release.resolve();
     await opening;
     await fixture.dispose();
   }
 });
 
-it.each(["server handshake", "client transport startup"] as const)(
-  "keeps the exact %s failure when its SDK cleanup succeeds",
-  async (phase) => {
-    const fixture = createSdkFixture();
-    const server = fixture.server("failed-handshake");
-    const startup = new Error(`controlled ${phase} failure`);
-    const pair = InMemoryTransport.createLinkedPair();
-    const makePair = vi
-      .spyOn(InMemoryTransport, "createLinkedPair")
-      .mockReturnValueOnce(pair);
-    if (phase === "server handshake") {
-      const connect = server.connect.bind(server);
-      server.connect = async (transport) => {
-        await connect(transport);
-        throw startup;
-      };
-    } else {
-      vi.spyOn(pair[0], "start").mockRejectedValueOnce(startup);
-    }
-    const serverClose = vi.spyOn(server, "close");
-    try {
-      await expect(fixture.mcp.connect(server)).rejects.toBe(startup);
-      expect(serverClose).toHaveBeenCalledTimes(1);
-      expect(fixture.clientCloses).toHaveBeenCalledTimes(1);
-      await expect(
-        pair[1].send({ jsonrpc: "2.0", method: "probe" }),
-      ).rejects.toThrow();
-      await fixture.mcp.close();
-      expect(serverClose).toHaveBeenCalledTimes(1);
-      expect(fixture.clientCloses).toHaveBeenCalledTimes(1);
-    } finally {
-      makePair.mockRestore();
-      await fixture.dispose();
-    }
-  },
-);
+it("keeps a failed handshake as the exact error when its SDK cleanup succeeds", async () => {
+  const fixture = createSdkFixture();
+  const server = fixture.server("failed-handshake");
+  const startup = new Error("controlled server handshake failure");
+  const connect = server.connect.bind(server);
+  server.connect = async (transport) => {
+    await connect(transport);
+    throw startup;
+  };
+  const serverClose = vi.spyOn(server, "close");
+  try {
+    await expect(fixture.mcp.connect(server)).rejects.toBe(startup);
+    expect(serverClose).toHaveBeenCalledTimes(1);
+    expect(fixture.clientCloses).toHaveBeenCalledTimes(1);
+    await fixture.mcp.close();
+    expect(serverClose).toHaveBeenCalledTimes(1);
+    expect(fixture.clientCloses).toHaveBeenCalledTimes(1);
+  } finally {
+    await fixture.dispose();
+  }
+});
 
 it.each([new Error("controlled server close failure"), undefined])(
   "retains failed handshake cleanup and retries its exact owner: %s",

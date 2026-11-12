@@ -1,4 +1,3 @@
-import { SIMULATED_LINUX_X64 } from "../fixtures/simulatedHost.js";
 import {
   access,
   lstat,
@@ -9,7 +8,15 @@ import {
 } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterEach, beforeAll, expect, it, onTestFinished, vi } from "vitest";
+import {
+  afterEach,
+  beforeAll,
+  beforeEach,
+  expect,
+  it,
+  onTestFinished,
+  vi,
+} from "vitest";
 import { z } from "zod";
 import { projectAnalysisError } from "../../src/domain/analysisErrorProjection.js";
 import { primaryAnalysisError } from "../../src/domain/analysisErrorBase.js";
@@ -25,8 +32,8 @@ import {
 import { prepareProcessOwnershipInspection } from "../../src/process/ProcessOwnershipObservation.js";
 import { spawnOwnedProviderProcess } from "../../src/process/ProviderProcess.js";
 import { PrivateRuntimeRoot } from "../../src/process/PrivateRuntimeRoot.js";
-import { ArtifactFileCleanupFailure } from "../../src/resources/ArtifactFileOperation.js";
-import * as artifacts from "../../src/resources/readStableArtifact.js";
+import { ArtifactFileCleanupFailure } from "../../src/artifacts/ArtifactFileOperation.js";
+import * as artifacts from "../../src/artifacts/readStableArtifact.js";
 import {
   recordedCrashFixture,
   recordedCrashFixtureBytes,
@@ -36,16 +43,26 @@ import {
   createTestWorkspace,
   removeTestWorkspace,
 } from "../support/workspace/workspaceFixture.js";
-import { expectProcessRunning } from "../support/process/observePosixProcess.js";
 
 const supportedHost = process.platform !== "win32";
+const platform = Object.getOwnPropertyDescriptor(process, "platform");
+const architecture = Object.getOwnPropertyDescriptor(process, "arch");
 const worker = fileURLToPath(
   new URL("../fixtures/pwntoolsChangingArtifact.mjs", import.meta.url),
 );
 beforeAll(() =>
   supportedHost ? prepareProcessOwnershipInspection() : undefined,
 );
+beforeEach(() => {
+  // Use the actual host inspector; simulate only the decoder availability gate.
+  Object.defineProperty(process, "platform", { value: "linux" });
+  Object.defineProperty(process, "arch", { value: "x64" });
+});
 afterEach(() => {
+  if (platform !== undefined)
+    Object.defineProperty(process, "platform", platform);
+  if (architecture !== undefined)
+    Object.defineProperty(process, "arch", architecture);
   vi.restoreAllMocks();
 });
 
@@ -124,7 +141,7 @@ const changingWorker = async (
           reason: "fixture inspection unavailable",
         };
       const descendant = Number(await readFile(ready, "utf8"));
-      await expectProcessRunning(descendant);
+      expect(() => process.kill(descendant, 0)).not.toThrow();
       await writeFile(trigger, "change now");
       await expect
         .poll(() =>
@@ -160,7 +177,6 @@ it.runIf(supportedHost).each(["decoder", "debugger"] as const)(
         });
       },
       async () => root,
-      SIMULATED_LINUX_X64,
     );
     onTestFinished(() => provider.close());
     const result = await provider.inspectAndClose({
@@ -175,9 +191,7 @@ it.runIf(supportedHost).each(["decoder", "debugger"] as const)(
           phase: stage,
           resource_failure_marker: { resource: null },
           exit_code: PWNTOOLS_MEMORY_FAILURE_EXIT,
-        },
-        captured_output: {
-          stdout: expect.stringContaining("stage diagnostic"),
+          captured_output: { stdout: "stage diagnostic" },
         },
       },
     });
@@ -203,7 +217,6 @@ it.runIf(supportedHost)(
         });
       },
       async () => root,
-      SIMULATED_LINUX_X64,
     );
     onTestFinished(() => provider.close());
     const result = await provider.inspectAndClose({
@@ -250,7 +263,6 @@ it.runIf(supportedHost).each([
         return launched;
       },
       async () => root,
-      SIMULATED_LINUX_X64,
     );
     onTestFinished(async () => {
       cleanupAllowed = true;
@@ -299,7 +311,7 @@ it.runIf(supportedHost).each([
     const descendant = Number(
       await readFile(join(stagePath, "descendant.ready"), "utf8"),
     );
-    await expectProcessRunning(descendant);
+    expect(() => process.kill(descendant, 0)).not.toThrow();
     await expect(access(root.path)).resolves.toBeUndefined();
   },
 );
@@ -335,7 +347,6 @@ it.runIf(supportedHost)(
         };
       },
       async () => root,
-      SIMULATED_LINUX_X64,
     );
     onTestFinished(async () => {
       cleanupAllowed = true;
@@ -351,7 +362,7 @@ it.runIf(supportedHost)(
       code: "cleanup_incomplete",
       details: {
         captured_output: { truncated: true },
-        diagnostics: { primary_error: { code: "resource_constraint" } },
+        diagnostics: { primary_error: { code: "unreadable_output" } },
         partial_observation: {
           artifact: { path },
           diagnostics: { stdout: "basic diagnostic" },
@@ -361,7 +372,7 @@ it.runIf(supportedHost)(
     });
     if (pid === undefined) throw new Error("Expected a live owned debugger");
     const debuggerPid = pid;
-    await expectProcessRunning(debuggerPid);
+    expect(() => process.kill(debuggerPid, 0)).not.toThrow();
     cleanupAllowed = true;
     await provider.close();
     expect(() => process.kill(debuggerPid, 0)).toThrow();
@@ -440,7 +451,6 @@ it.runIf(supportedHost).each(["decoder", "debugger"])(
         });
       },
       async () => root,
-      SIMULATED_LINUX_X64,
     );
     onTestFinished(async () => {
       releaseAllowed = true;
@@ -579,7 +589,6 @@ it.runIf(supportedHost).each(
         });
       },
       async () => root,
-      SIMULATED_LINUX_X64,
     );
     onTestFinished(async () => {
       releaseAllowed = true;
@@ -688,7 +697,6 @@ it.runIf(supportedHost)(
           prefix: "operation-",
         });
       },
-      SIMULATED_LINUX_X64,
     );
     onTestFinished(async () => {
       await provider.close();

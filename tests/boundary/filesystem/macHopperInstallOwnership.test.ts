@@ -8,6 +8,7 @@ import {
   stat,
   writeFile,
 } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { afterEach, describe, expect, it } from "vitest";
@@ -19,10 +20,18 @@ import {
 } from "../../../src/application/MacHopper.js";
 import { SetupCleanupOwner } from "../../../src/application/SetupCleanupOwner.js";
 import { projectAnalysisError } from "../../../src/domain/analysisErrorProjection.js";
-import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+
+const roots: string[] = [];
+
+afterEach(async () => {
+  await Promise.all(
+    roots.splice(0).map((root) => rm(root, { recursive: true, force: true })),
+  );
+});
 
 const temporaryRoot = async (): Promise<string> => {
-  const root = await createTestTempDirectory("rea-hopper-owned-stage-test-");
+  const root = await mkdtemp(join(tmpdir(), "rea-hopper-owned-stage-test-"));
+  roots.push(root);
   return root;
 };
 

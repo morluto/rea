@@ -1,6 +1,5 @@
-import { BinaryReader } from "../domain/binaryContainer.js";
-import { strictUtf8Decoder } from "../domain/strictUtf8.js";
 import { isUtf8 } from "node:buffer";
+import { TextDecoder } from "node:util";
 import { setImmediate } from "node:timers/promises";
 import type { JsonValue } from "../domain/jsonValue.js";
 import type {
@@ -9,12 +8,10 @@ import type {
   ModelArtifactPartialTensor,
 } from "../domain/model/modelArtifact.js";
 import { ModelHeaderReader } from "./ModelHeaderReader.js";
-import { unsupportedInput } from "../domain/parseFailure.js";
 import {
   MODEL_ARRAY_PREVIEW,
   MODEL_METADATA_NESTING,
-  MODEL_FORMAT,
-  modelCapacityFailure,
+  ModelFormatFailure,
   ModelReportBudget,
   rejectModel,
 } from "./ModelFormat.js";
@@ -35,12 +32,7 @@ const NAMES = [
   "INT64",
   "FLOAT64",
 ] as const;
-const STRING_LENGTH_BYTES = 8;
-const WIDTHS = [1, 1, 2, 2, 4, 4, 4, 1, STRING_LENGTH_BYTES, 12, 8, 8, 8];
-const MIN_METADATA_ROW_BYTES = STRING_LENGTH_BYTES + 4 + 1;
-const TENSOR_STORAGE_FIELDS_BYTES = 4 + 8;
-const MIN_TENSOR_DESCRIPTOR_BYTES =
-  STRING_LENGTH_BYTES + 4 + TENSOR_STORAGE_FIELDS_BYTES;
+const WIDTHS = [1, 1, 2, 2, 4, 4, 4, 1, 8, 12, 8, 8, 8];
 
 export interface GgufProgress {
   onHeader(info: {
@@ -64,30 +56,36 @@ export class GgufHeader {
   constructor(readonly reader: ModelHeaderReader) {}
 
   async #unsigned(width: 4 | 8): Promise<bigint> {
-    const offset =
-      this.reader.takeOffsetSync(width) ??
-      (await this.reader.takeOffset(width));
-    return this.reader
-      .binaryReader(this.#little)
-      .word(offset, width === 4 ? 32 : 64);
+    const b = await this.reader.take(width);
+    const value =
+      width === 4
+        ? BigInt(this.#little ? b.readUInt32LE() : b.readUInt32BE())
+        : this.#little
+          ? b.readBigUInt64LE()
+          : b.readBigUInt64BE();
+    return value;
   }
 
-  async #decodeTextBytes(length: number, retain: boolean): Promise<string> {
+  async #text(retain: boolean, maximum?: number): Promise<string> {
+    const rawLength = await this.#unsigned(8);
+    if (maximum !== undefined && rawLength > BigInt(maximum))
+      rejectModel("GGUF name exceeds its format byte limit");
+    this.reader.guarantee(rawLength);
+    const length = Number(rawLength);
+    if (retain) this.#budget.charge(6 * length + 2);
     // Omitted preview entries still need validation, but not decoded strings.
     // Keep the streaming decoder for values spanning multiple read chunks.
     if (!retain && length <= 65536) {
-      const slice =
-        this.reader.takeSync(length) ?? (await this.reader.take(length));
-      if (!isUtf8(slice)) rejectModel("GGUF string is not valid UTF-8");
+      if (!isUtf8(await this.reader.take(length)))
+        rejectModel("GGUF string is not valid UTF-8");
       return "";
     }
-    const decoder = strictUtf8Decoder("preserve");
+    const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
     let result = "";
     try {
       for (let left = length; left > 0;) {
         const n = Math.min(left, 65536);
-        const slice = this.reader.takeSync(n) ?? (await this.reader.take(n));
-        const text = decoder.decode(slice, {
+        const text = decoder.decode(await this.reader.take(n), {
           stream: true,
         });
         if (retain) result += text;
@@ -103,57 +101,38 @@ export class GgufHeader {
     return result;
   }
 
-  async #text(
-    retain: boolean,
-    requiredAfter: number,
-    maximum?: number,
-  ): Promise<string> {
-    const rawLength = await this.#unsigned(STRING_LENGTH_BYTES);
-    if (maximum !== undefined && rawLength > BigInt(maximum))
-      rejectModel("GGUF name exceeds its format byte limit");
-    this.reader.guarantee(rawLength + BigInt(requiredAfter));
-    const length = Number(rawLength);
-    if (retain) this.#budget.charge(6 * length + 2);
-    return this.#decodeTextBytes(length, retain);
-  }
-
   async #value(
     type: number,
     retain: boolean,
-    requiredAfter: number,
-    enclosingFrames = 0,
+    depth = 0,
   ): Promise<{
     value: JsonValue;
     element_type: string | null;
     element_count: number | null;
     complete: boolean;
   }> {
-    const width = WIDTHS[type];
-    if (width === undefined)
+    if (NAMES[type] === undefined)
       rejectModel(`Unknown GGUF metadata type ${String(type)}`);
-    this.reader.guarantee(width + requiredAfter);
+    if (depth > MODEL_METADATA_NESTING)
+      throw new ModelFormatFailure(
+        "capacity",
+        `GGUF metadata nesting exceeds ${String(MODEL_METADATA_NESTING)} array frames`,
+        "metadata-nesting",
+      );
     if (type === 8)
       return {
-        value: await this.#text(retain, requiredAfter),
+        value: await this.#text(retain),
         element_type: null,
         element_count: null,
         complete: true,
       };
     if (type === 9) {
-      // The frame is the counted unit and an empty innermost array still
-      // occupies one, so charge it on entry instead of on a child visit.
-      const frames = enclosingFrames + 1;
-      if (frames > MODEL_METADATA_NESTING)
-        throw modelCapacityFailure(
-          "metadata-nesting",
-          `GGUF metadata nesting exceeds ${String(MODEL_METADATA_NESTING)} array frames`,
-        );
       const element = Number(await this.#unsigned(4));
       const rawCount = await this.#unsigned(8);
       const minimum = WIDTHS[element];
       if (minimum === undefined)
         rejectModel(`Unknown GGUF array element type ${String(element)}`);
-      this.reader.guarantee(rawCount * BigInt(minimum) + BigInt(requiredAfter));
+      this.reader.guarantee(rawCount * BigInt(minimum));
       const count = Number(rawCount);
       const preview: JsonValue[] = [];
       if (retain)
@@ -161,6 +140,7 @@ export class GgufHeader {
       let complete = count <= MODEL_ARRAY_PREVIEW;
       for (let index = 0; index < count; index++) {
         if (index % 4096 === 4095) await setImmediate();
+        this.reader.guarantee((count - index) * minimum);
         if (
           element !== 8 &&
           element !== 9 &&
@@ -177,34 +157,7 @@ export class GgufHeader {
           break;
         }
         const keep = retain && index < MODEL_ARRAY_PREVIEW;
-        const remaining = (count - index - 1) * minimum + requiredAfter;
-        if (element === 8) {
-          this.reader.guarantee(minimum + remaining);
-          if (!keep) {
-            const lenOffset = this.reader.takeOffsetSync(STRING_LENGTH_BYTES);
-            if (lenOffset !== undefined) {
-              const rawLength = this.reader
-                .binaryReader(this.#little)
-                .word(lenOffset, 64);
-              this.reader.guarantee(rawLength + BigInt(remaining));
-              const length = Number(rawLength);
-              if (length <= 65536) {
-                const slice =
-                  this.reader.takeSync(length) ??
-                  (await this.reader.take(length));
-                if (!isUtf8(slice))
-                  rejectModel("GGUF string is not valid UTF-8");
-                continue;
-              }
-              await this.#decodeTextBytes(length, false);
-              continue;
-            }
-          }
-          const text = await this.#text(keep, remaining);
-          if (keep) preview.push(text);
-          continue;
-        }
-        const value = await this.#value(element, keep, remaining, frames);
+        const value = await this.#value(element, keep, depth + 1);
         if (keep)
           preview.push(
             element === 9
@@ -226,48 +179,47 @@ export class GgufHeader {
         complete,
       };
     }
-    const offset =
-      this.reader.takeOffsetSync(width) ??
-      (await this.reader.takeOffset(width));
-    const b = this.reader.binaryReader(this.#little);
+    const b = await this.reader.take(WIDTHS[type] ?? 0);
     let value: JsonValue;
     switch (type) {
       case 0:
-        value = b.u8(offset);
+        value = b.readUInt8();
         break;
       case 1:
-        value = b.i8(offset);
+        value = b.readInt8();
         break;
       case 2:
-        value = b.u16(offset);
+        value = this.#little ? b.readUInt16LE() : b.readUInt16BE();
         break;
       case 3:
-        value = b.i16(offset);
+        value = this.#little ? b.readInt16LE() : b.readInt16BE();
         break;
       case 4:
-        value = b.u32(offset);
+        value = this.#little ? b.readUInt32LE() : b.readUInt32BE();
         break;
       case 5:
-        value = b.i32(offset);
+        value = this.#little ? b.readInt32LE() : b.readInt32BE();
         break;
       case 6:
-        value = b.f32(offset);
+        value = this.#little ? b.readFloatLE() : b.readFloatBE();
         break;
-      case 7: {
-        const byte = b.u8(offset);
-        if (byte !== 0 && byte !== 1)
+      case 7:
+        if (b[0] !== 0 && b[0] !== 1)
           rejectModel("GGUF boolean must be 0 or 1");
-        value = byte === 1;
+        value = b[0] === 1;
         break;
-      }
       case 10:
-        value = b.word(offset, 64).toString();
+        value = (
+          this.#little ? b.readBigUInt64LE() : b.readBigUInt64BE()
+        ).toString();
         break;
       case 11:
-        value = b.i64(offset).toString();
+        value = (
+          this.#little ? b.readBigInt64LE() : b.readBigInt64BE()
+        ).toString();
         break;
       case 12:
-        value = b.f64(offset);
+        value = this.#little ? b.readDoubleLE() : b.readDoubleBE();
         break;
       default:
         return rejectModel("Unsupported GGUF scalar");
@@ -297,8 +249,8 @@ export class GgufHeader {
     limitations: string[];
   }> {
     const versionBytes = await this.reader.take(4);
-    const littleVersion = new BinaryReader(versionBytes, true, "gguf").u32(0);
-    const bigVersion = new BinaryReader(versionBytes, false, "gguf").u32(0);
+    const littleVersion = versionBytes.readUInt32LE();
+    const bigVersion = versionBytes.readUInt32BE();
     let version: number;
     if (littleVersion === 2 || littleVersion === 3) {
       this.#little = true;
@@ -307,8 +259,8 @@ export class GgufHeader {
       this.#little = false;
       version = bigVersion;
     } else {
-      throw unsupportedInput(
-        MODEL_FORMAT,
+      throw new ModelFormatFailure(
+        "unsupported",
         `GGUF version bytes ${versionBytes.toString("hex")} are unsupported (little-endian ${String(littleVersion)}, big-endian ${String(bigVersion)}; byte order unknown); supported versions are 2 and 3`,
       );
     }
@@ -316,9 +268,7 @@ export class GgufHeader {
       rejectModel("Big-endian GGUF requires version 3");
     const rawTensorCount = await this.#unsigned(8);
     const rawMetadataCount = await this.#unsigned(8);
-    const minimumDirectoryBytes =
-      rawTensorCount * BigInt(MIN_TENSOR_DESCRIPTOR_BYTES) +
-      rawMetadataCount * BigInt(MIN_METADATA_ROW_BYTES);
+    const minimumDirectoryBytes = rawTensorCount * 24n + rawMetadataCount * 13n;
     this.reader.requireFileExtent(this.reader.position, minimumDirectoryBytes);
     const tensorCount = Number(rawTensorCount);
     const metadataCount = Number(rawMetadataCount);
@@ -333,16 +283,10 @@ export class GgufHeader {
     const metadata: ModelMetadata[] = [];
     const keys = new Set<string>();
     let alignment = 32;
-    let remainingDirectoryBytes = Number(minimumDirectoryBytes);
     for (let index = 0; index < metadataCount; index++) {
-      this.reader.guarantee(remainingDirectoryBytes);
-      remainingDirectoryBytes -= MIN_METADATA_ROW_BYTES;
+      this.reader.guarantee((metadataCount - index) * 13 + tensorCount * 24);
       const start = this.reader.position;
-      const key = await this.#text(
-        true,
-        remainingDirectoryBytes + MIN_METADATA_ROW_BYTES - STRING_LENGTH_BYTES,
-        65535,
-      );
+      const key = await this.#text(true, 65535);
       // Numeric hierarchy components occur in standardized base_model.{id} keys.
       if (
         !/^[a-z0-9]+(?:[_-][a-z0-9]+)*(?:\.[a-z0-9]+(?:[_-][a-z0-9]+)*)*$/u.test(
@@ -355,7 +299,7 @@ export class GgufHeader {
       if (keys.has(key)) rejectModel(`Duplicate GGUF metadata key ${key}`);
       keys.add(key);
       const type = Number(await this.#unsigned(4));
-      const parsed = await this.#value(type, true, remainingDirectoryBytes);
+      const parsed = await this.#value(type, true);
       const row = {
         index,
         key,
@@ -396,28 +340,19 @@ export class GgufHeader {
       progress?.onLimitation(message);
     };
     for (let index = 0; index < tensorCount; index++) {
-      this.reader.guarantee(remainingDirectoryBytes);
-      remainingDirectoryBytes -= MIN_TENSOR_DESCRIPTOR_BYTES;
+      this.reader.guarantee((tensorCount - index) * 24);
       const start = this.reader.position;
-      const name = await this.#text(
-        true,
-        remainingDirectoryBytes +
-          MIN_TENSOR_DESCRIPTOR_BYTES -
-          STRING_LENGTH_BYTES,
-        64,
-      );
+      const name = await this.#text(true, 64);
       if (names.has(name)) rejectModel(`Duplicate GGUF tensor name ${name}`);
       names.add(name);
       const dimensions = Number(await this.#unsigned(4));
       if (dimensions > 4)
         rejectModel("GGUF tensor dimension count must be at most 4");
-      this.reader.guarantee(
-        dimensions * 8 + TENSOR_STORAGE_FIELDS_BYTES + remainingDirectoryBytes,
-      );
       const shape: string[] = [];
       let parameters = 1n;
       for (let d = 0; d < dimensions; d++) {
-        const value = await this.#unsigned(8);
+        const b = await this.reader.take(8);
+        const value = this.#little ? b.readBigUInt64LE() : b.readBigUInt64BE();
         shape.push(value.toString());
         parameters *= value;
       }

@@ -1,31 +1,22 @@
-import { HOST_PLATFORM } from "../platform/HostPlatform.js";
 import { setImmediate } from "node:timers/promises";
 import { z } from "zod";
 
-import {
-  asarDeclaredSizeSchema,
-  asarNodeSchema,
-  RoundedAsarSize,
-} from "../domain/asarNode.js";
-import {
-  ArtifactReaderFailure,
-  malformedArtifact,
-  type ArtifactEntry,
-} from "../resources/index.js";
+import { asarDeclaredSizeSchema, asarNodeSchema } from "./AsarNode.js";
+import { ArtifactReaderFailure, type ArtifactEntry } from "./ArtifactReader.js";
 import { assertAsarReadActive } from "./AsarFailure.js";
 import { compareUnicodeCodePoints } from "../domain/unicodeCodePointOrder.js";
-import { quotedExcerpt } from "../domain/excerpt.js";
 import {
   DEFAULT_ASAR_LISTING_ADMISSION,
   type AsarListingAdmission,
 } from "../config/asarListingAdmission.js";
-/** Recorded once per member whose integrity declares a block table REA does not check. */
-export const BLOCK_INTEGRITY_LIMITATION =
+const BLOCK_INTEGRITY_LIMITATION =
   "ASAR block integrity declarations were not validated. Whole-file digest comparison does not establish block integrity or Electron runtime acceptance.";
 /** Source text quoted in listing diagnostics; longer values keep their length. */
 const MAX_QUOTED_SOURCE_UNITS = 256;
 const quoteSource = (value: string): string =>
-  quotedExcerpt(value, MAX_QUOTED_SOURCE_UNITS);
+  value.length <= MAX_QUOTED_SOURCE_UNITS
+    ? JSON.stringify(value)
+    : `${JSON.stringify(value.slice(0, MAX_QUOTED_SOURCE_UNITS))}... (${String(value.length)} UTF-16 code units)`;
 // Listing keeps a member whose size cannot bound its content, as it keeps an
 // unreadable offset; only reading that member fails.
 const asarListingNodeSchema = asarNodeSchema.extend({
@@ -40,13 +31,10 @@ const malformedMetadata = (subject: string, error: z.ZodError) => {
       ),
     ),
   ].join(", ");
-  return malformedArtifact(
-    "asar",
+  return new ArtifactReaderFailure(
+    "format",
     `${subject} metadata is malformed (${fields})`,
-    {
-      cause: error,
-      field: fields,
-    },
+    { cause: error },
   );
 };
 
@@ -55,11 +43,6 @@ const readDeclaredSize = (
   value: unknown,
 ): { readonly size: number | null; readonly limitation?: string } => {
   if (value === undefined) return { size: null };
-  if (value instanceof RoundedAsarSize)
-    return {
-      size: null,
-      limitation: `ASAR entry declares numeric size ${value.excerpt}, which does not exactly represent a non-negative safe integer.`,
-    };
   const parsed = asarDeclaredSizeSchema.safeParse(value);
   if (parsed.success) return { size: parsed.data };
   // JSON.parse has already rounded a number beyond the safe-integer range or
@@ -129,9 +112,7 @@ export const readAsarListing = async (
     throw malformedMetadata("ASAR root", parsedRoot.error);
   const root = parsedRoot.data;
   if (root.files === undefined)
-    throw malformedArtifact("asar", "ASAR root has no files table", {
-      field: "files",
-    });
+    throw new ArtifactReaderFailure("format", "ASAR root has no files table");
   const entries: AsarListedEntry[] = [];
   const pending = [{ parent: "", children: ownChildren(root.files) }];
   let retainedBytes = 0;
@@ -172,7 +153,7 @@ export const readAsarListing = async (
       name === ".." ||
       name.includes("/") ||
       name.includes("\0") ||
-      (HOST_PLATFORM.platform === "win32" && name.includes("\\"))
+      (process.platform === "win32" && name.includes("\\"))
     )
       throw new ArtifactReaderFailure(
         "path",
@@ -193,8 +174,8 @@ export const readAsarListing = async (
       metadata.link === undefined &&
       metadata.size === undefined
     )
-      throw malformedArtifact(
-        "asar",
+      throw new ArtifactReaderFailure(
+        "format",
         `ASAR entry ${quoteSource(path)} has no directory, link or file metadata`,
       );
     const declaration = metadata.integrity;

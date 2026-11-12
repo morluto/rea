@@ -20,7 +20,7 @@ import {
 } from "../../../fixtures/artifactInventory.js";
 import { projectAnalysisError } from "../../../../src/domain/analysisErrorProjection.js";
 import { createTestTempDirectory } from "../../../fixtures/temporaryDirectory.js";
-import { DirectoryArtifactReader } from "../../../../src/resources/index.js";
+import { DirectoryArtifactReader } from "../../../../src/artifacts/DirectoryArtifactReader.js";
 
 it.for([false, true])(
   "preserves source traversal coverage when invalid-byte names are present: %s",
@@ -104,8 +104,7 @@ it.each(["file", "directory"] as const)(
     );
     await expect(materialize()).rejects.toMatchObject({
       reason: "integrity",
-      integrityCheck: "traversal-coverage",
-      message: expect.stringContaining("z/missing.txt"),
+      message: expect.stringMatching(/not materialized.*z\/missing\.txt/iu),
     });
     await expect(access(output)).rejects.toThrow();
     expect(
@@ -130,8 +129,9 @@ it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
     onTestFinished(() => chmod(child, 0o755));
     await expect(materialize()).rejects.toMatchObject({
       reason: "integrity",
-      integrityCheck: "traversal-coverage",
-      message: expect.stringContaining("child/selected.txt"),
+      message: expect.stringMatching(
+        /not materialized.*child\/selected\.txt/iu,
+      ),
     });
     await expect(access(output)).rejects.toThrow();
     await chmod(child, 0o755);
@@ -151,8 +151,7 @@ it("still refuses a regular file added after inventory and rolls back", async ()
   await writeFile(join(source, "z.txt"), "new\n");
   await expect(materialize()).rejects.toMatchObject({
     reason: "integrity",
-    integrityCheck: "inventory-node",
-    message: expect.stringContaining("z.txt"),
+    message: "Regular artifact entry is missing from inventory: z.txt",
   });
   await expect(access(output)).rejects.toThrow();
 });

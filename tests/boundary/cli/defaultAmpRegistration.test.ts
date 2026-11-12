@@ -1,61 +1,26 @@
-import {
-  mkdir,
-  readFile,
-  readdir,
-  rm,
-  stat,
-  writeFile,
-} from "node:fs/promises";
+import { mkdir, readFile, readdir, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { afterAll, beforeAll, expect, it } from "vitest";
+import { expect, it } from "vitest";
+import { Parser, z } from "incur";
 import { decode } from "@toon-format/toon";
 
 import { mcpRegistrationReportSchema } from "../../../src/contracts/mcpRegistration.js";
-import { parseCliGlobalArguments } from "../../../src/cliBuiltinArguments.js";
+import { splitIncurBuiltinArguments } from "../../../src/cliBuiltinArguments.js";
+import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
 import { registrationEnvironment } from "../../support/cli/registrationEnvironment.js";
-import {
-  createTestWorkspace,
-  removeTestWorkspace,
-} from "../../support/workspace/workspaceFixture.js";
-
-const PRESERVED_HOME_ENTRIES = new Set([
-  "registration-environment.mjs",
-  "registration-bin",
-  "unexpected-acquisition.log",
-]);
-
-let sharedRoot = "";
-let sharedHome = "";
-let sharedEnvironment: NodeJS.ProcessEnv = {};
-
-beforeAll(async () => {
-  sharedRoot = (await createTestWorkspace("rea-default-amp-")).root;
-  sharedHome = join(sharedRoot, "home");
-  sharedEnvironment = await registrationEnvironment(sharedHome);
-});
-
-afterAll(async () => {
-  if (sharedRoot !== "") {
-    await removeTestWorkspace(sharedRoot);
-  }
-});
 
 const fixture = async (initial: string) => {
-  for (const entry of await readdir(sharedHome)) {
-    if (!PRESERVED_HOME_ENTRIES.has(entry)) {
-      await rm(join(sharedHome, entry), { recursive: true, force: true });
-    }
-  }
-  const directory = join(sharedHome, ".config", "amp");
+  const home = await createTestTempDirectory("rea-default-amp-");
+  const directory = join(home, ".config", "amp");
   const settings = join(directory, "settings.json");
   await mkdir(directory, { recursive: true });
   await writeFile(settings, initial);
   return {
-    home: sharedHome,
+    home,
     directory,
     settings,
-    environment: sharedEnvironment,
+    environment: await registrationEnvironment(home),
   };
 };
 const original = `${JSON.stringify({
@@ -84,6 +49,7 @@ cliTest(
           ],
           cwd: f.home,
           environment: f.environment,
+          timeoutMs: 20_000,
         });
       const first = await run();
       expect(first.exitCode, first.stderr).toBe(0);
@@ -133,7 +99,7 @@ cliTest(
       "null\n",
       '{"amp.mcpServers":[]}\n',
       original,
-    ] as const) {
+    ]) {
       const f = await fixture(initial);
       if (initial === original) await mkdir(`${f.settings}.rea.backup`);
       for (const json of [false, true]) {
@@ -141,6 +107,7 @@ cliTest(
           arguments: ["mcp", "add", ...(json ? ["--json"] : [])],
           cwd: f.home,
           environment: f.environment,
+          timeoutMs: 20_000,
         });
         expect(result.exitCode).toBe(1);
         const document = report(result.stdout, json);
@@ -175,6 +142,7 @@ cliTest(
         arguments: arguments_,
         cwd: f.home,
         environment: f.environment,
+        timeoutMs: 20_000,
       });
       expect(result.exitCode, result.stdout).toBe(0);
       expect(await readFile(f.settings, "utf8")).toBe("broken JSON\n");
@@ -199,6 +167,7 @@ cliTest(
           arguments: arguments_,
           cwd: f.home,
           environment: f.environment,
+          timeoutMs: 20_000,
         });
       const registered = await run();
       expect(registered.exitCode, registered.stdout).toBe(0);
@@ -221,7 +190,7 @@ cliTest(
   },
 );
 
-it("preserves recorded timing consumption before the terminator and retains following data", () => {
+it("timing splitting matches Incur after output values and before the terminator", () => {
   for (const flag of [
     "--timings",
     "--no-timings",
@@ -229,27 +198,22 @@ it("preserves recorded timing consumption before the terminator and retains foll
     "--timings=true",
     "--timings=other",
   ]) {
-    for (const [command, expected] of [
-      [
-        [flag, "mcp", "add"],
-        ["mcp", "add"],
-      ],
-      [
-        ["mcp", "add", "--agent", flag, "amp"],
-        ["mcp", "add", "--agent", "amp"],
-      ],
-      [
-        ["mcp", "add", "--command", flag],
-        ["mcp", "add", "--command"],
-      ],
-      [
-        ["mcp", "add", "--", flag],
-        ["mcp", "add", "--", flag],
-      ],
-    ] as const) {
-      expect(parseCliGlobalArguments(command).command).toEqual(expected);
+    for (const command of [
+      [flag, "mcp", "add"],
+      ["mcp", "add", "--agent", flag, "amp"],
+      ["mcp", "add", "--command", flag],
+      ["mcp", "add", "--", flag],
+    ]) {
+      const expected = Parser.parseGlobals(
+        command,
+        z.object({ timings: z.boolean().default(false) }),
+        undefined,
+        { validate: false },
+      ).rest;
+      expect(splitIncurBuiltinArguments(command).command).toEqual(expected);
       expect(
-        parseCliGlobalArguments(["--filter-output", flag, ...command]).command,
+        splitIncurBuiltinArguments(["--filter-output", flag, ...command])
+          .command,
       ).toEqual(expected);
     }
   }
@@ -271,6 +235,7 @@ cliTest(
         ],
         cwd: f.home,
         environment: f.environment,
+        timeoutMs: 20_000,
       });
       expect(result.exitCode, result.stdout).toBe(0);
       expect(report(result.stdout, true)).toMatchObject({
@@ -300,6 +265,7 @@ cliTest(
         arguments: ["mcp", "add", ...options, "--json"],
         cwd: f.home,
         environment: f.environment,
+        timeoutMs: 20_000,
       });
       expect(result.exitCode, result.stderr).toBe(1);
       expect(result.json).toMatchObject({

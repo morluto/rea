@@ -1,8 +1,3 @@
-import { unknownTarget } from "../../domain/targetIdentity.js";
-import {
-  joinCoverageStatus,
-  type CoverageStatus,
-} from "../../domain/coverage.js";
 import { wasmInterfaceEntryRepresentationBytes } from "../../domain/wasm/wasmInterface.js";
 import { setImmediate } from "node:timers/promises";
 import { constants as bufferConstants } from "node:buffer";
@@ -15,7 +10,6 @@ import {
 import {
   createEvidence,
   evidenceEnvelopeForAdmission,
-  evidenceFileTarget,
   type Evidence,
 } from "../../domain/evidence.js";
 import {
@@ -25,8 +19,8 @@ import {
 } from "../../domain/wasm/wasmArtifact.js";
 import type { WasmInterfaceEntry } from "../../domain/wasm/wasmInterface.js";
 import {
+  AnalysisCancelledError,
   AnalysisInputError,
-  cancelledBy,
 } from "../../domain/analysisErrorCore.js";
 import { WasmInterfaceBudget } from "../../domain/wasm/wasmInterfaceBudget.js";
 import { AnalysisError } from "../../domain/analysisErrorBase.js";
@@ -35,14 +29,9 @@ import {
   resolveEvidenceRequest,
   type EvidenceLookup,
 } from "../EvidenceInputResolver.js";
-import type { ExecutionOptions } from "../../ports/AnalysisProvider.js";
+import type { ExecutionOptions } from "../AnalysisProvider.js";
 import type { z } from "zod";
-import {
-  readEvidence,
-  readEvidencePayload,
-} from "../../domain/evidenceValidation.js";
-import { EvidenceIntegrityError } from "../../domain/evidenceErrors.js";
-import type { EvidenceInputPath } from "../../domain/evidenceInputContract.js";
+import { safeParseEvidence } from "../../domain/evidenceValidation.js";
 import { completeProviderEvidence } from "../ProviderOperationExecution.js";
 import type { EvidenceWorkflowExecution } from "../investigation/EvidenceWorkflowExecution.js";
 import {
@@ -51,49 +40,53 @@ import {
 } from "../investigation/recordEvidenceSources.js";
 
 const OPERATION = "compare_wasm_interfaces";
-const PRODUCER = "inspect_wasm_artifact";
+const parseInspection = (
+  raw: unknown,
+  side: "left" | "right",
+): Result<{ evidence: Evidence; result: WasmArtifact }, AnalysisInputError> => {
+  const authenticated = safeParseEvidence(raw);
+  if (!authenticated.ok)
+    return inspectionInputFailure(authenticated.error, side);
+  const evidence = authenticated.value;
+  if (evidence.operation !== "inspect_wasm_artifact")
+    return inspectionInputFailure(
+      new TypeError("Expected complete inspect_wasm_artifact Evidence"),
+      side,
+    );
+  const parsed = wasmArtifactSchema.safeParse(evidence.normalized_result);
+  if (!parsed.success) return inspectionInputFailure(parsed.error, side);
+  const result = parsed.data;
+  if (
+    !wasmArtifactMatchesSubject(
+      result.artifact,
+      evidence.subject === null
+        ? null
+        : {
+            sha256: evidence.subject.digest.sha256,
+            format: evidence.subject.format,
+          },
+    ) ||
+    evidence.parameters.path !== result.artifact.path
+  )
+    return inspectionInputFailure(
+      new TypeError(
+        "WASM Evidence subject/selection does not match normalized artifact identity",
+      ),
+      side,
+    );
+  return ok({ evidence, result });
+};
 
-/** Authenticate one side and require the inspection producer's record. */
-const admitInspection = (
-  input: unknown,
-  path: EvidenceInputPath,
-): Result<Evidence, AnalysisError> => {
-  const side = path[0] === "right" ? "right" : "left";
-  const record = readEvidence(input, { side });
-  if (!record.ok || record.value.operation === PRODUCER) return record;
-  const message = `Expected ${PRODUCER} Evidence, received ${record.value.operation}`;
-  return err(
-    new AnalysisInputError(OPERATION, { userMessage: message }, [
-      { path: [...path], reason: "invalid_value", message },
+/** Attribute a rejected side to the input argument that supplied it. */
+const inspectionInputFailure = (
+  cause: Error,
+  side: "left" | "right",
+): Result<never, AnalysisInputError> =>
+  err(
+    new AnalysisInputError(OPERATION, { cause }, [
+      { path: [side], reason: "invalid_value", message: cause.message },
     ]),
   );
-};
-
-/** Read the inspection payload and bind it to the record's own subject. */
-const readInspection = (
-  evidence: Evidence,
-  side: "left" | "right",
-): Result<
-  { evidence: Evidence; result: WasmArtifact },
-  EvidenceIntegrityError
-> => {
-  const parsed = readEvidencePayload(
-    wasmArtifactSchema,
-    evidence.normalized_result,
-    { side, within: ["normalized_result"] },
-  );
-  if (!parsed.ok) return parsed;
-  const result = parsed.value;
-  if (
-    wasmArtifactMatchesSubject(result.artifact, evidenceFileTarget(evidence)) &&
-    evidence.parameters.path === result.artifact.path
-  )
-    return ok({ evidence, result });
-  const message = `WASM Evidence ${evidence.evidence_id} subject or selected path does not match its normalized artifact identity`;
-  return err(
-    new EvidenceIntegrityError(message, { userMessage: message, side }),
-  );
-};
 
 /** Compare only producer-owned typed facts; no raw WAT or original file is reread. */
 export const compareWasmInterfaces = async (
@@ -102,28 +95,29 @@ export const compareWasmInterfaces = async (
   lookup?: EvidenceLookup,
 ): Promise<AnalysisResultWithSources<EvidenceWorkflowExecution>> => {
   if (options?.signal?.aborted)
-    return err(cancelledBy(OPERATION, options.signal));
+    return err(
+      new AnalysisCancelledError(OPERATION, { cause: options.signal.reason }),
+    );
   const resolved = resolveEvidenceRequest(
     OPERATION,
     rawInput,
     compareWasmInterfacesInputSchema,
     lookup,
-    {
-      ...(options?.signal === undefined ? {} : { signal: options.signal }),
-      completeProducers: [PRODUCER],
-      readEvidence: admitInspection,
-    },
+    options,
   );
   if (!resolved.ok) return resolved;
   const assertActive = () => {
-    if (options?.signal?.aborted) throw cancelledBy(OPERATION, options.signal);
+    if (options?.signal?.aborted)
+      throw new AnalysisCancelledError(OPERATION, {
+        cause: options.signal.reason,
+      });
   };
   try {
     await setImmediate();
     assertActive();
-    const parsedLeft = readInspection(resolved.value.input.left, "left");
+    const parsedLeft = parseInspection(resolved.value.input.left, "left");
     if (!parsedLeft.ok) return parsedLeft;
-    const parsedRight = readInspection(resolved.value.input.right, "right");
+    const parsedRight = parseInspection(resolved.value.input.right, "right");
     if (!parsedRight.ok) return parsedRight;
     const left = parsedLeft.value;
     const right = parsedRight.value;
@@ -148,7 +142,6 @@ export const compareWasmInterfaces = async (
       ["left", left],
       ["right", right],
     ] as const) {
-      // optional-fact-default: an absent interface fails knownInventory, so every key is unknown.
       for (const entry of inspection.result.interface?.entries ?? []) {
         if (++work % 256 === 0) {
           await setImmediate();
@@ -233,21 +226,13 @@ export const compareWasmInterfaces = async (
         compareText(a.module ?? "", b.module ?? "") ||
         compareText(a.name, b.name),
     );
-    // An inspection without interface facts cannot tell what that side
-    // declares, so it makes the comparison unknown even beside a known gap.
-    const sideCoverage = (inspection: typeof left): CoverageStatus =>
-      inspection.result.interface === undefined
-        ? "unknown"
-        : knownInventory(inspection)
-          ? "complete"
-          : "partial";
-    const joined = joinCoverageStatus([
-      sideCoverage(left),
-      sideCoverage(right),
-      summary.unknown > 0 ? "partial" : "complete",
-    ]);
     const coverage =
-      joined === "complete" ? ("complete-within-inputs" as const) : joined;
+      left.result.interface === undefined &&
+      right.result.interface === undefined
+        ? "unknown"
+        : !knownInventory(left) || !knownInventory(right) || summary.unknown > 0
+          ? "partial"
+          : "complete-within-inputs";
     const limitations = [
       "Exact declared interface equality is not runtime/ABI compatibility, successful linking or original-source identity.",
       "Typed facts come from the selected validated WABT decoding; unsupported signature semantics and duplicate names remain unknown.",
@@ -286,7 +271,7 @@ export const compareWasmInterfaces = async (
     };
     const admission = requireAuthenticationHeadroom(
       evidenceEnvelopeForAdmission(
-        unknownTarget("derived-from-linked-evidence"),
+        undefined,
         ARTIFACT_COMPARISON_PROVIDER,
         observation,
       ),
@@ -299,14 +284,10 @@ export const compareWasmInterfaces = async (
     );
     if (!admission.ok) return admission;
     const report = wasmInterfaceComparisonSchema.parse(observedReport);
-    const evidence = createEvidence(
-      unknownTarget("derived-from-linked-evidence"),
-      ARTIFACT_COMPARISON_PROVIDER,
-      {
-        ...observation,
-        result: report,
-      },
-    );
+    const evidence = createEvidence(undefined, ARTIFACT_COMPARISON_PROVIDER, {
+      ...observation,
+      result: report,
+    });
     await setImmediate();
     const completed = completeProviderEvidence(evidence, options?.signal);
     const sources = [left.evidence, right.evidence];

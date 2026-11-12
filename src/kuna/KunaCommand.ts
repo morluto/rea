@@ -6,34 +6,32 @@ import {
   AnalysisError,
   type AnalysisCapturedOutput,
 } from "../domain/analysisErrorBase.js";
-import { Deadline } from "../domain/deadline.js";
+import { analysisSettingLimit } from "../domain/analysisSettingDefinitions.js";
 import { analysisErrorWithCleanupFailure } from "../domain/analysisErrorCleanup.js";
 import {
+  AnalysisCancelledError,
   AnalysisOutputError,
   AnalysisResourceConstraintError,
   AnalysisTimeoutError,
-  cancelledBy,
-  carriedReason,
 } from "../domain/analysisErrorCore.js";
 import { ProviderAdapterError } from "../domain/providerAdapterError.js";
 import { ProviderCleanupError } from "../domain/providerCleanupError.js";
 import {
-  AnalysisCleanupLease,
-  AnalysisCleanupLeaseGroup,
   assertArtifactReadActive,
   artifactFileCompletion,
   artifactFilePrimaryFacts,
   bindArtifactFileCleanup,
   withArtifactFileHandle,
-  type ArtifactResourceScope,
-  ArtifactReaderFailure,
-} from "../resources/index.js";
+} from "../artifacts/ArtifactFileOperation.js";
+import type { ArtifactResourceScope } from "../artifacts/ArtifactResourceScope.js";
+import { ArtifactReaderFailure } from "../artifacts/ArtifactReader.js";
 import {
   OwnedCommandFailure,
   runOwnedCommand,
 } from "../process/OwnedCommand.js";
 import { hashStableFile } from "../filesystem/StableFileHash.js";
 import { assertArtifactCommandPath } from "../process/ArtifactCommandPath.js";
+import type { OwnedFileHandle } from "../filesystem/OwnedFileHandle.js";
 import {
   RegularFileCleanupFailure,
   regularFileCancellation,
@@ -48,19 +46,9 @@ import {
   kunaChildEnvironment,
   kunaInstallationFailureDiagnostics,
   type KunaInstallation,
-  type KunaResourceScope,
 } from "./KunaInstallation.js";
-import { kunaDeadlineTimeout, type KunaDeadline } from "./KunaConfiguration.js";
+import type { KunaDeadline } from "./KunaConfiguration.js";
 import { KUNA_PROVIDER_ID } from "./KunaRelease.js";
-import {
-  comparableKunaExternalSpecs,
-  identifyKunaExternalSpecs,
-  kunaExternalSpecParameter,
-  sameKunaExternalSpecs,
-  type KunaSpecCloseOwner,
-} from "./KunaSpecIdentity.js";
-import type { ProviderFailureDialect } from "../providers/classifyProviderFailure.js";
-import { errorMessage } from "../kernel/errorMessage.js";
 
 /**
  * `kuna functions --json` costs ~210 bytes per function; this admits about
@@ -74,7 +62,7 @@ export type KunaProcessLauncher = (
 ) => Promise<SpawnedOwnedProviderProcess>;
 
 /** One bounded Kuna run inside a private workspace. */
-interface KunaCommandRequest {
+export interface KunaCommandRequest {
   readonly installation: KunaInstallation;
   readonly arguments: readonly string[];
   /** Private directory used as the working and temporary directory. */
@@ -91,14 +79,9 @@ interface KunaCommandRequest {
   readonly stdout?: Writable | undefined;
   readonly signal: AbortSignal;
   readonly retainFailedFileClose: (
-    owner: KunaSpecCloseOwner,
+    owner: OwnedFileHandle,
     resource: string,
-  ) => AnalysisCleanupLease;
-  /**
-   * Join the specification scan to the scope that owns this spawn. The cache
-   * tracks an export; a client command is already inside its command scope.
-   */
-  readonly trackSpecScan?: <T>(work: () => Promise<T>) => Promise<T>;
+  ) => void;
   readonly launcher?: KunaProcessLauncher | undefined;
 }
 
@@ -107,7 +90,7 @@ interface KunaCommandRequest {
  * stopped, so it may still write into the workspace, which therefore stays
  * with the caller's cleanup owner.
  */
-type KunaCommandOutcome =
+export type KunaCommandOutcome =
   | { readonly kind: "ok"; readonly snapshot: ProviderProcessSnapshot }
   | {
       readonly kind: "failed";
@@ -122,13 +105,8 @@ type KunaCommandOutcome =
       readonly owner: ProviderProcessSupervisor | undefined;
     };
 
-const bindRetainedFileClose = (
-  failure: RegularFileCleanupFailure,
-  error: AnalysisError,
-): void => {
-  if (failure.retainedClose instanceof AnalysisCleanupLease)
-    new AnalysisCleanupLeaseGroup(error, [failure.retainedClose]);
-};
+const message = (cause: unknown): string =>
+  cause instanceof Error ? cause.message : String(cause);
 
 /** Preserve the operation's typed failure while attaching descriptor cleanup. */
 export const kunaFileCleanupError = (
@@ -137,27 +115,22 @@ export const kunaFileCleanupError = (
 ): AnalysisError => {
   const diagnostics = kunaInstallationFailureDiagnostics(failure);
   const cancellation = regularFileCancellation(failure);
-  if (cancellation !== undefined) {
-    const error = cancelledBy(operation, carriedReason(cancellation.reason), {
+  if (cancellation !== undefined)
+    return new AnalysisCancelledError(operation, {
+      cause: cancellation.reason,
       diagnostics,
       cleanup: {
-        reason: errorMessage(failure.cleanupCause),
+        reason: message(failure.cleanupCause),
         resources: [failure.path],
       },
     });
-    bindRetainedFileClose(failure, error);
-    return error;
-  }
   const cleanup = new ProviderCleanupError(
     KUNA_PROVIDER_ID,
     [failure.path],
-    { reason: errorMessage(failure.cleanupCause), ...diagnostics },
+    { reason: message(failure.cleanupCause), ...diagnostics },
     { cause: failure, operation },
   );
-  if (failure.outcome.kind === "completed") {
-    bindRetainedFileClose(failure, cleanup);
-    return cleanup;
-  }
+  if (failure.outcome.kind === "completed") return cleanup;
   const primaryCause = failure.outcome.cause;
   const primary =
     primaryCause instanceof AnalysisError
@@ -165,62 +138,31 @@ export const kunaFileCleanupError = (
       : new ProviderAdapterError(KUNA_PROVIDER_ID, operation, {
           cause: primaryCause,
           diagnostics,
-          userMessage: `Kuna ${operation} failed: ${errorMessage(primaryCause)}`,
+          userMessage: `Kuna ${operation} failed: ${message(primaryCause)}`,
         });
-  const composed = analysisErrorWithCleanupFailure(primary, cleanup, operation);
-  // The installation facts stay where every other outcome reports them, not
-  // only inside the composed primary and cleanup reports.
-  const reported =
-    diagnostics === undefined
-      ? composed
-      : composed.retainDiagnostics(diagnostics);
-  bindRetainedFileClose(failure, reported);
-  return reported;
+  return analysisErrorWithCleanupFailure(primary, cleanup, operation);
 };
 
 /** Preserve the exact retryable resources when an inspection admission retries them. */
-const kunaRetainedResourceCleanupError = (
-  cause: ArtifactReaderFailure,
+export const kunaRetainedResourceCleanupError = (
+  cause: unknown,
   operation: string,
-): ProviderCleanupError | undefined => {
-  if (cause.cleanupLeases === undefined || cause.cleanupLeases.length === 0)
+): AnalysisError | undefined => {
+  if (
+    !(cause instanceof ArtifactReaderFailure) ||
+    cause.cleanupLeases === undefined ||
+    cause.cleanupLeases.length === 0
+  )
     return undefined;
   const cleanup = new ProviderCleanupError(
     KUNA_PROVIDER_ID,
     cause.cleanup?.resources ?? [],
-    { reason: errorMessage(cause) },
+    { reason: message(cause) },
     { cause, operation },
   );
   bindArtifactFileCleanup(cause, cleanup);
   return cleanup;
 };
-
-/**
- * The Kuna installation inspection's failures, read in one order: an
- * admission's retained cleanup, the inspection's cancellation, then a file
- * whose descriptor cleanup failed. What else a cause means belongs to the
- * caller's `unclassified`.
- */
-export const kunaInstallationDialect = (
-  operation: string,
-  resources: KunaResourceScope,
-  unclassified: ProviderFailureDialect["unclassified"],
-): ProviderFailureDialect => ({
-  providerId: KUNA_PROVIDER_ID,
-  operation,
-  recognise: (cause) => {
-    if (cause instanceof ArtifactReaderFailure) {
-      const retained = kunaRetainedResourceCleanupError(cause, operation);
-      if (retained !== undefined) return retained;
-    }
-    if (!(cause instanceof RegularFileCleanupFailure))
-      return resources.installationCancellationError(cause, operation);
-    const error = kunaFileCleanupError(cause, operation);
-    resources.bindFailure(cause, error);
-    return error;
-  },
-  unclassified,
-});
 
 /** File metadata that, unchanged, lets a verified digest stand without re-hashing. */
 const verifiedExecutables = new Map<
@@ -232,7 +174,7 @@ const verifiedExecutables = new Map<
  * Confirm the executable still has the digest its analysis profile committed,
  * so no answer names one Kuna build while another produced it.
  */
-export const verifyKunaExecutableDigest = async (
+const verifyExecutable = async (
   installation: KunaInstallation,
   signal: AbortSignal,
   operation: string,
@@ -266,107 +208,13 @@ export const verifyKunaExecutableDigest = async (
   return sha256 === installation.sha256 ? undefined : sha256;
 };
 
-/** The configured deadline, named for the setting that owns this run. */
-const kunaOperationTimeout = (
-  request: KunaCommandRequest,
-  details?: Parameters<typeof kunaDeadlineTimeout>[3],
-): AnalysisTimeoutError =>
-  kunaDeadlineTimeout(
-    request.operation,
-    request.deadline,
-    ["kuna", ...request.arguments.slice(0, 1)].join(" "),
-    details,
-  );
-
-/** A pre-spawn file check failed: keep its cleanup owner and typed cause. */
-const preSpawnCheckFailure = (
-  cause: unknown,
-  request: KunaCommandRequest,
-  userMessage: string,
-): KunaCommandOutcome => {
-  if (cause instanceof RegularFileCleanupFailure)
-    return {
-      kind: "failed",
-      error: kunaFileCleanupError(cause, request.operation),
-      fileCleanupFailure: cause,
-    };
-  // A directory whose close failed carries its retained lease; keep it.
-  if (cause instanceof ArtifactReaderFailure) {
-    const retained = kunaRetainedResourceCleanupError(cause, request.operation);
-    if (retained !== undefined) return { kind: "failed", error: retained };
-  }
-  const cancellation = regularFileCancellation(cause);
-  return {
-    kind: "failed",
-    error:
-      cause instanceof AnalysisError
-        ? cause
-        : cancellation !== undefined
-          ? cancelledBy(request.operation, carriedReason(cancellation.reason))
-          : new ProviderAdapterError(KUNA_PROVIDER_ID, request.operation, {
-              cause,
-              userMessage: `${userMessage}: ${errorMessage(cause)}`,
-            }),
-  };
-};
-
-/**
- * Re-read each selected specification tree under this spawn's own signal,
- * clock and cleanup owner, and refuse the spawn when it no longer matches the
- * identity the installation committed. A request that spawns nothing never
- * reads the tree.
- */
-const verifyKunaSpecTrees = async (
-  request: KunaCommandRequest,
-  budget: Deadline,
-): Promise<KunaCommandOutcome | undefined> => {
-  const { installation } = request;
-  const selected = installation.configuration.externalSpecs;
-  if (selected.length === 0) return undefined;
-  const committed = installation.externalSpecIdentities;
-  const scan = () =>
-    identifyKunaExternalSpecs(selected, {
-      operation: request.operation,
-      deadline: request.deadline,
-      budget,
-      platform: installation.configuration.platform,
-      signal: request.signal,
-      committed,
-      retainFailedClose: request.retainFailedFileClose,
-    });
-  let observed: Awaited<ReturnType<typeof scan>>;
-  try {
-    observed = await (request.trackSpecScan?.(scan) ?? scan());
-  } catch (cause: unknown) {
-    return preSpawnCheckFailure(
-      cause,
-      request,
-      "Cannot read the Kuna specification tree",
-    );
-  }
-  if (sameKunaExternalSpecs(kunaExternalSpecParameter(committed), observed))
-    return undefined;
-  return {
-    kind: "failed",
-    error: new ProviderAdapterError(KUNA_PROVIDER_ID, request.operation, {
-      userMessage:
-        "The Kuna specification tree no longer matches the analysis profile committed for this session; reopen the target to analyze it with the current specifications.",
-      diagnostics: {
-        reason: "spec_identity_diverged",
-        committed_external_specs: comparableKunaExternalSpecs(committed),
-        observed_external_specs: comparableKunaExternalSpecs(observed),
-      },
-    }),
-  };
-};
-
 /** Run Kuna under an owned process group with REA's environment and limits. */
 export const runKunaCommand = async (
   request: KunaCommandRequest,
 ): Promise<KunaCommandOutcome> => {
   const { installation } = request;
   try {
-    const changed = await verifyKunaExecutableDigest(
+    const changed = await verifyExecutable(
       installation,
       request.signal,
       request.operation,
@@ -384,20 +232,29 @@ export const runKunaCommand = async (
         }),
       };
   } catch (cause: unknown) {
-    return preSpawnCheckFailure(
-      cause,
-      request,
-      `Cannot verify ${installation.executable}`,
-    );
+    if (cause instanceof RegularFileCleanupFailure) {
+      return {
+        kind: "failed",
+        error: kunaFileCleanupError(cause, request.operation),
+        fileCleanupFailure: cause,
+      };
+    }
+    const cancellation = regularFileCancellation(cause);
+    return {
+      kind: "failed",
+      error:
+        cause instanceof AnalysisError
+          ? cause
+          : cancellation !== undefined
+            ? new AnalysisCancelledError(request.operation, {
+                cause: cancellation.reason,
+              })
+            : new ProviderAdapterError(KUNA_PROVIDER_ID, request.operation, {
+                cause,
+                userMessage: `Cannot verify ${installation.executable}: ${message(cause)}`,
+              }),
+    };
   }
-  // The specification read and the child share one clock.
-  const budget = Deadline.after(request.timeoutMs);
-  if (budget.remainingMs() === 0)
-    return { kind: "failed", error: kunaOperationTimeout(request) };
-  const specs = await verifyKunaSpecTrees(request, budget);
-  if (specs !== undefined) return specs;
-  if (budget.remainingMs() === 0)
-    return { kind: "failed", error: kunaOperationTimeout(request) };
   try {
     const snapshot = await runOwnedCommand(
       {
@@ -411,7 +268,7 @@ export const runKunaCommand = async (
         env: { TMPDIR: request.workspace },
       },
       {
-        timeoutMs: Math.max(1, budget.remainingMs()),
+        timeoutMs: Math.max(1, request.timeoutMs),
         diagnosticBytes: request.outputBytes,
         ...(request.stdout === undefined ? {} : { stdout: request.stdout }),
       },
@@ -452,7 +309,7 @@ export interface KunaInputPrefix {
 }
 
 /** A copy's SHA-256 and size, and the leading bytes kept from the same stream. */
-interface KunaCopiedInput {
+export interface KunaCopiedInput {
   readonly sha256: string;
   readonly bytes: number;
   /** Empty unless a prefix was requested; the digest covers these exact bytes. */
@@ -482,7 +339,11 @@ const copyIO = async <Value>(
   try {
     return await operation();
   } catch (cause: unknown) {
-    throw new ArtifactReaderFailure("io", errorMessage(cause), { cause });
+    throw new ArtifactReaderFailure(
+      "io",
+      cause instanceof Error ? cause.message : String(cause),
+      { cause },
+    );
   }
 };
 
@@ -617,7 +478,7 @@ const commandFailure = (
       kind: "failed",
       error: new ProviderAdapterError(KUNA_PROVIDER_ID, operation, {
         cause,
-        userMessage: `Cannot run ${request.installation.executable}: ${errorMessage(cause)}`,
+        userMessage: `Cannot run ${request.installation.executable}: ${message(cause)}`,
       }),
     };
   const capturedOutput = capturedKunaOutput(cause.snapshot, cause.reason);
@@ -627,13 +488,23 @@ const commandFailure = (
   };
   let primary: AnalysisError;
   if (cause.reason === "cancelled")
-    primary = cancelledBy(
-      operation,
-      carriedReason(cause.cancellation?.reason),
-      capturedOutput === undefined ? undefined : { capturedOutput },
-    );
-  else if (cause.reason === "timeout")
-    primary = kunaOperationTimeout(request, details);
+    primary = new AnalysisCancelledError(operation, {
+      ...details,
+      cause: cause.cancellation?.reason,
+    });
+  else if (cause.reason === "timeout") {
+    const { setting, ms } = request.deadline;
+    const analysisSetting =
+      setting === "REA_KUNA_TIMEOUT_MS"
+        ? "kuna.function_timeout_ms"
+        : "kuna.project_timeout_ms";
+    primary = new AnalysisTimeoutError(operation, ms, {
+      ...details,
+      limit: analysisSettingLimit(analysisSetting, ms, request.deadline.source),
+      userMessage: `kuna ${subcommand} did not finish within ${analysisSetting} (${String(ms)} ms).`,
+      remediationAction: `${analysisSetting} is ${String(ms)} ms. It can be changed at runtime with update_analysis_settings. The launch seed is ${setting}.`,
+    });
+  }
   // The same input overflows the same fixed buffer; waiting cannot help.
   else if (cause.reason === "output-limit")
     primary = new AnalysisResourceConstraintError(

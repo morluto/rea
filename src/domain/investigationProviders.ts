@@ -60,20 +60,6 @@ export const ELF_NOTES_PROVIDER = Object.freeze({
   version: "1",
 } as const);
 
-/** Provider identity for portable, execution-free DWARF compile-unit inspection. */
-export const DWARF_UNITS_PROVIDER = Object.freeze({
-  id: "rea-dwarf-units",
-  name: "REA DWARF compile-unit parser",
-  version: "1",
-} as const);
-
-/** Provider identity for portable, execution-free ELF separate-debug linkage. */
-export const ELF_DEBUG_LINK_PROVIDER = Object.freeze({
-  id: "rea-elf-debug-link",
-  name: "REA ELF debug-link parser",
-  version: "1",
-} as const);
-
 /** Provider identity for portable, execution-free ELF unwind-table decoding. */
 export const ELF_UNWIND_RANGES_PROVIDER = Object.freeze({
   id: "rea-elf-unwind-ranges",
@@ -91,13 +77,6 @@ export const APPLE_IPS_PROVIDER = Object.freeze({
 export const KERNEL_MODULE_PROVIDER = Object.freeze({
   id: "rea-kernel-module",
   name: "REA kernel module parser",
-  version: "1",
-} as const);
-
-/** Provider identity for portable, execution-free ELF dynamic-dependency inventories. */
-export const ELF_DEPENDENCIES_PROVIDER = Object.freeze({
-  id: "rea-elf-dependencies",
-  name: "REA ELF dependency parser",
   version: "1",
 } as const);
 
@@ -227,28 +206,9 @@ export const RECONSTRUCTION_PROVIDER = {
   version: "1",
 } as const;
 
-export const PE_UNWIND_RANGES_PROVIDER = Object.freeze({
-  id: "rea-pe-unwind-ranges",
-  name: "REA PE x64 exception-directory parser",
-  version: "1",
-} as const);
-
-export const MACHO_FUNCTION_STARTS_PROVIDER = Object.freeze({
-  id: "rea-macho-function-starts",
-  name: "REA Mach-O function-start parser",
-  version: "1",
-} as const);
-
 export const PE_LOAD_CONFIG_PROVIDER = Object.freeze({
   id: "rea-pe-load-config",
   name: "REA PE TLS/load-config parser",
-  version: "1",
-} as const);
-
-/** Provider identity for bytes appended after a PE image. */
-export const PE_OVERLAY_PROVIDER = Object.freeze({
-  id: "rea-pe-overlay",
-  name: "REA PE overlay parser",
   version: "1",
 } as const);
 
@@ -263,17 +223,5 @@ export const RELEASE_EXPOSURE_PROVIDER = Object.freeze({
 export const BINARY_HARDENING_PROVIDER = Object.freeze({
   id: "rea-binary-hardening",
   name: "REA binary hardening parser",
-  version: "1",
-} as const);
-
-export const ESP_NVS_PROVIDER = Object.freeze({
-  id: "rea-esp-nvs",
-  name: "REA ESP-IDF NVS partition decoder",
-  version: "1",
-} as const);
-
-export const FIRMWARE_VECTOR_TABLE_PROVIDER = Object.freeze({
-  id: "rea-firmware-vector-table",
-  name: "REA firmware vector table decoder",
   version: "1",
 } as const);

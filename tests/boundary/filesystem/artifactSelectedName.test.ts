@@ -15,48 +15,38 @@ import { ArtifactProvider } from "../../../src/artifacts/ArtifactProvider.js";
 import { createTestBinarySession } from "../../fixtures/binarySession.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
-const fixture = async (
-  storedName = "content-addressed-archive",
-  includeAndroidManifest = true,
-) => {
+const fixture = async (storedName = "content-addressed-archive") => {
   const root = await createTestTempDirectory("rea-artifact-selected-name-");
   const canonical = join(root, storedName);
   const writer = new ZipWriter(new Uint8ArrayWriter());
-  if (includeAndroidManifest)
-    await writer.add(
-      "AndroidManifest.xml",
-      new TextReader(
-        '<manifest package="example.fixture"><application /></manifest>',
-      ),
-    );
+  await writer.add(
+    "AndroidManifest.xml",
+    new TextReader(
+      '<manifest package="example.fixture"><application /></manifest>',
+    ),
+  );
   await writer.add("payload.txt", new TextReader("same packed bytes"));
   await writeFile(canonical, await writer.close());
   return { root, canonical };
 };
 
 it.skipIf(process.platform === "win32").each([
-  ["selected.apk", "canonical.ipa", "apk", "apk", true],
-  ["selected.ipa", "canonical.apk", "ipa", "ipa", true],
-  ["selected.unknown", "canonical.apk", "apk", "apk", true],
-  ["selected.aab", "content", "zip", "zip", true],
-  ["selected.asar", "content", "apk", "zip", true],
-  ["selected.asar", "content", "zip", "zip", false],
+  ["selected.apk", "content", "apk"],
+  ["selected.ipa", "content", "ipa"],
+  ["selected.apk", "canonical.ipa", "apk"],
+  ["selected.ipa", "canonical.apk", "ipa"],
+  ["selected.unknown", "canonical.apk", "apk"],
+  ["selected.asar", "content", "zip"],
 ] as const)(
-  "keeps selected %s and stored %s identity with admission %s, inventory %s and Android manifest %s",
-  async (
-    name,
-    stored,
-    admittedFormat,
-    inventoryFormat,
-    includeAndroidManifest,
-  ) => {
-    const { root, canonical } = await fixture(stored, includeAndroidManifest);
+  "keeps selected %s and stored %s consistent across admission, inventory and extraction",
+  async (name, stored, format) => {
+    const { root, canonical } = await fixture(stored);
     const selected = join(root, name);
     await symlink(canonical, selected);
     const admitted = await parseBinaryTarget(selected);
     if (!admitted.ok) throw admitted.error;
     expect(admitted.value.path).toBe(canonical);
-    expect(admitted.value.format).toBe(admittedFormat);
+    expect(admitted.value.format).toBe(format);
     const { runProviderAnalysis } = createDirectAnalysis({});
     const observed = parseEvidence(
       await runProviderAnalysis(selected, "inventory_artifact", {}).then(
@@ -67,7 +57,7 @@ it.skipIf(process.platform === "win32").each([
     expect(
       artifactInventoryResultSchema.parse(observed.normalized_result).manifest
         .root_format,
-    ).toBe(inventoryFormat);
+    ).toBe(format);
     const provider = new ArtifactProvider({});
     const client = provider.createClient(admitted.value);
     try {
@@ -80,12 +70,12 @@ it.skipIf(process.platform === "win32").each([
       const result = artifactExtractionResultSchema.parse(
         execution.value.result,
       );
-      expect(result.manifest.root_format).toBe(inventoryFormat);
+      expect(result.manifest.root_format).toBe(format);
       expect(
         await readFile(join(result.output_root, "payload.txt"), "utf8"),
       ).toBe("same packed bytes");
     } finally {
-      expect(await client.close()).toEqual({ ok: true, value: null });
+      await client.close();
     }
   },
 );

@@ -1,12 +1,5 @@
 import { open } from "node:fs/promises";
-import { decodeStrictUtf8 } from "../domain/strictUtf8.js";
-import { HOST_PLATFORM } from "../platform/HostPlatform.js";
 import { posix } from "node:path";
-import { OwnedFileHandle } from "../filesystem/OwnedFileHandle.js";
-import {
-  RegularFileCleanupFailure,
-  withOwnedFileHandle,
-} from "../filesystem/OwnedRegularFile.js";
 
 /** Memory facts for the cgroup v2 group that holds this process. */
 export interface LinuxCgroupMemoryState {
@@ -27,7 +20,7 @@ export interface LinuxCgroupMemoryState {
 }
 
 /** One cgroup2 mount from `/proc/self/mountinfo`. */
-interface LinuxCgroup2Mount {
+export interface LinuxCgroup2Mount {
   /** Hierarchy path that the mount exposes at its mount point. */
   readonly root: string;
   readonly mountPoint: string;
@@ -37,29 +30,20 @@ const KERNEL_FILE_BYTES = 16 * 1024;
 /** Hosts with many container layers publish long mount tables. */
 const MOUNT_INFO_BYTES = 4 * 1024 * 1024;
 
-/** Decode only a selected path field, retaining literal U+FFFD as data. */
-const decodeKernelPath = (raw: string): string | undefined => {
-  try {
-    return decodeStrictUtf8(Buffer.from(raw, "latin1"), "preserve");
-  } catch {
-    return undefined;
-  }
-};
-
 /** Read the single cgroup v2 (`0::`) row of one `/proc/<pid>/cgroup` record. */
-const parseLinuxCgroupV2Path = (value: Buffer): string | undefined => {
+export const parseLinuxCgroupV2Path = (value: string): string | undefined => {
   let path: string | undefined;
-  for (const line of value.toString("latin1").split("\n")) {
+  for (const line of value.split("\n")) {
     if (!line.startsWith("0::")) continue;
     if (path !== undefined) return undefined;
     path = line.slice(3);
   }
   if (path === undefined || !path.startsWith("/")) return undefined;
-  return path.split("/").includes("..") ? undefined : decodeKernelPath(path);
+  return path.split("/").includes("..") ? undefined : path;
 };
 
 /** Read the single `oom_kill` counter of one cgroup v2 `memory.events` file. */
-const parseLinuxCgroupOomKills = (value: string): number | undefined => {
+export const parseLinuxCgroupOomKills = (value: string): number | undefined => {
   let count: number | undefined;
   for (const line of value.split("\n")) {
     const match = /^oom_kill ([0-9]+)$/u.exec(line);
@@ -71,7 +55,7 @@ const parseLinuxCgroupOomKills = (value: string): number | undefined => {
 };
 
 /** Read one cgroup v2 `memory.max` file; `max` means no limit. */
-const parseLinuxCgroupMemoryMax = (
+export const parseLinuxCgroupMemoryMax = (
   value: string,
 ): number | "max" | undefined => {
   const token = value.trim();
@@ -88,39 +72,31 @@ const mountInfoField = (value: string): string =>
   );
 
 /** List the cgroup2 mounts of one `/proc/<pid>/mountinfo` record. */
-const parseLinuxCgroup2Mounts = (value: Buffer): readonly LinuxCgroup2Mount[] =>
-  value
-    .toString("latin1")
-    .split("\n")
-    .flatMap((line) => {
-      const fields = line.split(" ");
-      const separator = fields.indexOf("-");
-      const root = fields[3];
-      const mountPoint = fields[4];
-      if (
-        separator < 6 ||
-        fields[separator + 1] !== "cgroup2" ||
-        root === undefined ||
-        mountPoint === undefined
-      )
-        return [];
-      const decodedRoot = decodeKernelPath(root);
-      const decodedMountPoint = decodeKernelPath(mountPoint);
-      return decodedRoot === undefined || decodedMountPoint === undefined
-        ? []
-        : [
-            {
-              root: mountInfoField(decodedRoot),
-              mountPoint: mountInfoField(decodedMountPoint),
-            },
-          ];
-    });
+export const parseLinuxCgroup2Mounts = (
+  value: string,
+): readonly LinuxCgroup2Mount[] =>
+  value.split("\n").flatMap((line) => {
+    const fields = line.split(" ");
+    const separator = fields.indexOf("-");
+    const root = fields[3];
+    const mountPoint = fields[4];
+    if (
+      separator < 6 ||
+      fields[separator + 1] !== "cgroup2" ||
+      root === undefined ||
+      mountPoint === undefined
+    )
+      return [];
+    return [
+      { root: mountInfoField(root), mountPoint: mountInfoField(mountPoint) },
+    ];
+  });
 
 /**
  * Locate a cgroup path below the mount whose root covers it most closely; a
  * mount that exposes only part of the hierarchy is joined from its own root.
  */
-const linuxCgroupDirectory = (
+export const linuxCgroupDirectory = (
   mounts: readonly LinuxCgroup2Mount[],
   path: string,
 ): string | undefined => {
@@ -157,15 +133,11 @@ export const readLinuxCgroupMemoryState = async (
     readonly platform?: NodeJS.Platform;
     readonly procCgroupPath?: string;
     readonly procMountInfoPath?: string;
-    readonly retainFailedClose?: (path: string, owner: OwnedFileHandle) => void;
   } = {},
 ): Promise<LinuxCgroupMemoryState | undefined> => {
-  if ((options.platform ?? HOST_PLATFORM.platform) !== "linux")
-    return undefined;
+  if ((options.platform ?? process.platform) !== "linux") return undefined;
   const membership = await readKernelFile(
     options.procCgroupPath ?? "/proc/self/cgroup",
-    undefined,
-    options.retainFailedClose,
   );
   const path =
     membership === undefined ? undefined : parseLinuxCgroupV2Path(membership);
@@ -173,35 +145,22 @@ export const readLinuxCgroupMemoryState = async (
   const mountInfo = await readKernelFile(
     options.procMountInfoPath ?? "/proc/self/mountinfo",
     MOUNT_INFO_BYTES,
-    options.retainFailedClose,
   );
   const group =
     mountInfo === undefined
       ? undefined
       : linuxCgroupDirectory(parseLinuxCgroup2Mounts(mountInfo), path);
   if (group === undefined) return undefined;
-  const events = await readKernelFile(
-    posix.join(group, "memory.events"),
-    undefined,
-    options.retainFailedClose,
-  );
+  const events = await readKernelFile(posix.join(group, "memory.events"));
   const oomKills =
-    events === undefined
-      ? undefined
-      : parseLinuxCgroupOomKills(events.toString("utf8"));
+    events === undefined ? undefined : parseLinuxCgroupOomKills(events);
   if (oomKills === undefined) return undefined;
-  const limit = await readKernelFile(
-    posix.join(group, "memory.max"),
-    undefined,
-    options.retainFailedClose,
-  );
+  const limit = await readKernelFile(posix.join(group, "memory.max"));
   return {
     path,
     oomKills,
     memoryMax:
-      limit === undefined
-        ? null
-        : (parseLinuxCgroupMemoryMax(limit.toString("utf8")) ?? null),
+      limit === undefined ? null : (parseLinuxCgroupMemoryMax(limit) ?? null),
   };
 };
 
@@ -212,38 +171,28 @@ export const readLinuxCgroupMemoryState = async (
 const readKernelFile = async (
   path: string,
   maxBytes = KERNEL_FILE_BYTES,
-  retainFailedClose?: (path: string, owner: OwnedFileHandle) => void,
-): Promise<Buffer | undefined> => {
+): Promise<string | undefined> => {
   try {
-    return await withOwnedFileHandle(
-      path,
-      new OwnedFileHandle(await open(path, "r")),
-      retainFailedClose === undefined
-        ? {}
-        : { retainFailedClose: (owner) => retainFailedClose(path, owner) },
-      async (handle) => {
-        const buffer = Buffer.alloc(maxBytes + 1);
-        let length = 0;
-        for (;;) {
-          const { bytesRead } = await handle.read(
-            buffer,
-            length,
-            buffer.length - length,
-            null,
-          );
-          if (bytesRead === 0) break;
-          length += bytesRead;
-          if (length > maxBytes) return undefined;
-        }
-        return buffer.subarray(0, length);
-      },
-    );
-  } catch (cause: unknown) {
-    if (
-      cause instanceof RegularFileCleanupFailure &&
-      cause.retention.kind !== "callback_returned"
-    )
-      throw cause;
+    const handle = await open(path, "r");
+    try {
+      const buffer = Buffer.alloc(maxBytes + 1);
+      let length = 0;
+      for (;;) {
+        const { bytesRead } = await handle.read(
+          buffer,
+          length,
+          buffer.length - length,
+          null,
+        );
+        if (bytesRead === 0) break;
+        length += bytesRead;
+        if (length > maxBytes) return undefined;
+      }
+      return buffer.subarray(0, length).toString("utf8");
+    } finally {
+      await handle.close();
+    }
+  } catch {
     return undefined;
   }
 };

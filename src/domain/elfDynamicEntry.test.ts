@@ -1,9 +1,14 @@
 import { expect, it } from "vitest";
 import { readElfDynamicEntry } from "./elfDynamicEntry.js";
 
-import { elfRecordFormats } from "./elfRecords.fixture.js";
+const formats = [
+  { bits: 32, littleEndian: false },
+  { bits: 32, littleEndian: true },
+  { bits: 64, littleEndian: false },
+  { bits: 64, littleEndian: true },
+] as const;
 
-it.each(elfRecordFormats)(
+it.each(formats)(
   "preserves signed ELF$bits tags and unsigned values (littleEndian=$littleEndian)",
   ({ bits, littleEndian }) => {
     const wide = bits === 64;
@@ -21,12 +26,7 @@ it.each(elfRecordFormats)(
       view.setUint32(4, Number(value), littleEndian);
     }
     const before = Buffer.from(backing);
-    const selected = new Uint8Array(
-      backing.buffer,
-      backing.byteOffset + 7,
-      length,
-    );
-    const parsed = readElfDynamicEntry(selected, bits, littleEndian);
+    const parsed = readElfDynamicEntry(backing.subarray(7), bits, littleEndian);
     expect(backing.equals(before)).toBe(true);
     backing.fill(0);
     expect(parsed).toEqual({ ok: true, value: { tag, value } });
@@ -37,7 +37,7 @@ it.each(elfRecordFormats)(
   },
 );
 
-it.each(elfRecordFormats)(
+it.each(formats)(
   "refuses incomplete ELF$bits dynamic entries (littleEndian=$littleEndian)",
   ({ bits, littleEndian }) => {
     const length = bits === 64 ? 16 : 8;

@@ -38,14 +38,14 @@ const verifyPackagedArtifact = async ({
   const artifactInspection = JSON.parse(
     await commands.run(
       cli,
-      ["inspect-artifact", "--detail", "complete", artifactArchive, "--json"],
+      ["inspect-artifact", artifactArchive, "--json"],
       environment,
     ),
   );
   const repeatedArtifactInspection = JSON.parse(
     await commands.run(
       cli,
-      ["inspect-artifact", "--detail", "complete", artifactArchive, "--json"],
+      ["inspect-artifact", artifactArchive, "--json"],
       environment,
     ),
   );
@@ -96,13 +96,7 @@ const verifyPackagedElectronApplication = async ({
   const applicationAnalysis = JSON.parse(
     await commands.run(
       cli,
-      [
-        "analyze-javascript-application",
-        applicationRoot,
-        "--detail",
-        "complete",
-        "--json",
-      ],
+      ["analyze-javascript-application", applicationRoot, "--json"],
       environment,
     ),
   );
@@ -117,7 +111,7 @@ const verifyPackagedElectronApplication = async ({
   const routedApplicationAnalysis = JSON.parse(
     await commands.run(
       cli,
-      ["analyze", applicationRoot, "--detail", "complete", "--json"],
+      ["analyze", applicationRoot, "--json"],
       environment,
     ),
   );

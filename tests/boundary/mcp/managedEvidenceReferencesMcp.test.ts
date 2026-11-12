@@ -92,9 +92,9 @@ it.each([
           kind: "unretained-evidence",
           evidence: source,
         },
-        // The session owner reads the session, so retention is known.
         completed_observation: {
-          kind: "unretained-evidence",
+          kind: "inline-evidence",
+          retention: "unknown",
           source_closure: "not-established",
           evidence: { operation: name, evidence_links: [source.evidence_id] },
         },

@@ -1,5 +1,4 @@
 import {
-  succeeded,
   ownMember,
   at,
   isObject,
@@ -12,10 +11,11 @@ import {
   type StateRecordFacts,
   type StateView,
 } from "./environmentStateRules.js";
-import type {
-  CheckOutcome,
-  ReadBodies,
-  SimulatedState,
+import {
+  succeeded,
+  type CheckOutcome,
+  type ReadBodies,
+  type SimulatedState,
 } from "./environmentStateWriteChecks.js";
 
 /**

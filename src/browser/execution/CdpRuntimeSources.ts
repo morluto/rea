@@ -3,15 +3,12 @@ import { webTextFacts } from "../../domain/webContentArtifact.js";
 import { AnalysisError } from "../../domain/analysisErrorBase.js";
 import { AnalysisOutputError } from "../../domain/analysisErrorCore.js";
 import { sanitizeBrowserUrl } from "../../domain/browserObservation.js";
-import {
-  ownedJsonObjectSchema,
-  type JsonValue,
-} from "../../domain/jsonValue.js";
+import { jsonObjectSchema } from "../../domain/jsonValue.js";
 import type {
   WebRuntimeSource,
   webRuntimeLocationSchema,
 } from "../../domain/webRuntime.js";
-import type { CdpReceivedEvent } from "../CdpConnection.js";
+import type { CdpEvent } from "../CdpConnection.js";
 import type { CdpRuntimeSession } from "./CdpRuntimeSession.js";
 import {
   runtimeContextSchema,
@@ -19,8 +16,12 @@ import {
   cdpContextFrameClaim,
   selectCdpScriptFrame,
 } from "../CdpScriptContextFacts.js";
-import { RuntimeRetention } from "./CdpRuntimeRetention.js";
-import { errorMessage } from "../../kernel/errorMessage.js";
+import { assertRuntimeRetention } from "./CdpRuntimeRetention.js";
+
+const scriptIdentitySchema = runtimeScriptParsedSchema.pick({ scriptId: true });
+const contextIdentitySchema = z.object({
+  context: runtimeContextSchema.shape.context.pick({ id: true }),
+});
 
 /** Source ownership is proven by execution context/frame metadata, independently of URL aliases. */
 export class CdpRuntimeSources {
@@ -35,26 +36,27 @@ export class CdpRuntimeSources {
   readonly #changed = new Set<string>();
   readonly #changedContexts = new Set<number>();
   readonly #sources = new Map<string, WebRuntimeSource>();
-  readonly #metadata: RuntimeRetention;
-  readonly #sourceText: RuntimeRetention;
+  #retainedBytes = 0;
+  #sourceBytes = 0;
   #failure: AnalysisError | undefined;
-  constructor(readonly session: CdpRuntimeSession) {
-    this.#metadata = new RuntimeRetention(session.operation, "metadata");
-    this.#sourceText = new RuntimeRetention(session.operation, "sources");
-  }
+  constructor(readonly session: CdpRuntimeSession) {}
 
   /** Subscribe before enabling Debugger; existing uncollected scripts are replayed by the producer. */
-  ingest(event: CdpReceivedEvent, retainNewMetadata = true): void {
-    if (this.#failure !== undefined) return;
-    const registered = event.registered;
+  ingest(event: CdpEvent, retainNewMetadata = true): void {
+    if (
+      event.sessionId !== this.session.transport.sessionId ||
+      this.#failure !== undefined
+    )
+      return;
     try {
-      if (registered?.method === "Runtime.executionContextCreated") {
-        const bytes = registered.payload.declarationBytes;
-        if (!bytes.ok) throw bytes.error;
-        this.#metadata.charge(bytes.value);
-        const declaration = registered.payload.runtime;
-        if (!declaration.success) throw declaration.error;
-        const context = declaration.data.context;
+      if (event.method === "Runtime.executionContextCreated") {
+        this.#retainedBytes += Buffer.byteLength(JSON.stringify(event.params));
+        assertRuntimeRetention(
+          this.session.operation,
+          "metadata",
+          this.#retainedBytes,
+        );
+        const context = runtimeContextSchema.parse(event.params).context;
         const previous = this.#contexts.get(context.id);
         if (
           previous !== undefined &&
@@ -65,13 +67,14 @@ export class CdpRuntimeSources {
             if (item.execution_context_id === context.id) this.revalidate(item);
         }
         if (retainNewMetadata) this.#contexts.set(context.id, context);
-      } else if (registered?.method === "Debugger.scriptParsed") {
-        const bytes = registered.payload.declarationBytes;
-        if (!bytes.ok) throw bytes.error;
-        this.#metadata.charge(bytes.value);
-        const declaration = registered.payload.runtime;
-        if (!declaration.success) throw declaration.error;
-        const script = declaration.data;
+      } else if (event.method === "Debugger.scriptParsed") {
+        this.#retainedBytes += Buffer.byteLength(JSON.stringify(event.params));
+        assertRuntimeRetention(
+          this.session.operation,
+          "metadata",
+          this.#retainedBytes,
+        );
+        const script = runtimeScriptParsedSchema.parse(event.params);
         const previous = this.scripts.get(script.scriptId);
         if (
           previous !== undefined &&
@@ -89,7 +92,7 @@ export class CdpRuntimeSources {
           ? cause
           : new AnalysisOutputError(
               this.session.operation,
-              errorMessage(cause),
+              cause instanceof Error ? cause.message : String(cause),
             );
     }
   }
@@ -100,15 +103,15 @@ export class CdpRuntimeSources {
   }
 
   /** Frozen inventories still monitor known identities through asynchronous source reads. */
-  verifyKnownIdentity(event: CdpReceivedEvent): void {
-    const registered = event.registered;
-    if (registered?.method === "Debugger.scriptParsed") {
-      const { scriptId } = registered.payload.facts;
-      if (scriptId !== undefined && this.scripts.has(scriptId))
+  verifyKnownIdentity(event: CdpEvent): void {
+    if (event.method === "Debugger.scriptParsed") {
+      const id = scriptIdentitySchema.safeParse(event.params);
+      if (id.success && this.scripts.has(id.data.scriptId))
         this.ingest(event, false);
-    } else if (registered?.method === "Runtime.executionContextCreated") {
-      const { id } = registered.payload.facts;
-      if (id !== undefined && this.#contexts.has(id)) this.ingest(event, false);
+    } else if (event.method === "Runtime.executionContextCreated") {
+      const id = contextIdentitySchema.safeParse(event.params);
+      if (id.success && this.#contexts.has(id.data.context.id))
+        this.ingest(event, false);
     }
   }
 
@@ -149,7 +152,6 @@ export class CdpRuntimeSources {
   /** Retain complete script text and compute a digest distinct from the producer hash. */
   async read(scriptIds: Iterable<string>): Promise<WebRuntimeSource[]> {
     this.check();
-    const validatedContexts = new WeakMap<object, Record<string, JsonValue>>();
     for (const scriptId of new Set(scriptIds)) {
       if (this.#sources.has(scriptId)) continue;
       const script = this.scripts.get(scriptId);
@@ -158,24 +160,16 @@ export class CdpRuntimeSources {
         script === undefined
           ? undefined
           : this.#contexts.get(script.executionContextId);
-      let reportedExecutionContext: Record<string, JsonValue> | null = null;
-      if (context !== undefined) {
-        const cached = validatedContexts.get(context);
-        if (cached !== undefined) reportedExecutionContext = cached;
-        else {
-          reportedExecutionContext = ownedJsonObjectSchema.parse(context);
-          validatedContexts.set(context, reportedExecutionContext);
-        }
-      }
       const item: WebRuntimeSource = {
         script_id: scriptId,
         url: this.sourceUrl(scriptId, script?.url ?? ""),
         execution_context_id: script?.executionContextId ?? null,
-        reported_execution_context: reportedExecutionContext,
+        reported_execution_context:
+          context === undefined ? null : jsonObjectSchema.parse(context),
         reported_script_context_aux_data:
           script?.executionContextAuxData === undefined
             ? null
-            : ownedJsonObjectSchema.parse(script.executionContextAuxData),
+            : jsonObjectSchema.parse(script.executionContextAuxData),
         frame_id: owned ? this.session.target.frame_id : null,
         producer_hash: script?.hash ?? null,
         source_map_url: script?.sourceMapURL ?? null,
@@ -253,26 +247,35 @@ export class CdpRuntimeSources {
   }
 
   private async capture(scriptId: string): Promise<WebRuntimeSource["source"]> {
-    let text: string;
+    let raw: unknown;
     try {
-      ({ scriptSource: text } = await this.session.command(
-        "Debugger.getScriptSource",
-        { scriptId },
-      ));
+      raw = await this.session.command("Debugger.getScriptSource", {
+        scriptId,
+      });
     } catch (cause: unknown) {
       if (
         this.session.options.signal?.aborted ||
         !(cause instanceof AnalysisError)
       )
         throw cause;
-      // A failed or malformed reply limits only this script. The reason is the
-      // boundary's own failure text, which names a malformed reply's pointer.
       return {
         state: "unavailable",
         reason: cause.userMessage ?? cause.message,
       };
     }
-    this.#sourceText.charge(Buffer.byteLength(text));
+    const source = z.object({ scriptSource: z.string() }).safeParse(raw);
+    if (!source.success)
+      throw new AnalysisOutputError(
+        this.session.operation,
+        "Debugger.getScriptSource returned malformed source text.",
+      );
+    const text = source.data.scriptSource;
+    this.#sourceBytes += Buffer.byteLength(text);
+    assertRuntimeRetention(
+      this.session.operation,
+      "sources",
+      this.#sourceBytes,
+    );
     const facts = webTextFacts(text);
     return {
       state: "captured",

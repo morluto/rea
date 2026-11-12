@@ -1,7 +1,7 @@
 import type {
   AnalysisOperation,
   ProviderIdentity,
-} from "../ports/AnalysisProvider.js";
+} from "./AnalysisProvider.js";
 import { compareUnicodeCodePoints } from "../domain/unicodeCodePointOrder.js";
 
 /** One provider-owned caveat tied to the operation that reported it. */

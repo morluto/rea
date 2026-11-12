@@ -1,4 +1,3 @@
-import { withCanonicalOutputSchema } from "../../fixtures/canonicalOutputSchema.js";
 import { writeFile, unlink } from "node:fs/promises";
 import { join } from "node:path";
 import { Ajv2020 } from "ajv/dist/2020.js";
@@ -37,12 +36,19 @@ it("retains lossless field constants in MCP Evidence and pages them after the so
   const definition = tools.find(
     (tool) => tool.name === "inspect_managed_members",
   );
-  if (definition === undefined) throw new Error("Member output schema missing");
+  if (definition?.outputSchema === undefined)
+    throw new Error("Member output schema missing");
+  const outputSchema: Record<string, unknown> = definition.outputSchema;
   const reply = await client.callTool(
     { name: definition.name, arguments: { path, detail: "complete" } },
-    { toolDefinition: withCanonicalOutputSchema(definition) },
+    { toolDefinition: definition },
   );
   expect(reply.isError).not.toBe(true);
+  const ajv = new Ajv2020({ strict: false, validateFormats: false });
+  expect(
+    ajv.validate(outputSchema, reply.structuredContent),
+    JSON.stringify(ajv.errors),
+  ).toBe(true);
   const parent = parseEvidence(reply.structuredContent);
   const { fields } = managedMemberInspectionSchema.parse(
     parent.normalized_result,
@@ -60,8 +66,9 @@ it("retains lossless field constants in MCP Evidence and pages them after the so
   );
   await unlink(path);
   const viewTool = tools.find((tool) => tool.name === "inspect_analysis_view");
-  if (viewTool === undefined) throw new Error("View output schema missing");
-  const ajv = new Ajv2020({ strict: false, validateFormats: false });
+  if (viewTool?.outputSchema === undefined)
+    throw new Error("View output schema missing");
+  const viewOutputSchema: Record<string, unknown> = viewTool.outputSchema;
   const request = {
     source: { kind: "retained-evidence", evidence_id: parent.evidence_id },
     view: {
@@ -78,9 +85,13 @@ it("retains lossless field constants in MCP Evidence and pages them after the so
   ).toBe(true);
   const page = await client.callTool(
     { name: viewTool.name, arguments: request },
-    { toolDefinition: withCanonicalOutputSchema(viewTool) },
+    { toolDefinition: viewTool },
   );
   expect(page.isError).not.toBe(true);
+  expect(
+    ajv.validate(viewOutputSchema, page.structuredContent),
+    JSON.stringify(ajv.errors),
+  ).toBe(true);
   const view = parseEvidence(page.structuredContent).normalized_result;
   expect(view).toMatchObject({
     parent_evidence_id: parent.evidence_id,

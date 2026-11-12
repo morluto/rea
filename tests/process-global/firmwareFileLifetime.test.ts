@@ -13,7 +13,6 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { phaseGate } from "../support/lifecycleHarness.js";
 
 const fault = vi.hoisted(() => ({
   selected: "",
@@ -121,13 +120,12 @@ vi.mock("../../src/firmware/FirmwareCommand.js", async (importOriginal) => {
 import { FirmwareFileAccess } from "../../src/firmware/FirmwareFiles.js";
 import { publishFirmwareExtraction } from "../../src/firmware/FirmwarePublication.js";
 import { normalizeUnblobReport } from "../../src/firmware/FirmwareReports.js";
-import { SafeOutputTree } from "../../src/resources/SafeOutputTree.js";
-import { AnalysisCleanupLease } from "../../src/resources/AnalysisCleanupLease.js";
-import { ArtifactReaderFailure } from "../../src/resources/ArtifactReader.js";
+import { SafeOutputTree } from "../../src/artifacts/SafeOutputTree.js";
+import { AnalysisCleanupLease } from "../../src/artifacts/AnalysisCleanupLease.js";
+import { ArtifactReaderFailure } from "../../src/artifacts/ArtifactReader.js";
 import { FirmwareProvider } from "../../src/firmware/FirmwareProvider.js";
-import { firmwareFailureDialect } from "../../src/firmware/FirmwareFailures.js";
-import { classifyProviderFailure } from "../../src/providers/classifyProviderFailure.js";
-import { ArtifactFileCleanupFailure } from "../../src/resources/ArtifactFileOperation.js";
+import { firmwareFailure } from "../../src/firmware/FirmwareFailures.js";
+import { ArtifactFileCleanupFailure } from "../../src/artifacts/ArtifactFileOperation.js";
 import { AnalysisError } from "../../src/domain/analysisErrorBase.js";
 import { AnalysisCancelledError } from "../../src/domain/analysisErrorCore.js";
 import { PrivateRuntimeRoot } from "../../src/process/PrivateRuntimeRoot.js";
@@ -135,12 +133,6 @@ import { FIRMWARE_LIMITS } from "../../src/firmware/FirmwareRelease.js";
 import { projectAnalysisError } from "../../src/domain/analysisErrorProjection.js";
 import { firmwareRequestSchema } from "../../src/domain/firmware/firmwareAnalysis.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
-
-/** Classify a raw firmware failure the way the firmware producers do. */
-const firmwareFailure = (
-  cause: unknown,
-  context: Parameters<typeof firmwareFailureDialect>[0],
-) => classifyProviderFailure(cause, firmwareFailureDialect(context));
 
 const providers: FirmwareProvider[] = [];
 beforeEach(() => {
@@ -472,8 +464,7 @@ it.each(["descriptor-first", "workspace-first"])(
     const root = await createTestTempDirectory("rea-firmware-mixed-owner-");
     const path = join(root, "input.bin");
     await writeFile(path, "firmware bytes");
-    // Keep the retained descriptor outside the workspace so either owner can release first.
-    fault.selected = path;
+    fault.selected = "report.json";
     let workspaceBlocked = true;
     let workspacePath = "";
     const close = PrivateRuntimeRoot.prototype.close;
@@ -501,27 +492,7 @@ it.each(["descriptor-first", "workspace-first"])(
     });
     expect(blocked).toMatchObject({
       ok: false,
-      error: {
-        operation: "close_firmware",
-        cleanupIncomplete: true,
-        cause: expect.any(AggregateError),
-        diagnostics: {
-          failures: expect.arrayContaining([
-            {
-              engine: "firmware",
-              operation: "close_firmware",
-              resources: [path],
-              reason: "controlled firmware descriptor close failure",
-            },
-            {
-              engine: "binwalk",
-              operation: "inspect_firmware_regions",
-              resources: [workspacePath],
-              reason: "controlled workspace cleanup failure",
-            },
-          ]),
-        },
-      },
+      error: { cleanupIncomplete: true },
     });
     expect(fault.handles).toHaveLength(1);
     if (order === "descriptor-first") fault.blocked.clear();
@@ -529,10 +500,6 @@ it.each(["descriptor-first", "workspace-first"])(
     const retry = await provider.close().catch((cause: unknown) => cause);
     expect(retry).toBeInstanceOf(AnalysisError);
     expect(result.error.cleanupIncomplete).toBe(true);
-    if (!blocked.ok)
-      expect(blocked.error.cleanupResources).toEqual([
-        order === "descriptor-first" ? workspacePath : path,
-      ]);
     if (order === "workspace-first")
       await expect(access(workspacePath)).rejects.toMatchObject({
         code: "ENOENT",
@@ -668,14 +635,11 @@ it("classifies a deadline before composing failed descriptor cleanup", async () 
   const error = firmwareFailure(raw, {
     engine: "binwalk",
     operation: "inspect_firmware_regions",
-    phase: {
+    deadline: {
+      phase: "analysis",
       signal: deadline.signal,
-      deadline: {
-        phase: "analysis",
-        signal: deadline.signal,
-        timeoutMs: 120_000,
-        expiresAtMs: performance.now() + 120_000,
-      },
+      timeoutMs: 120_000,
+      expiresAtMs: performance.now() + 120_000,
     },
   });
   expect(error.diagnostics?.primary_error).toMatchObject({
@@ -793,8 +757,7 @@ it("preserves primitive cancellation before publication commit and rolls back th
   await fixture.context.files.close();
 });
 
-// This fixture cancels from the directory fsync that Windows intentionally skips.
-it.skipIf(process.platform === "win32").each(["caller", "deadline"])(
+it.each(["caller", "deadline"])(
   "preserves %s cancellation during directory sync plus failed close and rollback",
   async (kind) => {
     const controller = new AbortController();
@@ -910,10 +873,18 @@ it("waits through selected-range snapshot finalization when shutdown starts duri
   await mkdir(work);
   await writeFile(path, "firmware bytes");
   fault.selected = path;
-  const sourceClose = phaseGate();
+  let enter!: () => void;
+  let release!: () => void;
+  const entered = new Promise<void>((resolve) => {
+    enter = resolve;
+  });
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
   fault.onClose = async () => {
     fault.blocked.clear();
-    await sourceClose.hold();
+    enter();
+    await gate;
   };
   const files = new FirmwareFileAccess();
   const pending = files.snapshot(
@@ -932,14 +903,14 @@ it("waits through selected-range snapshot finalization when shutdown starts duri
     new AbortController().signal,
   );
   try {
-    await sourceClose.reached(pending, "firmware source close");
+    await entered;
     let closed = false;
     const closing = files.close().then(() => {
       closed = true;
     });
     await new Promise<void>((resolve) => setImmediate(resolve));
     expect(closed).toBe(false);
-    sourceClose.release();
+    release();
     const snapshot = await pending;
     await closing;
     expect(snapshot.selection).toMatchObject({
@@ -949,7 +920,7 @@ it("waits through selected-range snapshot finalization when shutdown starts duri
     });
     expect(fault.handles.every((handle) => handle.fd === -1)).toBe(true);
   } finally {
-    sourceClose.release();
+    release();
     await pending.catch(() => {});
     await files.close();
   }
@@ -997,7 +968,14 @@ it.each(["source-first", "tree-first"])(
     const path = join(fixture.context.workspacePath, "payload.bin");
     const bytes = Buffer.from("published bytes");
     await writeFile(path, bytes);
-    fault.selected = "payload.bin";
+    const hash = fixture.context.files.hash.bind(fixture.context.files);
+    vi.spyOn(fixture.context.files, "hash").mockImplementation(
+      async (...args) => {
+        const digest = await hash(...args);
+        fault.selected = "payload.bin";
+        return digest;
+      },
+    );
     const error = await publishFirmwareExtraction({
       ...fixture.context,
       entries: [
@@ -1032,13 +1010,21 @@ it("shares one workspace cleanup attempt across concurrent shutdown callers", as
   await writeFile(path, "firmware bytes");
   let blocked = true;
   let attempts = 0;
-  const workspaceCleanup = phaseGate();
+  let enter!: () => void;
+  let release!: () => void;
+  const entered = new Promise<void>((resolve) => {
+    enter = resolve;
+  });
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
   const close = PrivateRuntimeRoot.prototype.close;
   vi.spyOn(PrivateRuntimeRoot.prototype, "close").mockImplementation(
     async function (this: PrivateRuntimeRoot) {
       attempts++;
       if (blocked) throw new Error("controlled first workspace close failure");
-      await workspaceCleanup.hold();
+      enter();
+      await gate;
       await close.call(this);
     },
   );
@@ -1052,20 +1038,15 @@ it("shares one workspace cleanup attempt across concurrent shutdown callers", as
   blocked = false;
   const first = provider.close();
   try {
-    await workspaceCleanup.reached(first, "firmware workspace cleanup");
+    await entered;
     const second = provider.close();
-    let secondSettled = false;
-    void second.then(() => {
-      secondSettled = true;
-    });
-    await Promise.resolve();
-    expect(secondSettled).toBe(false);
+    expect(second).toBe(first);
     expect(attempts).toBe(2);
-    workspaceCleanup.release();
+    release();
     await Promise.all([first, second]);
     expect(result.error.cleanupIncomplete).toBe(false);
   } finally {
-    workspaceCleanup.release();
+    release();
     await first;
   }
 });

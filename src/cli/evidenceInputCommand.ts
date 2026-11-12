@@ -1,14 +1,11 @@
 import { localPathStringSchema } from "../domain/localPath.js";
 import type { Evidence } from "../domain/evidence.js";
 import type { AnalysisError } from "../domain/analysisErrorBase.js";
-import { err, type Result } from "../domain/result.js";
-import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
-import { ArtifactResourceScope } from "../resources/index.js";
+import type { Result } from "../domain/result.js";
+import { ArtifactResourceScope } from "../artifacts/ArtifactResourceScope.js";
 import { absoluteCallerPath } from "../filesystem/callerPath.js";
 import type { EvidenceLookup } from "../application/EvidenceInputResolver.js";
-import { parseAnalysisInput } from "../application/AnalysisInput.js";
 import { finishAnalysisCommand } from "./finishAnalysisCommand.js";
-import type { ContractDocumentContext } from "./contractDocumentCommand.js";
 
 /** Explicit portable lookup context for CLI workflows accepting retained IDs. */
 export const evidenceBundleOption = localPathStringSchema
@@ -17,26 +14,16 @@ export const evidenceBundleOption = localPathStringSchema
     "Resolve exact retained Evidence IDs from this local Evidence bundle without reopening an analysis target",
   );
 
-/**
- * Own one selected bundle read through workflow execution and final cleanup.
- * The document is admitted by its transport frame first, so a malformed
- * document is refused before the Evidence bundle is read.
- */
+/** Own one selected bundle read through workflow execution and final cleanup. */
 export const runEvidenceInputCommand = (
-  document: unknown,
-  context: Pick<ContractDocumentContext, "operation" | "signal" | "frame"> & {
-    readonly cliOptions: { readonly evidenceBundle?: string | undefined };
-  },
+  operation: string,
+  bundlePath: string | undefined,
+  signal: AbortSignal,
   execute: (
     lookup: EvidenceLookup | undefined,
     resources: ArtifactResourceScope,
   ) => Promise<Result<Evidence, AnalysisError>>,
 ) => {
-  const { operation, signal, frame } = context;
-  const bundlePath = context.cliOptions.evidenceBundle;
-  const framed = parseAnalysisInput(operation, document, frame, signal);
-  if (!framed.ok)
-    return Promise.resolve(err(projectAnalysisError(framed.error)));
   const resources = new ArtifactResourceScope();
   return finishAnalysisCommand(
     async () => {

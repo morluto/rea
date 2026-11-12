@@ -1,15 +1,13 @@
-import { systemCodeFromError } from "../../kernel/reportedSystemCode.js";
 import { isAbsolute } from "node:path";
 import { getHeapStatistics } from "node:v8";
 
 import { AnalysisError } from "../../domain/analysisErrorBase.js";
-import { analysisErrorWithCleanupDependencies } from "../../domain/analysisErrorCleanup.js";
+import { analysisErrorWithCleanupFailure } from "../../domain/analysisErrorCleanup.js";
 import {
   AnalysisAccessDeniedError,
   AnalysisInputError,
   AnalysisOutputError,
   AnalysisResourceConstraintError,
-  cancelledBy,
   type AnalysisInputIssue,
 } from "../../domain/analysisErrorCore.js";
 import type { JsonValue } from "../../domain/jsonValue.js";
@@ -20,11 +18,11 @@ import { RegularFileChangedError } from "../../filesystem/RegularFile.js";
 import {
   bindArtifactFileCleanup,
   ArtifactFileCleanupFailure,
-  AnalysisCleanupLease,
-  ArtifactResourceScope,
-  ArtifactReaderFailure,
-} from "../../resources/index.js";
+} from "../../artifacts/ArtifactFileOperation.js";
+import { AnalysisCleanupLease } from "../../artifacts/AnalysisCleanupLease.js";
+import { ArtifactResourceScope } from "../../artifacts/ArtifactResourceScope.js";
 import { RegularFileCleanupFailure } from "../../filesystem/OwnedRegularFile.js";
+import { ArtifactReaderFailure } from "../../artifacts/ArtifactReader.js";
 import {
   BundleFileHostFailure,
   bundleTarballDigest,
@@ -35,7 +33,7 @@ import {
 } from "./environmentBundleWrite.js";
 import { sealOwnedJsonInput } from "../OwnedJsonInput.js";
 import { nativeJsonParseRequiredBytes } from "../JsonInputFile.js";
-import { readRegularFile } from "../../process/RegularFileRead.js";
+import { readRegularFile } from "../RegularFileRead.js";
 import {
   JSON_INPUT_RESOURCE_REMEDIATION,
   parseUtf8Json,
@@ -43,6 +41,7 @@ import {
 import {
   ENVIRONMENT_EXPORT_OPERATION,
   planEnvironmentBundle,
+  registryPackageSource,
   type EnvironmentPackageSource,
 } from "./environmentBundle.js";
 import type { EnvironmentSource } from "./environmentSource.js";
@@ -91,7 +90,7 @@ export interface EnvironmentExportResult {
   readonly manifest_evidence_id: string;
   /** Whether the bundle serves from the state the export derived, as `environment-serve` reports it. */
   readonly state: PreparedState["report"];
-  readonly package_source: EnvironmentPackageSource;
+  readonly package_source: JsonValue;
   readonly files: readonly WrittenBundleFile[];
 }
 
@@ -101,6 +100,11 @@ const inputError = (
   userMessage: string,
 ): AnalysisInputError =>
   new AnalysisInputError(operation, { userMessage }, [issue]);
+
+const systemCode = (cause: unknown): string | undefined =>
+  cause instanceof Error && "code" in cause && typeof cause.code === "string"
+    ? cause.code
+    : undefined;
 
 /** Recovery for a host write failure that may leave partial output behind. */
 const hostWriteFailure = (directory: string) => ({
@@ -121,7 +125,7 @@ const hostSystemError = (cause: Error): Error | undefined => {
   const seen = new Set<unknown>([cause]);
   let current = cause.cause;
   while (current instanceof Error && !seen.has(current)) {
-    if (systemCodeFromError(current) !== undefined) return current;
+    if (systemCode(current) !== undefined) return current;
     seen.add(current);
     current = current.cause;
   }
@@ -141,7 +145,7 @@ const accessDeniedError = (
     seen.add(current);
     if (current instanceof BundleFileHostFailure)
       access = current.operation === "reading" ? "read" : "write";
-    const code = systemCodeFromError(current);
+    const code = systemCode(current);
     if (code === "EACCES" || code === "EPERM") {
       const options = {
         cause,
@@ -190,7 +194,7 @@ const hostFailurePath = (cause: unknown): string | undefined => {
     seen.add(current);
     if (current instanceof BundleFileHostFailure) return current.path;
     const path = Reflect.get(current, "path");
-    if (systemCodeFromError(current) !== undefined && typeof path === "string")
+    if (systemCode(current) !== undefined && typeof path === "string")
       return isAbsolute(path) ? path : undefined;
     current = current.cause;
   }
@@ -327,7 +331,11 @@ export const readEnvironmentExportFile = async (
         cause.outcome.kind === "failed" ? cause.outcome.cause : undefined;
       return err(
         primary instanceof AnalysisError
-          ? analysisErrorWithCleanupDependencies(primary, cleanup, operation)
+          ? analysisErrorWithCleanupFailure(
+              primary,
+              cleanup,
+              operation,
+            ).bindCleanupDependencies([primary, cleanup])
           : cleanup,
       );
     }
@@ -345,7 +353,7 @@ export const readEnvironmentExportFile = async (
           `${path} changed while being read; retry with stable input files.`,
         ),
       );
-    if (NOT_A_FILE_CODES.has(systemCodeFromError(cause) ?? ""))
+    if (NOT_A_FILE_CODES.has(systemCode(cause) ?? ""))
       return err(
         inputError(
           operation,
@@ -378,6 +386,11 @@ export const readEnvironmentExportInputs = async (
   if (!evidence.ok) return evidence;
   return ok({ manifest: manifest.value, evidence: evidence.value });
 };
+
+const packageSourceValue = (source: EnvironmentPackageSource): JsonValue =>
+  source.kind === "registry"
+    ? { kind: "registry", specifier: source.specifier }
+    : { kind: "tarball", path: source.path };
 
 /** A reader failure as an output refusal that keeps an unconfirmed cleanup bound to its owner. */
 const readerFailureError = (
@@ -423,35 +436,15 @@ const readerFailureError = (
 /** The package tarball's size after the same complete read and integrity check export uses. */
 export const packageTarballBytes = async (
   path: string,
-  operation: string,
-  signal?: AbortSignal,
 ): Promise<Result<number, AnalysisError>> => {
   try {
     return ok(
-      await withBundleTarball(
-        path,
-        async (tarball) => {
-          await bundleTarballDigest(tarball, signal);
-          return tarball.size;
-        },
-        signal,
-      ),
+      await withBundleTarball(path, async (tarball) => {
+        await bundleTarballDigest(tarball);
+        return tarball.size;
+      }),
     );
   } catch (cause: unknown) {
-    if (signal?.aborted === true && cause === signal.reason)
-      return err(cancelledBy(operation, signal));
-    if (
-      signal?.aborted === true &&
-      cause instanceof ArtifactFileCleanupFailure &&
-      cause.cancellation !== undefined &&
-      Object.is(cause.cancellation.reason, signal.reason)
-    ) {
-      const cancellation = cancelledBy(operation, signal, {
-        cleanup: cause.cleanup,
-      }).retainSecondaryFailure(readerFailureError(cause, undefined));
-      bindArtifactFileCleanup(cause, cancellation);
-      return err(cancellation);
-    }
     if (cause instanceof AnalysisError) return err(cause);
     if (cause instanceof RegularFileChangedError)
       return err(changedArtifact(cause));
@@ -459,7 +452,7 @@ export const packageTarballBytes = async (
       return err(readerFailureError(cause, undefined));
     if (cause instanceof BundleFileHostFailure)
       return err(packageTarballRefusal(path, cause));
-    if (systemCodeFromError(cause) !== undefined)
+    if (systemCode(cause) !== undefined)
       return err(packageTarballRefusal(path, cause));
     throw cause;
   }
@@ -469,10 +462,14 @@ export const packageTarballBytes = async (
 export const exportEnvironmentBundle = async (
   input: EnvironmentExportInput,
 ): Promise<Result<EnvironmentExportResult, AnalysisError>> => {
+  const packageSource: EnvironmentPackageSource =
+    input.packageTarball === undefined
+      ? registryPackageSource()
+      : { kind: "tarball", path: input.packageTarball };
   // The bundle's server prepares the state at startup; preparing it here, once the name is checked, predicts what it serves.
   const plan = planEnvironmentBundle(input.source, {
     name: input.name,
-    packageTarball: input.packageTarball,
+    packageSource,
     served: (name) =>
       input.served ??
       prepareServedState(input.source, input.evidence.value, {
@@ -503,7 +500,7 @@ export const exportEnvironmentBundle = async (
       return err(readerFailureError(cause, input.directory));
     if (
       cause instanceof BundleFileHostFailure ||
-      (cause instanceof Error && systemCodeFromError(cause) !== undefined)
+      (cause instanceof Error && systemCode(cause) !== undefined)
     )
       return err(
         new AnalysisOutputError(ENVIRONMENT_EXPORT_OPERATION, cause.message, {
@@ -524,7 +521,7 @@ export const exportEnvironmentBundle = async (
     evidence_id: input.source.evidenceId,
     manifest_evidence_id: input.source.manifestEvidenceId,
     state: plan.value.state,
-    package_source: plan.value.packageSource,
+    package_source: packageSourceValue(plan.value.packageSource),
     files,
   });
 };

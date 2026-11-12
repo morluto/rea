@@ -1,4 +1,3 @@
-import { unknownTarget } from "../../../src/domain/targetIdentity.js";
 import { InMemoryTransport } from "@modelcontextprotocol/client";
 import {
   isCallToolResult,
@@ -8,7 +7,6 @@ import {
 import { readFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { expect, it, vi } from "vitest";
-import { phaseArrival, phaseGate } from "../../support/lifecycleHarness.js";
 import { z } from "zod";
 
 import { createEvidence } from "../../../src/domain/evidence.js";
@@ -21,8 +19,10 @@ import { createToolResultDelivery } from "../../../src/server/toolResult.js";
 import { createApplicationMcpHarness } from "../../fixtures/applicationMcpHarness.js";
 import {
   createCacheProvider,
+  createDeferred,
   createTestBinarySession,
 } from "../../fixtures/binarySession.js";
+import { awaitAcknowledgement } from "../../fixtures/lifecycleAcknowledgement.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
@@ -61,7 +61,7 @@ const readBundle = async (path: string) =>
 
 const authoredRecord = () =>
   createEvidence(
-    unknownTarget("not-observed"),
+    undefined,
     {
       id: "fixture",
       name: "Authored request publication fixture",
@@ -92,7 +92,7 @@ const customFixture = () => {
           mcpServer: server,
           delivery,
           logger: silentLogger,
-          environment: {},
+          environment: { REA_MCP_INPUT_SCHEMA_PROFILE: "full" },
         },
       }),
   };
@@ -104,13 +104,14 @@ it("publishes an oversized validation-error reference only after an earlier rese
   const checkpoint = join(root, "previous.json");
   const exported = join(root, "current.json");
   const previous = createEvidence(
-    unknownTarget("not-observed"),
+    undefined,
     { id: "fixture", name: "Authored retained observation", version: "1" },
     { operation: "fixture_observation", parameters: {}, result: true },
   );
   expect(test.session.recordEvidence(previous).ok).toBe(true);
-  const checkpointCleanup = phaseGate();
-  const recoveryQueue = phaseArrival();
+  const entered = createDeferred<void>();
+  const release = createDeferred<void>();
+  const queued = createDeferred<void>();
   const originalClose = OwnedStagedOutput.prototype.close;
   const originalAdmission = test.session.withAdmittedAnalysis.bind(
     test.session,
@@ -120,14 +121,15 @@ it("publishes an oversized validation-error reference only after an earlier rese
     .mockImplementation(async function (this: OwnedStagedOutput) {
       await originalClose.call(this);
       if (dirname(this.directory) === root) {
-        await checkpointCleanup.hold();
+        entered.resolve();
+        await release.promise;
       }
     });
   const admission = vi
     .spyOn(test.session, "withAdmittedAnalysis")
     .mockImplementation((operationName, signal, operation) => {
       const admitted = originalAdmission(operationName, signal, operation);
-      if (operationName === invalidRequest.name) recoveryQueue.arrive();
+      if (operationName === invalidRequest.name) queued.resolve();
       return admitted;
     });
   const resetting = test.client.callTool({
@@ -136,11 +138,19 @@ it("publishes an oversized validation-error reference only after an earlier rese
   });
   let invalid: Promise<CallToolResult> | undefined;
   try {
-    await checkpointCleanup.reached(resetting, "checkpoint cleanup");
+    await awaitAcknowledgement(
+      entered.promise,
+      resetting,
+      "checkpoint cleanup",
+    );
     invalid = test.client.callTool(invalidRequest);
-    await recoveryQueue.reached(invalid, "queued error recovery");
+    await awaitAcknowledgement(
+      queued.promise,
+      invalid,
+      "queued error recovery",
+    );
     expect(test.session.exportEvidenceBundle().records).toEqual([previous]);
-    checkpointCleanup.release();
+    release.resolve();
     const [reset, reply] = await Promise.all([resetting, invalid]);
     expect(reset.isError, JSON.stringify(reset)).not.toBe(true);
     const id = retainedReference(reply);
@@ -160,7 +170,7 @@ it("publishes an oversized validation-error reference only after an earlier rese
       raw_result: { content: [{ text: expect.stringContaining(invalidKey) }] },
     });
   } finally {
-    checkpointCleanup.release();
+    release.resolve();
     await Promise.allSettled([
       resetting,
       ...(invalid === undefined ? [] : [invalid]),
@@ -175,8 +185,9 @@ it("drains retained error publication before checkpointing a later reset", async
   const test = await fixture();
   const root = await createTestTempDirectory("rea-error-before-reset-");
   const checkpoint = join(root, "saved.json");
-  const errorPublication = phaseGate();
-  const resetAdmission = phaseArrival();
+  const entered = createDeferred<void>();
+  const release = createDeferred<void>();
+  const resettingEntered = createDeferred<void>();
   const originalSend = InMemoryTransport.prototype.send;
   const originalReset = test.session.resetInvestigation.bind(test.session);
   let held = false;
@@ -194,7 +205,8 @@ it("drains retained error publication before checkpointing a later reset", async
         message.result.isError === true
       ) {
         held = true;
-        await errorPublication.hold();
+        entered.resolve();
+        await release.promise;
       }
       await originalSend.call(this, message, options);
     });
@@ -202,20 +214,24 @@ it("drains retained error publication before checkpointing a later reset", async
     .spyOn(test.session, "resetInvestigation")
     .mockImplementation((options) => {
       const resetting = originalReset(options);
-      resetAdmission.arrive();
+      resettingEntered.resolve();
       return resetting;
     });
   const invalid = test.client.callTool(invalidRequest);
   let resetting: Promise<CallToolResult> | undefined;
   try {
-    await errorPublication.reached(invalid, "error publication");
+    await awaitAcknowledgement(entered.promise, invalid, "error publication");
     expect(test.session.exportEvidenceBundle().records).toHaveLength(1);
     resetting = test.client.callTool({
       name: "reset_investigation",
       arguments: { save_path: checkpoint },
     });
-    await resetAdmission.reached(resetting, "later reset admission");
-    errorPublication.release();
+    await awaitAcknowledgement(
+      resettingEntered.promise,
+      resetting,
+      "later reset admission",
+    );
+    release.resolve();
     const [reply, cleared] = await Promise.all([invalid, resetting]);
     const id = retainedReference(reply);
     expect(cleared.isError, JSON.stringify(cleared)).not.toBe(true);
@@ -224,7 +240,7 @@ it("drains retained error publication before checkpointing a later reset", async
     expect(saved.records[0]).toMatchObject({ evidence_id: id });
     expect(test.session.exportEvidenceBundle().records).toEqual([]);
   } finally {
-    errorPublication.release();
+    release.resolve();
     await Promise.allSettled([
       invalid,
       ...(resetting === undefined ? [] : [resetting]),
@@ -255,9 +271,10 @@ it("cancels queued SDK error recovery before it can write into the next investig
   const test = await fixture();
   const root = await createTestTempDirectory("rea-error-reset-cancellation-");
   const checkpoint = join(root, "saved.json");
-  const checkpointCleanup = phaseGate();
-  const recoveryQueue = phaseArrival();
-  const recoveryCancellation = phaseArrival();
+  const entered = createDeferred<void>();
+  const release = createDeferred<void>();
+  const queued = createDeferred<void>();
+  const cancelled = createDeferred<void>();
   const originalClose = OwnedStagedOutput.prototype.close;
   const originalAdmission = test.session.withAdmittedAnalysis.bind(
     test.session,
@@ -267,7 +284,8 @@ it("cancels queued SDK error recovery before it can write into the next investig
     .mockImplementation(async function (this: OwnedStagedOutput) {
       await originalClose.call(this);
       if (dirname(this.directory) === root) {
-        await checkpointCleanup.hold();
+        entered.resolve();
+        await release.promise;
       }
     });
   const admission = vi
@@ -275,10 +293,10 @@ it("cancels queued SDK error recovery before it can write into the next investig
     .mockImplementation((operationName, signal, operation) => {
       const admitted = originalAdmission(operationName, signal, operation);
       if (operationName === invalidRequest.name) {
-        signal?.addEventListener("abort", () => recoveryCancellation.arrive(), {
+        signal?.addEventListener("abort", () => cancelled.resolve(), {
           once: true,
         });
-        recoveryQueue.arrive();
+        queued.resolve();
       }
       return admitted;
     });
@@ -289,16 +307,25 @@ it("cancels queued SDK error recovery before it can write into the next investig
   });
   let invalid: Promise<unknown> | undefined;
   try {
-    await checkpointCleanup.reached(resetting, "checkpoint cleanup");
+    await awaitAcknowledgement(
+      entered.promise,
+      resetting,
+      "checkpoint cleanup",
+    );
     invalid = test.client
       .callTool(invalidRequest, { signal: controller.signal })
       .then(
         (reply) => reply,
         (cause: unknown) => cause,
       );
-    await recoveryQueue.reached(invalid, "queued cancellable recovery");
+    await awaitAcknowledgement(
+      queued.promise,
+      invalid,
+      "queued cancellable recovery",
+    );
     controller.abort(new Error("Caller cancelled queued validation recovery"));
-    await recoveryCancellation.reached(
+    await awaitAcknowledgement(
+      cancelled.promise,
       test.client.ping(),
       "transport cancellation notification",
     );
@@ -307,7 +334,7 @@ it("cancels queued SDK error recovery before it can write into the next investig
         "Caller cancelled queued validation recovery",
       ),
     });
-    checkpointCleanup.release();
+    release.resolve();
     expect((await resetting).isError).not.toBe(true);
     // A public read after reset confirms the new investigation has no late write.
     const current = await test.client.callTool({
@@ -319,7 +346,7 @@ it("cancels queued SDK error recovery before it can write into the next investig
     expect((await readBundle(checkpoint)).records).toEqual([]);
   } finally {
     controller.abort();
-    checkpointCleanup.release();
+    release.resolve();
     await Promise.allSettled([
       resetting,
       ...(invalid === undefined ? [] : [invalid]),
@@ -387,8 +414,9 @@ it.each(["handler throws", "output fails validation"] as const)(
 it("waits for handler cleanup when cancellation suppresses its unsent SDK reply", async () => {
   const fixture = customFixture();
   const record = authoredRecord();
-  const handlerEntry = phaseArrival();
-  const handlerCleanup = phaseGate();
+  const entered = createDeferred<void>();
+  const cleanupEntered = createDeferred<void>();
+  const release = createDeferred<void>();
   fixture.server.registerTool(
     "fixture_publication",
     { inputSchema: z.strictObject({}) },
@@ -409,14 +437,15 @@ it("waits for handler cleanup when cancellation suppresses its unsent SDK reply"
               );
             for (let index = 0; index <= requestId; index += 1)
               await context.mcpReq.send({ method: "ping" });
-            handlerEntry.arrive();
+            entered.resolve();
             await new Promise<void>((resolve) =>
               context.mcpReq.signal.addEventListener("abort", () => resolve(), {
                 once: true,
               }),
             );
           } finally {
-            await handlerCleanup.hold();
+            cleanupEntered.resolve();
+            await release.promise;
           }
           return null;
         },
@@ -429,13 +458,13 @@ it("waits for handler cleanup when cancellation suppresses its unsent SDK reply"
   const test = await fixture.connect();
   const root = await createTestTempDirectory("rea-cancelled-handler-cleanup-");
   const path = join(root, "saved.json");
-  const resetAdmission = phaseArrival();
+  const resetEntered = createDeferred<void>();
   const originalReset = test.session.resetInvestigation.bind(test.session);
   const reset = vi
     .spyOn(test.session, "resetInvestigation")
     .mockImplementation((options) => {
       const resetting = originalReset(options);
-      resetAdmission.arrive();
+      resetEntered.resolve();
       return resetting;
     });
   const controller = new AbortController();
@@ -450,9 +479,14 @@ it("waits for handler cleanup when cancellation suppresses its unsent SDK reply"
     );
   let resetting: Promise<CallToolResult> | undefined;
   try {
-    await handlerEntry.reached(operation, "fixture handler admission");
+    await awaitAcknowledgement(
+      entered.promise,
+      operation,
+      "fixture handler admission",
+    );
     controller.abort(new Error("Cancel before handler cleanup"));
-    await handlerCleanup.reached(
+    await awaitAcknowledgement(
+      cleanupEntered.promise,
       test.client.ping(),
       "cancelled handler cleanup",
     );
@@ -460,15 +494,19 @@ it("waits for handler cleanup when cancellation suppresses its unsent SDK reply"
       name: "reset_investigation",
       arguments: { save_path: path },
     });
-    await resetAdmission.reached(resetting, "reset after suppressed reply");
+    await awaitAcknowledgement(
+      resetEntered.promise,
+      resetting,
+      "reset after suppressed reply",
+    );
     expect(test.session.exportEvidenceBundle().records).toEqual([record]);
-    handlerCleanup.release();
+    release.resolve();
     expect((await resetting).isError).not.toBe(true);
     expect((await readBundle(path)).records).toEqual([record]);
     expect(test.session.exportEvidenceBundle().records).toEqual([]);
   } finally {
     controller.abort();
-    handlerCleanup.release();
+    release.resolve();
     await Promise.allSettled([
       operation,
       ...(resetting === undefined ? [] : [resetting]),

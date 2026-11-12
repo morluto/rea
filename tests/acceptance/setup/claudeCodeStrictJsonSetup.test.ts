@@ -3,10 +3,21 @@ import { join } from "node:path";
 import { expect } from "vitest";
 
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import { cliTest } from "../../support/cli/cliFixture.js";
-import { setupCliInHome } from "./setupCliInHome.js";
+import { cliTest, type TestCli } from "../../support/cli/cliFixture.js";
 
 const peer = '"peer": { "command": "/usr/bin/true", "args": [] }';
+
+const runIn = (cli: TestCli, home: string) => (arguments_: readonly string[]) =>
+  cli.run({
+    arguments: arguments_,
+    cwd: home,
+    environment: {
+      HOME: home,
+      USERPROFILE: home,
+      CLAUDE_CONFIG_DIR: home,
+      XDG_CONFIG_HOME: join(home, ".config"),
+    },
+  });
 
 const setupArguments = [
   "setup",
@@ -37,7 +48,7 @@ for (const [syntax, original] of [
       const home = await createTestTempDirectory("rea-claude-strict-json-");
       const config = join(home, ".claude.json");
       await writeFile(config, original);
-      const run = setupCliInHome(cli, home, "claude-and-xdg");
+      const run = runIn(cli, home);
 
       for (const mode of ["--dry-run", "--yes"]) {
         const setup = await run([...setupArguments, mode]);
@@ -85,7 +96,7 @@ for (const prefix of ["", "﻿"])
       const config = join(home, ".claude.json");
       const original = `${prefix}{\n  "mcpServers": {\n    ${peer}\n  }\n}\n`;
       await writeFile(config, original);
-      const run = setupCliInHome(cli, home, "claude-and-xdg");
+      const run = runIn(cli, home);
 
       const setup = await run([...setupArguments, "--yes"]);
       expect(setup.exitCode, setup.stdout).toBe(0);

@@ -33,10 +33,14 @@ const hexRecordRegions = (
       },
       bytes: region.bytes,
     })),
-    coverage: {
-      status: image.terminated ? "complete" : "unknown",
-      limitations: image.limitations,
-    },
+    ...(image.terminated && image.limitations.length === 0
+      ? {}
+      : {
+          coverage: {
+            status: image.terminated ? "complete" : "unknown",
+            limitations: image.limitations,
+          },
+        }),
   }),
 });
 

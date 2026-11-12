@@ -1,6 +1,7 @@
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { createRuleTester } from "../support/createRuleTester.js";
+import { RuleTester } from "oxlint/plugins-dev";
+import { describe, it } from "vitest";
 
 import rule from "../../scripts/lint/rules/no-evidence-json-preadmission.mjs";
 
@@ -28,7 +29,9 @@ const invalid = (name: string, code: string, field: string) => ({
   output: null,
 });
 
-createRuleTester({
+RuleTester.describe = describe;
+RuleTester.it = it;
+new RuleTester({
   languageOptions: { sourceType: "module", parserOptions: { lang: "ts" } },
 }).run("no-evidence-json-preadmission", rule, {
   valid: [

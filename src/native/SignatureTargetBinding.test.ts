@@ -12,12 +12,11 @@ import {
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it, vi, onTestFinished } from "vitest";
-import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
+import { afterEach, expect, it, vi, onTestFinished } from "vitest";
 import { withVerifierCleanup } from "../../scripts/lib/verifier-cleanup.mjs";
-import { phaseGate } from "../../tests/support/lifecycleHarness.js";
+import { awaitAcknowledgement } from "../../tests/fixtures/lifecycleAcknowledgement.js";
 
-import { ArtifactResourceScope } from "../resources/ArtifactResourceScope.js";
+import { ArtifactResourceScope } from "../artifacts/ArtifactResourceScope.js";
 import type { BinaryTarget } from "../domain/binaryTargetTypes.js";
 import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
 import { ok, err } from "../domain/result.js";
@@ -25,7 +24,7 @@ import {
   NativeCommandFailure,
   XcrunCommandRunner,
   type NativeCommandRunner,
-} from "../providers/NativeCommandRunner.js";
+} from "./CommandRunner.js";
 import { ProviderProcessSupervisor } from "../process/ProviderProcess.js";
 import type { NativeCallTracer } from "./LldbCallTracer.js";
 import { NativeMacOSProvider } from "./NativeMacOSProvider.js";
@@ -39,8 +38,6 @@ import {
   resolvedAnalysisError,
 } from "../domain/analysisErrorBase.js";
 import { ProviderCleanupError } from "../domain/providerCleanupError.js";
-import { ProviderAdapterError } from "../domain/providerAdapterError.js";
-import { invariantViolation } from "../domain/internalInvariant.js";
 import { AnalysisOutputError } from "../domain/analysisErrorCore.js";
 import { signatureInspectionFixture } from "../../tests/fixtures/nativeCommands.js";
 
@@ -48,6 +45,7 @@ const unusedInspection = async (): Promise<never> => {
   throw new Error("Inspection must not run after failed target binding");
 };
 const roots: string[] = [];
+const targets: string[] = [];
 const unusedRunner: NativeCommandRunner = {
   async run() {
     throw new Error("Changed target must be rejected before a command runs");
@@ -64,16 +62,20 @@ const unusedTracer: NativeCallTracer = {
 
 afterEach(async () => {
   await Promise.all(
-    roots.map((path) => rm(path, { recursive: true, force: true })),
+    [...roots, ...targets].map((path) =>
+      rm(path, { recursive: true, force: true }),
+    ),
   );
   roots.length = 0;
+  targets.length = 0;
 });
 
 const createTarget = async (
   bytes: string,
   digest = bytes,
 ): Promise<BinaryTarget> => {
-  const directory = await createTestTempDirectory("rea-signature-target-");
+  const directory = await mkdtemp(join(tmpdir(), "rea-signature-target-"));
+  targets.push(directory);
   const path = join(directory, "target.bin");
   await writeFile(path, bytes);
   return {
@@ -236,14 +238,20 @@ it("retries a retained signature root when the provider client closes", async ()
 
 it("waits for an in-flight signature binding before provider close", async () => {
   const target = await createTarget("observed", "expected");
-  const rootFactory = phaseGate();
+  let rootFactoryEntered!: () => void;
+  let releaseRootFactory!: () => void;
+  const entered = new Promise<void>(
+    (resolve) => (rootFactoryEntered = resolve),
+  );
+  const gate = new Promise<void>((resolve) => (releaseRootFactory = resolve));
   const provider = new NativeMacOSProvider(
     {},
     unusedRunner,
     "darwin",
     () => unusedTracer,
     async () => {
-      await rootFactory.hold();
+      rootFactoryEntered();
+      await gate;
       return createRoot();
     },
   );
@@ -252,13 +260,17 @@ it("waits for an in-flight signature binding before provider close", async () =>
   let closeSettled = false;
   let closing: ReturnType<typeof client.close> | undefined;
   await withVerifierCleanup(async () => {
-    await rootFactory.reached(operation, "signature root acquisition");
+    await awaitAcknowledgement(
+      entered,
+      operation,
+      "signature root acquisition",
+    );
     closing = client.close().finally(() => {
       closeSettled = true;
     });
     await Promise.resolve();
     expect(closeSettled).toBe(false);
-    rootFactory.release();
+    releaseRootFactory();
     await expect(operation).resolves.toMatchObject({
       ok: false,
       error: { _tag: "AnalysisArtifactChangedError" },
@@ -267,7 +279,7 @@ it("waits for an in-flight signature binding before provider close", async () =>
     expect(closeSettled).toBe(true);
     await expect(stat(roots[0]!)).rejects.toMatchObject({ code: "ENOENT" });
   }, [
-    rootFactory.release,
+    releaseRootFactory,
     async () => {
       await operation;
     },
@@ -514,13 +526,12 @@ it("retains late cancellation when creating the signature root fails", async () 
     },
   );
   if (result.ok) throw new Error("Expected root creation failure");
-  expect(result.error).toBeInstanceOf(ProviderAdapterError);
   expect(result.error.cause).toBe(physical);
   expect(result.error.secondaryFailures).toHaveLength(1);
   expect(result.error.secondaryFailures[0]).toMatchObject({
     _tag: "AnalysisCancelledError",
+    cause: reason,
   });
-  expect(result.error.secondaryFailures[0]?.cause).toBe(reason);
   expect(result.error.cleanupIncomplete).toBe(false);
   await resources.close();
 });
@@ -549,18 +560,13 @@ it("does not adopt a typed caller abort reason as a root-creation failure", asyn
   await resources.close();
 });
 
-it.each([
-  { cleanupFails: false, reason: null },
-  {
-    cleanupFails: true,
-    reason: { caller: "cancelled during root cleanup" },
-  },
-])(
-  "retains the signature failure and late cancellation (root cleanup fails: $cleanupFails)",
-  async ({ cleanupFails, reason }) => {
+it.each([false, true])(
+  "retains late cancellation after a signature failure while root cleanup fails: %s",
+  async (cleanupFails) => {
     const target = await createTarget("same");
     const resources = new ArtifactResourceScope();
     const controller = new AbortController();
+    const reason = { caller: "cancelled during root cleanup" };
     const physical = new AnalysisOutputError(
       "inspect_signature",
       "inspection failed",
@@ -587,8 +593,8 @@ it.each([
       expect(physical.secondaryFailures).toHaveLength(1);
       expect(physical.secondaryFailures[0]).toMatchObject({
         _tag: "AnalysisCancelledError",
+        cause: reason,
       });
-      expect(physical.secondaryFailures[0]?.cause).toBe(reason);
       expect(result.error.cleanupIncomplete).toBe(cleanupFails);
       await resources.close();
       expect(resolvedAnalysisError(result.error)).toBe(physical);
@@ -692,13 +698,6 @@ for (const ownerIndex of [0, 1])
       expect(resolvedAnalysisError(result.error)).toMatchObject({
         _tag: "AnalysisCancelledError",
         cause: reason,
-        // The completed binding is not an observation; it stays as diagnostics.
-        diagnostics: {
-          snapshot_binding: {
-            identity: expect.any(String),
-            snapshot_path: expect.stringContaining("target.bin"),
-          },
-        },
       });
     });
 
@@ -732,6 +731,35 @@ it("keeps a physical source read failure primary when the caller also aborts", a
   expect(inspect).not.toHaveBeenCalled();
 });
 
+for (const cleanupFails of [false, true])
+  it(`keeps a failed inspection primary when the caller aborts during root close (fails: ${cleanupFails})`, async () => {
+    const target = await createTarget("same");
+    const resources = new ArtifactResourceScope();
+    const controller = new AbortController();
+    const primary = new AnalysisOutputError(
+      "inspect_signature",
+      "controlled inspection failure",
+    );
+    const root = await createRoot(cleanupFails ? 1 : 0);
+    const result = await withSignatureTarget(
+      target,
+      resources,
+      async () => err(primary),
+      controller.signal,
+      async () => ({
+        path: root.path,
+        async close() {
+          controller.abort(null);
+          await root.close();
+        },
+      }),
+    );
+    if (result.ok) throw new Error("Expected failed inspection");
+    expect(result.error.cleanupIncomplete).toBe(cleanupFails);
+    await resources.close();
+    expect(resolvedAnalysisError(result.error)).toBe(primary);
+  });
+
 it.each(opaqueReasons)(
   "preserves pre-entry reason %s without allocating a root or adopting foreign ownership",
   async (reason) => {
@@ -756,6 +784,30 @@ it.each(opaqueReasons)(
     await resources.close();
   },
 );
+
+it("does not replace a failed root creation with a simultaneous abort", async () => {
+  const target = await createTarget("same");
+  const resources = new ArtifactResourceScope();
+  const controller = new AbortController();
+  const failure = new Error("controlled root creation failure");
+  const result = await withSignatureTarget(
+    target,
+    resources,
+    unusedInspection,
+    controller.signal,
+    async () => {
+      controller.abort(null);
+      throw failure;
+    },
+  );
+  if (result.ok) throw new Error("Expected root creation failure");
+  expect(result.error).toMatchObject({
+    _tag: "ProviderAdapterError",
+    cause: failure,
+    cleanupIncomplete: false,
+  });
+  await resources.close();
+});
 
 it("releases a late root when cancellation arrives during creation", async () => {
   const target = await createTarget("same");
@@ -804,64 +856,6 @@ it("does not adopt an inspection's arbitrary thrown cleanup marker", async () =>
   });
   expect(result.error.cleanupResources).toEqual([]);
   await resources.close();
-});
-
-it("releases the private copy before reporting an inspection defect", async () => {
-  const target = await createTarget("same");
-  const resources = new ArtifactResourceScope();
-  const defect = invariantViolation("Signature plan is missing");
-  const result = await withSignatureTarget(
-    target,
-    resources,
-    async () => {
-      throw defect;
-    },
-    undefined,
-    createRoot,
-  );
-  if (result.ok) throw new Error("Expected an adapter failure");
-  expect(result.error).toBeInstanceOf(ProviderAdapterError);
-  expect(result.error).toMatchObject({
-    operation: "inspect_signature",
-    cause: defect,
-    cleanupIncomplete: false,
-  });
-  await expect(stat(roots[0]!)).rejects.toMatchObject({ code: "ENOENT" });
-  await resources.close();
-});
-
-it("keeps an inspection defect primary when releasing the private copy fails", async () => {
-  const target = await createTarget("same");
-  const resources = new ArtifactResourceScope();
-  const defect = invariantViolation("Signature plan is missing");
-  const result = await withSignatureTarget(
-    target,
-    resources,
-    async () => {
-      throw defect;
-    },
-    undefined,
-    () => createRoot(1),
-  );
-  if (result.ok) throw new Error("Expected an adapter failure");
-  expect(result.error.cleanupIncomplete).toBe(true);
-  expect(result.error.cleanupResources).toEqual(roots);
-  const primary = result.error.cleanupPrimary;
-  expect(primary).toBeInstanceOf(ProviderAdapterError);
-  expect(primary?.cause).toBe(defect);
-  expect(projectAnalysisError(result.error)).toMatchObject({
-    details: {
-      diagnostics: {
-        primary_error: { code: "execution_failure" },
-        cleanup_error: { code: "cleanup_incomplete" },
-      },
-    },
-  });
-
-  await resources.close();
-  expect(result.error.cleanupIncomplete).toBe(false);
-  expect(resolvedAnalysisError(result.error)).toBe(primary);
-  await expect(stat(roots[0]!)).rejects.toMatchObject({ code: "ENOENT" });
 });
 
 it.each(["io", "cancelled"] as const)(
@@ -1040,100 +1034,3 @@ it.each(["unchanged", "cancelled", "changed"] as const)(
     expect(result.error.cleanupResources).toEqual([]);
   },
 );
-
-describe("chunked signature copy", () => {
-  it("copies and verifies a multi-chunk target larger than 1 MiB and retries short writes", async () => {
-    const directory = await createTestTempDirectory("rea-signature-chunk-");
-    const path = join(directory, "large.bin");
-    const payload = Buffer.alloc(1024 * 1024 + 137, 0x3c);
-    for (let i = 0; i < payload.length; i += 4093) payload[i] = i & 0xff;
-    await writeFile(path, payload);
-    const target: BinaryTarget = {
-      path,
-      sha256: createHash("sha256").update(payload).digest("hex"),
-      kind: "executable",
-      format: "mach-o",
-      architecture: "arm64",
-      availableArchitectures: ["arm64"],
-    };
-    const probe = await open(path, "r");
-    const prototype = Object.getPrototypeOf(probe) as FileHandle;
-    await probe.close();
-    type WriteBuffer = (
-      buffer: Uint8Array,
-      offset?: number | null,
-      length?: number | null,
-      position?: number | null,
-    ) => Promise<{ bytesWritten: number; buffer: Uint8Array }>;
-    const originalWrite = prototype.write as unknown as WriteBuffer;
-    let shortWrites = 0;
-    const writeSpy = vi
-      .spyOn(prototype, "write")
-      .mockImplementation(async function (
-        this: FileHandle,
-        buffer: Uint8Array,
-        offset?: number | null,
-        length?: number | null,
-        position?: number | null,
-      ) {
-        if (
-          Buffer.isBuffer(buffer) &&
-          typeof length === "number" &&
-          length > 64 * 1024
-        ) {
-          shortWrites += 1;
-          return originalWrite.call(
-            this,
-            buffer,
-            offset ?? 0,
-            64 * 1024,
-            position ?? null,
-          );
-        }
-        return originalWrite.call(this, buffer, offset, length, position);
-      } as unknown as FileHandle["write"]);
-    const resources = new ArtifactResourceScope();
-    onTestFinished(async () => {
-      writeSpy.mockRestore();
-      await resources.close();
-    });
-    const result = await withSignatureTarget(
-      target,
-      resources,
-      async (binding) => {
-        const copied = await readFile(binding.snapshotPath);
-        expect(Buffer.compare(copied, payload)).toBe(0);
-        return ok(signatureInspectionFixture());
-      },
-      undefined,
-      createRoot,
-    );
-    expect(result.ok).toBe(true);
-    expect(shortWrites).toBeGreaterThan(1);
-  });
-
-  it("refuses a zero-byte snapshot write instead of looping forever", async () => {
-    const target = await createTarget("non-empty bytes");
-    const probe = await open(target.path, "r");
-    const prototype = Object.getPrototypeOf(probe) as FileHandle;
-    await probe.close();
-    const writeSpy = vi.spyOn(prototype, "write").mockResolvedValue({
-      bytesWritten: 0,
-      buffer: Buffer.alloc(0),
-    } as never);
-    const resources = new ArtifactResourceScope();
-    onTestFinished(async () => {
-      writeSpy.mockRestore();
-      await resources.close();
-    });
-    const result = await withSignatureTarget(
-      target,
-      resources,
-      unusedInspection,
-      undefined,
-      createRoot,
-    );
-    if (result.ok) throw new Error("Expected snapshot write failure");
-    expect(result.error._tag).toBe("ProviderAdapterError");
-  });
-});

@@ -1,20 +1,23 @@
-import { createCommandCli } from "../../support/cli/commandCli.js";
 import {
   chmod,
   mkdir,
+  mkdtemp,
   readFile,
   realpath,
+  rm,
   symlink,
   writeFile,
 } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+import { Cli } from "incur";
 import pino from "pino";
 import { expect, it } from "vitest";
 
-import type { BrowserScenarioCapturePort } from "../../../src/ports/BrowserScenarioCapturePort.js";
-import type { ElectronActiveObservationPort } from "../../../src/ports/javascript/ElectronActiveObservationPort.js";
-import { registerBrowserScenarioCommands } from "../../../src/cli/browserScenarioCommands.js";
+import type { BrowserScenarioCapturePort } from "../../../src/application/BrowserScenarioCapturePort.js";
+import type { ElectronActiveObservationPort } from "../../../src/application/javascript/ElectronActiveObservationPort.js";
+import { registerBrowserScenarioCommands } from "../../../src/cliBrowserScenarioCommands.js";
 import { registerAnalysisViewCommands } from "../../../src/cli/analysisViewCommands.js";
 import { registerElectronCommands } from "../../../src/cli/electronCommands.js";
 import { AnalysisCapabilityUnavailableError } from "../../../src/domain/analysisErrorCore.js";
@@ -24,7 +27,6 @@ import {
   analysisViewJavaScriptEvidence,
   analysisViewLayoutEvidence,
 } from "../../fixtures/analysisView.js";
-import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
 const providerIdentity = {
   id: "test.path-boundary",
@@ -33,7 +35,7 @@ const providerIdentity = {
 } as const;
 
 const serveJson = async (
-  cli: ReturnType<typeof createCommandCli>,
+  cli: ReturnType<typeof Cli.create>,
   command: string,
   input: unknown,
 ): Promise<unknown> => {
@@ -51,7 +53,7 @@ const serveJson = async (
 it.skipIf(process.platform === "win32")(
   "keeps caller-selected JSON paths through the public CLI and provider boundaries",
   async () => {
-    const root = await createTestTempDirectory("rea-cli-json-path-");
+    const root = await mkdtemp(join(tmpdir(), "rea-cli-json-path-"));
     const originalCwd = process.cwd();
     const originalExitCode = process.exitCode;
     try {
@@ -86,7 +88,9 @@ it.skipIf(process.platform === "win32")(
         },
         close: async () => undefined,
       };
-      const electronCli = createCommandCli();
+      const electronCli = Cli.create("rea-path-electron-test", {
+        sync: false,
+      });
       registerElectronCommands(
         electronCli,
         pino({ level: "silent" }),
@@ -134,7 +138,9 @@ it.skipIf(process.platform === "win32")(
         },
         close: async () => undefined,
       };
-      const browserCli = createCommandCli();
+      const browserCli = Cli.create("rea-path-browser-test", {
+        sync: false,
+      });
       registerBrowserScenarioCommands(
         browserCli,
         pino({ level: "silent" }),
@@ -165,6 +171,7 @@ it.skipIf(process.platform === "win32")(
     } finally {
       process.chdir(originalCwd);
       process.exitCode = originalExitCode;
+      await rm(root, { recursive: true, force: true });
     }
   },
 );
@@ -172,7 +179,7 @@ it.skipIf(process.platform === "win32")(
 it.skipIf(process.platform === "win32")(
   "reads the caller-selected Evidence file through the registered CLI",
   async () => {
-    const root = await createTestTempDirectory("rea-cli-evidence-path-");
+    const root = await mkdtemp(join(tmpdir(), "rea-cli-evidence-path-"));
     const originalCwd = process.cwd();
     const originalExitCode = process.exitCode;
     try {
@@ -195,7 +202,9 @@ it.skipIf(process.platform === "win32")(
           JSON.parse(await readFile(`${root}/link/../evidence.json`, "utf8")),
         ).evidence_id,
       ).toBe(selectedEvidence.evidence_id);
-      const analysisViewCli = createCommandCli();
+      const analysisViewCli = Cli.create("rea-path-evidence-test", {
+        sync: false,
+      });
       registerAnalysisViewCommands(analysisViewCli, pino({ level: "silent" }));
       for (const path of [
         "link/../evidence.json",
@@ -217,6 +226,7 @@ it.skipIf(process.platform === "win32")(
     } finally {
       process.chdir(originalCwd);
       process.exitCode = originalExitCode;
+      await rm(root, { recursive: true, force: true });
     }
   },
 );

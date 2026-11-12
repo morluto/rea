@@ -31,7 +31,7 @@ vi.mock("node:fs/promises", async (importOriginal) => {
 import { ModelArtifactProvider } from "../../src/model/ModelArtifactProvider.js";
 import { ModelArtifactService } from "../../src/application/model/ModelArtifactService.js";
 import { EvidenceMcpServer } from "../../src/server/EvidenceMcpServer.js";
-import { registerServiceTools } from "../../src/server/serviceToolBindings.js";
+import { registerModelArtifactTools } from "../../src/server/registerModelArtifactTools.js";
 import { createToolResultDelivery } from "../../src/server/toolResult.js";
 import { silentLogger } from "../../src/logger.js";
 import { ggufFixture, safetensorsFixture } from "../fixtures/model/model.js";
@@ -62,11 +62,10 @@ mcpTest.for(["gguf", "safetensors"] as const)(
       undefined,
       createToolResultDelivery(undefined),
     );
-    const service = new ModelArtifactService(provider);
-    registerServiceTools(
+    registerModelArtifactTools(
       server,
-      { modelArtifact: service },
-      { logger: silentLogger },
+      new ModelArtifactService(provider),
+      silentLogger,
     );
     const client = await mcp.connect(server);
     const call = (selected = path) =>
@@ -87,31 +86,18 @@ mcpTest.for(["gguf", "safetensors"] as const)(
           { code },
         );
         const { error } = parseMcpToolError(await call());
-        // Descriptor pressure is occupied host capacity: the unchanged call
-        // succeeds once it clears, as the accepted retry below shows.
-        expect(error).toMatchObject(
-          code === "EMFILE"
-            ? {
-                code: "resource_constraint",
-                retryable: true,
-                details: {
-                  resource: "capacity",
-                  reported_limits: { path, system_code: code },
-                },
-              }
-            : {
-                code: "execution_failure",
-                category: "execution_failure",
-                retryable: false,
-                details: {
-                  provider_id: "model-artifact",
-                  diagnostics: {
-                    path,
-                    reason: `controlled ${stage} failure (${code})`,
-                  },
-                },
-              },
-        );
+        expect(error).toMatchObject({
+          code: "execution_failure",
+          category: "execution_failure",
+          retryable: false,
+          details: {
+            provider_id: "model-artifact",
+            diagnostics: {
+              path,
+              reason: `controlled ${stage} failure (${code})`,
+            },
+          },
+        });
         expect(error.message).not.toContain("Check that the path exists");
         if (stage === "read") expect(fault.handles.length).toBeGreaterThan(0);
         expect(fault.handles.every((handle) => handle.fd === -1)).toBe(true);

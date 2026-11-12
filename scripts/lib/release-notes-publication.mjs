@@ -73,10 +73,8 @@ export async function verifyNotesPublication(run, options) {
       "Contribution inventory does not start at the published baseline tag",
     );
   await verifyInventoryHistory(run, inventory, source);
-  const { report } = verifyReleaseNotes(
-    inventory,
-    await read("CHANGELOG.md"),
-    pr.body,
-  );
-  return { status: "verified", ...report };
+  return {
+    status: "verified",
+    ...verifyReleaseNotes(inventory, await read("CHANGELOG.md"), pr.body),
+  };
 }

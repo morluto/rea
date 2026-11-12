@@ -1,4 +1,3 @@
-import { noProviderEffects } from "./analysisExecution.js";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { onTestFinished } from "vitest";
@@ -6,7 +5,7 @@ import { parseConfig } from "../../src/config/parseConfig.js";
 import {
   createAnalysisExecution,
   type AnalysisProvider,
-} from "../../src/ports/AnalysisProvider.js";
+} from "../../src/application/AnalysisProvider.js";
 import type { DirectAnalysisDependencies } from "../../src/application/DirectAnalysisDependencies.js";
 import { createAnalysisProfile } from "../../src/domain/analysisProfile.js";
 import type { Evidence } from "../../src/domain/evidence.js";
@@ -46,7 +45,15 @@ export const composedWorkflowFixture = async (
           reason: null,
           cachePolicy: options.live === true ? "live" : "snapshot",
           limitations: [],
-          effects: noProviderEffects(),
+          effects: {
+            mutatesArtifact: false,
+            launchesProcess: false,
+            mayShowUi: false,
+            mayAccessNetwork: false,
+            mayWriteFilesystem: false,
+            changesPermissions: false,
+            requiresRoot: false,
+          },
         }),
       ),
     ...(options.profiled === false

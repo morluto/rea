@@ -1,6 +1,5 @@
 import { ProcessAdmissionError } from "../ProcessAdmissionError.js";
 import { AnalysisError } from "../../domain/analysisErrorBase.js";
-import { Budget } from "../../domain/budget.js";
 import { AnalysisResourceConstraintError } from "../../domain/analysisErrorCore.js";
 import { err, ok, type Result } from "../../domain/result.js";
 import type { ProcessScenario } from "../../domain/process/processScenario.js";
@@ -80,7 +79,7 @@ const visibleUnits = function* (parts: readonly string[]) {
             ? "csi"
             : code === 0x5d
               ? "osc"
-              : code === 0x50 || code === 0x58 || code === 0x5e || code === 0x5f
+              : [0x50, 0x58, 0x5e, 0x5f].includes(code)
                 ? "string"
                 : code >= 0x20 && code <= 0x2f
                   ? "intermediate"
@@ -103,7 +102,7 @@ const visibleUnits = function* (parts: readonly string[]) {
         state = "osc";
         continue;
       }
-      if (code === 0x90 || code === 0x98 || code === 0x9e || code === 0x9f) {
+      if ([0x90, 0x98, 0x9e, 0x9f].includes(code)) {
         state = "string";
         continue;
       }
@@ -120,7 +119,7 @@ const visibleUnits = function* (parts: readonly string[]) {
 /** One run's exact, explicit literals; never shared across captures. */
 export class ProcessSensitiveOutput {
   #index = new Uint32Array(0);
-  readonly #work = new Budget(MAX_PROJECTION_WORK);
+  #work = 0;
   #failure: AnalysisError | undefined;
 
   constructor(private readonly prefixes: readonly Prefix[]) {}
@@ -141,13 +140,9 @@ export class ProcessSensitiveOutput {
   }
 
   #consume(units: number): void {
-    this.#work.charge(units, () =>
-      capacity(
-        "projection_work_units",
-        this.#work.used + units,
-        MAX_PROJECTION_WORK,
-      ),
-    );
+    this.#work += units;
+    if (this.#work > MAX_PROJECTION_WORK)
+      throw capacity("projection_work_units", this.#work, MAX_PROJECTION_WORK);
   }
 
   #advance(state: number, code: number): number {

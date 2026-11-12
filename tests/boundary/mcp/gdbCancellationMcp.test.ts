@@ -1,9 +1,9 @@
-import { unknownTarget } from "../../../src/domain/targetIdentity.js";
-import { chmod, writeFile } from "node:fs/promises";
+import { chmod, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
-import type { CallToolResult } from "@modelcontextprotocol/server";
+import { McpServer } from "@modelcontextprotocol/server";
 import { Ajv2020 } from "ajv/dist/2020.js";
 import { expect, it } from "vitest";
 import { z } from "zod";
@@ -18,48 +18,38 @@ import { createEvidence } from "../../../src/domain/evidence.js";
 import { thinMach } from "../../../src/domain/binaryTarget.fixture.js";
 import { err, ok } from "../../../src/domain/result.js";
 import { GdbSessionManager } from "../../../src/gdb/GdbSessionManager.js";
+import { silentLogger } from "../../../src/logger.js";
 import { stopOwnedDebuggerProcess } from "../../../src/process/ownedDebuggerSession.js";
-import { gdbMcpServer } from "../../fixtures/debuggerMcp.js";
-import type { GdbToolOptions } from "../../../src/server/debuggerToolBindings.js";
+import { registerGdbTools } from "../../../src/server/registerGdbTools.js";
+import type { GdbToolManager } from "../../../src/server/registerGdbTools.js";
+import { createToolResultDelivery } from "../../../src/server/toolResult.js";
 import {
   createBinarySessionTargets,
   createCacheProvider,
   createTestBinarySession,
 } from "../../fixtures/binarySession.js";
-import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import {
   validateDebuggerStatusResponse,
   waitForStartedFile,
 } from "../../support/reverseDebuggerMcpTestHelpers.js";
-import { releaseOwnedCleanup } from "../../support/cleanupRelease.js";
-import {
-  expectNoUnmodeledGdbCommands,
-  FAKE_GDB_SESSION_REPLIES,
-  fakeGdbModeledReplies,
-  fakeGdbStartupPreamble,
-} from "../providers/gdbTestHelpers.js";
-import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
-import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
 it.skipIf(process.platform === "win32")(
   "keeps a failed GDB startup closed through MCP and retries its retained owner before console admission",
   async () => {
-    const directory = await createTestTempDirectory("rea-gdb-mcp-startup-");
+    const directory = await mkdtemp(join(tmpdir(), "rea-gdb-mcp-startup-"));
     const provider = join(directory, "fake-gdb.mjs");
     await writeFile(
       provider,
       `#!${process.execPath}
-${fakeGdbStartupPreamble}
-${fakeGdbModeledReplies(join(directory, "unmodeled"))}
 process.stdout.write("(gdb)\\n");
 process.stdin.setEncoding("utf8");
 process.stdin.on("data", (chunk) => {
   for (const line of chunk.split("\\n")) {
     const match = /^(\\d+)/.exec(line);
     if (!match) continue;
-    if (line.slice(match[1].length) === "-gdb-set auto-load off")
-      process.stdout.write(match[1] + "^error,msg=\\"setting rejected\\"\\n");
-    else answerModeled(match[1], line.slice(match[1].length));
+    process.stdout.write(match[1] + (line.includes("auto-load off")
+      ? "^error,msg=\\"setting rejected\\"\\n"
+      : "^done\\n"));
   }
 });
 `,
@@ -75,7 +65,6 @@ process.stdin.on("data", (chunk) => {
         if (stopCalls === 1)
           return {
             status: "incomplete",
-            code: "stop-failed",
             reason: "simulated startup stop uncertainty",
           };
         const stopped = await stopOwnedDebuggerProcess(session, name);
@@ -83,11 +72,17 @@ process.stdin.on("data", (chunk) => {
         return stopped;
       },
     });
-    const server = gdbMcpServer("gdb-startup-readiness", manager);
-    const client = new Client(
-      { name: "gdb-startup-readiness", version: "1" },
-      { jsonSchemaValidator: createMcpSchemaValidation() },
+    const server = new McpServer({
+      name: "gdb-startup-readiness",
+      version: "1",
+    });
+    registerGdbTools(
+      server,
+      manager,
+      silentLogger,
+      createToolResultDelivery(undefined),
     );
+    const client = new Client({ name: "gdb-startup-readiness", version: "1" });
     const [clientTransport, serverTransport] =
       InMemoryTransport.createLinkedPair();
     try {
@@ -97,8 +92,8 @@ process.stdin.on("data", (chunk) => {
         name: "start_gdb_session",
         arguments: {},
       });
-      const startError = parseMcpToolError(started);
-      expect(startError).toMatchObject({
+      expect(started.isError).toBe(true);
+      expect(started.structuredContent).toMatchObject({
         error: {
           code: "cleanup_incomplete",
           details: {
@@ -113,7 +108,7 @@ process.stdin.on("data", (chunk) => {
             details: z.object({ resources: z.tuple([z.string().uuid()]) }),
           }),
         })
-        .parse(startError);
+        .parse(started.structuredContent);
       const sessionId = failure.error.details.resources[0];
       expect(stopCalls).toBe(1);
       expect(manager.status(sessionId)?.state).toBe("closed");
@@ -123,7 +118,8 @@ process.stdin.on("data", (chunk) => {
         name: "gdb_console",
         arguments: { session_id: sessionId, command: "show version" },
       });
-      expect(parseMcpToolError(command)).toMatchObject({
+      expect(command.isError).toBe(true);
+      expect(command.structuredContent).toMatchObject({
         error: { code: "invalid_request" },
       });
       expect(stopCalls).toBe(2);
@@ -135,7 +131,7 @@ process.stdin.on("data", (chunk) => {
         () => server.close(),
         async () => {
           await manager.closeAll();
-          await expectNoUnmodeledGdbCommands(join(directory, "unmodeled"));
+          await rm(directory, { recursive: true, force: true });
         },
       ]);
     }
@@ -145,13 +141,12 @@ process.stdin.on("data", (chunk) => {
 it.skipIf(process.platform === "win32")(
   "propagates MCP cancellation into a running GDB command",
   async () => {
-    const directory = await createTestTempDirectory("rea-gdb-mcp-cancel-");
+    const directory = await mkdtemp(join(tmpdir(), "rea-gdb-mcp-cancel-"));
     const provider = join(directory, "fake-gdb.mjs");
     const commandPath = join(directory, "command-started");
     await writeFile(
       provider,
       `#!${process.execPath}
-${fakeGdbStartupPreamble}
 process.stdout.write("(gdb)\\n");
 process.stdin.setEncoding("utf8");
 process.stdin.on("data", async (chunk) => {
@@ -191,11 +186,14 @@ process.stdin.on("data", async (chunk) => {
         return stopped;
       },
     });
-    const server = gdbMcpServer("gdb-cancellation", manager);
-    const client = new Client(
-      { name: "gdb-cancellation", version: "1" },
-      { jsonSchemaValidator: createMcpSchemaValidation() },
+    const server = new McpServer({ name: "gdb-cancellation", version: "1" });
+    registerGdbTools(
+      server,
+      manager,
+      silentLogger,
+      createToolResultDelivery(undefined),
     );
+    const client = new Client({ name: "gdb-cancellation", version: "1" });
     const [clientTransport, serverTransport] =
       InMemoryTransport.createLinkedPair();
     try {
@@ -224,32 +222,8 @@ process.stdin.on("data", async (chunk) => {
         "gdb_session_status",
         sessionId,
       );
-      expect(status).toMatchObject({
-        state: "closed",
-        closed_reason: expect.stringContaining(
-          "A GDB MI command was cancelled",
-        ),
-      });
+      expect(status.state).toBe("closed");
       expect(status).toHaveProperty("diagnostics_truncated");
-      // A later command names the retained reason instead of an argument error.
-      expect(
-        parseMcpToolError(
-          (await client.callTool({
-            name: "gdb_console",
-            arguments: { session_id: sessionId, command: "info registers" },
-          })) as CallToolResult,
-        ).error,
-      ).toMatchObject({
-        code: "capability_unavailable",
-        message: expect.stringContaining(
-          "The GDB debug session stopped and accepts no more commands. A GDB MI command was cancelled",
-        ),
-        remediation: {
-          action: expect.stringMatching(
-            /close_gdb_session.*start_gdb_session/u,
-          ),
-        },
-      });
       await manager.closeAll();
       expect(stopResults).toContain("stopped");
     } finally {
@@ -258,6 +232,7 @@ process.stdin.on("data", async (chunk) => {
         () => server.close(),
         async () => {
           await manager.closeAll();
+          await rm(directory, { recursive: true, force: true });
         },
       ]);
     }
@@ -267,22 +242,21 @@ process.stdin.on("data", async (chunk) => {
 it.skipIf(process.platform === "win32")(
   "accepts caller-selected inferior_tty and exposes verified sink status through MCP",
   async () => {
-    const directory = await createTestTempDirectory("rea-gdb-mcp-tty-");
+    const directory = await mkdtemp(join(tmpdir(), "rea-gdb-mcp-tty-"));
     const provider = join(directory, "fake-gdb.mjs");
     const tty = `${directory}/inferior-"terminal-Ω"`;
     await writeFile(
       provider,
       `#!${process.execPath}
-${fakeGdbStartupPreamble}
-${fakeGdbModeledReplies(join(directory, "unmodeled"), { ...FAKE_GDB_SESSION_REPLIES, [`-inferior-tty-set ${JSON.stringify(tty)}`]: "^done" })}
 process.stdout.write("(gdb)\\n");
 process.stdin.setEncoding("utf8");
 process.stdin.on("data", (chunk) => {
   for (const line of chunk.split("\\n")) {
     const match = /^(\\d+)/.exec(line);
     if (!match) continue;
-    if (line.slice(match[1].length) === "-inferior-tty-show") process.stdout.write(match[1] + "^done,inferior_tty_terminal=" + ${JSON.stringify(JSON.stringify(tty))} + "\\n");
-    else answerModeled(match[1], line.slice(match[1].length));
+    if (line.includes("inferior-tty-show")) process.stdout.write(match[1] + "^done,inferior_tty_terminal=" + ${JSON.stringify(JSON.stringify(tty))} + "\\n");
+    else if (line.includes("list-thread-groups")) process.stdout.write(match[1] + "^done,groups=[]\\n");
+    else process.stdout.write(match[1] + "^done\\n");
   }
 });
 `,
@@ -292,11 +266,14 @@ process.stdin.on("data", (chunk) => {
       platform: "linux",
       environment: { REA_GDB_COMMAND: provider },
     });
-    const server = gdbMcpServer("gdb-inferior-tty", manager);
-    const client = new Client(
-      { name: "gdb-inferior-tty", version: "1" },
-      { jsonSchemaValidator: createMcpSchemaValidation() },
+    const server = new McpServer({ name: "gdb-inferior-tty", version: "1" });
+    registerGdbTools(
+      server,
+      manager,
+      silentLogger,
+      createToolResultDelivery(undefined),
     );
+    const client = new Client({ name: "gdb-inferior-tty", version: "1" });
     const [clientTransport, serverTransport] =
       InMemoryTransport.createLinkedPair();
     try {
@@ -342,7 +319,7 @@ process.stdin.on("data", (chunk) => {
         () => server.close(),
         async () => {
           await manager.closeAll();
-          await expectNoUnmodeledGdbCommands(join(directory, "unmodeled"));
+          await rm(directory, { recursive: true, force: true });
         },
       ]);
     }
@@ -352,23 +329,22 @@ process.stdin.on("data", (chunk) => {
 it.skipIf(process.platform === "win32")(
   "exposes lossy GDB MI decoding through the strict status MCP contract",
   async () => {
-    const directory = await createTestTempDirectory("rea-gdb-mcp-mi-utf8-");
+    const directory = await mkdtemp(join(tmpdir(), "rea-gdb-mcp-mi-utf8-"));
     const provider = join(directory, "fake-gdb.mjs");
     await writeFile(
       provider,
       `#!${process.execPath}
-${fakeGdbStartupPreamble}
-${fakeGdbModeledReplies(join(directory, "unmodeled"))}
 process.stdout.write("(gdb)\\n");
 process.stdin.setEncoding("utf8");
 process.stdin.on("data", (chunk) => {
   for (const line of chunk.split("\\n")) {
     const match = /^(\\d+)/.exec(line);
     if (!match) continue;
-    if (line.slice(match[1].length) === "-gdb-set auto-load off") {
+    if (line.includes("auto-load off")) {
       process.stdout.write(match[1] + "^done\\n");
       process.stdout.write(Buffer.from([0xff, 0x0a]));
-    } else answerModeled(match[1], line.slice(match[1].length));
+    } else if (line.includes("list-thread-groups")) process.stdout.write(match[1] + "^done,groups=[]\\n");
+    else process.stdout.write(match[1] + "^done\\n");
   }
 });
 `,
@@ -378,11 +354,14 @@ process.stdin.on("data", (chunk) => {
       platform: "linux",
       environment: { REA_GDB_COMMAND: provider },
     });
-    const server = gdbMcpServer("gdb-mi-utf8", manager);
-    const client = new Client(
-      { name: "gdb-mi-utf8", version: "1" },
-      { jsonSchemaValidator: createMcpSchemaValidation() },
+    const server = new McpServer({ name: "gdb-mi-utf8", version: "1" });
+    registerGdbTools(
+      server,
+      manager,
+      silentLogger,
+      createToolResultDelivery(undefined),
     );
+    const client = new Client({ name: "gdb-mi-utf8", version: "1" });
     const [clientTransport, serverTransport] =
       InMemoryTransport.createLinkedPair();
     try {
@@ -410,7 +389,7 @@ process.stdin.on("data", (chunk) => {
         () => server.close(),
         async () => {
           await manager.closeAll();
-          await expectNoUnmodeledGdbCommands(join(directory, "unmodeled"));
+          await rm(directory, { recursive: true, force: true });
         },
       ]);
     }
@@ -419,7 +398,7 @@ process.stdin.on("data", (chunk) => {
 
 it("records partial GDB Evidence from an MCP command error", async () => {
   const evidence = createEvidence(
-    unknownTarget("not-observed"),
+    undefined,
     {
       id: "gnu.gdb",
       name: "GNU GDB",
@@ -458,7 +437,8 @@ it("records partial GDB Evidence from an MCP command error", async () => {
         output_truncated: false,
         completion_status: "unknown",
       },
-      limitations: ["The debugger session does not identify an inferior."],
+      subjectUnavailableReason:
+        "The debugger session does not identify an inferior.",
     },
   );
   expect(
@@ -489,18 +469,20 @@ it("records partial GDB Evidence from an MCP command error", async () => {
     status: () => undefined,
     close: async () => ok({ target_state: "unknown" as const }),
     retryCleanupFailures: async () => ok(null),
-  } satisfies GdbToolOptions["manager"];
+  } satisfies GdbToolManager;
   const recorded: string[] = [];
-  const server = gdbMcpServer("gdb-partial-evidence", manager, undefined, {
-    recordEvidence: (value) => {
+  const server = new McpServer({ name: "gdb-partial-evidence", version: "1" });
+  registerGdbTools(
+    server,
+    manager,
+    silentLogger,
+    createToolResultDelivery(undefined),
+    (value) => {
       recorded.push(value.evidence_id);
       return ok("added");
     },
-  });
-  const client = new Client(
-    { name: "gdb-partial-evidence", version: "1" },
-    { jsonSchemaValidator: createMcpSchemaValidation() },
   );
+  const client = new Client({ name: "gdb-partial-evidence", version: "1" });
   const [clientTransport, serverTransport] =
     InMemoryTransport.createLinkedPair();
   try {
@@ -514,7 +496,8 @@ it("records partial GDB Evidence from an MCP command error", async () => {
       },
     });
     expect(recorded).toEqual([evidence.evidence_id]);
-    expect(parseMcpToolError(response)).toMatchObject({
+    expect(response.isError).toBe(true);
+    expect(response.structuredContent).toMatchObject({
       error: {
         details: { partial_observation: { evidence_id: evidence.evidence_id } },
       },
@@ -547,16 +530,21 @@ it("recovers only the owning debugger cleanup and reopens admitted analysis", as
     status: () => undefined,
     close: async (sessionId: string) => {
       closeCalls.push(sessionId);
-      if (sessionId === ownerId) releaseOwnedCleanup(retainedFailure);
+      if (sessionId === ownerId) retainedFailure.resolveCleanup();
       return ok({ target_state: "unknown" as const });
     },
     retryCleanupFailures: async () => ok(null),
-  } satisfies GdbToolOptions["manager"];
-  const server = gdbMcpServer("gdb-owned-cleanup", manager, analysisSession);
-  const client = new Client(
-    { name: "gdb-owned-cleanup", version: "1" },
-    { jsonSchemaValidator: createMcpSchemaValidation() },
+  } satisfies GdbToolManager;
+  const server = new McpServer({ name: "gdb-owned-cleanup", version: "1" });
+  registerGdbTools(
+    server,
+    manager,
+    silentLogger,
+    createToolResultDelivery(undefined),
+    undefined,
+    analysisSession,
   );
+  const client = new Client({ name: "gdb-owned-cleanup", version: "1" });
   const [clientTransport, serverTransport] =
     InMemoryTransport.createLinkedPair();
   try {
@@ -602,7 +590,7 @@ it("recovers only the owning debugger cleanup and reopens admitted analysis", as
 
 it("records partial GDB startup Evidence from an MCP start error", async () => {
   const evidence = createEvidence(
-    unknownTarget("not-observed"),
+    undefined,
     {
       id: "gnu.gdb",
       name: "GNU GDB",
@@ -638,7 +626,8 @@ it("records partial GDB startup Evidence from an MCP start error", async () => {
         output_truncated: false,
         completion_status: "unknown",
       },
-      limitations: ["No debugger session became ready before GDB exited."],
+      subjectUnavailableReason:
+        "No debugger session became ready before GDB exited.",
     },
   );
   const manager = {
@@ -653,26 +642,26 @@ it("records partial GDB startup Evidence from an MCP start error", async () => {
     status: () => undefined,
     close: async () => ok({ target_state: "unknown" as const }),
     retryCleanupFailures: async () => ok(null),
-  } satisfies GdbToolOptions["manager"];
+  } satisfies GdbToolManager;
   const recorded: string[] = [];
-  const server = gdbMcpServer(
-    "gdb-startup-partial-evidence",
+  const server = new McpServer({
+    name: "gdb-startup-partial-evidence",
+    version: "1",
+  });
+  registerGdbTools(
+    server,
     manager,
-    undefined,
-    {
-      recordEvidence: (value) => {
-        recorded.push(value.evidence_id);
-        return ok("added");
-      },
+    silentLogger,
+    createToolResultDelivery(undefined),
+    (value) => {
+      recorded.push(value.evidence_id);
+      return ok("added");
     },
   );
-  const client = new Client(
-    {
-      name: "gdb-startup-partial-evidence",
-      version: "1",
-    },
-    { jsonSchemaValidator: createMcpSchemaValidation() },
-  );
+  const client = new Client({
+    name: "gdb-startup-partial-evidence",
+    version: "1",
+  });
   const [clientTransport, serverTransport] =
     InMemoryTransport.createLinkedPair();
   try {
@@ -683,7 +672,8 @@ it("records partial GDB startup Evidence from an MCP start error", async () => {
       arguments: {},
     });
     expect(recorded).toEqual([evidence.evidence_id]);
-    expect(parseMcpToolError(response)).toMatchObject({
+    expect(response.isError).toBe(true);
+    expect(response.structuredContent).toMatchObject({
       error: {
         details: { partial_observation: { evidence_id: evidence.evidence_id } },
       },

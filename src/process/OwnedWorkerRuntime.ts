@@ -7,24 +7,14 @@ import {
   type OwnedProviderProcessSpawnOptions,
   type ProviderProcessSupervisorOptions,
   type ProviderProcessStopResult,
-  type ProviderProcessOutputTokenOptions,
 } from "./ProviderProcess.js";
-import {
-  cleanupOwnedProcessGroup,
-  type ProcessInspectionDiagnostic,
-} from "./ProcessOwnership.js";
-import type {
-  AnalysisCleanupReleaseClaim,
-  AnalysisCleanupResourceOwner,
-  AnalysisError,
-} from "../domain/analysisErrorBase.js";
-import { errorMessage } from "../kernel/errorMessage.js";
+import { cleanupOwnedProcessGroup } from "./ProcessOwnership.js";
+import type { AnalysisError } from "../domain/analysisErrorBase.js";
 
 export interface OwnedWorkerRuntimeOptions {
   readonly rootPrefix: string;
   readonly launcher?: typeof spawnOwnedProviderProcess;
-  readonly supervisorOptions?: ProviderProcessSupervisorOptions &
-    ProviderProcessOutputTokenOptions;
+  readonly supervisorOptions?: ProviderProcessSupervisorOptions;
   /** Report request-stream failure at the lifecycle owner observation point. */
   readonly onInputFailure?: (cause: Error) => void;
   /** Let a higher-level owner release its dependent resources before this root. */
@@ -78,41 +68,43 @@ export const processWorkerCleanup = new WorkerCleanupRegistry();
 
 export class OwnedWorkerRuntimeCleanupError extends Error {
   readonly #cleanupEpoch: OwnedWorkerRuntimeCleanupEpoch | undefined;
-  readonly inspection: ProcessInspectionDiagnostic | undefined;
 
   constructor(
     readonly cleanupResources: readonly string[],
     readonly processId: number | null,
     message: string,
     cleanupEpoch: OwnedWorkerRuntimeCleanupEpoch | undefined,
-    options?: ErrorOptions & {
-      readonly inspection?: ProcessInspectionDiagnostic;
-    },
+    options?: ErrorOptions,
   ) {
     super(message, options);
     this.name = "OwnedWorkerRuntimeCleanupError";
     this.#cleanupEpoch = cleanupEpoch;
-    this.inspection = options?.inspection;
   }
 
-  bindCleanupFailure(error: AnalysisError): void {
-    bindCleanupOwner(error, this.#cleanupEpoch);
+  bindCleanupFailure(error: OwnedWorkerCleanupFailure | AnalysisError): void {
+    if (this.#cleanupEpoch === undefined) {
+      error.bindCleanupResourceOwner(releasedCleanupOwner);
+      error.resolveCleanup();
+      return;
+    }
+    this.#cleanupEpoch.bind(error);
   }
 }
 
-/**
- * A root's cleanup attribution is stable even after this runtime is reused.
- * Errors read its release when asked; release is never pushed to them.
- */
-class OwnedWorkerRuntimeCleanupEpoch implements AnalysisCleanupReleaseClaim {
+export interface OwnedWorkerCleanupFailure {
+  bindCleanupResourceOwner(owner: {
+    readonly cleanupResources: readonly string[] | undefined;
+  }): unknown;
+  resolveCleanup(): unknown;
+}
+
+/** A root's cleanup attribution is stable even after this runtime is reused. */
+class OwnedWorkerRuntimeCleanupEpoch {
   #released = false;
   #runId: string | undefined;
+  #failures: WeakRef<OwnedWorkerCleanupFailure>[] = [];
 
   constructor(readonly rootPath: string) {}
-
-  get cleanupReleased(): boolean {
-    return this.#released;
-  }
 
   get cleanupResources(): readonly string[] {
     return this.#released
@@ -124,26 +116,25 @@ class OwnedWorkerRuntimeCleanupEpoch implements AnalysisCleanupReleaseClaim {
     if (!this.#released) this.#runId = runId;
   }
 
+  bind(error: OwnedWorkerCleanupFailure | AnalysisError): void {
+    error.bindCleanupResourceOwner(this);
+    if (this.#released) {
+      error.resolveCleanup();
+      return;
+    }
+    this.#failures = [
+      ...this.#failures.filter((reference) => reference.deref() !== undefined),
+      new WeakRef(error),
+    ];
+  }
+
   release(): void {
+    if (this.#released) return;
     this.#released = true;
+    for (const reference of this.#failures) reference.deref()?.resolveCleanup();
+    this.#failures = [];
   }
 }
-
-/** A runtime without a retained root has nothing left to release. */
-const releasedCleanupOwner = {
-  cleanupResources: [],
-  cleanupReleased: true,
-} as const satisfies AnalysisCleanupReleaseClaim & AnalysisCleanupResourceOwner;
-
-/** Attribute an error to the root epoch whose release completes its cleanup. */
-const bindCleanupOwner = (
-  error: AnalysisError,
-  epoch: OwnedWorkerRuntimeCleanupEpoch | undefined,
-): void => {
-  const owner = epoch ?? releasedCleanupOwner;
-  error.bindCleanupResourceOwner(owner);
-  error.bindCleanupReleaseClaim(owner);
-};
 
 /** Own the private root and process lifecycle shared by sequential workers. */
 export class OwnedWorkerRuntime {
@@ -157,7 +148,6 @@ export class OwnedWorkerRuntime {
   #stopAttempt: Promise<ProviderProcessStopResult> | undefined;
   #closeAttempt: Promise<void> | undefined;
   #closing = false;
-  #retryingCleanup = false;
   #closed = false;
   #lastRunId: string | undefined;
   #terminalCloseRequested = false;
@@ -208,8 +198,13 @@ export class OwnedWorkerRuntime {
   }
 
   /** Keep a returned typed cleanup error live until this exact owner releases. */
-  bindCleanupFailure(error: AnalysisError): void {
-    bindCleanupOwner(error, this.#cleanupEpoch);
+  bindCleanupFailure(error: OwnedWorkerCleanupFailure | AnalysisError): void {
+    if (this.#cleanupEpoch === undefined) {
+      error.bindCleanupResourceOwner(releasedCleanupOwner);
+      error.resolveCleanup();
+      return;
+    }
+    this.#cleanupEpoch.bind(error);
   }
 
   /** Mark this still-owned runtime for retry before any consumer starts a child. */
@@ -240,16 +235,9 @@ export class OwnedWorkerRuntime {
     spawnOptions: Omit<OwnedProviderProcessSpawnOptions, "cwd">,
     initialize?: (supervisor: ProviderProcessSupervisor) => Promise<void>,
   ): Promise<void> {
-    if (
-      this.#terminalCloseRequested ||
-      (this.#closing && !this.#retryingCleanup)
-    )
+    if (this.#terminalCloseRequested || this.#closing)
       return Promise.reject(new ProcessAdmissionError("runtime_closing"));
     if (this.#acquisition !== undefined) return this.#acquisition;
-    if (this.#retryingCleanup && this.#closeAttempt !== undefined)
-      return this.#closeAttempt.then(() =>
-        this.start(spawnOptions, initialize),
-      );
     if (this.#supervisor !== undefined && !this.#registry.has(this))
       return Promise.resolve();
     if (this.options.retryCleanup !== undefined && this.#registry.has(this))
@@ -263,8 +251,6 @@ export class OwnedWorkerRuntime {
       : Promise.resolve();
     this.#launchFailure = undefined;
     const acquisition = ownRetry.then(async () => {
-      if (this.#terminalCloseRequested || this.#closing)
-        throw new ProcessAdmissionError("runtime_closing");
       if (this.#closed) this.#closed = false;
       await this.#start(spawnOptions, initialize);
     });
@@ -318,7 +304,6 @@ export class OwnedWorkerRuntime {
     if (this.options.retryCleanup !== undefined)
       return this.#retryOwnedCleanup();
     if (this.#terminalCloseRequested) return this.close();
-    this.#retryingCleanup = true;
     this.#closing = true;
     if (this.#closeAttempt === undefined) {
       const attempt = this.#close();
@@ -330,11 +315,7 @@ export class OwnedWorkerRuntime {
         .catch(() => undefined);
     }
     const attempt = this.#closeAttempt;
-    if (attempt === undefined) {
-      this.#retryingCleanup = false;
-      if (!this.#terminalCloseRequested) this.#closing = false;
-      return;
-    }
+    if (attempt === undefined) return;
     try {
       await attempt;
       if (!this.#terminalCloseRequested) {
@@ -344,8 +325,6 @@ export class OwnedWorkerRuntime {
     } catch (cause: unknown) {
       if (!this.#terminalCloseRequested) this.#closing = false;
       throw cause;
-    } finally {
-      this.#retryingCleanup = false;
     }
   }
 
@@ -449,11 +428,7 @@ export class OwnedWorkerRuntime {
     if (acquisition !== undefined) await acquisition.catch(() => undefined);
     const stopped = await this.stop();
     if (stopped.status === "incomplete")
-      throw this.#cleanupError(
-        stopped.reason,
-        undefined,
-        stopped.cleanupResult?.inspection,
-      );
+      throw this.#cleanupError(stopped.reason);
     if (this.#root !== undefined) {
       try {
         await this.#root.close();
@@ -462,7 +437,7 @@ export class OwnedWorkerRuntime {
         this.#cleanupEpoch = undefined;
       } catch (cause: unknown) {
         this.#registry.add(this);
-        throw this.#cleanupError(errorMessage(cause), cause);
+        throw this.#cleanupError(message(cause), cause);
       }
     }
     this.#closed = true;
@@ -503,7 +478,6 @@ export class OwnedWorkerRuntime {
   #cleanupError(
     reason: string,
     cause?: unknown,
-    inspection?: ProcessInspectionDiagnostic,
   ): OwnedWorkerRuntimeCleanupError {
     const resources = this.cleanupResources ?? [];
     return new OwnedWorkerRuntimeCleanupError(
@@ -511,10 +485,12 @@ export class OwnedWorkerRuntime {
       this.#supervisor?.launch.process.pid ?? null,
       reason,
       this.#cleanupEpoch,
-      {
-        ...(cause === undefined ? {} : { cause }),
-        ...(inspection === undefined ? {} : { inspection }),
-      },
+      cause === undefined ? undefined : { cause },
     );
   }
 }
+
+const releasedCleanupOwner = { cleanupResources: [] } as const;
+
+const message = (cause: unknown): string =>
+  cause instanceof Error ? cause.message : String(cause);

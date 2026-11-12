@@ -1,9 +1,10 @@
 import type { AnalysisError } from "../domain/analysisErrorBase.js";
 import type { EvidenceBundleExportReceipt } from "../domain/investigationLifecycle.js";
 import { jsonValueValidationIssue } from "../domain/jsonValue.js";
-import { analysisErrorWithCleanupDependencies } from "../domain/analysisErrorCleanup.js";
+import { analysisErrorWithCleanupFailure } from "../domain/analysisErrorCleanup.js";
 import { requireAuthenticationHeadroom } from "./JsonAuthenticationHeadroom.js";
 import { absoluteCallerPath } from "../filesystem/callerPath.js";
+import { resemblesAnalysisSnapshot } from "../domain/analysisSnapshot.js";
 
 import { describeValidationFailure } from "../domain/validationFailure.js";
 import {
@@ -21,28 +22,25 @@ import { err, ok, type Result } from "../domain/result.js";
 import {
   AnalysisCancelledError,
   type AnalysisResourceConstraintError,
-  cancelledBy,
 } from "../domain/analysisErrorCore.js";
 import { safeParseProcessCapture } from "../domain/process/processCaptureParsing.js";
 import {
   bufferedJsonParts,
   canonicalJsonParts,
 } from "../domain/jsonSerialization.js";
-import {
-  evidenceFileEnvelopeKind,
-  snapshotWrongEvidenceKind,
-} from "./EvidenceFileEnvelope.js";
-import { readJsonFile } from "./JsonFiles.js";
-import {
-  writeTextParts,
-  type ArtifactResourceScope,
-} from "../resources/index.js";
+import { readJsonFile, writeTextParts } from "./JsonFiles.js";
+import type { ArtifactResourceScope } from "../artifacts/ArtifactResourceScope.js";
 
-type EvidenceBundleFileFailure =
+type EvidenceReadFailure =
   | EvidenceFileError
   | EvidenceIntegrityError
   | AnalysisResourceConstraintError
   | AnalysisCancelledError;
+type EvidenceWriteFailure =
+  | EvidenceFileError
+  | EvidenceIntegrityError
+  | AnalysisCancelledError
+  | AnalysisResourceConstraintError;
 
 /** Project a published bundle with record and residual-unknown revision counts. */
 export const evidenceBundleExportReceipt = (
@@ -61,7 +59,7 @@ export const readEvidenceBundle = (
   signal?: AbortSignal,
   resources?: ArtifactResourceScope,
   operation = "import_evidence_bundle",
-): Promise<Result<EvidenceBundle, EvidenceBundleFileFailure>> =>
+): Promise<Result<EvidenceBundle, EvidenceReadFailure>> =>
   readBundle(path, false, signal, resources, operation);
 
 /** Read an authenticated immutable snapshot for a subsequent session import. */
@@ -70,7 +68,7 @@ export const readImmutableEvidenceBundle = (
   signal?: AbortSignal,
   resources?: ArtifactResourceScope,
   operation = "import_evidence_bundle",
-): Promise<Result<EvidenceBundle, EvidenceBundleFileFailure>> =>
+): Promise<Result<EvidenceBundle, EvidenceReadFailure>> =>
   readBundle(path, true, signal, resources, operation);
 
 /** Join both comparison reads and preserve cleanup owned by either failed input. */
@@ -93,11 +91,11 @@ export const readComparisonEvidenceBundles = async (
   if (!left.ok) {
     if (!right.ok && right.error.cleanupIncomplete)
       return err(
-        analysisErrorWithCleanupDependencies(
+        analysisErrorWithCleanupFailure(
           left.error,
           right.error,
           operation,
-        ),
+        ).bindCleanupDependencies([left.error, right.error]),
       );
     return left;
   }
@@ -111,13 +109,21 @@ const readBundle = async (
   signal?: AbortSignal,
   resources?: ArtifactResourceScope,
   operation = "import_evidence_bundle",
-): Promise<Result<EvidenceBundle, EvidenceBundleFileFailure>> => {
-  if (signal?.aborted) return err(cancelledBy(operation, signal));
+): Promise<Result<EvidenceBundle, EvidenceReadFailure>> => {
+  if (signal?.aborted)
+    return err(
+      new AnalysisCancelledError(operation, {
+        cause: signal.reason,
+      }),
+    );
   const loaded = await readJsonFile(path, signal, resources, operation);
   if (!loaded.ok) return loaded;
-  if (signal?.aborted) return err(cancelledBy(operation, signal));
-  if (evidenceFileEnvelopeKind(loaded.value) === "analysis-snapshot")
-    return err(snapshotWrongEvidenceKind(path, operation, "bundle"));
+  if (signal?.aborted)
+    return err(
+      new AnalysisCancelledError(operation, {
+        cause: signal.reason,
+      }),
+    );
   return authenticateEvidenceBundleValue(loaded.value, path, {
     operation,
     immutable,
@@ -129,7 +135,7 @@ export const authenticateEvidenceBundleValue = (
   value: unknown,
   path: string,
   options: { readonly operation: string; readonly immutable?: boolean },
-): Result<EvidenceBundle, EvidenceBundleFileFailure> => {
+): Result<EvidenceBundle, EvidenceReadFailure> => {
   const { operation } = options;
   const headroom = requireAuthenticationHeadroom(value, {
     operation,
@@ -149,8 +155,22 @@ export const authenticateEvidenceBundleValue = (
         new EvidenceFileError("read", "wrong-kind", {
           path: absoluteCallerPath(path),
           cause: failure.cause,
-          detectedKind: "evidence-record",
           userMessage: failure.message,
+        }),
+      );
+    if (
+      operation === "import_evidence_bundle" &&
+      typeof value === "object" &&
+      value !== null &&
+      !Object.hasOwn(value, "records") &&
+      resemblesAnalysisSnapshot(value)
+    )
+      return err(
+        new EvidenceFileError("read", "wrong-kind", {
+          path: absoluteCallerPath(path),
+          cause: failure.cause,
+          userMessage:
+            "This JSON appears to be an analysis snapshot rather than an Evidence bundle. Its snapshot content has not been validated. To restore it, use a matching target, provider and analysis profile: call open_binary with snapshot_path set to this file, or pass --snapshot to a compatible CLI analysis command (which loads and updates the snapshot). Alternatively, supply a bundle from export_evidence_bundle.",
         }),
       );
     return err(
@@ -206,10 +226,15 @@ export const writeEvidenceBundle = async (
 ): Promise<
   Result<
     { readonly path: string; readonly bytes: number },
-    EvidenceBundleFileFailure
+    EvidenceWriteFailure
   >
 > => {
-  if (signal?.aborted === true) return err(cancelledBy(operation, signal));
+  if (signal?.aborted === true)
+    return err(
+      new AnalysisCancelledError(operation, {
+        cause: signal.reason,
+      }),
+    );
   if (!isImmutableEvidenceBundle(bundle)) {
     const issue = jsonValueValidationIssue(bundle);
     if (issue !== undefined)

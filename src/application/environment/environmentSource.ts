@@ -8,7 +8,7 @@ import {
 import {
   analysisViewResultSchema,
   type AnalysisViewResult,
-} from "../../domain/analysisView/analysisViewResult.js";
+} from "../../domain/analysisView/analysisView.js";
 import { scenarioCaptureRecords } from "../../domain/analysisView/scenarioCaptureRecords.js";
 import {
   readRecordedResponseBody,
@@ -26,11 +26,7 @@ import {
   type AnalysisInputIssue,
 } from "../../domain/analysisErrorCore.js";
 import type { Evidence } from "../../domain/evidence.js";
-import {
-  safeParseImmutableEvidence,
-  unsupportedEvidenceFormatError,
-} from "../../domain/evidenceValidation.js";
-import { isUnsupportedEvidenceFormat } from "../../domain/evidenceFormat.js";
+import { safeParseImmutableEvidence } from "../../domain/evidenceValidation.js";
 import { parseExactJson } from "../../domain/exactJsonNumber.js";
 import { projectInputIssues } from "../../domain/inputIssueProjection.js";
 import { immutableJsonSnapshotMember } from "../../domain/immutableJson.js";
@@ -149,16 +145,15 @@ export const parseEvidenceFile = (
   for (const key of ["parameters", "raw_result", "normalized_result"])
     immutableJsonSnapshotMember(value, key);
   const parsed = safeParseImmutableEvidence(value);
-  if (parsed.ok) return parsed;
-  if (isUnsupportedEvidenceFormat(parsed.error))
-    return err(unsupportedEvidenceFormatError(parsed.error));
-  return err(
-    schemaInputError(
-      operation,
-      { prefix: [role], cause: parsed.error, value },
-      `The ${role} file is not authenticated REA Evidence JSON.`,
-    ),
-  );
+  return parsed.ok
+    ? parsed
+    : err(
+        schemaInputError(
+          operation,
+          { prefix: [role], cause: parsed.error, value },
+          `The ${role} file is not authenticated REA Evidence JSON.`,
+        ),
+      );
 };
 
 /** A schema refusal of `value`, found at `prefix`; issue paths extend the prefix and the schema failure is retained. */
@@ -184,21 +179,14 @@ const schemaInputError = (
 export const recordedExchange = (
   record: WebNetworkCaptureRecord,
   line: Extract<RecordedRequestLine, { readonly kind: "line" }>,
-): RecordedExchange => {
-  const body = readRecordedResponseBody(record, REPLAY_BODY_LIMIT_BYTES);
-  return {
-    ordinal: record.ordinal,
-    path: line.path,
-    query: line.query === undefined || line.query === "" ? null : line.query,
-    status: line.status,
-    contentType: line.rawMime === "" ? null : line.rawMime,
-    bodyText: body.bodyText,
-    ...(body.bodyEncoding === undefined
-      ? {}
-      : { bodyEncoding: body.bodyEncoding }),
-    ...(body.bodyCut === true ? { bodyCut: true } : {}),
-  };
-};
+): RecordedExchange => ({
+  ordinal: record.ordinal,
+  path: line.path,
+  query: line.query === undefined || line.query === "" ? null : line.query,
+  status: line.status,
+  contentType: line.rawMime === "" ? null : line.rawMime,
+  ...readRecordedResponseBody(record, REPLAY_BODY_LIMIT_BYTES),
+});
 
 /** Authenticate a view Evidence file and require one view kind; a refusal names the file role. */
 export const parseViewEvidence = <Kind extends AnalysisViewResult["kind"]>(

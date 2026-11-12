@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import { createRequire } from "node:module";
-import { dirname } from "node:path";
+import { dirname, relative, sep } from "node:path";
 import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
 import { requireCompleteReleaseHistory } from "./release-notes.mjs";
@@ -9,18 +9,15 @@ import { readMergedReleasePullRequest } from "./release-pull-request.mjs";
 
 const execute = promisify(execFile);
 const require = createRequire(import.meta.url);
+const project = fileURLToPath(new URL("../../", import.meta.url));
 const patch = fileURLToPath(
-  new URL("../../patches/release-please+17.11.2.patch", import.meta.url),
+  new URL("../../patches/release-please+17.3.0.patch", import.meta.url),
 );
 
 export function describeReleaseProposalError(error) {
   if (!(error instanceof Error)) return String(error);
+  const description = error.message || error.name || "Unknown error";
   const status = error.status;
-  const description = /^\s*<(?:!doctype\s+html\b|html[\s>])/iu.test(
-    error.message,
-  )
-    ? "GitHub returned an HTML error response"
-    : error.message || error.name || "Unknown error";
   return Number.isInteger(status) && status >= 400 && status <= 599
     ? `${description} (HTTP ${status})`
     : description;
@@ -32,18 +29,25 @@ export async function applyReleasePleasePatch(
   const metadata = JSON.parse(
     await readFile(`${directory}/package.json`, "utf8"),
   );
-  if (metadata.version !== "17.11.2") {
+  if (metadata.version !== "17.3.0") {
     throw new Error(
-      "The release proposal patch requires release-please 17.11.2",
+      "The release proposal patch requires release-please 17.3.0",
     );
   }
-  // The patch names files relative to the dependency, which may resolve
-  // outside the checkout or to another drive.
-  const gitApply = (...args) =>
-    execute("git", ["apply", ...args, patch], { cwd: directory });
+  // Git prefixes patch filenames with a slash-separated path, even on Windows.
+  // Split only native separators so POSIX backslashes remain filename bytes.
+  const args = [
+    "--directory",
+    relative(project, directory).split(sep).join("/"),
+    patch,
+  ];
   const check = async (reverse) => {
     try {
-      await gitApply("--check", ...(reverse ? ["--reverse"] : []));
+      await execute(
+        "git",
+        ["apply", "--check", ...(reverse ? ["--reverse"] : []), ...args],
+        { cwd: project },
+      );
       return true;
     } catch (error) {
       if (error.code === 1) return false;
@@ -51,7 +55,7 @@ export async function applyReleasePleasePatch(
     }
   };
   if (await check(false)) {
-    await gitApply();
+    await execute("git", ["apply", ...args], { cwd: project });
   } else if (!(await check(true))) {
     throw new Error(
       "The release proposal dependency patch does not match the installed source",

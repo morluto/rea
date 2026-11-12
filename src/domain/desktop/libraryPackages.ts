@@ -1,7 +1,6 @@
 import { posix } from "node:path";
 
 import type { Result } from "../result.js";
-import { compositeKey } from "../unicodeCodePointOrder.js";
 import { fromUbuntuNobleArchive } from "./appExportInstall.js";
 import { isWithinAny } from "./desktopStateDiff.js";
 import type {
@@ -29,7 +28,7 @@ export const parseLinkerCache = (output: string): readonly LinkerCacheEntry[] =>
           {
             soname: groups.soname,
             flags: (groups.flags ?? "").split(",").map((flag) => flag.trim()),
-            path: groups.path,
+            path: posix.normalize(groups.path),
           },
         ];
   });
@@ -67,24 +66,17 @@ interface LoadedObject {
   readonly loader: LoadedObject | undefined;
 }
 
-const HOST_LOADER_TOKEN =
-  /\$(?:(?:LIB|PLATFORM)(?![A-Za-z0-9_])|\{(?:LIB|PLATFORM)\})/u;
-const ORIGIN_TOKEN = /\$(?:ORIGIN(?![A-Za-z0-9_])|\{ORIGIN\})/gu;
-
-/** Expand only the declaration: dollars in the owner's directory are literal data. */
-const expandOrigin = (owner: string, declaration: string): string =>
-  declaration.replace(ORIGIN_TOKEN, () => posix.dirname(owner));
-
 /** Absolute directories with `$ORIGIN` expanded to the owner's folder; relative and other dynamic-token paths are left out. */
 const expanded = (
   owner: string,
   directories: readonly string[],
 ): readonly string[] =>
   directories
-    // Check tokens before expansion: dollars in the owner's directory are data.
-    .filter((path) => !path.replace(ORIGIN_TOKEN, "").includes("$"))
-    .map((path) => expandOrigin(owner, path))
-    .filter((path) => path.startsWith("/"));
+    .map((path) =>
+      path.replace(/\$(?:ORIGIN|\{ORIGIN\})/gu, posix.dirname(owner)),
+    )
+    .filter((path) => path.startsWith("/") && !path.includes("$"))
+    .map((path) => posix.normalize(path));
 
 /**
  * Where ld.so looks for an object's needed libraries before its cache: an
@@ -104,79 +96,41 @@ const searchDirectories = (object: LoadedObject): readonly string[] => {
   ];
 };
 
-/** Preserve filesystem lookup spelling until the host resolves its target. */
+/** Search order identifies candidates; existence alone does not select a loaded object. */
 async function* libraryCandidates(
-  request: string,
+  soname: string,
   directories: readonly string[],
   machine: number,
   cache: readonly LinkerCacheEntry[],
   host: LibraryWalkHost,
-): AsyncGenerator<{ path: string; unprobed: boolean }> {
-  if (request.startsWith("/")) {
-    yield { path: request, unprobed: false };
+): AsyncGenerator<string> {
+  if (soname.startsWith("/")) {
+    yield posix.normalize(soname);
     return;
   }
-  const unprobed: string[] = [];
-  if (!request.includes("/"))
+  if (!soname.includes("/"))
     for (const directory of directories) {
-      const candidate = `${directory}/${request}`;
-      const probe = await host.isFile(candidate);
-      if (probe.kind === "file") {
-        if (probe.isFile) yield { path: candidate, unprobed: false };
-      } else if (probe.unreachable) unprobed.push(candidate);
-      else yield { path: candidate, unprobed: false };
+      const candidate = posix.join(directory, soname);
+      if (await host.isFile(candidate)) yield candidate;
     }
-  for (const path of cachedPaths(cache, request, machine))
-    yield { path, unprobed: false };
-  for (const path of unprobed) yield { path, unprobed: true };
+  yield* cachedPaths(cache, soname, machine);
 }
 
-/** One required intermediate link: filesystem identity and ownership-query spelling. */
-export interface LibraryLookupAlias {
-  readonly path: string;
-  readonly ownershipPath: string;
-}
-
-/** A selected leaf name and the target reached through the filesystem. */
-export interface LibraryPath {
-  readonly path: string;
-  readonly ownershipPath: string;
-  readonly resolvedPath: string;
-  /** Device and inode identify one loaded object across hard-link names. */
-  readonly fileIdentity: string;
-  readonly requiredAliases: readonly LibraryLookupAlias[];
-}
-
-/** What a host check of one candidate path established. */
-export type LibraryFileProbe =
-  | { readonly kind: "file"; readonly isFile: boolean }
-  | {
-      readonly kind: "unknown";
-      /** The check settled the candidate, rather than failing transiently. */
-      readonly unreachable: boolean;
-    };
 /** Host reads the closure walk needs. */
 export interface LibraryWalkHost {
-  /** Resolve through the filesystem, including symlinks before subsequent `..` components. */
-  readonly resolvePath: (path: string) => Promise<LibraryPath | undefined>;
   readonly dependencies: (
     path: string,
     expected: ElfLibraryIdentity,
   ) => Promise<Result<ElfDependencies, ElfDependenciesFailure>>;
-  readonly isFile: (path: string) => Promise<LibraryFileProbe>;
+  readonly isFile: (path: string) => Promise<boolean>;
 }
 
 /** The shared libraries an executable loads at start, as the dynamic linker would find them. */
 export interface LibraryClosure {
-  /** Required intermediate file/directory links outside the captured application folder. */
-  readonly requiredAliases: readonly LibraryLookupAlias[];
-  /** Required paths or targets outside the application's own folder, by their declared soname. */
+  /** Libraries outside the application's own folder, by the soname that loaded them. */
   readonly libraries: readonly {
     readonly soname: string;
-    /** Filesystem-checked ownership spelling, keeping directory aliases. */
-    readonly ownershipPath: string;
     readonly path: string;
-    readonly resolvedPath: string;
   }[];
   /** Sonames without a compatible candidate in the searched directories or linker cache. */
   readonly missing: readonly string[];
@@ -192,8 +146,7 @@ export interface LibraryClosure {
 /**
  * Walk DT_NEEDED breadth first from the executable: each soname is looked up
  * in the RPATH and RUNPATH directories ld.so searches for the needing object,
- * then the linker cache. Filesystem-resolved paths own identity and containment;
- * original lookup paths retain the declaring object's ORIGIN semantics.
+ * then the linker cache. Paths are normalized before any containment check.
  * Libraries in the executable's own folder are the application's and are
  * walked but not listed. At most `limit` sonames are resolved.
  */
@@ -203,143 +156,38 @@ export const libraryClosure = async (
   host: LibraryWalkHost,
   limit: number,
 ): Promise<LibraryClosure> => {
-  // Reuse admitted path facts only within this walk and by exact spelling.
-  // Failures stay retryable within the walk budget. Bound the cache separately
-  // because multiple spellings can resolve to the same request identity.
-  const resolvedLookups = new Map<string, LibraryPath>();
+  const root = { ...executable, path: posix.normalize(executable.path) };
+  const ownFolder = posix.dirname(root.path);
+  const queue: LoadedObject[] = [{ ...root, loader: undefined }];
   const seen = new Set<string>();
   const closure = {
-    requiredAliases: [] as LibraryLookupAlias[],
-    libraries: [] as {
-      soname: string;
-      ownershipPath: string;
-      path: string;
-      resolvedPath: string;
-    }[],
+    libraries: [] as { soname: string; path: string }[],
     missing: [] as string[],
     unreadable: [] as { path: string; reason: string }[],
     truncated: false,
   };
-  const rootPath = await host.resolvePath(executable.path);
-  if (rootPath === undefined) {
-    closure.unreadable.push({
-      path: executable.path,
-      reason: "the executable's filesystem path could not be resolved",
-    });
-    return closure;
-  }
-  const root = { ...executable, path: rootPath.resolvedPath };
-  const ownFolder = posix.dirname(root.path);
-  const queue: LoadedObject[] = [{ ...root, loader: undefined }];
-  // Every required lookup can have its own package; the same resolved object
-  // supplies its dependency declarations only once, through its first load path.
-  const walkedObjects = new Set([rootPath.fileIdentity]);
-  const retainedAliases = new Set<string>();
   for (const object of queue) {
     const directories = searchDirectories(object);
     for (const soname of object.dependencies.needed) {
-      // DT_NEEDED tokens belong to the declaring object, before request identity
-      // is shared across the closure. Identical source spellings can name two files.
-      const expandedRequest = expandOrigin(object.path, soname);
-      const unsupported =
-        HOST_LOADER_TOKEN.test(soname) ||
-        (expandedRequest !== soname &&
-          soname.replace(ORIGIN_TOKEN, "").includes("$"));
-      const direct = !unsupported && expandedRequest.startsWith("/");
-      let directPath = direct
-        ? resolvedLookups.get(expandedRequest)
-        : undefined;
-      if (direct && directPath === undefined) {
-        // Cached facts can still identify duplicates at capacity. A new
-        // filesystem lookup needs room in the dependency budget.
-        if (seen.size >= limit) return { ...closure, truncated: true };
-        directPath = await host.resolvePath(expandedRequest);
-        if (directPath !== undefined && resolvedLookups.size < limit)
-          resolvedLookups.set(expandedRequest, directPath);
-      }
-      const request = directPath?.path ?? expandedRequest;
-      // An unresolved declaration cannot claim a known literal lookup's identity.
-      const key =
-        unsupported || (direct && directPath === undefined)
-          ? compositeKey(["unresolved", object.path, soname])
-          : compositeKey([
-              "lookup",
-              request,
-              directPath?.ownershipPath ?? request,
-              ...(directPath?.requiredAliases.flatMap((alias) => [
-                alias.path,
-                alias.ownershipPath,
-              ]) ?? []),
-            ]);
-      if (seen.has(key)) continue;
+      if (seen.has(soname)) continue;
       if (seen.size >= limit) return { ...closure, truncated: true };
-      seen.add(key);
-      if (unsupported) {
-        closure.unreadable.push({
-          path: object.path,
-          reason: `DT_NEEDED ${JSON.stringify(soname)} contains an unsupported dynamic token or dollar expression`,
-        });
-        continue;
-      }
-      if (direct && directPath === undefined) {
-        closure.unreadable.push({
-          path: expandedRequest,
-          reason: "the library's filesystem path could not be resolved",
-        });
-        continue;
-      }
+      seen.add(soname);
       let selected:
         | {
             path: string;
-            resolvedPath: string;
-            fileIdentity: string;
-            lookupPath: string;
-            ownershipPath: string;
-            requiredAliases: readonly LibraryLookupAlias[];
             dependencies: Result<ElfDependencies, ElfDependenciesFailure>;
           }
         | undefined;
       let unresolved = false;
-      // Denied search directories remain behind reachable candidates.
-      let unprobed: { path: string; reason: string } | undefined;
-      for await (const {
-        path: candidate,
-        unprobed: couldNotProbe,
-      } of libraryCandidates(
-        request,
+      for await (const path of libraryCandidates(
+        soname,
         directories,
         object.dependencies.machine,
         cache,
         host,
       )) {
-        const resolved = request.startsWith("/")
-          ? directPath
-          : await host.resolvePath(candidate);
-        if (resolved === undefined) {
-          if (couldNotProbe) {
-            unprobed ??= {
-              path: candidate,
-              reason: "the library's filesystem path could not be resolved",
-            };
-            continue;
-          }
-          closure.unreadable.push({
-            path: candidate,
-            reason: "the library's filesystem path could not be resolved",
-          });
-          unresolved = true;
-          break;
-        }
-        const { path, resolvedPath } = resolved;
-        const dependencies = await host.dependencies(
-          resolvedPath,
-          object.dependencies,
-        );
+        const dependencies = await host.dependencies(path, object.dependencies);
         if (!dependencies.ok && dependencies.error.identity === null) {
-          if (couldNotProbe) {
-            unprobed ??= { path, reason: dependencies.error.reason };
-            continue;
-          }
           // A failed identity read does not prove this candidate can be skipped,
           // or that its package belongs to the executable's loaded closure.
           closure.unreadable.push({
@@ -350,7 +198,7 @@ export const libraryClosure = async (
           break;
         }
         if (!dependencies.ok && dependencies.error.kind === "incompatible") {
-          if (request.startsWith("/")) {
+          if (soname.startsWith("/")) {
             closure.unreadable.push({
               path,
               reason: dependencies.error.reason,
@@ -360,52 +208,19 @@ export const libraryClosure = async (
           }
           continue;
         }
-        selected = {
-          path,
-          resolvedPath,
-          fileIdentity: resolved.fileIdentity,
-          lookupPath: request.startsWith("/") ? expandedRequest : candidate,
-          ownershipPath: resolved.ownershipPath,
-          requiredAliases: resolved.requiredAliases,
-          dependencies,
-        };
+        selected = { path, dependencies };
         break;
       }
       if (selected === undefined) {
-        if (unprobed !== undefined) closure.unreadable.push(unprobed);
-        else if (!unresolved) closure.missing.push(soname);
+        if (!unresolved) closure.missing.push(soname);
         continue;
       }
-      const { path, resolvedPath, fileIdentity, lookupPath, dependencies } =
-        selected;
-      for (const alias of selected.requiredAliases) {
-        const key = compositeKey([alias.path, alias.ownershipPath]);
-        if (isWithinAny(alias.path, [ownFolder]) || retainedAliases.has(key))
-          continue;
-        retainedAliases.add(key);
-        closure.requiredAliases.push(alias);
-      }
-      if (
-        !isWithinAny(path, [ownFolder]) ||
-        !isWithinAny(resolvedPath, [ownFolder])
-      )
-        closure.libraries.push({
-          soname,
-          ownershipPath: selected.ownershipPath,
-          path,
-          resolvedPath,
-        });
-      if (dependencies.ok) {
-        if (!walkedObjects.has(fileIdentity)) {
-          walkedObjects.add(fileIdentity);
-          queue.push({
-            path: lookupPath,
-            dependencies: dependencies.value,
-            loader: object,
-          });
-        }
-      } else
-        closure.unreadable.push({ path, reason: dependencies.error.reason });
+      const { path, dependencies } = selected;
+      if (!isWithinAny(path, [ownFolder]))
+        closure.libraries.push({ soname, path });
+      if (dependencies.ok)
+        queue.push({ path, dependencies: dependencies.value, loader: object });
+      else closure.unreadable.push({ path, reason: dependencies.error.reason });
     }
   }
   return closure;

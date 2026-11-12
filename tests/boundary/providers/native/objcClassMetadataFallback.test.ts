@@ -1,19 +1,21 @@
 import { createHash } from "node:crypto";
-import { writeFile } from "node:fs/promises";
-
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { createTestTempDirectory } from "../../../fixtures/temporaryDirectory.js";
 
 import type {
   AnalysisOperation,
   AnalysisOperationPort,
-} from "../../../../src/ports/AnalysisProvider.js";
-import { createAnalysisExecution } from "../../../../src/ports/AnalysisProvider.js";
+} from "../../../../src/application/AnalysisProvider.js";
+import { createAnalysisExecution } from "../../../../src/application/AnalysisProvider.js";
 import { EnhancedTools } from "../../../../src/application/EnhancedTools.js";
-import { layoutFor } from "../../../../src/native/AppleMachoSelection.fixture.js";
+import {
+  UnsupportedMachoMetadataFormatError,
+  parseMachoLayout,
+} from "../../../../src/native/AppleMachoSelection.js";
 import { NativeMacOSProvider } from "../../../../src/native/NativeMacOSProvider.js";
-import { BinaryFormatFailure } from "../../../../src/domain/binaryContainer.js";
+import { BinaryFormatFailure } from "../../../../src/native/metadata/BinaryContainer.js";
 import { NativeFixtureRunner } from "../../../fixtures/nativeCommands.js";
 import { ok } from "../../../../src/domain/result.js";
 
@@ -41,7 +43,7 @@ const inspect = async (
   bytes: Buffer,
   architecture: "x86" | "arm" | "x86_64",
 ) => {
-  const directory = await createTestTempDirectory("rea-objc-macho-fallback-");
+  const directory = await mkdtemp(join(tmpdir(), "rea-objc-macho-fallback-"));
   const path = join(directory, "fixture");
   await writeFile(path, bytes);
   const sha256 = createHash("sha256").update(bytes).digest("hex");
@@ -73,10 +75,7 @@ const inspect = async (
         return nativeClient.execute(operation, parameters, options);
       },
     };
-    return await new EnhancedTools(analysis).executeValidated({
-      name: "get_objc_classes",
-      input: { pattern: "" },
-    });
+    return await new EnhancedTools(analysis).execute("get_objc_classes", {});
   } finally {
     let closeResult: Awaited<ReturnType<typeof nativeClient.close>> | undefined;
     let closeError: unknown;
@@ -85,6 +84,7 @@ const inspect = async (
     } catch (cause: unknown) {
       closeError = cause;
     }
+    await rm(directory, { recursive: true, force: true });
     if (closeError !== undefined) throw closeError;
     expect(closeResult).toMatchObject({ ok: true });
   }
@@ -117,15 +117,11 @@ describe("native Objective-C class metadata capability fallback", () => {
     bytes.writeUInt32LE(2, 12);
     let failure: unknown;
     try {
-      layoutFor(bytes, "x86");
+      parseMachoLayout(bytes, "x86");
     } catch (cause: unknown) {
       failure = cause;
     }
-    expect(failure).toBeInstanceOf(BinaryFormatFailure);
-    expect(failure).toMatchObject({
-      kind: "unsupported",
-      undecodedContent: true,
-    });
+    expect(failure).toBeInstanceOf(UnsupportedMachoMetadataFormatError);
   });
 
   it("keeps truncated 32-bit and 64-bit headers as errors", async () => {
@@ -163,25 +159,23 @@ describe("native Objective-C class metadata capability fallback", () => {
     bytes.writeUInt32BE(2, 12);
     let failure: unknown;
     try {
-      layoutFor(bytes, "powerpc");
+      parseMachoLayout(bytes, "powerpc");
     } catch (cause: unknown) {
       failure = cause;
     }
-    expect(failure).toBeInstanceOf(BinaryFormatFailure);
-    expect(failure).toMatchObject({
-      kind: "unsupported",
-      undecodedContent: true,
-    });
+    expect(failure).toBeInstanceOf(UnsupportedMachoMetadataFormatError);
 
     bytes.writeUInt32BE(0x01000007, 4);
     let mismatchedCpuFailure: unknown;
     try {
-      layoutFor(bytes, "powerpc");
+      parseMachoLayout(bytes, "powerpc");
     } catch (cause: unknown) {
       mismatchedCpuFailure = cause;
     }
     expect(mismatchedCpuFailure).toBeInstanceOf(BinaryFormatFailure);
     expect(mismatchedCpuFailure).toMatchObject({ kind: "unsupported" });
-    expect(mismatchedCpuFailure).toMatchObject({ undecodedContent: false });
+    expect(mismatchedCpuFailure).not.toBeInstanceOf(
+      UnsupportedMachoMetadataFormatError,
+    );
   });
 });

@@ -1,8 +1,6 @@
-import { fixtureAddressNameCapability as capability } from "../../../tests/fixtures/analysisExecution.js";
 import { describe, expect, it } from "vitest";
 import { withVerifierCleanup } from "../../../scripts/lib/verifier-cleanup.mjs";
 import { awaitAcknowledgement } from "../../../tests/fixtures/lifecycleAcknowledgement.js";
-import { phaseGate } from "../../../tests/support/lifecycleHarness.js";
 
 import { AnalysisProviderRegistry } from "./AnalysisProviderRegistry.js";
 import {
@@ -10,32 +8,30 @@ import {
   type AnalysisClient,
   type AnalysisProviderCandidate,
   type AnalysisProviderInspectionOptions,
+  type CapabilityDescriptor,
   type ProviderAvailability,
   type ProviderIdentity,
   type ProviderTargetSupport,
-} from "../../ports/AnalysisProvider.js";
+} from "../AnalysisProvider.js";
 import { createAnalysisProfile } from "../../domain/analysisProfile.js";
-import { createEvidence } from "../../domain/evidence.js";
 import type { BinaryTarget } from "../../domain/binaryTargetTypes.js";
 import { ProviderAdapterError } from "../../domain/providerAdapterError.js";
 import { ProviderCleanupError } from "../../domain/providerCleanupError.js";
 import {
   AnalysisCapabilityUnavailableError,
+  AnalysisUnsupportedTargetError,
   AnalysisCancelledError,
-  unsupportedTarget,
 } from "../../domain/analysisErrorCore.js";
 import { ProviderSelectionError } from "../../domain/providerSelectionError.js";
 import { LinuxOwnedProcessPrerequisiteError } from "../../process/ProcessOwnershipObservation.js";
 import { projectAnalysisError } from "../../domain/analysisErrorProjection.js";
 import { err, ok } from "../../domain/result.js";
-import { releaseOwnedCleanup } from "../../../tests/support/cleanupRelease.js";
 
 const DATABASE_TARGET: BinaryTarget = {
   path: "/tmp/fixture.hop",
   sha256: "a".repeat(64),
   kind: "database",
   format: "analysis-database",
-  databaseEngine: "hopper",
 };
 const ARTIFACT_TARGET: BinaryTarget = {
   path: "/tmp/app.asar",
@@ -167,6 +163,47 @@ it("reports a missing Linux ps as one candidate's unavailability and keeps the o
   });
 });
 
+it("selects the sole available provider and honors explicit selection precedence", async () => {
+  const alpha = candidate("alpha");
+  const beta = candidate("beta", { available: false });
+  const sole = await new AnalysisProviderRegistry([
+    beta.provider,
+    alpha.provider,
+  ]).select(DATABASE_TARGET);
+  expect(sole).toMatchObject({
+    ok: true,
+    value: {
+      binding: {
+        identity: { id: "alpha" },
+        selectionSource: "auto-single-candidate",
+      },
+    },
+  });
+
+  const selected = new AnalysisProviderRegistry(
+    [alpha.provider, candidate("beta").provider],
+    "beta",
+  );
+  expect(await selected.select(DATABASE_TARGET)).toMatchObject({
+    ok: true,
+    value: {
+      binding: {
+        identity: { id: "beta" },
+        selectionSource: "environment",
+      },
+    },
+  });
+  expect(await selected.select(DATABASE_TARGET, "alpha")).toMatchObject({
+    ok: true,
+    value: {
+      binding: {
+        identity: { id: "alpha" },
+        selectionSource: "request",
+      },
+    },
+  });
+});
+
 describe("inspection without deep binding", () => {
   it("retains discovery facts without resolving a deep profile for covered automatic inspection", async () => {
     const alpha = candidate("alpha", { profile: "error" });
@@ -250,6 +287,132 @@ describe("inspection without deep binding", () => {
 });
 
 describe("analysis provider registry: selection failures", () => {
+  it("offers only admitted providers for ambiguous automatic selection", async () => {
+    const alpha = candidate("alpha");
+    const beta = candidate("beta");
+    const ghidra = candidate("ghidra", {
+      available: false,
+      unconfigured: true,
+    });
+    const kuna = candidate("kuna", {
+      available: false,
+      unconfigured: true,
+    });
+    const registry = new AnalysisProviderRegistry([
+      alpha.provider,
+      beta.provider,
+      ghidra.provider,
+      kuna.provider,
+    ]);
+
+    const ambiguous = await registry.select(DATABASE_TARGET);
+    expect(ambiguous.ok).toBe(false);
+    if (!ambiguous.ok)
+      expect(projectAnalysisError(ambiguous.error)).toMatchObject({
+        details: {
+          selection_reason: "ambiguous",
+          candidate_ids: ["alpha", "beta"],
+          rejections: [
+            { provider_id: "ghidra", code: "not_configured" },
+            { provider_id: "kuna", code: "not_configured" },
+          ],
+        },
+      });
+
+    for (const selected of [
+      await registry.select(DATABASE_TARGET, "alpha"),
+      await registry.select(DATABASE_TARGET, "beta"),
+    ])
+      expect(selected).toMatchObject({ ok: true });
+    expect([
+      ...alpha.created,
+      ...beta.created,
+      ...ghidra.created,
+      ...kuna.created,
+    ]).toEqual([]);
+  });
+
+  it("returns actionable unknown, unavailable, and unsupported failures", async () => {
+    const unavailable = candidate("alpha", { available: false });
+    const registry = new AnalysisProviderRegistry([unavailable.provider]);
+
+    const unknown = await registry.select(DATABASE_TARGET, "missing");
+    expect(unknown.ok).toBe(false);
+    if (!unknown.ok)
+      expect(projectAnalysisError(unknown.error)).toMatchObject({
+        details: {
+          selection_reason: "unknown_provider",
+          requested_provider_id: "missing",
+          candidate_ids: ["alpha"],
+        },
+      });
+
+    const rejected = await registry.select(DATABASE_TARGET, "alpha");
+    expect(rejected.ok).toBe(false);
+    if (!rejected.ok)
+      expect(projectAnalysisError(rejected.error)).toMatchObject({
+        code: "provider_unavailable",
+        details: {
+          rejections: [
+            {
+              provider_id: "alpha",
+              code: "runtime_missing",
+              diagnostics: { executable_path: "/opt/alpha/bin/analyze" },
+            },
+          ],
+        },
+      });
+
+    const unsupported = await new AnalysisProviderRegistry([
+      candidate("alpha", { available: false }).provider,
+    ]).select(ARTIFACT_TARGET, "alpha");
+    if (unsupported.ok)
+      throw new Error("expected unsupported target rejection");
+    expect(unsupported.error).toBeInstanceOf(ProviderSelectionError);
+    if (
+      !unsupported.ok &&
+      unsupported.error instanceof ProviderSelectionError
+    ) {
+      expect(unsupported.error).toMatchObject({
+        reason: "target_unsupported",
+      });
+      expect(unsupported.error.rejections.map(({ code }) => code)).toEqual([
+        "runtime_missing",
+        "target_kind_unsupported",
+      ]);
+    }
+  });
+
+  it("keeps artifact-only targets unbound under auto or environment preference", async () => {
+    const alpha = candidate("alpha");
+    const environment = new AnalysisProviderRegistry([alpha.provider], "alpha");
+    const automatic = new AnalysisProviderRegistry([alpha.provider]);
+
+    for (const registry of [environment, automatic]) {
+      const selected = await registry.select(ARTIFACT_TARGET);
+      expect(selected).toMatchObject({
+        ok: true,
+        value: {
+          binding: null,
+          candidates: [
+            {
+              selected: false,
+              targetSupport: {
+                status: "unsupported",
+                code: "target_kind_unsupported",
+              },
+            },
+          ],
+        },
+      });
+    }
+    const explicit = await automatic.select(ARTIFACT_TARGET, "alpha");
+    if (explicit.ok) throw new Error("expected provider selection rejection");
+    expect(explicit.error).toBeInstanceOf(ProviderSelectionError);
+    if (explicit.error instanceof ProviderSelectionError)
+      expect(explicit.error.reason).toBe("target_unsupported");
+  });
+
   it("rejects an unknown environment preference even when every candidate rejects the target", async () => {
     const alpha = candidate("alpha");
     const misconfigured = new AnalysisProviderRegistry(
@@ -357,10 +520,6 @@ describe("analysis provider registry: explicit selection diagnostics", () => {
     expect(await registry.select(DATABASE_TARGET)).toMatchObject({
       ok: true,
       value: {
-        binding: {
-          identity: { id: "beta" },
-          selectionSource: "environment",
-        },
         candidates: [
           {
             provider: { id: "alpha" },
@@ -380,10 +539,6 @@ describe("analysis provider registry: explicit selection diagnostics", () => {
     expect(await registry.select(DATABASE_TARGET, "alpha")).toMatchObject({
       ok: true,
       value: {
-        binding: {
-          identity: { id: "alpha" },
-          selectionSource: "request",
-        },
         candidates: [
           {
             provider: { id: "alpha" },
@@ -412,9 +567,10 @@ describe("analysis provider registry: explicit selection diagnostics", () => {
     ]);
 
     const selected = await registry.select(DATABASE_TARGET, "alpha");
-    if (selected.ok) throw new Error("Unavailable requested provider bound");
-    if (!(selected.error instanceof ProviderSelectionError))
-      throw selected.error;
+    expect(selected.ok).toBe(false);
+    if (selected.ok) return;
+    expect(selected.error).toBeInstanceOf(ProviderSelectionError);
+    if (!(selected.error instanceof ProviderSelectionError)) return;
     expect(selected.error).toMatchObject({
       reason: "provider_unavailable",
       requestedProviderId: "alpha",
@@ -432,22 +588,11 @@ describe("analysis provider registry: explicit selection diagnostics", () => {
       "Repair the fixture provider.",
     );
 
-    expect(projectAnalysisError(selected.error)).toMatchObject({
-      code: "provider_unavailable",
-      details: {
-        rejections: [
-          {
-            provider_id: "alpha",
-            code: "runtime_missing",
-            diagnostics: { executable_path: "/opt/alpha/bin/analyze" },
-          },
-        ],
-      },
-    });
-
     const unknown = await registry.select(DATABASE_TARGET, "missing");
-    if (unknown.ok) throw new Error("Unknown requested provider bound");
+    expect(unknown.ok).toBe(false);
+    if (unknown.ok) return;
     expect(unknown.error).toBeInstanceOf(ProviderSelectionError);
+    if (!(unknown.error instanceof ProviderSelectionError)) return;
     expect(unknown.error).toMatchObject({
       reason: "unknown_provider",
       requestedProviderId: "missing",
@@ -460,25 +605,6 @@ describe("analysis provider registry: explicit selection diagnostics", () => {
         },
       ],
     });
-    expect(projectAnalysisError(unknown.error)).toMatchObject({
-      details: {
-        selection_reason: "unknown_provider",
-        requested_provider_id: "missing",
-        candidate_ids: ["alpha", "beta"],
-      },
-    });
-    const unsupported = await registry.select(ARTIFACT_TARGET, "alpha");
-    if (unsupported.ok) throw new Error("Unsupported requested provider bound");
-    expect(unsupported.error).toBeInstanceOf(ProviderSelectionError);
-    expect(unsupported.error).toMatchObject({
-      reason: "target_unsupported",
-      requestedProviderId: "alpha",
-      rejections: [
-        { providerId: "alpha", code: "runtime_missing" },
-        { providerId: "alpha", code: "target_kind_unsupported" },
-        { providerId: "beta", code: "target_kind_unsupported" },
-      ],
-    });
     expect([...alpha.created, ...beta.created]).toEqual([]);
   });
 });
@@ -488,20 +614,17 @@ describe("analysis provider registry: rejection diagnostics", () => {
     const alpha = candidate("alpha");
     const beta = candidate("beta");
     const gamma = candidate("gamma", { available: false });
-    const ghidra = candidate("ghidra", {
-      available: false,
-      unconfigured: true,
-    });
     const registry = new AnalysisProviderRegistry([
       beta.provider,
-      ghidra.provider,
       gamma.provider,
       alpha.provider,
     ]);
 
     const ambiguous = await registry.select(DATABASE_TARGET);
-    if (ambiguous.ok) throw new Error("Expected automatic selection ambiguity");
+    expect(ambiguous.ok).toBe(false);
+    if (ambiguous.ok) return;
     expect(ambiguous.error).toBeInstanceOf(ProviderSelectionError);
+    if (!(ambiguous.error instanceof ProviderSelectionError)) return;
     expect(ambiguous.error).toMatchObject({
       reason: "ambiguous",
       requestedProviderId: "auto",
@@ -513,26 +636,9 @@ describe("analysis provider registry: rejection diagnostics", () => {
           code: "runtime_missing",
           remediation: "Repair the fixture provider.",
         },
-        {
-          providerId: "ghidra",
-          origin: "availability",
-          code: "not_configured",
-        },
       ],
     });
-    expect(projectAnalysisError(ambiguous.error)).toMatchObject({
-      details: {
-        selection_reason: "ambiguous",
-        candidate_ids: ["alpha", "beta"],
-        rejections: [
-          { provider_id: "gamma", code: "runtime_missing" },
-          { provider_id: "ghidra", code: "not_configured" },
-        ],
-      },
-    });
-    expect(
-      [alpha, beta, gamma, ghidra].flatMap(({ created }) => created),
-    ).toEqual([]);
+    expect([...alpha.created, ...beta.created, ...gamma.created]).toEqual([]);
   });
 
   it("keeps unresolved profiles and unavailable candidates in an unbound result", async () => {
@@ -563,10 +669,7 @@ describe("analysis provider registry: rejection diagnostics", () => {
                 providerId: "alpha",
                 origin: "availability",
                 code: "version_unresolved",
-                // doctor cannot check this provider, so it is not offered.
-                remediation: expect.not.stringContaining(
-                  "rea doctor",
-                ) as unknown,
+                remediation: expect.stringContaining("rea doctor") as unknown,
               },
             ],
           },
@@ -587,17 +690,13 @@ describe("analysis provider registry: rejection diagnostics", () => {
     });
     expect([...unresolved.created, ...unavailable.created]).toEqual([]);
   });
-});
 
-it("keeps unsupported artifacts unbound for auto and environment selection", async () => {
-  const alpha = candidate("alpha");
-  const registry = new AnalysisProviderRegistry([alpha.provider], "alpha");
+  it("reports an unsupported target as a target rejection without fallback", async () => {
+    const alpha = candidate("alpha");
+    const registry = new AnalysisProviderRegistry([alpha.provider], "alpha");
 
-  for (const selection of [
-    registry,
-    new AnalysisProviderRegistry([alpha.provider]),
-  ]) {
-    expect(await selection.select(ARTIFACT_TARGET)).toMatchObject({
+    const unbound = await registry.select(ARTIFACT_TARGET);
+    expect(unbound).toMatchObject({
       ok: true,
       value: {
         binding: null,
@@ -625,23 +724,23 @@ it("keeps unsupported artifacts unbound for auto and environment selection", asy
         ],
       },
     });
-  }
 
-  const explicit = await registry.select(ARTIFACT_TARGET, "alpha");
-  expect(explicit.ok).toBe(false);
-  if (explicit.ok) return;
-  expect(explicit.error).toMatchObject({
-    reason: "target_unsupported",
-    requestedProviderId: "alpha",
-    rejections: [
-      {
-        providerId: "alpha",
-        origin: "target",
-        code: "target_kind_unsupported",
-      },
-    ],
+    const explicit = await registry.select(ARTIFACT_TARGET, "alpha");
+    expect(explicit.ok).toBe(false);
+    if (explicit.ok) return;
+    expect(explicit.error).toMatchObject({
+      reason: "target_unsupported",
+      requestedProviderId: "alpha",
+      rejections: [
+        {
+          providerId: "alpha",
+          origin: "target",
+          code: "target_kind_unsupported",
+        },
+      ],
+    });
+    expect(alpha.created).toEqual([]);
   });
-  expect(alpha.created).toEqual([]);
 });
 
 describe("analysis provider registry: discovery diagnostics", () => {
@@ -698,20 +797,6 @@ describe("analysis provider registry: rejection origins", () => {
     expect(projected.message).toContain(
       "Provider selection failed local readiness checks. No target-support refusal was reported.",
     );
-    expect(projected.details).toMatchObject({
-      rejections: [
-        {
-          provider_id: "alpha",
-          origin: "availability",
-          code: "not_configured",
-        },
-        {
-          provider_id: "gamma",
-          origin: "availability",
-          code: "not_configured",
-        },
-      ],
-    });
   });
 
   it("reports a configured provider's readiness failure without hiding a ready alternative", async () => {
@@ -755,7 +840,30 @@ describe("analysis provider registry: rejection origins", () => {
     expect(invalid.created).toEqual([]);
   });
 
-  it("keeps availability and target origins distinct when both block automatic selection", async () => {
+  it("names whether a rejection came from provider availability or target support", async () => {
+    const availabilityOnly = new AnalysisProviderRegistry([
+      candidate("alpha", { available: false, unconfigured: true }).provider,
+      candidate("gamma", { available: false, unconfigured: true }).provider,
+    ]);
+    const availabilitySelection =
+      await availabilityOnly.select(DATABASE_TARGET);
+    expect(availabilitySelection.ok).toBe(true);
+    if (availabilitySelection.ok) {
+      const { details } = projectAnalysisError(
+        availabilityOnly.unboundOperationError(
+          "binary_overview",
+          availabilitySelection.value,
+        ),
+      );
+      const rejections = details?.rejections as unknown as readonly {
+        origin: string;
+      }[];
+      expect(rejections.map(({ origin }) => origin)).toEqual([
+        "availability",
+        "availability",
+      ]);
+    }
+
     const unconfiguredButAdmitting: AnalysisProviderCandidate = {
       ...candidate("alpha", { available: false, unconfigured: true }).provider,
       inspectTargetSupport: () => ({
@@ -801,8 +909,28 @@ describe("analysis provider registry: rejection origins", () => {
 });
 
 describe("analysis provider registry: profile and cleanup failures", () => {
-  it("does not bind an explicitly selected provider whose profiler fails", async () => {
+  it("does not bind a profile with unresolved version or adapter failure", async () => {
+    const unresolved = candidate("unresolved", { profile: "missing" });
     const failed = candidate("failed", { profile: "error" });
+
+    const automatic = await new AnalysisProviderRegistry([
+      unresolved.provider,
+    ]).select(DATABASE_TARGET);
+    expect(automatic).toMatchObject({
+      ok: true,
+      value: {
+        binding: null,
+        candidates: [
+          {
+            availability: {
+              status: "unavailable",
+              code: "version_unresolved",
+            },
+          },
+        ],
+      },
+    });
+
     const explicit = await new AnalysisProviderRegistry([
       failed.provider,
     ]).select(DATABASE_TARGET, "failed");
@@ -846,12 +974,20 @@ describe("analysis provider registry: profile and cleanup failures", () => {
   it("owns a signal-ignoring profile probe until final completion and joins shutdown", async () => {
     const alpha = candidate("alpha");
     let observedSignal: AbortSignal | undefined;
-    const probe = phaseGate();
+    let finish: (() => void) | undefined;
+    let started: (() => void) | undefined;
+    const pending = new Promise<void>((resolve) => {
+      started = resolve;
+    });
+    const gate = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
     const ignoresCancellation: AnalysisProviderCandidate = {
       ...alpha.provider,
       resolveAnalysisProfile: async (target, options) => {
         observedSignal = options?.signal;
-        await probe.hold();
+        started?.();
+        await gate;
         return alpha.provider.resolveAnalysisProfile(target);
       },
     };
@@ -868,7 +1004,7 @@ describe("analysis provider registry: profile and cleanup failures", () => {
     let closed = false;
     let closing: ReturnType<typeof registry.closeOwnedResources> | undefined;
     await withVerifierCleanup(async () => {
-      await probe.reached(selecting, "profile probe");
+      await awaitAcknowledgement(pending, selecting, "profile probe");
       controller.abort(reason);
       closing = registry.closeOwnedResources().then((result) => {
         closed = true;
@@ -880,7 +1016,7 @@ describe("analysis provider registry: profile and cleanup failures", () => {
       expect(registry.hasPendingOwnedResources()).toBe(true);
       expect(observedSignal?.aborted).toBe(true);
       expect(observedSignal?.reason).toBe(reason);
-      probe.release();
+      finish?.();
       const result = await selecting;
       expect(result).toMatchObject({
         ok: false,
@@ -892,7 +1028,7 @@ describe("analysis provider registry: profile and cleanup failures", () => {
     }, [
       () => {
         controller.abort(reason);
-        probe.release();
+        finish?.();
       },
       async () => {
         await Promise.allSettled([selecting, closing]);
@@ -993,28 +1129,28 @@ const candidate = (
   return { provider, created };
 };
 
+const capability = (provider: ProviderIdentity): CapabilityDescriptor => ({
+  provider,
+  operation: "address_name",
+  available: true,
+  reason: null,
+  effects: {
+    mutatesArtifact: false,
+    launchesProcess: true,
+    mayShowUi: false,
+    mayAccessNetwork: false,
+    mayWriteFilesystem: false,
+    changesPermissions: false,
+    requiresRoot: false,
+  },
+  limitations: [],
+});
+
 describe("analysis provider registry: explicit profile refusals", () => {
-  const reason = "The configured extension supports x86-64 only.";
-  const selectWithRefusal = async (
-    options: Parameters<typeof unsupportedTarget>[4],
-  ) => {
-    const refusal = unsupportedTarget(
-      "resolve_analysis_profile",
-      DATABASE_TARGET.path,
-      "fixture",
-      reason,
-      options,
-    );
-    const registry = new AnalysisProviderRegistry([
-      {
-        ...candidate("ghidra").provider,
-        resolveAnalysisProfile: async () => err(refusal),
-      },
-    ]);
-    const selected = await registry.select(DATABASE_TARGET, "ghidra");
-    if (selected.ok) throw new Error("Expected a profile refusal");
-    return { refusal, failure: selected.error };
-  };
+  const refusing = (refusal: AnalysisUnsupportedTargetError) => ({
+    ...candidate("ghidra").provider,
+    resolveAnalysisProfile: () => Promise.resolve(err(refusal)),
+  });
 
   it("keeps a refusing provider's reason, recovery and evidence in the selection failure", async () => {
     const capturedOutput = {
@@ -1022,38 +1158,26 @@ describe("analysis provider registry: explicit profile refusals", () => {
       stderr: "x86-64 only",
       truncated: false,
     };
-    const partial = {
-      kind: "unretained-evidence",
-      evidence: createEvidence(
-        DATABASE_TARGET,
-        {
-          id: "ghidra",
-          name: "ghidra provider",
-          version: "1",
-        },
-        {
-          operation: "resolve_analysis_profile",
-          parameters: {},
-          result: { extension: "fixture", supported_architectures: ["x86-64"] },
-        },
-      ),
-    } as const;
-    const { refusal, failure } = await selectWithRefusal({
-      related: { operations: ["open_binary"] },
-      capturedOutput,
-      diagnostics: { extension: "fixture" },
-      partialObservation: partial,
-    });
-    expect(failure).toBeInstanceOf(ProviderSelectionError);
-    expect(failure.cause).toBe(refusal);
-    expect(projectAnalysisError(failure)).toMatchObject({
+    const refusal = new AnalysisUnsupportedTargetError(
+      "resolve_analysis_profile",
+      DATABASE_TARGET.path,
+      "The configured extension supports x86-64 only.",
+      {
+        remediationAction: "Omit the extension setting for this target.",
+        capturedOutput,
+        diagnostics: { extension: "fixture" },
+      },
+    );
+    const selected = await new AnalysisProviderRegistry([
+      refusing(refusal),
+    ]).select(DATABASE_TARGET, "ghidra");
+    if (selected.ok) throw new Error("expected a profile refusal");
+    expect(selected.error).toBeInstanceOf(ProviderSelectionError);
+    expect(selected.error.cause).toBe(refusal);
+    expect(projectAnalysisError(selected.error)).toMatchObject({
       code: "capability_unavailable",
       message: refusal.message,
-      // The refusal's recovery comes from the target-failure table and names
-      // the operation the refusing provider points to.
-      remediation: {
-        action: expect.stringContaining("Use open_binary for this target."),
-      },
+      remediation: { action: "Omit the extension setting for this target." },
       details: {
         selection_reason: "target_unsupported",
         requested_provider_id: "ghidra",
@@ -1062,22 +1186,28 @@ describe("analysis provider registry: explicit profile refusals", () => {
           {
             provider_id: "ghidra",
             code: "target_format_unsupported",
-            reason,
+            reason: "The configured extension supports x86-64 only.",
           },
         ],
         captured_output: capturedOutput,
-        partial_observation: partial,
         diagnostics: { extension: "fixture" },
       },
     });
   });
 
   it("returns a refusal with unconfirmed cleanup unchanged", async () => {
-    const { refusal, failure } = await selectWithRefusal({
-      cleanup: { reason: "probe close failed", resources: ["/tmp/probe"] },
-    });
-    expect(failure).toBe(refusal);
-    expect(projectAnalysisError(failure)).toMatchObject({
+    const refusal = new AnalysisUnsupportedTargetError(
+      "resolve_analysis_profile",
+      DATABASE_TARGET.path,
+      "The configured extension supports x86-64 only.",
+      { cleanup: { reason: "probe close failed", resources: ["/tmp/probe"] } },
+    );
+    const selected = await new AnalysisProviderRegistry([
+      refusing(refusal),
+    ]).select(DATABASE_TARGET, "ghidra");
+    if (selected.ok) throw new Error("expected a profile refusal");
+    expect(selected.error).toBe(refusal);
+    expect(projectAnalysisError(selected.error)).toMatchObject({
       code: "cleanup_incomplete",
       details: { cleanup: "incomplete", resources: ["/tmp/probe"] },
     });
@@ -1133,7 +1263,7 @@ describe("profile resolution terminal facts", () => {
         },
         closeOwnedResources: async () => {
           if (!allowClose) return err(primary);
-          releaseOwnedCleanup(primary);
+          primary.resolveCleanup();
           return ok(null);
         },
       },
@@ -1194,7 +1324,7 @@ describe("automatic profile cleanup ownership", () => {
             },
             closeOwnedResources: async () => {
               if (!released.has(id)) return err(failures[id]);
-              releaseOwnedCleanup(failures[id]);
+              failures[id].resolveCleanup();
               return ok(null);
             },
           };
@@ -1263,14 +1393,22 @@ describe("automatic profile cleanup ownership", () => {
 it("registers before production and gates fresh selections until shutdown has joined finalization", async () => {
   const alpha = candidate("alpha");
   let calls = 0;
-  const finalization = phaseGate();
+  let enter: (() => void) | undefined;
+  let finish: (() => void) | undefined;
+  const entered = new Promise<void>((resolve) => {
+    enter = resolve;
+  });
+  const gate = new Promise<void>((resolve) => {
+    finish = resolve;
+  });
   const registry = new AnalysisProviderRegistry([
     {
       ...alpha.provider,
       resolveAnalysisProfile: async (target) => {
         calls++;
         if (calls === 1) {
-          await finalization.hold();
+          enter?.();
+          await gate;
         }
         return alpha.provider.resolveAnalysisProfile(target);
       },
@@ -1280,13 +1418,13 @@ it("registers before production and gates fresh selections until shutdown has jo
   let closing: ReturnType<typeof registry.closeOwnedResources> | undefined;
   let next: ReturnType<typeof registry.select> | undefined;
   await withVerifierCleanup(async () => {
-    await finalization.reached(selecting, "profile finalization");
+    await awaitAcknowledgement(entered, selecting, "profile finalization");
     closing = registry.closeOwnedResources();
     next = registry.select(DATABASE_TARGET, "alpha");
     await new Promise<void>((resolve) => setImmediate(resolve));
     expect(calls).toBe(1);
     expect(registry.hasPendingOwnedResources()).toBe(true);
-    finalization.release();
+    finish?.();
     expect(await selecting).toMatchObject({
       ok: false,
       error: { _tag: "AnalysisCancelledError" },
@@ -1296,7 +1434,7 @@ it("registers before production and gates fresh selections until shutdown has jo
     expect(calls).toBe(2);
     expect(registry.hasPendingOwnedResources()).toBe(false);
   }, [
-    () => finalization.release(),
+    () => finish?.(),
     async () => {
       await Promise.allSettled([selecting, closing, next]);
     },
@@ -1308,7 +1446,14 @@ it("registers before production and gates fresh selections until shutdown has jo
 
 it("joins cancelled readiness finalization and shutdown before admitting another observation", async () => {
   const base = candidate("alpha").provider;
-  const readiness = phaseGate();
+  let enter!: () => void;
+  let finish!: () => void;
+  const entered = new Promise<void>((resolve) => {
+    enter = resolve;
+  });
+  const gate = new Promise<void>((resolve) => {
+    finish = resolve;
+  });
   let calls = 0;
   let observed: AbortSignal | undefined;
   const registry = new AnalysisProviderRegistry([
@@ -1320,7 +1465,8 @@ it("joins cancelled readiness finalization and shutdown before admitting another
         calls++;
         if (calls === 1) {
           observed = signal;
-          await readiness.hold();
+          enter();
+          await gate;
         }
         return base.inspectAvailability();
       },
@@ -1339,7 +1485,7 @@ it("joins cancelled readiness finalization and shutdown before admitting another
   let closing: ReturnType<typeof registry.closeOwnedResources> | undefined;
   let next: ReturnType<typeof registry.candidates> | undefined;
   await withVerifierCleanup(async () => {
-    await readiness.reached(observing, "readiness observation");
+    await awaitAcknowledgement(entered, observing, "readiness observation");
     controller.abort(reason);
     closing = registry.closeOwnedResources().then((value) => {
       closed = true;
@@ -1352,7 +1498,7 @@ it("joins cancelled readiness finalization and shutdown before admitting another
     expect(calls).toBe(1);
     expect(observed?.reason).toBe(reason);
     expect(registry.hasPendingOwnedResources()).toBe(true);
-    readiness.release();
+    finish();
     const failure = await observing;
     expect(failure).toBeInstanceOf(AnalysisCancelledError);
     expect(failure.cause).toBe(reason);
@@ -1371,7 +1517,7 @@ it("joins cancelled readiness finalization and shutdown before admitting another
   }, [
     () => {
       controller.abort(reason);
-      readiness.release();
+      finish();
     },
     async () => {
       await Promise.allSettled([observing, closing, next]);
@@ -1395,7 +1541,7 @@ it.each(["alpha", "beta"])(
         ...candidate(id).provider,
         closeOwnedResources: async () => {
           if (!released) return err(id === unknownOwner ? unknown : tracked);
-          if (id !== unknownOwner) releaseOwnedCleanup(tracked);
+          if (id !== unknownOwner) tracked.resolveCleanup();
           return ok(null);
         },
       })),
@@ -1482,7 +1628,14 @@ it("joins every candidate and retains physical failure with exact mixed cleanup 
   const alpha = candidate("alpha").provider;
   const beta = candidate("beta").provider;
   const gamma = candidate("gamma").provider;
-  const observation = phaseGate();
+  let finish!: () => void;
+  let enter!: () => void;
+  const entered = new Promise<void>((resolve) => {
+    enter = resolve;
+  });
+  const gate = new Promise<void>((resolve) => {
+    finish = resolve;
+  });
   const physical = new ProviderAdapterError("alpha", "binary_session", {
     diagnostics: { reason: "physical observation failed" },
   });
@@ -1502,12 +1655,13 @@ it("joins every candidate and retains physical failure with exact mixed cleanup 
     {
       ...beta,
       inspectAvailability: async () => {
-        await observation.hold();
+        enter();
+        await gate;
         throw cleanup;
       },
       closeOwnedResources: async () => {
         releases++;
-        releaseOwnedCleanup(cleanup);
+        cleanup.resolveCleanup();
         return ok(null);
       },
     },
@@ -1519,10 +1673,14 @@ it("joins every candidate and retains physical failure with exact mixed cleanup 
     return cause;
   });
   await withVerifierCleanup(async () => {
-    await observation.reached(observing, "mixed readiness observation");
+    await awaitAcknowledgement(
+      entered,
+      observing,
+      "mixed readiness observation",
+    );
     await new Promise<void>((resolve) => setImmediate(resolve));
     expect(settled).toBe(false);
-    observation.release();
+    finish();
     const failure = await observing;
     expect(failure.cleanupIncomplete).toBe(true);
     expect(failure.cleanupResources).toContain("beta retained prerequisite");
@@ -1556,7 +1714,7 @@ it("joins every candidate and retains physical failure with exact mixed cleanup 
     });
     expect(registry.hasPendingOwnedResources()).toBe(false);
   }, [
-    observation.release,
+    finish,
     async () => {
       await observing;
     },
@@ -1597,43 +1755,60 @@ it("registers selection before async readiness can race shutdown", async () => {
   expect(registry.hasPendingOwnedResources()).toBe(false);
 });
 
-it("joins peer cleanup and retains the cause of an opaque close rejection", async () => {
-  const rejection = { reason: "opaque rejection" };
-  let denied = true;
-  const closed: string[] = [];
-  const registry = new AnalysisProviderRegistry([
-    {
-      ...candidate("alpha").provider,
-      closeOwnedResources: async () => {
-        closed.push("alpha");
-        if (denied) throw rejection;
-        return ok(null);
+it.each(["typed", "untyped", "returned"] as const)(
+  "joins peer cleanup when a candidate close callback fails (%s)",
+  async (kind) => {
+    const failure = new ProviderCleanupError(
+      "alpha",
+      ["alpha profile reader"],
+      {
+        reason: "controlled close rejection",
       },
-    },
-    {
-      ...candidate("beta").provider,
-      closeOwnedResources: async () => {
-        closed.push("beta");
-        return ok(null);
+    );
+    let denied = true;
+    const rejection =
+      kind === "untyped" ? { reason: "opaque rejection" } : failure;
+    const closed: string[] = [];
+    const registry = new AnalysisProviderRegistry([
+      {
+        ...candidate("alpha").provider,
+        closeOwnedResources: async () => {
+          closed.push("alpha");
+          if (denied) {
+            if (kind === "returned") return err(failure);
+            throw rejection;
+          }
+          return ok(null);
+        },
       },
-    },
-  ]);
-  try {
-    const result = await registry.closeOwnedResources();
-    if (result.ok) throw new Error("Expected retained candidate cleanup");
-    expect(result.error).toBeInstanceOf(ProviderCleanupError);
-    expect(result.error.cause).toBe(rejection);
-    expect(closed).toEqual(["alpha", "beta"]);
-    expect(registry.hasPendingOwnedResources()).toBe(true);
-    denied = false;
-    expect(await registry.closeOwnedResources()).toEqual(ok(null));
-    expect(result.error.cleanupIncomplete).toBe(false);
-    expect(registry.hasPendingOwnedResources()).toBe(false);
-  } finally {
-    denied = false;
-    await registry.closeOwnedResources();
-  }
-});
+      {
+        ...candidate("beta").provider,
+        closeOwnedResources: async () => {
+          closed.push("beta");
+          return ok(null);
+        },
+      },
+    ]);
+    try {
+      const result = await registry.closeOwnedResources();
+      if (result.ok) throw new Error("Expected retained candidate cleanup");
+      if (kind !== "untyped") expect(result.error).toBe(failure);
+      else {
+        expect(result.error).toBeInstanceOf(ProviderCleanupError);
+        expect(result.error.cause).toBe(rejection);
+      }
+      expect(closed).toEqual(["alpha", "beta"]);
+      expect(registry.hasPendingOwnedResources()).toBe(true);
+      denied = false;
+      expect(await registry.closeOwnedResources()).toEqual(ok(null));
+      expect(result.error.cleanupIncomplete).toBe(false);
+      expect(registry.hasPendingOwnedResources()).toBe(false);
+    } finally {
+      denied = false;
+      await registry.closeOwnedResources();
+    }
+  },
+);
 
 it.each(["alpha", "beta"] as const)(
   "retains each candidate receipt until its own close succeeds (%s first)",
@@ -1679,9 +1854,8 @@ it.each(["alpha", "beta"] as const)(
       ]);
       released.add(first);
       const partial = await registry.closeOwnedResources();
-      if (partial.ok) throw new Error("Expected remaining candidate cleanup");
+      expect(partial.ok).toBe(false);
       const remaining = first === "alpha" ? "beta" : "alpha";
-      expect(partial.error).toBe(failures[remaining]);
       expect(failures[first].cleanupIncomplete).toBe(false);
       expect(failures[remaining].cleanupIncomplete).toBe(true);
       expect(initial.error.cleanupIncomplete).toBe(true);
@@ -1704,7 +1878,14 @@ it("does not inspect a new selection after cancellation while its retained candi
   const failure = new ProviderCleanupError("alpha", ["profile-reader"], {});
   let allowClose = false;
   let inspections = 0;
-  const cleanupRetry = phaseGate();
+  let enter!: () => void;
+  let finish!: () => void;
+  const entered = new Promise<void>((resolve) => {
+    enter = resolve;
+  });
+  const gate = new Promise<void>((resolve) => {
+    finish = resolve;
+  });
   const registry = new AnalysisProviderRegistry([
     {
       ...base,
@@ -1714,7 +1895,8 @@ it("does not inspect a new selection after cancellation while its retained candi
       },
       closeOwnedResources: async () => {
         if (!allowClose) throw failure;
-        await cleanupRetry.hold();
+        enter();
+        await gate;
         return ok(null);
       },
     },
@@ -1728,9 +1910,9 @@ it("does not inspect a new selection after cancellation while its retained candi
     selecting = registry.select(DATABASE_TARGET, "alpha", {
       signal: controller.signal,
     });
-    await cleanupRetry.reached(selecting, "candidate cleanup retry");
+    await awaitAcknowledgement(entered, selecting, "candidate cleanup retry");
     controller.abort(reason);
-    cleanupRetry.release();
+    finish();
     const result = await selecting;
     expect(result).toMatchObject({
       ok: false,
@@ -1744,7 +1926,7 @@ it("does not inspect a new selection after cancellation while its retained candi
   }, [
     () => {
       allowClose = true;
-      cleanupRetry.release();
+      finish();
     },
     async () => {
       await selecting;

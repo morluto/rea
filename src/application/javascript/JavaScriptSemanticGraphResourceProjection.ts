@@ -24,30 +24,14 @@ export const projectSemanticResources = (
     }),
   );
   for (const operation of context.ir.resourceOperations)
-    if (operation.kind === "acquire") {
-      const callSite = context.callSiteAt(operation.location);
-      const resource = resourceNodes.get(operation.resourceId);
+    if (operation.kind === "acquire")
       addSemanticGraphRelation(context.state, {
-        source: callSite,
-        target: resource,
+        source: context.callSiteAt(operation.location),
+        target: resourceNodes.get(operation.resourceId),
         relation: "acquires",
-        ...builtinSemanticRelation(
-          context.file,
-          operation,
-          operation.resolution === "complete" ? "resolved" : "candidate",
-        ),
+        ...builtinSemanticRelation(context.file, operation, "resolved"),
       });
-      if (operation.resolution === "partial")
-        addSemanticGraphUnknown(context.state, {
-          node_id: callSite?.node_id ?? null,
-          family: "resource-lifecycle",
-          relation_kinds: ["acquires"],
-          reason: "ambiguous-target",
-          detail: `Static ${operation.method} resource acquisition is uncertain.`,
-          candidate_node_ids: resource === undefined ? [] : [resource.node_id],
-          evidence: unknownSemanticEvidence(context.file, operation.location),
-        });
-    } else projectRelease(context, operation, resourceNodes);
+    else projectRelease(context, operation, resourceNodes);
 };
 
 const addResourceNode = (

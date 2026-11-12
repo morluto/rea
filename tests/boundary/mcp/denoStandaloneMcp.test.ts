@@ -7,12 +7,11 @@ import { expect, it } from "vitest";
 import { artifactMcpCall } from "../../../scripts/lib/artifact-e2e.mjs";
 import { ArtifactProvider } from "../../../src/artifacts/ArtifactProvider.js";
 import { denoElf } from "../../../src/artifacts/deno/DenoStandalone.fixture.js";
-import { artifactInventorySummaryViewResultSchema } from "../../../src/domain/analysisView/analysisViewResult.js";
+import { artifactInventorySummaryViewResultSchema } from "../../../src/domain/analysisView/analysisView.js";
 import { parseEvidence } from "../../../src/domain/evidence.js";
 import { createServer } from "../../../src/server/createServer.js";
 import { createTestBinarySession } from "../../fixtures/binarySession.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
 
 it("exposes Deno compile metadata through the existing MCP artifact tool", async () => {
   const root = await createTestTempDirectory("rea-deno-mcp-");
@@ -20,10 +19,7 @@ it("exposes Deno compile metadata through the existing MCP artifact tool", async
   await writeFile(path, denoElf());
   const session = createTestBinarySession(new ArtifactProvider({}));
   const server = createServer({ kind: "session", session });
-  const client = new Client(
-    { name: "deno-contract-test", version: "1" },
-    { jsonSchemaValidator: createMcpSchemaValidation() },
-  );
+  const client = new Client({ name: "deno-contract-test", version: "1" });
   const [clientTransport, serverTransport] =
     InMemoryTransport.createLinkedPair();
   try {

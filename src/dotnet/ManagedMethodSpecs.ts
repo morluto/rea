@@ -1,5 +1,4 @@
-import { isManagedUserStringLoad } from "../domain/managed/managedMemberInstructionFacts.js";
-import { readMemberReferenceRowFacts } from "../domain/managed/managedMemberReferenceRows.js";
+import { readMemberReferenceRowFacts } from "./ManagedMemberReferenceRows.js";
 import { readMethodDefinitionRow } from "./ManagedMethodDefinitionRows.js";
 import { createHash } from "node:crypto";
 import type { ManagedParseIssue } from "../domain/managed/managedArtifact.js";
@@ -9,21 +8,18 @@ import {
   type SignatureTypeName,
   type DecodedMethod,
   type MemberCore,
-} from "../domain/managed/managedMemberInspectorCore.js";
+} from "./ManagedMemberInspectorCore.js";
 import {
   MANAGED_CODED_INDEXES,
   type ManagedMetadataLayout,
-} from "../domain/managed/managedMetadataLayout.js";
+} from "./ManagedMetadataLayout.js";
 import {
   decodeMetadataCodedIndex,
   type MetadataTokenFact,
   metadataRowCursor,
   readMetadataBlob,
-} from "../domain/managed/managedMetadataHeaps.js";
-import {
-  managedFailure,
-  readManagedValue,
-} from "../domain/managed/managedReaderFailure.js";
+} from "./ManagedMetadataHeaps.js";
+import { managedFailure, readManagedValue } from "./ManagedReaderFailure.js";
 
 /**
  * A MethodSpec row's Method column and instantiation blob: the generic
@@ -78,13 +74,8 @@ export const edgeTargets = (
   // Generic arity by method token, so instantiations of one method decode it once.
   const arities = new Map<string, number | null>();
   for (const { tokenInstructions } of methods)
-    for (const { opcode, reference } of tokenInstructions) {
-      if (
-        reference.table !== 0x2b ||
-        isManagedUserStringLoad(opcode) ||
-        seen.has(reference.token)
-      )
-        continue;
+    for (const { reference } of tokenInstructions) {
+      if (reference.table !== 0x2b || seen.has(reference.token)) continue;
       seen.add(reference.token);
       readManagedValue(
         () =>
@@ -144,15 +135,10 @@ const readMethodSpec = (
   // A MethodSpec instantiates a method, so a field target never lends it a
   // name, even to a field operand.
   if (target !== undefined && target.kind !== "field")
-    members.set(token, {
-      ...target,
-      token,
-      rowResolved: false,
-      identitySha256: null,
-    });
+    members.set(token, { ...target, token, identitySha256: null });
   const instantiationFacts = specSignatureFacts(
     layout,
-    readMetadataBlob(bytes, layout, instantiation),
+    readMetadataBlob(bytes, layout, instantiation, layout.blob?.size ?? 0),
     { form: "instantiation", scope, offset },
     signatureTypeName,
   );
@@ -185,21 +171,17 @@ const readMethodSpec = (
   if (
     target !== undefined &&
     target.kind === "method" &&
-    (target.identitySha256 != null || target.rowResolved === true) &&
+    target.identitySha256 != null &&
     instantiationFacts.resolvedSha256 !== null
   )
     members.set(token, {
       ...target,
       token,
-      rowResolved: true,
-      identitySha256:
-        target.identitySha256 == null
-          ? null
-          : createHash("sha256")
-              .update("managed-method-instantiation-v1\0")
-              .update(Buffer.from(target.identitySha256, "hex"))
-              .update(Buffer.from(instantiationFacts.resolvedSha256, "hex"))
-              .digest("hex"),
+      identitySha256: createHash("sha256")
+        .update("managed-method-instantiation-v1\0")
+        .update(Buffer.from(target.identitySha256, "hex"))
+        .update(Buffer.from(instantiationFacts.resolvedSha256, "hex"))
+        .digest("hex"),
     });
 };
 
@@ -219,5 +201,10 @@ const methodSignatureBlob = (
       row,
     ).signatureIndex;
   }
-  return readMetadataBlob(bytes, layout, signatureIndex);
+  return readMetadataBlob(
+    bytes,
+    layout,
+    signatureIndex,
+    layout.blob?.size ?? 0,
+  );
 };

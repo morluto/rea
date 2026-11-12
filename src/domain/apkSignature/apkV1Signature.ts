@@ -16,18 +16,7 @@
  * state per record (up to ~11M records in a 512 MiB Zip64 file) and only a few
  * names decoded.
  */
-import { boundedList } from "../boundedList.js";
-import { BinaryReader } from "../binaryContainer.js";
-import { decodeLimit, type ParseFailureError } from "../parseFailure.js";
 import { type Result, err, ok } from "../result.js";
-import {
-  ZIP_CENTRAL_HEADER,
-  readZipCentralExtent,
-} from "../zip/zipCentralHeader.js";
-import {
-  ZIP_LOCAL_HEADER_BYTES,
-  ZIP_LOCAL_HEADER_SIGNATURE,
-} from "../zip/zipLocalHeader.js";
 import {
   canonicalNameHash,
   compareCanonicalNames,
@@ -46,19 +35,26 @@ import {
   v1SignatureFileNameForBlock,
 } from "./apkV1MetadataName.js";
 
+const CD_SIGNATURE = 0x02014b50;
+const CD_FIXED_SIZE = 46;
+
 export type ApkCentralDirectoryError =
   | {
       readonly kind: "malformed-central-directory";
       readonly offset: number;
       readonly detail: string;
     }
-  | ParseFailureError<"limit">;
+  | {
+      readonly kind: "budget-exceeded";
+      readonly resource: "v1-signature-entries";
+      readonly limit: number;
+    };
 
 /**
  * Signing-relevant `META-INF/` entries retained. A signed APK holds a manifest
  * plus one `.SF` and one block per v1 signer; thousands is already pathological.
  */
-const MAX_V1_SIGNATURE_ENTRIES = 4096;
+export const MAX_V1_SIGNATURE_ENTRIES = 4096;
 
 /**
  * v1 signers (signature block + `.SF` pairs) decoded. apksig accepts at most
@@ -67,7 +63,7 @@ const MAX_V1_SIGNATURE_ENTRIES = 4096;
 export const MAX_V1_SIGNERS = 32;
 
 /** Duplicated central-directory names decoded for the report; the rest are counted. */
-const MAX_DUPLICATE_NAME_SAMPLE = 5;
+export const MAX_DUPLICATE_NAME_SAMPLE = 5;
 
 /** A signing-relevant central-directory entry and where its data is stored. */
 export interface ApkV1Entry {
@@ -230,10 +226,9 @@ const duplicateNames = (
   }
   const sampled = (firsts: number[]): ApkDuplicateNameSample => {
     firsts.sort((a, b) => a - b);
-    const { items, omitted } = boundedList(firsts, MAX_DUPLICATE_NAME_SAMPLE);
     return {
-      count: items.length + omitted,
-      sample: items.map((i) => {
+      count: firsts.length,
+      sample: firsts.slice(0, MAX_DUPLICATE_NAME_SAMPLE).map((i) => {
         const start = starts[i] ?? 0;
         const storedBytes = lengths[i] ?? 0;
         return {
@@ -265,8 +260,8 @@ export const centralDirectoryV1SignatureEntries = (
   centralDirectorySize: number,
   totalEntries: number,
   apksigRecords: number = totalEntries,
-  baseOffset = 0,
 ): Result<ApkCentralDirectoryScan, ApkCentralDirectoryError> => {
+  const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const end = centralDirectoryOffset + centralDirectorySize;
   if (
     !Number.isSafeInteger(end) ||
@@ -276,46 +271,42 @@ export const centralDirectoryV1SignatureEntries = (
   )
     return err({
       kind: "malformed-central-directory",
-      offset: baseOffset + centralDirectoryOffset,
+      offset: centralDirectoryOffset,
       detail: "declared central-directory extent is outside the file",
     });
-  const reader = new BinaryReader(
-    Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength),
-    true,
-    "zip",
-  );
   // A record takes at least its fixed bytes, so the walk fails before a
   // declared count past this capacity is reached.
   const capacity = Math.min(
     totalEntries,
-    Math.max(
-      0,
-      Math.floor((end - centralDirectoryOffset) / ZIP_CENTRAL_HEADER.bytes),
-    ),
+    Math.max(0, Math.floor((end - centralDirectoryOffset) / CD_FIXED_SIZE)),
   );
   const starts = new Uint32Array(capacity);
   const lengths = new Uint16Array(capacity);
   const entries: ApkV1Entry[] = [];
   let at = centralDirectoryOffset;
   for (let i = 0; i < totalEntries; i += 1) {
-    const extent = readZipCentralExtent(reader, at, end);
-    if (!extent.ok) {
-      const { kind, offset } = extent.error;
-      const detail = {
-        "fixed-fields": `central directory ends after ${String(i)} of ${String(totalEntries)} records`,
-        signature: "central-directory record signature mismatch",
-        name: "central-directory file name runs past the directory",
-        "extra-or-comment":
-          "central-directory extra field or comment runs past the directory",
-      }[kind];
+    if (at + CD_FIXED_SIZE > end)
       return err({
         kind: "malformed-central-directory",
-        offset: baseOffset + offset,
-        detail,
+        offset: at,
+        detail: `central directory ends after ${String(i)} of ${String(totalEntries)} records`,
       });
-    }
-    const { name: nameStart, extra, next } = extent.value;
-    const nameLength = extra - nameStart;
+    if (dv.getUint32(at, true) !== CD_SIGNATURE)
+      return err({
+        kind: "malformed-central-directory",
+        offset: at,
+        detail: "central-directory record signature mismatch",
+      });
+    const nameLength = dv.getUint16(at + 28, true);
+    const extraLength = dv.getUint16(at + 30, true);
+    const commentLength = dv.getUint16(at + 32, true);
+    const nameStart = at + CD_FIXED_SIZE;
+    if (nameStart + nameLength > end)
+      return err({
+        kind: "malformed-central-directory",
+        offset: nameStart,
+        detail: "central-directory file name runs past the directory",
+      });
     starts[i] = nameStart;
     lengths[i] = nameLength;
     if (startsWithV1MetaInfPrefix(bytes, nameStart, nameLength)) {
@@ -323,39 +314,31 @@ export const centralDirectoryV1SignatureEntries = (
       const name = decodeZipName(rawName);
       if (isV1SignatureMetadataName(name)) {
         if (entries.length >= MAX_V1_SIGNATURE_ENTRIES)
-          return err(
-            decodeLimit(
-              "apk-v1-central-directory",
-              `The central directory holds more than ${String(MAX_V1_SIGNATURE_ENTRIES)} META-INF v1 signing entries.`,
-              {
-                name: "max_v1_signature_entries",
-                maximum: MAX_V1_SIGNATURE_ENTRIES,
-              },
-              { offset: baseOffset + at },
-            ),
-          );
+          return err({
+            kind: "budget-exceeded",
+            resource: "v1-signature-entries",
+            limit: MAX_V1_SIGNATURE_ENTRIES,
+          });
         entries.push({
           name,
           rawName,
-          flags: reader.u16(at + 8),
-          method: reader.u16(at + 10),
-          crc32: reader.u32(at + 16),
-          compressedSize: reader.u32(at + 20),
-          uncompressedSize: reader.u32(at + 24),
-          localHeaderOffset: reader.u32(
-            at + ZIP_CENTRAL_HEADER.localHeaderOffset,
-          ),
+          flags: dv.getUint16(at + 8, true),
+          method: dv.getUint16(at + 10, true),
+          crc32: dv.getUint32(at + 16, true),
+          compressedSize: dv.getUint32(at + 20, true),
+          uncompressedSize: dv.getUint32(at + 24, true),
+          localHeaderOffset: dv.getUint32(at + 42, true),
         });
       }
     }
-    at = next;
+    at = nameStart + nameLength + extraLength + commentLength;
   }
   // An under-declared record count would silently hide entries (and so v1
   // signing): the walk must consume exactly the declared directory.
   if (at !== end)
     return err({
       kind: "malformed-central-directory",
-      offset: baseOffset + at,
+      offset: at,
       detail: `${String(end - at)} bytes of the declared central directory remain after ${String(totalEntries)} records`,
     });
   return ok({
@@ -403,6 +386,8 @@ export const detectV1Signature = (
   };
 };
 
+const LOCAL_SIGNATURE = 0x04034b50;
+const LOCAL_FIXED_SIZE = 30;
 const ZIP64_SENTINEL = 0xffffffff;
 const FLAG_ENCRYPTED = 0x1;
 const FLAG_DATA_DESCRIPTOR = 0x8;
@@ -414,26 +399,31 @@ export const centralDeclaresEncryption = (entry: ApkV1Entry): boolean =>
 /** Why an entry's stored bytes could not be located. */
 export type ApkLocalEntryError = { readonly detail: string };
 
-/** Validated local header extent for one v1 signature entry. */
-export interface ApkLocalEntryHeader {
-  readonly dataStart: number;
-  readonly dataEnd: number;
+/** An entry's stored bytes and whether either header sets the encryption flag. */
+export interface ApkLocalEntryData {
+  readonly data: Uint8Array;
   readonly declaresEncryption: boolean;
 }
 
 /**
- * Validate a local file header (starting at byte 0 of `localHeaderAndName`)
- * against the central-directory entry and return the file-relative byte span
- * of its stored data. As in apksig's LocalFileRecord, names and descriptor
- * flags must agree. Without a data descriptor the CRC and sizes must also
- * agree. Either header can declare encryption.
+ * Locate an entry's stored (possibly compressed) bytes through its local file
+ * header. The data must lie within the archive's entry region (before the
+ * signing block or central directory) and its declared sizes must be read
+ * directly, so Zip64-sized entries are reported, not guessed. As apksig's
+ * LocalFileRecord does, the local header must agree with the central
+ * directory on the name (no longer in bytes, then equal once decoded, as
+ * apksig compares them), the
+ * data-descriptor flag and (without a data
+ * descriptor) the CRC-32 and both sizes: a disagreement leaves the entry's
+ * bytes unknown, never read from one side. Like LocalFileRecord, the
+ * encryption flag (bit 0) does not stop the read; it is returned so the caller
+ * can say so, and bytes that really are encrypted fail to decode.
  */
-export const parseLocalEntryHeader = (
-  localHeaderAndName: Uint8Array,
+export const localEntryData = (
+  bytes: Uint8Array,
   entry: ApkV1Entry,
   entriesEnd: number,
-  fileSize: number,
-): Result<ApkLocalEntryHeader, ApkLocalEntryError> => {
+): Result<ApkLocalEntryData, ApkLocalEntryError> => {
   if (
     entry.compressedSize === ZIP64_SENTINEL ||
     entry.uncompressedSize === ZIP64_SENTINEL ||
@@ -441,25 +431,17 @@ export const parseLocalEntryHeader = (
   )
     return err({ detail: "Zip64 entry sizes are not read" });
   const at = entry.localHeaderOffset;
-  const limit = Math.min(entriesEnd, fileSize);
-  if (at + ZIP_LOCAL_HEADER_BYTES > limit)
+  const limit = Math.min(entriesEnd, bytes.length);
+  if (at + LOCAL_FIXED_SIZE > limit)
     return err({
       detail: `local header at byte ${String(at)} is out of range`,
     });
-  const reader = new BinaryReader(
-    Buffer.from(
-      localHeaderAndName.buffer,
-      localHeaderAndName.byteOffset,
-      localHeaderAndName.byteLength,
-    ),
-    true,
-    "zip",
-  );
-  if (reader.u32(0) !== ZIP_LOCAL_HEADER_SIGNATURE)
+  const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  if (dv.getUint32(at, true) !== LOCAL_SIGNATURE)
     return err({
       detail: `local header signature mismatch at byte ${String(at)}`,
     });
-  const flags = reader.u16(6);
+  const flags = dv.getUint16(at + 6, true);
   const descriptor = (flags & FLAG_DATA_DESCRIPTOR) !== 0;
   if (descriptor !== ((entry.flags & FLAG_DATA_DESCRIPTOR) !== 0))
     return err({
@@ -472,38 +454,34 @@ export const parseLocalEntryHeader = (
       ["compressed size", 18, entry.compressedSize],
       ["uncompressed size", 22, entry.uncompressedSize],
     ] as const) {
-      const local = reader.u32(offset);
+      const local = dv.getUint32(at + offset, true);
       if (local !== expected)
         return err({
           detail: `local header ${field} ${String(local)} differs from the central directory's ${String(expected)}`,
         });
     }
-  const nameLength = reader.u16(26);
-  const nameStart = at + ZIP_LOCAL_HEADER_BYTES;
+  const nameLength = dv.getUint16(at + 26, true);
+  const nameStart = at + LOCAL_FIXED_SIZE;
   if (
     nameStart + nameLength > limit ||
     // apksig refuses a local name longer in bytes before decoding either.
     nameLength > entry.rawName.length ||
     !sameZipName(
-      localHeaderAndName.subarray(
-        ZIP_LOCAL_HEADER_BYTES,
-        ZIP_LOCAL_HEADER_BYTES + nameLength,
-      ),
+      bytes.subarray(nameStart, nameStart + nameLength),
       entry.rawName,
     )
   )
     return err({
       detail: "local header name differs from the central directory's",
     });
-  const dataStart = nameStart + nameLength + reader.u16(28);
-  const dataEnd = dataStart + entry.compressedSize;
-  if (dataEnd > limit)
+  const start = nameStart + nameLength + dv.getUint16(at + 28, true);
+  const end = start + entry.compressedSize;
+  if (end > limit)
     return err({
-      detail: `entry data at byte ${String(dataStart)} runs past the entries`,
+      detail: `entry data at byte ${String(start)} runs past the entries`,
     });
   return ok({
-    dataStart,
-    dataEnd,
+    data: bytes.subarray(start, end),
     declaresEncryption: ((entry.flags | flags) & FLAG_ENCRYPTED) !== 0,
   });
 };

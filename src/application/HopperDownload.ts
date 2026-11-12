@@ -1,6 +1,4 @@
-import { OwnerCancellation } from "../domain/analysisErrorCore.js";
 import { sanitizeBrowserUrl } from "../domain/browserObservation.js";
-import { isAbortOf } from "../process/SignalAbort.js";
 import { err, ok, type Result } from "../domain/result.js";
 
 /** Why a URL was refused before any vendor response could be admitted. */
@@ -9,8 +7,7 @@ export type HopperUrlRefusal =
   | "non_https"
   | "credentials"
   | "redirect_without_location"
-  | "redirect_limit"
-  | "redirect_cross_origin";
+  | "redirect_limit";
 
 /**
  * Transport facts for one Hopper request that yielded no admitted bytes.
@@ -52,16 +49,29 @@ export type HopperRequestFailure = HopperDownloadFailure & {
 export const HOPPER_DOWNLOAD_BYTES = 100_000_000;
 
 /** Longest wait for the response or its next bytes before a download stalls. */
-const HOPPER_DOWNLOAD_STALL_MS = 30_000;
+export const HOPPER_DOWNLOAD_STALL_MS = 30_000;
 
 /**
  * Overall bound for one download. A slow connection that keeps delivering
  * bytes is bounded here rather than by a deadline sized for fast networks.
  */
-const HOPPER_DOWNLOAD_TIMEOUT_MS = 15 * 60_000;
+export const HOPPER_DOWNLOAD_TIMEOUT_MS = 15 * 60_000;
 
 /** Small release feed and key requests must not use the package bounds. */
 export const HOPPER_METADATA_TIMEOUT_MS = 10_000;
+
+/** Attribute a raw rejection to this caller's exact cancellation. */
+export const isHopperRequestCancellation = (
+  cause: unknown,
+  signal: AbortSignal | undefined,
+): boolean =>
+  signal?.aborted === true &&
+  (cause === signal.reason ||
+    (cause instanceof Error &&
+      cause.name === "AbortError" &&
+      "code" in cause &&
+      cause.code === "ABORT_ERR" &&
+      cause.cause === signal.reason));
 
 /**
  * Bound observed response bytes before retaining them, including chunked bodies.
@@ -104,7 +114,7 @@ export const downloadHopperPackage = async (
   const deadline = new AbortController();
   const expire = (limit: "stalled" | "deadline", limitMs: number) => {
     expired ??= { limit, timeoutMs: limitMs, receivedBytes };
-    deadline.abort(OwnerCancellation.deadlineElapsed);
+    deadline.abort();
   };
   const overall = setTimeout(() => {
     expire("deadline", timeoutMs);
@@ -138,11 +148,14 @@ export const downloadHopperPackage = async (
       progressed,
     });
   } catch (observed: unknown) {
-    const cause = isAbortOf(observed, transport.signal)
+    const cause = isHopperRequestCancellation(observed, transport.signal)
       ? selectedSignal.reason
       : observed;
-    if (isAbortOf(cause, options.signal)) throw cause;
-    if (expired !== undefined && isAbortOf(cause, deadline.signal))
+    if (isHopperRequestCancellation(cause, options.signal)) throw cause;
+    if (
+      expired !== undefined &&
+      isHopperRequestCancellation(cause, deadline.signal)
+    )
       return err({ url: reported, kind: "timeout", ...expired });
     // Fetch reports network errors (DNS, TLS, reset, truncated body) as TypeError.
     if (cause instanceof TypeError)
@@ -253,7 +266,6 @@ const fetchHopperResponse = async (
     return err("invalid_url");
   }
   let requested = url;
-  const expectedOrigin = selected.origin;
   for (let redirects = 0; ; redirects++) {
     if (selected.protocol !== "https:") return err("non_https");
     // Fetch cannot request userinfo and would echo it in its TypeError message.
@@ -275,14 +287,6 @@ const fetchHopperResponse = async (
     } catch {
       return err("invalid_url");
     }
-    // Check the destination's own refusals before its origin, so an HTTPS
-    // downgrade still reports non_https and a credentialed destination
-    // still reports credentials, as the next loop pass would.
-    if (next.protocol !== "https:") return err("non_https");
-    if (next.username !== "" || next.password !== "") return err("credentials");
-    // Redirects may leave the validated origin; only the initial URL was
-    // checked by callers, so refuse a hop another origin would produce.
-    if (next.origin !== expectedOrigin) return err("redirect_cross_origin");
     // Fetch inherits the previous fragment when Location has none.
     if (!location.includes("#")) next.hash = selected.hash;
     selected = next;
@@ -302,7 +306,6 @@ const refusals: Readonly<Record<HopperUrlRefusal, string>> = {
   credentials: "a request or redirect URL contained credentials",
   redirect_without_location: "a redirect response omitted its Location",
   redirect_limit: `the response redirected more than ${FETCH_REDIRECT_LIMIT} times`,
-  redirect_cross_origin: "a redirect response left the requested origin",
 };
 
 /** One sentence naming the failed request, its URL and the observed outcome. */

@@ -5,10 +5,8 @@ import { appendCallerPath } from "../filesystem/callerPath.js";
 import { err, ok, type Result } from "../domain/result.js";
 import { parseSkillManifestMetadata } from "../domain/skillManifest.js";
 import { readBoundedFileBytes } from "../process/BoundedFileBytes.js";
-import {
-  type ArtifactResourceScope,
-  ArtifactReaderFailure,
-} from "../resources/index.js";
+import type { ArtifactResourceScope } from "../artifacts/ArtifactResourceScope.js";
+import { ArtifactReaderFailure } from "../artifacts/ArtifactReader.js";
 
 import { PRODUCT_IDENTITY } from "../identity.js";
 import {
@@ -16,7 +14,7 @@ import {
   RegularFileChangedError,
 } from "../filesystem/RegularFile.js";
 import { RegularFileCleanupFailure } from "../filesystem/OwnedRegularFile.js";
-import { withRegularFile } from "../process/RegularFileRead.js";
+import { withRegularFile } from "./RegularFileRead.js";
 import { clientSkillDirectories } from "./SupportedClients.js";
 import { preserveCurrentRecoveryBackup } from "./SetupRecoveryBackup.js";
 import {
@@ -26,7 +24,6 @@ import {
   type SkillFileSnapshot,
   type SkillPublicationCleanupOwner,
 } from "./SkillFilePublication.js";
-import { errorMessage } from "../kernel/errorMessage.js";
 
 export const MANAGED_SKILL_FILES = [
   "SKILL.md",
@@ -61,10 +58,13 @@ const readSkillFileSnapshot = async (
   withRegularFile(
     path,
     async (handle, stats) => {
-      if (stats.size > maxBytes) throw new RegularFileChangedError(path);
-      const bytes = await readBoundedFileBytes(handle, stats.size, {
-        expectedSize: stats.size,
-      });
+      const bytes = await readBoundedFileBytes(
+        handle,
+        Math.min(stats.size, maxBytes),
+        {
+          expectedSize: stats.size,
+        },
+      );
       if (bytes === undefined || bytes.length !== stats.size)
         throw new RegularFileChangedError(path);
       return { bytes, mode: stats.mode & 0o7777, state: stats };
@@ -216,7 +216,7 @@ export const skillDestinationSelection = (
   home: string,
   clientIds: readonly string[] | undefined,
   environment: Readonly<NodeJS.ProcessEnv> = {},
-  platform: NodeJS.Platform,
+  platform: NodeJS.Platform = process.platform,
 ): {
   readonly destinations: readonly SkillDestination[];
   readonly issues: readonly SkillPathIssue[];
@@ -246,7 +246,7 @@ export const skillDestinations = (
   home: string,
   clientIds: readonly string[] | undefined,
   environment: Readonly<NodeJS.ProcessEnv> = {},
-  platform: NodeJS.Platform,
+  platform: NodeJS.Platform = process.platform,
 ): readonly SkillDestination[] => {
   const selection = skillDestinationSelection(
     home,
@@ -263,7 +263,7 @@ export const skillDestinations = (
 export const existingSkillDestinations = async (
   home: string,
   environment: Readonly<NodeJS.ProcessEnv> = {},
-  platform: NodeJS.Platform,
+  platform: NodeJS.Platform = process.platform,
   resources?: ArtifactResourceScope,
 ): Promise<{
   readonly destinations: readonly SkillDestination[];
@@ -301,7 +301,7 @@ export const existingSkillDestinations = async (
         client: destination.client,
         path: destination.path,
         kind: "unreadable",
-        detail: errorMessage(cause),
+        detail: causeReason(cause),
       });
     }
   }
@@ -351,7 +351,7 @@ const inspectSkillDirectory = async (
     return err({
       path,
       kind: "unreadable",
-      detail: errorMessage(cause),
+      detail: cause instanceof Error ? cause.message : String(cause),
     });
   }
 };
@@ -400,7 +400,7 @@ export const validateCanonicalSkillDirectories = async (
   home: string,
   clientIds: readonly string[],
   environment: Readonly<NodeJS.ProcessEnv> = {},
-  platform: NodeJS.Platform,
+  platform: NodeJS.Platform = process.platform,
 ): Promise<Result<void, SetupSkillInstallError>> => {
   const selection = skillDestinationSelection(
     home,
@@ -420,8 +420,8 @@ export const validateCanonicalSkillDirectories = async (
 const canonicalSkillFiles = async (
   home: string,
   clientIds: readonly string[],
-  environment: Readonly<NodeJS.ProcessEnv>,
-  platform: NodeJS.Platform,
+  environment: Readonly<NodeJS.ProcessEnv> = {},
+  platform: NodeJS.Platform = process.platform,
   resources?: ArtifactResourceScope,
 ): Promise<readonly CanonicalSkillFile[]> => {
   const destinations = skillDestinations(
@@ -510,7 +510,7 @@ const inspectCanonicalSkill = async (
         rootIssues.push({
           path: destination,
           kind: "unreadable",
-          detail: errorMessage(cause),
+          detail: causeReason(cause),
         });
         if (failureCause === undefined) failureCause = cause;
         rootCanonical = false;
@@ -555,7 +555,7 @@ export const canonicalSkillNeedsInstall = async (
   home: string,
   clientIds: readonly string[] = [],
   environment: Readonly<NodeJS.ProcessEnv> = {},
-  platform: NodeJS.Platform,
+  platform: NodeJS.Platform = process.platform,
   resources?: ArtifactResourceScope,
 ): Promise<boolean> => {
   try {
@@ -579,6 +579,9 @@ export const canonicalSkillNeedsInstall = async (
   }
 };
 
+const causeReason = (cause: unknown): string =>
+  cause instanceof Error ? cause.message : String(cause);
+
 const causePath = (cause: unknown): string | undefined =>
   cause instanceof Error && "path" in cause && typeof cause.path === "string"
     ? cause.path
@@ -600,7 +603,7 @@ const closeSkillPublications = async (
     } catch (cause: unknown) {
       failures.push({
         path: publication.resource,
-        reason: errorMessage(cause),
+        reason: causeReason(cause),
       });
     }
   }
@@ -612,7 +615,7 @@ export const installCanonicalSkill = async (
   home: string,
   clientIds: readonly string[] = [],
   environment: Readonly<NodeJS.ProcessEnv> = {},
-  platform: NodeJS.Platform,
+  platform: NodeJS.Platform = process.platform,
   operations: SkillInstallFileOperations = systemSkillInstallFileOperations,
   resources?: ArtifactResourceScope,
 ): Promise<SkillInstallResult> => {
@@ -695,7 +698,7 @@ export const installCanonicalSkill = async (
         } catch (rollbackCause: unknown) {
           rollbackFailures.push({
             path: publication.path,
-            reason: errorMessage(rollbackCause),
+            reason: causeReason(rollbackCause),
           });
         }
       }
@@ -709,7 +712,7 @@ export const installCanonicalSkill = async (
       new SetupSkillInstallError({
         path: failingPath,
         stage,
-        reason: errorMessage(cause),
+        reason: causeReason(cause),
         rollbackFailures,
         recoveryBackupPaths: [...recoveryPaths.values()],
         completed: verified,
@@ -725,7 +728,7 @@ export const readInstalledSkillIdentity = async (
   home: string,
   clientIds: readonly string[] | undefined,
   environment: Readonly<NodeJS.ProcessEnv> = {},
-  platform: NodeJS.Platform,
+  platform: NodeJS.Platform = process.platform,
   resources?: ArtifactResourceScope,
 ): Promise<InstalledSkillIdentity | undefined> => {
   const inspection = await inspectCanonicalSkill(

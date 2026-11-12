@@ -1,12 +1,10 @@
+import { createHash } from "node:crypto";
 import { constants as fsConstants } from "node:fs";
 import { copyFile } from "node:fs/promises";
 import { err, ok, type Result } from "../domain/result.js";
 import { RegularFileCleanupFailure } from "../filesystem/OwnedRegularFile.js";
-import { readRegularFile } from "../process/RegularFileRead.js";
-import type { ArtifactResourceScope } from "../resources/index.js";
-import { errorMessage } from "../kernel/errorMessage.js";
-import { systemCodeFromError } from "../kernel/reportedSystemCode.js";
-import { sha256Hex } from "../kernel/sha256Hex.js";
+import { readRegularFile } from "./RegularFileRead.js";
+import type { ArtifactResourceScope } from "../artifacts/ArtifactResourceScope.js";
 
 export interface RecoveryBackupSelection {
   readonly backupPath: string;
@@ -19,47 +17,64 @@ export interface RecoveryBackupSelectionFailure {
   readonly detail: string;
 }
 
+const isMissing = (cause: unknown): boolean =>
+  cause instanceof Error && "code" in cause && cause.code === "ENOENT";
+
+const errorDetail = (cause: unknown): string =>
+  cause instanceof Error ? cause.message : String(cause);
+
 /** Select a persistent snapshot only when its bytes match this transaction's original. */
 export const selectCurrentRecoveryBackup = async (
   firstBackupPath: string,
   original: string | Buffer,
   resources?: ArtifactResourceScope,
 ): Promise<Result<RecoveryBackupSelection, RecoveryBackupSelectionFailure>> => {
+  const read = (path: string) =>
+    readRegularFile(path, {
+      symlinks: "reject",
+      ...(resources === undefined ? {} : { resources }),
+    });
   const expected = Buffer.isBuffer(original)
     ? original
     : Buffer.from(original, "utf8");
-  const inspect = async (
-    path: string,
-  ): Promise<
-    Result<RecoveryBackupSelection, RecoveryBackupSelectionFailure>
-  > => {
-    let bytes: Buffer;
-    try {
-      bytes = await readRegularFile(path, {
-        symlinks: "reject",
-        ...(resources === undefined ? {} : { resources }),
-      });
-    } catch (cause: unknown) {
-      if (cause instanceof RegularFileCleanupFailure) throw cause;
-      if (systemCodeFromError(cause) === "ENOENT")
-        return ok({ backupPath: path, present: false });
+  let firstBackup: Buffer | undefined;
+  try {
+    firstBackup = await read(firstBackupPath);
+  } catch (cause: unknown) {
+    if (cause instanceof RegularFileCleanupFailure) throw cause;
+    if (!isMissing(cause))
       return err({
         kind: "unreadable",
-        path,
-        detail: `The recovery backup could not be checked: ${errorMessage(cause)}`,
+        path: firstBackupPath,
+        detail: `The recovery backup could not be checked: ${errorDetail(cause)}`,
       });
-    }
-    if (bytes.equals(expected)) return ok({ backupPath: path, present: true });
+  }
+  if (firstBackup === undefined)
+    return ok({ backupPath: firstBackupPath, present: false });
+  if (firstBackup.equals(expected))
+    return ok({ backupPath: firstBackupPath, present: true });
+
+  const digest = createHash("sha256").update(expected).digest("hex");
+  const recoveryPath = `${firstBackupPath}.${digest}.recovery`;
+  let recovery: Buffer | undefined;
+  try {
+    recovery = await read(recoveryPath);
+  } catch (cause: unknown) {
+    if (cause instanceof RegularFileCleanupFailure) throw cause;
+    if (!isMissing(cause))
+      return err({
+        kind: "unreadable",
+        path: recoveryPath,
+        detail: `The recovery backup could not be checked: ${errorDetail(cause)}`,
+      });
+  }
+  if (recovery !== undefined && !recovery.equals(expected))
     return err({
       kind: "occupied",
-      path,
-      detail: `The recovery path already contains different data: ${path}`,
+      path: recoveryPath,
+      detail: `The recovery path already contains different data: ${recoveryPath}`,
     });
-  };
-
-  const first = await inspect(firstBackupPath);
-  if (first.ok || first.error.kind !== "occupied") return first;
-  return inspect(`${firstBackupPath}.${sha256Hex(expected)}.recovery`);
+  return ok({ backupPath: recoveryPath, present: recovery !== undefined });
 };
 
 export interface RecoveryBackupPreservationFailure {
@@ -100,11 +115,13 @@ export const preserveCurrentRecoveryBackup = async (
     try {
       await copy(source, backupPath);
     } catch (cause: unknown) {
-      if (systemCodeFromError(cause) !== "EEXIST")
+      if (
+        !(cause instanceof Error && "code" in cause && cause.code === "EEXIST")
+      )
         return err({
           kind: "copy",
           path: backupPath,
-          detail: `The recovery backup could not be written: ${errorMessage(cause)}`,
+          detail: `The recovery backup could not be written: ${errorDetail(cause)}`,
         });
     }
   }

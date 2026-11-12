@@ -1,4 +1,3 @@
-import { isGregorianCalendarDay } from "./gregorianCalendar.js";
 import { err, ok, type Result } from "./result.js";
 
 // Integer parsing examines UTF-8 bytes; real scanning examines CFString
@@ -49,12 +48,30 @@ export const decodeXmlPlistDateLiteral = (
 
   if (
     !Number.isSafeInteger(year) ||
-    !isGregorianCalendarDay(year, month, day) ||
+    month < 1 ||
+    month > 12 ||
     hour > 23 ||
     minute > 59 ||
     second > 59
   )
     return err("unrepresentable");
+
+  const leapYear = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
+  const daysInMonth = [
+    31,
+    leapYear ? 29 : 28,
+    31,
+    30,
+    31,
+    30,
+    31,
+    31,
+    30,
+    31,
+    30,
+    31,
+  ][month - 1]!;
+  if (day < 1 || day > daysInMonth) return err("unrepresentable");
 
   const date = new Date(0);
   date.setUTCFullYear(year, month - 1, day);

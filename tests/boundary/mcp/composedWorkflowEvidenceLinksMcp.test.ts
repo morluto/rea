@@ -6,7 +6,6 @@ import { silentLogger } from "../../../src/logger.js";
 import { parseEvidence } from "../../../src/domain/evidence.js";
 import { runDirectAnalysis } from "../../../src/application/DirectAnalysis.js";
 import { composedWorkflowFixture } from "../../fixtures/composedWorkflowEvidence.js";
-import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
 
 it("returns the same consumed atomic provenance through CLI application and MCP boundaries", async () => {
   const cli = await composedWorkflowFixture();
@@ -23,13 +22,10 @@ it("returns the same consumed atomic provenance through CLI application and MCP 
     { kind: "session", session: fixture.session },
     { logger: silentLogger },
   );
-  const client = new Client(
-    {
-      name: "workflow-evidence-links",
-      version: "1.0.0",
-    },
-    { jsonSchemaValidator: createMcpSchemaValidation() },
-  );
+  const client = new Client({
+    name: "workflow-evidence-links",
+    version: "1.0.0",
+  });
   const [clientTransport, serverTransport] =
     InMemoryTransport.createLinkedPair();
   try {

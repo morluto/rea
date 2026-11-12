@@ -4,7 +4,6 @@ import { resolveScenarioSecrets } from "../../../tests/fixtures/browserScenarioS
 import {
   captureNetworkBody,
   captureNetworkHeaders,
-  networkBodyMediaType,
 } from "./PlaywrightNetworkContent.js";
 
 const scenario = browserScenarioSchema.parse({
@@ -21,15 +20,17 @@ const options = {
   maxHeaderAllocationBytes: 16384,
   maxMetadataAllocationBytes: 4096,
 };
-const textType = () => networkBodyMediaType("text/plain");
-const jsonType = () => networkBodyMediaType("application/json");
+const source = {
+  headers: () => ({ "content-type": "text/plain" }),
+  headersArray: async () => [],
+};
 
 it("enforces the retained body byte limit after secret expansion", async () => {
   expect(
     await captureNetworkBody(
       async () => Buffer.from("xxxx"),
       "response",
-      textType,
+      source,
       secrets,
       options,
     ),
@@ -42,7 +43,7 @@ it("enforces the retained body byte limit after secret expansion", async () => {
     await captureNetworkBody(
       async () => Buffer.from("safe"),
       "response",
-      textType,
+      source,
       secrets,
       options,
     ),
@@ -55,20 +56,17 @@ it("enforces the retained body byte limit after secret expansion", async () => {
 
 it("charges discarded credential header values only for their retained projection", async () => {
   const read = async (name: string) =>
-    (
-      await captureNetworkHeaders(
-        {
-          headers: () => ({}),
-          headersArray: async () => [
-            { name, value: "v".repeat(50_000) },
-            { name: "X-Observed", value: "ordinary" },
-          ],
-        },
-        true,
-        secrets,
-        options,
-      )
-    ).headers;
+    captureNetworkHeaders(
+      {
+        headers: () => ({}),
+        headersArray: async () => [
+          { name, value: "v".repeat(50_000) },
+          { name: "X-Observed", value: "ordinary" },
+        ],
+      },
+      secrets,
+      options,
+    );
   expect(await read("Cookie")).toMatchObject({
     state: "captured",
     items: [
@@ -87,7 +85,12 @@ it("redacts later JSON spellings of saved secrets without reserializing unmarked
   const captured = await captureNetworkBody(
     async () => Buffer.from(body),
     "response",
-    jsonType,
+    {
+      headers: () => ({
+        "content-type": "application/problem+json; charset=utf-8",
+      }),
+      headersArray: async () => [],
+    },
     held,
     { ...options, maxBodyBytes: 4096 },
   );
@@ -102,13 +105,30 @@ it("redacts later JSON spellings of saved secrets without reserializing unmarked
   });
 });
 
+it("keeps an empty JSON-labelled response as observed empty bytes", async () => {
+  const captured = await captureNetworkBody(
+    async () => Buffer.alloc(0),
+    "response",
+    {
+      headers: () => ({ "content-type": "application/json" }),
+      headersArray: async () => [],
+    },
+    secrets,
+    options,
+  );
+  expect(captured).toMatchObject({ state: "captured", bytes: 0, content: "" });
+});
+
 it("checks the JSON decoding budget before invoking its decoder", async () => {
   const held = resolveScenarioSecrets(scenario, { SECRET: "declared-value" });
   const decode = vi.spyOn(held, "redactJsonBody");
   const captured = await captureNetworkBody(
     async () => Buffer.from('{"value":"untouched"}'),
     "response",
-    jsonType,
+    {
+      headers: () => ({ "content-type": "application/json" }),
+      headersArray: async () => [],
+    },
     held,
     { ...options, maxBodyBytes: 4096, maxBodyAllocationBytes: 1 },
   );
@@ -127,7 +147,10 @@ it.each(['{"token":"private-token-729d"}', 'A","B'])(
     const captured = await captureNetworkBody(
       async () => Buffer.from(body),
       "request",
-      jsonType,
+      {
+        headers: () => ({ "content-type": "application/json" }),
+        headersArray: async () => [],
+      },
       held,
       { ...options, maxBodyBytes: 4096 },
     );

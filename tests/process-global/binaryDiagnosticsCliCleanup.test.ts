@@ -1,16 +1,14 @@
 import { afterEach, expect, it, vi } from "vitest";
 
 import { createCli } from "../../src/cli.js";
-import { cliCommandFor } from "../../src/contracts/cliCommandNames.js";
-import * as binaryLayoutComposition from "../../src/composition/binaryDiagnostics/binaryLayout.js";
-import * as recordedCrashComposition from "../../src/composition/binaryDiagnostics/recordedCrash.js";
+import { CLI_COMMANDS } from "../../src/cliCommandNames.js";
+import * as composition from "../../src/composition/binaryDiagnostics.js";
 import { BinaryLayoutService } from "../../src/application/binaryDiagnostics/BinaryLayoutService.js";
 import { RecordedCrashService } from "../../src/application/binaryDiagnostics/RecordedCrashService.js";
 import { AnalysisOutputError } from "../../src/domain/analysisErrorCore.js";
 import { ProviderCleanupError } from "../../src/domain/providerCleanupError.js";
 import { err } from "../../src/domain/result.js";
 import { analysisErrorWithCleanupFailure } from "../../src/domain/analysisErrorCleanup.js";
-import { releaseOwnedCleanup } from "../support/cleanupRelease.js";
 
 const exitCode = process.exitCode;
 afterEach(() => {
@@ -47,7 +45,7 @@ it.each(
       cleanup,
       "inspect_binary_layout",
     ).bindCleanupDependencies([primary, cleanup]);
-    if (recovered) releaseOwnedCleanup(cleanup);
+    if (recovered) cleanup.resolveCleanup();
     const inspectAndClose = vi.fn(async () => err(composed));
     const identity = {
       id: "fixture-decoder",
@@ -55,10 +53,7 @@ it.each(
       version: "1",
     };
     if (scenario === "layout")
-      vi.spyOn(
-        binaryLayoutComposition,
-        "createBinaryLayoutService",
-      ).mockReturnValue(
+      vi.spyOn(composition, "createBinaryLayoutService").mockReturnValue(
         new BinaryLayoutService({
           identity,
           inspect: () => {
@@ -68,10 +63,7 @@ it.each(
         }),
       );
     else
-      vi.spyOn(
-        recordedCrashComposition,
-        "createRecordedCrashService",
-      ).mockReturnValue(
+      vi.spyOn(composition, "createRecordedCrashService").mockReturnValue(
         new RecordedCrashService({
           identity,
           inspect: () => {
@@ -86,8 +78,8 @@ it.each(
     await cli.serve(
       [
         scenario === "layout"
-          ? cliCommandFor("inspect_binary_layout")
-          : cliCommandFor("inspect_recorded_crash"),
+          ? CLI_COMMANDS.inspectBinaryLayout
+          : CLI_COMMANDS.inspectRecordedCrash,
         "/selected/fixture.elf",
         "--json",
       ],

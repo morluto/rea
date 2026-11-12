@@ -1,4 +1,3 @@
-import { viewParentIdentity } from "./viewParentIdentity.js";
 import { z } from "zod";
 import { jsonObjectSchema, jsonValueSchema } from "../jsonValue.js";
 import { jsonRecordSchema } from "../jsonRecord.js";
@@ -342,7 +341,7 @@ const fieldRuleSchema = z.discriminatedUnion("rule", [
   z.strictObject({ ...ruled, rule: z.literal("set"), value: jsonValueSchema }),
   z.strictObject({ ...ruled, rule: z.literal("toggle") }),
 ]);
-const insertRuleSchema = z.discriminatedUnion("rule", [
+const insertRuleSchema = z.union([
   z.strictObject({ rule: z.enum(["first", "last"]) }),
   z.strictObject({
     rule: z.literal("sorted"),
@@ -578,7 +577,9 @@ export const projectEnvironmentStateView = (
   return ok({
     kind: "environment-state" as const,
     view,
-    ...viewParentIdentity(parent, grouped.value.operation),
+    parent_evidence_id: parent.evidenceId,
+    parent_operation: grouped.value.operation,
+    parent_digest: parent.evidenceId.slice(3),
     artifact: {
       path: grouped.value.artifact.path,
       sha256: grouped.value.artifact.sha256,

@@ -1,4 +1,3 @@
-import { HOST_PLATFORM } from "../platform/HostPlatform.js";
 import {
   cancel,
   confirm,
@@ -32,25 +31,14 @@ const promptStreams = {
   withGuide: true,
 } as const;
 
-/** One setup invocation's terminal rail: it opens exactly once. */
-export interface SetupJourney {
-  introduced: boolean;
-}
-
-export const createSetupJourney = (): SetupJourney => ({ introduced: false });
-
 /** Select agent targets, then review the resolved plan before consent. */
 export const confirmInteractiveSetup = async (
   actions: readonly SetupAction[],
   accessible: boolean,
   context?: SetupConfirmationContext,
   signal?: AbortSignal,
-  journey: SetupJourney = createSetupJourney(),
 ): Promise<SetupConfirmationDecision> => {
-  // A scoped run skips selection and starts at confirmation; either stage
-  // opens the rail when it is the first to render.
-  if (!journey.introduced) {
-    journey.introduced = true;
+  if (context?.stage === "select" || context === undefined) {
     intro("REA setup", promptStreams);
     writeLine(
       "│  Understand local apps and binaries from your terminal or agent.",
@@ -71,10 +59,6 @@ export const confirmInteractiveSetup = async (
   }
   if (actions.length === 0) return { approved: true, selectedActionIds: [] };
   renderPreflight(actions);
-  if (context?.remediation !== undefined) {
-    writeLine("│");
-    writeLine(`│  ${context.remediation}`);
-  }
   const approved = await confirm({
     ...promptStreams,
     ...(signal === undefined ? {} : { signal }),
@@ -105,36 +89,18 @@ export const renderSetupProgress = (event: SetupProgressEvent): void => {
   writeLine(`${symbol}  ${event.label}${suffix}`);
 };
 
-/**
- * Show a resolved plan that was not applied to a human at a terminal: a dry
- * run, or a plan that still needs approval the terminal could not prompt for.
- */
-export const renderSetupPlan = (
-  actions: readonly SetupAction[],
-  remediation: string | undefined,
-  closing: string,
-): void => {
+/** Show the resolved dry-run plan to a human at an interactive terminal. */
+export const renderSetupDryRun = (actions: readonly SetupAction[]): void => {
   intro("REA setup plan", promptStreams);
   renderPreflight(actions);
-  // A known manual step belongs to the plan, as it does at approval.
-  if (remediation !== undefined) {
-    writeLine("│");
-    writeLine(`│  ${remediation}`);
-  }
-  outro(closing, promptStreams);
+  outro("Dry run complete. No changes were made.", promptStreams);
 };
 
 /** Finish an interactive setup journey without exposing the full doctor catalog. */
 export const renderInteractiveSetupResult = (
   result: SetupResult,
   environment: Readonly<NodeJS.ProcessEnv> = process.env,
-  journey?: SetupJourney,
 ): void => {
-  if (result.status === "planned" || result.status === "cancelled") return;
-  if (journey !== undefined && !journey.introduced) {
-    journey.introduced = true;
-    intro("REA setup", promptStreams);
-  }
   if (result.status === "ready") {
     const changedClients = Object.entries(result.clients)
       .filter(([, client]) => client.status === "configured")
@@ -149,6 +115,7 @@ export const renderInteractiveSetupResult = (
     );
     return;
   }
+  if (result.status === "planned" || result.status === "cancelled") return;
   writeLine(`!  ${result.remediation ?? "Setup needs attention."}`);
   for (const resource of result.cleanup?.resources ?? [])
     writeLine(`   Pending cleanup: ${resource}`);
@@ -208,13 +175,11 @@ const selectSetupActions = async (
 const clientHint = (state: SetupClientState): string =>
   state.configured
     ? "REA already configured · selected from existing configuration"
-    : state.client.configPathError !== undefined
-      ? state.client.configPathError
-      : state.status === "invalid"
-        ? "Existing configuration needs repair before setup"
-        : state.detected
-          ? "Detected · choose to configure"
-          : "Not detected · configuration is still available";
+    : state.status === "invalid"
+      ? "Existing configuration needs repair before setup"
+      : state.detected
+        ? "Detected · choose to configure"
+        : "Not detected · configuration is still available";
 
 const selectClients = async (
   states: readonly SetupClientState[],
@@ -284,7 +249,7 @@ const renderKeyboardHelp = (accessible: boolean): void => {
 };
 
 const cliInvocation = (environment: Readonly<NodeJS.ProcessEnv>): string => {
-  const runner = invokingPackageRunner(environment, HOST_PLATFORM.platform);
+  const runner = invokingPackageRunner(environment);
   return runner === undefined ? "rea" : `${runner} rea-agents`;
 };
 

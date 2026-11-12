@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { AnalysisCleanupLease } from "../resources/index.js";
+import { AnalysisCleanupLease } from "../artifacts/AnalysisCleanupLease.js";
 
 import {
   hopperStartupExitCode,
@@ -8,7 +8,7 @@ import {
   type HopperStartupFailureDiagnostic,
   type HopperStartupFailureCode,
   type HopperStartupReadyDiagnostic,
-} from "./HopperStartupFailure.js";
+} from "../domain/hopperStartupFailure.js";
 import { cleanupOwnedProcessGroup } from "../process/ProcessOwnership.js";
 import {
   ProviderProcessSupervisor,
@@ -16,7 +16,6 @@ import {
   type ProviderProcessLaunch,
 } from "../process/ProviderProcess.js";
 import { parseLinuxPrivateDisplayDiagnostic } from "./LinuxPrivateDisplayDiagnostic.js";
-import { errorMessage } from "../kernel/errorMessage.js";
 
 const PYTHON_PATH = "/usr/bin/python3";
 const UNSHARE_PATH = "/usr/bin/unshare";
@@ -169,7 +168,7 @@ export const runLinuxPrivateDisplayProbe: LinuxPrivateDisplayProbeRunner =
       cleanup = {
         status: "pending",
         lease,
-        reason: errorMessage(cause),
+        reason: cause instanceof Error ? cause.message : String(cause),
       };
     }
     const snapshot = supervisor.snapshot();

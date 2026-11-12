@@ -9,7 +9,7 @@ import { connectLocalToolsMcp } from "../../fixtures/localToolsMcp.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { buildUnityFs } from "../../fixtures/unityfs.js";
 
-it.each(["compact"] as const)(
+it.each(["full", "compact"] as const)(
   "retains UnityFS facts and unsupported content through compiled MCP (%s)",
   async (profile) => {
     const root = await createTestTempDirectory("rea-unity-mcp-");
@@ -88,16 +88,17 @@ it.each(["compact"] as const)(
         }),
       );
       await call("open_binary", { path });
-      const lzmaReply = await call("inspect_artifact", {});
-      expect(lzmaReply.isError, JSON.stringify(lzmaReply)).not.toBe(true);
-      const lzma = artifactInspectionResultSchema.parse(
-        parseEvidence(lzmaReply.structuredContent).normalized_result,
+      const partialReply = await call("inspect_artifact", {});
+      expect(partialReply.isError, JSON.stringify(partialReply)).not.toBe(true);
+      const partial = artifactInspectionResultSchema.parse(
+        parseEvidence(partialReply.structuredContent).normalized_result,
       ).substeps[0]!.evidence.normalized_result;
-      expect(lzma.coverage).toMatchObject({ status: "complete" });
-      expect(lzma.occurrences).toContainEqual(
+      expect(partial.coverage).toMatchObject({ status: "unknown" });
+      expect(partial.occurrences).toContainEqual(
         expect.objectContaining({
           logical_path: "CAB-lzma",
-          hash_status: "verified",
+          hash_status: "unavailable",
+          artifact_id: null,
         }),
       );
       await call("close_binary", {});
@@ -106,4 +107,5 @@ it.each(["compact"] as const)(
         await rm(outputRoot, { recursive: true, force: true });
     }
   },
+  60_000,
 );

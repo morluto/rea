@@ -1,4 +1,3 @@
-import { jsonPointerTokens } from "../../domain/jsonPointer.js";
 import {
   createdFields,
   documentBodyProblem,
@@ -54,6 +53,7 @@ import {
   collectionMatch,
   decodedSegment,
   isObject,
+  pointerTokens,
   scalarText,
   type JsonObject,
   type StateEntity,
@@ -396,7 +396,6 @@ export const writeAnswer = (
         readonly id: string;
         readonly sent?: readonly string[];
       }
-    | { readonly body: JsonValue }
     | ((
         recorded: JsonValue | undefined,
       ) => Result<JsonValue | undefined, string>),
@@ -410,14 +409,14 @@ export const writeAnswer = (
   if (plan.response === null || exchange === undefined)
     return err(refused(tool, `Tool ${tool.name} has no recorded response.`));
   const exact =
-    selectReplayExchange(tool, serving.source.exchanges, args, {
-      observedQuery: request.observedQuery,
-      eligibleOrdinals: new Set([exchange.ordinal]),
-    })?.exact === true;
+    selectReplayExchange(
+      tool,
+      new Map([[exchange.ordinal, exchange]]),
+      args,
+      request.observedQuery,
+    )?.exact === true;
   if (plan.response.shape === "recorded")
     return ok({ ...replayAnswer(serving.source, exchange, exact), state });
-  if (typeof rendered !== "function" && "body" in rendered)
-    return stateAnswer(serving, { exchange, exact }, rendered.body, state);
   const recorded = recordedJson(exchange);
   const body =
     typeof rendered === "function"
@@ -436,7 +435,7 @@ export const writeAnswer = (
             // A member the call sent and the plan stores as sent is answered as sent; any other keeps the recorded answer.
             unloaded: (plan.observation?.read?.unloaded ?? []).filter(
               (path) => {
-                const [field] = jsonPointerTokens(path);
+                const [field] = pointerTokens(path);
                 return !(
                   rendered.sent?.includes(field!) === true &&
                   plan.rules.some(
@@ -841,11 +840,20 @@ const answerDocument = (
     view: "document-write",
     path: held.path,
   } as const;
-  const rendered =
+  const answer =
     plan.response?.shape === "entity"
-      ? { body: written.value }
-      : { fields: undefined, id: "" };
-  const answer = writeAnswer(serving, request, rendered, state);
+      ? (() => {
+          const exchange = serving.source.exchanges.get(plan.response.ordinal);
+          return exchange === undefined
+            ? err(refused(tool, `Tool ${tool.name} has no recorded response.`))
+            : stateAnswer(
+                serving,
+                { exchange, exact: true },
+                written.value,
+                state,
+              );
+        })()
+      : writeAnswer(serving, request, { fields: undefined, id: "" }, state);
   if (!answer.ok) return answer;
   const set = serving.store.setDocument(held.tool, written.value);
   if (!set.ok) return set;

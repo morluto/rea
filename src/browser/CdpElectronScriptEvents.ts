@@ -1,8 +1,11 @@
 import {
+  readCdpExecutionContextCreated,
+  readCdpExecutionContextDestroyed,
+  readCdpScriptParsed,
   selectCdpScriptFrame,
   type CdpContextFrameClaim,
 } from "./CdpScriptContextFacts.js";
-import type { CdpReceivedEvent } from "./CdpConnection.js";
+import type { CdpEvent } from "./CdpConnection.js";
 import type { ElectronScriptFrameClaims } from "../domain/javascript/electronObservation.js";
 import { jsonValueByteLength } from "../domain/jsonValueByteLength.js";
 import { CDP_CAPTURE_SCRIPT_METADATA_LIMITS } from "./CdpCaptureEventTypes.js";
@@ -33,30 +36,27 @@ export interface ElectronScriptMetadataRetention {
 
 /** Retain script/frame metadata from passive Electron events. */
 export const ingestElectronScriptEvent = (input: {
-  readonly event: CdpReceivedEvent;
+  readonly event: CdpEvent;
   readonly scripts: ElectronScriptDraft[];
   readonly executionContextFrames: Map<string, CdpContextFrameClaim>;
   readonly completeness: CdpCaptureCompleteness;
   readonly retention: ElectronScriptMetadataRetention;
 }): void => {
-  const registered = input.event.registered;
-  if (registered?.method === "Runtime.executionContextsCleared") {
+  if (input.event.method === "Runtime.executionContextsCleared") {
     input.executionContextFrames.clear();
     return;
   }
-  if (registered?.method === "Runtime.executionContextDestroyed") {
-    const key = registered.payload.contextKey;
+  if (input.event.method === "Runtime.executionContextDestroyed") {
+    const key = readCdpExecutionContextDestroyed(input.event.params).contextKey;
     if (key !== null) input.executionContextFrames.delete(key);
     return;
   }
-  if (registered?.method === "Runtime.executionContextCreated") {
-    const { facts } = registered.payload;
-    if (facts.contextKey !== null)
-      input.executionContextFrames.set(facts.contextKey, facts.frameClaim);
+  if (input.event.method === "Runtime.executionContextCreated") {
+    retainExecutionContext(input.event, input.executionContextFrames);
     return;
   }
-  if (registered?.method !== "Debugger.scriptParsed") return;
-  const { facts } = registered.payload;
+  if (input.event.method !== "Debugger.scriptParsed") return;
+  const facts = readCdpScriptParsed(input.event.params);
   const scriptId = facts.scriptId;
   const rawUrl = facts.url;
   if (scriptId === undefined || scriptId === "") {
@@ -105,4 +105,13 @@ export const ingestElectronScriptEvent = (input: {
   }
   input.retention.bytes += bytes;
   input.scripts.push(script);
+};
+
+const retainExecutionContext = (
+  event: CdpEvent,
+  frames: Map<string, CdpContextFrameClaim>,
+): void => {
+  const facts = readCdpExecutionContextCreated(event.params);
+  if (facts.contextKey === null) return;
+  frames.set(facts.contextKey, facts.frameClaim);
 };

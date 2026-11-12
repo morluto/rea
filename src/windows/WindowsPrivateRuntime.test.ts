@@ -1,40 +1,24 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
-import { ArtifactReaderFailure } from "../resources/ArtifactReader.js";
-import { bindArtifactFileCleanup } from "../resources/ArtifactFileOperation.js";
+import { describe, expect, it, vi } from "vitest";
+import { ArtifactReaderFailure } from "../artifacts/ArtifactReader.js";
+import { bindArtifactFileCleanup } from "../artifacts/ArtifactFileOperation.js";
 import { ProviderCleanupError } from "../domain/providerCleanupError.js";
-import {
-  RuntimeControlUnavailableError,
-  runtimeControlCapabilityError,
-} from "../domain/runtimeControlUnavailableError.js";
 
 const nativeCall = vi.hoisted(() => vi.fn());
-const nativeInspection = vi.hoisted(() => ({
-  runtimeWriteTransient: true as boolean | undefined,
-}));
 
 vi.mock("./WindowsNativeLoader.js", async (importOriginal) => {
   const actual =
     await importOriginal<typeof import("./WindowsNativeLoader.js")>();
   return {
     ...actual,
-    requireWindowsNativeAuthority: () => ({
-      call: nativeCall,
-      inspection: nativeInspection,
-    }),
+    requireWindowsNativeAuthority: () => ({ call: nativeCall }),
   };
 });
 
 import {
   WindowsPrivateRuntime,
-  WindowsRuntimeWriteTransientUnavailableError,
   WindowsSnapshotCancelledError,
   windowsPrivateRuntime,
 } from "./WindowsPrivateRuntime.js";
-
-beforeEach(() => {
-  nativeCall.mockReset();
-  nativeInspection.runtimeWriteTransient = true;
-});
 
 const observation = {
   requestedPath: "C:\\rea-private",
@@ -141,10 +125,8 @@ describe("Windows private runtime cleanup retry", () => {
     const first = runtime.close();
     const second = runtime.close();
 
-    await expect(Promise.all([first, second])).resolves.toEqual([
-      undefined,
-      undefined,
-    ]);
+    expect(second).toBe(first);
+    await Promise.all([first, second]);
     expect(closes).toBe(2);
   });
 
@@ -184,64 +166,6 @@ const admittedFile = {
 };
 
 describe("Windows private runtime transient write", () => {
-  it.each([undefined, false])(
-    "refuses missing/nonaffirmative transient-write support before native dispatch: %j",
-    async (runtimeWriteTransient) => {
-      nativeInspection.runtimeWriteTransient = runtimeWriteTransient;
-      const operations: string[] = [];
-      nativeCall.mockImplementation((operation: string) => {
-        operations.push(operation);
-        if (operation === "runtime_create") return observation;
-        return null;
-      });
-      const runtime = WindowsPrivateRuntime.create("C:\\", "rea-");
-      try {
-        let cause: unknown;
-        try {
-          runtime.writeTransientFile("job.source", "source-bytes");
-        } catch (error: unknown) {
-          cause = error;
-        }
-        expect(cause).toBeInstanceOf(
-          WindowsRuntimeWriteTransientUnavailableError,
-        );
-        expect(cause).toBeInstanceOf(RuntimeControlUnavailableError);
-        expect(cause).toMatchObject({
-          code: "windows-native-control-unavailable",
-          control: "runtime-write-transient",
-          retryable: false,
-          remediationAction: expect.stringContaining(
-            "Matching package version alone is insufficient",
-          ),
-        });
-        if (!(cause instanceof RuntimeControlUnavailableError)) throw cause;
-        expect(
-          runtimeControlCapabilityError(
-            "javascript-static",
-            "analyze_javascript_application",
-            cause,
-          ),
-        ).toMatchObject({
-          _tag: "AnalysisCapabilityUnavailableError",
-          retryable: false,
-          remediationAction: expect.stringContaining(
-            "Build the Windows native artifact from this exact source checkout",
-          ),
-        });
-        expect(operations).toEqual(["runtime_create"]);
-        // Earlier artifacts retain their durable descriptor/cleanup controls.
-        runtime.writeFile("descriptor.json", "fixture");
-        expect(operations).toEqual(["runtime_create", "runtime_write"]);
-      } finally {
-        await runtime.close();
-      }
-      expect(operations).toEqual([
-        "runtime_create",
-        "runtime_write",
-        "runtime_close",
-      ]);
-    },
-  );
   it("writes through runtime_write_transient and never retains via runtime_write", async () => {
     const operations: string[] = [];
     nativeCall.mockImplementation((operation: string) => {
@@ -494,14 +418,19 @@ it.each(["valid", "oversized", "oversized-close-failed"] as const)(
       return null;
     });
     const runtime = WindowsPrivateRuntime.create("C:\\", "rea-");
+    const originalPlatform = Object.getOwnPropertyDescriptor(
+      process,
+      "platform",
+    )!;
+    Object.defineProperty(process, "platform", {
+      ...originalPlatform,
+      value: "win32",
+    });
     try {
-      const result = await observeGhidraEndpoint(
-        {
-          transport: "authenticated-loopback-tcp",
-          path: admittedFile.requestedPath,
-        },
-        { platform: "win32" },
-      );
+      const result = await observeGhidraEndpoint({
+        transport: "authenticated-loopback-tcp",
+        path: admittedFile.requestedPath,
+      });
       if (kind === "valid")
         expect(result).toEqual({
           ok: true,
@@ -531,6 +460,7 @@ it.each(["valid", "oversized", "oversized-close-failed"] as const)(
       }
       expect(operations).toContain("close");
     } finally {
+      Object.defineProperty(process, "platform", originalPlatform);
       await runtime.close();
     }
   },

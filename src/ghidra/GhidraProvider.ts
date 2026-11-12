@@ -1,6 +1,4 @@
 import { resolveGhidraCheckpoint } from "./GhidraCheckpoint.js";
-import { classifyProviderFailure } from "../providers/classifyProviderFailure.js";
-import { HOST_PLATFORM } from "../platform/HostPlatform.js";
 import {
   checkpointCapabilities,
   CAPABILITIES,
@@ -18,15 +16,16 @@ import {
 import { ConfigurationError } from "../domain/configurationErrors.js";
 import { resolveGhidraProject } from "./GhidraProjectSnapshot.js";
 import { DeferredAnalysisClient } from "../providers/DeferredAnalysisClient.js";
-import type { ProviderInspectionScope } from "../ports/ProviderInspectionScope.js";
+import type { ProviderInspectionScope } from "../application/ProviderInspectionScope.js";
 import { analysisClientFailureForOperation } from "../providers/AnalysisClientFailure.js";
-import { finalizedResult, runOwned } from "../providers/runOwned.js";
+import { AnalysisCleanupLease } from "../artifacts/AnalysisCleanupLease.js";
 import {
-  ArtifactResourceScope,
-  ArtifactReaderFailure,
-  bindArtifactFileCleanup,
-} from "../resources/index.js";
-import { SharedStartupAttempt } from "../process/SharedStartupAttempt.js";
+  SharedStartupAttempt,
+  STARTUP_OWNER_CLOSED,
+} from "../process/SharedStartupAttempt.js";
+import { ArtifactResourceScope } from "../artifacts/ArtifactResourceScope.js";
+import { ArtifactReaderFailure } from "../artifacts/ArtifactReader.js";
+import { bindArtifactFileCleanup } from "../artifacts/ArtifactFileOperation.js";
 import { snapshotEnvironment } from "../process/snapshotEnvironment.js";
 import type {
   AnalysisClient,
@@ -41,7 +40,7 @@ import type {
   ProviderAvailability,
   ProviderIdentity,
   ProviderTargetSupport,
-} from "../ports/AnalysisProvider.js";
+} from "../application/AnalysisProvider.js";
 import type { AppConfig } from "../config/types.js";
 import {
   createAnalysisProfile,
@@ -49,7 +48,6 @@ import {
 } from "../domain/analysisProfile.js";
 import {
   isMachOFormat,
-  BINARY_ARCHITECTURES,
   RAW_ONLY_ARCHITECTURES,
   type BinaryArchitecture,
   type BinaryTarget,
@@ -70,18 +68,13 @@ import {
   type GhidraInstallationHost,
   type GhidraInstallationInspection,
 } from "./GhidraInstallation.js";
-import {
-  AnalysisCancelledError,
-  cancelledBy,
-  carriedReason,
-  OwnerCancellation,
-} from "../domain/analysisErrorCore.js";
+import { AnalysisCancelledError } from "../domain/analysisErrorCore.js";
 import { resolveGhidraAnalysisSeeds } from "./GhidraAnalysisSeeds.js";
 import {
   admitGhidraLanguageOverride,
   readGhidraLanguageCatalog,
 } from "./GhidraLanguageCatalog.js";
-import { ghidraFileDialect } from "./GhidraFileArtifacts.js";
+import { ghidraFileFailure } from "./GhidraFileArtifacts.js";
 import {
   ghidraProcessorUnsupportedReason,
   isGhidraPspTarget,
@@ -93,35 +86,29 @@ import {
   admitGhidraClient,
   type GhidraProviderClientFactory,
 } from "./GhidraProviderClient.js";
-import { windowsNativeCapabilities } from "../process/WindowsAuthority.js";
 import {
-  admitGhidraInstallation,
-  type GhidraAdmission,
-} from "./GhidraAdmission.js";
-import { errorMessage } from "../kernel/errorMessage.js";
+  inspectWindowsNativeReadiness,
+  type WindowsNativeReadiness,
+  windowsNativeCapabilities,
+} from "../process/WindowsAuthority.js";
 
-const GHIDRA_ARCHITECTURES = {
-  x86: true,
-  x86_64: true,
-  arm: true,
-  arm64: true,
-  arm64_32: false,
-  mips: true,
-  "6502": true,
-  riscv: true,
-  powerpc: true,
-  m68k: true,
-  hexagon: true,
-  xtensa: true,
-  "8051": true,
-} as const satisfies Record<BinaryArchitecture, boolean>;
+const SUPPORTED_ARCHITECTURES = new Set<BinaryArchitecture>([
+  "x86",
+  "x86_64",
+  "arm",
+  "arm64",
+  "mips",
+  "6502",
+  "riscv",
+  "powerpc",
+  "m68k",
+  "hexagon",
+]);
 
 /** Names every admitted family, so the refusal cannot drift from the set. */
 const admittedArchitecturesText = (): string => {
   const rawOnly = new Set<BinaryArchitecture>(RAW_ONLY_ARCHITECTURES);
-  const admitted = BINARY_ARCHITECTURES.filter(
-    (family) => GHIDRA_ARCHITECTURES[family],
-  );
+  const admitted = [...SUPPORTED_ARCHITECTURES];
   const detected = admitted.filter((family) => !rawOnly.has(family));
   const raw = admitted.filter((family) => rawOnly.has(family));
   return `Admitted families: ${detected.join(", ")}; raw-binary only: ${raw.join(", ")}.`;
@@ -142,7 +129,15 @@ export class GhidraProvider implements AnalysisProviderCandidate {
   #inspectionAttempt:
     | SharedStartupAttempt<Result<GhidraInstallationInspection, AnalysisError>>
     | undefined;
-  readonly #inspectionOwner = this.#inspectionResources.forCloseOwners();
+  readonly #inspectionOwner: RetainedResourceScope = {
+    retain: (owner, resource) =>
+      this.#inspectionResources.retain({
+        kind: "lease",
+        resource,
+        lease: AnalysisCleanupLease.forCloseOwner(owner, resource),
+      }),
+    run: (operation) => this.#inspectionResources.run(operation),
+  };
   #closing: Promise<Result<null, AnalysisError>> | undefined;
   private readonly environment: NodeJS.ProcessEnv;
 
@@ -156,7 +151,7 @@ export class GhidraProvider implements AnalysisProviderCandidate {
   ) {
     this.environment = snapshotEnvironment(
       environment,
-      installationHost?.platform ?? HOST_PLATFORM.platform,
+      installationHost?.platform,
     );
   }
 
@@ -165,7 +160,7 @@ export class GhidraProvider implements AnalysisProviderCandidate {
   }
 
   capabilities(): readonly CapabilityDescriptor[] {
-    const platform = this.installationHost?.platform ?? HOST_PLATFORM.platform;
+    const platform = this.installationHost?.platform ?? process.platform;
     return this.config.ghidraExistingProject !== undefined
       ? existingProjectCapabilities(platform)
       : platform === "win32"
@@ -199,13 +194,14 @@ export class GhidraProvider implements AnalysisProviderCandidate {
       "binary_session",
       scope,
     );
-    const admission = admitGhidraInstallation(installation, {
-      existingProject: this.config.ghidraExistingProject !== undefined,
-    });
-    const readiness = admission.windowsNative;
-    const availability = this.#availability(installation, admission);
+    const readiness =
+      installation.platform === "win32"
+        ? inspectWindowsNativeReadiness(installation.platform)
+        : undefined;
+    const availability = this.#availability(installation, readiness);
     if (availability.status === "available" && signal.aborted)
-      throw cancelledBy("binary_session", signal, {
+      throw new AnalysisCancelledError("binary_session", {
+        cause: signal.reason,
         diagnostics: availability.diagnostics,
       });
     return {
@@ -223,56 +219,52 @@ export class GhidraProvider implements AnalysisProviderCandidate {
 
   #availability(
     installation: GhidraInstallationInspection,
-    admission: GhidraAdmission,
+    readiness: WindowsNativeReadiness | undefined,
   ): ProviderAvailability {
     const diagnostics = ghidraInstallationDiagnostics(installation);
-    if (admission.admitted)
-      return { status: "available", code: null, reason: null, diagnostics };
-    const { refusal } = admission;
-    switch (refusal.kind) {
-      case "existing_project_unsupported_host":
-        return {
+    if (
+      this.config.ghidraExistingProject !== undefined &&
+      installation.platform === "win32"
+    )
+      return {
+        status: "unavailable",
+        code: "unsupported_host",
+        reason: EXISTING_PROJECT_WINDOWS_UNAVAILABLE,
+        remediation: EXISTING_PROJECT_WINDOWS_REMEDIATION,
+        diagnostics,
+      };
+    if (installation.status === "available" && readiness?.available === false)
+      return {
+        status: "unavailable",
+        code: readiness.code,
+        reason: readiness.reason,
+        remediation: readiness.remediation,
+        diagnostics: {
+          ...diagnostics,
+          windows_security: jsonObjectSchema.parse(
+            windowsNativeCapabilities(installation.platform, readiness),
+          ),
+          windows_native_failure: { stage: readiness.failureStage },
+        },
+      };
+    return installation.status === "available"
+      ? {
+          status: "available",
+          code: null,
+          reason: null,
+          diagnostics,
+        }
+      : {
           status: "unavailable",
-          code: "unsupported_host",
-          reason: EXISTING_PROJECT_WINDOWS_UNAVAILABLE,
-          remediation: EXISTING_PROJECT_WINDOWS_REMEDIATION,
+          code: installation.rejection.code,
+          reason: installation.rejection.reason,
+          remediation: installation.rejection.remediation,
           diagnostics,
         };
-      case "installation_rejected":
-        return {
-          status: "unavailable",
-          code: refusal.installation.rejection.code,
-          reason: refusal.installation.rejection.reason,
-          remediation: refusal.installation.rejection.remediation,
-          diagnostics,
-        };
-      case "windows_native_unavailable":
-        return {
-          status: "unavailable",
-          code: refusal.readiness.code,
-          reason: refusal.readiness.reason,
-          remediation: refusal.readiness.remediation,
-          diagnostics: {
-            ...diagnostics,
-            windows_security: jsonObjectSchema.parse(
-              windowsNativeCapabilities(
-                installation.platform,
-                refusal.readiness,
-              ),
-            ),
-            windows_native_failure: { stage: refusal.readiness.failureStage },
-          },
-        };
-      default: {
-        const unreachable: never = refusal;
-        return unreachable;
-      }
-    }
   }
 
   inspectTargetSupport(target: BinaryTarget): ProviderTargetSupport {
-    const hostPlatform =
-      this.installationHost?.platform ?? HOST_PLATFORM.platform;
+    const hostPlatform = this.installationHost?.platform ?? process.platform;
     const diagnostics = {
       host_platform: hostPlatform,
       target_kind: target.kind,
@@ -297,8 +289,7 @@ export class GhidraProvider implements AnalysisProviderCandidate {
     const mipsReason =
       isGhidraPspTarget(target) &&
       (hostPlatform !== "linux" ||
-        (this.installationHost?.architecture ?? HOST_PLATFORM.architecture) !==
-          "x64")
+        (this.installationHost?.architecture ?? process.arch) !== "x64")
         ? "The initial PSP Allegrex profile is verified on Linux x64 only."
         : ghidraProcessorUnsupportedReason(target);
     if (mipsReason !== null)
@@ -319,7 +310,7 @@ export class GhidraProvider implements AnalysisProviderCandidate {
           "Ghidra v1 cannot enforce the selected architecture when importing a universal Mach-O; analyze a thinned Mach-O slice instead.",
         diagnostics,
       };
-    if (!GHIDRA_ARCHITECTURES[target.architecture])
+    if (!SUPPORTED_ARCHITECTURES.has(target.architecture))
       return {
         status: "unsupported",
         code: "architecture_unsupported",
@@ -345,7 +336,7 @@ export class GhidraProvider implements AnalysisProviderCandidate {
   closeOwnedResources() {
     this.#closing ??= Promise.resolve()
       .then(async () => {
-        this.#lifetime.abort(OwnerCancellation.startupOwnerClosed);
+        this.#lifetime.abort(STARTUP_OWNER_CLOSED);
         this.#inspectionAttempt?.close();
         await Promise.allSettled([
           ...this.#inspectionWork,
@@ -372,7 +363,7 @@ export class GhidraProvider implements AnalysisProviderCandidate {
         cause instanceof ArtifactReaderFailure
           ? (cause.cleanup?.resources ?? [])
           : [],
-        { reason: errorMessage(cause) },
+        { reason: providerFailureText(cause) },
         { cause },
       );
       bindArtifactFileCleanup(cause, error);
@@ -386,31 +377,28 @@ export class GhidraProvider implements AnalysisProviderCandidate {
   ): Promise<Result<AnalysisProfileResolution, AnalysisError>> {
     try {
       return await this.#runInspectionWork(async (signal) => {
-        const resolved = await this.#resolveProfile(target, {
+        const result = await this.#resolveProfile(target, {
           ...options,
           signal,
         });
-        if (!resolved.ok && resolved.error instanceof AnalysisCancelledError)
+        if (!result.ok && result.error instanceof AnalysisCancelledError)
           return err(
             analysisClientFailureForOperation(
-              resolved.error,
+              result.error,
               "ghidra",
               "open_binary",
             ),
           );
-        // Resolution owns no resource of its own; runOwned still decides
-        // whether a completed profile survives a cancellation.
-        return finalizedResult(
-          await runOwned(async () => resolved, {
-            providerId: "ghidra",
-            operation: "open_binary",
-            signal,
-            close: async () => undefined,
-            diagnostics: (resolution) => ({
-              completed_profile_digest: resolution.profile?.digest ?? null,
+        if (result.ok && signal.aborted)
+          return err(
+            new AnalysisCancelledError("open_binary", {
+              cause: signal.reason,
+              diagnostics: {
+                completed_profile_digest: result.value.profile?.digest ?? null,
+              },
             }),
-          }),
-        );
+          );
+        return result;
       }, options?.signal);
     } catch (cause: unknown) {
       return err(
@@ -487,12 +475,9 @@ export class GhidraProvider implements AnalysisProviderCandidate {
         );
       } catch (cause: unknown) {
         return err(
-          classifyProviderFailure(
-            cause,
-            ghidraFileDialect("resolve_analysis_profile", {
-              setting: "REA_GHIDRA_LANGUAGE_ID",
-            }),
-          ),
+          ghidraFileFailure(cause, "resolve_analysis_profile", {
+            setting: "REA_GHIDRA_LANGUAGE_ID",
+          }),
         );
       }
       const refused = admitGhidraLanguageOverride(
@@ -511,7 +496,11 @@ export class GhidraProvider implements AnalysisProviderCandidate {
     );
     if (!extensions.ok) return extensions;
     if (options?.signal?.aborted === true)
-      return err(cancelledBy("open_binary", options.signal));
+      return err(
+        new AnalysisCancelledError("open_binary", {
+          cause: options.signal.reason,
+        }),
+      );
     const seeds = await resolveGhidraAnalysisSeeds(
       this.config.ghidraSeedFile,
       this.#inspectionResources,
@@ -546,9 +535,6 @@ export class GhidraProvider implements AnalysisProviderCandidate {
         ghidraPinnedLanguage(target) !== undefined ||
         extensions.value.length !== 0 ||
         baseProfile.parameters.loader !== "auto-from-header" ||
-        // A committed ELF image base is an import-time loader option; restoring
-        // a saved Program would not re-apply it, so it is not a stock import.
-        baseProfile.parameters.elf_image_base !== undefined ||
         baseProfile.parameters.psp_extension !== undefined ||
         seeds.value !== undefined ||
         this.config.ghidraLanguageOverride !== undefined ||
@@ -602,7 +588,7 @@ export class GhidraProvider implements AnalysisProviderCandidate {
       const admitted = admitGhidraClient(
         target,
         profile,
-        this.installationHost?.platform ?? HOST_PLATFORM.platform,
+        this.installationHost?.platform ?? process.platform,
       );
       if (!admitted.ok) throw admitted.error;
       const installation = await this.#observeInstallation(
@@ -636,7 +622,10 @@ export class GhidraProvider implements AnalysisProviderCandidate {
       callerSignal === undefined
         ? this.#lifetime.signal
         : AbortSignal.any([callerSignal, this.#lifetime.signal]);
-    if (signal.aborted) throw cancelledBy("ghidra:inspection", signal);
+    if (signal.aborted)
+      throw new AnalysisCancelledError("ghidra:inspection", {
+        cause: signal.reason,
+      });
     const work = Promise.resolve().then(() => operation(signal));
     this.#inspectionWork.add(work);
     try {
@@ -651,7 +640,10 @@ export class GhidraProvider implements AnalysisProviderCandidate {
     operation: string,
     scope?: ProviderInspectionScope,
   ): Promise<GhidraInstallationInspection> {
-    if (callerSignal?.aborted) throw cancelledBy(operation, callerSignal);
+    if (callerSignal?.aborted)
+      throw new AnalysisCancelledError(operation, {
+        cause: callerSignal.reason,
+      });
     if (scope?.active) {
       const observed = this.#observations.get(scope);
       if (observed?.lifetime === this.#lifetime.signal)
@@ -679,15 +671,22 @@ export class GhidraProvider implements AnalysisProviderCandidate {
       );
       const owned = attempt;
       this.#inspectionAttempt = owned;
-      const clearInspection = (): void => {
-        if (this.#inspectionAttempt === owned)
-          this.#inspectionAttempt = undefined;
-      };
-      void owned.promise.then(clearInspection, clearInspection);
+      void owned.promise.then(
+        () => {
+          if (this.#inspectionAttempt === owned)
+            this.#inspectionAttempt = undefined;
+        },
+        () => {
+          if (this.#inspectionAttempt === owned)
+            this.#inspectionAttempt = undefined;
+        },
+      );
     }
     const waited = await attempt.wait(callerSignal);
     if (waited.status === "cancelled")
-      throw cancelledBy(operation, carriedReason(waited.reason));
+      throw new AnalysisCancelledError(operation, {
+        cause: callerSignal?.reason,
+      });
     if (
       draining &&
       !callerSignal?.aborted &&
@@ -707,13 +706,12 @@ export class GhidraProvider implements AnalysisProviderCandidate {
       waited.value.value.status === "available" &&
       (callerSignal?.aborted || attempt.signal.aborted)
     )
-      throw cancelledBy(
-        operation,
-        carriedReason(
-          callerSignal?.aborted ? callerSignal.reason : attempt.signal.reason,
-        ),
-        { diagnostics: ghidraInstallationDiagnostics(waited.value.value) },
-      );
+      throw new AnalysisCancelledError(operation, {
+        cause: callerSignal?.aborted
+          ? callerSignal.reason
+          : attempt.signal.reason,
+        diagnostics: ghidraInstallationDiagnostics(waited.value.value),
+      });
     if (scope?.active && !callerSignal?.aborted && !attempt.signal.aborted)
       this.#observations.set(scope, {
         lifetime: this.#lifetime.signal,
@@ -757,6 +755,9 @@ const existingProjectUnsupported = (): ConfigurationError => {
     settings: [{ setting: "REA_GHIDRA_PROJECT_PATH", constraint }],
   });
 };
+
+const providerFailureText = (cause: unknown): string =>
+  cause instanceof Error ? cause.message : String(cause);
 
 const inspectWindowsP0TargetSupport = (
   target: BinaryTarget,

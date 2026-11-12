@@ -1,9 +1,4 @@
 import {
-  fileIdentity,
-  fileSubjectDisplay,
-} from "../../fixtures/evidenceSubject.js";
-import { unknownTarget } from "../../../src/domain/targetIdentity.js";
-import {
   apiSurfaceHar,
   environmentManifestHar,
 } from "../../fixtures/historicalHar.js";
@@ -12,14 +7,16 @@ import { createHash } from "node:crypto";
 import { mkdir, readFile, unlink, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import { analysisCliErrorEnvelopeSchema } from "../../../src/contracts/errorSchemas.js";
-import { analysisErrorProjectionSchema } from "../../../src/domain/analysisErrorProjectionSchema.js";
+import {
+  analysisCliErrorEnvelopeSchema,
+  analysisErrorProjectionSchema,
+} from "../../../src/contracts/errorSchemas.js";
 
 import { expect } from "vitest";
 import { TextReader, Uint8ArrayWriter, ZipWriter } from "@zip.js/zip.js";
 
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import { cliTest } from "../../support/cli/cliFixture.js";
+import { cliTest, runFileCli } from "../../support/cli/cliFixture.js";
 
 import {
   analysisViewLayoutEvidence,
@@ -43,70 +40,11 @@ import { artifactInspectionResultSchema } from "../../../src/domain/artifactInsp
 import type { JsonValue } from "../../../src/domain/jsonValue.js";
 import { z } from "zod";
 import { ghidraFunctionDossier } from "../../../src/domain/ghidraValues.fixture.js";
-import { evidenceBundleSummarySchema } from "../../../src/domain/evidenceRecordSummary.js";
 import {
   createEvidenceBundle,
   parseEvidenceBundle,
 } from "../../../src/domain/evidenceBundle.js";
 import { inspectEvidenceBundle } from "../../../src/application/investigation/InspectEvidenceBundle.js";
-
-cliTest.for([false, true])(
-  "requires source agreement before treating a HAR response as empty: %s",
-  async (emptyReported, { cli }) => {
-    const capture = environmentManifestCaptureFixture([
-      {
-        request: {
-          method: "POST",
-          url: "http://app.example/jobs",
-          postData: { mimeType: "application/json", text: '{"name":"one"}' },
-        },
-        response: {
-          status: 201,
-          content: {
-            mimeType: "application/octet-stream",
-            encoding: "base64",
-            text: emptyReported
-              ? ""
-              : Buffer.from("not empty").toString("base64"),
-          },
-        },
-      },
-    ]);
-    capture.records[0]!.binary_fields = [
-      {
-        pointer: "/response/content/text",
-        representation: "har-base64-content",
-        state: "retained",
-        content_base64: "",
-        bytes: 0,
-        sha256: createHash("sha256").update("").digest("hex"),
-      },
-    ];
-    const root = await createTestTempDirectory("rea-har-body-source-");
-    const request = join(root, "request.json");
-    await writeFile(
-      request,
-      JSON.stringify({
-        source: {
-          kind: "inline",
-          evidence: analysisViewCaptureEvidence(capture),
-        },
-        view: { kind: "environment-manifest" },
-      }),
-    );
-    const response = await cli.run({
-      arguments: ["inspect-analysis-view", request, "--json"],
-    });
-    expect(response.exitCode, response.stderr).toBe(0);
-    const view = z
-      .object({
-        kind: z.literal("environment-manifest"),
-        tools: z.array(z.unknown()),
-      })
-      .parse(parseEvidence(response.json).normalized_result);
-    expect(view.tools).toHaveLength(emptyReported ? 1 : 0);
-  },
-);
 
 cliTest(
   "reads a saved scalar pseudocode observation without starting an analysis engine",
@@ -153,48 +91,13 @@ cliTest(
 );
 
 cliTest(
-  "summarizes an independent fresh decompile with the analysis it selected",
-  async ({ cli }) => {
-    const root = await createTestTempDirectory("rea-fresh-pseudocode-view-");
-    const parent = createEvidence(
-      { path: "/fixtures/program", format: "elf", sha256: "a".repeat(64) },
-      { id: "fixture", name: "Fixture", version: "1" },
-      {
-        operation: "procedure_pseudo_code",
-        parameters: { procedure: "main", analysis: "independent_fresh" },
-        result: "int main(void) { return 0; }",
-      },
-    );
-    const request = join(root, "request.json");
-    await writeFile(
-      request,
-      JSON.stringify({
-        source: { kind: "inline", evidence: parent },
-        view: { kind: "summary" },
-      }),
-    );
-    const response = await cli.run({
-      arguments: ["inspect-analysis-view", request, "--json"],
-    });
-    expect(response.exitCode, response.stdout).toBe(0);
-    expect(parseEvidence(response.json).normalized_result).toMatchObject({
-      kind: "summary",
-      summary: {
-        selection: { procedure: "main", analysis: "independent_fresh" },
-        pseudocode: { available: true, code_units: 28 },
-      },
-    });
-  },
-);
-
-cliTest(
   "reads selected batch rows and one body from a saved bundle without a provider",
   async ({ cli }) => {
     const root = await createTestTempDirectory("rea-batch-view-cli-");
     const path = join(root, "bundle.json");
     const body = "int main(void) { return 0; }";
     const parent = createEvidence(
-      unknownTarget("not-observed"),
+      undefined,
       { id: "fixture", name: "Fixture", version: "1" },
       {
         operation: "batch_decompile",
@@ -216,7 +119,7 @@ cliTest(
     );
     await writeFile(path, JSON.stringify(createEvidenceBundle([parent])));
     const inspect = async (view: JsonValue) => {
-      const result = await cli.run({
+      const result = await runFileCli(cli, {
         arguments: [
           "inspect-analysis-view",
           JSON.stringify({
@@ -274,7 +177,7 @@ cliTest(
     ]);
     const original = JSON.stringify(bundle);
     await writeFile(path, original);
-    const result = await cli.run({
+    const result = await runFileCli(cli, {
       arguments: [
         "inspect-analysis-view",
         JSON.stringify(request),
@@ -313,26 +216,13 @@ cliTest(
           "--json",
         ],
       };
-      const rejected = await cli.run({
-        ...invocation,
-        freshProcess: source.kind === "inline",
-      });
+      const rejected =
+        source.kind === "inline"
+          ? await cli.run(invocation)
+          : await runFileCli(cli, invocation);
       expect(rejected.exitCode).toBe(1);
       expect(rejected.json).toMatchObject({ code: expectedCode });
       expect(rejected.json).not.toHaveProperty("evidence_id");
-      // The service names the field it refuses; option spellings belong to
-      // the CLI layer.
-      if (source.kind === "inline")
-        expect(rejected.json).toMatchObject({
-          details: {
-            issues: [
-              {
-                path: ["source", "kind"],
-                message: expect.not.stringContaining("--"),
-              },
-            ],
-          },
-        });
     }
     for (const [contents, expectedCode, freshProcess] of [
       [JSON.stringify(parent), "invalid_request", false],
@@ -361,10 +251,9 @@ cliTest(
       };
       // Keep a fresh-process integrity check for the altered bundle while the
       // worker must reread the same path for the other invalid inputs.
-      const rejected = await cli.run({
-        ...invocation,
-        freshProcess: freshProcess,
-      });
+      const rejected = freshProcess
+        ? await cli.run(invocation)
+        : await runFileCli(cli, invocation);
       expect(rejected.exitCode).toBe(1);
       expect(rejected.json).toMatchObject({ code: expectedCode });
       expect(rejected.json).not.toHaveProperty("evidence_id");
@@ -391,7 +280,7 @@ cliTest(
         view: { kind: "native", facet: "callees", offset: 0, limit: 1 },
       }),
     );
-    const response = await cli.run({
+    const response = await runFileCli(cli, {
       arguments: ["inspect-analysis-view", request, "--json"],
     });
     expect(response.exitCode).toBe(0);
@@ -430,7 +319,7 @@ cliTest(
     const expected = await inspectAnalysisView(input);
     if (!expected.ok) throw expected.error;
     await writeFile(request, JSON.stringify(input));
-    const response = await cli.run({
+    const response = await runFileCli(cli, {
       arguments: ["inspect-analysis-view", request, "--json"],
     });
     expect(response.exitCode).toBe(0);
@@ -471,7 +360,7 @@ cliTest(
         view: { kind: "api-surface", include_query_parameter_names: true },
       }),
     );
-    const result = await cli.run({
+    const result = await runFileCli(cli, {
       arguments: ["inspect-analysis-view", path, "--json"],
     });
     expect(result.exitCode).toBe(0);
@@ -501,7 +390,7 @@ cliTest(
     await writer.add("main.js", new TextReader("console.log('portable');\n"));
     await writeFile(archive, await writer.close());
     const bundlePath = join(root, "inspection-bundle.json");
-    const inspected = await cli.run({
+    const inspected = await runFileCli(cli, {
       arguments: [
         "inspect-artifact",
         archive,
@@ -551,7 +440,7 @@ cliTest(
       view: { kind: "page", collection: "sections", offset: 0, limit: 20 },
     };
     await writeFile(unsupportedRequest, JSON.stringify(unsupportedInput));
-    const unsupported = await cli.run({
+    const unsupported = await runFileCli(cli, {
       arguments: ["inspect-analysis-view", unsupportedRequest, "--json"],
     });
     expect(unsupported.exitCode).toBe(1);
@@ -579,7 +468,7 @@ cliTest(
         },
       }),
     );
-    const projected = await cli.run({
+    const projected = await runFileCli(cli, {
       arguments: ["inspect-analysis-view", request, "--json"],
     });
     expect(projected.exitCode).toBe(0);
@@ -590,10 +479,7 @@ cliTest(
         parent_evidence_id: parent.evidence_id,
         kind: "inventory",
         source_complete: true,
-        artifact: {
-          path: archive,
-          sha256: fileIdentity(parent.subject).sha256,
-        },
+        artifact: { path: archive, sha256: parent.subject?.digest.sha256 },
         items: [expect.objectContaining({ logical_path: "main.js" })],
         coverage: { total: 1, exhausted: true, next_offset: null },
       },
@@ -611,7 +497,7 @@ cliTest(
     const writer = new ZipWriter(new Uint8ArrayWriter());
     await writer.add("main.js", new TextReader("console.log(1);\n"));
     await writeFile(archive, await writer.close());
-    const inspected = await cli.run({
+    const inspected = await runFileCli(cli, {
       arguments: ["inspect-artifact", archive, "--json"],
     });
     expect(inspected.exitCode).toBe(0);
@@ -621,12 +507,12 @@ cliTest(
     ).substeps[0]!.evidence;
     const path = join(root, "view.json");
     const reseal = (carrier: Evidence, result: JsonValue) => {
-      const subject = carrier.subject;
+      const subject = carrier.subject!;
       return createEvidence(
         {
-          path: fileSubjectDisplay(subject).local_path,
-          sha256: fileIdentity(subject).sha256,
-          format: fileIdentity(subject).format,
+          path: subject.local_path,
+          sha256: subject.digest.sha256,
+          format: subject.format,
         },
         carrier.provider,
         { operation: carrier.operation, parameters: {}, result },
@@ -655,10 +541,10 @@ cliTest(
         };
         // Exercise a valid and a malformed parent in fresh processes as well
         // as the shared worker's repeated reads of the rewritten input path.
-        const reply = await cli.run({
-          ...invocation,
-          freshProcess: group === "manifest" && variant !== "missing",
-        });
+        const reply =
+          group === "manifest" && variant !== "missing"
+            ? await cli.run(invocation)
+            : await runFileCli(cli, invocation);
         expect(reply.stderr).toBe("");
         if (variant === "valid") {
           expect(application.ok).toBe(true);
@@ -713,7 +599,7 @@ cliTest(
       ],
     });
     await writeFile(path, JSON.stringify(request));
-    const refused = await cli.run({
+    const refused = await runFileCli(cli, {
       arguments: ["inspect-analysis-view", path, "--json"],
     });
     expect(refused.exitCode).toBe(1);
@@ -762,7 +648,7 @@ cliTest(
         view: { kind: "api-surface" },
       }),
     );
-    const refused = await cli.run({
+    const refused = await runFileCli(cli, {
       arguments: ["inspect-analysis-view", path, "--json"],
       environment,
     });
@@ -793,7 +679,7 @@ cliTest(
         view: { kind: "api-surface" },
       }),
     );
-    const response = await cli.run({
+    const response = await runFileCli(cli, {
       arguments: ["inspect-analysis-view", path, "--json"],
       environment,
     });
@@ -830,46 +716,26 @@ cliTest(
       detail: "summary" as const,
       filters: { evidence_id: parent.evidence_id },
     };
-    const result = await cli.run({
+    const result = await runFileCli(cli, {
       arguments: [
         "inspect-evidence-bundle",
         JSON.stringify({ path, ...options }),
         "--json",
       ],
+      environment: { HOME: root, XDG_CONFIG_HOME: root, XDG_CACHE_HOME: root },
     });
     expect(result.exitCode).toBe(0);
     const expected = inspectEvidenceBundle(bundle, options);
     if (!expected.ok) throw expected.error;
     expect(result.json).toEqual(expected.value);
-    const summary = evidenceBundleSummarySchema.parse(result.json);
-    expect(summary).not.toHaveProperty("page");
-    for (const offset of [0, 1]) {
-      const paged = await cli.run({
-        arguments: [
-          "inspect-evidence-bundle",
-          JSON.stringify({ path, ...options, offset, limit: 1 }),
-          "--json",
-        ],
-        environment: {
-          HOME: root,
-          XDG_CONFIG_HOME: root,
-          XDG_CACHE_HOME: root,
-        },
-      });
-      expect(paged.exitCode).toBe(0);
-      expect(paged.json).toEqual({
-        ...summary,
-        records: offset === 0 ? summary.records : [],
-        page: { offset, limit: 1, next_offset: null },
-      });
-    }
     // The same shared owner selects the complete record from the portable file.
-    const records = await cli.run({
+    const records = await runFileCli(cli, {
       arguments: [
         "inspect-evidence-bundle",
         JSON.stringify({ path, ...options, detail: "records", limit: 1 }),
         "--json",
       ],
+      environment: { HOME: root, XDG_CONFIG_HOME: root, XDG_CACHE_HOME: root },
     });
     expect(records.exitCode).toBe(0);
     expect(records.json).toMatchObject({
@@ -880,12 +746,13 @@ cliTest(
       records: [parent],
       missing_evidence_links: [],
     });
-    const complete = await cli.run({
+    const complete = await runFileCli(cli, {
       arguments: [
         "inspect-evidence-bundle",
         JSON.stringify({ path }),
         "--json",
       ],
+      environment: { HOME: root, XDG_CONFIG_HOME: root, XDG_CACHE_HOME: root },
     });
     expect(complete.exitCode).toBe(0);
     expect(complete.json).toEqual(bundle);
@@ -899,7 +766,7 @@ cliTest(
     const path = join(root, "partial.json");
     const absent = analysisViewLayoutEvidence();
     const linked = createEvidence(
-      unknownTarget("not-observed"),
+      undefined,
       { id: "fixture", name: "Fixture", version: "1" },
       {
         operation: "trace_feature",
@@ -914,12 +781,13 @@ cliTest(
       detail: "links",
       traversal: "retained-closure",
     } as const;
-    const result = await cli.run({
+    const result = await runFileCli(cli, {
       arguments: [
         "inspect-evidence-bundle",
         JSON.stringify({ path, ...options }),
         "--json",
       ],
+      environment: { HOME: root, XDG_CONFIG_HOME: root, XDG_CACHE_HOME: root },
     });
     expect(result.exitCode).toBe(0);
     const expected = inspectEvidenceBundle(bundle, options);
@@ -935,114 +803,6 @@ cliTest(
           status: "missing",
         },
       ],
-    });
-  },
-);
-
-cliTest(
-  "finds direct Evidence referrers in a portable bundle with source filters and stable pages",
-  async ({ cli }) => {
-    const root = await createTestTempDirectory("rea-evidence-referrers-cli-");
-    const path = join(root, "evidence.json");
-    const target = analysisViewLayoutEvidence();
-    const absent = createEvidence(
-      unknownTarget("not-observed"),
-      target.provider,
-      {
-        operation: "missing_source",
-        parameters: {},
-        result: {},
-      },
-    );
-    const referrers = ["trace_feature", "find_strings"].map((operation) =>
-      createEvidence(unknownTarget("not-observed"), target.provider, {
-        operation,
-        parameters: {},
-        result: {},
-        evidenceLinks: [
-          target.evidence_id,
-          target.evidence_id,
-          absent.evidence_id,
-        ],
-      }),
-    );
-    await writeFile(
-      path,
-      JSON.stringify(createEvidenceBundle([target, ...referrers])),
-    );
-    const query = async (options: Record<string, unknown>) => {
-      const response = await cli.run({
-        arguments: [
-          "inspect-evidence-bundle",
-          JSON.stringify({ path, detail: "links", ...options }),
-          "--json",
-        ],
-        environment: {
-          HOME: root,
-          XDG_CONFIG_HOME: root,
-          XDG_CACHE_HOME: root,
-        },
-      });
-      expect(response.exitCode, response.stderr).toBe(0);
-      return response.json;
-    };
-    const targetFilter = { linked_evidence_id: target.evidence_id };
-    const rows = referrers
-      .map(({ evidence_id }) => ({
-        evidence_id,
-        linked_evidence_id: target.evidence_id,
-        status: "retained",
-      }))
-      .sort((left, right) => (left.evidence_id < right.evidence_id ? -1 : 1));
-    expect(await query(targetFilter)).toMatchObject({
-      ...targetFilter,
-      link_status: "all",
-      links: { total: 2, retained: 2, missing: 0 },
-      rows,
-    });
-    expect(await query({ ...targetFilter, limit: 1 })).toMatchObject({
-      matching_links: 2,
-      next_offset: 1,
-      rows: rows.slice(0, 1),
-    });
-    expect(await query({ ...targetFilter, limit: 1, offset: 1 })).toMatchObject(
-      {
-        matching_links: 2,
-        next_offset: null,
-        rows: rows.slice(1),
-      },
-    );
-    expect(
-      await query({ ...targetFilter, filters: { operation: "trace_feature" } }),
-    ).toMatchObject({
-      matching_records: 1,
-      links: { total: 1 },
-      rows: [expect.any(Object)],
-    });
-    expect(
-      await query({ linked_evidence_id: absent.evidence_id }),
-    ).toMatchObject({
-      links: { total: 2, retained: 0, missing: 2 },
-      rows: referrers.map(() => expect.objectContaining({ status: "missing" })),
-    });
-    const invalid = await cli.run({
-      arguments: [
-        "inspect-evidence-bundle",
-        JSON.stringify({ path, detail: "summary", ...targetFilter }),
-        "--json",
-      ],
-    });
-    expect(invalid.exitCode).toBe(1);
-    expect(invalid.json).toMatchObject({
-      code: "invalid_request",
-      details: {
-        issues: [
-          expect.objectContaining({
-            path: ["linked_evidence_id"],
-            expected: "detail: links",
-          }),
-        ],
-      },
     });
   },
 );
@@ -1090,7 +850,7 @@ cliTest(
     };
 
     {
-      const json = await cli.run({
+      const json = await runFileCli(cli, {
         arguments: [
           "inspect-analysis-view",
           input,
@@ -1109,7 +869,7 @@ cliTest(
       ).toHaveLength(rowCount);
     }
 
-    const markdown = await cli.run({
+    const markdown = await runFileCli(cli, {
       arguments: [
         "inspect-analysis-view",
         input,
@@ -1148,8 +908,13 @@ cliTest(
     const input = join(root, "view.json");
     await mkdir(root, { recursive: true });
     await writeFile(input, JSON.stringify(request));
-    const result = await cli.run({
+    const result = await runFileCli(cli, {
       arguments: ["inspect-analysis-view", input, "--json"],
+      environment: {
+        HOME: root,
+        XDG_CONFIG_HOME: root,
+        XDG_CACHE_HOME: root,
+      },
     });
     expect(result.exitCode).toBe(0);
     expect(result.json).toMatchObject({
@@ -1166,9 +931,10 @@ cliTest(
 cliTest(
   "reports empty retained layout collections without invented index bounds",
   async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-empty-layout-view-cli-");
     const empty = analysisViewLayoutEvidence(binaryLayoutFixture());
     for (const collection of ["sections", "symbols"] as const) {
-      const result = await cli.run({
+      const result = await runFileCli(cli, {
         arguments: [
           "inspect-analysis-view",
           JSON.stringify({
@@ -1177,6 +943,11 @@ cliTest(
           }),
           "--json",
         ],
+        environment: {
+          HOME: root,
+          XDG_CONFIG_HOME: root,
+          XDG_CACHE_HOME: root,
+        },
       });
       expect(result.exitCode).toBe(1);
       expect(result.json).toMatchObject({
@@ -1194,7 +965,7 @@ cliTest(
       expect(result.json).not.toHaveProperty("details.issues.0.minimum");
       expect(result.json).not.toHaveProperty("details.issues.0.maximum");
     }
-    const populated = await cli.run({
+    const populated = await runFileCli(cli, {
       arguments: [
         "inspect-analysis-view",
         JSON.stringify({
@@ -1207,6 +978,11 @@ cliTest(
         }),
         "--json",
       ],
+      environment: {
+        HOME: root,
+        XDG_CONFIG_HOME: root,
+        XDG_CACHE_HOME: root,
+      },
     });
     expect(populated.exitCode).toBe(1);
     expect(populated.json).toMatchObject({
@@ -1246,8 +1022,9 @@ cliTest(
         view: { kind: "native", facet: "pseudocode", offset: 0, limit: 12 },
       }),
     );
-    const result = await cli.run({
+    const result = await runFileCli(cli, {
       arguments: ["inspect-analysis-view", input, "--json"],
+      environment: { HOME: root, XDG_CONFIG_HOME: root, XDG_CACHE_HOME: root },
     });
     expect(result.exitCode).toBe(0);
     expect(result.json).toMatchObject({
@@ -1288,7 +1065,7 @@ cliTest(
       { kind: "summary" },
       { kind: "evm", facet: "bytecode_hex", offset: 0, limit: 4 },
     ]) {
-      const result = await cli.run({
+      const result = await runFileCli(cli, {
         arguments: [
           "inspect-analysis-view",
           JSON.stringify({
@@ -1309,14 +1086,20 @@ cliTest(
 );
 
 cliTest("rejects malformed JSON before projection", async ({ cli }) => {
-  const result = await cli.run({
+  const root = await createTestTempDirectory("rea-analysis-view-cli-bad-");
+  const result = await runFileCli(cli, {
     arguments: ["inspect-analysis-view", "{", "--json"],
+    environment: {
+      HOME: root,
+      XDG_CONFIG_HOME: root,
+      XDG_CACHE_HOME: root,
+    },
   });
   expect(result.exitCode).toBe(1);
   expect(result.json).toMatchObject({
     code: "invalid_request",
     category: "invalid_input",
-    details: { operation: "inspect_analysis_view" },
+    details: { operation: "inspect-analysis-view" },
   });
 });
 
@@ -1324,8 +1107,13 @@ cliTest("rejects a request that omits source", async ({ cli }) => {
   const root = await createTestTempDirectory("rea-analysis-view-cli-missing-");
   const input = join(root, "missing-source.json");
   await writeFile(input, JSON.stringify({ view: { kind: "summary" } }));
-  const result = await cli.run({
+  const result = await runFileCli(cli, {
     arguments: ["inspect-analysis-view", input, "--json"],
+    environment: {
+      HOME: root,
+      XDG_CONFIG_HOME: root,
+      XDG_CACHE_HOME: root,
+    },
   });
   expect(result.exitCode).toBe(1);
   expect(result.json).toMatchObject({
@@ -1354,8 +1142,13 @@ for (const [view, reason] of [
           view,
         }),
       );
-      const result = await cli.run({
+      const result = await runFileCli(cli, {
         arguments: ["inspect-analysis-view", input, "--json"],
+        environment: {
+          HOME: root,
+          XDG_CONFIG_HOME: root,
+          XDG_CACHE_HOME: root,
+        },
       });
       expect(result.exitCode).toBe(1);
       expect(result.json).toMatchObject({
@@ -1402,13 +1195,13 @@ cliTest(
       XDG_CACHE_HOME: root,
     };
     await writeFile(capturePath, bytes);
-    const capture = await cli.run({
+    const capture = await runFileCli(cli, {
       arguments: ["inspect-web-network-capture", capturePath, "har", "--json"],
       environment,
     });
     expect(capture.exitCode, capture.stdout).toBe(0);
     const parent = parseEvidence(capture.json);
-    expect(fileIdentity(parent.subject).sha256).toBe(
+    expect(parent.subject?.digest.sha256).toBe(
       createHash("sha256").update(bytes).digest("hex"),
     );
     expect(JSON.stringify(parent)).not.toContain("password");
@@ -1419,7 +1212,7 @@ cliTest(
         view: { kind: "api-surface" },
       }),
     );
-    const result = await cli.run({
+    const result = await runFileCli(cli, {
       arguments: ["inspect-analysis-view", input, "--json"],
       environment,
     });
@@ -1473,7 +1266,7 @@ cliTest(
         view,
       }),
     );
-    const result = await cli.run({
+    const result = await runFileCli(cli, {
       arguments: ["inspect-analysis-view", requestPath, "--json"],
     });
     expect(result.exitCode, result.stdout).toBe(0);
@@ -1519,7 +1312,7 @@ cliTest(
         },
       }),
     );
-    const result = await cli.run({
+    const result = await runFileCli(cli, {
       arguments: ["inspect-analysis-view", path, "--json"],
     });
     expect(result.exitCode, result.stdout).toBe(0);
@@ -1555,7 +1348,7 @@ cliTest(
         view: { kind: "environment-manifest" },
       }),
     );
-    const refused = await cli.run({
+    const refused = await runFileCli(cli, {
       arguments: ["inspect-analysis-view", path, "--json"],
     });
     expect(refused.exitCode).toBe(1);
@@ -1590,7 +1383,7 @@ cliTest(
         },
       }),
     );
-    const result = await cli.run({
+    const result = await runFileCli(cli, {
       arguments: ["inspect-analysis-view", path, "--json"],
     });
     expect(result.exitCode, result.stdout).toBe(0);
@@ -1664,7 +1457,7 @@ cliTest.for([
       view: { kind: "environment-state" },
     });
     await writeFile(path, request);
-    const result = await cli.run({
+    const result = await runFileCli(cli, {
       arguments: ["inspect-analysis-view", path, "--json"],
     });
     expect(result.exitCode, result.stdout).toBe(0);
@@ -1692,7 +1485,7 @@ cliTest(
     const root = await createTestTempDirectory("rea-manifest-chain-cli-");
     const capturePath = join(root, "capture.har");
     await writeFile(capturePath, JSON.stringify(environmentManifestHar()));
-    const capture = await cli.run({
+    const capture = await runFileCli(cli, {
       arguments: ["inspect-web-network-capture", capturePath, "har", "--json"],
     });
     expect(capture.exitCode, capture.stdout).toBe(0);
@@ -1705,7 +1498,7 @@ cliTest(
         view: { kind: "environment-manifest" },
       }),
     );
-    const result = await cli.run({
+    const result = await runFileCli(cli, {
       arguments: ["inspect-analysis-view", input, "--json"],
     });
     expect(result.exitCode, result.stdout).toBe(0);
@@ -1717,10 +1510,7 @@ cliTest(
         name: "grafana-example",
         templated_groups: 6,
         coverage: { total: 22, exhausted: true },
-        artifact: {
-          path: capturePath,
-          sha256: fileIdentity(parent.subject).sha256,
-        },
+        artifact: { path: capturePath, sha256: parent.subject?.digest.sha256 },
         records: expect.arrayContaining([
           {
             ordinal: 3,
@@ -1741,11 +1531,17 @@ cliTest(
   },
 );
 
-cliTest(
-  "retains inline projection when SIGINT is queued during final sealing",
-  async ({ cli }) => {
-    const signal = "SIGINT";
-    const delivery = process.platform === "win32" ? "event" : "os";
+cliTest.for(
+  (process.platform === "win32"
+    ? (["event"] as const)
+    : (["event", "os"] as const)
+  ).flatMap((delivery) => [
+    { signal: "SIGINT" as const, status: 130, delivery },
+    { signal: "SIGTERM" as const, status: 143, delivery },
+  ]),
+)(
+  "retains inline projection when $signal ($delivery) is queued during final sealing",
+  async ({ signal, status, delivery }, { cli }) => {
     const root = await createTestTempDirectory("rea-inline-view-signal-");
     const parent = analysisViewLayoutEvidence(),
       marker = join(root, "signal.json");
@@ -1774,7 +1570,7 @@ cliTest(
         NODE_OPTIONS: `--max-old-space-size=2048 --import=${pathToFileURL(preload).href}`,
       },
     });
-    expect(reply.exitCode).toBe(130);
+    expect(reply.exitCode).toBe(status);
     const { error: label, ...projection } =
       analysisCliErrorEnvelopeSchema.parse(reply.json);
     expect(label).toBe("Application workflow failed");

@@ -1,7 +1,6 @@
 import { ProcessOwnershipInspectionCancelled } from "./ProcessInspectionCancellation.js";
 import { afterEach, expect, it, vi } from "vitest";
 import { createDeferred } from "../../tests/fixtures/binarySession.js";
-import { awaitAcknowledgement } from "../../tests/fixtures/lifecycleAcknowledgement.js";
 import { ProviderCleanupError } from "../domain/providerCleanupError.js";
 import { DarwinProcessOwnershipInspectionError } from "./DarwinProcessRunTokenReader.js";
 import {
@@ -13,7 +12,6 @@ import {
   prepareProcessOwnershipInspection,
   systemProcessOwnershipHost,
 } from "./ProcessOwnershipObservation.js";
-import { releaseOwnedCleanup } from "../../tests/support/cleanupRelease.js";
 
 const platform = Object.getOwnPropertyDescriptor(
   systemProcessOwnershipHost,
@@ -53,12 +51,15 @@ it("gives bounded macOS preparation the caller signal and no command deadline", 
   expect(prepare).toHaveBeenCalledOnce();
 });
 
-it("leaves Windows preparation inside the command deadline", async () => {
-  hostPlatform("win32");
-  const prepare = vi.spyOn(systemProcessOwnershipHost, "prepare");
-  await prepareOwnedCommand();
-  expect(prepare).not.toHaveBeenCalled();
-});
+it.each(["linux", "win32"] as const)(
+  "leaves %s preparation inside the command deadline",
+  async (value) => {
+    hostPlatform(value);
+    const prepare = vi.spyOn(systemProcessOwnershipHost, "prepare");
+    await prepareOwnedCommand();
+    expect(prepare).not.toHaveBeenCalled();
+  },
+);
 
 it("keeps an observed compiler failure primary when cancellation is also observed", async () => {
   hostPlatform("darwin");
@@ -74,27 +75,6 @@ it("keeps an observed compiler failure primary when cancellation is also observe
   );
   await expect(prepareOwnedCommand(controller.signal)).rejects.toBe(failure);
 });
-
-const cancelledPreparation = (
-  observed: unknown,
-  reason: unknown,
-): ProcessOwnershipInspectionCancelled => {
-  if (
-    !(observed instanceof OwnedCommandFailure) ||
-    !(
-      observed.preparationFailure instanceof ProcessOwnershipInspectionCancelled
-    )
-  )
-    throw new Error("Expected cancelled ownership preparation", {
-      cause: observed,
-    });
-  expect(observed.reason).toBe("cancelled");
-  expect(observed.snapshot).toBeNull();
-  expect(observed.cancellation?.reason).toBe(reason);
-  expect(observed.preparationFailure.reason).toBe(reason);
-  expect(observed.preparationFailure.cause).toBe(reason);
-  return observed.preparationFailure;
-};
 
 it.each(["before", "during"] as const)(
   "does not reinterpret a typed opaque caller reason as a helper failure: %s",
@@ -113,11 +93,29 @@ it.each(["before", "during"] as const)(
         throw emitted;
       });
     if (phase === "before") controller.abort(reason);
-    const observed = await prepareOwnedCommand(controller.signal).catch(
-      (cause: unknown) => cause,
+    let observed: unknown;
+    try {
+      await prepareOwnedCommand(controller.signal);
+    } catch (error) {
+      observed = error;
+    }
+    expect(observed).toBeInstanceOf(OwnedCommandFailure);
+    if (!(observed instanceof OwnedCommandFailure)) throw observed;
+    expect(observed.reason).toBe("cancelled");
+    expect(observed.cancellation?.reason).toBe(reason);
+    expect(observed.preparationFailure).toBeInstanceOf(
+      ProcessOwnershipInspectionCancelled,
     );
-    const failure = cancelledPreparation(observed, reason);
-    if (phase === "during") expect(failure).toBe(emitted);
+    if (
+      !(
+        observed.preparationFailure instanceof
+        ProcessOwnershipInspectionCancelled
+      )
+    )
+      throw new Error("Expected explicit preparation cancellation");
+    expect(observed.preparationFailure.reason).toBe(reason);
+    expect(observed.preparationFailure.cause).toBe(reason);
+    if (phase === "during") expect(observed.preparationFailure).toBe(emitted);
     expect(prepare).toHaveBeenCalledTimes(phase === "before" ? 0 : 1);
   },
 );
@@ -133,7 +131,7 @@ it("preserves exact cancelled preparation cleanup capabilities", async () => {
   );
   const owner = {
     close: vi.fn(async () => {
-      releaseOwnedCleanup(cleanup);
+      cleanup.resolveCleanup();
     }),
   };
   const failure = new DarwinProcessOwnershipInspectionError(
@@ -146,21 +144,22 @@ it("preserves exact cancelled preparation cleanup capabilities", async () => {
       throw failure;
     },
   );
-  const observed = await prepareOwnedCommand(controller.signal).catch(
-    (cause: unknown) => cause,
-  );
+  let observed: unknown;
+  try {
+    await prepareOwnedCommand(controller.signal);
+  } catch (error) {
+    observed = error;
+  }
+  if (!(observed instanceof OwnedCommandFailure)) throw observed;
+  expect(observed.cancellation?.reason).toBe(reason);
+  expect(observed.preparationFailure).toBe(failure);
   if (
-    !(observed instanceof OwnedCommandFailure) ||
     !(
       observed.preparationFailure instanceof
       DarwinProcessOwnershipInspectionError
     )
   )
-    throw new Error("Expected retained Darwin preparation failure", {
-      cause: observed,
-    });
-  expect(observed.cancellation?.reason).toBe(reason);
-  expect(observed.preparationFailure).toBe(failure);
+    throw new Error("Expected retained Darwin preparation failure");
   expect(observed.preparationFailure.cleanupOwner).toBe(owner);
   expect(observed.preparationFailure.cleanupFailure).toBe(cleanup);
   await observed.preparationFailure.cleanupOwner!.close();
@@ -263,12 +262,6 @@ it("cancels no-deadline preparation with the caller's exact opaque reason", asyn
       launcher: async (input) => {
         expect(input.signal).toBe(controller.signal);
         started.resolve();
-        if (input.signal?.aborted) {
-          emitted = new ProcessOwnershipInspectionCancelled(
-            input.signal.reason,
-          );
-          throw emitted;
-        }
         await new Promise<void>((_resolve, reject) =>
           input.signal?.addEventListener(
             "abort",
@@ -288,16 +281,18 @@ it("cancels no-deadline preparation with the caller's exact opaque reason", asyn
     },
   );
   const observed = pending.catch((cause: unknown) => cause);
-  try {
-    await awaitAcknowledgement(
-      started.promise,
-      observed,
-      "command preparation",
-    );
-    controller.abort(reason);
-    expect(cancelledPreparation(await observed, reason)).toBe(emitted);
-  } finally {
-    controller.abort(reason);
-    await observed;
-  }
+  const expected = expect(observed).resolves.toMatchObject({
+    reason: "cancelled",
+    cancellation: { reason },
+    preparationFailure: expect.any(ProcessOwnershipInspectionCancelled),
+    snapshot: null,
+  });
+  await started.promise;
+  controller.abort(reason);
+  await expected;
+  const failure = await observed;
+  if (!(failure instanceof OwnedCommandFailure)) throw failure;
+  expect(failure.preparationFailure).toBe(emitted);
+  expect(emitted?.reason).toBe(reason);
+  expect(emitted?.cause).toBe(reason);
 });

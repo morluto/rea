@@ -5,8 +5,6 @@ import { expect, it, vi } from "vitest";
 import { TestReverseEngineeringService as ReverseEngineeringService } from "./reverseEngineeringService.js";
 import {
   createArtifact,
-  ownedFailure,
-  ownedOutput,
   providerSnapshot,
 } from "./reverseEngineeringCompositionFixtures.js";
 import { objdumpCommand } from "../../src/objdump/ObjdumpCommand.js";
@@ -31,9 +29,9 @@ const registerSharedReverseEngineeringEdgeCasesPart1 = (): void => {
     const { directory, path } = await createArtifact();
     const calls: string[][] = [];
     const service = new ReverseEngineeringService({
-      runOwned: async (spawn) => {
-        calls.push([...spawn.arguments]);
-        return ownedOutput("DWARF output");
+      run: async (_command, args) => {
+        calls.push([...args]);
+        return { stdout: "DWARF output", stderr: "" };
       },
     });
 
@@ -54,7 +52,7 @@ const registerSharedReverseEngineeringEdgeCasesPart1 = (): void => {
   it("marks opted-in external DWARF debug files as unbound Evidence sources", async () => {
     const { directory, path } = await createArtifact();
     const service = new ReverseEngineeringService({
-      runOwned: async () => ownedOutput("DWARF output"),
+      run: async () => ({ stdout: "DWARF output", stderr: "" }),
     });
 
     try {
@@ -76,9 +74,9 @@ const registerSharedReverseEngineeringEdgeCasesPart1 = (): void => {
   it("rejects malformed objdump requests before touching the provider", async () => {
     let invoked = false;
     const service = new ReverseEngineeringService({
-      runOwned: async () => {
+      run: async () => {
         invoked = true;
-        return ownedOutput();
+        return { stdout: "", stderr: "" };
       },
     });
 
@@ -172,12 +170,11 @@ const registerSharedReverseEngineeringEdgeCasesPart2 = (): void => {
           cleanupIncomplete: true,
           cleanup: { reason: "still running", resources: ["run-id", "pid:42"] },
           partialObservation: {
-            normalized_result: {
+            raw_result: {
               stdout: "captured owned output",
               output_truncated: true,
               completion_status: "unknown",
             },
-            raw_result: null,
           },
         },
       });
@@ -300,19 +297,19 @@ const registerSharedReverseEngineeringEdgeCasesPart3 = (): void => {
   });
 
   it.each([
-    ["timeout", "AnalysisTimeoutError"],
-    ["cancelled", "AnalysisCancelledError"],
+    ["ETIMEDOUT", "AnalysisTimeoutError"],
+    ["EACCES", "AnalysisCapabilityUnavailableError"],
+    ["EPERM", "AnalysisCapabilityUnavailableError"],
+    ["ABORT_ERR", "AnalysisCancelledError"],
     ["unknown", "AnalysisCapabilityUnavailableError"],
-  ] as const)(
+  ])(
     "maps provider failure %s to its tagged analysis error",
     async (code, tag) => {
       const { directory, path } = await createArtifact();
       const service = new ReverseEngineeringService({
-        runOwned: async () => {
+        run: async () => {
           if (code === "unknown") throw new Error("provider failure");
-          throw ownedFailure(code, null, {
-            cause: new Error("provider failure"),
-          });
+          throw Object.assign(new Error("provider failure"), { code });
         },
       });
 
@@ -326,10 +323,20 @@ const registerSharedReverseEngineeringEdgeCasesPart3 = (): void => {
           error: {
             _tag: tag,
             operation: "inspect_with_objdump",
-            ...(code === "timeout" ? { timeoutMs: 120_000 } : {}),
+            cause: { message: "provider failure" },
+            ...(code === "ETIMEDOUT" ? { timeoutMs: 120_000 } : {}),
+            ...(code === "EACCES" || code === "EPERM"
+              ? {
+                  providerId: "objdump.command",
+                  diagnostics: {
+                    boundary: "provider-launch",
+                    command: "objdump",
+                    system_code: code,
+                  },
+                }
+              : {}),
             ...(code === "unknown"
               ? {
-                  cause: { message: "provider failure" },
                   providerId: "objdump.command",
                   reason: "Unable to run configured command (unknown error)",
                 }
@@ -347,15 +354,15 @@ const registerSharedReverseEngineeringEdgeCasesPart4 = (): void => {
   it("records a changed artifact and unknown post-run digest separately", async () => {
     const { directory, path } = await createArtifact();
     const changed = new ReverseEngineeringService({
-      runOwned: async () => {
+      run: async () => {
         await writeFile(path, "changed during provider execution");
-        return ownedOutput("observed");
+        return { stdout: "observed", stderr: "" };
       },
     });
     const removed = new ReverseEngineeringService({
-      runOwned: async () => {
+      run: async () => {
         await rm(path);
-        return ownedOutput("observed");
+        return { stdout: "observed", stderr: "" };
       },
     });
 
@@ -367,8 +374,7 @@ const registerSharedReverseEngineeringEdgeCasesPart4 = (): void => {
       expect(changedResult).toMatchObject({
         ok: true,
         value: {
-          normalized_result: { artifact_changed: true },
-          raw_result: null,
+          raw_result: { artifact_changed: true },
           limitations: expect.arrayContaining([
             expect.stringContaining("may have changed"),
           ]),
@@ -383,11 +389,7 @@ const registerSharedReverseEngineeringEdgeCasesPart4 = (): void => {
       expect(removedResult).toMatchObject({
         ok: true,
         value: {
-          normalized_result: {
-            artifact_sha256_after: null,
-            artifact_changed: null,
-          },
-          raw_result: null,
+          raw_result: { artifact_sha256_after: null, artifact_changed: null },
           limitations: expect.arrayContaining([
             expect.stringContaining("post-run artifact digest"),
           ]),
@@ -397,10 +399,54 @@ const registerSharedReverseEngineeringEdgeCasesPart4 = (): void => {
       await rm(directory, { recursive: true, force: true });
     }
   });
+
+  it.each(["EACCES", "EPERM"] as const)(
+    "retains raw failure output on a permission-denied provider launch (%s)",
+    async (code) => {
+      const { directory, path } = await createArtifact();
+      const service = new ReverseEngineeringService({
+        run: async () => {
+          throw Object.assign(new Error("provider permission denied"), {
+            stdout: "partial provider output",
+            stderr: "permission diagnostic",
+            code,
+            signal: null,
+            killed: false,
+          });
+        },
+      });
+
+      try {
+        const result = await service.inspectWithObjdump({
+          path,
+          operation: "file_headers",
+        });
+        expect(result).toMatchObject({
+          ok: false,
+          error: {
+            _tag: "AnalysisCapabilityUnavailableError",
+            providerId: "objdump.command",
+            diagnostics: {
+              boundary: "provider-launch",
+              command: "objdump",
+              system_code: code,
+            },
+            cause: {
+              code,
+              stdout: "partial provider output",
+              stderr: "permission diagnostic",
+            },
+          },
+        });
+      } finally {
+        await rm(directory, { recursive: true, force: true });
+      }
+    },
+  );
 };
 
 const registerSharedReverseEngineeringEdgeCasesPart5 = (): void => {
-  it("cancels after captured output when the provider exit status is unknown", async () => {
+  it("cancels after captured output when a provider reports a non-numeric status", async () => {
     const { directory, path } = await createArtifact();
     const controller = new AbortController();
     let digests = 0;
@@ -410,11 +456,14 @@ const registerSharedReverseEngineeringEdgeCasesPart5 = (): void => {
         if (digests === 2) controller.abort();
         return digests === 1 ? "a".repeat(64) : "b".repeat(64);
       },
-      runOwned: async () => {
-        throw ownedFailure(
-          "process",
-          ownedOutput("captured output", "", { exitCode: null }),
-        );
+      run: async () => {
+        throw Object.assign(new Error("provider status unavailable"), {
+          stdout: "captured output",
+          stderr: "",
+          code: "provider-status-unknown",
+          signal: null,
+          killed: false,
+        });
       },
     });
 
@@ -428,12 +477,67 @@ const registerSharedReverseEngineeringEdgeCasesPart5 = (): void => {
         error: {
           _tag: "AnalysisCancelledError",
           partialObservation: {
-            normalized_result: {
-              exit_code: null,
-              completion_status: "unknown",
-            },
-            raw_result: null,
+            raw_result: { exit_code: null, completion_status: "unknown" },
           },
+        },
+      });
+    } finally {
+      await rm(directory, { recursive: true, force: true });
+    }
+  });
+
+  it("maps an unavailable Rizin command to the Rizin capability error", async () => {
+    const { directory, path } = await createArtifact();
+    const service = new ReverseEngineeringService({
+      run: async () => {
+        throw Object.assign(new Error("not found"), { code: "ENOENT" });
+      },
+    });
+
+    try {
+      const result = await service.executeRizinCommand({ path, command: "iI" });
+      expect(result).toMatchObject({
+        ok: false,
+        error: {
+          _tag: "AnalysisCapabilityUnavailableError",
+          providerId: "rizin",
+          operation: "execute_rizin_command",
+          reason: "Unable to run configured command (ENOENT)",
+          cause: { message: "not found" },
+        },
+      });
+    } finally {
+      await rm(directory, { recursive: true, force: true });
+    }
+  });
+
+  it("classifies a captured ENOENT as provider unavailability", async () => {
+    const { directory, path } = await createArtifact();
+    const cause = Object.assign(new Error("launch failed"), {
+      stdout: "",
+      stderr: "",
+      code: "ENOENT",
+      signal: null,
+      killed: false,
+    });
+    const service = new ReverseEngineeringService({
+      run: async () => {
+        throw cause;
+      },
+    });
+
+    try {
+      const result = await service.inspectWithObjdump({
+        path,
+        operation: "file_headers",
+      });
+      expect(result).toMatchObject({
+        ok: false,
+        error: {
+          _tag: "AnalysisCapabilityUnavailableError",
+          providerId: "objdump.command",
+          reason: "Unable to run configured command (ENOENT)",
+          cause: { message: "launch failed" },
         },
       });
     } finally {
@@ -594,7 +698,7 @@ const registerSharedReverseEngineeringEdgeCasesPart8 = (): void => {
     const { directory, path } = await createArtifact();
     const controller = new AbortController();
     const service = new ReverseEngineeringService({
-      runOwned: async () => ownedOutput("completed output"),
+      run: async () => ({ stdout: "completed output", stderr: "" }),
     });
 
     try {
@@ -605,11 +709,10 @@ const registerSharedReverseEngineeringEdgeCasesPart8 = (): void => {
       expect(result).toMatchObject({
         ok: true,
         value: {
-          normalized_result: {
+          raw_result: {
             stdout: "completed output",
             completion_status: "complete",
           },
-          raw_result: null,
         },
       });
     } finally {
@@ -666,12 +769,11 @@ const registerSharedReverseEngineeringEdgeCasesPart8 = (): void => {
       expect(result).toMatchObject({
         ok: true,
         value: {
-          normalized_result: {
+          raw_result: {
             stdout: "captured owned output",
             exit_code: null,
             completion_status: "unknown",
           },
-          raw_result: null,
         },
       });
     } finally {
@@ -703,13 +805,12 @@ const registerSharedReverseEngineeringEdgeCasesPart9 = (): void => {
         error: {
           _tag: "AnalysisOutputError",
           partialObservation: {
-            normalized_result: {
+            raw_result: {
               stdout: "captured owned output",
               stderr: "diagnostic",
               exit_code: null,
               completion_status: "unknown",
             },
-            raw_result: null,
           },
           capturedOutput: { exit_code: null },
         },

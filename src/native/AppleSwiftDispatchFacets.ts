@@ -1,22 +1,18 @@
-import { decodeLimit, parseFailureFromCause } from "../domain/parseFailure.js";
 import {
   createSwiftContextReader,
   type SwiftContextReader,
 } from "./AppleSwiftNominalTypes.js";
 import type { ObjcSwiftMetadata } from "../domain/native/objcSwiftMetadata.js";
-import type { PointerResolution } from "../domain/apple/appleMachoFixups.js";
-import type { Segment, Section } from "../domain/apple/appleMachoSelection.js";
-import { BinaryFormatFailure } from "../domain/binaryContainer.js";
-import {
-  issue,
-  type FacetDecodeFacts,
-} from "../domain/apple/appleDispatchDecodeFacts.js";
+import type { PointerResolution } from "./AppleMachoFixups.js";
+import type { Segment, Section } from "./AppleMachoSelection.js";
+import { BinaryFormatFailure } from "./metadata/BinaryContainer.js";
+import { issue, type FacetDecodeFacts } from "./AppleDispatchDecodeFacts.js";
 import {
   decodeSwiftConformanceTypeReference,
   requiredSwiftRelativeTarget,
   swiftImportBinding as importBinding,
 } from "./AppleSwiftConformanceTypeReference.js";
-import { expectedAppleMetadataReadFailure } from "./AppleMetadataReadFailure.js";
+import { expectedSwiftMetadataReadFailure } from "./AppleSwiftMetadataReadFailure.js";
 
 /** Resolved file-backed metadata location from the Mach-O layout. */
 export interface ResolvedMetadataLocation {
@@ -131,7 +127,7 @@ const readSwiftProtocolFacts = (input: {
   try {
     descriptorKind = read.u32(target) & 31;
   } catch (cause) {
-    const reason = expectedAppleMetadataReadFailure(cause);
+    const reason = expectedSwiftMetadataReadFailure(cause);
     if (reason === null) throw cause;
     return { name: null, readable: false, reason };
   }
@@ -150,7 +146,7 @@ const readSwiftProtocolFacts = (input: {
       reason: context.reason,
     };
   } catch (cause) {
-    const reason = expectedAppleMetadataReadFailure(cause);
+    const reason = expectedSwiftMetadataReadFailure(cause);
     if (reason === null) throw cause;
     return { name: null, readable: false, reason };
   }
@@ -171,7 +167,7 @@ const readWitnessConformanceHeader = (
       ? null
       : "Witness-table conformance header is unresolved or encoded";
   } catch (cause) {
-    const reason = expectedAppleMetadataReadFailure(cause);
+    const reason = expectedSwiftMetadataReadFailure(cause);
     if (reason === null) throw cause;
     return reason;
   }
@@ -180,7 +176,6 @@ const readWitnessConformanceHeader = (
 /** Byte readers for Swift relative-pointer and conformance decode facets. */
 export interface SwiftDispatchReaders {
   u32(address: bigint): number;
-  i32(address: bigint): number;
   pointer(address: bigint): bigint;
   resolvePointer(address: bigint): PointerResolution;
   string(address: bigint): string;
@@ -192,29 +187,20 @@ export interface SwiftDispatchReaders {
 
 const hex = (value: bigint) => `0x${value.toString(16)}`;
 const decoded = { status: "decoded" as const, reason: null };
-
-/**
- * Conformance flags admitted for static witness table decoding:
- * - Type-reference kind: bits 3..5 (0x38)
- * - Retroactive conformance: bit 6 (0x40)
- *
- * Conditional requirements (bits 8..15), generic witness tables (bit 17),
- * and resilient witness flags (bit 16) remain unadmitted.
- */
-const SWIFT_STATIC_WITNESS_FLAGS_MASK = 0x78;
 /** Create a Swift ABI signed-relative pointer decoder that records relative_pointers. */
 export const createSwiftRelativeReader = (input: {
+  bytes: Buffer;
   readers: SwiftDispatchReaders;
   budget: DispatchRecordBudget;
   result: ObjcSwiftMetadata;
 }) => {
-  const { readers: read, budget, result } = input;
+  const { bytes, readers: read, budget, result } = input;
   return (field: bigint, kind: SwiftRelativeField): SwiftRelativeValue => {
     const contract = relativeFieldContracts[kind];
     const indirectable = contract.encoding === "indirectable";
     const taggedDirect = contract.encoding === "taggedDirect";
     const nullable = contract.nullability === "nullable";
-    const displacement = read.i32(field);
+    const displacement = bytes.readInt32LE(read.offset(field, 4));
     const encodingTag = taggedDirect ? displacement & 3 : undefined;
     if (encodingTag !== undefined && encodingTag !== 0) {
       const reason = `Unsupported Swift type metadata record tag ${encodingTag}`;
@@ -267,7 +253,7 @@ export const createSwiftRelativeReader = (input: {
         try {
           pointer = read.resolvePointer(target);
         } catch (cause) {
-          const failure = expectedAppleMetadataReadFailure(cause);
+          const failure = expectedSwiftMetadataReadFailure(cause);
           if (failure === null) throw cause;
           return unknownIndirect(failure);
         }
@@ -303,7 +289,7 @@ export const createSwiftRelativeReader = (input: {
       }
       if (target !== null) fileOffset = read.offset(target);
     } catch (cause) {
-      reason = expectedAppleMetadataReadFailure(cause);
+      reason = expectedSwiftMetadataReadFailure(cause);
       if (reason === null) throw cause;
     }
     if (budget.admit())
@@ -406,7 +392,7 @@ export const decodeSwiftDispatchFacets = (input: {
           protocol !== null &&
           protocolFacts.readable &&
           typeReference.staticWitnessIdentity &&
-          (flags & ~SWIFT_STATIC_WITNESS_FLAGS_MASK) === 0;
+          (flags & ~0x38) === 0;
         staticWitness &&=
           typeReference.kind === 2 || typeReference.generic === false;
         let witnessReason: string | null = staticWitness
@@ -490,11 +476,7 @@ export const decodeSwiftDispatchFacets = (input: {
         const count = read.u32(protocol! + 16n);
         const signatureCount = read.u32(protocol! + 12n);
         if (count > 20_000 || signatureCount > 20_000)
-          throw decodeLimit(
-            "macho",
-            "Swift witness requirement count exceeds 20000",
-            { name: "swift_witness_requirements", maximum: 20_000 },
-          );
+          throw new RangeError("Swift witness requirement count exceeds 20000");
         for (let slot = 0; slot < count; slot++) {
           if (!budget.admit()) break;
           const entry = witness + BigInt((slot + 1) * 8);
@@ -565,13 +547,12 @@ export const decodeSwiftDispatchFacets = (input: {
                 ),
               );
           } catch (cause) {
-            const failure = parseFailureFromCause(cause);
-            if (failure === undefined) throw cause;
+            if (!(cause instanceof RangeError)) throw cause;
             issues.push(
               issue(
                 "swift_conformances_static_witness_slots",
                 "witness_slot_unresolved",
-                failure.message,
+                cause.message,
                 hex(entry),
               ),
             );
@@ -579,7 +560,7 @@ export const decodeSwiftDispatchFacets = (input: {
           }
         }
       } catch (cause) {
-        const message = expectedAppleMetadataReadFailure(cause);
+        const message = expectedSwiftMetadataReadFailure(cause);
         if (message === null) throw cause;
         issues.push(
           issue(

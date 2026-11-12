@@ -3,14 +3,10 @@ import type {
   RetainedResourceScope,
   ProviderRuntimeLineageSnapshot,
   ProviderRequestActivitySnapshot,
-} from "../ports/AnalysisProvider.js";
+} from "../application/AnalysisProvider.js";
 import type { ProviderOperationHealth } from "../domain/providerOperationHealth.js";
-import type { EngineCloseReport } from "../domain/engineCloseReport.js";
 import { AnalysisError } from "../domain/analysisErrorBase.js";
-import {
-  closedAnalysisClientError,
-  ProviderAdapterError,
-} from "../domain/providerAdapterError.js";
+import { ProviderAdapterError } from "../domain/providerAdapterError.js";
 import { err } from "../domain/result.js";
 import { AnalysisClientCreation } from "./AnalysisClientCreation.js";
 
@@ -50,7 +46,11 @@ export class DeferredAnalysisClient implements AnalysisClient {
       const loaded = await this.#creation.acquire(operation, options?.signal);
       if (!loaded.ok) return loaded;
       if (this.#creation.readyClient !== loaded.value)
-        return err(closedAnalysisClientError(this.#providerId, operation));
+        return err(
+          new ProviderAdapterError(this.#providerId, operation, {
+            diagnostics: { reason: "client_closed" },
+          }),
+        );
       return await loaded.value.execute(operation, parameters, options);
     } catch (cause: unknown) {
       if (cause instanceof AnalysisError) return err(cause);
@@ -78,10 +78,6 @@ export class DeferredAnalysisClient implements AnalysisClient {
 
   operationHealthSnapshot(): ProviderOperationHealth | undefined {
     return this.#creation.ownedClient?.operationHealthSnapshot?.();
-  }
-
-  unsavedCloseReport(): EngineCloseReport | null {
-    return this.#creation.ownedClient?.unsavedCloseReport?.() ?? null;
   }
 
   close: AnalysisClient["close"] = (options) => this.#creation.close(options);

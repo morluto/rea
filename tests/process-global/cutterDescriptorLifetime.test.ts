@@ -38,9 +38,8 @@ import { AnalysisCancelledError } from "../../src/domain/analysisErrorCore.js";
 import { AnalysisError } from "../../src/domain/analysisErrorBase.js";
 import { projectAnalysisError } from "../../src/domain/analysisErrorProjection.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
-import { phaseArrival, phaseGate } from "../support/lifecycleHarness.js";
+import { awaitAcknowledgement } from "../fixtures/lifecycleAcknowledgement.js";
 import { cliTest } from "../support/cli/cliFixture.js";
-import { authenticatedServer } from "../fixtures/cutterBridgeProtocol.js";
 
 beforeEach(() => {
   fault.root = "";
@@ -55,7 +54,7 @@ afterEach(async () => {
   for (const handle of fault.handles) await handle.close();
 });
 
-const descriptor = async (root: string, index: number, port = 9) => {
+const descriptor = async (root: string, index: number) => {
   const session_id = `00000000-0000-4000-8000-${String(index).padStart(12, "0")}`;
   const path = join(root, `cutter-${process.pid}-${session_id}.json`);
   await writeFile(
@@ -64,7 +63,7 @@ const descriptor = async (root: string, index: number, port = 9) => {
       session_id,
       pid: process.pid,
       host: "127.0.0.1",
-      port,
+      port: 9,
       token: "fixture-token-never-sent-to-network",
       document_generation: 0,
       current_file: null,
@@ -110,14 +109,16 @@ it("retains exact failed descriptors and keeps aggregate status until every clos
   const client = new CutterBridgeClient({ REA_CUTTER_BRIDGE_DIR: root });
   try {
     const original = await client
-      .listSessions()
+      .listDescriptors()
       .catch((cause: unknown) => cause);
     if (!(original instanceof AnalysisError))
       throw new Error("Expected typed cleanup aggregate");
     expect(original.cleanupIncomplete).toBe(true);
     expect(original.cleanupResources).toHaveLength(2);
     expect(fault.handles).toHaveLength(2);
-    const retry = await client.listSessions().catch((cause: unknown) => cause);
+    const retry = await client
+      .listDescriptors()
+      .catch((cause: unknown) => cause);
     if (!(retry instanceof AnalysisError))
       throw new Error("Expected blocked retry");
     expect(fault.handles).toHaveLength(2);
@@ -149,28 +150,25 @@ it("shutdown waits for descriptor finalization before retrying retained cleanup"
   const root = await createTestTempDirectory(
     "rea-cutter-descriptor-finalization-",
   );
-  const sessionId = "00000000-0000-4000-8000-000000000001";
-  const server = authenticatedServer(
-    "fixture-token-never-sent-to-network",
-    sessionId,
-    (request, respond) => respond({ ok: true, session_id: request.session_id }),
-    true,
-  );
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const address = server.address();
-  if (address === null || typeof address === "string")
-    throw new Error("Expected a local Cutter test port");
-  await descriptor(root, 1, address.port);
+  await descriptor(root, 1);
   fault.root = root;
-  const descriptorClose = phaseGate();
+  let entered!: () => void;
+  let release!: () => void;
+  const closing = new Promise<void>((resolve) => {
+    entered = resolve;
+  });
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
   fault.onClose = async () => {
-    await descriptorClose.hold();
+    entered();
+    await gate;
   };
   const client = new CutterBridgeClient({ REA_CUTTER_BRIDGE_DIR: root });
-  const reading = client.listSessions();
+  const reading = client.listDescriptors();
   let shutdown: Promise<void> | undefined;
   try {
-    await descriptorClose.reached(reading, "descriptor finalization");
+    await awaitAcknowledgement(closing, reading, "descriptor finalization");
     let settled = false;
     shutdown = client.close().then(() => {
       settled = true;
@@ -178,20 +176,16 @@ it("shutdown waits for descriptor finalization before retrying retained cleanup"
     await new Promise((resolve) => setImmediate(resolve));
     expect(settled).toBe(false);
     fault.blocked.clear();
-    descriptorClose.release();
-    expect(await reading).toMatchObject({
-      discovery_status: "sessions_found",
-      sessions: [{ session_id: sessionId }],
-    });
+    release();
+    expect(await reading).toHaveLength(1);
     await shutdown;
     expect(fault.handles.every((handle) => handle.fd === -1)).toBe(true);
   } finally {
-    descriptorClose.release();
+    release();
     fault.onClose = undefined;
     fault.blocked.clear();
     await Promise.allSettled([reading, ...(shutdown ? [shutdown] : [])]);
     await client.close();
-    await new Promise<void>((resolve) => server.close(() => resolve()));
   }
 });
 
@@ -234,28 +228,40 @@ it("does not assign a peer's later cancellation to a descriptor that already fai
   fault.root = root;
   const controller = new AbortController();
   const reason = new Error("cancel after the first descriptor failure");
-  const peerClose = phaseGate();
-  const firstClose = phaseArrival();
+  let entered!: () => void;
+  let release!: () => void;
+  const waiting = new Promise<void>((resolve) => {
+    entered = resolve;
+  });
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let firstClosing!: () => void;
+  const firstCloseStarted = new Promise<void>((resolve) => {
+    firstClosing = resolve;
+  });
   fault.onClose = async (handle) => {
     if (handle === fault.handles[0]) {
-      firstClose.arrive();
+      firstClosing();
       return;
     }
-    await peerClose.hold();
+    entered();
+    await gate;
   };
   const client = new CutterBridgeClient({ REA_CUTTER_BRIDGE_DIR: root });
   const reading = client
     .listSessions({ signal: controller.signal })
     .catch((cause: unknown) => cause);
   try {
-    await Promise.all([
-      peerClose.reached(reading, "peer descriptor finalization"),
-      firstClose.reached(reading, "first descriptor close"),
-    ]);
+    await awaitAcknowledgement(
+      Promise.all([waiting, firstCloseStarted]).then(() => undefined),
+      reading,
+      "peer descriptor finalization",
+    );
     // Let the first close rejection propagate while its peer remains gated.
     await new Promise((resolve) => setImmediate(resolve));
     controller.abort(reason);
-    peerClose.release();
+    release();
     const failure = await reading;
     if (
       !(failure instanceof AnalysisError) ||
@@ -280,7 +286,7 @@ it("does not assign a peer's later cancellation to a descriptor that already fai
     await client.close();
     expect(failure.cleanupIncomplete).toBe(false);
   } finally {
-    peerClose.release();
+    release();
     fault.onClose = undefined;
     fault.blocked.clear();
     await reading;

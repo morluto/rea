@@ -3,13 +3,12 @@ import {
   sameRegularFileState,
   type RegularFileState,
 } from "../filesystem/RegularFile.js";
-import { classifyProviderFailure } from "../providers/classifyProviderFailure.js";
 import type { Stats } from "node:fs";
 import {
   assertKunaProjectState,
   type KunaProjectFileStates,
 } from "./KunaProjectState.js";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import {
   mkdir,
   lstat,
@@ -23,23 +22,19 @@ import {
 } from "node:fs/promises";
 import { basename, join } from "node:path";
 
+import canonicalize from "canonicalize";
 import writeFileAtomic from "write-file-atomic";
+import { z } from "zod";
+import { utcDateTimeSchema } from "../domain/offsetDateTime.js";
 
-import {
-  ArtifactResourceScope,
-  bindArtifactFileCleanup,
-  AnalysisCleanupLease,
-} from "../resources/index.js";
-import {
-  analysisErrorWithCleanupDependencies,
-  withDelegatedCleanupOwner,
-} from "../domain/analysisErrorCleanup.js";
+import { ArtifactResourceScope } from "../artifacts/ArtifactResourceScope.js";
+import { bindArtifactFileCleanup } from "../artifacts/ArtifactFileOperation.js";
+import { AnalysisCleanupLease } from "../artifacts/AnalysisCleanupLease.js";
+import { analysisErrorWithCleanupFailure } from "../domain/analysisErrorCleanup.js";
 import type { AnalysisError } from "../domain/analysisErrorBase.js";
 import {
+  AnalysisCancelledError,
   AnalysisResourceConstraintError,
-  cancelledBy,
-  carriedReason,
-  OwnerCancellation,
 } from "../domain/analysisErrorCore.js";
 import { ProviderCleanupError } from "../domain/providerCleanupError.js";
 import { ProviderAdapterError } from "../domain/providerAdapterError.js";
@@ -53,36 +48,158 @@ import {
   RegularFileCleanupFailure,
   regularFileCancellation,
 } from "../filesystem/OwnedRegularFile.js";
-import type { KunaSpecCloseOwner } from "./KunaSpecIdentity.js";
+import type { OwnedFileHandle } from "../filesystem/OwnedFileHandle.js";
 import type { KunaInstallation } from "./KunaInstallation.js";
+import type { KunaDeadline } from "./KunaConfiguration.js";
 import {
-  DEFAULT_KUNA_CACHE_MAX_BYTES,
-  MAXIMUM_KUNA_CACHE_MAX_BYTES,
-  MINIMUM_KUNA_CACHE_MAX_BYTES,
-  type KunaDeadline,
-} from "./KunaConfiguration.js";
-import {
+  kunaExportFileNames,
   exportKunaProject,
   KUNA_EXPORT_OPERATION,
-  kunaExportFailureDialect,
+  kunaExportFailure,
   readKunaExport,
   type KunaExport,
   type KunaExportStatus,
 } from "./KunaProjectExport.js";
 import type { ProviderProcessSupervisor } from "../process/ProviderProcess.js";
 import type { KunaProcessLauncher } from "./KunaCommand.js";
+import type {
+  KunaInventoryFunction,
+  KunaProjectFunction,
+} from "./KunaProjectFiles.js";
 import { KUNA_PROVIDER_ID } from "./KunaRelease.js";
-import { releaseProducerIdentity } from "../filesystem/ProducerIdentity.js";
-import { errorMessage } from "../kernel/errorMessage.js";
-import {
-  KEY_PATTERN,
-  MANIFEST_MAX_BYTES,
-  kunaProjectKey,
-  manifestBytes,
-  parseManifest,
-  type KunaProject,
-  type KunaProjectManifest,
-} from "./KunaCacheManifest.js";
+
+/** Bumped whenever the entry layout or manifest meaning changes. */
+const CACHE_LAYOUT = 3;
+
+/** A manifest names five files and their digests; anything larger is not ours. */
+const MANIFEST_MAX_BYTES = 64 * 1024;
+
+const KEY_PATTERN = /^[0-9a-f]{64}$/u;
+
+const SHA256_PATTERN = /^[0-9a-f]{64}$/u;
+
+/** Inputs that determine an export's content. Each one is part of the cache key. */
+export interface KunaProjectKeyInputs {
+  readonly targetSha256: string;
+  readonly targetBasename: string;
+  readonly kunaSha256: string;
+  readonly kunaCommand: string;
+  readonly kunaExecutable: string;
+  readonly kunaVersion: string;
+  /**
+   * `--jobs 1` is Kuna's reference answer; more jobs decompile without
+   * callee-first prototypes and change some bodies.
+   */
+  readonly jobs: number;
+}
+
+/** Content address of one export: every input that can change its bytes. */
+export const kunaProjectKey = (inputs: KunaProjectKeyInputs): string =>
+  createHash("sha256")
+    .update(
+      canonicalize({
+        layout: CACHE_LAYOUT,
+        target_sha256: inputs.targetSha256,
+        target_basename: inputs.targetBasename,
+        kuna_sha256: inputs.kunaSha256,
+        kuna_command: inputs.kunaCommand,
+        kuna_executable: inputs.kunaExecutable,
+        kuna_version: inputs.kunaVersion,
+        export: { command: "decompile-project", jobs: inputs.jobs },
+      }) ?? "",
+    )
+    .digest("hex");
+
+const fileSchema = z.strictObject({
+  path: z.string().min(1),
+  bytes: z.int().nonnegative(),
+  sha256: z.string().regex(SHA256_PATTERN),
+});
+
+const manifestSchema = z
+  .strictObject({
+    layout: z.literal(CACHE_LAYOUT),
+    key: z.string().regex(KEY_PATTERN),
+    inputs: z.strictObject({
+      target_sha256: z.string().regex(SHA256_PATTERN),
+      target_basename: z.string().min(1),
+      kuna_sha256: z.string().regex(SHA256_PATTERN),
+      kuna_command: z.string(),
+      kuna_executable: z.string(),
+      kuna_version: z.string().min(1),
+      jobs: z.int().positive(),
+    }),
+    files: z.strictObject({
+      c: fileSchema,
+      h: fileSchema,
+      asm: fileSchema,
+      readme: fileSchema,
+      inventory: fileSchema,
+    }),
+    summary: z.strictObject({
+      decompiled: z.int().nonnegative(),
+      failed: z.int().nonnegative(),
+    }),
+    created_at: utcDateTimeSchema,
+  })
+  .superRefine(({ files, inputs, key }, context) => {
+    if (
+      key !==
+      kunaProjectKey({
+        targetSha256: inputs.target_sha256,
+        targetBasename: inputs.target_basename,
+        kunaSha256: inputs.kuna_sha256,
+        kunaCommand: inputs.kuna_command,
+        kunaExecutable: inputs.kuna_executable,
+        kunaVersion: inputs.kuna_version,
+        jobs: inputs.jobs,
+      })
+    )
+      context.addIssue({
+        code: "custom",
+        path: ["key"],
+        message: "Export cache key does not match its producing inputs",
+      });
+    const stem = inputs.target_basename;
+    if (
+      stem.length === 0 ||
+      stem === "." ||
+      stem === ".." ||
+      stem.includes("\0") ||
+      basename(stem) !== stem
+    ) {
+      context.addIssue({
+        code: "custom",
+        path: ["files", "c", "path"],
+        message: "Export source must use the target's native basename",
+      });
+      return;
+    }
+    const expected = kunaExportFileNames(stem);
+    for (const role of Object.keys(expected) as (keyof typeof expected)[])
+      if (files[role].path !== expected[role])
+        context.addIssue({
+          code: "custom",
+          path: ["files", role, "path"],
+          message: "Export file does not match its producer role and basename",
+        });
+  });
+
+/** Immutable description of one published export, written once at publish. */
+export type KunaProjectManifest = z.infer<typeof manifestSchema>;
+
+/** One verified, published export. */
+export interface KunaProject {
+  readonly fileStates: KunaProjectFileStates;
+  readonly key: string;
+  /** Directory holding the export's `.c`, `.h`, `.asm`, README and inventory. */
+  readonly directory: string;
+  readonly manifest: KunaProjectManifest;
+  /** Decompiled function blocks in `.c` order. */
+  readonly functions: readonly KunaProjectFunction[];
+  /** Every callable entry Kuna found, including imports it does not decompile. */
+  readonly inventory: readonly KunaInventoryFunction[];
+}
 
 /** Publication succeeded; only its stopped staging still needs cleanup. */
 export class KunaPublishedProjectCleanupError extends ProviderCleanupError {
@@ -109,7 +226,7 @@ export class KunaPublishedProjectCleanupError extends ProviderCleanupError {
           "The immutable project export is published and remains available. Retry only the retained staging cleanup with close_binary; do not rerun the export to recover it.",
       },
     );
-    withDelegatedCleanupOwner(this, cleanup);
+    this.bindCleanupDependencies([cleanup]);
   }
 }
 
@@ -121,8 +238,8 @@ export interface KunaProjectRequest {
   readonly targetSha256: string;
   readonly signal?: AbortSignal;
   readonly onStatus?: (status: KunaExportStatus) => void;
-  /** Deadline accepted by the operation that started this export. */
-  readonly deadline: KunaDeadline;
+  /** Deadline accepted by the session that started this export. */
+  readonly deadline?: KunaDeadline;
 }
 
 /** One build whose process tree REA could not prove stopped. */
@@ -147,25 +264,9 @@ interface RetainedHashFile {
   lastCloseFailure?: ProviderCleanupError;
 }
 
-/**
- * Release of one retained resource owner. When retirement moves the owner's
- * resources to another owner, it reads that successor's release instead.
- */
-class KunaOwnerRelease {
-  #released = false;
-  #successor: KunaOwnerRelease | undefined;
-
-  get released(): boolean {
-    return this.#released || (this.#successor?.released ?? false);
-  }
-
-  confirm(): void {
-    this.#released = true;
-  }
-
-  transferTo(successor: KunaOwnerRelease): void {
-    this.#successor = successor;
-  }
+interface CleanupErrorReport {
+  readonly error: WeakRef<AnalysisError>;
+  readonly pendingOwners: Set<object>;
 }
 
 interface CleanupFailureOwner {
@@ -207,6 +308,18 @@ const isPublishedByAnother = (cause: unknown): boolean =>
   cause instanceof Error &&
   "code" in cause &&
   (cause.code === "EEXIST" || cause.code === "ENOTEMPTY");
+
+const parseManifest = (text: string): KunaProjectManifest | undefined => {
+  try {
+    const parsed = manifestSchema.safeParse(JSON.parse(text));
+    return parsed.success ? parsed.data : undefined;
+  } catch {
+    return undefined;
+  }
+};
+
+const manifestBytes = (manifest: KunaProjectManifest): number =>
+  Object.values(manifest.files).reduce((sum, file) => sum + file.bytes, 0);
 
 /**
  * REA-owned on-disk cache of `kuna decompile-project` exports.
@@ -269,18 +382,13 @@ export class KunaProjectCache {
     }
   >();
   /** Hash descriptors whose close was not confirmed; staging stays until retry. */
-  readonly #retainedHashFiles = new Map<KunaSpecCloseOwner, RetainedHashFile>();
+  readonly #retainedHashFiles = new Map<OwnedFileHandle, RetainedHashFile>();
   /** Keep the exact close lease available for errors bound after a retry ends. */
-  readonly #hashRecords = new WeakMap<KunaSpecCloseOwner, RetainedHashFile>();
+  readonly #hashRecords = new WeakMap<OwnedFileHandle, RetainedHashFile>();
   /** Serialize owner release and staging retirement across concurrent lookups. */
   #hashRetry: Promise<void> = Promise.resolve();
-  /** Each resource owner's release, read by the errors reporting it. */
-  readonly #ownerReleases = new WeakMap<object, KunaOwnerRelease>();
-  /** Owner releases each reported error reads; it completes once all confirm. */
-  readonly #errorOwnerReleases = new WeakMap<
-    AnalysisError,
-    KunaOwnerRelease[]
-  >();
+  /** Weakly track caller errors against every resource owner they report. */
+  readonly #cleanupErrorReports: CleanupErrorReport[] = [];
   readonly #stagingCleanupOwners = new Map<string, object>();
 
   constructor(
@@ -414,7 +522,7 @@ export class KunaProjectCache {
           throw this.#replaceHashCloseError(
             key,
             null,
-            classifyProviderFailure(cause, kunaExportFailureDialect(signal)),
+            kunaExportFailure(cause, signal),
             cause,
           );
         if (regularFileCancellation(cause) !== undefined) throw cause;
@@ -466,17 +574,19 @@ export class KunaProjectCache {
     request: KunaProjectRequest,
   ): Promise<Result<KunaProject, AnalysisError>> {
     if (request.signal?.aborted === true)
-      return err(cancelledBy(KUNA_EXPORT_OPERATION, request.signal));
-    const { installation } = request;
+      return err(
+        new AnalysisCancelledError(KUNA_EXPORT_OPERATION, {
+          cause: request.signal.reason,
+        }),
+      );
     const key = kunaProjectKey({
       targetSha256: request.targetSha256,
       targetBasename: basename(request.targetPath),
-      kunaSha256: installation.sha256,
-      kunaCommand: installation.configuration.command,
-      kunaExecutable: installation.executable,
-      kunaVersion: installation.version,
-      jobs: installation.configuration.jobs,
-      externalSpecs: installation.externalSpecIdentities,
+      kunaSha256: request.installation.sha256,
+      kunaCommand: request.installation.configuration.command,
+      kunaExecutable: request.installation.executable,
+      kunaVersion: request.installation.version,
+      jobs: request.installation.configuration.jobs,
     });
     const running = this.#inflight.get(key);
     // A build whose waiters all left is winding down; a new request starts afresh.
@@ -551,7 +661,7 @@ export class KunaProjectCache {
   async #retryProcess(retained: RetainedProcess): Promise<void> {
     const stopped = await retained.owner?.stop();
     if (stopped === undefined || stopped.status === "incomplete") return;
-    this.#confirmOwnerRelease(retained);
+    this.#resolveCleanupOwner(retained);
     await this.#retireStaging(retained.staging, retained.key);
     this.#retainedProcesses.delete(retained);
   }
@@ -586,7 +696,7 @@ export class KunaProjectCache {
         try {
           await retained.lease.release();
           this.#retainedHashFiles.delete(owner);
-          this.#confirmOwnerRelease(owner);
+          this.#resolveCleanupOwner(owner);
           if (retained.staging !== null)
             staging.set(retained.staging, retained.key);
         } catch (cause: unknown) {
@@ -594,7 +704,7 @@ export class KunaProjectCache {
           const closeFailure = new ProviderCleanupError(
             KUNA_PROVIDER_ID,
             [retained.resource],
-            { reason: errorMessage(cause) },
+            { reason: cause instanceof Error ? cause.message : String(cause) },
             {
               operation: KUNA_EXPORT_OPERATION,
               cause:
@@ -688,33 +798,18 @@ export class KunaProjectCache {
     return result;
   }
 
-  /** Let `error` read the release of every owner it reports. */
   #bindCleanupError(error: AnalysisError, owners: readonly object[]): void {
-    if (owners.length === 0) return;
-    let releases = this.#errorOwnerReleases.get(error);
-    if (releases === undefined) {
-      const bound: KunaOwnerRelease[] = [];
-      releases = bound;
-      this.#errorOwnerReleases.set(error, bound);
-      error.bindCleanupReleaseClaim({
-        get cleanupReleased() {
-          return bound.every((release) => release.released);
-        },
+    this.#pruneCleanupErrorReports();
+    const report = this.#cleanupErrorReports.find(
+      (candidate) => candidate.error.deref() === error,
+    );
+    const pending = report?.pendingOwners ?? new Set<object>();
+    for (const owner of owners) pending.add(owner);
+    if (report === undefined && pending.size > 0)
+      this.#cleanupErrorReports.push({
+        error: new WeakRef(error),
+        pendingOwners: pending,
       });
-    }
-    for (const owner of owners) {
-      const release = this.#ownerRelease(owner);
-      if (!releases.includes(release)) releases.push(release);
-    }
-  }
-
-  #ownerRelease(owner: object): KunaOwnerRelease {
-    let release = this.#ownerReleases.get(owner);
-    if (release === undefined) {
-      release = new KunaOwnerRelease();
-      this.#ownerReleases.set(owner, release);
-    }
-    return release;
   }
 
   #fileCleanupOwner(path: string): object {
@@ -730,12 +825,41 @@ export class KunaProjectCache {
     return owner;
   }
 
-  #confirmOwnerRelease(owner: object): void {
-    this.#ownerRelease(owner).confirm();
+  #resolveCleanupOwner(owner: object): void {
+    for (const report of [...this.#cleanupErrorReports]) {
+      const error = report.error.deref();
+      if (error === undefined) {
+        this.#cleanupErrorReports.splice(
+          this.#cleanupErrorReports.indexOf(report),
+          1,
+        );
+        continue;
+      }
+      report.pendingOwners.delete(owner);
+      if (report.pendingOwners.size === 0) {
+        error.resolveCleanup();
+        this.#cleanupErrorReports.splice(
+          this.#cleanupErrorReports.indexOf(report),
+          1,
+        );
+      }
+    }
   }
 
   #transferCleanupOwner(from: object, to: object): void {
-    this.#ownerRelease(from).transferTo(this.#ownerRelease(to));
+    this.#pruneCleanupErrorReports();
+    for (const report of this.#cleanupErrorReports)
+      if (report.pendingOwners.delete(from)) report.pendingOwners.add(to);
+  }
+
+  #pruneCleanupErrorReports(): void {
+    for (
+      let index = this.#cleanupErrorReports.length - 1;
+      index >= 0;
+      index -= 1
+    )
+      if (this.#cleanupErrorReports[index]?.error.deref() === undefined)
+        this.#cleanupErrorReports.splice(index, 1);
   }
 
   /**
@@ -767,7 +891,7 @@ export class KunaProjectCache {
         const failure = new ProviderCleanupError(
           KUNA_PROVIDER_ID,
           copying.resources.cleanupResources,
-          { reason: errorMessage(cause) },
+          { reason: cause instanceof Error ? cause.message : String(cause) },
           { cause, operation: KUNA_EXPORT_OPERATION },
         );
         bindArtifactFileCleanup(cause, failure);
@@ -787,7 +911,7 @@ export class KunaProjectCache {
       await rename(staging, retired);
       cleanupPath = retired;
       await this.#removeRetired(retired, key);
-      if (stagingOwner !== undefined) this.#confirmOwnerRelease(stagingOwner);
+      if (stagingOwner !== undefined) this.#resolveCleanupOwner(stagingOwner);
       return undefined;
     } catch (cause: unknown) {
       const failure =
@@ -827,14 +951,12 @@ export class KunaProjectCache {
         if (settled) return;
         settled = true;
         leave();
-        if (entry.waiters === 0)
-          entry.controller.abort(OwnerCancellation.noLongerNeeded);
+        if (entry.waiters === 0) entry.controller.abort();
         resolve(
           err(
-            cancelledBy(
-              KUNA_EXPORT_OPERATION,
-              carriedReason(request.signal?.reason),
-            ),
+            new AnalysisCancelledError(KUNA_EXPORT_OPERATION, {
+              cause: request.signal?.reason,
+            }),
           ),
         );
       };
@@ -875,9 +997,7 @@ export class KunaProjectCache {
       await this.#sweep(signal);
       staging = await mkdtemp(join(root, "staging", "build-"));
     } catch (cause: unknown) {
-      return err(
-        classifyProviderFailure(cause, kunaExportFailureDialect(signal)),
-      );
+      return err(kunaExportFailure(cause, signal));
     }
     const built = await this.#exportAndPublish(
       key,
@@ -886,9 +1006,7 @@ export class KunaProjectCache {
       signal,
       onStatus,
     ).catch((cause: unknown): StagedResult => ({
-      result: err(
-        classifyProviderFailure(cause, kunaExportFailureDialect(signal)),
-      ),
+      result: err(kunaExportFailure(cause, signal)),
       retainStaging: false,
       ...(cause instanceof RegularFileCleanupFailure
         ? { fileCleanupFailure: cause }
@@ -919,11 +1037,11 @@ export class KunaProjectCache {
       return err(
         built.result.ok
           ? new KunaPublishedProjectCleanupError(built.result.value, retired)
-          : analysisErrorWithCleanupDependencies(
+          : analysisErrorWithCleanupFailure(
               built.result.error,
               retired,
               KUNA_EXPORT_OPERATION,
-            ),
+            ).bindCleanupDependencies([built.result.error, retired]),
       );
     if (built.result.ok)
       // The entry is published either way; a failed eviction retries on the next publish.
@@ -952,7 +1070,7 @@ export class KunaProjectCache {
       copyResources,
       retainFailedFileClose: (owner, resource) =>
         this.#retainHashFile(owner, key, staging, resource),
-      deadline: request.deadline,
+      ...(request.deadline === undefined ? {} : { deadline: request.deadline }),
     });
     if (outcome.kind === "retained") {
       const retained: RetainedProcess = {
@@ -995,7 +1113,7 @@ export class KunaProjectCache {
     signal: AbortSignal,
   ): Promise<Result<KunaProject, AnalysisError>> {
     const manifest: KunaProjectManifest = {
-      producer: releaseProducerIdentity(),
+      layout: CACHE_LAYOUT,
       key,
       inputs: {
         target_sha256: request.targetSha256,
@@ -1005,7 +1123,6 @@ export class KunaProjectCache {
         kuna_executable: request.installation.executable,
         kuna_version: request.installation.version,
         jobs: request.installation.configuration.jobs,
-        external_specs: [...request.installation.externalSpecIdentities],
       },
       files: exported.files,
       summary: exported.summary,
@@ -1020,16 +1137,6 @@ export class KunaProjectCache {
           `This export occupies ${String(total)} bytes, more than the whole Kuna cache may hold.`,
           { cache_max_bytes: this.#maxBytes, export_bytes: total },
           {
-            limit: {
-              control_kind: "environment",
-              environment: "REA_KUNA_CACHE_MAX_BYTES",
-              effective_value: this.#maxBytes,
-              unit: "bytes",
-              minimum: MINIMUM_KUNA_CACHE_MAX_BYTES,
-              maximum: MAXIMUM_KUNA_CACHE_MAX_BYTES,
-              default_value: DEFAULT_KUNA_CACHE_MAX_BYTES,
-              applies_at: "next_startup",
-            },
             remediationAction:
               "Raise REA_KUNA_CACHE_MAX_BYTES above the export size, or analyze this target with another provider.",
           },
@@ -1182,7 +1289,7 @@ export class KunaProjectCache {
       const retained = this.#retainedFiles.get(path);
       this.#retainedFiles.delete(path);
       if (retained !== undefined)
-        this.#confirmOwnerRelease(retained.cleanupOwner);
+        this.#resolveCleanupOwner(retained.cleanupOwner);
     } catch (cause: unknown) {
       throw this.#retainFileCleanup(path, cause, key);
     }
@@ -1257,7 +1364,7 @@ export class KunaProjectCache {
     const error = new ProviderCleanupError(
       KUNA_PROVIDER_ID,
       [path],
-      { reason: errorMessage(cause) },
+      { reason: cause instanceof Error ? cause.message : String(cause) },
       { operation: KUNA_EXPORT_OPERATION, cause },
     );
     const retained = {
@@ -1271,13 +1378,11 @@ export class KunaProjectCache {
   }
 
   #retainHashFile(
-    owner: KunaSpecCloseOwner,
+    owner: OwnedFileHandle,
     key: string,
     staging: string | null,
     resource: string,
-  ): AnalysisCleanupLease {
-    const existing = this.#hashRecords.get(owner);
-    if (existing !== undefined) return existing.lease;
+  ): void {
     const retained: RetainedHashFile = {
       key,
       staging,
@@ -1286,7 +1391,6 @@ export class KunaProjectCache {
     };
     this.#hashRecords.set(owner, retained);
     this.#retainedHashFiles.set(owner, retained);
-    return retained.lease;
   }
 
   #replaceHashCloseError(

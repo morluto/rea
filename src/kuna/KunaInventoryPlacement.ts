@@ -1,12 +1,14 @@
-import { isMachoZeroFillSection } from "../domain/apple/machoSectionHeader.js";
+import { MAX_LOAD_COMMAND_BYTES } from "../artifacts/apple/MachoLoadCommandReader.js";
 import {
-  MAX_LOAD_COMMAND_BYTES,
-  readBoundedMachoLoadCommandTableHeader,
   readMachoHeaderDeclarations,
+  readMachoLoadCommandTableHeader,
 } from "../domain/apple/machoLoadCommands.js";
-import { decodeMachoFixedName } from "../domain/apple/appleMachoNames.js";
-import { parseFailureFromCause } from "../domain/parseFailure.js";
-import { readMachoCommandNames } from "../domain/apple/machoCommandNames.js";
+import { decodeMachoFixedName } from "../native/AppleMachoNames.js";
+import {
+  MachoBinaryFormatError,
+  MachoCommandNamesLimitError,
+  readMachoCommandNames,
+} from "../native/MachoCommandNames.js";
 import type { KunaInputPrefix } from "./KunaCommand.js";
 import type { KunaInventoryFunction } from "./KunaProjectFiles.js";
 
@@ -36,15 +38,7 @@ const MACHO_HEADER_REGION = "Mach-O header and load commands";
 type KunaEntryPlacement =
   | { readonly kind: "code" }
   | { readonly kind: "import-slot" }
-  | {
-      readonly kind: "data";
-      readonly region: string;
-      /**
-       * The enclosing segment is executable, so only the section declaration
-       * says the bytes are not instructions. False for the Mach-O header.
-       */
-      readonly codePossible: boolean;
-    }
+  | { readonly kind: "data"; readonly region: string }
   /** No section or the header holds the address, so its content is unknown. */
   | { readonly kind: "unplaced" };
 
@@ -52,7 +46,6 @@ interface PlacedRegion {
   readonly start: bigint;
   readonly end: bigint;
   readonly name: string;
-  readonly executableFileBytes: boolean;
   readonly placement: Exclude<KunaEntryPlacement, { kind: "unplaced" }>;
 }
 
@@ -71,9 +64,6 @@ export type KunaInventoryLayout =
 export const KUNA_LAYOUT_NOT_APPLICABLE: KunaInventoryLayout = Object.freeze({
   status: "not-applicable",
 });
-
-/** `VM_PROT_EXECUTE` in a segment's initial protection. */
-const VM_PROT_EXECUTE = 0x4;
 
 const CODE = Object.freeze({ kind: "code" } as const);
 const IMPORT_SLOT = Object.freeze({ kind: "import-slot" } as const);
@@ -106,7 +96,6 @@ export const MACHO_LOAD_COMMAND_PREFIX: KunaInputPrefix = Object.freeze({
 const sectionPlacement = (
   flags: number,
   name: string,
-  executableSegment: boolean,
 ): PlacedRegion["placement"] => {
   const type = flags & SECTION_TYPE;
   if (
@@ -115,23 +104,27 @@ const sectionPlacement = (
   )
     return CODE;
   if (IMPORT_SLOT_TYPES.has(type)) return IMPORT_SLOT;
-  return { kind: "data", region: name, codePossible: executableSegment };
+  return { kind: "data", region: name };
 };
 
 /**
  * Read a thin Mach-O's section table from its header and load commands, as
- * inspect_macho reports them. Retain both section instruction flags and segment
- * executability. A format failure leaves the inventory unclassified with its reason.
+ * inspect_macho reports them. A section that declares no instructions holds
+ * data; a format failure leaves the inventory unclassified with its reason.
  */
 export const readKunaMachoLayout = async (head: {
   readonly bytes: number;
   readonly prefix: Buffer;
 }): Promise<KunaInventoryLayout> => {
   const { bytes, prefix } = head;
-  const declared = readBoundedMachoLoadCommandTableHeader(prefix, bytes);
-  if (!declared.ok) return unavailable(declared.error.message);
+  const declared = readMachoLoadCommandTableHeader(prefix, bytes);
+  if (!declared.ok) return unavailable(declared.error);
   if (declared.value === null) return unavailable("it has no Mach-O header");
   const { headerSize, commandBytes } = declared.value;
+  if (commandBytes > MAX_LOAD_COMMAND_BYTES)
+    return unavailable(
+      `its load commands occupy ${String(commandBytes)} bytes, above the ${String(MAX_LOAD_COMMAND_BYTES)}-byte load-command limit`,
+    );
   let commands: Awaited<ReturnType<typeof readMachoCommandNames>>["commands"];
   try {
     ({ commands } = await readMachoCommandNames(
@@ -139,12 +132,13 @@ export const readKunaMachoLayout = async (head: {
       bytes,
       MAX_LOAD_COMMAND_BYTES,
       MAX_LAYOUT_RECORDS,
-      undefined,
-      declared.value,
     ));
   } catch (cause: unknown) {
-    const failure = parseFailureFromCause(cause);
-    if (failure !== undefined) return unavailable(failure.message);
+    if (
+      cause instanceof MachoBinaryFormatError ||
+      cause instanceof MachoCommandNamesLimitError
+    )
+      return unavailable(cause.message);
     throw cause;
   }
   const name = (field: Uint8Array) =>
@@ -164,22 +158,11 @@ export const readKunaMachoLayout = async (head: {
     for (const section of sections ?? []) {
       if (section.size === 0n) continue;
       const region = `${name(section.segmentName)},${name(section.name)}`;
-      const executableSegment = (segment.protection & VM_PROT_EXECUTE) !== 0;
-      const end = section.address + section.size;
-      const delta = section.address - segment.address;
       regions.push({
         start: section.address,
-        end,
+        end: section.address + section.size,
         name: region,
-        executableFileBytes:
-          executableSegment &&
-          !isMachoZeroFillSection(section.flags) &&
-          delta >= 0n &&
-          BigInt(section.fileOffset) === segment.fileOffset + delta &&
-          delta + section.size <= segment.fileSize &&
-          end <= segment.address + segment.memorySize &&
-          BigInt(section.fileOffset) + section.size <= BigInt(bytes),
-        placement: sectionPlacement(section.flags, region, executableSegment),
+        placement: sectionPlacement(section.flags, region),
       });
     }
   }
@@ -199,10 +182,12 @@ export const readKunaMachoLayout = async (head: {
   return { status: "mach-o", regions, header };
 };
 
-const regionAt = (
-  regions: readonly PlacedRegion[],
+/** Where a Mach-O layout places one address; a section takes precedence over the header. */
+const placeAddress = (
+  layout: Extract<KunaInventoryLayout, { status: "mach-o" }>,
   address: bigint,
-): PlacedRegion | undefined => {
+): KunaEntryPlacement => {
+  const { regions, header } = layout;
   let low = 0;
   let high = regions.length - 1;
   let found: PlacedRegion | undefined;
@@ -214,34 +199,9 @@ const regionAt = (
       low = middle + 1;
     } else high = middle - 1;
   }
-  return found !== undefined && address < found.end ? found : undefined;
-};
-
-/** The validated section containing a complete, aligned arm64 instruction. */
-export const kunaExecutableInstructionRegion = (
-  layout: KunaInventoryLayout,
-  address: string,
-): string | undefined => {
-  if (layout.status !== "mach-o") return undefined;
-  const start = BigInt(address);
-  if (start % 4n !== 0n) return undefined;
-  const region = regionAt(layout.regions, start);
-  return region?.executableFileBytes === true &&
-    region.placement.kind !== "import-slot" &&
-    start + 4n <= region.end
-    ? region.name
-    : undefined;
-};
-
-/** Where a Mach-O layout places one address; a section takes precedence over the header. */
-const placeAddress = (
-  { regions, header }: Extract<KunaInventoryLayout, { status: "mach-o" }>,
-  address: bigint,
-): KunaEntryPlacement => {
-  const region = regionAt(regions, address);
-  if (region !== undefined) return region.placement;
+  if (found !== undefined && address < found.end) return found.placement;
   if (header !== null && address >= header.start && address < header.end)
-    return { kind: "data", region: MACHO_HEADER_REGION, codePossible: false };
+    return { kind: "data", region: MACHO_HEADER_REGION };
   return UNPLACED;
 };
 
@@ -266,14 +226,11 @@ export const placeKunaEntry = (
       ? { kind: "unclassified", reason: layout.reason }
       : NOT_APPLICABLE;
 
-/** Where the layout places an entry it holds outside code and import slots. */
-export type KunaDataPlacement = Extract<KunaEntryPlacement, { kind: "data" }>;
-
 /** Kuna's inventory split by what the target's layout says each entry is. */
 interface KunaInventoryPlacements {
   readonly layout: KunaInventoryLayout;
-  /** The data placement of each entry the layout places outside code and import slots. */
-  readonly data: ReadonlyMap<KunaInventoryFunction, KunaDataPlacement>;
+  /** The data region of each entry the layout places outside code and import slots. */
+  readonly data: ReadonlyMap<KunaInventoryFunction, string>;
   /** Entries a Mach-O layout holds in no section and not in its header. */
   readonly unplaced: ReadonlySet<KunaInventoryFunction>;
 }
@@ -283,12 +240,12 @@ export const placeKunaInventory = (
   inventory: readonly KunaInventoryFunction[],
   layout: KunaInventoryLayout,
 ): KunaInventoryPlacements => {
-  const data = new Map<KunaInventoryFunction, KunaDataPlacement>();
+  const data = new Map<KunaInventoryFunction, string>();
   const unplaced = new Set<KunaInventoryFunction>();
   if (layout.status === "mach-o")
     for (const entry of inventory) {
       const placement = placeAddress(layout, BigInt(entry.address));
-      if (placement.kind === "data") data.set(entry, placement);
+      if (placement.kind === "data") data.set(entry, placement.region);
       else if (placement.kind === "unplaced") unplaced.add(entry);
     }
   return { layout, data, unplaced };
@@ -299,76 +256,19 @@ const describeRegion = (region: string): string =>
     ? `the ${MACHO_HEADER_REGION}`
     : `${region}, a Mach-O section whose attributes declare no instructions`;
 
-/**
- * In an executable segment the section declaration alone does not rule out
- * code: a direct call may target bytes the section calls non-instructions.
- */
-const executableDataNote = (placement: KunaDataPlacement): string =>
-  placement.codePossible
-    ? " Its segment is executable, so that declaration alone does not prove the bytes are not code."
-    : "";
-
 /** Why a procedure operation refuses an entry Kuna lists in a data region. */
 export const kunaDataEntryMessage = (
   entry: KunaInventoryFunction,
-  placement: KunaDataPlacement,
+  region: string,
 ): string =>
-  placement.codePossible
-    ? `${entry.name} (${entry.address}) lies in ${describeRegion(placement.region)}, so REA's Kuna lane does not treat it as a procedure.${executableDataNote(placement)} address_name and xrefs accept its address.`
-    : `${entry.name} (${entry.address}) lies in ${describeRegion(placement.region)}, so it is data that Kuna lists, not a procedure. address_name and xrefs accept its address.`;
-
-/**
- * Why a procedure operation refuses a name whose every entry lies in a data
- * region. With an entry in an executable segment it keeps the same caveat as
- * one refused entry instead of calling them all data.
- */
-export const kunaDataEntriesMessage = (
-  selector: string,
-  entries: readonly {
-    readonly entry: KunaInventoryFunction;
-    readonly placement: KunaDataPlacement;
-  }[],
-): string => {
-  const addresses = entries.map(({ entry }) => entry.address).join(", ");
-  return entries.some(({ placement }) => placement.codePossible)
-    ? `${selector} names ${String(entries.length)} Kuna entries that lie in Mach-O data regions (${addresses}), so REA's Kuna lane treats none of them as a procedure. At least one lies in an executable segment, where a section declaration alone does not prove the bytes are not code. address_name and xrefs accept their addresses.`
-    : `${selector} names ${String(entries.length)} Kuna entries that lie in Mach-O data regions (${addresses}); they are data, not procedures.`;
-};
-
-/** The recovery a refused data entry offers; executable placements may be decoded elsewhere. */
-export const kunaDataEntryRemediation = (
-  placement: KunaDataPlacement,
-): string => dataRemediation("the data address", "it", placement.codePossible);
-
-/** The recovery a name whose entries all lie in data regions offers. */
-export const kunaDataEntriesRemediation = (
-  placements: readonly KunaDataPlacement[],
-): string =>
-  dataRemediation(
-    "the data addresses",
-    "one",
-    placements.some(({ codePossible }) => codePossible),
-  );
-
-const dataRemediation = (
-  addresses: string,
-  target: string,
-  codePossible: boolean,
-): string =>
-  `Inspect ${addresses} with address_name or xrefs, or select a procedure entry from list_procedures.${
-    codePossible
-      ? ` To decode ${target} as code, open the target with the Ghidra provider.`
-      : ""
-  } Do not repeat the unchanged call.`;
+  `${entry.name} (${entry.address}) lies in ${describeRegion(region)}, so it is data that Kuna lists, not a procedure. address_name and xrefs accept its address.`;
 
 /** How address_name qualifies a name Kuna lists for data. */
 export const kunaDataNameLimitation = (
   entry: KunaInventoryFunction,
-  placement: KunaDataPlacement,
+  region: string,
 ): string =>
-  placement.codePossible
-    ? `Kuna lists ${entry.name} in its function inventory, but ${entry.address} lies in ${describeRegion(placement.region)}, so REA treats the name as a data label.${executableDataNote(placement)}`
-    : `Kuna lists ${entry.name} in its function inventory, but ${entry.address} lies in ${describeRegion(placement.region)}, so the name labels data.`;
+  `Kuna lists ${entry.name} in its function inventory, but ${entry.address} lies in ${describeRegion(region)}, so the name labels data.`;
 
 /**
  * The caveat a direct answer about one kept entry carries: the listings'
@@ -388,12 +288,12 @@ export const kunaEntryLimitations = (
     : [];
 
 /**
- * What a listing omitted from its procedures or kept without a classification,
+ * What a listing omitted as data, and what it kept without a classification,
  * among the inventory entries its query selected.
  */
 export const kunaInventoryLimitations = (
   layout: KunaInventoryLayout,
-  omitted: readonly KunaDataPlacement[],
+  omittedRegions: readonly string[],
   unplaced: number,
 ): readonly string[] => {
   if (layout.status === "unavailable")
@@ -401,23 +301,19 @@ export const kunaInventoryLimitations = (
       `REA could not read the target's Mach-O section table (${layout.reason}), so Kuna's inventory is kept unclassified and may include data symbols.`,
     ];
   const limitations: string[] = [];
-  if (omitted.length > 0) {
+  if (omittedRegions.length > 0) {
     const counts = new Map<string, number>();
-    for (const { region } of omitted)
+    for (const region of omittedRegions)
       counts.set(region, (counts.get(region) ?? 0) + 1);
-    const one = omitted.length === 1;
-    const entries = one ? "it" : "them";
-    const omission = omitted.some(({ codePossible }) => codePossible)
-      ? `REA leaves ${entries} out of the procedure inventory. For entries in sections mapped by executable segments, the absence of instruction flags leaves code status uncertain.`
-      : `REA classifies ${entries} as data and leaves ${entries} out of the procedure inventory.`;
+    const one = omittedRegions.length === 1;
     limitations.push(
-      `Kuna's inventory also lists ${String(omitted.length)} ${one ? "entry" : "entries"} in Mach-O data regions (${[
+      `Kuna's inventory also lists ${String(omittedRegions.length)} ${one ? "entry" : "entries"} in Mach-O data regions (${[
         ...counts,
       ]
         .map(([region, count]) => `${region}: ${String(count)}`)
         .join(
           "; ",
-        )}): the header, or sections whose attributes declare no instructions. ${omission} address_name and xrefs still accept ${one ? "its address" : "their addresses"}.`,
+        )}): the header, or sections whose attributes declare no instructions. REA omits ${one ? "it as data rather than a procedure entry" : "them as data rather than procedure entries"}; address_name and xrefs still accept ${one ? "its address" : "their addresses"}.`,
     );
   }
   if (unplaced > 0) {

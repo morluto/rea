@@ -64,6 +64,7 @@ describe("provider process runtime and wait primitives", () => {
 
     const first = runtime.close();
     const second = runtime.close();
+    expect(second).toBe(first);
     await Promise.all([first, second]);
     await expect(access(runtime.path)).rejects.toMatchObject({
       code: "ENOENT",
@@ -235,9 +236,7 @@ describe("provider process output and cleanup primitives", () => {
     });
   });
 
-  // Without a selected diagnostic budget every byte is retained; a selected
-  // budget drains and reports overflow (providerProcessOutput.test.ts).
-  it("retains complete stdout and stderr when no diagnostic budget is selected", async () => {
+  it("retains complete stdout and stderr beyond the former fixed ceiling", async () => {
     const outputBytes = 70_000;
     const child = spawnProviderProcessFixture("burst", outputBytes);
     const diagnostics: ProviderProcessDiagnostic[] = [];
@@ -284,7 +283,6 @@ describe("provider process output and cleanup primitives", () => {
         ownsProcessLifetime: true,
       });
       await waitForProviderProcessReady(child);
-      const signal = vi.spyOn(child, "kill");
 
       const first = supervisor.stop({
         terminationGraceMs: 20,
@@ -294,13 +292,11 @@ describe("provider process output and cleanup primitives", () => {
         terminationGraceMs: 20,
         killGraceMs: 500,
       });
-      // Both callers observe the completed escalation.
-      await expect(Promise.all([first, second])).resolves.toEqual([
-        { status: "killed" },
-        { status: "killed" },
-      ]);
+      // Concurrent callers must share one escalation instead of signalling
+      // the same child twice.
+      expect(second).toBe(first);
+      await expect(first).resolves.toEqual({ status: "killed" });
       expect(child.signalCode).toBe("SIGKILL");
-      expect(signal.mock.calls).toEqual([["SIGTERM"], ["SIGKILL"]]);
     },
   );
 

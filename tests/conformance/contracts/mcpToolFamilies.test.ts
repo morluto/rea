@@ -1,32 +1,51 @@
-import { expect, it } from "vitest";
+import { describe, expect, it, expectTypeOf } from "vitest";
 
-import { parseConfig } from "../../../src/config/parseConfig.js";
-import { TOOL_FAMILY_IDS } from "../../../src/contracts/toolFamilyIds.js";
+import {
+  parseMcpToolFamilies,
+  type McpToolFamilies,
+} from "../../../src/config/mcpToolFamilies.js";
+import {
+  TOOL_FAMILY_IDS,
+  type ToolFamilyId,
+} from "../../../src/contracts/toolFamilyIds.js";
 
-it("normalizes a selected family scope in caller order", () => {
-  const parsed = parseConfig({
-    REA_MCP_TOOL_FAMILIES: " session , application ,session ",
-  });
-  if (!parsed.ok) throw parsed.error;
-  expect(parsed.value.mcpToolFamilies).toEqual(["session", "application"]);
-});
-
-it("admits all declared families together", () => {
-  const parsed = parseConfig({
-    REA_MCP_TOOL_FAMILIES: TOOL_FAMILY_IDS.join(","),
-  });
-  if (!parsed.ok) throw parsed.error;
-  expect(parsed.value.mcpToolFamilies).toEqual(TOOL_FAMILY_IDS);
-});
-
-it.each(["", " , ", "session,typo", "SESSION", "all"])(
-  "rejects unknown or empty scopes in process configuration: %j",
-  (value) => {
-    expect(parseConfig({ REA_MCP_TOOL_FAMILIES: value })).toMatchObject({
-      ok: false,
-      error: {
-        settings: [{ setting: "REA_MCP_TOOL_FAMILIES" }],
-      },
+describe("MCP tool families configuration", () => {
+  it("accepts an unset scope and every valid family selection", () => {
+    expect(parseMcpToolFamilies(undefined)).toEqual({
+      ok: true,
+      value: undefined,
     });
-  },
-);
+    expect(parseMcpToolFamilies("session")).toEqual({
+      ok: true,
+      value: ["session"],
+    });
+    expect(parseMcpToolFamilies("session,application")).toEqual({
+      ok: true,
+      value: ["session", "application"],
+    });
+    expect(parseMcpToolFamilies(" session , application ,session ")).toEqual({
+      ok: true,
+      value: ["session", "application"],
+    });
+    expect(parseMcpToolFamilies(TOOL_FAMILY_IDS.join(","))).toEqual({
+      ok: true,
+      value: [...TOOL_FAMILY_IDS],
+    });
+  });
+
+  it.each(["", " ", ",", "session,typo", "SESSION", "all"])(
+    "rejects unknown or empty selections: %j",
+    (value) => {
+      const parsed = parseMcpToolFamilies(value);
+      if (parsed.ok) throw new Error("Expected invalid selection");
+      expect(parsed.error.message).toContain("REA_MCP_TOOL_FAMILIES");
+    },
+  );
+
+  it("retains the published family-id type in the parsed result", () => {
+    expectTypeOf<McpToolFamilies>().toEqualTypeOf<ToolFamilyId[]>();
+    const parsed = parseMcpToolFamilies("session");
+    if (!parsed.ok) throw new Error("Expected valid selection");
+    expectTypeOf(parsed.value).toEqualTypeOf<McpToolFamilies | undefined>();
+  });
+});

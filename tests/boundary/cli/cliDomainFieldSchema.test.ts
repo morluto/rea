@@ -1,16 +1,27 @@
-import { cliCommand } from "../../../src/cli/commandRegistry.js";
 import { Ajv2020 } from "ajv/dist/2020.js";
 import type { AnySchema } from "ajv";
-import { z } from "zod";
+import { Cli, z } from "incur";
 import { expect, it } from "vitest";
 
 import { createCli } from "../../../src/cli.js";
-import { serveInProcessCli } from "../../support/cli/serveInProcessCli.js";
 
 type CliInstance = ReturnType<typeof createCli>;
+type CommandMap = NonNullable<ReturnType<typeof Cli.toCommands.get>>;
+
+const registeredCommands: WeakMap<object, CommandMap> = Cli.toCommands;
 
 const serve = async (cli: CliInstance, argv: readonly string[]) => {
-  const { stdout, exitCode } = await serveInProcessCli(cli, argv);
+  let stdout = "";
+  let exitCode = 0;
+  await cli.serve([...argv], {
+    env: {},
+    exit: (code) => {
+      exitCode = code;
+    },
+    stdout: (text) => {
+      stdout += text;
+    },
+  });
   expect(exitCode, argv.join(" ")).toBe(0);
   return z
     .object({
@@ -145,7 +156,7 @@ it("advertises the domain constraints for android, adb settings, and browser sel
     }),
   ).toBe(true);
 
-  const parser = cliCommand(cli, "inspect-android-class")?.definition;
+  const parser = registeredCommands.get(cli)?.get("inspect-android-class");
   expect(parser && "args" in parser && parser.args instanceof z.ZodObject).toBe(
     true,
   );
@@ -252,7 +263,14 @@ it("rejects invalid selected paths before inspecting a target", async () => {
     ],
     [["import-reference-source", ""], "root", "too_small"],
   ] as const) {
-    const { stdout } = await serveInProcessCli(cli, [...args, "--json"]);
+    let stdout = "";
+    await cli.serve([...args, "--json"], {
+      env: {},
+      exit: () => {},
+      stdout: (text) => {
+        stdout += text;
+      },
+    });
     expect(JSON.parse(stdout), args.join(" ")).toMatchObject({
       code: "VALIDATION_ERROR",
       fieldErrors: [{ path: field, code }],

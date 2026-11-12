@@ -1,7 +1,6 @@
 import type { Document, Node } from "@xmldom/xmldom";
 import { MAX_PLIST_DEPTH, PlistNestingLimitError } from "./apple/plistValue.js";
 import { err, ok, type Result } from "./result.js";
-import { type ParseFailureError, unsupportedInput } from "./parseFailure.js";
 import { parseXmlDocument, XML_LINE_ENDING } from "./xmlDocument.js";
 import {
   decodeXmlPlistData,
@@ -14,22 +13,20 @@ interface ScalarSpan {
   readonly selfClosing: boolean;
 }
 
-/** The DOM node's reported position does not locate its scalar in the text. */
-const scalarSourceUnlocated = (): ParseFailureError<"unsupported"> =>
-  unsupportedInput(
-    "xml-plist",
-    "Cannot locate XML plist scalar in its original source",
-    { undecodedContent: true },
-  );
+export class XmlPlistSourceError extends TypeError {
+  readonly _tag = "XmlPlistSourceError";
+  constructor() {
+    super("Cannot locate XML plist scalar in its original source");
+  }
+}
 
 /** One source owner binds lexical scalar values to their validated DOM nodes. */
 export const readXmlPlistSource = (
   text: string,
   maximumDepth = MAX_PLIST_DEPTH,
 ) => {
-  // CoreFoundation keeps a literal CR in a key or string, so the document is
-  // read as written; XML 1.0 line-ending normalization would rewrite both.
-  const parsed = parseXmlDocument(text, {
+  const normalized = text.replace(XML_LINE_ENDING, "\n");
+  const parsed = parseXmlDocument(normalized, {
     doctype: "allow",
     lineEndings: "preserve",
   });
@@ -64,13 +61,11 @@ export const readXmlPlistSource = (
   const spans = collectXmlPlistScalarSpans(document, readSpan, maximumDepth);
   return {
     document,
-    scalarLiteral(
-      node: Node,
-    ): Result<string, ParseFailureError<"unsupported">> {
+    scalarLiteral(node: Node): Result<string, XmlPlistSourceError> {
       const span = spans.get(node);
       return span?.ok === true
         ? ok(text.slice(span.value.start, span.value.end))
-        : err(scalarSourceUnlocated());
+        : err(new XmlPlistSourceError());
     },
     dataValue(node: Node): Result<Uint8Array, XmlPlistDataError> {
       const span = spans.get(node);

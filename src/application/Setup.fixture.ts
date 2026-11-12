@@ -12,23 +12,25 @@ import type {
   SetupHopperInstallResult,
 } from "./SetupInstallFailure.js";
 import { err, ok, type Result } from "../domain/result.js";
-import type { DoctorReport, DoctorScope } from "./Doctor.js";
 import type {
   DoctorCheck,
   DoctorProviderInspection,
-} from "../ports/DoctorProviderInspection.js";
+  DoctorReport,
+  DoctorScope,
+} from "./Doctor.js";
 import type { LinuxDistribution } from "./LinuxHopper.js";
 import { PRODUCT_IDENTITY, SDK_IDENTITY } from "../identity.js";
-import { DEFAULT_CATALOG_IDENTITY } from "../contracts/catalog/catalogIdentity.js";
+import { DEFAULT_CATALOG_IDENTITY } from "../catalogIdentity.js";
 import type { ClientRegistrationStatus } from "./ClientRegistrationStatus.js";
 import { currentClientRegistrationCommand } from "./ClientRegistrationIdentity.js";
+import { CURRENT_ENTRYPOINT_PATH } from "../process/CurrentEntrypointPath.js";
 
 /** Recording setup host for service-level planning and recovery tests. */
 export class FakeSetupHost implements SetupHost {
   readonly platform: NodeJS.Platform;
   readonly homeDirectory = "/fixture/home";
   skillDestinations(clientIds: readonly string[]) {
-    return skillDestinations(this.homeDirectory, clientIds, {}, this.platform);
+    return skillDestinations(this.homeDirectory, clientIds);
   }
   registrationCommand: readonly string[];
   registrationCommandBlocker?: string;
@@ -214,7 +216,7 @@ export class FakeSetupHost implements SetupHost {
         skill: scope?.skill === true,
         target: null,
       },
-      ...(scope === undefined ? {} : { scope_checks: checks }),
+      scope_checks: checks,
       informational_checks: [],
       ...(this.hopper === undefined ? {} : { hopperPath: this.hopper }),
       ...(this.providerInspections === undefined

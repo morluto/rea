@@ -1,19 +1,16 @@
 import {
   AnalysisCleanupLease,
   AnalysisCleanupLeaseGroup,
-} from "../resources/index.js";
+} from "../artifacts/AnalysisCleanupLease.js";
 import type { BrowserContext } from "playwright-core";
 
 import type { BrowserScenario } from "../domain/browserScenario.js";
 import type { BrowserScenarioAction } from "../domain/browserScenarioValues.js";
-import { ownedJsonValueSchema } from "../domain/jsonValue.js";
+import { jsonValueSchema } from "../domain/jsonValue.js";
 import { PLAYWRIGHT_BROWSER_SCENARIO_PROVIDER_IDENTITY } from "./providerIdentities.js";
 import { ProviderAdapterError } from "../domain/providerAdapterError.js";
 import { AnalysisError } from "../domain/analysisErrorBase.js";
-import {
-  BrowserObservationError,
-  browserCleanupObservation,
-} from "../domain/browserObservationError.js";
+import { BrowserObservationError } from "../domain/browserObservationError.js";
 import type {
   RetainBrowserScenarioCleanup,
   BrowserScenarioSessionPort,
@@ -144,9 +141,7 @@ export class PlaywrightScenarioSession implements BrowserScenarioSessionPort {
           throw new BrowserObservationError(OPERATION, "cleanup_failed", {
             cause,
             cleanup: {
-              reason: this.redactError(
-                new Error(browserCleanupObservation(cause).reason),
-              ),
+              reason: this.redactError(cause),
               resources: this.cleanupLease.cleanupResources ?? [],
             },
           });
@@ -211,15 +206,6 @@ export class PlaywrightScenarioSession implements BrowserScenarioSessionPort {
         options.retainCleanup?.(lease);
       },
     });
-    let openingSettled = false;
-    void opening.then(
-      () => {
-        openingSettled = true;
-      },
-      () => {
-        openingSettled = true;
-      },
-    );
     let opened: OpenedScenarioBrowser;
     try {
       opened = await withPlaywrightExecutionBoundary(
@@ -265,15 +251,11 @@ export class PlaywrightScenarioSession implements BrowserScenarioSessionPort {
           },
         },
       );
-      // Own the cleanup before awaiting it. An open that already failed gets
-      // its bounded release now, so a clean failure is not reported as
-      // retained; a cancellation of a still-pending open returns at once.
       options.retainCleanup?.(cleanup);
-      const releasing = withPlaywrightExecutionBoundary(
+      void withPlaywrightExecutionBoundary(
         () => cleanup.release(),
         1_000,
       ).catch(() => undefined);
-      if (openingSettled) await releasing;
       throw cause;
     }
     const session = await this.initializeSession(
@@ -504,10 +486,6 @@ export class PlaywrightScenarioSession implements BrowserScenarioSessionPort {
     return this.eventCapture.limitations();
   }
 
-  captureFinalized(): boolean {
-    return this.eventCapture.captureFinalized();
-  }
-
   storageLimitations(): readonly string[] {
     return this.storage?.limitations() ?? [];
   }
@@ -516,9 +494,6 @@ export class PlaywrightScenarioSession implements BrowserScenarioSessionPort {
     action: BrowserScenarioAction,
     signal?: AbortSignal,
   ): Promise<void> {
-    // A policy connection lost after the previous step's check would leave
-    // this action's documents unprotected; report it before acting.
-    this.serviceWorkers?.assertConnected();
     await withPlaywrightExecutionBoundary(
       () =>
         performPlaywrightScenarioAction({
@@ -582,7 +557,7 @@ export class PlaywrightScenarioSession implements BrowserScenarioSessionPort {
               { cause },
             );
       failure.retainDiagnostics({
-        collected_artifacts: ownedJsonValueSchema.parse(artifacts),
+        collected_artifacts: jsonValueSchema.parse(artifacts),
       });
       throw failure;
     }
@@ -604,9 +579,7 @@ export class PlaywrightScenarioSession implements BrowserScenarioSessionPort {
           : new BrowserObservationError(OPERATION, "cleanup_failed", {
               cause,
               cleanup: {
-                reason: this.redactError(
-                  new Error(browserCleanupObservation(cause).reason),
-                ),
+                reason: this.redactError(cause),
                 resources: this.cleanupLease.cleanupResources ?? [],
               },
             });

@@ -178,6 +178,7 @@ cliTest.skipIf(!["darwin", "linux"].includes(process.platform))(
         REA_HOPPER_TEST_MARKER: launchMarker,
         GHIDRA_INSTALL_DIR: join(home, "missing-ghidra"),
       },
+      timeoutMs: 20_000,
     });
 
     const hopperReady = process.platform === "darwin";

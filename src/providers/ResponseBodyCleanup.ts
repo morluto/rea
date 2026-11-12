@@ -1,7 +1,7 @@
 import {
   ArtifactResourceScope,
   type ArtifactResourceOwner,
-} from "../resources/index.js";
+} from "../artifacts/ArtifactResourceScope.js";
 
 /** Retain a cancelled response branch until its underlying cancellation settles. */
 export class ResponseBodyCleanup {

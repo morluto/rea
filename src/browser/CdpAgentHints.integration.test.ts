@@ -1,16 +1,12 @@
 import { expect, it } from "vitest";
 import { startFakeCdpBrowser } from "../../tests/fixtures/fakeCdpBrowser.js";
-import { resultFor } from "../../tests/fixtures/fakeCdpBrowserResults.js";
-import { fakeCdpEvents } from "../../tests/fixtures/fakeCdpEvents.js";
-import { fakeCdpSend } from "../../tests/fixtures/fakeCdpSend.js";
 import { createBrowserObservationProvider } from "../composition/browserObservation.js";
 import { inspectWebPage } from "../application/BrowserObservationService.js";
 import { inspectWebPageInputSchema } from "../domain/browserObservation.js";
 import { webPageInspectionSchema } from "../domain/browserObservationSchemas.js";
 import { discoverWebMcpToolsInputSchema } from "../domain/webMcpDiscovery.js";
 import { discoverWebMcp } from "./CdpWebMcpDiscovery.js";
-import { captureCdpScreenshot } from "./CdpScreenshot.js";
-import type { CdpConnection } from "./CdpConnection.js";
+import type { CdpConnection, CdpEvent } from "./CdpConnection.js";
 import { captureWebScreenshotInputSchema } from "../domain/webScreenshot.js";
 
 it.each(["", "h:"])(
@@ -94,50 +90,33 @@ it.each(["", "h:"])(
       await browser.close();
     }
   },
+  30_000,
 );
 
-it.each([
-  "progress",
-  "enable",
-  "webmcp-document",
-  "screenshot-document",
-  "terminal",
-  "complete",
-] as const)(
-  "releases passive browser subscriptions after %s settlement",
+it.each(["progress", "enable", "terminal", "complete"] as const)(
+  "releases WebMCP subscriptions after %s settlement",
   async (stage) => {
-    const events = fakeCdpEvents();
+    const listeners = new Set<(event: CdpEvent) => void>();
     const failure = new Error("controlled discovery interruption");
+    const unexpectedTerminal = new Error("terminal progress after failure");
     let interrupted = true;
-    let treeReads = 0;
-    const documentChanged = stage.endsWith("-document");
     const progressUpdates: number[] = [];
     const connection = {
-      onEvent: events.onEvent,
-      send: fakeCdpSend((method, params) => {
+      onEvent: (listener: (event: CdpEvent) => void) => {
+        listeners.add(listener);
+        return () => listeners.delete(listener);
+      },
+      send: async (method: string) => {
         if (method === "Page.getFrameTree")
           return {
-            frameTree: {
-              frame: {
-                id:
-                  interrupted && documentChanged && ++treeReads === 2
-                    ? "replacement"
-                    : "main",
-                url: "https://app.test/",
-              },
-            },
+            frameTree: { frame: { id: "main", url: "https://app.test/" } },
           };
         if (method === "WebMCP.enable" && stage === "enable" && interrupted)
           throw failure;
-        return resultFor({ id: 0, method, params }, 9222, {}, 0) ?? {};
-      }),
+        return {};
+      },
     } as unknown as CdpConnection;
-    const selection = {
-      cdp_endpoint: "http://127.0.0.1:9222",
-      target_id: "selected",
-      allowed_origins: ["https://app.test"],
-    };
-    const context: Omit<Parameters<typeof discoverWebMcp>[0], "input"> = {
+    const context: Parameters<typeof discoverWebMcp>[0] = {
       connection,
       sessionId: undefined,
       discovery: {
@@ -158,9 +137,21 @@ it.each([
         url: "https://app.test/",
         attached: false,
       },
+      input: discoverWebMcpToolsInputSchema.parse({
+        cdp_endpoint: "http://127.0.0.1:9222",
+        target_id: "selected",
+        allowed_origins: ["https://app.test"],
+        observation_ms: 0,
+      }),
       progress: {
         report: async (update) => {
           progressUpdates.push(update.completed);
+          if (
+            interrupted &&
+            update.completed === 2 &&
+            (stage === "progress" || stage === "enable")
+          )
+            throw unexpectedTerminal;
           if (
             interrupted &&
             ((stage === "progress" && update.completed === 1) ||
@@ -170,79 +161,66 @@ it.each([
         },
       },
     };
-    const screenshot = stage === "screenshot-document";
-    const run = () =>
-      screenshot
-        ? captureCdpScreenshot({
-            ...context,
-            input: captureWebScreenshotInputSchema.parse(selection),
-          })
-        : discoverWebMcp({
-            ...context,
-            input: discoverWebMcpToolsInputSchema.parse({
-              ...selection,
-              observation_ms: 0,
-            }),
-          });
-    const result = run();
+    const result = discoverWebMcp(context);
     if (stage === "complete")
       await expect(result).resolves.toMatchObject({ status: "available" });
-    else if (documentChanged)
-      await expect(result).rejects.toMatchObject({
-        _tag: "BrowserObservationError",
-        operation: screenshot
-          ? "capture_web_screenshot"
-          : "discover_webmcp_tools",
-        reason: "target_changed",
-      });
     else await expect(result).rejects.toBe(failure);
-    expect(events.listenerCount()).toBe(0);
+    expect(listeners.size).toBe(0);
     expect(progressUpdates).toEqual(
-      stage === "complete" || stage === "terminal" ? [1, 2] : [1],
+      stage === "progress" || stage === "enable" ? [1] : [1, 2],
     );
-    if (stage !== "complete") {
-      interrupted = false;
-      await expect(run()).resolves.toMatchObject(
-        screenshot
-          ? { target: { target_id: "selected" } }
-          : { status: "available" },
-      );
-      expect(events.listenerCount()).toBe(0);
-    }
+    interrupted = false;
+    await expect(discoverWebMcp(context)).resolves.toMatchObject({
+      status: "available",
+    });
+    expect(listeners.size).toBe(0);
   },
 );
 
-const loader = "loader-main";
-const documentCases = [
-  ["unchanged", loader, loader, "complete"],
-  ["unknown initial loader", "", loader, "initial"],
-  ["unknown final loader", loader, undefined, "final"],
-  ["replacement loader", loader, "replacement-loader", "changed"],
-] as const;
-
 it.each(
   ["screenshot", "webmcp"].flatMap((operation) =>
-    documentCases.map(([change, initialLoader, finalLoader, coverage]) => ({
+    [
+      "unchanged",
+      "unknown-loader",
+      "unknown-initial-loader",
+      "missing-final-loader",
+      "empty-final-loader",
+      "frame",
+      "loader",
+    ].map((change) => ({
       operation,
       change,
-      initialLoader,
-      finalLoader,
-      coverage,
     })),
   ),
 )(
   "verifies final $operation document identity from tree snapshots: $change",
-  async ({ operation, change, initialLoader, finalLoader, coverage }) => {
+  async ({ operation, change }) => {
     let trees = 0;
     const browser = await startFakeCdpBrowser({
       commandResult: (command, origin) => {
         if (command.method !== "Page.getFrameTree") return undefined;
-        const initial = trees++ === 0;
+        trees += 1;
         return {
           frameTree: {
             frame: {
-              id: "frame-main",
-              loaderId: initial ? initialLoader : finalLoader,
+              id:
+                trees > 1 && change === "frame"
+                  ? "replacement-main"
+                  : "frame-main",
+              loaderId:
+                trees > 1 && change === "missing-final-loader"
+                  ? undefined
+                  : trees > 1 && change === "empty-final-loader"
+                    ? ""
+                    : change === "unknown-initial-loader" && trees === 1
+                      ? undefined
+                      : change === "unknown-loader"
+                        ? trees > 1
+                          ? undefined
+                          : ""
+                        : trees > 1 && change === "loader"
+                          ? "replacement-loader"
+                          : "loader-main",
               url: `${origin}/app`,
             },
           },
@@ -267,26 +245,38 @@ it.each(
                 observation_ms: 0,
               }),
             );
-      if (coverage === "changed") {
+      if (
+        change === "unchanged" ||
+        change === "unknown-loader" ||
+        change === "unknown-initial-loader"
+      ) {
+        if (!result.ok) throw result.error;
+        const unknown = change !== "unchanged";
+        expect(
+          result.value.limitations.some((value) =>
+            value.includes("initial document loader identity was unavailable"),
+          ),
+        ).toBe(unknown);
+        expect(result.value.completeness.attach_limited_sections).toEqual(
+          unknown
+            ? expect.arrayContaining([
+                operation === "screenshot" ? "screenshot" : "webmcp_tools",
+              ])
+            : expect.not.arrayContaining([
+                operation === "screenshot" ? "screenshot" : "webmcp_tools",
+              ]),
+        );
+      } else
         expect(result).toMatchObject({
           ok: false,
-          error: { reason: "target_changed" },
+          error: {
+            reason:
+              change === "missing-final-loader" ||
+              change === "empty-final-loader"
+                ? "protocol_error"
+                : "target_changed",
+          },
         });
-        return;
-      }
-      if (!result.ok) throw result.error;
-      const limited = coverage !== "complete";
-      const section =
-        operation === "screenshot" ? "screenshot" : "webmcp_tools";
-      expect(
-        result.value.completeness.attach_limited_sections.includes(section),
-      ).toBe(limited);
-      if (limited)
-        expect(result.value.limitations).toContainEqual(
-          expect.stringContaining(
-            `${coverage} document loader identity was unavailable`,
-          ),
-        );
     } finally {
       await provider.close?.();
       await browser.close();

@@ -9,12 +9,12 @@ import {
   type FileEntry,
 } from "@zip.js/zip.js";
 
+import { assertArtifactReadActive } from "../../artifacts/ArtifactFileOperation.js";
 import {
-  assertArtifactReadActive,
   decodeZipEntryText,
   ZIP_READER_OPTIONS,
   zipEntryPath,
-} from "../../resources/index.js";
+} from "../../artifacts/ZipArtifactReader.js";
 import {
   DAMAGED_ZIP_ENTRY,
   UNREADABLE_ZIP,

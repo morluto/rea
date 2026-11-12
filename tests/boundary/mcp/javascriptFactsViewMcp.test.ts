@@ -1,4 +1,3 @@
-import { withCanonicalOutputSchema } from "../../fixtures/canonicalOutputSchema.js";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, it, onTestFinished } from "vitest";
@@ -18,7 +17,7 @@ import { parseEvidence, type Evidence } from "../../../src/domain/evidence.js";
 import {
   analysisViewResultSchema,
   type AnalysisViewResult,
-} from "../../../src/domain/analysisView/analysisViewResult.js";
+} from "../../../src/domain/analysisView/analysisView.js";
 import {
   createJavaScriptApplicationGraph,
   createJavaScriptApplicationNode,
@@ -39,15 +38,10 @@ const facts = async (
   source: unknown,
   view: unknown,
 ) => {
-  const matches = (await harness.client.listTools()).tools.filter(
-    (tool) => tool.name === "inspect_analysis_view",
-  );
-  if (matches.length !== 1 || matches[0] === undefined)
-    throw new Error("Expected one advertised analysis-view definition");
-  const wire = await harness.client.callTool(
-    { name: "inspect_analysis_view", arguments: { source, view } },
-    { toolDefinition: withCanonicalOutputSchema(matches[0]) },
-  );
+  const wire = await harness.client.callTool({
+    name: "inspect_analysis_view",
+    arguments: { source, view },
+  });
   expect(wire.isError).not.toBe(true);
   const evidence = parseEvidence(wire.structuredContent);
   const page = analysisViewResultSchema.parse(evidence.normalized_result);
@@ -143,7 +137,7 @@ it("pages selected real filesystem observations with shared identities and porta
     property_keys: ["bytes", "parse_status", "operation", "not_present"],
     limit: 64,
   };
-  const { ajv, inputSchema } = await advertisedMcpToolSchemas(
+  const { ajv, inputSchema, outputSchema } = await advertisedMcpToolSchemas(
     harness.client,
     "inspect_analysis_view",
   );
@@ -161,6 +155,7 @@ it("pages selected real filesystem observations with shared identities and porta
     error: { code: "invalid_request", category: "invalid_input" },
   });
   const full = await facts(harness, source, query);
+  expect(ajv.validate(outputSchema, full.wire.structuredContent)).toBe(true);
   const portable = await facts(
     harness,
     { kind: "inline", evidence: parent },
@@ -240,7 +235,10 @@ it("pages selected real filesystem observations with shared identities and porta
   expect(ajv.validate(inputSchema, { source, view: discoveryQuery })).toBe(
     true,
   );
-  await facts(harness, source, discoveryQuery);
+  const discovery = await facts(harness, source, discoveryQuery);
+  expect(ajv.validate(outputSchema, discovery.wire.structuredContent)).toBe(
+    true,
+  );
 });
 
 const evidenceWithMixedLocations = () => {

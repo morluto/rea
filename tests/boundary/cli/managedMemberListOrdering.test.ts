@@ -1,4 +1,3 @@
-import { fileIdentity } from "../../fixtures/evidenceSubject.js";
 import { createHash } from "node:crypto";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -28,7 +27,7 @@ cliTest.for(["decreasing", "ordered"] as const)(
         path,
         "--detail",
         "summary",
-        "--evidence_output",
+        "--evidence-bundle",
         destination,
         "--json",
       ],
@@ -42,7 +41,7 @@ cliTest.for(["decreasing", "ordered"] as const)(
     );
     if (parent === undefined)
       throw new Error("Missing complete member Evidence");
-    expect(fileIdentity(parent.subject).sha256).toBe(sha256);
+    expect(parent.subject?.digest.sha256).toBe(sha256);
     const report = managedMemberInspectionSchema.parse(
       parent.normalized_result,
     );

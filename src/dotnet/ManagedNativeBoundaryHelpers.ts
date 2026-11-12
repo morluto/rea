@@ -1,17 +1,12 @@
-import { BinaryReader } from "../domain/binaryContainer.js";
+import { readFieldDefinitionRow } from "./ManagedFieldDefinitionRows.js";
 import {
-  readFieldDefinitionName,
-  readFieldDefinitionRow,
-} from "./ManagedFieldDefinitionRows.js";
-import {
-  readMethodDefinitionName,
   readMethodDefinitionRow,
   type ManagedMethodImplementationFlags,
 } from "./ManagedMethodDefinitionRows.js";
 import {
   admitManagedProjection,
   managedDecodeBudget,
-} from "../domain/managed/managedDecodeBudget.js";
+} from "./ManagedDecodeBudget.js";
 import type { BinaryTarget } from "../domain/binaryTargetTypes.js";
 import {
   managedNativeBoundaryInspectionSchema,
@@ -21,46 +16,46 @@ import {
 import {
   MANAGED_CODED_INDEXES,
   type ManagedMetadataLayout,
-} from "../domain/managed/managedMetadataLayout.js";
+} from "./ManagedMetadataLayout.js";
 import {
   metadataRowCursor,
   decodeMetadataCodedIndex,
   metadataToken,
   readMetadataString,
-} from "../domain/managed/managedMetadataHeaps.js";
+} from "./ManagedMetadataHeaps.js";
 import { managedPeInspectionEnvelope } from "./ManagedPeInspectionEnvelope.js";
-import type { ManagedMetadataInventory } from "../domain/managed/managedMetadataInventory.js";
+import type { ManagedMetadataInventory } from "./ManagedMetadataInventory.js";
 import {
   managedCli32BitRequirement,
   managedCliIsMixedClrNative,
   type ManagedCliHeader,
   type ManagedPeLayout,
-} from "../domain/managed/managedPeReader.js";
-import { readManagedValue } from "../domain/managed/managedReaderFailure.js";
+} from "./ManagedPeReader.js";
+import { readManagedValue } from "./ManagedReaderFailure.js";
 
 type ModuleRef = ManagedNativeBoundaryInspection["module_refs"][number];
 type NativeImport = ManagedNativeBoundaryInspection["pinvoke_imports"][number];
 type NativeImplementation =
   ManagedNativeBoundaryInspection["native_implementations"][number];
 
-interface MethodCore {
+type MemberCore = {
   readonly token: string;
   readonly rowOffset: number;
   readonly name: string;
   readonly flags: number;
-  readonly implFlags: number;
-  readonly rva: number;
-  readonly implementation: ManagedMethodImplementationFlags;
-}
-
-/**
- * Fixed-width 4-byte mask at MethodDef +4 (ImplFlags u16 | Flags u16 << 16):
- * - ImplFlags 0x0003: non-IL codeType (native/optil/runtime)
- * - ImplFlags 0x0004: unmanaged code
- * - ImplFlags 0x1000: InternalCall
- * - Flags     0x2000 (<< 16 = 0x2000_0000): PinvokeImpl
- */
-const NATIVE_METHOD_FLAGS_MASK = 0x2000_1007;
+} & (
+  | {
+      readonly kind: "field";
+      readonly implFlags: null;
+      readonly rva: null;
+    }
+  | {
+      readonly kind: "method";
+      readonly implFlags: number;
+      readonly rva: number;
+      readonly implementation: ManagedMethodImplementationFlags;
+    }
+);
 
 const flagsHex = (value: number): string =>
   `0x${value.toString(16).padStart(4, "0")}`;
@@ -68,6 +63,7 @@ const flagsHex = (value: number): string =>
 export const parseModuleRefs = (
   bytes: Buffer,
   layout: ManagedMetadataLayout,
+  heapExtent: number,
   issues: ManagedParseIssue[],
 ): readonly ModuleRef[] => {
   const refs: ModuleRef[] = [];
@@ -82,6 +78,7 @@ export const parseModuleRefs = (
           bytes,
           layout,
           cursor.readIndex(layout.stringIndexSize),
+          heapExtent,
         ),
       });
     }, issues);
@@ -89,63 +86,60 @@ export const parseModuleRefs = (
   return refs;
 };
 
-/** Decode only Field rows referenced by ImplMap instead of scanning every Field row. */
-export const readReferencedFieldNames = (
+export const parseFields = (
   bytes: Buffer,
   layout: ManagedMetadataLayout,
-  rows: ReadonlySet<number>,
+  heapExtent: number,
   issues: ManagedParseIssue[],
-): ReadonlyMap<string, string> => {
-  const names = new Map<string, string>();
-  if (rows.size === 0) return names;
-  for (const row of [...rows].sort((left, right) => left - right)) {
+): ReadonlyMap<string, MemberCore> => {
+  const fields = new Map<string, MemberCore>();
+  const table = layout.table(4);
+  for (let row = 1; row <= (table?.rowCount ?? 0); row += 1) {
     readManagedValue(() => {
-      const definition = readFieldDefinitionRow(bytes, layout, row);
-      names.set(
-        definition.token,
-        readFieldDefinitionName(bytes, layout, definition),
+      const { token, rowOffset, flags, nameIndex } = readFieldDefinitionRow(
+        bytes,
+        layout,
+        row,
       );
+      const name = readMetadataString(bytes, layout, nameIndex, heapExtent);
+      fields.set(token, {
+        token,
+        rowOffset,
+        kind: "field",
+        name,
+        flags,
+        implFlags: null,
+        rva: null,
+      });
     }, issues);
   }
-  return names;
+  return fields;
 };
 
-/**
- * Push the native-implementation predicate down to fixed-width MethodDef flags:
- * read the 4-byte ImplFlags+Flags word first and only decode rows/names for
- * matching native/runtime/unmanaged/PInvoke methods or ImplMap targets.
- */
-export const scanNativeMethods = (
+export const parseMethods = (
   bytes: Buffer,
   layout: ManagedMetadataLayout,
-  referencedMethodRows: ReadonlySet<number>,
+  heapExtent: number,
   issues: ManagedParseIssue[],
-): {
-  readonly methodNames: ReadonlyMap<string, string>;
-  readonly methods: readonly MethodCore[];
-} => {
-  const methodNames = new Map<string, string>();
-  const methods: MethodCore[] = [];
+): ReadonlyMap<string, MemberCore> => {
+  const methods = new Map<string, MemberCore>();
   const table = layout.table(6);
-  if (table === undefined || table.rowCount === 0)
-    return { methodNames, methods };
-  const reader = new BinaryReader(bytes, true, "managed-metadata-methods");
-  for (let row = 1; row <= table.rowCount; row += 1) {
-    const rowOffset = table.offset + (row - 1) * table.rowSize;
-    const flagsWord = reader.u32(rowOffset + 4);
-    if (
-      (flagsWord & NATIVE_METHOD_FLAGS_MASK) === 0 &&
-      !referencedMethodRows.has(row)
-    )
-      continue;
+  for (let row = 1; row <= (table?.rowCount ?? 0); row += 1) {
     readManagedValue(() => {
-      const definition = readMethodDefinitionRow(bytes, layout, row);
-      const { token, rva, implFlags, flags, implementation } = definition;
-      const name = readMethodDefinitionName(bytes, layout, definition);
-      methodNames.set(token, name);
-      methods.push({
+      const {
         token,
-        rowOffset: definition.rowOffset,
+        rowOffset,
+        rva,
+        implFlags,
+        flags,
+        nameIndex,
+        implementation,
+      } = readMethodDefinitionRow(bytes, layout, row);
+      const name = readMetadataString(bytes, layout, nameIndex, heapExtent);
+      methods.set(token, {
+        token,
+        rowOffset,
+        kind: "method",
         name,
         flags,
         implFlags,
@@ -154,31 +148,33 @@ export const scanNativeMethods = (
       });
     }, issues);
   }
-  return { methodNames, methods };
+  return methods;
 };
 
-interface ScannedImplMaps {
-  readonly imports: readonly NativeImport[];
-  readonly referencedFieldRows: ReadonlySet<number>;
-  readonly referencedMethodRows: ReadonlySet<number>;
-  readonly issues: readonly ManagedParseIssue[];
+interface ParseImplMapsContext {
+  readonly bytes: Buffer;
+  readonly layout: ManagedMetadataLayout;
+  readonly heapExtent: number;
+  readonly modules: readonly ModuleRef[];
+  readonly members: ReadonlyMap<string, MemberCore>;
+  readonly issues: ManagedParseIssue[];
 }
 
-export const scanImplMaps = (
-  bytes: Buffer,
-  layout: ManagedMetadataLayout,
-  modules: readonly ModuleRef[],
-): ScannedImplMaps => {
+export const parseImplMaps = ({
+  bytes,
+  layout,
+  heapExtent,
+  modules,
+  members,
+  issues,
+}: ParseImplMapsContext): readonly NativeImport[] => {
   const moduleNames = new Map(modules.map((module) => [module.token, module]));
   const imports: NativeImport[] = [];
-  const referencedFieldRows = new Set<number>();
-  const referencedMethodRows = new Set<number>();
-  const issues: ManagedParseIssue[] = [];
   const table = layout.table(28);
   for (let row = 1; row <= (table?.rowCount ?? 0); row += 1) {
     readManagedValue(() => {
       const cursor = metadataRowCursor(bytes, layout, 28, row);
-      const mappingFlags = cursor.u16();
+      const mappingFlags = cursor.readUInt16();
       const memberForwardedOffset = cursor.offset;
       const memberForwardedRaw = cursor.readIndex(
         layout.codedIndexSize("MemberForwarded"),
@@ -199,16 +195,13 @@ export const scanImplMaps = (
               ? "ImplMap MemberForwarded coded index 0x0 is null, but the column must reference a Field or MethodDef row"
               : `ImplMap MemberForwarded coded index 0x${memberForwardedRaw.toString(16)} is invalid: ${memberForwarded.reason}`,
         });
-      else if (memberForwarded.table === 4)
-        referencedFieldRows.add(memberForwarded.row);
-      else if (memberForwarded.table === 6)
-        referencedMethodRows.add(memberForwarded.row);
       const memberToken =
         memberForwarded.kind === "valid" ? memberForwarded.token : null;
       const importName = readMetadataString(
         bytes,
         layout,
         cursor.readIndex(layout.stringIndexSize),
+        heapExtent,
       );
       const importScopeOffset = cursor.offset;
       const importScopeRow = cursor.readIndex(layout.tableIndexSize(26));
@@ -225,6 +218,8 @@ export const scanImplMaps = (
       const importScopeToken = validImportScope
         ? metadataToken(26, importScopeRow)
         : null;
+      const member =
+        memberToken === null ? undefined : members.get(memberToken);
       imports.push({
         token: metadataToken(28, row),
         row_offset: cursor.start,
@@ -237,7 +232,7 @@ export const scanImplMaps = (
             : memberForwarded.table === 4
               ? "field"
               : "method",
-        member_name: null,
+        member_name: member?.name ?? null,
         import_name: importName,
         import_scope_token: importScopeToken,
         import_scope_name:
@@ -254,24 +249,8 @@ export const scanImplMaps = (
       });
     }, issues);
   }
-  return { imports, referencedFieldRows, referencedMethodRows, issues };
+  return imports;
 };
-
-export const resolveImplMapMemberNames = (
-  imports: readonly NativeImport[],
-  fieldNames: ReadonlyMap<string, string>,
-  methodNames: ReadonlyMap<string, string>,
-): readonly NativeImport[] =>
-  imports.map((entry) => {
-    if (entry.member_token === null) return entry;
-    const resolved =
-      entry.member_kind === "field"
-        ? fieldNames.get(entry.member_token)
-        : entry.member_kind === "method"
-          ? methodNames.get(entry.member_token)
-          : undefined;
-    return resolved === undefined ? entry : { ...entry, member_name: resolved };
-  });
 
 const charSet = (flags: number): NativeImport["char_set"] => {
   switch (flags & 0x0006) {
@@ -336,11 +315,12 @@ const throwOnUnmappable = (
 };
 
 export const nativeImplementations = (
-  methods: Iterable<MethodCore>,
+  methods: Iterable<MemberCore>,
   pinvokeTokens: ReadonlySet<string>,
 ): readonly NativeImplementation[] => {
   const implementations: NativeImplementation[] = [];
   for (const method of methods) {
+    if (method.kind !== "method") continue;
     const { codeType, managedKind, pinvokeFlag, internalCall } =
       method.implementation;
     const pinvokeDeclared = pinvokeTokens.has(method.token) || pinvokeFlag;
@@ -451,7 +431,7 @@ export const buildNativeBoundaryInspection = ({
           target,
           bytes.length,
           layout,
-          inventory,
+          inventory.module,
           issues,
         ),
         cli_native: cliNative(pe.cli),

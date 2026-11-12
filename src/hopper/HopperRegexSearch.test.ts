@@ -1,25 +1,17 @@
 import { expect, it, vi } from "vitest";
 import { HopperRegexSearch } from "./HopperRegexSearch.js";
-import {
-  hopperReplySchemas,
-  parseHopperReply,
-} from "./HopperReplyContracts.js";
 import { err, ok } from "../domain/result.js";
-import {
-  AnalysisCapabilityUnavailableError,
-  OwnerCancellation,
-} from "../domain/analysisErrorCore.js";
+import { AnalysisCapabilityUnavailableError } from "../domain/analysisErrorCore.js";
 import {
   HopperRemoteError,
   HopperTimeoutError,
   HopperProcessError,
-} from "./HopperErrors.js";
+} from "../domain/hopperErrors.js";
 import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
 import { parseConfig } from "../config/parseConfig.js";
 import { silentLogger } from "../logger.js";
 import { HopperClient } from "./HopperClient.js";
 import { HopperProvider } from "./HopperProvider.js";
-import { releaseOwnedCleanup } from "../../tests/support/cleanupRelease.js";
 
 const regexMatch = vi.hoisted(() => ({
   afterSettle: undefined as (() => void) | undefined,
@@ -39,34 +31,9 @@ vi.mock("../process/RegexMatcher.js", async (importOriginal) => {
   };
 });
 
-it.each([
-  {
-    operation: "search_strings" as const,
-    pattern: "^matched$",
-    expectedMethod: "search_strings" as const,
-    expectedArgs: { pattern: "matched", mode: "literal", case_sensitive: true },
-  },
-  {
-    operation: "search_strings" as const,
-    pattern: "^(?:matched|absent)$",
-    expectedMethod: "list_strings" as const,
-    expectedArgs: {},
-  },
-  {
-    operation: "search_procedures" as const,
-    pattern: "^matched$",
-    expectedMethod: "search_procedures" as const,
-    expectedArgs: { pattern: "matched", mode: "literal", case_sensitive: true },
-  },
-  {
-    operation: "search_procedures" as const,
-    pattern: "^(?:matched|absent)$",
-    expectedMethod: "list_procedures" as const,
-    expectedArgs: {},
-  },
-])(
-  "preserves selected source metadata through the $operation ($expectedMethod) regex boundary",
-  async ({ operation, pattern, expectedMethod, expectedArgs }) => {
+it.each(["search_strings", "search_procedures"] as const)(
+  "preserves selected source metadata through the provider's %s regex boundary",
+  async (operation) => {
     const config = parseConfig({});
     if (!config.ok) throw config.error;
     const metadata =
@@ -109,19 +76,19 @@ it.each([
       sha256: "a".repeat(64),
       kind: "database",
       format: "analysis-database",
-      databaseEngine: "hopper",
     });
     try {
       const result = await client.execute(operation, {
-        pattern,
+        pattern: "^matched$",
         mode: "regex",
         case_sensitive: true,
       });
       expect(result.ok).toBe(true);
       if (result.ok) expect(result.value.result).toEqual([originalSource[1]]);
       expect(callTool).toHaveBeenCalledOnce();
-      expect(callTool.mock.calls[0]?.[0]).toBe(expectedMethod);
-      expect(callTool.mock.calls[0]?.[1]).toEqual(expectedArgs);
+      expect(callTool.mock.calls[0]?.[0]).toBe(
+        operation === "search_strings" ? "list_strings" : "list_procedures",
+      );
       expect(source).toEqual(originalSource);
     } finally {
       await client.close();
@@ -130,36 +97,25 @@ it.each([
   },
 );
 
-it.each([
-  { operation: "search_strings" as const, pattern: "matched" },
-  { operation: "search_strings" as const, pattern: "^[a-z]+$" },
-  { operation: "search_procedures" as const, pattern: "matched" },
-  { operation: "search_procedures" as const, pattern: "^[a-z]+$" },
-])(
-  "rejects malformed canonical metadata in the $operation ($pattern) inventory",
-  async ({ operation, pattern }) => {
-    // The client validates each reply against its method contract.
+it.each(["search_strings", "search_procedures"] as const)(
+  "rejects malformed canonical metadata in the %s inventory",
+  async (operation) => {
     const search = new HopperRegexSearch({
-      callTool: async (method, _arguments, options) =>
-        parseHopperReply(
-          hopperReplySchemas,
-          method,
-          [
-            {
-              address: "0x1",
-              value: "matched",
-              ...(operation === "search_strings"
-                ? { string: { encoding: false } }
-                : { procedure: { external: "unknown" } }),
-            },
-          ],
-          options?.operation ?? method,
-        ),
+      callTool: async () =>
+        ok([
+          {
+            address: "0x1",
+            value: "matched",
+            ...(operation === "search_strings"
+              ? { string: { encoding: false } }
+              : { procedure: { external: "unknown" } }),
+          },
+        ]),
     });
     try {
       expect(
         await search.execute(operation, {
-          pattern,
+          pattern: "matched",
           mode: "regex",
           case_sensitive: true,
         }),
@@ -175,25 +131,16 @@ it.each([
 
 it.each(
   (["search_strings", "search_procedures"] as const).flatMap((operation) =>
-    (["remote", "capability", "timeout", "process"] as const).flatMap(
-      (family) =>
-        (["pushdown", "fallback"] as const).map((route) => ({
-          operation,
-          family,
-          route,
-        })),
-    ),
+    (["remote", "capability", "timeout", "process"] as const).map((family) => ({
+      operation,
+      family,
+    })),
   ),
 )(
-  "attributes $family $route inventory failure to accepted $operation with live cleanup",
-  async ({ operation, family, route }) => {
+  "attributes $family inventory failure to accepted $operation with live cleanup",
+  async ({ operation, family }) => {
     const inventory =
-      route === "pushdown"
-        ? operation
-        : operation === "search_strings"
-          ? "list_strings"
-          : "list_procedures";
-    const pattern = route === "pushdown" ? "fixture" : "fixture|other";
+      operation === "search_strings" ? "list_strings" : "list_procedures";
     const diagnostics = {
       provider_request: { operation: inventory, request_id: 17 },
     };
@@ -251,7 +198,7 @@ it.each(
     });
     try {
       const result = await search.execute(operation, {
-        pattern,
+        pattern: "fixture",
         mode: "regex",
         case_sensitive: false,
       });
@@ -292,50 +239,11 @@ it.each(
           stage: "analysis",
         });
       expect(original.operation).toBe(inventory);
-      releaseOwnedCleanup(original);
+      original.resolveCleanup();
       expect(result.error.cleanupIncomplete).toBe(false);
     } finally {
       await search.close();
     }
-  },
-);
-
-it.each([false, true])(
-  "joins an active search on close and preserves earlier caller cancellation: %s",
-  async (callerFirst) => {
-    let release!: () => void;
-    const gate = new Promise<void>((resolve) => {
-      release = resolve;
-    });
-    const controller = new AbortController();
-    const search = new HopperRegexSearch({
-      callTool: async () => {
-        await gate;
-        return ok([]);
-      },
-    });
-    const pending = search.execute(
-      "search_strings",
-      { pattern: "fixture", mode: "regex", case_sensitive: false },
-      { signal: controller.signal },
-    );
-    if (callerFirst) controller.abort("caller stopped");
-    let finished = false;
-    const closing = search.close().then(() => {
-      finished = true;
-    });
-    await Promise.resolve();
-    expect(finished).toBe(false);
-    release();
-    expect(await pending).toMatchObject({
-      ok: false,
-      error: {
-        _tag: "AnalysisCancelledError",
-        cause: callerFirst ? "caller stopped" : OwnerCancellation.ownerClosed,
-      },
-    });
-    await closing;
-    expect(finished).toBe(true);
   },
 );
 
@@ -427,52 +335,6 @@ it("returns cancellation when the caller aborts after the regex worker settles",
     expect(result.error.cause).toBe(reason);
   } finally {
     regexMatch.afterSettle = undefined;
-    await search.close();
-  }
-});
-
-it("selects sparse matched inventory rows by direct index without altering row identity or order", async () => {
-  const rows = Array.from({ length: 256 }, (_, index) => ({
-    address: `0x${(0x1000 + index * 4).toString(16)}`,
-    value:
-      index === 3 || index === 127 || index === 250
-        ? `target_hit_${index}`
-        : "unrelated_entry",
-    provider_value: `display_${index}`,
-  }));
-  const calls: { method: string; args: Record<string, unknown> }[] = [];
-  const search = new HopperRegexSearch({
-    callTool: async (method, args) => {
-      calls.push({ method, args });
-      return ok(rows);
-    },
-  });
-  try {
-    const matched = await search.execute("search_strings", {
-      pattern: "^target_hit_\\d+$",
-      mode: "regex",
-      case_sensitive: true,
-    });
-    expect(matched.ok).toBe(true);
-    if (matched.ok) {
-      const selected = matched.value as typeof rows;
-      expect(selected).toHaveLength(3);
-      expect(selected[0]).toBe(rows[3]);
-      expect(selected[1]).toBe(rows[127]);
-      expect(selected[2]).toBe(rows[250]);
-    }
-    expect(calls[0]).toEqual({
-      method: "search_strings",
-      args: { pattern: "target_hit_", mode: "literal", case_sensitive: true },
-    });
-    const empty = await search.execute("search_strings", {
-      pattern: "^[0-9]+$",
-      mode: "regex",
-      case_sensitive: true,
-    });
-    expect(empty).toEqual(ok([]));
-    expect(calls[1]).toEqual({ method: "list_strings", args: {} });
-  } finally {
     await search.close();
   }
 });

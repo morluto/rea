@@ -16,10 +16,7 @@ import { webEventListenersSchema } from "../../dist/domain/webEventListeners.js"
 import { startBrowserRuntimeSite } from "../fixtures/browser-runtime-site.mjs";
 import { requireOrdinaryWindowsVerifierCaller } from "./windows-ordinary-user-verifier.mjs";
 import { mcpTextValue } from "./mcp-verifier-results.mjs";
-import {
-  startRuntimeFixtureBrowser,
-  waitForRuntimeFixtureSources,
-} from "./browser-runtime-fixture-lifecycle.mjs";
+import { startRuntimeFixtureBrowser } from "./browser-runtime-fixture-lifecycle.mjs";
 import { withVerifierCleanup } from "./verifier-cleanup.mjs";
 import { verifyRuntimeTargetTermination } from "./browser-runtime-termination-e2e.mjs";
 import { verifyRuntimeInvalidSelectors } from "./browser-runtime-selector-e2e.mjs";
@@ -28,7 +25,6 @@ import {
   triggerRuntimeFixtureAction,
   isolatedFixtureUrl,
 } from "./browser-runtime-world-e2e.mjs";
-import { completeEvidenceClient } from "./complete-evidence.mjs";
 
 // Arming, progress delivery, isolated-world proof and the page action cross
 // separate transports. Leave time for their round trips on shared CI runners;
@@ -64,7 +60,7 @@ export async function verifyBrowserRuntime(
       page.webSocketDebuggerUrl,
       "inspect_web_page",
     );
-    await waitForRuntimeFixtureSources(action);
+    await ready(action);
     let isolatedContext = await createRuntimeIsolatedWorld(action);
     const env = {
       ...process.env,
@@ -105,9 +101,7 @@ export async function verifyBrowserRuntime(
       env,
       stderr: "pipe",
     });
-    client = completeEvidenceClient(
-      new Client({ name: "web-runtime-real-e2e", version: "1" }),
-    );
+    client = new Client({ name: "web-runtime-real-e2e", version: "1" });
     await client.connect(transport);
     const invalidSelectors = await verifyRuntimeInvalidSelectors(
       client,
@@ -201,12 +195,7 @@ async function executionMcp(
   const response = await client.callTool(
     {
       name: "observe_web_execution",
-      // The assertions read the complete observation, whatever its size.
-      arguments: {
-        ...input,
-        observation_ms: executionObservationMs,
-        detail: "complete",
-      },
+      arguments: { ...input, observation_ms: executionObservationMs },
     },
     {
       timeout: 40_000,
@@ -233,6 +222,19 @@ async function executionMcp(
   );
 }
 
+async function ready(connection) {
+  for (let attempt = 0; attempt < 100; attempt += 1) {
+    const result = await connection.send("Runtime.evaluate", {
+      expression:
+        "typeof chosen === 'function' && typeof untouched === 'function'",
+      returnByValue: true,
+    });
+    if (result.result.value === true) return;
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+  throw new Error("Runtime fixture sources did not load");
+}
+
 async function executionCli(entrypoint, input, env, action, isolatedContext) {
   const child = spawn(
     process.execPath,
@@ -243,9 +245,6 @@ async function executionCli(entrypoint, input, env, action, isolatedContext) {
       input.target_id,
       "--observation-ms",
       String(executionObservationMs),
-      // The assertions read the complete observation, whatever its size.
-      "--detail",
-      "complete",
       "--json",
     ],
     { env, stdio: ["ignore", "pipe", "pipe"] },
@@ -419,12 +418,13 @@ async function reloadFixture(connection) {
       () => reject(new Error("Fixture reload did not commit")),
       5000,
     );
-    const remove = connection.onRegisteredEvent(
-      "Page.frameNavigated",
-      (registered) => {
-        if (registered.payload.facts.parentRelation === "root") resolve();
-      },
-    );
+    const remove = connection.onEvent((event) => {
+      if (
+        event.method === "Page.frameNavigated" &&
+        !event.params.frame?.parentId
+      )
+        resolve();
+    });
     dispose = () => {
       clearTimeout(timer);
       remove();
@@ -434,7 +434,7 @@ async function reloadFixture(connection) {
   try {
     await connection.send("Page.reload", { ignoreCache: true });
     await committed;
-    await waitForRuntimeFixtureSources(connection);
+    await ready(connection);
   } finally {
     dispose();
   }

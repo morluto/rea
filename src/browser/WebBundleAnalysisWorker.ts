@@ -1,18 +1,4 @@
 import {
-  runtimeExhaustionReport,
-  type RuntimeExhaustion,
-} from "../process/RuntimeExhaustion.js";
-import { Budget } from "../domain/budget.js";
-import { fixedAllowanceOptions } from "../domain/fixedAllowanceRemediation.js";
-import { invariantViolation } from "../domain/internalInvariant.js";
-import {
-  DEFAULT_JAVASCRIPT_MEMBER_MUTATION_ALLOWANCE,
-  javaScriptMemberMutationAllowanceField,
-  javaScriptMemberMutationRefusal,
-  reportsJavaScriptMemberMutationRefusal,
-  type JavaScriptMemberMutationAllowance,
-} from "../domain/javascript/javascriptSemanticWorkAllowance.js";
-import {
   retainProcessInspectionCleanup,
   processInspectionCancellationError,
   processInspectionFailure,
@@ -20,40 +6,39 @@ import {
 import type { JavaScriptSemanticPrecisionInput } from "../domain/javascript/javascriptSemanticPrecision.js";
 import { analysisErrorWithCancellation } from "../domain/analysisErrorCancellation.js";
 import { WorkerFrameSignal } from "../process/WorkerFrameSignal.js";
-import { Utf8NdjsonLineBuffer } from "../process/Utf8NdjsonLineBuffer.js";
 import { createHash, randomUUID } from "node:crypto";
 import { open, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { StringDecoder } from "node:string_decoder";
 import { getHeapStatistics } from "node:v8";
+import { ArtifactReaderFailure } from "../artifacts/ArtifactReader.js";
+import { ArtifactResourceScope } from "../artifacts/ArtifactResourceScope.js";
 import {
-  ArtifactReaderFailure,
-  ArtifactResourceScope,
   AnalysisCleanupLease,
   AnalysisCleanupLeaseGroup,
+} from "../artifacts/AnalysisCleanupLease.js";
+import {
   artifactFileCompletion,
   ArtifactFileCleanupFailure,
   artifactFileCancellationCause,
   artifactFilePrimaryFacts,
   assertArtifactReadActive,
   withArtifactFileHandle,
+} from "../artifacts/ArtifactFileOperation.js";
+import {
   completedStableArtifact,
   readStableArtifact,
-  type StableArtifactSnapshot,
-} from "../resources/index.js";
-import {
-  AnalysisError,
-  type AnalysisErrorOptions,
-} from "../domain/analysisErrorBase.js";
+} from "../artifacts/readStableArtifact.js";
+import type { StableArtifactSnapshot } from "../artifacts/readStableArtifact.js";
+import { AnalysisError } from "../domain/analysisErrorBase.js";
 import {
   AnalysisCancelledError,
   AnalysisTimeoutError,
   AnalysisOutputError,
   AnalysisResourceConstraintError,
-  cancelledBy,
-  carriedReason,
 } from "../domain/analysisErrorCore.js";
-import { analysisErrorWithCleanupDependencies } from "../domain/analysisErrorCleanup.js";
+import { analysisErrorWithCleanupFailure } from "../domain/analysisErrorCleanup.js";
 import { ProviderCleanupError } from "../domain/providerCleanupError.js";
 import { jsonParts, bufferedJsonParts } from "../domain/jsonSerialization.js";
 import { safeParseUtf8Json } from "../domain/safeJson.js";
@@ -61,7 +46,6 @@ import { javaScriptRuntime } from "../domain/runtimeVersion.js";
 import { err, ok, type Result } from "../domain/result.js";
 import type { IncludedScript } from "../domain/webBundleAnalyzerState.js";
 import {
-  unavailableWebScriptRecovery,
   webBundleScriptAnalysisSchema,
   type WebBundleScriptAnalysis,
 } from "../domain/webBundleScriptAnalysis.js";
@@ -73,7 +57,7 @@ import {
 import {
   RuntimeControlUnavailableError,
   runtimeControlCapabilityError,
-} from "../domain/runtimeControlUnavailableError.js";
+} from "../process/RuntimeControlUnavailableError.js";
 import { spawnOwnedProviderProcess } from "../process/ProviderProcess.js";
 import { ProviderStartupDeadline } from "../process/ProviderDeadline.js";
 import { prepareProcessOwnershipInspection } from "../process/ProcessOwnershipObservation.js";
@@ -84,7 +68,6 @@ import {
   MIN_WEB_BUNDLE_HEAP_MB,
   webBundleFixedByteBudget,
   webBundleHeapExhaustedReason,
-  webBundleHeapLimit,
   webBundleHeapExhaustedRemediation,
   webBundleMemoryExhaustion,
   webBundleResultAdmissionFailure,
@@ -98,39 +81,6 @@ import {
 } from "./WebBundleAnalysisWorkerProtocol.js";
 
 const OPERATION = "analyze_web_bundle";
-
-/**
- * A worker resource refusal. The member-mutation allowance is deterministic
- * for the same script and names its setting; any other refusal is measured
- * memory exhaustion.
- */
-const webBundleResourceFailure = (
-  frame: Extract<WebBundleWorkerMessage, { readonly kind: "failure" }>,
-  job: WebBundleActiveJob,
-  capturedOutput?: AnalysisErrorOptions["capturedOutput"],
-): AnalysisResourceConstraintError => {
-  const limits = {
-    ...frame.limits,
-    result_budget_bytes: job.resultBudgetBytes,
-  };
-  if (reportsJavaScriptMemberMutationRefusal(frame.limits))
-    return javaScriptMemberMutationRefusal(
-      OPERATION,
-      job.memberMutationAllowance,
-      limits,
-      capturedOutput,
-    );
-  return new AnalysisResourceConstraintError(
-    OPERATION,
-    "memory",
-    frame.message,
-    limits,
-    {
-      ...(capturedOutput === undefined ? {} : { capturedOutput }),
-      measuredExhaustion: true,
-    },
-  );
-};
 const PROVIDER = "web-bundle-static-analysis";
 
 const scriptTimeout = (
@@ -160,7 +110,7 @@ type WebBundleObservedFailure =
         WebBundleWorkerMessage,
         { readonly kind: "failure" }
       >;
-      readonly job: WebBundleActiveJob;
+      readonly resultBudgetBytes: number;
     }
   | {
       readonly kind: "exit";
@@ -168,14 +118,11 @@ type WebBundleObservedFailure =
       readonly signal: NodeJS.Signals | null;
       readonly memoryLimitReached: boolean;
       readonly heapExhaustion: boolean;
-      /** The runtime's own report, kept once the supervisor observed it. */
-      readonly exhaustion?: RuntimeExhaustion;
     };
 
 type WebBundleActiveJob = {
   readonly id: string;
   readonly resultBudgetBytes: number;
-  readonly memberMutationAllowance: JavaScriptMemberMutationAllowance;
 };
 
 export interface WebBundleScriptAnalysisFailure {
@@ -189,9 +136,8 @@ export class WebBundleAnalysisWorker {
   readonly #runtime: OwnedWorkerRuntime;
   readonly #files = new ArtifactResourceScope();
   readonly #cleanup: AnalysisCleanupLease;
-  readonly #lines = new Utf8NdjsonLineBuffer(
-    () => WEB_BUNDLE_WORKER_LIMITS.protocolBytes,
-  );
+  #decoder = new StringDecoder("utf8");
+  #pending = "";
   #frames: WebBundleWorkerMessage[] = [];
   #protocolFailure: unknown;
   #observedFailure: WebBundleObservedFailure | undefined;
@@ -199,7 +145,7 @@ export class WebBundleAnalysisWorker {
   #activeJob: WebBundleActiveJob | undefined;
   #activeTerminalResponseObserved = false;
   readonly #frameSignal = new WorkerFrameSignal();
-  readonly #retainedResult = new Budget(WEB_BUNDLE_WORKER_LIMITS.resultBytes);
+  #retainedResultBytes = 0;
   #ready = false;
   readonly #stdout = (chunk: Buffer | string): void => {
     if (this.#activeDeadline?.interruption !== undefined) return;
@@ -207,7 +153,7 @@ export class WebBundleAnalysisWorker {
     try {
       // Refuse the chunk before appending it to any retained control text.
       if (
-        Buffer.byteLength(chunk) + this.#lines.pendingBytes >
+        Buffer.byteLength(chunk) + Buffer.byteLength(this.#pending) >
         WEB_BUNDLE_WORKER_LIMITS.protocolBytes
       )
         throw new RangeError(
@@ -216,21 +162,24 @@ export class WebBundleAnalysisWorker {
             "control-frame budget",
           ),
         );
-      for (const line of this.#lines.pushRaw(
-        typeof chunk === "string" ? Buffer.from(chunk) : chunk,
-      )) {
-        if (!line.ok) throw line.error;
+      this.#pending +=
+        typeof chunk === "string" ? chunk : this.#decoder.write(chunk);
+      for (;;) {
+        const end = this.#pending.indexOf("\n");
+        if (end < 0) break;
         if (this.#frames.length >= 16)
           throw new RangeError("Web analyzer exceeded its control-frame queue");
-        const frame = webBundleWorkerMessageSchema.parse(
-          JSON.parse(line.value),
+        this.#frames.push(
+          webBundleWorkerMessageSchema.parse(
+            JSON.parse(this.#pending.slice(0, end)),
+          ),
         );
-        this.#frames.push(frame);
-        this.#observeFrame(frame);
+        this.#observeFrame(this.#frames.at(-1)!);
+        this.#pending = this.#pending.slice(end + 1);
       }
       this.#frameSignal.wake("frame");
     } catch (cause) {
-      this.#lines.reset();
+      this.#pending = "";
       this.#protocolFailure = cause;
       this.#latchFailure({ kind: "protocol", cause });
       this.#frameSignal.wake("failure");
@@ -263,30 +212,26 @@ export class WebBundleAnalysisWorker {
       supervisorOptions: {
         captureStdout: false,
         maxDiagnosticBytes: 256 * 1024,
-        // V8's heap report is observed as output streams, so a retention
-        // budget or a stack trace that overflowed it cannot hide it.
-        runtime: "v8",
         onDiagnostic: (event) => {
           if (this.#activeDeadline?.interruption !== undefined) return;
-          if (event.type === "exit") {
-            if (event.code !== 0 || event.signal !== null) {
-              const memoryLimitReached =
-                event.snapshot.memoryLimitReached === true;
-              this.#latchFailure({
-                kind: "exit",
-                code: event.code,
-                signal: event.signal,
-                memoryLimitReached,
-                heapExhaustion:
-                  memoryLimitReached ||
-                  event.snapshot.runtimeExhaustion !== undefined,
-                ...(event.snapshot.runtimeExhaustion === undefined
-                  ? {}
-                  : { exhaustion: event.snapshot.runtimeExhaustion }),
-              });
-            }
-            // Recheck the buffer and wait for any final frames on the open pipes.
-            this.#frameSignal.wake("frame");
+          if (
+            event.type === "exit" &&
+            (event.code !== 0 || event.signal !== null)
+          ) {
+            const stderr = event.snapshot.stderr.text;
+            const memoryLimitReached =
+              event.snapshot.memoryLimitReached === true;
+            this.#latchFailure({
+              kind: "exit",
+              code: event.code,
+              signal: event.signal,
+              memoryLimitReached,
+              heapExhaustion:
+                memoryLimitReached ||
+                /heap out of memory|heap limit|allocation failed/iu.test(
+                  stderr,
+                ),
+            });
           } else if (event.type === "output-close") {
             if (
               this.#activeDeadline !== undefined &&
@@ -298,16 +243,19 @@ export class WebBundleAnalysisWorker {
           } else if (event.type === "output") {
             const failure = this.#observedFailure;
             if (failure?.kind !== "exit") return;
-            const snapshot = this.#runtime.supervisor?.snapshot();
-            const memoryLimitReached = snapshot?.memoryLimitReached === true;
-            const reported = snapshot?.runtimeExhaustion;
-            if (!memoryLimitReached && reported === undefined) return;
+            const memoryLimitReached =
+              this.#runtime.supervisor?.snapshot().memoryLimitReached === true;
+            const heapMarker =
+              event.stream === "stderr" &&
+              /heap out of memory|heap limit|allocation failed/iu.test(
+                this.#runtime.supervisor?.snapshot().stderr.text ?? "",
+              );
+            if (!memoryLimitReached && !heapMarker) return;
             this.#observedFailure = {
               ...failure,
               heapExhaustion: true,
               memoryLimitReached:
                 failure.memoryLimitReached || memoryLimitReached,
-              ...(reported === undefined ? {} : { exhaustion: reported }),
             };
           }
         },
@@ -333,7 +281,6 @@ export class WebBundleAnalysisWorker {
     timeoutMs: number,
     signal?: AbortSignal,
     precision?: JavaScriptSemanticPrecisionInput,
-    memberMutationAllowance: JavaScriptMemberMutationAllowance = DEFAULT_JAVASCRIPT_MEMBER_MUTATION_ALLOWANCE,
   ): Promise<Result<WebBundleScriptAnalysis, WebBundleScriptAnalysisFailure>> {
     let deadline: ProviderStartupDeadline | undefined;
     const id = randomUUID();
@@ -351,13 +298,17 @@ export class WebBundleAnalysisWorker {
     ): Result<WebBundleScriptAnalysis, WebBundleScriptAnalysisFailure> =>
       err({
         error: signal?.aborted
-          ? analysisErrorWithCancellation(error, cancelledBy(OPERATION, signal))
+          ? analysisErrorWithCancellation(
+              error,
+              new AnalysisCancelledError(OPERATION, { cause: signal.reason }),
+            )
           : error,
         completed,
         ...(continuation === undefined ? {} : { continuation }),
       });
     try {
-      if (signal?.aborted) throw cancelledBy(OPERATION, signal);
+      if (signal?.aborted)
+        throw new AnalysisCancelledError(OPERATION, { cause: signal.reason });
       const admitted = this.#admittedResultBudget();
       if (!admitted.ok) {
         continuation = "result_capacity_exhausted";
@@ -383,7 +334,7 @@ export class WebBundleAnalysisWorker {
           ownershipInspectionFailure = this.#inspectionFailure(cause, deadline);
         throw cause;
       }
-      if (this.#frames.length > 0 || this.#lines.pendingBytes !== 0)
+      if (this.#frames.length > 0 || this.#pending !== "")
         throw new AnalysisOutputError(
           OPERATION,
           "Web analyzer emitted unsolicited control data",
@@ -408,9 +359,6 @@ export class WebBundleAnalysisWorker {
       const request = webBundleWorkerRequestSchema.parse({
         kind: "analyze",
         ...(precision === undefined ? {} : { semantic_precision: precision }),
-        member_mutation_allowance: javaScriptMemberMutationAllowanceField(
-          memberMutationAllowance,
-        ),
         id,
         source,
         result_budget_bytes: resultBudget,
@@ -419,12 +367,7 @@ export class WebBundleAnalysisWorker {
       const stdin = supervisor.launch.process.stdin;
       if (stdin === null || stdin === undefined)
         throw new TypeError("Web analyzer request stream is unavailable");
-      const job: WebBundleActiveJob = {
-        id,
-        resultBudgetBytes: resultBudget,
-        memberMutationAllowance,
-      };
-      this.#activeJob = job;
+      this.#activeJob = { id, resultBudgetBytes: resultBudget };
       this.#activeTerminalResponseObserved = false;
       await new Promise<void>((resolve, reject) =>
         stdin.write(frame, (error) =>
@@ -442,7 +385,12 @@ export class WebBundleAnalysisWorker {
       } while (response.kind === "phase");
       if (response.kind === "failure") {
         if (response.reason === "resource")
-          throw webBundleResourceFailure(response, job);
+          throw new AnalysisResourceConstraintError(
+            OPERATION,
+            "memory",
+            response.message,
+            { result_budget_bytes: resultBudget },
+          );
         throw new AnalysisOutputError(
           OPERATION,
           `Web script analysis failed (${response.reason}): ${response.message}`,
@@ -466,7 +414,6 @@ export class WebBundleAnalysisWorker {
           "memory",
           "Completed script facts exceed the host's remaining reserved result capacity",
           { result_budget_bytes: resultBudget },
-          { measuredExhaustion: true },
         );
       const stored = await this.#files
         .run(() =>
@@ -482,16 +429,8 @@ export class WebBundleAnalysisWorker {
           artifactFailure = true;
           throw cause;
         });
-      const facts = this.#validateCompletedResult(
-        stored,
-        descriptor,
-        script,
-        memberMutationAllowance,
-      );
-      // The descriptor was admitted against this remainder before the read.
-      this.#retainedResult.charge(descriptor.bytes, () =>
-        invariantViolation("Admitted web analysis result no longer fits"),
-      );
+      const facts = this.#validateCompletedResult(stored, descriptor, script);
+      this.#retainedResultBytes += descriptor.bytes;
       completed = facts;
       result = ok(facts);
     } catch (cause) {
@@ -499,15 +438,12 @@ export class WebBundleAnalysisWorker {
       const snapshot = completedStableArtifact(cause);
       if (snapshot !== undefined && resultDescriptor !== undefined) {
         try {
-          const validated = this.#validateCompletedResult(
+          completed = this.#validateCompletedResult(
             snapshot,
             resultDescriptor,
             script,
-            memberMutationAllowance,
           );
-          // Retain the completed facts only when they fit what remains.
-          if (this.#retainedResult.tryCharge(resultDescriptor.bytes))
-            completed = validated;
+          this.#retainedResultBytes += resultDescriptor.bytes;
         } catch {
           // The physical read completed, but only validated facts are retained.
         }
@@ -530,15 +466,16 @@ export class WebBundleAnalysisWorker {
         interruptionApplies && deadline?.interruption === "timeout"
           ? scriptTimeout(timeoutMs, cause)
           : cancellationCause !== undefined
-            ? cancelledBy(OPERATION, carriedReason(cancellationCause.reason))
+            ? new AnalysisCancelledError(OPERATION, {
+                cause: cancellationCause.reason,
+              })
             : interruptionApplies &&
                 (deadline?.interruption === "cancelled" || signal?.aborted)
-              ? cancelledBy(
-                  OPERATION,
-                  carriedReason(
-                    signal?.aborted ? signal.reason : deadline?.signal.reason,
-                  ),
-                )
+              ? new AnalysisCancelledError(OPERATION, {
+                  cause: signal?.aborted
+                    ? signal.reason
+                    : deadline?.signal.reason,
+                })
               : undefined;
       const observedFailure =
         this.#observedFailure === undefined
@@ -612,20 +549,25 @@ export class WebBundleAnalysisWorker {
       const primary = signal?.aborted
         ? analysisErrorWithCancellation(
             previous,
-            cancelledBy(OPERATION, signal),
+            new AnalysisCancelledError(OPERATION, { cause: signal.reason }),
           )
         : previous;
       return failed(this.#cleanupFailure(cause, primary));
     }
     if (signal?.aborted)
-      return failed(result.ok ? cancelledBy(OPERATION, signal) : result.error);
+      return failed(
+        result.ok
+          ? new AnalysisCancelledError(OPERATION, { cause: signal.reason })
+          : result.error,
+      );
     return result.ok ? result : failed(result.error);
   }
 
   #admittedResultBudget():
     | { readonly ok: true; readonly bytes: number }
     | { readonly ok: false; readonly error: AnalysisResourceConstraintError } {
-    const fixedRemaining = this.#retainedResult.remaining;
+    const fixedRemaining =
+      WEB_BUNDLE_WORKER_LIMITS.resultBytes - this.#retainedResultBytes;
     const hostCapacity = Math.max(
       0,
       Math.floor(
@@ -650,11 +592,7 @@ export class WebBundleAnalysisWorker {
         failure.reason,
         failure.reportedLimits,
         failure.kind === "host-capacity"
-          ? {
-              // Measured host memory, not a selected REA budget.
-              measuredExhaustion: true,
-              remediationAction: failure.remediationAction,
-            }
+          ? { remediationAction: failure.remediationAction }
           : undefined,
       ),
     };
@@ -686,11 +624,6 @@ export class WebBundleAnalysisWorker {
                 "worker transfer budget",
               ),
               { source_bytes: WEB_BUNDLE_WORKER_LIMITS.sourceBytes },
-              fixedAllowanceOptions(
-                "The web-bundle worker transfer allowance",
-                "bytes",
-                { limit: WEB_BUNDLE_WORKER_LIMITS.sourceBytes, unit: "bytes" },
-              ),
             );
           await handle.writeFile(chunk);
           bytes += chunk.length;
@@ -777,7 +710,9 @@ export class WebBundleAnalysisWorker {
       if (deadline.interruption === "timeout")
         throw scriptTimeout(deadline.timeoutMs);
       if (deadline.interruption === "cancelled")
-        throw cancelledBy(OPERATION, deadline.signal);
+        throw new AnalysisCancelledError(OPERATION, {
+          cause: deadline.signal.reason,
+        });
       const frame = this.#frames.shift();
       if (frame !== undefined) return frame;
       if (this.#runtime.inputFailure !== undefined)
@@ -808,7 +743,9 @@ export class WebBundleAnalysisWorker {
           if (completedFrame !== undefined) return completedFrame;
           throw deadline.interruption === "timeout"
             ? scriptTimeout(deadline.timeoutMs)
-            : cancelledBy(OPERATION, deadline.signal);
+            : new AnalysisCancelledError(OPERATION, {
+                cause: deadline.signal.reason,
+              });
         }
         const completedFrame = this.#frames.shift();
         if (completedFrame !== undefined) return completedFrame;
@@ -822,7 +759,7 @@ export class WebBundleAnalysisWorker {
           { capturedOutput: this.#capturedOutput() },
         );
       }
-      await this.#frameSignal.wait(deadline.signal);
+      await deadline.wait(10);
     }
   }
 
@@ -848,7 +785,7 @@ export class WebBundleAnalysisWorker {
     this.#latchFailure({
       kind: "frame",
       frame,
-      job: this.#activeJob,
+      resultBudgetBytes: this.#activeJob.resultBudgetBytes,
     });
   }
 
@@ -882,7 +819,15 @@ export class WebBundleAnalysisWorker {
         );
       case "frame":
         return failure.frame.reason === "resource"
-          ? webBundleResourceFailure(failure.frame, failure.job, capturedOutput)
+          ? new AnalysisResourceConstraintError(
+              OPERATION,
+              "memory",
+              failure.frame.message,
+              {
+                result_budget_bytes: failure.resultBudgetBytes,
+              },
+              { capturedOutput },
+            )
           : new AnalysisOutputError(
               OPERATION,
               `Web script analysis failed (${failure.frame.reason}): ${failure.frame.message}`,
@@ -910,16 +855,6 @@ export class WebBundleAnalysisWorker {
             },
             {
               capturedOutput,
-              limit: webBundleHeapLimit(exhaustion),
-              ...(failure.exhaustion === undefined
-                ? {}
-                : {
-                    diagnostics: {
-                      runtime_exhaustion_report: runtimeExhaustionReport(
-                        failure.exhaustion,
-                      ),
-                    },
-                  }),
               remediationAction: webBundleHeapExhaustedRemediation(exhaustion),
             },
           );
@@ -959,7 +894,6 @@ export class WebBundleAnalysisWorker {
     stored: StableArtifactSnapshot,
     descriptor: WebBundleResultDescriptor,
     script: IncludedScript,
-    memberMutationAllowance: JavaScriptMemberMutationAllowance,
   ): WebBundleScriptAnalysis {
     if (
       stored.bytes.length !== descriptor.bytes ||
@@ -972,33 +906,19 @@ export class WebBundleAnalysisWorker {
     const parsed = safeParseUtf8Json(stored.bytes);
     if (!parsed.ok) throw parsed.cause;
     const facts = webBundleScriptAnalysisSchema.parse(parsed.value);
-    if (facts.script_key !== script.script_key)
+    if (facts.status !== "analyzed" || facts.script_key !== script.script_key)
       throw new AnalysisOutputError(
         OPERATION,
         "Web analyzer facts name another script",
       );
-    if (facts.status === "analyzed") return facts;
-    if (facts.partial === undefined)
-      throw new AnalysisOutputError(
-        OPERATION,
-        "Web analyzer returned an unavailable result without partial facts",
-      );
-    // The refusal and its recovery come from the allowance this host sent.
-    return {
-      status: "unavailable",
-      script_key: facts.script_key,
-      reason: "resource_constraint",
-      ...unavailableWebScriptRecovery(
-        javaScriptMemberMutationRefusal(OPERATION, memberMutationAllowance),
-      ),
-      partial: facts.partial,
-    };
+    return facts;
   }
 
   #reset(): void {
     this.#ready = false;
     this.#frames = [];
-    this.#lines.reset();
+    this.#pending = "";
+    this.#decoder = new StringDecoder("utf8");
     this.#protocolFailure = undefined;
     this.#observedFailure = undefined;
     this.#activeDeadline = undefined;
@@ -1018,7 +938,11 @@ export class WebBundleAnalysisWorker {
     new AnalysisCleanupLeaseGroup(cleanup, [this.#cleanup]);
     return primary === undefined
       ? cleanup
-      : analysisErrorWithCleanupDependencies(primary, cleanup, OPERATION);
+      : analysisErrorWithCleanupFailure(
+          primary,
+          cleanup,
+          OPERATION,
+        ).bindCleanupDependencies([primary, cleanup]);
   }
 
   async close(): Promise<void> {

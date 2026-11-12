@@ -63,13 +63,12 @@ function* logicalPropertyLines(content: string): Generator<string> {
       content[physicalEnd] !== "\r"
     )
       physicalEnd += 1;
-    const raw = content.slice(physicalStart, physicalEnd);
+    let line = content.slice(physicalStart, physicalEnd);
     let leading = 0;
-    while (isPropertyWhitespace(raw[leading])) leading += 1;
-    const line = raw.slice(leading);
-    // Java treats a comment marker as such until a logical line has data.
+    while (isPropertyWhitespace(line[leading])) leading += 1;
     const comment =
-      logical.length === 0 && (line[0] === "#" || line[0] === "!");
+      !continuing && (line[leading] === "#" || line[leading] === "!");
+    if (continuing) line = line.slice(leading);
     let continued = false;
     if (!comment) {
       let slashes = 0;

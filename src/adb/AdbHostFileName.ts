@@ -21,7 +21,7 @@ const WINDOWS_RESERVED_BASENAME =
  */
 export const adbHostFileName = (
   devicePath: string,
-  platform: NodeJS.Platform,
+  platform: NodeJS.Platform = process.platform,
 ): AdbHostFileNameResult => {
   if (devicePath === "" || devicePath.endsWith("/"))
     return { ok: false, reason: "empty_file_name" };

@@ -1,5 +1,4 @@
 import { AnalysisSettings } from "../application/AnalysisSettings.js";
-import { HOST_PLATFORM } from "../platform/HostPlatform.js";
 import { snapshotEnvironment } from "../process/snapshotEnvironment.js";
 
 import type { AppConfig } from "../config/types.js";
@@ -19,7 +18,6 @@ import { createToolResultDelivery } from "../server/toolResult.js";
 import { createShutdown, reportMcpShutdownFailure } from "./shutdown.js";
 import { ownStdioStartupInput } from "./StdioStartupInput.js";
 import type { AnalysisError } from "../domain/analysisErrorBase.js";
-import { OwnerCancellation } from "../domain/analysisErrorCore.js";
 
 /**
  * Start the long-lived MCP adapter and install idempotent shutdown handlers.
@@ -30,10 +28,7 @@ export const runEager = async (
   dependencies: RuntimeDependencies,
   selectedConfig?: AppConfig,
 ): Promise<number> => {
-  const environment = snapshotEnvironment(
-    dependencies.env,
-    HOST_PLATFORM.platform,
-  );
+  const environment = snapshotEnvironment(dependencies.env);
   const config =
     selectedConfig === undefined
       ? parseConfig(environment)
@@ -45,14 +40,11 @@ export const runEager = async (
   const logger = createLogger("mcp", config.value.logLevel);
   const serverLogger = logger.child({ layer: "server" });
   const analysisSettings = new AnalysisSettings(environment);
-  // One MCP session serves many calls, so shared provider limitations are
-  // stated once and referenced.
   const session = createBinarySession(
     config.value,
     logger,
     environment,
     analysisSettings.read,
-    "reference",
   );
   const startup = new AbortController();
   let transport: Awaited<ReturnType<typeof startMcpTransport>> | undefined;
@@ -84,7 +76,7 @@ export const runEager = async (
       ...dependencies,
       registerShutdown: (handler) =>
         dependencies.registerShutdown(() => {
-          startup.abort(OwnerCancellation.ownerClosed);
+          startup.abort();
           handler();
         }),
     },
@@ -100,14 +92,8 @@ export const runEager = async (
           shutdown.request();
         })
       : undefined;
-  const outerStartup = dependencies.startupSignal;
-  const cancelStartup = (): void => {
-    startup.abort(outerStartup?.reason ?? OwnerCancellation.ownerClosed);
-  };
-  if (outerStartup?.aborted === true) cancelStartup();
-  else outerStartup?.addEventListener("abort", cancelStartup, { once: true });
   dependencies.captureShutdown?.(async () => {
-    startup.abort(OwnerCancellation.ownerClosed);
+    startup.abort();
     await shutdown.shutdown();
   });
   let ready = false;
@@ -142,10 +128,7 @@ export const runEager = async (
           analysisSettings,
           environment,
           signal: startup.signal,
-          delivery: createToolResultDelivery(
-            config.value.mcpMaxResponseBytes,
-            environment,
-          ),
+          delivery: createToolResultDelivery(config.value.mcpMaxResponseBytes),
           loadOptionalProviders:
             dependencies.loadOptionalProviders ??
             (() =>
@@ -165,7 +148,6 @@ export const runEager = async (
     startupRejected = true;
     startupCause = cause;
   } finally {
-    outerStartup?.removeEventListener("abort", cancelStartup);
     settleStartup();
     startupInput?.close();
   }

@@ -32,19 +32,16 @@ import {
   type AnalysisCleanupObservation,
 } from "../domain/analysisErrorBase.js";
 import { setupCleanupError, setupCleanupReason } from "./SetupCleanupOwner.js";
-import { analysisErrorWithCleanupDependencies } from "../domain/analysisErrorCleanup.js";
-import {
-  AnalysisCancelledError,
-  cancelledBy,
-} from "../domain/analysisErrorCore.js";
+import { analysisErrorWithCleanupFailure } from "../domain/analysisErrorCleanup.js";
+import { AnalysisCancelledError } from "../domain/analysisErrorCore.js";
 import { jsonValueSchema } from "../domain/jsonValue.js";
-import { assertSetupActive } from "../domain/setupCancellation.js";
+import { assertSetupActive } from "./SetupCancellation.js";
 import type {
   SetupSkillInstallError,
   SkillInstallResult,
 } from "./SetupSkill.js";
 import { planDesktopBuild } from "./SetupDesktopBuild.js";
-import { DESKTOP_BUILD_PROVIDER_ID } from "../domain/doctorProviderIds.js";
+import { DESKTOP_BUILD_PROVIDER_ID } from "./DoctorProviderIds.js";
 import type {
   SetupHopperInstallFailure,
   SetupHopperInstallResult,
@@ -128,11 +125,11 @@ export const runSetup = async (
   if (threw) {
     if (cleanup === undefined) throw primaryFailure;
     if (primaryFailure instanceof AnalysisError)
-      throw analysisErrorWithCleanupDependencies(
+      throw analysisErrorWithCleanupFailure(
         primaryFailure,
         cleanup,
         "setup",
-      );
+      ).bindCleanupDependencies([primaryFailure, cleanup]);
     throw new AggregateError(
       [primaryFailure, cleanup],
       "Setup and resource cleanup failed.",
@@ -162,11 +159,16 @@ export const runSetup = async (
   }
   // Cancellation observed only during the final doctor or cleanup is not success.
   if (options.signal?.aborted === true) {
-    const cancelled = cancelledBy("setup", options.signal, {
+    const cancelled = new AnalysisCancelledError("setup", {
+      cause: options.signal.reason,
       diagnostics: { setup_result: jsonValueSchema.parse(result) },
     });
     if (cleanup !== undefined)
-      throw analysisErrorWithCleanupDependencies(cancelled, cleanup, "setup");
+      throw analysisErrorWithCleanupFailure(
+        cancelled,
+        cleanup,
+        "setup",
+      ).bindCleanupDependencies([cancelled, cleanup]);
     throw cancelled;
   }
   if (cleanup === undefined) return result;
@@ -228,18 +230,13 @@ const runSetupWorkflow = async (
       options.proposeHopper ?? (confirm !== undefined && !options.structured),
     initialDoctor: initialState.doctor,
   });
-  // Catalog loading and family scope are registration settings, not detected
-  // provider facts; merge them after discovery so they cannot suppress the
+  // The advertised family scope is a registration setting, not a detected
+  // provider fact; merge it after discovery so it cannot suppress the
   // Hopper installation offer on an otherwise unconfigured machine.
   if (options.toolFamilies !== undefined)
     providerEnvironment = {
       ...providerEnvironment,
       REA_MCP_TOOL_FAMILIES: options.toolFamilies,
-    };
-  if (options.toolCatalogProfile !== undefined)
-    providerEnvironment = {
-      ...providerEnvironment,
-      REA_MCP_TOOL_CATALOG_PROFILE: options.toolCatalogProfile,
     };
   clientStates = discovery.clientStates;
   progress.clientStates = clientStates;
@@ -401,9 +398,6 @@ const runSetupWorkflow = async (
   if (!approved && confirm !== undefined && !options.structured) {
     const decision = await confirm?.(plannedActions, {
       stage: "confirm",
-      ...(manualRemediation === undefined
-        ? {}
-        : { remediation: manualRemediation }),
       clientStates,
       selectedClientIds,
       clientSelectionAllowed: false,

@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { expect, it } from "vitest";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { withArtifactResourceScope } from "../../fixtures/artifactInventory.js";
-import { createReferenceSourceGitFixture } from "../../support/referenceSourceGitFixture.js";
+import { execFileOutput } from "../../../src/process/ExecFileOutput.js";
 import { readReferenceSourceVcs } from "../../../src/application/ReferenceSourceVcsAdapter.js";
 
 const readVcs = (root: string, signal?: AbortSignal) =>
@@ -17,11 +17,11 @@ it("reads a linked worktree's own branch and detached HEAD through shared Git re
   const root = await createTestTempDirectory("rea-reference-worktree-");
   const repository = join(root, "repository");
   await mkdir(repository);
-  const git = await createReferenceSourceGitFixture(root);
-  await git(repository, "init", "--initial-branch=main");
-  const commit = (directory: string, title: string) =>
+  const git = (...args: string[]) =>
+    execFileOutput("git", args, { cwd: repository });
+  await git("init", "--initial-branch=main");
+  const commit = () =>
     git(
-      directory,
       "-c",
       "user.name=REA fixture",
       "-c",
@@ -31,14 +31,31 @@ it("reads a linked worktree's own branch and detached HEAD through shared Git re
       "commit",
       "--allow-empty",
       "-m",
-      title,
+      "fixture",
     );
-  await commit(repository, "fixture");
-  const mainHead = (await git(repository, "rev-parse", "HEAD")).stdout.trim();
+  await commit();
+  const mainHead = (await git("rev-parse", "HEAD")).stdout.trim();
   const linked = join(root, "linked");
-  await git(repository, "worktree", "add", "-b", "linked", linked);
-  await commit(linked, "linked fixture");
-  const linkedHead = (await git(linked, "rev-parse", "HEAD")).stdout.trim();
+  await git("worktree", "add", "-b", "linked", linked);
+  await execFileOutput(
+    "git",
+    [
+      "-c",
+      "user.name=REA fixture",
+      "-c",
+      "user.email=fixture@example.invalid",
+      "-c",
+      "commit.gpgsign=false",
+      "commit",
+      "--allow-empty",
+      "-m",
+      "linked fixture",
+    ],
+    { cwd: linked },
+  );
+  const linkedHead = (
+    await execFileOutput("git", ["rev-parse", "HEAD"], { cwd: linked })
+  ).stdout.trim();
   expect(linkedHead).not.toBe(mainHead);
   expect(await readVcs(repository)).toEqual({
     kind: "git",
@@ -50,13 +67,15 @@ it("reads a linked worktree's own branch and detached HEAD through shared Git re
     head: linkedHead,
     dirty: null,
   });
-  await git(repository, "pack-refs", "--all", "--prune");
+  await git("pack-refs", "--all", "--prune");
   expect(await readVcs(linked)).toEqual({
     kind: "git",
     head: linkedHead,
     dirty: null,
   });
-  await git(linked, "checkout", "--detach", mainHead);
+  await execFileOutput("git", ["checkout", "--detach", mainHead], {
+    cwd: linked,
+  });
   expect(await readVcs(linked)).toEqual({
     kind: "git",
     head: mainHead,

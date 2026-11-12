@@ -1,20 +1,22 @@
+import { readArtifactFileChunks } from "../artifacts/readArtifactFileChunks.js";
 import {
-  readArtifactFileChunks,
   ArtifactReaderFailure,
   type ArtifactTraversalOptions,
-  ArtifactResourceScope,
+} from "../artifacts/ArtifactReader.js";
+import { createHash } from "node:crypto";
+import { chmod, open } from "node:fs/promises";
+import { join } from "node:path";
+import { ArtifactResourceScope } from "../artifacts/ArtifactResourceScope.js";
+import { DirectoryArtifactReader } from "../artifacts/DirectoryArtifactReader.js";
+import {
   assertArtifactReadActive,
   artifactSelectedPathErrno,
   mapArtifactFileFailure,
   withArtifactFileHandle,
   withArtifactRegularFile,
-  DirectoryArtifactReader,
-  selectedFileTargetError,
-} from "../resources/index.js";
-import { createHash } from "node:crypto";
-import { chmod, open } from "node:fs/promises";
-import { join } from "node:path";
+} from "../artifacts/ArtifactFileOperation.js";
 import {
+  AnalysisInputError,
   AnalysisAccessDeniedError,
   AnalysisArtifactChangedError,
   AnalysisProtocolError,
@@ -25,7 +27,6 @@ import {
 } from "../filesystem/RegularFile.js";
 import { PrivateRuntimeRoot } from "../process/PrivateRuntimeRoot.js";
 import type { ApktoolCommandCleanup } from "./ApktoolCommandCleanup.js";
-import { strictUtf8Decoder } from "../domain/strictUtf8.js";
 
 /** One decode's descriptors and root; removal follows confirmed child cleanup. */
 export class ApktoolWorkspace {
@@ -145,21 +146,17 @@ export class ApktoolWorkspace {
           return new AnalysisAccessDeniedError(operation, path, physical.code, {
             cause: physical,
           });
-        // A missing or non-regular selected APK is the target's state, as
-        // for every other selected-file reader, not a malformed argument.
         if (
           physical instanceof NonRegularFileReadError ||
           artifactSelectedPathErrno(physical) !== undefined
         )
-          return selectedFileTargetError(
-            path,
-            physical instanceof Error
-              ? physical
-              : new Error(
-                  "APK input must resolve to an accessible regular file",
-                ),
-            physical,
-          );
+          return new AnalysisInputError(operation, { cause: physical }, [
+            {
+              path: ["path"],
+              reason: "invalid_value",
+              message: "APK input must resolve to an accessible regular file",
+            },
+          ]);
         return physical;
       });
     }
@@ -206,7 +203,7 @@ export class ApktoolWorkspace {
           const sourceBytes = Math.min(length, budget);
           try {
             return {
-              text: strictUtf8Decoder("strip-signature").decode(
+              text: new TextDecoder("utf-8", { fatal: true }).decode(
                 bytes.subarray(0, sourceBytes),
                 { stream: truncated },
               ),

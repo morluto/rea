@@ -66,7 +66,7 @@ it.each(
         expect(failure).toMatchObject({
           reason: "integrity",
           details: undefined,
-          integrityCheck: "container-identity",
+          message: expect.stringContaining("source identity changed"),
         });
       else if (matchingDigest)
         expect(failure).toMatchObject({ reason: "cancelled", cause: reason });

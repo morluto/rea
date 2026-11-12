@@ -1,4 +1,3 @@
-import { strictUtf8Decoder } from "../domain/strictUtf8.js";
 import type { Il2cppMetadata } from "../domain/il2cpp/il2cppMetadata.js";
 import {
   checkRange,
@@ -25,17 +24,15 @@ export interface MetadataMemberOwners {
 
 /** Own member record widths and validate all counts before any row allocation. */
 export const readIl2cppMemberTables = ({
-  typeIndexWidth,
+  widths,
   indexing,
   section,
-}: Pick<MetadataTables, "indexing" | "section"> & {
-  readonly typeIndexWidth: MetadataTables["widths"]["type"];
-}) => {
+}: Pick<MetadataTables, "widths" | "indexing" | "section">) => {
   const recordBytes = {
-    fields: 8 + typeIndexWidth,
+    fields: 8 + widths.type,
     properties: 20,
-    events: 20 + typeIndexWidth,
-    parameters: 8 + typeIndexWidth,
+    events: 20 + widths.type,
+    parameters: 8 + widths.type,
     stringLiterals: indexing === "counted" ? 4 : 8,
   };
   const literalRecords = checkedSectionCount(
@@ -109,7 +106,7 @@ function* readNamed<
     if (index % 256 === 0) yield;
     const row = makeRow(
       tables.readString(
-        tables.reader.i32(
+        tables.bytes.readInt32LE(
           section.offset + index * tables.members.recordBytes[name],
         ),
         `${name} ${index} name`,
@@ -125,7 +122,7 @@ function* readNamed<
           ? tables.linkFacts.fieldTypes
           : tables.linkFacts.parameterTypes;
       column[index] = readIndex(
-        tables.reader,
+        tables.bytes,
         section.offset +
           index * tables.members.recordBytes[name] +
           (name === "fields" ? 4 : 8),
@@ -141,15 +138,15 @@ function* readNamed<
 function* readStringLiterals(
   tables: MetadataTables,
 ): Generator<void, Members["string_literals"]> {
-  const { reader, section, indexing, members } = tables;
+  const { bytes, section, indexing, members } = tables;
   const literals = section("stringLiterals"),
     data = section("stringLiteralData");
-  const decoder = strictUtf8Decoder("preserve");
+  const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
   // Repeated spans reuse their decoded text for this immutable file snapshot.
   const decoded = new Map<string, Members["string_literals"][number]>();
   const rows: Members["string_literals"] = [];
   if (indexing === "counted" && members.literalRecords === 1) {
-    const sentinel = reader.i32(literals.offset);
+    const sentinel = bytes.readInt32LE(literals.offset);
     if (sentinel < 0 || sentinel > data.size)
       throw new Il2cppMetadataFormatFailure(
         "index-out-of-range",
@@ -159,9 +156,11 @@ function* readStringLiterals(
   for (let index = 0; index < members.counts.string_literals; index++) {
     if (index % 256 === 0) yield;
     const at = literals.offset + index * members.recordBytes.stringLiterals;
-    const start = reader.i32(at + (indexing === "counted" ? 0 : 4));
+    const start = bytes.readInt32LE(at + (indexing === "counted" ? 0 : 4));
     const length =
-      indexing === "counted" ? reader.i32(at + 4) - start : reader.u32(at);
+      indexing === "counted"
+        ? bytes.readInt32LE(at + 4) - start
+        : bytes.readUInt32LE(at);
     if (start < 0 || length < 0 || start + length > data.size)
       throw new Il2cppMetadataFormatFailure(
         "index-out-of-range",
@@ -173,7 +172,7 @@ function* readStringLiterals(
       // Strict UTF-8 round trips preserve at least these bytes; base64 is larger.
       // Refuse impossible output before allocating either representation.
       tables.beforeText?.(length);
-      const value = reader.bytes.subarray(
+      const value = bytes.subarray(
         data.offset + start,
         data.offset + start + length,
       );

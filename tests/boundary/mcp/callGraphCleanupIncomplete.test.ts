@@ -1,15 +1,14 @@
-import { connectFixtureClient } from "../../support/mcp/mcpFixture.js";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
-import type { Client } from "@modelcontextprotocol/client";
+import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { afterEach, describe, expect, it } from "vitest";
 import { z } from "zod";
 
 import {
   createAnalysisExecution,
   type AnalysisOperationPort,
-} from "../../../src/ports/AnalysisProvider.js";
+} from "../../../src/application/AnalysisProvider.js";
 import { AnalysisError } from "../../../src/domain/analysisErrorBase.js";
 import { createAnalysisProfile } from "../../../src/domain/analysisProfile.js";
 import { AnalysisCapabilityUnavailableError } from "../../../src/domain/analysisErrorCore.js";
@@ -19,7 +18,6 @@ import { evidenceBundleSchema } from "../../../src/domain/evidenceBundle.js";
 import { err, ok } from "../../../src/domain/result.js";
 import { createServer } from "../../../src/server/createServer.js";
 import { cleanupStoppedTraversal } from "../../../src/application/CallRelationshipTraversal.js";
-import { createFixtureProviderIdentity } from "../../fixtures/analysisExecution.js";
 import { createTestBinarySession } from "../../fixtures/binarySession.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
@@ -32,7 +30,11 @@ import {
 
 afterEach(closeEnhancedToolResources);
 
-const provider = createFixtureProviderIdentity();
+const provider = {
+  id: "fixture",
+  name: "Fixture analysis provider",
+  version: "1",
+} as const;
 const directions = [
   ["forward", "procedure_callees"],
   ["backward", "procedure_callers"],
@@ -317,11 +319,12 @@ const openSession = async (port: AnalysisOperationPort) => {
     },
   );
   const server = createServer({ kind: "session", session });
-  const client = await connectFixtureClient(
-    server,
-    { name: "call-graph-cleanup", version: "1" },
-    resources,
-  );
+  const client = new Client({ name: "call-graph-cleanup", version: "1" });
+  const [clientTransport, serverTransport] =
+    InMemoryTransport.createLinkedPair();
+  resources.push(client, server);
+  await server.connect(serverTransport);
+  await client.connect(clientTransport);
   const opened = await client.callTool({
     name: "open_binary",
     arguments: { path: target, format: "dos-com" },
@@ -382,7 +385,7 @@ it.each(tools)(
     const retained = await retainedPartial(client, session, error);
     expect(retained).toMatchObject({
       operation: tool,
-      subject: { identity: { format: "dos-com" } },
+      subject: { format: "dos-com" },
       normalized_result:
         tool === "get_call_graph"
           ? { graph: { "0": [{ address: "0x1", status: "ok" }] } }

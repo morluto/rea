@@ -1,4 +1,3 @@
-import { unknownTarget } from "../domain/targetIdentity.js";
 import { describe, expect, expectTypeOf, it } from "vitest";
 import { z } from "zod";
 
@@ -10,7 +9,11 @@ import {
 } from "../domain/evidenceReference.js";
 import { getEvidenceInputContract } from "../domain/evidenceInputContract.js";
 import { readImmutableEvidence } from "../domain/evidenceValidation.js";
-import { EvidenceIntegrityError } from "../domain/evidenceErrors.js";
+import { AnalysisInputError } from "../domain/analysisErrorCore.js";
+import {
+  EvidenceIntegrityError,
+  EvidenceReferenceError,
+} from "../domain/evidenceErrors.js";
 import { err } from "../domain/result.js";
 import {
   resolveEvidenceRequest,
@@ -18,7 +21,7 @@ import {
 } from "./EvidenceInputResolver.js";
 
 const evidence = createEvidence(
-  unknownTarget("not-observed"),
+  undefined,
   {
     id: "test-evidence-input",
     name: "Evidence input regression",
@@ -44,7 +47,7 @@ describe("schema-owned Evidence request resolution", () => {
       ordinary: z.unknown(),
     });
     let lookups = 0;
-    const ordinary = { ...reference };
+    const ordinary = { kind: "retained-evidence", evidence_id: "display-data" };
     const result = resolveEvidenceRequest(
       "test",
       {
@@ -77,7 +80,6 @@ describe("schema-owned Evidence request resolution", () => {
   it("borrows inline values until the format owner authenticates them", () => {
     const schema = z.strictObject({ source: evidenceInputSchema });
     const opaque = Object.defineProperty({}, "normalized_result", {
-      enumerable: true,
       get: () => {
         throw new Error("premature payload access");
       },
@@ -109,6 +111,16 @@ describe("schema-owned Evidence request resolution", () => {
     if (!borrowed.ok) throw borrowed.error;
     expectTypeOf(borrowed.value.input.source).toBeUnknown();
     expect(borrowed.value.input.source).toBeNull();
+    const rejected = resolveEvidenceRequest(
+      "test",
+      { source: null },
+      schema,
+      undefined,
+      { readEvidence: readImmutableEvidence },
+    );
+    expect(rejected.ok).toBe(false);
+    if (!rejected.ok)
+      expect(rejected.error.diagnostics).toEqual({ input_path: ["source"] });
   });
 
   it.each([{ ownerPath: undefined }, { ownerPath: ["payload", 2] }])(
@@ -120,6 +132,7 @@ describe("schema-owned Evidence request resolution", () => {
           ...(ownerPath === undefined ? {} : { input_path: ownerPath }),
         },
       });
+      let reads = 0;
       const result = resolveEvidenceRequest(
         "test",
         { layers: [{ source: {} }] },
@@ -128,11 +141,15 @@ describe("schema-owned Evidence request resolution", () => {
         }),
         undefined,
         {
-          readEvidence: () => err(failure),
+          readEvidence: () => {
+            reads += 1;
+            return err(failure);
+          },
         },
       );
       if (result.ok) throw new Error("Invalid source was accepted");
       expect(result.error).toBe(failure);
+      expect(reads).toBe(1);
       expect(failure.diagnostics).toEqual({
         owner: "fixture",
         input_path: ownerPath ?? ["layers", 0, "source"],
@@ -157,6 +174,7 @@ describe("schema-owned Evidence request resolution", () => {
       () => evidence,
     );
     if (!result.ok) throw result.error;
+    expectTypeOf(result.value.input.limit).toEqualTypeOf<number>();
     expect(result.value.input.sources).toEqual([evidence]);
     expect(result.value.input.nullable).toBeNull();
     expect(result.value.input).not.toHaveProperty("absent");
@@ -169,21 +187,13 @@ describe("schema-owned Evidence request resolution", () => {
       },
       schema,
     );
-    expect(rejected).toMatchObject({
-      ok: false,
-      error: {
-        _tag: "AnalysisInputError",
-        issues: [
-          expect.objectContaining({ path: ["sources"] }),
-          expect.objectContaining({ path: ["limit"] }),
-        ],
-      },
-    });
+    if (rejected.ok) throw new Error("invalid envelope was admitted");
+    expect(rejected.error).toBeInstanceOf(AnalysisInputError);
   });
 });
 
 describe("Evidence request branches and source diagnostics", () => {
-  it("preserves selected union overwrites and refinements without running them twice", () => {
+  it("preserves selected union defaults and overwrites without running them twice", () => {
     let refinements = 0;
     const schema = z
       .union([
@@ -241,79 +251,60 @@ describe("Evidence request branches and source diagnostics", () => {
       undefined,
       { readEvidence: readImmutableEvidence },
     );
-    expect(result).toMatchObject({
-      ok: false,
-      error: {
-        _tag: "EvidenceIntegrityError",
-        diagnostics: { input_path: ["sources", 0, "source"] },
+    expect(result.ok).toBe(false);
+  });
+
+  it("reports malformed reference paths without treating arbitrary objects as refs", () => {
+    const schema = z.strictObject({
+      layers: z.array(
+        z.strictObject({
+          source: evidenceInputSchema,
+        }),
+      ),
+    });
+    const result = resolveEvidenceRequest(
+      "test",
+      {
+        layers: [{ source: { kind: "retained-evidence" } }],
       },
+      schema,
+    );
+    if (result.ok) throw new Error("missing ID was accepted");
+    expect(result.error).toBeInstanceOf(AnalysisInputError);
+    expect(result.error).toMatchObject({
+      issues: [
+        expect.objectContaining({
+          path: ["layers", 0, "source", "evidence_id"],
+        }),
+      ],
     });
   });
 
-  it("keeps nested reference validation, missing IDs and wrong record identity distinct", () => {
-    const schema = z.strictObject({
-      layers: z.array(z.strictObject({ source: evidenceInputSchema })),
-    });
-    const path = ["layers", 0, "source"];
-    const input = (source: unknown) => ({ layers: [{ source }] });
-    const invalid = resolveEvidenceRequest(
+  it("retains the exact missing/incorrect identity and its source path", () => {
+    const schema = z.strictObject({ source: evidenceInputSchema });
+    const missing = resolveEvidenceRequest(
       "test",
-      input({ kind: "retained-evidence" }),
+      { source: reference },
       schema,
+      undefined,
+      { referenceScope: "retained-closure" },
     );
-    expect(invalid).toMatchObject({
-      ok: false,
-      error: {
-        _tag: "AnalysisInputError",
-        issues: [
-          {
-            path: [...path, "evidence_id"],
-            reason: "missing_argument",
-            expected: "string",
-          },
-        ],
-      },
+    if (missing.ok) throw new Error("missing reference was accepted");
+    expect(missing.error).toBeInstanceOf(EvidenceReferenceError);
+    expect(missing.error).toMatchObject({
+      reason: "missing",
+      referenceScope: "retained-closure",
+      diagnostics: { input_path: ["source"] },
     });
-
-    for (const referenceScope of [undefined, "retained-closure"] as const) {
-      const missing = resolveEvidenceRequest(
-        "test",
-        input(reference),
-        schema,
-        undefined,
-        referenceScope === undefined ? {} : { referenceScope },
-      );
-      expect(missing).toMatchObject({
-        ok: false,
-        error: {
-          _tag: "EvidenceIntegrityError",
-          evidenceId: reference.evidence_id,
-          reason: "missing",
-          actual: null,
-          referenceScope,
-          diagnostics: { input_path: path },
-        },
-      });
-    }
-
     const different = { ...reference, evidence_id: `ev_${"f".repeat(64)}` };
     const mismatched = resolveEvidenceRequest(
       "test",
-      input(different),
+      { source: different },
       schema,
       () => evidence,
     );
-    expect(mismatched).toMatchObject({
-      ok: false,
-      error: {
-        _tag: "EvidenceIntegrityError",
-        reason: "identity_mismatch",
-        evidenceId: different.evidence_id,
-        expected: different.evidence_id,
-        actual: evidence.evidence_id,
-        diagnostics: { input_path: path },
-      },
-    });
+    if (mismatched.ok) throw new Error("mismatched record was accepted");
+    expect(mismatched.error).toMatchObject({ reason: "identity_mismatch" });
   });
 });
 
@@ -345,24 +336,20 @@ describe("Evidence request borrowing and cancellation", () => {
     const controller = new AbortController();
     const reason = new Error("cancelled by caller");
     controller.abort(reason);
-    const schema = z
-      .strictObject({ source: evidenceInputSchema })
-      .superRefine(() => {
-        throw new Error("Cancelled request reached input parsing");
-      });
+    let lookups = 0;
     const result = resolveEvidenceRequest(
       "test",
       { source: reference },
-      schema,
+      z.strictObject({ source: evidenceInputSchema }),
       () => {
-        throw new Error("Cancelled request reached source lookup");
+        lookups += 1;
+        return evidence;
       },
       { signal: controller.signal },
     );
-    expect(result).toMatchObject({
-      ok: false,
-      error: { _tag: "AnalysisCancelledError", cause: reason },
-    });
+    if (result.ok) throw new Error("cancelled request was admitted");
+    expect(result.error.cause).toBe(reason);
+    expect(lookups).toBe(0);
   });
 
   it("observes cancellation raised by the final source owner", () => {

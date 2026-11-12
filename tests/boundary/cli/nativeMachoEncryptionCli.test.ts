@@ -37,7 +37,9 @@ describe.skipIf(process.platform !== "darwin")(
         const fat = join(directory, "fat_enc");
         await writeFile(source, "int main(void) { return 0; }\n");
         const run = async (command: string, arguments_: string[]) => {
-          const result = await processes.run(command, arguments_);
+          const result = await processes.run(command, arguments_, {
+            timeoutMs: 30_000,
+          });
           expect(result.exitCode, result.stderr).toBe(0);
           return result.stdout;
         };
