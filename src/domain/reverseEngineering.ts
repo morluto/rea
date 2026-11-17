@@ -163,10 +163,7 @@ export const radare2InputSchema = z
     command: z
       .string()
       .min(1)
-      .refine(
-        (value) => !/[\r\n\u0000]/u.test(value),
-        "A single command line is required",
-      ),
+      .regex(/^[^\r\n\u0000]+$/u, "A single command line is required"),
     ...commandExecutionFields,
   })
   .strict();
