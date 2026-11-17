@@ -192,10 +192,14 @@ export const PROVIDER_CAPABILITY_CONFORMANCE: Readonly<
     cases: ["tests/boundary/mcp/reverseEngineeringEnvironmentMcp.test.ts"],
   },
   radare2Sessions: {
+<<<<<<< HEAD
     cases: [
       "tests/boundary/mcp/radare2SessionMcp.test.ts",
       "tests/boundary/mcp/radare2StartCleanupBinding.test.ts",
     ],
+=======
+    cases: ["tests/boundary/mcp/radare2StartCleanupBinding.test.ts"],
+>>>>>>> 51f2c64 (test(radare2): cover the provider lifecycle and capability conformance)
   },
   rizinDebugSessions: {
     cases: ["tests/boundary/mcp/rizinDebuggerCancellationMcp.test.ts"],
