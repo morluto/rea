@@ -82,6 +82,15 @@ export type ExternalMutation<Input = unknown> =
         signal: AbortSignal,
       ) => Promise<Result<MutationValue, AnalysisError>>;
       readonly retryCleanup: () => Promise<Result<null, AnalysisError>>;
+      /**
+       * Releases the resource `run` created when admission reports a
+       * cancellation after the operation settled, such as while retiring the
+       * previously open target. Without it the caller loses both the
+       * cancellation and the handle to what now keeps running.
+       */
+      readonly release?: (
+        retained: Readonly<Record<string, string>>,
+      ) => Promise<Result<null, AnalysisError>>;
     }
   | {
       readonly kind: "owned-cleanup";
@@ -126,6 +135,7 @@ export const createExternalMutationToolHandler =
         : failed(closed.error);
     }
     if (mutation.kind === "value") {
+      const release = mutation.release;
       const changed = await runWithExternalMutationAdmission(
         session,
         name,
@@ -134,10 +144,16 @@ export const createExternalMutationToolHandler =
         undefined,
         mutation.retryCleanup,
         (value) => value.retained ?? {},
+        release === undefined
+          ? undefined
+          : (value) => release(value.retained ?? {}),
       );
-      return changed.ok
-        ? server.delivery.toCallToolResult(ok(changed.value.value), contract)
-        : failed(changed.error);
+      if (changed.ok)
+        return server.delivery.toCallToolResult(
+          ok(changed.value.value),
+          contract,
+        );
+      return failed(changed.error);
     }
     const summary =
       mutation.detail === "delivery" && deliveryDetail(input) === "summary";

@@ -79,9 +79,19 @@ export class OwnedDebuggerDetachFailure extends Error {
 /** Structured limit for a debugger budget that update_analysis_settings can change. */
 export const debuggerAnalysisLimit = (admission: DebuggerAdmissionLimit) => {
   const setting = runtimeDebuggerSetting(admission);
-  return setting === undefined
-    ? undefined
-    : analysisSettingLimit(setting, admission.value, admission.source);
+  if (setting === undefined) return undefined;
+  const limit = analysisSettingLimit(
+    setting,
+    admission.value,
+    admission.source,
+  );
+  return admission.source === "request" && admission.parameter !== undefined
+    ? {
+        ...limit,
+        update_mode: "parameter" as const,
+        parameter: admission.parameter,
+      }
+    : limit;
 };
 
 /** Structured facts a limit error exposes. The sentence is display text. */
@@ -89,7 +99,12 @@ export const debuggerAdmissionDiagnostics = (
   admission: DebuggerAdmissionLimit,
 ) => {
   const analysisSetting = runtimeDebuggerSetting(admission);
-  const update_mode = analysisSetting === undefined ? "restart" : "runtime";
+  const update_mode =
+    admission.source === "request"
+      ? "parameter"
+      : analysisSetting === undefined
+        ? "restart"
+        : "runtime";
   return {
     setting: admission.setting,
     effective_value: admission.value,
@@ -103,6 +118,9 @@ export const debuggerAdmissionDiagnostics = (
     ...(analysisSetting === undefined
       ? {}
       : { analysis_setting: analysisSetting }),
+    ...(admission.source === "request" && admission.parameter !== undefined
+      ? { parameter: admission.parameter }
+      : {}),
   };
 };
 
@@ -116,9 +134,11 @@ export const debuggerAdmissionRecovery = (
       ? admission.setting
       : `${facts.analysis_setting} (launch seed ${admission.setting})`;
   const change =
-    facts.update_mode === "runtime"
-      ? `It can be changed at runtime with update_analysis_settings.`
-      : `Set ${admission.setting} in the environment that starts REA to a positive decimal integer from ${String(admission.minimum)} to ${String(admission.maximum)}, then restart REA.`;
+    facts.update_mode === "parameter"
+      ? `Set ${admission.parameter ?? "the per-call argument"} on this call; it applies without restarting REA.`
+      : facts.update_mode === "runtime"
+        ? `It can be changed at runtime with update_analysis_settings.`
+        : `Set ${admission.setting} in the environment that starts REA to a positive decimal integer from ${String(admission.minimum)} to ${String(admission.maximum)}, then restart REA.`;
   return `The effective ${identity} value is ${String(admission.value)} ${admission.unit} (source ${admission.source}; default ${String(admission.defaultValue)} ${admission.unit}, floor ${String(admission.minimum)} ${admission.unit}, maximum ${String(admission.maximum)} ${admission.unit}). ${change}`;
 };
 
