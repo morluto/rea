@@ -50,10 +50,7 @@ export const RADARE2_SESSION_TOOL_CONTRACTS = [
           z
             .string()
             .min(1)
-            .refine(
-              (value) => !/[\r\n\u0000]/u.test(value),
-              "A single command line is required",
-            ),
+            .regex(/^[^\r\n\u0000]+$/u, "A single command line is required"),
         )
         .max(16)
         .optional(),
@@ -89,10 +86,7 @@ export const RADARE2_SESSION_TOOL_CONTRACTS = [
       command: z
         .string()
         .min(1)
-        .refine(
-          (value) => !/[\r\n\u0000]/u.test(value),
-          "A single command line is required",
-        ),
+        .regex(/^[^\r\n\u0000]+$/u, "A single command line is required"),
       command_timeout_ms: commandTimeoutMs,
     }),
     outputSchema: evidenceResultOf(commandResult),
