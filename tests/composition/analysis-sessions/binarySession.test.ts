@@ -549,6 +549,47 @@ it("keeps an externally mutated session unbound until cleanup is retried", async
   await session.close();
 });
 
+it("records a cancelled external mutation's failed release before returning", async () => {
+  const [target] = await createBinarySessionTargets();
+  const session = createTestBinarySession(createCacheProvider([]));
+  const cleanupFailure = new ProviderCleanupError(
+    "fixture",
+    ["created-session"],
+    { reason: "release could not be confirmed" },
+  );
+  const controller = new AbortController();
+  let releaseCalls = 0;
+  try {
+    expect((await session.open(target)).ok).toBe(true);
+    const result = await session.withAdmittedExternalMutation(
+      target,
+      controller.signal,
+      async () => {
+        controller.abort(
+          new Error("caller stopped after creating the session"),
+        );
+        return resultOk("created-session");
+      },
+      (_value, error) => error,
+      "start_radare2_session",
+      undefined,
+      async () => {
+        releaseCalls += 1;
+        return err(cleanupFailure);
+      },
+    );
+    expect(releaseCalls).toBe(1);
+    if (result.ok) throw new Error("Expected cancellation");
+    expect(result.error.cleanupIncomplete).toBe(true);
+    expect(await session.status()).toMatchObject({ cleanup_pending: true });
+    const reopened = await session.open(target);
+    expect(reopened.ok).toBe(false);
+    if (!reopened.ok) expect(reopened.error.cleanupIncomplete).toBe(true);
+  } finally {
+    await session.close();
+  }
+});
+
 describe("opening previewed targets", () => {
   it("rechecks the active target after another serialized transition", async () => {
     const [first, second] = await createBinarySessionTargets();

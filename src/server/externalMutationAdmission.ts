@@ -41,6 +41,7 @@ export const runWithExternalMutationAdmission = async <Value>(
     failure: AnalysisError | undefined,
   ) => Promise<Result<null, AnalysisError>>,
   retainedDetails?: (value: Value) => Readonly<Record<string, string>>,
+  releaseCancelled?: (value: Value) => Promise<Result<null, AnalysisError>>,
 ): Promise<Result<Value, AnalysisError>> => {
   if (session === undefined) {
     const recovered = await cleanupRecovery?.(undefined);
@@ -83,6 +84,7 @@ export const runWithExternalMutationAdmission = async <Value>(
     },
     operationName,
     cleanupRecovery,
+    releaseCancelled,
   );
   return admitted.ok ? admitted.value : err(admitted.error);
 };

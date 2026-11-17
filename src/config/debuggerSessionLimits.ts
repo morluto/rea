@@ -36,11 +36,13 @@ export const DEBUGGER_MAX_COMMAND_OUTPUT_BYTES_SETTING =
 export interface DebuggerAdmissionLimit {
   readonly setting: string;
   readonly value: number;
-  readonly source: "default" | "setting" | "runtime";
+  readonly source: "default" | "setting" | "runtime" | "request";
   readonly defaultValue: number;
   readonly minimum: number;
   readonly maximum: number;
   readonly unit: "ms" | "bytes" | "sessions" | "commands";
+  /** Contract field that carried a request-sourced value. */
+  readonly parameter?: string;
 }
 
 const limit = (
