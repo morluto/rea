@@ -22,7 +22,10 @@ import {
 } from "../support/reverseEngineeringCompositionFixtures.js";
 import { createReverseEngineeringService } from "../../src/composition/reverseEngineering.js";
 import { projectAnalysisError } from "../../src/domain/analysisErrorProjection.js";
-import { AnalysisCancelledError } from "../../src/domain/analysisErrorCore.js";
+import {
+  AnalysisCancelledError,
+  AnalysisInputError,
+} from "../../src/domain/analysisErrorCore.js";
 import { rizinCommandLimitations } from "../../src/rizin/RizinCommand.js";
 import { objdumpCommandLimitations } from "../../src/objdump/ObjdumpCommand.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
@@ -46,7 +49,12 @@ it.each(["objdump", "rizin"] as const)(
       },
     };
     const service = new ReverseEngineeringService({
-      commands: { objdump: () => ok(profile), rizin: () => ok(profile) },
+      commands: {
+        objdump: () => ok(profile),
+        rizin: () => ok(profile),
+        radare2: () => ok(profile),
+        radiff2: () => ok(profile),
+      },
     });
     const inspect = (max_output_bytes: number) =>
       provider === "objdump"
@@ -1242,6 +1250,32 @@ describe("radiff2 comparison service", () => {
       stdout: '[{"match":"MATCH"}]',
       exit_code: 0,
       completion_status: "complete",
+    });
+  });
+
+  it("names path_a when the first artifact cannot be read", async () => {
+    const directory = await createTestTempDirectory("rea-radiff2-path-a-");
+    const service = new ReverseEngineeringService({
+      runOwned: async () => {
+        throw new Error("A missing first artifact must refuse before launch");
+      },
+    });
+    const result = await service.compareWithRadiff2({
+      path_a: join(directory, "missing-a.bin"),
+      path_b: join(directory, "missing-b.bin"),
+      operation: "functions",
+    });
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.error).toBeInstanceOf(AnalysisInputError);
+    if (!(result.error instanceof AnalysisInputError)) return;
+    expect(result.error.issues).toEqual([
+      expect.objectContaining({ path: ["path_a"], reason: "invalid_value" }),
+    ]);
+    expect(projectAnalysisError(result.error)).toMatchObject({
+      details: {
+        issues: [expect.objectContaining({ path: ["path_a"] })],
+      },
     });
   });
 
