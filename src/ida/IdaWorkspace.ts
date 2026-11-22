@@ -211,6 +211,7 @@ export class IdaWorkspace {
 
   async retain(): Promise<void> {
     await this.#files.close();
+    await this.runtime.keepFiles();
   }
 
   async remove(): Promise<void> {
