@@ -286,7 +286,12 @@ export const ENTRY_FILES = Object.freeze(
         "vectorTable/FirmwareVectorTableProvider.ts",
       ],
       flutter: ["FlutterBuildProvider.ts", "FlutterProviderIdentity.ts"],
-      harmony: ["XpandaDoctor.ts", "XpandaProvider.ts", "XpandaRelease.ts"],
+      harmony: [
+        "XpandaConfiguration.ts",
+        "XpandaDoctor.ts",
+        "XpandaProvider.ts",
+        "XpandaRelease.ts",
+      ],
       frida: [
         "FridaBindingReadiness.ts",
         "FridaInstrumentationManager.ts",
