@@ -4,10 +4,12 @@ import { stating } from "../../tests/support/statingFacts.js";
 import {
   ARCHITECTURE_VARIANT_NAMES,
   ARCHITECTURE_VARIANTS,
+  ARM_M_PROFILE_VARIANT_NAMES,
   RAW_ENTRY_ISA_MODES,
   architectureVariantRow,
   architectureVariantSchema,
 } from "./architectureVariant.js";
+import { firmwareVectorArchitectureSchema } from "./firmware/firmwareVectorTable.js";
 import { nativeSegmentsLoadImageSchema } from "./native/nativeLoadImage.js";
 import {
   binaryArchitectureSchema,
@@ -19,7 +21,10 @@ describe.each(ARCHITECTURE_VARIANT_NAMES)("architecture variant %s", (name) => {
 
   it("names a raw-binary family and a known entry instruction set", () => {
     expect(binaryArchitectureSchema.options).toContain(row.architecture);
-    expect(RAW_ENTRY_ISA_MODES).toContain(row.isaMode);
+    const isaMode = "isaMode" in row ? row.isaMode : undefined;
+    if (row.architecture === "arm")
+      expect(RAW_ENTRY_ISA_MODES).toContain(isaMode);
+    else expect(isaMode).toBeUndefined();
     expect(architectureVariantRow(name)).toEqual({ name, ...row });
   });
 
@@ -62,6 +67,20 @@ describe.each(ARCHITECTURE_VARIANT_NAMES)("architecture variant %s", (name) => {
         field: "base_address",
         message: stating("architecture_variant", "base_address"),
       });
+  });
+});
+
+describe("ARM M-profile variant subset", () => {
+  it("lists exactly the ARM rows, which the firmware vector-table tool reads", () => {
+    expect(ARM_M_PROFILE_VARIANT_NAMES).toEqual(
+      ARCHITECTURE_VARIANT_NAMES.filter(
+        (name) => ARCHITECTURE_VARIANTS[name].architecture === "arm",
+      ),
+    );
+    for (const name of ARCHITECTURE_VARIANT_NAMES)
+      expect(firmwareVectorArchitectureSchema.safeParse(name).success).toBe(
+        ARCHITECTURE_VARIANTS[name].architecture === "arm",
+      );
   });
 });
 

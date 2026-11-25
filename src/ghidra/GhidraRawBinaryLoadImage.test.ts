@@ -18,6 +18,7 @@ import {
 import {
   ARCHITECTURE_VARIANT_NAMES,
   ARCHITECTURE_VARIANTS,
+  type ArchitectureVariantRow,
 } from "../domain/architectureVariant.js";
 import type { RawBinaryLoad } from "../domain/binaryTargetTypes.js";
 import {
@@ -66,21 +67,41 @@ describe("raw-binary Ghidra language binding", () => {
 
 describe("raw-binary variant Ghidra binding", () => {
   it.each(ARCHITECTURE_VARIANT_NAMES)(
-    "binds %s to its little-endian ARM decoder and Thumb entry context",
+    "binds %s to its family's decoder and entry context",
     (variant) => {
-      const row = ARCHITECTURE_VARIANTS[variant];
+      const row: ArchitectureVariantRow = {
+        name: variant,
+        ...ARCHITECTURE_VARIANTS[variant],
+      };
       expect(ghidraRawBinaryLanguage(row.architecture, variant)).toEqual({
         languageId: GHIDRA_VARIANT_LANGUAGES[variant],
         compilerSpecId: "default",
         defaultAddressSpace: "ram",
       });
-      expect(GHIDRA_VARIANT_LANGUAGES[variant]).toMatch(/^ARM:LE:32:/u);
-      expect(GHIDRA_RAW_ENTRY_CONTEXT[row.isaMode]).toMatchObject({
-        register: "TMode",
-        value: "0x1",
-      });
+      if (row.architecture === "arm") {
+        expect(GHIDRA_VARIANT_LANGUAGES[variant]).toMatch(/^ARM:LE:32:/u);
+        expect(row.isaMode).toBe("thumb");
+        expect(GHIDRA_RAW_ENTRY_CONTEXT.thumb).toMatchObject({
+          register: "TMode",
+          value: "0x1",
+        });
+      } else {
+        expect(GHIDRA_VARIANT_LANGUAGES[variant]).toMatch(/^SuperH:BE:32:/u);
+        expect(row.isaMode).toBeUndefined();
+      }
     },
   );
+  it("decodes SH-2E with the SH-2A language, the one with FPU instructions", () => {
+    expect(GHIDRA_VARIANT_LANGUAGES["sh-2e"]).toBe("SuperH:BE:32:SH-2A");
+    expect(GHIDRA_VARIANT_LIMITATIONS["sh-2"].join(" ")).toContain("sh-2e");
+  });
+  it("keeps the SH-2 decoder for superh without a variant", () => {
+    expect(ghidraRawBinaryLanguage("superh")).toEqual({
+      languageId: "SuperH:BE:32:SH-2",
+      compilerSpecId: "default",
+      defaultAddressSpace: "ram",
+    });
+  });
   it("keeps the generic ARM decoder when no variant is named", () => {
     expect(ghidraRawBinaryLanguage("arm").languageId).toBe("ARM:LE:32:v7");
   });
@@ -91,15 +112,17 @@ describe("raw-binary variant Ghidra binding", () => {
       expect(GHIDRA_VARIANT_LIMITATIONS[variant].some(loopFlow)).toBe(
         variant === "armv8.1-m.main",
       );
+      const { architecture } = ARCHITECTURE_VARIANTS[variant];
       const limitations = ghidraRawBinaryLimitations(
         admittedRawLoad({
-          architecture: "arm",
+          architecture,
           architectureVariant: variant,
           baseAddress: "0x8000000",
           entryPoint: "0x8000000",
           fileBytes: 4,
         }),
-        ghidraRawBinaryLanguage("arm", variant),
+        ghidraRawBinaryLanguage(architecture, variant),
+        architecture,
       );
       expect(limitations).toEqual(
         expect.arrayContaining([...GHIDRA_VARIANT_LIMITATIONS[variant]]),

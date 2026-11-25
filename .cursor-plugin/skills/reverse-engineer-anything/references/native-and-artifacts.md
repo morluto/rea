@@ -1111,18 +1111,22 @@ RISC-V `csrr*`, Xtensa `rsr`/`wsr`, MIPS `mfc0`/`mtc0`, x86 `in`/`out` and
 
 For other headerless images (embedded firmware without ELF/Mach-O/PE/MZ
 headers), open with `format: "raw-binary"`, `architecture` (`x86`, `x86_64`,
-`arm`, `arm64`, `6502`, `m68k`, or `8051`), and `entry_point` (`0x` hex). File offset 0 is mapped at
+`arm`, `arm64`, `6502`, `m68k`, `8051`, or `superh`), and `entry_point` (`0x` hex). File offset 0 is mapped at
 that address. Hopper and IDA refuse this interpretation; Ghidra uses
-`BinaryLoader` with a generic language: big-endian for `m68k` and `8051`,
-little-endian otherwise. For a Cortex-M dump, add `architecture_variant` (`armv6-m`,
-`armv7-m`, `armv7e-m`, `armv8-m.base`, `armv8-m.main` or `armv8.1-m.main`)
+`BinaryLoader` with a generic language: big-endian for `m68k`, `8051` and
+`superh`, little-endian otherwise. For a Cortex-M or SuperH dump, add
+`architecture_variant` (`armv6-m`, `armv7-m`, `armv7e-m`, `armv8-m.base`,
+`armv8-m.main`, `armv8.1-m.main`, `sh-1`, `sh-2`, `sh-2e` or `sh-2a`)
 and `base_address`, which maps file offset 0 separately; each requires the
 other. Omit `entry_point` to take Reset from the vector table, adding
 `vector_table_address` when a header precedes it. An odd entry is refused.
 Results report canonical addresses (`0x08000000` as `0x8000000`) and treat an
 omitted `vector_table_address` as one at the base; when your exact spelling
 matters, save your request beside the Evidence, together with its
-`evidence_id`. Big-endian ARM is unsupported.
+`evidence_id`. Big-endian ARM is unsupported. SuperH reads the reset PC
+from big-endian vector 0; use `sh-2e` for SH-2E code with FPU instructions
+(SH7055/SH7058 engine controllers). superh loads also seed functions reached
+only through code-pointer tables.
 `6502` selects NMOS 6502; the entry and complete file mapping must fit within
 `0x0000..0xffff`. 65C02, 65816, cartridge containers, bank switching, and mapper
 semantics are unsupported. `m68k` requires an even entry and decodes the 68040

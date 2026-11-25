@@ -11,9 +11,9 @@ const NATIVE_OPEN_HELP = {
   baseAddress:
     "Address of raw file offset 0 (0xhex), separate from --entry-point; only with --architecture-variant",
   architectureVariant:
-    "ARM M-profile variant of a raw image, decoded in Thumb state; requires --architecture arm and --base-address",
+    "Processor variant of a raw image: an ARM M profile (Thumb, --architecture arm) or SuperH SH-1/SH-2/SH-2E/SH-2A (--architecture superh); requires --base-address",
   vectorTableAddress:
-    "Address of the M-profile vector table (0xhex) when --entry-point is omitted and the table is not at --base-address",
+    "Address of the variant's vector table (0xhex) when --entry-point is omitted and the table is not at --base-address",
   provider:
     "Bind deep analysis to a provider ID or use deterministic auto selection",
   snapshot: "Load and update a local analysis snapshot",

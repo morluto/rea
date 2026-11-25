@@ -1,7 +1,7 @@
 import { appendToMapList } from "../appendToMapList.js";
 import { readUint32At } from "../binaryContainer.js";
 import { CoverageAccumulator } from "../coverageAccumulator.js";
-import type { ArchitectureVariant } from "../architectureVariant.js";
+import type { ArmMProfileVariant } from "../architectureVariant.js";
 import { malformedInput, type ParseFailureError } from "../parseFailure.js";
 import { err, ok, type Result } from "../result.js";
 import {
@@ -50,7 +50,7 @@ type ArmSlotIdentity = Pick<
 
 const decodeArmSlotIdentity = (
   slotIndex: number,
-  architecture: ArchitectureVariant,
+  architecture: ArmMProfileVariant,
   svdMap: ReadonlyMap<number, SvdIrqLookupEntry>,
 ): ArmSlotIdentity => {
   if (slotIndex === 0) {
@@ -217,7 +217,7 @@ const emptySlotCollections = () => ({
 
 const decodeArmVectorEntries = (
   options: ParseFirmwareVectorTableOptions,
-  architecture: ArchitectureVariant,
+  architecture: ArmMProfileVariant,
   vtorAddress: number,
   entryCount: number,
   anomalies: string[],
@@ -622,7 +622,7 @@ const buildM68kVectorReport = (ctx: ReportContext): FirmwareVectorTable => {
 
 const buildArmVectorReport = (
   ctx: ReportContext,
-  architecture: ArchitectureVariant,
+  architecture: ArmMProfileVariant,
 ): FirmwareVectorTable => {
   const { options, vtorUnsigned, entryCount, anomalies } = ctx;
   const consumedBytes = entryCount * WORD_BYTES;

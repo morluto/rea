@@ -1,4 +1,4 @@
-import type { ArchitectureVariant } from "../architectureVariant.js";
+import type { ArmMProfileVariant } from "../architectureVariant.js";
 
 const ARMV6M_SYSTEM_EXCEPTIONS: Readonly<Record<number, string>> = {
   1: "Reset",
@@ -23,7 +23,7 @@ const ARMV8M_MAINLINE_SYSTEM_EXCEPTIONS: Readonly<Record<number, string>> = {
 };
 
 export const ARM_SYSTEM_EXCEPTIONS: Readonly<
-  Record<ArchitectureVariant, Readonly<Record<number, string>>>
+  Record<ArmMProfileVariant, Readonly<Record<number, string>>>
 > = {
   "armv6-m": ARMV6M_SYSTEM_EXCEPTIONS,
   "armv7-m": ARMV7M_SYSTEM_EXCEPTIONS,
@@ -34,7 +34,7 @@ export const ARM_SYSTEM_EXCEPTIONS: Readonly<
 };
 
 export const ARM_MIN_VTOR_ALIGNMENT_BYTES: Readonly<
-  Record<ArchitectureVariant, number | null>
+  Record<ArmMProfileVariant, number | null>
 > = {
   "armv6-m": null,
   "armv7-m": 128,

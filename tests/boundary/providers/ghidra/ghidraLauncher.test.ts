@@ -201,11 +201,12 @@ describe("Ghidra raw-binary loader", () => {
     expect(arguments_[prepare + 1]).toBe(
       join("/package/bridge", "ReaGhidraPrepareRaw.java"),
     );
-    expect(arguments_.slice(prepare + 2, prepare + 6)).toEqual([
+    expect(arguments_.slice(prepare + 2, prepare + 7)).toEqual([
       "ARM:LE:32:v7",
       "0x8000000",
       "0x8000000",
       "language-default",
+      "none",
     ]);
     expect(prepare).toBeLessThan(arguments_.indexOf("-postScript"));
     expect(arguments_).toContain("-readOnly");
@@ -238,12 +239,41 @@ describe("Ghidra raw-binary loader", () => {
       ["-cspec", "default"],
     ]);
     const prepare = arguments_.indexOf("-preScript");
-    expect(arguments_.slice(prepare + 1, prepare + 6)).toEqual([
+    expect(arguments_.slice(prepare + 1, prepare + 7)).toEqual([
       join("/package/bridge", "ReaGhidraPrepareRaw.java"),
       "ARM:LE:32:v8-m",
       "0x8000000",
       "0x80001c4",
       "TMode=0x1",
+      "none",
+    ]);
+  });
+
+  it("passes the committed SuperH code-pointer seeding to the preparation script", () => {
+    const arguments_ = ghidraHeadlessArguments({
+      projectRoot: "/tmp/project",
+      targetPath: "/tmp/ecu.bin",
+      bridgeScriptPath: "/package/bridge/ReaGhidraBridge.java",
+      descriptorPath: "/tmp/session.json",
+      ghidraLogPath: "/tmp/ghidra.log",
+      scriptLogPath: "/tmp/script.log",
+      rawBinary: {
+        languageId: "SuperH:BE:32:SH-2A",
+        compilerSpecId: "default",
+        baseAddr: "0x0",
+        entryPoint: "0x400",
+        applyProcessorLabels: false,
+        codePointerSeeding: "sh-prologue-pointers-v1",
+      },
+    });
+    const prepare = arguments_.indexOf("-preScript");
+    expect(arguments_.slice(prepare + 1, prepare + 7)).toEqual([
+      join("/package/bridge", "ReaGhidraPrepareRaw.java"),
+      "SuperH:BE:32:SH-2A",
+      "0x0",
+      "0x400",
+      "language-default",
+      "sh-prologue-pointers-v1",
     ]);
   });
 });

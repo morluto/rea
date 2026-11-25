@@ -2,7 +2,7 @@ import { hex32Literal } from "../hex32Literal.js";
 import type { SvdIrqLookupEntry } from "./firmwareSvdInterrupts.js";
 import { z } from "zod";
 import type { AnalysisParameterLimit } from "../analysisSettings.js";
-import { ARCHITECTURE_VARIANT_NAMES } from "../architectureVariant.js";
+import { ARM_M_PROFILE_VARIANT_NAMES } from "../architectureVariant.js";
 import { knownCoverageStatusSchema } from "../coverage.js";
 import { absoluteLocalPathStringSchema } from "../localPath.js";
 import {
@@ -13,7 +13,7 @@ import {
 import { SVD_PARAMETER_BUDGETS } from "./firmwareSvdBudgets.js";
 
 export const FIRMWARE_VECTOR_ARCHITECTURES = [
-  ...ARCHITECTURE_VARIANT_NAMES,
+  ...ARM_M_PROFILE_VARIANT_NAMES,
   "arm-a-r",
   "riscv",
   "avr",
@@ -331,7 +331,7 @@ export const firmwareVectorTableSchema = z.strictObject({
 export type FirmwareVectorTable = z.infer<typeof firmwareVectorTableSchema>;
 
 const legacySavedVectorArchitectureSchema = z.enum([
-  ...ARCHITECTURE_VARIANT_NAMES,
+  ...ARM_M_PROFILE_VARIANT_NAMES,
   "riscv",
 ]);
 

@@ -129,6 +129,7 @@ it.each([
   ["6502", "0x008001", "0x8001", "a92a60"],
   ["m68k", "0x00001000", "0x1000", "4e714e7170014e75"],
   ["8051", "0x0000", "0x0", "02000322"],
+  ["superh", "0x00001000", "0x1000", "0009000b0009"],
 ])(
   "opens a headerless %s image when architecture and entry are supplied",
   async (architecture, entryPoint, canonical, bytes) => {
@@ -159,6 +160,7 @@ it.each([
 it.each([
   ["arm64", "c0035fd6", "0x8000001", "must be 4-byte aligned"],
   ["m68k", "4e75", "0x1001", "must be 2-byte aligned"],
+  ["superh", "000b0009", "0x1001", "must be 2-byte aligned"],
 ])(
   "rejects an unaligned %s entry before selecting or starting a provider",
   async (architecture, bytes, entryPoint, reason) => {
