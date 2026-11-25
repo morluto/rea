@@ -140,6 +140,13 @@ explicit path or endpoint and do not need it.
 - Android APK code, classes, methods, or incoming references:
   `inspect_android_package`, then focused Android tools when advertised.
   Archive member inventory still uses the archive route above.
+- HarmonyOS Ark bytecode (`.abc`): `inspect_harmony_abc` when advertised, then
+  `list_harmony_abc_classes`; decompile one class with
+  `decompile_harmony_abc_class` or a whole module with `decompile_harmony_abc`
+  into an absent directory. Use `disassemble_harmony_abc_method` when output is
+  degraded and `search_harmony_abc_strings` for constants. These tools use a
+  caller-supplied xpanda checkout on Linux/macOS; see the
+  [HarmonyOS Ark bytecode guide](https://github.com/morluto/rea/blob/main/docs/guides/harmony/harmony-abc-analysis.md).
 - JVM source from a selected `.class`, JAR or ZIP: use `decompile_jvm_artifact`
   with a new output directory. Keep the source manifest and check inferences
   against the original bytecode. Route DEX to Android. See the
