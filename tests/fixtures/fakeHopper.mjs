@@ -249,21 +249,15 @@ const server = createServer((socket) => {
             message: "Invalid bridge request JSON",
           },
         });
-      } else if (request.method === "rva_hint_invalid_request") {
-        // The real bridge rejects an out-of-segment address that relocates
-        // into a segment as an RVA with a structured hint beside the message.
+      } else if (request.method === "out_of_segment_invalid_request") {
+        // The real bridge rejects an out-of-segment address with segment range info.
         send({
           id: request.id,
           error: {
             code: -32000,
             type: "invalid_request",
             message:
-              "Address is outside every segment; image base is 0x140000000; if this is an RVA, use 0x14000b000",
-            address_hint: {
-              rejected: "0xb000",
-              image_base: "0x140000000",
-              rva_candidate: "0x14000b000",
-            },
+              "Address 0xb000 is outside every segment (segments span 0x140001000–0x140020000). Provider addresses are virtual addresses; inspect_pe_imports reports each slot's iat_va.",
           },
         });
       } else if (request.method === "unterminated_reply") {

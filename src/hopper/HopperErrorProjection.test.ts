@@ -152,19 +152,14 @@ describe("analysis error projection: Hopper provider failures", () => {
     });
   });
 
-  it("offers the bridge RVA reading as a labeled hint on an invalid_request", () => {
+  it("reports an address outside every segment with segment range info", () => {
     const projected = projectAnalysisError(
       new HopperRemoteError(
         -32000,
-        "Address is outside every segment; image base is 0x140000000; if this is an RVA, use 0x14000b000",
+        "Address 0xb000 is outside every segment (segments span 0x140001000–0x140020000). Provider addresses are virtual addresses; inspect_pe_imports reports each slot's iat_va.",
         {
           diagnosticType: "invalid_request",
           operation: "xrefs",
-          addressHint: {
-            rejected: "0xb000",
-            image_base: "0x140000000",
-            rva_candidate: "0x14000b000",
-          },
         },
       ),
     );
@@ -173,18 +168,20 @@ describe("analysis error projection: Hopper provider failures", () => {
       code: "invalid_request",
       category: "invalid_input",
       details: {
-        address_hint: {
-          rejected: "0xb000",
-          image_base: "0x140000000",
-          rva_candidate: "0x14000b000",
-        },
+        diagnostic_type: "invalid_request",
       },
-      remediation: { action: expect.stringContaining("hint, not a rewrite") },
+      remediation: {
+        action:
+          "Correct the reported address, document, or arguments and retry.",
+      },
     });
-    expect(projected.message).toContain("if this is an RVA, use 0x14000b000");
+    expect(projected.message).toContain(
+      "Address 0xb000 is outside every segment",
+    );
+    expect(projected.message).toContain("segments span");
   });
 
-  it("keeps the plain invalid_request remediation when no RVA reading exists", () => {
+  it("keeps the plain invalid_request remediation on remote failure", () => {
     const projected = projectAnalysisError(
       new HopperRemoteError(-32000, "Address is outside every segment", {
         diagnosticType: "invalid_request",
@@ -199,7 +196,6 @@ describe("analysis error projection: Hopper provider failures", () => {
           "Correct the reported address, document, or arguments and retry.",
       },
     });
-    expect(projected.details).not.toHaveProperty("address_hint");
   });
 });
 
