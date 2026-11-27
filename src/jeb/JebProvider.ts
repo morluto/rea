@@ -153,6 +153,8 @@ const refusalExhaustion = (
     `JEB reported that its Java virtual machine ran out of memory${threads ? " (unable to create a native thread)" : ""}. This is the engine's report and does not prove the exact allocation failure.`,
     null,
     {
+      // JEB's JVM reported OutOfMemoryError; REA sets none of that JVM's limits.
+      measuredExhaustion: true,
       diagnostics: { ...diagnostics, jvm_exhaustion_area: area ?? null },
       remediationAction: externalJvmExhaustionRecovery(area, JEB_JVM),
     },

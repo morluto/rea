@@ -26,9 +26,9 @@ import {
   COMMIT_GROUP_MAX_OPEN_MS,
   COMMIT_GROUP_SIZE,
   OUTPUT_IO_STREAK_LIMIT,
+  FUNCTION_WAIT_REPORT_INTERVAL_MS,
 } from "./decompileAll.js";
 import { DecompileExport } from "./exportTree.js";
-import { FUNCTION_WAIT_REPORT_INTERVAL_MS } from "./decompileAll.js";
 import { ExportResources } from "./exportResources.js";
 import { selectProcedures, validateDecompileBounds } from "./selection.js";
 import { OwnedFileHandle } from "../../filesystem/OwnedFileHandle.js";
@@ -2072,7 +2072,16 @@ describe("decompile_all output directory lease", () => {
         resource: "capacity",
         retryable: true,
         reportedLimits: { holder_process_id: process.pid },
+        recovery: expect.objectContaining({ measuredExhaustion: true }),
       });
+      const projected = projectAnalysisError(refused.error);
+      expect(projected).toMatchObject({
+        code: "resource_constraint",
+        retryable: true,
+        details: { operation: "decompile_all", resource: "capacity" },
+      });
+      expect(projected.details).not.toHaveProperty("limit");
+      expect(projected.details).not.toHaveProperty("refusal");
       expect(of(competing.calls, "procedure_pseudo_code")).toHaveLength(0);
     }, [
       async () => {

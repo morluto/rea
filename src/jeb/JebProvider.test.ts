@@ -13,6 +13,7 @@ import type { JebMcpConnection } from "./JebMcpConnection.js";
 import {
   AnalysisInputError,
   AnalysisProtocolError,
+  AnalysisResourceConstraintError,
   AnalysisCancelledError,
   AnalysisTimeoutError,
 } from "../domain/analysisErrorCore.js";
@@ -933,4 +934,79 @@ describe("JEB refusal recovery and presentation", () => {
     expect(result.error.diagnostics?.upstream_response).toEqual(payload);
     await provider.close();
   });
+
+  it.each([
+    {
+      name: "heap exhaustion",
+      message: "java.lang.OutOfMemoryError: Java heap space",
+      resource: "memory" as const,
+      area: "heap",
+    },
+    {
+      name: "native-thread exhaustion",
+      message: "java.lang.OutOfMemoryError: unable to create native thread",
+      resource: "capacity" as const,
+      area: "native-thread",
+    },
+    {
+      name: "GC-overhead exhaustion",
+      message: "java.lang.OutOfMemoryError: GC overhead limit exceeded",
+      resource: "memory" as const,
+      area: "gc-overhead",
+    },
+    {
+      name: "metaspace exhaustion",
+      message: "java.lang.OutOfMemoryError: Metaspace",
+      resource: "memory" as const,
+      area: "metaspace",
+    },
+    {
+      name: "array-size refusal",
+      message:
+        "java.lang.OutOfMemoryError: Requested array size exceeds VM limit",
+      resource: "memory" as const,
+      area: "array-size",
+    },
+    {
+      name: "unnamed-area exhaustion",
+      message: "java.lang.OutOfMemoryError",
+      resource: "memory" as const,
+      area: null,
+    },
+  ])(
+    "marks JEB JVM $name refusals as measuredExhaustion",
+    async ({ message, resource, area }) => {
+      const provider = providerWith(
+        scriptedConnection({
+          get_client_information: { success: false, message },
+        }),
+      );
+      try {
+        const result = await provider.execute({
+          operation: "inspect_jeb_client",
+          input: {},
+        });
+        if (result.ok) throw new Error("Expected JVM exhaustion refusal");
+        expect(result.error).toBeInstanceOf(AnalysisResourceConstraintError);
+        if (!(result.error instanceof AnalysisResourceConstraintError))
+          throw new Error("Expected AnalysisResourceConstraintError");
+        expect(result.error.resource).toBe(resource);
+        expect(result.error.recovery).toMatchObject({
+          measuredExhaustion: true,
+        });
+        expect(result.error.diagnostics).toMatchObject({
+          jvm_exhaustion_area: area,
+        });
+        const projected = projectAnalysisError(result.error);
+        expect(projected).toMatchObject({
+          code: "resource_constraint",
+          details: { resource },
+        });
+        expect(projected.details).not.toHaveProperty("limit");
+        expect(projected.details).not.toHaveProperty("refusal");
+      } finally {
+        await provider.close();
+      }
+    },
+  );
 });
