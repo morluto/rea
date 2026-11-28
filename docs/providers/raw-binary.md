@@ -302,19 +302,25 @@ rea decompile /absolute/path/to/bank03.bin 0x1000 --target-format raw-binary --a
 
 Select headerless classic 8051 code mapped into the 16-bit `CODE` space.
 Ghidra's `8051:BE:16:default` language places the file in `CODE` and adds its
-processor-defined `INTMEM`, `SFR` and `BITS` blocks as uninitialized
-observations; external RAM is reached through `EXTMEM` addresses such as
-`EXTMEM:0xa000`. The 80251, 80390, MX51 and CIP-51 variants are not selectable.
+processor-defined `REG_BANK_1`…`REG_BANK_4`, `INTMEM` and `SFR` blocks, plus
+bit-mapped `BITS` and `SFR-BITS` blocks, as uninitialized observations. No
+external RAM block is created: references to external data appear as `EXTMEM`
+addresses, but their bytes are not readable. The 80251, 80390, MX51 and CIP-51
+variants are not selectable.
 Evidence preserves `architecture: "8051"`, the selected language, entry, file
 digest and verified source mapping.
 
-The lane loads one 64 KiB image. A banked image (for example 32 × 64 KiB pages
-selected through port bits) is opened one bank at a time after splitting it
-into bank-sized files; REA does not model the bank register, overlay spaces or
-cross-bank calls. Auto-analysis starts at the entry only, so code reached
-through bank-switch thunks or Keil C51 `?C?CCASE` switch tables is not
-discovered. Supply known entries through `REA_GHIDRA_SEED_FILE`. Windows
-Ghidra P0 does not admit 8051.
+The lane loads one image of at most 64 KiB, mapped from the entry address.
+REA does not model a bank register, overlay spaces or cross-bank calls, so a
+banked image is opened one bank at a time after splitting it into bank-sized
+files. When each bank is a complete 64 KiB code image, open it at `0x0`. When
+banks share a common area and switch only a window (for example 32 KiB pages
+at `0x8000`), open the bank file at the window address; the common area is a
+separate target. The entry byte must decode as an instruction, since the lane
+seeds an `entry` function there. Auto-analysis starts at that entry only, so
+code reached through bank-switch thunks or Keil C51 `?C?CCASE` switch tables
+is not discovered. Supply known entries through `REA_GHIDRA_SEED_FILE`.
+Windows Ghidra P0 does not admit 8051.
 
 There is no source-owned `verify:ghidra:8051` lane yet.
 

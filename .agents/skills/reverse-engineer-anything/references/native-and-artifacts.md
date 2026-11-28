@@ -981,15 +981,17 @@ superset of the 68000 family; Amiga/Atari containers and vector-table entry
 discovery are unsupported. A Mega Drive or Genesis ROM is a container:
 `inspect_artifact` reads its header, and an `.smd` dump is de-interleaved to
 `program.bin`. Open that file as raw-binary `m68k` with `entry_point` set to
-`rom.bus_start`, the 24-bit ROM start, usually `0x0`. `8051` maps one 64 KiB
-image into `CODE` (`8051:BE:16:default`); split a banked image into bank files
-and open each at `0x0`. Bank-switch thunks and Keil `?C?CCASE` switch arms are
-not followed by auto-analysis; supply their targets as function seeds through
-`REA_GHIDRA_SEED_FILE`. The variable is fixed when the CLI or MCP server starts
-and applies to every Ghidra target it opens, so prefer one CLI call per bank
-(`rea decompile`, `rea function`) over setting it on a shared MCP server.
-Seeds derived from byte patterns are inferences; confirm each in the
-disassembly before citing it. Windows Ghidra P0 admits raw images only for `6502`. See [raw binary guide](https://github.com/morluto/rea/blob/main/docs/providers/raw-binary.md).
+`rom.bus_start`, the 24-bit ROM start, usually `0x0`. `8051` maps one image of at most 64 KiB into `CODE` (`8051:BE:16:default`);
+split a banked image into bank files and open each at its code address (`0x0`
+for complete 64 KiB banks, the window address for paged banks). The entry byte
+must decode as an instruction. Bank-switch thunks and Keil `?C?CCASE` switch
+arms are not followed by auto-analysis; supply their targets as function seeds
+through `REA_GHIDRA_SEED_FILE`. The seed path is fixed when the CLI or MCP
+server starts and applies to every Ghidra target it opens; its contents are
+read when a target is opened and must not change while that session is open
+(`seed_changed`). Prefer one CLI call per bank (`rea decompile`, `rea function`)
+over a shared MCP server. Seeds derived from byte patterns are inferences;
+confirm each in the disassembly before citing it. Windows Ghidra P0 admits raw images only for `6502`. See [raw binary guide](https://github.com/morluto/rea/blob/main/docs/providers/raw-binary.md).
 
 Intel HEX, S-record, UF2 and DfuSe files are containers, not raw images:
 `inspect_artifact` lists address regions (UF2 per familyID, DfuSe per element
