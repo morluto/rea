@@ -5,11 +5,12 @@ import { toolContract } from "../../src/contracts/toolContracts.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 import { cliTest } from "../support/cli/cliFixture.js";
 
-const fixture = async (): Promise<string> => {
+const fixture = async (offsets = [0x78]): Promise<string> => {
   const root = await createTestTempDirectory("rea-raw-bytes-cli-");
   const path = join(root, "data.bin");
   const bytes = Buffer.alloc(256, 0xaa);
-  Buffer.from([0x50, 0x45, 0x00, 0x00]).copy(bytes, 0x78);
+  const signature = Buffer.from([0x50, 0x45, 0x00, 0x00]);
+  for (const offset of offsets) signature.copy(bytes, offset);
   await writeFile(path, bytes);
   return path;
 };
@@ -55,3 +56,41 @@ cliTest("refuses a read longer than the ceiling", async ({ cli }) => {
   });
   expect(result.exitCode).not.toBe(0);
 });
+
+cliTest(
+  "forwards mask, start, page size and context from the CLI",
+  async ({ cli }) => {
+    const path = await fixture([16, 120, 192]);
+    const result = await cli.run({
+      arguments: [
+        "search-raw-bytes",
+        path,
+        "5f 45 00 00",
+        "--mask",
+        "f0 ff ff ff",
+        "--start-offset",
+        "17",
+        "--max-matches",
+        "1",
+        "--context-lines",
+        "1",
+        "--json",
+      ],
+    });
+    expect(result.exitCode, result.stderr).toBe(0);
+    const { normalized_result: page } = toolContract(
+      "search_raw_bytes",
+    ).outputSchema.parse(result.json);
+    expect(page).toMatchObject({
+      start_offset: 17,
+      complete: false,
+      next_offset: 192,
+    });
+    expect(
+      page.matches.map(({ offset, context }) => ({
+        offset,
+        lines: context.split("\n").map((line) => line.split(":", 1)[0]),
+      })),
+    ).toEqual([{ offset: 120, lines: ["00000060", "00000070", "00000080"] }]);
+  },
+);

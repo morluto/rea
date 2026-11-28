@@ -108,3 +108,35 @@ it("rejects pattern and mask strings exceeding the maximum text length", () => {
   );
   expect(search({ pattern: "ff" + " ".repeat(2047) }).success).toBe(false);
 });
+
+it.each([-1, 0.5, Number.MAX_SAFE_INTEGER + 1])(
+  "rejects %s as a file offset for both operations",
+  (offset) => {
+    const path = "/f";
+    expect(
+      inspectRawBytesInputSchema.safeParse({ path, offset, length: 1 }).success,
+    ).toBe(false);
+    expect(
+      searchRawBytesInputSchema.safeParse({
+        path,
+        pattern: "aa",
+        start_offset: offset,
+      }).success,
+    ).toBe(false);
+  },
+);
+
+it("accepts the largest safe offset without coercing or rounding it", () => {
+  const path = "/f";
+  const offset = Number.MAX_SAFE_INTEGER;
+  expect(
+    inspectRawBytesInputSchema.parse({ path, offset, length: 1 }).offset,
+  ).toBe(offset);
+  expect(
+    searchRawBytesInputSchema.parse({
+      path,
+      pattern: "aa",
+      start_offset: offset,
+    }).start_offset,
+  ).toBe(offset);
+});

@@ -251,6 +251,65 @@ it("reports overlapping matches and pages with start_offset when truncated", asy
   }
 });
 
+it("resumes a partially masked scan whose first match straddles a chunk from a nonzero start", async () => {
+  const start = 17;
+  const boundary = start + RAW_BYTES_SCAN_CHUNK_BYTES;
+  const path = await fileWith("rea-raw-masked-page-", boundary + 13, [
+    [start - 2, [0x1d, 0xb2]],
+    [boundary - 1, [0x2d, 0xbf]],
+    [boundary + 4, [0x3d, 0xb1]],
+    [boundary + 12, [0x4d]], // Incomplete match at EOF.
+  ]);
+  const service = new RawBytesService();
+  const query = { path, pattern: "0d b0", mask: "0f f0", max_matches: 1 };
+  try {
+    const first = await searchResult(service, {
+      ...query,
+      start_offset: start,
+    });
+    expect(first.matches.map(({ offset }) => offset)).toEqual([boundary - 1]);
+    expect(first).toMatchObject({ complete: false, next_offset: boundary + 4 });
+
+    const second = await searchResult(service, {
+      ...query,
+      start_offset: first.next_offset,
+    });
+    expect(second.matches.map(({ offset }) => offset)).toEqual([boundary + 4]);
+    expect(second).toMatchObject({ complete: true, next_offset: null });
+  } finally {
+    await service.close();
+  }
+});
+
+it("returns a complete empty page at EOF and rejects starts beyond EOF", async () => {
+  const path = await fileWith("rea-raw-search-eof-", 2, []);
+  const service = new RawBytesService();
+  try {
+    const atEnd = await searchResult(service, {
+      path,
+      pattern: "aa",
+      start_offset: 2,
+    });
+    expect(atEnd).toMatchObject({
+      matches: [],
+      complete: true,
+      next_offset: null,
+    });
+
+    const beyondEnd = await service.search({
+      path,
+      pattern: "aa",
+      start_offset: 3,
+    });
+    expect(beyondEnd).toMatchObject({
+      ok: false,
+      error: { _tag: "AnalysisInputError" },
+    });
+  } finally {
+    await service.close();
+  }
+});
+
 it("returns the exact bytes and the xxd dump for a known window", async () => {
   const path = await fileWith("rea-raw-read-", 256, [
     [0x78, [...PE_SIGNATURE, ...PE_HEADER_TAIL]],

@@ -90,6 +90,32 @@ mcpTest("searches a raw file and reports the file offset", async ({ mcp }) => {
 });
 
 mcpTest(
+  "returns a complete empty search at EOF through MCP",
+  async ({ mcp }) => {
+    const { client, session } = await connect(mcp);
+    try {
+      const path = await fileWithPeSignature();
+      const response = await client.callTool({
+        name: "search_raw_bytes",
+        arguments: { path, pattern: "aa", start_offset: 256 },
+      });
+      expect(response.isError, JSON.stringify(response.content)).not.toBe(true);
+      const evidence = toolContract("search_raw_bytes").outputSchema.parse(
+        response.structuredContent,
+      );
+      expect(evidence.normalized_result).toMatchObject({
+        start_offset: 256,
+        matches: [],
+        complete: true,
+        next_offset: null,
+      });
+    } finally {
+      await session.close();
+    }
+  },
+);
+
+mcpTest(
   "rejects an oversized read, an unconstrained pattern, a read past EOF and a relative path",
   async ({ mcp }) => {
     const { client, session } = await connect(mcp);
