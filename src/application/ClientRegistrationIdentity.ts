@@ -234,7 +234,7 @@ const NPM_CMD_SHIM_PREAMBLE_LINES: readonly RegExp[] = [
 ];
 
 const NPM_CMD_SHIM_LAUNCH =
-  /^endLocal & (?:goto #_undefined_# 2>NUL \|\| title %COMSPEC% & )?"%_prog%"\s+"%dp0%([\\/][^"]+)"\s+%\*$/iu;
+  /^endLocal & (?:goto #_undefined_# 2>NUL \|\| title %COMSPEC% & )?"%_prog%"\s+"%dp0%([\\/][^"%!]+)"\s+%\*$/iu;
 
 /**
  * Recover the script an npm Windows `rea.cmd` shim launches. Ownership matches
@@ -258,19 +258,23 @@ const windowsReaCmdScript = (cmdPath: string): string | undefined => {
   const match = NPM_CMD_SHIM_LAUNCH.exec(lines[lines.length - 1]!);
   if (match === null) return undefined;
   const relative = match[1]!.replace(/^[\\/]/u, "");
-  const parts = relative.split(/[/\\]/u).map((part) => part.toLowerCase());
-  const modules = parts.indexOf("node_modules");
-  if (
-    modules < 0 ||
-    parts[modules + 1] !== PRODUCT_IDENTITY.packageName.toLowerCase() ||
-    parts.slice(modules + 1).includes("..")
-  )
-    return undefined;
+  const rawParts = relative.split(/[/\\]/u);
+  if (rawParts.slice(1).includes("..")) return undefined;
   // Host path rules: Windows keeps UNC `//server/share` roots; fixtures on
   // POSIX keep their own separators.
-  if (HOST_PLATFORM.platform === "win32")
-    return win32.join(win32.dirname(cmdPath), relative.replace(/\//gu, "\\"));
-  return posix.join(posix.dirname(cmdPath), relative.replace(/\\/gu, "/"));
+  const joined =
+    HOST_PLATFORM.platform === "win32"
+      ? win32.join(win32.dirname(cmdPath), relative.replace(/\//gu, "\\"))
+      : posix.join(posix.dirname(cmdPath), relative.replace(/\\/gu, "/"));
+  const joinedParts = joined.split(/[/\\]/u).map((part) => part.toLowerCase());
+  const modules = joinedParts.lastIndexOf("node_modules");
+  if (
+    modules < 0 ||
+    joinedParts[modules + 1] !== PRODUCT_IDENTITY.packageName.toLowerCase() ||
+    joinedParts.length <= modules + 2
+  )
+    return undefined;
+  return joined;
 };
 
 /** Preserve the package argument from a supported package-runner command. */
