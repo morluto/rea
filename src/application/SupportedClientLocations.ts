@@ -599,7 +599,8 @@ export const kiroLocation = ({
     (fromHome !== ".." &&
       !fromHome.startsWith(`..${pathApi.sep}`) &&
       !pathApi.isAbsolute(fromHome));
-  return ok(at(rootOrAncestorOfHome ? fallback : selected));
+  const isFilesystemRoot = comparable(selected) === comparable(root);
+  return ok(at(rootOrAncestorOfHome || isFilesystemRoot ? fallback : selected));
 };
 
 /**

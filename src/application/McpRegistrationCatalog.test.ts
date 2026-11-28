@@ -782,6 +782,24 @@ it.each([
     markerPath: "C:\\Users\\alice\\.kiro",
   },
   {
+    name: "root of another drive",
+    env: { KIRO_HOME: "D:\\" },
+    configPath: "C:\\Users\\alice\\.kiro\\settings\\mcp.json",
+    markerPath: "C:\\Users\\alice\\.kiro",
+  },
+  {
+    name: "UNC share root",
+    env: { KIRO_HOME: "\\\\server\\share\\" },
+    configPath: "C:\\Users\\alice\\.kiro\\settings\\mcp.json",
+    markerPath: "C:\\Users\\alice\\.kiro",
+  },
+  {
+    name: "folder under a UNC share",
+    env: { KIRO_HOME: "\\\\server\\share\\kiro" },
+    configPath: "\\\\server\\share\\kiro\\settings\\mcp.json",
+    markerPath: "\\\\server\\share\\kiro",
+  },
+  {
     name: "home folder in another case",
     env: { KIRO_HOME: "c:\\users\\ALICE" },
     configPath: "C:\\Users\\alice\\.kiro\\settings\\mcp.json",
