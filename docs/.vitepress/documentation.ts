@@ -494,6 +494,11 @@ export const documentationSections = [
         route: "/image4-containers",
       },
       {
+        text: "MCUboot images",
+        source: "guides/firmware/mcuboot-images.md",
+        route: "/mcuboot-images",
+      },
+      {
         text: "Intel HEX and S-record images",
         source: "hex-records.md",
         route: "/hex-records",
