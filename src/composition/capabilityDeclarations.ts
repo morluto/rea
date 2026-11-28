@@ -31,6 +31,7 @@ import {
   APPLE_IPS_PROVIDER,
   ARTIFACT_GRAPH_PROVIDER,
   BINARY_HARDENING_PROVIDER,
+  NATIVE_BUILD_PROVENANCE_PROVIDER,
   BYTE_ENTROPY_PROVIDER,
   DEVICETREE_PROVIDER,
   DWARF_UNITS_PROVIDER,
@@ -522,6 +523,13 @@ export const CAPABILITY_DECLARATIONS = {
   binaryHardening: {
     providers: [
       providerBinding(BINARY_HARDENING_PROVIDER, ["inspect_binary_hardening"]),
+    ],
+  },
+  nativeBuildProvenance: {
+    providers: [
+      providerBinding(NATIVE_BUILD_PROVENANCE_PROVIDER, [
+        "inspect_native_build_provenance",
+      ]),
     ],
   },
   peResources: {

@@ -42,6 +42,7 @@ The [REA website](https://rea.tools/) has worked examples and product pages.
 - [Windows Shell Link shortcuts](guides/native/windows-shortcut.md)
 - [Acquired NTFS metadata](guides/native/ntfs-metadata.md)
 - [Binary hardening](binary-hardening.md)
+- [Native build provenance](guides/native/native-build-provenance.md)
 - [ELF note tables](elf-notes.md)
 - [ELF dependency tables](elf-dependencies.md)
 - [Linux kernel modules](kernel-modules.md)

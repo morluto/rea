@@ -267,6 +267,18 @@ Authenticode and Mach-O code-signature rows report presence, not validity.
 `hardened_runtime` stays unknown and names `inspect_signature`. See
 [binary hardening](https://github.com/morluto/rea/blob/main/docs/binary-hardening.md).
 
+## Native build provenance
+
+Use `inspect_native_build_provenance` for an explicit local ELF, PE, or thin
+Mach-O file when the question is which compiler, target, or library version
+built it, for example before building a reference copy of a statically linked
+library. It reports ELF `.comment` toolchains, decoded `.ARM.attributes`, the
+PE linker version and Rich header, Mach-O build versions, and a fixed catalog
+of library version texts. The CLI equivalent is
+`inspect-native-build-provenance PATH`. Library rows are `derived`; absence of
+a string is not proof that a library is absent. See
+[native build provenance](https://github.com/morluto/rea/blob/main/docs/guides/native/native-build-provenance.md).
+
 ## ELF note tables
 
 Use `inspect_elf_notes` for an explicit local ELF32/ELF64 image when the

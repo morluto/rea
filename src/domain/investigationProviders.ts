@@ -266,6 +266,13 @@ export const BINARY_HARDENING_PROVIDER = Object.freeze({
   version: "1",
 } as const);
 
+/** Provider identity for portable ELF, PE, and Mach-O build provenance inspection. */
+export const NATIVE_BUILD_PROVENANCE_PROVIDER = Object.freeze({
+  id: "rea-native-build-provenance",
+  name: "REA native build provenance reader",
+  version: "1",
+} as const);
+
 export const ESP_NVS_PROVIDER = Object.freeze({
   id: "rea-esp-nvs",
   name: "REA ESP-IDF NVS partition decoder",

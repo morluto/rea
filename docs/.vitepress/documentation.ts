@@ -159,6 +159,11 @@ export const documentationSections = [
         route: "/binary-hardening",
       },
       {
+        text: "Native build provenance",
+        source: "guides/native/native-build-provenance.md",
+        route: "/native-build-provenance",
+      },
+      {
         text: "ELF note tables",
         source: "elf-notes.md",
         route: "/elf-notes",

@@ -381,6 +381,7 @@ export const ENTRY_FILES = Object.freeze(
         "pe/PeUnwindRangesProvider.ts",
         "pe/PeOverlayProvider.ts",
         "pe/PeResourcesProvider.ts",
+        "provenance/NativeBuildProvenanceProvider.ts",
         "pwntools/PwntoolsDecoder.ts",
         "pwntools/PwntoolsLayoutProvider.ts",
         "pwntools/PwntoolsProviderIdentity.ts",

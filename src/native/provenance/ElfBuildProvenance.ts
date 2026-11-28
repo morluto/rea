@@ -1,0 +1,509 @@
+import {
+  BinaryReader,
+  type BinaryContainer,
+  type ImageSection,
+} from "../../domain/binaryContainer.js";
+import {
+  malformedInput,
+  truncatedInput,
+  unsupportedInput,
+} from "../../domain/parseFailure.js";
+import { errorMessage } from "../../kernel/errorMessage.js";
+import {
+  latin1Bytes,
+  provenanceStatus,
+  type FileRange,
+  type ProvenanceFindingSink,
+  type ProvenanceStatus,
+} from "./ProvenanceFindingSink.js";
+
+const EM_ARM = 40;
+const SHT_ARM_ATTRIBUTES = 0x70000003;
+const ATTRIBUTES_FORMAT = "Arm build attributes";
+
+type ElfSection = Extract<ImageSection, { format: "elf" }>;
+
+const elfSection = (
+  container: BinaryContainer,
+  match: (section: ElfSection) => boolean,
+): ElfSection | undefined => {
+  for (const section of container.sections)
+    if (section.format === "elf" && match(section)) return section;
+  return undefined;
+};
+
+/** NUL-terminated strings of a byte range, with their file offsets. */
+const cStrings = (
+  bytes: Buffer,
+  start: number,
+  end: number,
+): { offset: number; text: string }[] => {
+  const out: { offset: number; text: string }[] = [];
+  let cursor = start;
+  while (cursor < end) {
+    let stop = bytes.indexOf(0, cursor);
+    if (stop === -1 || stop > end) stop = end;
+    if (stop > cursor)
+      out.push({
+        offset: cursor,
+        text: bytes.toString("latin1", cursor, stop),
+      });
+    cursor = stop + 1;
+  }
+  return out;
+};
+
+export interface ToolchainIdent {
+  readonly kind: "compiler" | "linker";
+  readonly name: string;
+  readonly version: string | null;
+}
+
+const IDENT_FORMATS: readonly {
+  readonly pattern: RegExp;
+  readonly kind: ToolchainIdent["kind"];
+  readonly name: string;
+  readonly group: number;
+}[] = [
+  {
+    pattern: /^GCC: \(([^)]*)\) (\d+(?:\.\d+){0,2})\b/,
+    kind: "compiler",
+    name: "GCC",
+    group: 2,
+  },
+  {
+    pattern: /\bclang version (\d+\.\d+\.\d+)/,
+    kind: "compiler",
+    name: "Clang",
+    group: 1,
+  },
+  {
+    pattern: /^rustc version (\d+\.\d+\.\d+)/,
+    kind: "compiler",
+    name: "rustc",
+    group: 1,
+  },
+  {
+    pattern: /^Linker: LLD (\d+\.\d+\.\d+)/,
+    kind: "linker",
+    name: "LLD",
+    group: 1,
+  },
+  {
+    pattern: /^GNU gold \([^)]*\) (\d+\.\d+(?:\.\d+)?)/,
+    kind: "linker",
+    name: "GNU gold",
+    group: 1,
+  },
+];
+
+/** Classify one compiler or linker identification string. */
+export const classifyToolchainIdent = (text: string): ToolchainIdent => {
+  for (const format of IDENT_FORMATS) {
+    const match = format.pattern.exec(text);
+    if (match !== null)
+      return {
+        kind: format.kind,
+        name: format.name,
+        version: match[format.group] ?? null,
+      };
+  }
+  return {
+    kind: "compiler",
+    name: "unclassified toolchain ident",
+    version: null,
+  };
+};
+
+/** Compiler and linker strings of the ELF .comment section. */
+export const readElfComment = (
+  bytes: Buffer,
+  container: BinaryContainer,
+  sink: ProvenanceFindingSink,
+  covered: FileRange[],
+): ProvenanceStatus => {
+  const section = elfSection(container, (s) => s.name === ".comment");
+  if (section === undefined) return provenanceStatus("elf_comment", "absent");
+  if (section.compressed)
+    return provenanceStatus(
+      "elf_comment",
+      "not_examined",
+      "The .comment section is SHF_COMPRESSED; compressed sections are not inflated.",
+    );
+  if (!section.file_backed || section.size === 0)
+    return provenanceStatus(
+      "elf_comment",
+      "absent",
+      "The .comment section has no file bytes.",
+    );
+  const end = section.offset + section.size;
+  covered.push([section.offset, end]);
+  for (const entry of cStrings(bytes, section.offset, end)) {
+    const text = entry.text.trim();
+    if (text.length === 0) continue;
+    const ident = classifyToolchainIdent(text);
+    sink.add({
+      kind: ident.kind,
+      source: "elf_comment",
+      name: ident.name,
+      version: ident.version,
+      value: text,
+      meaning: null,
+      confidence: "observed",
+      basis: "ELF .comment section string",
+      location: { offset: entry.offset, bytes: latin1Bytes(entry.text) },
+    });
+  }
+  return provenanceStatus("elf_comment", "read");
+};
+
+interface ArmTag {
+  readonly name: string;
+  readonly type: "uleb" | "ntbs" | "compat";
+  readonly values?: readonly string[];
+}
+
+/** Tags and fixed value meanings from the Arm "Addenda to the ABI" build attributes. */
+const ARM_TAGS: Readonly<Record<number, ArmTag>> = {
+  4: { name: "Tag_CPU_raw_name", type: "ntbs" },
+  5: { name: "Tag_CPU_name", type: "ntbs" },
+  6: {
+    name: "Tag_CPU_arch",
+    type: "uleb",
+    values: [
+      "Pre-v4",
+      "Armv4",
+      "Armv4T",
+      "Armv5T",
+      "Armv5TE",
+      "Armv5TEJ",
+      "Armv6",
+      "Armv6KZ",
+      "Armv6T2",
+      "Armv6K",
+      "Armv7",
+      "Armv6-M",
+      "Armv6S-M",
+      "Armv7E-M",
+      "Armv8-A",
+      "Armv8-R",
+      "Armv8-M.baseline",
+      "Armv8-M.mainline",
+      "Armv8.1-A",
+      "Armv8.2-A",
+      "Armv8.3-A",
+      "Armv8.1-M.mainline",
+      "Armv9-A",
+    ],
+  },
+  7: { name: "Tag_CPU_arch_profile", type: "uleb" },
+  8: {
+    name: "Tag_ARM_ISA_use",
+    type: "uleb",
+    values: ["not permitted", "permitted"],
+  },
+  9: {
+    name: "Tag_THUMB_ISA_use",
+    type: "uleb",
+    values: [
+      "not permitted",
+      "16-bit Thumb",
+      "32-bit Thumb (Thumb-2)",
+      "Thumb permitted (by architecture)",
+    ],
+  },
+  10: {
+    name: "Tag_FP_arch",
+    type: "uleb",
+    values: [
+      "none",
+      "VFPv1",
+      "VFPv2",
+      "VFPv3",
+      "VFPv3-D16",
+      "VFPv4",
+      "VFPv4-D16",
+      "Armv8-A FP",
+      "Armv8-A FP-D16",
+    ],
+  },
+  11: { name: "Tag_WMMX_arch", type: "uleb" },
+  12: {
+    name: "Tag_Advanced_SIMD_arch",
+    type: "uleb",
+    values: [
+      "none",
+      "Advanced SIMDv1",
+      "Advanced SIMDv2 (with FMA)",
+      "Armv8-A Advanced SIMD",
+      "Armv8.1-A Advanced SIMD",
+    ],
+  },
+  13: { name: "Tag_PCS_config", type: "uleb" },
+  14: { name: "Tag_ABI_PCS_R9_use", type: "uleb" },
+  15: { name: "Tag_ABI_PCS_RW_data", type: "uleb" },
+  16: { name: "Tag_ABI_PCS_RO_data", type: "uleb" },
+  17: { name: "Tag_ABI_PCS_GOT_use", type: "uleb" },
+  18: { name: "Tag_ABI_PCS_wchar_t", type: "uleb" },
+  19: { name: "Tag_ABI_FP_rounding", type: "uleb" },
+  20: { name: "Tag_ABI_FP_denormal", type: "uleb" },
+  21: { name: "Tag_ABI_FP_exceptions", type: "uleb" },
+  22: { name: "Tag_ABI_FP_user_exceptions", type: "uleb" },
+  23: { name: "Tag_ABI_FP_number_model", type: "uleb" },
+  24: { name: "Tag_ABI_align_needed", type: "uleb" },
+  25: { name: "Tag_ABI_align_preserved", type: "uleb" },
+  26: { name: "Tag_ABI_enum_size", type: "uleb" },
+  27: { name: "Tag_ABI_HardFP_use", type: "uleb" },
+  28: {
+    name: "Tag_ABI_VFP_args",
+    type: "uleb",
+    values: [
+      "base AAPCS (soft-float argument passing)",
+      "VFP registers (hard-float)",
+      "toolchain-specific",
+      "compatible with both",
+    ],
+  },
+  29: { name: "Tag_ABI_WMMX_args", type: "uleb" },
+  30: {
+    name: "Tag_ABI_optimization_goals",
+    type: "uleb",
+    values: [
+      "no goal recorded",
+      "speed",
+      "aggressive speed",
+      "size",
+      "aggressive size",
+      "debugging",
+      "best debugging",
+    ],
+  },
+  31: { name: "Tag_ABI_FP_optimization_goals", type: "uleb" },
+  32: { name: "Tag_compatibility", type: "compat" },
+  34: { name: "Tag_CPU_unaligned_access", type: "uleb" },
+  36: { name: "Tag_FP_HP_extension", type: "uleb" },
+  38: { name: "Tag_ABI_FP_16bit_format", type: "uleb" },
+  42: { name: "Tag_MPextension_use", type: "uleb" },
+  44: { name: "Tag_DIV_use", type: "uleb" },
+  46: { name: "Tag_DSP_extension", type: "uleb" },
+  64: { name: "Tag_nodefaults", type: "uleb" },
+  65: { name: "Tag_also_compatible_with", type: "ntbs" },
+  66: { name: "Tag_T2EE_use", type: "uleb" },
+  67: { name: "Tag_conformance", type: "ntbs" },
+  68: { name: "Tag_Virtualization_use", type: "uleb" },
+};
+
+const CPU_PROFILES: Readonly<Record<string, string>> = {
+  A: "Application",
+  R: "Real-time",
+  M: "Microcontroller",
+  S: "Classic or Application",
+};
+
+/** Bounded reader over one attribute subsection. */
+class AttributeCursor {
+  constructor(
+    readonly bytes: Buffer,
+    public at: number,
+    readonly end: number,
+  ) {}
+
+  uleb(): number {
+    let value = 0;
+    let shift = 0;
+    for (;;) {
+      if (this.at >= this.end)
+        throw truncatedInput(
+          ATTRIBUTES_FORMAT,
+          "ULEB128 value runs past the subsection",
+          { offset: this.at },
+        );
+      const byte = this.bytes[this.at] ?? 0;
+      this.at += 1;
+      if (shift < 32) value += (byte & 0x7f) * 2 ** shift;
+      if ((byte & 0x80) === 0) return value;
+      shift += 7;
+      if (shift > 63)
+        throw malformedInput(
+          ATTRIBUTES_FORMAT,
+          "ULEB128 value is longer than 64 bits",
+          { offset: this.at },
+        );
+    }
+  }
+
+  ntbs(): string {
+    const stop = this.bytes.indexOf(0, this.at);
+    if (stop === -1 || stop >= this.end)
+      throw malformedInput(
+        ATTRIBUTES_FORMAT,
+        "Attribute string is not terminated inside the subsection",
+        { offset: this.at },
+      );
+    const text = this.bytes.toString("latin1", this.at, stop);
+    this.at = stop + 1;
+    return text;
+  }
+}
+
+/** Unknown tags at or above 32 follow the ABI parity rule; below 32 they cannot be skipped. */
+const tagType = (tag: number): ArmTag["type"] => {
+  const known = ARM_TAGS[tag];
+  if (known !== undefined) return known.type;
+  if (tag < 32)
+    throw unsupportedInput(
+      ATTRIBUTES_FORMAT,
+      `Unknown attribute tag ${String(tag)} below 32 has no defined value type`,
+    );
+  return tag % 2 === 0 ? "uleb" : "ntbs";
+};
+
+const attributeValue = (
+  cursor: AttributeCursor,
+  tag: number,
+): { value: string; meaning: string | null } => {
+  const type = tagType(tag);
+  if (type === "ntbs") return { value: cursor.ntbs(), meaning: null };
+  if (type === "compat") {
+    const flag = cursor.uleb();
+    return { value: `${String(flag)} ${cursor.ntbs()}`, meaning: null };
+  }
+  const number = cursor.uleb();
+  if (tag === 7)
+    return {
+      value: String(number),
+      meaning: CPU_PROFILES[String.fromCharCode(number)] ?? null,
+    };
+  return {
+    value: String(number),
+    meaning: ARM_TAGS[tag]?.values?.[number] ?? null,
+  };
+};
+
+const readFileAttributes = (
+  bytes: Buffer,
+  start: number,
+  end: number,
+  sink: ProvenanceFindingSink,
+): void => {
+  const cursor = new AttributeCursor(bytes, start, end);
+  while (cursor.at < end) {
+    const at = cursor.at;
+    const tag = cursor.uleb();
+    const { value, meaning } = attributeValue(cursor, tag);
+    sink.add({
+      kind: "target_attribute",
+      source: "arm_attributes",
+      name: ARM_TAGS[tag]?.name ?? `Tag_${String(tag)}`,
+      version: null,
+      value,
+      meaning,
+      confidence: "observed",
+      basis: ".ARM.attributes aeabi file-scope attribute",
+      location: { offset: at, bytes: Math.max(1, cursor.at - at) },
+    });
+  }
+};
+
+/** Walk the scopes of one "aeabi" vendor subsection; returns whether a file scope was read. */
+interface AttributeContext {
+  readonly bytes: Buffer;
+  readonly u32: (at: number) => number;
+  readonly sink: ProvenanceFindingSink;
+}
+
+const readAeabiSubsection = (
+  { bytes, u32, sink }: AttributeContext,
+  start: number,
+  end: number,
+): boolean => {
+  let readFileScope = false;
+  let inner = start;
+  while (inner < end) {
+    const scope = new AttributeCursor(bytes, inner, end);
+    const tag = scope.uleb();
+    if (scope.at + 4 > end)
+      throw truncatedInput(
+        ATTRIBUTES_FORMAT,
+        "Attribute scope header is truncated",
+        {
+          offset: scope.at,
+        },
+      );
+    const size = u32(scope.at);
+    const scopeEnd = inner + size;
+    if (size < 5 || scopeEnd > end)
+      throw malformedInput(
+        ATTRIBUTES_FORMAT,
+        `Attribute scope at file offset ${String(inner)} declares size ${String(size)} past the subsection`,
+      );
+    if (tag === 1) {
+      readFileAttributes(bytes, scope.at + 4, scopeEnd, sink);
+      readFileScope = true;
+    }
+    inner = scopeEnd;
+  }
+  return readFileScope;
+};
+
+/** Decoded file-scope build attributes of a 32-bit Arm ELF image. */
+export const readArmAttributes = (
+  bytes: Buffer,
+  container: BinaryContainer,
+  sink: ProvenanceFindingSink,
+): ProvenanceStatus => {
+  if (container.format !== "elf" || container.elf.machine !== EM_ARM)
+    return provenanceStatus("arm_attributes", "not_applicable");
+  const section = elfSection(
+    container,
+    (s) => s.type === SHT_ARM_ATTRIBUTES || s.name === ".ARM.attributes",
+  );
+  if (section === undefined)
+    return provenanceStatus("arm_attributes", "absent");
+  if (section.compressed || !section.file_backed || section.size === 0)
+    return provenanceStatus(
+      "arm_attributes",
+      "absent",
+      "The attributes section has no readable file bytes.",
+    );
+  const end = section.offset + section.size;
+  const reader = new BinaryReader(
+    bytes,
+    container.byte_order === "little",
+    ATTRIBUTES_FORMAT,
+  );
+  const u32 = (at: number) => reader.u32(at);
+  if (bytes[section.offset] !== 0x41)
+    return provenanceStatus(
+      "arm_attributes",
+      "malformed",
+      "The section does not start with format version 'A'.",
+    );
+  let at = section.offset + 1;
+  let readAny = false;
+  try {
+    while (at + 4 <= end) {
+      const length = u32(at);
+      if (length < 5 || at + length > end)
+        throw malformedInput(
+          ATTRIBUTES_FORMAT,
+          `Subsection at file offset ${String(at)} declares length ${String(length)} past the section`,
+        );
+      const vendor = new AttributeCursor(bytes, at + 4, at + length);
+      if (vendor.ntbs() === "aeabi")
+        readAny =
+          readAeabiSubsection({ bytes, u32, sink }, vendor.at, at + length) ||
+          readAny;
+      at += length;
+    }
+  } catch (cause: unknown) {
+    return provenanceStatus("arm_attributes", "malformed", errorMessage(cause));
+  }
+  return readAny
+    ? provenanceStatus("arm_attributes", "read")
+    : provenanceStatus(
+        "arm_attributes",
+        "read",
+        "No aeabi file-scope attributes are present.",
+      );
+};
