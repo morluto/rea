@@ -67,8 +67,9 @@ Unsupported format and decoder errors identify the reported requirement and
 include its source location when the decoder supplies one.
 
 HAR uses `har-schema@2.0.0` draft-06 schemas, `ajv@8.20.0`,
-`ajv-formats@3.0.1`, `jsonc-parser@3.3.1` JSON visitor, and
-`lossless-json@4.3.1` numeric representations, pinned in the npm lockfile.
+`ajv-formats@3.0.1`, the `jsonc-parser` JSON visitor, and `lossless-json`
+numeric representations. HAR and qlog evidence report the locked versions of both
+JSON libraries in `decoder.version`.
 Only the HAR 1.2 profile is supported. Unknown extensions remain reported
 evidence. Duplicate object keys, including equal values and escaped spellings,
 are rejected before materialization. Prototype-named members such as
@@ -93,7 +94,7 @@ may be absent, `-1`, or nonnegative. `cache` must be an object, while its option
 Invalid values fail with their source JSON pointer before record selection or
 sensitivity projection. Measurements are not invented or repaired. Decoder
 provenance names these corrections as `har-schema-corrections@1`.
-The observed mitmproxy 12.2.3 `SaveHar` profile can emit `postData.text: null`
+The observed mitmproxy 12.2.3/12.3.1 `SaveHar` profile can emit `postData.text: null`
 for a missing request body. REA preserves that reported null, omitting the
 optional field only from its validation copy for this exact producer profile;
 it does not invent an empty string or body bytes.
@@ -116,7 +117,7 @@ optional field only from its validation copy for this declared producer, and
 adds a record limitation that the server address is unknown. Other producers'
 empty addresses remain validation failures.
 
-Native mitmproxy decoding requires a caller-supplied **mitmdump 12.2.3 on
+Native mitmproxy decoding requires a caller-supplied **mitmdump 12.3.1 on
 Linux**. Set its absolute executable path:
 
 ```sh
@@ -128,8 +129,8 @@ directory, `--no-server`, and the unchanged upstream `mitmproxy.io.tnetstring`
 decoder. It does not run `FlowReader` migrations or convert native states to
 HAR. Raw IDs, state versions, flow types, backup states and unknown extensions
 are preserved without synthesizing connections, timestamps or content. The
-tested upstream source is tag `v12.2.3`, commit
-`6c09d56e4c29a92f5ad01b03199977584b8ea14f`; other native tool versions return
+tested upstream source is tag `v12.3.1`, commit
+`51c1d6b2d8d3367a773411eb7a3eeccec82b3ea7`; other native tool versions return
 an explicit unsupported-profile diagnostic. Non-Linux native decoding is not
 supported by this adapter.
 
