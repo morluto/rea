@@ -962,7 +962,7 @@ key `superseded`; encrypted NVS entries are not decrypted. See [ESP-IDF NVS part
 
 For other headerless images (embedded firmware without ELF/Mach-O/PE/MZ
 headers), open with `format: "raw-binary"`, `architecture` (`x86`, `x86_64`,
-`arm`, `arm64`, `6502`, `m68k`, or `8051`), and `entry_point` (`0x` hex). File offset 0 is mapped at
+`arm`, `arm64`, `6502`, `m68k`, `8051`, or `z80`), and `entry_point` (`0x` hex). File offset 0 is mapped at
 that address. Hopper and IDA refuse this interpretation; Ghidra uses
 `BinaryLoader` with a generic language: big-endian for `m68k` and `8051`,
 little-endian otherwise. For a Cortex-M dump, add `architecture_variant` (`armv6-m`,
@@ -974,8 +974,8 @@ Results report canonical addresses (`0x08000000` as `0x8000000`) and treat an
 omitted `vector_table_address` as one at the base; when your exact spelling
 matters, save your request beside the Evidence, together with its
 `evidence_id`. Big-endian ARM is unsupported.
-`6502` selects NMOS 6502; the entry and complete file mapping must fit within
-`0x0000..0xffff`. 65C02, 65816, cartridge containers, bank switching, and mapper
+`6502` selects NMOS 6502 and `z80` selects little-endian Zilog Z80; for both, the entry and complete file mapping must fit within
+`0x0000..0xffff`. 65C02, 65816, Z180/Z182 segmented banking, cartridge containers, bank switching, and mapper
 semantics are unsupported. `m68k` requires an even entry and decodes the 68040
 superset of the 68000 family; Amiga/Atari containers and vector-table entry
 discovery are unsupported. A Mega Drive or Genesis ROM is a container:
