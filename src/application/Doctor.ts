@@ -712,15 +712,15 @@ const packageRunnerCacheShim = (
   path: string,
   platform: NodeJS.Platform,
 ): boolean => {
-  const segments = path
-    .replace(/\\/gu, "/")
-    .split("/")
-    .filter((segment) => segment !== "")
-    .map((segment) => (platform === "win32" ? segment.toLowerCase() : segment));
-  return segments.some(
-    (segment, index) =>
-      segment === "_npx" ||
-      (segment === "dlx" && segments[index - 1] === "pnpm"),
+  const normalized =
+    platform === "win32" ? path.replace(/\\/gu, "/").toLowerCase() : path;
+  return (
+    /(?:^|\/)_npx\/[a-f0-9]{16}\/node_modules\/\.bin\/[^/]+$/u.test(
+      normalized,
+    ) ||
+    /(?:^|\/)dlx\/(?:[a-f0-9]{32}|[a-f0-9]{64})\/(?:pkg|[a-z0-9]+-[a-z0-9]+)\/node_modules\/\.bin\/[^/]+$/u.test(
+      normalized,
+    )
   );
 };
 

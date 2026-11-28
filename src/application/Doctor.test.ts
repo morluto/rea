@@ -1392,19 +1392,42 @@ describe("doctor installation count", () => {
       root,
       "npm-cache",
       "_npx",
-      "af752b9",
+      "af752b9a01234567",
       "node_modules",
       ".bin",
     );
-    const dlxShim = join(root, "pnpm", "dlx", "9b98", "node_modules", ".bin");
-    for (const directory of [prefix, npxShim, dlxShim])
+    const dlxV10Shim = join(
+      root,
+      "pnpm-cache",
+      "dlx",
+      "a".repeat(64),
+      "19a0bc1-1c",
+      "node_modules",
+      ".bin",
+    );
+    const dlxV11Shim = join(
+      root,
+      "custom-cache",
+      "dlx",
+      "b".repeat(32),
+      "mip2flf3-5z",
+      "node_modules",
+      ".bin",
+    );
+    const durableNpx = join(root, "_npx", "bin");
+    const durableDlx = join(root, "pnpm", "dlx", "bin");
+    const paths = [
+      npxShim,
+      prefix,
+      dlxV10Shim,
+      durableNpx,
+      dlxV11Shim,
+      durableDlx,
+    ];
+    for (const directory of paths) {
       await mkdir(directory, { recursive: true });
-    for (const path of [
-      join(prefix, "rea"),
-      join(npxShim, "rea"),
-      join(dlxShim, "rea"),
-    ])
-      await writeFile(path, "");
+      await writeFile(join(directory, "rea"), "");
+    }
 
     const result = await runDoctor(
       undefined,
@@ -1414,11 +1437,9 @@ describe("doctor installation count", () => {
         execFileOutput: async (command, arguments_) =>
           command === "which" && arguments_.join(" ") === "-a rea"
             ? {
-                stdout: [
-                  join(npxShim, "rea"),
-                  join(prefix, "rea"),
-                  join(dlxShim, "rea"),
-                ].join("\n"),
+                stdout: paths
+                  .map((directory) => join(directory, "rea"))
+                  .join("\n"),
                 stderr: "",
                 stdoutBytes: 0,
                 stderrBytes: 0,
@@ -1428,8 +1449,10 @@ describe("doctor installation count", () => {
     );
 
     expect(result.identity?.installations).toEqual({
-      paths: [join(prefix, "rea")],
-      state: "single",
+      paths: [prefix, durableNpx, durableDlx].map((directory) =>
+        join(directory, "rea"),
+      ),
+      state: "multiple",
     });
   });
 
@@ -1447,7 +1470,7 @@ describe("doctor installation count", () => {
         execFileOutput: async (command, arguments_) =>
           command === "where" && arguments_.join(" ") === "rea"
             ? {
-                stdout: `${join(npm, "rea.cmd")}\nC:\\Users\\a\\AppData\\Local\\npm-cache\\_npx\\af752b9\\node_modules\\.bin\\rea`,
+                stdout: `${join(npm, "rea.cmd")}\nC:\\Users\\a\\AppData\\Local\\npm-cache\\_NPX\\AF752B9A01234567\\NODE_MODULES\\.BIN\\rea.cmd`,
                 stderr: "",
                 stdoutBytes: 0,
                 stderrBytes: 0,
