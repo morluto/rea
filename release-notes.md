@@ -119,6 +119,7 @@
 * **artifacts:** inventory and extract ISO 9660 disc images offline ([#13290](https://github.com/morluto/rea/issues/13290)) ([e896f60](https://github.com/morluto/rea/commit/e896f60540f03e2c1fe0f916412bddd656c1f296))
 * **artifacts:** inventory and extract stored and gzip-compressed tar archives ([#14245](https://github.com/morluto/rea/issues/14245)) ([225a19a](https://github.com/morluto/rea/commit/225a19ae7a39d06d03a8d5df4d9bf44e645a6c54))
 * **artifacts:** inventory auditd logs offline ([#12062](https://github.com/morluto/rea/issues/12062)) ([395a6df](https://github.com/morluto/rea/commit/395a6df911e68c80c0368b8d9384921790f6f7e2))
+* **artifacts:** inventory Kubernetes audit logs offline ([#14952](https://github.com/morluto/rea/issues/14952)) ([295bdfa](https://github.com/morluto/rea/commit/295bdfaf73d4102928bd9043dc5f44d03fda9a86))
 * **artifacts:** inventory macOS flat installer packages offline ([#11377](https://github.com/morluto/rea/issues/11377)) ([dbbe334](https://github.com/morluto/rea/commit/dbbe334ec1995f42506dc8d0b651914a55399941))
 * **artifacts:** inventory Nintendo 64 ROM images and normalize byte order offline ([#14911](https://github.com/morluto/rea/issues/14911)) ([17b53ee](https://github.com/morluto/rea/commit/17b53ee004beb47ec5170c7c336dcb012b4dddd8))
 * **artifacts:** inventory Nintendo DS ROM binaries, overlays and file tables offline ([#14664](https://github.com/morluto/rea/issues/14664)) ([51b3671](https://github.com/morluto/rea/commit/51b3671b08714435cc6cc2188ab495db0b70d515))
