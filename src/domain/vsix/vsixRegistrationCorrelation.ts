@@ -92,13 +92,26 @@ const calleeSchema = z.object({
   replacement: z.literal("possible").optional(),
   identity: z.literal("possible").optional(),
 });
-/** A call whose computed key may name a command registration function. */
-const computedCalleeSchema = z.object({
-  specifier: z.literal("vscode"),
-  path: z
-    .tuple([z.literal("commands").nullable(), z.enum(REGISTRATIONS).nullable()])
-    .refine((path) => path.includes(null)),
-});
+/** A member path that may name a command registration function. */
+const mayRegisterSchema = z.tuple([
+  z.literal("commands").nullable(),
+  z.enum(REGISTRATIONS).nullable(),
+]);
+/**
+ * A call that may be a registration without establishing which: a computed
+ * key, or another member the called binding may hold.
+ */
+const uncertainCalleeSchema = z
+  .object({
+    specifier: z.literal("vscode"),
+    path: z.array(z.string().nullable()),
+    other_paths: z.array(z.array(z.string().nullable())).optional(),
+  })
+  .refine(
+    ({ path, other_paths: others = [] }) =>
+      (path.includes(null) && mayRegisterSchema.safeParse(path).success) ||
+      others.some((other) => mayRegisterSchema.safeParse(other).success),
+  );
 const argumentsSchema = z.array(
   z.object({ index: z.number(), value: z.unknown() }),
 );
@@ -107,10 +120,10 @@ const argumentsSchema = z.array(
 const registrationsOf = (graph: JavaScriptSemanticGraph) => {
   const byCommand = new Map<string, Registration[]>();
   const unresolved: Registration[] = [];
-  let computed = false;
+  let uncertain = false;
   for (const node of graph.nodes) {
     if (node.kind !== "call-site") continue;
-    computed ||= computedCalleeSchema.safeParse(
+    uncertain ||= uncertainCalleeSchema.safeParse(
       node.properties.module_callee,
     ).success;
     const callee = calleeSchema.safeParse(node.properties.module_callee);
@@ -136,7 +149,7 @@ const registrationsOf = (graph: JavaScriptSemanticGraph) => {
     if (found === undefined) byCommand.set(id, [registration]);
     else found.push(registration);
   }
-  return { byCommand, unresolved, computed };
+  return { byCommand, unresolved, uncertain };
 };
 
 const groupBy = <Row extends { readonly command: string | null }>(
@@ -222,7 +235,7 @@ export const correlateVsixRegistrations = ({
   manifestRead,
   semanticGraph,
 }: CorrelationInput) => {
-  const { byCommand, unresolved, computed } = registrationsOf(semanticGraph);
+  const { byCommand, unresolved, uncertain } = registrationsOf(semanticGraph);
   const declared = new Map<string, string | null>();
   for (const { command, title } of contributes.commands)
     if (command !== null && !declared.has(command))
@@ -249,11 +262,11 @@ export const correlateVsixRegistrations = ({
           : ("undetermined" as const)
         : firm
           ? ("registered" as const)
-          : // A run-time identifier or function name could be this command.
+          : // A run-time identifier or callee could be this command.
             complete &&
               registrations.length === 0 &&
               unresolved.length === 0 &&
-              !computed
+              !uncertain
             ? ("not_found" as const)
             : ("undetermined" as const);
       return {

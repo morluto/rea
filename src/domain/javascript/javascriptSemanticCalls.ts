@@ -159,7 +159,7 @@ const callResultIsUsed = (
  * `x = require(name); x = helper(x)`. The helper is not verified: it must be a
  * plain function name with that module as its only non-literal argument.
  */
-const wrappedRequire = (
+export const wrappedRequire = (
   binding: JavaScriptSemanticBindingState,
   state: JavaScriptSemanticAnalysisState,
 ): string | undefined => {

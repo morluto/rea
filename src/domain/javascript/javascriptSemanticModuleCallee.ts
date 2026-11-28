@@ -9,6 +9,8 @@ export interface JavaScriptModuleCallee {
   readonly specifier: string;
   /** Member names from the module; null for a computed one. */
   readonly path: readonly (string | null)[];
+  /** Further members of the module the called binding may hold. */
+  readonly other_paths?: readonly (readonly (string | null)[])[];
   /** CommonJS `require` whose loader is not established from source alone. */
   readonly loader_authority?: "candidate";
   /** The module reached the binding through a helper whose effect is unchecked. */
@@ -86,6 +88,9 @@ const writtenMembers = (
         ? []
         : (bindings.get(objectBindingId)?.provenance.origins ?? []))
       record(origin.specifier, [...originPath(origin), ...path]);
+    // The helper's result may be the module itself, so its writes reach it.
+    if (operation.wrappedSpecifier !== undefined)
+      record(operation.wrappedSpecifier, withoutDefault(path));
   }
   /** Walks the path once, so long member chains stay linear. */
   return (root: string, path: readonly (string | null)[]): boolean => {
@@ -125,19 +130,24 @@ export const semanticModuleCallees = (
         path: withoutDefault(path),
         loader_authority: "candidate",
         wrapper: "unverified",
-        ...(bindingId !== null && written(bindingId, path) ? POSSIBLE : {}),
+        ...((bindingId !== null && written(bindingId, path)) ||
+        written(wrappedSpecifier, withoutDefault(path))
+          ? POSSIBLE
+          : {}),
       });
       continue;
     }
     let origin = requireOrigin;
     let uncertain = false;
+    let others: readonly JavaScriptModuleOrigin[] = [];
     if (bindingId !== null) {
       const binding = bindings.get(bindingId);
       if (binding === undefined) continue;
       const { provenance, definitions } = binding;
       const { origins } = provenance;
-      origin =
-        origins.find(({ specifier }) => specifier === preferred) ?? origins[0];
+      [origin = origins[0], ...others] = origins.filter(
+        ({ specifier }) => specifier === preferred,
+      );
       // Other ambiguity reasons concern the value itself, not only its loader.
       uncertain =
         origins.length > 1 ||
@@ -158,6 +168,11 @@ export const semanticModuleCallees = (
         ? POSSIBLE
         : {}),
       ...(uncertain ? { identity: "possible" as const } : {}),
+      ...(others.length === 0
+        ? {}
+        : {
+            other_paths: others.map((other) => [...originPath(other), ...path]),
+          }),
     });
   }
   return callees;

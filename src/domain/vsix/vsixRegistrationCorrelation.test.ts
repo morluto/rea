@@ -108,6 +108,18 @@ describe("VS Code command correlation", () => {
     expect(result.commands[0]?.status).toBe(status);
   });
 
+  it.each([
+    "vscode.commands.registerCommand : vscode.authentication.getSession",
+    "vscode.authentication.getSession : vscode.commands.registerCommand",
+  ])("leaves a choice of members undetermined: %s", (choice) => {
+    const result = correlate(
+      `${VSCODE}const register = flag ? ${choice};
+       register("demo.a", f);`,
+      contributes(["demo.a"]),
+    );
+    expect(result.commands[0]?.status).toBe("undetermined");
+  });
+
   it("keeps a built-at-run-time identifier unresolved", () => {
     const result = correlate(
       `${VSCODE}vscode.commands.registerCommand(prefix + ".a", f);`,

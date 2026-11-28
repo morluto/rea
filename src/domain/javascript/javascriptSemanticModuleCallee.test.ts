@@ -282,6 +282,18 @@ describe("module members that are not the imported ones", () => {
       "a write through a comma expression",
       '(0, require("vscode").commands).registerCommand = noop; require("vscode").commands.registerCommand("a", f);',
     ],
+    [
+      "a wrapped call after a write through require",
+      'const v = interop(require("vscode")); require("vscode").commands.registerCommand = noop; v.commands.registerCommand("a", f);',
+    ],
+    [
+      "a require call after a write through a wrapped binding",
+      'const v = __toESM(require("vscode")); v.commands.registerCommand = noop; require("vscode").commands.registerCommand("a", f);',
+    ],
+    [
+      "a wrapped call after a write through another wrapped binding",
+      'const v = __toESM(require("vscode")); const w = __toESM(require("vscode")); v.default.commands.registerCommand = noop; w.commands.registerCommand("a", f);',
+    ],
   ])("marks %s as possibly replaced", (_, source) => {
     expect(replacements(source)).toEqual(["possible"]);
   });

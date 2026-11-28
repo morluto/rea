@@ -427,6 +427,8 @@ export interface JavaScriptSemanticObjectOperation {
   readonly requireOrigin?: JavaScriptModuleOrigin;
   /** For a write with a computed key, the static keys below the first one. */
   readonly knownPathPrefix?: readonly string[];
+  /** A write on a binding initialized by a helper around this module. */
+  readonly wrappedSpecifier?: string;
   readonly targetBindingId: string | null;
   readonly propertyPath: readonly string[] | null;
   readonly resolution: "complete" | "partial";

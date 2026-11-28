@@ -4,6 +4,7 @@ import type {
   JavaScriptSemanticCallable,
   JavaScriptSemanticObjectOperation,
 } from "./javascriptSemanticIr.js";
+import { wrappedRequire } from "./javascriptSemanticCalls.js";
 import { createSemanticCallableIdStack } from "./javascriptSemanticCallableStack.js";
 import { createSemanticExpressionShapeResolver } from "./javascriptSemanticExpressionShapes.js";
 import { semanticBindingMayRejectAssignmentAt } from "./javascriptSemanticMutationInitializers.js";
@@ -174,11 +175,18 @@ const collectMember = (
     write && identity.bindingId === null
       ? requireRootOrigin(identity.root, state)
       : undefined;
+  const binding =
+    write && identity.bindingId !== null
+      ? state.bindingsById.get(identity.bindingId)
+      : undefined;
+  const wrappedSpecifier =
+    binding === undefined ? undefined : wrappedRequire(binding, state);
   addObjectOperation(
     {
       node,
       kind: write ? "write" : "read",
       ...(requireOrigin === undefined ? {} : { requireOrigin }),
+      ...(wrappedSpecifier === undefined ? {} : { wrappedSpecifier }),
       ...(write && identity.path === null
         ? { knownPathPrefix: identity.prefix }
         : {}),
@@ -448,6 +456,7 @@ interface AddObjectOperationInput {
   readonly objectBindingId: string | null;
   readonly requireOrigin?: JavaScriptSemanticObjectOperation["requireOrigin"];
   readonly knownPathPrefix?: readonly string[];
+  readonly wrappedSpecifier?: string;
   readonly targetBindingId: string | null;
   readonly propertyPath: readonly string[] | null;
   readonly provenOwnSlot?: boolean;
@@ -480,6 +489,9 @@ const addObjectOperation = (
     ...(input.knownPathPrefix === undefined
       ? {}
       : { knownPathPrefix: input.knownPathPrefix }),
+    ...(input.wrappedSpecifier === undefined
+      ? {}
+      : { wrappedSpecifier: input.wrappedSpecifier }),
     targetBindingId: input.targetBindingId,
     propertyPath: input.propertyPath,
     resolution:

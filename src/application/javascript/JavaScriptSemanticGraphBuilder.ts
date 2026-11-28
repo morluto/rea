@@ -821,10 +821,19 @@ function* createCallSiteNodes(
       functionNodeId: owner,
     };
     const callee = moduleCallees.get(call.callSiteId);
-    let calleeProperties: { module_callee?: JsonValue } =
-      callee?.specifier === CALLEE_FACT_MODULE
-        ? { module_callee: { ...callee, path: [...callee.path] } }
-        : {};
+    let calleeProperties: { module_callee?: JsonValue } = {};
+    if (callee?.specifier === CALLEE_FACT_MODULE) {
+      const { path, other_paths: others, ...facts } = callee;
+      calleeProperties = {
+        module_callee: {
+          ...facts,
+          path: [...path],
+          ...(others === undefined
+            ? {}
+            : { other_paths: others.map((other) => [...other]) }),
+        },
+      };
+    }
     // Include the complete node and worker JSON envelope before retaining any
     // arguments. Each entry is charged by its encoded size and comma, so even
     // worst-case escaping cannot overflow the worker's single-record ceiling.
