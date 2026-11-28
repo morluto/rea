@@ -2,6 +2,7 @@ import { expect, it } from "vitest";
 
 import {
   DEFAULT_ANDROID_VBMETA_READER_LIMITS,
+  DEFAULT_KUBERNETES_AUDIT_LOG_READER_LIMITS,
   DEFAULT_ZIP_READER_LIMITS,
   artifactReaderLimitsInputSchema,
   artifactReaderLimitsSchema,
@@ -38,4 +39,13 @@ it("keeps Evidence recorded before ZIP member admission", () => {
   const { zip: _omitted, ...recorded } = resolveArtifactReaderLimits();
   expect(artifactReaderLimitsSchema.parse(recorded)).toEqual(recorded);
   expect(resolveArtifactReaderLimits().zip).toEqual(DEFAULT_ZIP_READER_LIMITS);
+});
+
+it("keeps Evidence recorded before Kubernetes audit-log admission", () => {
+  const { kubernetes_audit_log: _omitted, ...recorded } =
+    resolveArtifactReaderLimits();
+  expect(artifactReaderLimitsSchema.parse(recorded)).toEqual(recorded);
+  expect(resolveArtifactReaderLimits().kubernetes_audit_log).toEqual(
+    DEFAULT_KUBERNETES_AUDIT_LOG_READER_LIMITS,
+  );
 });
