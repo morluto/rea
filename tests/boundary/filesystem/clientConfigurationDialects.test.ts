@@ -1115,4 +1115,72 @@ describe("client launcher traversal semantics", () => {
       ).toBe("owned");
     },
   );
+
+  it.skipIf(process.platform !== "win32")(
+    "owns local node_modules/.bin/rea.cmd shims on PATH and rejects batch variables",
+    async () => {
+      const root = await createTestTempDirectory("rea-local-cmd-shim-");
+      const packageRoot = join(
+        root,
+        "node_modules",
+        PRODUCT_IDENTITY.packageName,
+      );
+      const script = join(packageRoot, "scripts", "rea.mjs");
+      const localBin = join(root, "node_modules", ".bin");
+      await mkdir(dirname(script), { recursive: true });
+      await mkdir(localBin, { recursive: true });
+      await writeFile(
+        join(packageRoot, "package.json"),
+        JSON.stringify({
+          name: PRODUCT_IDENTITY.packageName,
+          version: "0.0.0",
+        }),
+      );
+      await writeFile(script, "#!/usr/bin/env node\n");
+      const localCmd = join(localBin, "rea.cmd");
+      const preamble = [
+        "@ECHO off",
+        "GOTO start",
+        ":find_dp0",
+        "SET dp0=%~dp0",
+        "EXIT /b",
+        ":start",
+        "SETLOCAL",
+        "CALL :find_dp0",
+        'IF EXIST "%dp0%\\node.exe" (',
+        '  SET "_prog=%dp0%\\node.exe"',
+        ") ELSE (",
+        '  SET "_prog=node"',
+        "  SET PATHEXT=%PATHEXT:;.JS;=;%",
+        ")",
+      ];
+      await writeFile(
+        localCmd,
+        [
+          ...preamble,
+          `endLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & "%_prog%"  "%dp0%\\..\\${PRODUCT_IDENTITY.packageName}\\scripts\\rea.mjs" %*`,
+          "",
+        ].join("\r\n"),
+      );
+      expect(
+        classifyClientRegistrationCommand(["rea", "mcp"], script, {
+          environment: { ...process.env, PATH: localBin },
+        }),
+      ).toBe("owned");
+
+      await writeFile(
+        localCmd,
+        [
+          ...preamble,
+          `endLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & "%_prog%"  "%dp0%\\%TARGET%\\..\\${PRODUCT_IDENTITY.packageName}\\scripts\\rea.mjs" %*`,
+          "",
+        ].join("\r\n"),
+      );
+      expect(
+        classifyClientRegistrationCommand(["rea", "mcp"], script, {
+          environment: { ...process.env, PATH: localBin },
+        }),
+      ).toBe("unknown");
+    },
+  );
 });

@@ -331,10 +331,11 @@ it
       configPath,
     } as const;
     const overrides = { REA_ANALYSIS_PROVIDER: "ghidra" };
-    const configured = await configureClientConfiguration(client, overrides, [
-      "rea",
-      "mcp",
-    ]);
+    const configured = await configureClientConfiguration(
+      client,
+      overrides,
+      staleOwnedCommand,
+    );
     expect(configured, JSON.stringify(configured)).toMatchObject({
       status: "configured",
     });
