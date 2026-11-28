@@ -123,9 +123,9 @@ const registrationsOf = (graph: JavaScriptSemanticGraph) => {
   let uncertain = false;
   for (const node of graph.nodes) {
     if (node.kind !== "call-site") continue;
-    uncertain ||= uncertainCalleeSchema.safeParse(
-      node.properties.module_callee,
-    ).success;
+    uncertain ||=
+      node.properties.unattributed_registration === true ||
+      uncertainCalleeSchema.safeParse(node.properties.module_callee).success;
     const callee = calleeSchema.safeParse(node.properties.module_callee);
     if (!callee.success) continue;
     const start = node.identity.source_range?.start;

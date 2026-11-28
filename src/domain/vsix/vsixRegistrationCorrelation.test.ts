@@ -120,6 +120,18 @@ describe("VS Code command correlation", () => {
     expect(result.commands[0]?.status).toBe("undetermined");
   });
 
+  it.each([
+    'let v = require("vscode"); if (flag) v = fake; v.commands.registerCommand("demo.a", f);',
+    'const api = wrap(require("vscode")).api; api.commands.registerTextEditorCommand("demo.a", f);',
+    'function activate(api) { api.commands.registerCommand("demo.a", f); }',
+  ])("cannot rule out a registration of unknown origin: %s", (source) => {
+    const result = correlate(source, contributes(["demo.a"]));
+    expect(result.commands[0]).toMatchObject({
+      status: "undetermined",
+      registrations: [],
+    });
+  });
+
   it("keeps a built-at-run-time identifier unresolved", () => {
     const result = correlate(
       `${VSCODE}vscode.commands.registerCommand(prefix + ".a", f);`,

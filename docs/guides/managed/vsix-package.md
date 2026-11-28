@@ -122,10 +122,12 @@ does not prove that a command has no handler.
 analyzed, analysis was truncated, or any registration identifier is unresolved,
 because it could be that command. So does a `vscode` call whose computed key may
 name a registration function, or a call on a binding that may hold one of
-several members. It also replaces `registered_undeclared` when the manifest was
-not read or an older record omitted commands. Absence is not claimed when any
-source was skipped or unparsed, or for application Evidence recorded before
-callee facts existed; rerun the analysis for those.
+several members. It also applies when a call named `commands.registerCommand` or
+`commands.registerTextEditorCommand` cannot be traced to any module, even if it
+belongs to unrelated code. It also replaces `registered_undeclared` when the
+manifest was not read or an older record omitted commands. Absence is not
+claimed when any source was skipped or unparsed, or for application Evidence
+recorded before callee facts existed; rerun the analysis for those.
 
 ## Limits and failures
 

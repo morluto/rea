@@ -799,6 +799,11 @@ function* createReturnSiteNodes(
 /** Only the VS Code extension host API is published as a callee fact. */
 const CALLEE_FACT_MODULE = "vscode";
 
+/** A member chain named like a VS Code command registration. */
+const namesRegistration = (path: readonly (string | null)[] = []): boolean =>
+  path.at(-2) === "commands" &&
+  ["registerCommand", "registerTextEditorCommand"].includes(path.at(-1) ?? "");
+
 function* createCallSiteNodes(
   file: JavaScriptArtifactFile,
   ir: JavaScriptSemanticIr,
@@ -821,7 +826,12 @@ function* createCallSiteNodes(
       functionNodeId: owner,
     };
     const callee = moduleCallees.get(call.callSiteId);
-    let calleeProperties: { module_callee?: JsonValue } = {};
+    let calleeProperties: {
+      module_callee?: JsonValue;
+      unattributed_registration?: true;
+    } = {};
+    if (callee === undefined && namesRegistration(call.calleeAccess?.path))
+      calleeProperties = { unattributed_registration: true };
     if (callee?.specifier === CALLEE_FACT_MODULE) {
       const { path, other_paths: others, ...facts } = callee;
       calleeProperties = {
@@ -882,7 +892,8 @@ function* createCallSiteNodes(
     }
     const node = retainNode(state, file, {
       ...nodeInput,
-      ...(argumentsValue.length === 0 && !("module_callee" in calleeProperties)
+      ...(argumentsValue.length === 0 &&
+      Object.keys(calleeProperties).length === 0
         ? {}
         : {
             properties: {
