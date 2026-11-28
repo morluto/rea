@@ -328,6 +328,7 @@ export interface AndroidOtaPayload {
   readonly vabcCompressionParam: string | null;
   readonly apexInfo: readonly AndroidOtaApexInfo[];
   readonly blobTruncated: boolean;
+  readonly unclaimedSuffixBytes: number;
   readonly limitations: readonly string[];
 }
 
@@ -1024,6 +1025,7 @@ export const parseAndroidOtaPayload = (
       : { blobOffset: signaturesOffset, size: signaturesSize };
   let payloadSignatureRange: AndroidOtaPayload["payloadSignatureRange"] = null;
   let blobTruncated = fileSize < header.blobOffset;
+  let declaredBlobEnd = 0;
   if (signatureDeclaration !== null) {
     const { blobOffset, size } = signatureDeclaration;
     const offset = header.blobOffset + blobOffset;
@@ -1039,6 +1041,7 @@ export const parseAndroidOtaPayload = (
           ),
         );
       if (size > 0) payloadSignatureRange = { offset, bytes: size };
+      declaredBlobEnd = blobOffset + size;
     }
   }
 
@@ -1059,6 +1062,7 @@ export const parseAndroidOtaPayload = (
           ),
         );
       if (end > blobAvailable) blobTruncated = true;
+      declaredBlobEnd = Math.max(declaredBlobEnd, end);
     }
   }
 
@@ -1136,12 +1140,19 @@ export const parseAndroidOtaPayload = (
     },
   );
 
+  const unclaimedSuffixBytes = blobTruncated
+    ? 0
+    : blobAvailable - declaredBlobEnd;
   const limitations: string[] = [
     ANDROID_OTA_PAYLOAD_LIMITATIONS.inventoryScope,
     ANDROID_OTA_PAYLOAD_LIMITATIONS.signaturesUnverified,
   ];
   if (blobTruncated)
     limitations.push(ANDROID_OTA_PAYLOAD_LIMITATIONS.blobTruncated);
+  if (unclaimedSuffixBytes > 0)
+    limitations.push(
+      `Android OTA payload has ${String(unclaimedSuffixBytes)} byte(s) at offset ${String(fileSize - unclaimedSuffixBytes)} after the declared data and signature; they were not inventoried.`,
+    );
   for (const refusal of new Set(
     partitions.flatMap((partition) =>
       partition.extractRefusal === null ? [] : [partition.extractRefusal],
@@ -1188,6 +1199,7 @@ export const parseAndroidOtaPayload = (
       : null,
     apexInfo: manifest.value.apex,
     blobTruncated,
+    unclaimedSuffixBytes,
     limitations,
   });
 };
