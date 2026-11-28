@@ -201,6 +201,21 @@ describe("callees whose module identity is not established", () => {
   });
 });
 
+describe("computed callees", () => {
+  it.each([
+    ['v.commands[name]("a");', ["commands", null]],
+    ['v[group].registerCommand("a");', [null, "registerCommand"]],
+    ['require("vscode").commands[name]("a");', ["commands", null]],
+  ])("keeps the computed key unknown: %s", (call, path) => {
+    const found = semanticModuleCallees(
+      analyzeJavaScriptSemantics(`const v = require("vscode"); ${call}`),
+    );
+    expect([...found.values()].map((callee) => callee.path)).toContainEqual(
+      path,
+    );
+  });
+});
+
 describe("module members that are not the imported ones", () => {
   it("does not resolve an explicit default member of a require", () => {
     expect(
@@ -262,6 +277,10 @@ describe("module members that are not the imported ones", () => {
     [
       "a write below a computed key of require",
       'require("vscode")[key].registerCommand = noop; const v = require("vscode"); v.commands.registerCommand("a", f);',
+    ],
+    [
+      "a write through a comma expression",
+      '(0, require("vscode").commands).registerCommand = noop; require("vscode").commands.registerCommand("a", f);',
     ],
   ])("marks %s as possibly replaced", (_, source) => {
     expect(replacements(source)).toEqual(["possible"]);

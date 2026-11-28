@@ -98,6 +98,16 @@ describe("VS Code command correlation", () => {
     });
   });
 
+  it.each([
+    ['vscode.commands[name]("demo.a", f);', "undetermined"],
+    ['vscode[group].registerCommand("demo.a", f);', "undetermined"],
+    ['vscode.window[name]("demo.a", f);', "not_found"],
+    ["vscode.commands[name].call(f);", "not_found"],
+  ])("judges the computed call %s", (call, status) => {
+    const result = correlate(`${VSCODE}${call}`, contributes(["demo.a"]));
+    expect(result.commands[0]?.status).toBe(status);
+  });
+
   it("keeps a built-at-run-time identifier unresolved", () => {
     const result = correlate(
       `${VSCODE}vscode.commands.registerCommand(prefix + ".a", f);`,

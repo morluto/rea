@@ -7,7 +7,8 @@ import { UNKNOWN_REQUIRE_LOADER_REASON } from "./javascriptSemanticProvenance.js
 /** A call whose callee is a static member chain rooted in one module import. */
 export interface JavaScriptModuleCallee {
   readonly specifier: string;
-  readonly path: readonly string[];
+  /** Member names from the module; null for a computed one. */
+  readonly path: readonly (string | null)[];
   /** CommonJS `require` whose loader is not established from source alone. */
   readonly loader_authority?: "candidate";
   /** The module reached the binding through a helper whose effect is unchecked. */
@@ -19,8 +20,9 @@ export interface JavaScriptModuleCallee {
 }
 
 /** A default import of a CommonJS host module names the module itself. */
-const withoutDefault = (path: readonly string[]): readonly string[] =>
-  path[0] === "default" ? path.slice(1) : path;
+const withoutDefault = <Key extends string | null>(
+  path: readonly Key[],
+): readonly Key[] => (path[0] === "default" ? path.slice(1) : path);
 
 /**
  * An origin's member path. A `default` from an import names the module; one
@@ -86,10 +88,10 @@ const writtenMembers = (
       record(origin.specifier, [...originPath(origin), ...path]);
   }
   /** Walks the path once, so long member chains stay linear. */
-  return (root: string, path: readonly string[]): boolean => {
+  return (root: string, path: readonly (string | null)[]): boolean => {
     let slot = roots.get(root);
     for (const key of path) {
-      if (slot === undefined || slot.written) break;
+      if (slot === undefined || slot.written || key === null) break;
       slot = slot.members.get(key);
     }
     return slot?.written === true;

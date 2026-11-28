@@ -137,7 +137,8 @@ export interface JavaScriptSemanticCallSite {
     /** Null when the callee is rooted directly in a `require(...)` call. */
     readonly bindingId: string | null;
     readonly requireOrigin?: JavaScriptModuleOrigin;
-    readonly path: readonly string[];
+    /** Member names from the root; null for a computed one. */
+    readonly path: readonly (string | null)[];
     /**
      * Module required inside an unverified helper call that initializes the
      * root binding, such as a compiler's import interop wrapper.

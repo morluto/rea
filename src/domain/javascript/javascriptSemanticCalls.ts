@@ -192,7 +192,7 @@ const semanticCalleeAccess = (
   callee: t.Node,
   state: JavaScriptSemanticAnalysisState,
 ): JavaScriptSemanticCallSite["calleeAccess"] => {
-  const path: string[] = [];
+  const path: (string | null)[] = [];
   let current = callee;
   for (;;) {
     current = unwrapJavaScriptExpression(
@@ -222,9 +222,8 @@ const semanticCalleeAccess = (
       !t.isOptionalMemberExpression(current)
     )
       return undefined;
-    const key = semanticStaticPropertyKey(current.property, current.computed);
-    if (key === null) return undefined;
-    path.unshift(key);
+    // A computed key stays in the chain as an unknown member.
+    path.unshift(semanticStaticPropertyKey(current.property, current.computed));
     current = current.object;
   }
 };

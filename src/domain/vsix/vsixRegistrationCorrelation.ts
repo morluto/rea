@@ -92,6 +92,13 @@ const calleeSchema = z.object({
   replacement: z.literal("possible").optional(),
   identity: z.literal("possible").optional(),
 });
+/** A call whose computed key may name a command registration function. */
+const computedCalleeSchema = z.object({
+  specifier: z.literal("vscode"),
+  path: z
+    .tuple([z.literal("commands").nullable(), z.enum(REGISTRATIONS).nullable()])
+    .refine((path) => path.includes(null)),
+});
 const argumentsSchema = z.array(
   z.object({ index: z.number(), value: z.unknown() }),
 );
@@ -100,8 +107,12 @@ const argumentsSchema = z.array(
 const registrationsOf = (graph: JavaScriptSemanticGraph) => {
   const byCommand = new Map<string, Registration[]>();
   const unresolved: Registration[] = [];
+  let computed = false;
   for (const node of graph.nodes) {
     if (node.kind !== "call-site") continue;
+    computed ||= computedCalleeSchema.safeParse(
+      node.properties.module_callee,
+    ).success;
     const callee = calleeSchema.safeParse(node.properties.module_callee);
     if (!callee.success) continue;
     const start = node.identity.source_range?.start;
@@ -125,7 +136,7 @@ const registrationsOf = (graph: JavaScriptSemanticGraph) => {
     if (found === undefined) byCommand.set(id, [registration]);
     else found.push(registration);
   }
-  return { byCommand, unresolved };
+  return { byCommand, unresolved, computed };
 };
 
 const groupBy = <Row extends { readonly command: string | null }>(
@@ -211,7 +222,7 @@ export const correlateVsixRegistrations = ({
   manifestRead,
   semanticGraph,
 }: CorrelationInput) => {
-  const { byCommand, unresolved } = registrationsOf(semanticGraph);
+  const { byCommand, unresolved, computed } = registrationsOf(semanticGraph);
   const declared = new Map<string, string | null>();
   for (const { command, title } of contributes.commands)
     if (command !== null && !declared.has(command))
@@ -238,8 +249,11 @@ export const correlateVsixRegistrations = ({
           : ("undetermined" as const)
         : firm
           ? ("registered" as const)
-          : // An identifier built at run time could be this command.
-            complete && registrations.length === 0 && unresolved.length === 0
+          : // A run-time identifier or function name could be this command.
+            complete &&
+              registrations.length === 0 &&
+              unresolved.length === 0 &&
+              !computed
             ? ("not_found" as const)
             : ("undetermined" as const);
       return {

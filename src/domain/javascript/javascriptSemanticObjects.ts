@@ -504,12 +504,8 @@ const requireRootOrigin = (
   root: t.Node | null,
   state: JavaScriptSemanticAnalysisState,
 ) => {
-  if (root === null) return undefined;
-  const { node } = unwrapJavaScriptExpression(
-    unwrapPureSemanticSequenceExpression(root, state),
-  );
-  return t.isCallExpression(node)
-    ? readSemanticRequireOriginCandidate(node, state)?.origin
+  return root !== null && t.isCallExpression(root)
+    ? readSemanticRequireOriginCandidate(root, state)?.origin
     : undefined;
 };
 
@@ -521,7 +517,10 @@ const expressionObjectIdentity = (
   let current = node;
   let staticPath = true;
   while (current !== null && current !== undefined) {
-    current = unwrapJavaScriptExpression(current).node;
+    // Reads and writes must see the same chain as `semanticCalleeAccess`.
+    current = unwrapJavaScriptExpression(
+      unwrapPureSemanticSequenceExpression(current, state),
+    ).node;
     if (
       t.isMemberExpression(current) ||
       t.isOptionalMemberExpression(current)

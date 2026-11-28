@@ -120,8 +120,9 @@ does not prove that a command has no handler.
 
 `undetermined` replaces `not_found` when a declared entry point was not
 analyzed, analysis was truncated, or any registration identifier is unresolved,
-because it could be that command. It also replaces `registered_undeclared` when
-the manifest was not read or an older record omitted commands. Absence is not
+because it could be that command. So does a `vscode` call whose computed key may
+name a registration function. It also replaces `registered_undeclared` when the
+manifest was not read or an older record omitted commands. Absence is not
 claimed when any source was skipped or unparsed, or for application Evidence
 recorded before callee facts existed; rerun the analysis for those.
 
