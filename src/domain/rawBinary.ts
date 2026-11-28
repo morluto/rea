@@ -28,6 +28,7 @@ export const BINARY_ARCHITECTURES = [
   "arm64",
   "6502",
   "m68k",
+  "8051",
 ] as const satisfies readonly BinaryArchitecture[];
 
 /** Provider-neutral CPU family for a caller-supplied raw-binary load. */
@@ -209,7 +210,7 @@ export const rawLoadIdentity = (
       };
 
 const addressWidth = (architecture: BinaryArchitecture): bigint =>
-  architecture === "6502"
+  architecture === "6502" || architecture === "8051"
     ? 0xffffn
     : architecture === "x86" ||
         architecture === "arm" ||
@@ -282,7 +283,7 @@ export const admitRawBinary = (input: {
   const architecture = binaryArchitectureSchema.safeParse(input.architecture);
   if (!architecture.success)
     return selectionRejected(
-      "raw-binary format requires architecture (x86, x86_64, arm, arm64, 6502, or m68k)",
+      "raw-binary format requires architecture (x86, x86_64, arm, arm64, 6502, m68k, or 8051)",
       "architecture",
     );
   const variant = architectureVariantRow(input.architectureVariant);
