@@ -165,14 +165,21 @@ export class KunaProvider implements AnalysisProviderCandidate {
         reason: "Kuna decompiles executable images, not databases or archives.",
         diagnostics,
       };
-    if (target.format !== "elf" && target.format !== "mach-o")
+    // PE/COFF is admitted: kuna loads it (sections, relocations, imports) and
+    // its `.pdata` is a better boundary source than discovery. The Xbox/GDK
+    // x64 class has no other decompiler that runs at all.
+    if (
+      target.format !== "elf" &&
+      target.format !== "mach-o" &&
+      target.format !== "pe"
+    )
       return {
         status: "unsupported",
         code: "target_format_unsupported",
         reason:
           target.format === "mach-o-universal"
             ? "REA's Kuna provider has no verified universal Mach-O slice selection yet; open a thin slice or use another provider."
-            : `REA verified the Kuna provider on ELF and thin Mach-O images; ${target.format} is not admitted yet.`,
+            : `REA verified the Kuna provider on ELF, thin Mach-O and PE images; ${target.format} is not admitted yet.`,
         diagnostics,
       };
     if (KUNA_ARCHITECTURE_LABELS[target.architecture] === null)

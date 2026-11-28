@@ -269,10 +269,21 @@ export const kunaChildEnvironment = (
   configuration: KunaConfiguration,
 ): NodeJS.ProcessEnv => {
   const home = appendCallerPath(configuration.cacheRoot, "home");
+  // A release kuna carries its compiled specs; a source build finds them
+  // through the engine's own variables, so both are forwarded when the caller
+  // set them. Losing them makes a build-only install unusable and the failure
+  // looks like a target problem.
+  const specs = ["KUNA_SPECS", "SLEIGHHOME"] as const;
+  const inherited: NodeJS.ProcessEnv = {};
+  for (const name of specs) {
+    const value = process.env[name];
+    if (value !== undefined && value !== "") inherited[name] = value;
+  }
   return {
     HOME: home,
     XDG_CACHE_HOME: appendCallerPath(home, ".cache"),
     NO_COLOR: "1",
+    ...inherited,
   };
 };
 
