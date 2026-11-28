@@ -124,6 +124,10 @@ describe("VS Code command correlation", () => {
     'let v = require("vscode"); if (flag) v = fake; v.commands.registerCommand("demo.a", f);',
     'const api = wrap(require("vscode")).api; api.commands.registerTextEditorCommand("demo.a", f);',
     'function activate(api) { api.commands.registerCommand("demo.a", f); }',
+    'getApi().commands.registerCommand("demo.a", f);',
+    '(flag ? require("vscode") : fake).commands.registerCommand("demo.a", f);',
+    'class A { go() { this.commands.registerCommand("demo.a", f); } }',
+    'vscode.commands.registerCommand("demo.a", f);',
   ])("cannot rule out a registration of unknown origin: %s", (source) => {
     const result = correlate(source, contributes(["demo.a"]));
     expect(result.commands[0]).toMatchObject({

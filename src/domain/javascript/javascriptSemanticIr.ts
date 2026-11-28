@@ -134,7 +134,7 @@ export interface JavaScriptSemanticCallSite {
   readonly calleeLocation: JavaScriptSourceRange;
   /** Root binding and static member path of the callee, when it has both. */
   readonly calleeAccess?: {
-    /** Null when the callee is rooted directly in a `require(...)` call. */
+    /** Null when rooted directly in `require(...)` or traced to no binding. */
     readonly bindingId: string | null;
     readonly requireOrigin?: JavaScriptModuleOrigin;
     /** Member names from the root; null for a computed one. */

@@ -194,13 +194,16 @@ const semanticCalleeAccess = (
 ): JavaScriptSemanticCallSite["calleeAccess"] => {
   const path: (string | null)[] = [];
   let current = callee;
+  /** A member chain whose root is traced to no binding or module. */
+  const untraced = () =>
+    path.length === 0 ? undefined : { bindingId: null, path };
   for (;;) {
     current = unwrapJavaScriptExpression(
       unwrapPureSemanticSequenceExpression(current, state),
     ).node;
     if (t.isIdentifier(current)) {
       const binding = resolveSemanticBindingState(state, current, current.name);
-      if (binding === undefined) return undefined;
+      if (binding === undefined) return untraced();
       const wrapped = wrappedRequire(binding, state);
       return {
         bindingId: binding.bindingId,
@@ -214,14 +217,14 @@ const semanticCalleeAccess = (
         state,
       )?.origin;
       return requireOrigin === undefined
-        ? undefined
+        ? untraced()
         : { bindingId: null, requireOrigin, path };
     }
     if (
       !t.isMemberExpression(current) &&
       !t.isOptionalMemberExpression(current)
     )
-      return undefined;
+      return untraced();
     // A computed key stays in the chain as an unknown member.
     path.unshift(semanticStaticPropertyKey(current.property, current.computed));
     current = current.object;
