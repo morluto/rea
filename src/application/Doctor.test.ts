@@ -1,4 +1,4 @@
-import { mkdir } from "node:fs/promises";
+import { mkdir, writeFile } from "node:fs/promises";
 import { join, posix } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 
@@ -1381,6 +1381,83 @@ describe("doctor installation count", () => {
     );
     expect(result.identity?.installations).toEqual({
       paths: ["C:\\npm\\rea", "C:\\npm\\rea.cmd"],
+      state: "single",
+    });
+  });
+
+  it("omits npx and pnpm dlx cache shims from the launcher list", async () => {
+    const root = await createTestTempDirectory("rea-doctor-caches-");
+    const prefix = join(root, "npm");
+    const npxShim = join(
+      root,
+      "npm-cache",
+      "_npx",
+      "af752b9",
+      "node_modules",
+      ".bin",
+    );
+    const dlxShim = join(root, "pnpm", "dlx", "9b98", "node_modules", ".bin");
+    for (const directory of [prefix, npxShim, dlxShim])
+      await mkdir(directory, { recursive: true });
+    for (const path of [
+      join(prefix, "rea"),
+      join(npxShim, "rea"),
+      join(dlxShim, "rea"),
+    ])
+      await writeFile(path, "");
+
+    const result = await runDoctor(
+      undefined,
+      systemDoctorHost({
+        platform: "linux",
+        environment: { PATH: "", HOME: root },
+        execFileOutput: async (command, arguments_) =>
+          command === "which" && arguments_.join(" ") === "-a rea"
+            ? {
+                stdout: [
+                  join(npxShim, "rea"),
+                  join(prefix, "rea"),
+                  join(dlxShim, "rea"),
+                ].join("\n"),
+                stderr: "",
+                stdoutBytes: 0,
+                stderrBytes: 0,
+              }
+            : { stdout: "", stderr: "", stdoutBytes: 0, stderrBytes: 0 },
+      }),
+    );
+
+    expect(result.identity?.installations).toEqual({
+      paths: [join(prefix, "rea")],
+      state: "single",
+    });
+  });
+
+  it("omits Windows npx cache shims regardless of path spelling", async () => {
+    const root = await createTestTempDirectory("rea-doctor-win-cache-");
+    const npm = join(root, "Program Files", "nodejs");
+    await mkdir(npm, { recursive: true });
+    await writeFile(join(npm, "rea.cmd"), "");
+
+    const result = await runDoctor(
+      undefined,
+      systemDoctorHost({
+        platform: "win32",
+        environment: { PATH: "", USERPROFILE: root },
+        execFileOutput: async (command, arguments_) =>
+          command === "where" && arguments_.join(" ") === "rea"
+            ? {
+                stdout: `${join(npm, "rea.cmd")}\nC:\\Users\\a\\AppData\\Local\\npm-cache\\_npx\\af752b9\\node_modules\\.bin\\rea`,
+                stderr: "",
+                stdoutBytes: 0,
+                stderrBytes: 0,
+              }
+            : { stdout: "", stderr: "", stdoutBytes: 0, stderrBytes: 0 },
+      }),
+    );
+
+    expect(result.identity?.installations).toEqual({
+      paths: [join(npm, "rea.cmd")],
       state: "single",
     });
   });

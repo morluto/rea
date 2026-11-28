@@ -703,6 +703,28 @@ const launcherInstallation = async (
 };
 
 /**
+ * A package runner's cache shim names no installation of its own. `npx` and
+ * pnpm's `dlx` extract the package under a hashed cache directory that a later
+ * run or a cache prune replaces, so listing one beside a global launcher made
+ * doctor report two installations of one package.
+ */
+const packageRunnerCacheShim = (
+  path: string,
+  platform: NodeJS.Platform,
+): boolean => {
+  const segments = path
+    .replace(/\\/gu, "/")
+    .split("/")
+    .filter((segment) => segment !== "")
+    .map((segment) => (platform === "win32" ? segment.toLowerCase() : segment));
+  return segments.some(
+    (segment, index) =>
+      segment === "_npx" ||
+      (segment === "dlx" && segments[index - 1] === "pnpm"),
+  );
+};
+
+/**
  * A provider request budget resolver with its retained resource scope and
  * cancellation signal, as an outer adapter supplies it. The declared read
  * set travels with it into the 2-parameter registration derivation.
@@ -1058,7 +1080,7 @@ export const systemDoctorHost = (
         const paths = uniqueLines(
           (await hostExecFileOutput(command, arguments_, commandEnvironment))
             .stdout,
-        );
+        ).filter((path) => !packageRunnerCacheShim(path, platform));
         return await Promise.all(
           paths.map(async (path) => ({
             path,
