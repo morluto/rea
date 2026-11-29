@@ -171,16 +171,14 @@ const runningRegistrationView = (
   if (path === undefined) return configuration;
   const {
     scope: _scope,
-    launcherScope: _launcherScope,
     activationScope: _activationScope,
     ...facts
   } = configuration;
-  return {
-    ...facts,
-    configPath: path,
-    launcherConfigPath: path,
-    activationConfigPath: path,
-  };
+  const view = { ...facts, configPath: path, activationConfigPath: path };
+  // A lower file keeps owning the launcher this layer does not declare.
+  if (configuration.overridingSuppliesLauncher !== true) return view;
+  const { launcherScope: _launcherScope, ...owned } = view;
+  return { ...owned, launcherConfigPath: path };
 };
 
 /** Parse effective registrations and their client-specific activation once.

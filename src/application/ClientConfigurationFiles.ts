@@ -428,11 +428,20 @@ export const inlineRegistrationOrigins = (
 
 const overridingFileFact = (
   client: Pick<SetupClient, "inlineConfiguration">,
-): { readonly overridingConfigPath?: string } => {
+): Pick<
+  EffectiveClientRegistrationConfiguration,
+  "overridingConfigPath" | "overridingSuppliesLauncher"
+> => {
   const path = client.inlineConfiguration?.path;
-  return path === undefined || inlineRegistrationOrigins(client).length === 0
-    ? {}
-    : { overridingConfigPath: path };
+  if (path === undefined || inlineRegistrationOrigins(client).length === 0)
+    return {};
+  const suppliesLauncher = serverDeclarations(inlineSources(client)).some(
+    declaresLauncher,
+  );
+  return {
+    overridingConfigPath: path,
+    ...(suppliesLauncher ? { overridingSuppliesLauncher: true as const } : {}),
+  };
 };
 
 /**
@@ -603,6 +612,8 @@ export interface EffectiveClientRegistrationConfiguration {
    * client runs that definition rather than the one in `configPath`.
    */
   readonly overridingConfigPath?: string;
+  /** That file also supplies the launcher, not only other members. */
+  readonly overridingSuppliesLauncher?: true;
   /** One source per admitted project pathname, ordered by its final native occurrence. */
   readonly projectSources?: readonly ProjectConfigurationSource[];
   /** Readiness can fail while parsed launcher identity remains available. */

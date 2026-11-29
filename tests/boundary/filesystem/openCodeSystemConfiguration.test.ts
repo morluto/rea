@@ -33,7 +33,10 @@ const registration = (launcher: readonly string[]) =>
   });
 
 beforeEach(clearClientLocationEnvironment);
-afterEach(() => vi.unstubAllEnvs());
+afterEach(() => {
+  vi.unstubAllEnvs();
+  vi.restoreAllMocks();
+});
 
 /** A current user registration beneath a system directory with its own files. */
 const layers = async (system: Record<string, string>) => {
@@ -417,4 +420,30 @@ it("refuses a project registration a system policy blocks", async () => {
   if (outcome?.status !== "completed") throw new Error("OpenCode did not run");
   if (outcome.result.ok) throw new Error("The policy was ignored");
   expect(outcome.result.error.message).toContain("denies");
+});
+
+it("keeps the project launcher when the system entry sets only environment", async () => {
+  const { home, directory, status, systemPaths } = await layers({
+    "opencode.json": JSON.stringify({
+      mcp: { rea: { environment: { NOTE: "system" } } },
+    }),
+  });
+  const project = join(home, "project");
+  await mkdir(join(project, ".git"), { recursive: true });
+  const projectFile = join(project, "opencode.json");
+  await writeFile(
+    projectFile,
+    registration(["npx", "-y", "rea-agents@0.0.1", "mcp"]),
+  );
+  vi.spyOn(process, "cwd").mockReturnValue(project);
+  const reported = (
+    await readClientRegistrationStatuses(home, command[1], {
+      platform,
+      environment: {},
+      systemPaths,
+    })
+  ).find(({ client }) => client === "opencode");
+  expect(reported?.config_path).toBe(join(directory, "opencode.json"));
+  expect(reported?.remediation).toContain(projectFile);
+  expect(await status()).toBeDefined();
 });
