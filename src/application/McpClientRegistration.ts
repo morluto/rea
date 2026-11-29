@@ -99,6 +99,7 @@ export const registerMcpClients = async (
   resources: ArtifactResourceScope,
   /** The host the clients were resolved for; it decides document semantics. */
   platform: NodeJS.Platform,
+  launcherEnvironment: Readonly<NodeJS.ProcessEnv> = process.env,
 ): Promise<readonly McpClientRegistrationOutcome[]> => {
   const outcomes: McpClientRegistrationOutcome[] = [];
   let cancelled = false;
@@ -118,6 +119,7 @@ export const registerMcpClients = async (
       signal,
       resources,
       platform,
+      launcherEnvironment,
     );
     outcomes.push({ ...labels, status: "completed", result });
     cancelled =
@@ -178,6 +180,7 @@ export const registerMcpClient = async (
   signal: AbortSignal | undefined,
   resources: ArtifactResourceScope,
   platform: NodeJS.Platform,
+  launcherEnvironment: Readonly<NodeJS.ProcessEnv> = process.env,
 ): Promise<
   Result<McpClientRegistrationReceipt, McpClientRegistrationFailure>
 > => {
@@ -229,6 +232,7 @@ export const registerMcpClient = async (
         client,
         launcher,
         platform,
+        launcherEnvironment,
       );
       if (!preparation.ok) return retainFailure(preparation.error);
       const prepared = preparation.value;

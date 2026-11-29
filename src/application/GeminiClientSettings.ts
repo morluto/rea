@@ -32,6 +32,7 @@ import {
 } from "./ClientConfigurationFiles.js";
 import type { SetupClient } from "./SupportedClients.js";
 import { readJunieLocationBlock } from "./JunieClientSettings.js";
+import { mastracodeMcpDisabledPolicy } from "./MastraCodeSettings.js";
 import { errorMessage } from "../kernel/errorMessage.js";
 
 type SettingsSource = { path: string; document: ClientConfigurationDocument };
@@ -140,6 +141,7 @@ export const readClientPolicyBlock = async (
   userDocument: ClientConfigurationDocument | undefined,
   desiredRegistration?: unknown,
   resources?: ArtifactResourceScope,
+  launcherEnvironment: Readonly<NodeJS.ProcessEnv> = process.env,
 ): Promise<Result<string | undefined, ClientConfigurationFileError>> => {
   if (client.claudeCodeManaged !== undefined) {
     const policy = await readClaudeCodeMcpPolicy(
@@ -173,6 +175,8 @@ export const readClientPolicyBlock = async (
   }
   if (client.junieSettings !== undefined)
     return readJunieLocationBlock(client.junieSettings, resources);
+  if (client.name === "mastracode")
+    return ok(mastracodeMcpDisabledPolicy(launcherEnvironment));
   if (client.name !== "gemini_cli" || client.geminiSettings === undefined)
     return ok(undefined);
   const settings = client.geminiSettings;
