@@ -11,7 +11,11 @@ import {
   type Segment,
   type Section,
 } from "../domain/apple/appleMachoSelection.js";
-import { boundClassName, decodeObjcCategories } from "./AppleObjcCategories.js";
+import {
+  boundClassName,
+  decodeObjcCategories,
+  type CategoryScan,
+} from "./AppleObjcCategories.js";
 import { readObjcPropertiesOf } from "./AppleObjcProperties.js";
 import { BinaryFormatFailure } from "../domain/binaryContainer.js";
 import type { DecodeIssue } from "../domain/apple/appleDispatchDecodeFacts.js";
@@ -122,6 +126,7 @@ export const decodeObjcDispatchFacets = (input: {
   categoryIssues: DecodeIssue[];
   examined: number;
   categoriesExamined: number;
+  categoryProtocolDiscovery: CategoryScan["protocolDiscovery"];
   objcListScanTruncated: boolean;
   objcClassListScanTruncated: boolean;
   classList: ObjcClassListScan;
@@ -556,7 +561,7 @@ export const decodeObjcDispatchFacets = (input: {
       classListSlotsExamined < classListSlots ||
       budget.truncated,
   };
-  const categoriesExamined = decodeObjcCategories({
+  const categories = decodeObjcCategories({
     sections,
     read,
     result,
@@ -571,7 +576,8 @@ export const decodeObjcDispatchFacets = (input: {
     failures,
     categoryIssues,
     examined: classObjectsExamined,
-    categoriesExamined,
+    categoriesExamined: categories.examined,
+    categoryProtocolDiscovery: categories.protocolDiscovery,
     objcListScanTruncated,
     objcClassListScanTruncated,
     classList,

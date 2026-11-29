@@ -5,6 +5,7 @@ import type {
   FacetDecodeFacts,
 } from "../domain/apple/appleDispatchDecodeFacts.js";
 import type { ObjcClassListScan } from "./AppleObjcDispatchFacets.js";
+import type { CategoryProtocolDiscovery } from "./AppleObjcCategories.js";
 
 const describeFixups = (fixups: PointerFixups): string => {
   const descriptions: string[] = [];
@@ -45,6 +46,8 @@ export const pushDispatchCoverage = (input: {
   readonly categoryIssues: readonly DecodeIssue[];
   readonly examined: number;
   readonly categoriesExamined: number;
+  /** Category adopted-protocol lists the allowance stopped or that were not read. */
+  readonly categoryProtocolDiscovery: CategoryProtocolDiscovery;
   readonly maxRecords: number;
   /** Whether each family's own allowance stopped its decoding. */
   readonly families: Readonly<
@@ -64,6 +67,7 @@ export const pushDispatchCoverage = (input: {
     categoryIssues,
     examined,
     categoriesExamined,
+    categoryProtocolDiscovery,
     maxRecords,
     families,
     objcListScanTruncated,
@@ -145,6 +149,15 @@ export const pushDispatchCoverage = (input: {
     ...failures,
     ...classRecords,
     ...(families.objcClasses.truncated || objcListScanTruncated ? [limit] : []),
+    // A protocol adopted only by an unread category list was never visited.
+    ...(categoryProtocolDiscovery.allowanceStopped
+      ? [
+          `max_records_reached: category protocol discovery stopped at max_records ${String(maxRecords)}; retry with a larger max_records for the rest`,
+        ]
+      : []),
+    ...categoryProtocolDiscovery.unread.map(
+      (reason) => `category_protocols_unread: ${reason}`,
+    ),
   ];
   result.coverage.push({
     facet: "objc_class_method_ivar_metadata",

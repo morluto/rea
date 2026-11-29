@@ -14,6 +14,7 @@ import { decodeAppleDispatchMetadata } from "./AppleDispatchMetadata.fixture.js"
 import { decodeObjcDispatchFacets } from "./AppleObjcDispatchFacets.js";
 import { createDispatchRecordBudget } from "./AppleSwiftDispatchFacets.js";
 import { ProviderAdapterError } from "../domain/providerAdapterError.js";
+import type { ObjcSwiftMetadata } from "../domain/native/objcSwiftMetadata.js";
 
 /** The slice-selection refusal an admitted decode reports as REA's inconsistency. */
 const refusalOf = (decode: () => unknown) => {
@@ -1612,7 +1613,7 @@ describe("Apple dispatch coverage ownership", () => {
       ),
     });
   });
-  it("keeps malformed category pointers out of class failure coverage", () => {
+  it("keeps a malformed category pointer's failure out of class failures, but leaves its adopted protocols unread", () => {
     const baseline = decodeAppleDispatchMetadata(fixture(), 100, provenance);
     const result = decodeAppleDispatchMetadata(
       fixture(false, "unmapped-pointer"),
@@ -1626,7 +1627,13 @@ describe("Apple dispatch coverage ownership", () => {
       ({ facet }) => facet === "objc_class_method_ivar_metadata",
     );
     expect(baselineClassCoverage).toBeDefined();
-    expect(classCoverage).toEqual(baselineClassCoverage);
+    // The class facet lists no category failure; it only states that
+    // protocols adopted by the unread category were not discovered.
+    expect(classCoverage).toEqual({
+      ...baselineClassCoverage,
+      status: "partial",
+      reason: `${String(baselineClassCoverage?.reason)}; category_protocols_unread: 0x100000b00: Unmapped or ambiguous metadata pointer 0xffffffffffffffff`,
+    });
     expect(
       result.coverage.find(
         ({ facet }) => facet === "objc_properties_categories",
@@ -2006,6 +2013,7 @@ describe("Apple metadata section file backing", () => {
     ["__objc_classlist", 8, "objc_class_method_ivar_metadata"],
     ["__objc_classlist", 8, "objc_class_list"],
     ["__objc_catlist", 8, "objc_properties_categories"],
+    ["__objc_catlist", 8, "objc_class_method_ivar_metadata"],
     ["__swift5_proto", 4, "swift_conformances_static_witness_slots"],
     ["__swift5_types", 4, "swift_declarations"],
     ["__swift5_types", 4, "swift_class_vtable_descriptors"],
@@ -2033,6 +2041,95 @@ describe("Apple metadata section file backing", () => {
         expect(coverage?.examined).toBeLessThanOrEqual(16 / stride);
     },
   );
+});
+
+/** The fixture category with twelve methods, adopting a protocol nothing else names. */
+const categoryOnlyProtocolImage = () => {
+  const bytes = fixture(false, "partial-method");
+  const pointer = (offset: number, target: number) =>
+    bytes.writeBigUInt64LE(base + BigInt(target), offset);
+  // Root class and metaclass, so class coverage depends only on the budget.
+  bytes.writeUInt32LE(2, 0x300);
+  bytes.writeUInt32LE(3, 0x380);
+  pointer(0xb50, 0xe00);
+  bytes.writeUInt32LE(24, 0xe00);
+  bytes.writeUInt32LE(12, 0xe04);
+  for (let index = 0; index < 12; index++) {
+    const entry = 0xe08 + index * 24;
+    pointer(entry, 0x460);
+    pointer(entry + 8, 0x5c0);
+    bytes.writeBigUInt64LE(0xffffffffffffffffn, entry + 16);
+  }
+  pointer(0xb60, 0xd00);
+  bytes.writeBigUInt64LE(1n, 0xd00);
+  pointer(0xd08, 0xd40);
+  pointer(0xd48, 0xdc0);
+  bytes.writeUInt32LE(72, 0xd80);
+  bytes.write("CategoryOnlyProtocol\0", 0xdc0);
+  return bytes;
+};
+
+describe("Objective-C protocol discovery through categories", () => {
+  it("keeps protocol coverage partial when the category allowance stops an adopted list", () => {
+    const facet = (result: ObjcSwiftMetadata) =>
+      result.coverage.find(
+        (item) => item.facet === "objc_class_method_ivar_metadata",
+      );
+    // Twelve records fit the class family but not the category's own
+    // record, its twelve methods and its adopted protocol.
+    const stopped = decodeAppleDispatchMetadata(
+      categoryOnlyProtocolImage(),
+      12,
+      provenance,
+    );
+    expect(stopped.objc_protocol_records.map(({ name }) => name)).toEqual([
+      "FixtureProtocol",
+    ]);
+    expect(facet(stopped)).toMatchObject({
+      status: "partial",
+      reason:
+        "max_records_reached: category protocol discovery stopped at max_records 12; retry with a larger max_records for the rest",
+    });
+
+    const control = decodeAppleDispatchMetadata(
+      categoryOnlyProtocolImage(),
+      100,
+      provenance,
+    );
+    expect(control.objc_protocol_records.map(({ name }) => name)).toEqual([
+      "FixtureProtocol",
+      "CategoryOnlyProtocol",
+    ]);
+    expect(facet(control)).toMatchObject({ status: "complete", reason: null });
+  });
+
+  it("keeps protocol coverage partial when a category fails before its adopted list is read", () => {
+    const bytes = categoryOnlyProtocolImage();
+    // An unsupported method-list stride stops the category before its
+    // protocols; the category facet keeps the failure itself.
+    bytes.writeUInt32LE(16, 0xe00);
+    const result = decodeAppleDispatchMetadata(bytes, 100, provenance);
+    expect(result.objc_protocol_records.map(({ name }) => name)).toEqual([
+      "FixtureProtocol",
+    ]);
+    expect(
+      result.coverage.find(
+        (item) => item.facet === "objc_class_method_ivar_metadata",
+      ),
+    ).toMatchObject({
+      status: "partial",
+      reason:
+        "category_protocols_unread: 0x100000b00: Unsupported method stride/flags at 0x100000e00",
+    });
+    expect(
+      result.coverage.find(
+        (item) => item.facet === "objc_properties_categories",
+      ),
+    ).toMatchObject({
+      status: "partial",
+      reason: expect.stringContaining("category_decode_failed"),
+    });
+  });
 });
 
 describe("Objective-C category-local record-budget coverage", () => {
@@ -3066,7 +3163,14 @@ describe("Objective-C adopted protocol-list count limit", () => {
       },
     ]);
     expect(result.objc_categories[0]?.properties).toHaveLength(3);
-    expect(classCoverage(result)?.status).toBe("complete");
+    // Like an adopting protocol's refused list, a category's refused list
+    // leaves protocols adopted only there undiscovered.
+    expect(classCoverage(result)).toMatchObject({
+      status: "partial",
+      reason: expect.stringMatching(
+        /^category_protocols_unread: Category FixtureCategory adopted protocol list: /u,
+      ),
+    });
     expect(
       result.coverage.find(
         ({ facet }) => facet === "objc_properties_categories",

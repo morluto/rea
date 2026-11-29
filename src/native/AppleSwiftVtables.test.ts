@@ -290,6 +290,7 @@ it("counts examined slots and reports an unresolved async slot", () => {
     categoryIssues: [],
     examined: 0,
     categoriesExamined: 0,
+    categoryProtocolDiscovery: { allowanceStopped: false, unread: [] },
     maxRecords: 100,
     families: {
       objcClasses: { truncated: false },
@@ -593,6 +594,7 @@ describe("Swift vtable coverage facts: unsupported pointer fixup coverage", () =
       categoryIssues: [],
       examined: 0,
       categoriesExamined: 0,
+      categoryProtocolDiscovery: { allowanceStopped: false, unread: [] },
       maxRecords: 100,
       families: {
         objcClasses: { truncated: false },

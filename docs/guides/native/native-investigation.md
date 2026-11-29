@@ -1157,6 +1157,14 @@ complete observation.
   reports `partial` coverage with `max_records_reached`, naming the effective
   value; retry with a larger `max_records` for the rest. Families that depend
   on it, such as relative pointers recorded by its records, are also partial.
+  Protocols adopted only by categories are found through the category lists,
+  so when the category allowance stops an adopted list or leaves categories
+  unexamined, `objc_class_method_ivar_metadata` is partial too. It is also
+  partial with `category_protocols_unread` and the reason when an adopted list
+  could not be read: the category list declares slots its file bytes do not
+  back, a category failed before its list was read, or the list itself is
+  unreadable. Other category method and property failures stay in
+  `objc_properties_categories` only.
   Record lists (`__objc_classlist`, `__objc_protolist`, category lists,
   `__swift5_proto`, `__swift5_types` and `__swift5_types2`) are scanned only
   as far as file bytes back them. A section header that declares more records
