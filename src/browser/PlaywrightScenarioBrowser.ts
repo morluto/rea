@@ -53,6 +53,9 @@ const OPERATION = "capture_browser_scenario" as const;
 /** Best-effort reclamation must never decide when the caller's browser starts. */
 const SCENARIO_PROFILE_RECLAMATION_TIMEOUT_MS = 5_000;
 
+/** A cold native identity reader must not delay the browser launch either. */
+const SCENARIO_PROFILE_OWNER_TIMEOUT_MS = 5_000;
+
 const defaultRemoveDirectory = (path: string): Promise<void> =>
   rm(path, { recursive: true, force: true, maxRetries: 3 });
 
@@ -1038,10 +1041,22 @@ export const openPlaywrightScenarioBrowser = async (
   let launchStarted = false;
   try {
     await chmod(profilePath, 0o700);
-    // Record this owner so a later run can prove this profile is stale.
-    await writeScenarioProfileOwner(profilePath, { platform }).catch(
-      () => undefined,
-    );
+    // Record this owner so a later run can prove this profile is stale. The
+    // native identity read is best effort: bound and cancel it so a cold
+    // helper compilation cannot hold up this launch.
+    const markerSignal = AbortSignal.any([
+      ...(options.signal === undefined ? [] : [options.signal]),
+      AbortSignal.timeout(SCENARIO_PROFILE_OWNER_TIMEOUT_MS),
+    ]);
+    await withPlaywrightExecutionBoundary(
+      () =>
+        writeScenarioProfileOwner(profilePath, {
+          platform,
+          signal: markerSignal,
+        }),
+      SCENARIO_PROFILE_OWNER_TIMEOUT_MS,
+      markerSignal,
+    ).catch(() => undefined);
     await mkdir(artifactsDir, { mode: 0o700 });
     throwIfScenarioCancelled(options.signal);
     launchStarted = true;

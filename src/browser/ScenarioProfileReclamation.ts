@@ -1,16 +1,13 @@
 import { lstat, readlink, readdir, rm, writeFile } from "node:fs/promises";
-import type { Stats } from "node:fs";
-import type { Dirent } from "node:fs";
+import type { Stats, Dirent } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { HOST_PLATFORM } from "../platform/HostPlatform.js";
 import { withOwnedRegularFile } from "../filesystem/OwnedRegularFile.js";
 import { readBoundedFileBytes } from "../process/BoundedFileBytes.js";
-import {
-  createSystemProcessOwnershipHost,
-  observeProcessStartIdentity,
-} from "../process/ProcessOwnershipObservation.js";
+import { createSystemProcessOwnershipHost } from "../process/ProcessOwnershipObservation.js";
+import { processIdentityHasExited } from "../process/ProcessLifecycle.js";
 
 /** Scenario profile directories REA creates directly inside the temp root. */
 export const SCENARIO_PROFILE_PREFIX = "rea-browser-scenario-";
@@ -81,14 +78,15 @@ export const processIsAlive = (pid: number): boolean => {
 export const observeScenarioOwnerIdentity = async (
   pid: number,
   platform: NodeJS.Platform = HOST_PLATFORM.platform,
+  signal?: AbortSignal,
 ): Promise<ScenarioOwnerIdentityObservation> => {
   if (!Number.isSafeInteger(pid) || pid <= 0) return { state: "unavailable" };
   try {
-    const observed = await observeProcessStartIdentity(
-      pid,
-      createSystemProcessOwnershipHost(platform),
-    );
-    if (observed === undefined || observed.state === "absent")
+    const host = createSystemProcessOwnershipHost(platform);
+    if (host.processIdentities === undefined) return { state: "unavailable" };
+    const observed = (await host.processIdentities([{ pid }], signal)).get(pid);
+    if (observed === undefined) return { state: "unavailable" };
+    if (observed.state === "absent" || processIdentityHasExited(observed))
       return { state: "gone" };
     if (observed.state === "readable")
       return { state: "readable", identity: observed.identity };
@@ -109,6 +107,7 @@ export const writeScenarioProfileOwner = async (
     readonly pid?: number;
     readonly now?: () => Date;
     readonly platform?: NodeJS.Platform;
+    readonly signal?: AbortSignal;
     readonly observeIdentity?: (
       pid: number,
     ) => Promise<ScenarioOwnerIdentityObservation>;
@@ -118,7 +117,8 @@ export const writeScenarioProfileOwner = async (
   const platform = options.platform ?? HOST_PLATFORM.platform;
   const observed = await (
     options.observeIdentity ??
-    ((ownerPid: number) => observeScenarioOwnerIdentity(ownerPid, platform))
+    ((ownerPid: number) =>
+      observeScenarioOwnerIdentity(ownerPid, platform, options.signal))
   )(pid);
   const owner: ScenarioProfileOwner = {
     schema: 2,
@@ -253,6 +253,7 @@ export const reclaimStaleScenarioProfiles = async (
   options: {
     readonly root?: string;
     readonly platform?: NodeJS.Platform;
+    readonly signal?: AbortSignal;
     readonly isProcessAlive?: (pid: number) => boolean;
     readonly observeIdentity?: (
       pid: number,
@@ -265,7 +266,8 @@ export const reclaimStaleScenarioProfiles = async (
   const isProcessAlive = options.isProcessAlive ?? processIsAlive;
   const observeIdentity =
     options.observeIdentity ??
-    ((pid: number) => observeScenarioOwnerIdentity(pid, platform));
+    ((pid: number) =>
+      observeScenarioOwnerIdentity(pid, platform, options.signal));
   const singletonFileSystem =
     options.singletonFileSystem ?? DEFAULT_SINGLETON_FILE_SYSTEM;
   const reclaimed: string[] = [];
