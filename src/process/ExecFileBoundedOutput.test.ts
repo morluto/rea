@@ -179,7 +179,11 @@ describe("bounded command stop settlement", () => {
       pid: number,
       signal?: NodeJS.Signals | number,
     ) => {
-      if (pid < 0) throw Object.assign(new Error("EPERM"), { code: "EPERM" });
+      if (signal === undefined || signal === "SIGTERM" || signal === "SIGKILL")
+        throw Object.assign(new Error("EPERM"), {
+          code: "EPERM",
+          syscall: "kill",
+        });
       return originalProcessKill(pid, signal);
     }) as typeof process.kill);
     const started = performance.now();
@@ -201,6 +205,95 @@ describe("bounded command stop settlement", () => {
       groupKill.mockRestore();
     }
   }, 15_000);
+});
+
+describe("bounded command stop facts", () => {
+  const limit = 64 * 1024;
+
+  it("keeps the process exit status when a stop signal is refused", async () => {
+    const originalKill = ChildProcess.prototype.kill;
+    const childKill = vi
+      .spyOn(ChildProcess.prototype, "kill")
+      .mockImplementation(function (
+        this: ChildProcess,
+        signal?: NodeJS.Signals | number,
+      ) {
+        const args = this.spawnargs ?? [];
+        if (args.some((arg) => String(arg).includes("rea-kill-refused"))) {
+          this.emit(
+            "error",
+            Object.assign(new Error("kill EPERM"), {
+              code: "EPERM",
+              syscall: "kill",
+            }),
+          );
+          return false;
+        }
+        return originalKill.call(this, signal);
+      });
+    const originalProcessKill = process.kill.bind(process);
+    const groupKill = vi.spyOn(process, "kill").mockImplementation(((
+      pid: number,
+      signal?: NodeJS.Signals | number,
+    ) => {
+      if (signal === undefined || signal === "SIGTERM" || signal === "SIGKILL")
+        throw Object.assign(new Error("EPERM"), {
+          code: "EPERM",
+          syscall: "kill",
+        });
+      return originalProcessKill(pid, signal);
+    }) as typeof process.kill);
+    try {
+      const output = await execFileBoundedOutput(
+        process.execPath,
+        [
+          "-e",
+          "setTimeout(() => process.exit(7), 400); /* rea-kill-refused */",
+        ],
+        { env: {}, limit, timeoutMs: 100 },
+      );
+      expect(output.exitCode).toBe(7);
+      expect(output.stopped).toBe("timeout");
+      expect(output.signalDelivered).toBe(false);
+    } finally {
+      childKill.mockRestore();
+      groupKill.mockRestore();
+    }
+  });
+
+  it.skipIf(process.platform === "win32")(
+    "keeps an exit status that arrived before the completion window",
+    async () => {
+      const started = performance.now();
+      let grandchild: number | undefined;
+      try {
+        const output = await execFileBoundedOutput(
+          process.execPath,
+          [
+            "-e",
+            "const {spawn}=require('node:child_process'); const child=spawn(process.execPath,['-e','setInterval(()=>{},1e9)'],{detached:true,stdio:'inherit'}); child.unref(); process.stderr.write(String(child.pid)+'\\n'); process.exit(1);",
+          ],
+          { env: process.env, limit, timeoutMs: 500 },
+        );
+        grandchild = Number(output.stderr.trim().split(/\s+/u).at(-1));
+        expect(performance.now() - started).toBeLessThan(3_000);
+        expect(output.exitCode).toBe(1);
+        expect(output).not.toHaveProperty("stopped");
+        expect(output).not.toHaveProperty("signalDelivered");
+      } finally {
+        if (grandchild !== undefined && Number.isInteger(grandchild))
+          try {
+            process.kill(grandchild, "SIGKILL");
+          } catch {
+            // The descendant already exited.
+          }
+      }
+    },
+  );
+});
+
+describe("bounded command descendant stop", () => {
+  const limit = 64 * 1024;
 
   it.skipIf(process.platform === "win32")(
     "settles when a descendant keeps the pipe after the leader exits",
@@ -220,6 +313,9 @@ describe("bounded command stop settlement", () => {
         expect(performance.now() - started).toBeGreaterThanOrEqual(4_500);
         expect(performance.now() - started).toBeLessThan(12_000);
         expect(output.stopped).toBe("timeout");
+        expect(output.signalDelivered).toBe(true);
+        expect(Number.isInteger(grandchild)).toBe(true);
+        expect(() => process.kill(grandchild as number, 0)).toThrow();
       } finally {
         if (grandchild !== undefined && Number.isInteger(grandchild))
           try {
