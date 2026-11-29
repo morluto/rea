@@ -125,14 +125,24 @@ it("refuses a higher Kilo file launcher before creating the lower selected targe
     },
   });
   const result = await registerMcpClientOnHost(
-    clientFor(target, [join(root, "absent", "config.json"), target, higher]),
+    {
+      ...clientFor(target, [
+        join(root, "absent", "config.json"),
+        target,
+        higher,
+      ]),
+      projectRoot: root,
+    },
     launcher,
     undefined,
     resources,
   );
   expect(result).toMatchObject({
     ok: false,
-    error: { _tag: "ConfigurationError" },
+    error: {
+      _tag: "ConfigurationError",
+      message: expect.stringContaining("overrides the selected stdio launcher"),
+    },
   });
   await expect(lstat(target)).rejects.toMatchObject({ code: "ENOENT" });
   await expect(lstat(dirname(target))).rejects.toMatchObject({
