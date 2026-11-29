@@ -843,3 +843,47 @@ export const image4EntryMetadataSchema = z.strictObject({
   compression: z.enum(IMAGE4_COMPRESSIONS),
 });
 export type Image4EntryMetadata = z.infer<typeof image4EntryMetadataSchema>;
+
+/**
+ * Linux romfs superblock facts and walk summary. Superblock and per-header
+ * 32-bit big-endian word-sum checksums are verified; mismatches are counted
+ * and reported as limitations rather than silently ignored.
+ */
+export const romfsMetadataSchema = z.strictObject({
+  kind: z.literal("romfs"),
+  /** Volume name up to its first NUL; null when bytes are not valid UTF-8. */
+  volume_name: z.string().nullable(),
+  /** Raw volume name bytes up to the first NUL in hex when not valid UTF-8. */
+  volume_name_hex: z
+    .string()
+    .regex(/^(?:[0-9a-f]{2})+$/u)
+    .nullable(),
+  full_size: uint32,
+  file_size: offset,
+  trailing_bytes: offset,
+  superblock_checksum: z.strictObject({
+    declared: uint32,
+    computed_sum: uint32.nullable(),
+    valid: z.boolean(),
+  }),
+  first_header_offset: offset,
+  directory_count: offset,
+  file_count: offset,
+  symlink_count: offset,
+  hardlink_count: offset,
+  special_node_count: offset,
+  invalid_header_checksum_count: offset,
+});
+export type RomfsMetadata = z.infer<typeof romfsMetadataSchema>;
+
+/** One Linux romfs directory, regular file, symlink, or hardlink header. */
+export const romfsEntryMetadataSchema = z.strictObject({
+  kind: z.literal("romfs-entry"),
+  header_offset: offset,
+  entry_type: z.enum(["directory", "file", "symlink", "hardlink"]),
+  spec_info: uint32,
+  executable: z.boolean(),
+  header_checksum_valid: z.boolean(),
+  source_name: z.string(),
+});
+export type RomfsEntryMetadata = z.infer<typeof romfsEntryMetadataSchema>;

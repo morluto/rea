@@ -129,6 +129,24 @@
       "reason": "Bounds aggregate UTF-8 bytes of expanded FNT member paths (16 MiB) before allocation so 61,440 files under deep prefixes cannot expand an 8 MiB FNT into gigabytes of retained path strings."
     }
   },
+  "src/artifacts/RomfsArtifactReader.ts": {
+    "\"The romfs directory depth allowance\"": {
+      "class": "representation",
+      "reason": "Bounds romfs directory nesting (64 levels) so deeply nested directory headers cannot expand a single path prefix before member path retention."
+    },
+    "\"The romfs entry count allowance\"": {
+      "class": "representation",
+      "reason": "Bounds visited romfs headers (65,536 entries) in memory during traversal, including dot and special-node headers."
+    },
+    "\"The romfs filename byte allowance\"": {
+      "class": "representation",
+      "reason": "Bounds a single romfs NUL-terminated volume or entry name read (1,024 bytes) before allocation."
+    },
+    "\"The romfs expanded path allowance\"": {
+      "class": "representation",
+      "reason": "Bounds aggregate UTF-8 bytes of expanded romfs logical and source paths (16 MiB) before allocation so deeply nested entries cannot exhaust heap memory."
+    }
+  },
   "src/artifacts/UbiImageArtifactReader.ts": {
     "`The ${parserLimit.name} allowance`": {
       "class": "pending",

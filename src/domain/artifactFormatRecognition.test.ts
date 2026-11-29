@@ -31,6 +31,7 @@ import { dfuseFile } from "./firmware/dfuse.fixture.js";
 import { DFUSE_SUFFIX_BYTES } from "./firmware/dfuse.js";
 import { ESP8266_REFUSAL } from "./firmware/espImage.js";
 import { espIdfCrc32 } from "./firmware/espNvsItemDecoder.js";
+import { buildRomfsImage } from "./firmware/romfs.fixture.js";
 import { twoVolumeUbiImage } from "./firmware/ubiImage.fixture.js";
 import { buildIso9660Image } from "./iso9660/iso9660.fixture.js";
 import { ISO9660_DESCRIPTOR_OFFSET } from "./iso9660/iso9660Structures.js";
@@ -698,4 +699,19 @@ it("recognizes a standalone ESP-IDF NVS partition and ignores erased or unaligne
       espFlashLayout: false,
     }),
   ).toBeUndefined();
+});
+
+it("recognizes a Linux romfs image from its -rom1fs- prefix", () => {
+  const romfs = buildRomfsImage({
+    volumeName: "root",
+    entries: [{ kind: "file", name: "init", content: "hi" }],
+  }).bytes;
+  expect(recognize(romfs)).toMatchObject({
+    state: "recognized",
+    format: "romfs",
+  });
+  expect(recognizesArtifactPrefix(romfs.subarray(0, 16), romfs.length)).toBe(
+    true,
+  );
+  expect(recognize(romfs.subarray(0, 15))).toBeUndefined();
 });

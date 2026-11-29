@@ -43,6 +43,7 @@ export const BINARY_TARGET_FORMAT_KINDS = {
   "android-vbmeta": "archive",
   "android-sparse-image": "archive",
   "ubi-image": "archive",
+  romfs: "archive",
   iso9660: "archive",
   "qualcomm-mbn": "archive",
   "apple-img4": "archive",

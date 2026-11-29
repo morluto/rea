@@ -524,6 +524,17 @@ rea extract-artifact ./busybox.bflt --json
 See [uClinux bFLT flat executables](../bflt-executables.md) for header facts,
 segments, gzip and gzdata bodies, and the limitations kept beside the facts.
 
+Inventory and extract a Linux romfs filesystem image without mounting it:
+
+```sh
+rea inspect-artifact ./rootfs.romfs --detail summary --evidence_output rootfs.json --json
+rea extract-artifact ./rootfs.romfs --json
+```
+
+See [Linux romfs images](../guides/firmware/romfs-images.md) for superblock and
+header checksum verification, symlink handling, special-node omissions, and
+traversal bounds.
+
 Inventory and extract a Nintendo DS ROM's CPU binaries, overlays, and files:
 
 ```sh

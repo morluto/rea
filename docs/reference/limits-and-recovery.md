@@ -604,6 +604,15 @@ Image4 property allowance is 256 properties. The Image4 string allowance is
 string counts as one element and is not loaded to measure it. See
 [Image4 containers](../guides/apple/image4-containers.md).
 
+Linux romfs parsing enforces four representation allowances: 64 nested
+directory levels ("The romfs directory depth allowance"), 65,536 visited
+headers ("The romfs entry count allowance"), 1,024 bytes per volume or entry
+name ("The romfs filename byte allowance"), and 16 MiB of aggregate expanded
+logical and source paths ("The romfs expanded path allowance"). This release
+has no runtime override for them. Regular file bytes share
+`artifact_limits.expanded_bytes`. See
+[Linux romfs images](../guides/firmware/romfs-images.md).
+
 ## Typed refusals
 
 A producer that refuses a request types the refusal instead of leaving

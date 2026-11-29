@@ -49,6 +49,8 @@ import {
   uf2RegionMetadataSchema,
   ubiImageMetadataSchema,
   ubiVolumeMetadataSchema,
+  romfsMetadataSchema,
+  romfsEntryMetadataSchema,
   uImageEntryMetadataSchema,
   uImageMetadataSchema,
 } from "./formatMetadata/firmwareMetadata.js";
@@ -117,6 +119,8 @@ export const artifactFormatMetadataSchema = z.discriminatedUnion("kind", [
   androidSparseImageMetadataSchema,
   ubiImageMetadataSchema,
   ubiVolumeMetadataSchema,
+  romfsMetadataSchema,
+  romfsEntryMetadataSchema,
   espImageMetadataSchema,
   espImageSegmentMetadataSchema,
   espImageSignatureBlockMetadataSchema,
@@ -363,6 +367,17 @@ const declarationsByKind: {
   "ubi-image": {
     notCompared:
       "Its header layout, eraseblock counts and volume table come from the image's own bytes, which content comparison covers.",
+  },
+  romfs: {
+    notCompared:
+      "Its superblock facts and walk counts come from the filesystem image's own bytes, which content comparison covers.",
+  },
+  /** What a romfs entry header declares beyond its bytes: its type and executable bit. */
+  "romfs-entry": {
+    declaration: (metadata) => ({
+      entry_type: metadata.entry_type,
+      executable: metadata.executable,
+    }),
   },
   /**
    * How the volume table declares a volume, independent of PEB placement.

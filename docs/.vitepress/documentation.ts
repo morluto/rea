@@ -459,6 +459,11 @@ export const documentationSections = [
         route: "/ubi-images",
       },
       {
+        text: "Linux romfs images",
+        source: "guides/firmware/romfs-images.md",
+        route: "/romfs-images",
+      },
+      {
         text: "Flattened devicetree inspection",
         source: "devicetree.md",
         route: "/devicetree",

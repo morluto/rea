@@ -9,6 +9,7 @@ import {
   type ArtifactEntry,
   type ArtifactReader,
   type ArtifactReaderTraversal,
+  type ArtifactTraversalOmission,
   type ArtifactTraversalOptions,
   ArtifactResourceScope,
   assertArtifactReadActive,
@@ -63,6 +64,8 @@ export interface PositionalArtifactEntries<
   readonly entries: readonly Entry[];
   /** The coverage the preparation established, including complete coverage. */
   readonly coverage: ArtifactReaderTraversal;
+  /** Entries or subtrees deliberately excluded during preparation. */
+  readonly omissions?: readonly ArtifactTraversalOmission[];
   readonly formatMetadata?: Metadata;
   readonly containerIntegrity?: ArtifactContainerIntegrityPair;
 }
@@ -88,6 +91,7 @@ export abstract class PositionalArtifactReader<
     | {
         readonly entries: ReadonlyMap<string, Entry>;
         readonly coverage: ArtifactReaderTraversal;
+        readonly omissions: readonly ArtifactTraversalOmission[];
         readonly formatMetadata: Metadata | undefined;
         readonly containerIntegrity: ArtifactContainerIntegrityPair | undefined;
       }
@@ -165,6 +169,8 @@ export abstract class PositionalArtifactReader<
       throw invariantViolation(
         "Positional artifact preparation did not complete",
       );
+    for (const omission of prepared.omissions)
+      options?.onOmission?.({ ...omission });
     options?.onCoverage?.({
       ...prepared.coverage,
       limitations: [...prepared.coverage.limitations],
@@ -289,6 +295,7 @@ export abstract class PositionalArtifactReader<
     this.#prepared = {
       entries,
       coverage: prepared.coverage,
+      omissions: prepared.omissions ?? [],
       formatMetadata: prepared.formatMetadata,
       containerIntegrity: prepared.containerIntegrity,
     };

@@ -277,6 +277,7 @@ export interface ArtifactReader {
     | "android-vbmeta"
     | "android-sparse-image"
     | "ubi-image"
+    | "romfs"
     | "iso9660"
     | "uefi"
     | "pyinstaller"
