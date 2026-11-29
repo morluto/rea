@@ -939,14 +939,17 @@ export const readEffectiveClientRegistrationConfiguration = async (
   if (!effectiveProposed.ok) return effectiveProposed;
   const { active, document } = effectiveProposed.value;
   const last = active.at(-1);
-  const baseline = original.value.document;
-  const loadValidActive = active;
-  const loadValidOriginalActive =
+  // Recompute the original precedence from load-valid rows: filtering the
+  // collapsed raw active list cannot reveal a lower declaration hidden
+  // behind a load-invalid owned row.
+  const effectiveOriginal =
     client.format === "copilot_cli" && project.mode === "ownership"
-      ? original.value.active.filter(({ entry }) =>
-          copilotProjectServerLoads(entry, client),
-        )
-      : original.value.active;
+      ? projectRegistration(loadValidCopilotSources(sources), client, platform)
+      : original;
+  if (!effectiveOriginal.ok) return effectiveOriginal;
+  const baseline = effectiveOriginal.value.document;
+  const loadValidActive = active;
+  const loadValidOriginalActive = effectiveOriginal.value.active;
   const loadValidLast = loadValidActive.at(-1);
   const preservesOriginalRegistration =
     candidates.size > 0 &&
