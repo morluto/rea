@@ -12,12 +12,14 @@ import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
 
 cliTest.for([
-  ["false", 0],
-  ["undefined", 0],
-  ['"input.txt"', 1],
+  ["false", 'false, "r"', 0],
+  ["undefined", 'undefined, "r"', 0],
+  ["NaN", 'NaN, "r"', 0],
+  ["omitted", "", 0],
+  ["valid string", '"input.txt", "r"', 1],
 ] as const)(
   "checks fs path %s through CLI and named MCP without executing sources",
-  async ([path, count], { cli }) => {
+  async ([_label, argsText, count], { cli }) => {
     const { client, call } = await connectLocalToolsMcp({
       REA_MCP_TOOL_FAMILIES: "electron",
     });
@@ -31,7 +33,7 @@ cliTest.for([
       validateFormats: false,
     }).compile(canonicalInputSchema(definition.name));
     const root = await createTestTempDirectory("rea-open-path-");
-    const source = `import { open as openFile } from "node:fs/promises";\nconst handle = await openFile(${path}, "r");\nawait handle.close();\n`;
+    const source = `import { open as openFile } from "node:fs/promises";\nconst handle = await openFile(${argsText});\nawait handle.close();\n`;
     const sha256 = createHash("sha256").update(source).digest("hex");
     await Promise.all([
       writeFile(

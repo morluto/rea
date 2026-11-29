@@ -238,18 +238,20 @@ const rejectsFlagOrModeLiteral = (value: t.Node): boolean => {
  * Other expressions may still supply a path; streams also have an fd override,
  * so this proof belongs only to open/openSync, not stream constructors.
  */
-const rejectsOpenPathLiteral = (
+const rejectsOpenPath = (
   node: t.CallExpression | t.OptionalCallExpression,
   state: JavaScriptSemanticAnalysisState,
 ): boolean => {
   const path = node.arguments[0];
-  if (path === undefined || t.isSpreadElement(path)) return false;
+  if (path === undefined) return true;
+  if (t.isSpreadElement(path)) return false;
   const value = unwrapJavaScriptExpression(path).node;
   if (
     isNullishPlaceholder(value, state) ||
     t.isBooleanLiteral(value) ||
     t.isNumericLiteral(value) ||
-    t.isBigIntLiteral(value)
+    t.isBigIntLiteral(value) ||
+    isUnshadowedNonFiniteIdentifier(value, state)
   )
     return true;
   // Every unary result except typeof's string is a non-path primitive, or the
@@ -996,7 +998,7 @@ const collectAcquisitions = (
       openFlagInFirstArgument(reference) &&
       reference.builtinAuthority !== "candidate"
     ) {
-      if (rejectsOpenPathLiteral(node, context.state)) return;
+      if (rejectsOpenPath(node, context.state)) return;
       const callbackForm =
         reference.specifier === "fs" && reference.method === "open";
       if (callbackForm && rejectsOpenCallbackLiteral(node)) return;

@@ -32,6 +32,8 @@ it.each([
   ["!false", true],
   ["void 0", undefined],
   ["undefined", undefined],
+  ["NaN", NaN],
+  ["Infinity", Infinity],
   [String.raw`"a\0b"`, "a\0b"],
   ["`a\\0b`", "a\0b"],
 ] as const)(
@@ -64,8 +66,25 @@ it.each([
   ]);
 });
 
-it("keeps a path supplied by a parameter named undefined undecided", () => {
-  expect(acquisitions("undefined", "undefined")).toHaveLength(4);
+it.each(["undefined", "NaN", "Infinity"])(
+  "keeps a path supplied by a parameter named %s undecided",
+  (parameter) => {
+    expect(acquisitions(parameter, parameter)).toHaveLength(4);
+  },
+);
+
+it("does not report file effects when the path argument is omitted", () => {
+  expect(() => Reflect.apply(openSync, undefined, [])).toThrow(TypeError);
+  const result = analyzeJavaScriptSemantics(`
+    import { open, openSync } from "node:fs";
+    import { open as openPromise } from "node:fs/promises";
+    open();
+    openSync();
+    const handle = await openPromise();
+    handle.close();
+  `);
+  expect(result.coverage.status).toBe("complete");
+  expect(result.resourceOperations).toEqual([]);
 });
 
 it("keeps a stream's fd override separate from open's path validation", () => {
