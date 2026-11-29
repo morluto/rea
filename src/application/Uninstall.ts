@@ -1149,9 +1149,26 @@ const resolveProjectUninstallClients = async (
       userClient.name !== "devin"
     )
       continue;
+    const reportIssue = (path: string, detail: string) => {
+      const client = { ...userClient, configPath: path };
+      selected.push(client);
+      targets.set(client, {
+        kind: "issue",
+        item: item(client.name, "failed", detail),
+      });
+    };
+    const nativePaths = clientProjectConfigurationPaths(
+      userClient,
+      directory,
+      platform,
+    );
+    if (!nativePaths.ok) {
+      reportIssue(nativePaths.error.path, nativePaths.error.message);
+      continue;
+    }
     const localPaths = new Set(
-      clientProjectConfigurationPaths(userClient, directory, platform).filter(
-        (path) => withinLexicalDirectory(path, directory, platform),
+      nativePaths.value.filter((path) =>
+        withinLexicalDirectory(path, directory, platform),
       ),
     );
     // An unresolved candidate must reach the configuration owner; only a
@@ -1173,14 +1190,6 @@ const resolveProjectUninstallClients = async (
       platform,
       { projectDirectory: directory, mode: "ownership" },
     );
-    const reportIssue = (path: string, detail: string) => {
-      const client = { ...userClient, configPath: path };
-      selected.push(client);
-      targets.set(client, {
-        kind: "issue",
-        item: item(client.name, "failed", detail),
-      });
-    };
     if (!observed.ok) {
       reportIssue(observed.error.path, observed.error.detail);
       continue;

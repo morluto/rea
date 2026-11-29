@@ -913,18 +913,20 @@ const clientEvidencePresent = async (
   // parsed evidence on its own, even when none of the client's folders exist.
   if (inlineRegistrationOrigins(client).length > 0) return ok(true);
   const discoveryPaths = new Set(client.discoveryPaths ?? []);
+  const project =
+    evidence.projectDirectory === undefined
+      ? ok([])
+      : clientProjectConfigurationPaths(
+          client,
+          evidence.projectDirectory,
+          evidence.platform,
+        );
   const paths = [
     // Only the registration file can hold what REA wrote.
     ...(client.registrationApplicability === true
       ? [client.configPath, ...(client.configPaths ?? [])]
       : clientEvidencePaths(client)),
-    ...(evidence.projectDirectory === undefined
-      ? []
-      : clientProjectConfigurationPaths(
-          client,
-          evidence.projectDirectory,
-          evidence.platform,
-        )),
+    ...(project.ok ? project.value : []),
     ...(evidence.ownership ? clientOwnershipEvidencePaths(client) : []),
   ];
   let unavailable:
@@ -942,5 +944,8 @@ const clientEvidencePresent = async (
         };
     }
   }
-  return unavailable === undefined ? ok(false) : err(unavailable);
+  if (unavailable !== undefined) return err(unavailable);
+  return project.ok
+    ? ok(false)
+    : err({ path: project.error.path, detail: project.error.message });
 };

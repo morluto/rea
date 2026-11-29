@@ -674,7 +674,10 @@ export const readEffectiveClientRegistrationConfiguration = async (
   >();
   const userOverrides = new Set(client.openCodeUserOverridePaths);
   const layers = paths.value.filter(
-    ({ userPath }) => userPath === undefined || userOverrides.has(userPath),
+    ({ userPath }) =>
+      userPath === undefined ||
+      client.name === "devin" ||
+      userOverrides.has(userPath),
   );
   const userAliasPaths = new Map(
     project.mode === "ownership"
@@ -766,7 +769,12 @@ export const readEffectiveClientRegistrationConfiguration = async (
       // Preserve this occurrence in native order while retaining the user
       // file's parsed snapshot and ownership.
       const source = userByPath.get(userPath);
-      if (source !== undefined) sources.push(source);
+      if (source?.sourcePath !== undefined)
+        sources.push(
+          client.name === "devin"
+            ? { ...source, sourcePath: path, scope: "project" }
+            : source,
+        );
       continue;
     }
     let source = projectSources.get(path);
@@ -1094,8 +1102,15 @@ const presentProjectSources = async (
     projectDirectory,
     platform,
   );
+  if (!nativePaths.ok)
+    return err({
+      kind: "unreadable",
+      scope: "project",
+      path: nativePaths.error.path,
+      detail: nativePaths.error.message,
+    });
   const project = new Map<string, PresentProjectSource>();
-  for (const candidate of new Set(nativePaths)) {
+  for (const candidate of new Set(nativePaths.value)) {
     try {
       await lstat(candidate);
     } catch (cause: unknown) {
@@ -1118,7 +1133,7 @@ const presentProjectSources = async (
     });
   }
   return ok(
-    nativePaths.flatMap((path) => {
+    nativePaths.value.flatMap((path) => {
       const source = project.get(path);
       return source === undefined ? [] : [source];
     }),

@@ -1,4 +1,4 @@
-import { mkdir, unlink, writeFile } from "node:fs/promises";
+import { chmod, mkdir, symlink, unlink, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { expect, it, vi } from "vitest";
 
@@ -65,7 +65,7 @@ it.each([".git", ".jj"] as const)(
         projectDirectory,
         process.platform,
       ),
-    ).toEqual([rootShared, shared, rootLocal, local]);
+    ).toEqual({ ok: true, value: [rootShared, rootLocal, shared, local] });
   },
 );
 
@@ -73,7 +73,7 @@ it("reads only the working directory's Devin files outside a project", async () 
   const { client, projectDirectory, shared, local } = await fixture("none");
   expect(
     clientProjectConfigurationPaths(client, projectDirectory, process.platform),
-  ).toEqual([shared, local]);
+  ).toEqual({ ok: true, value: [shared, local] });
 });
 
 it("selects the highest Devin file and replaces the whole server definition (#15041)", async () => {
@@ -98,13 +98,17 @@ it("selects the highest Devin file and replaces the whole server definition (#15
     server("shared"),
   );
 
-  // A local file outranks every shared file, including a nested one.
+  // The nested shared file outranks the repository root’s local file.
   await writeConfiguration(rootLocal, {
     mcpServers: { rea: server("root-local") },
   });
   const rootLocalResult = await read();
   if (!rootLocalResult.ok) throw Error(rootLocalResult.error.detail);
-  expect(rootLocalResult.value.configPath).toBe(rootLocal);
+  expect(rootLocalResult.value.configPath).toBe(shared);
+  await unlink(shared);
+  const rootOnly = await read();
+  if (!rootOnly.ok) throw Error(rootOnly.error.detail);
+  expect(rootOnly.value.configPath).toBe(rootLocal);
 
   await writeConfiguration(local, { mcpServers: { rea: server("local") } });
   const localResult = await read();
@@ -119,7 +123,6 @@ it("selects the highest Devin file and replaces the whole server definition (#15
 
   await unlink(local);
   await unlink(rootLocal);
-  await unlink(shared);
   const restored = await read();
   if (!restored.ok) throw Error(restored.error.detail);
   expect(restored.value.configPath).toBe(client.configPath);
@@ -162,3 +165,46 @@ it("reports a Devin project registration in doctor status instead of the user fi
     cwd.mockRestore();
   }
 });
+
+it.skipIf(process.platform === "win32")(
+  "replays a user file reached through a higher Devin project alias",
+  async () => {
+    const { client, shared, local, read } = await fixture();
+    await writeConfiguration(client.configPath, {
+      mcpServers: { rea: server("user") },
+    });
+    await writeConfiguration(shared, { mcpServers: { rea: server("shared") } });
+    await symlink(client.configPath, local);
+    const result = await read();
+    if (!result.ok) throw Error(result.error.detail);
+    expect(result.value).toMatchObject({
+      scope: "project",
+      launcherConfigPath: local,
+    });
+    expect(effectiveClientServer(result.value.document!, "rea")).toEqual(
+      server("user"),
+    );
+  },
+);
+
+it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+  "preserves an unreadable Devin project boundary instead of treating it as absent",
+  async () => {
+    const { client, projectDirectory } = await fixture();
+    await chmod(projectDirectory, 0o000);
+    try {
+      expect(
+        clientProjectConfigurationPaths(
+          client,
+          projectDirectory,
+          process.platform,
+        ),
+      ).toMatchObject({
+        ok: false,
+        error: { path: join(projectDirectory, ".git") },
+      });
+    } finally {
+      await chmod(projectDirectory, 0o700);
+    }
+  },
+);

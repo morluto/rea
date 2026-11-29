@@ -664,9 +664,9 @@ workload needs more time. Devin honors `XDG_CONFIG_HOME` for its
 
 REA setup configures only Devin's user file. Devin also reads
 `.devin/mcp_config.json` and `.devin/mcp_config.local.json` from the current
-working directory up to the project root (the nearest `.git` or `.jj`). A
-local file outranks every shared file, a nested directory outranks its
-ancestors, and the highest `rea` entry replaces lower ones. Doctor evaluates
+working directory up to the project root (the nearest `.git` or `.jj`). A nested directory
+outranks its ancestors, the local file wins within the same directory, and the
+highest `rea` entry replaces lower ones. Doctor evaluates
 these files in that order and names the file that wins. Use
 `rea uninstall --project DIR` to remove an owned entry from a project's
 `.devin` files.
