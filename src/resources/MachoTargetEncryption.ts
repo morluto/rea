@@ -2,7 +2,7 @@ import {
   machoEncryptionUnknownLimitation,
   machoTargetEncryptionLimitations,
   machoTargetSliceOffset,
-  type MachoProgramMapping,
+  type MachoProgramInput,
 } from "../domain/apple/machoEncryptionLimitations.js";
 import type { BinaryTarget } from "../domain/binaryTargetTypes.js";
 import { ArtifactReaderFailure } from "./ArtifactReader.js";
@@ -19,7 +19,7 @@ import { withMachoTargetSource } from "./MachoTargetSource.js";
  */
 export const readMachoTargetEncryptionLimitations = async (
   target: BinaryTarget,
-  mapping: MachoProgramMapping,
+  program: MachoProgramInput,
   resources: ArtifactResourceScope,
   signal: AbortSignal | undefined,
 ): Promise<readonly string[]> => {
@@ -39,7 +39,7 @@ export const readMachoTargetEncryptionLimitations = async (
         },
         source.bytes,
         sliceOffset,
-        mapping,
+        program,
       ),
     );
   } catch (cause: unknown) {

@@ -83,13 +83,14 @@ import { createEvidence } from "../domain/evidence.js";
 import {
   ArtifactReaderFailure,
   ArtifactResourceScope,
-  bindArtifactFileCleanup,
   readMachoTargetEncryptionLimitations,
 } from "../resources/index.js";
-import type { MachoProgramMapping } from "../domain/apple/machoEncryptionLimitations.js";
-import { providerSourceCleanupError } from "../providers/sourceReadCleanupError.js";
+import type { MachoProgramInput } from "../domain/apple/machoEncryptionLimitations.js";
+import {
+  providerSourceCleanupError,
+  sourceReadCleanupFailure,
+} from "../providers/sourceReadCleanupError.js";
 import { classifyProviderFailure } from "../providers/classifyProviderFailure.js";
-import { ProviderCleanupError } from "../domain/providerCleanupError.js";
 import {
   analysisClientFailureContext,
   analysisClientFailureForOperation,
@@ -464,7 +465,7 @@ export class IdaSessionClient implements AnalysisClient {
       this.#encryptionLimitations ??=
         await readMachoTargetEncryptionLimitations(
           this.target,
-          this.#encryptionMapping(),
+          this.#machoProgram(),
           this.#sourceReads,
           options?.signal,
         );
@@ -559,19 +560,19 @@ export class IdaSessionClient implements AnalysisClient {
   }
 
   /**
-   * Only a headless database REA created from its private copy of the slice
-   * is at the slice's declared addresses. The attached GUI database is the
-   * user's; it may be rebased, patched or decrypted while the input digest
-   * it records stays the same.
+   * A headless worker opens REA's private thin input, the selected slice
+   * extracted from a universal file. The attached GUI database is the user's;
+   * it may be rebased, patched or decrypted while the input digest it records
+   * stays the same.
    */
-  #encryptionMapping(): MachoProgramMapping {
+  #machoProgram(): MachoProgramInput {
     return this.config.mode === "attached"
       ? {
-          kind: "unknown",
+          kind: "other-program",
           reason:
             "The attached IDA database may rebase, patch or decrypt this image",
         }
-      : { kind: "declared" };
+      : { kind: "rea-thin-image" };
   }
 
   #health(metadata: JsonValue) {
@@ -636,20 +637,13 @@ export class IdaSessionClient implements AnalysisClient {
             )
           : undefined,
       // The attributed primary is composed with the read's unresolved cleanup.
-      readCleanup: (read, primary) => {
-        const cleanup = new ProviderCleanupError(
+      readCleanup: (read, primary) =>
+        sourceReadCleanupFailure(
           "ida",
-          read.cleanup.resources,
-          { reason: read.cleanup.reason },
-          { operation, cause: read },
-        );
-        bindArtifactFileCleanup(read, cleanup);
-        return analysisErrorWithCleanupDependencies(
+          read,
           primary ?? adapterFailure(read),
-          cleanup,
           operation,
-        );
-      },
+        ),
       unclassified: adapterFailure,
     });
     // Only operation calls made after target identity/readiness validation can

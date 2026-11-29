@@ -144,6 +144,7 @@ import {
   machoEncryptionUnknownLimitation,
   machoTargetEncryptionLimitations,
   machoTargetSliceOffset,
+  type MachoProgramInput,
 } from "../domain/apple/machoEncryptionLimitations.js";
 import {
   isGhidraInputFailureCode,
@@ -863,6 +864,16 @@ export const createGhidraProviderClient = (input: {
     providerStarted ? client.operationHealthSnapshot?.() : undefined;
   // Only a thin image REA imported itself has Ghidra's import at the declared
   // vmaddrs; universal slices and caller projects are not established here.
+  const machoProgram: MachoProgramInput =
+    projection.source === "existing-project"
+      ? {
+          kind: "other-program",
+          reason:
+            "The selected Ghidra project may rebase, patch or decrypt this image",
+        }
+      : target.format === "mach-o"
+        ? { kind: "rea-thin-image" }
+        : { kind: "rea-universal-container", engine: "Ghidra" };
   const machoMainEntryHint = async (
     failure: GhidraSessionError,
     request: Readonly<Record<string, JsonValue>>,
@@ -873,7 +884,7 @@ export const createGhidraProviderClient = (input: {
   }> => {
     if (
       target.format !== "mach-o" ||
-      projection.source === "existing-project" ||
+      machoProgram.kind !== "rea-thin-image" ||
       failure.kind !== "remote" ||
       failure.remoteCode !== "procedure_not_found" ||
       !isGhidraMainSelector(request.procedure) ||
@@ -928,13 +939,7 @@ export const createGhidraProviderClient = (input: {
           range,
           size,
           sliceOffset,
-          projection.source === "existing-project"
-            ? {
-                kind: "unknown",
-                reason:
-                  "The selected Ghidra project may rebase, patch or decrypt this image",
-              }
-            : { kind: "declared" },
+          machoProgram,
         ),
       signal,
     );

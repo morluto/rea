@@ -41,7 +41,7 @@ import {
 } from "../domain/analysisErrorCore.js";
 import {
   machoTargetSliceOffset,
-  type MachoProgramMapping,
+  type MachoProgramInput,
 } from "../domain/apple/machoEncryptionLimitations.js";
 import { err, ok, type Result } from "../domain/result.js";
 import type { OwnedFileHandle } from "../filesystem/OwnedFileHandle.js";
@@ -74,7 +74,11 @@ import {
   projectHopperAddressReferences,
 } from "./HopperCallerReconciliation.js";
 import { analysisClientFailureForOperation } from "../providers/AnalysisClientFailure.js";
-import { providerSourceCleanupError } from "../providers/sourceReadCleanupError.js";
+import {
+  providerSourceCleanupError,
+  sourceReadCleanupFailure,
+} from "../providers/sourceReadCleanupError.js";
+import { classifyProviderFailure } from "../providers/classifyProviderFailure.js";
 
 import { hopperCapabilities } from "./HopperProviderCapabilities.js";
 import { HOPPER_PROVIDER_IDENTITY } from "./HopperProviderMetadata.js";
@@ -403,19 +407,22 @@ export class HopperProvider implements AnalysisProviderCandidate {
       });
     };
     // Read once from the admitted source before the first Mach-O result;
-    // other targets have no slice encryption state to wait for. Hopper
-    // loads REA's private image of exactly this slice with loader arguments
-    // REA derived, so its program uses the slice's declared addresses.
+    // other targets have no slice encryption state to wait for. With
+    // derived loader arguments Hopper opens REA's thin image of the slice: a
+    // prepared image, or a private copy of a thin target. Without a prepared
+    // image a universal file reaches Hopper whole, through its FAT loader.
     let encryptionLimitations: readonly string[] | undefined =
       machoTargetSliceOffset(target) === undefined ? [] : undefined;
-    const encryptionMapping: MachoProgramMapping =
+    const machoProgram: MachoProgramInput =
       this.config.hopperLoaderArgs.length > 0
         ? {
-            kind: "unknown",
+            kind: "other-program",
             reason:
               "Hopper loaded this image with configured loader arguments, which may rebase it",
           }
-        : { kind: "declared" };
+        : preparedImage !== undefined || target.format === "mach-o"
+          ? { kind: "rea-thin-image" }
+          : { kind: "rea-universal-container", engine: "Hopper" };
     const projectExecution = (
       operation: AnalysisOperation,
       normalized: JsonValue,
@@ -490,7 +497,7 @@ export class HopperProvider implements AnalysisProviderCandidate {
             encryptionLimitations ??=
               await readMachoTargetEncryptionLimitations(
                 target,
-                encryptionMapping,
+                machoProgram,
                 sourceReads,
                 options?.signal,
               );
@@ -614,7 +621,29 @@ export class HopperProvider implements AnalysisProviderCandidate {
           });
         } catch (cause: unknown) {
           if (!(cause instanceof ArtifactReaderFailure)) throw cause;
-          if (cause.cleanup === undefined && cause.reason === "cancelled")
+          // A read that left its descriptor open reports its own outcome,
+          // such as the caller's cancellation, with that cleanup.
+          if (cause.cleanup !== undefined)
+            return err(
+              classifyProviderFailure(cause, {
+                providerId: HOPPER_PROVIDER_IDENTITY.id,
+                operation,
+                readCleanup: (read, primary) =>
+                  sourceReadCleanupFailure(
+                    HOPPER_PROVIDER_IDENTITY.id,
+                    read,
+                    primary,
+                    operation,
+                  ),
+                unclassified: () =>
+                  providerSourceCleanupError(
+                    HOPPER_PROVIDER_IDENTITY.id,
+                    cause,
+                    operation,
+                  ),
+              }),
+            );
+          if (cause.reason === "cancelled")
             return err(
               cancelledBy(
                 operation,

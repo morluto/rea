@@ -107,7 +107,11 @@ import {
 import { GhidraLaunchError, GhidraHeadlessLauncher } from "./GhidraLauncher.js";
 import { strippedMachoWithMain } from "./GhidraMachoEntryHint.fixture.js";
 import { ghidraMachoMainEntryCandidate } from "./GhidraMachoEntryHint.js";
-import { encryptedMacho } from "../domain/apple/machoEncryption.fixture.js";
+import {
+  ENCRYPTED_UNIVERSAL_SLICE_OFFSET,
+  encryptedMacho,
+  encryptedUniversalMacho,
+} from "../domain/apple/machoEncryption.fixture.js";
 import {
   AnalysisArtifactChangedError,
   AnalysisCancelledError,
@@ -2151,6 +2155,7 @@ const machoAddressLimitations = async (
     readonly session: GhidraSessionInfo;
     readonly environment: Readonly<Record<string, string>>;
   },
+  target: BinaryTarget = executableTarget("mach-o", "arm64"),
 ) => {
   const ghidra = provider(
     installationHost(),
@@ -2177,7 +2182,6 @@ const machoAddressLimitations = async (
   onTestFinished(async () => {
     await ghidra.closeOwnedResources();
   });
-  const target = executableTarget("mach-o", "arm64");
   const resolved = await ghidra.resolveAnalysisProfile(target);
   if (!resolved.ok) throw resolved.error;
   if (resolved.value.profile === null)
@@ -2227,6 +2231,33 @@ describe("Ghidra results on an encrypted Mach-O slice", () => {
     expect(notes).not.toContain("0x100004000");
     expect(notes).toContain(
       "whether its program memory still holds this ciphertext, and at which addresses, is unknown",
+    );
+  });
+
+  it("leaves addresses unknown when Ghidra selects the slice from a universal file", async () => {
+    const limitations = await machoAddressLimitations(
+      encryptedUniversalMacho(1),
+      undefined,
+      {
+        path: "/tmp/fixture",
+        sha256: "a".repeat(64),
+        kind: "executable",
+        format: "mach-o-universal",
+        architecture: "arm64",
+        availableArchitectures: ["arm64"],
+        universalSlice: {
+          offset: ENCRYPTED_UNIVERSAL_SLICE_OFFSET,
+          size: 0x8000,
+        },
+      },
+    );
+    const notes = limitations.join("\n");
+    expect(notes).toContain(
+      "Bytes 32768-49152 (input file offsets, end exclusive) of the slice at offset 16384 are ciphertext (cryptid 1);",
+    );
+    expect(notes).not.toContain("0x100004000");
+    expect(notes).toContain(
+      "Ghidra loaded the universal container and selected this slice itself; whether its program memory still holds this ciphertext, and at which addresses, is unknown.",
     );
   });
 

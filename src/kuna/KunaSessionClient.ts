@@ -356,12 +356,11 @@ export class KunaSessionClient implements AnalysisClient {
     );
     if (!installation.ok) return installation;
     try {
-      // Kuna analyzes a private copy of this thin image, and REA places its
-      // addresses with the image's declared section addresses.
+      // Kuna admits only thin images and analyzes a private copy of one.
       this.#encryptionLimitations ??=
         await readMachoTargetEncryptionLimitations(
           this.#target,
-          { kind: "declared" },
+          { kind: "rea-thin-image" },
           this.#resourceScope,
           options.signal,
         );
@@ -416,7 +415,11 @@ export class KunaSessionClient implements AnalysisClient {
         ),
       );
     } catch (cause: unknown) {
-      if (isAborted(options.signal)) {
+      // A cancelled read whose descriptor close failed keeps that cleanup.
+      if (
+        isAborted(options.signal) &&
+        !(cause instanceof ArtifactReaderFailure && cause.cleanup !== undefined)
+      ) {
         const cancellation = regularFileCancellation(cause);
         return err(
           cancelledBy(

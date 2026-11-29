@@ -36,6 +36,7 @@ import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
 import { WindowsPrivateRuntime } from "../windows/WindowsPrivateRuntime.js";
 import { idaConnectionDependencies } from "../../tests/support/idaConnectionDependencies.js";
 import { encryptedMacho } from "../domain/apple/machoEncryption.fixture.js";
+import { cancelReadWithFailingClose } from "../../tests/support/cancelReadWithFailingClose.js";
 import type { BinaryTarget } from "../domain/binaryTargetTypes.js";
 
 const roots: string[] = [];
@@ -2319,7 +2320,7 @@ describe("headless IDA open rejection", () => {
 });
 
 describe("IDA results on an encrypted Mach-O slice", () => {
-  const encryptionNotes = async (mode: "attached" | "headless") => {
+  const openEncrypted = async (mode: "attached" | "headless") => {
     const { root } = await createIdaTarget();
     roots.push(root);
     const image = encryptedMacho(1);
@@ -2346,6 +2347,11 @@ describe("IDA results on an encrypted Mach-O slice", () => {
       target,
       new RecordingIdaMcp(target, mode),
     );
+    return { client, path };
+  };
+
+  const encryptionNotes = async (mode: "attached" | "headless") => {
+    const { client } = await openEncrypted(mode);
     try {
       const result = await client.execute("health", {});
       if (!result.ok) throw result.error;
@@ -2371,5 +2377,26 @@ describe("IDA results on an encrypted Mach-O slice", () => {
     expect(notes).toContain(
       "The attached IDA database may rebase, patch or decrypt this image; whether its program memory still holds this ciphertext, and at which addresses, is unknown.",
     );
+  });
+
+  it("reports a cancelled encryption read with the descriptor cleanup it left, then releases it at close", async () => {
+    const { client, path } = await openEncrypted("attached");
+    const controller = new AbortController();
+    const reason = new Error("caller cancelled");
+    const fault = await cancelReadWithFailingClose(path, controller, reason);
+    const result = await client.execute(
+      "health",
+      {},
+      { signal: controller.signal },
+    );
+    if (result.ok) throw new Error("Expected cancellation");
+    expect(result.error.cleanupPrimary).toBeInstanceOf(AnalysisCancelledError);
+    expect(result.error.cleanupPrimary?.cause).toBe(reason);
+    expect(result.error.cleanupIncomplete).toBe(true);
+    expect(result.error.cleanupResources).toContain(path);
+    fault.release();
+    expect(await client.close()).toMatchObject({ ok: true });
+    expect(fault.state.closeAttempts).toBe(2);
+    expect(result.error.cleanupIncomplete).toBe(false);
   });
 });

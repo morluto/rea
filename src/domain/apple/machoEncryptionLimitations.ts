@@ -59,14 +59,25 @@ export const machoTargetSliceOffset = (
       : undefined;
 
 /**
- * How a provider's program addresses relate to the analyzed slice. Only a
- * program REA created from exactly this slice's bytes, without caller-chosen
- * load options, is at the slice's declared VM addresses. Any other program
- * may be rebased, patched or decrypted; `reason` names that program and why.
+ * What a provider's engine loaded for the analyzed slice. Only a thin image of
+ * exactly this slice that REA handed to the engine itself, without
+ * caller-chosen load options, is established at the slice's declared VM
+ * addresses: the thin target, or a thin copy REA extracted from a universal
+ * file. An engine that selected the slice from a universal container, and any
+ * program REA did not create, may use other addresses.
  */
-export type MachoProgramMapping =
-  | { readonly kind: "declared" }
-  | { readonly kind: "unknown"; readonly reason: string };
+export type MachoProgramInput =
+  | { readonly kind: "rea-thin-image" }
+  | { readonly kind: "rea-universal-container"; readonly engine: string }
+  | { readonly kind: "other-program"; readonly reason: string };
+
+/** Why a program's addresses are not the slice's declared VM addresses, or undefined when they are. */
+const unestablishedMapping = (program: MachoProgramInput): string | undefined =>
+  program.kind === "rea-thin-image"
+    ? undefined
+    : program.kind === "rea-universal-container"
+      ? `${program.engine} loaded the universal container and selected this slice itself`
+      : program.reason;
 
 /** The encryption state of the analyzed slice could not be established. */
 export const machoEncryptionUnknownLimitation = (reason: string): string =>
@@ -80,13 +91,13 @@ const MAPPING_RECORDS = 4096;
  * Limitations that the analyzed slice's LC_ENCRYPTION_INFO(_64) state places
  * on results derived from its bytes. `read` covers the whole input file the
  * target names, so offsets are input file offsets. VM addresses are named
- * only for a program at the slice's declared mapping.
+ * only for a program established at the slice's declared addresses.
  */
 export const machoTargetEncryptionLimitations = async (
   read: ReadAt,
   size: number,
   sliceOffset: number,
-  mapping: MachoProgramMapping,
+  program: MachoProgramInput,
 ): Promise<string[]> => {
   const facts = await readMachoEncryption(read, size, MAPPING_RECORDS);
   if (facts.status === "not-mach-o")
@@ -106,7 +117,8 @@ export const machoTargetEncryptionLimitations = async (
         `no slice starts at offset ${String(sliceOffset)}`,
       ),
     ];
-  if (mapping.kind === "declared")
+  const unestablished = unestablishedMapping(program);
+  if (unestablished === undefined)
     return machoSliceEncryptionLimitations(slice);
   const limitations = machoSliceEncryptionLimitations(slice, {
     vmAddresses: false,
@@ -114,7 +126,7 @@ export const machoTargetEncryptionLimitations = async (
   return slice.status === "encrypted"
     ? [
         ...limitations,
-        `${mapping.reason}; whether its program memory still holds this ciphertext, and at which addresses, is unknown.`,
+        `${unestablished}; whether its program memory still holds this ciphertext, and at which addresses, is unknown.`,
       ]
     : limitations;
 };

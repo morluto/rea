@@ -1,6 +1,6 @@
 import { AnalysisSettings } from "../application/AnalysisSettings.js";
 import { runtimeAnalysisConfig } from "../config/runtimeAnalysisSettings.js";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { createHash } from "node:crypto";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -12,13 +12,21 @@ import {
 } from "../domain/binaryTargetTypes.js";
 import { silentLogger } from "../logger.js";
 import { err, ok } from "../domain/result.js";
-import { AnalysisOutputError } from "../domain/analysisErrorCore.js";
+import {
+  AnalysisCancelledError,
+  AnalysisOutputError,
+} from "../domain/analysisErrorCore.js";
 import { hopperDeclinedArchitectureReason } from "./HopperAnalysisProfile.js";
 import { HopperClient } from "./HopperClient.js";
 import { HopperProvider } from "./HopperProvider.js";
 import { HOPPER_PROVIDER_IDENTITY } from "./HopperProviderMetadata.js";
 import { createAnalysisProfile } from "../domain/analysisProfile.js";
-import { encryptedMacho } from "../domain/apple/machoEncryption.fixture.js";
+import {
+  ENCRYPTED_UNIVERSAL_SLICE_OFFSET,
+  encryptedMacho,
+  encryptedUniversalMacho,
+} from "../domain/apple/machoEncryption.fixture.js";
+import { cancelReadWithFailingClose } from "../../tests/support/cancelReadWithFailingClose.js";
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
 import { rawLoadAtEntry } from "../domain/rawBinary.fixture.js";
 import { isSnapshotCacheable } from "../application/binary/AnalysisSnapshotCache.js";
@@ -522,11 +530,13 @@ it("preserves pre-abort with invalid startup seed", async () => {
 });
 
 describe("Hopper results on an encrypted Mach-O slice", () => {
-  const encryptionNotes = async (
+  const openEncrypted = async (
     image: Buffer,
     options: {
       readonly loaderArgs?: readonly string[];
       readonly replaceAfterAdmission?: boolean;
+      /** Open a universal file; with `prepared`, REA hands Hopper a thin slice. */
+      readonly universal?: { readonly prepared: boolean };
     } = {},
   ) => {
     const parsed = parseConfig({});
@@ -542,35 +552,66 @@ describe("Hopper results on an encrypted Mach-O slice", () => {
     const callTool = vi
       .spyOn(HopperClient.prototype, "callTool")
       .mockResolvedValue(ok([]));
+    onTestFinished(() => callTool.mockRestore());
+    const identity = { ...HOPPER_PROVIDER_IDENTITY, version: "fixture" };
+    const slice = { offset: ENCRYPTED_UNIVERSAL_SLICE_OFFSET, size: 0x8000 };
     const client = new HopperProvider(
       { ...parsed.value, hopperLoaderArgs: options.loaderArgs ?? [] },
       silentLogger,
       {},
       "linux",
     ).createClient(
-      {
-        path,
-        sha256,
-        kind: "executable",
-        format: "mach-o",
-        architecture: "arm64",
-        availableArchitectures: ["arm64"],
-      },
+      options.universal === undefined
+        ? {
+            path,
+            sha256,
+            kind: "executable",
+            format: "mach-o",
+            architecture: "arm64",
+            availableArchitectures: ["arm64"],
+          }
+        : {
+            path,
+            sha256,
+            kind: "executable",
+            format: "mach-o-universal",
+            architecture: "arm64",
+            availableArchitectures: ["arm64"],
+            universalSlice: slice,
+          },
       createAnalysisProfile(
-        { ...HOPPER_PROVIDER_IDENTITY, version: "fixture" },
-        { macho_container: "thin" },
+        identity,
+        options.universal === undefined
+          ? { macho_container: "thin" }
+          : options.universal.prepared
+            ? {
+                prepared_image: {
+                  method: "fat32_thin_slice",
+                  architecture_count: 1,
+                  container_table_sha256: "b".repeat(64),
+                  source_offset: slice.offset,
+                  byte_length: slice.size,
+                  cpu_type: 0x0100000c,
+                  cpu_subtype: 0,
+                },
+              }
+            : { macho_container: "fat32" },
       ),
     );
+    return { client, path };
+  };
+
+  const encryptionNotes = async (
+    image: Buffer,
+    options: Parameters<typeof openEncrypted>[1] = {},
+  ) => {
+    const { client } = await openEncrypted(image, options);
     try {
       const result = await client.execute("list_documents", {});
       if (!result.ok) throw result.error;
       return result.value.limitations.join("\n");
     } finally {
-      try {
-        expect(await client.close()).toMatchObject({ ok: true });
-      } finally {
-        callTool.mockRestore();
-      }
+      expect(await client.close()).toMatchObject({ ok: true });
     }
   };
 
@@ -605,5 +646,51 @@ describe("Hopper results on an encrypted Mach-O slice", () => {
   it("adds no encryption limitation for an unencrypted slice", async () => {
     const notes = await encryptionNotes(encryptedMacho(0));
     expect(notes).not.toMatch(/ciphertext|Encryption status/u);
+  });
+
+  it("states declared addresses for the thin slice REA prepared from a universal file", async () => {
+    const notes = await encryptionNotes(encryptedUniversalMacho(1), {
+      universal: { prepared: true },
+    });
+    expect(notes).toContain(
+      "Bytes 32768-49152 (input file offsets, end exclusive) of the slice at offset 16384 are ciphertext (cryptid 1), at VM addresses 0x100004000-0x100008000 (end exclusive)",
+    );
+  });
+
+  it("leaves addresses unknown when Hopper selects the slice from the universal container", async () => {
+    const notes = await encryptionNotes(encryptedUniversalMacho(1), {
+      universal: { prepared: false },
+    });
+    expect(notes).toContain(
+      "Bytes 32768-49152 (input file offsets, end exclusive) of the slice at offset 16384 are ciphertext (cryptid 1);",
+    );
+    expect(notes).not.toContain("0x100004000");
+    expect(notes).toContain(
+      "Hopper loaded the universal container and selected this slice itself; whether its program memory still holds this ciphertext, and at which addresses, is unknown.",
+    );
+  });
+
+  it("reports a cancelled encryption read with the descriptor cleanup it left, then releases it at close", async () => {
+    const { client, path } = await openEncrypted(encryptedMacho(1));
+    const controller = new AbortController();
+    const reason = new Error("caller cancelled");
+    const fault = await cancelReadWithFailingClose(path, controller, reason);
+    onTestFinished(() => {
+      vi.restoreAllMocks();
+    });
+    const result = await client.execute(
+      "list_documents",
+      {},
+      { signal: controller.signal },
+    );
+    if (result.ok) throw new Error("Expected cancellation");
+    expect(result.error.cleanupPrimary).toBeInstanceOf(AnalysisCancelledError);
+    expect(result.error.cleanupPrimary?.cause).toBe(reason);
+    expect(result.error.cleanupIncomplete).toBe(true);
+    expect(result.error.cleanupResources).toContain(path);
+    fault.release();
+    expect(await client.close()).toMatchObject({ ok: true });
+    expect(fault.state.closeAttempts).toBe(2);
+    expect(result.error.cleanupIncomplete).toBe(false);
   });
 });

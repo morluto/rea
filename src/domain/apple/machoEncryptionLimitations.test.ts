@@ -9,21 +9,21 @@ import { machoTargetEncryptionLimitations } from "./machoEncryptionLimitations.j
 const limitations = (
   image: Buffer,
   sliceOffset: number,
-  mapping: Parameters<typeof machoTargetEncryptionLimitations>[3],
+  program: Parameters<typeof machoTargetEncryptionLimitations>[3],
 ) =>
   machoTargetEncryptionLimitations(
     async (position, length) => image.subarray(position, position + length),
     image.byteLength,
     sliceOffset,
-    mapping,
+    program,
   );
 
 describe("encryption limitations of a selected universal slice", () => {
-  it("names container file offsets and the slice's declared VM addresses", async () => {
+  it("names container file offsets and declared VM addresses for REA's thin image of the slice", async () => {
     const notes = await limitations(
       encryptedUniversalMacho(1),
       ENCRYPTED_UNIVERSAL_SLICE_OFFSET,
-      { kind: "declared" },
+      { kind: "rea-thin-image" },
     );
     expect(notes).toEqual([
       expect.stringContaining(
@@ -32,11 +32,23 @@ describe("encryption limitations of a selected universal slice", () => {
     ]);
   });
 
-  it("leaves a program's addresses unknown when its mapping is not established", async () => {
+  it("leaves addresses unknown when the engine selected the slice from the container", async () => {
     const notes = await limitations(
       encryptedUniversalMacho(1),
       ENCRYPTED_UNIVERSAL_SLICE_OFFSET,
-      { kind: "unknown", reason: "The fixture program may be rebased" },
+      { kind: "rea-universal-container", engine: "Fixture" },
+    );
+    expect(notes.join("\n")).not.toContain("0x100004000");
+    expect(notes).toContain(
+      "Fixture loaded the universal container and selected this slice itself; whether its program memory still holds this ciphertext, and at which addresses, is unknown.",
+    );
+  });
+
+  it("leaves a program's addresses unknown when REA did not create it", async () => {
+    const notes = await limitations(
+      encryptedUniversalMacho(1),
+      ENCRYPTED_UNIVERSAL_SLICE_OFFSET,
+      { kind: "other-program", reason: "The fixture program may be rebased" },
     );
     expect(notes.join("\n")).not.toContain("0x100004000");
     expect(notes).toContain(
@@ -46,7 +58,7 @@ describe("encryption limitations of a selected universal slice", () => {
 
   it("keeps encryption unknown when no slice starts at the selected offset", async () => {
     const notes = await limitations(encryptedUniversalMacho(1), 0x1000, {
-      kind: "declared",
+      kind: "rea-thin-image",
     });
     expect(notes).toEqual([
       "Encryption status of the analyzed Mach-O slice is unknown: no slice starts at offset 4096. Results may be derived from ciphertext.",
