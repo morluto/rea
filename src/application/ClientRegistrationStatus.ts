@@ -6,6 +6,7 @@ import {
   hasProjectRegistrationContribution,
   inlineRegistrationOrigins,
   readEffectiveClientRegistrationConfiguration,
+  resolveClientProjectConfiguration,
   type ClientRegistrationScope,
   type EffectiveClientRegistrationConfiguration,
 } from "./ClientConfigurationFiles.js";
@@ -63,7 +64,6 @@ import { admitClientStdioConnection } from "./ClientRegistrationConnection.js";
 import type { ConfigurationError } from "../domain/configurationErrors.js";
 import { errorMessage } from "../kernel/errorMessage.js";
 import { isAbsentClientConfigPath, isEnoentError } from "./ClientConfigPath.js";
-import { gitWorktreeRootOrCwd } from "./McpRegistrationGit.js";
 
 interface ClientRegistrationStatusBase {
   readonly client: string;
@@ -206,20 +206,14 @@ export const readClientRegistrationInspections = async (
       });
       continue;
     }
-    const projectDirectory =
-      cwd === undefined || client.format !== "mastracode"
-        ? cwd
-        : await gitWorktreeRootOrCwd(
-            {
-              environment: options.environment ?? process.env,
-              platform: options.platform,
-            },
-            cwd,
-          );
+    const project = await resolveClientProjectConfiguration(client, cwd, {
+      environment: options.environment ?? process.env,
+      platform: options.platform,
+    });
     const presence = await clientEvidencePresent(client, {
       selected,
       ownership: options.evidence === "ownership",
-      projectDirectory,
+      projectDirectory: project?.projectDirectory,
       platform: options.platform,
     });
     if (!presence.ok) {
@@ -254,7 +248,7 @@ export const readClientRegistrationInspections = async (
         client,
         options.resources,
         options.platform,
-        projectDirectory === undefined ? undefined : { projectDirectory },
+        project,
       );
       if (!configuration.ok) {
         if (
