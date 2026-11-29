@@ -268,7 +268,9 @@ it("keeps workspace registration writes inside the selected directory", async ()
     expect(await register()).toMatchObject({
       ok: false,
       error: {
-        message: expect.stringContaining("aliases the user configuration"),
+        message: expect.stringContaining(
+          "outside the selected project directory",
+        ),
       },
     });
     expect(await readFile(client.configPath, "utf8")).toBe(original);

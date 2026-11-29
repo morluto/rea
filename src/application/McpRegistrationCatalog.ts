@@ -41,6 +41,7 @@ interface ClientDescriptor {
     context: McpRegistrationLocationContext,
   ) => Promise<McpRegistrationLocationResult>;
   readonly projectFormat?: ClientConfigurationFormat;
+  readonly verifyEffectiveProject: boolean;
   readonly registrationProfile: ClientRegistrationProfile;
   readonly setupName: SupportedClientName;
 }
@@ -99,6 +100,7 @@ const clientDescriptor = (id: McpRegistrationClientId): ClientDescriptor => {
   return {
     displayName: row.displayName,
     format: row.format,
+    verifyEffectiveProject: row.mcpAdd?.verifyEffectiveProject === true,
     aliases: row.mcpAdd?.aliases ?? [],
     ...(projectLocation === undefined ? {} : { projectLocation }),
     ...(row.mcpAdd?.projectFormat === undefined
@@ -119,7 +121,7 @@ const resolveMcpRegistrationClientId = (
     .find((id) => clientDescriptor(id).aliases.includes(lower));
 };
 
-export interface McpRegistrationClient {
+interface McpRegistrationClientBase {
   readonly registrationProfile: ClientRegistrationProfile;
   readonly id: McpRegistrationClientId;
   readonly displayName: string;
@@ -127,12 +129,6 @@ export interface McpRegistrationClient {
   /** Complete known file layers in native precedence; configPath alone grants write authority. */
   readonly configPaths?: readonly string[];
   readonly inlineConfiguration?: ClientInlineConfiguration;
-  readonly scope: "global" | "project";
-  /** OpenCode's native project read scope, independent of the selected write target. */
-  readonly projectConfiguration?: {
-    readonly directory: string;
-    readonly userClient: SetupClient;
-  };
   readonly format: ClientConfigurationFormat;
   readonly privateProfile?: SetupClient["privateProfile"];
   /**
@@ -141,6 +137,21 @@ export interface McpRegistrationClient {
    */
   readonly setupClient?: SetupClient;
 }
+
+export type McpRegistrationClient = McpRegistrationClientBase &
+  (
+    | { readonly scope: "global" }
+    | {
+        readonly scope: "project";
+        readonly projectRoot: string;
+        readonly readOnlyConfigPaths: readonly string[];
+        /** Native read scope for clients that verify the effective launcher. */
+        readonly projectConfiguration?: {
+          readonly directory: string;
+          readonly userClient: SetupClient;
+        };
+      }
+  );
 
 export interface McpRegistrationSelection {
   readonly agents: readonly string[];
@@ -194,8 +205,10 @@ const projectTarget = async (
     );
   const resolved = await descriptor.projectLocation(context);
   if (!resolved.ok) return resolved;
-  const hasProjectConfiguration = id === "opencode" || id === "antigravity";
-  const [userClient] = hasProjectConfiguration
+  const needsUserClient =
+    resolved.value.readOnlyConfigPaths === undefined ||
+    descriptor.verifyEffectiveProject;
+  const [userClient] = needsUserClient
     ? supportedClients(
         context.home,
         context.platform,
@@ -204,19 +217,29 @@ const projectTarget = async (
         descriptor.setupName,
       )
     : [];
-  if (hasProjectConfiguration && userClient === undefined)
+  if (needsUserClient && userClient === undefined)
     return err(
       new ConfigurationError(
         `${descriptor.displayName}'s user configuration could not be located for project registration.`,
       ),
     );
+  if (userClient?.configPathError !== undefined)
+    return err(new ConfigurationError(userClient.configPathError));
+  const readOnlyConfigPaths =
+    resolved.value.readOnlyConfigPaths ??
+    (userClient === undefined
+      ? []
+      : (userClient.configPaths ?? [userClient.configPath]).map((path) =>
+          selectedPath(path, context),
+        ));
   return ok({
     id,
     displayName: descriptor.displayName,
     registrationProfile: mcpClientRegistrationProfile(id),
     ...resolved.value,
     scope: "project",
-    ...(userClient === undefined
+    readOnlyConfigPaths,
+    ...(userClient === undefined || !descriptor.verifyEffectiveProject
       ? {}
       : { projectConfiguration: { directory: context.cwd, userClient } }),
     format: descriptor.projectFormat ?? descriptor.format,

@@ -1143,12 +1143,6 @@ const resolveProjectUninstallClients = async (
 ): Promise<readonly UninstallClient[]> => {
   const selected: UninstallClient[] = [];
   for (const userClient of supported) {
-    if (
-      userClient.name !== "pi" &&
-      userClient.name !== "opencode" &&
-      userClient.name !== "antigravity"
-    )
-      continue;
     const reportIssue = (path: string, detail: string) => {
       const client = { ...userClient, configPath: path };
       selected.push(client);

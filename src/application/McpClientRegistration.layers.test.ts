@@ -39,7 +39,7 @@ const clientFor = (
   configPath: string,
   configPaths: readonly string[],
   format: "kilo" | "opencode" = "kilo",
-): McpRegistrationClient => ({
+): Extract<McpRegistrationClient, { scope: "project" }> => ({
   id: format === "kilo" ? "kilo-code" : "opencode",
   registrationProfile: mcpClientRegistrationProfile(
     format === "kilo" ? "kilo-code" : "opencode",
@@ -49,6 +49,8 @@ const clientFor = (
   configPaths,
   format,
   scope: "project",
+  projectRoot: dirname(configPath),
+  readOnlyConfigPaths: [],
 });
 const effective = (
   texts: readonly string[],
@@ -238,7 +240,11 @@ it("refuses a conflicting KILO_CONFIG_CONTENT launcher without mutating the inli
   } as const;
   const beforeInline = structuredClone(inline);
   const result = await registerMcpClientOnHost(
-    { ...clientFor(target, [target]), inlineConfiguration: inline },
+    {
+      ...clientFor(target, [target]),
+      projectRoot: root,
+      inlineConfiguration: inline,
+    },
     launcher,
     undefined,
     resources,
