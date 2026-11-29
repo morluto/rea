@@ -125,4 +125,8 @@ it("records explicitly selected specification paths in setup registrations", () 
       UNRELATED: "dropped",
     }),
   ).toEqual({ KUNA_SPECS: "/opt/kuna/specs", SLEIGHHOME: "/opt/sleigh" });
+  // An explicitly empty selection is saved as written, not as the working directory.
+  expect(
+    explicitSetupRegistrationEnvironment({ KUNA_SPECS: "", SLEIGHHOME: "" }),
+  ).toEqual({ KUNA_SPECS: "", SLEIGHHOME: "" });
 });

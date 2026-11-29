@@ -682,10 +682,18 @@ export const identifyKunaExternalSpecs = async (
       ? controller.signal
       : AbortSignal.any([options.signal, controller.signal]);
   try {
-    return await readKunaExternalSpecs(specs, { ...options, signal });
+    const records = await readKunaExternalSpecs(specs, { ...options, signal });
+    // The last read or close may finish after the deadline; that is not a
+    // result inside the configured budget.
+    assertRegularFileActive(signal);
+    if (options.budget.expired()) throw specTreeTimeout(options);
+    return records;
   } catch (cause: unknown) {
     if (options.signal?.aborted === true) throw cause;
     if (!(controller.signal.aborted || options.budget.expired())) throw cause;
+    // Only a read the deadline stopped is a timeout. An earlier physical
+    // failure keeps its own cause beside any cleanup it left.
+    if (!specScanCancelled(cause)) throw cause;
     // A descriptor whose close failed while the deadline stopped the read
     // stays with the timeout, bound to its retained lease.
     if (cause instanceof RegularFileCleanupFailure) {
@@ -697,8 +705,7 @@ export const identifyKunaExternalSpecs = async (
         new AnalysisCleanupLeaseGroup(timeout, [cause.retainedClose]);
       throw timeout;
     }
-    if (specScanCancelled(cause)) throw specTreeTimeout(options);
-    throw cause;
+    throw specTreeTimeout(options);
   } finally {
     clearTimeout(timer);
   }

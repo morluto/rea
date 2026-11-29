@@ -76,14 +76,15 @@ export const absoluteCallerPath = (
 
 /**
  * Absolute form of a caller-selected path, for a value saved into another
- * process. An already absolute path is unchanged. A relative path that cannot
- * be resolved stays as the caller wrote it.
+ * process. An empty or already absolute path is unchanged. A relative path
+ * that cannot be resolved stays as the caller wrote it.
  */
 export const absoluteCallerSelection = (
   path: string,
   platform: NodeJS.Platform = HOST_PLATFORM.platform,
 ): string => {
-  if (isQualifiedCallerPath(path, platform)) return path;
+  // An empty selection stays empty; it never selects the working directory.
+  if (path === "" || isQualifiedCallerPath(path, platform)) return path;
   try {
     const resolved = absoluteCallerPath(path, { platform });
     return isQualifiedCallerPath(resolved, platform) ? resolved : path;
