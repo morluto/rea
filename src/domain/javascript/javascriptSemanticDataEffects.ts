@@ -19,6 +19,7 @@ import {
   semanticStaticPropertyName,
   staticObjectProperty,
   unwrapJavaScriptExpression,
+  isObjectPrototypeSetter,
 } from "./javascriptAstValues.js";
 import {
   recordSemanticValueLimit,
@@ -789,6 +790,10 @@ const optionGetterPrecedesMember = (
         if (t.isSpreadElement(entry)) return true;
         const name = semanticStaticPropertyKey(entry.key, entry.computed);
         if (name === null) return true;
+        // A `__proto__` entry in the spread source creates no own enumerable key, so it
+        // contributes no member and must not record an accessor that would erase the
+        // outer getter's fact. The outer loop applies the same owning predicate.
+        if (isObjectPrototypeSetter(entry, name)) continue;
         if (!firstIndex.has(name)) firstIndex.set(name, position);
         lastDescriptor.set(name, { node: entry });
         recordAccessor(entry, name);

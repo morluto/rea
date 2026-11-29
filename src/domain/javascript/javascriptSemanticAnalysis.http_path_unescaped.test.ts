@@ -226,3 +226,16 @@ it("keeps the request when a computed key could hold the getter's position", () 
   );
   expect(request).toBeDefined();
 });
+
+/**
+ * A `__proto__` entry in a spread source creates no own enumerable key, so the spread
+ * contributes no member for it and an outer getter stays in place. Measured on Node
+ * 24.22.1, `http.request({ get __proto__() { this.path = "/ok"; }, path: "/a b", ...{ __proto__: null } })`
+ * invokes that getter while copying options and constructs a request with `/ok`.
+ */
+it("keeps the outer getter when a spread carries a prototype setter", () => {
+  const [request] = requestsFor(
+    `http.request({ get __proto__() { this.path = "/ok"; }, path: "/a b", ...{ __proto__: null } })`,
+  );
+  expect(request).toBeDefined();
+});
