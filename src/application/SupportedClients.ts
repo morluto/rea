@@ -87,8 +87,9 @@ export interface SetupClient {
     readonly trustOverride?: boolean;
     readonly platform: NodeJS.Platform;
   };
-  /** Inputs deciding whether Junie loads its default user MCP location. */
+  /** Claude Code machine-level MCP settings, read only. */
   readonly claudeCodeManaged?: ClaudeCodeManagedPaths;
+  /** Inputs deciding whether Junie loads its default user MCP location. */
   readonly junieSettings?: JunieLocationSettings;
   /** Unresolved path evidence only; consumers must not perform I/O on it. */
   readonly configPathError?: string;

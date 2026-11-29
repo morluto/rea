@@ -1,7 +1,10 @@
-import { access, mkdir, readFile, writeFile } from "node:fs/promises";
+import { access, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, it } from "vitest";
 
+import { ArtifactResourceScope } from "../../../src/resources/ArtifactResourceScope.js";
+import { resolveMcpRegistrationClients } from "../../../src/application/McpRegistrationCatalog.js";
+import { registerMcpClientOnHost } from "../../fixtures/mcpRegistration.js";
 import { PRODUCT_IDENTITY } from "../../../src/identity.js";
 import { CURRENT_ENTRYPOINT_PATH } from "../../../src/process/CurrentEntrypointPath.js";
 import { readClientRegistrationStatuses } from "../../../src/application/ClientRegistrationStatus.js";
@@ -45,7 +48,7 @@ const fixture = async () => {
         scope: "user",
       })
     ).find(({ client }) => client === "claude_code");
-  return { client, command, json, report, system };
+  return { client, command, home, json, report, system, systemPaths };
 };
 
 it("reports the exclusive Claude MCP file and refuses writes to a shadowed registration", async () => {
@@ -94,4 +97,45 @@ it("applies local Claude denies to the full launcher and reports a provided serv
     },
   });
   expect(await report()).toMatchObject({ state: "manual", config_path: path });
+});
+
+it("refuses project mcp add while the managed file is authoritative", async () => {
+  const { command, home, system, systemPaths } = await fixture();
+  const managed = join(system, "managed-mcp.json");
+  const project = join(home, ".mcp.json");
+  const resources = new ArtifactResourceScope();
+  const targets = await resolveMcpRegistrationClients(
+    {
+      agents: ["claude-code"],
+      global: false,
+      cwd: home,
+      home,
+      platform: process.platform,
+      environment: {},
+      systemPaths,
+    },
+    resources,
+  );
+  if (!targets.ok) throw targets.error;
+  const target = targets.value[0];
+  if (target === undefined)
+    throw new Error("missing Claude Code project target");
+  const register = () =>
+    registerMcpClientOnHost(
+      target,
+      { command: process.execPath, args: command.slice(1) },
+      undefined,
+      resources,
+    );
+  await writeFile(managed, "{}");
+  expect(await register()).toMatchObject({
+    ok: false,
+    error: { message: expect.stringContaining(managed) },
+  });
+  await expect(access(project)).rejects.toMatchObject({ code: "ENOENT" });
+  await rm(managed);
+  expect(await register()).toMatchObject({
+    ok: true,
+    value: { status: "configured" },
+  });
 });
