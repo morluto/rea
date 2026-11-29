@@ -3,6 +3,7 @@ import { z } from "zod";
 
 import type { OptionalProviderReadiness } from "../domain/OptionalProviderReadiness.js";
 import { safeParseJson } from "../domain/safeJson.js";
+import { errorMessage } from "../kernel/errorMessage.js";
 import {
   execFileOutput,
   execFileOutputFailure,
@@ -142,7 +143,7 @@ export const fridaBindingReadiness = async (
           }),
     };
   } catch (cause: unknown) {
-    const message = cause instanceof Error ? cause.message : String(cause);
+    const message = errorMessage(cause);
     const capture = execFileOutputFailure(cause);
     if (capture === undefined) return unknown(message);
     const { stdout, stderr, ...metadata } = capture;
