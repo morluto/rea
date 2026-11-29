@@ -117,6 +117,7 @@ export type ClientRegistrationStatus = ClientRegistrationStatusBase &
 interface ClientRegistrationReadOptions {
   readonly platform: NodeJS.Platform;
   readonly environment?: NodeJS.ProcessEnv;
+  readonly signal?: AbortSignal;
   readonly systemPaths?: ClientSystemPaths;
   readonly resources?: ArtifactResourceScope;
   readonly selectedClientIds?: readonly string[];
@@ -209,6 +210,7 @@ export const readClientRegistrationInspections = async (
     const project = await resolveClientProjectConfiguration(client, cwd, {
       environment: options.environment ?? process.env,
       platform: options.platform,
+      ...(options.signal === undefined ? {} : { signal: options.signal }),
     });
     const presence = await clientEvidencePresent(client, {
       selected,
