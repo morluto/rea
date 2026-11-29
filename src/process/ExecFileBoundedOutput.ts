@@ -150,7 +150,7 @@ const sameLinuxProcess = (member: TrackedProcess): boolean =>
   readLinuxProcess(member.pid)?.startTime === member.startTime;
 
 /**
- * The recorded leader is still that process, or its pid is gone.
+ * The recorded leader is still that process, or its pid is still gone.
  * A pid that now belongs to a different process is a new group and is not ours.
  */
 const originalLinuxGroup = (leader: TrackedProcess | undefined): boolean => {
@@ -261,10 +261,36 @@ const linuxGroupMembers = (
 };
 
 /**
+ * Members of the original group. The leader is read again after the scan.
+ * A pid that was reused while `/proc` was being read is a new session, and
+ * the members found on that pass are left alone.
+ */
+const linuxGroupOfOriginalLeader = (
+  leader: TrackedProcess | undefined,
+  leaderPid: number,
+  seen: ReadonlySet<number>,
+): {
+  readonly members: readonly TrackedProcess[];
+  readonly capped: boolean;
+  readonly lineageUnknown: boolean;
+} => {
+  const empty = {
+    members: [],
+    capped: false,
+    lineageUnknown: false,
+  } as const;
+  if (!originalLinuxGroup(leader)) return empty;
+  const group = linuxGroupMembers(leaderPid, seen);
+  if (!originalLinuxGroup(leader)) return empty;
+  return group;
+};
+
+/**
  * Stop the original tree, descendants born during the grace period, and
- * processes that remain in the leader's group. The group signal is sent
- * only while the leader's start time still matches. Every other signal
- * checks the start time again so a reused pid is left alone.
+ * processes that remain in the leader's group. The group is kept only when
+ * the leader pid is still that process, or is still gone, after the scan.
+ * Every signal checks the captured start time again so a reused pid is left
+ * alone.
  */
 const stopLinuxTree = (
   leaderPid: number,
@@ -279,9 +305,7 @@ const stopLinuxTree = (
   } => {
     const descendants = livingDescendants(current);
     const seen = new Set(descendants.members.map((member) => member.pid));
-    const group = originalLinuxGroup(leader)
-      ? linuxGroupMembers(leaderPid, seen)
-      : { members: [], capped: false, lineageUnknown: false };
+    const group = linuxGroupOfOriginalLeader(leader, leaderPid, seen);
     return {
       members: [...descendants.members, ...group.members],
       incomplete:
@@ -323,9 +347,8 @@ const survivorsRemain = (leaderPid: number, tracked: TrackedTree): boolean => {
   )
     return true;
   const leader = tracked.members.find((member) => member.pid === leaderPid);
-  if (!originalLinuxGroup(leader)) return false;
   const seen = new Set(descendants.members.map((member) => member.pid));
-  const group = linuxGroupMembers(leaderPid, seen);
+  const group = linuxGroupOfOriginalLeader(leader, leaderPid, seen);
   return (
     group.lineageUnknown ||
     group.capped ||
