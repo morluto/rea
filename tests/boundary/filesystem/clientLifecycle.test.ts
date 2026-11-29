@@ -1109,7 +1109,7 @@ describe("Grok Build scalar and nested values", () => {
     });
   });
 
-  it("removes a nested array inside a Grok REA table", async () => {
+  it("removes Grok nested settings on uninstall and retains them on refresh", async () => {
     const home = await createTestTempDirectory("rea-grok-nested-array-");
     const configPath = join(home, ".grok/config.toml");
     await mkdir(dirname(configPath), { recursive: true });
@@ -1131,7 +1131,6 @@ describe("Grok Build scalar and nested values", () => {
     );
     const removed = await readFile(configPath, "utf8");
     expect(removed).toContain("[privacy]");
-    expect(removed).not.toContain("[1, 2]");
     expect(parseToml(removed)).toMatchObject({ privacy: { share: false } });
     expect(parseToml(removed)).not.toHaveProperty("mcp_servers.rea");
 
@@ -1150,11 +1149,15 @@ describe("Grok Build scalar and nested values", () => {
     ).toMatchObject({ status: "configured" });
     const configured = await readFile(configPath, "utf8");
     expect(configured).toContain("[privacy]");
-    expect(configured).not.toContain("[1, 2]");
     expect(parseToml(configured)).toMatchObject({
       privacy: { share: false },
       mcp_servers: {
-        rea: { command: "rea", args: ["mcp"], startup_timeout_sec: 30 },
+        rea: {
+          command: "rea",
+          args: ["mcp"],
+          extra: [[1, 2]],
+          startup_timeout_sec: 30,
+        },
       },
     });
   });
