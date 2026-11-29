@@ -126,7 +126,7 @@ export interface UninstallResult {
 /** Applicability established once from product-specific discovery evidence. */
 export interface UninstallClient extends SetupClient {
   readonly applicability?: "unverified";
-  /** Clients that load this same registration table as a fallback report the
+  /** Clients that load this same registration table report the
    * owner's outcome without inspecting or editing the file again. */
   readonly sharedWith?: readonly string[];
 }
@@ -400,6 +400,8 @@ interface ClientConfigClaim {
   readonly configPath: string;
   /** The path is another product's storage this client falls back to. */
   readonly fallback: boolean;
+  /** An alias uses the owner's native table at this path. */
+  readonly registrationOwner?: string;
 }
 
 /** One physical file, the client whose configuration it is, and the other
@@ -411,10 +413,9 @@ interface SharedConfigPath {
 
 /**
  * Resolve each physical configuration file to the clients that edit it. A
- * client's own configuration owns its registration row; a fallback view only
- * reports the owner's decision instead of racing it to "absent". Two clients
- * that each declare the same path as their own configuration keep their own
- * row, because they write different tables.
+ * client's own configuration owns its registration row. An alias or fallback
+ * view reports the owner's outcome. Separate owners in the same file can
+ * still write different tables.
  */
 const sharedConfigPaths = (
   clients: readonly SetupClient[],
@@ -426,6 +427,10 @@ const sharedConfigPaths = (
         client,
         configPath,
         fallback: false,
+        ...(configPath === client.configPath &&
+        client.registrationOwner !== undefined
+          ? { registrationOwner: client.registrationOwner }
+          : {}),
       })),
       ...(client.zcodeFallbackPath === undefined
         ? []
@@ -443,7 +448,9 @@ const sharedConfigPaths = (
       ]);
   return [...claimsByPath.values()].flatMap((claims): SharedConfigPath[] => {
     const fallbacks = claims.filter((claim) => claim.fallback);
-    const owners = claims.filter((claim) => !claim.fallback);
+    const owners = claims.filter(
+      (claim) => !claim.fallback && claim.registrationOwner === undefined,
+    );
     // A fallback view can only report one client's row. OpenCode can be pointed
     // at FreeBuff's file through `OPENCODE_CONFIG`, and both then own the path
     // while writing different tables, so each keeps its own decision.
@@ -461,7 +468,10 @@ const sharedConfigPaths = (
             clientConfigurationServersKey("zcode_fallback")
             ? fallbacks
             : [];
-        return { owner, readers };
+        const aliases = claims.filter(
+          (claim) => claim.registrationOwner === owner.client.name,
+        );
+        return { owner, readers: [...aliases, ...readers] };
       });
     const [only] = fallbacks;
     if (only === undefined)
