@@ -95,7 +95,9 @@ await withVerifierCleanup(async () => {
       stdin: "pipe",
     });
     const environment = {
+      HOME: account,
       USERPROFILE: account,
+      PATH: process.env.PATH ?? "",
       OPENCODE_CONFIG_DIR: profile,
       XDG_CONFIG_HOME: join(lab, "config"),
       XDG_CACHE_HOME: join(lab, "cache"),
