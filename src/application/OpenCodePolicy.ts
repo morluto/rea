@@ -3,6 +3,7 @@ import { ok, type Result } from "../domain/result.js";
 import { isRecord } from "../kernel/isRecord.js";
 import type { ArtifactResourceScope } from "../resources/index.js";
 import {
+  currentUpperLayers,
   readConfigurationFile,
   type ClientConfigurationFileError,
 } from "./ClientConfigurationFiles.js";
@@ -69,7 +70,9 @@ export const readOpenCodePolicyBlock = async (
     if (read.value !== undefined)
       statements.push(...mcpStatements(read.value.document, path));
   }
-  for (const { document, readOnlyPath } of client.inlineConfiguration
+  const current = await currentUpperLayers(client);
+  if (!current.ok) return current;
+  for (const { document, readOnlyPath } of current.value.inlineConfiguration
     ?.documents ?? [])
     if (readOnlyPath !== undefined)
       statements.push(...mcpStatements(document, readOnlyPath));

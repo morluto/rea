@@ -76,6 +76,10 @@ export interface SetupClient {
   readonly openCodeUserOverridePaths?: readonly string[];
   /** Read-only configuration the client merges over every file layer. */
   readonly inlineConfiguration?: ClientInlineConfiguration;
+  /** Reads file-backed upper layers again, since they can change after selection. */
+  readonly readUpperLayers?: () => Promise<
+    Result<ClientInlineConfiguration | undefined, ClientPathFailure>
+  >;
   /** The selected Pi profile's persisted project-trust inputs. */
   readonly piSettings?: PiProjectSettings;
   /** Read-only Gemini scopes and trust inputs; never setup write targets. */
@@ -192,6 +196,10 @@ export interface ClientLayeredLocation {
   /** Every file layer in load order, including `configPath`. */
   readonly configPaths: readonly string[];
   readonly inlineConfiguration?: ClientInlineConfiguration;
+  /** Reads file-backed upper layers again, since they can change after selection. */
+  readonly readUpperLayers?: () => Promise<
+    Result<ClientInlineConfiguration | undefined, ClientPathFailure>
+  >;
 }
 
 /** One resolved configuration location and its detection evidence. */

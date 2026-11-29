@@ -447,3 +447,41 @@ it("keeps the project launcher when the system entry sets only environment", asy
   expect(reported?.remediation).toContain(projectFile);
   expect(await status()).toBeDefined();
 });
+
+it.each([
+  ["global", true, registration(["/system/node", "server.js"])],
+  ["project", false, registration(["/system/node", "server.js"])],
+  ["global", true, JSON.stringify({ policies: [deny("rea")] })],
+  ["project", false, JSON.stringify({ policies: [deny("rea")] })],
+])(
+  "rereads a system file created after %s selection (global %s): %s",
+  async (_, global, late) => {
+    const { home, directory, systemPaths } = await layers({});
+    const project = join(home, "project");
+    await mkdir(join(project, ".git"), { recursive: true });
+    const resources = new ArtifactResourceScope();
+    const selected = await resolveMcpRegistrationClients(
+      {
+        agents: ["opencode"],
+        global,
+        cwd: project,
+        home,
+        platform,
+        environment: {},
+        systemPaths,
+      },
+      resources,
+    );
+    if (!selected.ok) throw selected.error;
+    await writeFile(join(directory, "opencode.json"), late);
+    const [outcome] = await registerMcpClientsOnHost(
+      selected.value,
+      { command: command[0] ?? "", args: command.slice(1) },
+      undefined,
+      resources,
+    );
+    if (outcome?.status !== "completed")
+      throw new Error("OpenCode did not run");
+    expect(outcome.result.ok).toBe(false);
+  },
+);

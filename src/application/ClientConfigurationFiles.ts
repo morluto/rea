@@ -104,6 +104,7 @@ type ClientConfigurationLocation = Pick<
   | "configPathError"
   | "readOnlyLowerLayers"
   | "inlineConfiguration"
+  | "readUpperLayers"
 > & { readonly format?: ClientConfigurationFormat };
 
 interface ClientConfigurationReadOptions {
@@ -261,6 +262,30 @@ export const inlineSources = ({
     inlineOrigin: inlineConfiguration.origin,
   })) ?? [];
 
+/** The client with its file-backed upper layers as they are now. */
+export const currentUpperLayers = async <
+  Client extends Pick<
+    SetupClient,
+    "configPath" | "inlineConfiguration" | "readUpperLayers"
+  >,
+>(
+  client: Client,
+): Promise<Result<Client, ClientConfigurationFileError>> => {
+  if (client.readUpperLayers === undefined) return ok(client);
+  const read = await client.readUpperLayers();
+  if (!read.ok)
+    return err({
+      kind: "unreadable",
+      path: read.error.path,
+      detail: read.error.message,
+    });
+  const { inlineConfiguration: _selected, ...rest } = client;
+  return ok({
+    ...(rest as Client),
+    ...(read.value === undefined ? {} : { inlineConfiguration: read.value }),
+  });
+};
+
 const readUserConfigurationSources = async (
   client: ClientConfigurationLocation,
   resources: ArtifactResourceScope | undefined,
@@ -299,7 +324,9 @@ const readUserConfigurationSources = async (
     documents.push({ ...document.value, sourcePath: path });
   }
   // The inline layer is read-only and can replace lower file values.
-  documents.push(...inlineSources(client));
+  const upper = await currentUpperLayers(client);
+  if (!upper.ok) return upper;
+  documents.push(...inlineSources(upper.value));
   return ok(documents);
 };
 
@@ -427,20 +454,26 @@ export const inlineRegistrationOrigins = (
 };
 
 const overridingFileFact = (
-  client: Pick<SetupClient, "inlineConfiguration">,
+  sources: readonly ClientConfigurationSource[],
 ): Pick<
   EffectiveClientRegistrationConfiguration,
   "overridingConfigPath" | "overridingSuppliesLauncher"
 > => {
-  const path = client.inlineConfiguration?.path;
-  if (path === undefined || inlineRegistrationOrigins(client).length === 0)
-    return {};
-  const suppliesLauncher = serverDeclarations(inlineSources(client)).some(
-    declaresLauncher,
+  const upper = sources.filter(
+    ({ inlineOrigin }) => inlineOrigin !== undefined,
   );
+  const declarations = serverDeclarations(upper);
+  const declaring = declarations.at(-1)?.source;
+  const path =
+    declaring !== undefined && "readOnlyPath" in declaring
+      ? declaring.readOnlyPath
+      : undefined;
+  if (typeof path !== "string") return {};
   return {
     overridingConfigPath: path,
-    ...(suppliesLauncher ? { overridingSuppliesLauncher: true as const } : {}),
+    ...(declarations.some(declaresLauncher)
+      ? { overridingSuppliesLauncher: true as const }
+      : {}),
   };
 };
 
@@ -884,7 +917,7 @@ export const readEffectiveClientRegistrationConfiguration = async (
   }
 
   const projectFacts = {
-    ...overridingFileFact(client),
+    ...overridingFileFact(sources),
     declarations: active,
     projectInspection: "evaluated" as const,
     ...(project.mode === "ownership"
@@ -1008,7 +1041,7 @@ const readEffectiveUserConfiguration = async (
     platform,
   );
   const native = {
-    ...overridingFileFact(client),
+    ...overridingFileFact(nativeSources.value),
     document: nativeDocument,
     configPath: client.configPath,
     declarations: activeDeclarations(
