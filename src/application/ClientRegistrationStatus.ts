@@ -17,6 +17,7 @@ import {
   contributingRegistrationSource,
   hasProjectRegistrationContribution,
   inlineRegistrationOrigins,
+  readConfigurationFile,
   readEffectiveClientRegistrationConfiguration,
   resolveClientProjectConfiguration,
   type ClientRegistrationScope,
@@ -67,6 +68,7 @@ import type { ArtifactResourceScope } from "../resources/index.js";
 
 import {
   clientRegistrationActivation,
+  clientRegistrationOwnership,
   hasPositiveCodexStartupTimeout,
   parseClientRegistrationPolicy,
   parseClientRegistrationLauncher,
@@ -92,6 +94,8 @@ interface ClientRegistrationStatusBase {
   readonly package_reference?: string;
   /** Non-blocking timeout guidance; caller-selected values remain aligned. */
   readonly advisory?: string;
+  /** Migration guidance for a former REA write target outside the live registration. */
+  readonly migration_advisory?: string;
   /** Provider settings this process selected that the registration's file does not carry. */
   readonly provider_settings?: RecordedProviderSettings;
   /**
@@ -203,13 +207,23 @@ export const readClientRegistrationInspections = async (
     options.environment,
     options.systemPaths,
   )) {
+    // Maintenance refreshes the shared user registration through its owner.
+    if (
+      options.evidence === "ownership" &&
+      client.registrationOwner !== undefined
+    )
+      continue;
+    let migrationAdvisory: string | undefined;
     const record = (
       status: ClientRegistrationStatus,
       activation: ClientRegistrationInspection["activation"] = "unknown",
       readOnlyRegistration = false,
     ): void => {
       inspections.push({
-        status,
+        status:
+          migrationAdvisory === undefined
+            ? status
+            : { ...status, migration_advisory: migrationAdvisory },
         activation,
         client,
         ...(readOnlyRegistration ? { readOnlyRegistration: true } : {}),
@@ -269,6 +283,13 @@ export const readClientRegistrationInspections = async (
     let selectedConfigPath = client.configPath;
     let selectedScope: ClientRegistrationScope | undefined;
     try {
+      if (client.retiredConfigPaths !== undefined)
+        migrationAdvisory = await retiredRegistrationAdvisory(
+          client.retiredConfigPaths,
+          client,
+          currentCommandPath,
+          options.resources,
+        );
       const managed = await readClaudeCodeMcpPolicy(
         client.claudeCodeManaged,
         options.resources,
@@ -734,6 +755,38 @@ export const readClientRegistrationInspections = async (
   return inspections.sort((left, right) =>
     compareUnicodeCodePoints(left.status.client, right.status.client),
   );
+};
+
+/** Former write targets can still serve older clients or explicit editor discovery. */
+const retiredRegistrationAdvisory = async (
+  paths: readonly string[],
+  client: SetupClient,
+  currentCommandPath: string | undefined,
+  resources: ArtifactResourceScope | undefined,
+): Promise<string | undefined> => {
+  const messages: string[] = [];
+  for (const path of paths) {
+    const source = await readConfigurationFile(path, client.format, resources);
+    if (!source.ok) {
+      if (resources === undefined && source.error.cleanupFailure !== undefined)
+        throw source.error.cleanupFailure;
+      messages.push(
+        `${source.error.detail} Review that former setup file for an older REA launcher.`,
+      );
+      continue;
+    }
+    if (source.value === undefined) continue;
+    const name = PRODUCT_IDENTITY.mcpServerKey;
+    const row = effectiveClientServer(source.value, name);
+    if (
+      clientRegistrationOwnership(row, client, currentCommandPath) !== "owned"
+    )
+      continue;
+    messages.push(
+      `An earlier REA registration remains in ${path}. Run rea setup --client ${client.name} to register at ${client.configPath}. If you still use the earlier file, update its ${name} launcher separately. Otherwise, remove that row from ${path} after verifying the new registration.`,
+    );
+  }
+  return messages.length === 0 ? undefined : messages.join(" ");
 };
 
 /** A disable that setup preserves is a manual conflict: its remediation
