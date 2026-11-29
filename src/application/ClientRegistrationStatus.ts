@@ -1,4 +1,8 @@
 import {
+  claudeCodeMcpBlock,
+  readClaudeCodeMcpPolicy,
+} from "./ClaudeCodeMcpPolicy.js";
+import {
   qwenMcpRegistrationBlock,
   qwenMcpWorkspacePath,
   readQwenMcpSettings,
@@ -6,6 +10,7 @@ import {
 import {
   clientProjectConfigurationEvidencePaths,
   clientProjectConfigurationPaths,
+  type ProjectRootLookupFailure,
 } from "./SupportedClientLocations.js";
 import { RegularFileCleanupFailure } from "../filesystem/OwnedRegularFile.js";
 import { readClientPolicyBlock } from "./GeminiClientSettings.js";
@@ -237,7 +242,8 @@ export const readClientRegistrationInspections = async (
         config_path: presence.error.path,
         command: [],
         command_identity: "unknown",
-        state: "invalid",
+        ...("kind" in presence.error ? { scope: presence.error.scope } : {}),
+        state: "kind" in presence.error ? "unknown" : "invalid",
         remediation: presence.error.detail,
       });
       continue;
@@ -259,6 +265,38 @@ export const readClientRegistrationInspections = async (
     let selectedConfigPath = client.configPath;
     let selectedScope: ClientRegistrationScope | undefined;
     try {
+      const managed = await readClaudeCodeMcpPolicy(
+        client.claudeCodeManaged,
+        options.resources,
+      );
+      if (!managed.ok) {
+        if (
+          options.resources === undefined &&
+          managed.error.cleanupFailure !== undefined
+        )
+          throw managed.error.cleanupFailure;
+        record({
+          client: client.name,
+          config_path: managed.error.path,
+          command: [],
+          command_identity: "unknown",
+          state: "invalid",
+          remediation: managed.error.detail,
+        });
+        continue;
+      }
+      const controlled = claudeCodeMcpBlock(managed.value, undefined);
+      if (controlled !== undefined) {
+        record({
+          client: client.name,
+          config_path: controlled.path,
+          command: [],
+          command_identity: "unknown",
+          state: "manual",
+          remediation: controlled.reason,
+        });
+        continue;
+      }
       const configuration = await readEffectiveClientRegistrationConfiguration(
         client,
         options.resources,
@@ -279,9 +317,13 @@ export const readClientRegistrationInspections = async (
             : {}),
           command: [],
           command_identity: "unknown",
-          state: "invalid",
+          state:
+            configuration.error.kind === "unknown_project_root"
+              ? "unknown"
+              : "invalid",
           remediation:
-            configuration.error.scope === "project"
+            configuration.error.scope === "project" &&
+            configuration.error.kind !== "unknown_project_root"
               ? `${configuration.error.detail} REA setup writes only user-level configuration and does not modify project-scoped configuration at ${configuration.error.path}. Repair or remove ${configuration.error.path}, then rerun rea doctor.`
               : configuration.error.detail,
         });
@@ -362,15 +404,19 @@ export const readClientRegistrationInspections = async (
           );
         continue;
       }
+      const raw = effectiveClientServer(parsed, PRODUCT_IDENTITY.mcpServerKey);
       const policy =
-        client.qwenMcpSettings !== undefined
-          ? ok(undefined)
-          : await readClientPolicyBlock(
-              client,
-              parsed,
-              undefined,
-              options.resources,
-            );
+        client.claudeCodeManaged !== undefined
+          ? ok(claudeCodeMcpBlock(managed.value, raw)?.reason)
+          : client.qwenMcpSettings !== undefined
+            ? ok(undefined)
+            : await readClientPolicyBlock(
+                client,
+                parsed,
+                undefined,
+                options.resources,
+                options.environment ?? process.env,
+              );
       if (!policy.ok) {
         if (
           options.resources === undefined &&
@@ -389,7 +435,6 @@ export const readClientRegistrationInspections = async (
         continue;
       }
       const policyBlock = policy.value;
-      const raw = effectiveClientServer(parsed, PRODUCT_IDENTITY.mcpServerKey);
       if (raw === undefined) {
         const editabilityError =
           parsed.dialect === "dsh"
@@ -1006,7 +1051,11 @@ const clientEvidencePresent = async (
     readonly resources: ArtifactResourceScope | undefined;
   },
 ): Promise<
-  Result<boolean, { readonly path: string; readonly detail: string }>
+  Result<
+    boolean,
+    | ProjectRootLookupFailure
+    | { readonly path: string; readonly detail: string }
+  >
 > => {
   // An explicit selection authorises the read outright: the caller named this
   // client, so an unreadable config must surface as unreadable instead of
@@ -1016,19 +1065,22 @@ const clientEvidencePresent = async (
   // parsed evidence on its own, even when none of the client's folders exist.
   if (inlineRegistrationOrigins(client).length > 0) return ok(true);
   const qwen = client.qwenMcpSettings;
+  const evidencePaths =
+    evidence.projectDirectory === undefined
+      ? ok([])
+      : clientProjectConfigurationEvidencePaths(
+          client,
+          evidence.projectDirectory,
+          evidence.platform,
+        );
+  if (!evidencePaths.ok) return evidencePaths;
   const discoveryPaths = new Set(client.discoveryPaths ?? []);
   const paths = [
     // Only the registration file can hold what REA wrote.
     ...(client.registrationApplicability === true
       ? [client.configPath, ...(client.configPaths ?? [])]
       : clientEvidencePaths(client)),
-    ...(evidence.projectDirectory === undefined
-      ? []
-      : clientProjectConfigurationEvidencePaths(
-          client,
-          evidence.projectDirectory,
-          evidence.platform,
-        )),
+    ...evidencePaths.value,
     // Qwen's read-only layers are evidence for readiness inspection.
     ...(qwen === undefined || evidence.ownership
       ? []
@@ -1057,13 +1109,15 @@ const clientEvidencePresent = async (
     evidence.projectDirectory !== undefined &&
     client.format === "copilot_cli"
   ) {
+    const nativePaths = clientProjectConfigurationPaths(
+      client,
+      evidence.projectDirectory,
+      evidence.platform,
+    );
+    if (!nativePaths.ok) return nativePaths;
     const bare = await readCopilotBareProjectEvidence(
       client,
-      clientProjectConfigurationPaths(
-        client,
-        evidence.projectDirectory,
-        evidence.platform,
-      ),
+      nativePaths.value,
       evidence.platform,
       evidence.resources,
     );

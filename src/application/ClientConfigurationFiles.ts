@@ -20,6 +20,7 @@ import {
   ClientRegistrationEnvironmentShapeError,
   clientRegistrationEnvironment,
 } from "./ClientRegistrationEnvironment.js";
+import { parseClientRegistrationPolicy } from "./ClientRegistration.js";
 import type { ArtifactResourceScope } from "../resources/index.js";
 import { ConfigurationError } from "../domain/configurationErrors.js";
 import { mergeEnvironmentOverrides } from "../process/snapshotEnvironment.js";
@@ -91,7 +92,7 @@ const invalidEnvironment = (
 
 /** A named source failure that setup can explain without losing the bad path. */
 export interface ClientConfigurationFileError {
-  readonly kind: "unreadable" | "malformed";
+  readonly kind: "unreadable" | "malformed" | "unknown_project_root";
   readonly path: string;
   readonly detail: string;
   readonly cleanupFailure?: RegularFileCleanupFailure;
@@ -618,6 +619,27 @@ export interface ProjectConfigurationReadOptions {
   }[];
 }
 
+/** Clients whose effective registration includes native project layers. */
+const supportsProjectConfigurationWalk = (
+  client: Pick<SetupClient, "name" | "format">,
+): boolean =>
+  client.format === "opencode" ||
+  client.format === "pi" ||
+  client.format === "copilot_cli" ||
+  client.name === "antigravity";
+
+const isSelectedLocalCopilotSource = (
+  path: string,
+  projectDirectory: string,
+  platform: NodeJS.Platform,
+): boolean => {
+  const paths = platform === "win32" ? win32 : posix;
+  return (
+    path === paths.join(projectDirectory, ".mcp.json") ||
+    path === paths.join(projectDirectory, ".github", "mcp.json")
+  );
+};
+
 /** Read actual user layers, with a project view only when a directory is expressly supplied. */
 export const readEffectiveClientRegistrationConfiguration = async (
   client: SetupClient,
@@ -627,12 +649,7 @@ export const readEffectiveClientRegistrationConfiguration = async (
 ): Promise<
   Result<EffectiveClientRegistrationConfiguration, ClientConfigurationFileError>
 > => {
-  if (
-    project === undefined ||
-    (client.format !== "opencode" &&
-      client.format !== "pi" &&
-      client.format !== "copilot_cli")
-  )
+  if (project === undefined || !supportsProjectConfigurationWalk(client))
     return readEffectiveUserConfiguration(client, resources, platform);
   if (client.configPathError !== undefined)
     return readEffectiveUserConfiguration(client, resources, platform);
@@ -819,7 +836,15 @@ export const readEffectiveClientRegistrationConfiguration = async (
         if (
           client.format === "copilot_cli" &&
           configuration.error.kind === "malformed" &&
-          configuration.error.cleanupFailure === undefined
+          configuration.error.cleanupFailure === undefined &&
+          !(
+            project.mode === "ownership" &&
+            isSelectedLocalCopilotSource(
+              path,
+              project.projectDirectory,
+              platform,
+            )
+          )
         )
           continue;
         return err({ ...configuration.error, scope: "project" });
@@ -832,7 +857,7 @@ export const readEffectiveClientRegistrationConfiguration = async (
             : {
                 servers: Object.fromEntries(
                   Object.entries(configuration.value.servers).filter(
-                    ([, entry]) => copilotProjectServerLoads(entry),
+                    ([, entry]) => copilotProjectServerLoads(entry, client),
                   ),
                 ),
               }),
@@ -848,7 +873,7 @@ export const readEffectiveClientRegistrationConfiguration = async (
     sources.push(source);
   }
 
-  const original = projectRegistration(sources, client.format, platform);
+  const original = projectRegistration(sources, client, platform);
   if (!original.ok) return original;
   const proposed =
     candidates.size === 0
@@ -862,21 +887,32 @@ export const readEffectiveClientRegistrationConfiguration = async (
               ? source
               : { ...source, ...candidate };
           }),
-          client.format,
+          client,
           platform,
         );
   if (!proposed.ok) return proposed;
   const { active, document } = proposed.value;
   const last = active.at(-1);
   const baseline = original.value.document;
+  const loadValidActive =
+    client.format === "copilot_cli" && project.mode === "ownership"
+      ? active.filter(({ entry }) => copilotProjectServerLoads(entry, client))
+      : active;
+  const loadValidOriginalActive =
+    client.format === "copilot_cli" && project.mode === "ownership"
+      ? original.value.active.filter(({ entry }) =>
+          copilotProjectServerLoads(entry, client),
+        )
+      : original.value.active;
+  const loadValidLast = loadValidActive.at(-1);
   const preservesOriginalRegistration =
     candidates.size > 0 &&
     baseline !== undefined &&
     document !== undefined &&
-    last !== undefined &&
+    loadValidLast !== undefined &&
     baseline.dialect === document.dialect &&
-    original.value.active.at(-1)?.source.sourcePath ===
-      last.source.sourcePath &&
+    loadValidOriginalActive.at(-1)?.source.sourcePath ===
+      loadValidLast.source.sourcePath &&
     clientConfigurationValuesEqual(
       effectiveClientServer(baseline, PRODUCT_IDENTITY.mcpServerKey),
       effectiveClientServer(document, PRODUCT_IDENTITY.mcpServerKey),
@@ -947,7 +983,7 @@ export const readEffectiveClientRegistrationConfiguration = async (
 /** Resolve the native merge for a single set of parsed layers. */
 const projectRegistration = (
   sources: readonly ClientConfigurationSource[],
-  format: "opencode" | "pi" | "copilot_cli",
+  client: Pick<SetupClient, "format">,
   platform: NodeJS.Platform,
 ): Result<
   {
@@ -959,7 +995,7 @@ const projectRegistration = (
   const declarations = serverDeclarations(sources);
   const winning = declarations.at(-1);
   if (
-    format === "pi" &&
+    client.format === "pi" &&
     winning?.source.scope === "project" &&
     isPiPartialServerOverride(winning.entry)
   ) {
@@ -969,16 +1005,17 @@ const projectRegistration = (
       ? ok({ document: withPiOverride(sources, active), active })
       : override;
   }
-  // Pi and Copilot CLI select one whole server definition per name; only
-  // OpenCode overlays fields across layers.
+  // Pi, Copilot CLI, and Antigravity select one whole server definition per
+  // name; only OpenCode overlays fields across layers.
   const document =
-    format === "opencode"
+    client.format === "opencode"
       ? mergeClientConfigurationDocuments(sources, platform)
       : replacedServerConfiguration(sources);
   return ok({
     active: activeDeclarations(
       declarations,
-      format !== "opencode" || clientServerRowsReplace(document?.dialect),
+      client.format !== "opencode" ||
+        clientServerRowsReplace(document?.dialect),
     ),
     document,
   });
@@ -1138,8 +1175,9 @@ const presentProjectSources = async (
     projectDirectory,
     platform,
   );
+  if (!nativePaths.ok) return nativePaths;
   const project = new Map<string, PresentProjectSource>();
-  for (const candidate of new Set(nativePaths)) {
+  for (const candidate of new Set(nativePaths.value)) {
     try {
       await lstat(candidate);
     } catch (cause: unknown) {
@@ -1162,7 +1200,7 @@ const presentProjectSources = async (
     });
   }
   return ok(
-    nativePaths.flatMap((path) => {
+    nativePaths.value.flatMap((path) => {
       const source = project.get(path);
       return source === undefined ? [] : [source];
     }),
@@ -1240,11 +1278,26 @@ const readCopilotProjectTrust = async (
   }
 };
 
-const copilotProjectServerLoads = (entry: unknown): boolean => {
+const copilotProjectServerLoads = (
+  entry: unknown,
+  client: SetupClient,
+): boolean => {
   if (!isRecord(entry)) return false;
   if (
     entry.type !== undefined &&
     !["local", "stdio", "http", "sse"].some((type) => entry.type === type)
+  )
+    return false;
+  if (
+    entry.tools !== undefined &&
+    (!Array.isArray(entry.tools) ||
+      entry.tools.some((tool: unknown) => typeof tool !== "string"))
+  )
+    return false;
+  if (
+    entry.env !== undefined &&
+    (!isRecord(entry.env) ||
+      Object.values(entry.env).some((value) => typeof value !== "string"))
   )
     return false;
   if (
@@ -1258,7 +1311,8 @@ const copilotProjectServerLoads = (entry: unknown): boolean => {
     entry.command.length > 0 &&
     (entry.args === undefined ||
       (Array.isArray(entry.args) &&
-        entry.args.every((arg: unknown) => typeof arg === "string")))
+        entry.args.every((arg: unknown) => typeof arg === "string"))) &&
+    parseClientRegistrationPolicy(entry, client).ok
   );
 };
 

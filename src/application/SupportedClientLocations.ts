@@ -118,16 +118,51 @@ export const piProjectSettings = (
   };
 };
 
+export interface ProjectRootLookupFailure {
+  readonly kind: "unknown_project_root";
+  readonly scope: "project";
+  readonly path: string;
+  readonly detail: string;
+}
+
+/** Directories from the nearest Git marker down to cwd, or cwd outside a repository. */
+const antigravityProjectDirectories = (
+  projectDirectory: string,
+  paths: Pick<typeof posix, "dirname" | "join">,
+): Result<readonly string[], ProjectRootLookupFailure> => {
+  const directories = [projectDirectory];
+  let current = projectDirectory;
+  for (;;) {
+    const marker = paths.join(current, ".git");
+    try {
+      lstatSync(marker);
+      return ok(directories.reverse());
+    } catch (cause: unknown) {
+      if (!isEnoentError(cause))
+        return err({
+          kind: "unknown_project_root",
+          scope: "project",
+          path: marker,
+          detail: `Antigravity's repository root could not be established because ${marker} could not be inspected: ${errorMessage(cause)}.`,
+        });
+    }
+    const parent = paths.dirname(current);
+    if (parent === current) return ok([projectDirectory]);
+    current = parent;
+    directories.push(current);
+  }
+};
+
 /** Native cwd-relative candidates in load order. This provides no write authority. */
 export const clientProjectConfigurationPaths = (
-  client: Pick<SetupClient, "format">,
+  client: Pick<SetupClient, "name" | "format">,
   projectDirectory: string,
   platform: NodeJS.Platform,
-): readonly string[] => {
-  if (!isQualifiedCallerPath(projectDirectory, platform)) return [];
+): Result<readonly string[], ProjectRootLookupFailure> => {
+  if (!isQualifiedCallerPath(projectDirectory, platform)) return ok([]);
   const paths = platform === "win32" ? win32 : posix;
   if (client.format === "pi")
-    return [paths.join(projectDirectory, ".pi", "mcp.json")];
+    return ok([paths.join(projectDirectory, ".pi", "mcp.json")]);
   if (client.format === "copilot_cli") {
     // Copilot CLI loads `.mcp.json` and `.github/mcp.json` from the working
     // directory up to the repository root; closer definitions win, and
@@ -149,14 +184,26 @@ export const clientProjectConfigurationPaths = (
       current = parent;
       directories.push(current);
     }
-    return (rooted ? directories.reverse() : [projectDirectory]).flatMap(
-      (directory) => [
-        paths.join(directory, ".github", "mcp.json"),
-        paths.join(directory, ".mcp.json"),
-      ],
+    return ok(
+      (rooted ? directories.reverse() : [projectDirectory]).flatMap(
+        (directory) => [
+          paths.join(directory, ".github", "mcp.json"),
+          paths.join(directory, ".mcp.json"),
+        ],
+      ),
     );
   }
-  if (client.format !== "opencode") return [];
+  if (client.name === "antigravity") {
+    const directories = antigravityProjectDirectories(projectDirectory, paths);
+    return directories.ok
+      ? ok(
+          directories.value.map((directory) =>
+            paths.join(directory, ".agents", "mcp_config.json"),
+          ),
+        )
+      : directories;
+  }
+  if (client.format !== "opencode") return ok([]);
   const directories: string[] = [];
   let current = projectDirectory;
   for (;;) {
@@ -168,14 +215,14 @@ export const clientProjectConfigurationPaths = (
   directories.reverse();
   const names = ["opencode.json", "opencode.jsonc"];
   // OpenCode loads all direct files before visiting any nested .opencode directory.
-  return [
+  return ok([
     ...directories.flatMap((directory) =>
       names.map((name) => paths.join(directory, name)),
     ),
     ...directories.flatMap((directory) =>
       names.map((name) => paths.join(directory, ".opencode", name)),
     ),
-  ];
+  ]);
 };
 
 /**
@@ -196,13 +243,24 @@ export const isSharedClientProjectConfigurationPath = (
 
 /** Project paths whose presence establishes this client's applicability. */
 export const clientProjectConfigurationEvidencePaths = (
-  client: Pick<SetupClient, "format">,
+  client: Pick<SetupClient, "name" | "format">,
   projectDirectory: string,
   platform: NodeJS.Platform,
-): readonly string[] =>
-  clientProjectConfigurationPaths(client, projectDirectory, platform).filter(
-    (path) => !isSharedClientProjectConfigurationPath(client, path, platform),
+): Result<readonly string[], ProjectRootLookupFailure> => {
+  const paths = clientProjectConfigurationPaths(
+    client,
+    projectDirectory,
+    platform,
   );
+  return paths.ok
+    ? ok(
+        paths.value.filter(
+          (path) =>
+            !isSharedClientProjectConfigurationPath(client, path, platform),
+        ),
+      )
+    : paths;
+};
 
 export const copilotDirectory = ({ home, env }: ClientPathContext): string =>
   env.COPILOT_HOME || join(home, ".copilot");

@@ -1150,17 +1150,24 @@ const resolveProjectUninstallClients = async (
 ): Promise<readonly UninstallClient[]> => {
   const selected: UninstallClient[] = [];
   for (const userClient of supported) {
-    if (
-      userClient.name !== "pi" &&
-      userClient.name !== "opencode" &&
-      userClient.name !== "copilot_cli"
-    )
-      continue;
-    const nativePaths = clientProjectConfigurationPaths(
+    const reportIssue = (path: string, detail: string) => {
+      const client = { ...userClient, configPath: path };
+      selected.push(client);
+      targets.set(client, {
+        kind: "issue",
+        item: item(client.name, "failed", detail),
+      });
+    };
+    const paths = clientProjectConfigurationPaths(
       userClient,
       directory,
       platform,
     );
+    if (!paths.ok) {
+      reportIssue(paths.error.path, paths.error.detail);
+      continue;
+    }
+    const nativePaths = paths.value;
     const localPaths = new Set(
       nativePaths.filter((path) =>
         withinLexicalDirectory(path, directory, platform),
@@ -1203,7 +1210,8 @@ const resolveProjectUninstallClients = async (
             ...clientEvidencePaths(userClient),
           ].map(async (path) => {
             try {
-              await lstat(path);
+              const stats = await lstat(path);
+              if (stats.isSymbolicLink()) await realpath(path);
               return true;
             } catch (cause: unknown) {
               return !isAbsentClientConfigPath(cause);
@@ -1217,14 +1225,6 @@ const resolveProjectUninstallClients = async (
       platform,
       { projectDirectory: directory, mode: "ownership" },
     );
-    const reportIssue = (path: string, detail: string) => {
-      const client = { ...userClient, configPath: path };
-      selected.push(client);
-      targets.set(client, {
-        kind: "issue",
-        item: item(client.name, "failed", detail),
-      });
-    };
     if (!observed.ok) {
       if (!applicable) {
         const bare = await readCopilotBareProjectEvidence(

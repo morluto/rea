@@ -173,7 +173,10 @@ it("parses the bare top-level project format and reports its sources for ownersh
   await writeConfiguration(rootGithub, {
     mcpServers: { rea: server("root-github"), peer: server("peer") },
   });
-  await writeConfiguration(childLocal, { rea: server("bare") });
+  await writeConfiguration(childLocal, {
+    rea: server("bare"),
+    peer: { command: 7 },
+  });
 
   const result = await read("ownership");
   if (!result.ok) throw Error(result.error.detail);
@@ -305,6 +308,12 @@ it("falls back to the user server for untrusted or invalid Copilot workspace sou
   const invalid = await read();
   if (!invalid.ok) throw Error(invalid.error.detail);
   expect(readReaServer(invalid.value.document)).toEqual(server("user"));
+  await writeConfiguration(workspace, {
+    mcpServers: { rea: { ...server("workspace"), tools: "*" } },
+  });
+  const invalidPolicy = await read();
+  if (!invalidPolicy.ok) throw Error(invalidPolicy.error.detail);
+  expect(readReaServer(invalidPolicy.value.document)).toEqual(server("user"));
   await writeFile(
     workspace,
     '{ "mcpServers": { "rea": { "command": "workspace", }, }, }',

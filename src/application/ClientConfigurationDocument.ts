@@ -361,7 +361,13 @@ const readClientDocument = (
         'Copilot CLI reads mcpServers or a bare server map, not the VS Code "servers" wrapper. Select --agent vscode for that document.',
       );
     const entries = Object.values(document);
-    if (entries.length > 0 && entries.every(serverLike))
+    const recordLike = (value: unknown): boolean =>
+      clientConfigurationRecordSchema.safeParse(value).success;
+    if (
+      entries.length > 0 &&
+      entries.some(serverLike) &&
+      entries.every(recordLike)
+    )
       return {
         document,
         ...(requiresRewrite === undefined ? {} : { requiresRewrite }),
