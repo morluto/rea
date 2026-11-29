@@ -114,6 +114,15 @@ const packageManagerRemediation = (
   return `${completionWindowText(failure)}The system package-manager command failed (${failure.command}; ${status}); ${observed} Resolve the reported problem, grant the authorization the command needs, or install the planned Hopper package and Linux runtime dependencies manually, then rerun rea setup.`;
 };
 
+const cancelledPackageText = (failure: LinuxPackageInstallFailure): string => {
+  const status =
+    failure.exitCode === null ? "no exit status" : `exit ${failure.exitCode}`;
+  const excerpt = packageOutputExcerpt(failure);
+  const observed =
+    excerpt === "" ? "no output was captured" : `its output: ${excerpt}`;
+  return `${completionWindowText(failure)}The package-manager command was ${failure.command} (${status}); ${observed}. `;
+};
+
 const completionWindowText = (failure: LinuxPackageInstallFailure): string => {
   const window = failure.completionWindow;
   if (window === undefined) return "";
@@ -218,7 +227,7 @@ const stageFailure = (
       return {
         status: "failed",
         code: "setup_cancelled",
-        remediation: `${packageFailure === undefined ? "" : completionWindowText(packageFailure)}Setup was cancelled. Run rea doctor to inspect the current state before retrying.`,
+        remediation: `${packageFailure === undefined ? "" : cancelledPackageText(packageFailure)}Setup was cancelled. Run rea doctor to inspect the current state before retrying.`,
       };
     case "destination_inspection":
       return {

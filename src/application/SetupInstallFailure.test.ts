@@ -167,6 +167,11 @@ describe("Linux package-manager setup failure projection", () => {
       "REA stopped the package-manager transaction after 15 minutes.",
     );
     expect(result.remediation).toContain(
+      "pkexec /usr/bin/timeout --signal=TERM --kill-after=5s 900s apt-get install -y hopper",
+    );
+    expect(result.remediation).toContain("exit 124");
+    expect(result.remediation).toContain("timed out");
+    expect(result.remediation).toContain(
       "Setup was cancelled. Run rea doctor to inspect the current state before retrying.",
     );
   });
