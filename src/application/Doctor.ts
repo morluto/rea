@@ -1112,6 +1112,7 @@ export const systemDoctorHost = (
         readClientRegistrationStatuses(homeDirectory, undefined, {
           platform,
           environment,
+          signal: inspectionSignal,
           resources: child,
           ...(options.registrationScope === undefined
             ? {}

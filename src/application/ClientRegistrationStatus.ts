@@ -18,6 +18,7 @@ import {
   hasProjectRegistrationContribution,
   inlineRegistrationOrigins,
   readEffectiveClientRegistrationConfiguration,
+  resolveClientProjectConfiguration,
   type ClientRegistrationScope,
   type EffectiveClientRegistrationConfiguration,
 } from "./ClientConfigurationFiles.js";
@@ -130,6 +131,7 @@ export type ClientRegistrationStatus = ClientRegistrationStatusBase &
 interface ClientRegistrationReadOptions {
   readonly platform: NodeJS.Platform;
   readonly environment?: NodeJS.ProcessEnv;
+  readonly signal?: AbortSignal;
   readonly systemPaths?: ClientSystemPaths;
   readonly resources?: ArtifactResourceScope;
   readonly selectedClientIds?: readonly string[];
@@ -188,7 +190,7 @@ export const readClientRegistrationInspections = async (
   options: ClientRegistrationReadOptions,
 ): Promise<readonly ClientRegistrationInspection[]> => {
   const inspections: ClientRegistrationInspection[] = [];
-  const projectDirectory = options.scope === "user" ? undefined : process.cwd();
+  const cwd = options.scope === "user" ? undefined : process.cwd();
   const preferManaged =
     managedClientLauncher(
       currentCommandPath,
@@ -227,10 +229,15 @@ export const readClientRegistrationInspections = async (
       });
       continue;
     }
+    const project = await resolveClientProjectConfiguration(client, cwd, {
+      environment: options.environment ?? process.env,
+      platform: options.platform,
+      ...(options.signal === undefined ? {} : { signal: options.signal }),
+    });
     const presence = await clientEvidencePresent(client, {
       selected,
       ownership: options.evidence === "ownership",
-      projectDirectory,
+      projectDirectory: project?.projectDirectory,
       platform: options.platform,
     });
     if (!presence.ok) {
@@ -298,7 +305,7 @@ export const readClientRegistrationInspections = async (
         client,
         options.resources,
         options.platform,
-        projectDirectory === undefined ? undefined : { projectDirectory },
+        project,
       );
       if (!configuration.ok) {
         if (
@@ -334,7 +341,7 @@ export const readClientRegistrationInspections = async (
         const qwen = await readQwenMcpSettings(
           client.qwenMcpSettings,
           effective.document,
-          projectDirectory,
+          cwd,
           options.resources,
         );
         if (!qwen.ok) {
@@ -432,6 +439,8 @@ export const readClientRegistrationInspections = async (
         continue;
       }
       const policyBlock = policy.value;
+      const mastraDisabled =
+        client.name === "mastracode" && policyBlock !== undefined;
       if (raw === undefined) {
         const editabilityError =
           parsed.dialect === "dsh"
@@ -622,6 +631,7 @@ export const readClientRegistrationInspections = async (
               ? "aligned"
               : "stale",
         policyRemediation:
+          (mastraDisabled ? policyBlock : undefined) ??
           qwenBlock ??
           (qwenApprovalUnknown
             ? "Run qwen mcp list in the workspace to check its server approval."
@@ -679,7 +689,7 @@ export const readClientRegistrationInspections = async (
         configuration: effective,
         alignmentStale: alignment === "stale",
         providerSettings:
-          options.providerSettings === undefined
+          options.providerSettings === undefined || mastraDisabled
             ? undefined
             : recordedProviderSettings(
                 parsed,
@@ -698,7 +708,11 @@ export const readClientRegistrationInspections = async (
         sharedDisabledConflict && status.state !== "aligned"
           ? { ...status, manual_conflict: "shared_disabled_activation" }
           : status,
-        qwenApprovalUnknown ? "unknown" : activation,
+        mastraDisabled
+          ? "disabled"
+          : qwenApprovalUnknown
+            ? "unknown"
+            : activation,
         qwenReadOnly,
       );
     } catch (cause: unknown) {
@@ -1068,6 +1082,7 @@ const clientEvidencePresent = async (
           client,
           evidence.projectDirectory,
           evidence.platform,
+          "discovery",
         );
   if (!projectPaths.ok) return projectPaths;
   const discoveryPaths = new Set(client.discoveryPaths ?? []);

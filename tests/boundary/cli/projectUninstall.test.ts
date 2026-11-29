@@ -112,6 +112,19 @@ cliTest(
     const openCodeOriginal = await put(openCodePath, {
       mcp: { servers: { rea: openCodeRegistration, peer: openCodePeer } },
     });
+    const mastraFiles = await Promise.all(
+      [
+        join(project, ".mcp.json"),
+        join(project, ".mastracode", "mcp.json"),
+      ].map(async (path) => ({
+        path,
+        text: await put(path, {
+          mcpServers: {
+            rea: { command: "npx", args: ["-y", "rea-agents", "mcp"] },
+          },
+        }),
+      })),
+    );
     const run = (cwd: string, ...arguments_: string[]) =>
       cli.run({
         arguments: ["uninstall", ...arguments_, "--json"],
@@ -157,6 +170,12 @@ cliTest(
     );
     expect(await readFile(ancestor, "utf8")).toBe(ancestorOriginal);
     expect(await readFile(piUser, "utf8")).toBe(userOriginal);
+    for (const { path, text } of mastraFiles) {
+      expect(await readFile(path, "utf8")).toBe(text);
+      await expect(readFile(`${path}.rea.backup`)).rejects.toMatchObject({
+        code: "ENOENT",
+      });
+    }
   },
 );
 

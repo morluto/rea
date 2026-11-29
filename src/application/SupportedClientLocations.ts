@@ -118,6 +118,11 @@ export const piProjectSettings = (
   };
 };
 
+export const MASTRA_CODE_CONFIGURATION_PATH = [
+  ".mastracode",
+  "mcp.json",
+] as const;
+
 export interface ProjectRootLookupFailure {
   readonly kind: "unknown_project_root";
   readonly scope: "project";
@@ -158,6 +163,7 @@ export const clientProjectConfigurationPaths = (
   client: Pick<SetupClient, "name" | "format">,
   projectDirectory: string,
   platform: NodeJS.Platform,
+  purpose: "registration" | "discovery" | "uninstall" = "registration",
 ): Result<readonly string[], ProjectRootLookupFailure> => {
   if (!isQualifiedCallerPath(projectDirectory, platform)) return ok([]);
   const paths = platform === "win32" ? win32 : posix;
@@ -173,6 +179,14 @@ export const clientProjectConfigurationPaths = (
         )
       : directories;
   }
+  if (client.format === "mastracode" && purpose !== "uninstall")
+    return ok([
+      // A shared .mcp.json alone does not establish Mastra Code applicability.
+      ...(purpose === "discovery"
+        ? []
+        : [paths.join(projectDirectory, ".mcp.json")]),
+      paths.join(projectDirectory, ...MASTRA_CODE_CONFIGURATION_PATH),
+    ]);
   if (client.format !== "opencode") return ok([]);
   const directories: string[] = [];
   let current = projectDirectory;
