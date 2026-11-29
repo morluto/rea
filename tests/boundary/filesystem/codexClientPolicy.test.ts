@@ -62,8 +62,9 @@ it.each(["tables", "inline table"] as const)(
         rea: {
           ...codexToolPolicy,
           startup_timeout_ms: 75500n,
-          ...(layout === "inline table" ? { startup_timeout_sec: 19n } : {}),
-          tool_timeout_sec: 999n,
+          ...(layout === "inline table"
+            ? { startup_timeout_sec: 19.5, tool_timeout_sec: 999.5 }
+            : { tool_timeout_sec: 999n }),
           env: { CALLER_SETTING: "kept exactly", ...overrides },
         },
       },
