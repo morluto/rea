@@ -54,6 +54,7 @@ import type { ArtifactResourceScope } from "../resources/index.js";
 
 import {
   clientRegistrationActivation,
+  hasPositiveCodexStartupTimeout,
   parseClientRegistrationPolicy,
   parseClientRegistrationLauncher,
   clientRegistrationOwnershipRemediation,
@@ -650,7 +651,7 @@ const registrationAligned = ({
     return "stale";
   if (
     client.name === "codex" &&
-    (registration.startup_timeout_sec === undefined ||
+    (!hasPositiveCodexStartupTimeout(registration) ||
       registration.tool_timeout_sec === undefined)
   )
     return "stale";
@@ -873,7 +874,7 @@ const timeoutAdvisory = (
     return "The effective timeout is unknown because toolCallTimeoutMs is a caller-owned Cordis expression.";
   const providerAllowance = mcpProviderDeadlineAllowanceMs(timeoutInputs);
   const inMilliseconds = client.name === "kimi" || client.name === "dsh";
-  // A bigint is beyond the safe Number range, so rounding cannot cross the allowance.
+  // Values too large for exact Number conversion already exceed the allowance.
   const toolTimeoutMs = Number(toolTimeout) * (inMilliseconds ? 1 : 1000);
   const batchScope =
     timeoutInputs.ghidraDecompileTimeoutMs !== undefined &&
