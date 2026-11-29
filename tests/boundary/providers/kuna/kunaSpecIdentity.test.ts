@@ -13,6 +13,7 @@ import { OwnedDirectoryHandle } from "../../../../src/filesystem/OwnedDirectoryH
 import { OwnedFileHandle } from "../../../../src/filesystem/OwnedFileHandle.js";
 import { RegularFileCleanupFailure } from "../../../../src/filesystem/OwnedRegularFile.js";
 import * as StableFileHash from "../../../../src/filesystem/StableFileHash.js";
+import * as OwnedCommand from "../../../../src/process/OwnedCommand.js";
 import {
   kunaFileCleanupError,
   kunaInstallationDialect,
@@ -530,43 +531,47 @@ it("charges spec scan time against the child deadline", async () => {
   await writeFile(join(specs, "x.sla"), "version-a");
   const { open, kuna } = await session(
     "rea-kuna-spec-budget-session-",
-    { strings: "hang" },
+    {},
     { KUNA_SPECS: specs },
   );
   const client = open();
   expect((await client.execute("health", {})).ok).toBe(true);
+  // The child's granted timeout is observed directly, so load can only make
+  // it smaller; the wide budget keeps a slow scan from refusing the spawn.
+  const budgetMs = 2_000;
+  const scanMs = 300;
   const original = StableFileHash.hashStableFile;
   const hash = vi
     .spyOn(StableFileHash, "hashStableFile")
     .mockImplementation(async (path, options) => {
       if (String(path).endsWith(".sla"))
-        await new Promise((resolve) => setTimeout(resolve, 150));
+        await new Promise((resolve) => setTimeout(resolve, scanMs));
       return original(path, options);
     });
-  const started = Date.now();
+  const granted: number[] = [];
+  const originalRun = OwnedCommand.runOwnedCommand;
+  const run = vi
+    .spyOn(OwnedCommand, "runOwnedCommand")
+    .mockImplementation(async (command, limits, options) => {
+      if (command.arguments[0] === "strings") granted.push(limits.timeoutMs);
+      return originalRun(command, limits, options);
+    });
   try {
-    const refused = await runWithAnalysisOperationSnapshot(
-      { revision: 1, overrides: { "kuna.project_timeout_ms": 200 } },
+    const listed = await runWithAnalysisOperationSnapshot(
+      { revision: 1, overrides: { "kuna.project_timeout_ms": budgetMs } },
       () => client.execute("list_strings", {}),
     );
-    const elapsed = Date.now() - started;
-    expect(refused.ok).toBe(false);
-    if (refused.ok) throw new Error("scan plus child exceeded the deadline");
-    expect(refused.error).toMatchObject({
-      _tag: "AnalysisTimeoutError",
-      timeoutMs: 200,
-      limit: {
-        setting: "kuna.project_timeout_ms",
-        effective_value: 200,
-        unit: "ms",
-      },
-    });
-    expect(elapsed).toBeLessThan(350);
+    expect(listed.ok).toBe(true);
+    expect(granted).toHaveLength(1);
+    // Timers never fire early by more than a millisecond.
+    expect(granted[0]).toBeLessThanOrEqual(budgetMs - scanMs + 1);
+    expect(granted[0]).toBeGreaterThan(0);
     expect(
       (await fakeKunaCalls(kuna)).filter(({ argv }) => argv[0] === "strings"),
     ).toHaveLength(1);
   } finally {
     hash.mockRestore();
+    run.mockRestore();
   }
 });
 
@@ -750,12 +755,19 @@ it("keeps a spec-file close failure on the timeout that stopped the read", async
   const client = open();
   expect((await client.execute("health", {})).ok).toBe(true);
   const callsBefore = (await fakeKunaCalls(kuna)).length;
-  let hashingSpec = false;
+  // The close blocks until the scan's own deadline fires, so the timeout
+  // always lands while the spec descriptor is open. The test-owned release
+  // ends that wait in teardown even if the deadline never fires.
+  let scanSignal: AbortSignal | undefined;
+  let releaseClose: () => void = () => undefined;
+  const closeReleased = new Promise<void>((resolve) => {
+    releaseClose = resolve;
+  });
   const originalHash = StableFileHash.hashStableFile;
   const hash = vi
     .spyOn(StableFileHash, "hashStableFile")
     .mockImplementation(async (path, options) => {
-      if (String(path).endsWith(".sla")) hashingSpec = true;
+      if (String(path).endsWith(".sla")) scanSignal = options.signal;
       return originalHash(path, options);
     });
   const originalClose = OwnedFileHandle.prototype.close;
@@ -763,17 +775,20 @@ it("keeps a spec-file close failure on the timeout that stopped the read", async
   const close = vi
     .spyOn(OwnedFileHandle.prototype, "close")
     .mockImplementation(async function (this: OwnedFileHandle) {
-      if (!hashingSpec || !failClose) return originalClose.call(this);
-      hashingSpec = false;
+      const signal = scanSignal;
+      if (signal === undefined || !failClose) return originalClose.call(this);
       failClose = false;
-      // Outlast the deadline, then report an unconfirmed close.
-      await new Promise((resolve) => setTimeout(resolve, 100));
+      await new Promise<void>((resolve) => {
+        void closeReleased.then(resolve);
+        if (signal.aborted) resolve();
+        signal.addEventListener("abort", () => resolve(), { once: true });
+      });
       throw new Error("spec file close failed");
     });
   let failure: { readonly cleanupIncomplete: boolean } | undefined;
   try {
     const refused = await runWithAnalysisOperationSnapshot(
-      { revision: 1, overrides: { "kuna.project_timeout_ms": 20 } },
+      { revision: 1, overrides: { "kuna.project_timeout_ms": 500 } },
       () => client.execute("list_strings", {}),
     );
     expect(refused.ok).toBe(false);
@@ -782,10 +797,11 @@ it("keeps a spec-file close failure on the timeout that stopped the read", async
     expect(refused.error.cleanupIncomplete).toBe(true);
     expect(refused.error.cleanupPrimary ?? refused.error).toMatchObject({
       _tag: "AnalysisTimeoutError",
-      limit: { setting: "kuna.project_timeout_ms", effective_value: 20 },
+      limit: { setting: "kuna.project_timeout_ms", effective_value: 500 },
     });
     expect((await fakeKunaCalls(kuna)).length).toBe(callsBefore);
   } finally {
+    releaseClose();
     hash.mockRestore();
     close.mockRestore();
   }
