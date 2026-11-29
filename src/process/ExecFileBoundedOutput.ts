@@ -51,8 +51,13 @@ export interface BoundedCommandOutput {
    */
   readonly unfinishedTransaction?: BoundedStopTransaction;
   /**
-   * True when the stop could not see every process that might still be in
-   * the transaction. Present only when the stop was not delivered.
+   * Descendants still in the exited leader's group when a pipe stayed open
+   * until the deadline. The leader's exit status stays as it was.
+   */
+  readonly unfinishedDescendants?: readonly BoundedStopTransaction[];
+  /**
+   * True when a stop or an open pipe could not account for every process
+   * that might still be in the transaction.
    */
   readonly censusIncomplete?: true;
 }
@@ -499,13 +504,43 @@ const unfinishedTransactionOf = (
   return { pid, startTime: observation.stat.startTime };
 };
 
+interface StopRetention {
+  readonly unfinishedTransaction?: BoundedStopTransaction;
+  readonly unfinishedDescendants?: readonly BoundedStopTransaction[];
+  readonly censusIncomplete?: true;
+}
+
+/**
+ * The leader has exited and a pipe is still open. Record group members whose
+ * start times were read on this pass. A holder that is not in the group, or
+ * a leader pid that was reused, stays an incomplete census and is not signalled.
+ */
+const descendantsOfExitedLeader = (
+  leaderPid: number,
+  leader: TrackedProcess | undefined,
+): StopRetention => {
+  if (leader === undefined) return { censusIncomplete: true };
+  const group = linuxGroupOfOriginalLeader(
+    leader,
+    leaderPid,
+    new Set<number>([leaderPid]),
+  );
+  const unfinishedDescendants = group.members.map((member) => ({
+    pid: member.pid,
+    startTime: member.startTime,
+  }));
+  const incomplete =
+    group.lineageUnknown || group.capped || unfinishedDescendants.length === 0;
+  return {
+    ...(unfinishedDescendants.length === 0 ? {} : { unfinishedDescendants }),
+    ...(incomplete ? { censusIncomplete: true as const } : {}),
+  };
+};
+
 const undeliveredStop = (
   pid: number | undefined,
   tracked: TrackedTree,
-): {
-  readonly unfinishedTransaction?: BoundedStopTransaction;
-  readonly censusIncomplete?: true;
-} => {
+): StopRetention => {
   const unfinishedTransaction =
     pid === undefined ? undefined : unfinishedTransactionOf(pid, tracked);
   return {
@@ -529,6 +564,7 @@ interface BoundedStopSettlement {
   readonly signalDelivered: boolean;
   readonly outputAbandoned: boolean;
   readonly unfinishedTransaction?: BoundedStopTransaction;
+  readonly unfinishedDescendants?: readonly BoundedStopTransaction[];
   readonly censusIncomplete?: true;
 }
 
@@ -543,6 +579,16 @@ const armBoundedStop = (
   let signalDelivered = false;
   let outputAbandoned = false;
   let settled = false;
+  let retained: StopRetention = {};
+  let leaderAtSpawn: TrackedProcess | undefined;
+  if (HOST_PLATFORM.platform === "linux" && child.pid !== undefined) {
+    const observation = readLinuxProcess(child.pid);
+    if (observation.kind === "present")
+      leaderAtSpawn = {
+        pid: child.pid,
+        startTime: observation.stat.startTime,
+      };
+  }
   let tracked: TrackedTree = {
     members: [],
     capped: false,
@@ -564,7 +610,7 @@ const armBoundedStop = (
       outputAbandoned,
       ...(stopped === "timeout" && !signalDelivered
         ? undeliveredStop(child.pid, tracked)
-        : {}),
+        : retained),
     });
   };
   const releasePipes = (): void => {
@@ -584,7 +630,14 @@ const armBoundedStop = (
     if (stopped !== undefined) return;
     // The command already finished. Draining output is not a timeout stop,
     // and the leader pid must not be signalled after it can be reused.
+    // An open pipe still belongs to a descendant that can read the archive.
     if (leaderHasExited(child)) {
+      if (
+        HOST_PLATFORM.platform === "linux" &&
+        child.pid !== undefined &&
+        (streamOpen(child.stdout) || streamOpen(child.stderr))
+      )
+        retained = descendantsOfExitedLeader(child.pid, leaderAtSpawn);
       releasePipes();
       return;
     }
@@ -684,6 +737,9 @@ export const execFileBoundedOutput = (
         ...(settlement.unfinishedTransaction === undefined
           ? {}
           : { unfinishedTransaction: settlement.unfinishedTransaction }),
+        ...(settlement.unfinishedDescendants === undefined
+          ? {}
+          : { unfinishedDescendants: settlement.unfinishedDescendants }),
         ...(settlement.censusIncomplete === undefined
           ? {}
           : { censusIncomplete: settlement.censusIncomplete }),

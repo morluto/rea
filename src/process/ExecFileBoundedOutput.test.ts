@@ -1,4 +1,5 @@
 import { ChildProcess } from "node:child_process";
+import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
@@ -8,7 +9,38 @@ import { MAX_NODE_TIMER_DELAY_MS } from "../domain/analysisResourceLimits.js";
 import {
   boundedStopLiveness,
   execFileBoundedOutput,
+  type BoundedCommandOutput,
 } from "./ExecFileBoundedOutput.js";
+
+/** The children file is missing on some Linux hosts. Its absence is a census fact. */
+const linuxChildListAvailable = (): boolean => {
+  if (process.platform !== "linux") return false;
+  try {
+    const task = readdirSync("/proc/self/task").find((entry) =>
+      /^\d+$/u.test(entry),
+    );
+    if (task === undefined) return false;
+    readFileSync(`/proc/self/task/${task}/children`, "utf8");
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+const expectConclusiveStop = (
+  output: BoundedCommandOutput,
+  elapsedMs: number,
+): void => {
+  expect(output.stopped).toBe("timeout");
+  if (process.platform === "linux" && !linuxChildListAvailable()) {
+    expect(elapsedMs).toBeGreaterThanOrEqual(4_500);
+    expect(elapsedMs).toBeLessThan(12_000);
+    expect(output.signalDelivered).toBe(false);
+    return;
+  }
+  expect(elapsedMs).toBeLessThan(2_000);
+  expect(output.signalDelivered).toBe(true);
+};
 
 it.skipIf(process.platform === "win32")(
   "returns the errno and empty capture when a parent of the executable is a regular file",
@@ -103,9 +135,8 @@ describe("execFileBoundedOutput", () => {
       ["-e", "setTimeout(() => {}, 60_000)"],
       { env: {}, limit, timeoutMs: 150 },
     );
-    expect(performance.now() - started).toBeLessThan(2_000);
-    expect(output.stopped).toBe("timeout");
-    expect(output.signalDelivered).toBe(true);
+    const elapsed = performance.now() - started;
+    expectConclusiveStop(output, elapsed);
     expect(output.outputTruncated).toBe(false);
   });
 
@@ -161,10 +192,9 @@ describe("execFileBoundedOutput", () => {
       ["-e", "setTimeout(() => {}, 60_000)"],
       { env: {}, limit, timeoutMs: 150, signal: controller.signal },
     );
-    expect(performance.now() - started).toBeGreaterThanOrEqual(100);
-    expect(performance.now() - started).toBeLessThan(2_000);
-    expect(output.stopped).toBe("timeout");
-    expect(output.signalDelivered).toBe(true);
+    const elapsed = performance.now() - started;
+    expect(elapsed).toBeGreaterThanOrEqual(100);
+    expectConclusiveStop(output, elapsed);
   });
 });
 
@@ -290,6 +320,10 @@ describe("bounded command stop facts", () => {
         expect(output.exitCode).toBe(1);
         expect(output).not.toHaveProperty("stopped");
         expect(output).not.toHaveProperty("signalDelivered");
+        expect(
+          output.censusIncomplete === true ||
+            (output.unfinishedDescendants?.length ?? 0) > 0,
+        ).toBe(true);
       } finally {
         if (grandchild !== undefined && Number.isInteger(grandchild))
           try {
@@ -323,6 +357,15 @@ describe("bounded command abandoned output", () => {
       expect(output.stdout).not.toContain("late");
       expect(output.outputTruncated).toBe(true);
       expect(output).not.toHaveProperty("stopped");
+      if (process.platform === "linux")
+        expect(
+          output.censusIncomplete === true ||
+            (output.unfinishedDescendants?.length ?? 0) > 0,
+        ).toBe(true);
+      else {
+        expect(output).not.toHaveProperty("censusIncomplete");
+        expect(output).not.toHaveProperty("unfinishedDescendants");
+      }
     } finally {
       if (grandchild !== undefined && Number.isInteger(grandchild))
         try {
@@ -355,9 +398,11 @@ describe("bounded command descendant stop", () => {
         expect(performance.now() - started).toBeGreaterThanOrEqual(4_500);
         expect(performance.now() - started).toBeLessThan(12_000);
         expect(output.stopped).toBe("timeout");
-        expect(output.signalDelivered).toBe(true);
         expect(Number.isInteger(grandchild)).toBe(true);
-        expect(await processHasStopped(grandchild as number)).toBe(true);
+        if (linuxChildListAvailable()) {
+          expect(output.signalDelivered).toBe(true);
+          expect(await processHasStopped(grandchild as number)).toBe(true);
+        } else expect(output.signalDelivered).toBe(false);
       } finally {
         if (grandchild !== undefined && Number.isInteger(grandchild))
           try {
@@ -388,9 +433,11 @@ describe("bounded command descendant stop", () => {
         expect(performance.now() - started).toBeGreaterThanOrEqual(4_500);
         expect(performance.now() - started).toBeLessThan(12_000);
         expect(output.stopped).toBe("timeout");
-        expect(output.signalDelivered).toBe(true);
         expect(Number.isInteger(grandchild)).toBe(true);
-        expect(await processHasStopped(grandchild as number)).toBe(true);
+        if (linuxChildListAvailable()) {
+          expect(output.signalDelivered).toBe(true);
+          expect(await processHasStopped(grandchild as number)).toBe(true);
+        } else expect(output.signalDelivered).toBe(false);
       } finally {
         if (grandchild !== undefined && Number.isInteger(grandchild))
           try {
@@ -421,9 +468,11 @@ describe("bounded command descendant stop", () => {
         expect(performance.now() - started).toBeGreaterThanOrEqual(4_500);
         expect(performance.now() - started).toBeLessThan(12_000);
         expect(output.stopped).toBe("timeout");
-        expect(output.signalDelivered).toBe(true);
         expect(Number.isInteger(grandchild)).toBe(true);
-        expect(await processHasStopped(grandchild as number)).toBe(true);
+        if (linuxChildListAvailable()) {
+          expect(output.signalDelivered).toBe(true);
+          expect(await processHasStopped(grandchild as number)).toBe(true);
+        } else expect(output.signalDelivered).toBe(false);
       } finally {
         if (grandchild !== undefined && Number.isInteger(grandchild))
           try {
