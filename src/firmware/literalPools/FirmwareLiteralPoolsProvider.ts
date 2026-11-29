@@ -18,6 +18,7 @@ import type { ExecutionOptions } from "../../ports/AnalysisProvider.js";
 import type { FirmwareLiteralPoolsPort } from "../../ports/binaryDiagnostics/FirmwareLiteralPoolsPort.js";
 import {
   firmwareLiteralPoolBudgetLimit,
+  type FirmwareLiteralPoolsReport,
   type InspectFirmwareLiteralPoolsInput,
 } from "../../domain/firmware/firmwareLiteralPools.js";
 import {
@@ -36,14 +37,24 @@ const drainCooperativeSteps = async <T>(
   steps: Generator<"step", T, void>,
   signal: AbortSignal | undefined,
 ): Promise<T> => {
-  let step = steps.next();
-  while (!step.done) {
+  let completed = false;
+  try {
     assertArtifactReadActive(signal);
-    await immediate();
+    let step = steps.next();
+    while (!step.done) {
+      assertArtifactReadActive(signal);
+      await immediate(undefined, signal === undefined ? {} : { signal });
+      assertArtifactReadActive(signal);
+      step = steps.next();
+    }
+    completed = true;
+    return step.value;
+  } catch (cause) {
     assertArtifactReadActive(signal);
-    step = steps.next();
+    throw cause;
+  } finally {
+    if (!completed) steps.return(undefined as never);
   }
-  return step.value;
 };
 
 /** Portable ARM Thumb/Thumb-2/A32 and Xtensa L32R literal-pool decoder over one regular file. */
@@ -64,6 +75,7 @@ export class FirmwareLiteralPoolsProvider implements FirmwareLiteralPoolsPort {
     options?: ExecutionOptions,
   ) {
     let snapshot: StableArtifactSnapshot | undefined;
+    let completed: FirmwareLiteralPoolsReport | undefined;
     try {
       return await this.#resources.run(async () => {
         assertArtifactReadActive(options?.signal);
@@ -128,10 +140,12 @@ export class FirmwareLiteralPoolsProvider implements FirmwareLiteralPoolsPort {
           }
           throw parsed.error;
         }
+        completed = parsed.value;
+        assertArtifactReadActive(options?.signal);
         return ok(parsed.value);
       });
     } catch (cause) {
-      return err(literalPoolsFailure(cause, input, snapshot));
+      return err(literalPoolsFailure(cause, input, snapshot, completed));
     }
   }
 }
@@ -153,6 +167,7 @@ const literalPoolsFailure = (
   cause: unknown,
   input: InspectFirmwareLiteralPoolsInput,
   snapshot: StableArtifactSnapshot | undefined,
+  completed?: FirmwareLiteralPoolsReport,
 ) => {
   const facts = artifactFilePrimaryFacts(cause);
   const primary = classifyProviderFailure(
@@ -236,6 +251,7 @@ const literalPoolsFailure = (
       },
     }),
   );
+  if (completed !== undefined) primary.retainPartialObservation(completed);
   return projectStableArtifactFailure(
     cause,
     primary,

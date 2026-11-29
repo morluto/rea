@@ -237,16 +237,19 @@ const resolvePeripheralDescriptors = (
 
 interface HeapItem {
   readonly name: string;
+  readonly nameRank: number;
   readonly peripheralBase: number;
   readonly endAddress: number;
   readonly span: number;
 }
 
 const compareHeapItems = (a: HeapItem, b: HeapItem): number =>
-  a.span - b.span || compareUnicodeCodePoints(a.name, b.name);
+  a.span - b.span || a.nameRank - b.nameRank;
 
 class MinSpanHeap {
   readonly #items: HeapItem[] = [];
+  // not-an-allowance: counts heap sifts so adversarial overlapping SVDs yield cooperatively
+  ops = 0;
 
   peek(): HeapItem | undefined {
     return this.#items[0];
@@ -256,6 +259,7 @@ class MinSpanHeap {
     this.#items.push(item);
     let idx = this.#items.length - 1;
     while (idx > 0) {
+      this.ops += 1;
       const parent = (idx - 1) >>> 1;
       if (compareHeapItems(this.#items[idx]!, this.#items[parent]!) >= 0) break;
       const tmp = this.#items[parent]!;
@@ -280,6 +284,7 @@ class MinSpanHeap {
     let idx = start;
     const len = this.#items.length;
     while (true) {
+      this.ops += 1;
       const left = idx * 2 + 1;
       const right = left + 1;
       let smallest = idx;
@@ -321,7 +326,7 @@ const activeSegmentMatch = (
       heap.pop();
       continue;
     }
-    if (top.name === first.name && top.span === first.span) {
+    if (top.nameRank === first.nameRank && top.span === first.span) {
       const dup = heap.pop()!;
       const prev = bestByBase.get(dup.peripheralBase);
       if (prev === undefined || dup.endAddress > prev.endAddress) {
@@ -340,7 +345,7 @@ const activeSegmentMatch = (
   if (bestByBase.size > 1) return null;
   if (
     contender !== undefined &&
-    contender.name !== first.name &&
+    contender.nameRank !== first.nameRank &&
     contender.span === first.span
   ) {
     return null;
@@ -348,10 +353,72 @@ const activeSegmentMatch = (
   return { name: first.name, baseAddress: first.peripheralBase };
 };
 
+function* rankDistinctNamesSteps(
+  intervals: readonly SvdAddressInterval[],
+): Generator<"step", ReadonlyMap<string, number>, void> {
+  const uniqueNames = new Set<string>();
+  for (let i = 0; i < intervals.length; i += 1) {
+    if (i > 0 && i % SVD_COOPERATIVE_STEP === 0) yield "step";
+    uniqueNames.add(intervals[i]!.name);
+  }
+  let sorted = [...uniqueNames];
+  // Cooperative bottom-up merge sort bounding code-unit comparisons per yield.
+  let aux = new Array<string>(sorted.length);
+  // not-an-allowance: cooperative code-unit counter for sorting long shared-prefix SVD names
+  let comparedUnits = 0;
+  const compareTracked = (left: string, right: string): number => {
+    if (left === right) return 0;
+    let li = 0;
+    let ri = 0;
+    while (li < left.length && ri < right.length) {
+      comparedUnits += 1;
+      const lp = left.codePointAt(li) ?? 0;
+      const rp = right.codePointAt(ri) ?? 0;
+      const diff = lp - rp;
+      if (diff !== 0) return diff;
+      li += lp > 0xffff ? 2 : 1;
+      ri += rp > 0xffff ? 2 : 1;
+    }
+    if (li === left.length && ri === right.length) return 0;
+    return li === left.length ? -1 : 1;
+  };
+  for (let width = 1; width < sorted.length; width *= 2) {
+    for (let start = 0; start < sorted.length; start += 2 * width) {
+      const mid = Math.min(start + width, sorted.length);
+      const end = Math.min(start + 2 * width, sorted.length);
+      let l = start;
+      let r = mid;
+      for (let k = start; k < end; k += 1) {
+        if (comparedUnits >= 262_144) {
+          comparedUnits = 0;
+          yield "step";
+        }
+        if (
+          l < mid &&
+          (r >= end || compareTracked(sorted[l]!, sorted[r]!) <= 0)
+        ) {
+          aux[k] = sorted[l++]!;
+        } else {
+          aux[k] = sorted[r++]!;
+        }
+      }
+    }
+    const swapped = sorted;
+    sorted = aux;
+    aux = swapped;
+  }
+  const ranks = new Map<string, number>();
+  for (let i = 0; i < sorted.length; i += 1) {
+    ranks.set(sorted[i]!, i);
+  }
+  return ranks;
+}
+
 function* buildDisjointSegmentsSteps(
   intervals: readonly SvdAddressInterval[],
 ): Generator<"step", SvdDisjointSegment[], void> {
   if (intervals.length === 0) return [];
+  const nameRanks = yield* rankDistinctNamesSteps(intervals);
   const sortedStarts = [...intervals].sort(
     (a, b) => a.startAddress - b.startAddress || a.endAddress - b.endAddress,
   );
@@ -368,7 +435,13 @@ function* buildDisjointSegmentsSteps(
   let ivIndex = 0;
 
   for (let i = 0; i + 1 < points.length; i += 1) {
-    if (i > 0 && i % SVD_COOPERATIVE_STEP === 0) yield "step";
+    if (
+      (i > 0 && i % SVD_COOPERATIVE_STEP === 0) ||
+      heap.ops >= SVD_COOPERATIVE_STEP
+    ) {
+      heap.ops = 0;
+      yield "step";
+    }
     const segStart = points[i]!;
     const segEnd = points[i + 1]!;
     while (
@@ -379,10 +452,15 @@ function* buildDisjointSegmentsSteps(
       if (iv.endAddress > segStart) {
         heap.push({
           name: iv.name,
+          nameRank: nameRanks.get(iv.name) ?? 0,
           peripheralBase: iv.peripheralBase,
           endAddress: iv.endAddress,
           span: iv.endAddress - iv.startAddress,
         });
+      }
+      if (heap.ops >= SVD_COOPERATIVE_STEP) {
+        heap.ops = 0;
+        yield "step";
       }
       ivIndex += 1;
     }

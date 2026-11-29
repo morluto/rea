@@ -207,4 +207,60 @@ describe("FirmwareLiteralPoolsProvider", () => {
 
     await provider.close();
   });
+
+  it("cancels promptly on 16384 repeated 1 MiB SVD peripheral attributions without string-hash stalls", async () => {
+    const dir = await createTestTempDirectory("rea-literal-pools-svd-cancel-");
+    const provider = new FirmwareLiteralPoolsProvider();
+    // 16384 Thumb-2 backward/forward LDR.W literal loads (4 bytes each = 65536 bytes) + 1 pool word at offset 65536
+    const loadCount = 16_384;
+    const poolOff = loadCount * 4;
+    const image = Buffer.alloc(poolOff + 4, 0x00);
+    for (let i = 0; i < loadCount; i += 1) {
+      const insnOff = i * 4;
+      // Thumb-2 LDR.W R0, [PC, #imm12] where imm12 <= 4095: place periodic pool words every 4096 bytes
+      const blockEndPool = Math.min(
+        poolOff,
+        (Math.floor(insnOff / 2048) + 1) * 2048,
+      );
+      if (insnOff === blockEndPool) {
+        image.writeUInt32LE(0x4000_0004, insnOff);
+        continue;
+      }
+      const pcAligned = (insnOff + 4) & ~3;
+      const delta = blockEndPool - pcAligned;
+      if (delta >= 0 && delta <= 4095) {
+        image.writeUInt16LE(0xf8df, insnOff);
+        image.writeUInt16LE(delta & 0x0fff, insnOff + 2);
+      }
+    }
+    for (let p = 2048; p <= poolOff; p += 2048) {
+      image.writeUInt32LE(0x4000_0004, p);
+    }
+    const binPath = join(dir, "many_svd_loads.bin");
+    await writeFile(binPath, image);
+
+    const megaName = "S".repeat(1024 * 1024);
+    const svdXml = `<device><peripherals><peripheral><name>${megaName}</name><baseAddress>0x40000000</baseAddress><addressBlock><offset>0x0</offset><size>0x100</size><usage>registers</usage></addressBlock></peripheral></peripherals></device>`;
+
+    const controller = new AbortController();
+    const abortReason = { reason: "cancel-during-repeated-svd" };
+    const timer = setTimeout(() => controller.abort(abortReason), 10);
+    const started = performance.now();
+    const res = await provider.inspect(
+      {
+        ...DEFAULTS,
+        path: binPath,
+        isa: "arm-thumb",
+        base_address: "0x08000000",
+        svd_xml: svdXml,
+      },
+      { signal: controller.signal },
+    );
+    clearTimeout(timer);
+    const elapsedMs = performance.now() - started;
+
+    expect(res.ok).toBe(false);
+    expect(elapsedMs).toBeLessThan(1500);
+    await provider.close();
+  });
 });

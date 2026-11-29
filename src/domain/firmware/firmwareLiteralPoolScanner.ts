@@ -192,31 +192,77 @@ function* filterPoolSlotOverlapsSteps(
   };
 }
 
+interface MmioGroupMaps {
+  readonly svdGroups: Map<string, MmioAccumulator>;
+  readonly archGroups: Map<string, MmioAccumulator>;
+  readonly pageGroups: Map<number, MmioAccumulator>;
+  readonly allGroups: MmioAccumulator[];
+}
+
+const createMmioGroupMaps = (): MmioGroupMaps => ({
+  svdGroups: new Map<string, MmioAccumulator>(),
+  archGroups: new Map<string, MmioAccumulator>(),
+  pageGroups: new Map<number, MmioAccumulator>(),
+  allGroups: [],
+});
+
 const recordMmioSummary = (
-  groups: Map<string, MmioAccumulator>,
+  maps: MmioGroupMaps,
   reference: LiteralPoolReference,
   mmioBaseAddress: number,
 ): void => {
-  const groupKey =
-    reference.svd_peripheral !== null
-      ? `svd:${reference.svd_peripheral}`
-      : reference.architectural_block !== null
-        ? `arch:${reference.architectural_block}`
-        : `page:${formatHex32(mmioBaseAddress)}`;
-  let acc = groups.get(groupKey);
-  if (acc === undefined) {
-    acc = {
-      groupKey,
-      regionKind: reference.region_kind,
-      basis: reference.basis,
-      baseAddress: mmioBaseAddress,
-      svdPeripheral: reference.svd_peripheral,
-      architecturalBlock: reference.architectural_block,
-      referenceCount: 0,
-      constants: new Set<string>(),
-      sampleInstructions: [],
-    };
-    groups.set(groupKey, acc);
+  let acc: MmioAccumulator | undefined;
+  if (reference.svd_peripheral !== null) {
+    acc = maps.svdGroups.get(reference.svd_peripheral);
+    if (acc === undefined) {
+      acc = {
+        groupKey: `svd:${reference.svd_peripheral}`,
+        regionKind: reference.region_kind,
+        basis: reference.basis,
+        baseAddress: mmioBaseAddress,
+        svdPeripheral: reference.svd_peripheral,
+        architecturalBlock: reference.architectural_block,
+        referenceCount: 0,
+        constants: new Set<string>(),
+        sampleInstructions: [],
+      };
+      maps.svdGroups.set(reference.svd_peripheral, acc);
+      maps.allGroups.push(acc);
+    }
+  } else if (reference.architectural_block !== null) {
+    acc = maps.archGroups.get(reference.architectural_block);
+    if (acc === undefined) {
+      acc = {
+        groupKey: `arch:${reference.architectural_block}`,
+        regionKind: reference.region_kind,
+        basis: reference.basis,
+        baseAddress: mmioBaseAddress,
+        svdPeripheral: reference.svd_peripheral,
+        architecturalBlock: reference.architectural_block,
+        referenceCount: 0,
+        constants: new Set<string>(),
+        sampleInstructions: [],
+      };
+      maps.archGroups.set(reference.architectural_block, acc);
+      maps.allGroups.push(acc);
+    }
+  } else {
+    acc = maps.pageGroups.get(mmioBaseAddress);
+    if (acc === undefined) {
+      acc = {
+        groupKey: `page:${formatHex32(mmioBaseAddress)}`,
+        regionKind: reference.region_kind,
+        basis: reference.basis,
+        baseAddress: mmioBaseAddress,
+        svdPeripheral: null,
+        architecturalBlock: null,
+        referenceCount: 0,
+        constants: new Set<string>(),
+        sampleInstructions: [],
+      };
+      maps.pageGroups.set(mmioBaseAddress, acc);
+      maps.allGroups.push(acc);
+    }
   }
   acc.referenceCount += 1;
   if (acc.constants.size < DISTINCT_CONSTANT_DISPLAY_COUNT) {
@@ -228,9 +274,9 @@ const recordMmioSummary = (
 };
 
 const buildMmioSummaryList = (
-  groups: ReadonlyMap<string, MmioAccumulator>,
+  groups: readonly MmioAccumulator[],
 ): LiteralPoolMmioSummary[] =>
-  [...groups.values()]
+  [...groups]
     .sort(
       (a, b) =>
         b.referenceCount - a.referenceCount ||
@@ -328,11 +374,21 @@ function* measureRepresentationBytesSteps(params: {
     utf8LengthCache.set(text, len);
     return len;
   };
-  const seenGroups = new Set<string>();
+  const seenSvdPeripherals = new Set<string>();
+  const seenArchBlocks = new Set<string>();
+  const seenPages = new Set<number>();
   let totalBytes = 512;
+  // not-an-allowance: cooperative byte accumulator for yielding during representation measurement
+  let bytesSinceYield = 0;
 
   for (let i = 0; i < params.candidates.length; i += 1) {
-    if (i > 0 && i % CANDIDATE_COOPERATIVE_STEP === 0) yield "step";
+    if (
+      (i > 0 && i % CANDIDATE_COOPERATIVE_STEP === 0) ||
+      bytesSinceYield >= REPRESENTATION_YIELD_BYTES
+    ) {
+      bytesSinceYield = 0;
+      yield "step";
+    }
     const insnOffset = params.candidates.insnOffsetAt(i);
     const insnSize = params.candidates.insnSizeAt(i);
     if (params.confirmedPoolBytes.overlaps(insnOffset, insnSize)) continue;
@@ -342,19 +398,31 @@ function* measureRepresentationBytesSteps(params: {
     const classified = classify(loadedValue);
     const svdBytes = utf8Length(classified.svdPeripheral);
     const archBytes = utf8Length(classified.architecturalBlock);
-    totalBytes += BASE_REFERENCE_JSON_BYTES + svdBytes + archBytes;
+    const refBytes = BASE_REFERENCE_JSON_BYTES + svdBytes + archBytes;
+    totalBytes += refBytes;
+    bytesSinceYield += refBytes;
 
     if (classified.mmioBaseAddress !== null) {
-      const groupKey =
-        classified.svdPeripheral !== null
-          ? `svd:${classified.svdPeripheral}`
-          : classified.architecturalBlock !== null
-            ? `arch:${classified.architecturalBlock}`
-            : `page:${String(classified.mmioBaseAddress)}`;
-      if (!seenGroups.has(groupKey)) {
-        seenGroups.add(groupKey);
-        totalBytes +=
+      let isNewGroup = false;
+      if (classified.svdPeripheral !== null) {
+        if (!seenSvdPeripherals.has(classified.svdPeripheral)) {
+          seenSvdPeripherals.add(classified.svdPeripheral);
+          isNewGroup = true;
+        }
+      } else if (classified.architecturalBlock !== null) {
+        if (!seenArchBlocks.has(classified.architecturalBlock)) {
+          seenArchBlocks.add(classified.architecturalBlock);
+          isNewGroup = true;
+        }
+      } else if (!seenPages.has(classified.mmioBaseAddress)) {
+        seenPages.add(classified.mmioBaseAddress);
+        isNewGroup = true;
+      }
+      if (isNewGroup) {
+        const groupBytes =
           BASE_MMIO_SUMMARY_JSON_BYTES + 2 * svdBytes + 2 * archBytes;
+        totalBytes += groupBytes;
+        bytesSinceYield += groupBytes;
       }
     }
   }
@@ -377,7 +445,7 @@ function* classifyAndCollectReferencesSteps(params: {
   });
   const references: LiteralPoolReference[] = [];
   const distinctSlots = new Set<number>();
-  const mmioGroups = new Map<string, MmioAccumulator>();
+  const mmioGroups = createMmioGroupMaps();
   // not-an-allowance: tally of literal-pool loads classified as peripheral/PPB MMIO
   let mmioLoadCount = 0;
   // not-an-allowance: tally of literal-pool loads matched against supplied CMSIS-SVD
@@ -437,7 +505,7 @@ function* classifyAndCollectReferencesSteps(params: {
   return {
     references,
     distinctSlotCount: distinctSlots.size,
-    mmioGroups,
+    mmioGroups: mmioGroups.allGroups,
     mmioLoadCount,
     svdMatchedLoadCount,
   };
