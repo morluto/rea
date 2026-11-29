@@ -2,7 +2,7 @@
 ---
 
 
-## [6.11.0](https://github.com/morluto/rea/compare/rea-agents-6.10.1...rea-agents-6.11.0) (2026-11-28)
+## [6.11.0](https://github.com/morluto/rea/compare/rea-agents-6.10.1...rea-agents-6.11.0) (2026-11-29)
 
 
 ### ⚠ BREAKING CHANGES
@@ -584,6 +584,7 @@
 * **native:** resolve name and import selectors through one owner ([#14250](https://github.com/morluto/rea/issues/14250)) ([cab39c6](https://github.com/morluto/rea/commit/cab39c640a50726d7766f202046a403ba8e72fff))
 * **native:** resolve Objective-C protocol _classProperties via pointer fixups ([#14283](https://github.com/morluto/rea/issues/14283)) ([5a283a5](https://github.com/morluto/rea/commit/5a283a5f874fdb472afdd4355733aced05c38d02))
 * **native:** validate SHT_GNU_HASH bounds and fall back to DT_GNU_HASH ([#13713](https://github.com/morluto/rea/issues/13713)) ([e6b30f9](https://github.com/morluto/rea/commit/e6b30f945ec214e05ca13c36874e155737a6d4cb))
+* **nro:** report bytes beyond the ASET asset ranges ([#15064](https://github.com/morluto/rea/issues/15064)) ([adf61c7](https://github.com/morluto/rea/commit/adf61c7aba71746e677e065c5a0a01bf633fafb7))
 * **nuget:** preserve explicitly spaced publisher metadata ([#14906](https://github.com/morluto/rea/issues/14906)) ([bbed314](https://github.com/morluto/rea/commit/bbed314998666ed84128aa25f532ce27a6380e64))
 * **objc:** preserve class import reader failures ([#13892](https://github.com/morluto/rea/issues/13892)) ([99c2104](https://github.com/morluto/rea/commit/99c2104da9b3e4d179436cbed477c98668a935a3))
 * **objdump:** summarize command output by its size ([285af34](https://github.com/morluto/rea/commit/285af34aead58d24cd503bb49047d238b4f25053))
@@ -853,6 +854,7 @@
 * **ghidra:** push longest ASCII-foldable substring into bridge for non-ASCII case-insensitive literal searches ([#13485](https://github.com/morluto/rea/issues/13485)) ([bdfd0a1](https://github.com/morluto/rea/commit/bdfd0a16f5cbce3b6ba63b116d6b5014d31208f5))
 * **ghidra:** read ahead in the background and for batch_decompile ([#14898](https://github.com/morluto/rea/issues/14898)) ([f7f6757](https://github.com/morluto/rea/commit/f7f67575ac794113c7b9b2144fcf9fd5f125c13d))
 * **ghidra:** retain literal search candidates only when filtering narrows them ([#14143](https://github.com/morluto/rea/issues/14143)) ([cebfae5](https://github.com/morluto/rea/commit/cebfae50d906bbacf17516ed467089d1d8c6f3a8))
+* **ghidra:** reuse inventory body metadata in full decompile exports ([#15072](https://github.com/morluto/rea/issues/15072)) ([a113939](https://github.com/morluto/rea/commit/a113939e7854d458480cba4fd32be31047b1fcd9))
 * **ghidra:** scan defined data for selective string search instead of materializing inventory ([#14101](https://github.com/morluto/rea/issues/14101)) ([107073c](https://github.com/morluto/rea/commit/107073cdb464a56c2ac78e249c515e9a7bc25e92))
 * **ghidra:** scan procedures for selective search without retaining inventory ([#14103](https://github.com/morluto/rea/issues/14103)) ([24b0ed5](https://github.com/morluto/rea/commit/24b0ed56dd4b6babf8dfae4bdfb47c089ef6b521))
 * **ghidra:** skip redundant leaf matching in ReaGhidraBridge literal searches ([#13439](https://github.com/morluto/rea/issues/13439)) ([beff3a2](https://github.com/morluto/rea/commit/beff3a284280692a27aeea0048793c876b475bd7))
