@@ -11,6 +11,7 @@ import {
   mftListEntry,
   residentMftAttribute,
 } from "../../../tests/fixtures/ntfsMftExtension.js";
+import { mftAttributedHeaderPageFixture } from "../../../tests/fixtures/ntfsMftHeaderPage.js";
 
 const inspect = (bytes: Buffer, limit = 1) => {
   const parsed = parseMftIndex(bytes, 0, limit);
@@ -362,8 +363,8 @@ it("shares the additional-record budget across a page and replenishes it for ano
   });
 });
 
-const inspectStream = async (bytes: Buffer) => {
-  const decoder = createMftDecoder(bytes.length);
+const inspectStream = async (bytes: Buffer, start = 0) => {
+  const decoder = createMftDecoder(bytes.length, start);
   if (!decoder.ok) throw new Error(decoder.error.message);
   expect(decoder.value.write(bytes).ok).toBe(true);
   const readRange = vi.fn(async (offset: number, length: number) =>
@@ -371,9 +372,26 @@ const inspectStream = async (bytes: Buffer) => {
   );
   const result = await decoder.value.finish(readRange);
   if (!result.ok) throw new Error(result.error.message);
-  expect(result.value.metadata).toEqual(inspect(bytes, 32).metadata);
+  if (start === 0)
+    expect(result.value.metadata).toEqual(inspect(bytes, 32).metadata);
   return { metadata: result.value.metadata, reads: readRange.mock.calls };
 };
+
+const wholeStreamCounts = (
+  metadata: Awaited<ReturnType<typeof inspectStream>>["metadata"],
+) => ({
+  record_bytes: metadata.record_bytes,
+  record_count: metadata.record_count,
+  in_use_record_count: metadata.in_use_record_count,
+  directory_record_count: metadata.directory_record_count,
+  extension_record_count: metadata.extension_record_count,
+  fixup_mismatch_count: metadata.fixup_mismatch_count,
+  fixup_unverified_record_count: metadata.fixup_unverified_record_count,
+  truncated_tail_bytes: metadata.truncated_tail_bytes,
+  file_name_count: metadata.file_name_count,
+  file_name_incomplete_record_count: metadata.file_name_incomplete_record_count,
+  attribute_incomplete_record_count: metadata.attribute_incomplete_record_count,
+});
 
 it.each([1, 40])(
   "resolves a nested list in slot %i pointing to an out-of-page record",
@@ -450,4 +468,79 @@ it("stops requesting additional records once the shared detail budget is filled"
     references: [{ result: { kind: "unresolved", reason: "capacity" } }],
   });
   expect(reads.map(([offset]) => offset / 4096)).toEqual(targets);
+});
+
+it("keeps a later page's linked extension and the same whole-stream counts", async () => {
+  const bytes = mftAttributedHeaderPageFixture();
+  const opened = await inspectStream(bytes);
+  const later = await inspectStream(bytes, 32);
+  const counts = {
+    record_bytes: 1024,
+    record_count: 40,
+    in_use_record_count: 40,
+    directory_record_count: 0,
+    extension_record_count: 1,
+    fixup_mismatch_count: 0,
+    fixup_unverified_record_count: 0,
+    truncated_tail_bytes: 0,
+    file_name_count: 3,
+    file_name_incomplete_record_count: 1,
+    attribute_incomplete_record_count: 0,
+  };
+  expect(wholeStreamCounts(opened.metadata)).toEqual(counts);
+  expect(wholeStreamCounts(later.metadata)).toEqual(counts);
+  expect(later.metadata.record_headers.map(({ index }) => index)).toEqual([
+    34, 35, 36, 37, 38, 39, 40, 41,
+  ]);
+  expect(later.metadata.record_header_start_index).toBe(34);
+  expect(later.metadata.next_record_header_index).toBeNull();
+  expect(later.metadata.omitted_record_headers).toBe(32);
+  expect(later.reads.map(([offset]) => offset)).toEqual([1024]);
+  const base = later.metadata.record_headers[0];
+  expect(base).toMatchObject({
+    index: 34,
+    fileOffset: 34 * 1024,
+    sequenceNumber: 5,
+    baseRecordReference: null,
+    fileNames: [
+      {
+        fileOffset: 34 * 1024 + 80,
+        name: "later",
+        parent: { recordNumber: 9, sequenceNumber: 4 },
+        createdFileTime: "133000000000000001",
+        dataBytes: "9007199254740993",
+      },
+    ],
+    attributes: [
+      { fileOffset: 34 * 1024 + 56, type: 0x30, id: 1 },
+      { fileOffset: 34 * 1024 + 160, type: 0x20, id: 2 },
+    ],
+    attributeListResolution: {
+      coverage: "complete",
+      knownEntryCount: 1,
+      omittedKnownEntries: 0,
+      references: [
+        {
+          listEntryFileOffset: 34 * 1024 + 184,
+          result: { kind: "resolved", attributeFileOffset: 1080 },
+        },
+      ],
+      linkedAttributes: [{ fileOffset: 1080, type: 0x30, id: 3, name: "" }],
+      linkedFileNames: [
+        {
+          fileOffset: 1104,
+          name: "linked",
+          parent: { recordNumber: 9, sequenceNumber: 4 },
+          createdFileTime: "133000000000000001",
+          dataBytes: "9007199254740993",
+        },
+      ],
+    },
+  });
+  expect(base?.fileNames.map(({ name }) => name)).toEqual(["later"]);
+  expect(
+    later.metadata.record_headers
+      .slice(1)
+      .every((record) => record.attributeListResolution === undefined),
+  ).toBe(true);
 });

@@ -11,7 +11,10 @@ import {
   HEADER_BYTES,
   journalBytes,
 } from "../../../src/domain/linux/systemdJournal.fixture.js";
-import { mftHeaderPageFixture } from "../../fixtures/ntfsMftHeaderPage.js";
+import {
+  mftAttributedHeaderPageFixture,
+  mftHeaderPageFixture,
+} from "../../fixtures/ntfsMftHeaderPage.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { openArtifactTarget } from "../../support/mcp/artifactSession.js";
@@ -273,5 +276,112 @@ mcpTest(
         details: { integrity_check: "container-identity" },
       },
     });
+  },
+);
+
+mcpTest(
+  "returns filenames and the earlier extension from a later MFT page",
+  async ({ mcp, onTestFinished }) => {
+    const bytes = mftAttributedHeaderPageFixture();
+    const { client, path, parent } = await inventoryFormat(
+      mcp,
+      onTestFinished,
+      bytes,
+      "$MFT",
+    );
+    // FILE ordinal 32 is physical slot 34. Its list names the extension in
+    // slot 1, which this page does not retain.
+    const later = pageResult(await readPage(client, parent, path, 32, 1));
+    expect(later.coverage).toMatchObject({
+      examined: 1,
+      next_offset: 33,
+      total: 40,
+    });
+    expect(later.items).toEqual([
+      expect.objectContaining({
+        index: 34,
+        fileOffset: 34 * 1024,
+        sequenceNumber: 5,
+        hardLinkCount: 1,
+        flags: { raw: 1, names: ["in-use"], unknownMask: 0 },
+        inUse: true,
+        directory: false,
+        usedBytes: 224,
+        totalBytes: 1024,
+        extentValid: true,
+        baseRecordReference: null,
+        declaredRecordNumber: 34,
+        recordNumberMatchesSlot: true,
+        logFileSequenceNumber: "0",
+        firstAttributeOffset: 56,
+        nextAttributeId: 3,
+        fileNames: [
+          expect.objectContaining({
+            fileOffset: 34 * 1024 + 80,
+            name: "later",
+            namespace: 1,
+            parent: { recordNumber: 9, sequenceNumber: 4 },
+            createdFileTime: "133000000000000001",
+            modifiedFileTime: "0",
+            mftChangedFileTime: "0",
+            accessedFileTime: "0",
+            allocatedBytes: "0",
+            dataBytes: "9007199254740993",
+            fileAttributes: 0x20,
+            reparseOrEa: 0,
+          }),
+        ],
+        fileNameCoverage: "incomplete",
+        attributeCoverage: "complete",
+        attributes: [
+          expect.objectContaining({
+            fileOffset: 34 * 1024 + 56,
+            type: 0x30,
+            id: 1,
+            name: "",
+          }),
+          expect.objectContaining({
+            fileOffset: 34 * 1024 + 160,
+            type: 0x20,
+            id: 2,
+            name: "",
+          }),
+        ],
+        attributeListResolution: {
+          coverage: "complete",
+          knownEntryCount: 1,
+          omittedKnownEntries: 0,
+          unreadListAttributeOffsets: [],
+          incompleteRecordIndices: [],
+          references: [
+            {
+              listEntryFileOffset: 34 * 1024 + 184,
+              result: { kind: "resolved", attributeFileOffset: 1080 },
+            },
+          ],
+          linkedAttributes: [
+            expect.objectContaining({ fileOffset: 1080, type: 0x30, id: 3 }),
+          ],
+          linkedFileNames: [
+            expect.objectContaining({
+              fileOffset: 1104,
+              name: "linked",
+              namespace: 1,
+              parent: { recordNumber: 9, sequenceNumber: 4 },
+              createdFileTime: "133000000000000001",
+              dataBytes: "9007199254740993",
+            }),
+          ],
+        },
+        fixups: {
+          sequenceNumber: 0xa55a,
+          entries: 3,
+          verifiedSectors: 2,
+          coveredSectors: 2,
+          mismatchSector: null,
+          malformed: false,
+        },
+      }),
+    ]);
   },
 );
