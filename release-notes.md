@@ -165,6 +165,7 @@
 * **ida:** support the official Hex-Rays IDA MCP headlessly ([#4813](https://github.com/morluto/rea/issues/4813)) ([6822ebe](https://github.com/morluto/rea/commit/6822ebe1f3a4caec007fcd046754d66317d3349f))
 * **javascript:** add semantic_analysis structure-only mode to analyze_javascript_application ([#14117](https://github.com/morluto/rea/issues/14117)) ([eccd18a](https://github.com/morluto/rea/commit/eccd18a2cc325bb97f66f23a4216dfcacd9e1bca))
 * **javascript:** inventory Expo Router require.context route keys ([#10624](https://github.com/morluto/rea/issues/10624)) ([7b6e816](https://github.com/morluto/rea/commit/7b6e816b0b61d24d1a3b79106481f29db676ea65))
+* **kuna:** admit PE/COFF, and forward the engine's spec variables ([#15058](https://github.com/morluto/rea/issues/15058)) ([2dea2c2](https://github.com/morluto/rea/commit/2dea2c203870bbdbde8d0eefef8aadae10e91c44))
 * **labview:** inspect RSRC containers and embedded VI trees ([#13337](https://github.com/morluto/rea/issues/13337)) ([f25312a](https://github.com/morluto/rea/commit/f25312a8bcfa4d1476bea8c004b953b64bedeaa2))
 * **limits:** raise disk-backed admission defaults for large ordinary targets ([#14653](https://github.com/morluto/rea/issues/14653)) ([30be941](https://github.com/morluto/rea/commit/30be941a5adb36211cf0449fc980292b4cb8a470))
 * **limits:** register producer.output_bytes as the session default for bounded producer output ([#14648](https://github.com/morluto/rea/issues/14648)) ([6ae722a](https://github.com/morluto/rea/commit/6ae722a660048e90c4cba36052134339250e16d0))
