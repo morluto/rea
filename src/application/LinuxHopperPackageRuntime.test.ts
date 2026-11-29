@@ -53,6 +53,35 @@ const packageInvocation = (
 };
 
 describe("Linux Hopper package runtime", () => {
+  it("keeps a descendant on a successful package command", async () => {
+    const directory = await createTestTempDirectory("rea-hopper-command-");
+    const host = systemLinuxHopperInstallHost(
+      { XDG_CACHE_HOME: directory },
+      async () => undefined,
+    );
+    const command = vi
+      .spyOn(boundedCommands, "execFileBoundedOutput")
+      .mockResolvedValue({
+        ...commandSuccess,
+        unfinishedDescendants: [{ pid: 4242, startTime: "100" }],
+        censusIncomplete: true,
+      });
+    try {
+      const result = await host.installPackage(
+        "rpm",
+        "/tmp/rea test/hopper.rpm",
+      );
+      expect(result).toMatchObject({
+        status: "installed",
+        unfinishedDescendants: [{ pid: 4242, startTime: "100" }],
+        censusIncomplete: true,
+      });
+    } finally {
+      command.mockRestore();
+      await host.close?.();
+    }
+  });
+
   it("preserves package path boundaries in the reported failed command", async () => {
     const directory = await createTestTempDirectory("rea-hopper-command-");
     const host = systemLinuxHopperInstallHost(

@@ -173,9 +173,16 @@ export interface LinuxPackageInstallFailure {
   readonly censusIncomplete?: true;
 }
 
+/** Processes that may still read the staged archive after the package command. */
+interface PackageArchiveHold {
+  readonly unfinishedTransaction?: BoundedStopTransaction;
+  readonly unfinishedDescendants?: readonly BoundedStopTransaction[];
+  readonly censusIncomplete?: true;
+}
+
 /** Whether the package-manager step installed the verified package. */
 type LinuxPackageCommandOutcome =
-  | { readonly status: "installed" }
+  | ({ readonly status: "installed" } & PackageArchiveHold)
   | {
       readonly status: "failed";
       readonly failure: LinuxPackageInstallFailure;
@@ -446,26 +453,17 @@ export const readLinuxDistribution = async (
   }
 };
 
-/**
- * Keep the staged archive while a recorded process can still read it, or
- * while the census could not see every process. A delivered stop does not
- * need it. An undelivered stop with no recorded process and a complete
- * census does not need it either.
- */
-const retainedStagingCleanup = (
-  result: LinuxHopperInstallResult,
+const archiveHoldCleanup = (
   path: string,
+  hold: PackageArchiveHold | undefined,
 ): LinuxHopperTemporaryCleanupFailure | undefined => {
-  if (result.status !== "failed") return undefined;
-  const failure = result.packageFailure;
-  if (failure === undefined) return undefined;
-  if (failure.completionWindow?.signalDelivered === true) return undefined;
-  const transaction = failure.unfinishedTransaction;
-  const descendants = failure.unfinishedDescendants;
+  if (hold === undefined) return undefined;
+  const transaction = hold.unfinishedTransaction;
+  const descendants = hold.unfinishedDescendants;
   const identified =
     transaction !== undefined ||
     (descendants !== undefined && descendants.length > 0);
-  if (!identified && failure.censusIncomplete !== true) return undefined;
+  if (!identified && hold.censusIncomplete !== true) return undefined;
   return {
     path,
     reason:
@@ -475,10 +473,48 @@ const retainedStagingCleanup = (
     ...(descendants === undefined || descendants.length === 0
       ? {}
       : { descendants }),
-    ...(failure.censusIncomplete === true
+    ...(hold.censusIncomplete === true
       ? { censusIncomplete: true as const }
       : {}),
   };
+};
+
+/**
+ * Keep the staged archive while a recorded process can still read it, or
+ * while the census could not see every process. A delivered stop does not
+ * need it. An undelivered stop with no recorded process and a complete
+ * census does not need it either. A successful install keeps the same hold
+ * when a descendant or an incomplete census is still recorded.
+ */
+const retainedStagingCleanup = (
+  result: LinuxHopperInstallResult,
+  path: string,
+  installedHold: PackageArchiveHold | undefined,
+): LinuxHopperTemporaryCleanupFailure | undefined => {
+  if (result.status === "failed") {
+    const failure = result.packageFailure;
+    if (failure?.completionWindow?.signalDelivered === true) return undefined;
+    const fromFailure = archiveHoldCleanup(
+      path,
+      failure === undefined
+        ? undefined
+        : {
+            ...(failure.unfinishedTransaction === undefined
+              ? {}
+              : { unfinishedTransaction: failure.unfinishedTransaction }),
+            ...(failure.unfinishedDescendants === undefined
+              ? {}
+              : { unfinishedDescendants: failure.unfinishedDescendants }),
+            ...(failure.censusIncomplete === true
+              ? { censusIncomplete: true as const }
+              : {}),
+          },
+    );
+    if (fromFailure !== undefined) return fromFailure;
+  }
+  if (result.status === "installed" || result.status === "failed")
+    return archiveHoldCleanup(path, installedHold);
+  return undefined;
 };
 
 /** Download, verify, install, and read back the official Hopper Linux package. */
@@ -494,6 +530,7 @@ export const installLinuxHopper = async (
   if (distribution?.hopperSetupSupported !== true)
     return { status: "failed", reason: "unsupported_host" };
   let temporary: string | undefined;
+  let installedHold: PackageArchiveHold | undefined;
   let result: LinuxHopperInstallResult;
   let stage: Extract<LinuxHopperInstallResult, { status: "failed" }>["reason"] =
     "release_metadata";
@@ -572,6 +609,18 @@ export const installLinuxHopper = async (
           reason: "authorization_or_package_manager",
           packageFailure: install.failure,
         };
+      if (install.status === "installed")
+        installedHold = {
+          ...(install.unfinishedTransaction === undefined
+            ? {}
+            : { unfinishedTransaction: install.unfinishedTransaction }),
+          ...(install.unfinishedDescendants === undefined
+            ? {}
+            : { unfinishedDescendants: install.unfinishedDescendants }),
+          ...(install.censusIncomplete === true
+            ? { censusIncomplete: true as const }
+            : {}),
+        };
       if (install.status === "runtime_unavailable")
         return {
           status: "failed",
@@ -609,7 +658,7 @@ export const installLinuxHopper = async (
     };
   }
   if (temporary === undefined) return result;
-  const retained = retainedStagingCleanup(result, temporary);
+  const retained = retainedStagingCleanup(result, temporary, installedHold);
   if (retained !== undefined) return { ...result, cleanupFailure: retained };
   try {
     await host.cleanup(temporary);
@@ -754,6 +803,46 @@ const closePublisherAndRetainedScopes = async (
 export const linuxSharedLibrariesAvailable = (output: string): boolean =>
   !/(?:=>\s+not found|error while loading shared libraries)/iu.test(output);
 
+const mergeArchiveHold = (
+  left: PackageArchiveHold,
+  right: PackageArchiveHold,
+): PackageArchiveHold => {
+  const descendants = [
+    ...(left.unfinishedTransaction !== undefined &&
+    right.unfinishedTransaction !== undefined
+      ? [left.unfinishedTransaction]
+      : []),
+    ...(left.unfinishedDescendants ?? []),
+    ...(right.unfinishedDescendants ?? []),
+  ];
+  const transaction = right.unfinishedTransaction ?? left.unfinishedTransaction;
+  return {
+    ...(transaction === undefined
+      ? {}
+      : { unfinishedTransaction: transaction }),
+    ...(descendants.length === 0 ? {} : { unfinishedDescendants: descendants }),
+    ...(left.censusIncomplete === true || right.censusIncomplete === true
+      ? { censusIncomplete: true as const }
+      : {}),
+  };
+};
+
+const installedPackage = (
+  hold: PackageArchiveHold,
+): LinuxPackageInstallOutcome => ({
+  status: "installed",
+  ...(hold.unfinishedTransaction === undefined
+    ? {}
+    : { unfinishedTransaction: hold.unfinishedTransaction }),
+  ...(hold.unfinishedDescendants === undefined ||
+  hold.unfinishedDescendants.length === 0
+    ? {}
+    : { unfinishedDescendants: hold.unfinishedDescendants }),
+  ...(hold.censusIncomplete === true
+    ? { censusIncomplete: true as const }
+    : {}),
+});
+
 const installSystemPackage = async (
   family: LinuxPackageFamily,
   archive: string,
@@ -765,6 +854,7 @@ const installSystemPackage = async (
     cause: signal?.reason,
   });
   const isRoot = process.getuid?.() === 0;
+  let hold: PackageArchiveHold = {};
   for (const command of linuxPackageManagerCommands(family, archive, isRoot)) {
     if (isAborted(signal)) return cancelled();
     // The completion window is the only stop. Caller cancellation does not
@@ -772,17 +862,17 @@ const installSystemPackage = async (
     // configured state partial.
     const result = await runPackageManagerCommand(command, environment, signal);
     if (result.status !== "installed") return result;
+    hold = mergeArchiveHold(hold, result);
   }
   if (isAborted(signal)) return cancelled();
-  if (family !== "deb") return { status: "installed" };
+  if (family !== "deb") return installedPackage(hold);
 
   // Ubuntu splits the executable/stdlib from the embedding library. Resolve
   // the installed distribution interpreter only after python3 is configured.
   const python = await inspectLinuxHopperPythonRuntime(environment, signal);
   if (isAborted(signal)) return cancelled();
   if (!python.ok) return pythonInspectionFailure(python.error);
-  if (python.value.library.status === "loadable")
-    return { status: "installed" };
+  if (python.value.library.status === "loadable") return installedPackage(hold);
   if (python.value.library.status === "unknown")
     return {
       status: "runtime_unavailable",
@@ -814,6 +904,7 @@ const installSystemPackage = async (
     signal,
   );
   if (installed.status !== "installed") return installed;
+  hold = mergeArchiveHold(hold, installed);
   if (isAborted(signal)) return cancelled();
   // A successful APT exit is not proof that the selected runtime can load.
   const verified = await inspectLinuxHopperPythonRuntime(environment, signal);
@@ -824,7 +915,7 @@ const installSystemPackage = async (
       status: "runtime_unavailable",
       failure: linuxHopperPythonUnavailable(verified.value.library),
     };
-  return { status: "installed" };
+  return installedPackage(hold);
 };
 
 /** Retain the publisher's error and any vendor request facts it observed. */
@@ -917,8 +1008,20 @@ const runPackageManagerCommand = async (
     ...(signal === undefined ? {} : { signal }),
   });
   // A transaction that exits 0 finished. A timeout that races that exit
-  // does not replace the successful result.
-  if (output.exitCode === 0) return { status: "installed" };
+  // does not replace the successful result. A descendant or an incomplete
+  // census still keeps the staged archive.
+  const installedHold: PackageArchiveHold = {
+    ...(output.unfinishedTransaction === undefined
+      ? {}
+      : { unfinishedTransaction: output.unfinishedTransaction }),
+    ...(output.unfinishedDescendants === undefined
+      ? {}
+      : { unfinishedDescendants: output.unfinishedDescendants }),
+    ...(output.censusIncomplete === true
+      ? { censusIncomplete: true as const }
+      : {}),
+  };
+  if (output.exitCode === 0) return { status: "installed", ...installedHold };
   const windowElapsed =
     output.stopped === "timeout" ||
     (command.completionBounded && output.exitCode === 124);

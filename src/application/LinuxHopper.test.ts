@@ -38,6 +38,11 @@ class RecordingLinuxHost implements LinuxHopperInstallHost {
     hopperSetupSupported: true,
   };
   archive = new Uint8Array([1, 2, 3]);
+  installedHold: {
+    unfinishedTransaction?: LinuxPackageInstallFailure["unfinishedTransaction"];
+    unfinishedDescendants?: LinuxPackageInstallFailure["unfinishedDescendants"];
+    censusIncomplete?: true;
+  } = {};
   archiveOk = true;
   installSucceeds = true;
   cleanupFails = false;
@@ -120,7 +125,22 @@ class RecordingLinuxHost implements LinuxHopperInstallHost {
       throw new Error("Package manager ran before publisher verification");
     this.installed.push({ family, archive });
     const outcome: LinuxPackageInstallOutcome = this.installSucceeds
-      ? { status: "installed" }
+      ? {
+          status: "installed",
+          ...(this.installedHold.unfinishedTransaction === undefined
+            ? {}
+            : {
+                unfinishedTransaction: this.installedHold.unfinishedTransaction,
+              }),
+          ...(this.installedHold.unfinishedDescendants === undefined
+            ? {}
+            : {
+                unfinishedDescendants: this.installedHold.unfinishedDescendants,
+              }),
+          ...(this.installedHold.censusIncomplete === true
+            ? { censusIncomplete: true as const }
+            : {}),
+        }
       : { status: "failed", failure: this.packageFailure };
     return Promise.resolve(outcome);
   };
@@ -530,6 +550,26 @@ describe("Linux Hopper cleanup and failure details", () => {
         path: "/tmp/rea test",
         retainUntil: "transaction-exit",
         transaction: { pid: 4242, startTime: "100" },
+        censusIncomplete: true,
+      },
+    });
+    expect(host.cleaned).toEqual([]);
+  });
+
+  it("keeps the staging directory when a successful install still has a descendant", async () => {
+    const host = new RecordingLinuxHost();
+    host.installedHold = {
+      unfinishedDescendants: [{ pid: 4242, startTime: "100" }],
+      censusIncomplete: true,
+    };
+    const result = await installFixture(host);
+    expect(result).toMatchObject({
+      status: "installed",
+      launcherPath: "/opt/hopper/bin/Hopper",
+      cleanupFailure: {
+        path: "/tmp/rea test",
+        retainUntil: "transaction-exit",
+        descendants: [{ pid: 4242, startTime: "100" }],
         censusIncomplete: true,
       },
     });
