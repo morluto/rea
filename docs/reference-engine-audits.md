@@ -78,7 +78,7 @@ target boundary and every required subroot have been reconciled.
 | Reference | Available static path                                                                                                    | What it establishes                                                                                                      | What remains unknown                                                                                                                                                                                     |
 | --------- | ------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Unity     | Canonical Editor binary and hub/module manifest paths; Unity Editor `Data/Managed` references; IL2CPP metadata; UnityFS. | Editor installation-path evidence, managed references, supported IL2CPP metadata tables, and UnityFS container entries.  | Hub/module manifest contents, runtime binding, asset serialization semantics, scene/prefab behavior, shader execution, editor interaction and performance.                                               |
-| Godot     | Tools-editor binary path convention; Godot PCK inventory for supported formats 2, 3 and 4, including validated trailers. | Editor-binary path evidence, PCK header, bounded directory entries and observed integrity results for inspected members. | Editor version/build options, encrypted or unexamined payloads, project/runtime behavior, scene semantics, editor interaction, rendering and performance.                                                |
+| Godot     | Tools-editor binary path convention; Godot PCK formats 1–4; format 1 has synthetic standalone/embedded fixture coverage only; formats 2–4 have real-export verification. | Editor-binary path evidence, PCK header, bounded directory entries and observed integrity results for inspected members. | Editor version/build options, encrypted or unexamined payloads, project/runtime behavior, scene semantics, editor interaction, rendering and performance.                                                |
 | Unreal    | Canonical Editor binary, `Build.version` and `.uplugin` path markers; IoStore TOC signature; Unreal content paths.       | Editor installation-path evidence and plugin descriptor names by path; container-like path/header markers.               | Build-version/descriptor contents, plugin enablement/loading, and Unreal `.pak`, `.utoc` or `.ucas` content reading; asset registry, `.uasset`/`.uexp`, Blueprint/Kismet, shaders and runtime semantics. |
 
 Use `inspect_artifact` for a supported container and preserve its complete
@@ -115,9 +115,10 @@ the installed version, even when the result is `unknown` or `unsupported`:
 - memory, CPU/GPU scheduling, caching, LOD, culling, streaming, scalability,
   diagnostics and recovery.
 
-For each row record: capability question, reference/version, direct Evidence IDs
-and hashes, observed files/ranges or scenario, state, limits, the BTA subsystem
-to compare, and the next discriminating probe. Separate shared engine invariants
+Choose and record the comparison target (product, version and subsystem) before
+creating the matrix. For each row record: capability question, reference/version,
+direct Evidence IDs and hashes, observed files/ranges or scenario, state, limits,
+the selected target subsystem, and the next discriminating probe. Separate shared engine invariants
 from version-specific choices and unresolved disagreements. Treat directory or
 symbol names as leads for a follow-up, not proof of implementation behavior.
 
@@ -129,7 +130,7 @@ scenario with an initial state, actions, environment, oracle and cleanup
 conditions; retain the scenario as separate Evidence. Performance comparisons
 require the same workload, content, output quality, hardware, build mode and
 measurement method for each engine. Report raw metrics and uncertainty before
-claiming that BTA is faster or more efficient.
+claiming that the selected comparison target is faster or more efficient.
 
 Keep reference installations read-only. Do not bypass encryption, DRM, license
 checks or access controls. Any extraction, target execution or instrumentation
