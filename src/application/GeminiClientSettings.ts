@@ -1,4 +1,8 @@
 import {
+  claudeCodeMcpBlock,
+  readClaudeCodeMcpPolicy,
+} from "./ClaudeCodeMcpPolicy.js";
+import {
   qwenMcpRegistrationBlock,
   readQwenMcpSettings,
 } from "./QwenMcpSettings.js";
@@ -14,6 +18,7 @@ import { isEnoentError } from "./ClientConfigPath.js";
 import { currentClientRegistrationCommand } from "./ClientRegistrationIdentity.js";
 import {
   clientRegistrationEntry,
+  effectiveClientServer,
   geminiServerPolicyBlock,
   parseGeminiMcpPolicy,
   type ClientConfigurationDocument,
@@ -136,6 +141,25 @@ export const readClientPolicyBlock = async (
   desiredRegistration?: unknown,
   resources?: ArtifactResourceScope,
 ): Promise<Result<string | undefined, ClientConfigurationFileError>> => {
+  if (client.claudeCodeManaged !== undefined) {
+    const policy = await readClaudeCodeMcpPolicy(
+      client.claudeCodeManaged,
+      resources,
+    );
+    if (!policy.ok) return policy;
+    return ok(
+      claudeCodeMcpBlock(
+        policy.value,
+        desiredRegistration ??
+          (userDocument === undefined
+            ? undefined
+            : effectiveClientServer(
+                userDocument,
+                PRODUCT_IDENTITY.mcpServerKey,
+              )),
+      )?.reason,
+    );
+  }
   if (client.qwenMcpSettings !== undefined) {
     const settings = await readQwenMcpSettings(
       client.qwenMcpSettings,

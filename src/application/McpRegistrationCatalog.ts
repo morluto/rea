@@ -183,7 +183,8 @@ export const mcpClientRegistrationProfile = (
 
 const projectTarget = async (
   id: McpRegistrationClientId,
-  context: McpRegistrationLocationContext,
+  context: McpRegistrationLocationContext &
+    Pick<McpRegistrationSelection, "systemPaths">,
 ): Promise<Result<McpRegistrationClient, CatalogFailure>> => {
   const descriptor = clientDescriptor(id);
   if (descriptor.projectLocation === undefined)
@@ -210,6 +211,16 @@ const projectTarget = async (
         "OpenCode's user configuration could not be located for project registration.",
       ),
     );
+  const claudePolicyClient =
+    id === "claude-code"
+      ? supportedClients(
+          context.home,
+          context.platform,
+          context.environment,
+          context.systemPaths,
+          "claude_code",
+        )[0]
+      : undefined;
   return ok({
     id,
     displayName: descriptor.displayName,
@@ -219,6 +230,9 @@ const projectTarget = async (
     ...(userClient === undefined
       ? {}
       : { projectConfiguration: { directory: context.cwd, userClient } }),
+    ...(claudePolicyClient === undefined
+      ? {}
+      : { setupClient: claudePolicyClient }),
     format: descriptor.projectFormat ?? descriptor.format,
   });
 };
