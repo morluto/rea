@@ -50,7 +50,8 @@ const GIT_LOOKUP_MS = 10_000;
 
 /**
  * Windows searches the child directory before PATH. An absolute PATH/PATHEXT
- * match keeps the selected project directory from supplying `git`.
+ * match keeps the selected project directory from supplying `git`. A relative
+ * PATH entry such as `.` is skipped so it cannot resolve against that project.
  */
 const windowsGit = async (
   context: McpRegistrationLocationContext,
@@ -59,6 +60,7 @@ const windowsGit = async (
   try {
     const located = await findWindowsExecutable("git", context.environment, {
       signal: deadline.signal,
+      relativeEntries: "skip",
     });
     if (located.ok) return ok(located.value);
     const failure = located.error;
