@@ -118,6 +118,9 @@ export const piProjectSettings = (
   };
 };
 
+/** Amp's settings file names, in the user and workspace directories alike. */
+const AMP_SETTINGS_FILES = ["settings.json", "settings.jsonc"] as const;
+
 /** A path whose existence cannot be ruled out counts as present. */
 const mayExist = (path: string): boolean => {
   try {
@@ -139,22 +142,19 @@ const ampWorkspaceSettingsPaths = (
   paths: typeof posix,
 ): readonly string[] => {
   const candidates = (directory: string) =>
-    ["settings.json", "settings.jsonc"].map((name) =>
-      paths.join(directory, ".amp", name),
-    );
-  const directories: string[] = [];
+    AMP_SETTINGS_FILES.map((name) => paths.join(directory, ".amp", name));
+  // The nearest file counts only once the walk reaches a repository root.
+  let nearest: string | undefined;
   let current = projectDirectory;
   for (;;) {
-    directories.push(current);
-    if (mayExist(paths.join(current, ".git"))) break;
+    if (nearest === undefined && candidates(current).some(mayExist))
+      nearest = current;
+    if (mayExist(paths.join(current, ".git")))
+      return candidates(nearest ?? projectDirectory);
     const parent = paths.dirname(current);
     if (parent === current) return candidates(projectDirectory);
     current = parent;
   }
-  const nearest = directories.find((directory) =>
-    candidates(directory).some(mayExist),
-  );
-  return candidates(nearest ?? projectDirectory);
 };
 
 /** Native cwd-relative candidates in load order. This provides no write authority. */
@@ -259,14 +259,7 @@ export const existingOpenCodeConfigPath = (
         ? [explicitPath]
         : openCodeDirectoryConfigPaths(opencodeDirectory(context));
   return (
-    [...candidates].reverse().find((path) => {
-      try {
-        lstatSync(path);
-        return true;
-      } catch (cause: unknown) {
-        return !isEnoentError(cause);
-      }
-    }) ??
+    [...candidates].reverse().find(mayExist) ??
     resolve(
       overrideDirectory !== undefined
         ? join(overrideDirectory, "opencode.json")
@@ -525,9 +518,7 @@ export const ampLocation = ({
   home,
 }: ClientPathContext): Result<ClientLocation, ClientPathFailure> => {
   const directory = join(home, ".config", "amp");
-  const candidates = ["settings.json", "settings.jsonc"].map((name) =>
-    join(directory, name),
-  );
+  const candidates = AMP_SETTINGS_FILES.map((name) => join(directory, name));
   const present: string[] = [];
   for (const candidate of candidates) {
     try {

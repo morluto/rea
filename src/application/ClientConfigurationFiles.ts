@@ -598,6 +598,14 @@ export const hasProjectRegistrationContribution = ({
 }: EffectiveClientRegistrationConfiguration): boolean =>
   declarations.some(({ source }) => source.scope === "project");
 
+/** Formats whose effective registration includes native project layers. */
+type ProjectConfigurationFormat = "opencode" | "pi" | "amp";
+
+const isProjectConfigurationFormat = (
+  format: SetupClient["format"],
+): format is ProjectConfigurationFormat =>
+  format === "opencode" || format === "pi" || format === "amp";
+
 export interface ProjectConfigurationReadOptions {
   readonly projectDirectory: string;
   /** The registration transaction must still select a native project source. */
@@ -624,12 +632,7 @@ export const readEffectiveClientRegistrationConfiguration = async (
 ): Promise<
   Result<EffectiveClientRegistrationConfiguration, ClientConfigurationFileError>
 > => {
-  if (
-    project === undefined ||
-    (client.format !== "opencode" &&
-      client.format !== "pi" &&
-      client.format !== "amp")
-  )
+  if (project === undefined || !isProjectConfigurationFormat(client.format))
     return readEffectiveUserConfiguration(client, resources, platform);
   if (client.configPathError !== undefined)
     return readEffectiveUserConfiguration(client, resources, platform);
@@ -902,7 +905,7 @@ export const readEffectiveClientRegistrationConfiguration = async (
 /** Resolve the native merge for a single set of parsed layers. */
 const projectRegistration = (
   sources: readonly ClientConfigurationSource[],
-  format: "opencode" | "pi" | "amp",
+  format: ProjectConfigurationFormat,
   platform: NodeJS.Platform,
 ): Result<
   {
