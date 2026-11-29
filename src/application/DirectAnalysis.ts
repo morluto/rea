@@ -4,6 +4,10 @@ import {
   type DirectEnhancedToolName,
 } from "./oneShotOperationInput.js";
 import { completedOperationEvidence } from "./binary/SessionEvidenceReuse.js";
+import {
+  runInRetainedArtifactScope,
+  selectedArtifactDirectory,
+} from "./artifacts/ArtifactPathInspection.js";
 import type { EspFlashSelection } from "../domain/firmware/espFlashLocation.js";
 import { dispatchQueuedInterrupts } from "../process/queuedInterrupts.js";
 import type { BinaryTarget } from "../domain/binaryTargetTypes.js";
@@ -85,6 +89,7 @@ import {
   withSessionCleanup,
 } from "./DirectAnalysisCleanup.js";
 import { completeProviderEvidence } from "./ProviderOperationExecution.js";
+import type { ProgressReporter } from "../ports/ProgressReporter.js";
 import { BUNDLE_RESOURCE_OPERATIONS } from "../ports/BundleResourceOperations.js";
 import { classifyBinaryTargetFilesystemFailure } from "../domain/binaryTargetFilesystemFailure.js";
 
@@ -122,6 +127,8 @@ export const runDirectAnalysis = async (
     readonly loadSelection?: NativeLoadSelection;
     readonly espFlash?: EspFlashSelection;
     readonly includeEvidenceSources?: boolean;
+    /** Receives a long workflow's own waiting reports; provider reads stay silent. */
+    readonly progress?: ProgressReporter;
   } = {},
 ): Promise<AnalysisResultWithSources<Evidence, JsonValue>> =>
   withProcessCancellation(options.signal, (signal) => {
@@ -141,6 +148,9 @@ export const runDirectAnalysis = async (
         ...(options.includeEvidenceSources === true
           ? { includeEvidenceSources: true }
           : {}),
+        ...(options.progress === undefined
+          ? {}
+          : { progress: options.progress }),
         ...targetSelection(options),
         ...(options.providerId === undefined
           ? {}
@@ -353,6 +363,7 @@ const runAnalysis = async (
     readonly evidenceParameters?: Readonly<Record<string, JsonValue>>;
     readonly createSession?: () => BinarySession | Promise<BinarySession>;
     readonly includeEvidenceSources?: boolean;
+    readonly progress?: ProgressReporter;
     readonly providerId?: AnalysisProviderSelector;
     readonly loadSelection?: NativeLoadSelection;
     readonly espFlash?: EspFlashSelection;
@@ -393,6 +404,40 @@ const runAnalysis = async (
     return collected.result;
   };
   const execute = async (): Promise<Result<Evidence, AnalysisError>> => {
+    // A directory is inventoried as a tree, not opened as a session target.
+    const directory =
+      tool === "inspect_artifact" &&
+      dependencies.inspectArtifactDirectory !== undefined
+        ? await selectedArtifactDirectory(path)
+        : undefined;
+    if (directory !== undefined && dependencies.inspectArtifactDirectory) {
+      const inspectDirectory = dependencies.inspectArtifactDirectory;
+      const execution = await runInRetainedArtifactScope(
+        session.resourceScope,
+        path,
+        () =>
+          inspectDirectory(
+            directory,
+            arguments_,
+            { signal },
+            session.resourceScope,
+          ),
+      );
+      if (!execution.ok) return execution;
+      const evidence = withEvidenceCallerInputPath(
+        createAnalysisExecutionEvidence(
+          tool,
+          evidenceParameters,
+          execution.value,
+          "observed",
+        ),
+        path,
+      );
+      const captured = captureSources(evidence, execution.value.sourceEvidence);
+      if (!captured.ok)
+        return err(captured.error.retainPartialObservation(evidence));
+      return ok(evidence);
+    }
     let isDirectory = false;
     if (BUNDLE_RESOURCE_OPERATIONS.has(tool)) {
       const inspected = await inspectBundleResourceInput(path);
@@ -510,6 +555,7 @@ const runAnalysis = async (
       signal,
       evidenceProfile,
       saveSnapshot: snapshotPath !== undefined,
+      ...(options.progress === undefined ? {} : { progress: options.progress }),
     });
     if (!executed.ok) {
       if (options.includeEvidenceSources) {
@@ -681,6 +727,7 @@ const executeAnalysisTool = async (input: {
   readonly signal: AbortSignal;
   readonly evidenceProfile: AnalysisProfileCommitment | undefined;
   readonly saveSnapshot: boolean;
+  readonly progress?: ProgressReporter;
 }): Promise<
   Result<
     {
@@ -705,6 +752,10 @@ const executeAnalysisTool = async (input: {
           ? { snapshotContext: "one-shot-target" as const }
           : {}),
       },
+      {
+        admitRecovery: session.admitRecoveryObservation.bind(session),
+        evidenceById: (id) => session.evidenceForAnalysis(id),
+      },
     );
     result = retainAnalysisResultSources(
       tool,
@@ -718,7 +769,12 @@ const executeAnalysisTool = async (input: {
     let result = await executeComposedWorkflow(
       session,
       (observed) =>
-        new EnhancedTools(observed).execute(tool, input.arguments, signal),
+        new EnhancedTools(observed).execute(
+          tool,
+          input.arguments,
+          signal,
+          input.progress,
+        ),
       composedLimitationBudget(tool),
     );
     retainPartialWorkflowEvidence(result, {

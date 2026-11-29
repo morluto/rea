@@ -119,6 +119,27 @@ describe("client configuration filesystem lifecycle", () => {
     expect(await names()).toEqual(["gemini_cli", "antigravity"]);
   });
 
+  it("detects Windsurf Next from its own discovery folder", async () => {
+    const home = await createTestTempDirectory("rea-detect-windsurf-");
+    const [devin] = supportedClients(
+      home,
+      HOST_PLATFORM.platform,
+      {},
+      {},
+      "devin",
+    );
+    if (devin?.markerPath === undefined)
+      throw new Error("Devin marker is missing");
+    await mkdir(devin.markerPath, { recursive: true });
+    const names = async () =>
+      (await detectClients(home, HOST_PLATFORM.platform, {})).map(
+        ({ name }) => name,
+      );
+    expect(await names()).toEqual(["devin"]);
+    await mkdir(join(home, ".codeium", "windsurf-next"), { recursive: true });
+    expect(await names()).toEqual(["windsurf", "devin"]);
+  });
+
   it("preserves unrelated Codex TOML and supports an installed command", async () => {
     const home = await createTestTempDirectory("rea-toml-");
     const configPath = join(home, ".codex/config.toml");
@@ -1109,7 +1130,7 @@ describe("Grok Build scalar and nested values", () => {
     });
   });
 
-  it("removes a nested array inside a Grok REA table", async () => {
+  it("removes Grok nested settings on uninstall and retains them on refresh", async () => {
     const home = await createTestTempDirectory("rea-grok-nested-array-");
     const configPath = join(home, ".grok/config.toml");
     await mkdir(dirname(configPath), { recursive: true });
@@ -1131,7 +1152,6 @@ describe("Grok Build scalar and nested values", () => {
     );
     const removed = await readFile(configPath, "utf8");
     expect(removed).toContain("[privacy]");
-    expect(removed).not.toContain("[1, 2]");
     expect(parseToml(removed)).toMatchObject({ privacy: { share: false } });
     expect(parseToml(removed)).not.toHaveProperty("mcp_servers.rea");
 
@@ -1150,11 +1170,15 @@ describe("Grok Build scalar and nested values", () => {
     ).toMatchObject({ status: "configured" });
     const configured = await readFile(configPath, "utf8");
     expect(configured).toContain("[privacy]");
-    expect(configured).not.toContain("[1, 2]");
     expect(parseToml(configured)).toMatchObject({
       privacy: { share: false },
       mcp_servers: {
-        rea: { command: "rea", args: ["mcp"], startup_timeout_sec: 30 },
+        rea: {
+          command: "rea",
+          args: ["mcp"],
+          extra: [[1, 2]],
+          startup_timeout_sec: 30,
+        },
       },
     });
   });

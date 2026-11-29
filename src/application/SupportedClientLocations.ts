@@ -1,3 +1,4 @@
+import { isEnoentError } from "./ClientConfigPath.js";
 import type {
   ClientRegistrationConnectionProfile,
   NativeStdioIncompatibility,
@@ -117,17 +118,76 @@ export const piProjectSettings = (
   };
 };
 
+export const MASTRA_CODE_CONFIGURATION_PATH = [
+  ".mastracode",
+  "mcp.json",
+] as const;
+
+export interface ProjectRootLookupFailure {
+  readonly kind: "unknown_project_root";
+  readonly scope: "project";
+  readonly path: string;
+  readonly detail: string;
+}
+
+/** Directories from the nearest Git marker down to cwd, or cwd outside a repository. */
+const antigravityProjectDirectories = (
+  projectDirectory: string,
+  paths: Pick<typeof posix, "dirname" | "join">,
+): Result<readonly string[], ProjectRootLookupFailure> => {
+  const directories = [projectDirectory];
+  let current = projectDirectory;
+  for (;;) {
+    const marker = paths.join(current, ".git");
+    try {
+      lstatSync(marker);
+      return ok(directories.reverse());
+    } catch (cause: unknown) {
+      if (!isEnoentError(cause))
+        return err({
+          kind: "unknown_project_root",
+          scope: "project",
+          path: marker,
+          detail: `Antigravity's repository root could not be established because ${marker} could not be inspected: ${errorMessage(cause)}.`,
+        });
+    }
+    const parent = paths.dirname(current);
+    if (parent === current) return ok([projectDirectory]);
+    current = parent;
+    directories.push(current);
+  }
+};
+
 /** Native cwd-relative candidates in load order. This provides no write authority. */
 export const clientProjectConfigurationPaths = (
-  client: Pick<SetupClient, "format">,
+  client: Pick<SetupClient, "name" | "format">,
   projectDirectory: string,
   platform: NodeJS.Platform,
-): readonly string[] => {
-  if (!isQualifiedCallerPath(projectDirectory, platform)) return [];
+  purpose: "registration" | "discovery" | "uninstall" = "registration",
+): Result<readonly string[], ProjectRootLookupFailure> => {
+  if (!isQualifiedCallerPath(projectDirectory, platform)) return ok([]);
   const paths = platform === "win32" ? win32 : posix;
   if (client.format === "pi")
-    return [paths.join(projectDirectory, ".pi", "mcp.json")];
-  if (client.format !== "opencode") return [];
+    return ok([paths.join(projectDirectory, ".pi", "mcp.json")]);
+  if (client.name === "antigravity") {
+    const directories = antigravityProjectDirectories(projectDirectory, paths);
+    return directories.ok
+      ? ok(
+          directories.value.map((directory) =>
+            paths.join(directory, ".agents", "mcp_config.json"),
+          ),
+        )
+      : directories;
+  }
+  if (client.format === "mastracode" && purpose !== "uninstall")
+    return ok([
+      // A shared .mcp.json alone does not establish Mastra Code applicability.
+      ...(purpose === "discovery"
+        ? []
+        : [paths.join(projectDirectory, ".mcp.json")]),
+      paths.join(projectDirectory, ...MASTRA_CODE_CONFIGURATION_PATH),
+    ]);
+  if (client.format !== "opencode") return ok([]);
   const directories: string[] = [];
   let current = projectDirectory;
   for (;;) {
@@ -139,14 +199,14 @@ export const clientProjectConfigurationPaths = (
   directories.reverse();
   const names = ["opencode.json", "opencode.jsonc"];
   // OpenCode loads all direct files before visiting any nested .opencode directory.
-  return [
+  return ok([
     ...directories.flatMap((directory) =>
       names.map((name) => paths.join(directory, name)),
     ),
     ...directories.flatMap((directory) =>
       names.map((name) => paths.join(directory, ".opencode", name)),
     ),
-  ];
+  ]);
 };
 
 export const copilotDirectory = ({ home, env }: ClientPathContext): string =>
@@ -222,11 +282,7 @@ export const existingOpenCodeConfigPath = (
         lstatSync(path);
         return true;
       } catch (cause: unknown) {
-        return !(
-          cause instanceof Error &&
-          "code" in cause &&
-          cause.code === "ENOENT"
-        );
+        return !isEnoentError(cause);
       }
     }) ??
     resolve(
@@ -299,8 +355,7 @@ const directoryPresent = (path: string): Result<boolean, ClientPathFailure> => {
     lstatSync(path);
     return ok(true);
   } catch (cause: unknown) {
-    if (cause instanceof Error && "code" in cause && cause.code === "ENOENT")
-      return ok(false);
+    if (isEnoentError(cause)) return ok(false);
     return err({
       path,
       message: `Cannot determine whether ${path} exists: ${errorMessage(cause)}. Repair its access before configuring Zed.`,
@@ -387,8 +442,7 @@ const regularPathPresent = (
     lstatSync(path);
     return ok(true);
   } catch (cause: unknown) {
-    if (cause instanceof Error && "code" in cause && cause.code === "ENOENT")
-      return ok(false);
+    if (isEnoentError(cause)) return ok(false);
     return err({
       path,
       message: `Cannot determine whether ${path} exists: ${errorMessage(cause)}. Repair its access before configuring MCPorter.`,
@@ -498,9 +552,7 @@ export const ampLocation = ({
       lstatSync(candidate);
       present.push(candidate);
     } catch (cause: unknown) {
-      if (
-        !(cause instanceof Error && "code" in cause && cause.code === "ENOENT")
-      )
+      if (!isEnoentError(cause))
         return err({
           path: candidate,
           message: `Cannot determine whether ${candidate} exists: ${errorMessage(cause)}. Repair its access before configuring Amp.`,
@@ -531,25 +583,31 @@ export const fxLocation = ({
   const value = env.FX_HOME;
   const pathApi = platform === "win32" ? win32 : posix;
   if (!value) {
-    const directory = join(home, ".fx");
+    const directory = pathApi.join(home, ".fx");
     return ok({
-      configPath: join(directory, "mcp.json"),
+      configPath: pathApi.join(directory, "mcp.json"),
       markerPath: directory,
     });
   }
-  const trimmed = value.replace(/\/+$/u, "");
+  const trailingSeparators = platform === "win32" ? /[\\/]+$/u : /\/+$/u;
+  const trimmed = value.replace(trailingSeparators, "");
   // fx opens FX_HOME as written, so `.` and `..` resolve through links on the
   // filesystem. Refusing them keeps REA's file and its root/home check on the
   // folder fx opens, so the private profile mode can never land on home.
   const dotSegment = trimmed
     .split(/[\\/]/u)
     .some((segment) => segment === "." || segment === "..");
+  const normalizedTarget =
+    platform === "win32" ? pathApi.normalize(trimmed) : trimmed;
+  const normalizedHome = (
+    platform === "win32" ? pathApi.normalize(home) : home
+  ).replace(trailingSeparators, "");
   if (
     !pathApi.isAbsolute(value) ||
     trimmed.length === 0 ||
     dotSegment ||
     pathApi.parse(trimmed).root === trimmed ||
-    trimmed === home.replace(/[\\/]+$/u, "")
+    normalizedTarget === normalizedHome
   )
     return err({
       path: value,
@@ -557,8 +615,8 @@ export const fxLocation = ({
         "FX_HOME must be an absolute path without . or .. segments, other than the root and home folders. Repair FX_HOME before configuring fx; no settings were written.",
     });
   return ok({
-    configPath: pathApi.join(trimmed, "mcp.json"),
-    markerPath: trimmed,
+    configPath: pathApi.join(normalizedTarget, "mcp.json"),
+    markerPath: normalizedTarget,
   });
 };
 
