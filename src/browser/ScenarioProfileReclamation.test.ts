@@ -407,6 +407,55 @@ it("keeps ownership when recursive removal fails partway", async () => {
   expect(await readdir(root)).toEqual([]);
 });
 
+it("resumes a sweep interrupted after the singleton lock was removed", async () => {
+  const root = await createTestTempDirectory("rea-scenario-interrupted-");
+  const path = await profileDirectory(root, "interrupted");
+  await writeOwner(path);
+  await writeChromiumSingletonLinks(path, 222);
+
+  const first = await reclaim(root, {
+    removeEntry: async (entry) => {
+      await rm(entry, { recursive: true, force: true });
+      if (entry.includes("SingletonLock"))
+        throw new Error("interrupted after the lock");
+    },
+  });
+
+  expect(first.reclaimed).toEqual([]);
+  const quarantined = (await readdir(root)).find((name) =>
+    name.includes(".reclaiming-"),
+  );
+  expect(quarantined).toBeDefined();
+  await expect(
+    existing(join(root, quarantined!, "SingletonLock")),
+  ).resolves.toBe(false);
+
+  const second = await reclaim(root);
+  expect(second.reclaimed).toEqual([join(root, quarantined!)]);
+  expect(await readdir(root)).toEqual([]);
+});
+
+it("reuses a quarantine name across repeated failures", async () => {
+  const root = await createTestTempDirectory("rea-scenario-bounded-name-");
+  await profileDirectory(root, "bounded.reclaiming-attempt");
+  const path = join(
+    root,
+    `${SCENARIO_PROFILE_PREFIX}bounded.reclaiming-attempt`,
+  );
+  await writeOwner(path);
+  await writeChromiumSingletonLinks(path, 222);
+  const fail = {
+    removeEntry: async (): Promise<void> => {
+      throw new Error("retry later");
+    },
+  };
+
+  await reclaim(root, fail);
+  const firstNames = await readdir(root);
+  await reclaim(root, fail);
+  expect(await readdir(root)).toEqual(firstNames);
+});
+
 it("does not delete through a directory swapped for a symlink", async () => {
   const root = await createTestTempDirectory("rea-scenario-symlink-swap-");
   const victim = await createTestTempDirectory("rea-scenario-swap-victim-");

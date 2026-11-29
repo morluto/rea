@@ -65,6 +65,8 @@ export interface ScenarioProfileOwner {
    * from another host or namespace cannot be checked here, so it is kept.
    */
   readonly host_identity: string | undefined;
+  /** Set before deletion so an interrupted sweep can resume without a lock. */
+  readonly reclaiming?: boolean | undefined;
 }
 
 /**
@@ -294,6 +296,7 @@ const readScenarioProfileOwner = async (
       created_at: createdAt,
       start_identity: startIdentity,
       host_identity: hostIdentity,
+      reclaiming,
     } = parsed as Record<string, unknown>;
     if (
       schema !== 2 ||
@@ -302,7 +305,8 @@ const readScenarioProfileOwner = async (
       pid <= 0 ||
       typeof createdAt !== "string" ||
       (startIdentity !== undefined && typeof startIdentity !== "string") ||
-      typeof hostIdentity !== "string"
+      typeof hostIdentity !== "string" ||
+      (reclaiming !== undefined && typeof reclaiming !== "boolean")
     )
       return undefined;
     return {
@@ -311,9 +315,35 @@ const readScenarioProfileOwner = async (
       created_at: createdAt,
       start_identity: startIdentity,
       host_identity: hostIdentity,
+      reclaiming,
     };
   } catch {
     return undefined;
+  }
+};
+
+/**
+ * Record that the checks already passed before any child is deleted. A sweep
+ * interrupted after the singleton links are gone can then resume instead of
+ * treating the remainder as a profile whose browser might still be starting.
+ */
+const markProfileReclaiming = async (
+  profilePath: string,
+  owner: ScenarioProfileOwner,
+): Promise<boolean> => {
+  const marker = join(profilePath, SCENARIO_PROFILE_OWNER_FILE);
+  const pending = `${marker}.reclaiming-${randomUUID()}`;
+  try {
+    await writeFile(
+      pending,
+      `${JSON.stringify({ ...owner, reclaiming: true })}\n`,
+      { mode: 0o600 },
+    );
+    await rename(pending, marker);
+    return true;
+  } catch {
+    await rm(pending, { force: true }).catch(() => undefined);
+    return false;
   }
 };
 
@@ -494,45 +524,58 @@ export const reclaimStaleScenarioProfiles = async (
       skipped.push({ path, reason: "owner host unknown" });
       continue;
     }
-    if (owner.start_identity === undefined) {
-      skipped.push({ path, reason: "owner identity unknown" });
-      continue;
-    }
-    let observed: ScenarioOwnerIdentityObservation;
-    try {
-      observed = await observeIdentity(owner.pid);
-    } catch {
-      observed = { state: "unavailable" };
-    }
-    if (observed.state === "unavailable") {
-      skipped.push({ path, reason: "owner identity unknown" });
-      continue;
-    }
-    if (
-      observed.state === "readable" &&
-      observed.identity === owner.start_identity
-    ) {
-      skipped.push({ path, reason: "owner is live" });
-      continue;
-    }
-    if (
-      await profileLockIsHeld(
-        path,
-        isProcessAlive,
-        singletonFileSystem,
-        localHostname,
-      )
-    ) {
-      skipped.push({ path, reason: "profile lock is held" });
-      continue;
+    // A marker already in the reclaiming state passed these checks in an
+    // earlier sweep, so a missing singleton link cannot strand its remainder.
+    if (owner.reclaiming !== true) {
+      if (owner.start_identity === undefined) {
+        skipped.push({ path, reason: "owner identity unknown" });
+        continue;
+      }
+      let observed: ScenarioOwnerIdentityObservation;
+      try {
+        observed = await observeIdentity(owner.pid);
+      } catch {
+        observed = { state: "unavailable" };
+      }
+      if (observed.state === "unavailable") {
+        skipped.push({ path, reason: "owner identity unknown" });
+        continue;
+      }
+      if (
+        observed.state === "readable" &&
+        observed.identity === owner.start_identity
+      ) {
+        skipped.push({ path, reason: "owner is live" });
+        continue;
+      }
+      if (
+        await profileLockIsHeld(
+          path,
+          isProcessAlive,
+          singletonFileSystem,
+          localHostname,
+        )
+      ) {
+        skipped.push({ path, reason: "profile lock is held" });
+        continue;
+      }
+      if (!(await markProfileReclaiming(path, owner))) {
+        skipped.push({ path, reason: "removal failed" });
+        continue;
+      }
     }
     // Rename before recursive removal: if `rm` fails after deleting the
     // marker, the quarantined directory still carries proof of ownership and
     // a later sweep can retry instead of treating it as a foreign directory.
-    const quarantine = join(root, `${entry.name}.reclaiming-${randomUUID()}`);
+    // Reuse an existing quarantine name so repeated failures cannot grow the
+    // component past the filesystem's name limit.
+    const quarantinedAlready = entry.name.includes(".reclaiming-");
+    const quarantine = quarantinedAlready
+      ? path
+      : join(root, `${entry.name}.reclaiming-${randomUUID()}`);
     try {
       await options.beforeRename?.(path);
-      await rename(path, quarantine);
+      if (!quarantinedAlready) await rename(path, quarantine);
     } catch {
       skipped.push({ path, reason: "removal failed" });
       continue;
