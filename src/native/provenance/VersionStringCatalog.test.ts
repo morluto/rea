@@ -79,6 +79,13 @@ const MATCHES: readonly {
     value: "OpenSSL 3.5.0 8 Apr 2025",
   },
   {
+    id: "openssl",
+    text: "OpenSSL 3.0.0-beta1 17 Jun 2021",
+    name: "OpenSSL",
+    version: "3.0.0-beta1",
+    value: "OpenSSL 3.0.0-beta1 17 Jun 2021",
+  },
+  {
     id: "libressl",
     text: "LibreSSL 3.8.2",
     name: "LibreSSL",

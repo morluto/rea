@@ -270,3 +270,65 @@ it("skips Rich text in the DOS stub and reads the real Rich header", () => {
       .map((row) => row.value),
   ).toEqual(["product_id=0x0104 build=33145 count=3"]);
 });
+
+describe("build provenance hostile and unreadable inputs", () => {
+  it("reads the Rich header after a DOS stub filled with Rich words in linear time", () => {
+    const stub = Buffer.alloc(1024 * 1024);
+    for (let at = 0; at + 4 <= stub.length; at += 4)
+      stub.write("Rich", at, "latin1");
+    const report = read(
+      peProvenanceFixture({
+        stub,
+        rich: [{ product: 0x0104, build: 33145, count: 3 }],
+      }),
+    );
+    expect(source(report, "pe_rich_header")?.status).toBe("read");
+    expect(
+      report.findings
+        .filter((row) => row.kind === "toolchain_record")
+        .map((row) => row.value),
+    ).toEqual(["product_id=0x0104 build=33145 count=3"]);
+  });
+
+  it("marks sections not examined when section names are unavailable", () => {
+    const bytes = elfProvenanceFixture([
+      { name: ".comment", type: 1, data: strings(["GCC: (GNU) 12.2.0"]) },
+      {
+        name: ".ARM.attributes",
+        type: SHT_ARM_ATTRIBUTES,
+        data: armAttributesSection([{ tag: 5, text: "Cortex-A7" }]),
+      },
+    ]);
+    bytes.writeUInt16LE(0, 50); // e_shstrndx = SHN_UNDEF
+    const report = read(bytes);
+    expect(source(report, "elf_comment")?.status).toBe("not_examined");
+    expect(source(report, "arm_attributes")?.status).toBe("not_examined");
+  });
+
+  it("marks trailing bytes after the last attribute subsection malformed", () => {
+    const report = read(
+      elfProvenanceFixture([
+        {
+          name: ".ARM.attributes",
+          type: SHT_ARM_ATTRIBUTES,
+          data: Buffer.concat([
+            armAttributesSection([{ tag: 5, text: "Cortex-A7" }]),
+            Buffer.from([0x10, 0x00]),
+          ]),
+        },
+      ]),
+    );
+    expect(source(report, "arm_attributes")?.status).toBe("malformed");
+    expect(report.findings.map((row) => row.value)).toContain("Cortex-A7");
+  });
+
+  it("names the simulator platform of an x86_64 image with a version-min command", () => {
+    const report = read(
+      machoCommandsFixture(
+        [{ command: LC.VERSION_MIN_IPHONEOS, body: Buffer.alloc(8) }],
+        0x01000007, // CPU_TYPE_X86_64
+      ),
+    );
+    expect(report.findings[0]?.name).toBe("iOS Simulator minimum version");
+  });
+});

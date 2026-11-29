@@ -104,19 +104,25 @@ export const peProvenanceFixture = (options: {
   readonly rich?: readonly { product: number; build: number; count: number }[];
   readonly linker?: readonly [number, number];
   readonly data?: Buffer;
+  /** DOS stub bytes written at 0x40; the Rich header and PE header follow. */
+  readonly stub?: Buffer;
 }): Buffer => {
-  const peOffset = 0x100;
+  const richStart = 0x40 + (options.stub?.length ?? 0x40);
+  const richBytes =
+    options.rich === undefined ? 0 : 16 + options.rich.length * 8 + 8;
+  const peOffset = Math.max(0x100, (richStart + richBytes + 0xf) & ~0xf);
   const optionalSize = 0xe0;
   const sectionTable = peOffset + 24 + optionalSize;
-  const raw = 0x400;
+  const raw = Math.max(0x400, (sectionTable + 40 + 0x1ff) & ~0x1ff);
   const data = options.data ?? Buffer.alloc(16);
   const rawSize = (data.length + 0x1ff) & ~0x1ff;
   const bytes = Buffer.alloc(raw + rawSize);
   bytes.write("MZ", 0, "latin1");
   bytes.writeUInt32LE(peOffset, 0x3c);
+  options.stub?.copy(bytes, 0x40);
   if (options.rich !== undefined) {
     const key = 0x5a5a1234;
-    let at = 0x80;
+    let at = richStart;
     bytes.writeUInt32LE((0x536e6144 ^ key) >>> 0, at);
     for (let pad = 1; pad <= 3; pad += 1)
       bytes.writeUInt32LE(key, at + pad * 4);
@@ -193,6 +199,7 @@ export const machoProvenanceFixture = (options: {
 /** Thin little-endian 64-bit Mach-O holding the given load commands as written. */
 export const machoCommandsFixture = (
   commands: readonly { readonly command: number; readonly body: Buffer }[],
+  cpuType = 0x0100000c, // CPU_TYPE_ARM64
 ): Buffer => {
   const framed = commands.map(({ command, body }) => {
     const frame = Buffer.alloc(8 + body.length);
@@ -204,7 +211,7 @@ export const machoCommandsFixture = (
   const table = Buffer.concat(framed);
   const header = Buffer.alloc(32);
   header.writeUInt32LE(0xfeedfacf, 0);
-  header.writeUInt32LE(0x0100000c, 4); // CPU_TYPE_ARM64
+  header.writeUInt32LE(cpuType, 4);
   header.writeUInt32LE(2, 12); // MH_EXECUTE
   header.writeUInt32LE(commands.length, 16);
   header.writeUInt32LE(table.length, 20);

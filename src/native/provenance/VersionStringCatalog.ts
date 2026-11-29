@@ -68,7 +68,7 @@ export const VERSION_STRING_CATALOG: readonly VersionStringPattern[] = [
     id: "openssl",
     kind: "library",
     pattern:
-      /\bOpenSSL (\d+\.\d+\.\d+[a-z]{0,2})(?:-[0-9A-Za-z.+-]{1,32})? {1,2}\d{1,2} [A-Z][a-z]{2} \d{4}/g,
+      /\bOpenSSL (\d+\.\d+\.\d+[a-z]{0,2}(?:-[0-9A-Za-z.+-]{1,32})?) {1,2}\d{1,2} [A-Z][a-z]{2} \d{4}/g,
     name: fixed("OpenSSL"),
     version: group(1),
     basis: "OpenSSL OPENSSL_VERSION_TEXT string",

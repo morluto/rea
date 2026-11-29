@@ -53,6 +53,24 @@ function* cStrings(
 }
 
 /**
+ * A section the image directory does not list. The shared ELF reader drops
+ * unnamed sections when the name table is unreadable, so an unlisted section
+ * is absent only when every name was decoded.
+ */
+const missingSection = (
+  container: BinaryContainer,
+  source: "elf_comment" | "arm_attributes",
+  label: string,
+): ProvenanceStatus =>
+  container.section_names_limitation === undefined
+    ? provenanceStatus(source, "absent")
+    : provenanceStatus(
+        source,
+        "not_examined",
+        `Section names are unavailable, so whether ${label} is present is unknown: ${container.section_names_limitation}`,
+      );
+
+/**
  * Why a present section has no bytes to read, or null when it has them.
  * Compressed bytes are not examined; a declared range outside the file is
  * malformed; an empty or SHT_NOBITS section holds nothing.
@@ -151,7 +169,8 @@ export const readElfComment = (
   covered: FileRange[],
 ): ProvenanceStatus => {
   const section = elfSection(container, (s) => s.name === ".comment");
-  if (section === undefined) return provenanceStatus("elf_comment", "absent");
+  if (section === undefined)
+    return missingSection(container, "elf_comment", ".comment");
   const unreadable = unreadableSection(section, ".comment");
   if (unreadable !== null)
     return provenanceStatus("elf_comment", unreadable.status, unreadable.note);
@@ -479,7 +498,7 @@ export const readArmAttributes = (
     (s) => s.type === SHT_ARM_ATTRIBUTES || s.name === ".ARM.attributes",
   );
   if (section === undefined)
-    return provenanceStatus("arm_attributes", "absent");
+    return missingSection(container, "arm_attributes", ".ARM.attributes");
   const unreadable = unreadableSection(section, ".ARM.attributes");
   if (unreadable !== null)
     return provenanceStatus(
@@ -517,6 +536,12 @@ export const readArmAttributes = (
           readAny;
       at += length;
     }
+    if (at !== end)
+      throw truncatedInput(
+        ATTRIBUTES_FORMAT,
+        `${String(end - at)} trailing bytes at file offset ${String(at)} cannot hold a subsection header`,
+        { offset: at },
+      );
   } catch (cause: unknown) {
     return provenanceStatus("arm_attributes", "malformed", errorMessage(cause));
   }

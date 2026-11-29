@@ -3,7 +3,10 @@ import {
   machoWordReader,
   readMachoHeaderDeclarations,
 } from "../../domain/apple/machoLoadCommands.js";
-import { classifyMachoVersionMinCommand } from "../../domain/apple/machoPlatform.js";
+import {
+  classifyMachoVersionMinCommand,
+  legacyMachoPlatform,
+} from "../../domain/apple/machoPlatform.js";
 import { malformedInput } from "../../domain/parseFailure.js";
 import { errorMessage } from "../../kernel/errorMessage.js";
 import {
@@ -160,10 +163,15 @@ export const readMachoBuildVersion = (
           return malformed(
             `Load command ${String(index)} is ${versionMin.kind === "truncated" ? "too short" : "too long"} for a version-min command.`,
           );
+        // An x86 or x86_64 image with a phone, TV or watch version-min
+        // command targets that platform's simulator.
+        const platform = legacyMachoPlatform(
+          versionMin.platform,
+          declared.value.identity.cpuType,
+        );
         readVersionMin(
           at,
-          PLATFORMS[versionMin.platform] ??
-            `platform ${String(versionMin.platform)}`,
+          PLATFORMS[platform] ?? `platform ${String(platform)}`,
           u32,
           sink,
         );
