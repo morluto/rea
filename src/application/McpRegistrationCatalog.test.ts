@@ -1,4 +1,4 @@
-import { mkdir, rm, writeFile } from "node:fs/promises";
+import { mkdir, rm, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, it } from "vitest";
 import { z } from "zod";
@@ -939,4 +939,33 @@ it("refuses a relative MCPORTER_CONFIG whose file depends on each command's dire
     ok: false,
     error: { message: expect.stringContaining("MCPORTER_CONFIG is relative") },
   });
+});
+
+it("selects the default Kiro configuration through aliases of home and its ancestor", async () => {
+  const root = await createTestTempDirectory("rea-kiro-home-identity-");
+  const home = join(root, "home");
+  const homeAlias = join(root, "home-alias");
+  const ancestorAlias = join(root, "ancestor-alias");
+  const alternative = join(root, "alternative");
+  await mkdir(home);
+  await mkdir(alternative);
+  const linkType = process.platform === "win32" ? "junction" : "dir";
+  await symlink(home, homeAlias, linkType);
+  await symlink(root, ancestorAlias, linkType);
+  for (const selected of [homeAlias, ancestorAlias, alternative]) {
+    const [client] = supportedClients(
+      home,
+      process.platform,
+      { KIRO_HOME: selected },
+      {},
+      "kiro",
+    );
+    expect(client?.configPath).toBe(
+      join(
+        selected === alternative ? alternative : join(home, ".kiro"),
+        "settings",
+        "mcp.json",
+      ),
+    );
+  }
 });

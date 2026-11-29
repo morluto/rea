@@ -5,7 +5,7 @@ import type {
 } from "./ClientRegistrationProfile.js";
 import { dirname, join, posix, resolve, win32 } from "node:path";
 import { fileURLToPath } from "node:url";
-import { lstatSync, statSync } from "node:fs";
+import { lstatSync, realpathSync, statSync } from "node:fs";
 import { err, ok, type Result } from "../domain/result.js";
 import {
   absoluteCallerPath,
@@ -590,17 +590,37 @@ export const kiroLocation = ({
       : normalized;
   const comparable = (path: string): string =>
     platform === "win32" ? path.toLowerCase() : path;
-  const fromHome = pathApi.relative(
-    comparable(selected),
-    comparable(pathApi.normalize(home)),
-  );
-  const rootOrAncestorOfHome =
-    fromHome === "" ||
-    (fromHome !== ".." &&
-      !fromHome.startsWith(`..${pathApi.sep}`) &&
-      !pathApi.isAbsolute(fromHome));
-  const isFilesystemRoot = comparable(selected) === comparable(root);
-  return ok(at(rootOrAncestorOfHome || isFilesystemRoot ? fallback : selected));
+  const isRootOrAncestor = (directory: string, userHome: string): boolean => {
+    const relativeHome = pathApi.relative(
+      comparable(directory),
+      comparable(userHome),
+    );
+    return (
+      comparable(directory) === comparable(pathApi.parse(directory).root) ||
+      relativeHome === "" ||
+      (relativeHome !== ".." &&
+        !relativeHome.startsWith(`..${pathApi.sep}`) &&
+        !pathApi.isAbsolute(relativeHome))
+    );
+  };
+  if (isRootOrAncestor(selected, home)) return ok(at(fallback));
+  if (platform === process.platform) {
+    let inspecting = selected;
+    try {
+      const physicalDirectory = realpathSync.native(selected);
+      inspecting = home;
+      const physicalHome = realpathSync.native(home);
+      if (isRootOrAncestor(physicalDirectory, physicalHome))
+        return ok(at(fallback));
+    } catch (cause: unknown) {
+      if (!isEnoentError(cause))
+        return err({
+          path: inspecting,
+          message: `Could not verify the Kiro profile path ${inspecting}: ${errorMessage(cause)}`,
+        });
+    }
+  }
+  return ok(at(selected));
 };
 
 /**
