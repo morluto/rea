@@ -548,6 +548,15 @@ parent environment does not establish that Qwen removed Homebrew from it.
 
 ## Antigravity
 
+For Antigravity, setup writes `mcpServers.rea` into the user-level
+`~/.gemini/config/mcp_config.json` (`%USERPROFILE%\.gemini\config\mcp_config.json`
+on Windows). Antigravity also loads `<workspace>/.agents/mcp_config.json` from
+the working directory up to the repository root, or only the working directory
+outside a Git repository. A same-named server there overrides the user entry,
+and doctor reports that workspace file. Use
+`rea mcp add --no-global --agent antigravity` to write the working directory's
+`.agents/mcp_config.json`, and `rea uninstall --project DIR` to remove REA's row
+from `DIR/.agents/mcp_config.json`.
 Antigravity 2.0 discovers personal skills in `~/.gemini/config/skills`.
 Setup installs its selected skill copy there.
 

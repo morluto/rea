@@ -275,8 +275,9 @@ const verifyProjectLauncher = async (
     readonly allowMissing: boolean;
   },
 ): Promise<Result<void, ConfigurationError>> => {
+  if (client.scope !== "project" || client.projectConfiguration === undefined)
+    return ok(undefined);
   const project = client.projectConfiguration;
-  if (project === undefined) return ok(undefined);
   const effective = await readEffectiveClientRegistrationConfiguration(
     project.userClient,
     undefined,

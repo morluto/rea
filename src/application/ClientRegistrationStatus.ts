@@ -7,7 +7,10 @@ import {
   qwenMcpWorkspacePath,
   readQwenMcpSettings,
 } from "./QwenMcpSettings.js";
-import { clientProjectConfigurationPaths } from "./SupportedClientLocations.js";
+import {
+  clientProjectConfigurationPaths,
+  type ProjectRootLookupFailure,
+} from "./SupportedClientLocations.js";
 import { RegularFileCleanupFailure } from "../filesystem/OwnedRegularFile.js";
 import { readClientPolicyBlock } from "./GeminiClientSettings.js";
 import {
@@ -243,7 +246,8 @@ export const readClientRegistrationInspections = async (
         config_path: presence.error.path,
         command: [],
         command_identity: "unknown",
-        state: "invalid",
+        ...("kind" in presence.error ? { scope: presence.error.scope } : {}),
+        state: "kind" in presence.error ? "unknown" : "invalid",
         remediation: presence.error.detail,
       });
       continue;
@@ -317,9 +321,13 @@ export const readClientRegistrationInspections = async (
             : {}),
           command: [],
           command_identity: "unknown",
-          state: "invalid",
+          state:
+            configuration.error.kind === "unknown_project_root"
+              ? "unknown"
+              : "invalid",
           remediation:
-            configuration.error.scope === "project"
+            configuration.error.scope === "project" &&
+            configuration.error.kind !== "unknown_project_root"
               ? `${configuration.error.detail} REA setup writes only user-level configuration and does not modify project-scoped configuration at ${configuration.error.path}. Repair or remove ${configuration.error.path}, then rerun rea doctor.`
               : configuration.error.detail,
         });
@@ -1053,7 +1061,11 @@ const clientEvidencePresent = async (
     readonly platform: NodeJS.Platform;
   },
 ): Promise<
-  Result<boolean, { readonly path: string; readonly detail: string }>
+  Result<
+    boolean,
+    | ProjectRootLookupFailure
+    | { readonly path: string; readonly detail: string }
+  >
 > => {
   // An explicit selection authorises the read outright: the caller named this
   // client, so an unreadable config must surface as unreadable instead of
@@ -1063,20 +1075,23 @@ const clientEvidencePresent = async (
   // parsed evidence on its own, even when none of the client's folders exist.
   if (inlineRegistrationOrigins(client).length > 0) return ok(true);
   const qwen = client.qwenMcpSettings;
+  const projectPaths =
+    evidence.projectDirectory === undefined
+      ? ok([])
+      : clientProjectConfigurationPaths(
+          client,
+          evidence.projectDirectory,
+          evidence.platform,
+          "discovery",
+        );
+  if (!projectPaths.ok) return projectPaths;
   const discoveryPaths = new Set(client.discoveryPaths ?? []);
   const paths = [
     // Only the registration file can hold what REA wrote.
     ...(client.registrationApplicability === true
       ? [client.configPath, ...(client.configPaths ?? [])]
       : clientEvidencePaths(client)),
-    ...(evidence.projectDirectory === undefined
-      ? []
-      : clientProjectConfigurationPaths(
-          client,
-          evidence.projectDirectory,
-          evidence.platform,
-          "discovery",
-        )),
+    ...projectPaths.value,
     // Qwen's read-only layers are evidence for readiness inspection.
     ...(qwen === undefined || evidence.ownership
       ? []
