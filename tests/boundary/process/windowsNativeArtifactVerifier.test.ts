@@ -216,6 +216,17 @@ for (const mode of ["preinstall source", "packed source-free"]) {
       expect((await run()).stderr).toContain("outside writable PE data");
       bytes.writeUInt32LE(32, delaySection + 8);
 
+      // Padding belongs to the checked section even after both tables end.
+      const padding = bytes.length - 1;
+      bytes[padding] = 1;
+      await writeArtifact();
+      const nonzeroPadding = await run();
+      expect(nonzeroPadding.exitCode).not.toBe(0);
+      expect(nonzeroPadding.stderr).toContain(
+        "inconsistent with its name table",
+      );
+      bytes[padding] = 0;
+
       bytes.writeBigUInt64LE(0n, delaySlots + 8);
       await writeArtifact();
       expect((await run()).stderr).toContain(
