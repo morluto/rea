@@ -2,6 +2,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { expect, it } from "vitest";
 
+import { currentClientRegistrationCommand } from "../../../src/application/ClientRegistrationIdentity.js";
 import { readClientRegistrationStatuses } from "../../../src/application/ClientRegistrationStatus.js";
 import { configureClientConfiguration } from "../../../src/application/SetupClientConfiguration.js";
 import { supportedClients } from "../../../src/application/SupportedClients.js";
@@ -26,24 +27,34 @@ const fixture = async () => {
 };
 
 it("reports the saved registration stale while MASTRACODE_DISABLE_MCP is set", async () => {
-  const { home } = await fixture();
+  const { home, configPath } = await fixture();
+  const [command, entrypoint, ...args] = currentClientRegistrationCommand();
+  if (command === undefined || entrypoint === undefined)
+    throw new Error("Mastra Code needs the current launcher");
   await writeFile(
-    join(home, ".mastracode", "mcp.json"),
-    JSON.stringify({ mcpServers: { rea: { url: "rea mcp" } } }),
+    configPath,
+    JSON.stringify({
+      mcpServers: { rea: { command, args: [entrypoint, ...args] } },
+    }),
   );
-  const [status] = await readClientRegistrationStatuses(
-    home,
-    MASTRACODE_COMMAND[0],
-    {
-      platform: process.platform,
-      environment: { MASTRACODE_DISABLE_MCP: "1" },
-      selectedClientIds: ["mastracode"],
-    },
-  );
-  // The saved row is not a launcher REA owns, so only the policy text this
-  // issue asks for is asserted here.
-  expect(status?.client).toBe("mastracode");
-  expect(status?.state).not.toBe("aligned");
+  const status = async (value: string) =>
+    (
+      await readClientRegistrationStatuses(home, entrypoint, {
+        platform: process.platform,
+        environment: { MASTRACODE_DISABLE_MCP: value },
+        selectedClientIds: ["mastracode"],
+        scope: "user",
+      })
+    ).find(({ client }) => client === "mastracode");
+  expect(await status("0")).toMatchObject({
+    command_identity: "owned",
+    state: "aligned",
+  });
+  expect(await status("1")).toMatchObject({
+    command_identity: "owned",
+    state: "stale",
+    remediation: expect.stringContaining("MASTRACODE_DISABLE_MCP"),
+  });
 });
 
 it("refuses a setup repair the running Mastra Code would ignore", async () => {
