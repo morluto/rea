@@ -1,0 +1,39 @@
+Scope:
+- Compare completed CI and test work
+- Assess cache ownership, runner waits, and output noise
+
+Baseline:
+- Record source and workflow revisions, commands, test identities and counts, skips, assertions, exit status, and coverage scope
+- Record toolchain and provider versions, host resources, and prepared artifacts
+- Inspect child status and reports independently; a successful wrapper does not prove a successful measured command
+
+Measurement:
+- Measure wall time, user and system CPU, and peak process-family memory
+- Record sampling intervals and limitations; distinguish shared-page accounting and parent-only RSS
+- Separate cold execution, warm file or build caches, warm runtime caches, and host interference
+- Repeat or alternate comparable runs where variance matters
+- Do not extrapolate a CI-wide speedup from one family or infer token or runtime savings from log bytes
+
+Cache:
+- Trace producer, consumers, lifetime, ownership, and inputs
+- Prove invalidation with an affected change and reuse with an irrelevant change where useful
+- Verify artifacts against revision, platform, runtime, and schema
+- Check restore misses, partial producers, stale or removed reports, and consumers after producer failures
+- Preserve deliberately concurrent cases and isolate test state
+
+Gate:
+- Check all required matrix jobs and aggregation after failed, cancelled, or skipped dependencies
+- Preserve diagnostics when uploads can run after failure
+- Fail closed on absent or malformed required reports
+- Do not require output from intentionally unselected optional lanes
+
+Runner:
+- Prefer job eligibility and start timestamps over workflow creation time
+- Report combined delays and unknown attribution when the timestamps are missing
+- Compare equivalent lanes and runner types before claiming a scheduling regression
+
+Console:
+- Preserve exit status, actionable errors, useful counts, and complete machine-readable artifacts
+- Verify that generated-output exclusions do not hide authored source
+- Test a controlled authored error and check stale, missing, and unreadable reports
+- Measure output readability separately from runtime

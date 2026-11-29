@@ -88,6 +88,7 @@
     "scripts/prepack.mjs",
     "scripts/prepare.mjs",
     "skills",
+    "guidance",
     "README.md",
     "DISCLAIMER.md",
     "THIRD_PARTY_NOTICES.md",

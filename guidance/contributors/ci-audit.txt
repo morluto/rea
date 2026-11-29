@@ -1,0 +1,49 @@
+Scope:
+- Audit CI and test correctness, fixture drift, false passes, or measured performance
+- Use ../../AGENTS.md, ../../docs/development/testing.md, and ../../CONTRIBUTING.md for current commands and contribution requirements
+
+Constraint:
+- Investigation alone does not authorize edits, publication, pushes, or merges
+- Keep raw results and audit notes outside the tracked tree
+- Preserve required coverage, check criteria, and existing permissions
+- Do not weaken assertions, suppress failures, add blanket retries, or raise deadlines merely to obtain a green run
+
+[Measurement]:
+- Resolves: ci-measurement.txt
+
+[Baseline]:
+1. Fetch current main only when requested and pin the executed source and workflow revisions
+2. Record commands, dirty state, toolchain, host, selection, instrumentation, and prerequisites
+3. Follow triggers, selectors, job dependencies, scripts, reusable actions, reports, and subprocesses to the checks that run
+4. Check positive and negative selection, including missing required tests or reports and intentionally skipped optional lanes
+5. Use an isolated worktree for edits or comparisons; choose focused checks unless the question requires broader coverage
+
+[Examination]:
+1. State each expected observable behavior and owning boundary
+2. Check drift against the current contract and real entrypoint, including intentionally malformed fixtures and their expected rejection
+3. Test suspicious passes using an isolated controlled failure, then restore the experimental change
+4. Verify that pruning or shared setup retains malformed input, permissions, cancellation, cleanup failures, capacity, identity, and concurrency coverage
+5. Distinguish simulated, boundary, and real-provider evidence
+6. Record the exact command, exit status, expected result, scope, competing explanation, and evidence classification
+7. Retry only to test a specific transient explanation; retain the first failure
+
+[Efficiency]:
+- Consult [Measurement] for comparisons, caches, runner delays, and report handling
+- Compare equivalent completed work before claiming improvement
+- Remove proven duplicate setup before reducing coverage
+- Keep live checks fresh and independent sessions isolated where lifecycle or concurrency matters
+
+[Handoff]:
+1. If a fix is authorized, change the narrow owning boundary and add a regression that fails on the baseline for the intended reason
+2. Verify affected consumers, meaningful negative paths, and cache or discovery behavior where applicable
+3. Use installed documentation before changing Turbo configuration
+4. Apply the repository test deadline policy and preserve promptness checks
+5. Report confirmed findings with revision, reproduction, impact, correction, verification, and limits
+6. Report timing with workload and measured components; inspect current-head CI before any separately authorized merge
+7. Stop when work is verified or when additional changes offer no demonstrated benefit without losing protection
+
+Task:
+1. Establish [Baseline]
+2. Perform [Examination]
+3. Apply [Efficiency] when relevant
+4. Complete [Handoff] within the user's authorization

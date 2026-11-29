@@ -1,0 +1,70 @@
+Scope:
+- Prepare or revise REA release notes and verify contributor credit
+- Use ../../docs/development/releasing.md for publication authority and checkpoint rules
+
+Constraint:
+- Preparation does not authorize merging, tagging, or publication
+- Preserve the existing release strategy and the proposed version, including any prerelease suffix
+- Preserve the existing publication path for releases without a contribution inventory
+- Never retag or republish a package to fix editorial text
+
+[InventoryCommands]:
+"""
+node scripts/release-notes.mjs inventory \
+  --repository morluto/rea --base rea-agents-PREVIOUS \
+  --target FULL_BASE_BRANCH_SHA --version VERSION \
+  --manifest /tmp/rea-VERSION.contributions.json
+node scripts/release-notes.mjs record \
+  --manifest /tmp/rea-VERSION.contributions.json \
+  --summary \
+  --output /tmp/rea-VERSION.record.md
+"""
+
+[ValidationCommands]:
+"""
+node scripts/release-notes.mjs check \
+  --manifest docs/releases/VERSION.contributions.json
+node scripts/release-notes.mjs render \
+  --manifest docs/releases/VERSION.contributions.json \
+  --output /tmp/rea-VERSION.notes.md
+"""
+
+[Inventory]:
+1. Use complete Git history and tags when preparing an authorized release
+2. Select the published baseline tag from the release PR base branch's .release-please-manifest.json
+3. Pin the exact base branch SHA as the editorial target
+4. Use [InventoryCommands] with the pinned range; stop on network failure and use a new output path after recovery
+5. Review the inventory, including side-branch commits, paginated PR associations, authors and co-authors, and confirmed closing issues
+6. Check ambiguous identities, merge strategies, backports, reversions, and missing PR associations against source evidence; report limits
+
+[Editorial]:
+- Edit only the newest release section in CHANGELOG.md
+- Preserve the version, date, and link in its heading
+- Use single-line bullets in Highlights, Changes, and Fixes
+- Keep applicable breaking changes with migration guidance and the required PR or commit references
+- Group related work by user impact and avoid duplication between Highlights and Changes
+- Keep routine internal work in the provenance inventory unless it merits a user-facing entry
+- Distinguish simulated checks from real-provider verification and account for reverted work
+
+[Credit]:
+- Credit each represented contribution once with its source link and verified qualifying human authors, co-authors, and confirmed closing-issue reporters
+- Include issue links and explicit repository-qualified links where needed
+- Preserve unknown identities without guessing handles or substituting mergers
+- Exclude bots, known agent identities, and maintainer self-thanks from public thanks while retaining source metadata
+- Treat the inventory as metadata evidence, not proof that a person authored a patch
+- Append the generated summary provenance link verbatim; do not paste the full record or hand-edit generated credit
+
+[Publication]:
+1. Verify explicit authorization before editing the live release PR
+2. Wait for any running proposal and add "rea:release-notes-finalized" before editing the release branch or PR body
+3. Save the reviewed inventory as docs/releases/VERSION.contributions.json and keep version artifacts aligned
+4. Run [ValidationCommands]; preserve failures, including oversized inline bodies
+5. Update the authorized PR body from a file while preserving the Release Please header, footer, and component structure
+6. Refetch the body and validate it with check --pr-body FILE
+7. Review the complete diff and current CI before publication; avoid edits while publishing
+8. Refresh the inventory if the product history changes or its target no longer matches the reviewed merge's first parent
+9. If authorized to resume automated proposals, remove "rea:release-notes-finalized"; expect regeneration to replace editorial changes
+
+Task:
+1. Complete [Inventory], [Editorial], and [Credit] for the requested release
+2. Apply [Publication] only when separately authorized

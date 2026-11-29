@@ -382,7 +382,7 @@ suite fresh, including the fast Python producer checks. Packaging/setup/distribu
 matching real-provider lane. State which host/provider workflows ran.
 
 For CI/test correctness, drift, or performance investigations, use the
-[`rea-ci-tests-audit` contributor skill](.agents/skills/rea-ci-tests-audit/SKILL.md).
+[ArcGrav CI and test audit guide](guidance/contributors/ci-audit.txt).
 It guides reproduction and comparable measurements before changing checks.
 
 `docs:check` also runs the onboarding example consistency suite for README-only

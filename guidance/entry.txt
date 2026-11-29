@@ -1,0 +1,14 @@
+Scope:
+- AG-REA contributor guidance
+- Select the module matching the requested work
+
+[ReleaseNotes]:
+- Resolves: contributors/release-notes.txt
+
+[CiAudit]:
+- Resolves: contributors/ci-audit.txt
+
+Task:
+- Use [ReleaseNotes] for release-note preparation and attribution
+- Use [CiAudit] for CI and test correctness or performance audits
+- Resolve only the module needed for the task
