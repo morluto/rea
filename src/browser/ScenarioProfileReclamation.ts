@@ -1,11 +1,4 @@
-import {
-  lstat,
-  readFile,
-  readlink,
-  readdir,
-  rm,
-  writeFile,
-} from "node:fs/promises";
+import { lstat, readlink, readdir, rm, writeFile } from "node:fs/promises";
 import type { Stats } from "node:fs";
 import type { Dirent } from "node:fs";
 import { tmpdir } from "node:os";
@@ -15,10 +8,9 @@ import { HOST_PLATFORM } from "../platform/HostPlatform.js";
 import { withOwnedRegularFile } from "../filesystem/OwnedRegularFile.js";
 import { readBoundedFileBytes } from "../process/BoundedFileBytes.js";
 import {
-  execFileOutput,
-  execFileOutputFailure,
-} from "../process/ExecFileOutput.js";
-import { parseLinuxProcessStat } from "../process/LinuxProcessStat.js";
+  createSystemProcessOwnershipHost,
+  observeProcessStartIdentity,
+} from "../process/ProcessOwnershipObservation.js";
 
 /** Scenario profile directories REA creates directly inside the temp root. */
 export const SCENARIO_PROFILE_PREFIX = "rea-browser-scenario-";
@@ -29,7 +21,6 @@ export const SCENARIO_PROFILE_OWNER_FILE = ".rea-scenario-owner.json";
 /** Bound the marker before parsing it: it is only a small owner record. */
 const OWNER_MARKER_MAX_BYTES = 8 * 1024;
 const OWNER_MARKER_READ_TIMEOUT_MS = 2_000;
-const OWNER_IDENTITY_TIMEOUT_MS = 5_000;
 
 /** Singleton entries Chromium creates while a profile is open. */
 const SINGLETON_LOCK = "SingletonLock";
@@ -82,50 +73,29 @@ export const processIsAlive = (pid: number): boolean => {
 };
 
 /**
- * Read a stable process start identity without compiling a native helper.
- * Linux exposes it in procfs; macOS exposes it through `ps`. Other platforms
- * report it as unavailable so reclamation stays fail-closed there.
+ * Read the owning process's start identity through the shared native reader.
+ * The identity is a native generation fact, not formatted process-table text,
+ * so locale or clock formatting cannot make a live owner look replaced. A host
+ * without a readable native identity keeps its profile instead of guessing.
  */
 export const observeScenarioOwnerIdentity = async (
   pid: number,
   platform: NodeJS.Platform = HOST_PLATFORM.platform,
 ): Promise<ScenarioOwnerIdentityObservation> => {
   if (!Number.isSafeInteger(pid) || pid <= 0) return { state: "unavailable" };
-  if (platform === "linux") {
-    let raw: string;
-    try {
-      raw = await readFile(`/proc/${String(pid)}/stat`, "utf8");
-    } catch (cause: unknown) {
-      return (cause as NodeJS.ErrnoException).code === "ENOENT"
-        ? { state: "gone" }
-        : { state: "unavailable" };
-    }
-    const stat = parseLinuxProcessStat(raw);
-    if (stat === undefined) return { state: "unavailable" };
-    if (stat.lifecycle === "zombie" || stat.lifecycle === "dead")
+  try {
+    const observed = await observeProcessStartIdentity(
+      pid,
+      createSystemProcessOwnershipHost(platform),
+    );
+    if (observed === undefined || observed.state === "absent")
       return { state: "gone" };
-    return { state: "readable", identity: `linux-starttime:${stat.startTime}` };
+    if (observed.state === "readable")
+      return { state: "readable", identity: observed.identity };
+    return { state: "unavailable" };
+  } catch {
+    return { state: "unavailable" };
   }
-  if (platform === "darwin") {
-    try {
-      const { stdout } = await execFileOutput(
-        "ps",
-        ["-o", "lstart=", "-p", String(pid)],
-        { timeout: OWNER_IDENTITY_TIMEOUT_MS },
-      );
-      const start = stdout.trim();
-      return start === ""
-        ? { state: "gone" }
-        : { state: "readable", identity: `darwin-lstart:${start}` };
-    } catch (cause: unknown) {
-      const failure = execFileOutputFailure(cause);
-      // `ps -p` exits 1 with no output when no process has that pid.
-      if (failure?.code === 1 && (failure.stdout ?? "").trim() === "")
-        return { state: "gone" };
-      return { state: "unavailable" };
-    }
-  }
-  return { state: "unavailable" };
 };
 
 /**

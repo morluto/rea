@@ -70,16 +70,21 @@ const rejectedLaunch = async (
   {
     environment = {},
     platform,
+    onLaunch,
     cause = new Error("launch boundary reached"),
   }: {
     readonly environment?: Readonly<Record<string, string | undefined>>;
     readonly platform?: NodeJS.Platform;
+    readonly onLaunch?: (profile: string) => Promise<void>;
     readonly cause?: Error;
   } = {},
 ) => {
   const launchPersistentContext = vi
     .fn<typeof import("playwright-core").chromium.launchPersistentContext>()
-    .mockRejectedValue(cause);
+    .mockImplementation(async (profile) => {
+      await onLaunch?.(profile);
+      throw cause;
+    });
   const result = await openPlaywrightScenarioBrowser(scenario, environment, {
     launcher: {
       launchPersistentContext,
@@ -1861,13 +1866,20 @@ it.skipIf(process.platform === "win32")(
     // A killed browser leaves its published singleton link behind.
     await symlink(`testhost-${String(ownerPid)}`, join(stale, "SingletonLock"));
 
-    const { profile } = await rejectedLaunch(launchScenario);
-    const recorded = await access(
-      join(profile, SCENARIO_PROFILE_OWNER_FILE),
-    ).then(
-      () => true,
-      () => false,
-    );
+    // Check the marker while the launch is mocked, before the failed launch
+    // removes its profile. A marker written only after launch would go unseen.
+    let markerPresent = false;
+    await rejectedLaunch(launchScenario, {
+      onLaunch: async (launchedProfile) => {
+        markerPresent = await access(
+          join(launchedProfile, SCENARIO_PROFILE_OWNER_FILE),
+        ).then(
+          () => true,
+          () => false,
+        );
+      },
+    });
+    expect(markerPresent).toBe(true);
     await expect(
       access(stale).then(
         () => true,

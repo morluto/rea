@@ -326,7 +326,9 @@ it.skipIf(process.platform === "win32")(
     child.kill("SIGKILL");
     await once(child, "exit");
     await writeOwner(path, pid, async () => observed);
-    await writeChromiumSingletonLinks(path, 222);
+    // The real liveness check must see this browser pid as dead, not a
+    // hard-coded pid another local process may happen to hold.
+    await writeChromiumSingletonLinks(path, pid);
 
     const result = await reclaimStaleScenarioProfiles({ root });
 
