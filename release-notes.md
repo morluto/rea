@@ -1478,6 +1478,7 @@
 * **cli:** consolidate one-shot cleanup coverage ([#12781](https://github.com/morluto/rea/issues/12781)) ([49f78bd](https://github.com/morluto/rea/commit/49f78bd03b0466adc2fb1e50cb0c1cc866ce8ed5))
 * **cli:** consolidate source Evidence finalization checks ([#12861](https://github.com/morluto/rea/issues/12861)) ([688d129](https://github.com/morluto/rea/commit/688d129aef5eaf8155d2d1401d86c900effb6f33))
 * **cli:** consolidate xrefs admission and prove fallback identity ([#12873](https://github.com/morluto/rea/issues/12873)) ([35595de](https://github.com/morluto/rea/commit/35595de07a06bf655613fa7dfcc642c0c79d7ae1))
+* **clients:** check configured MCP catalogs in native harnesses ([#15121](https://github.com/morluto/rea/issues/15121)) ([8e18bde](https://github.com/morluto/rea/commit/8e18bdeceffaebb5adfefec8960ebc89f7d8a91e))
 * **clients:** reuse setup verification for three more clients ([#14460](https://github.com/morluto/rea/issues/14460)) ([b5219e7](https://github.com/morluto/rea/commit/b5219e7d93e8fb146679afff67dfecccb8493c71))
 * **clients:** share verifier message text search ([#14443](https://github.com/morluto/rea/issues/14443)) ([fda73b9](https://github.com/morluto/rea/commit/fda73b9f24ba71ad0d0f1fba3db9aa277b594a02))
 * **cli:** pin which home CLI test children read ([df5caa7](https://github.com/morluto/rea/commit/df5caa7778da9b318b0dfe8faea9f25f84831af6))
