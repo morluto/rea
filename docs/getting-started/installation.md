@@ -730,6 +730,7 @@ hosted connector; see [its configuration](client-configuration.md#other-client-s
 | Cline in Windsurf         | `cline_windsurf`        |
 | Kiro                      | `kiro`                  |
 | Mastra Code               | `mastracode`            |
+| Muse Code                 | `muse`                  |
 | Zed                       | `zed`                   |
 | Amp                       | `amp`                   |
 | MCPorter                  | `mcporter`              |
