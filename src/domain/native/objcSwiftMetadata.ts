@@ -1,6 +1,7 @@
 import { objcClassSymbol } from "../objcClassSymbol.js";
 import { z } from "zod";
 import { knownCoverageStatusSchema } from "../coverage.js";
+import { analysisErrorProjectionSchema } from "../analysisErrorProjectionSchema.js";
 import {
   BINARY_ARCHITECTURES,
   type BinaryTarget,
@@ -377,6 +378,21 @@ export const objcClassDiscoveryCoverageSchema = nativeMetadataCoverageSchema
 export type ObjcClassDiscoveryCoverage = z.infer<
   typeof objcClassDiscoveryCoverageSchema
 >;
+
+/**
+ * How much of the selected image's own Objective-C class list its reader
+ * examined, as that reader reported it. Counts are the producer's, present
+ * only when it read the list; `failure` is the refusal that left the list
+ * unread, with its recovery.
+ */
+export const objcClassListCoverageSchema = objcClassDiscoveryCoverageSchema
+  .extend({
+    examined: z.int().nonnegative().exactOptional(),
+    decoded: z.int().nonnegative().exactOptional(),
+    failure: analysisErrorProjectionSchema.exactOptional(),
+  })
+  .strict();
+export type ObjcClassListCoverage = z.infer<typeof objcClassListCoverageSchema>;
 
 /** Nominal Swift type kinds recorded by `__swift5_types` and `__swift5_types2` descriptors. */
 export const swiftDeclKindSchema = z.enum(["class", "struct", "enum", "actor"]);

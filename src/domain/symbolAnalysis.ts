@@ -6,6 +6,7 @@ import type {
   MachoImportBinding,
   ObjcClass,
   ObjcClassDiscoveryCoverage,
+  ObjcClassListCoverage,
 } from "./native/objcSwiftMetadata.js";
 import { nativeAddressInputSchema } from "./native/nativeAddress.js";
 import {
@@ -58,55 +59,83 @@ const addressCoordinate = (address: string): string | undefined => {
 };
 
 /**
- * Classes decoded from the binary's own Objective-C class list, including
- * Swift `@objc` classes that carry no class label in a stripped image. A
- * class at an address that a selected label already names is that label's
- * class and is not repeated. The literal filter applies to the runtime name.
+ * Non-meta classes decoded from the selected image's own Objective-C class
+ * list, including Swift `@objc` classes that carry no class label in a
+ * stripped image. Their addresses are the virtual addresses the image file
+ * declares. The literal filter applies to the runtime name.
  */
-export const selectObjcMetadataClasses = (
+export const selectObjcImageClasses = (
   classes: readonly ObjcClass[],
   pattern: string,
-  labelled: readonly AddressedName[],
-): AddressedName[] => {
-  const known = new Set(
-    labelled.flatMap(({ address }) => {
-      const coordinate = addressCoordinate(address);
-      return coordinate === undefined ? [] : [coordinate];
-    }),
-  );
-  const selected: AddressedName[] = [];
-  for (const record of classes) {
+): AddressedName[] =>
+  classes.flatMap((record) => {
     const address = record.location?.address ?? null;
-    if (
-      record.is_meta_class !== false ||
+    return record.is_meta_class !== false ||
       address === null ||
       record.evidence === undefined ||
       record.evidence.length === 0 ||
       (pattern.length > 0 && !record.name.includes(pattern))
-    )
-      continue;
-    const coordinate = addressCoordinate(address);
-    if (coordinate === undefined || known.has(coordinate)) continue;
-    known.add(coordinate);
-    selected.push({ address, name: record.name });
-  }
-  return selected;
-};
+      ? []
+      : [{ address, name: record.name }];
+  });
 
-/** Project selected class labels, coalescing only exact proven import identities. */
+/**
+ * The selected image's own class list. `program` addresses require the
+ * names provider's proof that its program uses the image's declared
+ * addresses; otherwise they stay `file_declared` and never join labels.
+ */
+export interface ObjcImageClassList {
+  readonly coverage: ObjcClassListCoverage;
+  readonly classes: readonly AddressedName[];
+  readonly addresses: "program" | "file_declared";
+}
+
+/**
+ * Project selected class labels, coalescing only exact proven import
+ * identities, with the image's own decoded classes. A decoded class at a
+ * program address that a label already names is that label's class. A class
+ * at a file-declared address has no proven program address, so it is listed
+ * apart and may repeat a labelled class.
+ */
 export const projectObjcClassCandidates = (
   candidates: readonly AddressedName[],
   bindingScan: ObjcClassImportBindingScan,
+  imageClasses: ObjcImageClassList,
 ): JsonValue => {
   const classes = coalesceBoundClassAliases(candidates, bindingScan.bindings);
-  return {
-    count: classes.length,
-    classes,
+  const coverage = {
     identity_coverage: {
       status: bindingScan.coverage.status,
       reason: bindingScan.coverage.reason,
     },
+    class_list_coverage: imageClasses.coverage,
   };
+  if (imageClasses.addresses === "file_declared")
+    return {
+      count: classes.length,
+      classes,
+      ...coverage,
+      ...(imageClasses.classes.length === 0
+        ? {}
+        : {
+            file_declared_classes: imageClasses.classes.map(
+              ({ address, name }) => ({ name, file_declared_address: address }),
+            ),
+          }),
+    };
+  const known = new Set(
+    candidates.flatMap(({ address }) => {
+      const coordinate = addressCoordinate(address);
+      return coordinate === undefined ? [] : [coordinate];
+    }),
+  );
+  for (const entry of imageClasses.classes) {
+    const coordinate = addressCoordinate(entry.address);
+    if (coordinate === undefined || known.has(coordinate)) continue;
+    known.add(coordinate);
+    classes.push(toJsonEntry(entry));
+  }
+  return { count: classes.length, classes, ...coverage };
 };
 
 /** Select and deduplicate Objective-C and Swift protocol labels. */

@@ -16,6 +16,7 @@ import {
   AnalysisCapabilityUnavailableError,
   AnalysisOutputError,
   AnalysisCancelledError,
+  AnalysisResourceConstraintError,
 } from "../domain/analysisErrorCore.js";
 import { createAnalysisProfile } from "../domain/analysisProfile.js";
 import type { MachoTargetSelection } from "../domain/apple/machoTargetSelection.js";
@@ -62,6 +63,14 @@ const createPort = (
     targetSelection: MachoTargetSelection | null;
     nameProfile: boolean;
     classes: Array<{ name: string; address: string; meta?: boolean }>;
+    /** The names provider proves its program keeps the image's addresses. */
+    imageDeclaredAddresses: boolean;
+    classListCoverage: {
+      status: "complete" | "partial";
+      reason: string | null;
+      examined: number;
+      decoded: number;
+    } | null;
   }> = {},
 ): AnalysisOperationPort => ({
   execute: async (operation: AnalysisOperation) => {
@@ -79,6 +88,9 @@ const createPort = (
             ...(nativeOverrides.nameProfile === false
               ? {}
               : { analysisProfile: profile }),
+            ...(nativeOverrides.imageDeclaredAddresses === false
+              ? {}
+              : { imageDeclaredAddresses: true as const }),
           },
         ),
       );
@@ -115,6 +127,18 @@ const createPort = (
         ],
       })),
     });
+    if (nativeOverrides.classListCoverage !== null)
+      result.coverage.push({
+        facet: "objc_class_list",
+        ...(nativeOverrides.classListCoverage ?? {
+          status: "complete",
+          reason: null,
+          examined: result.objc_classes.length,
+          decoded: result.objc_classes.filter(
+            ({ is_meta_class }) => is_meta_class === false,
+          ).length,
+        }),
+      });
     if (nativeOverrides.targetSelection !== null)
       result.target_selection = nativeOverrides.targetSelection ?? selection;
     result.objc_class_import_bindings = nativeOverrides.bindings ?? [
@@ -210,6 +234,12 @@ it("reports no applicable identity scan when names contain no owned class labels
       count: 0,
       classes: [],
       identity_coverage: { status: "not_applicable", reason: null },
+      class_list_coverage: {
+        status: "complete",
+        reason: null,
+        examined: 0,
+        decoded: 0,
+      },
     },
   });
   expect(execute.mock.calls.map(([operation]) => operation)).toEqual([
@@ -244,6 +274,12 @@ describe("Objective-C classes decoded from binary metadata", () => {
         count: 1,
         classes: [{ address: "0x100008000", name: swiftClass }],
         identity_coverage: { status: "not_applicable", reason: null },
+        class_list_coverage: {
+          status: "complete",
+          reason: null,
+          examined: 3,
+          decoded: 2,
+        },
       },
     });
   });
@@ -270,6 +306,12 @@ describe("Objective-C classes decoded from binary metadata", () => {
         count: 1,
         classes: [{ address: "0x100008000", name: swiftClass }],
         identity_coverage: { status: "not_applicable", reason: null },
+        class_list_coverage: {
+          status: "complete",
+          reason: null,
+          examined: 1,
+          decoded: 1,
+        },
       },
     });
   });
@@ -348,6 +390,235 @@ describe("Objective-C classes decoded from binary metadata", () => {
     expect(execute.mock.calls.map(([operation]) => operation)).toEqual([
       "list_names",
     ]);
+  });
+});
+
+describe("Objective-C class addresses without a proven program mapping", () => {
+  // A selected Ghidra project may be rebased from 0x100000000 to
+  // 0x200000000; its digest, architecture and format still match, and its
+  // profile commits no slice selection.
+  const rebased = {
+    names: [{ address: "0x100008000", value: "OBJC_CLASS_$_Other" }],
+    imageDeclaredAddresses: false,
+    nameProfile: false,
+    bindings: [],
+    classes: [
+      { name: "Document", address: "0x100008000" },
+      { name: "Viewer", address: "0x100008050" },
+    ],
+  };
+
+  it("keeps decoded classes apart at file-declared addresses", async () => {
+    const tools = new EnhancedTools(createPort(rebased));
+    await expect(
+      tools.executeValidated({
+        name: "get_objc_classes",
+        input: { pattern: "" },
+      }),
+    ).resolves.toEqual({
+      ok: true,
+      value: {
+        count: 1,
+        classes: [{ address: "0x100008000", name: "OBJC_CLASS_$_Other" }],
+        identity_coverage: {
+          status: "unknown",
+          reason: expect.any(String),
+        },
+        class_list_coverage: {
+          status: "complete",
+          reason: null,
+          examined: 2,
+          decoded: 2,
+        },
+        file_declared_classes: [
+          { name: "Document", file_declared_address: "0x100008000" },
+          { name: "Viewer", file_declared_address: "0x100008050" },
+        ],
+      },
+    });
+  });
+
+  it("keeps a universal slice's classes apart without the names provider's slice selection", async () => {
+    const fat = {
+      ...selection,
+      container: "fat" as const,
+      offset: 16384,
+      container_table_sha256: "b".repeat(64),
+    };
+    const port = createPort({
+      ...rebased,
+      imageDeclaredAddresses: true,
+      targetSelection: fat,
+    });
+    const universal = { ...subject, format: "mach-o-universal" as const };
+    const tools = new EnhancedTools({
+      execute: async (...call) => {
+        const result = await port.execute(...call);
+        return result.ok ? ok({ ...result.value, subject: universal }) : result;
+      },
+    });
+    await expect(
+      tools.executeValidated({
+        name: "get_objc_classes",
+        input: { pattern: "Viewer" },
+      }),
+    ).resolves.toMatchObject({
+      ok: true,
+      value: {
+        count: 0,
+        classes: [],
+        file_declared_classes: [
+          { name: "Viewer", file_declared_address: "0x100008050" },
+        ],
+      },
+    });
+  });
+});
+
+describe("Objective-C class-list discovery coverage", () => {
+  it("keeps the reader's truncation beside a pattern that selects nothing", async () => {
+    const tools = new EnhancedTools(
+      createPort({
+        names: [{ address: "0x3000", value: "_main" }],
+        bindings: [],
+        classes: [{ name: "AppDelegate", address: "0x100008000" }],
+        classListCoverage: {
+          status: "partial",
+          reason: "max_records_reached",
+          examined: 1,
+          decoded: 1,
+        },
+      }),
+    );
+    await expect(
+      tools.executeValidated({
+        name: "get_objc_classes",
+        input: { pattern: "ExpoModulesProvider" },
+      }),
+    ).resolves.toEqual({
+      ok: true,
+      value: {
+        count: 0,
+        classes: [],
+        identity_coverage: { status: "not_applicable", reason: null },
+        class_list_coverage: {
+          status: "partial",
+          reason: "max_records_reached",
+          examined: 1,
+          decoded: 1,
+        },
+      },
+    });
+  });
+
+  it("leaves class-list coverage unknown when the reader reports none", async () => {
+    const tools = new EnhancedTools(
+      createPort({
+        names: [{ address: "0x3000", value: "_main" }],
+        bindings: [],
+        classListCoverage: null,
+      }),
+    );
+    await expect(
+      tools.executeValidated({
+        name: "get_objc_classes",
+        input: { pattern: "" },
+      }),
+    ).resolves.toMatchObject({
+      ok: true,
+      value: { count: 0, class_list_coverage: { status: "unknown" } },
+    });
+  });
+});
+
+describe("Objective-C classes when the class-list read is refused", () => {
+  const oversized = (cleanupIncomplete = false) =>
+    new AnalysisResourceConstraintError(
+      "inspect_native_dispatch_metadata",
+      "memory",
+      "Apple static metadata input (70000000 bytes) exceeds the default input budget of 67108864 bytes (64 MiB).",
+      { input_bytes: 67_108_864 },
+      {
+        retryable: false,
+        remediationAction:
+          "Retry with max_input_bytes of at least 70000000, at most 1073741824 bytes (1 GiB); REA holds that many bytes in memory for the read.",
+        ...(cleanupIncomplete
+          ? { cleanup: { reason: "close failed", resources: ["target"] } }
+          : {}),
+      },
+    );
+
+  it("returns labels with an unread class list and its recovery", async () => {
+    const tools = new EnhancedTools(
+      createPort({
+        names: [{ address: "0x2000", value: "OBJC_CLASS_$_Document" }],
+        metadataFailure: oversized(),
+      }),
+    );
+    const result = await tools.executeValidated({
+      name: "get_objc_classes",
+      input: { pattern: "" },
+    });
+    expect(result).toMatchObject({
+      ok: true,
+      value: {
+        count: 1,
+        classes: [{ address: "0x2000", name: "OBJC_CLASS_$_Document" }],
+        identity_coverage: { status: "unknown" },
+        class_list_coverage: {
+          status: "unknown",
+          failure: {
+            code: "resource_constraint",
+            remediation: {
+              action: expect.stringContaining("max_input_bytes"),
+            },
+          },
+        },
+      },
+    });
+  });
+
+  it("forwards the caller's input budget to the class-list read", async () => {
+    const execute = vi.fn(
+      createPort({ names: [{ address: "0x3000", value: "_main" }] }).execute,
+    );
+    await new EnhancedTools({ execute }).executeValidated({
+      name: "get_objc_classes",
+      input: { pattern: "", max_input_bytes: 70_000_000 },
+    });
+    expect(
+      execute.mock.calls.flatMap(([operation, input]) =>
+        operation === "inspect_native_dispatch_metadata" ? [input] : [],
+      ),
+    ).toEqual([
+      {
+        max_records: 20_000,
+        objc_class_import_addresses: [],
+        objc_class_import_addresses_complete: true,
+        max_input_bytes: 70_000_000,
+      },
+    ]);
+  });
+
+  it("keeps cancellation and incomplete cleanup as failures", async () => {
+    const cancelled = new AnalysisCancelledError(
+      "inspect_native_dispatch_metadata",
+      { cause: "caller" },
+    );
+    for (const failure of [cancelled, oversized(true)]) {
+      const tools = new EnhancedTools(
+        createPort({
+          names: [{ address: "0x3000", value: "_main" }],
+          metadataFailure: failure,
+        }),
+      );
+      await expect(
+        tools.executeValidated({
+          name: "get_objc_classes",
+          input: { pattern: "" },
+        }),
+      ).resolves.toEqual({ ok: false, error: failure });
+    }
   });
 });
 

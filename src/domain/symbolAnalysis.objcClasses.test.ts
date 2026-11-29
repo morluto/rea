@@ -6,6 +6,11 @@ import {
 } from "./symbolAnalysis.js";
 
 const completeCoverage = { status: "complete" as const, reason: null };
+const noImageClasses = {
+  coverage: { status: "not_applicable" as const, reason: null },
+  classes: [],
+  addresses: "file_declared" as const,
+};
 const classImport = {
   requested_address: "0x1000",
   symbol: "_OBJC_CLASS_$_Document",
@@ -75,6 +80,7 @@ describe("Objective-C class label discovery", () => {
       projectObjcClassCandidates(
         [alias, plain, canonical, laterCanonical],
         scan,
+        noImageClasses,
       ),
     ).toEqual({
       count: 2,
@@ -98,14 +104,16 @@ describe("Objective-C class label discovery", () => {
         plain,
       ],
       identity_coverage: completeCoverage,
+      class_list_coverage: noImageClasses.coverage,
     });
 
     const secondAlias = { ...canonical, name: "OBJC_CLASS_$_Document$ptr" };
     expect(
-      projectObjcClassCandidates([alias, secondAlias], {
-        ...scan,
-        bindings: [canonicalImport, classImport],
-      }),
+      projectObjcClassCandidates(
+        [alias, secondAlias],
+        { ...scan, bindings: [canonicalImport, classImport] },
+        noImageClasses,
+      ),
     ).toMatchObject({ count: 1, classes: [alias] });
   });
 });
@@ -120,13 +128,17 @@ it.each([
   ];
   const binding = { ...classImport, library_ordinal: 0, library: null };
   expect(
-    projectObjcClassCandidates(rows, {
-      bindings: [
-        { ...binding, [field]: left },
-        { ...binding, [field]: right, requested_address: "0x2000" },
-      ],
-      coverage: completeCoverage,
-    }),
+    projectObjcClassCandidates(
+      rows,
+      {
+        bindings: [
+          { ...binding, [field]: left },
+          { ...binding, [field]: right, requested_address: "0x2000" },
+        ],
+        coverage: completeCoverage,
+      },
+      noImageClasses,
+    ),
   ).toMatchObject({
     count: 2,
     classes: [

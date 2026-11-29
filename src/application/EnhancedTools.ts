@@ -49,11 +49,9 @@ import { err, ok, type Result } from "../domain/result.js";
 import {
   categorizeSwiftTypes,
   discoverObjcProtocols,
-  projectObjcClassCandidates,
-  selectObjcClassCandidates,
-  selectObjcMetadataClasses,
 } from "../domain/symbolAnalysis.js";
 import { inspectNativeDispatch } from "./native/NativeDispatchMetadataInspection.js";
+import { discoverObjcClasses } from "./native/ObjcClassDiscovery.js";
 import { traceNativeValues } from "./native/NativeValueTrace.js";
 import { traceNativeUiAction } from "./native/NativeUiActionTrace.js";
 import { decompileAll } from "./decompileDirectory/decompileAll.js";
@@ -207,7 +205,7 @@ export class EnhancedTools {
           maxInputBytes: call.input.max_input_bytes,
         });
       case "get_objc_classes":
-        return this.#objcClasses(call.input.pattern, signal);
+        return discoverObjcClasses(this.#observed, call.input, signal);
       case "get_objc_protocols":
         return this.#objcProtocols(signal);
       case "batch_decompile":
@@ -263,152 +261,6 @@ export class EnhancedTools {
     if (!parsed.ok) return parsed;
     return ok(
       ownedJsonValueSchema.parse(projectNativeApiInspection(parsed.value)),
-    );
-  }
-
-  async #objcClasses(pattern: string, signal?: AbortSignal): EnhancedResult {
-    const inventory = await executeFact(
-      this.#observed,
-      listNamesFact,
-      {},
-      signal === undefined ? {} : { signal },
-    );
-    if (!inventory.ok) return inventory;
-    const namesExecution = inventory.value.execution;
-    const candidates = selectObjcClassCandidates(
-      addressedNames(inventory.value.fact),
-      pattern,
-    );
-    // Without class labels, import identity has nothing to join. A Mach-O
-    // target still lists the classes its own metadata decodes.
-    const labelCoverage = (
-      coverage: ObjcClassDiscoveryCoverage,
-    ): ObjcClassDiscoveryCoverage =>
-      candidates.length === 0
-        ? { status: "not_applicable", reason: null }
-        : coverage;
-    const machoNames =
-      namesExecution.subject !== null &&
-      namesExecution.subject !== undefined &&
-      isMachOFormat(namesExecution.subject.format);
-    if (candidates.length === 0 && !machoNames)
-      return ok(
-        projectObjcClassCandidates(candidates, {
-          bindings: [],
-          coverage: { status: "not_applicable", reason: null },
-        }),
-      );
-
-    const addresses = [...new Set(candidates.map(({ address }) => address))];
-    const scanned = boundedList(addresses, MAX_DISPATCH_METADATA_RECORDS);
-    const bindingsExecution = await this.#observe(
-      "inspect_native_dispatch_metadata",
-      {
-        max_records: MAX_DISPATCH_METADATA_RECORDS,
-        objc_class_import_addresses: [...scanned.items],
-        objc_class_import_addresses_complete: scanned.omitted === 0,
-      },
-      signal,
-    );
-    if (!bindingsExecution.ok) {
-      if (!permitsCapabilityFallback(bindingsExecution.error))
-        return bindingsExecution;
-      return ok(
-        projectObjcClassCandidates(candidates, {
-          bindings: [],
-          coverage: labelCoverage({
-            status: "unknown",
-            reason: bindingsExecution.error.reason,
-          }),
-        }),
-      );
-    }
-
-    const native = nativeDispatchMetadataResultSchema.safeParse(
-      bindingsExecution.value.result,
-    );
-    const nameSubject = namesExecution.subject;
-    const bindingSubject = bindingsExecution.value.subject;
-    const namesSelection = profileMachoTargetSelection(
-      namesExecution.analysisProfile,
-    );
-    const nativeSelection = native.success
-      ? native.data.result.target_selection
-      : undefined;
-    // The native reader's records name the classes of the image it read.
-    // They need only that image to be the names' target slice. Joining
-    // import identities also needs the names provider's own selection proof.
-    const sameImage =
-      native.success &&
-      nameSubject !== null &&
-      nameSubject !== undefined &&
-      bindingSubject !== null &&
-      bindingSubject !== undefined &&
-      nameSubject.sha256 === bindingSubject.sha256 &&
-      nameSubject.architecture !== undefined &&
-      nameSubject.architecture === bindingSubject.architecture &&
-      isMachOFormat(nameSubject.format) &&
-      nameSubject.format === bindingSubject.format &&
-      native.data.target_sha256 === nameSubject.sha256 &&
-      native.data.target_architecture === nameSubject.architecture &&
-      native.data.provider.id === bindingsExecution.value.provider.id &&
-      nativeSelection !== undefined &&
-      machoTargetSelectionMatchesArchitecture(
-        nativeSelection,
-        nameSubject.architecture,
-      ) &&
-      machoTargetSelectionMatchesFormat(nativeSelection, nameSubject.format);
-    const classes = [
-      ...candidates,
-      ...(sameImage
-        ? selectObjcMetadataClasses(
-            native.data.result.objc_classes,
-            pattern,
-            candidates,
-          )
-        : []),
-    ];
-    if (
-      !sameImage ||
-      namesExecution.analysisProfile?.provider.id !==
-        namesExecution.provider.id ||
-      !sameMachoTargetSelection(namesSelection, nativeSelection) ||
-      native.data.result.objc_class_import_bindings === undefined ||
-      native.data.result.objc_class_import_binding_coverage === undefined
-    )
-      return ok(
-        projectObjcClassCandidates(classes, {
-          bindings: [],
-          coverage: labelCoverage({
-            status: "unknown",
-            reason:
-              "Native class-import facts did not prove matching artifact, architecture, and complete producer identity.",
-          }),
-        }),
-      );
-
-    const coverage = native.data.result.objc_class_import_binding_coverage;
-    const inventoryLimitations = namesExecution.limitations;
-    const inventoryIncomplete = inventoryLimitations.length > 0;
-    const coverageReason = [
-      coverage.reason,
-      ...inventoryLimitations.map((limitation) => `list_names: ${limitation}`),
-    ]
-      .filter((reason): reason is string => reason !== null)
-      .join("; ");
-    return ok(
-      projectObjcClassCandidates(classes, {
-        bindings: native.data.result.objc_class_import_bindings,
-        coverage: labelCoverage({
-          status:
-            coverage.status === "not_requested"
-              ? "unknown"
-              : coverage.status === "complete" && inventoryIncomplete
-                ? "partial"
-                : coverage.status,
-          reason: coverageReason.length === 0 ? null : coverageReason,
-        }),
-      }),
     );
   }
 
