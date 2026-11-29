@@ -47,6 +47,7 @@ import {
   AnalysisCapabilityUnavailableError,
   AnalysisInputError,
   AnalysisResourceConstraintError,
+  AnalysisTimeoutError,
   cancelledBy,
   carriedReason,
   isAborted,
@@ -1661,12 +1662,17 @@ export class KunaSessionClient implements AnalysisClient {
       void owned.promise.then((result) => {
         // A proven cancellation has no reusable installation result. Its
         // complete cleanup precedes replacement; physical failures stay cached.
+        if (this.#installation !== owned) return;
+        const cleanTimeout =
+          !result.ok &&
+          result.error instanceof AnalysisTimeoutError &&
+          !result.error.cleanupIncomplete;
         if (
-          this.#installation === owned &&
-          owned.signal.aborted &&
-          (result.ok ||
-            (result.error instanceof AnalysisCancelledError &&
-              !result.error.cleanupIncomplete))
+          cleanTimeout ||
+          (owned.signal.aborted &&
+            (result.ok ||
+              (result.error instanceof AnalysisCancelledError &&
+                !result.error.cleanupIncomplete)))
         )
           this.#installation = undefined;
       });

@@ -33,6 +33,7 @@ import {
 } from "../filesystem/StableFileHash.js";
 import {
   AnalysisCleanupLease,
+  AnalysisCleanupLeaseGroup,
   ArtifactReaderFailure,
 } from "../resources/index.js";
 import { errorMessage } from "../kernel/errorMessage.js";
@@ -386,11 +387,18 @@ const readLinkTarget = async (
   }
 };
 
+interface DirectorySnapshot {
+  readonly path: string;
+  /** Names returned by the walk's listing, copied so a later re-list can compare them. */
+  readonly names: readonly Buffer[];
+}
+
 interface WalkState {
   readonly entries: TreeEntry[];
   bytes: number;
   readonly seen: Set<string>;
   readonly stack: WalkFrame[];
+  readonly directories: DirectorySnapshot[];
 }
 
 const hashTreeFile = async (
@@ -445,6 +453,10 @@ const walkChildren = async (
     return "unreadable";
   }
   if (listed.limited) return "limit";
+  state.directories.push({
+    path: frame.directory,
+    names: listed.names.map((name) => Buffer.from(name)),
+  });
   for (const rawName of listed.names) {
     assertRegularFileActive(options.signal);
     if (state.entries.length >= allowance) return "limit";
@@ -546,6 +558,47 @@ const considerSymlink = async (
   return undefined;
 };
 
+const directoryNameKey = (name: Buffer): string => name.toString("hex");
+
+const sameDirectoryNames = (
+  left: readonly Buffer[],
+  right: readonly Buffer[],
+): boolean => {
+  if (left.length !== right.length) return false;
+  const listed = left.map(directoryNameKey).sort();
+  const again = right.map(directoryNameKey).sort();
+  return listed.every((name, index) => name === again[index]);
+};
+
+/**
+ * Re-list every directory the walk accepted. A name added or removed after
+ * that listing is a different tree, so the digest is not an identity.
+ */
+const directoryChangedDuringWalk = async (
+  state: WalkState,
+  options: KunaSpecIdentityOptions,
+): Promise<KunaSpecUnknownReason | undefined> => {
+  for (const directory of state.directories) {
+    let listed: {
+      readonly names: readonly Buffer[];
+      readonly limited: boolean;
+    };
+    try {
+      listed = await listDirectory(
+        directory.path,
+        options,
+        directory.names.length,
+      );
+    } catch (cause: unknown) {
+      if (fatalIdentityFailure(cause)) throw cause;
+      return "unstable";
+    }
+    if (listed.limited || !sameDirectoryNames(listed.names, directory.names))
+      return "unstable";
+  }
+  return undefined;
+};
+
 const identifySpecTree = async (
   root: string,
   options: KunaSpecIdentityOptions,
@@ -585,6 +638,7 @@ const identifySpecTree = async (
     bytes: 0,
     seen: new Set([nodeIdentity(rootStats)]),
     stack: [{ directory, components: [], depth: 0 }],
+    directories: [],
   };
   while (state.stack.length > 0) {
     const frame = state.stack.pop();
@@ -592,6 +646,8 @@ const identifySpecTree = async (
     const reason = await walkChildren(frame, state, options);
     if (reason !== undefined) return { status: "unknown", reason };
   }
+  const changed = await directoryChangedDuringWalk(state, options);
+  if (changed !== undefined) return { status: "unknown", reason: changed };
   state.entries.sort((left, right) =>
     compareUnicodeCodePoints(pathKey(left.path), pathKey(right.path)),
   );
@@ -612,12 +668,17 @@ const specSettingId = (
 export const kunaSpecTreeTimeout = (
   operation: string,
   deadline: KunaSpecReadDeadline["deadline"],
+  cleanup?: {
+    readonly reason: string;
+    readonly resources: readonly string[];
+  },
 ): AnalysisTimeoutError => {
   const analysisSetting = specSettingId(deadline.setting);
   return new AnalysisTimeoutError(operation, deadline.ms, {
     limit: analysisSettingLimit(analysisSetting, deadline.ms, deadline.source),
     userMessage: `Reading the Kuna specification tree did not finish within ${analysisSetting} (${String(deadline.ms)} ms).`,
     remediationAction: `${analysisSetting} is ${String(deadline.ms)} ms. It can be changed at runtime with update_analysis_settings. The launch seed is ${deadline.setting}.`,
+    ...(cleanup === undefined ? {} : { cleanup }),
   });
 };
 
@@ -673,10 +734,17 @@ export const identifyKunaExternalSpecs = async (
     return await readKunaExternalSpecs(specs, { ...options, signal });
   } catch (cause: unknown) {
     if (options.signal?.aborted === true) throw cause;
-    if (
-      specScanCancelled(cause) &&
-      (controller.signal.aborted || options.budget.expired())
-    )
+    if (!(controller.signal.aborted || options.budget.expired())) throw cause;
+    if (cause instanceof RegularFileCleanupFailure) {
+      const timeout = kunaSpecTreeTimeout(options.operation, options.deadline, {
+        reason: errorMessage(cause.cleanupCause),
+        resources: [cause.path],
+      });
+      if (cause.retainedClose instanceof AnalysisCleanupLease)
+        new AnalysisCleanupLeaseGroup(timeout, [cause.retainedClose]);
+      throw timeout;
+    }
+    if (specScanCancelled(cause))
       throw kunaSpecTreeTimeout(options.operation, options.deadline);
     throw cause;
   } finally {

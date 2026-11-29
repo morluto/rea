@@ -583,18 +583,22 @@ it("returns a typed timeout when the spec scan exceeds the operation deadline", 
   ).toBe(true);
   const callsBefore = (await fakeKunaCalls(kuna)).length;
   const original = StableFileHash.hashStableFile;
+  let releaseHash: () => void = () => undefined;
+  const hashRelease = new Promise<void>((resolve) => {
+    releaseHash = resolve;
+  });
   const hash = vi
     .spyOn(StableFileHash, "hashStableFile")
     .mockImplementation(async (path, options) => {
       if (String(path).endsWith(".sla")) {
         await new Promise<void>((resolve) => {
+          const finish = () => resolve();
           if (options.signal?.aborted === true) {
-            resolve();
+            finish();
             return;
           }
-          options.signal?.addEventListener("abort", () => resolve(), {
-            once: true,
-          });
+          options.signal?.addEventListener("abort", finish, { once: true });
+          void hashRelease.then(finish);
         });
       }
       return original(path, options);
@@ -617,6 +621,7 @@ it("returns a typed timeout when the spec scan exceeds the operation deadline", 
     });
     expect((await fakeKunaCalls(kuna)).length).toBe(callsBefore);
   } finally {
+    releaseHash();
     hash.mockRestore();
   }
 });
@@ -632,19 +637,23 @@ it("bounds an installation spec read with the function timeout", async () => {
   const scanStarted = new Promise<void>((resolve) => {
     markStarted = resolve;
   });
+  let releaseHash: () => void = () => undefined;
+  const hashRelease = new Promise<void>((resolve) => {
+    releaseHash = resolve;
+  });
   const hash = vi
     .spyOn(StableFileHash, "hashStableFile")
     .mockImplementation(async (path, options) => {
       if (!String(path).endsWith(".sla")) return original(path, options);
       markStarted();
       await new Promise<void>((resolve) => {
+        const finish = () => resolve();
         if (options.signal?.aborted === true) {
-          resolve();
+          finish();
           return;
         }
-        options.signal?.addEventListener("abort", () => resolve(), {
-          once: true,
-        });
+        options.signal?.addEventListener("abort", finish, { once: true });
+        void hashRelease.then(finish);
       });
       return original(path, options);
     });
@@ -669,9 +678,60 @@ it("bounds an installation spec read with the function timeout", async () => {
       },
     });
   } finally {
+    releaseHash();
     await Promise.allSettled([run]);
     hash.mockRestore();
   }
+});
+
+it("scans again after a clean installation spec timeout", async () => {
+  const root = await createTestTempDirectory("rea-kuna-spec-timeout-retry-");
+  const specs = join(root, "specs");
+  await mkdir(specs);
+  await writeFile(join(specs, "x.sla"), "version-a");
+  const { open } = await session(
+    "rea-kuna-spec-timeout-retry-session-",
+    {},
+    { KUNA_SPECS: specs },
+  );
+  const client = open();
+  const original = StableFileHash.hashStableFile;
+  let releaseHash: () => void = () => undefined;
+  const hashRelease = new Promise<void>((resolve) => {
+    releaseHash = resolve;
+  });
+  const hash = vi
+    .spyOn(StableFileHash, "hashStableFile")
+    .mockImplementation(async (path, options) => {
+      if (!String(path).endsWith(".sla")) return original(path, options);
+      await new Promise<void>((resolve) => {
+        const finish = () => resolve();
+        if (options.signal?.aborted === true) {
+          finish();
+          return;
+        }
+        options.signal?.addEventListener("abort", finish, { once: true });
+        void hashRelease.then(finish);
+      });
+      return original(path, options);
+    });
+  try {
+    const refused = await runWithAnalysisOperationSnapshot(
+      { revision: 1, overrides: { "kuna.function_timeout_ms": 200 } },
+      () => client.execute("health", {}),
+    );
+    expect(refused.ok).toBe(false);
+    if (refused.ok) throw new Error("installation spec timeout was cached");
+    expect(refused.error).toMatchObject({
+      _tag: "AnalysisTimeoutError",
+      timeoutMs: 200,
+      limit: { setting: "kuna.function_timeout_ms", effective_value: 200 },
+    });
+  } finally {
+    releaseHash();
+    hash.mockRestore();
+  }
+  expect((await client.execute("health", {})).ok).toBe(true);
 });
 
 it("keeps a shared export's spec-close lease after the starting client closes", async () => {
