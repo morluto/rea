@@ -45,13 +45,18 @@ const mcpStatements = (
 };
 
 /** `*` is any run of characters and `?` is one, over the whole name. */
-const matches = (pattern: string, name: string): boolean =>
+const matches = (
+  pattern: string,
+  name: string,
+  platform: NodeJS.Platform,
+): boolean =>
   new RegExp(
     `^${pattern
+      .replaceAll("\\", "/")
       .replace(/[.+^${}()|[\]\\]/gu, "\\$&")
       .replaceAll("*", ".*")
       .replaceAll("?", ".")}$`,
-    "su",
+    platform === "win32" ? "si" : "s",
   ).test(name);
 
 /**
@@ -62,10 +67,14 @@ const matches = (pattern: string, name: string): boolean =>
  */
 export const readOpenCodePolicyBlock = async (
   client: SetupClient,
+  platform: NodeJS.Platform,
   resources: ArtifactResourceScope | undefined,
 ): Promise<Result<string | undefined, ClientConfigurationFileError>> => {
   const statements: McpStatement[] = [];
-  for (const path of client.configPaths ?? [client.configPath]) {
+  // OpenCode evaluates ordinary file policies in reverse load order. Managed
+  // policies are moved ahead of them by the loader, in reverse, so their
+  // original order determines the final authority.
+  for (const path of (client.configPaths ?? [client.configPath]).toReversed()) {
     const read = await readConfigurationFile(path, "opencode", resources);
     if (!read.ok) return read;
     if (read.value !== undefined)
@@ -79,7 +88,7 @@ export const readOpenCodePolicyBlock = async (
       statements.push(...mcpStatements(document, readOnlyPath));
   const name = PRODUCT_IDENTITY.mcpServerKey;
   const decisive = statements.findLast(({ resource }) =>
-    matches(resource, name),
+    matches(resource, name, platform),
   );
   const fromUpper = current.value.inlineConfiguration?.documents.some(
     ({ readOnlyPath }) => readOnlyPath === decisive?.file,

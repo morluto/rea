@@ -104,6 +104,7 @@ export const openCodeLayeredLocation = async (
   const reached = await reachedReadOnlyFile(
     [configPath, ...configPaths],
     readOnlyFiles,
+    context.platform,
   );
   if (reached !== undefined)
     return err({

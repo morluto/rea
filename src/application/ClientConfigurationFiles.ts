@@ -23,7 +23,7 @@ import { mergeEnvironmentOverrides } from "../process/snapshotEnvironment.js";
 import { PRODUCT_IDENTITY } from "../identity.js";
 import { isRecord } from "../kernel/isRecord.js";
 import { errorMessage } from "../kernel/errorMessage.js";
-import { lstat, realpath } from "node:fs/promises";
+import { lstat, realpath, stat } from "node:fs/promises";
 import { posix, win32 } from "node:path";
 import { isQualifiedCallerPath } from "../filesystem/callerPath.js";
 import { canonicalCallerPath } from "../filesystem/canonicalCallerPath.js";
@@ -46,6 +46,7 @@ export type ClientConfigurationSource = ClientConfigurationDocument &
         readonly sourcePath?: undefined;
         readonly inlineOrigin: ClientInlineConfiguration["origin"];
         readonly scope?: undefined;
+        readonly caution?: string;
       }
   );
 
@@ -88,7 +89,7 @@ const invalidEnvironment = (
 
 /** A named source failure that setup can explain without losing the bad path. */
 export interface ClientConfigurationFileError {
-  readonly kind: "unreadable" | "malformed";
+  readonly kind: "unreadable" | "malformed" | "unresolved";
   readonly path: string;
   readonly detail: string;
   readonly cleanupFailure?: RegularFileCleanupFailure;
@@ -224,6 +225,8 @@ export const readClientConfigurationFiles = async (
     documents.value,
     platform,
   );
+  const upperAmbiguity = ambiguousOpenCodeUpperRow(effective, documents.value);
+  if (upperAmbiguity !== undefined) return err(upperAmbiguity);
   if (openCode) {
     // A native row replaces its peers. Only a write target needs separate
     // fragment validation in that dialect.
@@ -260,6 +263,9 @@ export const inlineSources = ({
   inlineConfiguration?.documents.map((document) => ({
     ...document,
     inlineOrigin: inlineConfiguration.origin,
+    ...(inlineConfiguration.caution === undefined
+      ? {}
+      : { caution: inlineConfiguration.caution }),
   })) ?? [];
 
 /** A sentence to follow a message that relies on the read-only layers. */
@@ -274,17 +280,35 @@ export const inlineCaution = ({
 export const reachedReadOnlyFile = async (
   paths: readonly string[],
   readOnlyFiles: readonly string[],
+  platform: NodeJS.Platform,
 ): Promise<
   { readonly path: string; readonly readOnlyFile: string } | undefined
 > => {
   // An unresolvable path keeps its spelling; reading it reports the cause.
   const destination = (path: string) =>
     canonicalCallerPath(path).catch(() => path);
-  const protectedFiles = await Promise.all(readOnlyFiles.map(destination));
+  const identity = (path: string) =>
+    stat(path, { bigint: true }).catch(() => undefined);
+  const protectedFiles = await Promise.all(
+    readOnlyFiles.map(async (path) => ({
+      path,
+      destination: await destination(path),
+      identity: await identity(path),
+    })),
+  );
   for (const path of paths) {
-    const index = protectedFiles.indexOf(await destination(path));
-    const readOnlyFile = readOnlyFiles[index];
-    if (readOnlyFile !== undefined) return { path, readOnlyFile };
+    const canonical = await destination(path);
+    const stat = await identity(path);
+    const matched = protectedFiles.find(
+      (file) =>
+        filesystemPathKey(file.destination, platform) ===
+          filesystemPathKey(canonical, platform) ||
+        (stat !== undefined &&
+          stat.ino !== 0n &&
+          file.identity?.ino === stat.ino &&
+          file.identity.dev === stat.dev),
+    );
+    if (matched !== undefined) return { path, readOnlyFile: matched.path };
   }
   return undefined;
 };
@@ -490,29 +514,71 @@ export const inlineRegistrationOrigins = (
     : [];
 };
 
-const overridingFileFact = (
-  sources: readonly ClientConfigurationSource[],
-): Pick<
-  EffectiveClientRegistrationConfiguration,
-  "overridingConfigPath" | "overridingSuppliesLauncher"
-> => {
-  const upper = sources.filter(
+const upperLayerCaution = (sources: readonly ClientConfigurationSource[]) => {
+  const caution = sources.find(
     ({ inlineOrigin }) => inlineOrigin !== undefined,
   );
-  const declarations = serverDeclarations(upper);
-  const declaring = declarations.at(-1)?.source;
-  const path =
-    declaring !== undefined && "readOnlyPath" in declaring
-      ? declaring.readOnlyPath
-      : undefined;
-  if (typeof path !== "string") return {};
+  return caution?.inlineOrigin !== undefined && caution.caution !== undefined
+    ? { upperLayerCaution: caution.caution }
+    : {};
+};
+const readOnlySourcePath = (
+  source: ClientConfigurationSource | undefined,
+): string | undefined =>
+  source !== undefined &&
+  "readOnlyPath" in source &&
+  typeof source.readOnlyPath === "string"
+    ? source.readOnlyPath
+    : undefined;
+
+const overridingFileFact = (
+  active: readonly ServerDeclaration[],
+): Pick<
+  EffectiveClientRegistrationConfiguration,
+  "overridingConfigPath" | "overridingLauncherPath" | "overridingActivationPath"
+> => {
+  const path = readOnlySourcePath(active.at(-1)?.source);
+  if (path === undefined) return {};
+  const launcher = readOnlySourcePath(
+    active.findLast(declaresLauncher)?.source,
+  );
+  const activation = readOnlySourcePath(
+    active.findLast(declaresActivation)?.source,
+  );
   return {
     overridingConfigPath: path,
-    ...(declarations.some(declaresLauncher)
-      ? { overridingSuppliesLauncher: true as const }
-      : {}),
+    ...(launcher === undefined ? {} : { overridingLauncherPath: launcher }),
+    ...(activation === undefined
+      ? {}
+      : { overridingActivationPath: activation }),
   };
 };
+
+const ambiguousOpenCodeUpperRow = (
+  document: ClientConfigurationDocument | undefined,
+  sources: readonly ClientConfigurationSource[],
+): ClientConfigurationFileError | undefined => {
+  if (document?.dialect !== "opencode") return undefined;
+  const selected = serverDeclarations(sources).at(-1);
+  const path = readOnlySourcePath(selected?.source);
+  if (
+    selected === undefined ||
+    path === undefined ||
+    !declaresLauncher(selected)
+  )
+    return undefined;
+  const merged = effectiveClientServer(document, PRODUCT_IDENTITY.mcpServerKey);
+  if (clientConfigurationValuesEqual(merged, selected.entry)) return undefined;
+  return {
+    kind: "unresolved",
+    path,
+    detail: `OpenCode V1 and V2 select different MCP settings from these legacy rows. Confirm the running OpenCode version and use its native server layout before changing the REA registration. The highest row is in ${path}.`,
+  };
+};
+
+const declaresActivation = ({ entry }: ServerDeclaration): boolean =>
+  isRecord(entry) &&
+  ["disabled", "enabled", "enable"].some((key) => Object.hasOwn(entry, key));
 
 /**
  * The inline layer that would change the REA registration setup writes as
@@ -567,20 +633,16 @@ export const inlineRegistrationOverride = (
  */
 export const inlineRegistrationEnvironment = (
   sources: readonly ClientConfigurationSource[],
+  platform: NodeJS.Platform,
 ): Readonly<Record<string, string>> => {
-  const name = PRODUCT_IDENTITY.mcpServerKey;
-  const declaring = sources.findLast(
-    (layer) =>
-      layer.inlineOrigin !== undefined &&
-      (Object.hasOwn(layer.servers, name) ||
-        Object.hasOwn(layer.legacyServers, name)),
+  const upper = sources.filter(
+    ({ inlineOrigin }) => inlineOrigin !== undefined,
   );
-  if (declaring === undefined) return {};
-  const entry = Object.hasOwn(declaring.servers, name)
-    ? declaring.servers[name]
-    : declaring.legacyServers[name];
+  const document = mergeClientConfigurationDocuments(upper, platform);
+  if (document === undefined) return {};
+  const entry = effectiveClientServer(document, PRODUCT_IDENTITY.mcpServerKey);
   const environment = isRecord(entry)
-    ? entry[declaring.environmentKey]
+    ? entry[document.environmentKey]
     : undefined;
   return isRecord(environment)
     ? Object.fromEntries(
@@ -682,8 +744,9 @@ export interface EffectiveClientRegistrationConfiguration {
    * client runs that definition rather than the one in `configPath`.
    */
   readonly overridingConfigPath?: string;
-  /** That file also supplies the launcher, not only other members. */
-  readonly overridingSuppliesLauncher?: true;
+  readonly overridingLauncherPath?: string;
+  readonly overridingActivationPath?: string;
+  readonly upperLayerCaution?: string;
   /** One source per admitted project pathname, ordered by its final native occurrence. */
   readonly projectSources?: readonly ProjectConfigurationSource[];
   /** Readiness can fail while parsed launcher identity remains available. */
@@ -763,6 +826,7 @@ export const readEffectiveClientRegistrationConfiguration = async (
         ),
       ],
       client.readOnlyFiles ?? [],
+      platform,
     );
     if (reached !== undefined)
       return err({
@@ -973,7 +1037,8 @@ export const readEffectiveClientRegistrationConfiguration = async (
   }
 
   const projectFacts = {
-    ...overridingFileFact(sources),
+    ...overridingFileFact(active),
+    ...upperLayerCaution(upper),
     declarations: active,
     projectInspection: "evaluated" as const,
     ...(project.mode === "ownership"
@@ -998,14 +1063,7 @@ export const readEffectiveClientRegistrationConfiguration = async (
     );
 
   const launcher = active.findLast(declaresLauncher) ?? last;
-  const activation =
-    active.findLast(
-      ({ entry }) =>
-        isRecord(entry) &&
-        ["disabled", "enabled", "enable"].some((key) =>
-          Object.hasOwn(entry, key),
-        ),
-    ) ?? last;
+  const activation = active.findLast(declaresActivation) ?? last;
   return ok({
     document,
     configPath: last.source.sourcePath ?? client.configPath,
@@ -1047,6 +1105,8 @@ const projectRegistration = (
     format === "pi"
       ? replacedServerConfiguration(sources)
       : mergeClientConfigurationDocuments(sources, platform);
+  const upperAmbiguity = ambiguousOpenCodeUpperRow(document, sources);
+  if (upperAmbiguity !== undefined) return err(upperAmbiguity);
   return ok({
     active: activeDeclarations(
       declarations,
@@ -1096,14 +1156,16 @@ const readEffectiveUserConfiguration = async (
     nativeSources.value,
     platform,
   );
+  const declarations = activeDeclarations(
+    serverDeclarations(nativeSources.value),
+    clientServerRowsReplace(nativeDocument?.dialect),
+  );
   const native = {
-    ...overridingFileFact(nativeSources.value),
+    ...overridingFileFact(declarations),
+    ...upperLayerCaution(nativeSources.value),
     document: nativeDocument,
     configPath: client.configPath,
-    declarations: activeDeclarations(
-      serverDeclarations(nativeSources.value),
-      clientServerRowsReplace(nativeDocument?.dialect),
-    ),
+    declarations,
   };
   const fallbackPath =
     client.format === "zcode" ? client.zcodeFallbackPath : undefined;

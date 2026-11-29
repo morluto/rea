@@ -1250,6 +1250,12 @@ create files by default, so check who owns a system file there before trusting
 it. REA does not check the owner; its doctor, setup and uninstall messages about
 these files say so.
 
+An OpenCode V2 server replaces the same-named lower server. V1 can combine
+fields from both. When complete legacy registrations would produce different
+settings across versions, REA reports the ambiguity and leaves the files alone.
+Confirm the running version and inspect the system registration before making
+changes.
+
 An `mcp.use` policy that denies `rea` in a user, system or managed file makes
 doctor report the registration stale and stops setup and `rea mcp add`. The last
 matching statement wins, with user files evaluated before system and managed

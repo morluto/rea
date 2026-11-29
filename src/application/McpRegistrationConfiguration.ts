@@ -136,6 +136,7 @@ export const prepareRegistration = async (
       client.setupClient,
       parsed,
       desired.value,
+      platform,
     );
     if (!policy.ok) return configurationLayerFailure(policy.error);
     if (policy.value !== undefined)
@@ -266,7 +267,12 @@ const verifyProjectLauncher = async (
 ): Promise<Result<void, ConfigurationError>> => {
   const project = client.projectConfiguration;
   if (project === undefined) return ok(undefined);
-  const policy = await readClientPolicyBlock(project.userClient, undefined);
+  const policy = await readClientPolicyBlock(
+    project.userClient,
+    undefined,
+    undefined,
+    platform,
+  );
   if (!policy.ok) return configurationLayerFailure(policy.error);
   if (policy.value !== undefined)
     return err(

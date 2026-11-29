@@ -169,16 +169,19 @@ const runningRegistrationView = (
 ): EffectiveClientRegistrationConfiguration => {
   const path = configuration.overridingConfigPath;
   if (path === undefined) return configuration;
-  const {
-    scope: _scope,
-    activationScope: _activationScope,
-    ...facts
-  } = configuration;
-  const view = { ...facts, configPath: path, activationConfigPath: path };
-  // A lower file keeps owning the launcher this layer does not declare.
-  if (configuration.overridingSuppliesLauncher !== true) return view;
-  const { launcherScope: _launcherScope, ...owned } = view;
-  return { ...owned, launcherConfigPath: path };
+  const { scope: _scope, ...facts } = configuration;
+  const view = { ...facts, configPath: path };
+  const activation = configuration.overridingActivationPath;
+  const launcher = configuration.overridingLauncherPath;
+  if (activation !== undefined) {
+    delete view.activationScope;
+    view.activationConfigPath = activation;
+  }
+  if (launcher !== undefined) {
+    delete view.launcherScope;
+    view.launcherConfigPath = launcher;
+  }
+  return view;
 };
 
 /** Parse effective registrations and their client-specific activation once.
@@ -204,18 +207,29 @@ export const readClientRegistrationInspections = async (
     options.systemPaths,
     options.resources,
   )) {
+    let caution = client.inlineConfiguration?.caution;
     const record = (
       status: ClientRegistrationStatus,
       activation: ClientRegistrationInspection["activation"] = "unknown",
     ): void => {
-      const caution = client.inlineConfiguration?.caution;
       inspections.push({
         status:
           caution === undefined ||
-          status.remediation === null ||
-          status.remediation.includes(caution)
+          status.remediation?.includes(caution) === true
             ? status
-            : { ...status, remediation: `${status.remediation} ${caution}` },
+            : status.state === "aligned"
+              ? {
+                  ...status,
+                  advisory: [status.advisory, caution]
+                    .filter(Boolean)
+                    .join(" "),
+                }
+              : {
+                  ...status,
+                  remediation: [status.remediation, caution]
+                    .filter(Boolean)
+                    .join(" "),
+                },
         activation,
         client,
       });
@@ -288,7 +302,8 @@ export const readClientRegistrationInspections = async (
             : {}),
           command: [],
           command_identity: "unknown",
-          state: "invalid",
+          state:
+            configuration.error.kind === "unresolved" ? "unknown" : "invalid",
           remediation:
             configuration.error.scope === "project"
               ? `${configuration.error.detail} REA setup writes only user-level configuration and does not modify project-scoped configuration at ${configuration.error.path}. Repair or remove ${configuration.error.path}, then rerun rea doctor.`
@@ -296,6 +311,7 @@ export const readClientRegistrationInspections = async (
         });
         continue;
       }
+      caution = configuration.value.upperLayerCaution;
       const effective = runningRegistrationView(configuration.value);
       const {
         document: parsed,
@@ -322,6 +338,7 @@ export const readClientRegistrationInspections = async (
         client,
         parsed,
         undefined,
+        options.platform,
         options.resources,
       );
       if (!policy.ok) {

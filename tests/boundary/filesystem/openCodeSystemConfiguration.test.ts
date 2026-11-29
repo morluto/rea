@@ -7,7 +7,7 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { userInfo } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { build, buildBinary } from "plist";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
@@ -633,3 +633,90 @@ it("asks a Windows user to check every system file that applies", async () => {
     `${join(directory, "opencode.json")} and ${join(directory, "opencode.jsonc")}`,
   );
 });
+
+it.each(["deny", "allow"] as const)(
+  "uses the earlier ordinary file for an OpenCode %s policy",
+  async (effect) => {
+    const { user, status } = await layers({});
+    const later = effect === "deny" ? "allow" : "deny";
+    await writeFile(
+      user,
+      JSON.stringify({
+        ...(JSON.parse(registration(command)) as object),
+        policies: [deny("rea", effect)],
+      }),
+    );
+    await writeFile(
+      join(dirname(user), "opencode.jsonc"),
+      JSON.stringify({
+        policies: [deny("rea", later)],
+      }),
+    );
+    expect(await status()).toMatchObject({
+      state: effect === "deny" ? "stale" : "aligned",
+    });
+  },
+);
+
+it("reports ambiguity when OpenCode V1 and V2 select different legacy environments", async () => {
+  const { user, directory, status } = await layers({
+    "opencode.json": registration(command),
+  });
+  await writeFile(
+    user,
+    JSON.stringify({
+      mcp: {
+        rea: {
+          type: "local",
+          command,
+          environment: { REA_MCP_TOOL_FAMILIES: "electron" },
+        },
+      },
+    }),
+  );
+  expect(await status()).toMatchObject({
+    config_path: join(directory, "opencode.json"),
+    remediation: expect.stringContaining(
+      "V1 and V2 select different MCP settings",
+    ),
+  });
+});
+
+it("attaches the Windows ownership caution to an aligned system registration", async () => {
+  const { home, directory, systemPaths } = await layers({
+    "opencode.json": registration(command),
+  });
+  const reported = (
+    await readClientRegistrationStatuses(home, command[1], {
+      platform: "win32",
+      environment: {},
+      systemPaths,
+      scope: "user",
+    })
+  ).find(({ client }) => client === "opencode");
+  expect(reported).toMatchObject({
+    config_path: join(directory, "opencode.json"),
+    state: "aligned",
+    advisory: expect.stringContaining("confirm an administrator owns"),
+  });
+});
+
+it.each(["win32", "linux"] as const)(
+  "matches OpenCode server policy case on %s",
+  async (targetPlatform) => {
+    const { home, systemPaths } = await layers({
+      "opencode.json": JSON.stringify({ policies: [deny("REA")] }),
+    });
+    const reported = (
+      await readClientRegistrationStatuses(home, command[1], {
+        platform: targetPlatform,
+        environment: {},
+        systemPaths,
+        scope: "user",
+      })
+    ).find(({ client }) => client === "opencode");
+    expect(reported?.remediation?.includes("denies mcp.use") ?? false).toBe(
+      targetPlatform === "win32",
+    );
+  },
+);

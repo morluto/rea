@@ -243,7 +243,12 @@ const configureClientDocument = async (
     resolveProviderRequestBudget,
   );
   if (!policyEntry.ok) return desiredReadbackFailure(policyEntry.error);
-  const policy = await readClientPolicyBlock(client, parsed, policyEntry.value);
+  const policy = await readClientPolicyBlock(
+    client,
+    parsed,
+    policyEntry.value,
+    platform,
+  );
   if (!policy.ok) {
     throwCleanupFailure(policy.error);
     return { status: "failed", reason: "readback" };
@@ -664,6 +669,7 @@ const readClientRefresh = async (
     client,
     parsed,
     desired,
+    platform,
     resources,
   );
   if (!policy.ok) {
@@ -837,7 +843,7 @@ const discoveredInlineSettings = async (
   // Setting names are matched by the platform's environment identity, so a
   // Windows layer's `Java_Home` is the discovered `JAVA_HOME`.
   const declared = snapshotEnvironment(
-    inlineRegistrationEnvironment(refresh.sources),
+    inlineRegistrationEnvironment(refresh.sources, platform),
     platform,
   );
   const selected = snapshotEnvironment(providerEnvironment, platform);
@@ -991,6 +997,7 @@ const inspectClientDocument = async (
         client,
         undefined,
         desired.value,
+        platform,
       );
       if (!policy.ok) {
         throwCleanupFailure(policy.error);
@@ -1066,7 +1073,12 @@ const inspectClientDocument = async (
     );
     if (override !== undefined)
       return { status: "invalid", remediation: override };
-    const policy = await readClientPolicyBlock(client, parsed, desired.value);
+    const policy = await readClientPolicyBlock(
+      client,
+      parsed,
+      desired.value,
+      platform,
+    );
     if (!policy.ok) {
       throwCleanupFailure(policy.error);
       return {

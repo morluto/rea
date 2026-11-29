@@ -1,3 +1,4 @@
+import { HOST_PLATFORM } from "../platform/HostPlatform.js";
 import { readOpenCodePolicyBlock } from "./OpenCodePolicy.js";
 import { realpath, stat } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
@@ -131,12 +132,13 @@ export const readClientPolicyBlock = async (
   client: SetupClient,
   userDocument: ClientConfigurationDocument | undefined,
   desiredRegistration?: unknown,
+  platform: NodeJS.Platform = HOST_PLATFORM.platform,
   resources?: ArtifactResourceScope,
 ): Promise<Result<string | undefined, ClientConfigurationFileError>> => {
   if (client.junieSettings !== undefined)
     return readJunieLocationBlock(client.junieSettings, resources);
   if (client.name === "opencode")
-    return readOpenCodePolicyBlock(client, resources);
+    return readOpenCodePolicyBlock(client, platform, resources);
   if (client.name !== "gemini_cli" || client.geminiSettings === undefined)
     return ok(undefined);
   const settings = client.geminiSettings;
