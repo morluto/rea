@@ -20,7 +20,7 @@ const configPath = (
 
 describe("Windows AppData client paths", () => {
   it.each([
-    ["vscode_local", join(roaming, "Code", "User", "mcp.json")],
+    ["vscode", join(roaming, "Code", "User", "mcp.json")],
     ["trae", join(roaming, "Trae", "User", "mcp.json")],
     ["devin", join(roaming, "devin", "mcp_config.json")],
   ])("treats an empty APPDATA as unset for %s", (name, expected) => {

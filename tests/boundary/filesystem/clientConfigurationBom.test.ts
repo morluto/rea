@@ -21,7 +21,7 @@ import { supportedClientRegistrationProfile } from "../../fixtures/clientRegistr
 import { CURRENT_ENTRYPOINT_PATH } from "../../../src/process/CurrentEntrypointPath.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
-describe.each(["vscode_local", "copilot_cli", "opencode", "commandcode"])(
+describe.each(["vscode", "copilot_cli", "opencode", "commandcode"])(
   "client configuration for %s",
   (name) => {
     it.each(["", "\uFEFF"])(
@@ -132,8 +132,8 @@ it.each(['\uFEFF{"servers": {"rea": @}}', '\uFEFF{"setting":\uFEFFtrue}'])(
     );
     const configPath = join(home, "mcp.json");
     const client = {
-      name: "vscode_local",
-      registrationProfile: supportedClientRegistrationProfile("vscode_local"),
+      name: "vscode",
+      registrationProfile: supportedClientRegistrationProfile("vscode"),
       format: "vscode",
       configPath,
     } as const;

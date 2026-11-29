@@ -115,7 +115,7 @@ const preparedVsCodeSetupHost = async (prefix: string) => {
     { HOME: home, XDG_CONFIG_HOME: join(home, "xdg") },
   );
   const client = (await host.supportedClients()).find(
-    ({ name }) => name === "vscode_local",
+    ({ name }) => name === "vscode",
   );
   if (client === undefined) throw new Error("VS Code setup client missing");
   await mkdir(dirname(client.configPath), { recursive: true });

@@ -1292,7 +1292,7 @@ cliTest(
       arguments: [
         "setup",
         "--client",
-        "vscode_local",
+        "vscode",
         "--skill=false",
         "--yes",
         "--json",

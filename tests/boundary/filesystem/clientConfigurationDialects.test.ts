@@ -41,7 +41,7 @@ const getClients = (home: string) =>
       "antigravity",
       "copilot_cli",
       "commandcode",
-      "vscode_local",
+      "vscode",
       "devin",
       "omp",
       "pi",
@@ -113,7 +113,7 @@ describe("additional client configuration dialects", () => {
     "antigravity",
     "copilot_cli",
     "commandcode",
-    "vscode_local",
+    "vscode",
     "devin",
     "omp",
     "pi",
@@ -136,7 +136,7 @@ describe("additional client configuration dialects", () => {
     const serversKey =
       name === "opencode"
         ? "mcp"
-        : name === "vscode_local"
+        : name === "vscode"
           ? "servers"
           : "mcpServers";
     const servers = document[serversKey] as Record<
@@ -151,7 +151,7 @@ describe("additional client configuration dialects", () => {
         command,
         enabled: true,
       });
-    if (name === "vscode_local" || name === "omp" || name === "pi")
+    if (name === "vscode" || name === "omp" || name === "pi")
       expect(registration).toMatchObject({
         type: "stdio",
         command: command[0],
@@ -705,7 +705,7 @@ describe("platform-aware client config paths", () => {
     (platform, home, env, expected) => {
       expect(
         supportedClients(home, platform, env).find(
-          ({ name }) => name === "vscode_local",
+          ({ name }) => name === "vscode",
         )?.configPath,
       ).toBe(expected);
     },

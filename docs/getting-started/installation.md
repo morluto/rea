@@ -706,11 +706,11 @@ hosted connector; see [its configuration](client-configuration.md#other-client-s
 | Devin                     | `devin`                 |
 | OpenCode                  | `opencode`              |
 | Antigravity               | `antigravity`           |
-| GitHub Copilot            | `copilot_cli`, `vscode` |
+| GitHub Copilot            | `copilot_cli`           |
 | Command Code              | `commandcode`           |
 | Qwen Code                 | `qwen_code`             |
 | Kimi Code                 | `kimi`                  |
-| VS Code (Local harness)   | `vscode_local`          |
+| VS Code (Local harness)   | `vscode`                |
 | Grok Build                | `grok_build`            |
 | OMP                       | `omp`                   |
 | Pi                        | `pi`                    |
