@@ -4,7 +4,10 @@ Scope:
 
 Constraint:
 - Investigation alone does not authorize edits, publication, pushes, or merges
-- Keep raw results and audit notes outside the tracked tree
+- Keep raw results and audit notes outside the tracked tree, normally in a task-specific /tmp directory
+- Do not modify another task's checkout
+- An audit can end with a verified fix, an evidence-backed recommendation, or an explicit stop
+- Use the current checkout guides and pinned toolchain, not commands remembered from an earlier audit
 - Preserve required coverage, check criteria, and existing permissions
 - Do not weaken assertions, suppress failures, add blanket retries, or raise deadlines merely to obtain a green run
 
@@ -13,34 +16,94 @@ Constraint:
 
 [Baseline]:
 1. Fetch current main only when requested and pin the executed source and workflow revisions
-2. Record commands, dirty state, toolchain, host, selection, instrumentation, and prerequisites
-3. Follow triggers, selectors, job dependencies, scripts, reusable actions, reports, and subprocesses to the checks that run
-4. Check positive and negative selection, including missing required tests or reports and intentionally skipped optional lanes
-5. Use an isolated worktree for edits or comparisons; choose focused checks unless the question requires broader coverage
+2. Record the baseline:
+  - Exact command
+  - Dirty changes
+  - Toolchain
+  - Host
+  - Selected tests
+  - Instrumentation
+  - Prerequisites
+  - Executed revision for any prior run; an old result does not establish behavior on current main
+3. Trace to the commands that actually execute:
+  - Workflow triggers and changed-path selection
+  - Job dependencies and reusable actions
+  - Package scripts and test discovery
+  - Artifact producers and report gates
+  - Generated data, runtime registration, and subprocess boundaries missing from import graphs
+4. Check positive and negative selection paths:
+  - Discover each required file once per intended test configuration
+  - Count deliberate configuration or platform repeats as distinct coverage
+  - Fail on missing explicit tests or required reports
+  - Preserve optional-lane prerequisites and intentional skips
+5. Use an isolated worktree for edits or comparisons
+6. Use existing timing and failure artifacts to select suspect families
+7. Run focused baseline checks:
+  - Use the full suite for broad diagnosis or if focused checks cannot resolve uncertainty
+  - Do not rebuild or rerun the unchanged full suite after every documentation edit
 
 [Examination]:
-1. State each expected observable behavior and owning boundary
-2. Check drift against the current contract and real entrypoint, including intentionally malformed fixtures and their expected rejection
-3. Test suspicious passes using an isolated controlled failure, then restore the experimental change
-4. Verify that pruning or shared setup retains malformed input, permissions, cancellation, cleanup failures, capacity, identity, and concurrency coverage
-5. Distinguish simulated, boundary, and real-provider evidence
-6. Record the exact command, exit status, expected result, scope, competing explanation, and evidence classification
-7. Retry only to test a specific transient explanation; retain the first failure
+1. State the expected observable behavior and owning boundary
+2. Reproduce the smallest instance against production behavior
+3. Trace the producer and affected consumers before selecting a fix
+4. Examine fixture drift:
+  - Compare with current admission requirements, protocol replies, named contracts, tool versions, and public entrypoints
+  - Search the affected fixture family, including other version strings
+  - Confirm the test reaches its intended behavior rather than failing early
+  - Preserve intentionally malformed fixtures and verify their expected rejection
+5. Examine suspicious passes:
+  - Inject a controlled failure or perturb behavior only in isolation
+  - Verify that the existing assertion or gate detects it
+  - Check for mock-only assertions, abandoned imports, or hidden subprocess failures
+  - Restore experimental mutations
+6. Check shared setup and test pruning:
+  - Map each distinct assertion to a retained scenario
+  - Preserve malformed inputs, permissions, cancellation, cleanup failures, capacity, identity, and meaningful concurrency
+7. Distinguish simulated producers, boundary checks, and actual-provider evidence:
+  - Inspect named skips and prerequisites
+  - Do not infer real provider behavior from fixtures
+8. Classify findings:
+  - Reproduced defect
+  - Supported cost
+  - Hypothesis
+  - Unavailable evidence
+9. Record the baseline command, observed output and exit status, expectation, scope, and competing explanation
+10. Attribute PR failures from their executed revision and a clean baseline:
+  - Do not ignore a failure merely because it also exists on main
+11. Retry only for a specific transient explanation:
+  - Retain the original failure
+  - Stop when repetition adds no evidence
+  - Do not infer root cause or a fix from a passing retry
 
 [Efficiency]:
 - Consult [Measurement] for comparisons, caches, runner delays, and report handling
 - Compare equivalent completed work before claiming improvement
-- Remove proven duplicate setup before reducing coverage
-- Keep live checks fresh and independent sessions isolated where lifecycle or concurrency matters
+- Separate setup and build time, test execution, instrumentation, dependency waits, and scheduling
+- Report unmeasured costs
+- Prefer removing duplicate preparation, reusing immutable setup, and reducing repeated subprocess work to shrinking correctness coverage
+- Keep independent sessions when lifecycle or concurrency is tested
+- Keep live checks fresh; cached passes cannot validate current host, provider contents, permissions, or external state
 
 [Handoff]:
 1. If a fix is authorized, change the narrow owning boundary and add a regression that fails on the baseline for the intended reason
 2. Verify affected consumers, meaningful negative paths, and cache or discovery behavior where applicable
 3. Use installed documentation before changing Turbo configuration
-4. Apply the repository test deadline policy and preserve promptness checks
-5. Report confirmed findings with revision, reproduction, impact, correction, verification, and limits
-6. Report timing with workload and measured components; inspect current-head CI before any separately authorized merge
-7. Stop when work is verified or when additional changes offer no demonstrated benefit without losing protection
+4. Apply the policy in ../../docs/development/testing.md#developer-commands to slow-host failures at literal test, child, or wait deadlines:
+  - Remove the literal instead of raising it
+  - Keep promptness checks explicit
+5. Require an independent reason and retained failure detection for any change to retries, timeouts, or assertion controls
+6. Report confirmed findings with revision, reproduction, impact, correction, verification, and limits
+7. Report performance with the workload and measurements rather than a percentage alone
+8. Use English issue or PR records when requested
+9. Respect the user's assignment, commit identity, review, and merge preferences without generalizing them to others
+10. Open a ready-for-review PR only if that lifecycle is authorized
+11. Before an authorized merge:
+  - Run applicable repository checks
+  - Inspect complete current-head CI
+  - Resolve necessary review findings
+12. After merging, check final main against the tested tree
+13. Stop when the authorized work is verified, remaining benefits are unproven, or further changes trade correctness for speculative speed
+14. Report genuine uncertainties without starting extra optimization rounds
 
 Task:
 1. Establish [Baseline]

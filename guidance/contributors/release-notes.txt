@@ -4,7 +4,8 @@ Scope:
 
 Constraint:
 - Preparation does not authorize merging, tagging, or publication
-- Preserve the existing release strategy and the proposed version, including any prerelease suffix
+- Preserve `always-bump-minor` instead of adopting OpenClaw calendar versioning
+- Use the proposed version, including its prerelease suffix
 - Preserve the existing publication path for releases without a contribution inventory
 - Never retag or republish a package to fix editorial text
 
@@ -30,41 +31,126 @@ node scripts/release-notes.mjs render \
 """
 
 [Inventory]:
-1. Use complete Git history and tags when preparing an authorized release
-2. Select the published baseline tag from the release PR base branch's .release-please-manifest.json
-3. Pin the exact base branch SHA as the editorial target
-4. Use [InventoryCommands] with the pinned range; stop on network failure and use a new output path after recovery
-5. Review the inventory, including side-branch commits, paginated PR associations, authors and co-authors, and confirmed closing issues
-6. Check ambiguous identities, merge strategies, backports, reversions, and missing PR associations against source evidence; report limits
+1. Fetch complete history and tags
+2. Select the published baseline tag from the release PR base branch's .release-please-manifest.json:
+  - Tag format: "rea-agents-VERSION"
+3. Pin the exact SHA of that base branch as the editorial target
+4. Run [InventoryCommands] against the pinned range:
+  - Never overwrite an existing output file
+  - If a network error stops generation:
+    - Wait for recovery
+    - Rerun into a new output file
+5. Read the inventory rather than relying on the bot draft:
+  - Include side-branch commits
+  - Include GitHub-associated PRs whose merge commits are in range
+  - Include commit authors and co-authors
+  - Include confirmed closing issues and their reporters
+  - Account for pagination
+6. Inspect source PRs and diffs where the inventory is inconclusive:
+  - Unattributed identities
+  - Unusual merge strategies
+  - Backports
+  - Reversions
+  - References GitHub did not associate
+7. Report unresolved limitations
 
 [Editorial]:
 - Edit only the newest release section in CHANGELOG.md
 - Preserve the version, date, and link in its heading
-- Use single-line bullets in Highlights, Changes, and Fixes
-- Keep applicable breaking changes with migration guidance and the required PR or commit references
+- Render single-line Markdown list items under the applicable headings:
+  - Highlights: Release-defining user outcomes without a quota for small releases
+  - Changes: Capabilities and meaningful behavior changes
+  - Fixes: Reliability, correctness, compatibility, and safety fixes
+- Keep the existing breaking-changes heading when applicable:
+  - Preserve the literal heading:
+    """
+    ### ⚠ BREAKING CHANGES
+    """
+  - Include migration guidance and the original PR or commit references required by the checkpoint validator
 - Group related work by user impact and avoid duplication between Highlights and Changes
-- Keep routine internal work in the provenance inventory unless it merits a user-facing entry
-- Distinguish simulated checks from real-provider verification and account for reverted work
+- Keep internal cleanup, tests, CI, and routine documentation in the provenance inventory unless they merit a user-facing entry
+- Inspect ambiguous PRs and diffs before making claims
+- Distinguish simulated checks from real-provider verification
+- Do not claim reverted work ships merely because the inventory contains it
+
+[UnresolvedIdentity]:
+- `user`: null
 
 [Credit]:
-- Credit each represented contribution once with its source link and verified qualifying human authors, co-authors, and confirmed closing-issue reporters
+- Credit each represented contribution once with its source link and verified qualifying humans:
+  - Author
+  - Known co-authors
+  - Confirmed closing-issue reporters
+- Keep all qualifying credit in the same line when grouping contributions
+- Place thanks in only one entry when Highlights, detailed notes, or migrations refer to the same work
+- Include the commit link and known human credit for a direct commit
+- Use the exact public credit prefix "Thanks @..."
+- Do not credit unrelated issue mentions as confirmed closure
 - Include issue links and explicit repository-qualified links where needed
-- Preserve unknown identities without guessing handles or substituting mergers
-- Exclude bots, known agent identities, and maintainer self-thanks from public thanks while retaining source metadata
+- Retain unresolved names and emails with [UnresolvedIdentity].user; do not guess handles or substitute the merger
+- Exclude GitHub bots and known agent accounts from public thanks while retaining their metadata:
+  - Known agents can have GitHub user type "User"
+  - Known agent trailer handles include @claude, @cursoragent, @codex, and @Copilot
+- Omit self-thanks for "@morluto" while retaining authorship in the inventory
+- Keep other verified human contributors eligible
 - Treat the inventory as metadata evidence, not proof that a person authored a patch
-- Append the generated summary provenance link verbatim; do not paste the full record or hand-edit generated credit
+- Append the generated summary provenance link verbatim at the end of the release
+- Keep the full record available for review without pasting it into public notes
+- Account for all discovered in-range PRs and direct contributions in the linked inventory, including work omitted from prose
+- Do not hand-edit generated credit to pass validation
+- Refresh the inventory when product history changes
+- Reuse the inventory for a prose-only correction when its inputs are unchanged
+
+[ReleaseClosure]:
+- Refresh the inventory and notes if product changes land after the pinned target
+- Verify the pinned target is an ancestor of the reviewed merge
+- Allow only release metadata paths after the pinned target
+- Require the inventory target to equal the reviewed merge's first parent
+- Review allowed-path diffs; a path guard does not prove dependency or script edits are version-only
+
+[ResumeProposals]:
+1. Remove "rea:release-notes-finalized"
+2. Expect regeneration to replace editorial changes
 
 [Publication]:
-1. Verify explicit authorization before editing the live release PR
-2. Wait for any running proposal and add "rea:release-notes-finalized" before editing the release branch or PR body
-3. Save the reviewed inventory as docs/releases/VERSION.contributions.json and keep version artifacts aligned
-4. Run [ValidationCommands]; preserve failures, including oversized inline bodies
-5. Update the authorized PR body from a file while preserving the Release Please header, footer, and component structure
-6. Refetch the body and validate it with check --pr-body FILE
-7. Review the complete diff and current CI before publication; avoid edits while publishing
-8. Refresh the inventory if the product history changes or its target no longer matches the reviewed merge's first parent
-9. If authorized to resume automated proposals, remove "rea:release-notes-finalized"; expect regeneration to replace editorial changes
+1. Wait for any running proposal to finish before editing
+2. Add "rea:release-notes-finalized" to the selected open release PR before editing its branch or body:
+  - Freeze bot refreshes rather than freezing main
+  - Do not substitute "autorelease: snooze"
+  - Do not dispatch manual preparation over finalized notes
+3. Save the reviewed inventory as docs/releases/VERSION.contributions.json on the release branch:
+  - Treat the file as durable public provenance
+  - Exclude credentials and local environment dumps
+  - Keep version artifacts aligned
+4. Run the existing checkpoint validator
+5. Run [ValidationCommands] ↳
+  - Reject inline PR bodies over 65,536 characters including surrounding metadata
+  - Do not truncate contributor credit
+  - Do not rely on Release Please overflow-link bodies
+6. Update the authorized release PR body:
+  - Preserve the Release Please header, footer, and component/version structure
+  - Use a body file with gh pr edit --body-file
+  - Do not treat a CHANGELOG.md edit as a PR-body update
+  - Push only authorized changes
+7. Fetch the updated PR body into a file
+8. Validate the fetched body with check --pr-body FILE
+9. Review the complete diff
+10. Wait for current CI
+11. Verify [ReleaseClosure] before publication
+12. Avoid additional body edits while publication is underway:
+  - Publication rechecks the body before release creation
 
 Task:
-1. Complete [Inventory], [Editorial], and [Credit] for the requested release
-2. Apply [Publication] only when separately authorized
+=> If the request is to resume automatic proposals:
+  => If removing the finalization label is authorized:
+    => Run [ResumeProposals]
+  => Otherwise:
+    => Leave the label in place
+=> Otherwise:
+  => Run [Inventory]
+  => Run [Editorial]
+  => Apply [Credit]
+  => If the live release PR update is authorized:
+    => Run [Publication]
+  => Otherwise:
+    => Stop after local preparation and applicable local validation
