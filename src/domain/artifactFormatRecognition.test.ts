@@ -14,6 +14,7 @@ import {
   recognizesArtifactPrefix,
 } from "./artifactFormatRecognition.js";
 import { MAX_KUBERNETES_AUDIT_LINE_BYTES } from "./artifactReaderLimits.js";
+import { HERMES_BYTECODE_MAGIC } from "./javascript/hermesBytecode.js";
 import { KubernetesAuditEventProbe } from "./linux/kubernetesAuditEventProbe.js";
 import { KUBERNETES_AUDIT_JSON_DEPTH } from "./linux/kubernetesAuditRecord.js";
 import {
@@ -405,6 +406,18 @@ it("recognizes an Android sparse image by its 0xED26FF3A magic", () => {
     state: "recognized",
     format: "android-sparse-image",
   });
+});
+
+it("recognizes Hermes bytecode by its full eight-byte magic only", () => {
+  const hermes = Buffer.concat([
+    HERMES_BYTECODE_MAGIC,
+    Buffer.from([0x60, 0, 0, 0]),
+  ]);
+  expect(recognize(hermes)).toMatchObject({
+    state: "recognized",
+    format: "hermes-bytecode",
+  });
+  expect(recognize(hermes.subarray(0, 7))).toBeUndefined();
 });
 
 it.each([16, 17])(

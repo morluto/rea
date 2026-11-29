@@ -510,7 +510,7 @@ export const isTypeScriptSourcePath = (sourcePath?: string): boolean =>
  *
  * - `dts:true` only for `.d.ts/.d.mts/.d.cts` ambient declarations;
  *   ordinary `.ts` keeps the missing-initializer diagnostic.
- * - `.js/.jsx/.mjs/.cjs` use JavaScript grammar with JSX. TypeScript reads
+ * - `.js/.jsbundle/.jsx/.mjs/.cjs` use JavaScript grammar with JSX. TypeScript reads
  *   some valid JavaScript differently (`c?x=>(a):y=>(b)` as a return type,
  *   `a<b>(c)` as a generic call), so it must not select their meaning.
  * - JSX enabled for `.tsx` and unknown paths; disabled for plain
@@ -525,7 +525,7 @@ export const isTypeScriptSourcePath = (sourcePath?: string): boolean =>
  */
 const parserPluginsForPath = (sourcePath?: string): ParserPlugin[] => {
   const path = sourcePath ?? "";
-  if (/\.(?:js|jsx|mjs|cjs)$/iu.test(path)) return javaScriptPlugins();
+  if (/\.(?:js|jsbundle|jsx|mjs|cjs)$/iu.test(path)) return javaScriptPlugins();
   const suffix = typeScriptSourceSuffix.exec(path)?.groups;
   const jsx = suffix?.jsx !== undefined;
   const dts = suffix?.declaration !== undefined && !jsx;

@@ -1,3 +1,4 @@
+import { isJavaScriptApplicationFormat } from "../javascript/javascriptApplicationFormats.js";
 import { bridgeCandidateCoverageSchema } from "../bridgeCandidateProjection.js";
 import { z } from "zod";
 import { AnalysisInputError } from "../analysisErrorCore.js";
@@ -173,7 +174,7 @@ const classify = (all: readonly Component[]) => {
     if (ANDROID_JVM_CLASS_RE.test(path)) jvm_classes.push(component);
     if (format === "elf" || ANDROID_NATIVE_LIB_RE.test(path))
       native_libraries.push(component);
-    if (format === "javascript-bundle") javascript.push(component);
+    if (isJavaScriptApplicationFormat(format)) javascript.push(component);
     if (isV1SignatureMetadataName(path)) signing.push(component);
   }
   return {

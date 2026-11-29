@@ -362,6 +362,11 @@ const readText = async (
   context: ReadContext,
   input: ReadTextInput,
 ): Promise<JavaScriptArtifactFile["text"]> => {
+  // Compiled bytecode is never source, whatever the caller selected.
+  if (input.expected.kind === "hermes-bytecode") {
+    await verifyUnselectedOrBinaryEntry(context, input);
+    return { included: false, reason: "not-applicable" };
+  }
   if (
     context.selectedPaths !== undefined &&
     !context.selectedPaths.has(input.expected.path)
@@ -463,7 +468,7 @@ const expectedInventory = (
     const isNestedAsar =
       occurrence.entry_kind === "file" &&
       occurrence.logical_path.toLowerCase().endsWith(".asar");
-    const kind = relevantKind(occurrence.logical_path);
+    const kind = relevantOccurrenceKind(occurrence);
     if (
       occurrence.entry_kind === "file" &&
       (isNestedAsar || kind !== undefined)
@@ -567,11 +572,11 @@ const createUnanalyzedArtifactLookup = (
   };
   const isOpaque = (occurrence: ArtifactOccurrence): boolean =>
     occurrence.entry_kind === "file" &&
-    relevantKind(occurrence.logical_path) === undefined;
+    relevantOccurrenceKind(occurrence) === undefined;
   const isUnavailableRelevant = (occurrence: ArtifactOccurrence): boolean =>
     occurrence.entry_kind === "file" &&
     occurrence.artifact_id === null &&
-    relevantKind(occurrence.logical_path) !== undefined;
+    relevantOccurrenceKind(occurrence) !== undefined;
   function* filesBelow(path: string): Iterable<ArtifactOccurrence> {
     const prefix = `${path}/`;
     for (
@@ -599,7 +604,10 @@ const createUnanalyzedArtifactLookup = (
       );
       const occurrence = snapshot.occurrences[index];
       const next = snapshot.occurrences[index + 1];
-      const kind = relevantKind(path);
+      const kind =
+        occurrence?.logical_path === path
+          ? relevantOccurrenceKind(occurrence)
+          : undefined;
       if (
         occurrence?.logical_path === path &&
         next?.logical_path === path &&
@@ -709,6 +717,17 @@ const assertExpectedFilesWereVisited = (
         { integrityCheck: "member-identity" },
       );
 };
+
+/**
+ * Inventory's content format outranks the path suffix: Hermes bytecode is
+ * relevant under any name and is never read as source text.
+ */
+const relevantOccurrenceKind = (
+  occurrence: ArtifactOccurrence,
+): JavaScriptArtifactFileKind | undefined =>
+  occurrence.artifact_format === "hermes-bytecode"
+    ? "hermes-bytecode"
+    : relevantKind(occurrence.logical_path);
 
 const relevantKind = (path: string): JavaScriptArtifactFileKind | undefined => {
   const lower = path.toLowerCase();

@@ -1,3 +1,4 @@
+import { isJavaScriptApplicationFormat } from "../javascript/javascriptApplicationFormats.js";
 import { bridgeCandidateCoverageSchema } from "../bridgeCandidateProjection.js";
 import { z } from "zod";
 import { AnalysisInputError } from "../analysisErrorCore.js";
@@ -232,7 +233,7 @@ const classify = (all: readonly Component[], manifests: Component[]) => {
     if (isResourcePath(path)) resources.push(component);
     if (format === "elf" || HARMONY_NATIVE_LIB_RE.test(path))
       native_libraries.push(component);
-    if (format === "javascript-bundle" || HARMONY_JS_RE.test(path))
+    if (isJavaScriptApplicationFormat(format) || HARMONY_JS_RE.test(path))
       javascript.push(component);
     if (HARMONY_SIGNING_RE.test(path)) signing.push(component);
   }

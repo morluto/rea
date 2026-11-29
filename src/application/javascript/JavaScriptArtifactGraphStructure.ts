@@ -15,9 +15,10 @@ import { ownedJsonValueSchema } from "../../domain/jsonValue.js";
 import { freezeJsonSnapshot } from "../../domain/immutableJson.js";
 import type { JavaScriptSourceRange } from "../../domain/javascript/javascriptStaticAnalysisTypes.js";
 import { unexaminedJavaScriptStaticCoverage } from "../../domain/javascript/javascriptStaticCoverage.js";
-import type {
-  JavaScriptArtifactContainer,
-  JavaScriptArtifactFile,
+import {
+  hermesBytecodeLimitation,
+  type JavaScriptArtifactContainer,
+  type JavaScriptArtifactFile,
 } from "../../domain/javascript/javascriptArtifactFiles.js";
 import type { JavaScriptArtifactGraphAccumulator } from "./JavaScriptArtifactGraphAccumulator.js";
 import {
@@ -689,11 +690,18 @@ const createFileTarget = (
           sha256: file.sha256,
           path: file.path,
           operation: "inventory-relevant-file",
-          coverage: completeApplicationCoverage(),
-          limitations:
-            javascript?.loaderCondition === undefined
-              ? []
-              : [javascript.loaderCondition],
+          ...(file.kind === "hermes-bytecode"
+            ? {
+                coverage: partialApplicationCoverage([], null),
+                limitations: [hermesBytecodeLimitation(file.path)],
+              }
+            : {
+                coverage: completeApplicationCoverage(),
+                limitations:
+                  javascript?.loaderCondition === undefined
+                    ? []
+                    : [javascript.loaderCondition],
+              }),
         }),
       },
     ],

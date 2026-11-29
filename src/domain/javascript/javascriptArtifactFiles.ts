@@ -19,9 +19,13 @@ export type JavaScriptFileOccurrence = z.infer<
   typeof javaScriptFileOccurrenceSchema
 >;
 
-/** Whether an inventoried path has a source extension read by the analyzer. */
+/**
+ * Whether an inventoried path has a source extension read by the analyzer.
+ * `.jsbundle` is the React Native iOS bundle; Hermes bytecode under that name
+ * is recognized from its bytes by inventory, not by this suffix.
+ */
 export const isJavaScriptSourcePath = (path: string): boolean =>
-  /\.(?:cjs|cts|mjs|mts|js|jsx|ts|tsx)$/iu.test(path);
+  /\.(?:cjs|cts|mjs|mts|js|jsbundle|jsx|ts|tsx)$/iu.test(path);
 
 /** Relevant file categories projected from the complete artifact inventory. */
 export type JavaScriptArtifactFileKind =
@@ -30,7 +34,15 @@ export type JavaScriptArtifactFileKind =
   | "javascript"
   | "html"
   | "source-map"
-  | "native-addon";
+  | "native-addon"
+  | "hermes-bytecode";
+
+/**
+ * Why a Hermes bytecode file leaves application coverage partial. REA
+ * recognizes the format from inventory bytes and does not decompile it.
+ */
+export const hermesBytecodeLimitation = (path: string): string =>
+  `${path} is Hermes bytecode, not JavaScript source. REA does not decompile or disassemble Hermes bytecode, so the application logic it holds was not analyzed and remains unknown, not absent.`;
 
 /** One content-addressed local artifact file and its text availability. */
 export interface JavaScriptArtifactFile {
@@ -132,7 +144,13 @@ export interface JavaScriptArtifactFileSet {
 
 /** Relevant file kinds that make a target a JavaScript application input. */
 const APPLICATION_INPUT_KINDS: ReadonlySet<JavaScriptArtifactFileKind> =
-  new Set(["javascript", "html", "package-json", "source-map"]);
+  new Set([
+    "javascript",
+    "html",
+    "package-json",
+    "source-map",
+    "hermes-bytecode",
+  ]);
 
 /**
  * Whether the inventoried target holds anything the JavaScript lane analyzes.

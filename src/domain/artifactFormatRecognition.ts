@@ -44,6 +44,7 @@ import {
 } from "./firmware/devicetreeHeader.js";
 import { hasEspNvsHeader } from "./firmware/espNvsParser.js";
 import { hasDebPackageHeader } from "./deb/debPackage.js";
+import { hasHermesBytecodeHeader } from "./javascript/hermesBytecode.js";
 import { observePythonBytecodePrefix } from "./python/pythonBytecodeIdentity.js";
 import { hasSqliteHeader } from "./sqliteFormat.js";
 import { recognizeTarPrefix, tarHeaderRefusal } from "./tarFormat.js";
@@ -107,6 +108,7 @@ export type RecognizedArtifactFormat = Extract<
   | "auditd-log"
   | "kubernetes-audit-log"
   | "plist"
+  | "hermes-bytecode"
   | StandaloneArtifactFormat
 >;
 
@@ -355,6 +357,7 @@ export const ARTIFACT_FORMAT_RECOGNIZERS: readonly ArtifactFormatRecognizer[] =
         : undefined;
     },
     when("sqlite", hasSqliteHeader),
+    when("hermes-bytecode", hasHermesBytecodeHeader),
     when("windows-shortcut", hasWindowsShortcutHeader),
     when("deb", hasDebPackageHeader),
     ({ prefix, fileSize }) =>
