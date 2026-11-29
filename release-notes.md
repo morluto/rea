@@ -440,6 +440,7 @@
 * **evm:** report the locked EVMole engine version ([#14407](https://github.com/morluto/rea/issues/14407)) ([ef4945c](https://github.com/morluto/rea/commit/ef4945cd018aa456e1672be7442eb719a4615d81))
 * **examples:** pin the CI example to the current REA release ([#14201](https://github.com/morluto/rea/issues/14201)) ([75c733a](https://github.com/morluto/rea/commit/75c733acb487791345ce93f43aa077e109136813))
 * **exports:** bind provider caveats to accepted observations ([#13430](https://github.com/morluto/rea/issues/13430)) ([ac3f83f](https://github.com/morluto/rea/commit/ac3f83f0f2172448c5a61872107ec4882d665360))
+* **firmware:** decode Intel HEX linear address crossings ([#15074](https://github.com/morluto/rea/issues/15074)) ([858a9cf](https://github.com/morluto/rea/commit/858a9cf51e85b701e0fee10c21fc4ce33f8ff465))
 * **firmware:** honor the final Android OTA timestamp record ([#13373](https://github.com/morluto/rea/issues/13373)) ([e84668c](https://github.com/morluto/rea/commit/e84668c76be4df40963dbd83f84803ec812f64c5))
 * **firmware:** mark ESP flash coverage unknown when bootloader region is omitted ([#14285](https://github.com/morluto/rea/issues/14285)) ([00939f9](https://github.com/morluto/rea/commit/00939f9bd2d0596deab4824ec9107eabf6592ab7))
 * **firmware:** report malformed linux,phandle and leave references unresolved ([#13734](https://github.com/morluto/rea/issues/13734)) ([b0216a0](https://github.com/morluto/rea/commit/b0216a0a7ae1c56a5a6d01dc08ca820b5ebdceb3))
