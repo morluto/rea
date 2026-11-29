@@ -1,7 +1,10 @@
 import { describe, expect, it } from "vitest";
 
 import { graphForJavaScript } from "../../../tests/fixtures/javascriptSemanticGraph.js";
-import { correlateVsixRegistrations } from "./vsixRegistrationCorrelation.js";
+import {
+  correlateVsixRegistrations,
+  vsixRegistrationCorrelationSchema,
+} from "./vsixRegistrationCorrelation.js";
 
 type ContributionKind =
   | "chat_participant"
@@ -172,6 +175,22 @@ describe("VS Code command correlation", () => {
       status: "not_found",
       registrations: [],
     });
+  });
+
+  it("reads a saved result recorded without contributions", () => {
+    const { contributions: _, ...saved } = correlate(
+      VSCODE,
+      contributes(["demo.a"]),
+    );
+    const read = vsixRegistrationCorrelationSchema.parse({
+      ...saved,
+      source_evidence: {
+        vsix_package_evidence_id: "package",
+        javascript_application_evidence_id: "application",
+      },
+      limitations: [],
+    });
+    expect(read).not.toHaveProperty("contributions");
   });
 
   it("keeps a built-at-run-time identifier unresolved", () => {

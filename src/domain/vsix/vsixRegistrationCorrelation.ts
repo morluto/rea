@@ -74,7 +74,8 @@ const contributionSchema = z.strictObject({
 const count = z.int().nonnegative();
 const correlationShape = {
   commands: z.array(commandSchema),
-  contributions: z.array(contributionSchema),
+  /** Absent in results saved before other contribution kinds were joined. */
+  contributions: z.array(contributionSchema).exactOptional(),
   menus: z
     .array(z.strictObject({ menu: z.string(), commands: z.array(z.string()) }))
     .nullable(),
