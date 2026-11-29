@@ -1,7 +1,9 @@
+import { ChildProcess } from "node:child_process";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
 
+import { MAX_NODE_TIMER_DELAY_MS } from "../domain/analysisResourceLimits.js";
 import { execFileBoundedOutput } from "./ExecFileBoundedOutput.js";
 
 it.skipIf(process.platform === "win32")(
@@ -93,7 +95,33 @@ describe("execFileBoundedOutput", () => {
     );
     expect(performance.now() - started).toBeLessThan(2_000);
     expect(output.stopped).toBe("timeout");
+    expect(output.signalDelivered).toBe(true);
     expect(output.outputTruncated).toBe(false);
+  });
+
+  it("rejects a timeout longer than Node can schedule", () => {
+    expect(() =>
+      execFileBoundedOutput(process.execPath, ["-e", "process.exit(0)"], {
+        env: {},
+        limit,
+        timeoutMs: MAX_NODE_TIMER_DELAY_MS + 1,
+      }),
+    ).toThrow(RangeError);
+  });
+
+  it("accepts the longest timeout Node can schedule", async () => {
+    await expect(
+      execFileBoundedOutput(process.execPath, ["-e", "process.exit(0)"], {
+        env: {},
+        limit,
+        timeoutMs: MAX_NODE_TIMER_DELAY_MS,
+      }),
+    ).resolves.toEqual({
+      exitCode: 0,
+      stdout: "",
+      stderr: "",
+      outputTruncated: false,
+    });
   });
 
   it("lets an already aborted caller finish a process that exits inside the window", async () => {
@@ -126,5 +154,81 @@ describe("execFileBoundedOutput", () => {
     expect(performance.now() - started).toBeGreaterThanOrEqual(100);
     expect(performance.now() - started).toBeLessThan(2_000);
     expect(output.stopped).toBe("timeout");
+    expect(output.signalDelivered).toBe(true);
   });
+});
+
+describe("bounded command stop settlement", () => {
+  const limit = 64 * 1024;
+
+  it("settles when the process cannot be signalled", async () => {
+    const originalKill = ChildProcess.prototype.kill;
+    const childKill = vi
+      .spyOn(ChildProcess.prototype, "kill")
+      .mockImplementation(function (
+        this: ChildProcess,
+        signal?: NodeJS.Signals | number,
+      ) {
+        const args = this.spawnargs ?? [];
+        if (args.some((arg) => String(arg).includes("rea-ignore-stop")))
+          throw Object.assign(new Error("EPERM"), { code: "EPERM" });
+        return originalKill.call(this, signal);
+      });
+    const originalProcessKill = process.kill.bind(process);
+    const groupKill = vi.spyOn(process, "kill").mockImplementation(((
+      pid: number,
+      signal?: NodeJS.Signals | number,
+    ) => {
+      if (pid < 0) throw Object.assign(new Error("EPERM"), { code: "EPERM" });
+      return originalProcessKill(pid, signal);
+    }) as typeof process.kill);
+    const started = performance.now();
+    try {
+      const output = await execFileBoundedOutput(
+        process.execPath,
+        [
+          "-e",
+          "setTimeout(() => process.exit(0), 8_000); /* rea-ignore-stop */",
+        ],
+        { env: {}, limit, timeoutMs: 100 },
+      );
+      expect(performance.now() - started).toBeGreaterThanOrEqual(4_500);
+      expect(performance.now() - started).toBeLessThan(12_000);
+      expect(output.stopped).toBe("timeout");
+      expect(output.signalDelivered).toBe(false);
+    } finally {
+      childKill.mockRestore();
+      groupKill.mockRestore();
+    }
+  }, 15_000);
+
+  it.skipIf(process.platform === "win32")(
+    "settles when a descendant keeps the pipe after the leader exits",
+    async () => {
+      const started = performance.now();
+      let grandchild: number | undefined;
+      try {
+        const output = await execFileBoundedOutput(
+          process.execPath,
+          [
+            "-e",
+            "const {spawn}=require('node:child_process'); const child=spawn(process.execPath,['-e','setInterval(()=>{},1e9)'],{detached:true,stdio:'inherit'}); process.stderr.write(String(child.pid)+'\\n'); process.on('SIGTERM',()=>process.exit(0)); setInterval(()=>{},1e9);",
+          ],
+          { env: process.env, limit, timeoutMs: 200 },
+        );
+        grandchild = Number(output.stderr.trim().split(/\s+/u).at(-1));
+        expect(performance.now() - started).toBeGreaterThanOrEqual(4_500);
+        expect(performance.now() - started).toBeLessThan(12_000);
+        expect(output.stopped).toBe("timeout");
+      } finally {
+        if (grandchild !== undefined && Number.isInteger(grandchild))
+          try {
+            process.kill(grandchild, "SIGKILL");
+          } catch {
+            // The descendant already exited.
+          }
+      }
+    },
+    15_000,
+  );
 });
