@@ -1,4 +1,5 @@
 import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
+import { HOST_PLATFORM } from "../platform/HostPlatform.js";
 import { analysisClientFailureForOperation } from "../providers/AnalysisClientFailure.js";
 import type { RetainedResourceScope } from "../ports/AnalysisProvider.js";
 import type {
@@ -15,6 +16,11 @@ import {
   type GhidraInstallationCheck,
   type GhidraInstallationInspection,
 } from "./GhidraInstallation.js";
+import { ghidraJavaRequirement } from "./GhidraInstallationPolicy.js";
+import {
+  discoverCompatibleGhidraJavaCandidates,
+  type GhidraJavaCandidate,
+} from "./GhidraJavaCandidates.js";
 import {
   GHIDRA_RESTRICTED_TEMP_REMEDIATION,
   probeGhidraTemporaryDirectory,
@@ -34,6 +40,7 @@ export const projectGhidraDoctorInspection = (
   inspection: GhidraInstallationInspection,
   temporaryDirectory?: GhidraTemporaryDirectoryProbe,
   selection: { readonly existingProject: boolean } = { existingProject: false },
+  javaCandidates: readonly GhidraJavaCandidate[] = [],
 ): DoctorProviderInspection => {
   const admission = admitGhidraInstallation(inspection, selection);
   const existingProjectRefused =
@@ -62,6 +69,7 @@ export const projectGhidraDoctorInspection = (
           inspection.installDir !== null,
           inspection.javaProbeFailure,
           inspection.nativeDecompilerHeaderFailure,
+          javaCandidates,
         ),
       ),
       ...(readiness !== undefined
@@ -166,9 +174,35 @@ export const inspectSystemGhidraProvider = async (
       installation.status === "available" && installation.platform === "win32"
         ? await probeGhidraTemporaryDirectory(resourceOwner)
         : undefined;
-    return projectGhidraDoctorInspection(installation, temporaryDirectory, {
-      existingProject: environment.REA_GHIDRA_PROJECT_PATH !== undefined,
-    });
+    const javaFailed = installation.checks.some(
+      (check) => check.name === "java" && check.status === "failed",
+    );
+    const javaRequirement = javaFailed
+      ? ghidraJavaRequirement(installation.properties)
+      : undefined;
+    const javaCandidates =
+      javaRequirement !== undefined &&
+      javaRequirement.unresolved === null &&
+      !signal?.aborted
+        ? await discoverCompatibleGhidraJavaCandidates(javaRequirement, {
+            environment,
+            platform: platform ?? HOST_PLATFORM.platform,
+            architecture: HOST_PLATFORM.architecture,
+            ...(installation.javaCommand === null
+              ? {}
+              : { excludeCommand: installation.javaCommand }),
+            resourceOwner,
+            ...(signal === undefined ? {} : { signal }),
+          })
+        : [];
+    return projectGhidraDoctorInspection(
+      installation,
+      temporaryDirectory,
+      {
+        existingProject: environment.REA_GHIDRA_PROJECT_PATH !== undefined,
+      },
+      javaCandidates,
+    );
   } catch (cause: unknown) {
     throw analysisClientFailureForOperation(cause, "ghidra", "doctor");
   }
@@ -202,18 +236,32 @@ const selectedChecks = (
   );
 };
 
+const formatJavaRemediation = (
+  base: string,
+  candidates: readonly GhidraJavaCandidate[],
+): string =>
+  candidates.length === 0
+    ? base
+    : `${base} Compatible installed JDKs: ${candidates
+        .map((candidate) => `${candidate.home} (JDK ${candidate.version})`)
+        .join(", ")}.`;
+
 const projectCheck = (
   check: GhidraInstallationCheck,
   configured: boolean,
   javaFailure: GhidraInstallationInspection["javaProbeFailure"],
   headerFailure: GhidraInstallationInspection["nativeDecompilerHeaderFailure"],
+  javaCandidates: readonly GhidraJavaCandidate[],
 ): DoctorProviderCheck =>
   check.status === "failed"
     ? {
         ...checkFacts(check, javaFailure, headerFailure),
         ok: false,
         code: check.code,
-        remediation: check.remediation,
+        remediation:
+          check.name === "java"
+            ? formatJavaRemediation(check.remediation, javaCandidates)
+            : check.remediation,
         classification:
           check.name === "platform" || check.name === "architecture"
             ? "unsupported_host"
