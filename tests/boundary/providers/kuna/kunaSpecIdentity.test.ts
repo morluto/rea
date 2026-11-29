@@ -409,6 +409,68 @@ it("returns a typed timeout when the spec scan exceeds the operation deadline", 
   }
 });
 
+it("keeps a shared export's spec-close lease after the starting client closes", async () => {
+  const root = await createTestTempDirectory("rea-kuna-spec-shared-");
+  const specs = join(root, "specs");
+  await mkdir(specs);
+  await writeFile(join(specs, "x.sla"), "version-a");
+  const { open, provider } = await session(
+    "rea-kuna-spec-shared-session-",
+    {},
+    { KUNA_SPECS: specs },
+  );
+  const first = open();
+  const second = open();
+  expect((await first.execute("health", {})).ok).toBe(true);
+  expect((await second.execute("health", {})).ok).toBe(true);
+  let hashingSpec = false;
+  let releaseClose: () => void = () => undefined;
+  const closeUnblocked = new Promise<void>((resolve) => {
+    releaseClose = resolve;
+  });
+  let markReached: () => void = () => undefined;
+  const scanWaiting = new Promise<void>((resolve) => {
+    markReached = resolve;
+  });
+  const originalHash = StableFileHash.hashStableFile;
+  const hash = vi
+    .spyOn(StableFileHash, "hashStableFile")
+    .mockImplementation(async (path, options) => {
+      if (String(path).endsWith(".sla")) hashingSpec = true;
+      return originalHash(path, options);
+    });
+  const originalClose = OwnedFileHandle.prototype.close;
+  const close = vi
+    .spyOn(OwnedFileHandle.prototype, "close")
+    .mockImplementation(async function (this: OwnedFileHandle) {
+      if (!hashingSpec) return originalClose.call(this);
+      hashingSpec = false;
+      close.mockRestore();
+      markReached();
+      await closeUnblocked;
+      await originalClose.call(this);
+      throw new Error("spec file close failed");
+    });
+  const firstRun = first.execute("procedure_assembly", { procedure: "main" });
+  const secondRun = second.execute("procedure_assembly", { procedure: "main" });
+  try {
+    await scanWaiting;
+    expect(await first.close()).toEqual({ ok: true, value: null });
+    releaseClose();
+    const failed = await secondRun;
+    expect(failed.ok).toBe(false);
+    if (failed.ok) throw new Error("shared export hid the spec close");
+    expect(failed.error.cleanupIncomplete).toBe(true);
+    await firstRun;
+    expect((await provider.closeOwnedResources()).ok).toBe(true);
+    expect(failed.error.cleanupIncomplete).toBe(false);
+  } finally {
+    hash.mockRestore();
+    close.mockRestore();
+    releaseClose();
+  }
+});
+
 it("stops a spec directory at the entry allowance", async () => {
   const root = await createTestTempDirectory("rea-kuna-spec-limit-");
   const specs = join(root, "specs");

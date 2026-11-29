@@ -58,6 +58,7 @@ import {
   committedKunaExternalSpecs,
   identifyKunaExternalSpecs,
   type KunaExternalSpecRecord,
+  type KunaSpecCloseOwner,
 } from "./KunaSpecIdentity.js";
 import { errorMessage } from "../kernel/errorMessage.js";
 
@@ -107,11 +108,19 @@ const versionProbeOutputDiagnostics = (
   output_truncated: output.truncated,
 });
 
-/** The deadline and abort signal of the child that is about to start. */
+/** The deadline, abort signal, and cleanup owner of the child about to start. */
 export interface KunaSpecConfirmationContext {
   readonly operation: string;
   readonly signal: AbortSignal;
   readonly deadline: KunaDeadline;
+  /**
+   * The spawn owner registers this lease. A shared export uses the cache,
+   * not the client that happened to start the build.
+   */
+  readonly retainFailedClose: (
+    owner: KunaSpecCloseOwner,
+    resource: string,
+  ) => AnalysisCleanupLease;
 }
 
 /**

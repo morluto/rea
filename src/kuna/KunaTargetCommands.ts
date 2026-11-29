@@ -238,6 +238,7 @@ export class KunaTargetCommands {
             this.#resources.retain({ kind: "lease", resource, lease });
             if (owner instanceof OwnedFileHandle)
               failedHashClose = { owner, lease };
+            return lease;
           },
         });
         if (outcome.kind === "retained") {

@@ -90,6 +90,7 @@ import {
   createKunaResourceScope,
   inspectKunaInstallation,
   type KunaInstallation,
+  type KunaSpecConfirmationContext,
 } from "./KunaInstallation.js";
 import { kunaProjectKey, type KunaProject } from "./KunaCacheManifest.js";
 import {
@@ -1806,11 +1807,7 @@ export class KunaSessionClient implements AnalysisClient {
   /** Re-read the committed trees under the spawning operation's deadline. */
   async #confirmSpecIdentity(
     installation: KunaInstallation,
-    context: {
-      readonly operation: string;
-      readonly signal: AbortSignal;
-      readonly deadline: KunaDeadline;
-    },
+    context: KunaSpecConfirmationContext,
   ): Promise<Result<null, AnalysisError>> {
     if (context.signal.aborted)
       return err(cancelledBy(context.operation, context.signal));
@@ -1829,11 +1826,8 @@ export class KunaSessionClient implements AnalysisClient {
           ...(committedRecords === undefined
             ? {}
             : { committed: committedRecords }),
-          retainFailedClose: (owner, resource) => {
-            const lease = AnalysisCleanupLease.forCloseOwner(owner, resource);
-            this.#resourceScope.retain({ kind: "lease", resource, lease });
-            return lease;
-          },
+          retainFailedClose: (owner, resource) =>
+            context.retainFailedClose(owner, resource),
         },
       );
       if (

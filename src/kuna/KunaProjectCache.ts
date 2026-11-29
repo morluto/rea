@@ -1275,7 +1275,9 @@ export class KunaProjectCache {
     key: string,
     staging: string | null,
     resource: string,
-  ): void {
+  ): AnalysisCleanupLease {
+    const existing = this.#hashRecords.get(owner);
+    if (existing !== undefined) return existing.lease;
     const retained: RetainedHashFile = {
       key,
       staging,
@@ -1284,6 +1286,7 @@ export class KunaProjectCache {
     };
     this.#hashRecords.set(owner, retained);
     this.#retainedHashFiles.set(owner, retained);
+    return retained.lease;
   }
 
   #replaceHashCloseError(

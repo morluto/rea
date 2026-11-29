@@ -88,7 +88,12 @@ interface KunaCommandRequest {
   readonly retainFailedFileClose: (
     owner: KunaSpecCloseOwner,
     resource: string,
-  ) => void;
+  ) => AnalysisCleanupLease;
+  /**
+   * Join the specification scan to the scope that owns this spawn. The cache
+   * tracks an export; a client command is already inside its command scope.
+   */
+  readonly trackSpecScan?: <T>(work: () => Promise<T>) => Promise<T>;
   readonly launcher?: KunaProcessLauncher | undefined;
 }
 
@@ -302,11 +307,17 @@ export const runKunaCommand = async (
     };
   }
   if (installation.confirmSpecIdentity !== undefined) {
-    const confirmed = await installation.confirmSpecIdentity({
-      operation: request.operation,
-      signal: request.signal,
-      deadline: request.deadline,
-    });
+    const scan = () =>
+      installation.confirmSpecIdentity!({
+        operation: request.operation,
+        signal: request.signal,
+        deadline: request.deadline,
+        retainFailedClose: (owner, resource) =>
+          request.retainFailedFileClose(owner, resource),
+      });
+    const confirmed = request.trackSpecScan
+      ? await request.trackSpecScan(scan)
+      : await scan();
     if (!confirmed.ok) return { kind: "failed", error: confirmed.error };
   }
   try {
