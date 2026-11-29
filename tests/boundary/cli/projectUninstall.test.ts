@@ -588,13 +588,17 @@ for (const { label, entry, permitsRemoval } of [
 }
 
 cliTest(
-  "project uninstall removes an owned Copilot CLI project registration",
+  "project uninstall removes an owned Copilot CLI project registration below a malformed ancestor",
   async ({ cli }) => {
     const root = await createTestTempDirectory(
       "rea-copilot-project-uninstall-",
     );
-    const project = join(root, "repository");
-    await mkdir(join(project, ".git"), { recursive: true });
+    const repository = join(root, "repository");
+    const project = join(repository, "child");
+    await mkdir(join(repository, ".git"), { recursive: true });
+    await mkdir(project);
+    const malformed = join(repository, ".mcp.json");
+    await writeFile(malformed, "{");
     const path = join(project, ".mcp.json");
     const peer = { type: "local", command: "unrelated", args: ["mcp"] };
     const original = await put(path, {
@@ -622,6 +626,7 @@ cliTest(
         }),
       ]),
     });
+    expect(await readFile(malformed, "utf8")).toBe("{");
     expect(JSON.parse(await readFile(path, "utf8"))).toEqual({ peer });
     // The project parser, not the user parser, confirms the row is gone: the
     // user parser sees an empty server table in a bare server map either way.

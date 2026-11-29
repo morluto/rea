@@ -57,6 +57,7 @@ import { withinLexicalDirectory } from "../filesystem/cacheDirectory.js";
 import { ClientConfigurationPublication } from "./ClientConfigurationPublication.js";
 import {
   effectiveClientConfiguration,
+  readCopilotBareProjectEvidence,
   readEffectiveClientRegistrationConfiguration,
   type ClientConfigurationSource,
 } from "./ClientConfigurationFiles.js";
@@ -1225,8 +1226,19 @@ const resolveProjectUninstallClients = async (
       });
     };
     if (!observed.ok) {
-      // Without applicability the shared file is not this client's to judge.
-      if (!applicable) continue;
+      if (!applicable) {
+        const bare = await readCopilotBareProjectEvidence(
+          userClient,
+          nativePaths,
+          platform,
+          resources,
+        );
+        if (!bare.ok) {
+          reportIssue(bare.error.path, bare.error.detail);
+          continue;
+        }
+        if (!bare.value) continue;
+      }
       reportIssue(observed.error.path, observed.error.detail);
       continue;
     }

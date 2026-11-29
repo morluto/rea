@@ -258,6 +258,12 @@ aligned configuration; doctor does not widen it to expose every REA tool. See
 [Copilot's MCP configuration](https://docs.github.com/en/copilot/how-tos/copilot-cli/customize-copilot/add-mcp-servers)
 for tool-selection settings.
 
+Doctor considers project MCP files for directories recorded as trusted in
+Copilot CLI settings. Copilot can also grant trust for one session, which
+doctor cannot observe. Workspace files accept comments and trailing commas.
+A malformed workspace file or invalid server row leaves lower declarations
+available. [Copilot workspace MCP loading](https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-command-reference#mcp-server-loading-priority)
+
 For GitHub Copilot CLI 1.0.95, `gpt-4.1` model metadata blocked ordinary
 chat with REA's former full input-schema profile before sending a model request
 (`compaction_static_context_blocked`; [#1554](https://github.com/morluto/rea/issues/1554)).

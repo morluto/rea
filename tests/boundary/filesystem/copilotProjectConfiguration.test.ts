@@ -1,4 +1,4 @@
-import { mkdir, unlink, writeFile } from "node:fs/promises";
+import { mkdir, rmdir, unlink, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { expect, it, vi } from "vitest";
 
@@ -38,6 +38,9 @@ const fixture = async (git = true) => {
   );
   if (client === undefined)
     throw new Error("Copilot CLI is missing from the client table");
+  await writeConfiguration(join(home, ".copilot", "config.json"), {
+    trustedFolders: [repository],
+  });
   return {
     client,
     home,
@@ -263,6 +266,8 @@ it("does not treat a shared project .mcp.json alone as Copilot evidence", async 
         platform: process.platform,
         environment: {},
       });
+    await unlink(join(home, ".copilot", "config.json"));
+    await rmdir(join(home, ".copilot"));
     // The shared file may belong to another client; without Copilot-specific
     // evidence it does not make Copilot applicable.
     expect((await read()).map(({ client }) => client)).not.toContain(
@@ -276,4 +281,35 @@ it("does not treat a shared project .mcp.json alone as Copilot evidence", async 
   } finally {
     cwd.mockRestore();
   }
+});
+
+it("falls back to the user server for untrusted or invalid Copilot workspace sources", async () => {
+  const { client, home, repository, projectDirectory, read } = await fixture();
+  const config = join(home, ".copilot", "config.json");
+  const workspace = join(projectDirectory, ".mcp.json");
+  await writeConfiguration(client.configPath, {
+    mcpServers: { rea: server("user") },
+  });
+  await writeConfiguration(workspace, {
+    mcpServers: { rea: server("workspace") },
+  });
+  await writeConfiguration(config, { trustedFolders: [] });
+  const untrusted = await read();
+  if (!untrusted.ok) throw Error(untrusted.error.detail);
+  expect(untrusted.value).toMatchObject({
+    scope: "user",
+    projectInspection: "untrusted",
+  });
+  await writeConfiguration(config, { trustedFolders: [repository] });
+  await writeConfiguration(workspace, { mcpServers: { rea: { command: 7 } } });
+  const invalid = await read();
+  if (!invalid.ok) throw Error(invalid.error.detail);
+  expect(readReaServer(invalid.value.document)).toEqual(server("user"));
+  await writeFile(
+    workspace,
+    '{ "mcpServers": { "rea": { "command": "workspace", }, }, }',
+  );
+  const jsonc = await read();
+  if (!jsonc.ok) throw Error(jsonc.error.detail);
+  expect(jsonc.value.configPath).toBe(workspace);
 });

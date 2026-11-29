@@ -185,7 +185,7 @@ const CLIENT_CONFIGURATION_READERS = {
   kilo: JSONC_READER,
   // Copilot CLI and fx load strict JSON; admitted JSONC is rewritten.
   copilot_cli: STRICT_JSON_REPAIRED_READER,
-  copilot_cli_project: STRICT_JSON_REPAIRED_READER,
+  copilot_cli_project: JSONC_READER,
   fx: STRICT_JSON_REPAIRED_READER,
   // Claude Code loads `.claude.json` with strict JSON.parse after a UTF-8 BOM,
   // so comments and trailing commas it rejects must not be admitted as JSONC.

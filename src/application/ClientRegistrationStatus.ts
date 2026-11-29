@@ -1,7 +1,6 @@
 import {
   clientProjectConfigurationEvidencePaths,
   clientProjectConfigurationPaths,
-  isSharedClientProjectConfigurationPath,
 } from "./SupportedClientLocations.js";
 import { RegularFileCleanupFailure } from "../filesystem/OwnedRegularFile.js";
 import { readClientPolicyBlock } from "./GeminiClientSettings.js";
@@ -9,7 +8,7 @@ import {
   contributingRegistrationSource,
   hasProjectRegistrationContribution,
   inlineRegistrationOrigins,
-  readConfigurationFile,
+  readCopilotBareProjectEvidence,
   readEffectiveClientRegistrationConfiguration,
   type ClientRegistrationScope,
   type EffectiveClientRegistrationConfiguration,
@@ -941,37 +940,29 @@ const clientEvidencePresent = async (
         };
     }
   }
-  // A shared candidate in this client's bare project dialect is parsed
-  // evidence of applicability; a generic wrapped file remains another
-  // client's. Unreadable or malformed shared candidates establish nothing.
-  const sharedPaths =
-    evidence.projectDirectory === undefined
-      ? []
-      : clientProjectConfigurationPaths(
-          client,
-          evidence.projectDirectory,
-          evidence.platform,
-        ).filter((path) =>
-          isSharedClientProjectConfigurationPath(
-            client,
-            path,
-            evidence.platform,
-          ),
-        );
-  for (const path of new Set(sharedPaths)) {
-    const parsed = await readConfigurationFile(
-      path,
-      client.projectFormat ?? client.format,
+  if (
+    evidence.projectDirectory !== undefined &&
+    client.format === "copilot_cli"
+  ) {
+    const bare = await readCopilotBareProjectEvidence(
+      client,
+      clientProjectConfigurationPaths(
+        client,
+        evidence.projectDirectory,
+        evidence.platform,
+      ),
+      evidence.platform,
       evidence.resources,
     );
-    if (parsed.ok) {
-      if (parsed.value?.serversPath.length === 0) return ok(true);
-      continue;
+    if (!bare.ok) {
+      if (
+        evidence.resources === undefined &&
+        bare.error.cleanupFailure !== undefined
+      )
+        throw bare.error.cleanupFailure;
+      return bare;
     }
-    if (parsed.error.cleanupFailure !== undefined) {
-      if (evidence.resources === undefined) throw parsed.error.cleanupFailure;
-      return err({ path, detail: parsed.error.detail });
-    }
+    if (bare.value) return bare;
   }
   return unavailable === undefined ? ok(false) : err(unavailable);
 };

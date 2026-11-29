@@ -1,4 +1,7 @@
-import { clientProjectConfigurationPaths } from "./SupportedClientLocations.js";
+import {
+  clientProjectConfigurationPaths,
+  isSharedClientProjectConfigurationPath,
+} from "./SupportedClientLocations.js";
 import { err, ok, type Result } from "../domain/result.js";
 import { RegularFileCleanupFailure } from "../filesystem/OwnedRegularFile.js";
 import { readRegularFileText } from "../process/RegularFileRead.js";
@@ -718,6 +721,38 @@ export const readEffectiveClientRegistrationConfiguration = async (
   if (layers.length === 0 && userAliasPaths.size === 0)
     return readEffectiveUserConfiguration(client, resources, platform);
 
+  if (
+    client.format === "copilot_cli" &&
+    layers.length > 0 &&
+    project.mode !== "ownership"
+  ) {
+    const trust = await readCopilotProjectTrust(
+      client.configPath,
+      project.projectDirectory,
+      platform,
+      resources,
+    );
+    if (!trust.ok) return trust;
+    if (!trust.value) {
+      if (target !== undefined)
+        return err({
+          kind: "unreadable",
+          path: target.path,
+          scope: "project",
+          detail:
+            "Copilot CLI skips MCP configuration from this workspace until its folder is trusted.",
+        });
+      const user = await readEffectiveUserConfiguration(
+        client,
+        resources,
+        platform,
+      );
+      return user.ok
+        ? ok(projectViewOfUserRegistration(user.value, "untrusted"))
+        : user;
+    }
+  }
+
   if (client.format === "pi" && layers.length > 0) {
     const trust = await isPiProjectTrusted(
       client.piSettings,
@@ -780,11 +815,27 @@ export const readEffectiveClientRegistrationConfiguration = async (
               resources,
             )
           : ok(original);
-      if (!configuration.ok)
+      if (!configuration.ok) {
+        if (
+          client.format === "copilot_cli" &&
+          configuration.error.kind === "malformed" &&
+          configuration.error.cleanupFailure === undefined
+        )
+          continue;
         return err({ ...configuration.error, scope: "project" });
+      }
       if (configuration.value !== undefined)
         source = {
           ...configuration.value,
+          ...(client.format !== "copilot_cli" || project.mode === "ownership"
+            ? {}
+            : {
+                servers: Object.fromEntries(
+                  Object.entries(configuration.value.servers).filter(
+                    ([, entry]) => copilotProjectServerLoads(entry),
+                  ),
+                ),
+              }),
           sourcePath: path,
           scope: "project",
         };
@@ -1115,6 +1166,99 @@ const presentProjectSources = async (
       const source = project.get(path);
       return source === undefined ? [] : [source];
     }),
+  );
+};
+
+/** A bare Copilot map can establish applicability independently of sibling files. */
+export const readCopilotBareProjectEvidence = async (
+  client: SetupClient,
+  paths: readonly string[],
+  platform: NodeJS.Platform,
+  resources: ArtifactResourceScope | undefined,
+): Promise<Result<boolean, ClientConfigurationFileError>> => {
+  for (const path of new Set(paths)) {
+    if (!isSharedClientProjectConfigurationPath(client, path, platform))
+      continue;
+    const parsed = await readConfigurationFile(
+      path,
+      client.projectFormat ?? client.format,
+      resources,
+    );
+    if (parsed.ok && parsed.value?.serversPath.length === 0) return ok(true);
+    if (!parsed.ok && parsed.error.cleanupFailure !== undefined) return parsed;
+  }
+  return ok(false);
+};
+
+/** Copilot accepts workspace servers from the configured trusted directory and its children. */
+const readCopilotProjectTrust = async (
+  userConfigPath: string,
+  directory: string,
+  platform: NodeJS.Platform,
+  resources: ArtifactResourceScope | undefined,
+): Promise<Result<boolean, ClientConfigurationFileError>> => {
+  const paths = platform === "win32" ? win32 : posix;
+  const path = paths.join(paths.dirname(userConfigPath), "config.json");
+  const text = await readConfigurationText(path, resources);
+  if (!text.ok) return err({ ...text.error, scope: "project" });
+  if (text.value === undefined) return ok(false);
+  try {
+    const settings: unknown = JSON.parse(text.value.replace(/^\uFEFF/u, ""));
+    if (!isRecord(settings)) throw new TypeError("expected a settings object");
+    const folders = settings.trustedFolders;
+    if (folders === undefined) return ok(false);
+    if (
+      !Array.isArray(folders) ||
+      folders.some((folder) => typeof folder !== "string")
+    )
+      throw new TypeError("expected trustedFolders to be a list of paths");
+    const cwd = await canonicalCallerPath(directory);
+    for (const folder of folders) {
+      if (
+        typeof folder !== "string" ||
+        !isQualifiedCallerPath(folder, platform)
+      )
+        continue;
+      const root = await canonicalCallerPath(folder);
+      const relative = paths.relative(root, cwd);
+      if (
+        relative === "" ||
+        (!paths.isAbsolute(relative) &&
+          relative !== ".." &&
+          !relative.startsWith(`..${paths.sep}`))
+      )
+        return ok(true);
+    }
+    return ok(false);
+  } catch (cause: unknown) {
+    return err({
+      kind: "unreadable",
+      path,
+      scope: "project",
+      detail: `Copilot CLI workspace trust could not be established from ${path}: ${errorMessage(cause)}`,
+    });
+  }
+};
+
+const copilotProjectServerLoads = (entry: unknown): boolean => {
+  if (!isRecord(entry)) return false;
+  if (
+    entry.type !== undefined &&
+    !["local", "stdio", "http", "sse"].some((type) => entry.type === type)
+  )
+    return false;
+  if (
+    entry.type === "http" ||
+    entry.type === "sse" ||
+    (entry.type === undefined && entry.url !== undefined)
+  )
+    return typeof entry.url === "string" && entry.url.length > 0;
+  return (
+    typeof entry.command === "string" &&
+    entry.command.length > 0 &&
+    (entry.args === undefined ||
+      (Array.isArray(entry.args) &&
+        entry.args.every((arg: unknown) => typeof arg === "string")))
   );
 };
 
