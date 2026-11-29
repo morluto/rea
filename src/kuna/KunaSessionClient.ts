@@ -29,10 +29,7 @@ import {
   ArtifactReaderFailure,
 } from "../resources/index.js";
 import { basename } from "node:path";
-import {
-  RegularFileCleanupFailure,
-  regularFileCancellation,
-} from "../filesystem/OwnedRegularFile.js";
+import { regularFileCancellation } from "../filesystem/OwnedRegularFile.js";
 import { z } from "zod";
 
 import type {
@@ -75,7 +72,6 @@ import { err, ok, type Result } from "../domain/result.js";
 import { SharedStartupAttempt } from "../process/SharedStartupAttempt.js";
 import {
   KUNA_INVENTORY_OUTPUT_BYTES,
-  kunaFileCleanupError,
   kunaInstallationDialect,
   type KunaProcessLauncher,
 } from "./KunaCommand.js";
@@ -88,17 +84,11 @@ import {
   createKunaResourceScope,
   inspectKunaInstallation,
   type KunaInstallation,
-  type KunaSpecConfirmationContext,
 } from "./KunaInstallation.js";
 import { kunaProjectKey, type KunaProject } from "./KunaCacheManifest.js";
 import {
-  committedKunaExternalSpecs,
-  comparableKunaExternalSpecs,
-  identifyKunaExternalSpecs,
   kunaExternalSpecParameter,
-  kunaSpecTreeTimeout,
   sameKunaExternalSpecs,
-  type KunaExternalSpecRecord,
 } from "./KunaSpecIdentity.js";
 import {
   KunaPublishedProjectCleanupError,
@@ -166,7 +156,7 @@ const WAIT_PROGRESS_INTERVAL_MS = 10_000;
  */
 export class KunaSessionClient implements AnalysisClient {
   readonly #target: BinaryTarget;
-  #profile: AnalysisProfileCommitment | undefined;
+  readonly #profile: AnalysisProfileCommitment | undefined;
   readonly #cache: KunaProjectCache;
   readonly #environment: Readonly<NodeJS.ProcessEnv>;
   readonly #platform: NodeJS.Platform;
@@ -364,8 +354,8 @@ export class KunaSessionClient implements AnalysisClient {
     }
     const installed = await this.#ensureInstallation(operation, options.signal);
     if (!installed.ok) return installed;
+    const installation = installed.value;
     try {
-      const installation = this.#withSpecConfirmation(installed.value);
       if (operation === "health")
         return ok(
           this.#execution([], installation, {
@@ -417,10 +407,6 @@ export class KunaSessionClient implements AnalysisClient {
         ),
       );
     } catch (cause: unknown) {
-      if (cause instanceof RegularFileCleanupFailure)
-        return err(kunaFileCleanupError(cause, operation));
-      if (cause instanceof AnalysisError && cause.cleanupIncomplete === true)
-        return err(cause);
       if (isAborted(options.signal)) {
         const cancellation = regularFileCancellation(cause);
         return err(
@@ -1794,219 +1780,6 @@ export class KunaSessionClient implements AnalysisClient {
         ),
       );
     }
-  }
-
-  /**
-   * One shared specification result for this operation. Each spawn waits with
-   * its own signal, deadline, and cleanup owner. Cancelling one does not
-   * cancel a scan another spawn still needs.
-   */
-  #withSpecConfirmation(installation: KunaInstallation): KunaInstallation {
-    if (installation.configuration.externalSpecs.length === 0)
-      return installation;
-    let known:
-      | Result<readonly KunaExternalSpecRecord[], AnalysisError>
-      | undefined;
-    let flight:
-      | {
-          readonly done: Promise<
-            Result<readonly KunaExternalSpecRecord[], AnalysisError>
-          >;
-          readonly controller: AbortController;
-        }
-      | undefined;
-    return {
-      ...installation,
-      confirmSpecIdentity: (context) =>
-        this.#confirmSpecIdentity(installation, context, {
-          known: () => known,
-          remember: (result) => {
-            known = result;
-          },
-          current: () => flight,
-          begin: (signal, retain) => {
-            const controller = new AbortController();
-            const done = this.#readSpecIdentity(
-              installation,
-              context.signal,
-              retain,
-              context,
-            );
-            context.ownSpecScan?.(done);
-            const attempt = { done, controller };
-            flight = attempt;
-            const stop = () => controller.abort(signal.reason);
-            signal.addEventListener("abort", stop, { once: true });
-            void done.finally(() => {
-              signal.removeEventListener("abort", stop);
-              if (flight === attempt) flight = undefined;
-            });
-            return attempt;
-          },
-        }),
-    };
-  }
-
-  /** Wait for the shared tree identity under this spawn's clock and owner. */
-  async #confirmSpecIdentity(
-    installation: KunaInstallation,
-    context: KunaSpecConfirmationContext,
-    share: {
-      readonly known: () =>
-        | Result<readonly KunaExternalSpecRecord[], AnalysisError>
-        | undefined;
-      readonly remember: (
-        result: Result<readonly KunaExternalSpecRecord[], AnalysisError>,
-      ) => void;
-      readonly current: () =>
-        | {
-            readonly done: Promise<
-              Result<readonly KunaExternalSpecRecord[], AnalysisError>
-            >;
-            readonly controller: AbortController;
-          }
-        | undefined;
-      readonly begin: (
-        signal: AbortSignal,
-        retain: KunaSpecConfirmationContext["retainFailedClose"],
-      ) => {
-        readonly done: Promise<
-          Result<readonly KunaExternalSpecRecord[], AnalysisError>
-        >;
-        readonly controller: AbortController;
-      };
-    },
-  ): Promise<Result<null, AnalysisError>> {
-    if (context.signal.aborted)
-      return err(cancelledBy(context.operation, context.signal));
-    if (context.budget.remainingMs() === 0)
-      return err(this.#specTimeout(context));
-    const remembered = share.known();
-    if (remembered !== undefined)
-      return remembered.ok
-        ? this.#acceptSpecRecords(remembered.value, context)
-        : remembered;
-    let attempt = share.current();
-    if (attempt?.controller.signal.aborted === true) attempt = undefined;
-    const owns = attempt === undefined;
-    if (attempt === undefined) {
-      const ownerStop = AbortSignal.any([
-        context.signal,
-        AbortSignal.timeout(context.budget.remainingMs()),
-      ]);
-      attempt = share.begin(ownerStop, context.retainFailedClose);
-    }
-    const records = await this.#awaitSpecRecords(attempt.done, context);
-    if (!records.ok) {
-      if (!owns && attempt.controller.signal.aborted)
-        return this.#confirmSpecIdentity(installation, context, share);
-      // The caller's wait ends at its deadline. ownSpecScan keeps the
-      // physical read on the scope that retains a later failed close.
-      if (owns && !context.signal.aborted && attempt.controller.signal.aborted)
-        return err(this.#specTimeout(context));
-      return records;
-    }
-    share.remember(records);
-    return this.#acceptSpecRecords(records.value, context);
-  }
-
-  /** Stop waiting on this spawn's clock without aborting another spawn's scan. */
-  async #awaitSpecRecords(
-    done: Promise<Result<readonly KunaExternalSpecRecord[], AnalysisError>>,
-    context: KunaSpecConfirmationContext,
-  ): Promise<Result<readonly KunaExternalSpecRecord[], AnalysisError>> {
-    const remaining = context.budget.remainingMs();
-    if (context.signal.aborted)
-      return err(cancelledBy(context.operation, context.signal));
-    if (remaining === 0) return err(this.#specTimeout(context));
-    const timed = AbortSignal.timeout(remaining);
-    const stop = AbortSignal.any([context.signal, timed]);
-    const gate = new Promise<"cancel" | "timeout">((resolve) => {
-      const finish = () =>
-        resolve(context.signal.aborted ? "cancel" : "timeout");
-      if (stop.aborted) finish();
-      else stop.addEventListener("abort", finish, { once: true });
-    });
-    const winner = await Promise.race([
-      done.then((value) => ({ kind: "records" as const, value })),
-      gate.then((kind) => ({ kind })),
-    ]);
-    if (winner.kind === "records") {
-      if (context.signal.aborted)
-        return err(cancelledBy(context.operation, context.signal));
-      // The budget abort surfaces as the scan's own failure. Name the setting.
-      if (!winner.value.ok && context.budget.expired())
-        return err(this.#specTimeout(context));
-      return winner.value;
-    }
-    return winner.kind === "cancel"
-      ? err(cancelledBy(context.operation, context.signal))
-      : err(this.#specTimeout(context));
-  }
-
-  async #readSpecIdentity(
-    installation: KunaInstallation,
-    signal: AbortSignal,
-    retainFailedClose: KunaSpecConfirmationContext["retainFailedClose"],
-    context: KunaSpecConfirmationContext,
-  ): Promise<Result<readonly KunaExternalSpecRecord[], AnalysisError>> {
-    const committedRecords = committedKunaExternalSpecs(
-      this.#profile?.parameters["external_specs"],
-    );
-    try {
-      return ok(
-        await identifyKunaExternalSpecs(
-          installation.configuration.externalSpecs,
-          {
-            operation: context.operation,
-            deadline: context.deadline,
-            budget: context.budget,
-            platform: installation.configuration.platform,
-            signal,
-            ...(committedRecords === undefined
-              ? {}
-              : { committed: committedRecords }),
-            retainFailedClose,
-          },
-        ),
-      );
-    } catch (cause: unknown) {
-      if (cause instanceof RegularFileCleanupFailure)
-        return err(kunaFileCleanupError(cause, context.operation));
-      return err(
-        classifyProviderFailure(cause, kunaSessionDialect(context.operation)),
-      );
-    }
-  }
-
-  #acceptSpecRecords(
-    observed: readonly KunaExternalSpecRecord[],
-    context: KunaSpecConfirmationContext,
-  ): Result<null, AnalysisError> {
-    const committed = this.#profile?.parameters["external_specs"];
-    if (
-      this.#profile !== undefined &&
-      !sameKunaExternalSpecs(committed, observed)
-    )
-      return err(
-        new ProviderAdapterError(KUNA_PROVIDER_ID, context.operation, {
-          userMessage:
-            "The Kuna specification tree no longer matches the analysis profile committed for this session; reopen the target to analyze it with the current specifications.",
-          diagnostics: {
-            reason: "spec_identity_diverged",
-            committed_external_specs: committed ?? [],
-            observed_external_specs: comparableKunaExternalSpecs(observed),
-          },
-        }),
-      );
-    return ok(null);
-  }
-
-  #specTimeout(context: {
-    readonly operation: string;
-    readonly deadline: KunaDeadline;
-  }) {
-    return kunaSpecTreeTimeout(context.operation, context.deadline);
   }
 
   /**

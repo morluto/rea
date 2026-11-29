@@ -23,10 +23,26 @@ import {
   KUNA_COMMAND_REMEDIATION,
   KUNA_UNSUPPORTED_HOST_REMEDIATION,
 } from "./KunaRelease.js";
-import {
-  selectedKunaSpecs,
-  type KunaSelectedSpec,
-} from "./KunaSpecIdentity.js";
+import { analysisSettingLimit } from "../domain/analysisSettingDefinitions.js";
+import { AnalysisTimeoutError } from "../domain/analysisErrorCore.js";
+import type { AnalysisErrorOptions } from "../domain/analysisErrorBase.js";
+
+/**
+ * Variables a source-built Kuna uses to find compiled SLEIGH specifications.
+ * A release executable carries those specifications and ignores both.
+ */
+export const KUNA_SPEC_VARIABLES = ["KUNA_SPECS", "SLEIGHHOME"] as const;
+
+export type KunaSpecVariable = (typeof KUNA_SPEC_VARIABLES)[number];
+
+/**
+ * Caller-selected specification root. `path` is absolute: a relative selection
+ * is resolved from REA's working directory before it is stored.
+ */
+export interface KunaSelectedSpec {
+  readonly variable: KunaSpecVariable;
+  readonly path: string;
+}
 
 /** Kuna caps its own decode lanes and worker pool at 32. */
 export const MAXIMUM_KUNA_JOBS = 32;
@@ -105,6 +121,26 @@ const kunaDeadline = (
   return { setting, ms, source };
 };
 
+/** `subject` did not finish within `deadline`; name its runtime setting. */
+export const kunaDeadlineTimeout = (
+  operation: string,
+  deadline: KunaDeadline,
+  subject: string,
+  details?: Pick<AnalysisErrorOptions, "cause" | "capturedOutput" | "cleanup">,
+): AnalysisTimeoutError => {
+  const { setting, ms, source } = deadline;
+  const analysisSetting =
+    setting === "REA_KUNA_TIMEOUT_MS"
+      ? "kuna.function_timeout_ms"
+      : "kuna.project_timeout_ms";
+  return new AnalysisTimeoutError(operation, ms, {
+    ...details,
+    limit: analysisSettingLimit(analysisSetting, ms, source),
+    userMessage: `${subject} did not finish within ${analysisSetting} (${String(ms)} ms).`,
+    remediationAction: `${analysisSetting} is ${String(ms)} ms. It can be changed at runtime with update_analysis_settings. The launch seed is ${setting}.`,
+  });
+};
+
 export const kunaFunctionDeadline = (
   configuration: KunaConfiguration,
 ): KunaDeadline =>
@@ -174,7 +210,10 @@ const qualifiedExternalSpecs = (
   platform: NodeJS.Platform,
 ): Result<readonly KunaSelectedSpec[], KunaConfigurationFailure> => {
   const qualified: KunaSelectedSpec[] = [];
-  for (const spec of selectedKunaSpecs(environment)) {
+  for (const variable of KUNA_SPEC_VARIABLES) {
+    const selected = environment[variable];
+    if (selected === undefined || selected === "") continue;
+    const spec = { variable, path: selected };
     if (isQualifiedCallerPath(spec.path, platform)) {
       qualified.push(spec);
       continue;
@@ -195,7 +234,7 @@ const qualifiedExternalSpecs = (
         `${spec.variable} must resolve to an absolute path; received ${spec.path}.`,
         spec.variable,
       );
-    qualified.push({ variable: spec.variable, path, source: spec.path });
+    qualified.push({ variable, path });
   }
   return ok(qualified);
 };

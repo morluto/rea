@@ -3,13 +3,13 @@ import { join } from "node:path";
 
 import { afterEach, expect, it as test } from "vitest";
 
+import { explicitSetupRegistrationEnvironment } from "../../../../src/application/SetupRegistrationEnvironment.js";
 import { absoluteCallerPath } from "../../../../src/filesystem/callerPath.js";
 import { readKunaConfiguration } from "../../../../src/kuna/KunaConfiguration.js";
 import { kunaChildEnvironment } from "../../../../src/kuna/KunaInstallation.js";
 import type { KunaProcessLauncher } from "../../../../src/kuna/KunaCommand.js";
 import { spawnOwnedProviderProcess } from "../../../../src/process/ProviderProcess.js";
 import { createTestTempDirectory } from "../../../fixtures/temporaryDirectory.js";
-import { writeFakeKuna } from "./fakeKuna.js";
 import { session } from "./kunaSessionFixture.js";
 
 const it = test.skipIf(process.platform === "win32");
@@ -67,7 +67,7 @@ it("resolves a relative specification path from the working directory", () => {
   if (!configured.ok) throw new Error(configured.error.reason);
   const path = absoluteCallerPath("relative/specs");
   expect(configured.value.externalSpecs).toEqual([
-    { variable: "KUNA_SPECS", path, source: "relative/specs" },
+    { variable: "KUNA_SPECS", path },
   ]);
   expect(kunaChildEnvironment(configured.value).KUNA_SPECS).toBe(path);
 });
@@ -115,4 +115,14 @@ it("gives the version probe the provider environment, not the ambient one", asyn
     SLEIGHHOME: sleigh,
     NO_COLOR: "1",
   });
+});
+
+it("records explicitly selected specification paths in setup registrations", () => {
+  expect(
+    explicitSetupRegistrationEnvironment({
+      KUNA_SPECS: "/opt/kuna/specs",
+      SLEIGHHOME: "/opt/sleigh",
+      UNRELATED: "dropped",
+    }),
+  ).toEqual({ KUNA_SPECS: "/opt/kuna/specs", SLEIGHHOME: "/opt/sleigh" });
 });

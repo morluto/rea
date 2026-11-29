@@ -304,14 +304,6 @@ export const exportKunaProject = async (
       launcher: request.launcher,
       retainFailedFileClose: request.retainFailedFileClose,
       trackSpecScan: (work) => request.copyResources.track(work),
-      ownSpecScan: (scan) => {
-        void request.copyResources
-          .track(() => scan)
-          .then(
-            () => undefined,
-            () => undefined,
-          );
-      },
     });
     if (outcome.kind === "ok")
       return { ok: true as const, snapshot: outcome.snapshot };

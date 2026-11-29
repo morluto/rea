@@ -4,8 +4,7 @@ import { lstat, opendir, readlink, realpath, stat } from "node:fs/promises";
 
 import { z } from "zod";
 
-import { analysisSettingLimit } from "../domain/analysisSettingDefinitions.js";
-import { AnalysisTimeoutError } from "../domain/analysisErrorCore.js";
+import { OwnerCancellation } from "../domain/analysisErrorCore.js";
 import { Deadline } from "../domain/deadline.js";
 import { equalJsonValues, type JsonValue } from "../domain/jsonValue.js";
 import { digestCanonicalValue } from "../domain/canonicalDigest.js";
@@ -37,25 +36,23 @@ import {
   ArtifactReaderFailure,
 } from "../resources/index.js";
 import { errorMessage } from "../kernel/errorMessage.js";
+import {
+  KUNA_SPEC_VARIABLES,
+  kunaDeadlineTimeout,
+  type KunaDeadline,
+  type KunaSelectedSpec,
+} from "./KunaConfiguration.js";
 
-/**
- * Variables a source-built Kuna uses to find compiled SLEIGH specifications.
- * A release executable carries those specifications and ignores both.
- */
-export const KUNA_SPEC_VARIABLES = ["KUNA_SPECS", "SLEIGHHOME"] as const;
-
-export type KunaSpecVariable = (typeof KUNA_SPEC_VARIABLES)[number];
-
-/**
- * Caller-selected specification root. `path` is absolute: a relative selection
- * is resolved from REA's working directory before it is stored. `source` is
- * that relative text when resolution changed it.
- */
-export interface KunaSelectedSpec {
-  readonly variable: KunaSpecVariable;
-  readonly path: string;
-  readonly source?: string;
-}
+const specTreeTimeout = (
+  options: KunaSpecIdentityOptions,
+  cleanup?: { readonly reason: string; readonly resources: readonly string[] },
+) =>
+  kunaDeadlineTimeout(
+    options.operation,
+    options.deadline,
+    "Reading the Kuna specification tree",
+    cleanup === undefined ? undefined : { cleanup },
+  );
 
 /**
  * Why a selected tree has no content digest. A partial digest is not an
@@ -115,21 +112,14 @@ export interface KunaSpecCloseOwner {
 }
 
 /**
- * The clock for one specification read. `ms` is the configured budget the
- * error reports. `budget` is the shared clock, so a spawn can charge the
+ * The clock for one specification read. `deadline` is the configured budget
+ * the error reports. `budget` is the shared clock, so a spawn can charge the
  * scan and the child to one deadline. There is no unbounded read.
  */
-export interface KunaSpecReadDeadline {
+export interface KunaSpecIdentityOptions {
   readonly operation: string;
-  readonly deadline: {
-    readonly setting: "REA_KUNA_TIMEOUT_MS" | "REA_KUNA_PROJECT_TIMEOUT_MS";
-    readonly ms: number;
-    readonly source: "default" | "setting" | "runtime";
-  };
+  readonly deadline: KunaDeadline;
   readonly budget: Deadline;
-}
-
-export interface KunaSpecIdentityOptions extends KunaSpecReadDeadline {
   readonly platform: NodeJS.Platform;
   /** Caller cancellation. The budget abort is separate and reports a timeout. */
   readonly signal?: AbortSignal;
@@ -152,19 +142,6 @@ export interface KunaSpecIdentityOptions extends KunaSpecReadDeadline {
     resource: string,
   ) => AnalysisCleanupLease;
 }
-
-/** Paths set in the selected environment. Empty and absent values are omitted. */
-export const selectedKunaSpecs = (
-  environment: Readonly<NodeJS.ProcessEnv>,
-): readonly KunaSelectedSpec[] => {
-  const selected: KunaSelectedSpec[] = [];
-  for (const variable of KUNA_SPEC_VARIABLES) {
-    const path = environment[variable];
-    if (typeof path === "string" && path !== "")
-      selected.push({ variable, path });
-  }
-  return selected;
-};
 
 const committedFence = (
   spec: KunaSelectedSpec,
@@ -657,31 +634,6 @@ const identifySpecTree = async (
   };
 };
 
-const specSettingId = (
-  setting: KunaSpecReadDeadline["deadline"]["setting"],
-): "kuna.function_timeout_ms" | "kuna.project_timeout_ms" =>
-  setting === "REA_KUNA_TIMEOUT_MS"
-    ? "kuna.function_timeout_ms"
-    : "kuna.project_timeout_ms";
-
-/** The specification read exceeded the deadline this scan was given. */
-export const kunaSpecTreeTimeout = (
-  operation: string,
-  deadline: KunaSpecReadDeadline["deadline"],
-  cleanup?: {
-    readonly reason: string;
-    readonly resources: readonly string[];
-  },
-): AnalysisTimeoutError => {
-  const analysisSetting = specSettingId(deadline.setting);
-  return new AnalysisTimeoutError(operation, deadline.ms, {
-    limit: analysisSettingLimit(analysisSetting, deadline.ms, deadline.source),
-    userMessage: `Reading the Kuna specification tree did not finish within ${analysisSetting} (${String(deadline.ms)} ms).`,
-    remediationAction: `${analysisSetting} is ${String(deadline.ms)} ms. It can be changed at runtime with update_analysis_settings. The launch seed is ${deadline.setting}.`,
-    ...(cleanup === undefined ? {} : { cleanup }),
-  });
-};
-
 const specScanCancelled = (cause: unknown): boolean =>
   cause instanceof RegularFileCancelled ||
   cause instanceof RegularFileOperationCancelled ||
@@ -718,11 +670,10 @@ export const identifyKunaExternalSpecs = async (
   options: KunaSpecIdentityOptions,
 ): Promise<readonly KunaExternalSpecRecord[]> => {
   if (specs.length === 0) return [];
-  if (options.budget.remainingMs() === 0)
-    throw kunaSpecTreeTimeout(options.operation, options.deadline);
+  if (options.budget.remainingMs() === 0) throw specTreeTimeout(options);
   const controller = new AbortController();
   const timer = setTimeout(
-    () => controller.abort(),
+    () => controller.abort(OwnerCancellation.deadlineElapsed),
     options.budget.remainingMs(),
   );
   timer.unref();
@@ -735,8 +686,10 @@ export const identifyKunaExternalSpecs = async (
   } catch (cause: unknown) {
     if (options.signal?.aborted === true) throw cause;
     if (!(controller.signal.aborted || options.budget.expired())) throw cause;
+    // A descriptor whose close failed while the deadline stopped the read
+    // stays with the timeout, bound to its retained lease.
     if (cause instanceof RegularFileCleanupFailure) {
-      const timeout = kunaSpecTreeTimeout(options.operation, options.deadline, {
+      const timeout = specTreeTimeout(options, {
         reason: errorMessage(cause.cleanupCause),
         resources: [cause.path],
       });
@@ -744,8 +697,7 @@ export const identifyKunaExternalSpecs = async (
         new AnalysisCleanupLeaseGroup(timeout, [cause.retainedClose]);
       throw timeout;
     }
-    if (specScanCancelled(cause))
-      throw kunaSpecTreeTimeout(options.operation, options.deadline);
+    if (specScanCancelled(cause)) throw specTreeTimeout(options);
     throw cause;
   } finally {
     clearTimeout(timer);

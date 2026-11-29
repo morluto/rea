@@ -53,11 +53,14 @@ it("publishes the caller's explicit settings once the installation validates", a
     version: { stdout: "kuna 1.1000\n" },
   });
   const cache = join(root, "cache");
+  const specs = join(root, "specs");
+  await mkdir(specs);
 
   const inspection = await inspectKunaProvider({
     REA_KUNA_COMMAND: kuna,
     REA_KUNA_CACHE_DIR: cache,
     REA_KUNA_JOBS: "4",
+    KUNA_SPECS: specs,
     UNRELATED: "not published",
   });
 
@@ -69,6 +72,7 @@ it("publishes the caller's explicit settings once the installation validates", a
       REA_KUNA_COMMAND: kuna,
       REA_KUNA_CACHE_DIR: cache,
       REA_KUNA_JOBS: "4",
+      KUNA_SPECS: specs,
     },
     checks: [
       {
@@ -93,7 +97,7 @@ it("publishes the caller's explicit settings once the installation validates", a
       },
     ],
   });
-  expect(Object.keys(inspection.registrationEnvironment)).toHaveLength(3);
+  expect(Object.keys(inspection.registrationEnvironment)).toHaveLength(4);
 });
 
 it("publishes selected specification roots into the client registration", async () => {

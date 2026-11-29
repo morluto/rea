@@ -6,7 +6,6 @@ import {
   AnalysisError,
   type AnalysisCapturedOutput,
 } from "../domain/analysisErrorBase.js";
-import { analysisSettingLimit } from "../domain/analysisSettingDefinitions.js";
 import { Deadline } from "../domain/deadline.js";
 import { analysisErrorWithCleanupFailure } from "../domain/analysisErrorCleanup.js";
 import {
@@ -35,7 +34,6 @@ import {
 } from "../process/OwnedCommand.js";
 import { hashStableFile } from "../filesystem/StableFileHash.js";
 import { assertArtifactCommandPath } from "../process/ArtifactCommandPath.js";
-import type { OwnedFileHandle } from "../filesystem/OwnedFileHandle.js";
 import {
   RegularFileCleanupFailure,
   regularFileCancellation,
@@ -52,9 +50,15 @@ import {
   type KunaInstallation,
   type KunaResourceScope,
 } from "./KunaInstallation.js";
-import type { KunaDeadline } from "./KunaConfiguration.js";
+import { kunaDeadlineTimeout, type KunaDeadline } from "./KunaConfiguration.js";
 import { KUNA_PROVIDER_ID } from "./KunaRelease.js";
-import type { KunaSpecCloseOwner } from "./KunaSpecIdentity.js";
+import {
+  comparableKunaExternalSpecs,
+  identifyKunaExternalSpecs,
+  kunaExternalSpecParameter,
+  sameKunaExternalSpecs,
+  type KunaSpecCloseOwner,
+} from "./KunaSpecIdentity.js";
 import type { ProviderFailureDialect } from "../providers/classifyProviderFailure.js";
 import { errorMessage } from "../kernel/errorMessage.js";
 
@@ -95,11 +99,6 @@ interface KunaCommandRequest {
    * tracks an export; a client command is already inside its command scope.
    */
   readonly trackSpecScan?: <T>(work: () => Promise<T>) => Promise<T>;
-  /**
-   * Keep the physical spec read and its close on that scope after the wait
-   * returns. A later failed close then still has a live owner.
-   */
-  readonly ownSpecScan?: (scan: Promise<unknown>) => void;
   readonly launcher?: KunaProcessLauncher | undefined;
 }
 
@@ -270,18 +269,90 @@ export const verifyKunaExecutableDigest = async (
 /** The configured deadline, named for the setting that owns this run. */
 const kunaOperationTimeout = (
   request: KunaCommandRequest,
-): AnalysisTimeoutError => {
-  const { setting, ms, source } = request.deadline;
-  const analysisSetting =
-    setting === "REA_KUNA_TIMEOUT_MS"
-      ? "kuna.function_timeout_ms"
-      : "kuna.project_timeout_ms";
-  const subcommand = request.arguments[0] ?? "kuna";
-  return new AnalysisTimeoutError(request.operation, ms, {
-    limit: analysisSettingLimit(analysisSetting, ms, source),
-    userMessage: `kuna ${subcommand} did not finish within ${analysisSetting} (${String(ms)} ms).`,
-    remediationAction: `${analysisSetting} is ${String(ms)} ms. It can be changed at runtime with update_analysis_settings. The launch seed is ${setting}.`,
-  });
+  details?: Parameters<typeof kunaDeadlineTimeout>[3],
+): AnalysisTimeoutError =>
+  kunaDeadlineTimeout(
+    request.operation,
+    request.deadline,
+    ["kuna", ...request.arguments.slice(0, 1)].join(" "),
+    details,
+  );
+
+/** A pre-spawn file check failed: keep its cleanup owner and typed cause. */
+const preSpawnCheckFailure = (
+  cause: unknown,
+  request: KunaCommandRequest,
+  userMessage: string,
+): KunaCommandOutcome => {
+  if (cause instanceof RegularFileCleanupFailure)
+    return {
+      kind: "failed",
+      error: kunaFileCleanupError(cause, request.operation),
+      fileCleanupFailure: cause,
+    };
+  const cancellation = regularFileCancellation(cause);
+  return {
+    kind: "failed",
+    error:
+      cause instanceof AnalysisError
+        ? cause
+        : cancellation !== undefined
+          ? cancelledBy(request.operation, carriedReason(cancellation.reason))
+          : new ProviderAdapterError(KUNA_PROVIDER_ID, request.operation, {
+              cause,
+              userMessage: `${userMessage}: ${errorMessage(cause)}`,
+            }),
+  };
+};
+
+/**
+ * Re-read each selected specification tree under this spawn's own signal,
+ * clock and cleanup owner, and refuse the spawn when it no longer matches the
+ * identity the installation committed. A request that spawns nothing never
+ * reads the tree.
+ */
+const verifyKunaSpecTrees = async (
+  request: KunaCommandRequest,
+  budget: Deadline,
+): Promise<KunaCommandOutcome | undefined> => {
+  const { installation } = request;
+  const selected = installation.configuration.externalSpecs;
+  if (selected.length === 0) return undefined;
+  const committed = installation.externalSpecIdentities;
+  const scan = () =>
+    identifyKunaExternalSpecs(selected, {
+      operation: request.operation,
+      deadline: request.deadline,
+      budget,
+      platform: installation.configuration.platform,
+      signal: request.signal,
+      committed,
+      retainFailedClose: request.retainFailedFileClose,
+    });
+  let observed: Awaited<ReturnType<typeof scan>>;
+  try {
+    observed = await (request.trackSpecScan?.(scan) ?? scan());
+  } catch (cause: unknown) {
+    return preSpawnCheckFailure(
+      cause,
+      request,
+      "Cannot read the Kuna specification tree",
+    );
+  }
+  if (sameKunaExternalSpecs(kunaExternalSpecParameter(committed), observed))
+    return undefined;
+  return {
+    kind: "failed",
+    error: new ProviderAdapterError(KUNA_PROVIDER_ID, request.operation, {
+      userMessage:
+        "The Kuna specification tree no longer matches the analysis profile committed for this session; reopen the target to analyze it with the current specifications.",
+      diagnostics: {
+        reason: "spec_identity_diverged",
+        committed_external_specs: comparableKunaExternalSpecs(committed),
+        observed_external_specs: comparableKunaExternalSpecs(observed),
+      },
+    }),
+  };
 };
 
 /** Run Kuna under an owned process group with REA's environment and limits. */
@@ -308,48 +379,18 @@ export const runKunaCommand = async (
         }),
       };
   } catch (cause: unknown) {
-    if (cause instanceof RegularFileCleanupFailure) {
-      return {
-        kind: "failed",
-        error: kunaFileCleanupError(cause, request.operation),
-        fileCleanupFailure: cause,
-      };
-    }
-    const cancellation = regularFileCancellation(cause);
-    return {
-      kind: "failed",
-      error:
-        cause instanceof AnalysisError
-          ? cause
-          : cancellation !== undefined
-            ? cancelledBy(request.operation, carriedReason(cancellation.reason))
-            : new ProviderAdapterError(KUNA_PROVIDER_ID, request.operation, {
-                cause,
-                userMessage: `Cannot verify ${installation.executable}: ${errorMessage(cause)}`,
-              }),
-    };
+    return preSpawnCheckFailure(
+      cause,
+      request,
+      `Cannot verify ${installation.executable}`,
+    );
   }
+  // The specification read and the child share one clock.
   const budget = Deadline.after(request.timeoutMs);
   if (budget.remainingMs() === 0)
     return { kind: "failed", error: kunaOperationTimeout(request) };
-  if (installation.confirmSpecIdentity !== undefined) {
-    const scan = () =>
-      installation.confirmSpecIdentity!({
-        operation: request.operation,
-        signal: request.signal,
-        deadline: request.deadline,
-        budget,
-        retainFailedClose: (owner, resource) =>
-          request.retainFailedFileClose(owner, resource),
-        ...(request.ownSpecScan === undefined
-          ? {}
-          : { ownSpecScan: request.ownSpecScan }),
-      });
-    const confirmed = request.trackSpecScan
-      ? await request.trackSpecScan(scan)
-      : await scan();
-    if (!confirmed.ok) return { kind: "failed", error: confirmed.error };
-  }
+  const specs = await verifyKunaSpecTrees(request, budget);
+  if (specs !== undefined) return specs;
   if (budget.remainingMs() === 0)
     return { kind: "failed", error: kunaOperationTimeout(request) };
   try {
@@ -586,19 +627,8 @@ const commandFailure = (
       carriedReason(cause.cancellation?.reason),
       capturedOutput === undefined ? undefined : { capturedOutput },
     );
-  else if (cause.reason === "timeout") {
-    const { setting, ms } = request.deadline;
-    const analysisSetting =
-      setting === "REA_KUNA_TIMEOUT_MS"
-        ? "kuna.function_timeout_ms"
-        : "kuna.project_timeout_ms";
-    primary = new AnalysisTimeoutError(operation, ms, {
-      ...details,
-      limit: analysisSettingLimit(analysisSetting, ms, request.deadline.source),
-      userMessage: `kuna ${subcommand} did not finish within ${analysisSetting} (${String(ms)} ms).`,
-      remediationAction: `${analysisSetting} is ${String(ms)} ms. It can be changed at runtime with update_analysis_settings. The launch seed is ${setting}.`,
-    });
-  }
+  else if (cause.reason === "timeout")
+    primary = kunaOperationTimeout(request, details);
   // The same input overflows the same fixed buffer; waiting cannot help.
   else if (cause.reason === "output-limit")
     primary = new AnalysisResourceConstraintError(

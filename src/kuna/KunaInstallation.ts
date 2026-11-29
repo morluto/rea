@@ -8,7 +8,7 @@ import { realpath } from "node:fs/promises";
 import { appendCallerPath } from "../filesystem/callerPath.js";
 
 import { Deadline } from "../domain/deadline.js";
-import { ConfigurationError } from "../domain/configurationErrors.js";
+import { readRuntimeSetting } from "../config/runtimeAnalysisSettings.js";
 import { jsonValueSchema, type JsonValue } from "../domain/jsonValue.js";
 import type { AnalysisError } from "../domain/analysisErrorBase.js";
 import {
@@ -61,7 +61,6 @@ import {
   committedKunaExternalSpecs,
   identifyKunaExternalSpecs,
   type KunaExternalSpecRecord,
-  type KunaSpecCloseOwner,
 } from "./KunaSpecIdentity.js";
 import { errorMessage } from "../kernel/errorMessage.js";
 
@@ -111,36 +110,6 @@ const versionProbeOutputDiagnostics = (
   output_truncated: output.truncated,
 });
 
-/** The deadline, abort signal, and cleanup owner of the child about to start. */
-export interface KunaSpecConfirmationContext {
-  readonly operation: string;
-  readonly signal: AbortSignal;
-  readonly deadline: KunaDeadline;
-  /** Clock shared with the child this spawn is about to start. */
-  readonly budget: Deadline;
-  /**
-   * The spawn owner registers this lease. A shared export uses the cache,
-   * not the client that happened to start the build.
-   */
-  readonly retainFailedClose: (
-    owner: KunaSpecCloseOwner,
-    resource: string,
-  ) => AnalysisCleanupLease;
-  /**
-   * Join the physical scan to the scope that retains its leases. The
-   * caller's wait may finish first; shutdown still has to join this promise.
-   */
-  readonly ownSpecScan?: (scan: Promise<unknown>) => void;
-}
-
-/**
- * Lazy specification check for one operation. Spawns share one identity
- * result. Each spawn waits on its own signal, deadline, and cleanup owner.
- */
-export type KunaSpecConfirmation = (
-  context: KunaSpecConfirmationContext,
-) => Promise<Result<null, AnalysisError>>;
-
 /** One observed Kuna executable, identified by its bytes as well as its version. */
 export interface KunaInstallation {
   readonly configuration: KunaConfiguration;
@@ -163,11 +132,6 @@ export interface KunaInstallation {
    * covers the tree's bytes so an in-place rebuild is a different identity.
    */
   readonly externalSpecIdentities: readonly KunaExternalSpecRecord[];
-  /**
-   * Present on the installation a session hands to one operation. Spawn calls
-   * it; cached reads never do.
-   */
-  readonly confirmSpecIdentity?: KunaSpecConfirmation;
 }
 
 /** Why the selected Kuna installation cannot be used. */
@@ -475,16 +439,16 @@ const installationSpecDeadline = (
   configuration: KunaConfiguration,
   probeDeadlineMs: number,
 ): KunaDeadline => {
-  try {
-    return kunaFunctionDeadline(configuration);
-  } catch (cause: unknown) {
-    if (!(cause instanceof ConfigurationError)) throw cause;
-    return {
-      setting: "REA_KUNA_TIMEOUT_MS",
-      ms: probeDeadlineMs,
-      source: "default",
-    };
-  }
+  const deadline = readRuntimeSetting(() =>
+    kunaFunctionDeadline(configuration),
+  );
+  return deadline.ok
+    ? deadline.value
+    : {
+        setting: "REA_KUNA_TIMEOUT_MS",
+        ms: probeDeadlineMs,
+        source: "default",
+      };
 };
 
 /** Resolve, version-probe and fingerprint the configured executable. */

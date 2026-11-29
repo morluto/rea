@@ -737,6 +737,63 @@ it("scans again after a clean installation spec timeout", async () => {
   expect((await client.execute("health", {})).ok).toBe(true);
 });
 
+it("keeps a spec-file close failure on the timeout that stopped the read", async () => {
+  const root = await createTestTempDirectory("rea-kuna-spec-timeout-close-");
+  const specs = join(root, "specs");
+  await mkdir(specs);
+  await writeFile(join(specs, "x.sla"), "version-a");
+  const { open, kuna } = await session(
+    "rea-kuna-spec-timeout-close-session-",
+    {},
+    { KUNA_SPECS: specs },
+  );
+  const client = open();
+  expect((await client.execute("health", {})).ok).toBe(true);
+  const callsBefore = (await fakeKunaCalls(kuna)).length;
+  let hashingSpec = false;
+  const originalHash = StableFileHash.hashStableFile;
+  const hash = vi
+    .spyOn(StableFileHash, "hashStableFile")
+    .mockImplementation(async (path, options) => {
+      if (String(path).endsWith(".sla")) hashingSpec = true;
+      return originalHash(path, options);
+    });
+  const originalClose = OwnedFileHandle.prototype.close;
+  let failClose = true;
+  const close = vi
+    .spyOn(OwnedFileHandle.prototype, "close")
+    .mockImplementation(async function (this: OwnedFileHandle) {
+      if (!hashingSpec || !failClose) return originalClose.call(this);
+      hashingSpec = false;
+      failClose = false;
+      // Outlast the deadline, then report an unconfirmed close.
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      throw new Error("spec file close failed");
+    });
+  let failure: { readonly cleanupIncomplete: boolean } | undefined;
+  try {
+    const refused = await runWithAnalysisOperationSnapshot(
+      { revision: 1, overrides: { "kuna.project_timeout_ms": 20 } },
+      () => client.execute("list_strings", {}),
+    );
+    expect(refused.ok).toBe(false);
+    if (refused.ok) throw new Error("timed-out spec read was accepted");
+    failure = refused.error;
+    expect(refused.error.cleanupIncomplete).toBe(true);
+    expect(refused.error.cleanupPrimary ?? refused.error).toMatchObject({
+      _tag: "AnalysisTimeoutError",
+      limit: { setting: "kuna.project_timeout_ms", effective_value: 20 },
+    });
+    expect((await fakeKunaCalls(kuna)).length).toBe(callsBefore);
+  } finally {
+    hash.mockRestore();
+    close.mockRestore();
+  }
+  // Closing the client retries the retained descriptor and clears the report.
+  expect((await client.close()).ok).toBe(true);
+  expect(failure?.cleanupIncomplete).toBe(false);
+});
+
 it("keeps a shared export's spec-close lease after the starting client closes", async () => {
   const root = await createTestTempDirectory("rea-kuna-spec-shared-");
   const specs = join(root, "specs");
