@@ -161,8 +161,9 @@ export interface LinuxPackageInstallFailure {
    */
   readonly unfinishedTransaction?: BoundedStopTransaction;
   /**
-   * Descendants still in the exited leader's group. The leader exit status
-   * is unchanged. Present only when a pipe stayed open until the deadline.
+   * Processes other than the leader that may still read the staged archive.
+   * Present when a pipe stayed open after the leader exited, or when a stop
+   * left a recorded worker running.
    */
   readonly unfinishedDescendants?: readonly BoundedStopTransaction[];
   /**
@@ -303,14 +304,20 @@ export interface LinuxHopperTemporaryCleanupFailure {
   readonly reason: string;
   /**
    * `transaction-exit` means a package command may still read this directory.
-   * Cleanup removes it once every recorded process has exited. Without a
-   * recorded process, cleanup keeps the directory.
+   * Cleanup removes it once every recorded process has exited and the census
+   * was complete. An incomplete census keeps the directory. Without a recorded
+   * process, cleanup keeps the directory.
    */
   readonly retainUntil?: "transaction-exit";
-  /** The leader whose exit releases a `transaction-exit` hold. */
+  /** The leader recorded for a `transaction-exit` hold. */
   readonly transaction?: BoundedStopTransaction;
   /** Descendants that can still read the directory after the leader exits. */
   readonly descendants?: readonly BoundedStopTransaction[];
+  /**
+   * The stop could not see every process that might still read this directory.
+   * A recorded leader's exit does not release the directory.
+   */
+  readonly censusIncomplete?: true;
 }
 
 /** Own failed temporary cleanup until a later retry succeeds. */
@@ -338,7 +345,8 @@ export class LinuxHopperTemporaryCleanupOwner {
       ];
       if (
         failure.retainUntil === "transaction-exit" &&
-        (identities.length === 0 ||
+        (failure.censusIncomplete === true ||
+          identities.length === 0 ||
           identities.some((identity) => liveness(identity) !== "exited"))
       ) {
         failures.push(`${path} remains: ${failure.reason}`);
@@ -441,8 +449,8 @@ export const readLinuxDistribution = async (
 /**
  * Keep the staged archive while a recorded process can still read it, or
  * while the census could not see every process. A delivered stop does not
- * need it. An undelivered stop whose leader is already gone, and whose
- * census was complete, does not need it either.
+ * need it. An undelivered stop with no recorded process and a complete
+ * census does not need it either.
  */
 const retainedStagingCleanup = (
   result: LinuxHopperInstallResult,
@@ -467,6 +475,9 @@ const retainedStagingCleanup = (
     ...(descendants === undefined || descendants.length === 0
       ? {}
       : { descendants }),
+    ...(failure.censusIncomplete === true
+      ? { censusIncomplete: true as const }
+      : {}),
   };
 };
 
