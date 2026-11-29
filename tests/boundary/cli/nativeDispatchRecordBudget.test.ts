@@ -5,7 +5,10 @@ import { describe, expect } from "vitest";
 import { parseEvidence } from "../../../src/domain/evidence.js";
 import { nativeDispatchMetadataResultSchema } from "../../../src/domain/native/objcSwiftMetadata.js";
 
-import { objcRecordBudgetMacho } from "../../fixtures/objcRecordBudgetMacho.js";
+import {
+  objcAndSwiftRecordBudgetMacho,
+  objcRecordBudgetMacho,
+} from "../../fixtures/objcRecordBudgetMacho.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
 
@@ -57,6 +60,47 @@ describe.skipIf(process.platform !== "darwin")(
               reason: expect.stringContaining("max_records_reached"),
             }),
           ]),
+        );
+      },
+    );
+
+    cliTest.for([["1"], ["20001"]] as const)(
+      "decodes Swift declarations beside Objective-C classes with --max-records %s",
+      async ([maxRecords], { cli }) => {
+        const directory = await createTestTempDirectory("rea-dispatch-family-");
+        const path = join(directory, "fixture.macho");
+        await writeFile(path, objcAndSwiftRecordBudgetMacho());
+        const output = await cli.run({
+          arguments: [
+            "inspect-native-dispatch-metadata",
+            path,
+            "--max-records",
+            maxRecords,
+            "--json",
+          ],
+          environment: { REA_LOG_LEVEL: "silent" },
+        });
+        expect(output.exitCode, `${output.stdout}\n${output.stderr}`).toBe(0);
+        const result = nativeDispatchMetadataResultSchema.parse(
+          parseEvidence(output.json).normalized_result,
+        ).result;
+        expect(result?.swift_decls).toMatchObject([
+          { name: "FamilyStruct", module: "FamilyModule" },
+        ]);
+        const facet = (name: string) =>
+          result?.coverage.find((item) => item.facet === name);
+        expect(facet("swift_declarations")).toMatchObject({
+          status: "complete",
+        });
+        expect(facet("objc_class_method_ivar_metadata")).toMatchObject(
+          maxRecords === "1"
+            ? {
+                status: "partial",
+                reason: expect.stringContaining(
+                  "stopped at max_records 1; retry with a larger max_records",
+                ),
+              }
+            : { status: "complete" },
         );
       },
     );

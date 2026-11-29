@@ -46,7 +46,10 @@ import { APPLE_DISPATCH_METADATA_ANALYSIS_PROFILE } from "./NativeMacOSProviderM
 import { NATIVE_MACOS_PROVIDER_IDENTITY as IDENTITY } from "./NativeMacosProviderIdentity.js";
 import { readBoundedFileBytes } from "../process/BoundedFileBytes.js";
 import { EvidenceIntegrityError } from "../domain/evidenceErrors.js";
-import { pushDispatchCoverage } from "./AppleDispatchCoverage.js";
+import {
+  pushDispatchCoverage,
+  type DispatchFamily,
+} from "./AppleDispatchCoverage.js";
 import { parsePointerFixupsSteps } from "../domain/apple/appleMachoFixups.js";
 import {
   BinaryFormatFailure,
@@ -59,6 +62,7 @@ import {
 } from "../domain/apple/machoSliceSelection.js";
 import { decodeObjcDispatchFacets } from "./AppleObjcDispatchFacets.js";
 import {
+  createDispatchRecordBudget,
   createSwiftRelativeReader,
   decodeSwiftDispatchFacets,
   type DispatchRecordBudget,
@@ -199,21 +203,16 @@ export function* decodeAppleDispatchMetadataSteps(
           },
         }),
   });
-  let records = 0;
-  const budget: DispatchRecordBudget = {
-    truncated: false,
-    isFull: () => records >= maxRecords,
-    markTruncated: () => {
-      budget.truncated = true;
-    },
-    admit: () => {
-      if (records >= maxRecords) {
-        budget.truncated = true;
-        return false;
-      }
-      records++;
-      return true;
-    },
+  // Each metadata family has its own max_records allowance, so a large
+  // family decoded first cannot leave a later one empty, and coverage names
+  // only the families that reached it.
+  const budgets: Readonly<Record<DispatchFamily, DispatchRecordBudget>> = {
+    objcClasses: createDispatchRecordBudget(maxRecords),
+    objcCategories: createDispatchRecordBudget(maxRecords),
+    relativePointers: createDispatchRecordBudget(maxRecords),
+    swiftConformances: createDispatchRecordBudget(maxRecords),
+    swiftDeclarations: createDispatchRecordBudget(maxRecords),
+    swiftVtables: createDispatchRecordBudget(maxRecords),
   };
   const readers = {
     u32,
@@ -240,13 +239,15 @@ export function* decodeAppleDispatchMetadataSteps(
     sections,
     segments,
     readers,
-    budget,
+    budget: budgets.objcClasses,
+    categoryBudget: budgets.objcCategories,
+    relativePointerBudget: budgets.relativePointers,
     maxListSlots: maxRecords,
     result,
   });
   const swiftRelative = createSwiftRelativeReader({
     readers,
-    budget,
+    budget: budgets.relativePointers,
     result,
   });
   const contextReader = createSwiftContextReader({
@@ -260,7 +261,7 @@ export function* decodeAppleDispatchMetadataSteps(
     segments,
     readers,
     relative: swiftRelative,
-    budget,
+    budget: budgets.swiftConformances,
     result,
   });
   const typeEntries: SwiftTypeRecord[] = [];
@@ -277,9 +278,9 @@ export function* decodeAppleDispatchMetadataSteps(
         address: section.address + BigInt(index * 4),
         section: section.name,
       });
-    if (section.size / 4 > maxRecords) budget.truncated = true;
+    if (section.size / 4 > maxRecords)
+      budgets.swiftDeclarations.markTruncated();
   }
-  const admit = () => budget.admit();
   const executable = (address: bigint) =>
     segments.some(
       (segment) =>
@@ -294,7 +295,7 @@ export function* decodeAppleDispatchMetadataSteps(
       relative: swiftRelative,
       location,
       evidence,
-      admit,
+      admit: () => budgets.swiftVtables.admit(),
       executable,
     },
   });
@@ -310,7 +311,7 @@ export function* decodeAppleDispatchMetadataSteps(
       location,
       evidence,
       executable,
-      admit,
+      admit: () => budgets.swiftDeclarations.admit(),
     },
   });
   pushDispatchCoverage({
@@ -322,7 +323,8 @@ export function* decodeAppleDispatchMetadataSteps(
     objcListScanTruncated,
     objcClassListScanTruncated,
     classList,
-    truncated: budget.truncated,
+    maxRecords,
+    families: budgets,
     fixups,
     declarations,
     vtables: vtables.facts(),

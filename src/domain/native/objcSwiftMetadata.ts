@@ -470,7 +470,7 @@ export const DEFAULT_DISPATCH_METADATA_INPUT_BYTES = 64 * 1024 * 1024;
  */
 export const MAXIMUM_DISPATCH_METADATA_INPUT_BYTES = 1024 * 1024 * 1024;
 
-/** Shared metadata row allowance for provider reads and class-import discovery. */
+/** Largest class-import candidate list one request selects. */
 export const MAX_DISPATCH_METADATA_RECORDS = 20_000;
 export const DEFAULT_DISPATCH_METADATA_RECORDS = 5_000;
 
@@ -480,8 +480,10 @@ export const nativeDispatchMetadataInputSchema = z.strictObject({
     .number()
     .int()
     .min(1)
-    .max(MAX_DISPATCH_METADATA_RECORDS)
-    .default(DEFAULT_DISPATCH_METADATA_RECORDS),
+    .default(DEFAULT_DISPATCH_METADATA_RECORDS)
+    .describe(
+      "Records decoded per metadata family (Objective-C classes and protocols, categories, relative pointers, Swift conformances, declarations, vtables). Omitted: 5000. A family that reaches it reports max_records_reached in its coverage.",
+    ),
   objc_class_import_addresses: z
     .array(z.string())
     .max(MAX_DISPATCH_METADATA_RECORDS)

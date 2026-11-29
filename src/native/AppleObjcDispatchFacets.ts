@@ -97,12 +97,18 @@ export interface ObjcClassListScan {
   readonly truncated: boolean;
 }
 
-/** Decode Objective-C protocol lists, classlists, methods, and ivars into `result`. */
+/**
+ * Decode Objective-C protocol lists, classlists, methods, ivars and categories
+ * into `result`. Classes and protocols, categories, and the relative pointers
+ * their method lists record each spend their own family's allowance.
+ */
 export const decodeObjcDispatchFacets = (input: {
   sections: readonly Section[];
   segments: readonly Segment[];
   readers: ObjcDispatchReaders;
   budget: DispatchRecordBudget;
+  categoryBudget: DispatchRecordBudget;
+  relativePointerBudget: DispatchRecordBudget;
   maxListSlots: number;
   result: ObjcSwiftMetadata;
 }): {
@@ -119,6 +125,8 @@ export const decodeObjcDispatchFacets = (input: {
     segments,
     readers: read,
     budget,
+    categoryBudget,
+    relativePointerBudget,
     maxListSlots,
     result,
   } = input;
@@ -146,6 +154,7 @@ export const decodeObjcDispatchFacets = (input: {
   ): string[] => {
     const selectors: string[] = [];
     if (list === 0n) return selectors;
+    const owner = category === undefined ? budget : categoryBudget;
     const flags = read.u32(list),
       count = read.u32(list + 4n),
       relative = (flags & 0x80000000) !== 0;
@@ -156,7 +165,7 @@ export const decodeObjcDispatchFacets = (input: {
         `Unsupported method stride/flags at ${hex(list)}`,
       );
     for (let index = 0; index < count; index++) {
-      if (!budget.admit()) {
+      if (!owner.admit()) {
         onTruncated?.();
         break;
       }
@@ -172,7 +181,7 @@ export const decodeObjcDispatchFacets = (input: {
           // best-effort cleanup: serialized target remains unresolved.
           void cause;
         }
-        if (budget.admit())
+        if (relativePointerBudget.admit())
           result.relative_pointers.push({
             field: read.location(field),
             target: { address: hex(target), file_offset: fileOffset },
@@ -536,9 +545,10 @@ export const decodeObjcDispatchFacets = (input: {
     read,
     result,
     issues: categoryIssues,
-    admit: () => budget.admit(),
+    admit: () => categoryBudget.admit(),
     methods,
-    protocolList: protocolReader.readList,
+    protocolList: (field, onTruncated) =>
+      protocolReader.readList(field, onTruncated, () => categoryBudget.admit()),
     localClassName: (address) => readLocalClass(read, address).name,
   });
   return {

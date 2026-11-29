@@ -39,13 +39,36 @@ export type BinaryMetadataEvidence = {
   artifact_sha256: string;
 }[];
 
-/** Shared admission budget for max_records truncation across decode facets. */
+/** One metadata family's max_records allowance and whether it stopped the family. */
 export interface DispatchRecordBudget {
   truncated: boolean;
   isFull(): boolean;
   markTruncated(): void;
   admit(): boolean;
 }
+
+/** Create an independent max_records allowance for one metadata family. */
+export const createDispatchRecordBudget = (
+  maxRecords: number,
+): DispatchRecordBudget => {
+  let records = 0;
+  const budget: DispatchRecordBudget = {
+    truncated: false,
+    isFull: () => records >= maxRecords,
+    markTruncated: () => {
+      budget.truncated = true;
+    },
+    admit: () => {
+      if (records >= maxRecords) {
+        budget.truncated = true;
+        return false;
+      }
+      records++;
+      return true;
+    },
+  };
+  return budget;
+};
 
 /** Field-owned Swift ABI pointer encodings used by the readers below. */
 export type SwiftRelativeField =

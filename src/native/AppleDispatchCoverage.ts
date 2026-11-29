@@ -25,6 +25,19 @@ const describeFixups = (fixups: PointerFixups): string => {
     : descriptions.join("; ");
 };
 
+/** Metadata families that each spend their own max_records allowance. */
+export type DispatchFamily =
+  | "objcClasses"
+  | "objcCategories"
+  | "relativePointers"
+  | "swiftConformances"
+  | "swiftDeclarations"
+  | "swiftVtables";
+
+/** Coverage reason for a family stopped by its allowance, naming the control. */
+const recordLimitReason = (maxRecords: number): string =>
+  `max_records_reached: this family stopped at max_records ${String(maxRecords)}; retry with a larger max_records for the rest`;
+
 /** Append the per-facet coverage of one Apple dispatch metadata decode. */
 export const pushDispatchCoverage = (input: {
   readonly result: ObjcSwiftMetadata;
@@ -32,7 +45,11 @@ export const pushDispatchCoverage = (input: {
   readonly categoryIssues: readonly DecodeIssue[];
   readonly examined: number;
   readonly categoriesExamined: number;
-  readonly truncated: boolean;
+  readonly maxRecords: number;
+  /** Whether each family's own allowance stopped its decoding. */
+  readonly families: Readonly<
+    Record<DispatchFamily, { readonly truncated: boolean }>
+  >;
   readonly objcListScanTruncated: boolean;
   readonly objcClassListScanTruncated: boolean;
   readonly classList: ObjcClassListScan;
@@ -47,7 +64,8 @@ export const pushDispatchCoverage = (input: {
     categoryIssues,
     examined,
     categoriesExamined,
-    truncated,
+    maxRecords,
+    families,
     objcListScanTruncated,
     objcClassListScanTruncated,
     classList,
@@ -72,6 +90,23 @@ export const pushDispatchCoverage = (input: {
       ({ is_meta_class }) => is_meta_class === false,
     ).length,
   });
+  const limit = recordLimitReason(maxRecords);
+  // Class properties are read with their classes, so a class list that
+  // stopped early also leaves property coverage incomplete.
+  const classesTruncated =
+    families.objcClasses.truncated || objcClassListScanTruncated;
+  const categoriesTruncated =
+    classesTruncated || families.objcCategories.truncated;
+  // Unvisited types also leave their vtables unvisited.
+  const vtablesTruncated =
+    families.swiftVtables.truncated || families.swiftDeclarations.truncated;
+  // Relative pointers are recorded while their owners decode, so any
+  // stopped owner leaves pointers unrecorded too.
+  const relativePointersTruncated =
+    families.relativePointers.truncated ||
+    categoriesTruncated ||
+    families.swiftConformances.truncated ||
+    vtablesTruncated;
   const classRecords: string[] = [];
   let decodedClasses = 0;
   for (const record of result.objc_classes) {
@@ -108,7 +143,7 @@ export const pushDispatchCoverage = (input: {
   const classReasons = [
     ...failures,
     ...classRecords,
-    ...(truncated || objcListScanTruncated ? ["max_records_reached"] : []),
+    ...(families.objcClasses.truncated || objcListScanTruncated ? [limit] : []),
   ];
   result.coverage.push({
     facet: "objc_class_method_ivar_metadata",
@@ -124,7 +159,7 @@ export const pushDispatchCoverage = (input: {
   const hasUnresolvedRelativePointers =
     decodedRelativePointers < result.relative_pointers.length;
   const relativePointerReasons = [
-    ...(truncated || objcClassListScanTruncated ? ["max_records_reached"] : []),
+    ...(relativePointersTruncated ? [limit] : []),
     ...(hasUnresolvedRelativePointers
       ? ["relative_pointer_targets_unresolved"]
       : []),
@@ -149,8 +184,7 @@ export const pushDispatchCoverage = (input: {
   result.coverage.push({
     facet: "objc_properties_categories",
     status:
-      truncated ||
-      objcClassListScanTruncated ||
+      categoriesTruncated ||
       categoryFailures.length > 0 ||
       hasUnresolvedCategories ||
       categoryMethodReasons.length > 0
@@ -160,9 +194,7 @@ export const pushDispatchCoverage = (input: {
       [
         ...categoryFailures,
         ...categoryMethodReasons,
-        ...(truncated || objcClassListScanTruncated
-          ? ["max_records_reached"]
-          : []),
+        ...(categoriesTruncated ? [limit] : []),
       ].join("; ") || null,
     examined: categoriesExamined,
     decoded: decodedCategories,
@@ -210,13 +242,15 @@ export const pushDispatchCoverage = (input: {
   result.coverage.push({
     facet: "swift_conformances_static_witness_slots",
     status:
-      swift.exhaustive && !truncated && !hasUnresolvedSwiftConformance
+      swift.exhaustive &&
+      !families.swiftConformances.truncated &&
+      !hasUnresolvedSwiftConformance
         ? "complete"
         : "partial",
     reason:
       [
         ...swift.issues.map(formatIssue),
-        ...(truncated ? ["max_records_reached"] : []),
+        ...(families.swiftConformances.truncated ? [limit] : []),
         ...(hasUnresolvedSwiftConformance ? ["swift_records_unresolved"] : []),
       ].join("; ") || null,
     examined: swift.examined,
@@ -224,11 +258,14 @@ export const pushDispatchCoverage = (input: {
   });
   result.coverage.push({
     facet: "swift_declarations",
-    status: declarations.exhaustive && !truncated ? "complete" : "partial",
+    status:
+      declarations.exhaustive && !families.swiftDeclarations.truncated
+        ? "complete"
+        : "partial",
     reason:
       [
         ...declarations.issues.map(formatIssue),
-        ...(truncated ? ["max_records_reached"] : []),
+        ...(families.swiftDeclarations.truncated ? [limit] : []),
       ].join("; ") || null,
     examined: declarations.examined,
     decoded: declarations.decoded,
@@ -236,13 +273,13 @@ export const pushDispatchCoverage = (input: {
   result.coverage.push({
     facet: "swift_class_vtable_descriptors",
     status:
-      vtables.exhaustive && !truncated && !hasUnresolvedVtableSlot
+      vtables.exhaustive && !vtablesTruncated && !hasUnresolvedVtableSlot
         ? "complete"
         : "partial",
     reason:
       [
         ...vtables.issues.map(formatIssue),
-        ...(truncated ? ["max_records_reached"] : []),
+        ...(vtablesTruncated ? [limit] : []),
         ...(hasUnresolvedVtableSlot
           ? ["vtable_implementations_unresolved"]
           : []),

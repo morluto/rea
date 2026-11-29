@@ -250,7 +250,9 @@ export const registerCoreNativeCommands = (
         "Load or update the local analysis snapshot",
       ),
       fields: {
-        max_records: { description: "Maximum symbol records to inspect" },
+        max_records: {
+          description: "Maximum records to decode per metadata family",
+        },
         objc_class_import_addresses: {
           name: "objcClassImportAddress",
           description:

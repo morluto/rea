@@ -259,7 +259,7 @@ describe("Swift nominal type declarations", () => {
   it("retains the decoded prefix and reports the record budget", () => {
     const result = decodeAppleDispatchMetadata(
       declarationsImage(),
-      12,
+      3,
       provenance,
     );
 

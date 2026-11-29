@@ -1149,6 +1149,14 @@ complete observation.
   (`default` or `caller`) and the bytes retained. A refusal names the observed
   file size, the effective budget and its source, and either the budget to
   select or, above 1 GiB, a deep analysis provider.
+  `max_records` (CLI `--max-records`, default 5000) applies to each metadata
+  family separately: Objective-C classes and protocols with their methods,
+  ivars and properties; categories; relative pointers; Swift conformances;
+  Swift declarations; and Swift vtables. A large family cannot leave a later
+  one empty. A family that reaches the allowance keeps its decoded prefix and
+  reports `partial` coverage with `max_records_reached`, naming the effective
+  value; retry with a larger `max_records` for the rest. Families that depend
+  on it, such as relative pointers recorded by its records, are also partial.
   `swift_decls` lists each `__swift5_types` and `__swift5_types2` nominal type
   descriptor, which survives stripping: `kind` (`class`, `struct`, `enum`, or
   `actor` from the class actor flag), the descriptor's own `name`, `module`,
@@ -1188,8 +1196,10 @@ complete observation.
   the field's type, so its size is reported as unknown too.
   The `objc_class_list` facet states which classes the image lists, apart from
   how fully each one decodes: its counters count examined `__objc_classlist`
-  slots and the non-meta classes found, and it is partial when the record budget
-  may have skipped a listed class or a listed class object could not be read.
+  slots and the non-meta classes found, and it is partial with
+  `max_records_reached` when the Objective-C class family's `max_records`
+  allowance may have skipped a listed class, or with `class_objects_unreadable`
+  when a listed class object could not be read.
   Pointers are decoded through the image's fixups:
   - `LC_DYLD_CHAINED_FIXUPS` rebases and binds, including the authenticated
     arm64e formats;
@@ -1308,8 +1318,9 @@ unknown.
 
 `class_list_coverage` reports how much of the class list the metadata reader
 examined, separately from `identity_coverage`: `complete`, `partial` with
-`max_records_reached` when its record budget stopped the scan or
-`class_objects_unreadable` when listed class objects could not be read,
+`max_records_reached` when the reader's record allowance for the Objective-C
+class family stopped the scan or `class_objects_unreadable` when listed class
+objects could not be read,
 `unsupported` when no reader can decode the image, `unknown` when the list was
 not read for the analyzed image, and `not_applicable` for other formats.
 `examined` counts class-list slots and `decoded` the non-meta classes found. A

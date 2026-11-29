@@ -6,9 +6,13 @@ import {
 import { malformedInput } from "../domain/parseFailure.js";
 import { describe, expect, it } from "vitest";
 import { machoWithPropertyAttributes } from "../../tests/fixtures/objcPropertyMacho.js";
-import { objcRecordBudgetMacho } from "../../tests/fixtures/objcRecordBudgetMacho.js";
+import {
+  objcAndSwiftRecordBudgetMacho,
+  objcRecordBudgetMacho,
+} from "../../tests/fixtures/objcRecordBudgetMacho.js";
 import { decodeAppleDispatchMetadata } from "./AppleDispatchMetadata.fixture.js";
 import { decodeObjcDispatchFacets } from "./AppleObjcDispatchFacets.js";
+import { createDispatchRecordBudget } from "./AppleSwiftDispatchFacets.js";
 import { ProviderAdapterError } from "../domain/providerAdapterError.js";
 
 /** The slice-selection refusal an admitted decode reports as REA's inconsistency. */
@@ -1535,7 +1539,11 @@ describe("Apple dispatch coverage ownership", () => {
       truncated.coverage.find(
         ({ facet }) => facet === "objc_properties_categories",
       ),
-    ).toMatchObject({ status: "partial", reason: "max_records_reached" });
+    ).toMatchObject({
+      status: "partial",
+      reason:
+        "max_records_reached: this family stopped at max_records 1; retry with a larger max_records for the rest",
+    });
   });
   it("keeps partial category methods in category coverage only", () => {
     const baseline = decodeAppleDispatchMetadata(fixture(), 100, provenance);
@@ -1907,6 +1915,65 @@ describe("Objective-C declaration-local record-budget coverage", () => {
   });
 });
 
+describe("Apple dispatch per-family record budgets", () => {
+  it("decodes Swift declarations after Objective-C classes reach max_records", () => {
+    const result = decodeAppleDispatchMetadata(
+      objcAndSwiftRecordBudgetMacho(),
+      1,
+      provenance,
+    );
+    const facet = (name: string) =>
+      result.coverage.find((item) => item.facet === name);
+
+    expect(result.objc_classes).toMatchObject([
+      { name: "FixtureClass", methods: [] },
+    ]);
+    expect(facet("objc_class_method_ivar_metadata")).toMatchObject({
+      status: "partial",
+      reason: expect.stringContaining(
+        "max_records_reached: this family stopped at max_records 1; retry with a larger max_records for the rest",
+      ),
+    });
+    // The class list is read on the class family's allowance, so its
+    // discovery coverage stays partial when that family stops.
+    expect(facet("objc_class_list")).toEqual({
+      facet: "objc_class_list",
+      status: "partial",
+      reason: "max_records_reached",
+      examined: 1,
+      decoded: 1,
+    });
+    expect(result.swift_decls).toMatchObject([
+      {
+        name: "FamilyStruct",
+        module: "FamilyModule",
+        decode: { status: "decoded" },
+      },
+    ]);
+    for (const name of [
+      "swift_declarations",
+      "swift_class_vtable_descriptors",
+      "swift_conformances_static_witness_slots",
+    ])
+      expect(facet(name)).toMatchObject({ status: "complete", reason: null });
+
+    const complete = decodeAppleDispatchMetadata(
+      objcAndSwiftRecordBudgetMacho(),
+      100,
+      provenance,
+    );
+    expect(complete.objc_dispatch_implementations).toHaveLength(3);
+    expect(
+      complete.coverage.find(
+        (item) => item.facet === "objc_class_method_ivar_metadata",
+      ),
+    ).toMatchObject({ status: "complete" });
+    expect(
+      complete.coverage.find((item) => item.facet === "objc_class_list"),
+    ).toMatchObject({ status: "complete", reason: null });
+  });
+});
+
 describe("Objective-C category-local record-budget coverage", () => {
   it.each(["instance", "class"] as const)(
     "marks category %s methods partial only when a declared entry is omitted",
@@ -1916,9 +1983,8 @@ describe("Objective-C category-local record-budget coverage", () => {
       const methodList = bytes.readBigUInt64LE(0xb50);
       bytes.writeBigUInt64LE(0n, 0xb50);
       bytes.writeBigUInt64LE(methodList, listField);
-      bytes.writeUInt32LE(2, 0x300);
-      bytes.writeBigUInt64LE(0n, 0x320);
-      const truncated = decodeAppleDispatchMetadata(bytes, 11, provenance);
+      // The category record spends the category family's only record.
+      const truncated = decodeAppleDispatchMetadata(bytes, 1, provenance);
       expect(truncated.objc_categories).toMatchObject([
         {
           name: "FixtureCategory",
@@ -1928,7 +1994,7 @@ describe("Objective-C category-local record-budget coverage", () => {
       ]);
 
       bytes.writeBigUInt64LE(0n, listField);
-      const empty = decodeAppleDispatchMetadata(bytes, 11, provenance);
+      const empty = decodeAppleDispatchMetadata(bytes, 1, provenance);
       expect(empty.objc_categories).toMatchObject([
         {
           name: "FixtureCategory",
@@ -3590,6 +3656,8 @@ describe("Objective-C protocol class properties", () => {
           isFull: () => false,
           markTruncated: () => {},
         },
+        categoryBudget: createDispatchRecordBudget(10),
+        relativePointerBudget: createDispatchRecordBudget(10),
         maxListSlots: 10,
         result,
       }),
@@ -3708,6 +3776,8 @@ describe("Objective-C class method owner index parity", () => {
         isFull: () => budget <= 0,
         markTruncated: () => {},
       },
+      categoryBudget: createDispatchRecordBudget(1000),
+      relativePointerBudget: createDispatchRecordBudget(1000),
       maxListSlots: 100,
       result,
     });
