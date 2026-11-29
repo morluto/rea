@@ -39,20 +39,18 @@ const packageInvocation = (
   executable: string,
   args: readonly string[],
   isRoot: boolean,
-): readonly [string, readonly string[]] =>
-  isRoot
-    ? [executable, args]
-    : [
-        "pkexec",
-        [
-          "/usr/bin/timeout",
-          "--signal=TERM",
-          "--kill-after=5s",
-          "900s",
-          executable,
-          ...args,
-        ],
-      ];
+): readonly [string, readonly string[]] => {
+  const timeoutArgs = [
+    "--signal=TERM",
+    "--kill-after=5s",
+    "900s",
+    executable,
+    ...args,
+  ];
+  return isRoot
+    ? ["/usr/bin/timeout", timeoutArgs]
+    : ["pkexec", ["/usr/bin/timeout", ...timeoutArgs]];
+};
 
 describe("Linux Hopper package runtime", () => {
   it("preserves package path boundaries in the reported failed command", async () => {
@@ -517,8 +515,7 @@ describe("Linux Hopper package failure during drain", () => {
     }
   });
 
-  it("treats GNU timeout status 124 as the completion window when the command is wrapped", async () => {
-    const isRoot = process.getuid?.() === 0;
+  it("treats GNU timeout status 124 as the completion window", async () => {
     const directory = await createTestTempDirectory("rea-package-window-124-");
     const host = systemLinuxHopperInstallHost(
       { XDG_CACHE_HOME: directory },
@@ -539,12 +536,10 @@ describe("Linux Hopper package failure during drain", () => {
       );
       expect(result.status).toBe("failed");
       if (result.status !== "failed") return;
-      if (isRoot) expect(result.failure.completionWindow).toBeUndefined();
-      else
-        expect(result.failure.completionWindow).toEqual({
-          timeoutMs: 15 * 60_000,
-          signalDelivered: true,
-        });
+      expect(result.failure.completionWindow).toEqual({
+        timeoutMs: 15 * 60_000,
+        signalDelivered: true,
+      });
       expect(command).toHaveBeenCalledTimes(1);
     } finally {
       command.mockRestore();
@@ -555,7 +550,6 @@ describe("Linux Hopper package failure during drain", () => {
 
 describe("Linux Hopper cancellation during a completion window", () => {
   it("keeps the completion window when the caller aborts a wrapped timeout", async () => {
-    const isRoot = process.getuid?.() === 0;
     const directory = await createTestTempDirectory(
       "rea-package-window-124-abort-",
     );
@@ -582,26 +576,18 @@ describe("Linux Hopper cancellation during a completion window", () => {
         "/tmp/verified-hopper.rpm",
         { signal: controller.signal },
       );
-      if (isRoot) {
-        expect(result).toMatchObject({
-          status: "failed",
-          failure: { exitCode: 124 },
-        });
-        if (result.status === "failed")
-          expect(result.failure.completionWindow).toBeUndefined();
-      } else
-        expect(result).toMatchObject({
-          status: "cancelled",
-          cause,
-          failure: {
-            exitCode: 124,
-            stderr: "timed out",
-            completionWindow: {
-              timeoutMs: 15 * 60_000,
-              signalDelivered: true,
-            },
+      expect(result).toMatchObject({
+        status: "cancelled",
+        cause,
+        failure: {
+          exitCode: 124,
+          stderr: "timed out",
+          completionWindow: {
+            timeoutMs: 15 * 60_000,
+            signalDelivered: true,
           },
-        });
+        },
+      });
       expect(command).toHaveBeenCalledTimes(1);
     } finally {
       command.mockRestore();

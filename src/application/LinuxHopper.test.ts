@@ -251,9 +251,13 @@ describe("Linux Hopper installation", () => {
     (family, executable, packages) => {
       const root = linuxHopperInstallDisclosure(family, true).commands;
       const nonRoot = linuxHopperInstallDisclosure(family, false).commands;
-      expect(root.some((command) => command.startsWith(`${executable} `))).toBe(
-        true,
-      );
+      expect(
+        root.some((command) =>
+          command.startsWith(
+            `/usr/bin/timeout --signal=TERM --kill-after=5s 900s ${executable} `,
+          ),
+        ),
+      ).toBe(true);
       for (const dependency of packages)
         expect(
           root.some((command) => command.split(" ").includes(dependency)),
@@ -273,7 +277,7 @@ describe("Linux Hopper installation", () => {
     "keeps installed apt dependencies at their versions while Hopper may upgrade (root: %s)",
     (isRoot) => {
       const prefix = isRoot
-        ? ""
+        ? "/usr/bin/timeout --signal=TERM --kill-after=5s 900s "
         : "pkexec /usr/bin/timeout --signal=TERM --kill-after=5s 900s ";
       expect(
         linuxHopperInstallDisclosure("deb", isRoot).commands.slice(0, 2),
@@ -461,6 +465,7 @@ describe("Linux Hopper cleanup and failure details", () => {
         path: "/tmp/rea test",
         reason:
           "The package transaction may still be running and can still read this directory.",
+        retainUntil: "transaction-exit",
       },
     });
     expect(host.cleaned).toEqual([]);
@@ -552,6 +557,31 @@ describe("Linux Hopper temporary cleanup ownership", () => {
       }),
     ).toBeUndefined();
     expect(attempts).toBe(2);
+  });
+
+  it("does not remove a directory a package transaction may still read", async () => {
+    const owner = new LinuxHopperTemporaryCleanupOwner();
+    const reason =
+      "The package transaction may still be running and can still read this directory.";
+    owner.retain({
+      path: "/tmp/rea-hopper",
+      reason,
+      retainUntil: "transaction-exit",
+    });
+    let attempts = 0;
+    const report = await owner.retry(async () => {
+      attempts += 1;
+    });
+    expect(report).toMatchObject({
+      resources: ["/tmp/rea-hopper"],
+    });
+    expect(report?.reason).toContain(reason);
+    expect(
+      await owner.retry(async () => {
+        attempts += 1;
+      }),
+    ).toMatchObject({ resources: ["/tmp/rea-hopper"] });
+    expect(attempts).toBe(0);
   });
 });
 

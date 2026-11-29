@@ -282,6 +282,11 @@ export type LinuxHopperInstallResult =
 export interface LinuxHopperTemporaryCleanupFailure {
   readonly path: string;
   readonly reason: string;
+  /**
+   * `transaction-exit` means a package command may still read this directory.
+   * Cleanup reports the path and does not remove it.
+   */
+  readonly retainUntil?: "transaction-exit";
 }
 
 /** Own failed temporary cleanup until a later retry succeeds. */
@@ -299,7 +304,11 @@ export class LinuxHopperTemporaryCleanupOwner {
     cleanup: (path: string) => Promise<void>,
   ): Promise<AnalysisCleanupObservation | undefined> {
     const failures: string[] = [];
-    for (const path of this.pending.keys()) {
+    for (const [path, failure] of this.pending) {
+      if (failure.retainUntil === "transaction-exit") {
+        failures.push(`${path} remains: ${failure.reason}`);
+        continue;
+      }
       try {
         await cleanup(path);
         this.pending.delete(path);
@@ -534,6 +543,7 @@ export const installLinuxHopper = async (
         path: temporary,
         reason:
           "The package transaction may still be running and can still read this directory.",
+        retainUntil: "transaction-exit",
       },
     };
   try {
@@ -784,34 +794,41 @@ const pythonInspectionFailure = (
 interface PackageCommand {
   readonly executable: string;
   readonly args: readonly string[];
-  /** True when GNU timeout inside the privilege boundary owns the deadline. */
+  /** True when GNU timeout owns the deadline, including after this process exits. */
   readonly completionBounded: boolean;
 }
 
-const privilegedTimeoutArgs = (
+const timeoutCommand = (
   executable: string,
   args: readonly string[],
-): readonly string[] => [
-  "/usr/bin/timeout",
-  "--signal=TERM",
-  `--kill-after=${PACKAGE_STOP_GRACE_SECONDS}s`,
-  `${PACKAGE_MANAGER_COMPLETION_MS / 1000}s`,
-  executable,
-  ...args,
-];
+): PackageCommand => ({
+  executable: "/usr/bin/timeout",
+  args: [
+    "--signal=TERM",
+    `--kill-after=${PACKAGE_STOP_GRACE_SECONDS}s`,
+    `${PACKAGE_MANAGER_COMPLETION_MS / 1000}s`,
+    executable,
+    ...args,
+  ],
+  completionBounded: true,
+});
 
 const withPackagePrivilege = (
   executable: string,
   args: readonly string[],
   isRoot: boolean,
-): PackageCommand =>
-  isRoot
-    ? { executable, args, completionBounded: false }
+): PackageCommand => {
+  const bounded = timeoutCommand(executable, args);
+  // GNU timeout owns the deadline after this process exits. pkexec is only
+  // the non-root authorization step.
+  return isRoot
+    ? bounded
     : {
         executable: "pkexec",
-        args: privilegedTimeoutArgs(executable, args),
+        args: [bounded.executable, ...bounded.args],
         completionBounded: true,
       };
+};
 
 const debianPythonLibraryCommand = (
   packageName: string,
