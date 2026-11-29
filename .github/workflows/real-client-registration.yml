@@ -56,7 +56,7 @@ jobs:
         run: |
           npm install --prefix "$RUNNER_TEMP/native-client" --no-package-lock --no-audit --no-fund "$CLIENT_PACKAGE@$CLIENT_VERSION"
           echo "$RUNNER_TEMP/native-client/node_modules/.bin" >> "$GITHUB_PATH"
-      - name: Verify the catalog delivered to a loopback model
+      - name: Verify the catalog exposed by the native client
         env:
           CLIENT: ${{ matrix.client }}
         run: npm run "verify:${CLIENT}-client" -- scoped-chat
