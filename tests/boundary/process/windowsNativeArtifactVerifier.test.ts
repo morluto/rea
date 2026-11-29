@@ -77,8 +77,9 @@ const delayImportFixture = () => {
   bytes.write("fixture.dll\0", descriptors + 176, "ascii");
   bytes.writeUInt32LE(0x1080, descriptors + 12);
   bytes.writeUInt32LE(0x1040, descriptors + 16);
-  bytes.writeBigUInt64LE(1n, descriptors + 64);
-  bytes.writeBigUInt64LE(2n, descriptors + 72);
+  bytes.write("One\0", descriptors + 106, "ascii");
+  bytes.writeBigUInt64LE(0x1068n, descriptors + 64);
+  bytes.writeBigUInt64LE((1n << 63n) | 2n, descriptors + 72);
   bytes.writeBigUInt64LE(1n, descriptors + 128);
   bytes.writeBigUInt64LE(2n, descriptors + 136);
   return { bytes, manifest, directory, section, descriptors };
@@ -212,7 +213,7 @@ for (const mode of ["preinstall source", "packed source-free"]) {
         "module handle outside writable PE data",
       );
       bytes.writeUInt32LE(0x1060, descriptors + 8);
-      bytes.writeBigUInt64LE(2n, descriptors + 72);
+      bytes.writeBigUInt64LE((1n << 63n) | 2n, descriptors + 72);
       bytes.writeBigUInt64LE(2n, descriptors + 136);
 
       bytes.writeUInt32LE(0xc000_0040, tailSection + 36);

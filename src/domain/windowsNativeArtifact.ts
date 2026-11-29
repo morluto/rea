@@ -150,6 +150,7 @@ export const validateWindowsNativeArtifact = (
 const DELAY_IMPORT_DIRECTORY = 13;
 const DELAY_DESCRIPTOR_BYTES = 32;
 const PE64_THUNK_BYTES = 8;
+const PE64_IMPORT_BY_ORDINAL = 1n << 63n;
 const IMAGE_SCN_MEM_READ = 0x4000_0000;
 const IMAGE_SCN_MEM_WRITE = 0x8000_0000;
 
@@ -227,6 +228,7 @@ export const validateWindowsNativeDelayImports = (
     const section = locate(rva, PE64_THUNK_BYTES);
     if (
       section === undefined ||
+      (section.characteristics & IMAGE_SCN_MEM_READ) === 0 ||
       (writable && (section.characteristics & IMAGE_SCN_MEM_WRITE) === 0)
     )
       return undefined;
@@ -241,19 +243,23 @@ export const validateWindowsNativeDelayImports = (
       const address = thunkAt(iatRva + offset, name !== 0n);
       if (address === undefined) return false;
       if (name === 0n) return address === 0n;
-      if (address === 0n) return false;
+      if (address === 0n || !validImportName(name)) return false;
     }
   };
-  const readableDllName = (rva: number): boolean => {
-    const section = locate(rva, 1);
+  const readableName = (rva: number, prefixBytes = 0): boolean => {
+    const section = locate(rva, prefixBytes + 1);
     if (
       section === undefined ||
       (section.characteristics & IMAGE_SCN_MEM_READ) === 0
     )
       return false;
-    const start = section.offset + rva - section.virtual_address;
+    const start = section.offset + rva - section.virtual_address + prefixBytes;
     return bytes.subarray(start, section.offset + section.size).indexOf(0) > 0;
   };
+  const validImportName = (thunk: bigint): boolean =>
+    (thunk & PE64_IMPORT_BY_ORDINAL) !== 0n
+      ? (thunk & ~(PE64_IMPORT_BY_ORDINAL | 0xffffn)) === 0n
+      : thunk <= 0x7fff_ffffn && readableName(Number(thunk), 2);
   const writableModuleHandle = (rva: number): boolean => {
     // The loader may keep its initially zero handle in zero-filled image data.
     const section = locate(rva, PE64_THUNK_BYTES, "image");
@@ -285,7 +291,7 @@ export const validateWindowsNativeDelayImports = (
       return fail(
         "has a delay-import address table outside writable PE data or inconsistent with its name table; check the MinGW linker",
       );
-    if (!readableDllName(nameRva))
+    if (!readableName(nameRva))
       return fail("has an unreadable or unterminated delay-import DLL name");
     if (moduleHandleRva === 0 || !writableModuleHandle(moduleHandleRva))
       return fail("has a delay-import module handle outside writable PE data");
