@@ -795,7 +795,8 @@ one domain-owned default policy. See [.NET bundles](../dotnet-bundles.md),
 [Android sparse images](../guides/firmware/android-sparse-image.md),
 [Android vbmeta](../guides/firmware/android-vbmeta.md),
 [media asset headers](../media-asset-headers.md) and
-[Android DTBO partition images](../android-dtbo.md) for format semantics.
+[Android DTBO partition images](../android-dtbo.md) and
+[Kubernetes audit logs](../guides/artifacts/kubernetes-audit-logs.md) for format semantics.
 
 `artifact_limits.kubernetes_audit_log.line_bytes` sets the largest audit JSON
 record inspected from the log (default 4 MiB, range 1 byte to 16 MiB). The
