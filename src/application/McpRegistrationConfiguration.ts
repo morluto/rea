@@ -72,13 +72,15 @@ const registrationDocumentFailure = (
 /**
  * Merge REA's entry into one selected client document. `platform` is the host
  * the catalog resolved the client for; it decides the document's environment
- * name rules.
+ * name rules. `launcherEnvironment` is the environment the client will start
+ * in, which decides client-level MCP switches such as Mastra Code's.
  */
 export const prepareRegistration = async (
   path: string,
   client: McpRegistrationClient,
   launcher: ClientRegistrationCommand,
   platform: NodeJS.Platform,
+  launcherEnvironment: Readonly<NodeJS.ProcessEnv> = process.env,
 ) => {
   const snapshot = await readRegularFileTextSnapshot(path, {
     symlinks: "reject",
@@ -135,6 +137,8 @@ export const prepareRegistration = async (
       client.setupClient,
       parsed,
       desired.value,
+      undefined,
+      launcherEnvironment,
     );
     if (!policy.ok) return configurationLayerFailure(policy.error);
     if (policy.value !== undefined)

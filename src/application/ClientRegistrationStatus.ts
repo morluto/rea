@@ -294,6 +294,7 @@ export const readClientRegistrationInspections = async (
         parsed,
         undefined,
         options.resources,
+        options.environment ?? process.env,
       );
       if (!policy.ok) {
         if (
