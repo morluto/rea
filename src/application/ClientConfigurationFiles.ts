@@ -1349,6 +1349,11 @@ const copilotProjectServerLoads = (
   )
     return false;
   if (
+    (entry.enabled !== undefined && typeof entry.enabled !== "boolean") ||
+    (entry.disabled !== undefined && typeof entry.disabled !== "boolean")
+  )
+    return false;
+  if (
     entry.type === "http" ||
     entry.type === "sse" ||
     (entry.type === undefined && entry.url !== undefined)
