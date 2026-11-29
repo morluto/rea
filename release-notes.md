@@ -1715,6 +1715,7 @@
 * **json:** observe streamed cancellation and file recovery ([#13050](https://github.com/morluto/rea/issues/13050)) ([486eb81](https://github.com/morluto/rea/commit/486eb814056bdf2482254eb22052cba6b666ee70))
 * **json:** verify file diagnostics through each output format ([243b9a3](https://github.com/morluto/rea/commit/243b9a37f678d27169786cab2f74861958400261))
 * **json:** verify structured CLI file diagnostics ([#13051](https://github.com/morluto/rea/issues/13051)) ([243b9a3](https://github.com/morluto/rea/commit/243b9a37f678d27169786cab2f74861958400261))
+* **keyed-archive:** keep opaque DOCTYPE markup out of an internal subset ([#15136](https://github.com/morluto/rea/issues/15136)) ([446c5df](https://github.com/morluto/rea/commit/446c5dfcd544fe26744bbe35d9b50474929635e3))
 * **kuna:** exercise contradictory rows and coordinate shared cancellation ([#12802](https://github.com/morluto/rea/issues/12802)) ([766fb9e](https://github.com/morluto/rea/commit/766fb9e78e4b1f169f210239aef1c5fdbe535988))
 * **ledger:** share the packaged process manifest fixture ([#14526](https://github.com/morluto/rea/issues/14526)) ([cb477ff](https://github.com/morluto/rea/commit/cb477ff0e7d1eccdfecbdf1faceee3a46c09eb84))
 * **limits:** assert structured apktool and Go limit fields ([#14667](https://github.com/morluto/rea/issues/14667)) ([6f39bae](https://github.com/morluto/rea/commit/6f39bae043a5cc78902cfd58d6e5cd140bac9c28))
