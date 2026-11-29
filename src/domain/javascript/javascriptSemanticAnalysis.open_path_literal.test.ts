@@ -7,11 +7,11 @@ import {
 } from "./javascriptSemanticAnalysis.js";
 import { parseJavaScriptSource } from "./javascriptSourceParser.js";
 
-const acquisitions = (path: string) => {
+const acquisitions = (path: string, parameter = "p") => {
   const result = analyzeJavaScriptSemantics(`
     import { open, openSync } from "node:fs";
     import { open as openPromise } from "node:fs/promises";
-    async function use(p, bytes, values) {
+    async function use(${parameter}, bytes, values) {
       const sync = openSync(${path}, "r");
       open(${path}, "r", () => {});
       const promise = await openPromise(${path}, "r");
@@ -31,6 +31,7 @@ it.each([
   ["+42", 42],
   ["!false", true],
   ["void 0", undefined],
+  ["undefined", undefined],
   [String.raw`"a\0b"`, "a\0b"],
   ["`a\\0b`", "a\0b"],
 ] as const)(
@@ -61,6 +62,10 @@ it.each([
     { kind: "acquire", method: "open" },
     { kind: "release", method: "close" },
   ]);
+});
+
+it("keeps a path supplied by a parameter named undefined undecided", () => {
+  expect(acquisitions("undefined", "undefined")).toHaveLength(4);
 });
 
 it("keeps a stream's fd override separate from open's path validation", () => {

@@ -13,6 +13,7 @@ import { cliTest } from "../../support/cli/cliFixture.js";
 
 cliTest.for([
   ["false", 0],
+  ["undefined", 0],
   ['"input.txt"', 1],
 ] as const)(
   "checks fs path %s through CLI and named MCP without executing sources",

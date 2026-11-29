@@ -240,12 +240,13 @@ const rejectsFlagOrModeLiteral = (value: t.Node): boolean => {
  */
 const rejectsOpenPathLiteral = (
   node: t.CallExpression | t.OptionalCallExpression,
+  state: JavaScriptSemanticAnalysisState,
 ): boolean => {
   const path = node.arguments[0];
   if (path === undefined || t.isSpreadElement(path)) return false;
   const value = unwrapJavaScriptExpression(path).node;
   if (
-    t.isNullLiteral(value) ||
+    isNullishPlaceholder(value, state) ||
     t.isBooleanLiteral(value) ||
     t.isNumericLiteral(value) ||
     t.isBigIntLiteral(value)
@@ -995,7 +996,7 @@ const collectAcquisitions = (
       openFlagInFirstArgument(reference) &&
       reference.builtinAuthority !== "candidate"
     ) {
-      if (rejectsOpenPathLiteral(node)) return;
+      if (rejectsOpenPathLiteral(node, context.state)) return;
       const callbackForm =
         reference.specifier === "fs" && reference.method === "open";
       if (callbackForm && rejectsOpenCallbackLiteral(node)) return;
