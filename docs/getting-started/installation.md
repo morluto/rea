@@ -1073,16 +1073,20 @@ is Unavailable`, and REA reports a startup timeout. `rea doctor` reports a
 `hopper-python` check on macOS:
 
 - `config_drift`, failing: `PythonPath` names a missing path, or a file that is
-  not a Mach-O image for this host. A freshly launched Hopper 6.6.2 loaded no
-  Python from such values and did not fall back to another framework;
+  not a complete Mach-O image for this host: its header, load commands or the
+  slice for this host are missing or truncated. A freshly launched Hopper 6.6.2
+  loaded no Python from such values and did not fall back to another framework;
 - `unknown`, failing: `PythonPath` or the file it names cannot be read, the
-  launcher is not inside an application bundle, or no compatible framework
-  exists under `/Library/Frameworks/Python.framework`,
+  launcher is not inside an application bundle, the selected client's
+  registration leaves `HOME` or `DEVELOPER_DIR` unresolved, or no compatible
+  framework exists under `/Library/Frameworks/Python.framework`,
   `/usr/local/Frameworks/Python.framework` or the active developer directory's
-  `Library/Frameworks/Python3.framework`;
+  `Library/Frameworks/Python3.framework`. An x64 REA reads
+  `hw.optional.arm64` to tell an Intel Mac from Rosetta; when it cannot, an
+  image with only an arm64 slice is `unknown`;
 - `unknown`, not failing: `PythonPath` names a compatible image, or it is unset
-  and compatible candidates exist. Header facts do not establish that Hopper
-  loads Python: it refused a compatible library that is not Python.
+  and compatible candidates exist. Mach-O structure does not establish that
+  Hopper loads Python: it refused a compatible library that is not Python.
 
 Launcher aliases are resolved before the bundle is identified. Hopper's full
 search order is not observed, so the interpreter it will load stays `unknown`.

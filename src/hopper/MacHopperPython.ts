@@ -1,10 +1,12 @@
-import { readdir, realpath } from "node:fs/promises";
+import { readdir, realpath, type FileHandle } from "node:fs/promises";
 import { posix } from "node:path";
+import { readFatContainerHeader } from "../domain/apple/machoContainer.js";
 import {
-  readFatContainerTable,
-  readMachoHeaderPrefixFacts,
-} from "../domain/apple/machoContainer.js";
+  readMachoLoadCommandTableHeader,
+  validateMachoLoadCommandFraming,
+} from "../domain/apple/machoLoadCommands.js";
 import { cancelledBy, carriedReason } from "../domain/analysisErrorCore.js";
+import { err, ok, type Result } from "../domain/result.js";
 import {
   RegularFileCleanupFailure,
   regularFileCancellation,
@@ -14,7 +16,10 @@ import { readFileHandleRange } from "../filesystem/readFileHandleRange.js";
 import { NonRegularFileReadError } from "../filesystem/RegularFile.js";
 import { errorMessage } from "../kernel/errorMessage.js";
 import type { RetainedResourceScope } from "../ports/AnalysisProvider.js";
-import type { DoctorCheck } from "../ports/DoctorProviderInspection.js";
+import {
+  MAC_HOPPER_PYTHON_SETTINGS,
+  type DoctorCheck,
+} from "../ports/DoctorProviderInspection.js";
 import {
   execFileOutputFailure,
   type execFileOutput,
@@ -50,11 +55,14 @@ const ARM64 = 0x0100000c;
 const X86_64 = 0x01000007;
 /** Magic, count and the largest fat table that the shared parser admits. */
 const HEADER_BYTES = 8 + 128 * 32;
+/** A slice's header and first load commands; framing reads further windows. */
+const SLICE_PREFIX_BYTES = 4096;
 
 /**
- * What a candidate's header establishes. A compatible image is not proof that
- * Hopper loads Python from it: Hopper 6.6.2 accepted a Python executable and
- * refused a compatible library that is not Python.
+ * What a candidate's Mach-O structure establishes: a complete header and
+ * load-command framing for a slice this host loads. A compatible image is not
+ * proof that Hopper loads Python from it: Hopper 6.6.2 accepted a Python
+ * executable and refused a compatible library that is not Python.
  */
 type MacHopperImage =
   | { readonly state: "compatible" }
@@ -110,15 +118,14 @@ const isAbsent = (cause: unknown): boolean => {
 };
 
 /**
- * HOME selects the user's preferences and DEVELOPER_DIR the active developer
- * directory. Unrelated caller settings are not inherited, so a malformed one
- * cannot stop the probe.
+ * Only {@link MAC_HOPPER_PYTHON_SETTINGS} are inherited. Unrelated caller
+ * settings are not, so a malformed one cannot stop the probe.
  */
 const commandEnvironment = (
   environment: Readonly<NodeJS.ProcessEnv>,
 ): NodeJS.ProcessEnv => {
   const selected: NodeJS.ProcessEnv = { PATH: "/usr/bin:/bin:/usr/sbin:/sbin" };
-  for (const name of ["HOME", "DEVELOPER_DIR"] as const) {
+  for (const name of MAC_HOPPER_PYTHON_SETTINGS) {
     const value = environment[name];
     if (value !== undefined && value !== "" && !value.includes("\0"))
       selected[name] = value;
@@ -126,35 +133,178 @@ const commandEnvironment = (
   return selected;
 };
 
-/**
- * An x64 REA may run under Rosetta beside a native Hopper, so it accepts either
- * architecture. An arm64 REA establishes an arm64 host.
- */
-const acceptedCpuTypes = (
-  architecture: NodeJS.Architecture,
-): readonly number[] => (architecture === "arm64" ? [ARM64] : [ARM64, X86_64]);
+/** The slices a Hopper on this host loads, as far as the probe established. */
+interface HostCpus {
+  readonly label: string;
+  readonly loadable: readonly number[];
+  /** Slices that may or may not load, because the hardware is unknown. */
+  readonly undetermined: readonly number[];
+}
 
-const classifyImage = (
-  header: Uint8Array,
+const INTEL: HostCpus = {
+  label: "Intel x86_64",
+  loadable: [X86_64],
+  undetermined: [],
+};
+
+/**
+ * An arm64 REA establishes an arm64 host. An x64 REA runs either on an Intel
+ * Mac or under Rosetta beside a native or translated Hopper, and only the
+ * hardware tells them apart: Apple silicon reports `hw.optional.arm64` as 1,
+ * also to a translated process.
+ */
+const readHostCpus = async (
   architecture: NodeJS.Architecture,
-): MacHopperImage => {
-  const fat = readFatContainerTable(header);
-  const thin = readMachoHeaderPrefixFacts(header).identity;
-  const cpuTypes =
-    fat.state === "parsed"
-      ? fat.slices.map(({ cpuType }) => cpuType)
-      : thin === null
-        ? []
-        : [thin.cpuType];
-  if (cpuTypes.length === 0)
-    return { state: "incompatible", reason: "not a Mach-O image" };
-  const accepted = acceptedCpuTypes(architecture);
-  return cpuTypes.some((cpuType) => accepted.includes(cpuType))
-    ? { state: "compatible" }
-    : {
-        state: "incompatible",
-        reason: `no Mach-O slice for this host (${architecture})`,
+  run: MacHopperPythonHost["run"],
+): Promise<HostCpus> => {
+  if (architecture === "arm64")
+    return { label: "arm64", loadable: [ARM64], undetermined: [] };
+  try {
+    const value = (
+      await run("/usr/sbin/sysctl", ["-n", "hw.optional.arm64"])
+    ).stdout.trim();
+    if (value === "1")
+      return {
+        label: "Apple silicon under Rosetta",
+        loadable: [ARM64, X86_64],
+        undetermined: [],
       };
+    if (value === "0") return INTEL;
+  } catch (cause: unknown) {
+    const failure = execFileOutputFailure(cause);
+    if (failure === undefined) throw cause;
+    // Intel Macs do not define the key.
+    if (/unknown oid/u.test(failure.stderr)) return INTEL;
+  }
+  return {
+    label: `${architecture}, hardware not established`,
+    loadable: [X86_64],
+    undetermined: [ARM64],
+  };
+};
+
+/** A thin image's CPU type once its header, command table and framing hold. */
+const readThinImage = async (
+  handle: FileHandle,
+  offset: number,
+  size: number,
+  prefix?: Uint8Array,
+): Promise<Result<number | null, string>> => {
+  const bytes =
+    prefix ??
+    (await readFileHandleRange(
+      handle,
+      offset,
+      Math.min(SLICE_PREFIX_BYTES, size),
+    ));
+  const table = readMachoLoadCommandTableHeader(bytes, size);
+  if (!table.ok) return table;
+  if (table.value === null) return ok(null);
+  const framed = await validateMachoLoadCommandFraming(table.value, {
+    prefix: bytes,
+    fileSize: size,
+    readWindow: (at, length) =>
+      readFileHandleRange(handle, offset + at, length),
+  });
+  return framed.ok ? ok(table.value.identity.cpuType) : framed;
+};
+
+type SliceFact =
+  | { readonly state: "complete"; readonly cpuType: number }
+  | { readonly state: "unusable"; readonly reason: string };
+
+/** Each declared slice this host could load, checked as a complete image. */
+const readSlices = async (
+  handle: FileHandle,
+  fileSize: number,
+  host: HostCpus,
+): Promise<
+  | { readonly kind: "slices"; readonly slices: readonly SliceFact[] }
+  | { readonly kind: "settled"; readonly image: MacHopperImage }
+> => {
+  const prefix = await readFileHandleRange(
+    handle,
+    0,
+    Math.min(HEADER_BYTES, fileSize),
+  );
+  const fat = readFatContainerHeader(prefix, fileSize);
+  if (fat.state === "malformed" || fat.state === "truncated")
+    return {
+      kind: "settled",
+      image: { state: "incompatible", reason: fat.reason },
+    };
+  if (fat.state === "needs-data")
+    return {
+      kind: "settled",
+      image: { state: "unknown", reason: "the FAT table was not fully read" },
+    };
+  if (fat.state === "not-fat") {
+    const thin = await readThinImage(handle, 0, fileSize, prefix);
+    if (!thin.ok)
+      return {
+        kind: "settled",
+        image: { state: "incompatible", reason: thin.error },
+      };
+    return thin.value === null
+      ? {
+          kind: "settled",
+          image: { state: "incompatible", reason: "not a Mach-O image" },
+        }
+      : {
+          kind: "slices",
+          slices: [{ state: "complete", cpuType: thin.value }],
+        };
+  }
+  const relevant = [...host.loadable, ...host.undetermined];
+  const slices: SliceFact[] = [];
+  for (const [index, slice] of fat.slices.entries()) {
+    if (!relevant.includes(slice.cpuType)) continue;
+    const issue = fat.rangeIssues[index] ?? null;
+    if (issue !== null) {
+      slices.push({ state: "unusable", reason: issue.detail });
+      continue;
+    }
+    const thin = await readThinImage(handle, slice.offset, slice.size);
+    slices.push(
+      !thin.ok
+        ? { state: "unusable", reason: `slice ${index}: ${thin.error}` }
+        : thin.value !== slice.cpuType
+          ? {
+              state: "unusable",
+              reason: `slice ${index} does not hold the image its FAT entry declares`,
+            }
+          : { state: "complete", cpuType: thin.value },
+    );
+  }
+  return { kind: "slices", slices };
+};
+
+const classifyImage = async (
+  handle: FileHandle,
+  fileSize: number,
+  host: HostCpus,
+): Promise<MacHopperImage> => {
+  const read = await readSlices(handle, fileSize, host);
+  if (read.kind === "settled") return read.image;
+  const { slices } = read;
+  const complete = slices.flatMap((slice) =>
+    slice.state === "complete" ? [slice.cpuType] : [],
+  );
+  if (complete.some((cpuType) => host.loadable.includes(cpuType)))
+    return { state: "compatible" };
+  if (complete.some((cpuType) => host.undetermined.includes(cpuType)))
+    return {
+      state: "unknown",
+      reason: `only an arm64 slice, and whether this host (${host.label}) loads it is unknown`,
+    };
+  const unusable = slices.find((slice) => slice.state === "unusable");
+  return {
+    state: "incompatible",
+    reason:
+      unusable?.state === "unusable"
+        ? unusable.reason
+        : `no Mach-O slice for this host (${host.label})`,
+  };
 };
 
 /** Compose the read-only host that doctor uses on macOS. */
@@ -166,8 +316,11 @@ export const createMacHopperPythonHost = (options: {
   readonly signal?: AbortSignal;
 }): MacHopperPythonHost => {
   const env = commandEnvironment(options.environment);
+  const run: MacHopperPythonHost["run"] = (command, arguments_) =>
+    options.run(command, arguments_, { env });
+  let hostCpus: Promise<HostCpus> | undefined;
   return {
-    run: (command, arguments_) => options.run(command, arguments_, { env }),
+    run,
     resolvePath: async (path) => {
       try {
         return { state: "resolved", path: await realpath(path) };
@@ -180,6 +333,11 @@ export const createMacHopperPythonHost = (options: {
     // read rejected is retried and reported by that close.
     image: (path) =>
       options.resourceScope.run(async () => {
+        // Outside the read's catch, so a cancelled command is not an image.
+        const host = await (hostCpus ??= readHostCpus(
+          options.architecture,
+          run,
+        ));
         try {
           return await withOwnedRegularFile(
             path,
@@ -190,11 +348,7 @@ export const createMacHopperPythonHost = (options: {
               retainFailedClose: (owner) =>
                 options.resourceScope.retain(owner, path),
             },
-            async ({ handle }) =>
-              classifyImage(
-                await readFileHandleRange(handle, 0, HEADER_BYTES),
-                options.architecture,
-              ),
+            ({ handle, initial }) => classifyImage(handle, initial.size, host),
           );
         } catch (cause: unknown) {
           // Doctor recognizes only its own cancellation, so a file read's
@@ -437,7 +591,7 @@ const projectCheck = (
         : JSON.stringify(pythonPath.path);
     switch (image.state) {
       case "compatible":
-        // Header facts cannot establish that Hopper loads Python from the file.
+        // Mach-O structure cannot establish that Hopper loads Python from the file.
         return check({
           ok: true,
           classification: "unknown",

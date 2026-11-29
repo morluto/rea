@@ -1315,6 +1315,52 @@ describe("doctor macOS Hopper Python readiness", () => {
     );
   });
 
+  it.each(["HOME", "DEVELOPER_DIR"])(
+    "keeps the macOS Python check unknown when the client leaves %s unresolved",
+    async (setting) => {
+      let calls = 0;
+      const provider = host({
+        configuredHopperPath: hopper,
+        macHopperPythonCheck: () => {
+          calls++;
+          return Promise.resolve({
+            name: "hopper-python",
+            ok: true,
+            classification: "unknown",
+          });
+        },
+      });
+      const result = await runDoctor(
+        undefined,
+        {
+          ...provider,
+          async forProviderDiagnostics() {
+            return {
+              host: provider,
+              configuration: {
+                environment: { HOPPER_LAUNCHER_PATH: hopper },
+                unresolved: new Set([setting]),
+              },
+            };
+          },
+        },
+        { providers: ["hopper"] },
+      );
+
+      // The probe would fall back to another HOME or developer directory.
+      expect(calls).toBe(0);
+      expect(result.healthy).toBe(false);
+      expect(result.scope_checks).toContainEqual(
+        expect.objectContaining({
+          name: "hopper-python",
+          ok: false,
+          classification: "unknown",
+          detail: expect.stringContaining(setting),
+        }),
+      );
+    },
+  );
+
   it.each<{ readonly case: string; readonly overrides: Partial<DoctorHost> }>([
     { case: "on Linux", overrides: { platform: "linux" } },
     {

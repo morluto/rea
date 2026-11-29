@@ -318,7 +318,8 @@ const thin = (cpuType: number, fileType: number): Buffer => {
   header.writeUInt32LE(fileType, 12);
   return header;
 };
-const fat = (...cpuTypes: readonly number[]): Buffer => {
+/** A FAT table alone, whose declared slices lie past the end of the file. */
+const fatTable = (...cpuTypes: readonly number[]): Buffer => {
   const header = Buffer.alloc(8 + cpuTypes.length * 20);
   header.writeUInt32BE(0xcafebabe, 0);
   header.writeUInt32BE(cpuTypes.length, 4);
@@ -331,6 +332,45 @@ const fat = (...cpuTypes: readonly number[]): Buffer => {
   });
   return header;
 };
+/** A complete universal image: the table and a thin image at each slice. */
+const fat = (...cpuTypes: readonly number[]): Buffer => {
+  const image = Buffer.alloc(0x4000 * cpuTypes.length + 0x1000);
+  fatTable(...cpuTypes).copy(image);
+  cpuTypes.forEach((cpuType, index) =>
+    thin(cpuType, 6).copy(image, 0x4000 * (index + 1)),
+  );
+  return image;
+};
+/** A thin header that declares load commands the file does not contain. */
+const thinWithMissingCommands = (cpuType: number): Buffer => {
+  const header = thin(cpuType, 6);
+  header.writeUInt32LE(1, 16);
+  header.writeUInt32LE(0x48, 20);
+  return header;
+};
+/** `sysctl -n hw.optional.arm64` as Apple silicon, Intel or a failed read. */
+const hardware = (
+  answer: "apple-silicon" | "intel" | "unreadable",
+): typeof execFileOutput =>
+  ((command: string) => {
+    if (command !== "/usr/sbin/sysctl")
+      return Promise.reject(new Error("not run"));
+    if (answer === "apple-silicon")
+      return Promise.resolve({
+        stdout: "1\n",
+        stderr: "",
+        stdoutBytes: 2,
+        stderrBytes: 0,
+      });
+    return Promise.reject(
+      commandFailure(
+        answer === "intel"
+          ? "sysctl: unknown oid 'hw.optional.arm64'"
+          : "sysctl: Operation not permitted",
+        1,
+      ),
+    );
+  }) as typeof execFileOutput;
 const systemHost = (
   architecture: NodeJS.Architecture = "arm64",
   environment: NodeJS.ProcessEnv = {},
@@ -355,15 +395,56 @@ describe("macOS Hopper Python host", () => {
     ["a fat file without this host", "arm64", fat(X86_64), "incompatible"],
     ["text", "arm64", Buffer.from("not a library\n"), "incompatible"],
     ["an empty file", "arm64", Buffer.alloc(0), "incompatible"],
-    // x64 REA can run under Rosetta beside a native Hopper.
-    ["an arm64 library", "x64", thin(ARM64, 6), "compatible"],
-    ["an x86_64 library", "x64", thin(X86_64, 6), "compatible"],
+    // Complete structure, not a CPU type alone, establishes an image.
+    [
+      "a FAT table without its slices",
+      "arm64",
+      fatTable(ARM64),
+      "incompatible",
+    ],
+    [
+      "a truncated thin header",
+      "arm64",
+      thin(ARM64, 6).subarray(0, 12),
+      "incompatible",
+    ],
+    [
+      "missing load commands",
+      "arm64",
+      thinWithMissingCommands(ARM64),
+      "incompatible",
+    ],
   ])("classifies %s on %s", async (_case, architecture, bytes, state) => {
     const path = join(await createTestTempDirectory("rea-hopper-py-"), "image");
     await writeFile(path, bytes);
 
     expect((await systemHost(architecture).image(path)).state).toBe(state);
   });
+
+  it.each<readonly [Parameters<typeof hardware>[0], string, Buffer, string]>([
+    // x64 REA under Rosetta may sit beside a native or translated Hopper.
+    ["apple-silicon", "an arm64 library", thin(ARM64, 6), "compatible"],
+    ["apple-silicon", "an x86_64 library", thin(X86_64, 6), "compatible"],
+    // An Intel Hopper cannot load arm64 code.
+    ["intel", "an arm64 library", thin(ARM64, 6), "incompatible"],
+    ["intel", "an x86_64 library", thin(X86_64, 6), "compatible"],
+    ["intel", "a universal library", fat(ARM64, X86_64), "compatible"],
+    ["unreadable", "an arm64 library", thin(ARM64, 6), "unknown"],
+    ["unreadable", "an x86_64 library", thin(X86_64, 6), "compatible"],
+  ])(
+    "classifies on x64 with %s hardware %s",
+    async (answer, _case, bytes, state) => {
+      const path = join(
+        await createTestTempDirectory("rea-hopper-py-"),
+        "image",
+      );
+      await writeFile(path, bytes);
+
+      expect(
+        (await systemHost("x64", {}, hardware(answer)).image(path)).state,
+      ).toBe(state);
+    },
+  );
 
   it("distinguishes directories and absent paths", async () => {
     const root = await createTestTempDirectory("rea-hopper-py-");
