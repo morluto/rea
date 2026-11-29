@@ -601,7 +601,10 @@ registration. Codex's server and per-tool approval policies are user choices.
 Setup patches REA's connection fields in the selected file and retains other
 server settings, including `default_tools_approval_mode`, nested
 `[mcp_servers.rea.tools.<name>]` tables, tool allow/deny lists, and unrecognized
-client settings. Doctor accepts Codex's per-tool policy tables. Known malformed
+client settings. Doctor also checks the working directory type, the bootstrap flags `required` and
+`supports_parallel_tool_calls` and the `env_vars` list. Each list item can be a
+variable name or a table with `name` and optional `source` (`local` or
+`remote`). Setup retains these references without expanding them. Known malformed
 policy values block setup before it writes the configuration or a backup, and
 the diagnostic identifies the setting to repair. See the
 [Codex configuration reference](https://developers.openai.com/codex/config-reference/)
@@ -614,13 +617,13 @@ REA was invoked through another symlink. Setup also retains that spelling when
 another field, such as an invalid timeout, needs repair. Unresolved identity
 does not prove equivalence.
 
-| Settings                                    | Setup ownership                                                                         |
-| ------------------------------------------- | --------------------------------------------------------------------------------------- |
-| Launcher, transport and activation          | Refreshes the REA stdio connection and enables it.                                      |
-| Explicit server environment                 | Preserves configured overrides and merges selected provider settings.                   |
-| Codex timeouts                              | Retains positive values; repairs missing or invalid values to recommended REA defaults. |
-| Codex approval policies and tool selections | Retains caller choices; refuses known malformed values.                                 |
-| Unrelated or future server settings         | Retains their parsed values.                                                            |
+| Settings                                    | Setup ownership                                                                   |
+| ------------------------------------------- | --------------------------------------------------------------------------------- |
+| Launcher, transport and activation          | Refreshes the REA stdio connection and enables it.                                |
+| Explicit server environment                 | Preserves configured overrides and merges selected provider settings.             |
+| Codex timeouts                              | Keeps positive deadlines, defaults missing ones and flags malformed milliseconds. |
+| Codex approval policies and tool selections | Retains caller choices; refuses known malformed values.                           |
+| Unrelated or future server settings         | Retains their parsed values.                                                      |
 
 Dry-run applies the same policy validation and writes no files. A successful
 refresh keeps an exact recovery snapshot of the original configuration;
@@ -631,8 +634,10 @@ configuration alignment; it does not prove that a particular client or fork
 successfully exposes every REA tool.
 
 Codex treats an unset or empty `CODEX_HOME` as `~/.codex`. Its MCP server
-registration supports `startup_timeout_sec` for connection initialization and
-`tool_timeout_sec` for each tool call. New REA registrations use a 30-second
+registration accepts `startup_timeout_sec` or the integer `startup_timeout_ms`
+for connection initialization and `tool_timeout_sec` for each tool call.
+When both startup settings exist, Codex uses seconds. Setup preserves a
+positive milliseconds-only timeout in its original unit. New REA registrations use a 30-second
 startup timeout and a tool timeout derived from the known provider
 allowance plus 120 seconds of operation headroom. This yields 450 seconds for
 the default Ghidra allowance; an explicit Ghidra startup timeout of 2700
@@ -663,13 +668,51 @@ workload needs more time. Devin honors `XDG_CONFIG_HOME` for its
 `devin/mcp_config.json` on non-Windows systems.
 
 REA setup configures only Devin's user file. Devin also reads
-`.devin/mcp_config.json` and `.devin/mcp_config.local.json` from the current
-working directory up to the project root (the nearest `.git` or `.jj`). A nested directory
-outranks its ancestors, the local file wins within the same directory, and the
-highest `rea` entry replaces lower ones. Doctor evaluates
-these files in that order and names the file that wins. Use
-`rea uninstall --project DIR` to remove an owned entry from a project's
-`.devin` files.
+`.devin/mcp_config.json` and `.devin/mcp_config.local.json` from the working
+directory up to the project root (the nearest `.git` or `.jj`). A nested
+directory outranks its ancestors, and the local file wins within the same
+directory. The highest `rea` entry replaces lower ones. Doctor reports the
+file that supplies the entry. Use `rea uninstall --project DIR` to remove an
+owned entry from a project's `.devin` files.
+
+### ChatGPT Work on macOS
+
+If Work shows tools outside the families you selected, check the REA entry in
+the trusted project's `.codex/config.toml`. On macOS build 30866, Work started
+REA without the literal `REA_MCP_TOOL_FAMILIES` value from
+`[mcp_servers.rea.env]`, so REA advertised its default catalog. The Codex CLI
+bundled with that app delivered the same setting correctly.
+
+For a non-sensitive family selector, replace the existing REA entry's
+`command` and `args` with the launcher below. Substitute the absolute Node and
+REA paths from your registration, then open a fresh Work window in that project.
+
+```toml
+[mcp_servers.rea]
+command = "/usr/bin/env"
+args = [
+  "REA_MCP_TOOL_FAMILIES=electron,javascript-runtime",
+  "/absolute/path/to/node",
+  "/absolute/path/to/rea.mjs",
+  "mcp",
+]
+```
+
+REA treats this wrapper as manually managed. Doctor reports foreign launcher
+ownership and setup leaves the entry alone. Command arguments are visible to
+local process inspection, so keep credentials out of the launcher.
+
+If the server is missing altogether, check its `env_vars` list. On the same
+build, a server with `env_vars = [{ name = "LANG", source = "local" }]` did
+not finish initialization. Using `env_vars = ["LANG"]` for that local variable
+allowed it to start. The bundled CLI accepted both spellings.
+[Literal environment report](https://github.com/openai/codex/issues/64622) ·
+[Structured environment report](https://github.com/openai/codex/issues/64625)
+
+Work returned a final answer in all three paired checks, including the runs
+with a missing server. If you're reporting an “Error in message stream,”
+include the desktop build and which configuration produced the error in a fresh
+window. [Desktop test results](https://github.com/morluto/rea/issues/15077#issuecomment-7259889703)
 
 ### Codex with Moonshot or Kimi models
 
