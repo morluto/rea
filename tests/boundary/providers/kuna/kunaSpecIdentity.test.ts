@@ -553,7 +553,8 @@ it("charges spec scan time against the child deadline", async () => {
   const run = vi
     .spyOn(OwnedCommand, "runOwnedCommand")
     .mockImplementation(async (command, limits, options) => {
-      if (command.arguments[0] === "strings") granted.push(limits.timeoutMs);
+      if (command.arguments[0] === "strings" && limits.timeoutMs !== null)
+        granted.push(limits.timeoutMs);
       return originalRun(command, limits, options);
     });
   try {
@@ -947,6 +948,43 @@ it("retains a specification directory whose close failed", async () => {
   expect(classified.cleanupIncomplete).toBe(true);
   await retained[0]?.release();
   expect(classified.cleanupIncomplete).toBe(false);
+});
+
+it("keeps a launch's spec-directory close failure on the command scope", async () => {
+  const root = await createTestTempDirectory("rea-kuna-spec-launch-dir-");
+  const specs = join(root, "specs");
+  await mkdir(specs);
+  await writeFile(join(specs, "x.sla"), "spec");
+  const { open, kuna } = await session(
+    "rea-kuna-spec-launch-dir-session-",
+    {},
+    { KUNA_SPECS: specs },
+  );
+  const client = open();
+  expect((await client.execute("health", {})).ok).toBe(true);
+  const callsBefore = (await fakeKunaCalls(kuna)).length;
+  const close = vi
+    .spyOn(OwnedDirectoryHandle.prototype, "close")
+    .mockImplementationOnce(async function (this: OwnedDirectoryHandle) {
+      close.mockRestore();
+      await this.close();
+      throw new Error("spec directory close failed");
+    });
+  let failure: { readonly cleanupIncomplete: boolean } | undefined;
+  try {
+    const refused = await client.execute("list_strings", {});
+    expect(refused.ok).toBe(false);
+    if (refused.ok) throw new Error("launch hid the directory close");
+    failure = refused.error;
+    expect(refused.error.cleanupIncomplete).toBe(true);
+    expect(refused.error.cleanupResources).toContain(specs);
+    expect((await fakeKunaCalls(kuna)).length).toBe(callsBefore);
+  } finally {
+    close.mockRestore();
+  }
+  // The command scope retries the retained handle when the client closes.
+  expect((await client.close()).ok).toBe(true);
+  expect(failure?.cleanupIncomplete).toBe(false);
 });
 
 it("binds a specification file close to the lease the hook returned", async () => {

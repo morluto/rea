@@ -290,6 +290,11 @@ const preSpawnCheckFailure = (
       error: kunaFileCleanupError(cause, request.operation),
       fileCleanupFailure: cause,
     };
+  // A directory whose close failed carries its retained lease; keep it.
+  if (cause instanceof ArtifactReaderFailure) {
+    const retained = kunaRetainedResourceCleanupError(cause, request.operation);
+    if (retained !== undefined) return { kind: "failed", error: retained };
+  }
   const cancellation = regularFileCancellation(cause);
   return {
     kind: "failed",

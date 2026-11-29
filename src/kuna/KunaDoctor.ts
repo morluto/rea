@@ -12,6 +12,7 @@ import {
 } from "./KunaAdmission.js";
 import type { RetainedResourceScope } from "../ports/AnalysisProvider.js";
 import type { JsonValue } from "../domain/jsonValue.js";
+import { AnalysisTimeoutError } from "../domain/analysisErrorCore.js";
 import { ProviderAdapterError } from "../domain/providerAdapterError.js";
 import { classifyProviderFailure } from "../providers/classifyProviderFailure.js";
 import type {
@@ -238,6 +239,25 @@ const probeCleanupFailure = (
   kunaResources: KunaResourceScope,
   kunaInstallationDialect: (typeof import("./KunaCommand.js"))["kunaInstallationDialect"],
 ): DoctorProviderCheck => {
+  // A selected spec tree that cannot be read within kuna.function_timeout_ms
+  // is a failed Kuna check, not a failed doctor run.
+  if (cause instanceof AnalysisTimeoutError) {
+    const check = {
+      name: "version",
+      ok: false,
+      code: "provider_timeout",
+      detail: cause.userMessage ?? cause.message,
+      remediation: cause.remediationAction ?? null,
+      classification: "runtime_failure",
+    } as const;
+    return cause.cleanupIncomplete
+      ? cleanupIncompleteCheck(
+          { ...check, code: "cleanup_incomplete" },
+          cause.diagnostics,
+          cause.cleanupResources,
+        )
+      : { ...check, details: { timeout_ms: cause.timeoutMs } };
+  }
   let recognised = true;
   const failure = classifyProviderFailure(
     cause,
