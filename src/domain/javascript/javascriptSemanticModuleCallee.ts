@@ -7,7 +7,10 @@ import { UNKNOWN_REQUIRE_LOADER_REASON } from "./javascriptSemanticProvenance.js
 /** A call whose callee is a static member chain rooted in one module import. */
 export interface JavaScriptModuleCallee {
   readonly specifier: string;
-  readonly path: readonly string[];
+  /** Member names from the module; null for a computed one. */
+  readonly path: readonly (string | null)[];
+  /** Further members of the module the called binding may hold. */
+  readonly other_paths?: readonly (readonly (string | null)[])[];
   /** CommonJS `require` whose loader is not established from source alone. */
   readonly loader_authority?: "candidate";
   /** The module reached the binding through a helper whose effect is unchecked. */
@@ -19,8 +22,9 @@ export interface JavaScriptModuleCallee {
 }
 
 /** A default import of a CommonJS host module names the module itself. */
-const withoutDefault = (path: readonly string[]): readonly string[] =>
-  path[0] === "default" ? path.slice(1) : path;
+const withoutDefault = <Key extends string | null>(
+  path: readonly Key[],
+): readonly Key[] => (path[0] === "default" ? path.slice(1) : path);
 
 /**
  * An origin's member path. A `default` from an import names the module; one
@@ -57,6 +61,12 @@ const childSlot = (
 };
 
 /**
+ * Above this many origins a binding's writes are not copied per path, which
+ * would cost origins times writes on crafted input; each origin is marked once.
+ */
+const TRACKED_ORIGINS = 8;
+
+/**
  * Whether the source writes a member or an object containing it, through the
  * same binding or another binding of the module. Write order and execution are
  * not established, so a write anywhere leaves the member possibly replaced.
@@ -72,24 +82,37 @@ const writtenMembers = (
     for (const key of path) slot = childSlot(slot.members, key);
     slot.written = true;
   };
+  /** Bindings whose origins are already marked whole. */
+  const widened = new Set<string>();
   for (const operation of ir.objectOperations) {
     const { kind, objectBindingId, requireOrigin, propertyPath } = operation;
     if (kind !== "write") continue;
     // A computed key may name any member below the static keys before it.
     const path = propertyPath ?? operation.knownPathPrefix ?? [];
     if (objectBindingId !== null) record(objectBindingId, path);
-    for (const origin of requireOrigin !== undefined
-      ? [requireOrigin]
-      : objectBindingId === null
-        ? []
-        : (bindings.get(objectBindingId)?.provenance.origins ?? []))
-      record(origin.specifier, [...originPath(origin), ...path]);
+    const origins =
+      requireOrigin !== undefined
+        ? [requireOrigin]
+        : objectBindingId === null
+          ? []
+          : (bindings.get(objectBindingId)?.provenance.origins ?? []);
+    if (origins.length <= TRACKED_ORIGINS)
+      for (const origin of origins)
+        record(origin.specifier, [...originPath(origin), ...path]);
+    else if (objectBindingId !== null && !widened.has(objectBindingId)) {
+      widened.add(objectBindingId);
+      for (const origin of origins)
+        record(origin.specifier, originPath(origin));
+    }
+    // The helper's result may be the module itself, so its writes reach it.
+    if (operation.wrappedSpecifier !== undefined)
+      record(operation.wrappedSpecifier, withoutDefault(path));
   }
   /** Walks the path once, so long member chains stay linear. */
-  return (root: string, path: readonly string[]): boolean => {
+  return (root: string, path: readonly (string | null)[]): boolean => {
     let slot = roots.get(root);
     for (const key of path) {
-      if (slot === undefined || slot.written) break;
+      if (slot === undefined || slot.written || key === null) break;
       slot = slot.members.get(key);
     }
     return slot?.written === true;
@@ -123,19 +146,24 @@ export const semanticModuleCallees = (
         path: withoutDefault(path),
         loader_authority: "candidate",
         wrapper: "unverified",
-        ...(bindingId !== null && written(bindingId, path) ? POSSIBLE : {}),
+        ...((bindingId !== null && written(bindingId, path)) ||
+        written(wrappedSpecifier, withoutDefault(path))
+          ? POSSIBLE
+          : {}),
       });
       continue;
     }
     let origin = requireOrigin;
     let uncertain = false;
+    let others: readonly JavaScriptModuleOrigin[] = [];
     if (bindingId !== null) {
       const binding = bindings.get(bindingId);
       if (binding === undefined) continue;
       const { provenance, definitions } = binding;
       const { origins } = provenance;
-      origin =
-        origins.find(({ specifier }) => specifier === preferred) ?? origins[0];
+      [origin = origins[0], ...others] = origins.filter(
+        ({ specifier }) => specifier === preferred,
+      );
       // Other ambiguity reasons concern the value itself, not only its loader.
       uncertain =
         origins.length > 1 ||
@@ -156,6 +184,11 @@ export const semanticModuleCallees = (
         ? POSSIBLE
         : {}),
       ...(uncertain ? { identity: "possible" as const } : {}),
+      ...(others.length === 0
+        ? {}
+        : {
+            other_paths: others.map((other) => [...originPath(other), ...path]),
+          }),
     });
   }
   return callees;

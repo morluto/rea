@@ -799,6 +799,19 @@ function* createReturnSiteNodes(
 /** Only the VS Code extension host API is published as a callee fact. */
 const CALLEE_FACT_MODULE = "vscode";
 
+/** A chain naming a VS Code command registration, direct or via `call`. */
+const namesRegistration = (path: readonly (string | null)[] = []): boolean => {
+  const named = ["call", "apply", "bind"].includes(path.at(-1) ?? "")
+    ? path.slice(0, -1)
+    : path;
+  return (
+    named.at(-2) === "commands" &&
+    ["registerCommand", "registerTextEditorCommand"].includes(
+      named.at(-1) ?? "",
+    )
+  );
+};
+
 function* createCallSiteNodes(
   file: JavaScriptArtifactFile,
   ir: JavaScriptSemanticIr,
@@ -821,10 +834,24 @@ function* createCallSiteNodes(
       functionNodeId: owner,
     };
     const callee = moduleCallees.get(call.callSiteId);
-    let calleeProperties: { module_callee?: JsonValue } =
-      callee?.specifier === CALLEE_FACT_MODULE
-        ? { module_callee: { ...callee, path: [...callee.path] } }
-        : {};
+    let calleeProperties: {
+      module_callee?: JsonValue;
+      unattributed_registration?: true;
+    } = {};
+    if (callee === undefined && namesRegistration(call.calleeAccess?.path))
+      calleeProperties = { unattributed_registration: true };
+    if (callee?.specifier === CALLEE_FACT_MODULE) {
+      const { path, other_paths: others, ...facts } = callee;
+      calleeProperties = {
+        module_callee: {
+          ...facts,
+          path: [...path],
+          ...(others === undefined
+            ? {}
+            : { other_paths: others.map((other) => [...other]) }),
+        },
+      };
+    }
     // Include the complete node and worker JSON envelope before retaining any
     // arguments. Each entry is charged by its encoded size and comma, so even
     // worst-case escaping cannot overflow the worker's single-record ceiling.
@@ -873,7 +900,8 @@ function* createCallSiteNodes(
     }
     const node = retainNode(state, file, {
       ...nodeInput,
-      ...(argumentsValue.length === 0 && !("module_callee" in calleeProperties)
+      ...(argumentsValue.length === 0 &&
+      Object.keys(calleeProperties).length === 0
         ? {}
         : {
             properties: {

@@ -2226,3 +2226,49 @@ it.each([
     { kind: "language_model_tool", id: null, label: null },
   ]);
 });
+
+it("records alternate menu commands and platform keys", async () => {
+  const bytes = await vsixPackageFixture({
+    packageJson: JSON.stringify({
+      name: "hello",
+      publisher: "demo",
+      version: "1.2.3",
+      contributes: {
+        menus: {
+          "editor/title": [{ command: "demo.run", alt: "demo.other" }],
+        },
+        keybindings: [
+          { command: "demo.run", key: "ctrl+k", mac: "cmd+k", win: "alt+k" },
+        ],
+      },
+    }),
+  });
+  const report = vsixPackageSchema.parse(
+    await parseVsixPackage(bytes, artifactOf(bytes), defaults),
+  );
+  expect(report.contributes.menus).toEqual([
+    { menu: "editor/title", commands: ["demo.run", "demo.other"] },
+  ]);
+  expect(report.contributes.keybindings).toEqual([
+    { command: "demo.run", key: "ctrl+k", mac: "cmd+k", win: "alt+k" },
+  ]);
+});
+
+it.each([
+  { menus: { "editor/title": [{ command: "demo.run", alt: 7 }] } },
+  { keybindings: [{ command: "demo.run", key: "ctrl+k", mac: 7 }] },
+])("keeps unreadable alternates unknown: %j", async (contributes) => {
+  const bytes = await vsixPackageFixture({
+    packageJson: JSON.stringify({
+      name: "hello",
+      publisher: "demo",
+      version: "1.2.3",
+      contributes,
+    }),
+  });
+  const report = vsixPackageSchema.parse(
+    await parseVsixPackage(bytes, artifactOf(bytes), defaults),
+  );
+  const field = "menus" in contributes ? "menus" : "keybindings";
+  expect(report.contributes[field]).toBeNull();
+});
