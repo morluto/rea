@@ -1,4 +1,11 @@
-import { chmod, mkdir, rmdir, unlink, writeFile } from "node:fs/promises";
+import {
+  chmod,
+  mkdir,
+  rmdir,
+  symlink,
+  unlink,
+  writeFile,
+} from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { expect, it, vi } from "vitest";
 
@@ -88,6 +95,24 @@ it("treats a project rea server as the registration over the user server", async
   // environment does not leak into the effective row.
   expect(readReaServer(result.value.document)).toEqual(server("/project/node"));
 });
+
+it.skipIf(process.platform === "win32")(
+  "replays a project symlink to the user file at project precedence",
+  async () => {
+    const { client, projectDirectory, read } = await fixture();
+    await writeConfiguration(client.configPath, {
+      mcpServers: { rea: server("user") },
+    });
+    await writeConfiguration(join(projectDirectory, ".github", "mcp.json"), {
+      mcpServers: { rea: server("github") },
+    });
+    await symlink(client.configPath, join(projectDirectory, ".mcp.json"));
+
+    const result = await read();
+    if (!result.ok) throw Error(result.error.detail);
+    expect(readReaServer(result.value.document)).toEqual(server("user"));
+  },
+);
 
 it("loads project files from the working directory up to the repository root", async () => {
   const { root, repository, projectDirectory, read } = await fixture();

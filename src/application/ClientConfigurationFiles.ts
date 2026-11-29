@@ -714,9 +714,12 @@ export const readEffectiveClientRegistrationConfiguration = async (
   const layers = paths.value.filter(
     // Mastra Code also reuses a user file at its project precedence when
     // the current directory is home or a project path resolves to that file.
+    // Copilot likewise opens a project symlink to its user file at that
+    // project position, so the alias occurrence replays below.
     ({ userPath }) =>
       userPath === undefined ||
       client.format === "mastracode" ||
+      client.format === "copilot_cli" ||
       userOverrides.has(userPath),
   );
   const userAliasPaths = new Map(
