@@ -554,6 +554,11 @@ export const documentationSections = [
         route: "/maven-gradle-metadata",
       },
       {
+        text: "Kubernetes audit logs",
+        source: "guides/artifacts/kubernetes-audit-logs.md",
+        route: "/kubernetes-audit-logs",
+      },
+      {
         text: "Release exposure",
         source: "release-exposure.md",
         route: "/release-exposure",
