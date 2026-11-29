@@ -234,17 +234,37 @@ export const validateWindowsNativeDelayImports = (
       return undefined;
     return reader.word(section.offset + rva - section.virtual_address, 64);
   };
-  // The name table owns the import count. An early null in the IAT cannot
-  // hide later imports whose slots the delay loader still needs to write.
+  // GNU ld puts the delay IAT in its own .didat section. This package
+  // links one delay-import library, so the descriptor must own that extent.
   const writableIat = (iatRva: number, namesRva: number): boolean => {
-    for (let offset = 0; ; offset += PE64_THUNK_BYTES) {
-      const name = thunkAt(namesRva + offset, false);
-      if (name === undefined) return false;
-      const address = thunkAt(iatRva + offset, name !== 0n);
+    const section = locate(iatRva, PE64_THUNK_BYTES);
+    if (
+      section?.name !== ".didat" ||
+      sections.filter((candidate) => candidate.name === ".didat").length !==
+        1 ||
+      section.virtual_address !== iatRva ||
+      section.size !==
+        peSectionVirtualExtent(section.virtual_size, section.raw_size) ||
+      section.size % PE64_THUNK_BYTES !== 0 ||
+      locate(iatRva, section.size) !== section ||
+      (section.characteristics & IMAGE_SCN_MEM_WRITE) === 0
+    )
+      return false;
+    let terminated = false;
+    for (let offset = 0; offset < section.size; offset += PE64_THUNK_BYTES) {
+      const address = thunkAt(iatRva + offset, !terminated);
       if (address === undefined) return false;
-      if (name === 0n) return address === 0n;
-      if (address === 0n || !validImportName(name)) return false;
+      if (terminated) {
+        if (address !== 0n) return false;
+        continue;
+      }
+      const name = thunkAt(namesRva + offset, false);
+      if (name === undefined || (name === 0n) !== (address === 0n))
+        return false;
+      if (name === 0n) terminated = true;
+      else if (!validImportName(name)) return false;
     }
+    return terminated;
   };
   const readableName = (rva: number, prefixBytes = 0): boolean => {
     const section = locate(rva, prefixBytes + 1);
@@ -285,7 +305,13 @@ export const validateWindowsNativeDelayImports = (
     const namesRva = reader.u32(descriptor + 16);
     if (descriptor > start && isNullDescriptor(descriptor))
       return ok(undefined);
-    if (attributes !== 1 || nameRva === 0 || iatRva === 0 || namesRva === 0)
+    if (
+      descriptor !== start ||
+      attributes !== 1 ||
+      nameRva === 0 ||
+      iatRva === 0 ||
+      namesRva === 0
+    )
       return fail("has an invalid RVA-based delay-import descriptor");
     if (!writableIat(iatRva, namesRva))
       return fail(

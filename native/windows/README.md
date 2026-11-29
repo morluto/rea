@@ -27,8 +27,9 @@ stale, mismatched, or wrong-architecture artifact. A development tarball built
 without this lane reports Windows native controls as unavailable.
 
 The build and artifact verifier also require a terminated delay-import directory
-and a file-backed, writable address-table slot for every import in its name
-table, with matching terminators. A refusal means the linker output must be
+and one readable, writable delay address table in GNU ld's dedicated
+`.didat` section. Both tables must end at the same slot. The rest of the
+dedicated section must be zero padding. A refusal means the linker output must be
 rebuilt with the required MinGW toolchain before publication.
 
 ## Restore the artifact in a source checkout
