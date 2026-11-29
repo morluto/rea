@@ -9,6 +9,7 @@ import { MAX_NODE_TIMER_DELAY_MS } from "../domain/analysisResourceLimits.js";
 import {
   boundedStopLiveness,
   execFileBoundedOutput,
+  linuxTaskHasEnded,
   type BoundedCommandOutput,
 } from "./ExecFileBoundedOutput.js";
 
@@ -60,6 +61,14 @@ it.skipIf(process.platform === "win32")(
 describe("bounded stop liveness", () => {
   it("reports a missing process as exited", () => {
     expect(boundedStopLiveness({ pid: 2_147_483_647 })).toBe("exited");
+  });
+
+  it("treats a zombie or dead task as exited and leaves an exiting task", () => {
+    expect(linuxTaskHasEnded("zombie")).toBe(true);
+    expect(linuxTaskHasEnded("dead")).toBe(true);
+    expect(linuxTaskHasEnded("exiting")).toBe(false);
+    expect(linuxTaskHasEnded("non-zombie")).toBe(false);
+    expect(linuxTaskHasEnded(undefined)).toBe(false);
   });
 });
 

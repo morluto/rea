@@ -98,8 +98,16 @@ const readLinuxProcess = (pid: number): LinuxProcessObservation => {
 };
 
 /**
+ * A zombie or dead task cannot read the staged archive. `exiting` still can.
+ */
+export const linuxTaskHasEnded = (
+  lifecycle: LinuxProcessStat["lifecycle"],
+): boolean => lifecycle === "zombie" || lifecycle === "dead";
+
+/**
  * Whether the recorded transaction process is still that process.
- * A missing start time holds until the pid itself is gone.
+ * A missing start time holds until the pid itself is gone or terminal.
+ * A missing pid, a reused pid, and a zombie or dead task have exited.
  */
 export const boundedStopLiveness = (
   transaction: BoundedStopTransaction,
@@ -107,6 +115,7 @@ export const boundedStopLiveness = (
   const observation = readLinuxProcess(transaction.pid);
   if (observation.kind === "absent") return "exited";
   if (observation.kind === "unreadable") return "unreadable";
+  if (linuxTaskHasEnded(observation.stat.lifecycle)) return "exited";
   if (
     transaction.startTime !== undefined &&
     observation.stat.startTime !== transaction.startTime
@@ -212,6 +221,7 @@ const processIdentity = (
   const observation = readLinuxProcess(member.pid);
   if (observation.kind === "unreadable") return "unreadable";
   if (observation.kind !== "present") return "gone";
+  if (linuxTaskHasEnded(observation.stat.lifecycle)) return "gone";
   return observation.stat.startTime === member.startTime ? "same" : "gone";
 };
 
@@ -503,6 +513,7 @@ const unfinishedTransactionOf = (
   const observation = readLinuxProcess(pid);
   if (observation.kind === "absent") return undefined;
   if (observation.kind === "unreadable") return { pid };
+  if (linuxTaskHasEnded(observation.stat.lifecycle)) return undefined;
   const recorded = tracked.members.find((member) => member.pid === pid);
   if (
     recorded !== undefined &&
@@ -548,6 +559,7 @@ const descendantsOfExitedLeader = (
 const undeliveredStop = (
   pid: number | undefined,
   tracked: TrackedTree,
+  leaderStillOwned: boolean,
 ): StopRetention => {
   const unfinishedTransaction =
     pid === undefined ? undefined : unfinishedTransactionOf(pid, tracked);
@@ -556,10 +568,17 @@ const undeliveredStop = (
     if (processIdentity(member) === "gone") return [];
     return [{ pid: member.pid, startTime: member.startTime }];
   });
+  // hidepid=2 hides another user's process as ENOENT. The child handle is
+  // still owned until it exits, so that ENOENT is not an exit.
+  const leaderHidden =
+    leaderStillOwned &&
+    pid !== undefined &&
+    HOST_PLATFORM.platform === "linux" &&
+    readLinuxProcess(pid).kind === "absent";
   return {
     ...(unfinishedTransaction === undefined ? {} : { unfinishedTransaction }),
     ...(unfinishedDescendants.length === 0 ? {} : { unfinishedDescendants }),
-    ...(tracked.lineageUnknown || tracked.capped
+    ...(tracked.lineageUnknown || tracked.capped || leaderHidden
       ? { censusIncomplete: true as const }
       : {}),
   };
@@ -623,7 +642,7 @@ const armBoundedStop = (
       signalDelivered,
       outputAbandoned,
       ...(stopped === "timeout" && !signalDelivered
-        ? undeliveredStop(child.pid, tracked)
+        ? undeliveredStop(child.pid, tracked, !leaderHasExited(child))
         : retained),
     });
   };
