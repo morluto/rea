@@ -149,6 +149,17 @@ const trackedLinuxTree = (leaderPid: number): TrackedTree => {
 const sameLinuxProcess = (member: TrackedProcess): boolean =>
   readLinuxProcess(member.pid)?.startTime === member.startTime;
 
+/**
+ * The recorded leader is still that process, or its pid is gone.
+ * A pid that now belongs to a different process is a new group and is not ours.
+ */
+const originalLinuxGroup = (leader: TrackedProcess | undefined): boolean => {
+  if (leader === undefined) return false;
+  const current = readLinuxProcess(leader.pid);
+  if (current === undefined) return true;
+  return current.startTime === leader.startTime;
+};
+
 type StopOutcome = "stopped" | "refused" | "gone";
 
 const combineStop = (left: StopOutcome, right: StopOutcome): StopOutcome => {
@@ -260,36 +271,39 @@ const stopLinuxTree = (
   tracked: readonly TrackedProcess[],
 ): StopOutcome => {
   const leader = tracked.find((member) => member.pid === leaderPid);
+  const discover = (
+    current: readonly TrackedProcess[],
+  ): {
+    readonly members: readonly TrackedProcess[];
+    readonly incomplete: boolean;
+  } => {
+    const descendants = livingDescendants(current);
+    const seen = new Set(descendants.members.map((member) => member.pid));
+    const group = originalLinuxGroup(leader)
+      ? linuxGroupMembers(leaderPid, seen)
+      : { members: [], capped: false, lineageUnknown: false };
+    return {
+      members: [...descendants.members, ...group.members],
+      incomplete:
+        descendants.capped ||
+        descendants.lineageUnknown ||
+        group.capped ||
+        group.lineageUnknown,
+    };
+  };
+  // Record children before SIGKILL. A detached worker is reparented once
+  // its parent dies, and then neither the child list nor the old group sees it.
+  const first = discover(tracked);
   let outcome: StopOutcome =
     leader !== undefined && sameLinuxProcess(leader)
       ? killPid(-leaderPid, "SIGKILL")
       : "gone";
-  const killDiscovered = (
-    current: readonly TrackedProcess[],
-  ): {
-    readonly outcome: StopOutcome;
-    readonly members: readonly TrackedProcess[];
-  } => {
-    const descendants = livingDescendants(current);
-    const seen = new Set(descendants.members.map((member) => member.pid));
-    const group = linuxGroupMembers(leaderPid, seen);
-    const members = [...descendants.members, ...group.members];
-    const killed = killTrackedProcesses(members);
-    return {
-      outcome:
-        descendants.capped ||
-        descendants.lineageUnknown ||
-        group.capped ||
-        group.lineageUnknown
-          ? "refused"
-          : killed,
-      members,
-    };
-  };
-  const first = killDiscovered(tracked);
-  const second = killDiscovered(first.members);
-  outcome = combineStop(outcome, first.outcome);
-  return combineStop(outcome, second.outcome);
+  outcome = combineStop(outcome, killTrackedProcesses(first.members));
+  if (first.incomplete) outcome = "refused";
+  const second = discover(first.members);
+  outcome = combineStop(outcome, killTrackedProcesses(second.members));
+  if (second.incomplete) outcome = "refused";
+  return outcome;
 };
 
 const leaderHasExited = (child: ChildProcess): boolean =>
@@ -308,6 +322,8 @@ const survivorsRemain = (leaderPid: number, tracked: TrackedTree): boolean => {
     descendants.members.some(stillTracked)
   )
     return true;
+  const leader = tracked.members.find((member) => member.pid === leaderPid);
+  if (!originalLinuxGroup(leader)) return false;
   const seen = new Set(descendants.members.map((member) => member.pid));
   const group = linuxGroupMembers(leaderPid, seen);
   return (
