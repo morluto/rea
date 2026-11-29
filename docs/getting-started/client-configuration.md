@@ -581,9 +581,12 @@ The editor discovery folders are `~/.codeium/windsurf` for stable and
 `~/.codeium/windsurf-next` for Next. If an earlier REA setup registered only
 with editor discovery, rerun `rea setup --client windsurf` to register with
 Cascade. Setup leaves editor discovery settings in place, so review any custom
-options you want in Cascade separately. Uninstall can remove an owned REA entry
-from the shared file and from the former stable discovery path. Windsurf uses
-the shared `~/.agents/skills` directory for the bundled skill.
+options you want in Cascade separately. Doctor reports owned entries still in
+the former stable file, independently of the Cascade registration. If you
+still use editor discovery, update its `rea` launcher separately. Otherwise,
+remove that row after verifying Cascade. Uninstall can remove owned REA entries
+from both files. Windsurf uses the shared `~/.agents/skills` directory for the
+bundled skill.
 
 ## Command Code
 

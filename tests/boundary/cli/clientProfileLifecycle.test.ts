@@ -32,7 +32,10 @@ cliTest(
     const discovery = join(home, ".codeium", "windsurf", "mcp_config.json");
     const legacy = {
       mcpServers: {
-        rea: { command: PRODUCT_IDENTITY.cliBinary, args: ["mcp"] },
+        rea: {
+          command: "npx",
+          args: ["-y", `${PRODUCT_IDENTITY.packageName}@1.0.0`, "mcp"],
+        },
         other: { command: "other" },
       },
     };
@@ -41,9 +44,16 @@ cliTest(
     await writeFile(discovery, original);
     const run = (arguments_: readonly string[]) =>
       cli.run({ arguments: [...arguments_, "--json"], cwd: home, environment });
+    const migration = expect.arrayContaining([
+      expect.objectContaining({
+        name: "registration_migration:windsurf",
+        detail: expect.stringContaining(discovery),
+      }),
+    ]);
 
     const before = await run(["doctor", "--client", "windsurf"]);
     expect(before.json).toMatchObject({
+      checks: migration,
       identity: {
         registrations: expect.arrayContaining([
           expect.objectContaining({
@@ -93,6 +103,8 @@ cliTest(
     ]);
     expect(doctor.exitCode, doctor.stderr).toBe(0);
     expect(doctor.json).toMatchObject({
+      checks: migration,
+      healthy: true,
       identity: {
         registrations: expect.arrayContaining(
           ["windsurf", "devin"].map((client) =>
@@ -131,6 +143,11 @@ cliTest(
     });
     expect(await readFile(`${discovery}.rea.backup`, "utf8")).toBe(original);
     expect(await readFile(`${config}.rea.backup`, "utf8")).toBe(native);
+    expect((await run(["doctor", "--client", "windsurf"])).json).toMatchObject({
+      checks: expect.not.arrayContaining([
+        expect.objectContaining({ name: "registration_migration:windsurf" }),
+      ]),
+    });
   },
 );
 
