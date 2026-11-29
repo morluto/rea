@@ -3,6 +3,7 @@ import {
   machoWordReader,
   readMachoHeaderDeclarations,
 } from "../../domain/apple/machoLoadCommands.js";
+import { classifyMachoVersionMinCommand } from "../../domain/apple/machoPlatform.js";
 import { malformedInput } from "../../domain/parseFailure.js";
 import { errorMessage } from "../../kernel/errorMessage.js";
 import {
@@ -10,13 +11,6 @@ import {
   type ProvenanceFindingSink,
   type ProvenanceStatus,
 } from "./ProvenanceFindingSink.js";
-
-const LC_VERSION_MIN = new Map<number, string>([
-  [LC.VERSION_MIN_MACOSX, "macOS"],
-  [LC.VERSION_MIN_IPHONEOS, "iOS"],
-  [LC.VERSION_MIN_TVOS, "tvOS"],
-  [LC.VERSION_MIN_WATCHOS, "watchOS"],
-]);
 
 const PLATFORMS: Readonly<Record<number, string>> = {
   1: "macOS",
@@ -150,12 +144,29 @@ export const readMachoBuildVersion = (
         return malformed(
           `Load command ${String(index)} declares size ${String(size)}.`,
         );
-      const minimum = LC_VERSION_MIN.get(command);
-      if (command === LC.BUILD_VERSION && size >= 24) {
+      // The shared Mach-O size rules: LC_BUILD_VERSION needs its 24-byte
+      // fixed part, and a version-min command is exactly 16 bytes.
+      if (command === LC.BUILD_VERSION) {
+        if (size < 24)
+          return malformed(
+            `Load command ${String(index)} is too short for LC_BUILD_VERSION.`,
+          );
         readBuildVersion(at, size, u32, sink);
         found = true;
-      } else if (minimum !== undefined && size >= 16) {
-        readVersionMin(at, minimum, u32, sink);
+      }
+      const versionMin = classifyMachoVersionMinCommand(command, size);
+      if (versionMin !== null) {
+        if (versionMin.kind !== "exact")
+          return malformed(
+            `Load command ${String(index)} is ${versionMin.kind === "truncated" ? "too short" : "too long"} for a version-min command.`,
+          );
+        readVersionMin(
+          at,
+          PLATFORMS[versionMin.platform] ??
+            `platform ${String(versionMin.platform)}`,
+          u32,
+          sink,
+        );
         found = true;
       }
       at += size;

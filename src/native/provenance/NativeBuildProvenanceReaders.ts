@@ -74,11 +74,13 @@ export const readNativeBuildProvenance = (
   bytes: Buffer,
   artifact: NativeBuildProvenance["artifact"],
   signal?: AbortSignal,
+  /** `max_structure_bytes` for the ELF directory and Mach-O load commands. */
+  structureBytes?: number,
 ): NativeBuildProvenance => {
   assertArtifactReadActive(signal);
   // The shared container parser owns format identity: malformed headers fail
   // the report; universal Mach-O and other containers are typed unsupported.
-  const container = readBinaryContainer(bytes, OPERATION);
+  const container = readBinaryContainer(bytes, OPERATION, structureBytes);
   const sink = new ProvenanceFindingSink();
   const covered: FileRange[] = [];
   const statuses = new Map<NativeBuildProvenanceSource, ProvenanceStatus>();

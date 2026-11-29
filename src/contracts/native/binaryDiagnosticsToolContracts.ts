@@ -214,7 +214,7 @@ export const BINARY_DIAGNOSTICS_TOOL_CONTRACTS = [
     ...toolContractMetadata("inspect_native_build_provenance", evidenceEffects),
     kind: "native-provider",
     description:
-      "Inspect which compilers, target attributes and library versions built a local ELF, PE or thin Mach-O, to plan a matching reference build of a statically linked library. Reads ELF .comment idents, decoded .ARM.attributes (CPU, ISA, FP, float ABI), PE linker version and Rich header records, Mach-O LC_BUILD_VERSION, and a fixed catalog of embedded version texts (GCC/Clang/rustc, zlib, OpenSSL, Qt, libpng, libcurl, SQLite, FFmpeg and others). Each finding has a source, basis and file range; library rows are derived. A missing string is not evidence of absence. Optimization level and build options are not inferred. No target execution; universal Mach-O is unsupported.",
+      "Inspect which compilers, target attributes and library versions built a local ELF, PE or thin Mach-O, to plan a matching reference build of a statically linked library. Reads ELF .comment idents, decoded .ARM.attributes (CPU, ISA, FP, float ABI), PE linker version and Rich header records, Mach-O LC_BUILD_VERSION, and a fixed catalog of embedded version texts (GCC/Clang/rustc, zlib, OpenSSL, Qt, libpng, libcurl, FFmpeg and others). Each finding has a source, basis and file range; library rows are derived. A missing string is not evidence of absence. Optimization level and build options are not inferred. No target execution; universal Mach-O is unsupported.",
     inputSchema: inspectNativeBuildProvenanceInputSchema,
     outputSchema: evidenceResultOf(nativeBuildProvenanceSchema),
     examples: [

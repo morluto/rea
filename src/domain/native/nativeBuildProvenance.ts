@@ -6,6 +6,7 @@ import {
 } from "../binaryTargetTypes.js";
 import { digestSchema } from "../digests.js";
 import { absoluteLocalPathStringSchema } from "../localPath.js";
+import { maxStructureBytesSchema } from "./nativeStructureBudget.js";
 import {
   parameterBudgetLimit,
   parameterBudgetSchema,
@@ -28,7 +29,7 @@ export const nativeBuildProvenanceFileLimit = (effectiveValue: number) =>
     NATIVE_BUILD_PROVENANCE_FILE_BYTES,
     effectiveValue,
   );
-/** Distinct findings reported. Further distinct findings are counted, not listed. */
+/** Distinct findings listed. Further findings, repeats included, are counted, not listed. */
 export const MAX_NATIVE_BUILD_PROVENANCE_FINDINGS = 512;
 /** Characters of observed text kept for one finding. */
 export const MAX_NATIVE_BUILD_PROVENANCE_VALUE_CHARS = 256;
@@ -41,6 +42,7 @@ export const inspectNativeBuildProvenanceInputSchema = z.strictObject({
   max_file_bytes: parameterBudgetSchema(
     NATIVE_BUILD_PROVENANCE_FILE_BYTES,
   ).describe("Maximum stable artifact bytes to read (default 64 MiB)"),
+  max_structure_bytes: maxStructureBytesSchema,
 });
 export type InspectNativeBuildProvenanceInput = z.infer<
   typeof inspectNativeBuildProvenanceInputSchema
@@ -160,7 +162,7 @@ export const nativeBuildProvenanceSchema = z.strictObject({
     .array(sourceStatusSchema)
     .length(NATIVE_BUILD_PROVENANCE_SOURCES.length),
   findings: z.array(findingSchema).max(MAX_NATIVE_BUILD_PROVENANCE_FINDINGS),
-  /** Distinct findings beyond the report budget, counted but not listed. */
+  /** Findings beyond the report budget, repeats included, counted but not listed. */
   omitted_findings: z.number().int().min(0),
   limitations: z.array(z.string().min(1)),
 });

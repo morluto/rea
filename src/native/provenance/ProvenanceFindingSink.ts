@@ -1,3 +1,4 @@
+import { sha256Hex } from "../../kernel/sha256Hex.js";
 import { ellipsisExcerpt } from "../../domain/excerpt.js";
 import {
   MAX_NATIVE_BUILD_PROVENANCE_FINDINGS,
@@ -18,21 +19,32 @@ const clip = (text: string): string =>
     ? text
     : ellipsisExcerpt(text, MAX_NATIVE_BUILD_PROVENANCE_VALUE_CHARS - 1);
 
-/** Counts identical findings instead of repeating them; keeps the first location. */
+/**
+ * Identity of the full observed text. Two long values that share a clipped
+ * prefix stay distinct; the key stays bounded however long the text is.
+ */
+const identity = (text: string): string =>
+  text.length <= MAX_NATIVE_BUILD_PROVENANCE_VALUE_CHARS
+    ? `=${text}`
+    : `#${sha256Hex(text, "latin1")}`;
+
+/**
+ * Counts identical findings instead of repeating them and keeps the first
+ * location. Retained state is bounded by the report budget: only listed rows
+ * are indexed, and findings past the budget are counted, not remembered.
+ */
 export class ProvenanceFindingSink {
   readonly rows: ProvenanceFinding[] = [];
   omitted = 0;
   readonly #index = new Map<string, ProvenanceFinding>();
-  readonly #omittedKeys = new Set<string>();
 
   add(finding: Omit<ProvenanceFinding, "occurrences">): void {
-    const value = clip(finding.value);
     const key = JSON.stringify([
       finding.kind,
       finding.source,
       finding.name,
-      finding.version,
-      value,
+      finding.version === null ? null : identity(finding.version),
+      identity(finding.value),
       finding.basis,
     ]);
     const existing = this.#index.get(key);
@@ -41,13 +53,15 @@ export class ProvenanceFindingSink {
       return;
     }
     if (this.rows.length >= MAX_NATIVE_BUILD_PROVENANCE_FINDINGS) {
-      if (!this.#omittedKeys.has(key)) {
-        this.#omittedKeys.add(key);
-        this.omitted += 1;
-      }
+      this.omitted += 1;
       return;
     }
-    const row: ProvenanceFinding = { ...finding, value, occurrences: 1 };
+    const row: ProvenanceFinding = {
+      ...finding,
+      version: finding.version === null ? null : clip(finding.version),
+      value: clip(finding.value),
+      occurrences: 1,
+    };
     this.#index.set(key, row);
     this.rows.push(row);
   }

@@ -19,6 +19,7 @@ import {
 
 const EM_ARM = 40;
 const SHT_ARM_ATTRIBUTES = 0x70000003;
+const SHT_NOBITS = 8;
 const ATTRIBUTES_FORMAT = "Arm build attributes";
 
 type ElfSection = Extract<ImageSection, { format: "elf" }>;
@@ -32,25 +33,52 @@ const elfSection = (
   return undefined;
 };
 
-/** NUL-terminated strings of a byte range, with their file offsets. */
-const cStrings = (
+/**
+ * NUL-terminated strings of a byte range, with their file offsets, one at a
+ * time: a section of many short strings never becomes one large array.
+ */
+function* cStrings(
   bytes: Buffer,
   start: number,
   end: number,
-): { offset: number; text: string }[] => {
-  const out: { offset: number; text: string }[] = [];
+): Generator<{ readonly offset: number; readonly text: string }> {
   let cursor = start;
   while (cursor < end) {
     let stop = bytes.indexOf(0, cursor);
     if (stop === -1 || stop > end) stop = end;
     if (stop > cursor)
-      out.push({
-        offset: cursor,
-        text: bytes.toString("latin1", cursor, stop),
-      });
+      yield { offset: cursor, text: bytes.toString("latin1", cursor, stop) };
     cursor = stop + 1;
   }
-  return out;
+}
+
+/**
+ * Why a present section has no bytes to read, or null when it has them.
+ * Compressed bytes are not examined; a declared range outside the file is
+ * malformed; an empty or SHT_NOBITS section holds nothing.
+ */
+const unreadableSection = (
+  section: ElfSection,
+  label: string,
+): {
+  readonly status: "not_examined" | "malformed" | "absent";
+  readonly note: string;
+} | null => {
+  if (section.compressed)
+    return {
+      status: "not_examined",
+      note: `The ${label} section is SHF_COMPRESSED; compressed sections are not inflated.`,
+    };
+  if (section.file_backed && section.size > 0) return null;
+  if (section.type !== SHT_NOBITS && section.declared_range.size > 0n)
+    return {
+      status: "malformed",
+      note: `The ${label} section declares bytes outside the file.`,
+    };
+  return {
+    status: "absent",
+    note: `The ${label} section has no file bytes.`,
+  };
 };
 
 export interface ToolchainIdent {
@@ -124,18 +152,9 @@ export const readElfComment = (
 ): ProvenanceStatus => {
   const section = elfSection(container, (s) => s.name === ".comment");
   if (section === undefined) return provenanceStatus("elf_comment", "absent");
-  if (section.compressed)
-    return provenanceStatus(
-      "elf_comment",
-      "not_examined",
-      "The .comment section is SHF_COMPRESSED; compressed sections are not inflated.",
-    );
-  if (!section.file_backed || section.size === 0)
-    return provenanceStatus(
-      "elf_comment",
-      "absent",
-      "The .comment section has no file bytes.",
-    );
+  const unreadable = unreadableSection(section, ".comment");
+  if (unreadable !== null)
+    return provenanceStatus("elf_comment", unreadable.status, unreadable.note);
   const end = section.offset + section.size;
   covered.push([section.offset, end]);
   for (const entry of cStrings(bytes, section.offset, end)) {
@@ -319,16 +338,17 @@ class AttributeCursor {
           { offset: this.at },
         );
       const byte = this.bytes[this.at] ?? 0;
+      const at = this.at;
       this.at += 1;
-      if (shift < 32) value += (byte & 0x7f) * 2 ** shift;
+      value += (byte & 0x7f) * 2 ** shift;
+      if (!Number.isSafeInteger(value))
+        throw unsupportedInput(
+          ATTRIBUTES_FORMAT,
+          "ULEB128 value is above 2^53 - 1, the largest value decoded exactly",
+          { offset: at },
+        );
       if ((byte & 0x80) === 0) return value;
       shift += 7;
-      if (shift > 63)
-        throw malformedInput(
-          ATTRIBUTES_FORMAT,
-          "ULEB128 value is longer than 64 bits",
-          { offset: this.at },
-        );
     }
   }
 
@@ -460,11 +480,12 @@ export const readArmAttributes = (
   );
   if (section === undefined)
     return provenanceStatus("arm_attributes", "absent");
-  if (section.compressed || !section.file_backed || section.size === 0)
+  const unreadable = unreadableSection(section, ".ARM.attributes");
+  if (unreadable !== null)
     return provenanceStatus(
       "arm_attributes",
-      "absent",
-      "The attributes section has no readable file bytes.",
+      unreadable.status,
+      unreadable.note,
     );
   const end = section.offset + section.size;
   const reader = new BinaryReader(

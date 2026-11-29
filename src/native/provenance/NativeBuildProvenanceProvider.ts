@@ -61,6 +61,7 @@ export class NativeBuildProvenanceProvider implements NativeBuildProvenancePort 
             bytes: snapshot.bytes.length,
           },
           options?.signal,
+          input.max_structure_bytes,
         );
         assertArtifactReadActive(options?.signal);
         return ok(report);

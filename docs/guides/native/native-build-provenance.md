@@ -60,9 +60,12 @@ releases, and the Rich header checksum is not validated.
 
 ## Limits
 
-The default read budget is 64 MiB (`max_file_bytes`, ceiling 512 MiB). At most
-512 distinct findings are listed; further distinct findings are counted in
-`omitted_findings`. Observed values longer than 256 characters are cut, ending in "…". A changed
+The default read budget is 64 MiB (`max_file_bytes`, ceiling 512 MiB), and
+`max_structure_bytes` bounds the ELF section directory and Mach-O load
+commands (default 16 MiB). At most 512 distinct findings are listed; once the
+list is full, further findings, repeats included, are counted in
+`omitted_findings`. Values and versions longer than 256 characters are cut,
+ending in "…"; findings are still told apart by their full text. A changed
 file is refused. A malformed container header returns no partial report; a
 malformed attribute section or load command marks only that source `malformed`
 and keeps the other findings. Universal Mach-O files are unsupported; select a

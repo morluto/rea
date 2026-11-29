@@ -69,7 +69,9 @@ const uleb = (value: number): number[] => {
 
 export type ArmAttribute =
   | { readonly tag: number; readonly number: number; readonly text?: string }
-  | { readonly tag: number; readonly text: string };
+  | { readonly tag: number; readonly text: string }
+  /** Value bytes written as given, for encodings `uleb` cannot produce. */
+  | { readonly tag: number; readonly raw: readonly number[] };
 
 /** `.ARM.attributes` with one "aeabi" subsection holding one file scope. */
 export const armAttributesSection = (
@@ -78,8 +80,9 @@ export const armAttributesSection = (
   const body = Buffer.from(
     attributes.flatMap((entry) => [
       ...uleb(entry.tag),
+      ...("raw" in entry ? entry.raw : []),
       ...("number" in entry ? uleb(entry.number) : []),
-      ...(entry.text === undefined
+      ...(!("text" in entry) || entry.text === undefined
         ? []
         : Buffer.from(`${entry.text}\0`, "latin1")),
     ]),
@@ -185,4 +188,25 @@ export const machoProvenanceFixture = (options: {
     bytes.writeUInt32LE(entry.version, at + 28 + index * 8);
   });
   return bytes;
+};
+
+/** Thin little-endian 64-bit Mach-O holding the given load commands as written. */
+export const machoCommandsFixture = (
+  commands: readonly { readonly command: number; readonly body: Buffer }[],
+): Buffer => {
+  const framed = commands.map(({ command, body }) => {
+    const frame = Buffer.alloc(8 + body.length);
+    frame.writeUInt32LE(command, 0);
+    frame.writeUInt32LE(frame.length, 4);
+    body.copy(frame, 8);
+    return frame;
+  });
+  const table = Buffer.concat(framed);
+  const header = Buffer.alloc(32);
+  header.writeUInt32LE(0xfeedfacf, 0);
+  header.writeUInt32LE(0x0100000c, 4); // CPU_TYPE_ARM64
+  header.writeUInt32LE(2, 12); // MH_EXECUTE
+  header.writeUInt32LE(commands.length, 16);
+  header.writeUInt32LE(table.length, 20);
+  return Buffer.concat([header, table, Buffer.alloc(16)]);
 };
