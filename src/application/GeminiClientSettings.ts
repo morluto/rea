@@ -1,3 +1,7 @@
+import {
+  qwenMcpRegistrationBlock,
+  readQwenMcpSettings,
+} from "./QwenMcpSettings.js";
 import { realpath, stat } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { stripComments } from "jsonc-parser";
@@ -134,6 +138,17 @@ export const readClientPolicyBlock = async (
   resources?: ArtifactResourceScope,
   launcherEnvironment: Readonly<NodeJS.ProcessEnv> = process.env,
 ): Promise<Result<string | undefined, ClientConfigurationFileError>> => {
+  if (client.qwenMcpSettings !== undefined) {
+    const settings = await readQwenMcpSettings(
+      client.qwenMcpSettings,
+      userDocument,
+      process.cwd(),
+      resources,
+    );
+    return settings.ok
+      ? ok(qwenMcpRegistrationBlock(settings.value))
+      : settings;
+  }
   if (client.junieSettings !== undefined)
     return readJunieLocationBlock(client.junieSettings, resources);
   if (client.name === "mastracode")
