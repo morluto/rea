@@ -5,7 +5,10 @@ import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory
 import { processHasStopped } from "../../tests/support/process/observePosixProcess.js";
 
 import { MAX_NODE_TIMER_DELAY_MS } from "../domain/analysisResourceLimits.js";
-import { execFileBoundedOutput } from "./ExecFileBoundedOutput.js";
+import {
+  boundedStopLiveness,
+  execFileBoundedOutput,
+} from "./ExecFileBoundedOutput.js";
 
 it.skipIf(process.platform === "win32")(
   "returns the errno and empty capture when a parent of the executable is a regular file",
@@ -21,6 +24,12 @@ it.skipIf(process.platform === "win32")(
     });
   },
 );
+
+describe("bounded stop liveness", () => {
+  it("reports a missing process as exited", () => {
+    expect(boundedStopLiveness({ pid: 2_147_483_647 })).toBe("exited");
+  });
+});
 
 describe("execFileBoundedOutput", () => {
   const limit = 64 * 1024;

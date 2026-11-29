@@ -5,7 +5,10 @@ import { MAX_NODE_TIMER_DELAY_MS } from "../domain/analysisResourceLimits.js";
 import { HOST_PLATFORM } from "../platform/HostPlatform.js";
 import { BoundedOutputExcerpt } from "./BoundedOutputExcerpt.js";
 import { launcherFailureOf } from "./launchFailure.js";
-import { parseLinuxProcessStat } from "./LinuxProcessStat.js";
+import {
+  parseLinuxProcessStat,
+  type LinuxProcessStat,
+} from "./LinuxProcessStat.js";
 
 const STOP_GRACE_MS = 5_000;
 /** Let a destroyed pipe emit close before the helper resolves on its own. */
@@ -42,6 +45,22 @@ export interface BoundedCommandOutput {
    * False means the process may still be running.
    */
   readonly signalDelivered?: boolean;
+  /**
+   * The leader that was still this process when an undelivered stop settled.
+   * Absent when that pid was already gone or had been reused.
+   */
+  readonly unfinishedTransaction?: BoundedStopTransaction;
+  /**
+   * True when the stop could not see every process that might still be in
+   * the transaction. Present only when the stop was not delivered.
+   */
+  readonly censusIncomplete?: true;
+}
+
+/** Identity of a package transaction whose stop was not delivered. */
+export interface BoundedStopTransaction {
+  readonly pid: number;
+  readonly startTime?: string;
 }
 
 interface TrackedProcess {
@@ -49,14 +68,46 @@ interface TrackedProcess {
   readonly startTime: string;
 }
 
-const readLinuxProcess = (
-  pid: number,
-): ReturnType<typeof parseLinuxProcessStat> => {
+type LinuxProcessObservation =
+  | { readonly kind: "present"; readonly stat: LinuxProcessStat }
+  | { readonly kind: "absent" }
+  | { readonly kind: "unreadable" };
+
+/**
+ * ENOENT is absence, including hidepid=2. Any other read failure, and a stat
+ * that does not parse, means the process may still be there.
+ */
+const readLinuxProcess = (pid: number): LinuxProcessObservation => {
+  let text: string;
   try {
-    return parseLinuxProcessStat(readFileSync(`/proc/${pid}/stat`, "utf8"));
-  } catch {
-    return undefined;
+    text = readFileSync(`/proc/${pid}/stat`, "utf8");
+  } catch (cause) {
+    return killErrno(cause) === "ENOENT"
+      ? { kind: "absent" }
+      : { kind: "unreadable" };
   }
+  const stat = parseLinuxProcessStat(text);
+  return stat === undefined
+    ? { kind: "unreadable" }
+    : { kind: "present", stat };
+};
+
+/**
+ * Whether the recorded transaction process is still that process.
+ * A missing start time holds until the pid itself is gone.
+ */
+export const boundedStopLiveness = (
+  transaction: BoundedStopTransaction,
+): "running" | "exited" | "unreadable" => {
+  const observation = readLinuxProcess(transaction.pid);
+  if (observation.kind === "absent") return "exited";
+  if (observation.kind === "unreadable") return "unreadable";
+  if (
+    transaction.startTime !== undefined &&
+    observation.stat.startTime !== transaction.startTime
+  )
+    return "exited";
+  return "running";
 };
 
 const killErrno = (cause: unknown): string | undefined =>
@@ -135,9 +186,13 @@ const trackedLinuxTree = (leaderPid: number): TrackedTree => {
       return;
     }
     seen.add(pid);
-    const startTime = readLinuxProcess(pid)?.startTime;
-    if (startTime === undefined) return;
-    tracked.push({ pid, startTime });
+    const observation = readLinuxProcess(pid);
+    if (observation.kind === "unreadable") {
+      lineageUnknown = true;
+      return;
+    }
+    if (observation.kind !== "present") return;
+    tracked.push({ pid, startTime: observation.stat.startTime });
     const children = linuxChildPids(pid);
     if (children.unavailable) lineageUnknown = true;
     for (const child of children.pids) visit(child);
@@ -146,18 +201,30 @@ const trackedLinuxTree = (leaderPid: number): TrackedTree => {
   return { members: tracked, capped, lineageUnknown };
 };
 
-const sameLinuxProcess = (member: TrackedProcess): boolean =>
-  readLinuxProcess(member.pid)?.startTime === member.startTime;
+const processIdentity = (
+  member: TrackedProcess,
+): "same" | "gone" | "unreadable" => {
+  const observation = readLinuxProcess(member.pid);
+  if (observation.kind === "unreadable") return "unreadable";
+  if (observation.kind !== "present") return "gone";
+  return observation.stat.startTime === member.startTime ? "same" : "gone";
+};
 
 /**
  * The recorded leader is still that process, or its pid is still gone.
- * A pid that now belongs to a different process is a new group and is not ours.
+ * An unreadable leader is not proof of either, so its group is not adopted.
+ * A pid that now belongs to a different process is a new group.
  */
-const originalLinuxGroup = (leader: TrackedProcess | undefined): boolean => {
-  if (leader === undefined) return false;
-  const current = readLinuxProcess(leader.pid);
-  if (current === undefined) return true;
-  return current.startTime === leader.startTime;
+const originalLinuxGroup = (
+  leader: TrackedProcess | undefined,
+): "original" | "foreign" | "unreadable" => {
+  if (leader === undefined) return "foreign";
+  const observation = readLinuxProcess(leader.pid);
+  if (observation.kind === "unreadable") return "unreadable";
+  if (observation.kind === "absent") return "original";
+  return observation.stat.startTime === leader.startTime
+    ? "original"
+    : "foreign";
 };
 
 type StopOutcome = "stopped" | "refused" | "gone";
@@ -187,7 +254,12 @@ const killTrackedProcesses = (
 ): StopOutcome => {
   let outcome: StopOutcome = "gone";
   for (const member of tracked) {
-    if (!sameLinuxProcess(member)) continue;
+    const identity = processIdentity(member);
+    if (identity === "unreadable") {
+      outcome = "refused";
+      continue;
+    }
+    if (identity !== "same") continue;
     outcome = combineStop(outcome, killPid(member.pid, "SIGKILL"));
   }
   return outcome;
@@ -218,13 +290,24 @@ const livingDescendants = (
         return;
       }
       seen.add(child);
-      const startTime = readLinuxProcess(child)?.startTime;
-      if (startTime === undefined) continue;
-      members.push({ pid: child, startTime });
+      const observation = readLinuxProcess(child);
+      if (observation.kind === "unreadable") {
+        lineageUnknown = true;
+        continue;
+      }
+      if (observation.kind !== "present") continue;
+      members.push({ pid: child, startTime: observation.stat.startTime });
       visit(child);
     }
   };
-  for (const member of tracked) if (sameLinuxProcess(member)) visit(member.pid);
+  for (const member of tracked) {
+    const identity = processIdentity(member);
+    if (identity === "unreadable") {
+      lineageUnknown = true;
+      continue;
+    }
+    if (identity === "same") visit(member.pid);
+  }
   return { members, capped, lineageUnknown };
 };
 
@@ -245,19 +328,28 @@ const linuxGroupMembers = (
   }
   const members: TrackedProcess[] = [];
   let capped = false;
+  let lineageUnknown = false;
   for (const entry of entries) {
     if (!/^\d+$/u.test(entry)) continue;
     const pid = Number(entry);
     if (seen.has(pid)) continue;
-    const stat = readLinuxProcess(pid);
-    if (stat === undefined || stat.processGroupId !== leaderPid) continue;
+    const observation = readLinuxProcess(pid);
+    if (observation.kind === "unreadable") {
+      lineageUnknown = true;
+      continue;
+    }
+    if (
+      observation.kind !== "present" ||
+      observation.stat.processGroupId !== leaderPid
+    )
+      continue;
     if (seen.size + members.length >= MAX_TRACKED_PROCESSES) {
       capped = true;
       break;
     }
-    members.push({ pid, startTime: stat.startTime });
+    members.push({ pid, startTime: observation.stat.startTime });
   }
-  return { members, capped, lineageUnknown: false };
+  return { members, capped, lineageUnknown };
 };
 
 /**
@@ -279,9 +371,18 @@ const linuxGroupOfOriginalLeader = (
     capped: false,
     lineageUnknown: false,
   } as const;
-  if (!originalLinuxGroup(leader)) return empty;
+  const unknown = {
+    members: [],
+    capped: false,
+    lineageUnknown: true,
+  } as const;
+  const before = originalLinuxGroup(leader);
+  if (before === "unreadable") return unknown;
+  if (before !== "original") return empty;
   const group = linuxGroupMembers(leaderPid, seen);
-  if (!originalLinuxGroup(leader)) return empty;
+  const after = originalLinuxGroup(leader);
+  if (after === "unreadable") return unknown;
+  if (after !== "original") return empty;
   return group;
 };
 
@@ -318,10 +419,14 @@ const stopLinuxTree = (
   // Record children before SIGKILL. A detached worker is reparented once
   // its parent dies, and then neither the child list nor the old group sees it.
   const first = discover(tracked);
+  const leaderIdentity =
+    leader === undefined ? "gone" : processIdentity(leader);
   let outcome: StopOutcome =
-    leader !== undefined && sameLinuxProcess(leader)
-      ? killPid(-leaderPid, "SIGKILL")
-      : "gone";
+    leaderIdentity === "unreadable"
+      ? "refused"
+      : leaderIdentity === "same"
+        ? killPid(-leaderPid, "SIGKILL")
+        : "gone";
   outcome = combineStop(outcome, killTrackedProcesses(first.members));
   if (first.incomplete) outcome = "refused";
   const second = discover(first.members);
@@ -337,7 +442,7 @@ const leaderHasExited = (child: ChildProcess): boolean =>
 const survivorsRemain = (leaderPid: number, tracked: TrackedTree): boolean => {
   if (tracked.lineageUnknown || tracked.capped) return true;
   const stillTracked = (member: TrackedProcess): boolean =>
-    member.pid !== leaderPid && sameLinuxProcess(member);
+    member.pid !== leaderPid && processIdentity(member) !== "gone";
   if (tracked.members.some(stillTracked)) return true;
   const descendants = livingDescendants(tracked.members);
   if (
@@ -352,7 +457,7 @@ const survivorsRemain = (leaderPid: number, tracked: TrackedTree): boolean => {
   return (
     group.lineageUnknown ||
     group.capped ||
-    group.members.some((member) => sameLinuxProcess(member))
+    group.members.some((member) => processIdentity(member) !== "gone")
   );
 };
 
@@ -378,6 +483,39 @@ const signalLeader = (
   }
 };
 
+const unfinishedTransactionOf = (
+  pid: number,
+  tracked: TrackedTree,
+): BoundedStopTransaction | undefined => {
+  const observation = readLinuxProcess(pid);
+  if (observation.kind === "absent") return undefined;
+  if (observation.kind === "unreadable") return { pid };
+  const recorded = tracked.members.find((member) => member.pid === pid);
+  if (
+    recorded !== undefined &&
+    recorded.startTime !== observation.stat.startTime
+  )
+    return undefined;
+  return { pid, startTime: observation.stat.startTime };
+};
+
+const undeliveredStop = (
+  pid: number | undefined,
+  tracked: TrackedTree,
+): {
+  readonly unfinishedTransaction?: BoundedStopTransaction;
+  readonly censusIncomplete?: true;
+} => {
+  const unfinishedTransaction =
+    pid === undefined ? undefined : unfinishedTransactionOf(pid, tracked);
+  return {
+    ...(unfinishedTransaction === undefined ? {} : { unfinishedTransaction }),
+    ...(tracked.lineageUnknown || tracked.capped
+      ? { censusIncomplete: true as const }
+      : {}),
+  };
+};
+
 const streamOpen = (stream: NodeJS.ReadableStream | null): boolean =>
   stream !== null &&
   "readableEnded" in stream &&
@@ -385,15 +523,19 @@ const streamOpen = (stream: NodeJS.ReadableStream | null): boolean =>
   "destroyed" in stream &&
   stream.destroyed !== true;
 
+interface BoundedStopSettlement {
+  readonly exitCode: string | number | null;
+  readonly stopped: "timeout" | undefined;
+  readonly signalDelivered: boolean;
+  readonly outputAbandoned: boolean;
+  readonly unfinishedTransaction?: BoundedStopTransaction;
+  readonly censusIncomplete?: true;
+}
+
 const armBoundedStop = (
   child: ChildProcess,
   timeoutMs: number | undefined,
-  resolve: (
-    exitCode: string | number | null,
-    stopped: "timeout" | undefined,
-    signalDelivered: boolean,
-    outputAbandoned: boolean,
-  ) => void,
+  resolve: (settlement: BoundedStopSettlement) => void,
 ): {
   readonly leaderClosed: (exitCode: string | number | null) => void;
 } => {
@@ -415,7 +557,15 @@ const armBoundedStop = (
     clearTimeout(deadline);
     clearTimeout(grace);
     clearTimeout(abandon);
-    resolve(exitCode, stopped, signalDelivered, outputAbandoned);
+    resolve({
+      exitCode,
+      stopped,
+      signalDelivered,
+      outputAbandoned,
+      ...(stopped === "timeout" && !signalDelivered
+        ? undeliveredStop(child.pid, tracked)
+        : {}),
+    });
   };
   const releasePipes = (): void => {
     abandon = setTimeout(() => {
@@ -518,20 +668,27 @@ export const execFileBoundedOutput = (
     child.stdout.on("data", (chunk: Buffer) => stdout.append(chunk));
     child.stderr.on("data", (chunk: Buffer) => stderr.append(chunk));
     let spawnError: NodeJS.ErrnoException | undefined;
-    const stop = armBoundedStop(
-      child,
-      timeoutMs,
-      (exitCode, stopped, signalDelivered, outputAbandoned) => {
-        resolve({
-          exitCode,
-          stdout: stdout.text,
-          stderr: stderr.text,
-          outputTruncated:
-            stdout.truncated || stderr.truncated || outputAbandoned,
-          ...(stopped === undefined ? {} : { stopped, signalDelivered }),
-        });
-      },
-    );
+    const stop = armBoundedStop(child, timeoutMs, (settlement) => {
+      resolve({
+        exitCode: settlement.exitCode,
+        stdout: stdout.text,
+        stderr: stderr.text,
+        outputTruncated:
+          stdout.truncated || stderr.truncated || settlement.outputAbandoned,
+        ...(settlement.stopped === undefined
+          ? {}
+          : {
+              stopped: settlement.stopped,
+              signalDelivered: settlement.signalDelivered,
+            }),
+        ...(settlement.unfinishedTransaction === undefined
+          ? {}
+          : { unfinishedTransaction: settlement.unfinishedTransaction }),
+        ...(settlement.censusIncomplete === undefined
+          ? {}
+          : { censusIncomplete: settlement.censusIncomplete }),
+      });
+    });
     // child.kill() emits EPERM. That is a refused stop, not a launch failure.
     child.on("error", (error: NodeJS.ErrnoException) => {
       if (error.syscall !== "kill") spawnError = error;
