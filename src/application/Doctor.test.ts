@@ -1429,13 +1429,15 @@ describe("doctor installation count", () => {
       await writeFile(join(directory, "rea"), "");
     }
 
+    const onWindows = process.platform === "win32";
     const result = await runDoctor(
       undefined,
       systemDoctorHost({
-        platform: "linux",
-        environment: { PATH: "", HOME: root },
+        platform: process.platform,
+        environment: { PATH: "", HOME: root, USERPROFILE: root },
         execFileOutput: async (command, arguments_) =>
-          command === "which" && arguments_.join(" ") === "-a rea"
+          command === (onWindows ? "where" : "which") &&
+          arguments_.join(" ") === (onWindows ? "rea" : "-a rea")
             ? {
                 stdout: paths
                   .map((directory) => join(directory, "rea"))
