@@ -600,6 +600,29 @@ describe("Linux Hopper cleanup and failure details", () => {
     expect(host.cleaned).toEqual([]);
   });
 
+  it("keeps a reported reader when the completion window was delivered", async () => {
+    const host = new RecordingLinuxHost();
+    host.installSucceeds = false;
+    host.packageFailure = {
+      ...host.packageFailure,
+      exitCode: 124,
+      completionWindow: { timeoutMs: 900_000, signalDelivered: true },
+      censusIncomplete: true,
+      unfinishedDescendants: [{ pid: 4242, startTime: "100" }],
+    };
+    const result = await installFixture(host);
+    expect(result).toMatchObject({
+      status: "failed",
+      cleanupFailure: {
+        path: "/tmp/rea test",
+        retainUntil: "transaction-exit",
+        descendants: [{ pid: 4242, startTime: "100" }],
+        censusIncomplete: true,
+      },
+    });
+    expect(host.cleaned).toEqual([]);
+  });
+
   it("keeps an earlier reader when a later stop was delivered", async () => {
     const host = new RecordingLinuxHost();
     host.installSucceeds = false;

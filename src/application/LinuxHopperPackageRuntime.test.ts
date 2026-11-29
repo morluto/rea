@@ -678,6 +678,45 @@ describe("Linux Hopper package failure during drain", () => {
       await host.close?.();
     }
   });
+
+  it("keeps a descendant reported with GNU timeout status 124", async () => {
+    const directory = await createTestTempDirectory(
+      "rea-package-window-124-hold-",
+    );
+    const host = systemLinuxHopperInstallHost(
+      { XDG_CACHE_HOME: directory },
+      async () => undefined,
+    );
+    const command = vi
+      .spyOn(boundedCommands, "execFileBoundedOutput")
+      .mockResolvedValue({
+        exitCode: 124,
+        stdout: "",
+        stderr: "timed out",
+        outputTruncated: false,
+        censusIncomplete: true,
+        unfinishedDescendants: [{ pid: 4242, startTime: "100" }],
+      });
+    try {
+      const result = await host.installPackage(
+        "rpm",
+        "/tmp/verified-hopper.rpm",
+      );
+      expect(result.status).toBe("failed");
+      if (result.status !== "failed") return;
+      expect(result.failure.completionWindow).toEqual({
+        timeoutMs: 15 * 60_000,
+        signalDelivered: true,
+      });
+      expect(result.failure.censusIncomplete).toBe(true);
+      expect(result.failure.unfinishedDescendants).toEqual([
+        { pid: 4242, startTime: "100" },
+      ]);
+    } finally {
+      command.mockRestore();
+      await host.close?.();
+    }
+  });
 });
 
 describe("Linux Hopper cancellation during a completion window", () => {

@@ -494,10 +494,9 @@ const holdSpread = (hold: PackageArchiveHold): PackageArchiveHold => ({
 
 /**
  * Keep the staged archive while a recorded process can still read it, or
- * while the census could not see every process. A delivered stop drops only
- * the processes recorded on that failure. A hold from an earlier command
- * stays. An undelivered stop with no recorded process and a complete census
- * does not need the directory.
+ * while the census could not see every process. Delivery of the completion
+ * window does not drop a hold this failure still reports. A hold from an
+ * earlier command stays. An empty hold does not need the directory.
  */
 const retainedStagingCleanup = (
   result: LinuxHopperInstallResult,
@@ -508,10 +507,7 @@ const retainedStagingCleanup = (
     return undefined;
   const failure =
     result.status === "failed" ? result.packageFailure : undefined;
-  const current =
-    failure === undefined || failure.completionWindow?.signalDelivered === true
-      ? {}
-      : holdSpread(failure);
+  const current = failure === undefined ? {} : holdSpread(failure);
   return archiveHoldCleanup(
     path,
     mergeArchiveHold(installedHold ?? {}, current),
