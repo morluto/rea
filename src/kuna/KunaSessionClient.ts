@@ -352,10 +352,7 @@ export class KunaSessionClient implements AnalysisClient {
         regex = admitted.value;
       }
     }
-    const installed = await this.#ensureInstallation(
-      operation,
-      options.signal,
-    );
+    const installed = await this.#ensureInstallation(operation, options.signal);
     if (!installed.ok) return installed;
     // Health compares the open profile to the cached inspection. Every later
     // launch re-reads the spec trees so the export key is the tree Kuna reads.
@@ -363,9 +360,7 @@ export class KunaSessionClient implements AnalysisClient {
       operation === "health"
         ? installed.value
         : await refreshKunaInstallationSpecs(installed.value, {
-            ...(options.signal === undefined
-              ? {}
-              : { signal: options.signal }),
+            ...(options.signal === undefined ? {} : { signal: options.signal }),
             retainFailedClose: (owner, resource) => {
               const lease = AnalysisCleanupLease.forCloseOwner(owner, resource);
               this.#resourceScope.retain({ kind: "lease", resource, lease });

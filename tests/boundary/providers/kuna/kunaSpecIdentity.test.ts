@@ -196,9 +196,7 @@ it("keys the export with the tree present at launch", async () => {
     expect(exported.value.manifest.inputs.external_specs).toEqual(
       fresh.installation.externalSpecIdentities,
     );
-    expect(exported.value.manifest.inputs.external_specs).not.toEqual(
-      recorded,
-    );
+    expect(exported.value.manifest.inputs.external_specs).not.toEqual(recorded);
     expect(exported.value.key).toBe(
       keyFor(fresh.installation, targetSha256, "program"),
     );

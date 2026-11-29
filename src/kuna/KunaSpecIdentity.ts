@@ -266,7 +266,10 @@ const listDirectory = async (
   directory: string,
   options: KunaSpecIdentityOptions,
   remainingEntries: number,
-): Promise<{ readonly names: readonly Buffer[]; readonly limited: boolean }> => {
+): Promise<{
+  readonly names: readonly Buffer[];
+  readonly limited: boolean;
+}> => {
   assertRegularFileActive(options.signal);
   const owner = new OwnedDirectoryHandle(
     await opendir(directory, { encoding: "buffer" as BufferEncoding }),

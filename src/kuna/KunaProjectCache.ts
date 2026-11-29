@@ -480,7 +480,10 @@ export class KunaProjectCache {
       });
     } catch (cause: unknown) {
       return err(
-        classifyProviderFailure(cause, kunaExportFailureDialect(request.signal)),
+        classifyProviderFailure(
+          cause,
+          kunaExportFailureDialect(request.signal),
+        ),
       );
     }
     const current: KunaProjectRequest = { ...request, installation };
