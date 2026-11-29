@@ -45,9 +45,11 @@ const PACKAGE_MANAGER_OUTPUT_BYTES = 64 * 1024;
 /**
  * Stop a package transaction that is still running after 15 minutes.
  * Hopper downloads use the same bound. A missing polkit agent or a held
- * dpkg lock must not wait without a bound.
+ * dpkg lock must not wait without a bound. The same grace is given to a
+ * privileged `timeout` before it sends KILL.
  */
 const PACKAGE_MANAGER_COMPLETION_MS = 15 * 60_000;
+const PACKAGE_STOP_GRACE_SECONDS = 5;
 /**
  * The only host architecture the published Linux packages declare: `dpkg-deb`
  * reports `Architecture: amd64`, the RPM lead is `x86_64`, and `.PKGINFO` has
@@ -140,6 +142,15 @@ export interface LinuxPackageInstallFailure {
   readonly stderr: string;
   /** Whether the command produced more output than was retained. */
   readonly outputTruncated: boolean;
+  /**
+   * Present when the completion window ended the transaction. `signalDelivered`
+   * is false when the privileged process could not be signalled and may still
+   * be running.
+   */
+  readonly completionWindow?: {
+    readonly timeoutMs: number;
+    readonly signalDelivered: boolean;
+  };
 }
 
 /** Whether the package-manager step installed the verified package. */
@@ -750,7 +761,21 @@ const pythonInspectionFailure = (
 interface PackageCommand {
   readonly executable: string;
   readonly args: readonly string[];
+  /** True when GNU timeout inside the privilege boundary owns the deadline. */
+  readonly completionBounded: boolean;
 }
+
+const privilegedTimeoutArgs = (
+  executable: string,
+  args: readonly string[],
+): readonly string[] => [
+  "/usr/bin/timeout",
+  "--signal=TERM",
+  `--kill-after=${PACKAGE_STOP_GRACE_SECONDS}s`,
+  `${PACKAGE_MANAGER_COMPLETION_MS / 1000}s`,
+  executable,
+  ...args,
+];
 
 const withPackagePrivilege = (
   executable: string,
@@ -758,8 +783,12 @@ const withPackagePrivilege = (
   isRoot: boolean,
 ): PackageCommand =>
   isRoot
-    ? { executable, args }
-    : { executable: "pkexec", args: [executable, ...args] };
+    ? { executable, args, completionBounded: false }
+    : {
+        executable: "pkexec",
+        args: privilegedTimeoutArgs(executable, args),
+        completionBounded: true,
+      };
 
 const debianPythonLibraryCommand = (
   packageName: string,
@@ -785,7 +814,10 @@ const runPackageManagerCommand = async (
   // A transaction that exits 0 finished. A timeout that races that exit
   // does not replace the successful result.
   if (output.exitCode === 0) return { status: "installed" };
-  if (output.stopped === "timeout" && isAborted(signal))
+  const windowElapsed =
+    output.stopped === "timeout" ||
+    (command.completionBounded && output.exitCode === 124);
+  if (windowElapsed && output.stopped === "timeout" && isAborted(signal))
     return { status: "cancelled", cause: signal.reason };
   return {
     status: "failed",
@@ -796,6 +828,17 @@ const runPackageManagerCommand = async (
       stdout: output.stdout,
       stderr: output.stderr,
       outputTruncated: output.outputTruncated,
+      ...(windowElapsed
+        ? {
+            completionWindow: {
+              timeoutMs: PACKAGE_MANAGER_COMPLETION_MS,
+              signalDelivered:
+                output.stopped === "timeout"
+                  ? output.signalDelivered === true
+                  : true,
+            },
+          }
+        : {}),
     },
   };
 };

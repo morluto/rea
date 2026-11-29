@@ -111,7 +111,20 @@ const packageManagerRemediation = (
   const excerpt = packageOutputExcerpt(failure);
   const observed =
     excerpt === "" ? "no output was captured." : `its output: ${excerpt}`;
-  return `The system package-manager command failed (${failure.command}; ${status}); ${observed} Resolve the reported problem, grant the authorization the command needs, or install the planned Hopper package and Linux runtime dependencies manually, then rerun rea setup.`;
+  return `${completionWindowText(failure)}The system package-manager command failed (${failure.command}; ${status}); ${observed} Resolve the reported problem, grant the authorization the command needs, or install the planned Hopper package and Linux runtime dependencies manually, then rerun rea setup.`;
+};
+
+const completionWindowText = (failure: LinuxPackageInstallFailure): string => {
+  const window = failure.completionWindow;
+  if (window === undefined) return "";
+  const minutes = window.timeoutMs / 60_000;
+  const bound = Number.isInteger(minutes)
+    ? `${minutes} minutes`
+    : `${window.timeoutMs} ms`;
+  const outcome = window.signalDelivered
+    ? `REA stopped the package-manager transaction after ${bound}.`
+    : `The completion window of ${bound} elapsed and the privileged process could not be signalled. It may still be running.`;
+  return `${outcome} Inspect the package state and repair it before retrying so a second transaction does not overlap. `;
 };
 
 /**

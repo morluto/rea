@@ -261,8 +261,9 @@ describe("Linux Hopper installation", () => {
       expect(
         nonRoot.some(
           (command) =>
-            command.startsWith(`pkexec ${executable} `) &&
-            command.includes(`"<verified-hopper.${family}>"`),
+            command.startsWith(
+              `pkexec /usr/bin/timeout --signal=TERM --kill-after=5s 900s ${executable} `,
+            ) && command.includes(`"<verified-hopper.${family}>"`),
         ),
       ).toBe(true);
     },
@@ -271,7 +272,9 @@ describe("Linux Hopper installation", () => {
   it.each([true, false])(
     "keeps installed apt dependencies at their versions while Hopper may upgrade (root: %s)",
     (isRoot) => {
-      const prefix = isRoot ? "" : "pkexec ";
+      const prefix = isRoot
+        ? ""
+        : "pkexec /usr/bin/timeout --signal=TERM --kill-after=5s 900s ";
       expect(
         linuxHopperInstallDisclosure("deb", isRoot).commands.slice(0, 2),
       ).toEqual([

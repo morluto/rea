@@ -35,6 +35,25 @@ const commandSuccess = {
   outputTruncated: false,
 };
 
+const packageInvocation = (
+  executable: string,
+  args: readonly string[],
+  isRoot: boolean,
+): readonly [string, readonly string[]] =>
+  isRoot
+    ? [executable, args]
+    : [
+        "pkexec",
+        [
+          "/usr/bin/timeout",
+          "--signal=TERM",
+          "--kill-after=5s",
+          "900s",
+          executable,
+          ...args,
+        ],
+      ];
+
 describe("Linux Hopper package runtime", () => {
   it("preserves package path boundaries in the reported failed command", async () => {
     const directory = await createTestTempDirectory("rea-hopper-command-");
@@ -128,13 +147,14 @@ describe("Linux Hopper package runtime", () => {
       ).toMatchObject({ status });
       expect(command).toHaveBeenCalledTimes(packageCalls);
       expect(inspect).toHaveBeenCalledTimes(inspections.length);
-      if (packageCalls > debCommands) {
-        const isRoot = process.getuid?.() === 0;
-        expect(command.mock.calls[debCommands]?.slice(0, 2)).toEqual([
-          isRoot ? "apt-get" : "pkexec",
-          [...(isRoot ? [] : ["apt-get"]), "install", "-y", "libpython3.14"],
-        ]);
-      }
+      if (packageCalls > debCommands)
+        expect(command.mock.calls[debCommands]?.slice(0, 2)).toEqual(
+          packageInvocation(
+            "apt-get",
+            ["install", "-y", "libpython3.14"],
+            process.getuid?.() === 0,
+          ),
+        );
     } finally {
       try {
         await host.close?.();
@@ -351,7 +371,7 @@ describe("Linux Hopper package cancellation and disclosure", () => {
     const disclosure = linuxHopperInstallDisclosure("deb", false);
     expect(disclosure.commands).toHaveLength(debCommands + 1);
     expect(disclosure.commands[debCommands]).toBe(
-      'pkexec apt-get install -y "<libpython matching /usr/bin/python3, if not loadable>"',
+      'pkexec /usr/bin/timeout --signal=TERM --kill-after=5s 900s apt-get install -y "<libpython matching /usr/bin/python3, if not loadable>"',
     );
     expect(linuxHopperInstallDisclosure("rpm", false).commands).toHaveLength(1);
   });
@@ -413,19 +433,62 @@ describe("Linux Hopper package completion window", () => {
         stderr: "locked",
         outputTruncated: false,
         stopped: "timeout",
+        signalDelivered: true,
       });
     try {
       expect(
         await host.installPackage("rpm", "/tmp/verified-hopper.rpm"),
       ).toMatchObject({
         status: "failed",
-        failure: { exitCode: "SIGTERM", stderr: "locked" },
+        failure: {
+          exitCode: "SIGTERM",
+          stderr: "locked",
+          completionWindow: {
+            timeoutMs: 15 * 60_000,
+            signalDelivered: true,
+          },
+        },
       });
       expect(command).toHaveBeenCalledTimes(1);
       expect(command.mock.calls[0]?.[2]).toEqual(
         expect.objectContaining({ timeoutMs: 15 * 60_000 }),
       );
       expect(command.mock.calls[0]?.[2]).not.toHaveProperty("signal");
+    } finally {
+      command.mockRestore();
+      await host.close?.();
+    }
+  });
+
+  it("treats GNU timeout status 124 as the completion window when the command is wrapped", async () => {
+    const isRoot = process.getuid?.() === 0;
+    const directory = await createTestTempDirectory("rea-package-window-124-");
+    const host = systemLinuxHopperInstallHost(
+      { XDG_CACHE_HOME: directory },
+      async () => undefined,
+    );
+    const command = vi
+      .spyOn(boundedCommands, "execFileBoundedOutput")
+      .mockResolvedValue({
+        exitCode: 124,
+        stdout: "",
+        stderr: "timed out",
+        outputTruncated: false,
+      });
+    try {
+      const result = await host.installPackage(
+        "rpm",
+        "/tmp/verified-hopper.rpm",
+      );
+      expect(result.status).toBe("failed");
+      if (result.status !== "failed") return;
+      if (isRoot) expect(result.failure.completionWindow).toBeUndefined();
+      else
+        expect(result.failure.completionWindow).toEqual({
+          timeoutMs: 15 * 60_000,
+          signalDelivered: true,
+        });
+      expect(command).toHaveBeenCalledTimes(1);
     } finally {
       command.mockRestore();
       await host.close?.();
