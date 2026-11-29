@@ -1,6 +1,6 @@
 import { lstat, readlink, readdir, rm, writeFile } from "node:fs/promises";
 import type { Stats, Dirent } from "node:fs";
-import { tmpdir } from "node:os";
+import { hostname as osHostname, tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { HOST_PLATFORM } from "../platform/HostPlatform.js";
@@ -45,7 +45,30 @@ export interface ScenarioProfileOwner {
    * reuse, so an unavailable identity keeps the profile instead of guessing.
    */
   readonly start_identity: string | undefined;
+  /**
+   * Host and pid namespace that scoped the recorded process check. A marker
+   * from another host or namespace cannot be checked here, so it is kept.
+   */
+  readonly host_identity: string | undefined;
 }
+
+/**
+ * Bind process checks to the instance that made them. A temporary root shared
+ * with another host or pid namespace holds processes this instance cannot
+ * verify; without that binding a live remote browser's pid could look dead.
+ */
+export const observeScenarioOwnerHost = async (
+  platform: NodeJS.Platform = HOST_PLATFORM.platform,
+): Promise<string | undefined> => {
+  try {
+    const name = osHostname();
+    if (name === "") return undefined;
+    if (platform !== "linux") return `host:${name}`;
+    return `host:${name}:pidns:${await readlink("/proc/self/ns/pid")}`;
+  } catch {
+    return undefined;
+  }
+};
 
 /** Filesystem seam used to inspect Chromium's singleton entries. */
 export interface SingletonFileSystem {
@@ -111,6 +134,7 @@ export const writeScenarioProfileOwner = async (
     readonly observeIdentity?: (
       pid: number,
     ) => Promise<ScenarioOwnerIdentityObservation>;
+    readonly observeHost?: () => Promise<string | undefined>;
   } = {},
 ): Promise<void> => {
   const pid = options.pid ?? process.pid;
@@ -120,12 +144,16 @@ export const writeScenarioProfileOwner = async (
     ((ownerPid: number) =>
       observeScenarioOwnerIdentity(ownerPid, platform, options.signal))
   )(pid);
+  const hostIdentity = await (
+    options.observeHost ?? (() => observeScenarioOwnerHost(platform))
+  )();
   const owner: ScenarioProfileOwner = {
     schema: 2,
     pid,
     created_at: (options.now?.() ?? new Date()).toISOString(),
     start_identity:
       observed.state === "readable" ? observed.identity : undefined,
+    host_identity: hostIdentity,
   };
   await writeFile(
     join(profilePath, SCENARIO_PROFILE_OWNER_FILE),
@@ -164,6 +192,7 @@ const readScenarioProfileOwner = async (
       pid,
       created_at: createdAt,
       start_identity: startIdentity,
+      host_identity: hostIdentity,
     } = parsed as Record<string, unknown>;
     if (
       schema !== 2 ||
@@ -171,7 +200,8 @@ const readScenarioProfileOwner = async (
       !Number.isSafeInteger(pid) ||
       pid <= 0 ||
       typeof createdAt !== "string" ||
-      (startIdentity !== undefined && typeof startIdentity !== "string")
+      (startIdentity !== undefined && typeof startIdentity !== "string") ||
+      typeof hostIdentity !== "string"
     )
       return undefined;
     return {
@@ -179,16 +209,29 @@ const readScenarioProfileOwner = async (
       pid,
       created_at: createdAt,
       start_identity: startIdentity,
+      host_identity: hostIdentity,
     };
   } catch {
     return undefined;
   }
 };
 
-/** The process id Chromium encodes in a SingletonLock target, when readable. */
-const singletonLockPid = (target: string): number | undefined => {
+/**
+ * The process id Chromium encodes in a SingletonLock target. The target also
+ * names the host that published it; a lock from another host cannot be checked
+ * with this instance's liveness probe, so it stays unproven.
+ */
+const singletonLockPid = (
+  target: string,
+  localHostname: string | undefined,
+): number | undefined => {
   const match = /^(.+)-(\d+)$/u.exec(target);
-  if (match === null) return undefined;
+  if (
+    match === null ||
+    localHostname === undefined ||
+    match[1] !== localHostname
+  )
+    return undefined;
   const pid = Number.parseInt(match[2] ?? "", 10);
   return Number.isSafeInteger(pid) && pid > 0 ? pid : undefined;
 };
@@ -204,6 +247,7 @@ const profileLockIsHeld = async (
   profilePath: string,
   isProcessAlive: (pid: number) => boolean,
   fileSystem: SingletonFileSystem,
+  localHostname: string | undefined,
 ): Promise<boolean> => {
   let lockTarget: string | undefined;
   for (const entry of SINGLETON_ENTRIES) {
@@ -230,7 +274,7 @@ const profileLockIsHeld = async (
   // Chromium publishes the lock before it uses a profile. Without one, an
   // interrupted startup may still leave an orphaned browser using the path.
   if (lockTarget === undefined) return true;
-  const pid = singletonLockPid(lockTarget);
+  const pid = singletonLockPid(lockTarget, localHostname);
   return pid === undefined || isProcessAlive(pid);
 };
 
@@ -258,6 +302,7 @@ export const reclaimStaleScenarioProfiles = async (
     readonly observeIdentity?: (
       pid: number,
     ) => Promise<ScenarioOwnerIdentityObservation>;
+    readonly observeHost?: () => Promise<string | undefined>;
     readonly singletonFileSystem?: SingletonFileSystem;
   } = {},
 ): Promise<ScenarioProfileReclamation> => {
@@ -268,8 +313,22 @@ export const reclaimStaleScenarioProfiles = async (
     options.observeIdentity ??
     ((pid: number) =>
       observeScenarioOwnerIdentity(pid, platform, options.signal));
+  const observeHost =
+    options.observeHost ?? (() => observeScenarioOwnerHost(platform));
   const singletonFileSystem =
     options.singletonFileSystem ?? DEFAULT_SINGLETON_FILE_SYSTEM;
+  let localHostname: string | undefined;
+  try {
+    localHostname = osHostname();
+  } catch {
+    localHostname = undefined;
+  }
+  let currentHostIdentity: string | undefined;
+  try {
+    currentHostIdentity = await observeHost();
+  } catch {
+    currentHostIdentity = undefined;
+  }
   const reclaimed: string[] = [];
   const skipped: Array<{ path: string; reason: string }> = [];
   let entries: Dirent[];
@@ -286,6 +345,13 @@ export const reclaimStaleScenarioProfiles = async (
     const owner = await readScenarioProfileOwner(path);
     if (owner === undefined) {
       skipped.push({ path, reason: "no owner marker" });
+      continue;
+    }
+    if (
+      currentHostIdentity === undefined ||
+      owner.host_identity !== currentHostIdentity
+    ) {
+      skipped.push({ path, reason: "owner host unknown" });
       continue;
     }
     if (owner.start_identity === undefined) {
@@ -309,7 +375,14 @@ export const reclaimStaleScenarioProfiles = async (
       skipped.push({ path, reason: "owner is live" });
       continue;
     }
-    if (await profileLockIsHeld(path, isProcessAlive, singletonFileSystem)) {
+    if (
+      await profileLockIsHeld(
+        path,
+        isProcessAlive,
+        singletonFileSystem,
+        localHostname,
+      )
+    ) {
       skipped.push({ path, reason: "profile lock is held" });
       continue;
     }

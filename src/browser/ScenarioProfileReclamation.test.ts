@@ -1,6 +1,7 @@
 import { execFile, spawn } from "node:child_process";
 import { once } from "node:events";
 import { lstat, mkdir, readlink, symlink, writeFile } from "node:fs/promises";
+import { hostname } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { expect, it } from "vitest";
@@ -68,8 +69,12 @@ const writeOwner = async (
 const writeChromiumSingletonLinks = async (
   path: string,
   browserPid: number,
+  lockHost = hostname(),
 ): Promise<void> => {
-  await symlink(`testhost-${String(browserPid)}`, join(path, "SingletonLock"));
+  await symlink(
+    `${lockHost}-${String(browserPid)}`,
+    join(path, "SingletonLock"),
+  );
   await symlink("7876577841782778734", join(path, "SingletonCookie"));
   await symlink(
     "/tmp/org.chromium.Chromium.v0AoRZ/SingletonSocket",
@@ -95,6 +100,35 @@ it("reclaims a profile whose owner and published Chromium lock are gone", async 
   expect(result.reclaimed).toEqual([path]);
   expect(result.skipped).toEqual([]);
   await expect(existing(path)).resolves.toBe(false);
+});
+
+it("keeps a profile whose owner marker comes from another host", async () => {
+  const root = await createTestTempDirectory("rea-scenario-foreign-host-");
+  const path = await profileDirectory(root, "foreign");
+  await writeScenarioProfileOwner(path, {
+    observeIdentity: staleOwner,
+    observeHost: async () => "host:another-host",
+  });
+  await writeChromiumSingletonLinks(path, 222);
+
+  const result = await reclaim(root);
+
+  expect(result.reclaimed).toEqual([]);
+  expect(result.skipped).toEqual([{ path, reason: "owner host unknown" }]);
+  await expect(existing(path)).resolves.toBe(true);
+});
+
+it("keeps a profile whose Chromium lock was published by another host", async () => {
+  const root = await createTestTempDirectory("rea-scenario-foreign-lock-");
+  const path = await profileDirectory(root, "foreign-lock");
+  await writeOwner(path);
+  await writeChromiumSingletonLinks(path, 222, "another-host");
+
+  const result = await reclaim(root);
+
+  expect(result.reclaimed).toEqual([]);
+  expect(result.skipped).toEqual([{ path, reason: "profile lock is held" }]);
+  await expect(existing(path)).resolves.toBe(true);
 });
 
 it("keeps a profile whose recorded owner is still live", async () => {

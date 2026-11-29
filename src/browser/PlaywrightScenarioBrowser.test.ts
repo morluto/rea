@@ -14,7 +14,7 @@ import {
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { randomUUID } from "node:crypto";
-import { tmpdir } from "node:os";
+import { hostname, tmpdir } from "node:os";
 import { join } from "node:path";
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
 import { phaseGate } from "../../tests/support/lifecycleHarness.js";
@@ -1864,7 +1864,10 @@ it.skipIf(process.platform === "win32")(
       observeIdentity: async () => observed,
     });
     // A killed browser leaves its published singleton link behind.
-    await symlink(`testhost-${String(ownerPid)}`, join(stale, "SingletonLock"));
+    await symlink(
+      `${hostname()}-${String(ownerPid)}`,
+      join(stale, "SingletonLock"),
+    );
 
     // Check the marker while the launch is mocked, before the failed launch
     // removes its profile. A marker written only after launch would go unseen.

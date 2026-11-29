@@ -223,7 +223,10 @@ cache and origin storage. Each launch records its owning process id and native
 process start identity in a bounded marker inside the profile. A later launch
 reclaims that profile only when the marker is a recognized regular file, the
 recorded owner identity is proven gone (a reused pid is not the recorded owner),
-and Chromium's published `SingletonLock` names a dead process. `SingletonCookie`
+and Chromium's published `SingletonLock` names a dead process on the same host.
+The marker also records the host and pid namespace that made the process check;
+a profile whose marker or lock comes from another host or namespace is kept
+because its processes cannot be checked from this instance. `SingletonCookie`
 and `SingletonSocket` targets are opaque token and socket values, not process
 ids, so they are never parsed as one. A profile with no published lock may still
 be starting in an orphaned browser and is kept, as is any profile whose lock or
