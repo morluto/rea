@@ -268,11 +268,13 @@ export const clientProjectConfigurationEvidencePaths = (
   client: Pick<SetupClient, "name" | "format">,
   projectDirectory: string,
   platform: NodeJS.Platform,
+  purpose: "registration" | "discovery" | "uninstall" = "registration",
 ): Result<readonly string[], ProjectRootLookupFailure> => {
   const paths = clientProjectConfigurationPaths(
     client,
     projectDirectory,
     platform,
+    purpose,
   );
   return paths.ok
     ? ok(
