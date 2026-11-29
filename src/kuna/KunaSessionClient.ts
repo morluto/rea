@@ -1900,15 +1900,11 @@ export class KunaSessionClient implements AnalysisClient {
     if (!records.ok) {
       if (!owns && attempt.controller.signal.aborted)
         return this.#confirmSpecIdentity(installation, context, share);
-      if (!owns) return records;
-      const failure =
-        !context.signal.aborted && attempt.controller.signal.aborted
-          ? this.#specTimeout(context)
-          : records.error;
-      const settled = await attempt.done;
-      if (!settled.ok && settled.error.cleanupIncomplete === true)
-        return settled;
-      return err(failure);
+      // The caller's wait ends at its deadline. ownSpecScan keeps the
+      // physical read on the scope that retains a later failed close.
+      if (owns && !context.signal.aborted && attempt.controller.signal.aborted)
+        return err(this.#specTimeout(context));
+      return records;
     }
     share.remember(records);
     return this.#acceptSpecRecords(records.value, context);

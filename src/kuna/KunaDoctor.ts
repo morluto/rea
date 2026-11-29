@@ -26,6 +26,7 @@ import {
   KUNA_VERSION_PROBE_REMEDIATION,
 } from "./KunaRelease.js";
 import { errorMessage } from "../kernel/errorMessage.js";
+import { absoluteCallerSelection } from "../filesystem/callerPath.js";
 import { kunaCacheLocationSettings } from "./KunaConfiguration.js";
 
 /** Settings setup writes into a client registration. */
@@ -100,7 +101,12 @@ export const inspectKunaProvider = async (
     registrationEnvironment: Object.fromEntries(
       KUNA_REGISTRATION_SETTINGS.flatMap((name) => {
         const setting = environment[name];
-        return setting === undefined ? [] : [[name, setting]];
+        if (setting === undefined) return [];
+        const value =
+          name === "KUNA_SPECS" || name === "SLEIGHHOME"
+            ? absoluteCallerSelection(setting, platform)
+            : setting;
+        return [[name, value]];
       }),
     ),
     checks: [

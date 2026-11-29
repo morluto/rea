@@ -16,6 +16,7 @@ import { fakeKunaCalls, writeFakeKuna } from "./fakeKuna.js";
 import { createSystemDoctorHost } from "../../../../src/doctorRuntime.js";
 import { runDoctorOwned } from "../../../../src/application/Doctor.js";
 import { explicitSetupRegistrationEnvironment } from "../../../../src/application/SetupRegistrationEnvironment.js";
+import { absoluteCallerPath } from "../../../../src/filesystem/callerPath.js";
 import { KunaProvider } from "../../../../src/kuna/KunaProvider.js";
 import {
   AnalysisCancelledError,
@@ -123,6 +124,13 @@ it("publishes selected specification roots into the client registration", async 
   ).toEqual({
     KUNA_SPECS: specs,
     SLEIGHHOME: sleigh,
+  });
+  expect(
+    explicitSetupRegistrationEnvironment({
+      KUNA_SPECS: "relative/specs",
+    }),
+  ).toEqual({
+    KUNA_SPECS: absoluteCallerPath("relative/specs"),
   });
 });
 

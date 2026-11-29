@@ -492,10 +492,11 @@ it("reports a spec close that fails after its wait is cancelled", async () => {
     { procedure: "main", analysis: "independent_fresh" },
     { signal: caller.signal },
   );
+  let closing: ReturnType<typeof client.close> | undefined;
   try {
     await awaitAcknowledgement(closeReached, run, "spec close");
     caller.abort();
-    const closing = client.close();
+    closing = client.close();
     let closeSettled = false;
     void closing.then(
       () => {
@@ -508,13 +509,15 @@ it("reports a spec close that fails after its wait is cancelled", async () => {
     await new Promise((resolve) => setImmediate(resolve));
     expect(closeSettled).toBe(false);
     releaseClose();
-    const closed = await closing;
-    expect(closed.ok).toBe(true);
+    expect((await closing).ok).toBe(true);
     await run;
   } finally {
     caller.abort();
     releaseClose();
-    await Promise.allSettled([run]);
+    await Promise.allSettled([
+      run,
+      ...(closing === undefined ? [] : [closing]),
+    ]);
     hash.mockRestore();
     close.mockRestore();
   }
