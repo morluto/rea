@@ -46,6 +46,7 @@ import type { ClientSystemPaths, SetupClient } from "./SupportedClients.js";
 import { compareUnicodeCodePoints } from "../domain/unicodeCodePointOrder.js";
 import { dshDocument } from "./DshCordisPatch.js";
 import {
+  clientRegistrationEnvironment,
   clientRegistrationEnvironmentDetailsWithBudget,
   recordedProviderSettings,
 } from "./ClientRegistrationEnvironment.js";
@@ -152,6 +153,8 @@ interface ClientRegistrationReadOptions {
 export interface ClientRegistrationInspection {
   readonly status: ClientRegistrationStatus;
   readonly activation: "enabled" | "disabled" | "unknown";
+  /** This effective registration has no user write target. */
+  readonly readOnlyRegistration?: true;
   /**
    * The resolved client row this registration was read from, so maintenance
    * can ask setup's own preflight whether it would refresh it.
@@ -194,8 +197,14 @@ export const readClientRegistrationInspections = async (
     const record = (
       status: ClientRegistrationStatus,
       activation: ClientRegistrationInspection["activation"] = "unknown",
+      readOnlyRegistration = false,
     ): void => {
-      inspections.push({ status, activation, client });
+      inspections.push({
+        status,
+        activation,
+        client,
+        ...(readOnlyRegistration ? { readOnlyRegistration: true } : {}),
+      });
     };
     const selected = options.selectedClientIds?.includes(client.name) === true;
     // An unresolved location leaves this client's registration unknown, never
@@ -276,6 +285,7 @@ export const readClientRegistrationInspections = async (
       let effective = configuration.value;
       let qwenBlock: string | undefined;
       let qwenReadOnly = false;
+      let qwenApprovalUnknown = false;
       if (client.qwenMcpSettings !== undefined) {
         const qwen = await readQwenMcpSettings(
           client.qwenMcpSettings,
@@ -312,6 +322,7 @@ export const readClientRegistrationInspections = async (
           continue;
         }
         const selectedLayer = qwen.value.selected;
+        qwenApprovalUnknown = selectedLayer?.fromWorkspace === true;
         if (selectedLayer !== undefined && selectedLayer.scope !== "user") {
           qwenReadOnly = true;
           effective = {
@@ -348,7 +359,7 @@ export const readClientRegistrationInspections = async (
       }
       const policy =
         client.qwenMcpSettings !== undefined
-          ? ok(qwenBlock)
+          ? ok(undefined)
           : await readClientPolicyBlock(
               client,
               parsed,
@@ -425,7 +436,7 @@ export const readClientRegistrationInspections = async (
         record(
           invalidRegistrationStatus(
             client,
-            configuration.value,
+            effective,
             parsedRegistration.error,
             commandIdentity,
           ),
@@ -457,12 +468,30 @@ export const readClientRegistrationInspections = async (
         record(
           invalidRegistrationStatus(
             client,
-            configuration.value,
+            effective,
             nativeApplicability.error.cause,
             commandFacts.identity,
           ),
         );
         continue;
+      }
+      if (qwenReadOnly) {
+        const environment = clientRegistrationEnvironment(
+          parsed,
+          client,
+          options.platform,
+        );
+        if (!environment.ok) {
+          record(
+            invalidRegistrationStatus(
+              client,
+              effective,
+              environment.error,
+              commandFacts.identity,
+            ),
+          );
+          continue;
+        }
       }
       const registrationEnvironment =
         client.name === "kimi" ||
@@ -522,9 +551,9 @@ export const readClientRegistrationInspections = async (
             commandFacts,
             preferManaged,
           });
-      const qwenApprovalUnknown = qwenReadOnly && scope === "project";
       const observeProbeSetting =
         qwenReadOnly ||
+        qwenApprovalUnknown ||
         scope === "project" ||
         hasProjectRegistrationContribution(effective)
           ? undefined
@@ -547,6 +576,9 @@ export const readClientRegistrationInspections = async (
               : "stale",
         policyRemediation:
           qwenBlock ??
+          (qwenApprovalUnknown
+            ? "Run qwen mcp list in the workspace to check its server approval."
+            : undefined) ??
           (nativeApplicability.ok
             ? await missingTransientLauncherRemediation(
                 transientPaths,
@@ -620,6 +652,7 @@ export const readClientRegistrationInspections = async (
           ? { ...status, manual_conflict: "shared_disabled_activation" }
           : status,
         qwenApprovalUnknown ? "unknown" : activation,
+        qwenReadOnly,
       );
     } catch (cause: unknown) {
       if (

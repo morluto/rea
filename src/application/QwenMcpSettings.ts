@@ -2,6 +2,7 @@ import { realpath } from "node:fs/promises";
 import { parse, type ParseError } from "jsonc-parser";
 import { posix, win32 } from "node:path";
 import { err, ok, type Result } from "../domain/result.js";
+import { canonicalCallerPath } from "../filesystem/canonicalCallerPath.js";
 import { PRODUCT_IDENTITY } from "../identity.js";
 import { isRecord } from "../kernel/isRecord.js";
 import { errorMessage } from "../kernel/errorMessage.js";
@@ -30,6 +31,7 @@ interface Layer {
   readonly scope: Scope;
   readonly path: string;
   readonly document: ClientConfigurationDocument;
+  readonly fromWorkspace?: true;
 }
 
 interface QwenMcpView {
@@ -141,6 +143,46 @@ const exclusionPattern = (pattern: string): boolean => {
   return new RegExp(`^${expression}$`, "u").test(key);
 };
 
+/** Workspace aliases keep the physical file's owner and the native approval gate. */
+const readQwenWorkspaceLayer = async (
+  path: string,
+  layers: readonly Layer[],
+  platform: NodeJS.Platform,
+  resources: ArtifactResourceScope | undefined,
+): Promise<Result<Layer | undefined, ClientConfigurationFileError>> => {
+  const pathKey = async (name: string) => {
+    const canonical = await canonicalCallerPath(name);
+    return platform === "win32" ? canonical.toLowerCase() : canonical;
+  };
+  try {
+    const projectKey = await pathKey(path);
+    const aliases = await Promise.all(
+      layers.map(async (layer) => ({ layer, key: await pathKey(layer.path) })),
+    );
+    const alias = aliases.findLast(({ key }) => key === projectKey);
+    if (alias !== undefined) return ok({ ...alias.layer, fromWorkspace: true });
+  } catch (cause: unknown) {
+    return err({
+      kind: "unreadable",
+      path,
+      scope: "project",
+      detail: `Qwen Code workspace settings identity could not be established at ${path}: ${errorMessage(cause)}.`,
+    });
+  }
+  const project = await readConfigurationFile(path, "json", resources);
+  if (!project.ok) return err({ ...project.error, scope: "project" });
+  return ok(
+    project.value === undefined
+      ? undefined
+      : {
+          scope: "project",
+          path,
+          document: project.value,
+          fromWorkspace: true,
+        },
+  );
+};
+
 export const readQwenMcpSettings = async (
   paths: QwenMcpPaths,
   userDocument: ClientConfigurationDocument | undefined,
@@ -173,7 +215,7 @@ export const readQwenMcpSettings = async (
     );
     const home = await realpath(paths.home).catch(() => paths.home);
     const path = qwenMcpWorkspacePath(projectDirectory, paths.platform);
-    if (workspace !== home && path !== paths.user) {
+    if (workspace !== home) {
       const trusted = await qwenWorkspaceTrusted(
         paths,
         [...lower, ...upper],
@@ -182,9 +224,14 @@ export const readQwenMcpSettings = async (
       );
       if (!trusted.ok) return trusted;
       if (trusted.value) {
-        const project = await readConfigurationFile(path, "json", resources);
-        if (!project.ok) return err({ ...project.error, scope: "project" });
-        ordered.push(...layer("project", path, project.value));
+        const project = await readQwenWorkspaceLayer(
+          path,
+          [...lower, ...upper],
+          paths.platform,
+          resources,
+        );
+        if (!project.ok) return project;
+        if (project.value !== undefined) ordered.push(project.value);
       }
     }
   }
@@ -217,6 +264,8 @@ export const qwenMcpRegistrationBlock = (
   const selected = view.selected;
   if (selected?.scope === "project")
     return `Qwen Code selects ${key} from ${selected.path}. Run qwen mcp list in the workspace to check its server approval.`;
+  if (selected?.scope === "defaults")
+    return `Qwen Code supplies ${key} through ${selected.path}. To change it, ask the configuration owner to update the defaults or create a user override that retains the settings you need.`;
   if (selected?.scope === "system")
     return `Qwen Code selects ${key} from the system settings in ${selected.path}. Ask the configuration owner to change that registration.`;
   return undefined;

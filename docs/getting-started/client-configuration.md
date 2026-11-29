@@ -523,8 +523,9 @@ user settings, trusted workspace settings in `.qwen/settings.json`, and system
 settings. It honors `QWEN_CODE_SYSTEM_DEFAULTS_PATH`,
 `QWEN_CODE_SYSTEM_SETTINGS_PATH`, and matching `mcp.excluded` patterns. If a
 workspace entry wins, run `qwen mcp list` in that workspace to check the server's
-separate approval. Setup writes the user file when it can affect the
-registration.
+separate approval. Setup writes user registrations. When the effective
+entry comes from system defaults, update the defaults or create a user
+override that retains the settings you need.
 
 If an existing direct-script registration fails with `env: node: No such file or
 directory`, refresh it through setup as described under [Launchers and PATH](#launchers-and-path).
