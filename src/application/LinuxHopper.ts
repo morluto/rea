@@ -43,6 +43,12 @@ import { errorMessage } from "../kernel/errorMessage.js";
 /** Package-manager output retained per stream without stopping the command. */
 const PACKAGE_MANAGER_OUTPUT_BYTES = 64 * 1024;
 /**
+ * Stop a package transaction that is still running after 15 minutes.
+ * Hopper downloads use the same bound. A missing polkit agent or a held
+ * dpkg lock must not wait without a bound.
+ */
+const PACKAGE_MANAGER_COMPLETION_MS = 15 * 60_000;
+/**
  * The only host architecture the published Linux packages declare: `dpkg-deb`
  * reports `Architecture: amd64`, the RPM lead is `x86_64`, and `.PKGINFO` has
  * `arch = x86_64`.
@@ -656,10 +662,11 @@ const installSystemPackage = async (
   const isRoot = process.getuid?.() === 0;
   for (const command of linuxPackageManagerCommands(family, archive, isRoot)) {
     if (isAborted(signal)) return cancelled();
-    // Let a running package transaction settle; do not start another after
-    // the caller cancels. Interrupting dpkg can leave configured state partial.
-    const result = await runPackageManagerCommand(command, environment);
-    if (result.status === "failed") return result;
+    // The completion window is the only stop. Caller cancellation does not
+    // signal a running transaction, because interrupting dpkg can leave
+    // configured state partial.
+    const result = await runPackageManagerCommand(command, environment, signal);
+    if (result.status !== "installed") return result;
   }
   if (isAborted(signal)) return cancelled();
   if (family !== "deb") return { status: "installed" };
@@ -699,8 +706,9 @@ const installSystemPackage = async (
   const installed = await runPackageManagerCommand(
     debianPythonLibraryCommand(packageName, isRoot),
     environment,
+    signal,
   );
-  if (installed.status === "failed") return installed;
+  if (installed.status !== "installed") return installed;
   if (isAborted(signal)) return cancelled();
   // A successful APT exit is not proof that the selected runtime can load.
   const verified = await inspectLinuxHopperPythonRuntime(environment, signal);
@@ -762,24 +770,34 @@ const debianPythonLibraryCommand = (
 const runPackageManagerCommand = async (
   command: PackageCommand,
   environment: Readonly<NodeJS.ProcessEnv>,
-): Promise<LinuxPackageCommandOutcome> => {
+  signal?: AbortSignal,
+): Promise<
+  | LinuxPackageCommandOutcome
+  | { readonly status: "cancelled"; readonly cause: unknown }
+> => {
+  if (isAborted(signal)) return { status: "cancelled", cause: signal.reason };
   const output = await execFileBoundedOutput(command.executable, command.args, {
     env: environment,
     limit: PACKAGE_MANAGER_OUTPUT_BYTES,
+    timeoutMs: PACKAGE_MANAGER_COMPLETION_MS,
+    ...(signal === undefined ? {} : { signal }),
   });
-  return output.exitCode === 0
-    ? { status: "installed" }
-    : {
-        status: "failed",
-        failure: {
-          command: formatCommandForDisplay(command.executable, command.args),
-          exitCode: output.exitCode,
-          // Preserve the separately captured streams and truncation marker.
-          stdout: output.stdout,
-          stderr: output.stderr,
-          outputTruncated: output.outputTruncated,
-        },
-      };
+  // A transaction that exits 0 finished. A timeout that races that exit
+  // does not replace the successful result.
+  if (output.exitCode === 0) return { status: "installed" };
+  if (output.stopped === "timeout" && isAborted(signal))
+    return { status: "cancelled", cause: signal.reason };
+  return {
+    status: "failed",
+    failure: {
+      command: formatCommandForDisplay(command.executable, command.args),
+      exitCode: output.exitCode,
+      // Preserve the separately captured streams and truncation marker.
+      stdout: output.stdout,
+      stderr: output.stderr,
+      outputTruncated: output.outputTruncated,
+    },
+  };
 };
 
 /** Preserve argument boundaries in a command shown to the user. */

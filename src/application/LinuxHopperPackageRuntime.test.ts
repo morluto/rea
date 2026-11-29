@@ -356,3 +356,79 @@ describe("Linux Hopper package cancellation and disclosure", () => {
     expect(linuxHopperInstallDisclosure("rpm", false).commands).toHaveLength(1);
   });
 });
+
+describe("Linux Hopper package completion window", () => {
+  it("cancels a package transaction that reaches the completion window after the caller aborts", async () => {
+    const directory = await createTestTempDirectory(
+      "rea-package-window-cancel-",
+    );
+    const host = systemLinuxHopperInstallHost(
+      { XDG_CACHE_HOME: directory },
+      async () => undefined,
+    );
+    const controller = new AbortController();
+    const cause = new Error("caller cancelled during transaction");
+    const command = vi
+      .spyOn(boundedCommands, "execFileBoundedOutput")
+      .mockImplementation(async () => {
+        controller.abort(cause);
+        return {
+          exitCode: "SIGTERM",
+          stdout: "",
+          stderr: "locked",
+          outputTruncated: false,
+          stopped: "timeout",
+        };
+      });
+    try {
+      expect(
+        await host.installPackage("rpm", "/tmp/verified-hopper.rpm", {
+          signal: controller.signal,
+        }),
+      ).toEqual({ status: "cancelled", cause });
+      expect(command).toHaveBeenCalledTimes(1);
+      expect(command.mock.calls[0]?.[2]).toEqual(
+        expect.objectContaining({
+          timeoutMs: 15 * 60_000,
+          signal: controller.signal,
+        }),
+      );
+    } finally {
+      command.mockRestore();
+      await host.close?.();
+    }
+  });
+
+  it("reports a package transaction stopped by the completion window", async () => {
+    const directory = await createTestTempDirectory("rea-package-window-stop-");
+    const host = systemLinuxHopperInstallHost(
+      { XDG_CACHE_HOME: directory },
+      async () => undefined,
+    );
+    const command = vi
+      .spyOn(boundedCommands, "execFileBoundedOutput")
+      .mockResolvedValue({
+        exitCode: "SIGTERM",
+        stdout: "",
+        stderr: "locked",
+        outputTruncated: false,
+        stopped: "timeout",
+      });
+    try {
+      expect(
+        await host.installPackage("rpm", "/tmp/verified-hopper.rpm"),
+      ).toMatchObject({
+        status: "failed",
+        failure: { exitCode: "SIGTERM", stderr: "locked" },
+      });
+      expect(command).toHaveBeenCalledTimes(1);
+      expect(command.mock.calls[0]?.[2]).toEqual(
+        expect.objectContaining({ timeoutMs: 15 * 60_000 }),
+      );
+      expect(command.mock.calls[0]?.[2]).not.toHaveProperty("signal");
+    } finally {
+      command.mockRestore();
+      await host.close?.();
+    }
+  });
+});
