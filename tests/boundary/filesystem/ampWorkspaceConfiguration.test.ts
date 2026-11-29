@@ -1,12 +1,13 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 
 import {
   effectiveClientServer,
   type ClientConfigurationDocument,
 } from "../../../src/application/ClientConfigurationDocument.js";
 import { readEffectiveClientRegistrationConfiguration } from "../../../src/application/ClientConfigurationFiles.js";
+import { readClientRegistrationStatuses } from "../../../src/application/ClientRegistrationStatus.js";
 import { supportedClients } from "../../../src/application/SupportedClients.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
@@ -41,6 +42,7 @@ const fixture = async ({ repository = true } = {}) => {
   });
   return {
     root,
+    home,
     userSettings: client.configPath,
     workspace,
     projectDirectory,
@@ -106,7 +108,7 @@ it("does not walk past the working directory outside a Git repository", async ()
   expect(serverNamed(result.value.document, "rea")).toEqual(server("user"));
 });
 
-it("refuses to choose when one workspace has both settings.json and settings.jsonc", async () => {
+it("prefers settings.json when one workspace has both settings.json and settings.jsonc", async () => {
   const { projectDirectory, read } = await fixture();
   await writeSettings(join(projectDirectory, ".amp", "settings.json"), {
     rea: server("json"),
@@ -116,11 +118,28 @@ it("refuses to choose when one workspace has both settings.json and settings.jso
   });
 
   const result = await read();
-  expect(result.ok).toBe(false);
-  if (result.ok) return;
-  expect(result.error).toMatchObject({
-    scope: "project",
-    path: join(projectDirectory, ".amp"),
-  });
-  expect(result.error.detail).toContain("Amp does not document which one");
+  if (!result.ok) throw new Error(result.error.detail);
+  expect(result.value.configPath).toBe(
+    join(projectDirectory, ".amp", "settings.json"),
+  );
+});
+
+it("reports the selected Amp workspace registration with approval unknown", async () => {
+  const { home, projectDirectory } = await fixture();
+  const workspace = join(projectDirectory, ".amp", "settings.json");
+  await writeSettings(workspace, { rea: server("workspace") });
+  const cwd = vi.spyOn(process, "cwd").mockReturnValue(projectDirectory);
+  try {
+    const statuses = await readClientRegistrationStatuses(home, undefined, {
+      platform: process.platform,
+      environment: {},
+    });
+    expect(statuses.find(({ client }) => client === "amp")).toMatchObject({
+      config_path: workspace,
+      scope: "project",
+      state: "unknown",
+    });
+  } finally {
+    cwd.mockRestore();
+  }
 });

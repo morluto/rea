@@ -652,16 +652,6 @@ export const readEffectiveClientRegistrationConfiguration = async (
     project.writeTarget,
   );
   if (!paths.ok) return paths;
-  // Amp's workspace candidates are one directory's settings.json and
-  // settings.jsonc; Amp does not document which one wins when both exist.
-  const [json, jsonc] = paths.value;
-  if (client.format === "amp" && json !== undefined && jsonc !== undefined)
-    return err({
-      kind: "unreadable",
-      path: (platform === "win32" ? win32 : posix).dirname(json.path),
-      scope: "project",
-      detail: `Both ${json.path} and ${jsonc.path} exist, and Amp does not document which one it reads. Merge them into one file before configuring Amp.`,
-    });
   const target = project.writeTarget;
   if (target !== undefined) {
     const selected = paths.value.find(({ path }) => path === target.path);

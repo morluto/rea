@@ -878,9 +878,10 @@ overrides the user entry, and doctor reports that workspace file. Use
 `rea uninstall --project DIR` to remove REA's row from the workspace file in
 `DIR`. Mastra Code keeps enabled state outside `mcp.json`, and Amp's managed
 settings, `amp.mcpPermissions` and workspace-server approval can block a
-server; doctor cannot observe these. When both Amp settings files exist in the
-user or one workspace directory, Amp does not document which it reads, so REA
-refuses to choose; merge them into one file.
+server. Doctor reports workspace approval as unknown. Run
+`amp mcp doctor rea` from the project to check approval and startup. When a
+workspace has both settings files, Amp uses `settings.json`. At user scope, REA
+asks you to consolidate the two files before editing either one.
 On Linux, `FLATPAK_XDG_CONFIG_HOME` selects Zed's folder as Zed itself does,
 and a Flathub Zed's `~/.var/app/dev.zed.Zed/config/zed` is used when only that
 folder exists; with both it and the native folder present, REA cannot tell which

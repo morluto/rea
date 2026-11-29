@@ -142,7 +142,14 @@ const ampWorkspaceSettingsPaths = (
   paths: typeof posix,
 ): readonly string[] => {
   const candidates = (directory: string) =>
-    AMP_SETTINGS_FILES.map((name) => paths.join(directory, ".amp", name));
+    AMP_SETTINGS_FILES.map((name) => paths.join(directory, ".amp", name)) as [
+      string,
+      string,
+    ];
+  const selected = (directory: string) => {
+    const candidatesForDirectory = candidates(directory);
+    return [candidatesForDirectory.find(mayExist) ?? candidatesForDirectory[0]];
+  };
   // The nearest file counts only once the walk reaches a repository root.
   let nearest: string | undefined;
   let current = projectDirectory;
@@ -150,9 +157,9 @@ const ampWorkspaceSettingsPaths = (
     if (nearest === undefined && candidates(current).some(mayExist))
       nearest = current;
     if (mayExist(paths.join(current, ".git")))
-      return candidates(nearest ?? projectDirectory);
+      return selected(nearest ?? projectDirectory);
     const parent = paths.dirname(current);
-    if (parent === current) return candidates(projectDirectory);
+    if (parent === current) return selected(projectDirectory);
     current = parent;
   }
 };

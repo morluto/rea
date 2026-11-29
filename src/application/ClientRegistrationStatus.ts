@@ -466,12 +466,16 @@ export const readClientRegistrationInspections = async (
       )
         ? undefined
         : options.observeProbeSetting;
+      const ampApprovalUnknown =
+        client.name === "amp" &&
+        scope === "project" &&
+        activation === "enabled";
       const status = configuredStatus({
         client: effectiveClient,
         command,
         commandIdentity: commandFacts.identity,
         state:
-          alignment === "unknown"
+          alignment === "unknown" || ampApprovalUnknown
             ? "unknown"
             : activation === "enabled" &&
                 !packageVersionDrift &&
@@ -500,6 +504,9 @@ export const readClientRegistrationInspections = async (
             ? nativeApplicability.error.cause.message
             : undefined) ??
           policyBlock ??
+          (ampApprovalUnknown
+            ? "Amp requires approval for workspace MCP servers. Run amp mcp doctor rea in the project to check its approval and connection."
+            : undefined) ??
           (packageReference !== undefined &&
           (packageVersionDrift || launcherRegistrationScope === "project")
             ? packageLauncherRemediation(
@@ -555,7 +562,7 @@ export const readClientRegistrationInspections = async (
         sharedDisabledConflict && status.state !== "aligned"
           ? { ...status, manual_conflict: "shared_disabled_activation" }
           : status,
-        activation,
+        ampApprovalUnknown ? "unknown" : activation,
       );
     } catch (cause: unknown) {
       if (
