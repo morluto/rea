@@ -163,7 +163,7 @@ export class JadxSession {
     try {
       if (signal.aborted) abort();
       throwIfJadxInterrupted(signal);
-      this.transport.beginOperation();
+      this.transport.beginRequest();
       if (!this.#connected) {
         await this.#client.connect(this.transport, { timeout: 30_000 });
         this.#connected = true;

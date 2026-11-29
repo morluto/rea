@@ -189,6 +189,8 @@ export class XpandaBridge {
   /** Begin one REA request whose producer calls its result will cite. */
   beginRequest(): void {
     this.#observedCalls.length = 0;
+    // Keep every producer stage's diagnostics for the whole request.
+    this.transport.beginRequest();
   }
 
   /** Facts and upstream replies retained if a later request step fails. */

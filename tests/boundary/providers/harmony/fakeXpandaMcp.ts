@@ -303,6 +303,8 @@ process.stdin.on("data", (chunk) => {
           setTimeout(() => jsonReply(id, cannedLoad()), 300);
           return;
         }
+        if (behavior.loadStderr === true)
+          process.stderr.write("xpanda load warning\n");
         if (behavior.load === "badmagic") {
           replyError(id, "PandaParseException: invalid magic PANDA\\0\\0\\0 missing; the file may not be Ark bytecode");
           return;
@@ -398,6 +400,7 @@ process.on("disconnect", () => process.exit(0));
 export interface FakeXpandaBehavior {
   readonly hap?: boolean;
   readonly exportStderr?: boolean;
+  readonly loadStderr?: boolean;
   readonly load?: "ok" | "badmagic" | "hang" | "slow";
   readonly loadFacts?: Record<string, unknown>;
   readonly abc_list_classes?: "ok" | "error" | "hang" | "not-json";

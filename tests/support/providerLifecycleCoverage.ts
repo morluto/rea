@@ -2284,6 +2284,55 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
       ),
     },
   },
+  xpanda: {
+    ownership: "process",
+    stages: {
+      launch: covered(
+        test(
+          "tests/boundary/providers/harmony/xpandaProvider.test.ts",
+          "inspects a staged snapshot and closes the producer session",
+        ),
+        test(
+          "tests/boundary/providers/harmony/xpandaProvider.test.ts",
+          "refuses an unconfigured environment with the documented remediation",
+        ),
+      ),
+      handshake: covered(
+        test(
+          "tests/boundary/providers/harmony/xpandaProvider.test.ts",
+          "inspects a staged snapshot and closes the producer session",
+        ),
+      ),
+      operation: covered(
+        test(
+          "tests/boundary/providers/harmony/xpandaProvider.test.ts",
+          "executes every named operation against the producer surface",
+        ),
+      ),
+      cancel: covered(
+        test(
+          "tests/boundary/providers/harmony/xpandaProvider.test.ts",
+          "cancels a hung producer call and stops the owned bridge",
+        ),
+      ),
+      cleanup: covered(
+        test(
+          "tests/boundary/providers/harmony/xpandaProvider.test.ts",
+          "retires an idle bridge and serves the next caller from a fresh one",
+        ),
+        test(
+          "tests/boundary/providers/harmony/xpandaProvider.test.ts",
+          "keeps cancellation when removing unfinished export output fails",
+        ),
+      ),
+      retry: covered(
+        test(
+          "tests/boundary/providers/harmony/xpandaProvider.test.ts",
+          "retries a bridge stop that could not be proven, then closes",
+        ),
+      ),
+    },
+  },
   "yara.command": {
     ownership: "process",
     stages: {
