@@ -923,7 +923,14 @@ export const createGhidraProviderClient = (input: {
       return undefined;
     const read = await client.readTargetSnapshotRanges(
       (range, size) =>
-        ghidraMachoEncryptionLimitations(range, size, sliceOffset),
+        ghidraMachoEncryptionLimitations(
+          range,
+          size,
+          sliceOffset,
+          projection.source === "existing-project"
+            ? "existing-project"
+            : "imported",
+        ),
       signal,
     );
     if (!read.ok && read.error.cleanupFailure !== undefined)

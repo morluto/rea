@@ -20,14 +20,20 @@ export const ghidraMachoSliceOffset = (
 const unknownEncryption = (reason: string): string =>
   `Encryption status of the imported Mach-O slice is unknown: ${reason}. Results may be derived from ciphertext.`;
 
+const PROJECT_APPLICABILITY =
+  "The selected Ghidra project may rebase, patch or decrypt this image; whether its program memory still holds this ciphertext, and at which addresses, is unknown.";
+
 /**
- * Limitations that the imported slice's LC_ENCRYPTION_INFO(_64) state places
- * on every result derived from its bytes, read from the bytes Ghidra imports.
+ * Limitations that the source slice's LC_ENCRYPTION_INFO(_64) state places on
+ * results derived from its bytes. A program REA imported from the source has
+ * the file's declared VM layout; a selected project's program may not, so its
+ * limitation names file offsets only and leaves applicability unknown.
  */
 export const ghidraMachoEncryptionLimitations = async (
   read: ReadAt,
   size: number,
   sliceOffset: number,
+  program: "imported" | "existing-project",
 ): Promise<string[]> => {
   const facts = await readMachoEncryption(read, size, MAPPING_RECORDS);
   if (facts.status === "not-mach-o")
@@ -41,7 +47,15 @@ export const ghidraMachoEncryptionLimitations = async (
   const slice = facts.slices.find(
     (candidate) => candidate.container_file_offset === sliceOffset,
   );
-  return slice === undefined
-    ? [unknownEncryption(`no slice starts at offset ${String(sliceOffset)}`)]
-    : machoSliceEncryptionLimitations(slice);
+  if (slice === undefined)
+    return [
+      unknownEncryption(`no slice starts at offset ${String(sliceOffset)}`),
+    ];
+  if (program === "imported") return machoSliceEncryptionLimitations(slice);
+  const limitations = machoSliceEncryptionLimitations(slice, {
+    vmAddresses: false,
+  });
+  return slice.status === "encrypted"
+    ? [...limitations, PROJECT_APPLICABILITY]
+    : limitations;
 };

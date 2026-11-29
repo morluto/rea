@@ -573,7 +573,9 @@ const normalizeMacho = (
         ]
       : []),
     ...encryption.limitations,
-    ...encryption.items.flatMap(machoSliceEncryptionLimitations),
+    ...encryption.items.flatMap((slice) =>
+      machoSliceEncryptionLimitations(slice),
+    ),
   ];
   return inspectMachoSchema.parse({
     format: containerFormat === "fat" ? "mach-o-universal" : "mach-o",

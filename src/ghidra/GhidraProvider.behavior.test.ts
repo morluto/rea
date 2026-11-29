@@ -2144,25 +2144,35 @@ const missingMachoMain = async (options: {
   }
 };
 
-const machoAddressLimitations = async (image: Buffer) => {
-  const ghidra = provider(installationHost(), () => ({
-    start: async () => ok(sessionInfo()),
-    callTool: async () => ok("0x100000460"),
-    readTargetSnapshotRanges: async <T>(
-      read: (
-        range: (position: number, length: number) => Promise<Uint8Array>,
-        size: number,
-      ) => Promise<T>,
-    ) =>
-      ok(
-        await read(
-          async (position, length) =>
-            image.subarray(position, position + length),
-          image.byteLength,
+const machoAddressLimitations = async (
+  image: Buffer,
+  project?: {
+    readonly session: GhidraSessionInfo;
+    readonly environment: Readonly<Record<string, string>>;
+  },
+) => {
+  const ghidra = provider(
+    installationHost(),
+    () => ({
+      start: async () => ok(project?.session ?? sessionInfo()),
+      callTool: async () => ok("0x100000460"),
+      readTargetSnapshotRanges: async <T>(
+        read: (
+          range: (position: number, length: number) => Promise<Uint8Array>,
+          size: number,
+        ) => Promise<T>,
+      ) =>
+        ok(
+          await read(
+            async (position, length) =>
+              image.subarray(position, position + length),
+            image.byteLength,
+          ),
         ),
-      ),
-    close: async () => ok(null),
-  }));
+      close: async () => ok(null),
+    }),
+    project?.environment,
+  );
   onTestFinished(async () => {
     await ghidra.closeOwnedResources();
   });
@@ -2218,6 +2228,30 @@ describe("Ghidra results on an encrypted Mach-O slice", () => {
         ),
       ),
     ).toHaveLength(1);
+  });
+
+  it("leaves a selected project's ciphertext addresses unknown", async () => {
+    const root = await createTestTempDirectory("rea-encrypted-project-");
+    await mkdir(join(root, "selected.rep"));
+    await writeFile(join(root, "selected.gpr"), "marker");
+    const limitations = await machoAddressLimitations(encryptedMacho(1), {
+      session: {
+        ...sessionInfo(),
+        read_only: true,
+        existing_project: true as const,
+        analysis_complete: null,
+        capabilities: GHIDRA_SESSION_CAPABILITIES.filter(
+          (name) => !GHIDRA_MUTATING_OPERATIONS.has(name),
+        ),
+      },
+      environment: { REA_GHIDRA_PROJECT_PATH: join(root, "selected.gpr") },
+    });
+    const notes = limitations.join("\n");
+    expect(notes).toContain("are ciphertext (cryptid 1);");
+    expect(notes).not.toContain("0x100004000");
+    expect(notes).toContain(
+      "whether its program memory still holds this ciphertext, and at which addresses, is unknown",
+    );
   });
 
   it("adds no encryption limitation for an unencrypted slice", async () => {
