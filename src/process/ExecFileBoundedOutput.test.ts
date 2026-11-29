@@ -463,6 +463,41 @@ describe("bounded command descendant stop", () => {
   );
 
   it.skipIf(process.platform !== "linux")(
+    "stops a detached worker forked by the leader signal handler",
+    async () => {
+      const started = performance.now();
+      let grandchild: number | undefined;
+      try {
+        const output = await execFileBoundedOutput(
+          process.execPath,
+          [
+            "-e",
+            "const {spawn}=require('node:child_process'); process.on('SIGTERM',()=>{ const child=spawn(process.execPath,['-e','setInterval(()=>{},1e9)'],{detached:true,stdio:'ignore'}); child.unref(); const until=Date.now()+250; while(Date.now()<until){} process.stderr.write(String(child.pid)+'\\n'); process.exit(0); }); setInterval(()=>{},1e9);",
+          ],
+          { env: process.env, limit, timeoutMs: 200 },
+        );
+        grandchild = Number(output.stderr.trim().split(/\s+/u).at(-1));
+        expect(performance.now() - started).toBeGreaterThanOrEqual(4_500);
+        expect(performance.now() - started).toBeLessThan(12_000);
+        expect(output.stopped).toBe("timeout");
+        expect(Number.isInteger(grandchild)).toBe(true);
+        if (linuxChildListAvailable()) {
+          expect(output.signalDelivered).toBe(true);
+          expect(await processHasStopped(grandchild as number)).toBe(true);
+        } else expect(output.signalDelivered).toBe(false);
+      } finally {
+        if (grandchild !== undefined && Number.isInteger(grandchild))
+          try {
+            process.kill(grandchild, "SIGKILL");
+          } catch {
+            // The descendant already exited.
+          }
+      }
+    },
+    15_000,
+  );
+
+  it.skipIf(process.platform !== "linux")(
     "records a descendant whose stop was refused",
     async () => {
       const started = performance.now();

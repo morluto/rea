@@ -11,6 +11,12 @@ import {
 } from "./LinuxProcessStat.js";
 
 const STOP_GRACE_MS = 5_000;
+/**
+ * Read children on this interval after the stop signal. A handler can fork
+ * and exit inside the grace period, and the child list disappears with the
+ * parent.
+ */
+const DESCENDANT_POLL_MS = 25;
 /** Let a destroyed pipe emit close before the helper resolves on its own. */
 const PIPE_SETTLE_MS = 250;
 /** A package transaction does not approach this many live processes. */
@@ -326,6 +332,21 @@ const livingDescendants = (
   return { members, capped, lineageUnknown };
 };
 
+/** Add children observed while a tracked parent is still that process. */
+const mergeTrackedDescendants = (current: TrackedTree): TrackedTree => {
+  const found = livingDescendants(current.members);
+  const seen = new Set(current.members.map((member) => member.pid));
+  const added = found.members.filter((member) => !seen.has(member.pid));
+  if (added.length === 0 && !found.capped && !found.lineageUnknown)
+    return current;
+  return {
+    members:
+      added.length === 0 ? current.members : [...current.members, ...added],
+    capped: current.capped || found.capped,
+    lineageUnknown: current.lineageUnknown || found.lineageUnknown,
+  };
+};
+
 /** Other members of this process group. The leader pid is already tracked. */
 const linuxGroupMembers = (
   leaderPid: number,
@@ -629,12 +650,14 @@ const armBoundedStop = (
   let deadline: NodeJS.Timeout | undefined;
   let grace: NodeJS.Timeout | undefined;
   let abandon: NodeJS.Timeout | undefined;
+  let descendantWatch: NodeJS.Timeout | undefined;
   const finish = (exitCode: string | number | null): void => {
     if (settled) return;
     settled = true;
     clearTimeout(deadline);
     clearTimeout(grace);
     clearTimeout(abandon);
+    clearInterval(descendantWatch);
     resolve({
       exitCode,
       stopped,
@@ -677,7 +700,41 @@ const armBoundedStop = (
     if (HOST_PLATFORM.platform === "linux" && child.pid !== undefined)
       tracked = trackedLinuxTree(child.pid);
     if (signalLeader(child, "SIGTERM")) signalDelivered = true;
+    if (HOST_PLATFORM.platform === "linux" && child.pid !== undefined) {
+      const leaderPid = child.pid;
+      const leaderOf = (): TrackedProcess | undefined =>
+        tracked.members.find((member) => member.pid === leaderPid);
+      const leader = leaderOf();
+      if (leader !== undefined && processIdentity(leader) === "gone")
+        tracked = {
+          members: tracked.members,
+          capped: tracked.capped,
+          lineageUnknown: true,
+        };
+      else {
+        const watchUntil = performance.now() + DESCENDANT_POLL_MS * 2;
+        do {
+          tracked = mergeTrackedDescendants(tracked);
+          const current = leaderOf();
+          if (current === undefined || processIdentity(current) !== "same")
+            break;
+        } while (performance.now() < watchUntil);
+        const watched = leaderOf();
+        if (watched !== undefined && processIdentity(watched) === "same") {
+          descendantWatch = setInterval(() => {
+            if (settled) return;
+            const current = leaderOf();
+            if (current === undefined || processIdentity(current) !== "same")
+              return;
+            tracked = mergeTrackedDescendants(tracked);
+          }, DESCENDANT_POLL_MS);
+          descendantWatch.unref();
+        }
+      }
+    }
     grace = setTimeout(() => {
+      if (HOST_PLATFORM.platform === "linux")
+        tracked = mergeTrackedDescendants(tracked);
       if (tracked.members.length > 0 && child.pid !== undefined) {
         const stoppedTree = stopLinuxTree(child.pid, tracked.members);
         const lineageUnknown = tracked.lineageUnknown || stoppedTree.incomplete;
@@ -690,6 +747,12 @@ const armBoundedStop = (
         if (tracked.capped || lineageUnknown) outcome = "refused";
         if (outcome === "refused") signalDelivered = false;
         else if (outcome === "stopped") signalDelivered = true;
+      } else if (tracked.lineageUnknown || tracked.capped) {
+        // The leader was not enrolled, so the tree walk never ran. Its
+        // census is still incomplete. SIGKILL can stop the leader, and the
+        // undelivered result keeps the staging directory.
+        signalLeader(child, "SIGKILL");
+        signalDelivered = false;
       } else if (signalLeader(child, "SIGKILL")) signalDelivered = true;
       releasePipes();
     }, STOP_GRACE_MS);
