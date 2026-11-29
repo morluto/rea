@@ -3,6 +3,7 @@ import { join } from "node:path";
 
 import { afterEach, expect, it as test } from "vitest";
 
+import { absoluteCallerPath } from "../../../../src/filesystem/callerPath.js";
 import { readKunaConfiguration } from "../../../../src/kuna/KunaConfiguration.js";
 import { kunaChildEnvironment } from "../../../../src/kuna/KunaInstallation.js";
 import type { KunaProcessLauncher } from "../../../../src/kuna/KunaCommand.js";
@@ -52,6 +53,23 @@ it("forwards specification paths from the selected environment", () => {
     HOME: "/home/analyst/.cache/rea/kuna/home",
     NO_COLOR: "1",
   });
+});
+
+it("resolves a relative specification path from the working directory", () => {
+  const configured = readKunaConfiguration(
+    {
+      REA_KUNA_COMMAND: "/opt/kuna/kuna",
+      HOME: "/home/analyst",
+      KUNA_SPECS: "relative/specs",
+    },
+    "linux",
+  );
+  if (!configured.ok) throw new Error(configured.error.reason);
+  const path = absoluteCallerPath("relative/specs");
+  expect(configured.value.externalSpecs).toEqual([
+    { variable: "KUNA_SPECS", path, source: "relative/specs" },
+  ]);
+  expect(kunaChildEnvironment(configured.value).KUNA_SPECS).toBe(path);
 });
 
 it("omits specification variables the selected environment did not set", () => {

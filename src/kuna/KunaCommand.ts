@@ -18,6 +18,8 @@ import {
 import { ProviderAdapterError } from "../domain/providerAdapterError.js";
 import { ProviderCleanupError } from "../domain/providerCleanupError.js";
 import {
+  AnalysisCleanupLease,
+  AnalysisCleanupLeaseGroup,
   assertArtifactReadActive,
   artifactFileCompletion,
   artifactFilePrimaryFacts,
@@ -110,6 +112,14 @@ type KunaCommandOutcome =
       readonly owner: ProviderProcessSupervisor | undefined;
     };
 
+const bindRetainedFileClose = (
+  failure: RegularFileCleanupFailure,
+  error: AnalysisError,
+): void => {
+  if (failure.retainedClose instanceof AnalysisCleanupLease)
+    new AnalysisCleanupLeaseGroup(error, [failure.retainedClose]);
+};
+
 /** Preserve the operation's typed failure while attaching descriptor cleanup. */
 export const kunaFileCleanupError = (
   failure: RegularFileCleanupFailure,
@@ -117,21 +127,27 @@ export const kunaFileCleanupError = (
 ): AnalysisError => {
   const diagnostics = kunaInstallationFailureDiagnostics(failure);
   const cancellation = regularFileCancellation(failure);
-  if (cancellation !== undefined)
-    return cancelledBy(operation, carriedReason(cancellation.reason), {
+  if (cancellation !== undefined) {
+    const error = cancelledBy(operation, carriedReason(cancellation.reason), {
       diagnostics,
       cleanup: {
         reason: errorMessage(failure.cleanupCause),
         resources: [failure.path],
       },
     });
+    bindRetainedFileClose(failure, error);
+    return error;
+  }
   const cleanup = new ProviderCleanupError(
     KUNA_PROVIDER_ID,
     [failure.path],
     { reason: errorMessage(failure.cleanupCause), ...diagnostics },
     { cause: failure, operation },
   );
-  if (failure.outcome.kind === "completed") return cleanup;
+  if (failure.outcome.kind === "completed") {
+    bindRetainedFileClose(failure, cleanup);
+    return cleanup;
+  }
   const primaryCause = failure.outcome.cause;
   const primary =
     primaryCause instanceof AnalysisError
@@ -144,9 +160,12 @@ export const kunaFileCleanupError = (
   const composed = analysisErrorWithCleanupFailure(primary, cleanup, operation);
   // The installation facts stay where every other outcome reports them, not
   // only inside the composed primary and cleanup reports.
-  return diagnostics === undefined
-    ? composed
-    : composed.retainDiagnostics(diagnostics);
+  const reported =
+    diagnostics === undefined
+      ? composed
+      : composed.retainDiagnostics(diagnostics);
+  bindRetainedFileClose(failure, reported);
+  return reported;
 };
 
 /** Preserve the exact retryable resources when an inspection admission retries them. */
@@ -281,6 +300,14 @@ export const runKunaCommand = async (
                 userMessage: `Cannot verify ${installation.executable}: ${errorMessage(cause)}`,
               }),
     };
+  }
+  if (installation.confirmSpecIdentity !== undefined) {
+    const confirmed = await installation.confirmSpecIdentity({
+      operation: request.operation,
+      signal: request.signal,
+      deadline: request.deadline,
+    });
+    if (!confirmed.ok) return { kind: "failed", error: confirmed.error };
   }
   try {
     const snapshot = await runOwnedCommand(

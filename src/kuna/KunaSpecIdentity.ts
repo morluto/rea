@@ -42,10 +42,15 @@ export const KUNA_SPEC_VARIABLES = ["KUNA_SPECS", "SLEIGHHOME"] as const;
 
 export type KunaSpecVariable = (typeof KUNA_SPEC_VARIABLES)[number];
 
-/** Caller-selected path, preserved exactly, including when it is not absolute. */
+/**
+ * Caller-selected specification root. `path` is absolute: a relative selection
+ * is resolved from REA's working directory before it is stored. `source` is
+ * that relative text when resolution changed it.
+ */
 export interface KunaSelectedSpec {
   readonly variable: KunaSpecVariable;
   readonly path: string;
+  readonly source?: string;
 }
 
 /**
@@ -67,8 +72,9 @@ const SHA256_PATTERN = /^[0-9a-f]{64}$/u;
 
 /**
  * One selected specification tree. `reuse_fence` exists only when the bytes
- * could not be identified: each inspection then has its own cache and profile
- * identity, so an unknown tree is never treated as compatible with another.
+ * could not be identified. A resolved profile mints that fence once; later
+ * inspections and launches of the same path and reason reuse it, so the
+ * export key matches the committed profile. A new resolution mints again.
  */
 export const kunaExternalSpecRecordSchema = z.discriminatedUnion("status", [
   z.strictObject({
@@ -113,6 +119,11 @@ export interface KunaSpecIdentityOptions {
    */
   readonly maxEntries?: number;
   /**
+   * Unknown records already committed for this session. An unknown tree with
+   * the same variable, path and reason reuses that record's fence.
+   */
+  readonly committed?: readonly KunaExternalSpecRecord[];
+  /**
    * Register this exact lease with the caller's scope and return it. The
    * failure carries the same lease, so releasing the scope clears it.
    */
@@ -135,16 +146,41 @@ export const selectedKunaSpecs = (
   return selected;
 };
 
+const committedFence = (
+  spec: KunaSelectedSpec,
+  reason: KunaSpecUnknownReason,
+  committed: readonly KunaExternalSpecRecord[] | undefined,
+): string => {
+  const prior = committed?.find(
+    (record) =>
+      record.variable === spec.variable &&
+      record.path === spec.path &&
+      record.status === "unknown" &&
+      record.reason === reason,
+  );
+  return prior?.status === "unknown" ? prior.reuse_fence : randomUUID();
+};
+
 const unknownSpec = (
   spec: KunaSelectedSpec,
   reason: KunaSpecUnknownReason,
+  committed: readonly KunaExternalSpecRecord[] | undefined,
 ): KunaExternalSpecRecord => ({
   variable: spec.variable,
   path: spec.path,
   status: "unknown",
   reason,
-  reuse_fence: randomUUID(),
+  reuse_fence: committedFence(spec, reason, committed),
 });
+
+/** Parse a committed profile's specification records, or undefined when absent. */
+export const committedKunaExternalSpecs = (
+  value: JsonValue | undefined,
+): readonly KunaExternalSpecRecord[] | undefined => {
+  if (value === undefined) return undefined;
+  const parsed = z.array(kunaExternalSpecRecordSchema).safeParse(value);
+  return parsed.success ? parsed.data : undefined;
+};
 
 const withoutReuseFence = (record: KunaExternalSpecRecord): JsonValue => {
   if (record.status === "identified") return { ...record };
@@ -160,8 +196,8 @@ export const comparableKunaExternalSpecs = (
 /**
  * Profile and cache material. Omitted when nothing was selected, so an
  * installation without external specifications keeps its previous profile
- * digest and export key. An unknown tree keeps `reuse_fence`, which makes
- * each inspection's profile digest and export key distinct.
+ * digest and export key. An unknown tree keeps the profile's `reuse_fence`,
+ * so a later inspection of the same tree does not mint a second identity.
  */
 export const kunaExternalSpecParameter = (
   specs: readonly KunaExternalSpecRecord[],
@@ -170,9 +206,8 @@ export const kunaExternalSpecParameter = (
 
 /**
  * True when a committed profile describes the same specification paths and
- * content digests as this inspection. Reuse fences differ on every
- * inspection, so they are not part of this comparison; the profile digest
- * still includes them and therefore does not match another unknown tree.
+ * content digests as this inspection. The reuse fence is the profile's
+ * stable identity for an unknown tree, so it is not a content difference.
  */
 export const sameKunaExternalSpecs = (
   committed: JsonValue | undefined,
@@ -564,7 +599,7 @@ export const identifyKunaExternalSpecs = async (
             status: "identified",
             sha256: tree.sha256,
           }
-        : unknownSpec(spec, tree.reason),
+        : unknownSpec(spec, tree.reason, options.committed),
     );
   }
   return identified;

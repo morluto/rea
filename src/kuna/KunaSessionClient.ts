@@ -29,7 +29,10 @@ import {
   ArtifactReaderFailure,
 } from "../resources/index.js";
 import { basename } from "node:path";
-import { regularFileCancellation } from "../filesystem/OwnedRegularFile.js";
+import {
+  RegularFileCleanupFailure,
+  regularFileCancellation,
+} from "../filesystem/OwnedRegularFile.js";
 import { z } from "zod";
 
 import type {
@@ -44,12 +47,15 @@ import {
   AnalysisCapabilityUnavailableError,
   AnalysisInputError,
   AnalysisResourceConstraintError,
+  AnalysisTimeoutError,
   cancelledBy,
   carriedReason,
   isAborted,
   OwnerCancellation,
 } from "../domain/analysisErrorCore.js";
 import type { AnalysisProfileCommitment } from "../domain/analysisProfile.js";
+import { analysisSettingLimit } from "../domain/analysisSettingDefinitions.js";
+import { Deadline } from "../domain/deadline.js";
 import {
   analysisSearchPredicate,
   analysisSearchQuerySchema,
@@ -62,7 +68,7 @@ import { createEvidence } from "../domain/evidence.js";
 import { combineFunctionRelationshipCoverage } from "../domain/functionCallCoverage.js";
 import { functionDossierSchema } from "../domain/native/functionDossier.js";
 import { analysisInputErrorFromIssues } from "../domain/inputIssueProjection.js";
-import { equalJsonValues, type JsonValue } from "../domain/jsonValue.js";
+import type { JsonValue } from "../domain/jsonValue.js";
 import { ProviderAdapterError } from "../domain/providerAdapterError.js";
 import { providerCleanupErrorFromFailures } from "../domain/analysisErrorCleanup.js";
 import { ProviderCleanupError } from "../domain/providerCleanupError.js";
@@ -71,6 +77,7 @@ import { err, ok, type Result } from "../domain/result.js";
 import { SharedStartupAttempt } from "../process/SharedStartupAttempt.js";
 import {
   KUNA_INVENTORY_OUTPUT_BYTES,
+  kunaFileCleanupError,
   kunaInstallationDialect,
   type KunaProcessLauncher,
 } from "./KunaCommand.js";
@@ -86,12 +93,12 @@ import {
 } from "./KunaInstallation.js";
 import { kunaProjectKey, type KunaProject } from "./KunaCacheManifest.js";
 import {
+  committedKunaExternalSpecs,
   comparableKunaExternalSpecs,
   identifyKunaExternalSpecs,
   kunaExternalSpecParameter,
   sameKunaExternalSpecs,
 } from "./KunaSpecIdentity.js";
-import { createAnalysisProfile } from "../domain/analysisProfile.js";
 import {
   KunaPublishedProjectCleanupError,
   type KunaProjectCache,
@@ -357,16 +364,7 @@ export class KunaSessionClient implements AnalysisClient {
     const installed = await this.#ensureInstallation(operation, options.signal);
     if (!installed.ok) return installed;
     try {
-      let installation = installed.value;
-      if (this.#needsLaunchSpecSnapshot(operation, parameters, installation)) {
-        const snapped = await this.#launchSpecSnapshot(
-          operation,
-          installation,
-          options.signal,
-        );
-        if (!snapped.ok) return snapped;
-        installation = snapped.value;
-      }
+      const installation = this.#withSpecConfirmation(installed.value);
       if (operation === "health")
         return ok(
           this.#execution([], installation, {
@@ -1695,10 +1693,12 @@ export class KunaSessionClient implements AnalysisClient {
       this.#resourceScope.forCloseOwners(),
     );
     try {
+      const committedSpecs = this.#profile?.parameters["external_specs"];
       const inspected = await inspectKunaInstallation(this.#environment, {
         platform: this.#platform,
         resourceScope: kunaResources.owner,
         signal,
+        ...(committedSpecs === undefined ? {} : { committedSpecs }),
         ...(this.#launcher === undefined
           ? {}
           : { processLauncher: this.#launcher }),
@@ -1750,7 +1750,6 @@ export class KunaSessionClient implements AnalysisClient {
             },
           }),
         );
-      const committedSpecs = this.#profile?.parameters["external_specs"];
       if (
         this.#profile !== undefined &&
         !sameKunaExternalSpecs(
@@ -1788,97 +1787,108 @@ export class KunaSessionClient implements AnalysisClient {
   }
 
   /**
-   * A cached project already answers this call, so it does not start Kuna.
-   * Strings, references, and fresh single-function runs still launch.
+   * One memoized specification check for this operation. Spawn calls it.
+   * A path that never starts a child never hashes the tree.
    */
-  #needsLaunchSpecSnapshot(
-    operation: AnalysisOperation,
-    parameters: Readonly<Record<string, JsonValue>>,
-    installation: KunaInstallation,
-  ): boolean {
-    if (operation === "health" || operation === "list_documents") return false;
-    if (installation.configuration.externalSpecs.length === 0) return false;
-    if (this.#reader === undefined) return true;
-    if (
-      operation === "list_strings" ||
-      operation === "search_strings" ||
-      operation === "xrefs" ||
-      operation === "procedure_callers" ||
-      operation === "procedure_callees"
-    )
-      return true;
-    return (
-      operation === "procedure_pseudo_code" &&
-      (parameters.analysis === "independent_fresh" ||
-        parameters.analysis === "call_destination")
-    );
+  #withSpecConfirmation(installation: KunaInstallation): KunaInstallation {
+    if (installation.configuration.externalSpecs.length === 0)
+      return installation;
+    let pending: Promise<Result<null, AnalysisError>> | undefined;
+    return {
+      ...installation,
+      confirmSpecIdentity: (context) => {
+        pending ??= this.#confirmSpecIdentity(installation, context);
+        return pending;
+      },
+    };
   }
 
-  /**
-   * One specification identity for this launch. It is the cache key, the
-   * close key, the profile, and the child. An unknown tree gets one fence.
-   */
-  async #launchSpecSnapshot(
-    operation: string,
+  /** Re-read the committed trees under the spawning operation's deadline. */
+  async #confirmSpecIdentity(
     installation: KunaInstallation,
-    signal: AbortSignal | undefined,
-  ): Promise<Result<KunaInstallation, AnalysisError>> {
-    const observed = await identifyKunaExternalSpecs(
-      installation.configuration.externalSpecs,
-      {
-        platform: installation.configuration.platform,
-        ...(signal === undefined ? {} : { signal }),
-        retainFailedClose: (owner, resource) => {
-          const lease = AnalysisCleanupLease.forCloseOwner(owner, resource);
-          this.#resourceScope.retain({ kind: "lease", resource, lease });
-          return lease;
-        },
-      },
-    );
+    context: {
+      readonly operation: string;
+      readonly signal: AbortSignal;
+      readonly deadline: KunaDeadline;
+    },
+  ): Promise<Result<null, AnalysisError>> {
+    if (context.signal.aborted)
+      return err(cancelledBy(context.operation, context.signal));
+    const remaining = Deadline.after(context.deadline.ms).remainingMs();
+    if (remaining === 0) return err(this.#specTimeout(context));
+    const timed = AbortSignal.timeout(remaining);
+    const signal = AbortSignal.any([context.signal, timed]);
     const committed = this.#profile?.parameters["external_specs"];
-    if (
-      this.#profile !== undefined &&
-      !sameKunaExternalSpecs(committed, observed)
-    ) {
-      // Drop the adopted reader so a later cached read cannot return it.
-      // #project and #key stay: close still joins the export that used them.
-      if (this.#reader !== undefined) {
-        const key = this.#key;
-        const project = this.#project;
-        this.#invalidateProject(this.#reader);
-        this.#key = key;
-        this.#project = project;
+    const committedRecords = committedKunaExternalSpecs(committed);
+    try {
+      const observed = await identifyKunaExternalSpecs(
+        installation.configuration.externalSpecs,
+        {
+          platform: installation.configuration.platform,
+          signal,
+          ...(committedRecords === undefined
+            ? {}
+            : { committed: committedRecords }),
+          retainFailedClose: (owner, resource) => {
+            const lease = AnalysisCleanupLease.forCloseOwner(owner, resource);
+            this.#resourceScope.retain({ kind: "lease", resource, lease });
+            return lease;
+          },
+        },
+      );
+      if (
+        this.#profile !== undefined &&
+        !sameKunaExternalSpecs(committed, observed)
+      )
+        return err(
+          new ProviderAdapterError(KUNA_PROVIDER_ID, context.operation, {
+            userMessage:
+              "The Kuna specification tree no longer matches the analysis profile committed for this session; reopen the target to analyze it with the current specifications.",
+            diagnostics: {
+              reason: "spec_identity_diverged",
+              committed_external_specs: committed ?? [],
+              observed_external_specs: comparableKunaExternalSpecs(observed),
+            },
+          }),
+        );
+      return ok(null);
+    } catch (cause: unknown) {
+      if (cause instanceof RegularFileCleanupFailure)
+        return err(kunaFileCleanupError(cause, context.operation));
+      const cancelled =
+        regularFileCancellation(cause) !== undefined ||
+        (cause instanceof ArtifactReaderFailure &&
+          cause.reason === "cancelled");
+      const cleanup =
+        cause instanceof ArtifactReaderFailure &&
+        (cause.cleanup !== undefined ||
+          (cause.cleanupLeases !== undefined &&
+            cause.cleanupLeases.length > 0));
+      if (cancelled && !cleanup) {
+        if (context.signal.aborted)
+          return err(cancelledBy(context.operation, context.signal));
+        if (timed.aborted) return err(this.#specTimeout(context));
       }
       return err(
-        new ProviderAdapterError(KUNA_PROVIDER_ID, operation, {
-          userMessage:
-            "The Kuna specification tree no longer matches the analysis profile committed for this session; reopen the target to analyze it with the current specifications.",
-          diagnostics: {
-            reason: "spec_identity_diverged",
-            committed_external_specs: committed ?? [],
-            observed_external_specs: comparableKunaExternalSpecs(observed),
-          },
-        }),
+        classifyProviderFailure(cause, kunaSessionDialect(context.operation)),
       );
     }
-    // A later launch of the same unknown tree mints another fence. The export
-    // key was chosen from the first snapshot, so the profile stays with it.
-    if (this.#key === undefined) this.#commitSpecProfile(observed);
-    return ok({ ...installation, externalSpecIdentities: observed });
   }
 
-  /** Point the session profile at the identity a launch actually committed. */
-  #commitSpecProfile(
-    observed: KunaInstallation["externalSpecIdentities"],
-  ): void {
-    if (this.#profile === undefined) return;
-    const snapshot = kunaExternalSpecParameter(observed);
-    const committed = this.#profile.parameters["external_specs"];
-    if (equalJsonValues(committed, snapshot)) return;
-    const parameters = { ...this.#profile.parameters };
-    if (snapshot === undefined) delete parameters.external_specs;
-    else parameters.external_specs = snapshot;
-    this.#profile = createAnalysisProfile(this.#profile.provider, parameters);
+  #specTimeout(context: {
+    readonly operation: string;
+    readonly deadline: KunaDeadline;
+  }): AnalysisTimeoutError {
+    const { setting, ms, source } = context.deadline;
+    const analysisSetting =
+      setting === "REA_KUNA_TIMEOUT_MS"
+        ? "kuna.function_timeout_ms"
+        : "kuna.project_timeout_ms";
+    return new AnalysisTimeoutError(context.operation, ms, {
+      limit: analysisSettingLimit(analysisSetting, ms, source),
+      userMessage: `Reading the Kuna specification tree did not finish within ${analysisSetting} (${String(ms)} ms).`,
+      remediationAction: `${analysisSetting} is ${String(ms)} ms. It can be changed at runtime with update_analysis_settings. The launch seed is ${setting}.`,
+    });
   }
 
   /**
@@ -1926,7 +1936,6 @@ export class KunaSessionClient implements AnalysisClient {
       externalSpecs: installation.externalSpecIdentities,
     });
     this.#key = key;
-    this.#commitSpecProfile(installation.externalSpecIdentities);
     const cached = await this.#cache.lookup(key, this.#session.signal);
     if (cached !== undefined) {
       this.#adopt(cached);

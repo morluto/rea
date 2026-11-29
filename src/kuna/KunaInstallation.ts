@@ -47,6 +47,7 @@ import {
   readKunaConfiguration,
   type KunaConfiguration,
   type KunaConfigurationFailure,
+  type KunaDeadline,
 } from "./KunaConfiguration.js";
 import {
   KUNA_COMMAND_REMEDIATION,
@@ -54,6 +55,7 @@ import {
   KUNA_VERSION_PROBE_REMEDIATION,
 } from "./KunaRelease.js";
 import {
+  committedKunaExternalSpecs,
   identifyKunaExternalSpecs,
   type KunaExternalSpecRecord,
 } from "./KunaSpecIdentity.js";
@@ -105,6 +107,21 @@ const versionProbeOutputDiagnostics = (
   output_truncated: output.truncated,
 });
 
+/** The deadline and abort signal of the child that is about to start. */
+export interface KunaSpecConfirmationContext {
+  readonly operation: string;
+  readonly signal: AbortSignal;
+  readonly deadline: KunaDeadline;
+}
+
+/**
+ * Lazy specification check for one operation. The first spawn runs it; later
+ * spawns in that operation reuse the result; a path that never spawns does not.
+ */
+export type KunaSpecConfirmation = (
+  context: KunaSpecConfirmationContext,
+) => Promise<Result<null, AnalysisError>>;
+
 /** One observed Kuna executable, identified by its bytes as well as its version. */
 export interface KunaInstallation {
   readonly configuration: KunaConfiguration;
@@ -127,6 +144,11 @@ export interface KunaInstallation {
    * covers the tree's bytes so an in-place rebuild is a different identity.
    */
   readonly externalSpecIdentities: readonly KunaExternalSpecRecord[];
+  /**
+   * Present on the installation a session hands to one operation. Spawn calls
+   * it; cached reads never do.
+   */
+  readonly confirmSpecIdentity?: KunaSpecConfirmation;
 }
 
 /** Why the selected Kuna installation cannot be used. */
@@ -146,7 +168,21 @@ export interface KunaInstallationOptions {
   readonly signal?: AbortSignal;
   /** Probe deadline; tests shorten it. */
   readonly probeTimeoutMs?: number;
-  readonly resourceScope: RetainedResourceScope;
+  readonly resourceScope: RetainedResourceScope & {
+    /**
+     * Retain this owner and return that lease. The map key is the owner, so
+     * a file-cleanup failure can find the lease it must release.
+     */
+    retainClose?(
+      owner: {
+        close(): Promise<void>;
+        readonly cleanupResources?: readonly string[] | undefined;
+      },
+      resource: string,
+    ): AnalysisCleanupLease;
+  };
+  /** Profile records whose unknown fences this inspection reuses. */
+  readonly committedSpecs?: JsonValue;
   /** Test seam for the owned command launcher; production uses the verified default. */
   readonly processLauncher?: (
     options: OwnedProviderProcessSpawnOptions,
@@ -188,7 +224,7 @@ export const kunaInstallationCancellation = (
 
 /** One installation inspection's retained owners and originating errors. */
 export interface KunaResourceScope {
-  readonly owner: RetainedResourceScope;
+  readonly owner: KunaInstallationOptions["resourceScope"];
   readonly cleanupResources: readonly string[] | undefined;
   readonly hasPending: boolean;
   installationCancellationError(
@@ -222,6 +258,28 @@ export const createKunaResourceScope = (
       ...new Set(pending.flatMap((lease) => lease.cleanupResources ?? [])),
     ];
   };
+  const retainClose = (
+    owner: {
+      close(): Promise<void>;
+      readonly cleanupResources?: readonly string[] | undefined;
+    },
+    resource: string,
+  ): AnalysisCleanupLease => {
+    const existing = leases.get(owner);
+    if (existing !== undefined) return existing;
+    const lease = AnalysisCleanupLease.forCloseOwner(owner, resource);
+    leases.set(owner, lease);
+    parent.retain(
+      {
+        close: () => lease.release(),
+        get cleanupResources() {
+          return lease.cleanupResources;
+        },
+      },
+      resource,
+    );
+    return lease;
+  };
   return {
     get hasPending() {
       return pendingLeases().length > 0;
@@ -248,18 +306,9 @@ export const createKunaResourceScope = (
       return error;
     },
     owner: {
+      retainClose,
       retain: (owner, resource) => {
-        const lease = AnalysisCleanupLease.forCloseOwner(owner, resource);
-        leases.set(owner, lease);
-        parent.retain(
-          {
-            close: () => lease.release(),
-            get cleanupResources() {
-              return lease.cleanupResources;
-            },
-          },
-          resource,
-        );
+        retainClose(owner, resource);
       },
       run: (operation) => parent.run(operation),
     },
@@ -661,21 +710,17 @@ export const inspectKunaInstallation = async (
       },
     );
 
+  const committed = committedKunaExternalSpecs(options.committedSpecs);
   const externalSpecIdentities = await options.resourceScope.run(() =>
     identifyKunaExternalSpecs(configuration.value.externalSpecs, {
       platform: options.platform,
+      ...(committed === undefined ? {} : { committed }),
       ...(options.signal === undefined ? {} : { signal: options.signal }),
       retainFailedClose: (owner, resource) => {
+        const retainClose = options.resourceScope.retainClose;
+        if (retainClose !== undefined) return retainClose(owner, resource);
         const lease = AnalysisCleanupLease.forCloseOwner(owner, resource);
-        options.resourceScope.retain(
-          {
-            close: () => lease.release(),
-            get cleanupResources() {
-              return lease.cleanupResources;
-            },
-          },
-          resource,
-        );
+        options.resourceScope.retain(owner, resource);
         return lease;
       },
     }),

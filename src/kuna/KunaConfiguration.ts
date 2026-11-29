@@ -5,6 +5,12 @@ import {
 } from "../domain/analysisResourceLimits.js";
 import { isAbsolute } from "node:path";
 
+import { errorMessage } from "../kernel/errorMessage.js";
+import {
+  absoluteCallerPath,
+  isQualifiedCallerPath,
+} from "../filesystem/callerPath.js";
+
 import { ConfigurationError } from "../domain/configurationErrors.js";
 import { currentAnalysisOperationSnapshot } from "../domain/analysisOperationSnapshot.js";
 import {
@@ -63,8 +69,8 @@ export interface KunaConfiguration {
   /**
    * `KUNA_SPECS` and `SLEIGHHOME` from the environment passed to
    * {@link readKunaConfiguration}. Empty when that environment did not set
-   * them. These are the caller's paths, not values read from `process.env`
-   * later.
+   * them. Relative selections are absolute paths resolved from REA's working
+   * directory; they are not read from `process.env` again later.
    */
   readonly externalSpecs: readonly KunaSelectedSpec[];
 }
@@ -157,6 +163,42 @@ const failure = (
           ? KUNA_COMMAND_REMEDIATION
           : `Correct ${setting} to meet the reported constraint, or unset it to use its default. Restart REA after changing the environment.`,
   });
+
+/**
+ * Relative specification roots are resolved from REA's working directory once,
+ * here, so the identity scan and the child both see that absolute path. A
+ * path that cannot be resolved honestly is a configuration error.
+ */
+const qualifiedExternalSpecs = (
+  environment: Readonly<NodeJS.ProcessEnv>,
+  platform: NodeJS.Platform,
+): Result<readonly KunaSelectedSpec[], KunaConfigurationFailure> => {
+  const qualified: KunaSelectedSpec[] = [];
+  for (const spec of selectedKunaSpecs(environment)) {
+    if (isQualifiedCallerPath(spec.path, platform)) {
+      qualified.push(spec);
+      continue;
+    }
+    let path: string;
+    try {
+      path = absoluteCallerPath(spec.path, { platform });
+    } catch (cause: unknown) {
+      return failure(
+        "open_options_invalid",
+        `${spec.variable} could not be resolved from the working directory: ${errorMessage(cause)}. Received ${spec.path}.`,
+        spec.variable,
+      );
+    }
+    if (!isQualifiedCallerPath(path, platform))
+      return failure(
+        "open_options_invalid",
+        `${spec.variable} must resolve to an absolute path; received ${spec.path}.`,
+        spec.variable,
+      );
+    qualified.push({ variable: spec.variable, path, source: spec.path });
+  }
+  return ok(qualified);
+};
 
 const positiveInteger = (value: string): number | undefined =>
   /^[1-9]\d*$/u.test(value) && Number.isSafeInteger(Number(value))
@@ -281,6 +323,8 @@ export const readKunaConfiguration = (
       "REA_KUNA_JOBS",
     );
 
+  const externalSpecs = qualifiedExternalSpecs(environment, platform);
+  if (!externalSpecs.ok) return externalSpecs;
   return ok({
     command,
     cacheRoot: cacheRoot ?? defaultKunaCacheDirectory(environment, platform),
@@ -293,6 +337,6 @@ export const readKunaConfiguration = (
     functionTimeoutLaunchValid: functionTimeout.value.launchValid,
     jobs,
     platform,
-    externalSpecs: selectedKunaSpecs(environment),
+    externalSpecs: externalSpecs.value,
   });
 };
