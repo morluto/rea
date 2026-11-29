@@ -361,6 +361,16 @@ app is unverified.
 
 ## Claude Code
 
+Claude Code's local `managed-mcp.json` controls which MCP servers it loads.
+An empty managed server map still supersedes the user registration. Doctor
+names that file when it applies, and setup leaves managed files alone. REA also
+checks the local `managed-settings.json` for a provided `rea` server and
+literal name or command denies. These files are in
+`/Library/Application Support/ClaudeCode` on macOS, `/etc/claude-code` on
+Linux and WSL, and `C:\Program Files\ClaudeCode` on Windows. Use the client's
+own status for cloud and device policy or rules that expand environment
+variables. [Claude Code managed MCP](https://code.claude.com/docs/en/managed-mcp)
+
 Claude Code normally defers MCP tool definitions through tool search. It
 [turns tool search off](https://code.claude.com/docs/en/mcp#configure-tool-search)
 when `ANTHROPIC_BASE_URL` points to a non-first-party host, such as DeepSeek's

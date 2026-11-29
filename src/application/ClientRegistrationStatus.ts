@@ -1,3 +1,7 @@
+import {
+  claudeCodeMcpBlock,
+  readClaudeCodeMcpPolicy,
+} from "./ClaudeCodeMcpPolicy.js";
 import { clientProjectConfigurationPaths } from "./SupportedClientLocations.js";
 import { RegularFileCleanupFailure } from "../filesystem/OwnedRegularFile.js";
 import { readClientPolicyBlock } from "./GeminiClientSettings.js";
@@ -240,6 +244,38 @@ export const readClientRegistrationInspections = async (
     let selectedConfigPath = client.configPath;
     let selectedScope: ClientRegistrationScope | undefined;
     try {
+      const managed = await readClaudeCodeMcpPolicy(
+        client.claudeCodeManaged,
+        options.resources,
+      );
+      if (!managed.ok) {
+        if (
+          options.resources === undefined &&
+          managed.error.cleanupFailure !== undefined
+        )
+          throw managed.error.cleanupFailure;
+        record({
+          client: client.name,
+          config_path: managed.error.path,
+          command: [],
+          command_identity: "unknown",
+          state: "invalid",
+          remediation: managed.error.detail,
+        });
+        continue;
+      }
+      const controlled = managed.value.control;
+      if (controlled !== undefined) {
+        record({
+          client: client.name,
+          config_path: controlled.path,
+          command: [],
+          command_identity: "unknown",
+          state: "manual",
+          remediation: controlled.reason,
+        });
+        continue;
+      }
       const configuration = await readEffectiveClientRegistrationConfiguration(
         client,
         options.resources,
@@ -289,12 +325,16 @@ export const readClientRegistrationInspections = async (
           );
         continue;
       }
-      const policy = await readClientPolicyBlock(
-        client,
-        parsed,
-        undefined,
-        options.resources,
-      );
+      const raw = effectiveClientServer(parsed, PRODUCT_IDENTITY.mcpServerKey);
+      const policy =
+        client.claudeCodeManaged === undefined
+          ? await readClientPolicyBlock(
+              client,
+              parsed,
+              undefined,
+              options.resources,
+            )
+          : ok(claudeCodeMcpBlock(managed.value, raw)?.reason);
       if (!policy.ok) {
         if (
           options.resources === undefined &&
@@ -313,7 +353,6 @@ export const readClientRegistrationInspections = async (
         continue;
       }
       const policyBlock = policy.value;
-      const raw = effectiveClientServer(parsed, PRODUCT_IDENTITY.mcpServerKey);
       if (raw === undefined) {
         const editabilityError =
           parsed.dialect === "dsh"

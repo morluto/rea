@@ -1,3 +1,4 @@
+import type { ClaudeCodeManagedPaths } from "./ClaudeCodeMcpPolicy.js";
 import { isEnoentError } from "./ClientConfigPath.js";
 import type { ClientRegistrationProfile } from "./ClientRegistrationProfile.js";
 import type {
@@ -87,6 +88,7 @@ export interface SetupClient {
     readonly platform: NodeJS.Platform;
   };
   /** Inputs deciding whether Junie loads its default user MCP location. */
+  readonly claudeCodeManaged?: ClaudeCodeManagedPaths;
   readonly junieSettings?: JunieLocationSettings;
   /** Unresolved path evidence only; consumers must not perform I/O on it. */
   readonly configPathError?: string;
@@ -176,6 +178,7 @@ export interface ClientPathContext {
  * to isolate the host's real file.
  */
 export interface ClientSystemPaths {
+  readonly claudeCodeManagedDirectory?: string;
   readonly gooseSystemConfig?: string;
 }
 
@@ -298,6 +301,23 @@ const claudeDesktopLocation = (
     configPath: join(directory, "claude_desktop_config.json"),
     markerPath: directory,
   });
+};
+
+const claudeCodeManagedPaths = ({
+  platform,
+  systemPaths,
+}: ClientPathContext): ClaudeCodeManagedPaths => {
+  const directory =
+    systemPaths?.claudeCodeManagedDirectory ??
+    (platform === "win32"
+      ? "C:\\Program Files\\ClaudeCode"
+      : platform === "darwin"
+        ? "/Library/Application Support/ClaudeCode"
+        : "/etc/claude-code");
+  return {
+    mcp: appendCallerPath(directory, "managed-mcp.json", platform),
+    settings: appendCallerPath(directory, "managed-settings.json", platform),
+  };
 };
 
 const claudeCodeConfigDirectory = ({ home, env }: ClientPathContext): string =>
@@ -1373,6 +1393,9 @@ export const supportedClients = (
         ...(userOverridePaths.length === 0
           ? {}
           : { openCodeUserOverridePaths: userOverridePaths }),
+        ...(definition.name === "claude_code"
+          ? { claudeCodeManaged: claudeCodeManagedPaths(context) }
+          : {}),
         ...(definition.geminiSettings === undefined
           ? {}
           : { geminiSettings: definition.geminiSettings(context) }),
