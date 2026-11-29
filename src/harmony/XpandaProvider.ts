@@ -1,6 +1,6 @@
 import { constants } from "node:fs";
 import { copyFile, mkdir, readdir, rm, stat } from "node:fs/promises";
-import { dirname, join, resolve, sep } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { AnalysisCleanupLease } from "../resources/index.js";
 import { PrivateRuntimeRoot } from "../process/PrivateRuntimeRoot.js";
 import type { HarmonyAbcAnalysisPort } from "../ports/harmony/HarmonyAbcAnalysisPort.js";
@@ -9,6 +9,7 @@ import {
   type ExecutionOptions,
 } from "../ports/AnalysisProvider.js";
 import { err, ok, type Result } from "../domain/result.js";
+import { isPathWithinRoot } from "../domain/localPath.js";
 import type {
   HarmonyAbcPartialObservation,
   HarmonyAbcRequest,
@@ -198,12 +199,14 @@ const publishStagedExport = async (options: {
 }): Promise<readonly string[]> => {
   const {
     source,
-    destination,
+    destination: requestedDestination,
     operation,
     expectedWritten,
     signal,
     interruption,
   } = options;
+  // Admit one normalized spelling for both publication and containment.
+  const destination = resolve(requestedDestination);
   const copy =
     options.copyFile ??
     ((from: string, to: string) => copyFile(from, to, constants.COPYFILE_EXCL));
@@ -251,7 +254,7 @@ const publishStagedExport = async (options: {
             `The producer's export contains a symbolic link at ${relativePath}.`,
           );
         const target = resolve(destination, relativePath);
-        if (!target.startsWith(`${destination}${sep}`))
+        if (!isPathWithinRoot(destination, target))
           throw new AnalysisOutputError(
             operation,
             `The producer's export names a path outside the selected output directory: ${relativePath}.`,

@@ -31,6 +31,8 @@ export const xpandaFixture = async (
     readonly environment?: Readonly<Record<string, string>>;
     readonly idleRetireMs?: number;
     readonly publication?: XpandaPublicationHooks;
+    /** Wrap the fixture launcher to observe or fail owned process cleanup. */
+    readonly launcher?: (base: OwnedMcpLauncher) => OwnedMcpLauncher;
   } = {},
 ): Promise<XpandaFixture> => {
   const root = await createTestTempDirectory("rea-xpanda-checkout-");
@@ -65,11 +67,15 @@ export const xpandaFixture = async (
     REA_TEST_XPANDA_CALLS: callsPath,
     ...options.environment,
   };
-  const launcher: OwnedMcpLauncher = async (spawnOptions) =>
+  const baseLauncher: OwnedMcpLauncher = async (spawnOptions) =>
     spawnOwnedProviderProcess({
       ...spawnOptions,
       arguments: [fakeServer],
     });
+  const launcher =
+    options.launcher === undefined
+      ? baseLauncher
+      : options.launcher(baseLauncher);
   return {
     root,
     fakeServer,

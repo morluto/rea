@@ -226,6 +226,11 @@ export class OwnedMcpStdioTransport implements Transport {
 
   beginOperation(): void {
     this.#bytes?.restore(0);
+  }
+
+  /** Begin one caller request and discard the preceding request's diagnostics. */
+  beginRequest(): void {
+    this.beginOperation();
     this.#supervisor?.resetOutput();
   }
 

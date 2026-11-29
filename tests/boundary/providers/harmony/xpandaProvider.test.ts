@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { expect, it as test, onTestFinished } from "vitest";
 
 import { AnalysisError } from "../../../../src/domain/analysisErrorBase.js";
+import { cleanupOwnedProcessGroup } from "../../../../src/process/ProcessOwnership.js";
 import {
   AnalysisCancelledError,
   AnalysisCapabilityUnavailableError,
@@ -11,6 +12,7 @@ import {
   AnalysisTimeoutError,
 } from "../../../../src/domain/analysisErrorCore.js";
 import type { HarmonyAbcRequest } from "../../../../src/domain/harmony/harmonyAbcAnalysis.js";
+import { ProviderCleanupError } from "../../../../src/domain/providerCleanupError.js";
 import { processHasStopped } from "../../../support/process/observePosixProcess.js";
 import {
   fakeXpandaCalls,
@@ -396,6 +398,46 @@ it("refuses work after close and stays idempotent", async () => {
   expect(failure).toBeInstanceOf(AnalysisCancelledError);
 });
 
+it("retries a bridge stop that could not be proven, then closes", async () => {
+  let cleanupUnproven = true;
+  let cleanupAttempts = 0;
+  const fixture = await xpandaFixture(
+    {},
+    {
+      launcher: (base) => async (spawnOptions) => {
+        const spawned = await base(spawnOptions);
+        const realCleanup =
+          spawned.cleanup ??
+          (() => cleanupOwnedProcessGroup(spawned.ownership));
+        return {
+          ...spawned,
+          cleanup: async () => {
+            cleanupAttempts += 1;
+            if (cleanupUnproven)
+              return { cleaned: false, reason: "injected unproven stop" };
+            return realCleanup();
+          },
+        };
+      },
+    },
+  );
+  onTestFinished(() => fixture.provider.close().catch(() => undefined));
+  await run(fixture, {
+    operation: "inspect_harmony_abc",
+    input: { path: fixture.targetPath },
+  });
+  const pid = Number((await fakeXpandaCalls(fixture.callsPath))[0]?.pid);
+  await expect(fixture.provider.close()).rejects.toBeInstanceOf(
+    ProviderCleanupError,
+  );
+  const attemptsBeforeRetry = cleanupAttempts;
+  expect(attemptsBeforeRetry).toBeGreaterThan(0);
+  cleanupUnproven = false;
+  await expect(fixture.provider.close()).resolves.toBeUndefined();
+  expect(cleanupAttempts).toBeGreaterThan(attemptsBeforeRetry);
+  await expect.poll(() => processHasStopped(pid)).toBe(true);
+});
+
 it("records an unverified-version limitation without refusing 2.x", async () => {
   const fixture = await xpandaFixture({}, { version: "2.9.0" });
   onTestFinished(() => fixture.provider.close().catch(() => undefined));
@@ -479,6 +521,49 @@ it("publishes exports from the private root and refuses escaped files", async ()
   await expect(access(escapedDestination)).rejects.toMatchObject({
     code: "ENOENT",
   });
+});
+
+it("publishes into a destination with a trailing separator", async () => {
+  const fixture = await xpandaFixture();
+  onTestFinished(() => fixture.provider.close().catch(() => undefined));
+  const destination = `${join(await tempRoot(), "nested", "trailing")}/`;
+  const execution = await run(fixture, {
+    operation: "decompile_harmony_abc",
+    input: {
+      path: fixture.targetPath,
+      output_directory: destination,
+      simplify: true,
+    },
+  });
+  expect(execution.result).toMatchObject({
+    output_directory: destination,
+    written: 1,
+  });
+  await access(join(destination, "_GLOBAL.js"), constants.R_OK);
+});
+
+it("keeps warnings from every producer stage of one request", async () => {
+  const fixture = await xpandaFixture({
+    loadStderr: true,
+    abc_list_classes: "hang",
+  });
+  onTestFinished(() => fixture.provider.close().catch(() => undefined));
+  const failure = await fixture.provider
+    .execute({
+      operation: "list_harmony_abc_classes",
+      input: {
+        path: fixture.targetPath,
+        filter: "_GLOBAL",
+        offset: 0,
+        limit: 50,
+        analysis_timeout_ms: 400,
+      },
+    })
+    .then((result) => (result.ok ? undefined : result.error));
+  expect(failure).toBeInstanceOf(AnalysisTimeoutError);
+  expect((failure as AnalysisError).capturedOutput?.stderr).toContain(
+    "xpanda load warning",
+  );
 });
 
 it("keeps completed load facts when a later tool fails", async () => {
