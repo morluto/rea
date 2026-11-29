@@ -110,8 +110,7 @@ it("recognizes installed Unity, Godot and Unreal editor layouts", async () => {
     ),
   ).toHaveLength(3);
   expect(
-    report.files.find(({ path }) => path === "Engine/Build/Build.version")
-      ?.facts,
+    report.files.find(({ path }) => path === "Engine/Build/Build.version")?.facts,
   ).toContainEqual({
     kind: "engine-installation-path-convention",
     offset: null,

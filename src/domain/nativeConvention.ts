@@ -96,7 +96,8 @@ export const desktopPathConventions = (path: string, rootPath?: string) => {
       contextualSegments[index + 2] === "managed"
     ) {
       const localIndex = index + 2 - rootContext.length;
-      unityManagedDirectory = segments.slice(0, localIndex + 1).join("/") || ".";
+      unityManagedDirectory =
+        localIndex < 0 ? "." : segments.slice(0, localIndex + 1).join("/");
       unityManagedIndex = localIndex;
     }
   }
@@ -120,7 +121,9 @@ export const desktopPathConventions = (path: string, rootPath?: string) => {
   const name = folded.at(-1) ?? "";
   const hasContextualSequence = (...sequence: string[]) =>
     contextualSegments.some((_, index) =>
-      sequence.every((part, offset) => contextualSegments[index + offset] === part),
+      sequence.every(
+        (part, offset) => contextualSegments[index + offset] === part,
+      ),
     );
   const engineInstallationMarker =
     contextualSegments.at(-2) === "editor" &&
@@ -135,7 +138,9 @@ export const desktopPathConventions = (path: string, rootPath?: string) => {
           ? { engine: "godot" as const, role: "editor-executable" as const }
           : contextualSegments.at(-4) === "engine" &&
               contextualSegments.at(-3) === "binaries" &&
-              ["win64", "mac", "linux"].includes(contextualSegments.at(-2) ?? "") &&
+              ["win64", "mac", "linux"].includes(
+                contextualSegments.at(-2) ?? "",
+              ) &&
               (name === "unrealeditor.exe" || name === "unrealeditor")
             ? { engine: "unreal" as const, role: "editor-executable" as const }
             : contextualSegments.at(-3) === "engine" &&
