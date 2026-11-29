@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import Ajv2020 from "ajv/dist/2020.js";
 import { currentClientRegistrationCommand } from "../dist/application/ClientRegistrationIdentity.js";
+import { registeredAubeShim } from "../dist/process/AubeBinShim.js";
 import { isPathWithinRoot } from "../dist/domain/localPath.js";
 import { createVerifierCommands } from "./lib/verify-commands.mjs";
 import { saveVerifierCommandOutput } from "./lib/verifier-command-output.mjs";
@@ -104,7 +105,9 @@ await withVerifierCleanup(async () => {
       // OPENCODE_CONFIG_CONTENT payload cannot join the lab's selected layers.
       // Pin an unscoped, full REA catalog so inherited REA_MCP_TOOL_FAMILIES
       // or REA_MCP_TOOL_CATALOG_PROFILE=hot-cold cannot hide analysis tools
-      // the fixture requires on the first model request.
+      // the fixture requires on the first model request. Clear the other
+      // result-affecting REA MCP registration settings so an inherited
+      // capacity or schema seed cannot reject the fixture's tool calls.
       ...process.env,
       HOME: account,
       USERPROFILE: account,
@@ -126,6 +129,15 @@ await withVerifierCleanup(async () => {
       ...(dialect === "v1" ? { OPENCODE_PURE: "true" } : {}),
       REA_MCP_TOOL_FAMILIES: undefined,
       REA_MCP_TOOL_CATALOG_PROFILE: "full",
+      REA_MCP_INPUT_SCHEMA_PROFILE: undefined,
+      REA_MCP_OUTPUT_SCHEMA_PROFILE: undefined,
+      REA_MCP_MAX_RESPONSE_BYTES: undefined,
+      REA_MCP_MAX_INPUT_ELEMENTS: undefined,
+      REA_MCP_INITIALIZE_BUDGET_MS: undefined,
+      REA_MCP_TOOLS_LIST_BUDGET_MS: undefined,
+      REA_MCP_TOOLS_LIST_PAGE_BYTES: undefined,
+      REA_MCP_FIRST_CATALOG_BUDGET_MS: undefined,
+      REA_MCP_DOCTOR_DEADLINE_MS: undefined,
       REA_PROCESS_RUN_ID: verifier.run_id,
     };
     try {
@@ -264,18 +276,21 @@ await withVerifierCleanup(async () => {
       environment,
       platform: process.platform,
     });
-    assert.equal(
-      reaLauncher.length,
-      3,
-      "REA must resolve a runtime, entry script and mcp argument",
+    assert(
+      (reaLauncher.length === 3 && reaLauncher[2] === "mcp") ||
+        registeredAubeShim(reaLauncher) !== undefined,
+      "REA must resolve a runtime/script/mcp launcher or an Aube-managed shim",
     );
-    // OpenCode V2 groups MCP tools behind its Code Mode tool by default. The
-    // lane observes the forwarded catalog as direct function tools, which is
-    // OpenCode's documented `codemode: false` option.
+    // OpenCode V2 groups MCP tools behind its Code Mode tool by default.
+    // Call and chat observe the forwarded catalog as direct function tools
+    // through the documented `codemode: false` option. Scoped-chat keeps the
+    // default so it can exercise the paginated Code Mode search path.
     const reaServer = {
       type: "local",
       command: [...reaLauncher],
-      ...(dialect === "v2" ? { codemode: false } : {}),
+      ...(dialect === "v2" && mode !== "scoped-chat"
+        ? { codemode: false }
+        : {}),
     };
     const unrelatedServer = {
       type: "local",
@@ -381,6 +396,11 @@ await withVerifierCleanup(async () => {
       finalSeen && response.stdout.includes("REA_CLIENT_COMPATIBILITY_OK"),
     );
     if (mode === "call") assert(evidenceSeen && skillLoaded);
+    if (mode === "scoped-chat")
+      assert(
+        catalogSearchRequested,
+        "OpenCode scoped-chat must search the REA catalog through Code Mode",
+      );
   }, [
     () => commands.close(),
     async () => {
@@ -409,7 +429,9 @@ await withVerifierCleanup(async () => {
           : "disabled through the OpenCode V2 plugins configuration and a redirected configuration directory without a plugin directory",
       mcpToolSurface:
         dialect === "v2"
-          ? "direct function tools through the OpenCode V2 codemode:false server option"
+          ? mode === "scoped-chat"
+            ? "paginated Code Mode search through OpenCode V2's default execute tool"
+            : "direct function tools through the OpenCode V2 codemode:false server option"
           : "direct function tools",
       catalogSize,
       schemasChecked,

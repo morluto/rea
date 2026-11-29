@@ -251,13 +251,14 @@ The default lane targets OpenCode V2: it registers REA in the native
 `mcp.servers` table, reads additional skill sources from the `skills` array,
 grants tool access with a `permissions` ruleset, and starts a private server so
 the shared background service cannot supply the caller's own configuration.
-OpenCode V2 groups MCP tools behind its Code Mode tool by default, so the lane
-sets the documented `codemode: false` server option to observe the forwarded
-catalog as direct function tools; setup preserves that client-owned option
-across its refresh. Set `REA_VERIFY_OPENCODE_DIALECT=v1` for the OpenCode V1
-dialect, which keeps the legacy `mcp` table, the `skills.paths` map, the
-`permission` map, `OPENCODE_PURE` plugin isolation and the V1 `name` skill
-argument.
+OpenCode V2 groups MCP tools behind its Code Mode tool by default. Call and
+chat set the documented `codemode: false` server option so the lane observes
+the forwarded catalog as direct function tools; setup preserves that
+client-owned option across its refresh. Scoped-chat leaves Code Mode enabled
+and asserts the paginated `execute` search. Set
+`REA_VERIFY_OPENCODE_DIALECT=v1` for the OpenCode V1 dialect, which keeps the
+legacy `mcp` table, the `skills.paths` map, the `permission` map,
+`OPENCODE_PURE` plugin isolation and the V1 `name` skill argument.
 The local OpenAI-compatible fixture has a caller-declared one-million-token
 context and synthetic usage. Skills use an explicit isolated directory, so
 default OS-home discovery remains unverified. Live model APIs remain
