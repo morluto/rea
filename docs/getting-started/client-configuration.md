@@ -669,10 +669,15 @@ workload needs more time. Devin honors `XDG_CONFIG_HOME` for its
 
 ### ChatGPT Work on macOS
 
-In ChatGPT desktop build 30866, Work dropped literal environment settings from
-a trusted project's stdio registration. For a non-sensitive tool-family
-selection, the following launcher delivered the setting to REA. Substitute the
-absolute paths from your existing registration and open a fresh Work window.
+If Work shows tools outside the families you selected, check the REA entry in
+the trusted project's `.codex/config.toml`. On macOS build 30866, Work started
+REA without the literal `REA_MCP_TOOL_FAMILIES` value from
+`[mcp_servers.rea.env]`, so REA advertised its default catalog. The Codex CLI
+bundled with that app delivered the same setting correctly.
+
+For a non-sensitive family selector, replace the existing REA entry's
+`command` and `args` with the launcher below. Substitute the absolute Node and
+REA paths from your registration, then open a fresh Work window in that project.
 
 ```toml
 [mcp_servers.rea]
@@ -689,12 +694,17 @@ REA treats this wrapper as manually managed. Doctor reports foreign launcher
 ownership and setup leaves the entry alone. Command arguments are visible to
 local process inspection, so keep credentials out of the launcher.
 
-The same Work build also skipped servers configured with
-`env_vars = [{ name = "LANG", source = "local" }]`. For a local variable,
-the short form `env_vars = ["LANG"]` allowed the server to start. The bundled
-Codex CLI accepted both forms.
+If the server is missing altogether, check its `env_vars` list. On the same
+build, a server with `env_vars = [{ name = "LANG", source = "local" }]` did
+not finish initialization. Using `env_vars = ["LANG"]` for that local variable
+allowed it to start. The bundled CLI accepted both spellings.
 [Literal environment report](https://github.com/openai/codex/issues/64622) ·
 [Structured environment report](https://github.com/openai/codex/issues/64625)
+
+Work returned a final answer in all three paired checks, including the runs
+with a missing server. If you're reporting an “Error in message stream,”
+include the desktop build and which configuration produced the error in a fresh
+window. [Desktop test results](https://github.com/morluto/rea/issues/15077#issuecomment-7259889703)
 
 ### Codex with Moonshot or Kimi models
 
