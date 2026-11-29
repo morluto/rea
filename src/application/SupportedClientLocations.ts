@@ -172,11 +172,19 @@ export const clientProjectConfigurationPaths = (
     let current = projectDirectory;
     let rooted = false;
     for (;;) {
+      const marker = paths.join(current, ".git");
       try {
-        lstatSync(paths.join(current, ".git"));
+        lstatSync(marker);
         rooted = true;
         break;
-      } catch {
+      } catch (cause: unknown) {
+        if (!isEnoentError(cause))
+          return err({
+            kind: "unknown_project_root",
+            scope: "project",
+            path: marker,
+            detail: `Copilot CLI's repository root could not be established because ${marker} could not be inspected: ${errorMessage(cause)}.`,
+          });
         // No repository marker here; keep walking toward the root.
       }
       const parent = paths.dirname(current);

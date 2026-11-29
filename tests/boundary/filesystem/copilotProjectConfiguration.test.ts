@@ -1,4 +1,4 @@
-import { mkdir, rmdir, unlink, writeFile } from "node:fs/promises";
+import { chmod, mkdir, rmdir, unlink, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { expect, it, vi } from "vitest";
 
@@ -176,6 +176,7 @@ it("parses the bare top-level project format and reports its sources for ownersh
   await writeConfiguration(childLocal, {
     rea: server("bare"),
     peer: { command: 7 },
+    broken: null,
   });
 
   const result = await read("ownership");
@@ -321,4 +322,17 @@ it("falls back to the user server for untrusted or invalid Copilot workspace sou
   const jsonc = await read();
   if (!jsonc.ok) throw Error(jsonc.error.detail);
   expect(jsonc.value.configPath).toBe(workspace);
+});
+
+it("surfaces Copilot repository marker probe failures", async () => {
+  const { repository, read } = await fixture();
+  await chmod(repository, 0o000);
+  try {
+    const result = await read();
+    expect(result.ok).toBe(false);
+    if (!result.ok)
+      expect(result.error).toMatchObject({ kind: "unknown_project_root" });
+  } finally {
+    await chmod(repository, 0o755);
+  }
 });

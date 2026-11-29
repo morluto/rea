@@ -755,14 +755,18 @@ cliTest(
       tools: ["*"],
     };
     await put(join(home, ".copilot", "mcp-config.json"), {
-      mcpServers: { rea: registration },
+      mcpServers: {
+        rea: { type: "local", command: "foreign", args: ["mcp"] },
+      },
     });
     const ownedPath = join(project, ".github", "mcp.json");
     const ownedOriginal = await put(ownedPath, {
       mcpServers: { rea: registration },
     });
     await put(join(project, ".mcp.json"), {
-      mcpServers: { rea: { type: "bogus", command: "other" } },
+      mcpServers: {
+        rea: { type: "bogus", command: "other", disabled: true },
+      },
     });
     const result = await cli.run({
       arguments: ["uninstall", "--project", project, "--json"],

@@ -875,29 +875,49 @@ export const readEffectiveClientRegistrationConfiguration = async (
 
   const original = projectRegistration(sources, client, platform);
   if (!original.ok) return original;
+  const candidateSources =
+    candidates.size === 0
+      ? sources
+      : sources.map((source) => {
+          if (source.scope !== "project" || source.sourcePath === undefined)
+            return source;
+          const candidate = candidates.get(source.sourcePath)?.replacement;
+          return candidate === undefined ? source : { ...source, ...candidate };
+        });
   const proposed =
     candidates.size === 0
       ? original
-      : projectRegistration(
-          sources.map((source) => {
-            if (source.scope !== "project" || source.sourcePath === undefined)
-              return source;
-            const candidate = candidates.get(source.sourcePath)?.replacement;
-            return candidate === undefined
-              ? source
-              : { ...source, ...candidate };
-          }),
+      : projectRegistration(candidateSources, client, platform);
+  if (!proposed.ok) return proposed;
+  const rawActive = proposed.value.active;
+  const loadValidCopilotSources = (
+    layers: readonly ClientConfigurationSource[],
+  ): readonly ClientConfigurationSource[] =>
+    layers.map((source) =>
+      source.scope === "project"
+        ? {
+            ...source,
+            servers: Object.fromEntries(
+              Object.entries(source.servers).filter(([, entry]) =>
+                copilotProjectServerLoads(entry, client),
+              ),
+            ),
+          }
+        : source,
+    );
+  const effectiveProposed =
+    client.format === "copilot_cli" && project.mode === "ownership"
+      ? projectRegistration(
+          loadValidCopilotSources(candidateSources),
           client,
           platform,
-        );
-  if (!proposed.ok) return proposed;
-  const { active, document } = proposed.value;
+        )
+      : proposed;
+  if (!effectiveProposed.ok) return effectiveProposed;
+  const { active, document } = effectiveProposed.value;
   const last = active.at(-1);
   const baseline = original.value.document;
-  const loadValidActive =
-    client.format === "copilot_cli" && project.mode === "ownership"
-      ? active.filter(({ entry }) => copilotProjectServerLoads(entry, client))
-      : active;
+  const loadValidActive = active;
   const loadValidOriginalActive =
     client.format === "copilot_cli" && project.mode === "ownership"
       ? original.value.active.filter(({ entry }) =>
@@ -936,7 +956,7 @@ export const readEffectiveClientRegistrationConfiguration = async (
   }
 
   const projectFacts = {
-    declarations: active,
+    declarations: rawActive,
     projectInspection: "evaluated" as const,
     ...(project.mode === "ownership"
       ? {
