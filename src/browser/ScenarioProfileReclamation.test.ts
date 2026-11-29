@@ -407,6 +407,28 @@ it("keeps ownership when recursive removal fails partway", async () => {
   expect(await readdir(root)).toEqual([]);
 });
 
+it("does not delete through a directory swapped for a symlink", async () => {
+  const root = await createTestTempDirectory("rea-scenario-symlink-swap-");
+  const victim = await createTestTempDirectory("rea-scenario-swap-victim-");
+  await writeFile(join(victim, "keep.txt"), "keep");
+  const path = await profileDirectory(root, "swapped");
+  await writeOwner(path);
+  await writeChromiumSingletonLinks(path, 222);
+
+  const result = await reclaim(root, {
+    beforeRename: async (profile) => {
+      await rm(profile, { recursive: true, force: true });
+      await symlink(victim, profile);
+    },
+  });
+
+  expect(result.reclaimed).toEqual([]);
+  expect(result.skipped).toEqual([
+    { path, reason: "owner directory unproven" },
+  ]);
+  await expect(existing(join(victim, "keep.txt"))).resolves.toBe(true);
+});
+
 it("removes the owner marker after every other entry", async () => {
   const root = await createTestTempDirectory("rea-scenario-last-marker-");
   const path = await profileDirectory(root, "last-marker");

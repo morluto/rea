@@ -414,6 +414,7 @@ export const reclaimStaleScenarioProfiles = async (
     readonly singletonFileSystem?: SingletonFileSystem;
     readonly retainFailedClose?: (owner: FailedCloseOwner) => void;
     readonly removeEntry?: (path: string) => Promise<void>;
+    readonly beforeRename?: (path: string) => Promise<void>;
   } = {},
 ): Promise<ScenarioProfileReclamation> => {
   const root = options.root ?? tmpdir();
@@ -461,6 +462,23 @@ export const reclaimStaleScenarioProfiles = async (
     // A symlink is never a directory REA owns, even when it resolves to one.
     if (!entry.isDirectory()) continue;
     const path = join(root, entry.name);
+    const currentUid = process.getuid?.();
+    let verified: Stats;
+    try {
+      verified = await lstat(path);
+    } catch {
+      continue;
+    }
+    // Bind deletion to this exact directory, never to a path another local
+    // user could swap for a symlink into REA's or another user's files.
+    if (
+      currentUid === undefined ||
+      !verified.isDirectory() ||
+      verified.uid !== currentUid
+    ) {
+      skipped.push({ path, reason: "owner directory unproven" });
+      continue;
+    }
     const owner = await readScenarioProfileOwner(
       path,
       options.retainFailedClose,
@@ -513,9 +531,28 @@ export const reclaimStaleScenarioProfiles = async (
     // a later sweep can retry instead of treating it as a foreign directory.
     const quarantine = join(root, `${entry.name}.reclaiming-${randomUUID()}`);
     try {
+      await options.beforeRename?.(path);
       await rename(path, quarantine);
     } catch {
       skipped.push({ path, reason: "removal failed" });
+      continue;
+    }
+    let confirmed: Stats;
+    try {
+      confirmed = await lstat(quarantine);
+    } catch {
+      skipped.push({ path, reason: "owner directory unproven" });
+      continue;
+    }
+    // The quarantine name is observable and can be swapped after the rename.
+    // Only delete children when it still names the same owned directory.
+    if (
+      !confirmed.isDirectory() ||
+      confirmed.uid !== verified.uid ||
+      confirmed.dev !== verified.dev ||
+      confirmed.ino !== verified.ino
+    ) {
+      skipped.push({ path, reason: "owner directory unproven" });
       continue;
     }
     try {
