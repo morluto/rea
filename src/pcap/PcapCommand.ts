@@ -271,20 +271,22 @@ export const runPcapCommand = async (options: {
               },
             }
           : {};
-    if (cause instanceof WindowsBatchCommandError)
-      throw new ConfigurationError(
+    if (cause instanceof WindowsBatchCommandError) {
+      const message =
         cause.reason === "invalid_comspec"
           ? `Cannot run selected tool ${command}: ${cause.message}`
-          : `Cannot run selected tool ${command} because a batch argument cannot be passed to cmd.exe: ${cause.message}`,
-        {
-          cause,
-          ...cleanupDetails,
-          remediationAction:
-            cause.reason === "invalid_comspec"
-              ? "Set COMSPEC to an absolute cmd.exe path."
-              : "Remove quotes, line breaks, and percent expansions from the batch arguments, including REA runtime paths.",
-        },
-      );
+          : `Cannot run selected tool ${command} because a batch argument cannot be passed to cmd.exe: ${cause.message}`;
+      const remediationAction =
+        cause.reason === "invalid_comspec"
+          ? "Set COMSPEC to an absolute cmd.exe path."
+          : "Remove quotes, line breaks, and percent expansions from the batch arguments, including REA runtime paths.";
+      throw new ConfigurationError(message, {
+        cause,
+        ...cleanupDetails,
+        userMessage: `${message} ${remediationAction}`,
+        remediationAction,
+      });
+    }
     const selectedLimiter =
       options.nativeBound?.limiter?.command.invocationPath;
     const launchedPath = selectedLimiter ?? command;

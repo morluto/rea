@@ -585,6 +585,11 @@ it("reports a Windows batch percent expansion as configuration, not a missing to
   expect(failure.message).not.toContain(PCAP_TOOL_REMEDIATION);
   expect(failure.remediationAction ?? "").not.toContain(PCAP_TOOL_REMEDIATION);
   expect(failure.remediationAction).toContain("percent expansions");
+  const projected = projectAnalysisError(failure);
+  expect(projected.code).toBe("configuration_invalid");
+  expect(projected.message).toContain("tshark%PATH%");
+  expect(projected.message).toContain("percent expansions");
+  expect(projected.message).not.toContain("rea doctor");
 });
 
 it("reports an unusable Windows COMSPEC as configuration, not a missing tool", async () => {
@@ -599,6 +604,10 @@ it("reports an unusable Windows COMSPEC as configuration, not a missing tool", a
   expect(failure.remediationAction).toBe(
     "Set COMSPEC to an absolute cmd.exe path.",
   );
+  const projected = projectAnalysisError(failure);
+  expect(projected.code).toBe("configuration_invalid");
+  expect(projected.message).toContain("absolute cmd.exe path");
+  expect(projected.message).not.toContain("rea doctor");
 });
 
 it("quotes an ampersand in a Windows batch tool path and still launches it", async () => {
