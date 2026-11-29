@@ -638,6 +638,7 @@
 * **setup:** accept hyphenated client names and suggest the closest one ([ed5c3dd](https://github.com/morluto/rea/commit/ed5c3dd10d937eb5e6bb8c41afa44eb6b0af2052))
 * **setup:** attribute malformed environment keys to their source ([#13522](https://github.com/morluto/rea/issues/13522)) ([4657cdd](https://github.com/morluto/rea/commit/4657cdd2196eaec8bc2915fd347798d094e6cf6d))
 * **setup:** compare the script before rejecting another runtime ([4dafa3a](https://github.com/morluto/rea/commit/4dafa3a58e0b7d023798bc669142be0b3f259b43))
+* **setup:** honor Qwen Code MCP settings precedence ([#15131](https://github.com/morluto/rea/issues/15131)) ([6537e35](https://github.com/morluto/rea/commit/6537e35fa779a2bf6b56603647f1e191f87b560b))
 * **setup:** keep a launcher whose script does not resolve unknown ([23c2238](https://github.com/morluto/rea/commit/23c2238d69fdd8f1460632b947510ad144586b76))
 * **setup:** keep incomplete Windows roots unresolved ([#13298](https://github.com/morluto/rea/issues/13298)) ([c34bdab](https://github.com/morluto/rea/commit/c34bdabeae5ed0e38edc7a854abb624f73595368))
 * **setup:** keep MCP launchers usable after session cleanup ([#13185](https://github.com/morluto/rea/issues/13185)) ([1587b46](https://github.com/morluto/rea/commit/1587b46a9faa54b1fac925e0d4c827383e80b1ff))
