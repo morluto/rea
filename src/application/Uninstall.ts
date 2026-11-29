@@ -19,7 +19,10 @@ import {
   purgeSelectedData,
   removeManagedSkills,
 } from "./UninstallDataAndSkills.js";
-import { clientProjectConfigurationPaths } from "./SupportedClientLocations.js";
+import {
+  clientProjectConfigurationPaths,
+  isSharedClientProjectConfigurationPath,
+} from "./SupportedClientLocations.js";
 import { HOST_PLATFORM } from "../platform/HostPlatform.js";
 import { appendCallerPath } from "../filesystem/callerPath.js";
 import {
@@ -83,6 +86,7 @@ import {
 } from "../resources/index.js";
 import {
   appDataRedirection,
+  clientEvidencePaths,
   clientOwnershipEvidencePaths,
   clientSharedRegistrationPaths,
   manualRegistrationRemediation,
@@ -1158,8 +1162,9 @@ const resolveProjectUninstallClients = async (
     );
     // An unresolved candidate must reach the configuration owner; only a
     // definitively absent file supplies no write target.
+    const localPathList = [...localPaths];
     const exists = await Promise.all(
-      [...localPaths].map(async (path) => {
+      localPathList.map(async (path) => {
         try {
           await lstat(path);
           return true;
@@ -1169,6 +1174,32 @@ const resolveProjectUninstallClients = async (
       }),
     );
     if (!exists.includes(true)) continue;
+    // A shared project file does not establish applicability: another client
+    // may own it. Product-specific evidence (the client's own paths, or a
+    // project path only this client loads) makes its shared sources this
+    // client's to remove; a shared source in this client's own project
+    // dialect is admitted below on its parsed facts.
+    const presentPaths = new Set(
+      localPathList.filter((_, index) => exists[index] === true),
+    );
+    const applicable =
+      userClient.format !== "copilot_cli" ||
+      [...presentPaths].some(
+        (path) =>
+          !isSharedClientProjectConfigurationPath(userClient, path, platform),
+      ) ||
+      (
+        await Promise.all(
+          clientEvidencePaths(userClient).map(async (path) => {
+            try {
+              await lstat(path);
+              return true;
+            } catch (cause: unknown) {
+              return !isAbsentClientConfigPath(cause);
+            }
+          }),
+        )
+      ).includes(true);
     const observed = await readEffectiveClientRegistrationConfiguration(
       userClient,
       resources,
@@ -1184,6 +1215,8 @@ const resolveProjectUninstallClients = async (
       });
     };
     if (!observed.ok) {
+      // Without applicability the shared file is not this client's to judge.
+      if (!applicable) continue;
       reportIssue(observed.error.path, observed.error.detail);
       continue;
     }
@@ -1212,6 +1245,15 @@ const resolveProjectUninstallClients = async (
     for (const source of configuration.projectSources ?? []) {
       const path = source.sourcePath;
       if (!localPaths.has(path) || !registrationPresent(source)) continue;
+      // A shared source is this client's only with applicability evidence or
+      // in its own bare project dialect (an empty server-table path), which
+      // the clients sharing the file do not write.
+      if (
+        !applicable &&
+        isSharedClientProjectConfigurationPath(userClient, path, platform) &&
+        source.serversPath.length !== 0
+      )
+        continue;
       const client = { ...userClient, configPath: path };
       selected.push(client);
       const prepared = await prepareProjectRemoval(
@@ -1489,13 +1531,20 @@ const removeClient = async (
   preflightOwned = false,
   project?: ProjectUninstallPlan,
 ): Promise<UninstallItem> => {
+  // One selected format owns the whole removal: reading, serialization, and
+  // readback must agree, or a project dialect the user parser cannot see
+  // would verify as removed while its row remains.
+  const format =
+    project === undefined
+      ? client.format
+      : (client.projectFormat ?? client.format);
   const read = await readClientConfiguration(
     client,
     fileSystem,
     resources,
     preflightOwned,
     "write_target",
-    project === undefined ? undefined : client.projectFormat,
+    format,
   );
   if (read.kind === "item")
     return project === undefined || read.item.status === "failed"
@@ -1552,7 +1601,7 @@ const removeClient = async (
   ];
   const serialized = serializeClientConfiguration(
     candidate.document,
-    client.format,
+    format,
     original,
     editedPaths,
     // clientRegistrationRemoval admitted only names whose repeats REA owns.
@@ -1604,7 +1653,7 @@ const removeClient = async (
     try {
       const text = await fileSystem.readText(publication.path);
       await publication.assertCurrent(text);
-      const parsed = parseClientConfiguration(text, client.format);
+      const parsed = parseClientConfiguration(text, format);
       if (parsed.ok) {
         const readback = parsed.value;
         if (

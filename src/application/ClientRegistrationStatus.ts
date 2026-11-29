@@ -1,4 +1,4 @@
-import { clientProjectConfigurationPaths } from "./SupportedClientLocations.js";
+import { clientProjectConfigurationEvidencePaths } from "./SupportedClientLocations.js";
 import { RegularFileCleanupFailure } from "../filesystem/OwnedRegularFile.js";
 import { readClientPolicyBlock } from "./GeminiClientSettings.js";
 import {
@@ -912,7 +912,7 @@ const clientEvidencePresent = async (
       : clientEvidencePaths(client)),
     ...(evidence.projectDirectory === undefined
       ? []
-      : clientProjectConfigurationPaths(
+      : clientProjectConfigurationEvidencePaths(
           client,
           evidence.projectDirectory,
           evidence.platform,

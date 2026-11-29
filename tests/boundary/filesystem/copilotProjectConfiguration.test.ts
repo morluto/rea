@@ -228,3 +228,31 @@ it("reports the project registration in client status", async () => {
     cwd.mockRestore();
   }
 });
+
+it("does not treat a shared project .mcp.json alone as Copilot evidence", async () => {
+  const { home, projectDirectory } = await fixture();
+  await writeConfiguration(join(projectDirectory, ".mcp.json"), {
+    mcpServers: { rea: server("/project/node") },
+  });
+
+  const cwd = vi.spyOn(process, "cwd").mockReturnValue(projectDirectory);
+  try {
+    const read = () =>
+      readClientRegistrationStatuses(home, undefined, {
+        platform: process.platform,
+        environment: {},
+      });
+    // The shared file may belong to another client; without Copilot-specific
+    // evidence it does not make Copilot applicable.
+    expect((await read()).map(({ client }) => client)).not.toContain(
+      "copilot_cli",
+    );
+
+    await writeConfiguration(join(projectDirectory, ".github", "mcp.json"), {
+      mcpServers: { peer: server("/peer/node") },
+    });
+    expect((await read()).map(({ client }) => client)).toContain("copilot_cli");
+  } finally {
+    cwd.mockRestore();
+  }
+});

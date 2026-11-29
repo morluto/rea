@@ -178,6 +178,32 @@ export const clientProjectConfigurationPaths = (
   ];
 };
 
+/**
+ * A project file another client also loads. Its presence alone does not
+ * establish this client's applicability; it is read in native order once
+ * applicability is established by product-specific evidence.
+ */
+export const isSharedClientProjectConfigurationPath = (
+  client: Pick<SetupClient, "format">,
+  path: string,
+  platform: NodeJS.Platform,
+): boolean => {
+  const paths = platform === "win32" ? win32 : posix;
+  return (
+    client.format === "copilot_cli" && paths.basename(path) === ".mcp.json"
+  );
+};
+
+/** Project paths whose presence establishes this client's applicability. */
+export const clientProjectConfigurationEvidencePaths = (
+  client: Pick<SetupClient, "format">,
+  projectDirectory: string,
+  platform: NodeJS.Platform,
+): readonly string[] =>
+  clientProjectConfigurationPaths(client, projectDirectory, platform).filter(
+    (path) => !isSharedClientProjectConfigurationPath(client, path, platform),
+  );
+
 export const copilotDirectory = ({ home, env }: ClientPathContext): string =>
   env.COPILOT_HOME || join(home, ".copilot");
 
