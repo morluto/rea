@@ -5,6 +5,7 @@ import {
   objectDataPropertyValue,
   primitiveOwnKeys,
   readExactJavaScriptLiteral,
+  stringValue,
   staticObjectPropertyReader,
   unwrapJavaScriptExpression,
 } from "./javascriptAstValues.js";
@@ -19,14 +20,6 @@ const TOKEN = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/u;
 const FORBIDDEN_METHODS = new Set(["CONNECT", "TRACE", "TRACK"]);
 
 const WEBSOCKET_SCHEMES = new Set(["ws:", "wss:", "http:", "https:"]);
-
-const literalString = (node: t.Node | undefined): string | undefined => {
-  if (node === undefined || t.isSpreadElement(node)) return undefined;
-  const literal = readExactJavaScriptLiteral(node);
-  return literal.found && typeof literal.value === "string"
-    ? literal.value
-    : undefined;
-};
 
 /** An inherited iterator can change while the call's arguments are evaluated. */
 const inheritedIteratorMayHaveChanged = (
@@ -130,7 +123,7 @@ const fetchRefused = (
   const [input, init] = node.arguments;
   // A spread can move every later literal to a slot the host ignores.
   if (input === undefined || t.isSpreadElement(input)) return false;
-  const url = literalString(input);
+  const url = stringValue(input);
   if (url !== undefined && carriesCredentials(url)) return true;
   if (init === undefined || t.isSpreadElement(init)) return false;
   const options = unwrapJavaScriptExpression(init).node;
@@ -151,7 +144,7 @@ const fetchRefused = (
   const methodMember = readOption("method");
   const method =
     methodMember.status === "explicit"
-      ? literalString(methodMember.value)
+      ? stringValue(methodMember.value)
       : methodMember.status === "missing" && url !== undefined
         ? "GET"
         : undefined;
@@ -200,7 +193,7 @@ const webSocketRefused = (
   const [target, protocols] = node.arguments;
   // A spread can move every later literal to a slot the host ignores.
   if (target === undefined || t.isSpreadElement(target)) return false;
-  const url = literalString(target);
+  const url = stringValue(target);
   if (url !== undefined) {
     // The URL parser treats any "#" as the start of the fragment.
     if (url.includes("#")) return true;
@@ -209,11 +202,11 @@ const webSocketRefused = (
   }
   if (protocols === undefined || t.isSpreadElement(protocols)) return false;
   const value = unwrapJavaScriptExpression(protocols).node;
-  const single = literalString(value);
+  const single = stringValue(value);
   if (single !== undefined) return !TOKEN.test(single);
   if (!t.isArrayExpression(value)) return false;
   const known = value.elements.flatMap((element) => {
-    const name = literalString(element ?? undefined);
+    const name = stringValue(element ?? undefined);
     return name === undefined ? [] : [name];
   });
   const refused =
