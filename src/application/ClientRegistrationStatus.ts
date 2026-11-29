@@ -1,11 +1,25 @@
-import { clientProjectConfigurationPaths } from "./SupportedClientLocations.js";
+import {
+  claudeCodeMcpBlock,
+  readClaudeCodeMcpPolicy,
+} from "./ClaudeCodeMcpPolicy.js";
+import {
+  qwenMcpRegistrationBlock,
+  qwenMcpWorkspacePath,
+  readQwenMcpSettings,
+} from "./QwenMcpSettings.js";
+import {
+  clientProjectConfigurationPaths,
+  type ProjectRootLookupFailure,
+} from "./SupportedClientLocations.js";
 import { RegularFileCleanupFailure } from "../filesystem/OwnedRegularFile.js";
 import { readClientPolicyBlock } from "./GeminiClientSettings.js";
 import {
   contributingRegistrationSource,
   hasProjectRegistrationContribution,
   inlineRegistrationOrigins,
+  readConfigurationFile,
   readEffectiveClientRegistrationConfiguration,
+  resolveClientProjectConfiguration,
   type ClientRegistrationScope,
   type EffectiveClientRegistrationConfiguration,
 } from "./ClientConfigurationFiles.js";
@@ -41,6 +55,7 @@ import type { ClientSystemPaths, SetupClient } from "./SupportedClients.js";
 import { compareUnicodeCodePoints } from "../domain/unicodeCodePointOrder.js";
 import { dshDocument } from "./DshCordisPatch.js";
 import {
+  clientRegistrationEnvironment,
   clientRegistrationEnvironmentDetailsWithBudget,
   recordedProviderSettings,
 } from "./ClientRegistrationEnvironment.js";
@@ -53,6 +68,8 @@ import type { ArtifactResourceScope } from "../resources/index.js";
 
 import {
   clientRegistrationActivation,
+  clientRegistrationOwnership,
+  hasPositiveCodexStartupTimeout,
   parseClientRegistrationPolicy,
   parseClientRegistrationLauncher,
   clientRegistrationOwnershipRemediation,
@@ -77,6 +94,8 @@ interface ClientRegistrationStatusBase {
   readonly package_reference?: string;
   /** Non-blocking timeout guidance; caller-selected values remain aligned. */
   readonly advisory?: string;
+  /** Migration guidance for a former REA write target outside the live registration. */
+  readonly migration_advisory?: string;
   /** Provider settings this process selected that the registration's file does not carry. */
   readonly provider_settings?: RecordedProviderSettings;
   /**
@@ -116,6 +135,7 @@ export type ClientRegistrationStatus = ClientRegistrationStatusBase &
 interface ClientRegistrationReadOptions {
   readonly platform: NodeJS.Platform;
   readonly environment?: NodeJS.ProcessEnv;
+  readonly signal?: AbortSignal;
   readonly systemPaths?: ClientSystemPaths;
   readonly resources?: ArtifactResourceScope;
   readonly selectedClientIds?: readonly string[];
@@ -146,6 +166,8 @@ interface ClientRegistrationReadOptions {
 export interface ClientRegistrationInspection {
   readonly status: ClientRegistrationStatus;
   readonly activation: "enabled" | "disabled" | "unknown";
+  /** This effective registration has no user write target. */
+  readonly readOnlyRegistration?: true;
   /**
    * The resolved client row this registration was read from, so maintenance
    * can ask setup's own preflight whether it would refresh it.
@@ -172,7 +194,7 @@ export const readClientRegistrationInspections = async (
   options: ClientRegistrationReadOptions,
 ): Promise<readonly ClientRegistrationInspection[]> => {
   const inspections: ClientRegistrationInspection[] = [];
-  const projectDirectory = options.scope === "user" ? undefined : process.cwd();
+  const cwd = options.scope === "user" ? undefined : process.cwd();
   const preferManaged =
     managedClientLauncher(
       currentCommandPath,
@@ -185,11 +207,27 @@ export const readClientRegistrationInspections = async (
     options.environment,
     options.systemPaths,
   )) {
+    // Maintenance refreshes the shared user registration through its owner.
+    if (
+      options.evidence === "ownership" &&
+      client.registrationOwner !== undefined
+    )
+      continue;
+    let migrationAdvisory: string | undefined;
     const record = (
       status: ClientRegistrationStatus,
       activation: ClientRegistrationInspection["activation"] = "unknown",
+      readOnlyRegistration = false,
     ): void => {
-      inspections.push({ status, activation, client });
+      inspections.push({
+        status:
+          migrationAdvisory === undefined
+            ? status
+            : { ...status, migration_advisory: migrationAdvisory },
+        activation,
+        client,
+        ...(readOnlyRegistration ? { readOnlyRegistration: true } : {}),
+      });
     };
     const selected = options.selectedClientIds?.includes(client.name) === true;
     // An unresolved location leaves this client's registration unknown, never
@@ -205,10 +243,15 @@ export const readClientRegistrationInspections = async (
       });
       continue;
     }
+    const project = await resolveClientProjectConfiguration(client, cwd, {
+      environment: options.environment ?? process.env,
+      platform: options.platform,
+      ...(options.signal === undefined ? {} : { signal: options.signal }),
+    });
     const presence = await clientEvidencePresent(client, {
       selected,
       ownership: options.evidence === "ownership",
-      projectDirectory,
+      projectDirectory: project?.projectDirectory,
       platform: options.platform,
     });
     if (!presence.ok) {
@@ -217,7 +260,8 @@ export const readClientRegistrationInspections = async (
         config_path: presence.error.path,
         command: [],
         command_identity: "unknown",
-        state: "invalid",
+        ...("kind" in presence.error ? { scope: presence.error.scope } : {}),
+        state: "kind" in presence.error ? "unknown" : "invalid",
         remediation: presence.error.detail,
       });
       continue;
@@ -239,11 +283,50 @@ export const readClientRegistrationInspections = async (
     let selectedConfigPath = client.configPath;
     let selectedScope: ClientRegistrationScope | undefined;
     try {
+      if (client.retiredConfigPaths !== undefined)
+        migrationAdvisory = await retiredRegistrationAdvisory(
+          client.retiredConfigPaths,
+          client,
+          currentCommandPath,
+          options.resources,
+        );
+      const managed = await readClaudeCodeMcpPolicy(
+        client.claudeCodeManaged,
+        options.resources,
+      );
+      if (!managed.ok) {
+        if (
+          options.resources === undefined &&
+          managed.error.cleanupFailure !== undefined
+        )
+          throw managed.error.cleanupFailure;
+        record({
+          client: client.name,
+          config_path: managed.error.path,
+          command: [],
+          command_identity: "unknown",
+          state: "invalid",
+          remediation: managed.error.detail,
+        });
+        continue;
+      }
+      const controlled = claudeCodeMcpBlock(managed.value, undefined);
+      if (controlled !== undefined) {
+        record({
+          client: client.name,
+          config_path: controlled.path,
+          command: [],
+          command_identity: "unknown",
+          state: "manual",
+          remediation: controlled.reason,
+        });
+        continue;
+      }
       const configuration = await readEffectiveClientRegistrationConfiguration(
         client,
         options.resources,
         options.platform,
-        projectDirectory === undefined ? undefined : { projectDirectory },
+        project,
       );
       if (!configuration.ok) {
         if (
@@ -259,13 +342,71 @@ export const readClientRegistrationInspections = async (
             : {}),
           command: [],
           command_identity: "unknown",
-          state: "invalid",
+          state:
+            configuration.error.kind === "unknown_project_root"
+              ? "unknown"
+              : "invalid",
           remediation:
-            configuration.error.scope === "project"
+            configuration.error.scope === "project" &&
+            configuration.error.kind !== "unknown_project_root"
               ? `${configuration.error.detail} REA setup writes only user-level configuration and does not modify project-scoped configuration at ${configuration.error.path}. Repair or remove ${configuration.error.path}, then rerun rea doctor.`
               : configuration.error.detail,
         });
         continue;
+      }
+      let effective = configuration.value;
+      let qwenBlock: string | undefined;
+      let qwenReadOnly = false;
+      let qwenApprovalUnknown = false;
+      if (client.qwenMcpSettings !== undefined) {
+        const qwen = await readQwenMcpSettings(
+          client.qwenMcpSettings,
+          effective.document,
+          cwd,
+          options.resources,
+        );
+        if (!qwen.ok) {
+          if (
+            options.resources === undefined &&
+            qwen.error.cleanupFailure !== undefined
+          )
+            throw qwen.error.cleanupFailure;
+          record({
+            client: client.name,
+            config_path: qwen.error.path,
+            command: [],
+            command_identity: "unknown",
+            state: "invalid",
+            remediation: qwen.error.detail,
+          });
+          continue;
+        }
+        qwenBlock = qwenMcpRegistrationBlock(qwen.value);
+        if (qwen.value.exclusion !== undefined && qwenBlock !== undefined) {
+          record({
+            client: client.name,
+            config_path: qwen.value.exclusion.path,
+            command: [],
+            command_identity: "unknown",
+            state: "manual",
+            remediation: qwenBlock,
+          });
+          continue;
+        }
+        const selectedLayer = qwen.value.selected;
+        qwenApprovalUnknown = selectedLayer?.fromWorkspace === true;
+        if (selectedLayer !== undefined && selectedLayer.scope !== "user") {
+          qwenReadOnly = true;
+          effective = {
+            document: selectedLayer.document,
+            configPath: selectedLayer.path,
+            launcherConfigPath: selectedLayer.path,
+            declarations: [],
+            ...(selectedLayer.scope === "project"
+              ? { scope: "project", launcherScope: "project" }
+              : {}),
+          };
+        }
       }
       const {
         document: parsed,
@@ -273,7 +414,7 @@ export const readClientRegistrationInspections = async (
         scope,
         launcherScope,
         launcherConfigPath,
-      } = configuration.value;
+      } = effective;
       const launcherPath = launcherConfigPath ?? configPath;
       const launcherRegistrationScope = launcherScope ?? scope;
       selectedConfigPath = configPath;
@@ -288,12 +429,19 @@ export const readClientRegistrationInspections = async (
           );
         continue;
       }
-      const policy = await readClientPolicyBlock(
-        client,
-        parsed,
-        undefined,
-        options.resources,
-      );
+      const raw = effectiveClientServer(parsed, PRODUCT_IDENTITY.mcpServerKey);
+      const policy =
+        client.claudeCodeManaged !== undefined
+          ? ok(claudeCodeMcpBlock(managed.value, raw)?.reason)
+          : client.qwenMcpSettings !== undefined
+            ? ok(undefined)
+            : await readClientPolicyBlock(
+                client,
+                parsed,
+                undefined,
+                options.resources,
+                options.environment ?? process.env,
+              );
       if (!policy.ok) {
         if (
           options.resources === undefined &&
@@ -312,7 +460,8 @@ export const readClientRegistrationInspections = async (
         continue;
       }
       const policyBlock = policy.value;
-      const raw = effectiveClientServer(parsed, PRODUCT_IDENTITY.mcpServerKey);
+      const mastraDisabled =
+        client.name === "mastracode" && policyBlock !== undefined;
       if (raw === undefined) {
         const editabilityError =
           parsed.dialect === "dsh"
@@ -364,7 +513,7 @@ export const readClientRegistrationInspections = async (
         record(
           invalidRegistrationStatus(
             client,
-            configuration.value,
+            effective,
             parsedRegistration.error,
             commandIdentity,
           ),
@@ -396,12 +545,30 @@ export const readClientRegistrationInspections = async (
         record(
           invalidRegistrationStatus(
             client,
-            configuration.value,
+            effective,
             nativeApplicability.error.cause,
             commandFacts.identity,
           ),
         );
         continue;
+      }
+      if (qwenReadOnly) {
+        const environment = clientRegistrationEnvironment(
+          parsed,
+          client,
+          options.platform,
+        );
+        if (!environment.ok) {
+          record(
+            invalidRegistrationStatus(
+              client,
+              effective,
+              environment.error,
+              commandFacts.identity,
+            ),
+          );
+          continue;
+        }
       }
       const registrationEnvironment =
         client.name === "kimi" ||
@@ -461,17 +628,19 @@ export const readClientRegistrationInspections = async (
             commandFacts,
             preferManaged,
           });
-      const observeProbeSetting = hasProjectRegistrationContribution(
-        configuration.value,
-      )
-        ? undefined
-        : options.observeProbeSetting;
+      const observeProbeSetting =
+        qwenReadOnly ||
+        qwenApprovalUnknown ||
+        scope === "project" ||
+        hasProjectRegistrationContribution(effective)
+          ? undefined
+          : options.observeProbeSetting;
       const status = configuredStatus({
         client: effectiveClient,
         command,
         commandIdentity: commandFacts.identity,
         state:
-          alignment === "unknown"
+          alignment === "unknown" || qwenApprovalUnknown
             ? "unknown"
             : activation === "enabled" &&
                 !packageVersionDrift &&
@@ -483,6 +652,11 @@ export const readClientRegistrationInspections = async (
               ? "aligned"
               : "stale",
         policyRemediation:
+          (mastraDisabled ? policyBlock : undefined) ??
+          qwenBlock ??
+          (qwenApprovalUnknown
+            ? "Run qwen mcp list in the workspace to check its server approval."
+            : undefined) ??
           (nativeApplicability.ok
             ? await missingTransientLauncherRemediation(
                 transientPaths,
@@ -533,10 +707,10 @@ export const readClientRegistrationInspections = async (
                 registrationEnvironment.value.timeoutInputs,
               )
             : undefined,
-        configuration: configuration.value,
+        configuration: effective,
         alignmentStale: alignment === "stale",
         providerSettings:
-          options.providerSettings === undefined
+          options.providerSettings === undefined || mastraDisabled
             ? undefined
             : recordedProviderSettings(
                 parsed,
@@ -555,7 +729,12 @@ export const readClientRegistrationInspections = async (
         sharedDisabledConflict && status.state !== "aligned"
           ? { ...status, manual_conflict: "shared_disabled_activation" }
           : status,
-        activation,
+        mastraDisabled
+          ? "disabled"
+          : qwenApprovalUnknown
+            ? "unknown"
+            : activation,
+        qwenReadOnly,
       );
     } catch (cause: unknown) {
       if (
@@ -576,6 +755,38 @@ export const readClientRegistrationInspections = async (
   return inspections.sort((left, right) =>
     compareUnicodeCodePoints(left.status.client, right.status.client),
   );
+};
+
+/** Former write targets can still serve older clients or explicit editor discovery. */
+const retiredRegistrationAdvisory = async (
+  paths: readonly string[],
+  client: SetupClient,
+  currentCommandPath: string | undefined,
+  resources: ArtifactResourceScope | undefined,
+): Promise<string | undefined> => {
+  const messages: string[] = [];
+  for (const path of paths) {
+    const source = await readConfigurationFile(path, client.format, resources);
+    if (!source.ok) {
+      if (resources === undefined && source.error.cleanupFailure !== undefined)
+        throw source.error.cleanupFailure;
+      messages.push(
+        `${source.error.detail} Review that former setup file for an older REA launcher.`,
+      );
+      continue;
+    }
+    if (source.value === undefined) continue;
+    const name = PRODUCT_IDENTITY.mcpServerKey;
+    const row = effectiveClientServer(source.value, name);
+    if (
+      clientRegistrationOwnership(row, client, currentCommandPath) !== "owned"
+    )
+      continue;
+    messages.push(
+      `An earlier REA registration remains in ${path}. Run rea setup --client ${client.name} to register at ${client.configPath}. If you still use the earlier file, update its ${name} launcher separately. Otherwise, remove that row from ${path} after verifying the new registration.`,
+    );
+  }
+  return messages.length === 0 ? undefined : messages.join(" ");
 };
 
 /** A disable that setup preserves is a manual conflict: its remediation
@@ -603,7 +814,7 @@ const registrationAligned = ({
     return "stale";
   if (
     client.name === "codex" &&
-    (registration.startup_timeout_sec === undefined ||
+    (!hasPositiveCodexStartupTimeout(registration) ||
       registration.tool_timeout_sec === undefined)
   )
     return "stale";
@@ -826,7 +1037,7 @@ const timeoutAdvisory = (
     return "The effective timeout is unknown because toolCallTimeoutMs is a caller-owned Cordis expression.";
   const providerAllowance = mcpProviderDeadlineAllowanceMs(timeoutInputs);
   const inMilliseconds = client.name === "kimi" || client.name === "dsh";
-  // A bigint is beyond the safe Number range, so rounding cannot cross the allowance.
+  // Values too large for exact Number conversion already exceed the allowance.
   const toolTimeoutMs = Number(toolTimeout) * (inMilliseconds ? 1 : 1000);
   const batchScope =
     timeoutInputs.ghidraDecompileTimeoutMs !== undefined &&
@@ -903,7 +1114,11 @@ const clientEvidencePresent = async (
     readonly platform: NodeJS.Platform;
   },
 ): Promise<
-  Result<boolean, { readonly path: string; readonly detail: string }>
+  Result<
+    boolean,
+    | ProjectRootLookupFailure
+    | { readonly path: string; readonly detail: string }
+  >
 > => {
   // An explicit selection authorises the read outright: the caller named this
   // client, so an unreadable config must surface as unreadable instead of
@@ -912,19 +1127,31 @@ const clientEvidencePresent = async (
   // A read-only inline layer (KILO_CONFIG_CONTENT) that sets REA's entry is
   // parsed evidence on its own, even when none of the client's folders exist.
   if (inlineRegistrationOrigins(client).length > 0) return ok(true);
+  const qwen = client.qwenMcpSettings;
+  const projectPaths =
+    evidence.projectDirectory === undefined
+      ? ok([])
+      : clientProjectConfigurationPaths(
+          client,
+          evidence.projectDirectory,
+          evidence.platform,
+          "discovery",
+        );
+  if (!projectPaths.ok) return projectPaths;
   const discoveryPaths = new Set(client.discoveryPaths ?? []);
   const paths = [
     // Only the registration file can hold what REA wrote.
     ...(client.registrationApplicability === true
       ? [client.configPath, ...(client.configPaths ?? [])]
       : clientEvidencePaths(client)),
-    ...(evidence.projectDirectory === undefined
+    ...projectPaths.value,
+    // Qwen's read-only layers are evidence for readiness inspection.
+    ...(qwen === undefined || evidence.ownership
       ? []
-      : clientProjectConfigurationPaths(
-          client,
-          evidence.projectDirectory,
-          evidence.platform,
-        )),
+      : [qwen.defaults, qwen.system]),
+    ...(qwen !== undefined && evidence.projectDirectory !== undefined
+      ? [qwenMcpWorkspacePath(evidence.projectDirectory, evidence.platform)]
+      : []),
     ...(evidence.ownership ? clientOwnershipEvidencePaths(client) : []),
   ];
   let unavailable:

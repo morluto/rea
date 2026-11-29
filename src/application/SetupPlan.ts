@@ -198,7 +198,15 @@ export const planSetupActions = async (input: {
       clientsToConfigure: [],
       blocker: input.host.registrationCommandBlocker,
     };
-  const inspections = await inspectSelectedClients(input, selectedClients);
+  // Selecting both Windsurf and Devin grants one write to the Cortex row.
+  const registrationOwners = new Set<string>();
+  const writeClients = selectedClients.filter((client) => {
+    const owner = client.registrationOwner ?? client.name;
+    if (registrationOwners.has(owner)) return false;
+    registrationOwners.add(owner);
+    return true;
+  });
+  const inspections = await inspectSelectedClients(input, writeClients);
   if ("blocker" in inspections)
     return {
       plannedActions: [],
