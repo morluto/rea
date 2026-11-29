@@ -161,6 +161,11 @@ export interface LinuxPackageInstallFailure {
    */
   readonly unfinishedTransaction?: BoundedStopTransaction;
   /**
+   * Descendants still in the exited leader's group. The leader exit status
+   * is unchanged. Present only when a pipe stayed open until the deadline.
+   */
+  readonly unfinishedDescendants?: readonly BoundedStopTransaction[];
+  /**
    * True when that stop could not see every process that might still read
    * the staged archive.
    */
@@ -298,12 +303,14 @@ export interface LinuxHopperTemporaryCleanupFailure {
   readonly reason: string;
   /**
    * `transaction-exit` means a package command may still read this directory.
-   * Cleanup removes it once `transaction` has exited. Without `transaction`,
-   * the process cannot be confirmed, so cleanup keeps the directory.
+   * Cleanup removes it once every recorded process has exited. Without a
+   * recorded process, cleanup keeps the directory.
    */
   readonly retainUntil?: "transaction-exit";
-  /** The process whose exit releases a `transaction-exit` hold. */
+  /** The leader whose exit releases a `transaction-exit` hold. */
   readonly transaction?: BoundedStopTransaction;
+  /** Descendants that can still read the directory after the leader exits. */
+  readonly descendants?: readonly BoundedStopTransaction[];
 }
 
 /** Own failed temporary cleanup until a later retry succeeds. */
@@ -325,10 +332,14 @@ export class LinuxHopperTemporaryCleanupOwner {
   ): Promise<AnalysisCleanupObservation | undefined> {
     const failures: string[] = [];
     for (const [path, failure] of this.pending) {
+      const identities = [
+        ...(failure.transaction === undefined ? [] : [failure.transaction]),
+        ...(failure.descendants ?? []),
+      ];
       if (
         failure.retainUntil === "transaction-exit" &&
-        (failure.transaction === undefined ||
-          liveness(failure.transaction) !== "exited")
+        (identities.length === 0 ||
+          identities.some((identity) => liveness(identity) !== "exited"))
       ) {
         failures.push(`${path} remains: ${failure.reason}`);
         continue;
@@ -428,9 +439,10 @@ export const readLinuxDistribution = async (
 };
 
 /**
- * Keep the staged archive while a recorded transaction can still read it,
- * or while the stop could not see every process. An undelivered stop whose
- * leader is already gone, and whose census was complete, does not need it.
+ * Keep the staged archive while a recorded process can still read it, or
+ * while the census could not see every process. A delivered stop does not
+ * need it. An undelivered stop whose leader is already gone, and whose
+ * census was complete, does not need it either.
  */
 const retainedStagingCleanup = (
   result: LinuxHopperInstallResult,
@@ -438,16 +450,23 @@ const retainedStagingCleanup = (
 ): LinuxHopperTemporaryCleanupFailure | undefined => {
   if (result.status !== "failed") return undefined;
   const failure = result.packageFailure;
-  if (failure?.completionWindow?.signalDelivered !== false) return undefined;
+  if (failure === undefined) return undefined;
+  if (failure.completionWindow?.signalDelivered === true) return undefined;
   const transaction = failure.unfinishedTransaction;
-  if (transaction === undefined && failure.censusIncomplete !== true)
-    return undefined;
+  const descendants = failure.unfinishedDescendants;
+  const identified =
+    transaction !== undefined ||
+    (descendants !== undefined && descendants.length > 0);
+  if (!identified && failure.censusIncomplete !== true) return undefined;
   return {
     path,
     reason:
       "The package transaction may still be running and can still read this directory.",
     retainUntil: "transaction-exit",
     ...(transaction === undefined ? {} : { transaction }),
+    ...(descendants === undefined || descendants.length === 0
+      ? {}
+      : { descendants }),
   };
 };
 
@@ -918,10 +937,13 @@ const runPackageManagerCommand = async (
           },
         }
       : {}),
-    ...(stopUndelivered && output.unfinishedTransaction !== undefined
+    ...(output.unfinishedTransaction !== undefined
       ? { unfinishedTransaction: output.unfinishedTransaction }
       : {}),
-    ...(stopUndelivered && output.censusIncomplete === true
+    ...(output.unfinishedDescendants !== undefined
+      ? { unfinishedDescendants: output.unfinishedDescendants }
+      : {}),
+    ...(output.censusIncomplete === true
       ? { censusIncomplete: true as const }
       : {}),
   };
