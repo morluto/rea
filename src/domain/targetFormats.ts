@@ -70,6 +70,7 @@ export const BINARY_TARGET_FORMAT_KINDS = {
   "esp-nvs": "artifact",
   deb: "artifact",
   "labview-rsrc": "artifact",
+  "hermes-bytecode": "artifact",
   "source-map": "artifact",
 } as const;
 
