@@ -126,6 +126,11 @@ export interface KunaSpecConfirmationContext {
     owner: KunaSpecCloseOwner,
     resource: string,
   ) => AnalysisCleanupLease;
+  /**
+   * Join the physical scan to the scope that retains its leases. The
+   * caller's wait may finish first; shutdown still has to join this promise.
+   */
+  readonly ownSpecScan?: (scan: Promise<unknown>) => void;
 }
 
 /**

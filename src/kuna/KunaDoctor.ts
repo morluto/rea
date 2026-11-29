@@ -36,6 +36,8 @@ export const KUNA_REGISTRATION_SETTINGS = [
   "REA_KUNA_PROJECT_TIMEOUT_MS",
   "REA_KUNA_TIMEOUT_MS",
   "REA_KUNA_JOBS",
+  "KUNA_SPECS",
+  "SLEIGHHOME",
 ] as const;
 
 // These affect readiness when they select a cache root. Setup leaves them

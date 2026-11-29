@@ -416,6 +416,10 @@ export class KunaSessionClient implements AnalysisClient {
         ),
       );
     } catch (cause: unknown) {
+      if (cause instanceof RegularFileCleanupFailure)
+        return err(kunaFileCleanupError(cause, operation));
+      if (cause instanceof AnalysisError && cause.cleanupIncomplete === true)
+        return err(cause);
       if (isAborted(options.signal)) {
         const cancellation = regularFileCancellation(cause);
         return err(
@@ -1822,6 +1826,7 @@ export class KunaSessionClient implements AnalysisClient {
               retain,
               context,
             );
+            context.ownSpecScan?.(done);
             const attempt = { done, controller };
             flight = attempt;
             const stop = () => controller.abort(signal.reason);
@@ -1889,9 +1894,15 @@ export class KunaSessionClient implements AnalysisClient {
     if (!records.ok) {
       if (!owns && attempt.controller.signal.aborted)
         return this.#confirmSpecIdentity(installation, context, share);
-      if (owns && !context.signal.aborted && attempt.controller.signal.aborted)
-        return err(this.#specTimeout(context));
-      return records;
+      if (!owns) return records;
+      const failure =
+        !context.signal.aborted && attempt.controller.signal.aborted
+          ? this.#specTimeout(context)
+          : records.error;
+      const settled = await attempt.done;
+      if (!settled.ok && settled.error.cleanupIncomplete === true)
+        return settled;
+      return err(failure);
     }
     share.remember(records);
     return this.#acceptSpecRecords(records.value, context);

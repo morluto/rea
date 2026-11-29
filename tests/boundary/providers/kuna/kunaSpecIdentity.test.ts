@@ -421,22 +421,102 @@ it("does not cancel the export when the standalone decompile scan is aborted", a
     expect(result.ok).toBe(false);
     if (result.ok) throw new Error("aborted decompile succeeded");
     expect(result.error._tag).toBe("AnalysisCancelledError");
-    await awaitAcknowledgement(
-      (async () => {
-        for (;;) {
-          const calls = await fakeKunaCalls(kuna);
-          if (calls.some(({ argv }) => argv[0] === "decompile-project")) return;
-          await new Promise((resolve) => setTimeout(resolve, 10));
-        }
-      })(),
-      new Promise(() => undefined),
-      "export after the decompile abort",
-    );
+    let watchingExport = true;
+    const exportStarted = (async () => {
+      while (watchingExport) {
+        const calls = await fakeKunaCalls(kuna);
+        if (calls.some(({ argv }) => argv[0] === "decompile-project")) return;
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      }
+    })();
+    try {
+      await awaitAcknowledgement(
+        exportStarted,
+        new Promise(() => undefined),
+        "export after the decompile abort",
+      );
+    } finally {
+      watchingExport = false;
+      await Promise.allSettled([exportStarted]);
+    }
   } finally {
     caller.abort();
     releaseScan();
     await Promise.allSettled([run]);
     hash.mockRestore();
+  }
+});
+
+it("reports a spec close that fails after its wait is cancelled", async () => {
+  const root = await createTestTempDirectory("rea-kuna-spec-cancel-close-");
+  const specs = join(root, "specs");
+  await mkdir(specs);
+  await writeFile(join(specs, "x.sla"), "version-a");
+  const { open } = await session(
+    "rea-kuna-spec-cancel-close-session-",
+    {},
+    { KUNA_SPECS: specs },
+  );
+  const client = open();
+  expect((await client.execute("health", {})).ok).toBe(true);
+  let releaseClose: () => void = () => undefined;
+  const closeUnblocked = new Promise<void>((resolve) => {
+    releaseClose = resolve;
+  });
+  let markReached: () => void = () => undefined;
+  const closeReached = new Promise<void>((resolve) => {
+    markReached = resolve;
+  });
+  let watching = false;
+  const originalHash = StableFileHash.hashStableFile;
+  const hash = vi
+    .spyOn(StableFileHash, "hashStableFile")
+    .mockImplementation(async (path, options) => {
+      if (String(path).endsWith(".sla")) watching = true;
+      return originalHash(path, options);
+    });
+  const originalClose = OwnedFileHandle.prototype.close;
+  const close = vi
+    .spyOn(OwnedFileHandle.prototype, "close")
+    .mockImplementation(async function (this: OwnedFileHandle) {
+      if (!watching) return originalClose.call(this);
+      watching = false;
+      markReached();
+      await closeUnblocked;
+      await originalClose.call(this);
+      throw new Error("spec file close failed");
+    });
+  const caller = new AbortController();
+  const run = client.execute(
+    "procedure_pseudo_code",
+    { procedure: "main", analysis: "independent_fresh" },
+    { signal: caller.signal },
+  );
+  try {
+    await awaitAcknowledgement(closeReached, run, "spec close");
+    caller.abort();
+    const closing = client.close();
+    let closeSettled = false;
+    void closing.then(
+      () => {
+        closeSettled = true;
+      },
+      () => {
+        closeSettled = true;
+      },
+    );
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(closeSettled).toBe(false);
+    releaseClose();
+    const closed = await closing;
+    expect(closed.ok).toBe(true);
+    await run;
+  } finally {
+    caller.abort();
+    releaseClose();
+    await Promise.allSettled([run]);
+    hash.mockRestore();
+    close.mockRestore();
   }
 });
 

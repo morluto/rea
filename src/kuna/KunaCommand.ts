@@ -95,6 +95,11 @@ interface KunaCommandRequest {
    * tracks an export; a client command is already inside its command scope.
    */
   readonly trackSpecScan?: <T>(work: () => Promise<T>) => Promise<T>;
+  /**
+   * Keep the physical spec read and its close on that scope after the wait
+   * returns. A later failed close then still has a live owner.
+   */
+  readonly ownSpecScan?: (scan: Promise<unknown>) => void;
   readonly launcher?: KunaProcessLauncher | undefined;
 }
 
@@ -336,6 +341,9 @@ export const runKunaCommand = async (
         budget,
         retainFailedClose: (owner, resource) =>
           request.retainFailedFileClose(owner, resource),
+        ...(request.ownSpecScan === undefined
+          ? {}
+          : { ownSpecScan: request.ownSpecScan }),
       });
     const confirmed = request.trackSpecScan
       ? await request.trackSpecScan(scan)

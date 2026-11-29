@@ -15,6 +15,7 @@ import { createTestTempDirectory } from "../../../fixtures/temporaryDirectory.js
 import { fakeKunaCalls, writeFakeKuna } from "./fakeKuna.js";
 import { createSystemDoctorHost } from "../../../../src/doctorRuntime.js";
 import { runDoctorOwned } from "../../../../src/application/Doctor.js";
+import { explicitSetupRegistrationEnvironment } from "../../../../src/application/SetupRegistrationEnvironment.js";
 import { KunaProvider } from "../../../../src/kuna/KunaProvider.js";
 import {
   AnalysisCancelledError,
@@ -92,6 +93,37 @@ it("publishes the caller's explicit settings once the installation validates", a
     ],
   });
   expect(Object.keys(inspection.registrationEnvironment)).toHaveLength(3);
+});
+
+it("publishes selected specification roots into the client registration", async () => {
+  const root = await createTestTempDirectory("rea-kuna-doctor-specs-");
+  const kuna = await writeFakeKuna(root, {
+    version: { stdout: "kuna 1.1000\n" },
+  });
+  const specs = join(root, "specs");
+  const sleigh = join(root, "sleigh");
+  await mkdir(specs);
+  await mkdir(sleigh);
+  const inspection = await inspectKunaProvider({
+    REA_KUNA_COMMAND: kuna,
+    KUNA_SPECS: specs,
+    SLEIGHHOME: sleigh,
+  });
+  expect(inspection.registrationEnvironment).toMatchObject({
+    REA_KUNA_COMMAND: kuna,
+    KUNA_SPECS: specs,
+    SLEIGHHOME: sleigh,
+  });
+  expect(
+    explicitSetupRegistrationEnvironment({
+      KUNA_SPECS: specs,
+      SLEIGHHOME: sleigh,
+      UNRELATED: "not published",
+    }),
+  ).toEqual({
+    KUNA_SPECS: specs,
+    SLEIGHHOME: sleigh,
+  });
 });
 
 it("flags an unverified release without failing the installation", async () => {

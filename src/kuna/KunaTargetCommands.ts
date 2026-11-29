@@ -240,6 +240,14 @@ export class KunaTargetCommands {
               failedHashClose = { owner, lease };
             return lease;
           },
+          ownSpecScan: (scan) => {
+            void this.#resources
+              .track(() => scan)
+              .then(
+                () => undefined,
+                () => undefined,
+              );
+          },
         });
         if (outcome.kind === "retained") {
           const process = new AnalysisCleanupLease(async () => {

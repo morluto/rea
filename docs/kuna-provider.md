@@ -43,7 +43,7 @@ reports two health checks beside it that do not decide availability: `version`
 runs `kuna --version` and fingerprints the executable, and `cache` inspects the
 cache root without creating it. Runtime does not run these probes when it
 reports availability; opening a target runs the version probe. `rea setup`
-lists Kuna as a ready provider only when every Kuna check passes.
+lists Kuna as a ready provider only when every Kuna check passes. Setup copies an explicit `KUNA_SPECS` or `SLEIGHHOME` into that client's registration with the other Kuna settings.
 
 Select it explicitly with `--provider kuna`, MCP's `open_binary.provider_id: "kuna"`, or `REA_ANALYSIS_PROVIDER=kuna`. With Kuna and another provider configured for the same target, `auto` reports `ambiguous` instead of choosing one.
 
