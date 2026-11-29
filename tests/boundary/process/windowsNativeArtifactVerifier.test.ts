@@ -228,6 +228,26 @@ for (const mode of ["preinstall source", "packed source-free"]) {
       expect((await run()).stderr).toContain("outside writable PE data");
       bytes.writeUInt32LE(0xc000_0040, delaySection + 36);
 
+      // Keep the package identity valid so the verifier reaches the table checks.
+      const originalName = bytes[descriptors + 106]!;
+      bytes[descriptors + 106] = 0;
+      await writeArtifact();
+      const emptyImportName = await run();
+      expect(emptyImportName.exitCode).not.toBe(0);
+      expect(emptyImportName.stderr).toContain(
+        "inconsistent with its name table",
+      );
+      bytes[descriptors + 106] = originalName;
+
+      bytes.writeUInt32LE(0x8000_0040, delaySection + 36);
+      await writeArtifact();
+      const unreadableIat = await run();
+      expect(unreadableIat.exitCode).not.toBe(0);
+      expect(unreadableIat.stderr).toContain(
+        "inconsistent with its name table",
+      );
+      bytes.writeUInt32LE(0xc000_0040, delaySection + 36);
+
       bytes.fill(0, directory, directory + 8);
       await writeArtifact();
       const missingDirectory = await run();
