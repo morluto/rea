@@ -3,7 +3,10 @@ import { win32 } from "node:path";
 import { snapshotEnvironment } from "./snapshotEnvironment.js";
 
 /** Why a batch launcher cannot be passed safely to cmd.exe. */
-export type WindowsBatchCommandFailure = "invalid_comspec" | "metacharacter";
+export type WindowsBatchCommandFailure =
+  | "invalid_comspec"
+  | "empty"
+  | "metacharacter";
 
 export class WindowsBatchCommandError extends Error {
   constructor(
@@ -30,16 +33,38 @@ export const isWindowsBatchFile = (command: string): boolean =>
   /\.(?:bat|cmd)$/iu.test(command);
 
 /**
- * Quote one token for cmd.exe. Tokens that cmd.exe could expand, split or
- * redirect are rejected instead of escaped.
+ * A `%name%` span, including the inner span of `%%name%%`. cmd.exe expands
+ * that span inside quotes. A trailing `%` has no span. `%%` restarts at the
+ * second percent so `%%PATH%%` is still a span.
+ */
+const percentExpansion = (value: string): boolean => {
+  for (let index = 0; index < value.length; index += 1) {
+    if (value[index] !== "%") continue;
+    const next = value.indexOf("%", index + 1);
+    if (next === -1) return false;
+    if (next > index + 1) return true;
+  }
+  return false;
+};
+
+/**
+ * Quote one token for `cmd.exe /s /c`. Quotes keep `& | < > ( ) ^` literal,
+ * and the launcher disables delayed expansion so `!` is literal. Every
+ * `%name%` span is refused, including when that name is unset, because the
+ * child environment can define it.
  */
 export const quoteWindowsBatchToken = (value: string): string => {
+  if (value.length === 0)
+    throw new WindowsBatchCommandError(
+      "empty",
+      "Windows batch arguments cannot be empty",
+    );
   if (
-    value.length === 0 ||
     value.includes("\0") ||
     value.includes("\r") ||
     value.includes("\n") ||
-    /["%^!&|<>]/u.test(value)
+    value.includes('"') ||
+    percentExpansion(value)
   )
     throw new WindowsBatchCommandError(
       "metacharacter",

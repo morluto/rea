@@ -1276,21 +1276,33 @@ describe("Ghidra Windows batch command construction", () => {
     });
   });
 
-  it.each([
-    "C:\\targets\\%TEMP%\\fixture.exe",
-    "C:\\targets\\fixture & calc.exe",
-    'C:\\targets\\fixture".exe',
-  ])("rejects a Windows command-interpreter path: %s", (targetPath) => {
-    expect(() =>
-      ghidraHeadlessCommand({
-        environment: {},
-        platform: "win32",
-        analyzeHeadlessPath: "C:\\Ghidra\\support\\analyzeHeadless.bat",
-        arguments: ["-import", targetPath],
-        comSpec: "C:\\Windows\\System32\\cmd.exe",
-      }),
-    ).toThrow(/metacharacters/u);
+  it("quotes an ampersand in a Windows import path", () => {
+    const command = ghidraHeadlessCommand({
+      environment: {},
+      platform: "win32",
+      analyzeHeadlessPath: "C:\\Ghidra\\support\\analyzeHeadless.bat",
+      arguments: ["-import", "C:\\targets\\fixture & calc.exe"],
+      comSpec: "C:\\Windows\\System32\\cmd.exe",
+    });
+    expect(command.arguments.at(-1)).toContain(
+      '"C:\\targets\\fixture & calc.exe"',
+    );
   });
+
+  it.each(["C:\\targets\\%TEMP%\\fixture.exe", 'C:\\targets\\fixture".exe'])(
+    "rejects a Windows command-interpreter path: %s",
+    (targetPath) => {
+      expect(() =>
+        ghidraHeadlessCommand({
+          environment: {},
+          platform: "win32",
+          analyzeHeadlessPath: "C:\\Ghidra\\support\\analyzeHeadless.bat",
+          arguments: ["-import", targetPath],
+          comSpec: "C:\\Windows\\System32\\cmd.exe",
+        }),
+      ).toThrow(/metacharacters/u);
+    },
+  );
 });
 
 describe("Ghidra Windows release configuration", () => {

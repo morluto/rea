@@ -1,0 +1,90 @@
+import { spawn } from "node:child_process";
+import { describe, expect, it } from "vitest";
+
+import {
+  quoteWindowsBatchToken,
+  windowsBatchCommand,
+  WindowsBatchCommandError,
+} from "./WindowsBatchCommand.js";
+
+const refusal = (value: string): WindowsBatchCommandError => {
+  try {
+    quoteWindowsBatchToken(value);
+  } catch (cause) {
+    if (cause instanceof WindowsBatchCommandError) return cause;
+    throw cause;
+  }
+  throw new Error(`expected ${JSON.stringify(value)} to be refused`);
+};
+
+describe("quoteWindowsBatchToken", () => {
+  it.each([
+    "C:\\Users\\R&D",
+    "caret^name",
+    "bang!name",
+    "pipe|name",
+    "lt<name",
+    "gt>name",
+    "paren(name)",
+    "100%",
+    "percent%only",
+    "%%",
+  ])("quotes %s", (value) => {
+    expect(quoteWindowsBatchToken(value)).toBe(`"${value}"`);
+  });
+
+  it.each(["%PATH%", "%%PATH%%", "a%b%c", "file%name%.txt"])(
+    "refuses a percent expansion %s",
+    (value) => {
+      expect(refusal(value)).toMatchObject({ reason: "metacharacter" });
+    },
+  );
+
+  it.each(['say "hi"', "line\n", "line\r", "nul\0"])(
+    "refuses a quote or control character %s",
+    (value) => {
+      expect(refusal(value).reason).toBe("metacharacter");
+    },
+  );
+
+  it("refuses an empty argument with its own reason", () => {
+    expect(refusal("")).toMatchObject({
+      reason: "empty",
+      message: "Windows batch arguments cannot be empty",
+    });
+  });
+});
+
+it.skipIf(process.platform !== "win32")(
+  "cmd.exe receives an ampersand path as one argument",
+  async () => {
+    const invocation = windowsBatchCommand({
+      environment: process.env,
+      batchPath: process.execPath,
+      arguments: [
+        "-e",
+        "process.stdout.write(process.argv[1])",
+        "C:\\Users\\R&D",
+      ],
+    });
+    const output = await new Promise<string>((resolve, reject) => {
+      const child = spawn(invocation.command, [...invocation.arguments], {
+        windowsVerbatimArguments: true,
+      });
+      let out = "";
+      let err = "";
+      child.stdout.on("data", (chunk: Buffer) => {
+        out += chunk.toString("utf8");
+      });
+      child.stderr.on("data", (chunk: Buffer) => {
+        err += chunk.toString("utf8");
+      });
+      child.on("error", reject);
+      child.on("close", (code) => {
+        if (code === 0) resolve(out);
+        else reject(new Error(`exit ${String(code)}: ${err}`));
+      });
+    });
+    expect(output).toBe("C:\\Users\\R&D");
+  },
+);
