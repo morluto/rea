@@ -969,11 +969,11 @@ const readNativeClientRegistrationConfiguration = async (
   >();
   const userOverrides = new Set(client.openCodeUserOverridePaths);
   const layers = paths.value.filter(
-    // Mastra Code also reuses a user file at its project precedence when
-    // the current directory is home or a project path resolves to that file.
+    // Mastra and MiMo replay a user file when a project path resolves to it.
     ({ userPath }) =>
       userPath === undefined ||
       client.format === "mastracode" ||
+      client.format === "mimo_code" ||
       userOverrides.has(userPath),
   );
   const userAliasPaths = new Map(

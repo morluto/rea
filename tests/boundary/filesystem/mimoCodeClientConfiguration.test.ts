@@ -296,6 +296,36 @@ describe("MiMo Code project configuration", () => {
     }
   });
 
+  it.skipIf(platform === "win32")(
+    "replays a project symlink to the user file at its native precedence",
+    async () => {
+      const { home, target } = await installedHome("rea-mimo-user-alias-");
+      await writeFile(
+        target,
+        JSON.stringify({ mcp: { rea: { ...registration, enabled: false } } }),
+      );
+      const project = await createTestTempDirectory("rea-mimo-project-alias-");
+      await writeFile(
+        join(project, "mimocode.jsonc"),
+        JSON.stringify({ mcp: { rea: { enabled: true } } }),
+      );
+      await mkdir(join(project, ".mimocode"));
+      await symlink(target, join(project, ".mimocode", "mimocode.jsonc"));
+
+      const cwd = vi.spyOn(process, "cwd").mockReturnValue(project);
+      try {
+        expect(await doctor(home)).toMatchObject({
+          config_path: target,
+          scope: "user",
+          state: "stale",
+          remediation: expect.stringContaining("Run rea setup"),
+        });
+      } finally {
+        cwd.mockRestore();
+      }
+    },
+  );
+
   it("sends the repair to the user file when a project only adds the disabled key MiMo Code strips", async () => {
     const { home, target } = await installedHome("rea-mimo-project-disabled-");
     await writeFile(
