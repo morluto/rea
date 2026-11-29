@@ -802,6 +802,52 @@ cliTest(
 );
 
 cliTest(
+  "project uninstall ignores a load-invalid Copilot user row as fallback",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory(
+      "rea-copilot-invalid-user-uninstall-",
+    );
+    const home = join(root, "home");
+    const project = join(root, "repository");
+    await mkdir(join(project, ".git"), { recursive: true });
+    const userOriginal = await put(join(home, ".copilot", "mcp-config.json"), {
+      mcpServers: {
+        rea: {
+          type: "local",
+          command: "foreign",
+          args: ["mcp"],
+          tools: "*",
+        },
+      },
+    });
+    const ownedPath = join(project, ".github", "mcp.json");
+    await put(ownedPath, {
+      mcpServers: {
+        rea: {
+          type: "local",
+          command: "npx",
+          args: ["-y", "rea-agents", "mcp"],
+          tools: ["*"],
+        },
+      },
+    });
+    const result = await cli.run({
+      arguments: ["uninstall", "--project", project, "--json"],
+      environment: await registrationEnvironment(home),
+      cwd: root,
+    });
+    expect(result.exitCode, result.stdout).toBe(0);
+    expect(result.json).toMatchObject({ status: "complete" });
+    expect(
+      JSON.parse(await readFile(ownedPath, "utf8")).mcpServers.rea,
+    ).toBeUndefined();
+    expect(
+      await readFile(join(home, ".copilot", "mcp-config.json"), "utf8"),
+    ).toBe(userOriginal);
+  },
+);
+
+cliTest(
   "project uninstall removes a load-invalid owned Copilot row over a foreign fallback",
   async ({ cli }) => {
     const root = await createTestTempDirectory(

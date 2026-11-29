@@ -839,7 +839,6 @@ export const readEffectiveClientRegistrationConfiguration = async (
     string,
     ProjectConfigurationSource | undefined
   >();
-  const copilotAliasOccurrences = new Set<ClientConfigurationSource>();
   for (const { path, userPath } of layers) {
     if (userPath !== undefined) {
       // Preserve this occurrence in native order while retaining the user
@@ -857,24 +856,31 @@ export const readEffectiveClientRegistrationConfiguration = async (
         client.projectFormat ?? client.format,
         resources,
       );
-      const occurrence: ClientConfigurationSource =
-        parsed.ok && parsed.value !== undefined
-          ? {
-              ...parsed.value,
-              ...(project.mode === "ownership"
-                ? {}
-                : {
-                    servers: Object.fromEntries(
-                      Object.entries(parsed.value.servers).filter(([, entry]) =>
-                        copilotProjectServerLoads(entry, client),
-                      ),
-                    ),
-                  }),
-              sourcePath: userPath,
-              scope: "user",
-            }
-          : source;
-      copilotAliasOccurrences.add(occurrence);
+      if (!parsed.ok) {
+        // Keep cleanup ownership with the failed read; a malformed alias
+        // document simply does not replay at this occurrence.
+        if (
+          parsed.error.kind === "malformed" &&
+          parsed.error.cleanupFailure === undefined
+        )
+          continue;
+        return err({ ...parsed.error, scope: "project" });
+      }
+      if (parsed.value === undefined) continue;
+      const occurrence: ClientConfigurationSource = {
+        ...parsed.value,
+        ...(project.mode === "ownership"
+          ? {}
+          : {
+              servers: Object.fromEntries(
+                Object.entries(parsed.value.servers).filter(([, entry]) =>
+                  copilotProjectServerLoads(entry, client),
+                ),
+              ),
+            }),
+        sourcePath: userPath,
+        scope: "user",
+      };
       sources.push(occurrence);
       continue;
     }
@@ -950,18 +956,16 @@ export const readEffectiveClientRegistrationConfiguration = async (
   const loadValidCopilotSources = (
     layers: readonly ClientConfigurationSource[],
   ): readonly ClientConfigurationSource[] =>
-    layers.map((source) =>
-      source.scope === "project" || copilotAliasOccurrences.has(source)
-        ? {
-            ...source,
-            servers: Object.fromEntries(
-              Object.entries(source.servers).filter(([, entry]) =>
-                copilotProjectServerLoads(entry, client),
-              ),
-            ),
-          }
-        : source,
-    );
+    // Copilot skips load-invalid rows at every position, user files
+    // included; raw snapshots stay untouched for ownership.
+    layers.map((source) => ({
+      ...source,
+      servers: Object.fromEntries(
+        Object.entries(source.servers).filter(([, entry]) =>
+          copilotProjectServerLoads(entry, client),
+        ),
+      ),
+    }));
   const effectiveProposed =
     client.format === "copilot_cli" && project.mode === "ownership"
       ? projectRegistration(
