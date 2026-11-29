@@ -700,3 +700,60 @@ for (const copilotInstalled of [false, true]) {
     },
   );
 }
+
+cliTest(
+  "project uninstall uses repository-root Copilot evidence for a selected child",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory(
+      "rea-copilot-child-project-uninstall-",
+    );
+    const home = join(root, "home");
+    const repository = join(root, "repository");
+    const child = join(repository, "packages", "child");
+    await mkdir(join(repository, ".git"), { recursive: true });
+    await mkdir(child, { recursive: true });
+    const peer = { type: "local", command: "unrelated", args: ["mcp"] };
+    const rootPath = join(repository, ".github", "mcp.json");
+    const rootOriginal = await put(rootPath, {
+      mcpServers: { peer },
+    });
+    const childPath = join(child, ".mcp.json");
+    const childOriginal = await put(childPath, {
+      mcpServers: {
+        rea: {
+          type: "local",
+          command: "npx",
+          args: ["-y", "rea-agents", "mcp"],
+          tools: ["*"],
+        },
+        peer,
+      },
+    });
+    const result = await cli.run({
+      arguments: ["uninstall", "--project", child, "--json"],
+      environment: await registrationEnvironment(home),
+      cwd: root,
+    });
+    expect(result.exitCode, result.stdout).toBe(0);
+    expect(result.json).toMatchObject({
+      status: "complete",
+      items: expect.arrayContaining([
+        expect.objectContaining({
+          name: "copilot_cli",
+          status: "removed",
+          configuration_path: childPath,
+        }),
+      ]),
+    });
+    expect(JSON.parse(await readFile(childPath, "utf8"))).toEqual({
+      mcpServers: { peer },
+    });
+    expect(await readFile(`${childPath}.rea.backup`, "utf8")).toBe(
+      childOriginal,
+    );
+    expect(await readFile(rootPath, "utf8")).toBe(rootOriginal);
+    await expect(readFile(`${rootPath}.rea.backup`)).rejects.toMatchObject({
+      code: "ENOENT",
+    });
+  },
+);

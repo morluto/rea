@@ -1,10 +1,15 @@
-import { clientProjectConfigurationEvidencePaths } from "./SupportedClientLocations.js";
+import {
+  clientProjectConfigurationEvidencePaths,
+  clientProjectConfigurationPaths,
+  isSharedClientProjectConfigurationPath,
+} from "./SupportedClientLocations.js";
 import { RegularFileCleanupFailure } from "../filesystem/OwnedRegularFile.js";
 import { readClientPolicyBlock } from "./GeminiClientSettings.js";
 import {
   contributingRegistrationSource,
   hasProjectRegistrationContribution,
   inlineRegistrationOrigins,
+  readConfigurationFile,
   readEffectiveClientRegistrationConfiguration,
   type ClientRegistrationScope,
   type EffectiveClientRegistrationConfiguration,
@@ -210,6 +215,7 @@ export const readClientRegistrationInspections = async (
       ownership: options.evidence === "ownership",
       projectDirectory,
       platform: options.platform,
+      resources: options.resources,
     });
     if (!presence.ok) {
       record({
@@ -893,6 +899,7 @@ const clientEvidencePresent = async (
     readonly ownership: boolean;
     readonly projectDirectory: string | undefined;
     readonly platform: NodeJS.Platform;
+    readonly resources: ArtifactResourceScope | undefined;
   },
 ): Promise<
   Result<boolean, { readonly path: string; readonly detail: string }>
@@ -932,6 +939,38 @@ const clientEvidencePresent = async (
           path,
           detail: `Client configuration evidence at ${path} could not be inspected: ${errorMessage(cause)}. Check file permissions and rerun rea doctor.`,
         };
+    }
+  }
+  // A shared candidate in this client's bare project dialect is parsed
+  // evidence of applicability; a generic wrapped file remains another
+  // client's. Unreadable or malformed shared candidates establish nothing.
+  const sharedPaths =
+    evidence.projectDirectory === undefined
+      ? []
+      : clientProjectConfigurationPaths(
+          client,
+          evidence.projectDirectory,
+          evidence.platform,
+        ).filter((path) =>
+          isSharedClientProjectConfigurationPath(
+            client,
+            path,
+            evidence.platform,
+          ),
+        );
+  for (const path of new Set(sharedPaths)) {
+    const parsed = await readConfigurationFile(
+      path,
+      client.projectFormat ?? client.format,
+      evidence.resources,
+    );
+    if (parsed.ok) {
+      if (parsed.value?.serversPath.length === 0) return ok(true);
+      continue;
+    }
+    if (parsed.error.cleanupFailure !== undefined) {
+      if (evidence.resources === undefined) throw parsed.error.cleanupFailure;
+      return err({ path, detail: parsed.error.detail });
     }
   }
   return unavailable === undefined ? ok(false) : err(unavailable);

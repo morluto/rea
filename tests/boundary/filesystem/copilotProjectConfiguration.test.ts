@@ -229,6 +229,27 @@ it("reports the project registration in client status", async () => {
   }
 });
 
+it("treats a bare project .mcp.json alone as Copilot evidence", async () => {
+  const { home, projectDirectory } = await fixture();
+  const project = join(projectDirectory, ".mcp.json");
+  await writeConfiguration(project, { rea: server("/project/node") });
+
+  const cwd = vi.spyOn(process, "cwd").mockReturnValue(projectDirectory);
+  try {
+    const statuses = await readClientRegistrationStatuses(home, undefined, {
+      platform: process.platform,
+      environment: {},
+    });
+    const copilot = statuses.find(({ client: name }) => name === "copilot_cli");
+    expect(copilot).toMatchObject({
+      scope: "project",
+      config_path: project,
+    });
+  } finally {
+    cwd.mockRestore();
+  }
+});
+
 it("does not treat a shared project .mcp.json alone as Copilot evidence", async () => {
   const { home, projectDirectory } = await fixture();
   await writeConfiguration(join(projectDirectory, ".mcp.json"), {

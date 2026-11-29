@@ -1155,9 +1155,14 @@ const resolveProjectUninstallClients = async (
       userClient.name !== "copilot_cli"
     )
       continue;
+    const nativePaths = clientProjectConfigurationPaths(
+      userClient,
+      directory,
+      platform,
+    );
     const localPaths = new Set(
-      clientProjectConfigurationPaths(userClient, directory, platform).filter(
-        (path) => withinLexicalDirectory(path, directory, platform),
+      nativePaths.filter((path) =>
+        withinLexicalDirectory(path, directory, platform),
       ),
     );
     // An unresolved candidate must reach the configuration owner; only a
@@ -1175,22 +1180,27 @@ const resolveProjectUninstallClients = async (
     );
     if (!exists.includes(true)) continue;
     // A shared project file does not establish applicability: another client
-    // may own it. Product-specific evidence (the client's own paths, or a
-    // project path only this client loads) makes its shared sources this
-    // client's to remove; a shared source in this client's own project
-    // dialect is admitted below on its parsed facts.
-    const presentPaths = new Set(
-      localPathList.filter((_, index) => exists[index] === true),
-    );
+    // may own it. Product-specific evidence anywhere in the native load
+    // order (the client's own paths, or a project path only this client
+    // loads, including ancestors of the selected directory) makes its
+    // shared local sources this client's to remove; writes stay local. A
+    // shared source in this client's own project dialect is admitted below
+    // on its parsed facts.
     const applicable =
       userClient.format !== "copilot_cli" ||
-      [...presentPaths].some(
-        (path) =>
-          !isSharedClientProjectConfigurationPath(userClient, path, platform),
-      ) ||
       (
         await Promise.all(
-          clientEvidencePaths(userClient).map(async (path) => {
+          [
+            ...nativePaths.filter(
+              (path) =>
+                !isSharedClientProjectConfigurationPath(
+                  userClient,
+                  path,
+                  platform,
+                ),
+            ),
+            ...clientEvidencePaths(userClient),
+          ].map(async (path) => {
             try {
               await lstat(path);
               return true;
@@ -1237,6 +1247,13 @@ const resolveProjectUninstallClients = async (
         `The selected project configuration at ${path} aliases user configuration. No change was made.`,
       );
     }
+    // A bare source anywhere in the native order is this client's dialect
+    // evidence, even when the selected local source is wrapped.
+    const sourceApplicable =
+      applicable ||
+      (configuration.projectSources ?? []).some(
+        ({ serversPath }) => serversPath.length === 0,
+      );
     const plan: ProjectUninstallPlan = {
       directory,
       userClient,
@@ -1249,7 +1266,7 @@ const resolveProjectUninstallClients = async (
       // in its own bare project dialect (an empty server-table path), which
       // the clients sharing the file do not write.
       if (
-        !applicable &&
+        !sourceApplicable &&
         isSharedClientProjectConfigurationPath(userClient, path, platform) &&
         source.serversPath.length !== 0
       )
