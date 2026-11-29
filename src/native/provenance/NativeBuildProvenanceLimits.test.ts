@@ -10,6 +10,7 @@ import {
   armAttributesSection,
   elfProvenanceFixture,
   machoCommandsFixture,
+  peProvenanceFixture,
 } from "./NativeBuildProvenance.fixture.js";
 import { readNativeBuildProvenance } from "./NativeBuildProvenanceReaders.js";
 
@@ -57,7 +58,7 @@ describe("build provenance finding budget", () => {
     expect(report.omitted_findings).toBe(0);
   });
 
-  it("counts findings past the budget, repeats included, without listing them", () => {
+  it("counts findings past the collection bound, repeats included", () => {
     const distinct = Array.from(
       { length: MAX_NATIVE_BUILD_PROVENANCE_FINDINGS + 3 },
       (_, index) => `ident ${String(index)}`,
@@ -68,7 +69,10 @@ describe("build provenance finding budget", () => {
         { name: ".comment", type: 1, data: strings([...distinct, late]) },
       ]),
     );
-    expect(report.findings).toHaveLength(MAX_NATIVE_BUILD_PROVENANCE_FINDINGS);
+    expect(report.coverage).toMatchObject({
+      status: "partial",
+      total_findings: MAX_NATIVE_BUILD_PROVENANCE_FINDINGS,
+    });
     expect(report.omitted_findings).toBe(4);
   });
 
@@ -202,12 +206,67 @@ it("applies max_structure_bytes to the container directory", () => {
   ]);
   let failure: unknown;
   try {
-    readNativeBuildProvenance(bytes, artifact(bytes), undefined, 64);
+    readNativeBuildProvenance(bytes, artifact(bytes), { structureBytes: 64 });
   } catch (cause) {
     failure = cause;
   }
   expect(isNativeStructureFailure(failure)).toBe(true);
   expect(
-    readNativeBuildProvenance(bytes, artifact(bytes), undefined, 4096).findings,
+    readNativeBuildProvenance(bytes, artifact(bytes), { structureBytes: 4096 })
+      .findings,
   ).toHaveLength(1);
+});
+
+describe("build provenance paging", () => {
+  it("keeps findings past the first page retrievable", () => {
+    const comments = Array.from(
+      { length: 600 },
+      (_, index) => `ident ${String(index)}`,
+    );
+    const bytes = elfProvenanceFixture([
+      {
+        name: ".comment",
+        type: 1,
+        data: strings(comments),
+      },
+      {
+        name: ".ARM.attributes",
+        type: SHT_ARM_ATTRIBUTES,
+        data: armAttributesSection([{ tag: 5, text: "Cortex-A9" }]),
+      },
+    ]);
+    const first = read(bytes);
+    expect(first.coverage).toEqual({
+      status: "complete",
+      total_findings: 601,
+      returned_findings: 512,
+      offset: 0,
+      limit: 512,
+    });
+    const rest = nativeBuildProvenanceSchema.parse(
+      readNativeBuildProvenance(bytes, artifact(bytes), {
+        offset: 512,
+        limit: 512,
+      }),
+    );
+    expect(rest.coverage.returned_findings).toBe(89);
+    expect(rest.findings.at(-1)).toMatchObject({
+      name: "Tag_CPU_name",
+      value: "Cortex-A9",
+    });
+  });
+});
+
+it("skips Rich text in the DOS stub and reads the real Rich header", () => {
+  const bytes = peProvenanceFixture({
+    rich: [{ product: 0x0104, build: 33145, count: 3 }],
+  });
+  bytes.write("Rich", 0x48, "latin1");
+  const report = read(bytes);
+  expect(source(report, "pe_rich_header")?.status).toBe("read");
+  expect(
+    report.findings
+      .filter((row) => row.kind === "toolchain_record")
+      .map((row) => row.value),
+  ).toEqual(["product_id=0x0104 build=33145 count=3"]);
 });

@@ -30,8 +30,8 @@ const identity = (text: string): string =>
 
 /**
  * Counts identical findings instead of repeating them and keeps the first
- * location. Retained state is bounded by the report budget: only listed rows
- * are indexed, and findings past the budget are counted, not remembered.
+ * location. Retained state is bounded by the collection bound: only kept rows
+ * are indexed, and findings past the bound are counted, not remembered.
  */
 export class ProvenanceFindingSink {
   readonly rows: ProvenanceFinding[] = [];

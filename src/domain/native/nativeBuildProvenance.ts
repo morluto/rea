@@ -4,6 +4,7 @@ import {
   BINARY_ARCHITECTURES,
   RAW_ONLY_ARCHITECTURES,
 } from "../binaryTargetTypes.js";
+import { knownCoverageStatusSchema } from "../coverage.js";
 import { digestSchema } from "../digests.js";
 import { absoluteLocalPathStringSchema } from "../localPath.js";
 import { maxStructureBytesSchema } from "./nativeStructureBudget.js";
@@ -29,8 +30,15 @@ export const nativeBuildProvenanceFileLimit = (effectiveValue: number) =>
     NATIVE_BUILD_PROVENANCE_FILE_BYTES,
     effectiveValue,
   );
-/** Distinct findings listed. Further findings, repeats included, are counted, not listed. */
-export const MAX_NATIVE_BUILD_PROVENANCE_FINDINGS = 512;
+/**
+ * Distinct findings collected from one image. Findings past it, repeats
+ * included, are counted in `omitted_findings` and make coverage partial.
+ */
+export const MAX_NATIVE_BUILD_PROVENANCE_FINDINGS = 16384;
+/** Default number of findings returned in one page. */
+const DEFAULT_NATIVE_BUILD_PROVENANCE_PAGE = 512;
+/** Upper bound on one returned page. */
+export const MAX_NATIVE_BUILD_PROVENANCE_PAGE = 4096;
 /** Characters of observed text kept for one finding. */
 export const MAX_NATIVE_BUILD_PROVENANCE_VALUE_CHARS = 256;
 
@@ -43,6 +51,20 @@ export const inspectNativeBuildProvenanceInputSchema = z.strictObject({
     NATIVE_BUILD_PROVENANCE_FILE_BYTES,
   ).describe("Maximum stable artifact bytes to read (default 64 MiB)"),
   max_structure_bytes: maxStructureBytesSchema,
+  offset: z
+    .number()
+    .int()
+    .min(0)
+    .max(MAX_NATIVE_BUILD_PROVENANCE_FINDINGS)
+    .default(0)
+    .describe("Zero-based index of the first returned finding"),
+  limit: z
+    .number()
+    .int()
+    .min(1)
+    .max(MAX_NATIVE_BUILD_PROVENANCE_PAGE)
+    .default(DEFAULT_NATIVE_BUILD_PROVENANCE_PAGE)
+    .describe("Maximum findings to return (default 512, max 4096)"),
 });
 export type InspectNativeBuildProvenanceInput = z.infer<
   typeof inspectNativeBuildProvenanceInputSchema
@@ -149,6 +171,24 @@ const artifactSchema = z.strictObject({
     .max(MAX_INSPECT_NATIVE_BUILD_PROVENANCE_FILE_BYTES),
 });
 
+const coverageSchema = z.strictObject({
+  /** `partial` when findings past the collection bound were counted, not kept. */
+  status: knownCoverageStatusSchema,
+  /** Distinct findings collected; pages index into this list. */
+  total_findings: z
+    .number()
+    .int()
+    .min(0)
+    .max(MAX_NATIVE_BUILD_PROVENANCE_FINDINGS),
+  returned_findings: z
+    .number()
+    .int()
+    .min(0)
+    .max(MAX_NATIVE_BUILD_PROVENANCE_PAGE),
+  offset: z.number().int().min(0).max(MAX_NATIVE_BUILD_PROVENANCE_FINDINGS),
+  limit: z.number().int().min(1).max(MAX_NATIVE_BUILD_PROVENANCE_PAGE),
+});
+
 /** One file, its examined sources, and the toolchain facts they carry. */
 export const nativeBuildProvenanceSchema = z.strictObject({
   artifact: artifactSchema,
@@ -161,8 +201,10 @@ export const nativeBuildProvenanceSchema = z.strictObject({
   sources: z
     .array(sourceStatusSchema)
     .length(NATIVE_BUILD_PROVENANCE_SOURCES.length),
-  findings: z.array(findingSchema).max(MAX_NATIVE_BUILD_PROVENANCE_FINDINGS),
-  /** Findings beyond the report budget, repeats included, counted but not listed. */
+  /** The requested page of distinct findings, in source order. */
+  findings: z.array(findingSchema).max(MAX_NATIVE_BUILD_PROVENANCE_PAGE),
+  coverage: coverageSchema,
+  /** Findings past the collection bound, repeats included, counted but not kept. */
   omitted_findings: z.number().int().min(0),
   limitations: z.array(z.string().min(1)),
 });

@@ -20,6 +20,7 @@ import {
 import { VERSION_STRING_CATALOG } from "./VersionStringCatalog.js";
 
 const OPERATION = "inspect_native_build_provenance";
+const DEFAULT_PAGE = 512;
 
 const inside = (offset: number, ranges: readonly FileRange[]): boolean =>
   ranges.some(([start, end]) => offset >= start && offset < end);
@@ -69,13 +70,26 @@ const knownArchitecture = (
     : family;
 };
 
+export interface NativeBuildProvenanceReadOptions {
+  readonly signal?: AbortSignal | undefined;
+  /** `max_structure_bytes` for the ELF directory and Mach-O load commands. */
+  readonly structureBytes?: number | undefined;
+  /** Zero-based index of the first returned finding (default 0). */
+  readonly offset?: number | undefined;
+  /** Findings returned in this page (default 512). */
+  readonly limit?: number | undefined;
+}
+
 /** Read every provenance source of one ELF, PE, or thin Mach-O image. */
 export const readNativeBuildProvenance = (
   bytes: Buffer,
   artifact: NativeBuildProvenance["artifact"],
-  signal?: AbortSignal,
-  /** `max_structure_bytes` for the ELF directory and Mach-O load commands. */
-  structureBytes?: number,
+  {
+    signal,
+    structureBytes,
+    offset = 0,
+    limit = DEFAULT_PAGE,
+  }: NativeBuildProvenanceReadOptions = {},
 ): NativeBuildProvenance => {
   assertArtifactReadActive(signal);
   // The shared container parser owns format identity: malformed headers fail
@@ -97,6 +111,7 @@ export const readNativeBuildProvenance = (
   if (container.format === "macho") set(readMachoBuildVersion(bytes, sink));
   assertArtifactReadActive(signal);
   set(readVersionStrings(bytes, covered, sink, signal));
+  const page = sink.rows.slice(offset, offset + limit);
   return {
     artifact,
     format: container.format === "macho" ? "mach-o" : container.format,
@@ -105,7 +120,14 @@ export const readNativeBuildProvenance = (
       (source) =>
         statuses.get(source) ?? provenanceStatus(source, "not_applicable"),
     ),
-    findings: sink.rows,
+    findings: page,
+    coverage: {
+      status: sink.omitted === 0 ? "complete" : "partial",
+      total_findings: sink.rows.length,
+      returned_findings: page.length,
+      offset,
+      limit,
+    },
     omitted_findings: sink.omitted,
     limitations: [...NATIVE_BUILD_PROVENANCE_LIMITATIONS],
   };

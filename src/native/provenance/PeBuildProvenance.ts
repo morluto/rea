@@ -37,11 +37,11 @@ const readLinkerVersion = (
   return provenanceStatus("pe_linker_version", "read");
 };
 
-const findRichMarker = (reader: BinaryReader, end: number): number => {
+/** Every aligned "Rich" marker between the DOS header and `end`, in file order. */
+function* richMarkers(reader: BinaryReader, end: number): Generator<number> {
   for (let at = 0x40; at + 8 <= end; at += 4)
-    if (reader.u32(at) === RICH) return at;
-  return -1;
-};
+    if (reader.u32(at) === RICH) yield at;
+}
 
 const findDansMarker = (
   reader: BinaryReader,
@@ -59,23 +59,32 @@ const readRichHeader = (
   sink: ProvenanceFindingSink,
 ): ProvenanceStatus => {
   const reader = new BinaryReader(bytes, true, "pe");
-  const rich = findRichMarker(reader, Math.min(reader.u32(0x3c), bytes.length));
-  if (rich === -1) return provenanceStatus("pe_rich_header", "absent");
-  const key = reader.u32(rich + 4);
-  const dans = findDansMarker(reader, rich, key);
-  if (dans === -1)
+  // A custom DOS stub may contain the text "Rich" before the real header, so
+  // the header is the first marker with a matching DanS start and whole
+  // 8-byte records, not simply the first marker.
+  let candidates = 0;
+  let header: { rich: number; key: number; first: number } | undefined;
+  for (const rich of richMarkers(
+    reader,
+    Math.min(reader.u32(0x3c), bytes.length),
+  )) {
+    candidates += 1;
+    const key = reader.u32(rich + 4);
+    const dans = findDansMarker(reader, rich, key);
+    const first = dans + 16;
+    if (dans !== -1 && first <= rich && (rich - first) % 8 === 0) {
+      header = { rich, key, first };
+      break;
+    }
+  }
+  if (candidates === 0) return provenanceStatus("pe_rich_header", "absent");
+  if (header === undefined)
     return provenanceStatus(
       "pe_rich_header",
       "malformed",
-      "A Rich marker is present but no matching DanS start was found.",
+      "A Rich marker is present, but none has a matching DanS start and whole 8-byte records.",
     );
-  const first = dans + 16;
-  if (first > rich || (rich - first) % 8 !== 0)
-    return provenanceStatus(
-      "pe_rich_header",
-      "malformed",
-      "Rich header entries are not whole 8-byte records.",
-    );
+  const { rich, key, first } = header;
   for (let at = first; at < rich; at += 8) {
     const compid = (reader.u32(at) ^ key) >>> 0;
     const count = (reader.u32(at + 4) ^ key) >>> 0;

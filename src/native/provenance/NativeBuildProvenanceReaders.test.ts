@@ -206,7 +206,7 @@ describe("ELF build provenance failures and limits", () => {
     ]);
   });
 
-  it("counts distinct findings past the report budget instead of listing them", () => {
+  it("collects distinct findings up to the collection bound and counts the rest", () => {
     const strings = Array.from(
       { length: MAX_NATIVE_BUILD_PROVENANCE_FINDINGS + 7 },
       (_, index) => `libcurl/7.${String(index)}.0`,
@@ -220,7 +220,14 @@ describe("ELF build provenance failures and limits", () => {
         },
       ]),
     );
-    expect(report.findings).toHaveLength(MAX_NATIVE_BUILD_PROVENANCE_FINDINGS);
+    expect(report.findings).toHaveLength(512);
+    expect(report.coverage).toEqual({
+      status: "partial",
+      total_findings: MAX_NATIVE_BUILD_PROVENANCE_FINDINGS,
+      returned_findings: 512,
+      offset: 0,
+      limit: 512,
+    });
     expect(report.omitted_findings).toBe(7);
     expect(report.findings[0]?.occurrences).toBe(2);
   });

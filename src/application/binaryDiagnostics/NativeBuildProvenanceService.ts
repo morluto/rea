@@ -89,6 +89,7 @@ const validReport = (
   input: InspectNativeBuildProvenanceInput,
 ): boolean =>
   report.artifact.bytes <= input.max_file_bytes &&
+  validPage(report, input) &&
   report.limitations.length === NATIVE_BUILD_PROVENANCE_LIMITATIONS.length &&
   report.limitations.every(
     (entry, index) => entry === NATIVE_BUILD_PROVENANCE_LIMITATIONS[index],
@@ -101,3 +102,19 @@ const validReport = (
       finding.location === null ||
       finding.location.offset + finding.location.bytes <= report.artifact.bytes,
   );
+
+/** The page is the one requested, and it lies inside the collected findings. */
+const validPage = (
+  { findings, coverage, omitted_findings }: NativeBuildProvenance,
+  input: InspectNativeBuildProvenanceInput,
+): boolean =>
+  coverage.offset === input.offset &&
+  coverage.limit === input.limit &&
+  coverage.returned_findings === findings.length &&
+  findings.length <= input.limit &&
+  findings.length ===
+    Math.max(
+      0,
+      Math.min(input.limit, coverage.total_findings - input.offset),
+    ) &&
+  (coverage.status === "complete") === (omitted_findings === 0);

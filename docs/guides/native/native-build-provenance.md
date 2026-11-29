@@ -47,6 +47,11 @@ Each finding has `kind` (`compiler`, `linker`, `target_attribute`,
 the first file `location`, and how many times the same value `occurrences`
 in that source. Identical values are counted, not repeated.
 
+Findings are returned in source order, one page at a time: `offset` (default 0) and `limit` (default 512, at most 4096) select the page, and `coverage`
+reports `total_findings`, `returned_findings`, the page bounds, and `status`.
+Request the next page with `offset` set to the previous `offset` plus
+`returned_findings` until it reaches `total_findings`.
+
 `confidence` is `observed` when the row reports a field or string that is
 present. Library rows are `derived`: embedded text suggests the library is
 linked, but the text may be copied as data, patched, or belong to an unused
@@ -62,9 +67,9 @@ releases, and the Rich header checksum is not validated.
 
 The default read budget is 64 MiB (`max_file_bytes`, ceiling 512 MiB), and
 `max_structure_bytes` bounds the ELF section directory and Mach-O load
-commands (default 16 MiB). At most 512 distinct findings are listed; once the
-list is full, further findings, repeats included, are counted in
-`omitted_findings`. Values and versions longer than 256 characters are cut,
+commands (default 16 MiB). At most 16,384 distinct findings are collected from
+one image; findings past that bound, repeats included, are counted in
+`omitted_findings` and `coverage.status` is `partial`. Values and versions longer than 256 characters are cut,
 ending in "…"; findings are still told apart by their full text. A changed
 file is refused. A malformed container header returns no partial report; a
 malformed attribute section or load command marks only that source `malformed`

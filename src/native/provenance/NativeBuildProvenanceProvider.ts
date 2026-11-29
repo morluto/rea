@@ -60,8 +60,12 @@ export class NativeBuildProvenanceProvider implements NativeBuildProvenancePort 
             sha256: snapshot.sha256,
             bytes: snapshot.bytes.length,
           },
-          options?.signal,
-          input.max_structure_bytes,
+          {
+            signal: options?.signal,
+            structureBytes: input.max_structure_bytes,
+            offset: input.offset,
+            limit: input.limit,
+          },
         );
         assertArtifactReadActive(options?.signal);
         return ok(report);
