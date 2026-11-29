@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { Dir } from "node:fs";
 import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
@@ -985,6 +986,113 @@ it("keeps a launch's spec-directory close failure on the command scope", async (
   // The command scope retries the retained handle when the client closes.
   expect((await client.close()).ok).toBe(true);
   expect(failure?.cleanupIncomplete).toBe(false);
+});
+
+/** Fail the next directory close after really closing it, so a retry succeeds. */
+const failNextDirectoryClose = () => {
+  const close = vi
+    .spyOn(OwnedDirectoryHandle.prototype, "close")
+    .mockImplementationOnce(async function (this: OwnedDirectoryHandle) {
+      close.mockRestore();
+      await this.close();
+      throw new Error("spec directory close failed");
+    });
+  return close;
+};
+
+it("keeps a cancelled directory listing's cancellation beside its failed close", async () => {
+  const root = await createTestTempDirectory("rea-kuna-spec-dir-cancel-");
+  const specs = join(root, "specs");
+  await mkdir(specs);
+  await writeFile(join(specs, "x.sla"), "spec");
+  const caller = new AbortController();
+  const originalRead = Dir.prototype.read as (this: Dir) => Promise<unknown>;
+  // The caller cancels while the listing is open; the loop observes it next.
+  const read = vi.spyOn(Dir.prototype, "read").mockImplementationOnce(function (
+    this: Dir,
+  ) {
+    caller.abort();
+    return originalRead.call(this);
+  } as unknown as typeof Dir.prototype.read);
+  const close = failNextDirectoryClose();
+  const retained: AnalysisCleanupLease[] = [];
+  let thrown: unknown;
+  try {
+    await identifyKunaExternalSpecs(
+      [{ variable: "KUNA_SPECS", path: specs }],
+      specRead({
+        platform: "linux",
+        signal: caller.signal,
+        retainFailedClose: (owner, resource) => {
+          const lease = AnalysisCleanupLease.forCloseOwner(owner, resource);
+          retained.push(lease);
+          return lease;
+        },
+      }),
+    );
+  } catch (cause: unknown) {
+    thrown = cause;
+  } finally {
+    read.mockRestore();
+    close.mockRestore();
+  }
+  expect(thrown).toMatchObject({
+    _tag: "AnalysisCancelledError",
+    cleanupIncomplete: true,
+    cleanupResources: [specs],
+  });
+  await retained[0]?.release();
+  expect(thrown).toMatchObject({ cleanupIncomplete: false });
+});
+
+it("reports a deadline-stopped directory listing as a timeout beside its failed close", async () => {
+  const root = await createTestTempDirectory("rea-kuna-spec-dir-timeout-");
+  const specs = join(root, "specs");
+  await mkdir(specs);
+  await writeFile(join(specs, "x.sla"), "spec");
+  const originalRead = Dir.prototype.read as (this: Dir) => Promise<unknown>;
+  // The 50 ms scan deadline fires while this read is still pending, so the
+  // listing loop observes it on its next check.
+  const read = vi
+    .spyOn(Dir.prototype, "read")
+    .mockImplementationOnce(async function (this: Dir) {
+      await new Promise((resolve) => setTimeout(resolve, 150));
+      return originalRead.call(this);
+    } as unknown as typeof Dir.prototype.read);
+  const close = failNextDirectoryClose();
+  const retained: AnalysisCleanupLease[] = [];
+  const deadline = {
+    setting: "REA_KUNA_TIMEOUT_MS" as const,
+    ms: 50,
+    source: "runtime" as const,
+  };
+  let thrown: unknown;
+  try {
+    await identifyKunaExternalSpecs([{ variable: "KUNA_SPECS", path: specs }], {
+      operation: "kuna:spec-identity",
+      deadline,
+      budget: Deadline.after(deadline.ms),
+      platform: "linux",
+      retainFailedClose: (owner, resource) => {
+        const lease = AnalysisCleanupLease.forCloseOwner(owner, resource);
+        retained.push(lease);
+        return lease;
+      },
+    });
+  } catch (cause: unknown) {
+    thrown = cause;
+  } finally {
+    read.mockRestore();
+    close.mockRestore();
+  }
+  expect(thrown).toMatchObject({
+    _tag: "AnalysisTimeoutError",
+    cleanupIncomplete: true,
+    cleanupResources: [specs],
+    limit: { setting: "kuna.function_timeout_ms", effective_value: 50 },
+  });
+  await retained[0]?.release();
+  expect(thrown).toMatchObject({ cleanupIncomplete: false });
 });
 
 it("binds a specification file close to the lease the hook returned", async () => {

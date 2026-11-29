@@ -4,7 +4,8 @@ import { lstat, opendir, readlink, realpath, stat } from "node:fs/promises";
 
 import { z } from "zod";
 
-import { OwnerCancellation } from "../domain/analysisErrorCore.js";
+import { cancelledBy, OwnerCancellation } from "../domain/analysisErrorCore.js";
+import type { AnalysisError } from "../domain/analysisErrorBase.js";
 import { Deadline } from "../domain/deadline.js";
 import { equalJsonValues, type JsonValue } from "../domain/jsonValue.js";
 import { digestCanonicalValue } from "../domain/canonicalDigest.js";
@@ -337,18 +338,21 @@ const listDirectory = async (
       cleanupResources: [directory],
     };
     const lease = options.retainFailedClose(closeOwner, directory);
-    throw new ArtifactReaderFailure(
-      "unavailable",
-      `Could not close specification directory ${directory}: ${errorMessage(cause)}`,
-      {
-        cause: failure ?? cause,
-        cleanup: {
-          reason: errorMessage(cause),
-          resources: [directory],
-        },
-        cleanupLeases: [lease],
-      },
-    );
+    const cleanupFacts = {
+      cause: failure ?? cause,
+      cleanup: { reason: errorMessage(cause), resources: [directory] },
+      cleanupLeases: [lease],
+    };
+    const message = `Could not close specification directory ${directory}: ${errorMessage(cause)}`;
+    // An interrupted listing stays an interruption; the close failure is its
+    // cleanup, as on the regular-file path.
+    const interruption = regularFileCancellation(failure);
+    throw interruption === undefined
+      ? new ArtifactReaderFailure("unavailable", message, cleanupFacts)
+      : new ArtifactReaderFailure("cancelled", message, {
+          ...cleanupFacts,
+          cancellation: interruption,
+        });
   }
   if (failure !== undefined) throw failure;
   return { names, limited };
@@ -634,6 +638,52 @@ const identifySpecTree = async (
   };
 };
 
+/**
+ * An interrupted spec read whose file or directory close then failed: the
+ * cleanup it still owes and the lease that retries it.
+ */
+const interruptedCleanup = (
+  cause: unknown,
+):
+  | {
+      readonly cleanup: {
+        readonly reason: string;
+        readonly resources: readonly string[];
+      };
+      readonly leases: readonly AnalysisCleanupLease[];
+    }
+  | undefined => {
+  if (cause instanceof RegularFileCleanupFailure)
+    return regularFileCancellation(cause) === undefined
+      ? undefined
+      : {
+          cleanup: {
+            reason: errorMessage(cause.cleanupCause),
+            resources: [cause.path],
+          },
+          leases:
+            cause.retainedClose instanceof AnalysisCleanupLease
+              ? [cause.retainedClose]
+              : [],
+        };
+  if (
+    cause instanceof ArtifactReaderFailure &&
+    cause.cancellation !== undefined &&
+    cause.cleanup !== undefined
+  )
+    return { cleanup: cause.cleanup, leases: cause.cleanupLeases ?? [] };
+  return undefined;
+};
+
+/** Bind the retained leases to the error that reports their cleanup. */
+const withCleanup = <E extends AnalysisError>(
+  error: E,
+  leases: readonly AnalysisCleanupLease[],
+): E => {
+  if (leases.length > 0) new AnalysisCleanupLeaseGroup(error, [...leases]);
+  return error;
+};
+
 const specScanCancelled = (cause: unknown): boolean =>
   cause instanceof RegularFileCancelled ||
   cause instanceof RegularFileOperationCancelled ||
@@ -689,23 +739,34 @@ export const identifyKunaExternalSpecs = async (
     if (options.budget.expired()) throw specTreeTimeout(options);
     return records;
   } catch (cause: unknown) {
-    if (options.signal?.aborted === true) throw cause;
+    const interrupted = interruptedCleanup(cause);
+    if (options.signal?.aborted === true) {
+      // A file close failure already reports its cancellation downstream; a
+      // directory's envelope keeps the caller's cancellation here.
+      if (
+        !(cause instanceof ArtifactReaderFailure) ||
+        interrupted === undefined
+      )
+        throw cause;
+      throw withCleanup(
+        cancelledBy(options.operation, options.signal, {
+          cleanup: interrupted.cleanup,
+        }),
+        interrupted.leases,
+      );
+    }
     if (!(controller.signal.aborted || options.budget.expired())) throw cause;
     // Only a read the deadline stopped is a timeout. An earlier physical
     // failure keeps its own cause beside any cleanup it left.
-    if (!specScanCancelled(cause)) throw cause;
-    // A descriptor whose close failed while the deadline stopped the read
-    // stays with the timeout, bound to its retained lease.
-    if (cause instanceof RegularFileCleanupFailure) {
-      const timeout = specTreeTimeout(options, {
-        reason: errorMessage(cause.cleanupCause),
-        resources: [cause.path],
-      });
-      if (cause.retainedClose instanceof AnalysisCleanupLease)
-        new AnalysisCleanupLeaseGroup(timeout, [cause.retainedClose]);
-      throw timeout;
-    }
-    throw specTreeTimeout(options);
+    if (interrupted === undefined && !specScanCancelled(cause)) throw cause;
+    // A handle whose close failed while the deadline stopped the read stays
+    // with the timeout, bound to its retained lease.
+    throw interrupted === undefined
+      ? specTreeTimeout(options)
+      : withCleanup(
+          specTreeTimeout(options, interrupted.cleanup),
+          interrupted.leases,
+        );
   } finally {
     clearTimeout(timer);
   }
