@@ -3,9 +3,9 @@ import { rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
-import { ArtifactResourceScope } from "../resources/ArtifactResourceScope.js";
-import { ArtifactFileCleanupFailure } from "../resources/ArtifactFileOperation.js";
-import { withNativeMachoSource } from "./NativeMachoSource.js";
+import { ArtifactResourceScope } from "./ArtifactResourceScope.js";
+import { ArtifactFileCleanupFailure } from "./ArtifactFileOperation.js";
+import { withMachoTargetSource } from "./MachoTargetSource.js";
 
 const control = vi.hoisted(() => ({ failClose: false, attempts: 0 }));
 vi.mock("../filesystem/RegularFile.js", async (importOriginal) => {
@@ -49,7 +49,7 @@ it("binds bounded reads and returned failures to the selected bytes", async () =
   const f = await fixture();
   const scope = new ArtifactResourceScope();
   try {
-    const value = await withNativeMachoSource(
+    const value = await withMachoTargetSource(
       f,
       scope,
       undefined,
@@ -77,7 +77,7 @@ it("refuses wrong initial digest and a changed selected file even after a return
   try {
     const run = vi.fn(async () => "must not run");
     await expect(
-      withNativeMachoSource(
+      withMachoTargetSource(
         { ...f, sha256: "0".repeat(64) },
         scope,
         undefined,
@@ -89,7 +89,7 @@ it("refuses wrong initial digest and a changed selected file even after a return
     });
     expect(run).not.toHaveBeenCalled();
     await expect(
-      withNativeMachoSource(f, scope, undefined, async () => {
+      withMachoTargetSource(f, scope, undefined, async () => {
         await writeFile(f.path, "changed");
         return { ok: false, error: "producer failure" };
       }),
@@ -107,7 +107,7 @@ it("refuses a path replacement during the producer callback", async () => {
   const scope = new ArtifactResourceScope();
   try {
     await expect(
-      withNativeMachoSource(f, scope, undefined, async () => {
+      withMachoTargetSource(f, scope, undefined, async () => {
         await rename(f.path, `${f.path}.original`);
         await writeFile(f.path, f.bytes);
         return "result";
@@ -128,7 +128,7 @@ it("keeps callback cancellation and retries the exact descriptor after close fai
   const reason = new Error("caller cancelled");
   try {
     control.failClose = true;
-    const failure = await withNativeMachoSource(
+    const failure = await withMachoTargetSource(
       f,
       scope,
       abort.signal,
@@ -156,7 +156,7 @@ it("retains the completed producer failure when cancellation prevents final veri
   const abort = new AbortController();
   const reason = new Error("cancelled after producer result");
   try {
-    const failure = await withNativeMachoSource(
+    const failure = await withMachoTargetSource(
       f,
       scope,
       abort.signal,
@@ -180,7 +180,7 @@ it("retains a returned producer failure when final descriptor close fails", asyn
   const scope = new ArtifactResourceScope();
   try {
     control.failClose = true;
-    const failure = await withNativeMachoSource(
+    const failure = await withMachoTargetSource(
       f,
       scope,
       undefined,
@@ -214,11 +214,11 @@ it("rechecks source after a thrown producer failure and retains both failures", 
   const producerFailure = new Error("producer failure with captured output");
   try {
     await expect(
-      withNativeMachoSource(f, scope, undefined, async () => {
+      withMachoTargetSource(f, scope, undefined, async () => {
         throw producerFailure;
       }),
     ).rejects.toBe(producerFailure);
-    const failure = await withNativeMachoSource(
+    const failure = await withMachoTargetSource(
       f,
       scope,
       undefined,
@@ -244,7 +244,7 @@ it("retains a thrown producer failure if cancellation prevents final verificatio
   const cancellation = new Error("cancelled after producer failure");
   const producerFailure = new Error("producer failure");
   try {
-    const failure = await withNativeMachoSource(
+    const failure = await withMachoTargetSource(
       f,
       scope,
       abort.signal,

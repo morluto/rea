@@ -107,6 +107,7 @@ import {
 import { GhidraLaunchError, GhidraHeadlessLauncher } from "./GhidraLauncher.js";
 import { strippedMachoWithMain } from "./GhidraMachoEntryHint.fixture.js";
 import { ghidraMachoMainEntryCandidate } from "./GhidraMachoEntryHint.js";
+import { encryptedMacho } from "../domain/apple/machoEncryption.fixture.js";
 import {
   AnalysisArtifactChangedError,
   AnalysisCancelledError,
@@ -2191,31 +2192,6 @@ const machoAddressLimitations = async (
   } finally {
     await client.close();
   }
-};
-
-/** A thin arm64 executable whose __TEXT bytes 0x4000-0x8000 carry `cryptid`. */
-const encryptedMacho = (cryptid: number): Buffer => {
-  const image = Buffer.alloc(0x8000);
-  image.writeUInt32LE(0xfeedfacf, 0);
-  image.writeUInt32LE(0x0100000c, 4);
-  image.writeUInt32LE(2, 12);
-  image.writeUInt32LE(2, 16);
-  image.writeUInt32LE(72 + 24, 20);
-  const segment = 32;
-  image.writeUInt32LE(0x19, segment);
-  image.writeUInt32LE(72, segment + 4);
-  image.write("__TEXT", segment + 8, "latin1");
-  image.writeBigUInt64LE(0x100000000n, segment + 24);
-  image.writeBigUInt64LE(0x8000n, segment + 32);
-  image.writeBigUInt64LE(0n, segment + 40);
-  image.writeBigUInt64LE(0x8000n, segment + 48);
-  const encryption = segment + 72;
-  image.writeUInt32LE(0x2c, encryption);
-  image.writeUInt32LE(24, encryption + 4);
-  image.writeUInt32LE(0x4000, encryption + 8);
-  image.writeUInt32LE(0x4000, encryption + 12);
-  image.writeUInt32LE(cryptid, encryption + 16);
-  return image;
 };
 
 describe("Ghidra results on an encrypted Mach-O slice", () => {

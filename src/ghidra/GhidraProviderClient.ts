@@ -141,9 +141,10 @@ import {
   isGhidraMainSelector,
 } from "./GhidraMachoEntryHint.js";
 import {
-  ghidraMachoEncryptionLimitations,
-  ghidraMachoSliceOffset,
-} from "./GhidraMachoEncryption.js";
+  machoEncryptionUnknownLimitation,
+  machoTargetEncryptionLimitations,
+  machoTargetSliceOffset,
+} from "../domain/apple/machoEncryptionLimitations.js";
 import {
   isGhidraInputFailureCode,
   type GhidraSessionError,
@@ -911,7 +912,7 @@ export const createGhidraProviderClient = (input: {
     };
   };
   let projectHistory: Evidence | undefined;
-  const sliceOffset = ghidraMachoSliceOffset(target);
+  const sliceOffset = machoTargetSliceOffset(target);
   const readEncryptionLimitations = async (
     signal: AbortSignal | undefined,
   ): Promise<AnalysisError | undefined> => {
@@ -923,13 +924,17 @@ export const createGhidraProviderClient = (input: {
       return undefined;
     const read = await client.readTargetSnapshotRanges(
       (range, size) =>
-        ghidraMachoEncryptionLimitations(
+        machoTargetEncryptionLimitations(
           range,
           size,
           sliceOffset,
           projection.source === "existing-project"
-            ? "existing-project"
-            : "imported",
+            ? {
+                kind: "unknown",
+                reason:
+                  "The selected Ghidra project may rebase, patch or decrypt this image",
+              }
+            : { kind: "declared" },
         ),
       signal,
     );
@@ -940,9 +945,7 @@ export const createGhidraProviderClient = (input: {
       encryptionLimitations.length,
       ...(read.ok
         ? read.value
-        : [
-            "Encryption status of the imported Mach-O slice is unknown: its bytes could not be read. Results may be derived from ciphertext.",
-          ]),
+        : [machoEncryptionUnknownLimitation("its bytes could not be read")]),
     );
     encryptionRead = true;
     return undefined;
