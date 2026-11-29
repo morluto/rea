@@ -1,5 +1,13 @@
-import { lstat, readlink, readdir, rm, writeFile } from "node:fs/promises";
+import {
+  lstat,
+  readlink,
+  readdir,
+  rename,
+  rm,
+  writeFile,
+} from "node:fs/promises";
 import type { Stats, Dirent } from "node:fs";
+import { randomUUID } from "node:crypto";
 import { hostname as osHostname, tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -79,6 +87,12 @@ export const observeScenarioOwnerHost = async (
     return undefined;
   }
 };
+
+/** Structural close owner so callers can bind it to their own cleanup lease. */
+interface FailedCloseOwner {
+  readonly close: () => Promise<void>;
+  readonly cleanupResources?: readonly string[] | undefined;
+}
 
 /** Filesystem seam used to inspect Chromium's singleton entries. */
 export interface SingletonFileSystem {
@@ -239,6 +253,7 @@ export const writeScenarioProfileOwner = async (
  */
 const readScenarioProfileOwner = async (
   profilePath: string,
+  retainFailedClose: ((owner: FailedCloseOwner) => void) | undefined,
 ): Promise<ScenarioProfileOwner | undefined> => {
   const path = join(profilePath, SCENARIO_PROFILE_OWNER_FILE);
   const signal = AbortSignal.timeout(OWNER_MARKER_READ_TIMEOUT_MS);
@@ -246,7 +261,11 @@ const readScenarioProfileOwner = async (
   try {
     bytes = await withOwnedRegularFile(
       path,
-      { symlinks: "reject", signal },
+      {
+        symlinks: "reject",
+        signal,
+        ...(retainFailedClose === undefined ? {} : { retainFailedClose }),
+      },
       (source) =>
         readBoundedFileBytes(source.handle, OWNER_MARKER_MAX_BYTES, { signal }),
     );
@@ -381,6 +400,8 @@ export const reclaimStaleScenarioProfiles = async (
     ) => Promise<ScenarioOwnerIdentityObservation>;
     readonly observeHost?: () => Promise<string | undefined>;
     readonly singletonFileSystem?: SingletonFileSystem;
+    readonly retainFailedClose?: (owner: FailedCloseOwner) => void;
+    readonly removeDirectory?: (path: string) => Promise<void>;
   } = {},
 ): Promise<ScenarioProfileReclamation> => {
   const root = options.root ?? tmpdir();
@@ -422,7 +443,10 @@ export const reclaimStaleScenarioProfiles = async (
     // A symlink is never a directory REA owns, even when it resolves to one.
     if (!entry.isDirectory()) continue;
     const path = join(root, entry.name);
-    const owner = await readScenarioProfileOwner(path);
+    const owner = await readScenarioProfileOwner(
+      path,
+      options.retainFailedClose,
+    );
     if (owner === undefined) {
       skipped.push({ path, reason: "no owner marker" });
       continue;
@@ -466,8 +490,20 @@ export const reclaimStaleScenarioProfiles = async (
       skipped.push({ path, reason: "profile lock is held" });
       continue;
     }
+    // Rename before recursive removal: if `rm` fails after deleting the
+    // marker, the quarantined directory still carries proof of ownership and
+    // a later sweep can retry instead of treating it as a foreign directory.
+    const quarantine = join(root, `${entry.name}.reclaiming-${randomUUID()}`);
     try {
-      await rm(path, { recursive: true, force: true, maxRetries: 3 });
+      await rename(path, quarantine);
+    } catch {
+      skipped.push({ path, reason: "removal failed" });
+      continue;
+    }
+    try {
+      if (options.removeDirectory === undefined)
+        await rm(quarantine, { recursive: true, force: true, maxRetries: 3 });
+      else await options.removeDirectory(quarantine);
       reclaimed.push(path);
     } catch {
       skipped.push({ path, reason: "removal failed" });

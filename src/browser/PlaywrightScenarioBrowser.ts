@@ -1025,7 +1025,22 @@ export const openPlaywrightScenarioBrowser = async (
   // live owner still holds is left in place. Best effort: the deadline bounds
   // the sweep so a stale directory can never decide when this browser starts.
   await withPlaywrightExecutionBoundary(
-    () => reclaimStaleScenarioProfiles({ platform }),
+    () =>
+      reclaimStaleScenarioProfiles({
+        platform,
+        ...(options.retainCleanup === undefined
+          ? {}
+          : {
+              retainFailedClose: (owner) => {
+                options.retainCleanup?.(
+                  AnalysisCleanupLease.forCloseOwner(
+                    owner,
+                    "scenario profile owner marker",
+                  ),
+                );
+              },
+            }),
+      }),
     SCENARIO_PROFILE_RECLAMATION_TIMEOUT_MS,
   ).catch(() => undefined);
   const profilePath = await createScenarioTempDirectory(

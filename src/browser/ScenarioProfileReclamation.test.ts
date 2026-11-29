@@ -1,6 +1,13 @@
 import { execFile, spawn } from "node:child_process";
 import { once } from "node:events";
-import { lstat, mkdir, readlink, symlink, writeFile } from "node:fs/promises";
+import {
+  lstat,
+  mkdir,
+  readdir,
+  readlink,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import { hostname } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
@@ -368,6 +375,35 @@ it("ignores other prefixes, plain files, and symlinked directories", async () =>
   await expect(
     existing(join(root, `${SCENARIO_PROFILE_PREFIX}link`)),
   ).resolves.toBe(true);
+});
+
+it("keeps ownership when recursive removal fails partway", async () => {
+  const root = await createTestTempDirectory("rea-scenario-partial-rm-");
+  const path = await profileDirectory(root, "partial");
+  await writeOwner(path);
+  await writeChromiumSingletonLinks(path, 222);
+
+  const first = await reclaim(root, {
+    removeDirectory: async () => {
+      throw new Error("simulated partial removal");
+    },
+  });
+
+  expect(first.reclaimed).toEqual([]);
+  expect(first.skipped).toEqual([{ path, reason: "removal failed" }]);
+  await expect(existing(path)).resolves.toBe(false);
+  const quarantined = (await readdir(root)).filter((name) =>
+    name.startsWith(SCENARIO_PROFILE_PREFIX),
+  );
+  expect(quarantined).toHaveLength(1);
+  expect(quarantined[0]).toContain(".reclaiming-");
+  await expect(
+    existing(join(root, quarantined[0]!, SCENARIO_PROFILE_OWNER_FILE)),
+  ).resolves.toBe(true);
+
+  const second = await reclaim(root);
+  expect(second.reclaimed).toEqual([join(root, quarantined[0]!)]);
+  expect(await readdir(root)).toEqual([]);
 });
 
 it.skipIf(process.platform === "win32")(
