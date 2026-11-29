@@ -126,7 +126,7 @@ const calleeSchema = z.object({
 /** A member path that may name a command registration function. */
 const mayRegisterSchema = z.tuple([
   z.literal("commands").nullable(),
-  z.enum(REGISTRATIONS).nullable(),
+  z.enum(["registerCommand", "registerTextEditorCommand"]).nullable(),
 ]);
 /** `call`, `apply` and `bind` reach the function without calling it by name. */
 const withoutInvoker = (path: readonly (string | null)[]) =>

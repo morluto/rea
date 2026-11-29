@@ -193,6 +193,14 @@ describe("VS Code command correlation", () => {
     expect(read).not.toHaveProperty("contributions");
   });
 
+  it.each([
+    'vscode[group].registerTool("demo_tool", t);',
+    'vscode[group].createChatParticipant("demo.chat", f);',
+  ])("keeps command absence beside another kind's call: %s", (call) => {
+    const result = correlate(`${VSCODE}${call}`, contributes(["demo.a"]));
+    expect(result.commands[0]?.status).toBe("not_found");
+  });
+
   it("keeps a built-at-run-time identifier unresolved", () => {
     const result = correlate(
       `${VSCODE}vscode.commands.registerCommand(prefix + ".a", f);`,
