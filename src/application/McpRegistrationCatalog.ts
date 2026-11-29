@@ -15,7 +15,6 @@ import {
   clientEvidencePaths,
   registrationWriteBlocker,
   supportedClientDefinition,
-  supportedClients,
   resolveSupportedClients,
   type ClientSystemPaths,
   type SetupClient,
@@ -194,16 +193,11 @@ const projectTarget = async (
     );
   const resolved = await descriptor.projectLocation(context);
   if (!resolved.ok) return resolved;
-  const [userClient] =
+  // The table row carries OpenCode's user files and the system files above them.
+  const userClient =
     id === "opencode"
-      ? supportedClients(
-          context.home,
-          context.platform,
-          context.environment,
-          undefined,
-          "opencode",
-        )
-      : [];
+      ? context.setup.find(({ name }) => name === "opencode")
+      : undefined;
   if (id === "opencode" && userClient === undefined)
     return err(
       new ConfigurationError(
@@ -309,14 +303,15 @@ const selectRegistrationClients = async (
   const context: McpRegistrationLocationContext = {
     ...selection,
     resources,
-    setup: selection.global
-      ? await resolveSupportedClients(
-          selection.home,
-          selection.platform,
-          selection.environment,
-          selection.systemPaths,
-        )
-      : [],
+    setup:
+      selection.global || ids.includes("opencode")
+        ? await resolveSupportedClients(
+            selection.home,
+            selection.platform,
+            selection.environment,
+            selection.systemPaths,
+          )
+        : [],
   };
   const clients: McpRegistrationClient[] = [];
   if (!selection.global) {

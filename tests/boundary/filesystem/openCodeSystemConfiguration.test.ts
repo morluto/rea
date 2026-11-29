@@ -13,6 +13,9 @@ import {
   runUninstall,
   systemUninstallHost,
 } from "../../../src/application/Uninstall.js";
+import { resolveMcpRegistrationClients } from "../../../src/application/McpRegistrationCatalog.js";
+import { ArtifactResourceScope } from "../../../src/resources/ArtifactResourceScope.js";
+import { registerMcpClientsOnHost } from "../../fixtures/mcpRegistration.js";
 import { resolveSupportedClients } from "../../../src/application/SupportedClients.js";
 import { clearClientLocationEnvironment } from "../../fixtures/clientEnvironment.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
@@ -203,3 +206,36 @@ it.each(["OPENCODE_CONFIG", "a user symlink"])(
     expect(row?.configPathError).toContain("system configuration");
   },
 );
+
+it("refuses a project registration the system entry would override", async () => {
+  const { home, systemPaths } = await layers({
+    "opencode.json": registration(["/system/node", "server.js"]),
+  });
+  const project = join(home, "project");
+  await mkdir(join(project, ".git"), { recursive: true });
+  const resources = new ArtifactResourceScope();
+  const selected = await resolveMcpRegistrationClients(
+    {
+      agents: ["opencode"],
+      global: false,
+      cwd: project,
+      home,
+      platform,
+      environment: {},
+      systemPaths,
+    },
+    resources,
+  );
+  if (!selected.ok) throw selected.error;
+  const [outcome] = await registerMcpClientsOnHost(
+    selected.value,
+    { command: command[0] ?? "", args: command.slice(1) },
+    undefined,
+    resources,
+  );
+  if (outcome?.status !== "completed") throw new Error("OpenCode did not run");
+  if (outcome.result.ok) throw new Error("The system launcher was ignored");
+  expect(outcome.result.error.message).toContain(
+    "higher-priority configuration",
+  );
+});
