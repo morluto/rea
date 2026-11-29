@@ -194,20 +194,20 @@ const projectTarget = async (
     );
   const resolved = await descriptor.projectLocation(context);
   if (!resolved.ok) return resolved;
-  const [userClient] =
-    id === "opencode"
-      ? supportedClients(
-          context.home,
-          context.platform,
-          context.environment,
-          undefined,
-          "opencode",
-        )
-      : [];
-  if (id === "opencode" && userClient === undefined)
+  const hasProjectConfiguration = id === "opencode" || id === "antigravity";
+  const [userClient] = hasProjectConfiguration
+    ? supportedClients(
+        context.home,
+        context.platform,
+        context.environment,
+        undefined,
+        descriptor.setupName,
+      )
+    : [];
+  if (hasProjectConfiguration && userClient === undefined)
     return err(
       new ConfigurationError(
-        "OpenCode's user configuration could not be located for project registration.",
+        `${descriptor.displayName}'s user configuration could not be located for project registration.`,
       ),
     );
   return ok({

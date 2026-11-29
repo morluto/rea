@@ -118,31 +118,39 @@ export const piProjectSettings = (
   };
 };
 
-/**
- * Directories from the Git repository root down to `projectDirectory` in
- * low-to-high precedence order, or only `projectDirectory` outside a repository.
- */
-const workspaceToRepositoryRootDirectories = (
+export interface ProjectRootLookupFailure {
+  readonly kind: "unknown_project_root";
+  readonly scope: "project";
+  readonly path: string;
+  readonly detail: string;
+}
+
+/** Directories from the nearest Git marker down to cwd, or cwd outside a repository. */
+const antigravityProjectDirectories = (
   projectDirectory: string,
   paths: Pick<typeof posix, "dirname" | "join">,
-): readonly string[] => {
+): Result<readonly string[], ProjectRootLookupFailure> => {
   const directories = [projectDirectory];
   let current = projectDirectory;
-  let rooted = false;
   for (;;) {
+    const marker = paths.join(current, ".git");
     try {
-      lstatSync(paths.join(current, ".git"));
-      rooted = true;
-      break;
-    } catch {
-      // No repository marker here; keep walking toward the root.
+      lstatSync(marker);
+      return ok(directories.reverse());
+    } catch (cause: unknown) {
+      if (!isEnoentError(cause))
+        return err({
+          kind: "unknown_project_root",
+          scope: "project",
+          path: marker,
+          detail: `Antigravity's repository root could not be established because ${marker} could not be inspected: ${errorMessage(cause)}.`,
+        });
     }
     const parent = paths.dirname(current);
-    if (parent === current) break;
+    if (parent === current) return ok([projectDirectory]);
     current = parent;
     directories.push(current);
   }
-  return rooted ? directories.reverse() : [projectDirectory];
 };
 
 /** Native cwd-relative candidates in load order. This provides no write authority. */
@@ -150,19 +158,22 @@ export const clientProjectConfigurationPaths = (
   client: Pick<SetupClient, "name" | "format">,
   projectDirectory: string,
   platform: NodeJS.Platform,
-): readonly string[] => {
-  if (!isQualifiedCallerPath(projectDirectory, platform)) return [];
+): Result<readonly string[], ProjectRootLookupFailure> => {
+  if (!isQualifiedCallerPath(projectDirectory, platform)) return ok([]);
   const paths = platform === "win32" ? win32 : posix;
   if (client.format === "pi")
-    return [paths.join(projectDirectory, ".pi", "mcp.json")];
-  if (client.name === "antigravity")
-    // Antigravity loads `.agents/mcp_config.json` from the working directory
-    // up to the repository root (closer wins), or only the working directory
-    // outside a repository.
-    return workspaceToRepositoryRootDirectories(projectDirectory, paths).map(
-      (directory) => paths.join(directory, ".agents", "mcp_config.json"),
-    );
-  if (client.format !== "opencode") return [];
+    return ok([paths.join(projectDirectory, ".pi", "mcp.json")]);
+  if (client.name === "antigravity") {
+    const directories = antigravityProjectDirectories(projectDirectory, paths);
+    return directories.ok
+      ? ok(
+          directories.value.map((directory) =>
+            paths.join(directory, ".agents", "mcp_config.json"),
+          ),
+        )
+      : directories;
+  }
+  if (client.format !== "opencode") return ok([]);
   const directories: string[] = [];
   let current = projectDirectory;
   for (;;) {
@@ -174,14 +185,14 @@ export const clientProjectConfigurationPaths = (
   directories.reverse();
   const names = ["opencode.json", "opencode.jsonc"];
   // OpenCode loads all direct files before visiting any nested .opencode directory.
-  return [
+  return ok([
     ...directories.flatMap((directory) =>
       names.map((name) => paths.join(directory, name)),
     ),
     ...directories.flatMap((directory) =>
       names.map((name) => paths.join(directory, ".opencode", name)),
     ),
-  ];
+  ]);
 };
 
 export const copilotDirectory = ({ home, env }: ClientPathContext): string =>

@@ -1,4 +1,12 @@
-import { mkdir, unlink, writeFile } from "node:fs/promises";
+import {
+  access,
+  chmod,
+  mkdir,
+  readFile,
+  symlink,
+  unlink,
+  writeFile,
+} from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { expect, it, vi } from "vitest";
 
@@ -11,6 +19,7 @@ import { readClientRegistrationStatuses } from "../../../src/application/ClientR
 import { resolveMcpRegistrationClients } from "../../../src/application/McpRegistrationCatalog.js";
 import { supportedClients } from "../../../src/application/SupportedClients.js";
 import { ArtifactResourceScope } from "../../../src/resources/ArtifactResourceScope.js";
+import { registerMcpClientOnHost } from "../../fixtures/mcpRegistration.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
 const writeConfiguration = async (path: string, configuration: unknown) => {
@@ -224,3 +233,95 @@ it("resolves Antigravity project registration target to .agents/mcp_config.json"
     await resources.close();
   }
 });
+
+it("does not publish a workspace registration through a link to the global file", async () => {
+  const { client, home, projectDirectory } = await fixture();
+  const project = join(projectDirectory, ".agents", "mcp_config.json");
+  await writeConfiguration(client.configPath, {
+    mcpServers: { other: server("keep-global") },
+  });
+  const original = await readFile(client.configPath, "utf8");
+  await symlink(dirname(client.configPath), dirname(project), "junction");
+  const resources = new ArtifactResourceScope();
+  try {
+    const targets = await resolveMcpRegistrationClients(
+      {
+        agents: ["antigravity"],
+        global: false,
+        cwd: projectDirectory,
+        home,
+        platform: process.platform,
+        environment: {},
+      },
+      resources,
+    );
+    if (!targets.ok) throw targets.error;
+    const target = targets.value[0];
+    if (target === undefined) throw new Error("missing Antigravity target");
+    const register = () =>
+      registerMcpClientOnHost(
+        target,
+        server(process.execPath),
+        undefined,
+        resources,
+      );
+    expect(await register()).toMatchObject({
+      ok: false,
+      error: {
+        message: expect.stringContaining("aliases the user configuration"),
+      },
+    });
+    expect(await readFile(client.configPath, "utf8")).toBe(original);
+    await expect(
+      access(`${client.configPath}.rea.backup`),
+    ).rejects.toMatchObject({
+      code: "ENOENT",
+    });
+    await unlink(dirname(project));
+    expect(await register()).toMatchObject({
+      ok: true,
+      value: { status: "configured" },
+    });
+    expect(await readFile(client.configPath, "utf8")).toBe(original);
+  } finally {
+    await resources.close();
+  }
+});
+
+it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+  "reports an unreadable repository marker rather than declaring the global registration effective",
+  async () => {
+    const { client, home, projectDirectory } = await fixture();
+    await writeConfiguration(client.configPath, {
+      mcpServers: { rea: server(process.execPath) },
+    });
+    const getStatus = async () =>
+      (
+        await readClientRegistrationStatuses(home, undefined, {
+          platform: process.platform,
+          environment: {},
+          selectedClientIds: ["antigravity"],
+        })
+      ).find(({ client: name }) => name === "antigravity");
+    const workingDirectory = vi
+      .spyOn(process, "cwd")
+      .mockReturnValue(projectDirectory);
+    try {
+      expect(await getStatus()).toMatchObject({
+        config_path: client.configPath,
+      });
+      await chmod(projectDirectory, 0o600);
+      expect(await getStatus()).toMatchObject({
+        config_path: join(projectDirectory, ".git"),
+        scope: "project",
+        state: "unknown",
+        remediation: expect.stringContaining(
+          "repository root could not be established",
+        ),
+      });
+    } finally {
+      workingDirectory.mockRestore();
+      await chmod(projectDirectory, 0o700);
+    }
+  },
+);
