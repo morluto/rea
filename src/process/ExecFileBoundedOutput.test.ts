@@ -292,10 +292,42 @@ describe("bounded command stop facts", () => {
   );
 });
 
+describe("bounded command abandoned output", () => {
+  const limit = 64 * 1024;
+
+  it("reports truncated output when a descendant keeps the pipe after the leader exits", async () => {
+    const started = performance.now();
+    let grandchild: number | undefined;
+    try {
+      const output = await execFileBoundedOutput(
+        process.execPath,
+        [
+          "-e",
+          "const {spawn}=require('node:child_process'); const child=spawn(process.execPath,['-e','setTimeout(()=>process.stdout.write(\"late\\\\n\"),15000);setInterval(()=>{},1e9)'],{detached:true,stdio:'inherit',windowsHide:true}); process.stderr.write(String(child.pid)+'\\n'); child.unref(); process.exit(3);",
+        ],
+        { env: process.env, limit, timeoutMs: 200 },
+      );
+      grandchild = Number(output.stderr.trim().split(/\s+/u).at(-1));
+      expect(performance.now() - started).toBeLessThan(3_000);
+      expect(output.exitCode).toBe(3);
+      expect(output.stdout).not.toContain("late");
+      expect(output.outputTruncated).toBe(true);
+      expect(output).not.toHaveProperty("stopped");
+    } finally {
+      if (grandchild !== undefined && Number.isInteger(grandchild))
+        try {
+          process.kill(grandchild, "SIGKILL");
+        } catch {
+          // The descendant already exited.
+        }
+    }
+  });
+});
+
 describe("bounded command descendant stop", () => {
   const limit = 64 * 1024;
 
-  it.skipIf(process.platform === "win32")(
+  it.skipIf(process.platform !== "linux")(
     "settles when a descendant keeps the pipe after the leader exits",
     async () => {
       const started = performance.now();
@@ -306,6 +338,39 @@ describe("bounded command descendant stop", () => {
           [
             "-e",
             "const {spawn}=require('node:child_process'); const child=spawn(process.execPath,['-e','setInterval(()=>{},1e9)'],{detached:true,stdio:'inherit'}); process.stderr.write(String(child.pid)+'\\n'); process.on('SIGTERM',()=>process.exit(0)); setInterval(()=>{},1e9);",
+          ],
+          { env: process.env, limit, timeoutMs: 200 },
+        );
+        grandchild = Number(output.stderr.trim().split(/\s+/u).at(-1));
+        expect(performance.now() - started).toBeGreaterThanOrEqual(4_500);
+        expect(performance.now() - started).toBeLessThan(12_000);
+        expect(output.stopped).toBe("timeout");
+        expect(output.signalDelivered).toBe(true);
+        expect(Number.isInteger(grandchild)).toBe(true);
+        expect(() => process.kill(grandchild as number, 0)).toThrow();
+      } finally {
+        if (grandchild !== undefined && Number.isInteger(grandchild))
+          try {
+            process.kill(grandchild, "SIGKILL");
+          } catch {
+            // The descendant already exited.
+          }
+      }
+    },
+    15_000,
+  );
+
+  it.skipIf(process.platform !== "linux")(
+    "stops a group member that starts while the leader is stopping",
+    async () => {
+      const started = performance.now();
+      let grandchild: number | undefined;
+      try {
+        const output = await execFileBoundedOutput(
+          process.execPath,
+          [
+            "-e",
+            "const {spawn}=require('node:child_process'); process.on('SIGTERM',()=>{ const child=spawn(process.execPath,['-e','setInterval(()=>{},1e9)'],{stdio:'inherit'}); process.stderr.write(String(child.pid)+'\\n'); process.exit(0); }); setInterval(()=>{},1e9);",
           ],
           { env: process.env, limit, timeoutMs: 200 },
         );
