@@ -416,6 +416,15 @@ export const inlineRegistrationOrigins = (
     : [];
 };
 
+const overridingFileFact = (
+  client: Pick<SetupClient, "inlineConfiguration">,
+): { readonly overridingConfigPath?: string } => {
+  const path = client.inlineConfiguration?.path;
+  return path === undefined || inlineRegistrationOrigins(client).length === 0
+    ? {}
+    : { overridingConfigPath: path };
+};
+
 /**
  * The inline layer that would change the REA registration setup writes as
  * `desired` into the write target, which setup cannot edit around.
@@ -579,6 +588,11 @@ export interface EffectiveClientRegistrationConfiguration {
   readonly activationConfigPath?: string;
   readonly declarations: readonly ServerDeclaration[];
   readonly projectInspection?: "evaluated" | "untrusted";
+  /**
+   * The read-only file above the writable layers that sets REA's entry, so the
+   * client runs that definition rather than the one in `configPath`.
+   */
+  readonly overridingConfigPath?: string;
   /** One source per admitted project pathname, ordered by its final native occurrence. */
   readonly projectSources?: readonly ProjectConfigurationSource[];
   /** Readiness can fail while parsed launcher identity remains available. */
@@ -754,7 +768,12 @@ export const readEffectiveClientRegistrationConfiguration = async (
     const source = userByPath.get(userPath);
     return source === undefined ? [] : [{ path, source }];
   });
-  const sources = [...user.value];
+  const sources = user.value.filter(
+    ({ inlineOrigin }) => inlineOrigin === undefined,
+  );
+  const upper = user.value.filter(
+    ({ inlineOrigin }) => inlineOrigin !== undefined,
+  );
   const projectSources = new Map<
     string,
     ProjectConfigurationSource | undefined
@@ -790,6 +809,7 @@ export const readEffectiveClientRegistrationConfiguration = async (
     if (source === undefined) continue;
     sources.push(source);
   }
+  sources.push(...upper);
 
   const original = projectRegistration(sources, client.format, platform);
   if (!original.ok) return original;
@@ -843,6 +863,7 @@ export const readEffectiveClientRegistrationConfiguration = async (
   }
 
   const projectFacts = {
+    ...overridingFileFact(client),
     declarations: active,
     projectInspection: "evaluated" as const,
     ...(project.mode === "ownership"
@@ -966,6 +987,7 @@ const readEffectiveUserConfiguration = async (
     platform,
   );
   const native = {
+    ...overridingFileFact(client),
     document: nativeDocument,
     configPath: client.configPath,
     declarations: activeDeclarations(

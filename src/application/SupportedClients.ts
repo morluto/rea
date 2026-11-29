@@ -1,3 +1,4 @@
+import { openCodeLayeredLocation } from "./OpenCodeSystemLocation.js";
 import { isEnoentError } from "./ClientConfigPath.js";
 import type { ClientRegistrationProfile } from "./ClientRegistrationProfile.js";
 import type {
@@ -177,6 +178,7 @@ export interface ClientPathContext {
  */
 export interface ClientSystemPaths {
   readonly gooseSystemConfig?: string;
+  readonly openCodeSystemDirectory?: string;
 }
 
 /**
@@ -681,6 +683,7 @@ export const SUPPORTED_CLIENT_DEFINITIONS = [
     displayName: "OpenCode",
     configPath: existingOpenCodeConfigPath,
     configPaths: openCodeConfigurationPaths,
+    layeredLocation: openCodeLayeredLocation,
     markerPath: opencodeDirectory,
     format: "opencode",
   }),
