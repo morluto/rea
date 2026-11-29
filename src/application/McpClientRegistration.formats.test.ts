@@ -308,7 +308,7 @@ it.each([
   { format: "copilot_cli_project", scope: "project" },
   { format: "copilot_cli", scope: "global" },
 ] as const)(
-  "rewrites admitted $scope Copilot JSONC to strict JSON even when its launcher already matches",
+  "handles admitted $scope Copilot JSONC whose launcher already matches",
   async ({ format, scope }) => {
     const entry = {
       type: "stdio",
@@ -335,11 +335,26 @@ it.each([
       undefined,
       resources,
     );
-    expect(first).toMatchObject({ ok: true, value: { status: "configured" } });
-    expect(JSON.parse(await readFile(path, "utf8"))).toEqual({
-      mcpServers: { rea: entry },
-    });
-    expect(await readFile(`${path}.rea.backup`, "utf8")).toBe(original);
+    if (scope === "project") {
+      // Workspace files accept comments and trailing commas natively, so a
+      // matching registration leaves the JSONC untouched.
+      expect(first).toMatchObject({ ok: true, value: { status: "unchanged" } });
+      expect(await readFile(path, "utf8")).toBe(original);
+      await expect(
+        readFile(`${path}.rea.backup`, "utf8"),
+      ).rejects.toMatchObject({
+        code: "ENOENT",
+      });
+    } else {
+      expect(first).toMatchObject({
+        ok: true,
+        value: { status: "configured" },
+      });
+      expect(JSON.parse(await readFile(path, "utf8"))).toEqual({
+        mcpServers: { rea: entry },
+      });
+      expect(await readFile(`${path}.rea.backup`, "utf8")).toBe(original);
+    }
     const beforeRepeat = await stat(path);
     expect(
       await registerMcpClientOnHost(client, launcher, undefined, resources),
