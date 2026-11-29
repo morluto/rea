@@ -27,6 +27,7 @@ import { lstat, realpath } from "node:fs/promises";
 import { posix, win32 } from "node:path";
 import { isQualifiedCallerPath } from "../filesystem/callerPath.js";
 import { canonicalCallerPath } from "../filesystem/canonicalCallerPath.js";
+import { withinLexicalDirectory } from "../filesystem/cacheDirectory.js";
 import { isAbsentClientConfigPath, isEnoentError } from "./ClientConfigPath.js";
 
 export type ClientRegistrationScope = "user" | "project";
@@ -669,6 +670,24 @@ export const readEffectiveClientRegistrationConfiguration = async (
         scope: "project",
         detail:
           "The selected file could not be verified in the native project configuration load order.",
+      });
+    let directory: string;
+    try {
+      directory = await realpath(project.projectDirectory);
+    } catch (cause: unknown) {
+      return err({
+        kind: "unreadable",
+        path: project.projectDirectory,
+        scope: "project",
+        detail: `The selected project directory could not be verified: ${errorMessage(cause)}.`,
+      });
+    }
+    if (!withinLexicalDirectory(target.transactionPath, directory, platform))
+      return err({
+        kind: "unreadable",
+        path: target.path,
+        scope: "project",
+        detail: `Project configuration ${target.path} resolves outside the selected project directory. Select a project-only file.`,
       });
   }
   const candidates = new Map<

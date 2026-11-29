@@ -234,8 +234,8 @@ it("resolves Antigravity project registration target to .agents/mcp_config.json"
   }
 });
 
-it("does not publish a workspace registration through a link to the global file", async () => {
-  const { client, home, projectDirectory } = await fixture();
+it("keeps workspace registration writes inside the selected directory", async () => {
+  const { client, home, projectDirectory, root } = await fixture();
   const project = join(projectDirectory, ".agents", "mcp_config.json");
   await writeConfiguration(client.configPath, {
     mcpServers: { other: server("keep-global") },
@@ -275,6 +275,25 @@ it("does not publish a workspace registration through a link to the global file"
     await expect(
       access(`${client.configPath}.rea.backup`),
     ).rejects.toMatchObject({
+      code: "ENOENT",
+    });
+    await unlink(dirname(project));
+    const outside = join(root, "separate", "mcp_config.json");
+    await writeConfiguration(outside, {
+      mcpServers: { other: server("keep") },
+    });
+    const outsideOriginal = await readFile(outside, "utf8");
+    await symlink(dirname(outside), dirname(project), "junction");
+    expect(await register()).toMatchObject({
+      ok: false,
+      error: {
+        message: expect.stringContaining(
+          "outside the selected project directory",
+        ),
+      },
+    });
+    expect(await readFile(outside, "utf8")).toBe(outsideOriginal);
+    await expect(access(`${outside}.rea.backup`)).rejects.toMatchObject({
       code: "ENOENT",
     });
     await unlink(dirname(project));
