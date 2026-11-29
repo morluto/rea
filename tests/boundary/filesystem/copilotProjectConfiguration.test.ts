@@ -111,6 +111,26 @@ it.skipIf(process.platform === "win32")(
     const result = await read();
     if (!result.ok) throw Error(result.error.detail);
     expect(readReaServer(result.value.document)).toEqual(server("user"));
+
+    // A load-invalid user row replayed through the alias must not hide
+    // the valid project row below it.
+    await writeConfiguration(client.configPath, {
+      mcpServers: { rea: { ...server("user"), tools: "*" } },
+    });
+    const invalidAlias = await read();
+    if (!invalidAlias.ok) throw Error(invalidAlias.error.detail);
+    expect(readReaServer(invalidAlias.value.document)).toEqual(
+      server("github"),
+    );
+
+    // The alias occurrence parses with the project dialect, so a bare
+    // server map in the user file is visible at project precedence.
+    await writeConfiguration(client.configPath, { rea: server("bare-user") });
+    const bareAlias = await read();
+    if (!bareAlias.ok) throw Error(bareAlias.error.detail);
+    expect(readReaServer(bareAlias.value.document)).toEqual(
+      server("bare-user"),
+    );
   },
 );
 

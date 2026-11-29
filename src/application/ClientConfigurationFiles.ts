@@ -839,12 +839,43 @@ export const readEffectiveClientRegistrationConfiguration = async (
     string,
     ProjectConfigurationSource | undefined
   >();
+  const copilotAliasOccurrences = new Set<ClientConfigurationSource>();
   for (const { path, userPath } of layers) {
     if (userPath !== undefined) {
       // Preserve this occurrence in native order while retaining the user
-      // file's parsed snapshot and ownership.
+      // file's ownership. Copilot reads the alias with its project
+      // dialect, so parse that view (bare maps included) and apply the
+      // same load checks ordinary project rows get.
       const source = userByPath.get(userPath);
-      if (source !== undefined) sources.push(source);
+      if (source === undefined) continue;
+      if (client.format !== "copilot_cli") {
+        sources.push(source);
+        continue;
+      }
+      const parsed = await readConfigurationFile(
+        path,
+        client.projectFormat ?? client.format,
+        resources,
+      );
+      const occurrence: ClientConfigurationSource =
+        parsed.ok && parsed.value !== undefined
+          ? {
+              ...parsed.value,
+              ...(project.mode === "ownership"
+                ? {}
+                : {
+                    servers: Object.fromEntries(
+                      Object.entries(parsed.value.servers).filter(([, entry]) =>
+                        copilotProjectServerLoads(entry, client),
+                      ),
+                    ),
+                  }),
+              sourcePath: userPath,
+              scope: "user",
+            }
+          : source;
+      copilotAliasOccurrences.add(occurrence);
+      sources.push(occurrence);
       continue;
     }
     let source = projectSources.get(path);
@@ -920,7 +951,7 @@ export const readEffectiveClientRegistrationConfiguration = async (
     layers: readonly ClientConfigurationSource[],
   ): readonly ClientConfigurationSource[] =>
     layers.map((source) =>
-      source.scope === "project"
+      source.scope === "project" || copilotAliasOccurrences.has(source)
         ? {
             ...source,
             servers: Object.fromEntries(
