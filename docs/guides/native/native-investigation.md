@@ -1175,6 +1175,11 @@ complete observation.
   slots and successfully decoded slots, rather than type-section entries.
   The `objc_class_method_ivar_metadata` counters count admitted class and
   metaclass objects and successfully decoded objects.
+  A class whose `class_ro_t` sets `RO_HAS_SWIFT_INITIALIZER` gets its field
+  layout from the Swift metadata initializer at load. In such a class, an ivar
+  with a stored offset of 0 has a null `offset`. An ivar with a stored size of 0
+  has a null `size`, `alignment` and `type_encoding`. Either row is partial with
+  `ivar_layout_assigned_at_load`.
   Pointers are decoded through the image's fixups:
   - `LC_DYLD_CHAINED_FIXUPS` rebases and binds, including the authenticated
     arm64e formats;
