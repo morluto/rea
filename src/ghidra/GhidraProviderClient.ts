@@ -141,6 +141,10 @@ import {
   isGhidraMainSelector,
 } from "./GhidraMachoEntryHint.js";
 import {
+  ghidraMachoEncryptionLimitations,
+  ghidraMachoSliceOffset,
+} from "./GhidraMachoEncryption.js";
+import {
   isGhidraInputFailureCode,
   type GhidraSessionError,
 } from "./GhidraSessionError.js";
@@ -611,6 +615,9 @@ export const createGhidraProviderClient = (input: {
   ];
   // Replaced by the reported per-program outcome once the handshake is checked.
   const disabledAnalyzerLimitations: string[] = [];
+  // Read once from the imported bytes after the session starts.
+  const encryptionLimitations: string[] = [];
+  let encryptionRead = false;
   const rawLanguage =
     target.format === "raw-binary"
       ? ghidraRawBinaryLanguage(
@@ -904,9 +911,39 @@ export const createGhidraProviderClient = (input: {
     };
   };
   let projectHistory: Evidence | undefined;
+  const sliceOffset = ghidraMachoSliceOffset(target);
+  const readEncryptionLimitations = async (
+    signal: AbortSignal | undefined,
+  ): Promise<AnalysisError | undefined> => {
+    if (
+      encryptionRead ||
+      sliceOffset === undefined ||
+      client.readTargetSnapshotRanges === undefined
+    )
+      return undefined;
+    const read = await client.readTargetSnapshotRanges(
+      (range, size) =>
+        ghidraMachoEncryptionLimitations(range, size, sliceOffset),
+      signal,
+    );
+    if (!read.ok && read.error.cleanupFailure !== undefined)
+      return read.error.cleanupFailure;
+    encryptionLimitations.splice(
+      0,
+      encryptionLimitations.length,
+      ...(read.ok
+        ? read.value
+        : [
+            "Encryption status of the imported Mach-O slice is unknown: its bytes could not be read. Results may be derived from ciphertext.",
+          ]),
+    );
+    encryptionRead = true;
+    return undefined;
+  };
   const checkSessionObservations = async (
     operation: AnalysisOperation,
     info: GhidraSessionInfo,
+    signal: AbortSignal | undefined,
   ): Promise<AnalysisError | undefined> => {
     if (target.format === "pe") {
       pdbLimitations.splice(
@@ -992,7 +1029,10 @@ export const createGhidraProviderClient = (input: {
           ...ghidraDisabledAnalyzerLimitations(info.disabled_analyzers),
         );
     }
-    if (extensionFailure === undefined) return undefined;
+    // A snapshot read whose cleanup failed reports that failure; the
+    // session stays open and the next start reads again.
+    if (extensionFailure === undefined)
+      return await readEncryptionLimitations(signal);
     const closed = await client.close();
     return closed.ok
       ? extensionFailure
@@ -1018,7 +1058,11 @@ export const createGhidraProviderClient = (input: {
       );
     if (operation === "health" || handshakeEstablishesProvider)
       providerStarted = true;
-    const failed = await checkSessionObservations(operation, started.value);
+    const failed = await checkSessionObservations(
+      operation,
+      started.value,
+      options?.signal,
+    );
     return failed === undefined ? started : err(failed);
   };
   const releaseLimitation = unverifiedGhidraBuildLimitation(
@@ -1045,6 +1089,7 @@ export const createGhidraProviderClient = (input: {
             ]),
       ...providerLimitations,
       ...targetLimitations,
+      ...encryptionLimitations,
       ...(psp ? GHIDRA_PSP_LIMITATIONS : []),
       ...softFloatLimitations,
       ...riscvPolicyLimitations,

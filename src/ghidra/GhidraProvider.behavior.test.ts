@@ -106,6 +106,7 @@ import {
 } from "./GhidraSessionErrorProjection.js";
 import { GhidraLaunchError, GhidraHeadlessLauncher } from "./GhidraLauncher.js";
 import { strippedMachoWithMain } from "./GhidraMachoEntryHint.fixture.js";
+import { ghidraMachoMainEntryCandidate } from "./GhidraMachoEntryHint.js";
 import {
   AnalysisArtifactChangedError,
   AnalysisCancelledError,
@@ -2101,9 +2102,13 @@ const missingMachoMain = async (options: {
           size: number,
         ) => Promise<T>,
       ) => {
-        snapshot.reads += 1;
-        if (options.snapshotFailure !== undefined)
-          return err(options.snapshotFailure);
+        // The session also reads the slice's encryption state; only the
+        // LC_MAIN advisory read is counted and made to fail.
+        if (read === ghidraMachoMainEntryCandidate) {
+          snapshot.reads += 1;
+          if (options.snapshotFailure !== undefined)
+            return err(options.snapshotFailure);
+        }
         return ok(
           await read(
             async (position, length) =>
@@ -2138,6 +2143,88 @@ const missingMachoMain = async (options: {
     await client.close();
   }
 };
+
+const machoAddressLimitations = async (image: Buffer) => {
+  const ghidra = provider(installationHost(), () => ({
+    start: async () => ok(sessionInfo()),
+    callTool: async () => ok("0x100000460"),
+    readTargetSnapshotRanges: async <T>(
+      read: (
+        range: (position: number, length: number) => Promise<Uint8Array>,
+        size: number,
+      ) => Promise<T>,
+    ) =>
+      ok(
+        await read(
+          async (position, length) =>
+            image.subarray(position, position + length),
+          image.byteLength,
+        ),
+      ),
+    close: async () => ok(null),
+  }));
+  onTestFinished(async () => {
+    await ghidra.closeOwnedResources();
+  });
+  const target = executableTarget("mach-o", "arm64");
+  const resolved = await ghidra.resolveAnalysisProfile(target);
+  if (!resolved.ok) throw resolved.error;
+  if (resolved.value.profile === null)
+    throw new Error("Expected a bound Ghidra profile");
+  const client = ghidra.createClient(target, resolved.value.profile);
+  try {
+    const result = await client.execute("procedure_address", {
+      procedure: "0x100000460",
+    });
+    if (!result.ok) throw result.error;
+    return result.value.limitations;
+  } finally {
+    await client.close();
+  }
+};
+
+/** A thin arm64 executable whose __TEXT bytes 0x4000-0x8000 carry `cryptid`. */
+const encryptedMacho = (cryptid: number): Buffer => {
+  const image = Buffer.alloc(0x8000);
+  image.writeUInt32LE(0xfeedfacf, 0);
+  image.writeUInt32LE(0x0100000c, 4);
+  image.writeUInt32LE(2, 12);
+  image.writeUInt32LE(2, 16);
+  image.writeUInt32LE(72 + 24, 20);
+  const segment = 32;
+  image.writeUInt32LE(0x19, segment);
+  image.writeUInt32LE(72, segment + 4);
+  image.write("__TEXT", segment + 8, "latin1");
+  image.writeBigUInt64LE(0x100000000n, segment + 24);
+  image.writeBigUInt64LE(0x8000n, segment + 32);
+  image.writeBigUInt64LE(0n, segment + 40);
+  image.writeBigUInt64LE(0x8000n, segment + 48);
+  const encryption = segment + 72;
+  image.writeUInt32LE(0x2c, encryption);
+  image.writeUInt32LE(24, encryption + 4);
+  image.writeUInt32LE(0x4000, encryption + 8);
+  image.writeUInt32LE(0x4000, encryption + 12);
+  image.writeUInt32LE(cryptid, encryption + 16);
+  return image;
+};
+
+describe("Ghidra results on an encrypted Mach-O slice", () => {
+  it("states the ciphertext range on results from an encrypted slice", async () => {
+    const limitations = await machoAddressLimitations(encryptedMacho(1));
+    expect(
+      limitations.filter((line) =>
+        line.includes(
+          "are ciphertext (cryptid 1), at VM addresses 0x100004000-0x100008000",
+        ),
+      ),
+    ).toHaveLength(1);
+  });
+
+  it("adds no encryption limitation for an unencrypted slice", async () => {
+    const limitations = await machoAddressLimitations(encryptedMacho(0));
+    expect(limitations.join("\n")).not.toMatch(/ciphertext|Encryption status/u);
+  });
+});
 
 describe("Ghidra missing main on a Mach-O with LC_MAIN", () => {
   it.each(["main", "_main", "MAIN", " main "])(
