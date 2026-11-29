@@ -1834,3 +1834,24 @@ it.each([
 ] as const)("reads %s as the Win32 name pass does", async (path, expected) => {
   expect(await extensionForRelativePath(path)).toBe(expected);
 });
+
+/**
+ * A producer may spell the device prefix with forward slashes. Both forms reach
+ * Windows verbatim, so the mode is fixed and the stored name is read as written.
+ */
+it("reads a device prefix spelled with forward slashes", async () => {
+  const report = await parse(
+    windowsShortcutBytes({
+      linkInfo: null,
+      relativePath: "//?/C:/%DIR%/app.exe ",
+      idList: null,
+      iconLocation: "",
+    }),
+  );
+  const found = report.observations.find(
+    ({ kind }) => kind === "target_extension",
+  );
+  expect(found?.kind === "target_extension" ? found.extension : undefined).toBe(
+    ".exe ",
+  );
+});
