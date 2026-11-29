@@ -1326,26 +1326,24 @@ const readCopilotProjectTrust = async (
   }
 };
 
+/**
+ * Parse one native Copilot project row. Copilot skips rows it cannot load,
+ * so precedence may only trust a row whose shared policy and transport
+ * fields all parse in Copilot's own format.
+ */
 const copilotProjectServerLoads = (
   entry: unknown,
   client: SetupClient,
 ): boolean => {
   if (!isRecord(entry)) return false;
-  if (
-    entry.type !== undefined &&
-    !["local", "stdio", "http", "sse"].some((type) => entry.type === type)
-  )
-    return false;
+  const stringRecord = (value: unknown): boolean =>
+    isRecord(value) &&
+    Object.values(value).every((item) => typeof item === "string");
+  // Shared policy binds both transports.
   if (
     entry.tools !== undefined &&
     (!Array.isArray(entry.tools) ||
       entry.tools.some((tool: unknown) => typeof tool !== "string"))
-  )
-    return false;
-  if (
-    entry.env !== undefined &&
-    (!isRecord(entry.env) ||
-      Object.values(entry.env).some((value) => typeof value !== "string"))
   )
     return false;
   if (
@@ -1358,13 +1356,24 @@ const copilotProjectServerLoads = (
     entry.type === "sse" ||
     (entry.type === undefined && entry.url !== undefined)
   )
-    return typeof entry.url === "string" && entry.url.length > 0;
+    return (
+      typeof entry.url === "string" &&
+      entry.url.length > 0 &&
+      (entry.headers === undefined || stringRecord(entry.headers))
+    );
+  if (
+    entry.type !== undefined &&
+    entry.type !== "local" &&
+    entry.type !== "stdio"
+  )
+    return false;
   return (
     typeof entry.command === "string" &&
     entry.command.length > 0 &&
     (entry.args === undefined ||
       (Array.isArray(entry.args) &&
         entry.args.every((arg: unknown) => typeof arg === "string"))) &&
+    (entry.env === undefined || stringRecord(entry.env)) &&
     parseClientRegistrationPolicy(entry, client).ok
   );
 };

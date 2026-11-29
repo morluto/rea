@@ -326,6 +326,14 @@ it("falls back to the user server for untrusted or invalid Copilot workspace sou
   const invalidRemote = await read();
   if (!invalidRemote.ok) throw Error(invalidRemote.error.detail);
   expect(readReaServer(invalidRemote.value.document)).toEqual(server("user"));
+  await writeConfiguration(workspace, {
+    mcpServers: {
+      rea: { type: "http", url: "https://example.invalid", headers: "no" },
+    },
+  });
+  const invalidHeaders = await read();
+  if (!invalidHeaders.ok) throw Error(invalidHeaders.error.detail);
+  expect(readReaServer(invalidHeaders.value.document)).toEqual(server("user"));
   await writeFile(
     workspace,
     '{ "mcpServers": { "rea": { "command": "workspace", }, }, }',
