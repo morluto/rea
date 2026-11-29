@@ -3,7 +3,9 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
+import { AnalysisCancelledError } from "../domain/analysisErrorCore.js";
 import type { execFileOutput } from "../process/ExecFileOutput.js";
+import { ArtifactResourceScope } from "../resources/ArtifactResourceScope.js";
 import {
   createMacHopperPythonHost,
   inspectMacHopperPython,
@@ -218,6 +220,24 @@ describe("macOS Hopper Python check", () => {
     });
   });
 
+  it("inspects a PythonPath with surrounding whitespace exactly as stored", async () => {
+    const stored = ` ${PYTHON_ORG} `;
+    const check = await inspectMacHopperPython(
+      fakeHost({ ...installed, pythonPath: stored }),
+      LAUNCHER,
+    );
+
+    // The trimmed path exists; the stored one does not.
+    expect(check).toMatchObject({
+      ok: false,
+      classification: "config_drift",
+      detail: `PythonPath does not name an existing file: ${JSON.stringify(stored)}`,
+      details: {
+        python_path: { state: "set", path: stored, image: "missing" },
+      },
+    });
+  });
+
   it("propagates failures that are not command results", async () => {
     const cancelled = new Error("cancelled");
     await expect(
@@ -422,7 +442,33 @@ describe("macOS Hopper Python host", () => {
       signal: controller.signal,
     });
 
-    await expect(host.image(path)).rejects.toThrow();
+    const failure: unknown = await host.image(path).catch((cause) => cause);
+    expect(failure).toBeInstanceOf(AnalysisCancelledError);
+    expect(failure).toMatchObject({ operation: "doctor", cause: "stop" });
+  });
+
+  it("keeps a candidate read open in the probe scope until it settles", async () => {
+    const path = join(await createTestTempDirectory("rea-hopper-py-"), "image");
+    await writeFile(path, thin(ARM64, 6));
+    const scope = new ArtifactResourceScope();
+    const host = createMacHopperPythonHost({
+      run: () => Promise.reject(new Error("not run")),
+      environment: {},
+      architecture: "arm64",
+      resourceScope: scope.forCloseOwners(),
+    });
+    const order: string[] = [];
+
+    const read = host.image(path).then((image) => {
+      order.push("read");
+      return image;
+    });
+    const closed = scope.close().then(() => order.push("closed"));
+    await Promise.all([read, closed]);
+
+    // Closing waits for the admitted read, so a close it fails is retried and reported.
+    expect(order).toEqual(["read", "closed"]);
+    expect((await read).state).toBe("compatible");
   });
 
   it("passes only HOME and DEVELOPER_DIR with a fixed system PATH", async () => {

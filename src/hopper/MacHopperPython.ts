@@ -4,16 +4,14 @@ import {
   readFatContainerTable,
   readMachoHeaderPrefixFacts,
 } from "../domain/apple/machoContainer.js";
+import { cancelledBy, carriedReason } from "../domain/analysisErrorCore.js";
 import {
-  RegularFileCancelled,
   RegularFileCleanupFailure,
+  regularFileCancellation,
   withOwnedRegularFile,
 } from "../filesystem/OwnedRegularFile.js";
 import { readFileHandleRange } from "../filesystem/readFileHandleRange.js";
-import {
-  NonRegularFileReadError,
-  RegularFileOperationCancelled,
-} from "../filesystem/RegularFile.js";
+import { NonRegularFileReadError } from "../filesystem/RegularFile.js";
 import { errorMessage } from "../kernel/errorMessage.js";
 import type { RetainedResourceScope } from "../ports/AnalysisProvider.js";
 import type { DoctorCheck } from "../ports/DoctorProviderInspection.js";
@@ -177,34 +175,50 @@ export const createMacHopperPythonHost = (options: {
         return { state: "unknown", reason: errorMessage(cause) };
       }
     },
-    image: async (path) => {
-      try {
-        return await withOwnedRegularFile(
-          path,
-          {
-            ...(options.signal === undefined ? {} : { signal: options.signal }),
-            retainFailedClose: (owner) =>
-              options.resourceScope.retain(owner, path),
-          },
-          async ({ handle }) =>
-            classifyImage(
-              await readFileHandleRange(handle, 0, HEADER_BYTES),
-              options.architecture,
-            ),
-        );
-      } catch (cause: unknown) {
-        if (
-          cause instanceof RegularFileCleanupFailure ||
-          cause instanceof RegularFileCancelled ||
-          cause instanceof RegularFileOperationCancelled
-        )
-          throw cause;
-        if (isAbsent(cause)) return { state: "missing" };
-        return cause instanceof NonRegularFileReadError
-          ? { state: "incompatible", reason: "not a regular file" }
-          : { state: "unknown", reason: errorMessage(cause) };
-      }
-    },
+    // Candidates are read concurrently. Admitting each read to the probe scope
+    // makes its close wait for every peer, so a close that fails after another
+    // read rejected is retried and reported by that close.
+    image: (path) =>
+      options.resourceScope.run(async () => {
+        try {
+          return await withOwnedRegularFile(
+            path,
+            {
+              ...(options.signal === undefined
+                ? {}
+                : { signal: options.signal }),
+              retainFailedClose: (owner) =>
+                options.resourceScope.retain(owner, path),
+            },
+            async ({ handle }) =>
+              classifyImage(
+                await readFileHandleRange(handle, 0, HEADER_BYTES),
+                options.architecture,
+              ),
+          );
+        } catch (cause: unknown) {
+          // Doctor recognizes only its own cancellation, so a file read's
+          // cancellation keeps the caller's reason across this boundary.
+          const cancellation = regularFileCancellation(cause);
+          if (cancellation !== undefined)
+            throw cancelledBy("doctor", carriedReason(cancellation.reason), {
+              ...(cause instanceof RegularFileCleanupFailure
+                ? {
+                    cleanup: {
+                      reason: errorMessage(cause.cleanupCause),
+                      resources: [path],
+                    },
+                  }
+                : {}),
+              diagnostics: { hopper_python: { image: path } },
+            });
+          if (cause instanceof RegularFileCleanupFailure) throw cause;
+          if (isAbsent(cause)) return { state: "missing" };
+          return cause instanceof NonRegularFileReadError
+            ? { state: "incompatible", reason: "not a regular file" }
+            : { state: "unknown", reason: errorMessage(cause) };
+        }
+      }),
     listDirectory: async (path) => {
       try {
         return { state: "listed", entries: await readdir(path) };
@@ -283,13 +297,15 @@ const readPythonPath = async (
 ): Promise<PythonPath> => {
   if (bundle.state === "unknown") return bundle;
   try {
-    const path = (
-      await host.run("/usr/bin/defaults", [
-        "read",
-        bundle.identifier,
-        "PythonPath",
-      ])
-    ).stdout.trim();
+    const { stdout } = await host.run("/usr/bin/defaults", [
+      "read",
+      bundle.identifier,
+      "PythonPath",
+    ]);
+    // `defaults read` prints a string value unchanged plus one newline. Only
+    // that newline is framing: trimming more would inspect a path other than
+    // the stored one that Hopper reads.
+    const path = stdout.endsWith("\n") ? stdout.slice(0, -1) : stdout;
     return path === ""
       ? { state: "unset" }
       : { state: "set", path, image: await host.image(path) };
@@ -413,7 +429,12 @@ const projectCheck = (
       remediation: `Resolve the reported reason, or select Hopper's application launcher with HOPPER_LAUNCHER_PATH, then rerun rea doctor --provider hopper.`,
     });
   if (pythonPath.state === "set") {
-    const { path, image } = pythonPath;
+    const { image } = pythonPath;
+    // Quote a value whose surrounding whitespace would otherwise be invisible.
+    const path =
+      pythonPath.path.trim() === pythonPath.path
+        ? pythonPath.path
+        : JSON.stringify(pythonPath.path);
     switch (image.state) {
       case "compatible":
         // Header facts cannot establish that Hopper loads Python from the file.
