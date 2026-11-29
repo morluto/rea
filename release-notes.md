@@ -530,6 +530,7 @@
 * **javascript:** unwrap pure SequenceExpression call targets ([#14396](https://github.com/morluto/rea/issues/14396)) ([c9831a9](https://github.com/morluto/rea/commit/c9831a9d4f256964de2bf7d25700647210d41388))
 * **javascript:** validate literal options.port on net and tls connects ([#14760](https://github.com/morluto/rea/issues/14760)) ([352f608](https://github.com/morluto/rea/commit/352f6085e50325a31185affad68c4f8ec53d5a6f))
 * **javascript:** verify Expo context getter ownership ([#13803](https://github.com/morluto/rea/issues/13803)) ([8c16d7d](https://github.com/morluto/rea/commit/8c16d7d18f71c0057240db4122c5df9a8b907a95))
+* **keyed-archive:** preflight the XML decode budget ([#14999](https://github.com/morluto/rea/issues/14999)) ([2430ff7](https://github.com/morluto/rea/commit/2430ff7d503f638b1b189d1f118bc6f62d489748))
 * **labview:** read section names past the declared block-info extent ([#14970](https://github.com/morluto/rea/issues/14970)) ([8e057e0](https://github.com/morluto/rea/commit/8e057e08d6e1a9590e745af39ad0d63aa46ba431))
 * **limits:** apply producer.output_bytes within each producer's maximum ([#14668](https://github.com/morluto/rea/issues/14668)) ([05e5c91](https://github.com/morluto/rea/commit/05e5c915263b766dfcdc03319723f2ca40d9b420))
 * **limits:** budget Rust dependency parser ceilings per call ([#14666](https://github.com/morluto/rea/issues/14666)) ([1557159](https://github.com/morluto/rea/commit/155715942e6d8f549bb240529b887e0f86457d2b))
@@ -549,6 +550,7 @@
 * **macho:** report a FAT header or table cut off by the file's end as truncated ([#14233](https://github.com/morluto/rea/issues/14233)) ([187793b](https://github.com/morluto/rea/commit/187793ba6158b23efe81160ac8ae6334a700bf35))
 * **macho:** report Mach-O read failures as target failures and delete MachoReadIssue ([#14416](https://github.com/morluto/rea/issues/14416)) ([5b79ae5](https://github.com/morluto/rea/commit/5b79ae5d62be355c5f955fe43c42a8e15b891a64))
 * **macho:** select arm64e.x1 slices of universal Mach-O files by exact subtype ([#14881](https://github.com/morluto/rea/issues/14881)) ([92b082b](https://github.com/morluto/rea/commit/92b082bcaf3e224fd0d03d7279728516fcbd45e7))
+* **macho:** separate chained bind addends from import names ([#14900](https://github.com/morluto/rea/issues/14900)) ([2a1a5e9](https://github.com/morluto/rea/commit/2a1a5e903fe4535b659f053af177416011e03882))
 * **macho:** validate encryption mapping segment and section bounds against the slice ([#14287](https://github.com/morluto/rea/issues/14287)) ([0b7388e](https://github.com/morluto/rea/commit/0b7388ebe1f54375896eb5897c643406bd1653b2))
 * **managed:** isolate invalid string loads from member coverage ([#13588](https://github.com/morluto/rea/issues/13588)) ([4d507e8](https://github.com/morluto/rea/commit/4d507e861282e8ffa5f0e2e09fc523e40a5dd6e7))
 * **maven:** preserve property value spelling ([#13442](https://github.com/morluto/rea/issues/13442)) ([b43084c](https://github.com/morluto/rea/commit/b43084c7fd892524bce20982719ef08df3310687))
@@ -727,8 +729,10 @@
 * **windows:** accept a private DACL when the user is SYSTEM ([#14769](https://github.com/morluto/rea/issues/14769)) ([62a4bee](https://github.com/morluto/rea/commit/62a4bee42cabefe8979d82229c67e266c79e784d))
 * **windows:** keep N-API failures inside the callback ([#13193](https://github.com/morluto/rea/issues/13193)) ([5c9d0aa](https://github.com/morluto/rea/commit/5c9d0aa0b31e56bc9c3798945b185ab428239d63))
 * **windows:** recover from a corrupt Node header cache ([#14259](https://github.com/morluto/rea/issues/14259)) ([a19b3db](https://github.com/morluto/rea/commit/a19b3dbaab323be37bb8e20bde833f064d3957d7))
+* **xml:** bound element depth at the XML syntax boundary ([#14998](https://github.com/morluto/rea/issues/14998)) ([06761f2](https://github.com/morluto/rea/commit/06761f29939f915466d910fd7044479289c4fa20))
 * **yara:** refuse rule files with include directives before yara starts ([#14937](https://github.com/morluto/rea/issues/14937)) ([72c0f5c](https://github.com/morluto/rea/commit/72c0f5caf2b3c19144c6bc8c50a7361a76f2c103))
 * **zip:** account apksigner alignment padding before the APK Signing Block ([#14232](https://github.com/morluto/rea/issues/14232)) ([6d408c0](https://github.com/morluto/rea/commit/6d408c048006c54f7e4ca371e78caee3f0d6c43a))
+* **zip:** bound the member count of a ZIP inventory ([#14997](https://github.com/morluto/rea/issues/14997)) ([996ab6e](https://github.com/morluto/rea/commit/996ab6e2ae4f2078d0665f2e9bb28a2833c59601))
 
 
 ### Performance Improvements
