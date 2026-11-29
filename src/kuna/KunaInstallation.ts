@@ -7,6 +7,7 @@ import { randomUUID } from "node:crypto";
 import { realpath } from "node:fs/promises";
 import { appendCallerPath } from "../filesystem/callerPath.js";
 
+import type { Deadline } from "../domain/deadline.js";
 import { jsonValueSchema, type JsonValue } from "../domain/jsonValue.js";
 import type { AnalysisError } from "../domain/analysisErrorBase.js";
 import {
@@ -113,6 +114,8 @@ export interface KunaSpecConfirmationContext {
   readonly operation: string;
   readonly signal: AbortSignal;
   readonly deadline: KunaDeadline;
+  /** Clock shared with the child this spawn is about to start. */
+  readonly budget: Deadline;
   /**
    * The spawn owner registers this lease. A shared export uses the cache,
    * not the client that happened to start the build.
@@ -124,8 +127,8 @@ export interface KunaSpecConfirmationContext {
 }
 
 /**
- * Lazy specification check for one operation. The first spawn runs it; later
- * spawns in that operation reuse the result; a path that never spawns does not.
+ * Lazy specification check for one operation. Spawns share one identity
+ * result. Each spawn waits on its own signal, deadline, and cleanup owner.
  */
 export type KunaSpecConfirmation = (
   context: KunaSpecConfirmationContext,

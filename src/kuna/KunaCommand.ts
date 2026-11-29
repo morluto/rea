@@ -7,6 +7,7 @@ import {
   type AnalysisCapturedOutput,
 } from "../domain/analysisErrorBase.js";
 import { analysisSettingLimit } from "../domain/analysisSettingDefinitions.js";
+import { Deadline } from "../domain/deadline.js";
 import { analysisErrorWithCleanupFailure } from "../domain/analysisErrorCleanup.js";
 import {
   AnalysisOutputError,
@@ -261,6 +262,23 @@ export const verifyKunaExecutableDigest = async (
   return sha256 === installation.sha256 ? undefined : sha256;
 };
 
+/** The configured deadline, named for the setting that owns this run. */
+const kunaOperationTimeout = (
+  request: KunaCommandRequest,
+): AnalysisTimeoutError => {
+  const { setting, ms, source } = request.deadline;
+  const analysisSetting =
+    setting === "REA_KUNA_TIMEOUT_MS"
+      ? "kuna.function_timeout_ms"
+      : "kuna.project_timeout_ms";
+  const subcommand = request.arguments[0] ?? "kuna";
+  return new AnalysisTimeoutError(request.operation, ms, {
+    limit: analysisSettingLimit(analysisSetting, ms, source),
+    userMessage: `kuna ${subcommand} did not finish within ${analysisSetting} (${String(ms)} ms).`,
+    remediationAction: `${analysisSetting} is ${String(ms)} ms. It can be changed at runtime with update_analysis_settings. The launch seed is ${setting}.`,
+  });
+};
+
 /** Run Kuna under an owned process group with REA's environment and limits. */
 export const runKunaCommand = async (
   request: KunaCommandRequest,
@@ -306,12 +324,16 @@ export const runKunaCommand = async (
               }),
     };
   }
+  const budget = Deadline.after(request.timeoutMs);
+  if (budget.remainingMs() === 0)
+    return { kind: "failed", error: kunaOperationTimeout(request) };
   if (installation.confirmSpecIdentity !== undefined) {
     const scan = () =>
       installation.confirmSpecIdentity!({
         operation: request.operation,
         signal: request.signal,
         deadline: request.deadline,
+        budget,
         retainFailedClose: (owner, resource) =>
           request.retainFailedFileClose(owner, resource),
       });
@@ -320,6 +342,8 @@ export const runKunaCommand = async (
       : await scan();
     if (!confirmed.ok) return { kind: "failed", error: confirmed.error };
   }
+  if (budget.remainingMs() === 0)
+    return { kind: "failed", error: kunaOperationTimeout(request) };
   try {
     const snapshot = await runOwnedCommand(
       {
@@ -333,7 +357,7 @@ export const runKunaCommand = async (
         env: { TMPDIR: request.workspace },
       },
       {
-        timeoutMs: Math.max(1, request.timeoutMs),
+        timeoutMs: Math.max(1, budget.remainingMs()),
         diagnosticBytes: request.outputBytes,
         ...(request.stdout === undefined ? {} : { stdout: request.stdout }),
       },

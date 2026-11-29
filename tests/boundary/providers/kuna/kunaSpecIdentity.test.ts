@@ -24,6 +24,7 @@ import { identifyKunaExternalSpecs } from "../../../../src/kuna/KunaSpecIdentity
 import { AnalysisCleanupLease } from "../../../../src/resources/AnalysisCleanupLease.js";
 import { classifyProviderFailure } from "../../../../src/providers/classifyProviderFailure.js";
 import type { RetainedResourceScope } from "../../../../src/ports/AnalysisProvider.js";
+import { awaitAcknowledgement } from "../../../fixtures/lifecycleAcknowledgement.js";
 import { createTestTempDirectory } from "../../../fixtures/temporaryDirectory.js";
 import { fakeKunaCalls, writeFakeKuna } from "./fakeKuna.js";
 import { inspectKunaInstallationOwned } from "./kunaResourceScope.js";
@@ -355,6 +356,115 @@ it("returns a typed cancellation when the spec scan is aborted", async () => {
   }
 });
 
+it("does not cancel the export when the standalone decompile scan is aborted", async () => {
+  const root = await createTestTempDirectory("rea-kuna-spec-independent-");
+  const specs = join(root, "specs");
+  await mkdir(specs);
+  await writeFile(join(specs, "x.sla"), "version-a");
+  const { open, kuna } = await session(
+    "rea-kuna-spec-independent-session-",
+    {},
+    { KUNA_SPECS: specs },
+  );
+  const client = open();
+  expect((await client.execute("health", {})).ok).toBe(true);
+  let releaseScan: () => void = () => undefined;
+  const scanHeld = new Promise<void>((resolve) => {
+    releaseScan = resolve;
+  });
+  let markStarted: () => void = () => undefined;
+  const scanStarted = new Promise<void>((resolve) => {
+    markStarted = resolve;
+  });
+  const original = StableFileHash.hashStableFile;
+  const hash = vi
+    .spyOn(StableFileHash, "hashStableFile")
+    .mockImplementation(async (path, options) => {
+      if (!String(path).endsWith(".sla")) return original(path, options);
+      markStarted();
+      await scanHeld;
+      return original(path, options);
+    });
+  const caller = new AbortController();
+  const run = client.execute(
+    "procedure_pseudo_code",
+    { procedure: "main" },
+    { signal: caller.signal },
+  );
+  try {
+    await awaitAcknowledgement(scanStarted, run, "decompile spec scan");
+    caller.abort();
+    releaseScan();
+    const result = await run;
+    expect(result.ok).toBe(false);
+    if (result.ok) throw new Error("aborted decompile succeeded");
+    expect(result.error._tag).toBe("AnalysisCancelledError");
+    await awaitAcknowledgement(
+      (async () => {
+        for (;;) {
+          const calls = await fakeKunaCalls(kuna);
+          if (calls.some(({ argv }) => argv[0] === "decompile-project")) return;
+          await new Promise((resolve) => setTimeout(resolve, 10));
+        }
+      })(),
+      new Promise(() => undefined),
+      "export after the decompile abort",
+    );
+  } finally {
+    caller.abort();
+    releaseScan();
+    await Promise.allSettled([run]);
+    hash.mockRestore();
+  }
+});
+
+it("charges spec scan time against the child deadline", async () => {
+  const root = await createTestTempDirectory("rea-kuna-spec-budget-");
+  const specs = join(root, "specs");
+  await mkdir(specs);
+  await writeFile(join(specs, "x.sla"), "version-a");
+  const { open, kuna } = await session(
+    "rea-kuna-spec-budget-session-",
+    { strings: "hang" },
+    { KUNA_SPECS: specs },
+  );
+  const client = open();
+  expect((await client.execute("health", {})).ok).toBe(true);
+  const original = StableFileHash.hashStableFile;
+  const hash = vi
+    .spyOn(StableFileHash, "hashStableFile")
+    .mockImplementation(async (path, options) => {
+      if (String(path).endsWith(".sla"))
+        await new Promise((resolve) => setTimeout(resolve, 150));
+      return original(path, options);
+    });
+  const started = Date.now();
+  try {
+    const refused = await runWithAnalysisOperationSnapshot(
+      { revision: 1, overrides: { "kuna.project_timeout_ms": 200 } },
+      () => client.execute("list_strings", {}),
+    );
+    const elapsed = Date.now() - started;
+    expect(refused.ok).toBe(false);
+    if (refused.ok) throw new Error("scan plus child exceeded the deadline");
+    expect(refused.error).toMatchObject({
+      _tag: "AnalysisTimeoutError",
+      timeoutMs: 200,
+      limit: {
+        setting: "kuna.project_timeout_ms",
+        effective_value: 200,
+        unit: "ms",
+      },
+    });
+    expect(elapsed).toBeLessThan(350);
+    expect(
+      (await fakeKunaCalls(kuna)).filter(({ argv }) => argv[0] === "strings"),
+    ).toHaveLength(1);
+  } finally {
+    hash.mockRestore();
+  }
+});
+
 it("returns a typed timeout when the spec scan exceeds the operation deadline", async () => {
   const root = await createTestTempDirectory("rea-kuna-spec-timeout-");
   const specs = join(root, "specs");
@@ -445,7 +555,6 @@ it("keeps a shared export's spec-close lease after the starting client closes", 
     .mockImplementation(async function (this: OwnedFileHandle) {
       if (!hashingSpec) return originalClose.call(this);
       hashingSpec = false;
-      close.mockRestore();
       markReached();
       await closeUnblocked;
       await originalClose.call(this);
@@ -454,7 +563,11 @@ it("keeps a shared export's spec-close lease after the starting client closes", 
   const firstRun = first.execute("procedure_assembly", { procedure: "main" });
   const secondRun = second.execute("procedure_assembly", { procedure: "main" });
   try {
-    await scanWaiting;
+    await awaitAcknowledgement(
+      scanWaiting,
+      Promise.all([firstRun, secondRun]),
+      "shared export spec close",
+    );
     expect(await first.close()).toEqual({ ok: true, value: null });
     releaseClose();
     const failed = await secondRun;
@@ -462,12 +575,15 @@ it("keeps a shared export's spec-close lease after the starting client closes", 
     if (failed.ok) throw new Error("shared export hid the spec close");
     expect(failed.error.cleanupIncomplete).toBe(true);
     await firstRun;
-    expect((await provider.closeOwnedResources()).ok).toBe(true);
+    expect(failed.error.cleanupIncomplete).toBe(true);
+    expect((await second.close()).ok).toBe(true);
     expect(failed.error.cleanupIncomplete).toBe(false);
+    expect((await provider.closeOwnedResources()).ok).toBe(true);
   } finally {
+    releaseClose();
+    await Promise.allSettled([firstRun, secondRun]);
     hash.mockRestore();
     close.mockRestore();
-    releaseClose();
   }
 });
 
