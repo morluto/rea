@@ -628,6 +628,7 @@ matching real-provider lane.
 | Documentation or generated metadata       | `npm run docs:check`                                          | `npm run verify:docs:routes` for rendered routes and anchors |
 | Engine adapter                            | Its real-provider lane below                                  | Host, version, target identity, and owned cleanup            |
 | Client configuration or schema conversion | [Native client lane](client-verification.md)                  | Distinguish loopback models from live services               |
+| ChatGPT Work build or desktop-only report | [Manual desktop check](client-verification.md#check-a-desktop-release) | Compare initialization receipts from the signed app and its bundled CLI |
 | Agent investigation quality               | [Agent evaluation](#agent-evaluation-and-conformance-records) | Review transcript and scenario-specific evidence             |
 
 ### Provider-backed workflow verification

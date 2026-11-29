@@ -49,15 +49,18 @@ The **Native MCP registration** workflow runs pinned client versions on changes
 to the covered paths and on manual dispatch. Its weekly run checks the current
 npm releases. Each client installs and runs in a container with a copy of the
 tracked source and no GitHub credentials or runner mounts. The Codex job uploads
-its registration failure report when available. Desktop Work, IDE extensions, and other clients require their own
-launch evidence.
+its registration failure report when available.
 
 ### Check a desktop release
 
-Use a fresh, trusted test project with the client fully restarted. For the
-following Codex TOML, replace the paths with an absolute Node executable, the
-probe from a checkout with `npm ci`, and a fresh receipt path for each server.
-The probe records only successful initialization and the name of its one tool.
+Use this manual check when verifying a new ChatGPT Work build or investigating
+a desktop-specific report. Routine PR coverage runs the native CLI checks above
+unattended. Work reads project registrations through a separate launch path.
+
+In a disposable, trusted project, add these entries to `.codex/config.toml`.
+Use the absolute path to Node, the probe in a checkout with `npm ci`, and two
+unused receipt paths in an existing writable directory. Keep the selector out
+of the parent environment so that only the literal registration supplies it.
 
 ```toml
 [mcp_servers.probe_literal]
@@ -79,13 +82,25 @@ args = [
 env_vars = ["LANG"]
 ```
 
-Start a Work turn. Expect `probe_environment_selected` for the literal and
-`probe_environment_absent` for the control. To check structured references,
-change one `env_vars` list to `[{name="LANG", source="local"}]`, use new receipt
-paths, and repeat. Swap which server gets the structured reference in a second
-fresh window. A missing receipt identifies a server that never completed
-initialization. A receipt with the wrong tool identifies a changed environment.
-Record the desktop and bundled CLI versions alongside the two results.
+1. Open the test project in a fresh Work window and send an ordinary message,
+   such as “Reply OK without using tools.” The client starts its MCP servers as
+   part of the turn. A tool call or approval is unnecessary.
+2. Read both JSON receipts after the turn. Each probe writes its receipt after
+   MCP initialization. The literal registration should report
+   `probe_environment_selected` and the control `probe_environment_absent`.
+   If neither file appears, check the project, executable, probe, and output
+   paths before interpreting the result.
+3. To investigate structured environment references, change only the control's
+   `env_vars` to `[{name="LANG", source="local"}]`. Give both servers unused
+   receipt paths, open a fresh Work window, and repeat. Then move the structured
+   reference to the literal registration and restore the control to `["LANG"]`.
+   Repeat with fresh paths and a fresh window. A missing receipt that follows
+   the structured spelling distinguishes that failure from a server starting
+   with a missing selector.
+
+Record the app build, bundled CLI version, and receipts for each registration.
+Record a stream error separately from the handshake result. The same build can
+complete a turn while a server is missing. [Worked example](https://github.com/morluto/rea/issues/15077#issuecomment-7259889703)
 
 ## Published Pi code-mode renderer limit
 
