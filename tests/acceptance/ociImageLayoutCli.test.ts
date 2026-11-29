@@ -1,5 +1,5 @@
 import { ociImageLayoutSchema } from "../../src/domain/oci/imageLayout.js";
-import { writeFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect } from "vitest";
 import { OCI_IMAGE_LAYOUT_TOOL_CONTRACTS } from "../../src/contracts/oci/ociImageLayoutToolContracts.js";
@@ -24,7 +24,7 @@ cliTest(
   "reports OCI image-layout identity and config through the public CLI",
   async ({ cli }) => {
     const path = await createTestTempDirectory("rea-oci-cli-");
-    await writeOciImageLayoutFixture(path);
+    const { layerDigest } = await writeOciImageLayoutFixture(path);
     const result = await cli.run({
       arguments: ["inspect-oci-image-layout", path, "--json"],
     });
@@ -32,7 +32,7 @@ cliTest(
     const evidence = completeLayoutEvidenceSchema.parse(result.json);
     expect(evidence).toMatchObject({
       confidence: "observed",
-      subject: { local_path: path, identity: { format: "directory" } },
+      subject: { identity: { kind: "unknown", reason: "not-observed" } },
     });
     expect(evidence.normalized_result.artifact.layout_version).toBe("1.0.0");
     expect(evidence.normalized_result.images[0]).toMatchObject({
@@ -50,6 +50,24 @@ cliTest(
       OCI_IMAGE_LAYOUT_LIMITATIONS.envRedacted,
     );
     expect(evidence.normalized_result.coverage.status).toBe("complete");
+
+    const layerPath = join(path, "blobs", "sha256", layerDigest.slice(7));
+    const layer = await readFile(layerPath);
+    layer[0] = layer[0]! ^ 1;
+    await writeFile(layerPath, layer);
+    const changed = await cli.run({
+      arguments: ["inspect-oci-image-layout", path, "--json"],
+    });
+    expect(changed.exitCode, changed.stderr).toBe(0);
+    const changedEvidence = completeLayoutEvidenceSchema.parse(changed.json);
+    expect(changedEvidence.subject).toEqual(evidence.subject);
+    expect(changedEvidence.evidence_id).not.toBe(evidence.evidence_id);
+    expect(changedEvidence.normalized_result.artifact).toEqual(
+      evidence.normalized_result.artifact,
+    );
+    expect(changedEvidence.normalized_result.findings).toContainEqual(
+      expect.objectContaining({ kind: "digest_mismatch", digest: layerDigest }),
+    );
   },
 );
 
@@ -126,6 +144,11 @@ cliTest(
       reply.structuredContent,
     );
     expect(evidence.normalized_result).toEqual(cliEvidence.normalized_result);
+    expect(evidence.subject).toEqual(cliEvidence.subject);
+    expect(evidence.subject.identity).toEqual({
+      kind: "unknown",
+      reason: "not-observed",
+    });
     const view = await call("inspect_analysis_view", {
       source: {
         kind: "retained-evidence",
