@@ -167,10 +167,12 @@ const linuxChildPids = (pid: number): LinuxChildren => {
       if (killErrno(cause) !== "ENOENT") unavailable = true;
       else {
         try {
-          readdirSync(`/proc/${pid}/task`);
+          // The process task directory can still exist after this thread
+          // has exited. Only a present thread with no child list is unreadable.
+          readdirSync(`/proc/${pid}/task/${task}`);
           unavailable = true;
         } catch {
-          // The process exited while its threads were being read.
+          // That thread exited while its child list was being read.
         }
       }
       continue;
