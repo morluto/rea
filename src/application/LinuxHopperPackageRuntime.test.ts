@@ -448,11 +448,9 @@ describe("Linux Hopper package completion window", () => {
       });
       expect(command).toHaveBeenCalledTimes(1);
       expect(command.mock.calls[0]?.[2]).toEqual(
-        expect.objectContaining({
-          timeoutMs: 15 * 60_000,
-          signal: controller.signal,
-        }),
+        expect.objectContaining({ timeoutMs: 15 * 60_000 }),
       );
+      expect(command.mock.calls[0]?.[2]).not.toHaveProperty("signal");
     } finally {
       command.mockRestore();
       await host.close?.();

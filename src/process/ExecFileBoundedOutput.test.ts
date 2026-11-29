@@ -173,38 +173,6 @@ describe("execFileBoundedOutput", () => {
       outputTruncated: false,
     });
   });
-
-  it("lets an already aborted caller finish a process that exits inside the window", async () => {
-    const controller = new AbortController();
-    controller.abort(new Error("caller"));
-    await expect(
-      execFileBoundedOutput(process.execPath, ["-e", "process.exit(0)"], {
-        env: {},
-        limit,
-        timeoutMs: 60_000,
-        signal: controller.signal,
-      }),
-    ).resolves.toEqual({
-      exitCode: 0,
-      stdout: "",
-      stderr: "",
-      outputTruncated: false,
-    });
-  });
-
-  it("waits out the completion window after the caller has already aborted", async () => {
-    const controller = new AbortController();
-    controller.abort(new Error("caller"));
-    const started = performance.now();
-    const output = await execFileBoundedOutput(
-      process.execPath,
-      ["-e", "setTimeout(() => {}, 60_000)"],
-      { env: {}, limit, timeoutMs: 150, signal: controller.signal },
-    );
-    const elapsed = performance.now() - started;
-    expect(elapsed).toBeGreaterThanOrEqual(100);
-    expectConclusiveStop(output, elapsed);
-  });
 });
 
 describe("bounded command stop settlement", () => {

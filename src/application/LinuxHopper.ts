@@ -1005,7 +1005,6 @@ const runPackageManagerCommand = async (
     env: environment,
     limit: PACKAGE_MANAGER_OUTPUT_BYTES,
     timeoutMs: PACKAGE_MANAGER_COMPLETION_MS,
-    ...(signal === undefined ? {} : { signal }),
   });
   // A transaction that exits 0 finished. A timeout that races that exit
   // does not replace the successful result. A descendant or an incomplete

@@ -720,8 +720,8 @@ const armBoundedStop = (
  *
  * `timeoutMs` stops the process group when it elapses. `0` and omission wait
  * for the process to exit. A delay above Node's timer maximum is refused,
- * because Node would schedule it as 1 ms. `signal` is not a stop: the caller
- * decides what an abort means after the process has exited.
+ * because Node would schedule it as 1 ms. A caller abort is not a stop, so
+ * this helper does not accept one.
  */
 export const execFileBoundedOutput = (
   executable: string,
@@ -730,7 +730,6 @@ export const execFileBoundedOutput = (
     readonly env: Readonly<NodeJS.ProcessEnv>;
     readonly limit: number;
     readonly timeoutMs?: number;
-    readonly signal?: AbortSignal;
   },
 ): Promise<BoundedCommandOutput> => {
   const timeoutMs = acceptedTimeout(options.timeoutMs);
