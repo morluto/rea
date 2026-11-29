@@ -660,6 +660,7 @@
 * **setup:** reject impossible Hopper archive lengths before download ([#13737](https://github.com/morluto/rea/issues/13737)) ([d7ccd30](https://github.com/morluto/rea/commit/d7ccd30985737470183a8876d9a9f8b87f953e5e))
 * **setup:** remove a deleted JSON member's line break and indentation ([ff930a9](https://github.com/morluto/rea/commit/ff930a92f8408e0b249eb2df5af4f584f4287322))
 * **setup:** run the macOS Hopper installer's tools from /usr/bin ([b1e8aa8](https://github.com/morluto/rea/commit/b1e8aa8b1971b52729198001ea521db7d7694c55))
+* **setup:** support Antigravity workspace .agents/mcp_config.json ([#15125](https://github.com/morluto/rea/issues/15125)) ([43f7680](https://github.com/morluto/rea/commit/43f7680c1f5a9323484fe796cd17f82a333fb2fb))
 * **setup:** take an emptied JSONC object's trailing comma gap ([d41d103](https://github.com/morluto/rea/commit/d41d1032d959733c731b61020f16a3f9f2f6dbd0))
 * **setup:** unify OpenCode layer resolution and alias ownership ([#13226](https://github.com/morluto/rea/issues/13226)) ([d6c4776](https://github.com/morluto/rea/commit/d6c4776e651474728b17f984346bdf4481d1b55e))
 * **setup:** use Windows launch settings for registration deadlines ([#13512](https://github.com/morluto/rea/issues/13512)) ([411f8a4](https://github.com/morluto/rea/commit/411f8a434275228a5ba735211773a7587f3dbcd1))
