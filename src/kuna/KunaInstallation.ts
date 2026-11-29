@@ -56,7 +56,6 @@ import {
 import {
   identifyKunaExternalSpecs,
   type KunaExternalSpecRecord,
-  type KunaSpecIdentityOptions,
 } from "./KunaSpecIdentity.js";
 import { errorMessage } from "../kernel/errorMessage.js";
 
@@ -398,27 +397,6 @@ const recordPartialInstallationFileOperation = (
   return true;
 };
 
-/**
- * Identity of the specification trees a launch is about to read. The session
- * installation's digest is only the last inspection; a rebuild after that
- * would otherwise be keyed as the earlier tree.
- */
-export const refreshKunaInstallationSpecs = async (
-  installation: KunaInstallation,
-  options: Omit<KunaSpecIdentityOptions, "platform">,
-): Promise<KunaInstallation> => {
-  if (installation.configuration.externalSpecs.length === 0)
-    return installation;
-  const externalSpecIdentities = await identifyKunaExternalSpecs(
-    installation.configuration.externalSpecs,
-    {
-      ...options,
-      platform: installation.configuration.platform,
-    },
-  );
-  return { ...installation, externalSpecIdentities };
-};
-
 /** Resolve, version-probe and fingerprint the configured executable. */
 export const inspectKunaInstallation = async (
   environment: Readonly<NodeJS.ProcessEnv>,
@@ -687,8 +665,19 @@ export const inspectKunaInstallation = async (
     identifyKunaExternalSpecs(configuration.value.externalSpecs, {
       platform: options.platform,
       ...(options.signal === undefined ? {} : { signal: options.signal }),
-      retainFailedClose: (owner, resource) =>
-        options.resourceScope.retain(owner, resource),
+      retainFailedClose: (owner, resource) => {
+        const lease = AnalysisCleanupLease.forCloseOwner(owner, resource);
+        options.resourceScope.retain(
+          {
+            close: () => lease.release(),
+            get cleanupResources() {
+              return lease.cleanupResources;
+            },
+          },
+          resource,
+        );
+        return lease;
+      },
     }),
   );
 

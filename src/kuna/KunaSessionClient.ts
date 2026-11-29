@@ -62,7 +62,7 @@ import { createEvidence } from "../domain/evidence.js";
 import { combineFunctionRelationshipCoverage } from "../domain/functionCallCoverage.js";
 import { functionDossierSchema } from "../domain/native/functionDossier.js";
 import { analysisInputErrorFromIssues } from "../domain/inputIssueProjection.js";
-import type { JsonValue } from "../domain/jsonValue.js";
+import { equalJsonValues, type JsonValue } from "../domain/jsonValue.js";
 import { ProviderAdapterError } from "../domain/providerAdapterError.js";
 import { providerCleanupErrorFromFailures } from "../domain/analysisErrorCleanup.js";
 import { ProviderCleanupError } from "../domain/providerCleanupError.js";
@@ -82,14 +82,16 @@ import {
 import {
   createKunaResourceScope,
   inspectKunaInstallation,
-  refreshKunaInstallationSpecs,
   type KunaInstallation,
 } from "./KunaInstallation.js";
 import { kunaProjectKey, type KunaProject } from "./KunaCacheManifest.js";
 import {
+  comparableKunaExternalSpecs,
+  identifyKunaExternalSpecs,
   kunaExternalSpecParameter,
   sameKunaExternalSpecs,
 } from "./KunaSpecIdentity.js";
+import { createAnalysisProfile } from "../domain/analysisProfile.js";
 import {
   KunaPublishedProjectCleanupError,
   type KunaProjectCache,
@@ -156,7 +158,7 @@ const WAIT_PROGRESS_INTERVAL_MS = 10_000;
  */
 export class KunaSessionClient implements AnalysisClient {
   readonly #target: BinaryTarget;
-  readonly #profile: AnalysisProfileCommitment | undefined;
+  #profile: AnalysisProfileCommitment | undefined;
   readonly #cache: KunaProjectCache;
   readonly #environment: Readonly<NodeJS.ProcessEnv>;
   readonly #platform: NodeJS.Platform;
@@ -354,19 +356,17 @@ export class KunaSessionClient implements AnalysisClient {
     }
     const installed = await this.#ensureInstallation(operation, options.signal);
     if (!installed.ok) return installed;
-    // Health compares the open profile to the cached inspection. Every later
-    // launch re-reads the spec trees so the export key is the tree Kuna reads.
-    const installation =
-      operation === "health"
-        ? installed.value
-        : await refreshKunaInstallationSpecs(installed.value, {
-            ...(options.signal === undefined ? {} : { signal: options.signal }),
-            retainFailedClose: (owner, resource) => {
-              const lease = AnalysisCleanupLease.forCloseOwner(owner, resource);
-              this.#resourceScope.retain({ kind: "lease", resource, lease });
-            },
-          });
     try {
+      let installation = installed.value;
+      if (this.#needsLaunchSpecSnapshot(operation, parameters, installation)) {
+        const snapped = await this.#launchSpecSnapshot(
+          operation,
+          installation,
+          options.signal,
+        );
+        if (!snapped.ok) return snapped;
+        installation = snapped.value;
+      }
       if (operation === "health")
         return ok(
           this.#execution([], installation, {
@@ -1788,6 +1788,100 @@ export class KunaSessionClient implements AnalysisClient {
   }
 
   /**
+   * A cached project already answers this call, so it does not start Kuna.
+   * Strings, references, and fresh single-function runs still launch.
+   */
+  #needsLaunchSpecSnapshot(
+    operation: AnalysisOperation,
+    parameters: Readonly<Record<string, JsonValue>>,
+    installation: KunaInstallation,
+  ): boolean {
+    if (operation === "health" || operation === "list_documents") return false;
+    if (installation.configuration.externalSpecs.length === 0) return false;
+    if (this.#reader === undefined) return true;
+    if (
+      operation === "list_strings" ||
+      operation === "search_strings" ||
+      operation === "xrefs" ||
+      operation === "procedure_callers" ||
+      operation === "procedure_callees"
+    )
+      return true;
+    return (
+      operation === "procedure_pseudo_code" &&
+      (parameters.analysis === "independent_fresh" ||
+        parameters.analysis === "call_destination")
+    );
+  }
+
+  /**
+   * One specification identity for this launch. It is the cache key, the
+   * close key, the profile, and the child. An unknown tree gets one fence.
+   */
+  async #launchSpecSnapshot(
+    operation: string,
+    installation: KunaInstallation,
+    signal: AbortSignal | undefined,
+  ): Promise<Result<KunaInstallation, AnalysisError>> {
+    const observed = await identifyKunaExternalSpecs(
+      installation.configuration.externalSpecs,
+      {
+        platform: installation.configuration.platform,
+        ...(signal === undefined ? {} : { signal }),
+        retainFailedClose: (owner, resource) => {
+          const lease = AnalysisCleanupLease.forCloseOwner(owner, resource);
+          this.#resourceScope.retain({ kind: "lease", resource, lease });
+          return lease;
+        },
+      },
+    );
+    const committed = this.#profile?.parameters["external_specs"];
+    if (
+      this.#profile !== undefined &&
+      !sameKunaExternalSpecs(committed, observed)
+    ) {
+      // Drop the adopted reader so a later cached read cannot return it.
+      // #project and #key stay: close still joins the export that used them.
+      if (this.#reader !== undefined) {
+        const key = this.#key;
+        const project = this.#project;
+        this.#invalidateProject(this.#reader);
+        this.#key = key;
+        this.#project = project;
+      }
+      return err(
+        new ProviderAdapterError(KUNA_PROVIDER_ID, operation, {
+          userMessage:
+            "The Kuna specification tree no longer matches the analysis profile committed for this session; reopen the target to analyze it with the current specifications.",
+          diagnostics: {
+            reason: "spec_identity_diverged",
+            committed_external_specs: committed ?? [],
+            observed_external_specs: comparableKunaExternalSpecs(observed),
+          },
+        }),
+      );
+    }
+    // A later launch of the same unknown tree mints another fence. The export
+    // key was chosen from the first snapshot, so the profile stays with it.
+    if (this.#key === undefined) this.#commitSpecProfile(observed);
+    return ok({ ...installation, externalSpecIdentities: observed });
+  }
+
+  /** Point the session profile at the identity a launch actually committed. */
+  #commitSpecProfile(
+    observed: KunaInstallation["externalSpecIdentities"],
+  ): void {
+    if (this.#profile === undefined) return;
+    const snapshot = kunaExternalSpecParameter(observed);
+    const committed = this.#profile.parameters["external_specs"];
+    if (equalJsonValues(committed, snapshot)) return;
+    const parameters = { ...this.#profile.parameters };
+    if (snapshot === undefined) delete parameters.external_specs;
+    else parameters.external_specs = snapshot;
+    this.#profile = createAnalysisProfile(this.#profile.provider, parameters);
+  }
+
+  /**
    * Reuse a verified export, or start building one in the background. The
    * export's deadline is read once, in the first requesting operation's
    * snapshot; a malformed launch seed without an override is returned as that
@@ -1832,6 +1926,7 @@ export class KunaSessionClient implements AnalysisClient {
       externalSpecs: installation.externalSpecIdentities,
     });
     this.#key = key;
+    this.#commitSpecProfile(installation.externalSpecIdentities);
     const cached = await this.#cache.lookup(key, this.#session.signal);
     if (cached !== undefined) {
       this.#adopt(cached);

@@ -54,10 +54,7 @@ import {
   regularFileCancellation,
 } from "../filesystem/OwnedRegularFile.js";
 import type { KunaSpecCloseOwner } from "./KunaSpecIdentity.js";
-import {
-  refreshKunaInstallationSpecs,
-  type KunaInstallation,
-} from "./KunaInstallation.js";
+import type { KunaInstallation } from "./KunaInstallation.js";
 import {
   DEFAULT_KUNA_CACHE_MAX_BYTES,
   MAXIMUM_KUNA_CACHE_MAX_BYTES,
@@ -470,26 +467,10 @@ export class KunaProjectCache {
   ): Promise<Result<KunaProject, AnalysisError>> {
     if (request.signal?.aborted === true)
       return err(cancelledBy(KUNA_EXPORT_OPERATION, request.signal));
-    let installation: KunaInstallation;
-    try {
-      installation = await refreshKunaInstallationSpecs(request.installation, {
-        ...(request.signal === undefined ? {} : { signal: request.signal }),
-        retainFailedClose: (owner, resource) => {
-          this.#retainHashFile(owner, "", null, resource);
-        },
-      });
-    } catch (cause: unknown) {
-      return err(
-        classifyProviderFailure(
-          cause,
-          kunaExportFailureDialect(request.signal),
-        ),
-      );
-    }
-    const current: KunaProjectRequest = { ...request, installation };
+    const { installation } = request;
     const key = kunaProjectKey({
-      targetSha256: current.targetSha256,
-      targetBasename: basename(current.targetPath),
+      targetSha256: request.targetSha256,
+      targetBasename: basename(request.targetPath),
       kunaSha256: installation.sha256,
       kunaCommand: installation.configuration.command,
       kunaExecutable: installation.executable,
@@ -504,7 +485,7 @@ export class KunaProjectCache {
     const controller = new AbortController();
     const listeners = new Set<(status: KunaExportStatus) => void>();
     // #produce reports its first status only after an await, once `created` exists.
-    const promise = this.#produce(key, current, controller.signal, (status) => {
+    const promise = this.#produce(key, request, controller.signal, (status) => {
       created.status = status;
       for (const listener of listeners) listener(status);
     });
@@ -524,7 +505,7 @@ export class KunaProjectCache {
       if (this.#unfinished.size === 0 && this.#capacity === "building")
         this.#scheduleEviction();
     });
-    return this.#await(created, current);
+    return this.#await(created, request);
   }
 
   /**

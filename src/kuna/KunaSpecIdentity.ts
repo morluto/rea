@@ -112,10 +112,14 @@ export interface KunaSpecIdentityOptions {
    * value still returns the limit identity and does not hash a prefix.
    */
   readonly maxEntries?: number;
+  /**
+   * Register this exact lease with the caller's scope and return it. The
+   * failure carries the same lease, so releasing the scope clears it.
+   */
   readonly retainFailedClose: (
     owner: KunaSpecCloseOwner,
     resource: string,
-  ) => void;
+  ) => AnalysisCleanupLease;
 }
 
 /** Paths set in the selected environment. Empty and absent values are omitted. */
@@ -295,14 +299,12 @@ const listDirectory = async (
   try {
     await owner.close();
   } catch (cause: unknown) {
-    // The scope must own the retry. A lease that exists only on the thrown
-    // error is dropped when the caller classifies that error.
+    // One lease: the scope retains it, and the failure is bound to it.
     const closeOwner: KunaSpecCloseOwner = {
       close: () => owner.close(),
       cleanupResources: [directory],
     };
-    options.retainFailedClose(closeOwner, directory);
-    const lease = AnalysisCleanupLease.forCloseOwner(closeOwner, directory);
+    const lease = options.retainFailedClose(closeOwner, directory);
     throw new ArtifactReaderFailure(
       "unavailable",
       `Could not close specification directory ${directory}: ${errorMessage(cause)}`,

@@ -5,10 +5,14 @@ import { join } from "node:path";
 import { expect, it as test, vi } from "vitest";
 
 import { kunaProjectKey } from "../../../../src/kuna/KunaCacheManifest.js";
+import { kunaSessionDialect } from "../../../../src/kuna/KunaSessionEvidence.js";
 import type { KunaInstallation } from "../../../../src/kuna/KunaInstallation.js";
 import { KunaProjectCache } from "../../../../src/kuna/KunaProjectCache.js";
 import { identifyKunaExternalSpecs } from "../../../../src/kuna/KunaSpecIdentity.js";
 import { OwnedDirectoryHandle } from "../../../../src/filesystem/OwnedDirectoryHandle.js";
+import * as StableFileHash from "../../../../src/filesystem/StableFileHash.js";
+import { AnalysisCleanupLease } from "../../../../src/resources/AnalysisCleanupLease.js";
+import { classifyProviderFailure } from "../../../../src/providers/classifyProviderFailure.js";
 import { createTestTempDirectory } from "../../../fixtures/temporaryDirectory.js";
 import { fakeKunaCalls, writeFakeKuna } from "./fakeKuna.js";
 import { inspectKunaInstallationOwned } from "./kunaResourceScope.js";
@@ -18,6 +22,19 @@ import { session } from "./kunaSessionFixture.js";
 const it = test.skipIf(process.platform === "win32");
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u;
+
+const idleLease = () => new AnalysisCleanupLease(async () => undefined, []);
+
+const recordedSha256 = (value: unknown): string => {
+  if (!Array.isArray(value))
+    throw new Error("spec diagnostics were not a list");
+  const record: unknown = value[0];
+  if (typeof record !== "object" || record === null)
+    throw new Error("spec diagnostics omitted the record");
+  if (!("sha256" in record) || typeof record.sha256 !== "string")
+    throw new Error("spec diagnostics omitted sha256");
+  return record.sha256;
+};
 
 const keyFor = (
   installation: KunaInstallation,
@@ -167,115 +184,143 @@ it("changes the profile, export key and cache entry when spec bytes change", asy
   }
 });
 
-it("keys the export with the tree present at launch", async () => {
-  const root = await createTestTempDirectory("rea-kuna-spec-launch-");
+it("refuses a launch when the tree differs from the committed profile", async () => {
+  const root = await createTestTempDirectory("rea-kuna-spec-diverge-");
   const specs = join(root, "specs");
   const specFile = join(specs, "x.sla");
   await mkdir(specs);
   await writeFile(specFile, "version-a");
-  const { installation } = await installed(root, { KUNA_SPECS: specs });
-  const recorded = installation.externalSpecIdentities;
+  const { open } = await session(
+    "rea-kuna-spec-diverge-session-",
+    {},
+    { KUNA_SPECS: specs },
+  );
+  const client = open();
+  expect(
+    (await client.execute("procedure_assembly", { procedure: "main" })).ok,
+  ).toBe(true);
   await writeFile(specFile, "version-b");
-  const cache = new KunaProjectCache(installation.configuration.cacheRoot, {
-    maxBytes: 64 * 1024 ** 2,
+  const refused = await client.execute("list_strings", {});
+  expect(refused.ok).toBe(false);
+  if (refused.ok) throw new Error("diverged specifications were accepted");
+  expect(refused.error).toMatchObject({
+    _tag: "ProviderAdapterError",
+    diagnostics: {
+      reason: "spec_identity_diverged",
+      committed_external_specs: [
+        { variable: "KUNA_SPECS", path: specs, status: "identified" },
+      ],
+      observed_external_specs: [
+        { variable: "KUNA_SPECS", path: specs, status: "identified" },
+      ],
+    },
   });
-  const targetPath = join(root, "program");
-  await writeFile(targetPath, "program");
-  const targetSha256 = createHash("sha256").update("program").digest("hex");
-  try {
-    const exported = await cache.build(
-      withKunaProjectDeadline({
-        installation,
-        targetPath,
-        targetSha256,
-      }),
-    );
-    expect(exported.ok).toBe(true);
-    if (!exported.ok) throw new Error(exported.error.message);
-    const fresh = await installed(root, { KUNA_SPECS: specs });
-    expect(exported.value.manifest.inputs.external_specs).toEqual(
-      fresh.installation.externalSpecIdentities,
-    );
-    expect(exported.value.manifest.inputs.external_specs).not.toEqual(recorded);
-    expect(exported.value.key).toBe(
-      keyFor(fresh.installation, targetSha256, "program"),
-    );
-    expect(exported.value.key).not.toBe(
-      keyFor(
-        { ...installation, externalSpecIdentities: recorded },
-        targetSha256,
-        "program",
-      ),
-    );
-  } finally {
-    expect((await cache.close()).ok).toBe(true);
-  }
+  const diagnostics = refused.error.diagnostics;
+  if (diagnostics === undefined)
+    throw new Error("divergence omitted diagnostics");
+  expect(recordedSha256(diagnostics["observed_external_specs"])).not.toBe(
+    recordedSha256(diagnostics["committed_external_specs"]),
+  );
+  const again = await client.execute("procedure_assembly", {
+    procedure: "main",
+  });
+  expect(again.ok).toBe(false);
+  if (again.ok) throw new Error("the adopted project was still served");
+  expect(again.error).toMatchObject({
+    diagnostics: { reason: "spec_identity_diverged" },
+  });
 });
 
-it("does not keep a health installation's spec digest after the tree changes", async () => {
-  const root = await createTestTempDirectory("rea-kuna-spec-after-health-");
+it("serves an adopted project without hashing the specification tree", async () => {
+  const root = await createTestTempDirectory("rea-kuna-spec-cached-");
   const specs = join(root, "specs");
-  const specFile = join(specs, "x.sla");
   await mkdir(specs);
-  await writeFile(specFile, "version-a");
-  const { profile, open, cacheRoot } = await session(
-    "rea-kuna-spec-after-health-session-",
+  await writeFile(join(specs, "x.sla"), "version-a");
+  const { open } = await session(
+    "rea-kuna-spec-cached-session-",
+    {},
+    { KUNA_SPECS: specs },
+  );
+  const client = open();
+  expect(
+    (await client.execute("procedure_assembly", { procedure: "main" })).ok,
+  ).toBe(true);
+  await rm(specs, { recursive: true });
+  expect(
+    (await client.execute("procedure_assembly", { procedure: "main" })).ok,
+  ).toBe(true);
+});
+
+it("uses one unknown fence for the profile and the export key", async () => {
+  const { open, cacheRoot } = await session(
+    "rea-kuna-spec-unknown-key-",
+    {},
+    { KUNA_SPECS: "relative/specs" },
+  );
+  const client = open();
+  const result = await client.execute("procedure_assembly", {
+    procedure: "main",
+  });
+  expect(result.ok).toBe(true);
+  if (!result.ok) throw new Error("unknown specification export failed");
+  const names = await readdir(join(cacheRoot, "projects"));
+  expect(names).toHaveLength(1);
+  const manifest = JSON.parse(
+    await readFile(
+      join(cacheRoot, "projects", names[0]!, "manifest.json"),
+      "utf8",
+    ),
+  ) as {
+    key: string;
+    inputs: { external_specs: unknown };
+  };
+  expect(manifest.key).toBe(names[0]);
+  expect(manifest.inputs.external_specs).toMatchObject([
+    {
+      variable: "KUNA_SPECS",
+      path: "relative/specs",
+      status: "unknown",
+      reason: "not_absolute",
+      reuse_fence: expect.stringMatching(UUID),
+    },
+  ]);
+  expect(result.value.analysisProfile?.parameters["external_specs"]).toEqual(
+    manifest.inputs.external_specs,
+  );
+  expect((await client.close()).ok).toBe(true);
+});
+
+it("returns a typed cancellation when the spec scan is aborted", async () => {
+  const root = await createTestTempDirectory("rea-kuna-spec-cancel-");
+  const specs = join(root, "specs");
+  await mkdir(specs);
+  await writeFile(join(specs, "x.sla"), "version-a");
+  const { open } = await session(
+    "rea-kuna-spec-cancel-session-",
     {},
     { KUNA_SPECS: specs },
   );
   const client = open();
   expect((await client.execute("health", {})).ok).toBe(true);
-  await writeFile(specFile, "version-b");
-  expect(
-    (await client.execute("procedure_assembly", { procedure: "main" })).ok,
-  ).toBe(true);
-  const [key] = await readdir(join(cacheRoot, "projects"));
-  const manifest = JSON.parse(
-    await readFile(join(cacheRoot, "projects", key!, "manifest.json"), "utf8"),
-  ) as {
-    inputs: { external_specs: unknown };
-  };
-  expect(manifest.inputs.external_specs).toMatchObject([
-    { variable: "KUNA_SPECS", path: specs, status: "identified" },
-  ]);
-  expect(manifest.inputs.external_specs).not.toEqual(
-    profile.parameters.external_specs,
-  );
-});
-
-it("records an unreadable tree as unknown instead of the previous digest", async () => {
-  const root = await createTestTempDirectory("rea-kuna-spec-unreadable-");
-  const specs = join(root, "specs");
-  await mkdir(specs);
-  await writeFile(join(specs, "x.sla"), "version-a");
-  const { installation } = await installed(root, { KUNA_SPECS: specs });
-  await rm(specs, { recursive: true });
-  const cache = new KunaProjectCache(installation.configuration.cacheRoot, {
-    maxBytes: 64 * 1024 ** 2,
-  });
-  const targetPath = join(root, "program");
-  await writeFile(targetPath, "program");
-  const targetSha256 = createHash("sha256").update("program").digest("hex");
+  const controller = new AbortController();
+  const original = StableFileHash.hashStableFile;
+  const hash = vi
+    .spyOn(StableFileHash, "hashStableFile")
+    .mockImplementation(async (path, options) => {
+      if (String(path).endsWith(".sla")) controller.abort();
+      return original(path, options);
+    });
   try {
-    const exported = await cache.build(
-      withKunaProjectDeadline({ installation, targetPath, targetSha256 }),
+    const result = await client.execute(
+      "procedure_assembly",
+      { procedure: "main" },
+      { signal: controller.signal },
     );
-    expect(exported.ok).toBe(true);
-    if (!exported.ok) throw new Error(exported.error.message);
-    expect(exported.value.manifest.inputs.external_specs).toMatchObject([
-      {
-        variable: "KUNA_SPECS",
-        path: specs,
-        status: "unknown",
-        reason: "unreadable",
-        reuse_fence: expect.stringMatching(UUID),
-      },
-    ]);
-    expect(exported.value.key).not.toBe(
-      keyFor(installation, targetSha256, "program"),
-    );
+    expect(result.ok).toBe(false);
+    if (result.ok) throw new Error("cancelled spec scan succeeded");
+    expect(result.error._tag).toBe("AnalysisCancelledError");
   } finally {
-    expect((await cache.close()).ok).toBe(true);
+    hash.mockRestore();
   }
 });
 
@@ -290,7 +335,7 @@ it("stops a spec directory at the entry allowance", async () => {
     {
       platform: "linux",
       maxEntries: 1,
-      retainFailedClose: () => undefined,
+      retainFailedClose: () => idleLease(),
     },
   );
   expect(identified).toMatchObject([
@@ -310,7 +355,7 @@ it("retains a specification directory whose close failed", async () => {
   const specs = join(root, "specs");
   await mkdir(specs);
   await writeFile(join(specs, "x.sla"), "spec");
-  const retained: { resource: string; close: () => Promise<void> }[] = [];
+  const retained: AnalysisCleanupLease[] = [];
   const close = vi
     .spyOn(OwnedDirectoryHandle.prototype, "close")
     .mockImplementationOnce(async function (this: OwnedDirectoryHandle) {
@@ -318,23 +363,33 @@ it("retains a specification directory whose close failed", async () => {
       await this.close();
       throw new Error("spec directory close failed");
     });
+  let thrown: unknown;
   try {
-    await expect(
-      identifyKunaExternalSpecs([{ variable: "KUNA_SPECS", path: specs }], {
-        platform: "linux",
-        retainFailedClose: (owner, resource) => {
-          retained.push({ resource, close: () => owner.close() });
-        },
-      }),
-    ).rejects.toMatchObject({
-      reason: "unavailable",
-      cleanup: { resources: [specs] },
+    await identifyKunaExternalSpecs([{ variable: "KUNA_SPECS", path: specs }], {
+      platform: "linux",
+      retainFailedClose: (owner, resource) => {
+        const lease = AnalysisCleanupLease.forCloseOwner(owner, resource);
+        retained.push(lease);
+        return lease;
+      },
     });
+  } catch (cause: unknown) {
+    thrown = cause;
   } finally {
     close.mockRestore();
-    await Promise.all(retained.map((owner) => owner.close()));
   }
-  expect(retained.map((owner) => owner.resource)).toEqual([specs]);
+  expect(thrown).toMatchObject({
+    reason: "unavailable",
+    cleanup: { resources: [specs] },
+    cleanupLeases: [retained[0]],
+  });
+  const classified = classifyProviderFailure(
+    thrown,
+    kunaSessionDialect("procedure_assembly"),
+  );
+  expect(classified.cleanupIncomplete).toBe(true);
+  await retained[0]?.release();
+  expect(classified.cleanupIncomplete).toBe(false);
 });
 
 it("gives an unidentifiable specification a fresh non-reusable identity", async () => {
