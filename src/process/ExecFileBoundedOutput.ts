@@ -67,21 +67,41 @@ const killErrno = (cause: unknown): string | undefined =>
     ? cause.code
     : undefined;
 
-/** Direct children of every thread. The leader's pid lists only the main thread. */
-const linuxChildPids = (pid: number): readonly number[] => {
+interface LinuxChildren {
+  readonly pids: readonly number[];
+  /** True when the process is alive but its child list could not be read. */
+  readonly unavailable: boolean;
+}
+
+/**
+ * Direct children of every thread. The leader's pid lists only the main thread.
+ * A missing child list on a process that is still alive is unavailable, not empty.
+ * A process that has already exited is an empty list.
+ */
+const linuxChildPids = (pid: number): LinuxChildren => {
   let tasks: readonly string[];
   try {
     tasks = readdirSync(`/proc/${pid}/task`);
-  } catch {
-    return [];
+  } catch (cause) {
+    return { pids: [], unavailable: killErrno(cause) !== "ENOENT" };
   }
   const children = new Set<number>();
+  let unavailable = false;
   for (const task of tasks) {
     if (!/^\d+$/u.test(task)) continue;
     let text: string;
     try {
       text = readFileSync(`/proc/${pid}/task/${task}/children`, "utf8");
-    } catch {
+    } catch (cause) {
+      if (killErrno(cause) !== "ENOENT") unavailable = true;
+      else {
+        try {
+          readdirSync(`/proc/${pid}/task`);
+          unavailable = true;
+        } catch {
+          // The process exited while its threads were being read.
+        }
+      }
       continue;
     }
     for (const value of text.trim().split(/\s+/u)) {
@@ -90,22 +110,24 @@ const linuxChildPids = (pid: number): readonly number[] => {
       if (Number.isSafeInteger(child) && child > 0) children.add(child);
     }
   }
-  return [...children];
+  return { pids: [...children], unavailable };
 };
 
 /**
  * The live Linux tree, captured while the leader still exists. Later signals
  * use these start times so a reused pid is not signalled.
  */
-const trackedLinuxTree = (
-  leaderPid: number,
-): {
+interface TrackedTree {
   readonly members: readonly TrackedProcess[];
   readonly capped: boolean;
-} => {
+  readonly lineageUnknown: boolean;
+}
+
+const trackedLinuxTree = (leaderPid: number): TrackedTree => {
   const tracked: TrackedProcess[] = [];
   const seen = new Set<number>();
   let capped = false;
+  let lineageUnknown = false;
   const visit = (pid: number): void => {
     if (seen.has(pid)) return;
     if (tracked.length >= MAX_TRACKED_PROCESSES) {
@@ -116,10 +138,12 @@ const trackedLinuxTree = (
     const startTime = readLinuxProcess(pid)?.startTime;
     if (startTime === undefined) return;
     tracked.push({ pid, startTime });
-    for (const child of linuxChildPids(pid)) visit(child);
+    const children = linuxChildPids(pid);
+    if (children.unavailable) lineageUnknown = true;
+    for (const child of children.pids) visit(child);
   };
   visit(leaderPid);
-  return { members: tracked, capped };
+  return { members: tracked, capped, lineageUnknown };
 };
 
 const sameLinuxProcess = (member: TrackedProcess): boolean =>
@@ -164,12 +188,19 @@ const killTrackedProcesses = (
  */
 const livingDescendants = (
   tracked: readonly TrackedProcess[],
-): { readonly members: TrackedProcess[]; readonly capped: boolean } => {
+): {
+  readonly members: TrackedProcess[];
+  readonly capped: boolean;
+  readonly lineageUnknown: boolean;
+} => {
   const members = [...tracked];
   const seen = new Set(tracked.map((member) => member.pid));
   let capped = false;
+  let lineageUnknown = false;
   const visit = (pid: number): void => {
-    for (const child of linuxChildPids(pid)) {
+    const children = linuxChildPids(pid);
+    if (children.unavailable) lineageUnknown = true;
+    for (const child of children.pids) {
       if (seen.has(child)) continue;
       if (members.length >= MAX_TRACKED_PROCESSES) {
         capped = true;
@@ -183,19 +214,23 @@ const livingDescendants = (
     }
   };
   for (const member of tracked) if (sameLinuxProcess(member)) visit(member.pid);
-  return { members, capped };
+  return { members, capped, lineageUnknown };
 };
 
 /** Other members of this process group. The leader pid is already tracked. */
 const linuxGroupMembers = (
   leaderPid: number,
   seen: ReadonlySet<number>,
-): { readonly members: TrackedProcess[]; readonly capped: boolean } => {
+): {
+  readonly members: TrackedProcess[];
+  readonly capped: boolean;
+  readonly lineageUnknown: boolean;
+} => {
   let entries: readonly string[];
   try {
     entries = readdirSync("/proc");
   } catch {
-    return { members: [], capped: false };
+    return { members: [], capped: false, lineageUnknown: true };
   }
   const members: TrackedProcess[] = [];
   let capped = false;
@@ -211,7 +246,7 @@ const linuxGroupMembers = (
     }
     members.push({ pid, startTime: stat.startTime });
   }
-  return { members, capped };
+  return { members, capped, lineageUnknown: false };
 };
 
 /**
@@ -241,7 +276,13 @@ const stopLinuxTree = (
     const members = [...descendants.members, ...group.members];
     const killed = killTrackedProcesses(members);
     return {
-      outcome: descendants.capped || group.capped ? "refused" : killed,
+      outcome:
+        descendants.capped ||
+        descendants.lineageUnknown ||
+        group.capped ||
+        group.lineageUnknown
+          ? "refused"
+          : killed,
       members,
     };
   };
@@ -253,6 +294,28 @@ const stopLinuxTree = (
 
 const leaderHasExited = (child: ChildProcess): boolean =>
   child.exitCode !== null || child.signalCode !== null;
+
+/** True when a later SIGKILL may still have a process to stop. */
+const survivorsRemain = (leaderPid: number, tracked: TrackedTree): boolean => {
+  if (tracked.lineageUnknown || tracked.capped) return true;
+  const stillTracked = (member: TrackedProcess): boolean =>
+    member.pid !== leaderPid && sameLinuxProcess(member);
+  if (tracked.members.some(stillTracked)) return true;
+  const descendants = livingDescendants(tracked.members);
+  if (
+    descendants.lineageUnknown ||
+    descendants.capped ||
+    descendants.members.some(stillTracked)
+  )
+    return true;
+  const seen = new Set(descendants.members.map((member) => member.pid));
+  const group = linuxGroupMembers(leaderPid, seen);
+  return (
+    group.lineageUnknown ||
+    group.capped ||
+    group.members.some((member) => sameLinuxProcess(member))
+  );
+};
 
 /** Signal the group while its leader is unreaped, then the leader itself. */
 const signalLeader = (
@@ -292,11 +355,18 @@ const armBoundedStop = (
     signalDelivered: boolean,
     outputAbandoned: boolean,
   ) => void,
-): { readonly finish: (exitCode: string | number | null) => void } => {
+): {
+  readonly leaderClosed: (exitCode: string | number | null) => void;
+} => {
   let stopped: "timeout" | undefined;
   let signalDelivered = false;
   let outputAbandoned = false;
   let settled = false;
+  let tracked: TrackedTree = {
+    members: [],
+    capped: false,
+    lineageUnknown: false,
+  };
   let deadline: NodeJS.Timeout | undefined;
   let grace: NodeJS.Timeout | undefined;
   let abandon: NodeJS.Timeout | undefined;
@@ -330,16 +400,13 @@ const armBoundedStop = (
       return;
     }
     stopped = "timeout";
-    const tracked =
-      HOST_PLATFORM.platform === "linux" && child.pid !== undefined
-        ? trackedLinuxTree(child.pid)
-        : { members: [], capped: false };
+    if (HOST_PLATFORM.platform === "linux" && child.pid !== undefined)
+      tracked = trackedLinuxTree(child.pid);
     if (signalLeader(child, "SIGTERM")) signalDelivered = true;
     grace = setTimeout(() => {
       if (tracked.members.length > 0 && child.pid !== undefined) {
-        const outcome = tracked.capped
-          ? "refused"
-          : stopLinuxTree(child.pid, tracked.members);
+        let outcome = stopLinuxTree(child.pid, tracked.members);
+        if (tracked.capped || tracked.lineageUnknown) outcome = "refused";
         if (outcome === "refused") signalDelivered = false;
         else if (outcome === "stopped") signalDelivered = true;
       } else if (signalLeader(child, "SIGKILL")) signalDelivered = true;
@@ -348,7 +415,22 @@ const armBoundedStop = (
   };
   if (timeoutMs !== undefined && timeoutMs > 0)
     deadline = setTimeout(stop, timeoutMs);
-  return { finish };
+  return {
+    leaderClosed(exitCode: string | number | null): void {
+      if (settled) return;
+      // The leader's pipes can close while a descendant is still running.
+      // The grace kill stays armed until that descendant is stopped.
+      if (
+        stopped === "timeout" &&
+        grace !== undefined &&
+        HOST_PLATFORM.platform === "linux" &&
+        child.pid !== undefined &&
+        survivorsRemain(child.pid, tracked)
+      )
+        return;
+      finish(exitCode);
+    },
+  };
 };
 
 /**
@@ -416,7 +498,7 @@ export const execFileBoundedOutput = (
       if (error.syscall !== "kill") spawnError = error;
     });
     child.on("close", (code, signal) => {
-      stop.finish(spawnError?.code ?? code ?? signal);
+      stop.leaderClosed(spawnError?.code ?? code ?? signal);
     });
   });
 };

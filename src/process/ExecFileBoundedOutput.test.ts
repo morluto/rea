@@ -2,6 +2,7 @@ import { ChildProcess } from "node:child_process";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
+import { processHasStopped } from "../../tests/support/process/observePosixProcess.js";
 
 import { MAX_NODE_TIMER_DELAY_MS } from "../domain/analysisResourceLimits.js";
 import { execFileBoundedOutput } from "./ExecFileBoundedOutput.js";
@@ -347,7 +348,7 @@ describe("bounded command descendant stop", () => {
         expect(output.stopped).toBe("timeout");
         expect(output.signalDelivered).toBe(true);
         expect(Number.isInteger(grandchild)).toBe(true);
-        expect(() => process.kill(grandchild as number, 0)).toThrow();
+        expect(await processHasStopped(grandchild as number)).toBe(true);
       } finally {
         if (grandchild !== undefined && Number.isInteger(grandchild))
           try {
@@ -380,7 +381,40 @@ describe("bounded command descendant stop", () => {
         expect(output.stopped).toBe("timeout");
         expect(output.signalDelivered).toBe(true);
         expect(Number.isInteger(grandchild)).toBe(true);
-        expect(() => process.kill(grandchild as number, 0)).toThrow();
+        expect(await processHasStopped(grandchild as number)).toBe(true);
+      } finally {
+        if (grandchild !== undefined && Number.isInteger(grandchild))
+          try {
+            process.kill(grandchild, "SIGKILL");
+          } catch {
+            // The descendant already exited.
+          }
+      }
+    },
+    15_000,
+  );
+
+  it.skipIf(process.platform !== "linux")(
+    "stops a detached descendant that does not hold the leader pipes",
+    async () => {
+      const started = performance.now();
+      let grandchild: number | undefined;
+      try {
+        const output = await execFileBoundedOutput(
+          process.execPath,
+          [
+            "-e",
+            "const {spawn}=require('node:child_process'); const child=spawn(process.execPath,['-e','setInterval(()=>{},1e9)'],{detached:true,stdio:'ignore'}); child.unref(); process.stderr.write(String(child.pid)+'\\n'); process.on('SIGTERM',()=>process.exit(0)); setInterval(()=>{},1e9);",
+          ],
+          { env: process.env, limit, timeoutMs: 200 },
+        );
+        grandchild = Number(output.stderr.trim().split(/\s+/u).at(-1));
+        expect(performance.now() - started).toBeGreaterThanOrEqual(4_500);
+        expect(performance.now() - started).toBeLessThan(12_000);
+        expect(output.stopped).toBe("timeout");
+        expect(output.signalDelivered).toBe(true);
+        expect(Number.isInteger(grandchild)).toBe(true);
+        expect(await processHasStopped(grandchild as number)).toBe(true);
       } finally {
         if (grandchild !== undefined && Number.isInteger(grandchild))
           try {
