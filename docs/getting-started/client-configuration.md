@@ -869,9 +869,16 @@ it. `cline_vscode_insiders`, `cline_vscodium`, `cline_cursor` and
 (`Code - Insiders`, `VSCodium`, `Cursor` or `Windsurf` in place of `Code`), and
 setup offers each where that editor's Cline settings folder exists.
 `VSCODE_APPDATA` applies to all of them; `VSCODE_PORTABLE` only to VS Code.
-`rea mcp add --agent cline` keeps add-mcp's meaning, VS Code. A same-named server in a Kiro,
-Mastra Code, Zed or Amp project file overrides the user registration; doctor
-reports the user file. Mastra Code keeps enabled state outside `mcp.json`, and
+`rea mcp add --agent cline` keeps add-mcp's meaning, VS Code. A same-named server
+in a Kiro, Zed or Amp project file overrides the user registration; doctor
+reports the user file for those clients. For Mastra Code, doctor checks
+`.mastracode/mcp.json` and then `.mcp.json` at the Git worktree root, or in the
+working directory outside Git, before the user file. Each higher-priority file
+replaces the complete same-named server entry. Setup writes the user file.
+Run `rea mcp add --agent mastracode --no-global` from the project root to write
+its `.mastracode/mcp.json`.
+
+Mastra Code keeps enabled state outside `mcp.json`, and
 Amp's managed settings and `amp.mcpPermissions` can block a server; doctor
 cannot observe either. When both Amp settings files exist, Amp does not
 document which it reads, so REA refuses to choose; merge them into one file.

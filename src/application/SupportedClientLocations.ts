@@ -118,16 +118,30 @@ export const piProjectSettings = (
   };
 };
 
-/** Native cwd-relative candidates in load order. This provides no write authority. */
+export const MASTRA_CODE_CONFIGURATION_PATH = [
+  ".mastracode",
+  "mcp.json",
+] as const;
+
+/** Native project candidates in load order. This provides no write authority. */
 export const clientProjectConfigurationPaths = (
   client: Pick<SetupClient, "format">,
   projectDirectory: string,
   platform: NodeJS.Platform,
+  purpose: "registration" | "discovery" = "registration",
 ): readonly string[] => {
   if (!isQualifiedCallerPath(projectDirectory, platform)) return [];
   const paths = platform === "win32" ? win32 : posix;
   if (client.format === "pi")
     return [paths.join(projectDirectory, ".pi", "mcp.json")];
+  if (client.format === "mastracode")
+    return [
+      // A shared .mcp.json alone does not establish Mastra Code applicability.
+      ...(purpose === "discovery"
+        ? []
+        : [paths.join(projectDirectory, ".mcp.json")]),
+      paths.join(projectDirectory, ...MASTRA_CODE_CONFIGURATION_PATH),
+    ];
   if (client.format !== "opencode") return [];
   const directories: string[] = [];
   let current = projectDirectory;

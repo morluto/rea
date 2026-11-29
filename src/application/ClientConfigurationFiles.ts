@@ -626,7 +626,9 @@ export const readEffectiveClientRegistrationConfiguration = async (
 > => {
   if (
     project === undefined ||
-    (client.format !== "opencode" && client.format !== "pi")
+    (client.format !== "opencode" &&
+      client.format !== "pi" &&
+      client.format !== "mastracode")
   )
     return readEffectiveUserConfiguration(client, resources, platform);
   if (client.configPathError !== undefined)
@@ -672,7 +674,12 @@ export const readEffectiveClientRegistrationConfiguration = async (
   >();
   const userOverrides = new Set(client.openCodeUserOverridePaths);
   const layers = paths.value.filter(
-    ({ userPath }) => userPath === undefined || userOverrides.has(userPath),
+    // Mastra Code also reuses a user file at its project precedence when
+    // the current directory is home or a project path resolves to that file.
+    ({ userPath }) =>
+      userPath === undefined ||
+      client.format === "mastracode" ||
+      userOverrides.has(userPath),
   );
   const userAliasPaths = new Map(
     project.mode === "ownership"
@@ -890,7 +897,7 @@ export const readEffectiveClientRegistrationConfiguration = async (
 /** Resolve the native merge for a single set of parsed layers. */
 const projectRegistration = (
   sources: readonly ClientConfigurationSource[],
-  format: "opencode" | "pi",
+  format: "opencode" | "pi" | "mastracode",
   platform: NodeJS.Platform,
 ): Result<
   {

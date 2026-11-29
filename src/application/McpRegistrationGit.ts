@@ -27,6 +27,11 @@ export interface KiloRegistrationWorktree {
 
 export type KiloWorktreeFailure = ConfigurationError | AnalysisCancelledError;
 
+type GitQueryContext = Pick<
+  McpRegistrationLocationContext,
+  "environment" | "platform" | "signal"
+>;
+
 export const pathWithin = (root: string, path: string): boolean => {
   const part = relative(root, path);
   return part !== ".." && !part.startsWith(`..${sep}`) && !isAbsolute(part);
@@ -49,7 +54,7 @@ const gitFailure = (cause: unknown): KiloWorktreeFailure =>
  * process-table ownership sweep is needed for these probes.
  */
 const gitOutput = async (
-  context: McpRegistrationLocationContext,
+  context: GitQueryContext,
   cwd: string,
   arguments_: readonly string[],
 ): Promise<Result<string, KiloWorktreeFailure>> => {
@@ -86,7 +91,7 @@ const gitOutput = async (
 
 /** Each rev-parse invocation returns one path, so embedded whitespace remains path data. */
 const gitPath = async (
-  context: McpRegistrationLocationContext,
+  context: GitQueryContext,
   cwd: string,
   field: string,
 ): Promise<Result<string, KiloWorktreeFailure>> => {
@@ -109,6 +114,15 @@ const gitPath = async (
       ),
     );
   return ok(absoluteCallerPath(value, { cwd, platform: context.platform }));
+};
+
+/** Mastra Code uses the active Git worktree root and falls back to its cwd. */
+export const gitWorktreeRootOrCwd = async (
+  context: GitQueryContext,
+  cwd: string,
+): Promise<string> => {
+  const root = await gitPath(context, cwd, "--show-toplevel");
+  return root.ok ? root.value : cwd;
 };
 
 const nearestGitDirectory = async (

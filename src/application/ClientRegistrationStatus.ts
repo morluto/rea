@@ -63,6 +63,7 @@ import { admitClientStdioConnection } from "./ClientRegistrationConnection.js";
 import type { ConfigurationError } from "../domain/configurationErrors.js";
 import { errorMessage } from "../kernel/errorMessage.js";
 import { isAbsentClientConfigPath, isEnoentError } from "./ClientConfigPath.js";
+import { gitWorktreeRootOrCwd } from "./McpRegistrationGit.js";
 
 interface ClientRegistrationStatusBase {
   readonly client: string;
@@ -172,7 +173,7 @@ export const readClientRegistrationInspections = async (
   options: ClientRegistrationReadOptions,
 ): Promise<readonly ClientRegistrationInspection[]> => {
   const inspections: ClientRegistrationInspection[] = [];
-  const projectDirectory = options.scope === "user" ? undefined : process.cwd();
+  const cwd = options.scope === "user" ? undefined : process.cwd();
   const preferManaged =
     managedClientLauncher(
       currentCommandPath,
@@ -205,6 +206,16 @@ export const readClientRegistrationInspections = async (
       });
       continue;
     }
+    const projectDirectory =
+      cwd === undefined || client.format !== "mastracode"
+        ? cwd
+        : await gitWorktreeRootOrCwd(
+            {
+              environment: options.environment ?? process.env,
+              platform: options.platform,
+            },
+            cwd,
+          );
     const presence = await clientEvidencePresent(client, {
       selected,
       ownership: options.evidence === "ownership",
@@ -924,6 +935,7 @@ const clientEvidencePresent = async (
           client,
           evidence.projectDirectory,
           evidence.platform,
+          "discovery",
         )),
     ...(evidence.ownership ? clientOwnershipEvidencePaths(client) : []),
   ];

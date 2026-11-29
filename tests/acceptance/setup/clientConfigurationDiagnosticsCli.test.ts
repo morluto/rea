@@ -122,6 +122,13 @@ const cases = [
     syntax: "JSON",
   },
   {
+    client: "mastracode",
+    path: ".mastracode/mcp.json",
+    text: '{"mcpServers":{},}',
+    diagnostic: "Configuration is not valid JSON and was not changed",
+    syntax: "JSON",
+  },
+  {
     client: "codex",
     path: ".codex/config.toml",
     text: "[mcp_servers\n",
@@ -319,5 +326,105 @@ cliTest(
         }),
       ]),
     });
+  },
+);
+
+cliTest(
+  "doctor attributes the Mastra Code registration to the winning project file",
+  async ({ cli, processes }) => {
+    const home = await createTestTempDirectory("rea-doctor-mastra-home-");
+    const project = await createTestTempDirectory("rea-doctor-mastra-project-");
+    const userConfig = join(home, ".mastracode", "mcp.json");
+    const sharedProjectConfig = join(project, ".mcp.json");
+    const nativeProjectConfig = join(project, ".mastracode", "mcp.json");
+    const writeRegistration = async (path: string, command: string) => {
+      await mkdir(dirname(path), { recursive: true });
+      await writeFile(
+        path,
+        JSON.stringify({ mcpServers: { rea: { command } } }),
+      );
+    };
+    const doctor = (cwd = project) =>
+      cli.run({
+        arguments: [
+          "doctor",
+          "--client",
+          "mastracode",
+          "--skill=false",
+          "--json",
+        ],
+        cwd,
+        environment: {
+          HOME: home,
+          USERPROFILE: home,
+          XDG_CONFIG_HOME: join(home, ".config"),
+        },
+      });
+    const expectRegistration = async (
+      configPath: string,
+      command: string,
+      scope: "project" | "user",
+      cwd?: string,
+    ) => {
+      const result = await doctor(cwd);
+      expect(result.json).toMatchObject({
+        identity: {
+          registrations: [
+            expect.objectContaining({
+              client: "mastracode",
+              config_path: configPath,
+              command: [command],
+              scope,
+            }),
+          ],
+        },
+      });
+    };
+
+    // The entire server row is replaced, so a lower HTTP URL cannot turn the
+    // project's stdio registration into an ambiguous transport.
+    await mkdir(dirname(userConfig), { recursive: true });
+    await writeFile(
+      userConfig,
+      JSON.stringify({
+        mcpServers: { rea: { url: "https://example.invalid/mcp" } },
+      }),
+    );
+    await writeRegistration(sharedProjectConfig, "shared-project-server");
+    await expectRegistration(
+      sharedProjectConfig,
+      "shared-project-server",
+      "project",
+    );
+
+    await writeRegistration(nativeProjectConfig, "native-project-server");
+    await expectRegistration(
+      nativeProjectConfig,
+      "native-project-server",
+      "project",
+    );
+
+    const init = await processes.run("git", ["init", "--quiet"], {
+      cwd: project,
+    });
+    expect(init.exitCode, init.stderr).toBe(0);
+    const nested = join(project, "subdirectory");
+    await writeRegistration(join(nested, ".mcp.json"), "nested-project-server");
+    await expectRegistration(
+      nativeProjectConfig,
+      "native-project-server",
+      "project",
+      nested,
+    );
+
+    // The same file can be both the user source and the highest-priority
+    // project source when Mastra Code is started in the home directory.
+    await writeRegistration(userConfig, "user-server");
+    await writeRegistration(join(home, ".mcp.json"), "home-project-server");
+    await expectRegistration(userConfig, "user-server", "user", home);
+
+    await rm(sharedProjectConfig);
+    await writeFile(nativeProjectConfig, JSON.stringify({ mcpServers: {} }));
+    await expectRegistration(userConfig, "user-server", "user");
   },
 );
