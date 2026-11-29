@@ -413,6 +413,9 @@ class NativeMacOSClient implements AnalysisClient {
             createAnalysisExecution(observation.value.result, IDENTITY, {
               limitations: observation.value.limitations,
               locations: observation.value.locations,
+              ...(observation.value.subject === undefined
+                ? {}
+                : { subject: observation.value.subject }),
             }),
           )
         : err(resolvedAnalysisError(observation.error));
