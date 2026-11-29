@@ -183,23 +183,23 @@ interface PackageArchiveHold {
 /** Whether the package-manager step installed the verified package. */
 type LinuxPackageCommandOutcome =
   | ({ readonly status: "installed" } & PackageArchiveHold)
-  | {
+  | ({
       readonly status: "failed";
       readonly failure: LinuxPackageInstallFailure;
-    };
+    } & PackageArchiveHold);
 
 export type LinuxPackageInstallOutcome =
   | LinuxPackageCommandOutcome
-  | {
+  | ({
       readonly status: "cancelled";
       readonly cause: unknown;
       /** Present when the completion window had already ended that transaction. */
       readonly failure?: LinuxPackageInstallFailure;
-    }
-  | {
+    } & PackageArchiveHold)
+  | ({
       readonly status: "runtime_unavailable";
       readonly failure: LinuxHopperPythonError;
-    };
+    } & PackageArchiveHold);
 
 /** External effects required to install the official Linux package. */
 export interface LinuxHopperInstallHost {
@@ -479,42 +479,43 @@ const archiveHoldCleanup = (
   };
 };
 
+const holdSpread = (hold: PackageArchiveHold): PackageArchiveHold => ({
+  ...(hold.unfinishedTransaction === undefined
+    ? {}
+    : { unfinishedTransaction: hold.unfinishedTransaction }),
+  ...(hold.unfinishedDescendants === undefined ||
+  hold.unfinishedDescendants.length === 0
+    ? {}
+    : { unfinishedDescendants: hold.unfinishedDescendants }),
+  ...(hold.censusIncomplete === true
+    ? { censusIncomplete: true as const }
+    : {}),
+});
+
 /**
  * Keep the staged archive while a recorded process can still read it, or
- * while the census could not see every process. A delivered stop does not
- * need it. An undelivered stop with no recorded process and a complete
- * census does not need it either. A successful install keeps the same hold
- * when a descendant or an incomplete census is still recorded.
+ * while the census could not see every process. A delivered stop drops only
+ * the processes recorded on that failure. A hold from an earlier command
+ * stays. An undelivered stop with no recorded process and a complete census
+ * does not need the directory.
  */
 const retainedStagingCleanup = (
   result: LinuxHopperInstallResult,
   path: string,
   installedHold: PackageArchiveHold | undefined,
 ): LinuxHopperTemporaryCleanupFailure | undefined => {
-  if (result.status === "failed") {
-    const failure = result.packageFailure;
-    if (failure?.completionWindow?.signalDelivered === true) return undefined;
-    const fromFailure = archiveHoldCleanup(
-      path,
-      failure === undefined
-        ? undefined
-        : {
-            ...(failure.unfinishedTransaction === undefined
-              ? {}
-              : { unfinishedTransaction: failure.unfinishedTransaction }),
-            ...(failure.unfinishedDescendants === undefined
-              ? {}
-              : { unfinishedDescendants: failure.unfinishedDescendants }),
-            ...(failure.censusIncomplete === true
-              ? { censusIncomplete: true as const }
-              : {}),
-          },
-    );
-    if (fromFailure !== undefined) return fromFailure;
-  }
-  if (result.status === "installed" || result.status === "failed")
-    return archiveHoldCleanup(path, installedHold);
-  return undefined;
+  if (result.status !== "installed" && result.status !== "failed")
+    return undefined;
+  const failure =
+    result.status === "failed" ? result.packageFailure : undefined;
+  const current =
+    failure === undefined || failure.completionWindow?.signalDelivered === true
+      ? {}
+      : holdSpread(failure);
+  return archiveHoldCleanup(
+    path,
+    mergeArchiveHold(installedHold ?? {}, current),
+  );
 };
 
 /** Download, verify, install, and read back the official Hopper Linux package. */
@@ -601,6 +602,7 @@ export const installLinuxHopper = async (
         archive,
         options,
       );
+      installedHold = holdSpread(install);
       if (install.status === "cancelled")
         return cancelledInstall(install.cause, install.failure);
       if (install.status === "failed")
@@ -608,18 +610,6 @@ export const installLinuxHopper = async (
           status: "failed",
           reason: "authorization_or_package_manager",
           packageFailure: install.failure,
-        };
-      if (install.status === "installed")
-        installedHold = {
-          ...(install.unfinishedTransaction === undefined
-            ? {}
-            : { unfinishedTransaction: install.unfinishedTransaction }),
-          ...(install.unfinishedDescendants === undefined
-            ? {}
-            : { unfinishedDescendants: install.unfinishedDescendants }),
-          ...(install.censusIncomplete === true
-            ? { censusIncomplete: true as const }
-            : {}),
         };
       if (install.status === "runtime_unavailable")
         return {
@@ -831,16 +821,15 @@ const installedPackage = (
   hold: PackageArchiveHold,
 ): LinuxPackageInstallOutcome => ({
   status: "installed",
-  ...(hold.unfinishedTransaction === undefined
-    ? {}
-    : { unfinishedTransaction: hold.unfinishedTransaction }),
-  ...(hold.unfinishedDescendants === undefined ||
-  hold.unfinishedDescendants.length === 0
-    ? {}
-    : { unfinishedDescendants: hold.unfinishedDescendants }),
-  ...(hold.censusIncomplete === true
-    ? { censusIncomplete: true as const }
-    : {}),
+  ...holdSpread(hold),
+});
+
+const withPriorHold = (
+  outcome: Exclude<LinuxPackageInstallOutcome, { status: "installed" }>,
+  prior: PackageArchiveHold,
+): LinuxPackageInstallOutcome => ({
+  ...outcome,
+  ...holdSpread(prior),
 });
 
 const installSystemPackage = async (
@@ -849,35 +838,43 @@ const installSystemPackage = async (
   environment: Readonly<NodeJS.ProcessEnv>,
   signal?: AbortSignal,
 ): Promise<LinuxPackageInstallOutcome> => {
-  const cancelled = (): LinuxPackageInstallOutcome => ({
+  const cancelled = (): Extract<
+    LinuxPackageInstallOutcome,
+    { status: "cancelled" }
+  > => ({
     status: "cancelled",
     cause: signal?.reason,
   });
   const isRoot = process.getuid?.() === 0;
   let hold: PackageArchiveHold = {};
   for (const command of linuxPackageManagerCommands(family, archive, isRoot)) {
-    if (isAborted(signal)) return cancelled();
+    if (isAborted(signal)) return withPriorHold(cancelled(), hold);
     // The completion window is the only stop. Caller cancellation does not
     // signal a running transaction, because interrupting dpkg can leave
-    // configured state partial.
+    // configured state partial. A hold from an earlier command stays when
+    // this command fails or the caller has aborted.
     const result = await runPackageManagerCommand(command, environment, signal);
-    if (result.status !== "installed") return result;
+    if (result.status !== "installed") return withPriorHold(result, hold);
     hold = mergeArchiveHold(hold, result);
   }
-  if (isAborted(signal)) return cancelled();
+  if (isAborted(signal)) return withPriorHold(cancelled(), hold);
   if (family !== "deb") return installedPackage(hold);
 
   // Ubuntu splits the executable/stdlib from the embedding library. Resolve
   // the installed distribution interpreter only after python3 is configured.
   const python = await inspectLinuxHopperPythonRuntime(environment, signal);
-  if (isAborted(signal)) return cancelled();
-  if (!python.ok) return pythonInspectionFailure(python.error);
+  if (isAborted(signal)) return withPriorHold(cancelled(), hold);
+  if (!python.ok)
+    return withPriorHold(pythonInspectionFailure(python.error), hold);
   if (python.value.library.status === "loadable") return installedPackage(hold);
   if (python.value.library.status === "unknown")
-    return {
-      status: "runtime_unavailable",
-      failure: linuxHopperPythonUnavailable(python.value.library),
-    };
+    return withPriorHold(
+      {
+        status: "runtime_unavailable",
+        failure: linuxHopperPythonUnavailable(python.value.library),
+      },
+      hold,
+    );
   const packageName = "libpython" + python.value.version.join(".");
   const libraryPath = python.value.library.path;
   // Only the standard Ubuntu shared ABI/layout establishes this APT mapping.
@@ -888,33 +885,40 @@ const installSystemPackage = async (
       posix.dirname(libraryPath),
     )
   )
-    return {
-      status: "runtime_unavailable",
-      failure: new LinuxHopperPythonError(
-        "configuration_unknown",
-        "Cannot determine the matching APT runtime package for " +
-          libraryPath +
-          ". Repair this interpreter's shared runtime before retrying.",
-      ),
-    };
-  if (isAborted(signal)) return cancelled();
+    return withPriorHold(
+      {
+        status: "runtime_unavailable",
+        failure: new LinuxHopperPythonError(
+          "configuration_unknown",
+          "Cannot determine the matching APT runtime package for " +
+            libraryPath +
+            ". Repair this interpreter's shared runtime before retrying.",
+        ),
+      },
+      hold,
+    );
+  if (isAborted(signal)) return withPriorHold(cancelled(), hold);
   const installed = await runPackageManagerCommand(
     debianPythonLibraryCommand(packageName, isRoot),
     environment,
     signal,
   );
-  if (installed.status !== "installed") return installed;
+  if (installed.status !== "installed") return withPriorHold(installed, hold);
   hold = mergeArchiveHold(hold, installed);
-  if (isAborted(signal)) return cancelled();
+  if (isAborted(signal)) return withPriorHold(cancelled(), hold);
   // A successful APT exit is not proof that the selected runtime can load.
   const verified = await inspectLinuxHopperPythonRuntime(environment, signal);
-  if (isAborted(signal)) return cancelled();
-  if (!verified.ok) return pythonInspectionFailure(verified.error);
+  if (isAborted(signal)) return withPriorHold(cancelled(), hold);
+  if (!verified.ok)
+    return withPriorHold(pythonInspectionFailure(verified.error), hold);
   if (verified.value.library.status !== "loadable")
-    return {
-      status: "runtime_unavailable",
-      failure: linuxHopperPythonUnavailable(verified.value.library),
-    };
+    return withPriorHold(
+      {
+        status: "runtime_unavailable",
+        failure: linuxHopperPythonUnavailable(verified.value.library),
+      },
+      hold,
+    );
   return installedPackage(hold);
 };
 
@@ -942,7 +946,7 @@ const cancelledInstall = (
 
 const pythonInspectionFailure = (
   failure: LinuxHopperPythonError,
-): LinuxPackageInstallOutcome =>
+): Exclude<LinuxPackageInstallOutcome, { status: "installed" }> =>
   failure.reason === "cancelled"
     ? { status: "cancelled", cause: failure.cause }
     : { status: "runtime_unavailable", failure };

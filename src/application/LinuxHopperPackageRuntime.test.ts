@@ -82,6 +82,111 @@ describe("Linux Hopper package runtime", () => {
     }
   });
 
+  it("keeps an earlier descendant when a later package command fails", async () => {
+    const directory = await createTestTempDirectory("rea-hopper-command-");
+    const host = systemLinuxHopperInstallHost(
+      { XDG_CACHE_HOME: directory },
+      async () => undefined,
+    );
+    const command = vi.spyOn(boundedCommands, "execFileBoundedOutput");
+    command.mockResolvedValueOnce({
+      ...commandSuccess,
+      unfinishedDescendants: [{ pid: 4242, startTime: "100" }],
+    });
+    command.mockResolvedValueOnce({
+      exitCode: 1,
+      stdout: "",
+      stderr: "locked",
+      outputTruncated: false,
+    });
+    try {
+      const result = await host.installPackage(
+        "deb",
+        "/tmp/rea test/hopper.deb",
+      );
+      expect(result).toMatchObject({
+        status: "failed",
+        unfinishedDescendants: [{ pid: 4242, startTime: "100" }],
+      });
+    } finally {
+      command.mockRestore();
+      await host.close?.();
+    }
+  });
+
+  it("keeps a descendant when the caller aborts after a successful package command", async () => {
+    const directory = await createTestTempDirectory("rea-hopper-command-");
+    const host = systemLinuxHopperInstallHost(
+      { XDG_CACHE_HOME: directory },
+      async () => undefined,
+    );
+    const controller = new AbortController();
+    const cause = new Error("caller aborted after install");
+    const command = vi
+      .spyOn(boundedCommands, "execFileBoundedOutput")
+      .mockImplementation(async () => {
+        controller.abort(cause);
+        return {
+          ...commandSuccess,
+          unfinishedDescendants: [{ pid: 4242, startTime: "100" }],
+        };
+      });
+    try {
+      const result = await host.installPackage(
+        "rpm",
+        "/tmp/rea test/hopper.rpm",
+        { signal: controller.signal },
+      );
+      expect(result).toMatchObject({
+        status: "cancelled",
+        cause,
+        unfinishedDescendants: [{ pid: 4242, startTime: "100" }],
+      });
+    } finally {
+      command.mockRestore();
+      await host.close?.();
+    }
+  });
+
+  it("keeps a descendant when interpreter inspection fails after the archive command", async () => {
+    const directory = await createTestTempDirectory("rea-hopper-command-");
+    const host = systemLinuxHopperInstallHost(
+      { XDG_CACHE_HOME: directory },
+      async () => undefined,
+    );
+    const command = vi.spyOn(boundedCommands, "execFileBoundedOutput");
+    command.mockResolvedValueOnce({
+      ...commandSuccess,
+      unfinishedDescendants: [{ pid: 4242, startTime: "100" }],
+    });
+    command.mockResolvedValue(commandSuccess);
+    const inspect = vi
+      .spyOn(pythonRuntime, "inspectLinuxHopperPythonRuntime")
+      .mockResolvedValue(
+        err(
+          new pythonRuntime.LinuxHopperPythonError(
+            "query_failed",
+            "Fixture interpreter unavailable",
+          ),
+        ),
+      );
+    try {
+      const result = await host.installPackage(
+        "deb",
+        "/tmp/rea test/hopper.deb",
+      );
+      expect(result).toMatchObject({
+        status: "runtime_unavailable",
+        unfinishedDescendants: [{ pid: 4242, startTime: "100" }],
+      });
+      expect(command).toHaveBeenCalledTimes(debCommands);
+    } finally {
+      inspect.mockRestore();
+      command.mockRestore();
+      await host.close?.();
+    }
+  });
+
   it("preserves package path boundaries in the reported failed command", async () => {
     const directory = await createTestTempDirectory("rea-hopper-command-");
     const host = systemLinuxHopperInstallHost(

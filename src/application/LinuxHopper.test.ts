@@ -27,6 +27,7 @@ import {
 import type { VerifiedLinuxHopperPackage } from "./LinuxHopperPublisher.js";
 import { OwnedFileHandle } from "../filesystem/OwnedFileHandle.js";
 import * as nativeCommands from "../process/ExecFileOutput.js";
+import { LinuxHopperPythonError } from "./LinuxHopperPython.js";
 import * as pythonRuntime from "./LinuxHopperPython.js";
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
 
@@ -124,24 +125,24 @@ class RecordingLinuxHost implements LinuxHopperInstallHost {
     if (!this.verifiedBeforeInstall)
       throw new Error("Package manager ran before publisher verification");
     this.installed.push({ family, archive });
+    const carried = {
+      ...(this.installedHold.unfinishedTransaction === undefined
+        ? {}
+        : {
+            unfinishedTransaction: this.installedHold.unfinishedTransaction,
+          }),
+      ...(this.installedHold.unfinishedDescendants === undefined
+        ? {}
+        : {
+            unfinishedDescendants: this.installedHold.unfinishedDescendants,
+          }),
+      ...(this.installedHold.censusIncomplete === true
+        ? { censusIncomplete: true as const }
+        : {}),
+    };
     const outcome: LinuxPackageInstallOutcome = this.installSucceeds
-      ? {
-          status: "installed",
-          ...(this.installedHold.unfinishedTransaction === undefined
-            ? {}
-            : {
-                unfinishedTransaction: this.installedHold.unfinishedTransaction,
-              }),
-          ...(this.installedHold.unfinishedDescendants === undefined
-            ? {}
-            : {
-                unfinishedDescendants: this.installedHold.unfinishedDescendants,
-              }),
-          ...(this.installedHold.censusIncomplete === true
-            ? { censusIncomplete: true as const }
-            : {}),
-        }
-      : { status: "failed", failure: this.packageFailure };
+      ? { status: "installed", ...carried }
+      : { status: "failed", failure: this.packageFailure, ...carried };
     return Promise.resolve(outcome);
   };
   launcherStatus = (): Promise<LinuxHopperLauncherStatus> =>
@@ -571,6 +572,76 @@ describe("Linux Hopper cleanup and failure details", () => {
         retainUntil: "transaction-exit",
         descendants: [{ pid: 4242, startTime: "100" }],
         censusIncomplete: true,
+      },
+    });
+    expect(host.cleaned).toEqual([]);
+  });
+
+  it("keeps the staging directory when cancellation follows a recorded reader", async () => {
+    const host = new RecordingLinuxHost();
+    const cause = new Error("caller cancelled after the archive command");
+    host.installPackage = () =>
+      Promise.resolve({
+        status: "cancelled",
+        cause,
+        unfinishedDescendants: [{ pid: 4242, startTime: "100" }],
+      });
+    const result = await installFixture(host);
+    expect(result).toMatchObject({
+      status: "failed",
+      reason: "cancelled",
+      cancellationReason: cause,
+      cleanupFailure: {
+        path: "/tmp/rea test",
+        retainUntil: "transaction-exit",
+        descendants: [{ pid: 4242, startTime: "100" }],
+      },
+    });
+    expect(host.cleaned).toEqual([]);
+  });
+
+  it("keeps an earlier reader when a later stop was delivered", async () => {
+    const host = new RecordingLinuxHost();
+    host.installSucceeds = false;
+    host.packageFailure = {
+      ...host.packageFailure,
+      completionWindow: { timeoutMs: 900_000, signalDelivered: true },
+    };
+    host.installedHold = {
+      unfinishedDescendants: [{ pid: 4242, startTime: "100" }],
+    };
+    const result = await installFixture(host);
+    expect(result).toMatchObject({
+      status: "failed",
+      reason: "authorization_or_package_manager",
+      cleanupFailure: {
+        path: "/tmp/rea test",
+        retainUntil: "transaction-exit",
+        descendants: [{ pid: 4242, startTime: "100" }],
+      },
+    });
+    expect(host.cleaned).toEqual([]);
+  });
+
+  it("keeps the staging directory when runtime inspection fails after a recorded reader", async () => {
+    const host = new RecordingLinuxHost();
+    host.installPackage = () =>
+      Promise.resolve({
+        status: "runtime_unavailable",
+        failure: new LinuxHopperPythonError(
+          "query_failed",
+          "Fixture interpreter unavailable",
+        ),
+        unfinishedDescendants: [{ pid: 4242, startTime: "100" }],
+      });
+    const result = await installFixture(host);
+    expect(result).toMatchObject({
+      status: "failed",
+      reason: "runtime_dependencies",
+      cleanupFailure: {
+        path: "/tmp/rea test",
+        retainUntil: "transaction-exit",
+        descendants: [{ pid: 4242, startTime: "100" }],
       },
     });
     expect(host.cleaned).toEqual([]);
