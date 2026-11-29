@@ -5,6 +5,7 @@ import {
   AnalysisCancelledError,
   cancelledBy,
   carriedReason,
+  isAborted,
 } from "../domain/analysisErrorCore.js";
 import { analysisErrorWithCancellation } from "../domain/analysisErrorCancellation.js";
 import { ConfigurationError } from "../domain/configurationErrors.js";
@@ -121,7 +122,11 @@ export const gitWorktreeRootOrCwd = async (
   context: GitQueryContext,
   cwd: string,
 ): Promise<string> => {
+  const operation = "Mastra Code project root discovery";
   const root = await gitPath(context, cwd, "--show-toplevel");
+  if (!root.ok && root.error instanceof AnalysisCancelledError)
+    throw cancelledBy(operation, root.error);
+  if (isAborted(context.signal)) throw cancelledBy(operation, context.signal);
   return root.ok ? root.value : cwd;
 };
 

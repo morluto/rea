@@ -430,7 +430,9 @@ test("cancels Mastra Code's Git lookup and waits for the command to settle", asy
     await awaitAcknowledgement(stopping, pending, "Mastra Code Git shutdown");
     expect(settled).toBe(false);
     release();
-    expect(await pending).toBe(reason);
+    const cancellation = await pending;
+    expect(cancellation).toBeInstanceOf(AnalysisCancelledError);
+    expect(cancellation).toHaveProperty("cause", reason);
   }, [
     release,
     async () => {

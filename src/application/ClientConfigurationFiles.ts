@@ -629,7 +629,6 @@ export const resolveClientProjectConfiguration = async (
     isQualifiedCallerPath(cwd, context.platform)
       ? await gitWorktreeRootOrCwd(context, cwd)
       : cwd;
-  context.signal?.throwIfAborted();
   return { projectDirectory };
 };
 
