@@ -321,3 +321,53 @@ cliTest(
     });
   },
 );
+
+cliTest.for([
+  { scope: "system settings", filename: "system.json" },
+  { scope: "system defaults", filename: "defaults.json" },
+])(
+  "doctor discovers a Qwen registration present only in $scope",
+  async ({ filename }, { cli }) => {
+    const home = sharedDiagnosticHome;
+    const system = join(home, "system.json");
+    const defaults = join(home, "defaults.json");
+    const path = join(home, filename);
+    await writeFile(
+      path,
+      JSON.stringify({
+        mcpServers: {
+          rea: {
+            command: "npx",
+            args: ["-y", "rea-agents@1.0.0", "mcp"],
+            env: { REA_KUNA_JOBS: 42 },
+          },
+        },
+      }),
+    );
+    const result = await cli.run({
+      arguments: ["doctor", "--skill=false", "--json"],
+      cwd: home,
+      environment: {
+        HOME: home,
+        USERPROFILE: home,
+        XDG_CONFIG_HOME: join(home, ".config"),
+        QWEN_HOME: join(home, ".qwen"),
+        QWEN_CODE_SYSTEM_SETTINGS_PATH: system,
+        QWEN_CODE_SYSTEM_DEFAULTS_PATH: defaults,
+      },
+    });
+    expect(result.json).toMatchObject({
+      identity: {
+        registrations: expect.arrayContaining([
+          expect.objectContaining({
+            client: "qwen_code",
+            config_path: path,
+            state: "invalid",
+            command_identity: "owned",
+            remediation: expect.stringContaining("REA_KUNA_JOBS"),
+          }),
+        ]),
+      },
+    });
+  },
+);
