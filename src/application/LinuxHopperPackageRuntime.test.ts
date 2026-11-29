@@ -459,6 +459,50 @@ describe("Linux Hopper package completion window", () => {
       await host.close?.();
     }
   });
+});
+
+describe("Linux Hopper package failure during drain", () => {
+  it("keeps a package manager exit status when the caller aborts during drain", async () => {
+    const directory = await createTestTempDirectory("rea-package-window-exit-");
+    const host = systemLinuxHopperInstallHost(
+      { XDG_CACHE_HOME: directory },
+      async () => undefined,
+    );
+    const controller = new AbortController();
+    const command = vi
+      .spyOn(boundedCommands, "execFileBoundedOutput")
+      .mockImplementation(async () => {
+        controller.abort(new Error("caller aborted during drain"));
+        return {
+          exitCode: 100,
+          stdout: "",
+          stderr: "package not found",
+          outputTruncated: false,
+          stopped: "timeout",
+          signalDelivered: false,
+        };
+      });
+    try {
+      expect(
+        await host.installPackage("rpm", "/tmp/verified-hopper.rpm", {
+          signal: controller.signal,
+        }),
+      ).toMatchObject({
+        status: "failed",
+        failure: {
+          exitCode: 100,
+          stderr: "package not found",
+          completionWindow: {
+            timeoutMs: 15 * 60_000,
+            signalDelivered: false,
+          },
+        },
+      });
+    } finally {
+      command.mockRestore();
+      await host.close?.();
+    }
+  });
 
   it("treats GNU timeout status 124 as the completion window when the command is wrapped", async () => {
     const isRoot = process.getuid?.() === 0;

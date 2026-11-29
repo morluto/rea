@@ -817,7 +817,17 @@ const runPackageManagerCommand = async (
   const windowElapsed =
     output.stopped === "timeout" ||
     (command.completionBounded && output.exitCode === 124);
-  if (windowElapsed && output.stopped === "timeout" && isAborted(signal))
+  // A transaction that already produced its own exit status keeps that
+  // failure. Caller cancellation replaces only a process the window ended.
+  const ownStatus =
+    typeof output.exitCode === "number" &&
+    !(command.completionBounded && output.exitCode === 124);
+  if (
+    windowElapsed &&
+    output.stopped === "timeout" &&
+    isAborted(signal) &&
+    !ownStatus
+  )
     return { status: "cancelled", cause: signal.reason };
   return {
     status: "failed",
