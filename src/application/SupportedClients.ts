@@ -230,6 +230,8 @@ type McpAddExposure = {
   readonly aliases?: readonly string[];
   /** Dialect of the project document when it differs from the user one. */
   readonly projectFormat?: ClientConfigurationFormat;
+  /** Verify the proposed launcher in this client's native project load order. */
+  readonly verifyEffectiveProject?: true;
 } & (
   | {
       /** Project documents in native precedence; absent means global-only. */
@@ -723,6 +725,7 @@ export const SUPPORTED_CLIENT_DEFINITIONS = [
   defineClient({
     name: "opencode",
     mcpAdd: {
+      verifyEffectiveProject: true,
       projectPaths: [
         "opencode.jsonc",
         "opencode.json",
@@ -743,7 +746,10 @@ export const SUPPORTED_CLIENT_DEFINITIONS = [
   }),
   defineClient({
     name: "antigravity",
-    mcpAdd: {},
+    mcpAdd: {
+      projectPaths: [".agents/mcp_config.json"],
+      verifyEffectiveProject: true,
+    },
     registrationConnection: {
       kind: "flat",
       fields: ["serverUrl", "url"],

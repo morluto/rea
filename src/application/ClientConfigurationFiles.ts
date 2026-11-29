@@ -88,7 +88,7 @@ const invalidEnvironment = (
 
 /** A named source failure that setup can explain without losing the bad path. */
 export interface ClientConfigurationFileError {
-  readonly kind: "unreadable" | "malformed";
+  readonly kind: "unreadable" | "malformed" | "unknown_project_root";
   readonly path: string;
   readonly detail: string;
   readonly cleanupFailure?: RegularFileCleanupFailure;
@@ -615,6 +615,14 @@ export interface ProjectConfigurationReadOptions {
   }[];
 }
 
+/** Clients whose effective registration includes native project layers. */
+const supportsProjectConfigurationWalk = (
+  client: Pick<SetupClient, "name" | "format">,
+): boolean =>
+  client.format === "opencode" ||
+  client.format === "pi" ||
+  client.name === "antigravity";
+
 /** Read actual user layers, with a project view only when a directory is expressly supplied. */
 export const readEffectiveClientRegistrationConfiguration = async (
   client: SetupClient,
@@ -624,10 +632,7 @@ export const readEffectiveClientRegistrationConfiguration = async (
 ): Promise<
   Result<EffectiveClientRegistrationConfiguration, ClientConfigurationFileError>
 > => {
-  if (
-    project === undefined ||
-    (client.format !== "opencode" && client.format !== "pi")
-  )
+  if (project === undefined || !supportsProjectConfigurationWalk(client))
     return readEffectiveUserConfiguration(client, resources, platform);
   if (client.configPathError !== undefined)
     return readEffectiveUserConfiguration(client, resources, platform);
@@ -791,7 +796,7 @@ export const readEffectiveClientRegistrationConfiguration = async (
     sources.push(source);
   }
 
-  const original = projectRegistration(sources, client.format, platform);
+  const original = projectRegistration(sources, client, platform);
   if (!original.ok) return original;
   const proposed =
     candidates.size === 0
@@ -805,7 +810,7 @@ export const readEffectiveClientRegistrationConfiguration = async (
               ? source
               : { ...source, ...candidate };
           }),
-          client.format,
+          client,
           platform,
         );
   if (!proposed.ok) return proposed;
@@ -890,7 +895,7 @@ export const readEffectiveClientRegistrationConfiguration = async (
 /** Resolve the native merge for a single set of parsed layers. */
 const projectRegistration = (
   sources: readonly ClientConfigurationSource[],
-  format: "opencode" | "pi",
+  client: Pick<SetupClient, "format">,
   platform: NodeJS.Platform,
 ): Result<
   {
@@ -902,7 +907,7 @@ const projectRegistration = (
   const declarations = serverDeclarations(sources);
   const winning = declarations.at(-1);
   if (
-    format === "pi" &&
+    client.format === "pi" &&
     winning?.source.scope === "project" &&
     isPiPartialServerOverride(winning.entry)
   ) {
@@ -912,14 +917,17 @@ const projectRegistration = (
       ? ok({ document: withPiOverride(sources, active), active })
       : override;
   }
+  // Pi and Antigravity select one whole server definition per name; only
+  // OpenCode overlays fields across layers.
   const document =
-    format === "pi"
-      ? replacedServerConfiguration(sources)
-      : mergeClientConfigurationDocuments(sources, platform);
+    client.format === "opencode"
+      ? mergeClientConfigurationDocuments(sources, platform)
+      : replacedServerConfiguration(sources);
   return ok({
     active: activeDeclarations(
       declarations,
-      format === "pi" || clientServerRowsReplace(document?.dialect),
+      client.format !== "opencode" ||
+        clientServerRowsReplace(document?.dialect),
     ),
     document,
   });
@@ -1079,8 +1087,9 @@ const presentProjectSources = async (
     projectDirectory,
     platform,
   );
+  if (!nativePaths.ok) return nativePaths;
   const project = new Map<string, PresentProjectSource>();
-  for (const candidate of new Set(nativePaths)) {
+  for (const candidate of new Set(nativePaths.value)) {
     try {
       await lstat(candidate);
     } catch (cause: unknown) {
@@ -1103,7 +1112,7 @@ const presentProjectSources = async (
     });
   }
   return ok(
-    nativePaths.flatMap((path) => {
+    nativePaths.value.flatMap((path) => {
       const source = project.get(path);
       return source === undefined ? [] : [source];
     }),

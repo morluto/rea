@@ -1143,10 +1143,26 @@ const resolveProjectUninstallClients = async (
 ): Promise<readonly UninstallClient[]> => {
   const selected: UninstallClient[] = [];
   for (const userClient of supported) {
-    if (userClient.name !== "pi" && userClient.name !== "opencode") continue;
+    const reportIssue = (path: string, detail: string) => {
+      const client = { ...userClient, configPath: path };
+      selected.push(client);
+      targets.set(client, {
+        kind: "issue",
+        item: item(client.name, "failed", detail),
+      });
+    };
+    const paths = clientProjectConfigurationPaths(
+      userClient,
+      directory,
+      platform,
+    );
+    if (!paths.ok) {
+      reportIssue(paths.error.path, paths.error.detail);
+      continue;
+    }
     const localPaths = new Set(
-      clientProjectConfigurationPaths(userClient, directory, platform).filter(
-        (path) => withinLexicalDirectory(path, directory, platform),
+      paths.value.filter((path) =>
+        withinLexicalDirectory(path, directory, platform),
       ),
     );
     // An unresolved candidate must reach the configuration owner; only a
@@ -1168,14 +1184,6 @@ const resolveProjectUninstallClients = async (
       platform,
       { projectDirectory: directory, mode: "ownership" },
     );
-    const reportIssue = (path: string, detail: string) => {
-      const client = { ...userClient, configPath: path };
-      selected.push(client);
-      targets.set(client, {
-        kind: "issue",
-        item: item(client.name, "failed", detail),
-      });
-    };
     if (!observed.ok) {
       reportIssue(observed.error.path, observed.error.detail);
       continue;
