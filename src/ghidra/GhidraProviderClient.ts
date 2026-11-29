@@ -620,10 +620,12 @@ export const createGhidraProviderClient = (input: {
       : undefined;
   // A container with one declared architecture keeps its whole-file import, so
   // Programs and checkpoints saved before thinning keep their digest. Ghidra's
-  // loader has a single choice only when the FAT table holds one slice.
+  // loader has a single choice only when the FAT table holds one slice. A
+  // selected project's Program was imported from the container, so Ghidra
+  // recorded the container digest and holds only its slice's bytes.
   const universalContainerImport =
     target.format === "mach-o-universal" &&
-    target.universalSlices?.length === 1;
+    (project !== undefined || target.universalSlices?.length === 1);
   const universalSlice =
     target.format === "mach-o-universal" &&
     (universalContainerImport || target.availableArchitectures.length > 1)

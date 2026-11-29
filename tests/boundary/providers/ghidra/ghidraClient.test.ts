@@ -145,6 +145,7 @@ const clientFor = (
     readonly targetPath?: string;
     readonly targetSha256?: string;
     readonly universalSlice?: UniversalMachOSlice;
+    readonly universalContainerImport?: boolean;
     readonly bridgeMaxReplyBytes?: BridgeMaxReplyBytes;
     readonly cancelGrace?: GhidraCancelGrace;
   } = {},
@@ -165,6 +166,9 @@ const clientFor = (
     ...(options.universalSlice === undefined
       ? {}
       : { universalSlice: options.universalSlice }),
+    ...(options.universalContainerImport === undefined
+      ? {}
+      : { universalContainerImport: options.universalContainerImport }),
     ...(options.cancelGrace === undefined
       ? {}
       : { cancelGrace: options.cancelGrace }),
@@ -1094,9 +1098,9 @@ it("does not classify a later remote error as an identity admission failure", as
 });
 
 describe("GhidraClient universal Mach-O slice", () => {
-  it.skipIf(process.platform === "win32")(
-    "completes the handshake under the digest of the imported universal slice",
-    async () => {
+  it.skipIf(process.platform === "win32").each([false, true])(
+    "completes the handshake under the digest Ghidra records (container import: %s)",
+    async (universalContainerImport) => {
       const bytes = fat([0x01000007, 0x0100000c]);
       const universalSlice = { offset: 80, size: 32 };
       const directory = await createTestTempDirectory("rea-ghidra-slice-");
@@ -1115,14 +1119,18 @@ describe("GhidraClient universal Mach-O slice", () => {
           targetPath,
           targetSha256: createHash("sha256").update(bytes).digest("hex"),
           universalSlice,
+          universalContainerImport,
         },
       );
+      const container = createHash("sha256").update(bytes).digest("hex");
+      const slice = createHash("sha256")
+        .update(bytes.subarray(80, 112))
+        .digest("hex");
       expect(await client.start()).toMatchObject({ ok: true });
       expect(sessions).toMatchObject([
         {
-          targetSha256: createHash("sha256")
-            .update(bytes.subarray(80, 112))
-            .digest("hex"),
+          targetSha256: universalContainerImport ? container : slice,
+          ...(universalContainerImport ? { targetSourceSha256: slice } : {}),
           targetFileOffsetBase: 80,
         },
       ]);

@@ -185,9 +185,15 @@ await withVerifierFixture(fixture, async () => {
   }
   await closeClient();
   await closeCommands();
-  assertVerifierCleanupComplete(
-    (await completeVerifierRun(verifierRun)).process_lineage,
-  );
+  const lineage = (await completeVerifierRun(verifierRun)).process_lineage;
+  try {
+    assertVerifierCleanupComplete(lineage);
+  } catch (cause) {
+    throw fixture.retainedError(
+      `Cleanup unverified; retained diagnostic workspace: ${fixture.path}`,
+      { cause },
+    );
+  }
   assert.deepEqual(await readdir(runtime), []);
   process.stdout.write(
     `${JSON.stringify({
