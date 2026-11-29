@@ -1,4 +1,4 @@
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
@@ -160,3 +160,46 @@ it("leaves OpenCode unresolved when a system file cannot be parsed", async () =>
   const { directory, row } = await layers({ "opencode.json": "{" });
   expect(row.configPathError).toContain(join(directory, "opencode.json"));
 });
+
+it("keeps the system files as separate layers under native replacement", async () => {
+  const { home, user, row } = await layers({
+    "opencode.json": JSON.stringify({
+      mcp: { rea: { type: "local", command, environment: { OLD: "1" } } },
+    }),
+    "opencode.jsonc": registration(command),
+  });
+  await writeFile(user, JSON.stringify({ mcp: { servers: {} } }));
+  const effective = await readEffectiveClientRegistrationConfiguration(
+    row,
+    undefined,
+    platform,
+  );
+  if (!effective.ok) throw new Error(effective.error.detail);
+  expect(effective.value.document?.servers.rea).not.toHaveProperty(
+    "environment",
+  );
+  expect(home).toBeTruthy();
+});
+
+it.each(["OPENCODE_CONFIG", "a user symlink"])(
+  "refuses a write target that is a system file through %s",
+  async (route) => {
+    const { home, user, directory, systemPaths } = await layers({
+      "opencode.json": "{}",
+    });
+    const system = join(directory, "opencode.json");
+    if (route === "a user symlink") {
+      await rm(user);
+      await symlink(system, user);
+    }
+    const row = (
+      await resolveSupportedClients(
+        home,
+        platform,
+        route === "OPENCODE_CONFIG" ? { OPENCODE_CONFIG: system } : {},
+        systemPaths,
+      )
+    ).find(({ name }) => name === "opencode");
+    expect(row?.configPathError).toContain("system configuration");
+  },
+);

@@ -100,7 +100,8 @@ export interface ClientInlineConfiguration {
   readonly origin: string;
   /** The file supplying the layer; absent for an environment variable. */
   readonly path?: string;
-  readonly parsed: ClientConfigurationDocument;
+  /** In load order; several files stay separate until the whole merge. */
+  readonly documents: readonly ClientConfigurationDocument[];
 }
 
 /** Return the top-level object used for MCP server registrations by a client. */

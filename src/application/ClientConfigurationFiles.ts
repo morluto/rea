@@ -249,6 +249,18 @@ export const readClientConfigurationFiles = async (
   return failure === undefined ? documents : err(failure);
 };
 
+/** The read-only layers above a client's files, as merge sources. */
+export const inlineSources = ({
+  inlineConfiguration,
+}: Pick<SetupClient, "inlineConfiguration">): readonly Extract<
+  ClientConfigurationSource,
+  { readonly inlineOrigin: string }
+>[] =>
+  inlineConfiguration?.documents.map((document) => ({
+    ...document,
+    inlineOrigin: inlineConfiguration.origin,
+  })) ?? [];
+
 const readUserConfigurationSources = async (
   client: ClientConfigurationLocation,
   resources: ArtifactResourceScope | undefined,
@@ -287,11 +299,7 @@ const readUserConfigurationSources = async (
     documents.push({ ...document.value, sourcePath: path });
   }
   // The inline layer is read-only and can replace lower file values.
-  if (client.inlineConfiguration !== undefined)
-    documents.push({
-      ...client.inlineConfiguration.parsed,
-      inlineOrigin: client.inlineConfiguration.origin,
-    });
+  documents.push(...inlineSources(client));
   return ok(documents);
 };
 
@@ -410,8 +418,10 @@ export const inlineRegistrationOrigins = (
   const inline = client.inlineConfiguration;
   const name = PRODUCT_IDENTITY.mcpServerKey;
   return inline !== undefined &&
-    (Object.hasOwn(inline.parsed.servers, name) ||
-      Object.hasOwn(inline.parsed.legacyServers, name))
+    inline.documents.some(
+      ({ servers, legacyServers }) =>
+        Object.hasOwn(servers, name) || Object.hasOwn(legacyServers, name),
+    )
     ? [inline.origin]
     : [];
 };
@@ -439,7 +449,7 @@ export const inlineRegistrationOverride = (
   const inline = sources.filter(
     ({ inlineOrigin }) => inlineOrigin !== undefined,
   );
-  const declaring = inline.find(
+  const declaring = inline.findLast(
     (layer) =>
       Object.hasOwn(layer.servers, name) ||
       Object.hasOwn(layer.legacyServers, name),
@@ -480,7 +490,7 @@ export const inlineRegistrationEnvironment = (
   sources: readonly ClientConfigurationSource[],
 ): Readonly<Record<string, string>> => {
   const name = PRODUCT_IDENTITY.mcpServerKey;
-  const declaring = sources.find(
+  const declaring = sources.findLast(
     (layer) =>
       layer.inlineOrigin !== undefined &&
       (Object.hasOwn(layer.servers, name) ||

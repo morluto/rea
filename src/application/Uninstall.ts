@@ -53,6 +53,7 @@ import { withinLexicalDirectory } from "../filesystem/cacheDirectory.js";
 import { ClientConfigurationPublication } from "./ClientConfigurationPublication.js";
 import {
   inlineRegistrationOrigins,
+  inlineSources,
   effectiveClientConfiguration,
   readEffectiveClientRegistrationConfiguration,
   type ClientConfigurationSource,
@@ -496,7 +497,7 @@ export const systemUninstallHost = (
     client: UninstallClient,
     ownershipEstablished: boolean,
     upper?: ClientConfigurationSource,
-    inline?: ClientConfigurationSource,
+    inline: readonly ClientConfigurationSource[] = [],
   ): Promise<
     | { readonly kind: "item"; readonly item: UninstallItem }
     | { readonly kind: "entry"; readonly entry: unknown }
@@ -522,7 +523,7 @@ export const systemUninstallHost = (
     }
     if (upper !== undefined && !client.configPaths?.includes(client.configPath))
       lowerLayers.push(upper);
-    if (inline !== undefined) lowerLayers.push(inline);
+    lowerLayers.push(...inline);
     return {
       kind: "entry",
       entry: effectiveClientConfiguration(lowerLayers, undefined, platform)
@@ -547,7 +548,7 @@ export const systemUninstallHost = (
       inline === undefined
         ? undefined
         : effectiveClientConfiguration(
-            [{ ...inline.parsed, inlineOrigin: inline.origin }],
+            inlineSources(client),
             undefined,
             platform,
           )?.servers[PRODUCT_IDENTITY.mcpServerKey];
@@ -560,7 +561,7 @@ export const systemUninstallHost = (
         client,
         ownershipEstablished,
         upper,
-        { ...inline.parsed, inlineOrigin: inline.origin },
+        inlineSources(client),
       );
       if (remaining.kind === "item") return remaining.item;
       if (
@@ -823,11 +824,8 @@ export const systemUninstallHost = (
           }
           // REA never edits the inline layer, so it survives removal.
           const inline = client.inlineConfiguration;
-          if (inline !== undefined) {
-            const layer = { ...inline.parsed, inlineOrigin: inline.origin };
-            originalLayers.push(layer);
-            remainingLayers.push(layer);
-          }
+          originalLayers.push(...inlineSources(client));
+          remainingLayers.push(...inlineSources(client));
           const selected = effectiveClientConfiguration(
             originalLayers,
             undefined,
