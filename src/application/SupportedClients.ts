@@ -179,6 +179,8 @@ export interface ClientPathContext {
 export interface ClientSystemPaths {
   readonly gooseSystemConfig?: string;
   readonly openCodeSystemDirectory?: string;
+  /** macOS only; replaces `/Library/Managed Preferences`. */
+  readonly openCodeManagedPreferencesDirectory?: string;
 }
 
 /**

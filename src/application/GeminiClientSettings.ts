@@ -1,3 +1,4 @@
+import { readOpenCodePolicyBlock } from "./OpenCodePolicy.js";
 import { realpath, stat } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { stripComments } from "jsonc-parser";
@@ -134,6 +135,8 @@ export const readClientPolicyBlock = async (
 ): Promise<Result<string | undefined, ClientConfigurationFileError>> => {
   if (client.junieSettings !== undefined)
     return readJunieLocationBlock(client.junieSettings, resources);
+  if (client.name === "opencode")
+    return readOpenCodePolicyBlock(client, resources);
   if (client.name !== "gemini_cli" || client.geminiSettings === undefined)
     return ok(undefined);
   const settings = client.geminiSettings;

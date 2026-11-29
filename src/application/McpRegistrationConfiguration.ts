@@ -265,6 +265,12 @@ const verifyProjectLauncher = async (
 ): Promise<Result<void, ConfigurationError>> => {
   const project = client.projectConfiguration;
   if (project === undefined) return ok(undefined);
+  const policy = await readClientPolicyBlock(project.userClient, undefined);
+  if (!policy.ok) return configurationLayerFailure(policy.error);
+  if (policy.value !== undefined)
+    return err(
+      new ConfigurationError(`${policy.value} No settings were written.`),
+    );
   const effective = await readEffectiveClientRegistrationConfiguration(
     project.userClient,
     undefined,

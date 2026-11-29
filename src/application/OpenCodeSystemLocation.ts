@@ -2,7 +2,9 @@ import { realpath } from "node:fs/promises";
 import { resolve } from "node:path";
 import { PRODUCT_IDENTITY } from "../identity.js";
 import { err, ok, type Result } from "../domain/result.js";
+import type { ClientConfigurationDocument } from "./ClientConfigurationDocument.js";
 import { readConfigurationFile } from "./ClientConfigurationFiles.js";
+import { readOpenCodeManagedPreferences } from "./OpenCodeManagedPreferences.js";
 import {
   existingOpenCodeConfigPath,
   openCodeConfigurationPaths,
@@ -19,8 +21,8 @@ const reached = (path: string): Promise<string> =>
   realpath(path).catch(() => resolve(path));
 
 /**
- * The user files REA may write, beneath OpenCode's system files, which
- * override them and which REA reads but never edits.
+ * The user files REA may write, beneath OpenCode's system files and macOS
+ * managed preferences, which override them and which REA never edits.
  */
 export const openCodeLayeredLocation = async (
   context: ClientPathContext,
@@ -36,9 +38,20 @@ export const openCodeLayeredLocation = async (
         path,
         message: `${path} is an OpenCode system configuration file, which REA does not edit. Select a user file that does not reach it.`,
       });
-  const documents = [];
+  const documents: (ClientConfigurationDocument & { readOnlyPath: string })[] =
+    [];
   let declaring: string | undefined;
   let last: string | undefined;
+  const add = (path: string, document: ClientConfigurationDocument) => {
+    documents.push({ ...document, readOnlyPath: path });
+    last = path;
+    const name = PRODUCT_IDENTITY.mcpServerKey;
+    if (
+      Object.hasOwn(document.servers, name) ||
+      Object.hasOwn(document.legacyServers, name)
+    )
+      declaring = path;
+  };
   for (const path of system) {
     const read = await readConfigurationFile(path, "opencode");
     if (!read.ok) {
@@ -47,16 +60,12 @@ export const openCodeLayeredLocation = async (
         throw read.error.cleanupFailure;
       return err({ path, message: read.error.detail });
     }
-    if (read.value === undefined) continue;
-    documents.push(read.value);
-    last = path;
-    const name = PRODUCT_IDENTITY.mcpServerKey;
-    if (
-      Object.hasOwn(read.value.servers, name) ||
-      Object.hasOwn(read.value.legacyServers, name)
-    )
-      declaring = path;
+    if (read.value !== undefined) add(path, read.value);
   }
+  const managed = await readOpenCodeManagedPreferences(context);
+  if (!managed.ok) return managed;
+  if (managed.value !== undefined)
+    add(managed.value.path, managed.value.document);
   const origin = declaring ?? last;
   return ok({
     configPath,

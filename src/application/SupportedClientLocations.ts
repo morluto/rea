@@ -183,7 +183,6 @@ const openCodeDirectoryConfigPaths = (directory: string): readonly string[] => [
 
 /**
  * OpenCode's system files in load order. They override user and project files.
- * macOS managed preferences, which rank above them, are not read.
  */
 export const openCodeSystemConfigPaths = (
   context: ClientPathContext,
@@ -196,6 +195,25 @@ export const openCodeSystemConfigPaths = (
         ? "/Library/Application Support/opencode"
         : "/etc/opencode");
   return openCodeDirectoryConfigPaths(directory);
+};
+
+/**
+ * macOS managed preference candidates, which override the system files. The
+ * first present one applies: a user's profile replaces the machine-wide one.
+ */
+export const openCodeManagedPreferencePaths = (
+  context: ClientPathContext,
+  user: string | undefined,
+): readonly string[] => {
+  if (context.platform !== "darwin") return [];
+  const directory =
+    context.systemPaths?.openCodeManagedPreferencesDirectory ??
+    "/Library/Managed Preferences";
+  const file = "ai.opencode.managed.plist";
+  return [
+    ...(user === undefined ? [] : [posix.join(directory, user, file)]),
+    posix.join(directory, file),
+  ];
 };
 
 export const openCodeUserOverridePaths = (
