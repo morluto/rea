@@ -1,3 +1,8 @@
+import {
+  qwenMcpRegistrationBlock,
+  qwenMcpWorkspacePath,
+  readQwenMcpSettings,
+} from "./QwenMcpSettings.js";
 import { clientProjectConfigurationPaths } from "./SupportedClientLocations.js";
 import { RegularFileCleanupFailure } from "../filesystem/OwnedRegularFile.js";
 import { readClientPolicyBlock } from "./GeminiClientSettings.js";
@@ -268,13 +273,65 @@ export const readClientRegistrationInspections = async (
         });
         continue;
       }
+      let effective = configuration.value;
+      let qwenBlock: string | undefined;
+      let qwenReadOnly = false;
+      if (client.qwenMcpSettings !== undefined) {
+        const qwen = await readQwenMcpSettings(
+          client.qwenMcpSettings,
+          effective.document,
+          projectDirectory,
+          options.resources,
+        );
+        if (!qwen.ok) {
+          if (
+            options.resources === undefined &&
+            qwen.error.cleanupFailure !== undefined
+          )
+            throw qwen.error.cleanupFailure;
+          record({
+            client: client.name,
+            config_path: qwen.error.path,
+            command: [],
+            command_identity: "unknown",
+            state: "invalid",
+            remediation: qwen.error.detail,
+          });
+          continue;
+        }
+        qwenBlock = qwenMcpRegistrationBlock(qwen.value);
+        if (qwen.value.exclusion !== undefined && qwenBlock !== undefined) {
+          record({
+            client: client.name,
+            config_path: qwen.value.exclusion.path,
+            command: [],
+            command_identity: "unknown",
+            state: "manual",
+            remediation: qwenBlock,
+          });
+          continue;
+        }
+        const selectedLayer = qwen.value.selected;
+        if (selectedLayer !== undefined && selectedLayer.scope !== "user") {
+          qwenReadOnly = true;
+          effective = {
+            document: selectedLayer.document,
+            configPath: selectedLayer.path,
+            launcherConfigPath: selectedLayer.path,
+            declarations: [],
+            ...(selectedLayer.scope === "project"
+              ? { scope: "project", launcherScope: "project" }
+              : {}),
+          };
+        }
+      }
       const {
         document: parsed,
         configPath,
         scope,
         launcherScope,
         launcherConfigPath,
-      } = configuration.value;
+      } = effective;
       const launcherPath = launcherConfigPath ?? configPath;
       const launcherRegistrationScope = launcherScope ?? scope;
       selectedConfigPath = configPath;
@@ -289,12 +346,15 @@ export const readClientRegistrationInspections = async (
           );
         continue;
       }
-      const policy = await readClientPolicyBlock(
-        client,
-        parsed,
-        undefined,
-        options.resources,
-      );
+      const policy =
+        client.qwenMcpSettings !== undefined
+          ? ok(qwenBlock)
+          : await readClientPolicyBlock(
+              client,
+              parsed,
+              undefined,
+              options.resources,
+            );
       if (!policy.ok) {
         if (
           options.resources === undefined &&
@@ -462,17 +522,19 @@ export const readClientRegistrationInspections = async (
             commandFacts,
             preferManaged,
           });
-      const observeProbeSetting = hasProjectRegistrationContribution(
-        configuration.value,
-      )
-        ? undefined
-        : options.observeProbeSetting;
+      const qwenApprovalUnknown = qwenReadOnly && scope === "project";
+      const observeProbeSetting =
+        qwenReadOnly ||
+        scope === "project" ||
+        hasProjectRegistrationContribution(effective)
+          ? undefined
+          : options.observeProbeSetting;
       const status = configuredStatus({
         client: effectiveClient,
         command,
         commandIdentity: commandFacts.identity,
         state:
-          alignment === "unknown"
+          alignment === "unknown" || qwenApprovalUnknown
             ? "unknown"
             : activation === "enabled" &&
                 !packageVersionDrift &&
@@ -484,6 +546,7 @@ export const readClientRegistrationInspections = async (
               ? "aligned"
               : "stale",
         policyRemediation:
+          qwenBlock ??
           (nativeApplicability.ok
             ? await missingTransientLauncherRemediation(
                 transientPaths,
@@ -534,7 +597,7 @@ export const readClientRegistrationInspections = async (
                 registrationEnvironment.value.timeoutInputs,
               )
             : undefined,
-        configuration: configuration.value,
+        configuration: effective,
         alignmentStale: alignment === "stale",
         providerSettings:
           options.providerSettings === undefined
@@ -556,7 +619,7 @@ export const readClientRegistrationInspections = async (
         sharedDisabledConflict && status.state !== "aligned"
           ? { ...status, manual_conflict: "shared_disabled_activation" }
           : status,
-        activation,
+        qwenApprovalUnknown ? "unknown" : activation,
       );
     } catch (cause: unknown) {
       if (
@@ -926,6 +989,10 @@ const clientEvidencePresent = async (
           evidence.projectDirectory,
           evidence.platform,
         )),
+    ...(client.qwenMcpSettings !== undefined &&
+    evidence.projectDirectory !== undefined
+      ? [qwenMcpWorkspacePath(evidence.projectDirectory, evidence.platform)]
+      : []),
     ...(evidence.ownership ? clientOwnershipEvidencePaths(client) : []),
   ];
   let unavailable:

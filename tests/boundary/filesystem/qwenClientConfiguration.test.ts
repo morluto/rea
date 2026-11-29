@@ -1,13 +1,16 @@
 import { HOST_PLATFORM } from "../../../src/platform/HostPlatform.js";
 import { currentClientRegistrationCommand } from "../../../src/application/ClientRegistrationIdentity.js";
 import { access, mkdir, readFile, writeFile } from "node:fs/promises";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { parse as parseJsonc } from "jsonc-parser";
 
 import { readClientRegistrationStatuses } from "../../../src/application/ClientRegistrationStatus.js";
-import { configureClientConfiguration } from "../../../src/application/SetupClientConfiguration.js";
+import {
+  configureClientConfiguration,
+  inspectClientConfiguration,
+} from "../../../src/application/SetupClientConfiguration.js";
 import { systemSetupHost } from "../../../src/application/SetupHost.js";
 import { MANAGED_SKILL_FILES } from "../../../src/application/SetupSkill.js";
 import { supportedClients } from "../../../src/application/SupportedClients.js";
@@ -176,6 +179,110 @@ describe("Qwen Code client lifecycle", () => {
       })
     ).find(({ client: name }) => name === "qwen_code");
     expect(status).toMatchObject({ state: "aligned" });
+  });
+});
+
+describe("Qwen Code effective settings", () => {
+  const qwenSettings = async (overrideDefaults = false) => {
+    const home = await createTestTempDirectory("rea-qwen-settings-");
+    const cwd = join(home, "workspace");
+    const project = join(cwd, ".qwen", "settings.json");
+    const defaults = join(
+      home,
+      overrideDefaults ? "defaults.json" : "system-defaults.json",
+    );
+    const environment = {
+      ...(overrideDefaults ? { QWEN_CODE_SYSTEM_DEFAULTS_PATH: defaults } : {}),
+      QWEN_CODE_SYSTEM_SETTINGS_PATH: join(home, "system.json"),
+      QWEN_CODE_TRUSTED_FOLDERS_PATH: join(home, "trustedFolders.json"),
+    };
+    const client = qwenPath(home, process.platform, environment);
+    if (client === undefined) throw new Error("missing Qwen Code client");
+    await mkdir(dirname(project), { recursive: true });
+    await mkdir(dirname(client.configPath), { recursive: true });
+    const write = (path: string, settings: unknown) =>
+      writeFile(path, JSON.stringify(settings));
+    const status = async () => {
+      const workingDirectory = vi.spyOn(process, "cwd").mockReturnValue(cwd);
+      try {
+        return (
+          await readClientRegistrationStatuses(home, command[1], {
+            platform: process.platform,
+            environment,
+            selectedClientIds: ["qwen_code"],
+          })
+        ).find(({ client: name }) => name === "qwen_code");
+      } finally {
+        workingDirectory.mockRestore();
+      }
+    };
+    return { client, cwd, defaults, environment, project, status, write };
+  };
+
+  it("selects the highest layer as a whole and tracks workspace approval separately", async () => {
+    const { client, cwd, defaults, environment, project, status, write } =
+      await qwenSettings();
+    await write(defaults, {
+      mcpServers: { rea: { command: command[0], args: ["default"] } },
+      security: { folderTrust: { enabled: true } },
+    });
+    expect(await status()).toMatchObject({
+      config_path: defaults,
+      command: [command[0], "default"],
+    });
+    await write(client.configPath, {
+      mcpServers: { rea: { command: command[0], args: command.slice(1) } },
+    });
+    await write(project, { mcpServers: { rea: { command: command[0] } } });
+    expect(await status()).toMatchObject({
+      config_path: client.configPath,
+      state: "aligned",
+    });
+    await write(environment.QWEN_CODE_TRUSTED_FOLDERS_PATH, {
+      [cwd]: "TRUST_FOLDER",
+    });
+    expect(await status()).toMatchObject({
+      config_path: project,
+      scope: "project",
+      command: [command[0]],
+      state: "unknown",
+      remediation: expect.stringContaining("qwen mcp list"),
+    });
+    await write(environment.QWEN_CODE_SYSTEM_SETTINGS_PATH, {
+      mcpServers: { rea: { command: command[0], args: ["system"] } },
+    });
+    expect(await status()).toMatchObject({
+      config_path: environment.QWEN_CODE_SYSTEM_SETTINGS_PATH,
+      command: [command[0], "system"],
+      state: "stale",
+    });
+    expect(await inspectClientConfiguration(client, {}, command)).toMatchObject(
+      {
+        status: "invalid",
+        remediation: expect.stringContaining(
+          environment.QWEN_CODE_SYSTEM_SETTINGS_PATH,
+        ),
+      },
+    );
+  });
+
+  it("applies a lower-layer MCP exclusion even when a higher layer defines the server", async () => {
+    const { client, defaults, status, write } = await qwenSettings(true);
+    await write(defaults, {
+      mcp: { excluded: ["r.a", "r?b"] },
+    });
+    await write(client.configPath, {
+      mcpServers: { rea: { command: command[0], args: command.slice(1) } },
+    });
+    expect(await status()).toMatchObject({ state: "aligned" });
+    await write(defaults, {
+      mcp: { excluded: ["r?a"] },
+    });
+    expect(await status()).toMatchObject({
+      config_path: defaults,
+      state: "manual",
+      remediation: expect.stringContaining("mcp.excluded"),
+    });
   });
 });
 
