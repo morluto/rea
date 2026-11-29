@@ -67,12 +67,6 @@ it("opens backup geometry, then retains Android super partition provenance throu
     );
     expect(inventory.manifest.root_sha256).toBe(sha256Hex(bytes));
     expect(inventory.coverage).toMatchObject({ status: "complete" });
-    expect(inventory.limitations).toEqual(
-      expect.arrayContaining([
-        expect.stringContaining("backup Android super geometry"),
-        expect.stringContaining("backup Android super slot 0"),
-      ]),
-    );
     expect(
       inventory.occurrences.find((row) => row.logical_path === ".")
         ?.format_metadata,

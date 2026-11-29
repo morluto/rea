@@ -15,6 +15,7 @@ import {
   SECTOR_BYTES,
   type SuperPartition,
 } from "./androidSuperTables.js";
+import { invariantViolation } from "../internalInvariant.js";
 import {
   decodeLimit,
   ParseFailureError,
@@ -60,6 +61,7 @@ type CopyLocation = Pick<Copy, "slot" | "copy" | "metadata_offset">;
 type CopyFailure = NonNullable<
   AndroidSuperImageMetadata["failed_copies"]
 >[number];
+type SuperCopyFailure = CopyFailure["failure"];
 type AdmitRecords = (count: number, offset: number) => void;
 export type AndroidSuperLimitParameter =
   `artifact_limits.android_super_image.${keyof AndroidSuperImageReaderLimits}`;
@@ -284,16 +286,31 @@ const readCopy = async (
   };
 };
 
+const copyFailure = (failure: FormatTargetFailure): SuperCopyFailure => {
+  // This parser reports structure, truncation, and coverage only. An
+  // unrecognized target is a different owner's result and is not metadata.
+  if (
+    failure.kind !== "malformed" &&
+    failure.kind !== "truncated" &&
+    failure.kind !== "unsupported"
+  ) {
+    throw invariantViolation(
+      `Android super metadata parser does not record ${failure.kind} failures`,
+    );
+  }
+  return failure;
+};
+
 const attemptRead = async <T>(
   read: () => Promise<T>,
-): Promise<Result<T, FormatTargetFailure>> => {
+): Promise<Result<T, SuperCopyFailure>> => {
   try {
     return ok(await read());
   } catch (cause: unknown) {
     // Capacity, cancellation, and host I/O failures stop the operation.
     if (!(cause instanceof ParseFailureError) || cause.failure.kind === "limit")
       throw cause;
-    return err(cause.failure);
+    return err(copyFailure(cause.failure));
   }
 };
 
@@ -302,12 +319,12 @@ type RedundantRead<T> =
   | {
       readonly kind: "backup";
       readonly value: T;
-      readonly primaryFailure: FormatTargetFailure;
+      readonly primaryFailure: SuperCopyFailure;
     }
   | {
       readonly kind: "unreadable";
-      readonly primaryFailure: FormatTargetFailure;
-      readonly backupFailure: FormatTargetFailure;
+      readonly primaryFailure: SuperCopyFailure;
+      readonly backupFailure: SuperCopyFailure;
     };
 
 const readRedundant = async <T>(
@@ -327,8 +344,8 @@ const readRedundant = async <T>(
 };
 
 const bothGeometryFailures = (
-  primary: FormatTargetFailure,
-  backup: FormatTargetFailure,
+  primary: SuperCopyFailure,
+  backup: SuperCopyFailure,
 ) =>
   new ParseFailureError({
     ...primary,

@@ -145,10 +145,13 @@ const readDevice = (
   const fields = androidSuperFields(record);
   const first = fields.word(0, 64);
   const bytes = fields.word(16, 64);
+  const sectors = bytes / SECTOR;
+  // `first == sectors` names the sector just past the device. A linear
+  // extent has a non-zero length, so that sector is not a usable start.
   if (
     bytes === 0n ||
     bytes % SECTOR !== 0n ||
-    first > bytes / SECTOR ||
+    first >= sectors ||
     (index === 0 && first * SECTOR < BigInt(metadataEnd))
   )
     throw malformedSuper(
@@ -158,7 +161,7 @@ const readDevice = (
     );
   return {
     first,
-    sectors: bytes / SECTOR,
+    sectors,
     name: readMetadataName(record.subarray(24), offset + 24),
     flags: fields.u32(60),
   };

@@ -238,17 +238,34 @@ describe("Android super image metadata", () => {
     expect(await read(bytes)).toMatchObject({
       ok: true,
       value: {
+        coverage: "complete",
         metadata: {
           geometry_offset: 8192,
           copies: [
             { slot: 0, copy: "backup", metadata_offset: 20480 },
             { slot: 1, copy: "primary", metadata_offset: 16384 },
           ],
+          failed_copies: [
+            {
+              slot: 0,
+              copy: "primary",
+              metadata_offset: 12288,
+              failure: { kind: "malformed", field: "header_checksum" },
+            },
+          ],
         },
-        limitations: [
-          expect.stringContaining("geometry"),
-          expect.stringContaining("slot 0"),
-        ],
+      },
+    });
+  });
+
+  it("reports both geometry copies with the primary failure's typed fields", async () => {
+    const bytes = androidSuperFixture("raw");
+    bytes.fill(0, 4096, 4100);
+    bytes.fill(0, 8192, 8196);
+    expect(await read(bytes)).toMatchObject({
+      ok: false,
+      error: {
+        failure: { kind: "malformed", field: "geometry", offset: 4096 },
       },
     });
   });
@@ -590,6 +607,117 @@ describe("Android super image metadata", () => {
         failure: { kind: "malformed", field: "maximum_size", offset: capacity },
       },
     });
+  });
+
+  it("rejects a device whose first usable sector is the sector past its size", async () => {
+    const bytes = androidSuperFixture("raw");
+    for (const copy of [12288, 16384, 20480, 24576]) {
+      const device = copy + 352;
+      expect(bytes.subarray(device + 24, device + 29).toString("ascii")).toBe(
+        "super",
+      );
+      const sectors = bytes.readBigUInt64LE(device + 16) / 512n;
+      bytes.writeBigUInt64LE(sectors, device);
+      rehashSuperMetadata(bytes, copy);
+    }
+    expect(await read(bytes)).toMatchObject({
+      ok: false,
+      error: {
+        failure: { kind: "malformed", field: "block_devices", offset: 12640 },
+      },
+    });
+  });
+
+  it("accepts an extent that ends on the device size and rejects one sector past it", async () => {
+    const exact = androidSuperFixture("raw");
+    for (const copy of [12288, 16384, 20480, 24576]) {
+      const device = copy + 352;
+      exact.writeBigUInt64LE(80n * 512n, device + 16);
+      rehashSuperMetadata(exact, copy);
+    }
+    const exactResult = await read(exact);
+    expect(exactResult.ok).toBe(true);
+    if (!exactResult.ok) return;
+    expect(exactResult.value.partitions[0]?.extents[0]).toMatchObject({
+      physical_offset: "32768",
+      length_bytes: "8192",
+      image_range_status: "present",
+      image_offset: 32768,
+    });
+
+    const past = androidSuperFixture("raw");
+    for (const copy of [12288, 16384, 20480, 24576]) {
+      past.writeBigUInt64LE(79n * 512n, copy + 352 + 16);
+      rehashSuperMetadata(past, copy);
+    }
+    expect(await read(past)).toMatchObject({
+      ok: false,
+      error: {
+        failure: { kind: "malformed", field: "target_data", offset: 12532 },
+      },
+    });
+  });
+
+  it("keeps a geometry-block byte outside the checksummed struct", async () => {
+    const bytes = androidSuperFixture("raw");
+    const padding = 4096 + 52;
+    bytes[padding] = bytes[padding]! ^ 1;
+    expect(await read(bytes)).toMatchObject({
+      ok: true,
+      value: { metadata: { geometry_offset: 4096 } },
+    });
+  });
+
+  it.each([
+    {
+      name: "dirty padding after NUL",
+      write: (bytes: Buffer, at: number) => {
+        bytes.fill(0, at, at + 36);
+        bytes.write("sys", at, "ascii");
+        bytes[at + 4] = 0x41;
+      },
+      outcome: {
+        ok: false,
+        error: { failure: { kind: "malformed", field: "name", offset: 4352 } },
+      },
+    },
+    {
+      name: "a NUL-terminated prefix",
+      write: (bytes: Buffer, at: number) => {
+        bytes.fill(0, at, at + 36);
+        bytes.write("sys", at, "ascii");
+      },
+      outcome: {
+        ok: true,
+        value: { partitions: [{ name: "sys" }, { name: "vendor_a" }] },
+      },
+    },
+    {
+      name: "36 used characters and no NUL",
+      write: (bytes: Buffer, at: number) => {
+        bytes.fill(0x41, at, at + 36);
+      },
+      outcome: {
+        ok: true,
+        value: { partitions: [{ name: "A".repeat(36) }, { name: "vendor_a" }] },
+      },
+    },
+    {
+      name: "an empty name",
+      write: (bytes: Buffer, at: number) => {
+        bytes.fill(0, at, at + 36);
+      },
+      outcome: {
+        ok: false,
+        error: { failure: { kind: "malformed", field: "name", offset: 4352 } },
+      },
+    },
+  ])("handles a partition name with $name", async ({ write, outcome }) => {
+    const bytes = androidSuperFixture("template");
+    const at = 4096 + 256;
+    write(bytes, at);
+    rehashSuperMetadata(bytes, 4096);
+    expect(await read(bytes)).toMatchObject(outcome);
   });
 
   it("keeps zero targets out of the declared group capacity", async () => {

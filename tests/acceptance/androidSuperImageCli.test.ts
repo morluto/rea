@@ -130,10 +130,5 @@ cliTest(
         ],
       },
     });
-    expect(inventory.limitations).toEqual(
-      expect.arrayContaining([
-        expect.stringContaining("extents extend beyond the captured image"),
-      ]),
-    );
   },
 );
