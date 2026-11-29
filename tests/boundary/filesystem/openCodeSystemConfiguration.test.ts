@@ -564,3 +564,57 @@ it("refuses a missing user target inside a linked system folder", async () => {
   ).find(({ name }) => name === "opencode");
   expect(row?.configPathError).toContain("system configuration");
 });
+
+const windowsWarning = "any local account can create";
+
+it.each([
+  ["win32", true],
+  ["linux", false],
+] as const)("warns about a system file's owner on %s", async (host, warns) => {
+  const { directory, systemPaths, home } = await layers({
+    "opencode.json": registration(["/opt/other/node", "server.js"]),
+  });
+  const row = (await resolveSupportedClients(home, host, {}, systemPaths)).find(
+    ({ name }) => name === "opencode",
+  );
+  expect(row?.inlineConfiguration?.origin).toBe(
+    join(directory, "opencode.json"),
+  );
+  expect(row?.inlineConfiguration?.caution !== undefined).toBe(warns);
+});
+
+it.each([
+  ["an overriding entry", registration(["/opt/other/node", "server.js"])],
+  [
+    "a policy deny",
+    JSON.stringify({
+      policies: [{ action: "mcp.use", resource: "rea", effect: "deny" }],
+    }),
+  ],
+])(
+  "tells a Windows user to check the owner behind %s",
+  async (_case, content) => {
+    const { home, systemPaths } = await layers({ "opencode.json": content });
+    const status = (
+      await readClientRegistrationStatuses(home, command[1], {
+        platform: "win32",
+        environment: {},
+        systemPaths,
+        scope: "user",
+      })
+    ).find(({ client }) => client === "opencode");
+    expect(status?.remediation).toContain(windowsWarning);
+    const row = (
+      await resolveSupportedClients(home, "win32", {}, systemPaths)
+    ).find(({ name }) => name === "opencode");
+    if (row === undefined) throw new Error("OpenCode row is missing");
+    expect(
+      await clientRefreshRefusal(row, {}, command, {
+        platform: "win32",
+        currentCommandPath: command[1] ?? "",
+      }),
+    ).toMatchObject({
+      remediation: expect.stringContaining(windowsWarning),
+    });
+  },
+);

@@ -4,6 +4,7 @@ import { isRecord } from "../kernel/isRecord.js";
 import type { ArtifactResourceScope } from "../resources/index.js";
 import {
   currentUpperLayers,
+  inlineCaution,
   readConfigurationFile,
   type ClientConfigurationFileError,
 } from "./ClientConfigurationFiles.js";
@@ -80,9 +81,12 @@ export const readOpenCodePolicyBlock = async (
   const decisive = statements.findLast(({ resource }) =>
     matches(resource, name),
   );
+  const fromUpper = current.value.inlineConfiguration?.documents.some(
+    ({ readOnlyPath }) => readOnlyPath === decisive?.file,
+  );
   return ok(
     decisive?.effect === "deny"
-      ? `OpenCode policy in ${decisive.file} denies mcp.use for the ${name} server, so OpenCode does not load it; REA does not edit policies. Change that statement, then rerun ${PRODUCT_IDENTITY.cliBinary} doctor.`
+      ? `OpenCode policy in ${decisive.file} denies mcp.use for the ${name} server, so OpenCode does not load it; REA does not edit policies. Change that statement, then rerun ${PRODUCT_IDENTITY.cliBinary} doctor.${fromUpper === true ? inlineCaution(current.value) : ""}`
       : undefined,
   );
 };

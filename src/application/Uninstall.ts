@@ -52,6 +52,7 @@ import { withinLexicalDirectory } from "../filesystem/cacheDirectory.js";
 
 import { ClientConfigurationPublication } from "./ClientConfigurationPublication.js";
 import {
+  inlineCaution,
   inlineRegistrationOrigins,
   inlineSources,
   effectiveClientConfiguration,
@@ -577,7 +578,7 @@ export const systemUninstallHost = (
           item(
             client.name,
             "failed",
-            `${inline.origin} sets REA's enabled ${name} registration, and REA does not edit it, so the registration stays in effect after uninstall. Remove the ${PRODUCT_IDENTITY.mcpServerKey} entry from ${inline.origin}, then restart ${name}.`,
+            `${inline.origin} sets REA's enabled ${name} registration, and REA does not edit it, so the registration stays in effect after uninstall. Remove the ${PRODUCT_IDENTITY.mcpServerKey} entry from ${inline.origin}, then restart ${name}.${inlineCaution(client)}`,
           ),
         );
       }
@@ -852,7 +853,7 @@ export const systemUninstallHost = (
               client.name,
               "failed",
               overriding !== undefined
-                ? `${overriding} sets REA's ${PRODUCT_IDENTITY.mcpServerKey} registration and REA does not edit it, so it stays in effect; no change was made. Remove the ${PRODUCT_IDENTITY.mcpServerKey} server from ${overriding}, then rerun uninstall.`
+                ? `${overriding} sets REA's ${PRODUCT_IDENTITY.mcpServerKey} registration and REA does not edit it, so it stays in effect; no change was made. Remove the ${PRODUCT_IDENTITY.mcpServerKey} server from ${overriding}, then rerun uninstall.${inlineCaution(client)}`
                 : client.format === "opencode"
                   ? "Removing REA's registration would activate or change an unowned OpenCode registration in another configuration layer, including a possible V1 fallback; no change was made. Remove or replace that registration manually, then rerun uninstall."
                   : `Removing REA's registration would activate or change a registration that another Kilo configuration layer${inline === undefined ? "" : ` or ${inline.origin}, which REA does not edit,`} keeps in effect; no change was made. Remove or replace that registration manually, then rerun uninstall.`,

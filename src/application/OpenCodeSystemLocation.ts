@@ -62,13 +62,25 @@ const readUpperLayers = async (
     }
     if (read.value !== undefined) add(path, read.value);
   }
+  // Windows alone lets any local account create these files by default.
+  const caution =
+    context.platform === "win32" && last !== undefined
+      ? `On Windows any local account can create files under %ProgramData% by default, so confirm an administrator owns ${last} before trusting it.`
+      : undefined;
   const managed = await readOpenCodeManagedPreferences(context);
   if (!managed.ok) return managed;
   if (managed.value !== undefined)
     add(managed.value.path, managed.value.document);
   const origin = declaring ?? last;
   return ok(
-    origin === undefined ? undefined : { origin, path: origin, documents },
+    origin === undefined
+      ? undefined
+      : {
+          origin,
+          path: origin,
+          documents,
+          ...(caution === undefined ? {} : { caution }),
+        },
   );
 };
 

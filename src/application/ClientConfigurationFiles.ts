@@ -262,6 +262,14 @@ export const inlineSources = ({
     inlineOrigin: inlineConfiguration.origin,
   })) ?? [];
 
+/** A sentence to follow a message that relies on the read-only layers. */
+export const inlineCaution = ({
+  inlineConfiguration,
+}: Pick<SetupClient, "inlineConfiguration">): string =>
+  inlineConfiguration?.caution === undefined
+    ? ""
+    : ` ${inlineConfiguration.caution}`;
+
 /** The first path that is, or links to, a file REA may only read. */
 export const reachedReadOnlyFile = async (
   paths: readonly string[],

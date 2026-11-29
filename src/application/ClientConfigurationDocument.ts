@@ -100,6 +100,8 @@ export interface ClientInlineConfiguration {
   readonly origin: string;
   /** The file supplying the layer; absent for an environment variable. */
   readonly path?: string;
+  /** Why messages must not present these files as administrator-owned. */
+  readonly caution?: string;
   /** In load order; several files stay separate until the whole merge. */
   readonly documents: readonly (ClientConfigurationDocument & {
     /** The file a document came from, when REA may only read it. */

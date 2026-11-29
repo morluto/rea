@@ -1247,7 +1247,8 @@ write they would override, and uninstall leaves the client unchanged. A file REA
 cannot read or parse leaves OpenCode unresolved. A user or project path that
 links to one of them is refused. On Windows, `%ProgramData%` lets any local user
 create files by default, so check who owns a system file there before trusting
-it.
+it. REA does not check the owner; its doctor, setup and uninstall messages about
+these files say so.
 
 An `mcp.use` policy that denies `rea` in a user, system or managed file makes
 doctor report the registration stale and stops setup and `rea mcp add`. The last

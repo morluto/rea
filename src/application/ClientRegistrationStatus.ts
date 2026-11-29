@@ -208,7 +208,17 @@ export const readClientRegistrationInspections = async (
       status: ClientRegistrationStatus,
       activation: ClientRegistrationInspection["activation"] = "unknown",
     ): void => {
-      inspections.push({ status, activation, client });
+      const caution = client.inlineConfiguration?.caution;
+      inspections.push({
+        status:
+          caution === undefined ||
+          status.remediation === null ||
+          status.remediation.includes(caution)
+            ? status
+            : { ...status, remediation: `${status.remediation} ${caution}` },
+        activation,
+        client,
+      });
     };
     const selected = options.selectedClientIds?.includes(client.name) === true;
     // An unresolved location leaves this client's registration unknown, never

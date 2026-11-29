@@ -5,6 +5,7 @@ import {
   readClientConfigurationFiles,
   inlineRegistrationEnvironment,
   inlineRegistrationOrigins,
+  inlineCaution,
   inlineRegistrationOverride,
   clientConfigurationForWrite,
   clientWriteDialect,
@@ -757,7 +758,7 @@ export const clientRefreshRefusal = async (
 ): Promise<ClientRefreshRefusal | undefined> => {
   const refused = (remediation: string): ClientRefreshRefusal => ({
     alignment: "refused",
-    remediation,
+    remediation: cautioned(client, remediation),
   });
   if (client.configPathError !== undefined)
     return refused(client.configPathError);
@@ -891,6 +892,11 @@ export const inspectClientConfiguration = async (
     launcherEnvironment,
     resolveProviderRequestBudget,
   );
+  if (inspection.status === "invalid")
+    return {
+      ...inspection,
+      remediation: cautioned(client, inspection.remediation),
+    };
   if (inspection.status !== "create" && inspection.status !== "update")
     return inspection;
   // A change the running client would overwrite is not a persisted registration.
@@ -898,6 +904,12 @@ export const inspectClientConfiguration = async (
   return blocker === undefined
     ? inspection
     : { status: "invalid", remediation: blocker };
+};
+
+/** A refusal, with the read-only layers' caution unless it already says it. */
+const cautioned = (client: SetupClient, refusal: string): string => {
+  const caution = inlineCaution(client);
+  return refusal.includes(caution) ? refusal : `${refusal}${caution}`;
 };
 
 const inspectClientDocument = async (
