@@ -585,3 +585,57 @@ for (const { label, entry, permitsRemoval } of [
     },
   );
 }
+
+cliTest(
+  "project uninstall removes an owned Antigravity workspace registration from .agents/mcp_config.json",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory(
+      "rea-antigravity-project-uninstall-",
+    );
+    const home = join(root, "home");
+    const repository = join(root, "repository");
+    const project = join(repository, "packages", "child");
+    await mkdir(join(repository, ".git"), { recursive: true });
+    const ancestorPath = join(repository, ".agents", "mcp_config.json");
+    const peer = { command: "unrelated", args: ["mcp"] };
+    const ancestorOriginal = await put(ancestorPath, {
+      mcpServers: { peer },
+    });
+    const childPath = join(project, ".agents", "mcp_config.json");
+    const childOriginal = await put(childPath, {
+      mcpServers: {
+        rea: {
+          command: "npx",
+          args: ["-y", "rea-agents", "mcp"],
+        },
+        peer,
+      },
+    });
+    const result = await cli.run({
+      arguments: ["uninstall", "--project", project, "--json"],
+      environment: await registrationEnvironment(home),
+      cwd: root,
+    });
+    expect(result.exitCode, result.stdout).toBe(0);
+    expect(result.json).toMatchObject({
+      status: "complete",
+      items: expect.arrayContaining([
+        expect.objectContaining({
+          name: "antigravity",
+          status: "removed",
+          configuration_path: childPath,
+        }),
+      ]),
+    });
+    expect(JSON.parse(await readFile(childPath, "utf8"))).toEqual({
+      mcpServers: { peer },
+    });
+    expect(await readFile(`${childPath}.rea.backup`, "utf8")).toBe(
+      childOriginal,
+    );
+    expect(await readFile(ancestorPath, "utf8")).toBe(ancestorOriginal);
+    await expect(readFile(`${ancestorPath}.rea.backup`)).rejects.toMatchObject({
+      code: "ENOENT",
+    });
+  },
+);

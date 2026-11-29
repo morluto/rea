@@ -722,7 +722,7 @@ export const SUPPORTED_CLIENT_DEFINITIONS = [
   }),
   defineClient({
     name: "antigravity",
-    mcpAdd: {},
+    mcpAdd: { projectPaths: [".agents/mcp_config.json"] },
     registrationConnection: {
       kind: "flat",
       fields: ["serverUrl", "url"],

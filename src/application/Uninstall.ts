@@ -1143,7 +1143,12 @@ const resolveProjectUninstallClients = async (
 ): Promise<readonly UninstallClient[]> => {
   const selected: UninstallClient[] = [];
   for (const userClient of supported) {
-    if (userClient.name !== "pi" && userClient.name !== "opencode") continue;
+    if (
+      userClient.name !== "pi" &&
+      userClient.name !== "opencode" &&
+      userClient.name !== "antigravity"
+    )
+      continue;
     const localPaths = new Set(
       clientProjectConfigurationPaths(userClient, directory, platform).filter(
         (path) => withinLexicalDirectory(path, directory, platform),

@@ -118,9 +118,36 @@ export const piProjectSettings = (
   };
 };
 
+/**
+ * Directories from the Git repository root down to `projectDirectory` in
+ * low-to-high precedence order, or only `projectDirectory` outside a repository.
+ */
+const workspaceToRepositoryRootDirectories = (
+  projectDirectory: string,
+  paths: Pick<typeof posix, "dirname" | "join">,
+): readonly string[] => {
+  const directories = [projectDirectory];
+  let current = projectDirectory;
+  let rooted = false;
+  for (;;) {
+    try {
+      lstatSync(paths.join(current, ".git"));
+      rooted = true;
+      break;
+    } catch {
+      // No repository marker here; keep walking toward the root.
+    }
+    const parent = paths.dirname(current);
+    if (parent === current) break;
+    current = parent;
+    directories.push(current);
+  }
+  return rooted ? directories.reverse() : [projectDirectory];
+};
+
 /** Native cwd-relative candidates in load order. This provides no write authority. */
 export const clientProjectConfigurationPaths = (
-  client: Pick<SetupClient, "format">,
+  client: Pick<SetupClient, "name" | "format">,
   projectDirectory: string,
   platform: NodeJS.Platform,
 ): readonly string[] => {
@@ -128,6 +155,13 @@ export const clientProjectConfigurationPaths = (
   const paths = platform === "win32" ? win32 : posix;
   if (client.format === "pi")
     return [paths.join(projectDirectory, ".pi", "mcp.json")];
+  if (client.name === "antigravity")
+    // Antigravity loads `.agents/mcp_config.json` from the working directory
+    // up to the repository root (closer wins), or only the working directory
+    // outside a repository.
+    return workspaceToRepositoryRootDirectories(projectDirectory, paths).map(
+      (directory) => paths.join(directory, ".agents", "mcp_config.json"),
+    );
   if (client.format !== "opencode") return [];
   const directories: string[] = [];
   let current = projectDirectory;
