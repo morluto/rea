@@ -570,12 +570,20 @@ bundled skill under the shared `~/.agents/skills`.
 
 ## Windsurf
 
-For Windsurf, setup writes `mcpServers.rea` into the user-level
-`~/.codeium/windsurf/mcp_config.json` (`%USERPROFILE%\.codeium\windsurf\mcp_config.json`
-on Windows). Entries carry `command`, `args`, and `env`; stdio is the default
-transport. Setup manages only this user-scope file. Windsurf has no
-client-specific skill directory, so setup installs the bundled skill under the
-shared `~/.agents/skills`.
+Windsurf Cascade opens the same user MCP file as Devin. Setup and
+`rea mcp add --agent windsurf` write `mcpServers.rea` to
+`$XDG_CONFIG_HOME/devin/mcp_config.json` on macOS and Linux (default
+`~/.config/devin/mcp_config.json`) or `%APPDATA%\devin\mcp_config.json` on
+Windows. Selecting Windsurf and Devin together produces one setup action.
+See [Windsurf Cascade MCP configuration](https://docs.devin.ai/windsurf/plugins/cascade/mcp).
+
+The editor discovery folders are `~/.codeium/windsurf` for stable and
+`~/.codeium/windsurf-next` for Next. If an earlier REA setup registered only
+with editor discovery, rerun `rea setup --client windsurf` to register with
+Cascade. Setup leaves editor discovery settings in place, so review any custom
+options you want in Cascade separately. Uninstall can remove an owned REA entry
+from the shared file and from the former stable discovery path. Windsurf uses
+the shared `~/.agents/skills` directory for the bundled skill.
 
 ## Command Code
 

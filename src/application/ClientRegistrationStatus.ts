@@ -203,6 +203,12 @@ export const readClientRegistrationInspections = async (
     options.environment,
     options.systemPaths,
   )) {
+    // Maintenance refreshes the shared user registration through its owner.
+    if (
+      options.evidence === "ownership" &&
+      client.registrationOwner !== undefined
+    )
+      continue;
     const record = (
       status: ClientRegistrationStatus,
       activation: ClientRegistrationInspection["activation"] = "unknown",
