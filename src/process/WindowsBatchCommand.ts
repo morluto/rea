@@ -99,8 +99,16 @@ export const windowsBatchCommand = (options: {
   const tokens = [options.batchPath, ...options.arguments].map(
     quoteWindowsBatchToken,
   );
+  const joined = tokens.join(" ");
+  // cmd.exe sees the joined line, so a `%…%` span can cross a token boundary
+  // even when each token has only one percent.
+  if (percentExpansion(joined))
+    throw new WindowsBatchCommandError(
+      "metacharacter",
+      "Windows batch arguments cannot contain command-interpreter metacharacters",
+    );
   return {
     command: comSpec,
-    arguments: ["/d", "/e:on", "/v:off", "/s", "/c", `"${tokens.join(" ")}"`],
+    arguments: ["/d", "/e:on", "/v:off", "/s", "/c", `"${joined}"`],
   };
 };

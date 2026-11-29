@@ -55,6 +55,35 @@ describe("quoteWindowsBatchToken", () => {
   });
 });
 
+const batchEnvironment = {
+  SYSTEMROOT: "C:\\Windows",
+  COMSPEC: "C:\\Windows\\System32\\cmd.exe",
+};
+
+it("refuses a percent span that appears only after quoted tokens are joined", () => {
+  expect(quoteWindowsBatchToken("%PATH:__REA_NO_MATCH__")).toBe(
+    '"%PATH:__REA_NO_MATCH__"',
+  );
+  expect(quoteWindowsBatchToken("=ignored%")).toBe('"=ignored%"');
+  expect(() =>
+    windowsBatchCommand({
+      environment: batchEnvironment,
+      batchPath: "C:\\tools\\tool.cmd",
+      arguments: ["%PATH:__REA_NO_MATCH__", "=ignored%"],
+    }),
+  ).toThrow(WindowsBatchCommandError);
+});
+
+it("keeps a trailing percent when the following token has none", () => {
+  expect(
+    windowsBatchCommand({
+      environment: batchEnvironment,
+      batchPath: "C:\\tools\\tool.cmd",
+      arguments: ["100%", "done"],
+    }).arguments.at(-1),
+  ).toBe(`""C:\\tools\\tool.cmd" "100%" "done""`);
+});
+
 it.skipIf(process.platform !== "win32")(
   "cmd.exe receives an ampersand path as one argument",
   async () => {
@@ -71,6 +100,10 @@ it.skipIf(process.platform !== "win32")(
       const child = spawn(invocation.command, [...invocation.arguments], {
         windowsVerbatimArguments: true,
       });
+      const timer = setTimeout(() => {
+        child.kill();
+        reject(new Error("cmd.exe did not exit"));
+      }, 10_000);
       let out = "";
       let err = "";
       child.stdout.on("data", (chunk: Buffer) => {
@@ -79,8 +112,12 @@ it.skipIf(process.platform !== "win32")(
       child.stderr.on("data", (chunk: Buffer) => {
         err += chunk.toString("utf8");
       });
-      child.on("error", reject);
+      child.on("error", (error) => {
+        clearTimeout(timer);
+        reject(error);
+      });
       child.on("close", (code) => {
+        clearTimeout(timer);
         if (code === 0) resolve(out);
         else reject(new Error(`exit ${String(code)}: ${err}`));
       });
