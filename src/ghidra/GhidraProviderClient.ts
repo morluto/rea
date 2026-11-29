@@ -142,6 +142,7 @@ import {
 } from "./GhidraMachoEntryHint.js";
 import {
   machoEncryptionUnknownLimitation,
+  machoProgramKeepsDeclaredAddresses,
   machoTargetEncryptionLimitations,
   machoTargetSliceOffset,
   type MachoProgramInput,
@@ -874,6 +875,10 @@ export const createGhidraProviderClient = (input: {
       : target.format === "mach-o"
         ? { kind: "rea-thin-image" }
         : { kind: "rea-universal-container", engine: "Ghidra" };
+  const keepsDeclaredAddresses = machoProgramKeepsDeclaredAddresses(
+    target,
+    machoProgram,
+  );
   const machoMainEntryHint = async (
     failure: GhidraSessionError,
     request: Readonly<Record<string, JsonValue>>,
@@ -883,8 +888,7 @@ export const createGhidraProviderClient = (input: {
     readonly cleanupFailure?: AnalysisError;
   }> => {
     if (
-      target.format !== "mach-o" ||
-      machoProgram.kind !== "rea-thin-image" ||
+      !keepsDeclaredAddresses ||
       failure.kind !== "remote" ||
       failure.remoteCode !== "procedure_not_found" ||
       !isGhidraMainSelector(request.procedure) ||
@@ -1137,6 +1141,9 @@ export const createGhidraProviderClient = (input: {
   ) => {
     return createAnalysisExecution(normalized, committedProfile.provider, {
       ...observation,
+      ...(keepsDeclaredAddresses
+        ? { imageDeclaredAddresses: true as const }
+        : {}),
       ...(operation === "analyze_function"
         ? {
             requiresSourceEvidence: true as const,

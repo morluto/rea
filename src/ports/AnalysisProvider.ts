@@ -130,6 +130,15 @@ export interface AnalysisExecution extends AnalysisObservation {
   readonly referencesTruncated?: boolean;
   /** The producer needs this observation retained as source Evidence for composed workflows. */
   readonly requiresSourceEvidence?: true;
+  /**
+   * Provider-owned proof that every address in this observation is the
+   * virtual address the analyzed image's own headers declare: the provider's
+   * program was not rebased, slid or laid out by another loader. Absent means
+   * unknown, and snapshot replay does not restore it, so a consumer joining
+   * these addresses with addresses another reader decoded from the file must
+   * keep them apart without it.
+   */
+  readonly imageDeclaredAddresses?: true;
   /** Known reference-discovery gaps; absent means coverage was not reported. */
   readonly referenceCoverageGaps?: readonly {
     readonly code: string;
@@ -163,6 +172,7 @@ export interface CreateAnalysisExecutionOptions {
   readonly relationshipCoverage?: RelationshipCoverage;
   readonly referencesTruncated?: boolean;
   readonly requiresSourceEvidence?: true;
+  readonly imageDeclaredAddresses?: true;
   readonly referenceClassifications?: AnalysisExecution["referenceClassifications"];
   readonly referenceCoverageGaps?: AnalysisExecution["referenceCoverageGaps"];
   readonly siblingUnavailability?: AnalysisCapabilityUnavailableError;
@@ -238,6 +248,9 @@ export function createAnalysisExecution(
     ...(options.requiresSourceEvidence === undefined
       ? {}
       : { requiresSourceEvidence: options.requiresSourceEvidence }),
+    ...(options.imageDeclaredAddresses === undefined
+      ? {}
+      : { imageDeclaredAddresses: options.imageDeclaredAddresses }),
     ...(options.referenceCoverageGaps === undefined
       ? {}
       : { referenceCoverageGaps: options.referenceCoverageGaps }),
