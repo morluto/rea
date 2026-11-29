@@ -19,6 +19,8 @@ export interface ConfigurationErrorOptions extends AnalysisErrorOptions {
   readonly settings?: readonly ConfigurationSettingIssue[];
   /** Producer-owned recovery when this setting can be repaired in a running session. */
   readonly remediationAction?: string;
+  /** Caller-facing outcome. The generic doctor sentence is used when this is absent. */
+  readonly userMessage?: string;
 }
 
 /** Runtime configuration could not be parsed safely. */
@@ -26,9 +28,11 @@ export class ConfigurationError extends AnalysisError {
   readonly _tag = "ConfigurationError";
   readonly settings: readonly ConfigurationSettingIssue[];
   readonly remediationAction: string | undefined;
+  override readonly userMessage: string | undefined;
   constructor(message: string, options?: ConfigurationErrorOptions) {
     super(message, options);
     this.remediationAction = options?.remediationAction;
+    this.userMessage = options?.userMessage;
     this.settings = (options?.settings ?? []).map((issue) => ({
       setting: issue.setting,
       constraint: issue.constraint,
