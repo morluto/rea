@@ -27,6 +27,7 @@ import {
   type ArtifactResourceOwner,
   ArtifactResourceScope,
   ArtifactReaderFailure,
+  readMachoTargetEncryptionLimitations,
 } from "../resources/index.js";
 import { basename } from "node:path";
 import { regularFileCancellation } from "../filesystem/OwnedRegularFile.js";
@@ -192,6 +193,8 @@ export class KunaSessionClient implements AnalysisClient {
     | undefined;
   /** The target's section table, read once from the verified private input. */
   #layout: Promise<Result<KunaInventoryLayout, AnalysisError>> | undefined;
+  /** Read once from the admitted target; every later result carries it. */
+  #encryptionLimitations: readonly string[] | undefined;
   #project: Promise<Result<KunaProject, AnalysisError>> | undefined;
   /** The cache lookup that decides #project, shared by concurrent first requests. */
   #starting: Promise<void> | undefined;
@@ -353,6 +356,15 @@ export class KunaSessionClient implements AnalysisClient {
     );
     if (!installation.ok) return installation;
     try {
+      // Kuna analyzes a private copy of this thin image, and REA places its
+      // addresses with the image's declared section addresses.
+      this.#encryptionLimitations ??=
+        await readMachoTargetEncryptionLimitations(
+          this.#target,
+          { kind: "declared" },
+          this.#resourceScope,
+          options.signal,
+        );
       if (operation === "health")
         return ok(
           this.#execution([], installation.value, {
@@ -481,7 +493,7 @@ export class KunaSessionClient implements AnalysisClient {
     answer: Answer,
   ): AnalysisExecution {
     return buildKunaExecution(
-      operationLimitations,
+      [...(this.#encryptionLimitations ?? []), ...operationLimitations],
       installation,
       answer,
       this.#exportState(),

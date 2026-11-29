@@ -1,6 +1,9 @@
 import { AnalysisSettings } from "../application/AnalysisSettings.js";
 import { runtimeAnalysisConfig } from "../config/runtimeAnalysisSettings.js";
 import { describe, expect, it, vi } from "vitest";
+import { createHash } from "node:crypto";
+import { writeFile } from "node:fs/promises";
+import { join } from "node:path";
 
 import { parseConfig } from "../config/parseConfig.js";
 import {
@@ -13,6 +16,10 @@ import { AnalysisOutputError } from "../domain/analysisErrorCore.js";
 import { hopperDeclinedArchitectureReason } from "./HopperAnalysisProfile.js";
 import { HopperClient } from "./HopperClient.js";
 import { HopperProvider } from "./HopperProvider.js";
+import { HOPPER_PROVIDER_IDENTITY } from "./HopperProviderMetadata.js";
+import { createAnalysisProfile } from "../domain/analysisProfile.js";
+import { encryptedMacho } from "../domain/apple/machoEncryption.fixture.js";
+import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
 import { rawLoadAtEntry } from "../domain/rawBinary.fixture.js";
 import { isSnapshotCacheable } from "../application/binary/AnalysisSnapshotCache.js";
 import { routeAllowsSnapshotReplay } from "../application/binary/SessionProviderPolicy.js";
@@ -512,4 +519,91 @@ it("preserves pre-abort with invalid startup seed", async () => {
     error: { _tag: "ConfigurationError" },
   });
   expect(await client.close()).toMatchObject({ ok: true });
+});
+
+describe("Hopper results on an encrypted Mach-O slice", () => {
+  const encryptionNotes = async (
+    image: Buffer,
+    options: {
+      readonly loaderArgs?: readonly string[];
+      readonly replaceAfterAdmission?: boolean;
+    } = {},
+  ) => {
+    const parsed = parseConfig({});
+    if (!parsed.ok) throw parsed.error;
+    const path = join(
+      await createTestTempDirectory("rea-hopper-encrypted-"),
+      "App",
+    );
+    await writeFile(path, image);
+    const sha256 = createHash("sha256").update(image).digest("hex");
+    if (options.replaceAfterAdmission === true)
+      await writeFile(path, Buffer.alloc(image.length));
+    const callTool = vi
+      .spyOn(HopperClient.prototype, "callTool")
+      .mockResolvedValue(ok([]));
+    const client = new HopperProvider(
+      { ...parsed.value, hopperLoaderArgs: options.loaderArgs ?? [] },
+      silentLogger,
+      {},
+      "linux",
+    ).createClient(
+      {
+        path,
+        sha256,
+        kind: "executable",
+        format: "mach-o",
+        architecture: "arm64",
+        availableArchitectures: ["arm64"],
+      },
+      createAnalysisProfile(
+        { ...HOPPER_PROVIDER_IDENTITY, version: "fixture" },
+        { macho_container: "thin" },
+      ),
+    );
+    try {
+      const result = await client.execute("list_documents", {});
+      if (!result.ok) throw result.error;
+      return result.value.limitations.join("\n");
+    } finally {
+      try {
+        expect(await client.close()).toMatchObject({ ok: true });
+      } finally {
+        callTool.mockRestore();
+      }
+    }
+  };
+
+  it("states ciphertext offsets and declared addresses for REA's own image", async () => {
+    const notes = await encryptionNotes(encryptedMacho(1));
+    expect(notes).toContain(
+      "Bytes 16384-32768 (input file offsets, end exclusive) of the slice at offset 0 are ciphertext (cryptid 1), at VM addresses 0x100004000-0x100008000 (end exclusive)",
+    );
+  });
+
+  it("leaves addresses unknown when configured loader arguments may rebase the image", async () => {
+    const notes = await encryptionNotes(encryptedMacho(1), {
+      loaderArgs: ["-l", "Mach-O", "--aarch64"],
+    });
+    expect(notes).toContain("are ciphertext (cryptid 1);");
+    expect(notes).not.toContain("0x100004000");
+    expect(notes).toContain(
+      "Hopper loaded this image with configured loader arguments, which may rebase it; whether its program memory still holds this ciphertext, and at which addresses, is unknown.",
+    );
+  });
+
+  it("keeps encryption unknown when the source no longer matches its admitted digest", async () => {
+    const notes = await encryptionNotes(encryptedMacho(1), {
+      replaceAfterAdmission: true,
+    });
+    expect(notes).not.toContain("ciphertext (cryptid");
+    expect(notes).toContain(
+      "Encryption status of the analyzed Mach-O slice is unknown: the selected input could not be read against its admitted digest. Results may be derived from ciphertext.",
+    );
+  });
+
+  it("adds no encryption limitation for an unencrypted slice", async () => {
+    const notes = await encryptionNotes(encryptedMacho(0));
+    expect(notes).not.toMatch(/ciphertext|Encryption status/u);
+  });
 });

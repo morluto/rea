@@ -20,7 +20,10 @@ import {
   isAborted,
 } from "../domain/analysisErrorCore.js";
 import { AnalysisError } from "../domain/analysisErrorBase.js";
-import { withDelegatedCleanupOwner } from "../domain/analysisErrorCleanup.js";
+import {
+  withDelegatedCleanupOwner,
+  analysisErrorWithCleanupDependencies,
+} from "../domain/analysisErrorCleanup.js";
 import { ProviderAdapterError } from "../domain/providerAdapterError.js";
 import type { BinaryTarget } from "../domain/binaryTargetTypes.js";
 import type { AnalysisProfileCommitment } from "../domain/analysisProfile.js";
@@ -79,11 +82,14 @@ import { parseIdaInput } from "./IdaInput.js";
 import { createEvidence } from "../domain/evidence.js";
 import {
   ArtifactReaderFailure,
+  ArtifactResourceScope,
   bindArtifactFileCleanup,
+  readMachoTargetEncryptionLimitations,
 } from "../resources/index.js";
+import type { MachoProgramMapping } from "../domain/apple/machoEncryptionLimitations.js";
+import { providerSourceCleanupError } from "../providers/sourceReadCleanupError.js";
 import { classifyProviderFailure } from "../providers/classifyProviderFailure.js";
 import { ProviderCleanupError } from "../domain/providerCleanupError.js";
-import { analysisErrorWithCleanupDependencies } from "../domain/analysisErrorCleanup.js";
 import {
   analysisClientFailureContext,
   analysisClientFailureForOperation,
@@ -330,6 +336,10 @@ export class IdaSessionClient implements AnalysisClient {
   #lifecycle: JsonValue[] = [];
   /** Hex-Rays health reads of the current operation, kept whole beside the parsed metadata. */
   #healthObservations: IdaRawObservation[] = [];
+  /** Admitted-source reads; owners whose close failed are retried at close. */
+  readonly #sourceReads = new ArtifactResourceScope();
+  /** Read once after startup; every later result carries it. */
+  #encryptionLimitations: readonly string[] | undefined;
 
   constructor(
     private readonly config: IdaConfiguration,
@@ -451,6 +461,13 @@ export class IdaSessionClient implements AnalysisClient {
     };
     try {
       if (!readyOnly) await this.#start(operation);
+      this.#encryptionLimitations ??=
+        await readMachoTargetEncryptionLimitations(
+          this.target,
+          this.#encryptionMapping(),
+          this.#sourceReads,
+          options?.signal,
+        );
       const before = await this.#observe(options);
       failureContext.metadataBefore = before;
       if (isAborted(options?.signal))
@@ -532,9 +549,29 @@ export class IdaSessionClient implements AnalysisClient {
   }
 
   #limitations(): readonly string[] {
-    return this.target.kind === "database"
-      ? [...IDA_LIMITATIONS, IDA_DATABASE_TARGET_LIMITATION]
-      : IDA_LIMITATIONS;
+    return [
+      ...IDA_LIMITATIONS,
+      ...(this.target.kind === "database"
+        ? [IDA_DATABASE_TARGET_LIMITATION]
+        : []),
+      ...(this.#encryptionLimitations ?? []),
+    ];
+  }
+
+  /**
+   * Only a headless database REA created from its private copy of the slice
+   * is at the slice's declared addresses. The attached GUI database is the
+   * user's; it may be rebased, patched or decrypted while the input digest
+   * it records stays the same.
+   */
+  #encryptionMapping(): MachoProgramMapping {
+    return this.config.mode === "attached"
+      ? {
+          kind: "unknown",
+          reason:
+            "The attached IDA database may rebase, patch or decrypt this image",
+        }
+      : { kind: "declared" };
   }
 
   #health(metadata: JsonValue) {
@@ -1148,6 +1185,30 @@ export class IdaSessionClient implements AnalysisClient {
   }
 
   async #closeOnce(): Promise<Result<null, AnalysisError>> {
+    const closed = await this.#closeSession();
+    try {
+      await this.#sourceReads.retryCleanup();
+    } catch (cause: unknown) {
+      if (!(cause instanceof ArtifactReaderFailure)) throw cause;
+      const descriptors = providerSourceCleanupError(
+        "ida",
+        cause,
+        "close_binary",
+      );
+      return err(
+        closed.ok
+          ? descriptors
+          : analysisErrorWithCleanupDependencies(
+              closed.error,
+              descriptors,
+              "close_binary",
+            ),
+      );
+    }
+    return closed;
+  }
+
+  async #closeSession(): Promise<Result<null, AnalysisError>> {
     this.#closing = true;
     await this.#tail;
     if (this.#closed) return ok(null);
