@@ -215,9 +215,9 @@ export class SelectedRasterSnapshotReader {
                 minimum: 1,
                 maximum: Number.MAX_SAFE_INTEGER,
                 default_value: DEFAULT_RASTER_FILE_BYTES,
+                required_value: size,
                 applies_at: "next_call",
               },
-              `Set max_file_bytes to at least ${size} bytes to hash this file, or select a smaller file. The selected-range limit is separate.`,
             );
           if (length > 16 * 1024 * 1024)
             throw fixedCeilingConstraint(

@@ -4,7 +4,10 @@ import { expect, it, vi } from "vitest";
 import { createTestTempDirectory } from "../../../tests/fixtures/temporaryDirectory.js";
 import { createEvidence } from "../../domain/evidence.js";
 import { REA_WORKFLOW_PROVIDER } from "../../domain/investigationProviders.js";
-import { SafeOutputTree } from "../../resources/index.js";
+import {
+  ArtifactReaderFailure,
+  SafeOutputTree,
+} from "../../resources/index.js";
 import { RasterExportPublication } from "./RasterExportPublication.js";
 const observation = (result: { value: number }) =>
   createEvidence(
@@ -149,6 +152,68 @@ it("refuses an existing directory without modifying caller data", async () => {
       p.publish(output, async () => ({ value: 1 }), observation),
     ).rejects.toThrow();
     expect(await readFile(join(output, "keep"), "utf8")).toBe("original");
+  } finally {
+    await p.close();
+  }
+});
+
+it.each([false, true])(
+  "clears a commit-owned cleanup error after rollback (retry=%s)",
+  async (retry) => {
+    const root = await createTestTempDirectory("rea-publication-commit-retry-");
+    const output = join(root, "output");
+    const p = new RasterExportPublication();
+    const commitFailure = new ArtifactReaderFailure("io", "commit failed", {
+      cleanup: { reason: "close failed", resources: [output] },
+    });
+    const commit = vi
+      .spyOn(SafeOutputTree.prototype, "commit")
+      .mockRejectedValueOnce(commitFailure);
+    const retrySpy = vi.spyOn(SafeOutputTree.prototype, "rollback");
+    if (retry) retrySpy.mockRejectedValueOnce(Error("rollback blocked"));
+    try {
+      const result = await p
+        .publish(
+          output,
+          async (w) => {
+            await w.write("partial", Buffer.from([1]));
+            return { value: 1 };
+          },
+          observation,
+        )
+        .catch((error: unknown) => error);
+      expect(result).toMatchObject({ cleanupIncomplete: retry });
+      await p.close();
+      expect(result).toMatchObject({ cleanupIncomplete: false });
+      await expect(access(output)).rejects.toMatchObject({ code: "ENOENT" });
+    } finally {
+      commit.mockRestore();
+      retrySpy.mockRestore();
+      await p.close();
+    }
+  },
+);
+
+it("does not clear unrelated producer cleanup after rolling back the output", async () => {
+  const root = await createTestTempDirectory("rea-publication-producer-");
+  const output = join(root, "output");
+  const p = new RasterExportPublication();
+  // Use the same label to ensure attribution depends on ownership, not paths.
+  const producerFailure = new ArtifactReaderFailure("io", "producer failed", {
+    cleanup: { reason: "source close failed", resources: [output] },
+  });
+  try {
+    await expect(
+      p.publish(
+        output,
+        async (w) => {
+          await w.write("partial", Buffer.from([1]));
+          throw producerFailure;
+        },
+        observation,
+      ),
+    ).rejects.toMatchObject({ cleanupIncomplete: true });
+    await expect(access(output)).rejects.toMatchObject({ code: "ENOENT" });
   } finally {
     await p.close();
   }

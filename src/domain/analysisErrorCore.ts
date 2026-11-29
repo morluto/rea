@@ -190,7 +190,6 @@ export const parameterBudgetConstraint = (
   reason: string,
   reportedLimits: Readonly<Record<string, JsonValue>>,
   limit: AnalysisParameterLimit,
-  remediationAction: string,
 ): AnalysisResourceConstraintError =>
   new AnalysisResourceConstraintError(
     operation,
@@ -199,7 +198,6 @@ export const parameterBudgetConstraint = (
     reportedLimits,
     {
       limit,
-      remediationAction,
       retryable: false,
     },
   );

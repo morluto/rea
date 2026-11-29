@@ -10,6 +10,7 @@ import {
   AnalysisInputError,
   AnalysisResourceConstraintError,
 } from "../../domain/analysisErrorCore.js";
+import { projectAnalysisError } from "../../domain/analysisErrorProjection.js";
 import { RawRasterDiscoveryService } from "./RawRasterDiscoveryService.js";
 const grid = {
   widths: [32],
@@ -269,7 +270,12 @@ it("distinguishes the adjustable whole-file budget from the selected-range ceili
             max_file_bytes: expectedLimit,
             required: size,
           });
-          expect(result.error.remediationAction).toContain("max_file_bytes");
+          expect(projectAnalysisError(result.error)).toMatchObject({
+            details: { limit: { required_value: size } },
+            remediation: {
+              action: expect.stringContaining("Pass a larger max_file_bytes"),
+            },
+          });
           const raised = await service.inspect({
             path,
             length: 512,

@@ -3,6 +3,7 @@ import { open, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, it } from "vitest";
 import { createTestTempDirectory } from "../../../tests/fixtures/temporaryDirectory.js";
+import { projectAnalysisError } from "../../domain/analysisErrorProjection.js";
 import { SelectedRasterSnapshotReader } from "./SelectedRasterSnapshotReader.js";
 
 it("returns a bounded snapshot with whole-file hash after releasing source ownership", async () => {
@@ -350,3 +351,43 @@ it.each(["reading", "verified"] as const)(
     }
   },
 );
+
+it("reports the exact whole-file budget needed even for a smaller selection", async () => {
+  const root = await createTestTempDirectory("rea-raster-file-limit-");
+  const path = join(root, "source");
+  await writeFile(path, Buffer.from([1, 2, 3, 4, 5]));
+  const reader = new SelectedRasterSnapshotReader();
+  const selection = { path, offset: 1, length: 2, max_file_bytes: 4 };
+  const operation = "inspect_structured_raster_candidates";
+  try {
+    const refused = await reader.read(
+      selection,
+      operation,
+      (snapshot) => snapshot.window,
+    );
+    if (refused.ok) throw new Error("Expected a whole-file budget refusal");
+    expect(projectAnalysisError(refused.error)).toMatchObject({
+      details: {
+        limit: {
+          parameter: "max_file_bytes",
+          effective_value: 4,
+          required_value: 5,
+        },
+        refusal: { required_value: 5 },
+      },
+      remediation: { action: expect.stringContaining("at least 5 bytes") },
+    });
+    expect(
+      await reader.read(
+        { ...selection, max_file_bytes: 5 },
+        operation,
+        (snapshot) => snapshot.window,
+      ),
+    ).toEqual({
+      ok: true,
+      value: { offset: 1, length: 2 },
+    });
+  } finally {
+    await reader.close();
+  }
+});

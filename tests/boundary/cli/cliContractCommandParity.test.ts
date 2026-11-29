@@ -2134,10 +2134,19 @@ describe("contract-owned numeric argv projections", () => {
     expect(field.schema.parse(undefined)).toBeUndefined();
     expect(declared.parse(undefined)).toBe(0.9);
     expect(z.toJSONSchema(field.schema).default).toBe(0.9);
-    for (const value of ["0.5", "0.75", "1", "1.0"])
+    const token = z
+      .toJSONSchema(field.schema)
+      .anyOf?.find((branch) => branch.type === "string");
+    expect(token?.pattern).toBeTypeOf("string");
+    const pattern = new RegExp(token!.pattern!);
+    for (const value of ["0.5", "00.500", "0.75", "1", "01.0"]) {
       expect(field.schema.parse(value)).toBe(Number(value));
+      expect(pattern.test(value)).toBe(true);
+    }
     for (const value of [
       "0.49",
+      "0.1",
+      "2",
       "1.01",
       "NaN",
       "Infinity",
@@ -2146,8 +2155,10 @@ describe("contract-owned numeric argv projections", () => {
       " 1",
       "+1",
       "-1",
-    ])
+    ]) {
       expect(field.schema.safeParse(value).success).toBe(false);
+      expect(pattern.test(value)).toBe(false);
+    }
     expect(
       parameter(z.number().int().min(0)).schema.safeParse("1.5").success,
     ).toBe(false);

@@ -3,6 +3,7 @@ import { Readable } from "node:stream";
 import { sha256Hex } from "../../kernel/sha256Hex.js";
 import {
   AnalysisCleanupLease,
+  ArtifactReaderFailure,
   ArtifactResourceScope,
   SafeOutputTree,
   SafeOutputTreeCreationFailure,
@@ -91,6 +92,7 @@ export class RasterExportPublication {
     signal?: AbortSignal,
   ): Promise<T> {
     let tree: SafeOutputTree | undefined, receipt: T | undefined;
+    let committing = false;
     try {
       throwIfRasterExportCancelled(signal);
       await this.trees.checkDestination(destination);
@@ -101,6 +103,7 @@ export class RasterExportPublication {
       // Validate the deliverable before committing. Do not allow post-commit cancellation to erase it.
       observation(receipt);
       throwIfRasterExportCancelled(signal);
+      committing = true;
       await tree.commit(signal);
       return receipt;
     } catch (cause) {
@@ -120,6 +123,14 @@ export class RasterExportPublication {
           : new AnalysisCleanupLease(async () => {
               await owned.rollback();
             }, [destination]);
+      // Cleanup reported by acquisition or commit belongs to this exact tree.
+      // A producer failure may carry a different resource's cleanup.
+      if (
+        (committing || cause instanceof SafeOutputTreeCreationFailure) &&
+        cause instanceof ArtifactReaderFailure &&
+        cause.cleanup !== undefined
+      )
+        lease?.bindCleanupError(primary);
       try {
         await lease?.release();
       } catch (cleanupCause) {

@@ -7,6 +7,8 @@ import { createTestBinarySession } from "../../fixtures/binarySession.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { structuredRasterFixture } from "../../fixtures/structuredRaster.js";
 import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
+import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
+import { fileInspectionTest } from "../../support/mcp/fileInspection.js";
 import { mcpTest } from "../../support/mcp/mcpFixture.js";
 const contract = (() => {
   const found = BINARY_DIAGNOSTICS_TOOL_CONTRACTS.find(
@@ -59,5 +61,36 @@ mcpTest(
       nextResourceOffset: 2,
       previews: 1,
     });
+  },
+);
+
+fileInspectionTest(
+  "returns the measured raster file budget through MCP",
+  async ({ client }) => {
+    const root = await createTestTempDirectory("rea-structured-mcp-budget-");
+    const path = join(root, "bytes");
+    const bytes = structuredRasterFixture();
+    await writeFile(path, bytes);
+    const input = { path, max_file_bytes: bytes.length - 1 };
+    const refused = await client.callTool({
+      name: contract.name,
+      arguments: input,
+    });
+    expect(refused.isError).toBe(true);
+    expect(parseMcpToolError(refused).error).toMatchObject({
+      code: "resource_constraint",
+      details: {
+        limit: { parameter: "max_file_bytes", required_value: bytes.length },
+        refusal: { required_value: bytes.length },
+      },
+      remediation: {
+        action: expect.stringContaining("Pass a larger max_file_bytes"),
+      },
+    });
+    const accepted = await client.callTool({
+      name: contract.name,
+      arguments: { ...input, max_file_bytes: bytes.length },
+    });
+    expect(accepted.isError, JSON.stringify(accepted.content)).not.toBe(true);
   },
 );
