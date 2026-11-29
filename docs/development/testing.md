@@ -630,6 +630,9 @@ matching real-provider lane.
 | Client configuration or schema conversion | [Native client lane](client-verification.md)                  | Distinguish loopback models from live services               |
 | Agent investigation quality               | [Agent evaluation](#agent-evaluation-and-conformance-records) | Review transcript and scenario-specific evidence             |
 
+For a new ChatGPT Work build or a desktop-only report, use the
+[manual desktop check](client-verification.md#check-a-desktop-release).
+
 ### Provider-backed workflow verification
 
 For a new or changed provider-backed tool, select tests from the analyst's

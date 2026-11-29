@@ -45,6 +45,7 @@ import {
   resolveClientProjectConfiguration,
   type ProjectConfigurationReadOptions,
 } from "./application/ClientConfigurationFiles.js";
+import { mastracodeMcpDisabled } from "./application/MastraCodeSettings.js";
 import { clientRegistrationEnvironmentDetails } from "./application/ClientRegistrationEnvironment.js";
 import {
   mergeEnvironmentOverrides,
@@ -107,8 +108,12 @@ const selectedRegistrationEnvironment = async (
       unresolved: new Set(),
       unavailable: "unreadable",
     };
-  // Manual connectors have no local overlay, but host diagnostics still apply.
-  if (client.format === "unsupported") return undefined;
+  // Host diagnostics use the terminal when the client supplies no active overlay.
+  if (
+    client.format === "unsupported" ||
+    (client.name === "mastracode" && mastracodeMcpDisabled(processEnvironment))
+  )
+    return undefined;
   const project = await resolveClientProjectConfiguration(
     client,
     projectDirectory,
