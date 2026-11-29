@@ -1,5 +1,4 @@
-import { createHash } from "node:crypto";
-
+import { sha256Hex } from "../kernel/sha256Hex.js";
 import type { ParsedFieldGlossaryRecord } from "./parseFieldDiscovery.js";
 
 /**
@@ -25,17 +24,15 @@ export interface FieldGlossaryIdentity {
  * the session boundary (provider close) is the refresh point for that case.
  */
 export const pluginListDigest = (pluginsReport: string): string =>
-  createHash("sha256")
-    .update(
-      pluginsReport
-        .split("\n")
-        .map((line) => (line.endsWith("\r") ? line.slice(0, -1) : line))
-        .filter((line) => line.length > 0)
-        .sort()
-        .join("\n"),
-      "utf8",
-    )
-    .digest("hex");
+  sha256Hex(
+    pluginsReport
+      .split("\n")
+      .map((line) => (line.endsWith("\r") ? line.slice(0, -1) : line))
+      .filter((line) => line.length > 0)
+      .sort()
+      .join("\n"),
+    "utf8",
+  );
 
 /**
  * Upper bound on the retained glossary source bytes for one cached identity.
