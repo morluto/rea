@@ -907,6 +907,11 @@ of these clients. Setup offers a client when its directory exists.
 | Zed                     | `zed`          | `~/.config/zed/settings.json` on macOS, `%APPDATA%\Zed\settings.json` on Windows, `$XDG_CONFIG_HOME/zed/settings.json` on Linux | `context_servers` |
 | Amp                     | `amp`          | `~/.config/amp/settings.json`, or `settings.jsonc` when that is the only one                                                    | `amp.mcpServers`  |
 
+Mastra Code skips all MCP sources when `MASTRACODE_DISABLE_MCP` is `1`,
+`true`, `yes`, or `on`, ignoring case and surrounding whitespace. Run setup
+or `rea mcp add` with the flag unset or false to prepare a registration the
+client will load.
+
 The Cline extension keeps a separate settings file in each editor that runs
 it. `cline_vscode_insiders`, `cline_vscodium`, `cline_cursor` and
 `cline_windsurf` manage the same file under that editor's user directory

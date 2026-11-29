@@ -1,3 +1,4 @@
+import { mastracodeMcpDisabledPolicy } from "./MastraCodeSettings.js";
 import { ConfigurationError } from "../domain/configurationErrors.js";
 import type { ClientRegistrationCommand } from "../domain/clientRegistrationCommand.js";
 import { errorMessage } from "../kernel/errorMessage.js";
@@ -82,6 +83,13 @@ export const prepareRegistration = async (
   platform: NodeJS.Platform,
   launcherEnvironment: Readonly<NodeJS.ProcessEnv> = process.env,
 ) => {
+  if (client.id === "mastracode") {
+    const disabled = mastracodeMcpDisabledPolicy(launcherEnvironment);
+    if (disabled !== undefined)
+      return err(
+        new ConfigurationError(`${disabled} No settings were written.`),
+      );
+  }
   const snapshot = await readRegularFileTextSnapshot(path, {
     symlinks: "reject",
   }).catch((cause: unknown) => {

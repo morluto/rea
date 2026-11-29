@@ -238,3 +238,56 @@ const addOpenCodeProject = (
     cwd,
     environment,
   });
+
+cliTest.for(["global", "project"] as const)(
+  "mcp add respects the Mastra disable flag for the %s registration",
+  async (scope, { cli }) => {
+    const home = await createTestTempDirectory("rea-mastra-mcp-flag-");
+    const project = join(home, "project");
+    await mkdir(project);
+    const path = join(
+      scope === "global" ? home : project,
+      ".mastracode",
+      "mcp.json",
+    );
+    const command = [
+      "mcp",
+      "add",
+      "--agent",
+      "mastra",
+      "--command",
+      "rea mcp",
+      "--json",
+      ...(scope === "global" ? [] : ["--no-global"]),
+    ];
+    const blocked = await cli.run({
+      arguments: command,
+      cwd: project,
+      environment: await registrationEnvironment(home, {
+        MASTRACODE_DISABLE_MCP: " YES ",
+      }),
+    });
+    expect(blocked.exitCode, blocked.stdout).toBe(1);
+    expect(mcpRegistrationReportSchema.parse(blocked.json)).toMatchObject({
+      clients: [
+        {
+          config_path: path,
+          status: "failed",
+          error: { reason: expect.stringContaining("MASTRACODE_DISABLE_MCP") },
+        },
+      ],
+    });
+    await expect(access(path)).rejects.toMatchObject({ code: "ENOENT" });
+    const enabled = await cli.run({
+      arguments: command,
+      cwd: project,
+      environment: await registrationEnvironment(home, {
+        MASTRACODE_DISABLE_MCP: "false",
+      }),
+    });
+    expect(enabled.exitCode, enabled.stdout).toBe(0);
+    expect(JSON.parse(await readFile(path, "utf8"))).toMatchObject({
+      mcpServers: { rea: { command: "rea", args: ["mcp"] } },
+    });
+  },
+);
