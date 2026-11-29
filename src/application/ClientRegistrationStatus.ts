@@ -202,6 +202,7 @@ export const readClientRegistrationInspections = async (
     options.platform,
     options.environment,
     options.systemPaths,
+    options.resources,
   )) {
     const record = (
       status: ClientRegistrationStatus,

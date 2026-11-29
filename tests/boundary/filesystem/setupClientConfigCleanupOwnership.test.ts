@@ -1096,3 +1096,47 @@ it("keeps a supplied maintenance scope responsible for a refresh-check read whos
     await resources.close();
   }
 });
+
+it.each([
+  ["system file", "linux", "system/opencode.json", "{}"],
+  [
+    "managed preferences",
+    "darwin",
+    "managed/ai.opencode.managed.plist",
+    '<?xml version="1.0"?><plist version="1.0"><dict/></plist>',
+  ],
+] as const)(
+  "retains the owner of an OpenCode %s read whose close fails",
+  async (_, platform, relative, content) => {
+    const home = await createTestTempDirectory("rea-opencode-upper-close-");
+    await mkdir(join(home, ".config", "opencode"), { recursive: true });
+    const path = join(home, relative);
+    await mkdir(dirname(path), { recursive: true });
+    await writeFile(path, content);
+    const { closeAttempts, release } = holdReadHandle(path, "held upper file");
+    const resources = new ArtifactResourceScope();
+    try {
+      const statuses = await readClientRegistrationStatuses(home, "rea", {
+        platform,
+        environment: {},
+        resources,
+        scope: "user",
+        systemPaths: {
+          openCodeSystemDirectory: join(home, "system"),
+          openCodeManagedPreferencesDirectory: join(home, "managed"),
+        },
+      });
+      expect(
+        statuses.find(({ client }) => client === "opencode"),
+      ).toMatchObject({ state: "unknown" });
+      const attempts = closeAttempts.length;
+      release();
+      await resources.close();
+      expect(closeAttempts.length).toBeGreaterThan(attempts);
+      expect(closeAttempts.at(-1)).toBe(closeAttempts[0]);
+    } finally {
+      release();
+      await resources.close();
+    }
+  },
+);

@@ -1,16 +1,22 @@
-import { realpath } from "node:fs/promises";
-import { resolve } from "node:path";
 import { PRODUCT_IDENTITY } from "../identity.js";
 import { err, ok, type Result } from "../domain/result.js";
 import type {
   ClientConfigurationDocument,
   ClientInlineConfiguration,
 } from "./ClientConfigurationDocument.js";
-import { readConfigurationFile } from "./ClientConfigurationFiles.js";
-import { readOpenCodeManagedPreferences } from "./OpenCodeManagedPreferences.js";
+import {
+  reachedReadOnlyFile,
+  reachedReadOnlyFileDetail,
+  readConfigurationFile,
+} from "./ClientConfigurationFiles.js";
+import {
+  currentUser,
+  readOpenCodeManagedPreferences,
+} from "./OpenCodeManagedPreferences.js";
 import {
   existingOpenCodeConfigPath,
   openCodeConfigurationPaths,
+  openCodeManagedPreferencePaths,
   openCodeSystemConfigPaths,
 } from "./SupportedClientLocations.js";
 import type {
@@ -18,10 +24,6 @@ import type {
   ClientPathContext,
   ClientPathFailure,
 } from "./SupportedClients.js";
-
-/** The file a path reaches, or its spelling while nothing exists there. */
-const reached = (path: string): Promise<string> =>
-  realpath(path).catch(() => resolve(path));
 
 /** The system and managed files as one read-only layer, in load order. */
 const readUpperLayers = async (
@@ -44,10 +46,17 @@ const readUpperLayers = async (
       declaring = path;
   };
   for (const path of openCodeSystemConfigPaths(context)) {
-    const read = await readConfigurationFile(path, "opencode");
+    const read = await readConfigurationFile(
+      path,
+      "opencode",
+      context.resources,
+    );
     if (!read.ok) {
-      // The failure owns the open file, so the caller can retry its close.
-      if (read.error.cleanupFailure !== undefined)
+      // Without a scope to retain it, the failure must carry its owner out.
+      if (
+        read.error.cleanupFailure !== undefined &&
+        context.resources === undefined
+      )
         throw read.error.cleanupFailure;
       return err({ path, message: read.error.detail });
     }
@@ -73,20 +82,33 @@ export const openCodeLayeredLocation = async (
   const configPath = existingOpenCodeConfigPath(context);
   const configPaths = openCodeConfigurationPaths(context);
   const system = openCodeSystemConfigPaths(context);
-  // A user path or link reaching a system file would let REA edit it.
-  const protectedFiles = await Promise.all(system.map(reached));
-  for (const path of [configPath, ...configPaths])
-    if (protectedFiles.includes(await reached(path)))
-      return err({
-        path,
-        message: `${path} is an OpenCode system configuration file, which REA does not edit. Select a user file that does not reach it.`,
-      });
+  const readOnlyFiles = [
+    ...system,
+    ...openCodeManagedPreferencePaths(context, currentUser()),
+  ];
+  // A user path or link reaching one of these files would let REA edit it.
+  const reached = await reachedReadOnlyFile(
+    [configPath, ...configPaths],
+    readOnlyFiles,
+  );
+  if (reached !== undefined)
+    return err({
+      path: reached.path,
+      message: reachedReadOnlyFileDetail(reached),
+    });
   const upper = await readUpperLayers(context);
   if (!upper.ok) return upper;
   return ok({
     configPath,
     configPaths,
-    readUpperLayers: () => readUpperLayers(context),
+    // Later reads use the scope of the operation that asks for them.
+    readUpperLayers: (resources) => {
+      const { resources: _selection, ...rest } = context;
+      return readUpperLayers(
+        resources === undefined ? rest : { ...rest, resources },
+      );
+    },
+    readOnlyFiles,
     ...(upper.value === undefined ? {} : { inlineConfiguration: upper.value }),
   });
 };

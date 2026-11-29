@@ -262,6 +262,34 @@ export const inlineSources = ({
     inlineOrigin: inlineConfiguration.origin,
   })) ?? [];
 
+/** The first path that is, or links to, a file REA may only read. */
+export const reachedReadOnlyFile = async (
+  paths: readonly string[],
+  readOnlyFiles: readonly string[],
+): Promise<
+  { readonly path: string; readonly readOnlyFile: string } | undefined
+> => {
+  // An unresolvable path keeps its spelling; reading it reports the cause.
+  const destination = (path: string) =>
+    canonicalCallerPath(path).catch(() => path);
+  const protectedFiles = await Promise.all(readOnlyFiles.map(destination));
+  for (const path of paths) {
+    const index = protectedFiles.indexOf(await destination(path));
+    const readOnlyFile = readOnlyFiles[index];
+    if (readOnlyFile !== undefined) return { path, readOnlyFile };
+  }
+  return undefined;
+};
+
+export const reachedReadOnlyFileDetail = ({
+  path,
+  readOnlyFile,
+}: {
+  readonly path: string;
+  readonly readOnlyFile: string;
+}): string =>
+  `${path} reaches the system configuration file ${readOnlyFile}, which REA does not edit. Select a file that does not reach it.`;
+
 /** The client with its file-backed upper layers as they are now. */
 export const currentUpperLayers = async <
   Client extends Pick<
@@ -270,9 +298,10 @@ export const currentUpperLayers = async <
   >,
 >(
   client: Client,
+  resources?: ArtifactResourceScope,
 ): Promise<Result<Client, ClientConfigurationFileError>> => {
   if (client.readUpperLayers === undefined) return ok(client);
-  const read = await client.readUpperLayers();
+  const read = await client.readUpperLayers(resources);
   if (!read.ok)
     return err({
       kind: "unreadable",
@@ -324,7 +353,7 @@ const readUserConfigurationSources = async (
     documents.push({ ...document.value, sourcePath: path });
   }
   // The inline layer is read-only and can replace lower file values.
-  const upper = await currentUpperLayers(client);
+  const upper = await currentUpperLayers(client, resources);
   if (!upper.ok) return upper;
   documents.push(...inlineSources(upper.value));
   return ok(documents);
@@ -716,6 +745,25 @@ export const readEffectiveClientRegistrationConfiguration = async (
   );
   if (!paths.ok) return paths;
   const target = project.writeTarget;
+  // A project link into a system folder must not become writable.
+  if (target !== undefined || project.mode === "ownership") {
+    const reached = await reachedReadOnlyFile(
+      [
+        ...(target === undefined ? [] : [target.path, target.transactionPath]),
+        ...paths.value.flatMap(({ path, userPath }) =>
+          userPath === undefined ? [path] : [],
+        ),
+      ],
+      client.readOnlyFiles ?? [],
+    );
+    if (reached !== undefined)
+      return err({
+        kind: "unreadable",
+        path: reached.path,
+        scope: "project",
+        detail: reachedReadOnlyFileDetail(reached),
+      });
+  }
   if (target !== undefined) {
     const selected = paths.value.find(({ path }) => path === target.path);
     if (selected?.userPath !== undefined)

@@ -70,7 +70,7 @@ export const readOpenCodePolicyBlock = async (
     if (read.value !== undefined)
       statements.push(...mcpStatements(read.value.document, path));
   }
-  const current = await currentUpperLayers(client);
+  const current = await currentUpperLayers(client, resources);
   if (!current.ok) return current;
   for (const { document, readOnlyPath } of current.value.inlineConfiguration
     ?.documents ?? [])

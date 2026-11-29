@@ -310,6 +310,7 @@ const selectRegistrationClients = async (
             selection.platform,
             selection.environment,
             selection.systemPaths,
+            resources,
           )
         : [],
   };

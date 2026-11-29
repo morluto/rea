@@ -15,7 +15,7 @@ import type {
   ClientPathFailure,
 } from "./SupportedClients.js";
 
-const currentUser = (): string | undefined => {
+export const currentUser = (): string | undefined => {
   try {
     return userInfo().username;
   } catch {
@@ -44,11 +44,21 @@ export const readOpenCodeManagedPreferences = async (
   for (const path of openCodeManagedPreferencePaths(context, currentUser())) {
     let text: string;
     try {
-      text = decode(await readRegularFile(path));
+      const { resources } = context;
+      text = decode(
+        await readRegularFile(
+          path,
+          resources === undefined ? {} : { resources },
+        ),
+      );
     } catch (cause: unknown) {
       if (isEnoentError(cause)) continue;
-      // The failure owns the open file, so the caller can retry its close.
-      if (cause instanceof RegularFileCleanupFailure) throw cause;
+      // Without a scope to retain it, the failure must carry its owner out.
+      if (
+        cause instanceof RegularFileCleanupFailure &&
+        context.resources === undefined
+      )
+        throw cause;
       return err({
         path,
         message: `Managed preferences ${path} could not be read: ${errorMessage(cause)}`,

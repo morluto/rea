@@ -1244,7 +1244,10 @@ and `%ProgramData%\opencode` on Windows. On macOS, managed preferences for
 current user's profile replaces the machine-wide one. REA reads these files and
 never edits them. When they set `rea`, doctor reports that file, setup refuses a
 write they would override, and uninstall leaves the client unchanged. A file REA
-cannot read or parse leaves OpenCode unresolved.
+cannot read or parse leaves OpenCode unresolved. A user or project path that
+links to one of them is refused. On Windows, `%ProgramData%` lets any local user
+create files by default, so check who owns a system file there before trusting
+it.
 
 An `mcp.use` policy that denies `rea` in a user, system or managed file makes
 doctor report the registration stale and stops setup and `rea mcp add`. The last

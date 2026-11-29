@@ -1,4 +1,11 @@
-import { mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import {
+  mkdir,
+  readdir,
+  readFile,
+  rm,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import { userInfo } from "node:os";
 import { join } from "node:path";
 import { build, buildBinary } from "plist";
@@ -485,3 +492,75 @@ it.each([
     expect(outcome.result.ok).toBe(false);
   },
 );
+
+it.each(["{}", undefined])(
+  "refuses a project target that links to the system folder (system file %s)",
+  async (content) => {
+    const { home, directory, systemPaths } = await layers(
+      content === undefined ? {} : { "opencode.json": content },
+    );
+    const project = join(home, "project");
+    await mkdir(join(project, ".git"), { recursive: true });
+    await symlink(directory, join(project, ".opencode"));
+    const resources = new ArtifactResourceScope();
+    const selected = await resolveMcpRegistrationClients(
+      {
+        agents: ["opencode"],
+        global: false,
+        cwd: project,
+        home,
+        platform,
+        environment: {},
+        systemPaths,
+      },
+      resources,
+    );
+    if (selected.ok)
+      await registerMcpClientsOnHost(
+        selected.value,
+        { command: command[0] ?? "", args: command.slice(1) },
+        undefined,
+        resources,
+      );
+    expect(await readdir(directory)).toEqual(
+      content === undefined ? [] : ["opencode.json"],
+    );
+    if (content !== undefined)
+      expect(await readFile(join(directory, "opencode.json"), "utf8")).toBe(
+        content,
+      );
+  },
+);
+
+it("keeps a project uninstall from editing a linked system file", async () => {
+  const content = registration(command);
+  const { home, directory, systemPaths } = await layers({
+    "opencode.json": content,
+  });
+  const project = join(home, "project");
+  await mkdir(join(project, ".git"), { recursive: true });
+  await symlink(directory, join(project, ".opencode"));
+  await runUninstall(
+    false,
+    systemUninstallHost(home, undefined, {}, platform, systemPaths, project),
+  );
+  expect(await readdir(directory)).toEqual(["opencode.json"]);
+  expect(await readFile(join(directory, "opencode.json"), "utf8")).toBe(
+    content,
+  );
+});
+
+it("refuses a missing user target inside a linked system folder", async () => {
+  const { home, directory, systemPaths } = await layers({});
+  const link = join(home, "linked");
+  await symlink(directory, link);
+  const row = (
+    await resolveSupportedClients(
+      home,
+      platform,
+      { OPENCODE_CONFIG: join(link, "opencode.json") },
+      systemPaths,
+    )
+  ).find(({ name }) => name === "opencode");
+  expect(row?.configPathError).toContain("system configuration");
+});

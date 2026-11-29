@@ -619,6 +619,7 @@ export const systemUninstallHost = (
         platform,
         environment,
         systemPaths,
+        resources,
       );
       redirection = appDataRedirection(supported);
       if (projectDirectory !== undefined) {
