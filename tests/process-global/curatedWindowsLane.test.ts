@@ -118,6 +118,7 @@ describe("curated Windows test lane", () => {
         "tests/boundary/mcp/rawBinaryMcp.test.ts",
         "tests/boundary/filesystem/windowsTargetSeparators.test.ts",
         "tests/boundary/mcp/serverIdentity.test.ts",
+        "src/process/WindowsBatchCommand.test.ts",
       ]),
     );
   });
