@@ -1313,6 +1313,7 @@
 * **guides:** correct host and runtime claims and prune change notes ([4b5fcc9](https://github.com/morluto/rea/commit/4b5fcc9eab6c70d4e873c4fba6fe10e578623e4d))
 * **guides:** correct host requirements and prune change notes in runtime, web, data guides ([#14197](https://github.com/morluto/rea/issues/14197)) ([4b5fcc9](https://github.com/morluto/rea/commit/4b5fcc9eab6c70d4e873c4fba6fe10e578623e4d))
 * **guides:** correct native and platform guide flags, host limits and stale notes ([#14198](https://github.com/morluto/rea/issues/14198)) ([77b5b76](https://github.com/morluto/rea/commit/77b5b76e99f3f843e9691bee5a0dd616b8a909d8))
+* **i18n:** complete the zh-CN website catalog ([#15097](https://github.com/morluto/rea/issues/15097)) ([7025845](https://github.com/morluto/rea/commit/7025845302900848770182c18828d81b41921421))
 * **i18n:** standardize Vietnamese translations for guides and common terms ([#14141](https://github.com/morluto/rea/issues/14141)) ([bf913bc](https://github.com/morluto/rea/commit/bf913bc3dc3b710c9f46594fe4b8dfca6f59d5fb))
 * **ida:** name the database supervisor's deadlines for long analyses ([6b7b09f](https://github.com/morluto/rea/commit/6b7b09f00808431ac948e2c4eae8222e3b107afd)), refs [#13286](https://github.com/morluto/rea/issues/13286)
 * **install:** describe setup's direct-launch MCP registrations ([c0af3e2](https://github.com/morluto/rea/commit/c0af3e293cd85bfdece21a4e2ce2f7d25ab8e684)), refs [#10252](https://github.com/morluto/rea/issues/10252)
