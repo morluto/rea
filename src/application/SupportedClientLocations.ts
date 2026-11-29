@@ -118,6 +118,45 @@ export const piProjectSettings = (
   };
 };
 
+/** A path whose existence cannot be ruled out counts as present. */
+const mayExist = (path: string): boolean => {
+  try {
+    lstatSync(path);
+    return true;
+  } catch (cause: unknown) {
+    return !isEnoentError(cause);
+  }
+};
+
+/**
+ * Amp reads only the nearest `.amp/settings.json` or `.amp/settings.jsonc`,
+ * searching from the working directory up to the repository root, or only the
+ * working directory outside a Git repository. Without a workspace file, the
+ * working directory's candidates are returned so a write can create one there.
+ */
+const ampWorkspaceSettingsPaths = (
+  projectDirectory: string,
+  paths: typeof posix,
+): readonly string[] => {
+  const candidates = (directory: string) =>
+    ["settings.json", "settings.jsonc"].map((name) =>
+      paths.join(directory, ".amp", name),
+    );
+  const directories: string[] = [];
+  let current = projectDirectory;
+  for (;;) {
+    directories.push(current);
+    if (mayExist(paths.join(current, ".git"))) break;
+    const parent = paths.dirname(current);
+    if (parent === current) return candidates(projectDirectory);
+    current = parent;
+  }
+  const nearest = directories.find((directory) =>
+    candidates(directory).some(mayExist),
+  );
+  return candidates(nearest ?? projectDirectory);
+};
+
 /** Native cwd-relative candidates in load order. This provides no write authority. */
 export const clientProjectConfigurationPaths = (
   client: Pick<SetupClient, "format">,
@@ -128,6 +167,8 @@ export const clientProjectConfigurationPaths = (
   const paths = platform === "win32" ? win32 : posix;
   if (client.format === "pi")
     return [paths.join(projectDirectory, ".pi", "mcp.json")];
+  if (client.format === "amp")
+    return ampWorkspaceSettingsPaths(projectDirectory, paths);
   if (client.format !== "opencode") return [];
   const directories: string[] = [];
   let current = projectDirectory;
