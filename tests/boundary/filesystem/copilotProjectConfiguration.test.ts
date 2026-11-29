@@ -324,15 +324,18 @@ it("falls back to the user server for untrusted or invalid Copilot workspace sou
   expect(jsonc.value.configPath).toBe(workspace);
 });
 
-it("surfaces Copilot repository marker probe failures", async () => {
-  const { repository, read } = await fixture();
-  await chmod(repository, 0o000);
-  try {
-    const result = await read();
-    expect(result.ok).toBe(false);
-    if (!result.ok)
-      expect(result.error).toMatchObject({ kind: "unknown_project_root" });
-  } finally {
-    await chmod(repository, 0o755);
-  }
-});
+it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+  "surfaces Copilot repository marker probe failures",
+  async () => {
+    const { repository, read } = await fixture();
+    await chmod(repository, 0o000);
+    try {
+      const result = await read();
+      expect(result.ok).toBe(false);
+      if (!result.ok)
+        expect(result.error).toMatchObject({ kind: "unknown_project_root" });
+    } finally {
+      await chmod(repository, 0o755);
+    }
+  },
+);

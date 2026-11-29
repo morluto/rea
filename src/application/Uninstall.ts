@@ -1162,6 +1162,7 @@ const resolveProjectUninstallClients = async (
       userClient,
       directory,
       platform,
+      "uninstall",
     );
     if (!paths.ok) {
       reportIssue(paths.error.path, paths.error.detail);

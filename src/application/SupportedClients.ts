@@ -62,6 +62,7 @@ import {
   kiloLayeredLocation,
   kiloCandidatePaths,
   kiloDiscoveryPaths,
+  MASTRA_CODE_CONFIGURATION_PATH,
   MCPORTER_STDIO_INCOMPATIBILITIES,
   type ClientDefinitionInput,
 } from "./SupportedClientLocations.js";
@@ -143,6 +144,7 @@ export interface SetupClient {
     | "pi"
     | "kimi"
     | "lm_studio"
+    | "mastracode"
     | "hermes"
     | "zcode_fallback"
     | "zcode"
@@ -1138,16 +1140,19 @@ export const SUPPORTED_CLIENT_DEFINITIONS = [
   }),
   defineClient({
     name: "mastracode",
-    mcpAdd: { aliases: ["mastra"], projectPaths: [".mastracode/mcp.json"] },
+    mcpAdd: {
+      aliases: ["mastra"],
+      projectPaths: [MASTRA_CODE_CONFIGURATION_PATH.join("/")],
+    },
     registrationConnection: {
       kind: "flat",
       fields: ["url"],
       stdio: [{ kind: "string", field: "url" }],
     },
     displayName: "Mastra Code",
-    configPath: [".mastracode", "mcp.json"],
-    markerPath: [".mastracode"],
-    format: "json",
+    configPath: MASTRA_CODE_CONFIGURATION_PATH,
+    markerPath: [MASTRA_CODE_CONFIGURATION_PATH[0]],
+    format: "mastracode",
   }),
   defineClient({
     name: "zed",
