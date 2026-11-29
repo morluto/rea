@@ -56,6 +56,7 @@ import {
 import {
   identifyKunaExternalSpecs,
   type KunaExternalSpecRecord,
+  type KunaSpecIdentityOptions,
 } from "./KunaSpecIdentity.js";
 import { errorMessage } from "../kernel/errorMessage.js";
 
@@ -395,6 +396,27 @@ const recordPartialInstallationFileOperation = (
         }),
   });
   return true;
+};
+
+/**
+ * Identity of the specification trees a launch is about to read. The session
+ * installation's digest is only the last inspection; a rebuild after that
+ * would otherwise be keyed as the earlier tree.
+ */
+export const refreshKunaInstallationSpecs = async (
+  installation: KunaInstallation,
+  options: Omit<KunaSpecIdentityOptions, "platform">,
+): Promise<KunaInstallation> => {
+  if (installation.configuration.externalSpecs.length === 0)
+    return installation;
+  const externalSpecIdentities = await identifyKunaExternalSpecs(
+    installation.configuration.externalSpecs,
+    {
+      ...options,
+      platform: installation.configuration.platform,
+    },
+  );
+  return { ...installation, externalSpecIdentities };
 };
 
 /** Resolve, version-probe and fingerprint the configured executable. */

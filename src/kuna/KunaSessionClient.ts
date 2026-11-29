@@ -82,6 +82,7 @@ import {
 import {
   createKunaResourceScope,
   inspectKunaInstallation,
+  refreshKunaInstallationSpecs,
   type KunaInstallation,
 } from "./KunaInstallation.js";
 import { kunaProjectKey, type KunaProject } from "./KunaCacheManifest.js";
@@ -351,21 +352,35 @@ export class KunaSessionClient implements AnalysisClient {
         regex = admitted.value;
       }
     }
-    const installation = await this.#ensureInstallation(
+    const installed = await this.#ensureInstallation(
       operation,
       options.signal,
     );
-    if (!installation.ok) return installation;
+    if (!installed.ok) return installed;
+    // Health compares the open profile to the cached inspection. Every later
+    // launch re-reads the spec trees so the export key is the tree Kuna reads.
+    const installation =
+      operation === "health"
+        ? installed.value
+        : await refreshKunaInstallationSpecs(installed.value, {
+            ...(options.signal === undefined
+              ? {}
+              : { signal: options.signal }),
+            retainFailedClose: (owner, resource) => {
+              const lease = AnalysisCleanupLease.forCloseOwner(owner, resource);
+              this.#resourceScope.retain({ kind: "lease", resource, lease });
+            },
+          });
     try {
       if (operation === "health")
         return ok(
-          this.#execution([], installation.value, {
+          this.#execution([], installation, {
             result: {
               ready: true,
               kuna: {
-                version: installation.value.version,
-                verified: installation.value.verified,
-                sha256: installation.value.sha256,
+                version: installation.version,
+                verified: installation.verified,
+                sha256: installation.sha256,
               },
             },
             source: null,
@@ -380,13 +395,13 @@ export class KunaSessionClient implements AnalysisClient {
         operation === "procedure_assembly" ||
         operation === "analyze_function"
       ) {
-        const project = await this.#startProject(installation.value);
+        const project = await this.#startProject(installation);
         if (!project.ok) return project;
       }
       const answer = await this.#answer(
         operation,
         parameters,
-        installation.value,
+        installation,
         options,
         search,
         regex,
@@ -403,7 +418,7 @@ export class KunaSessionClient implements AnalysisClient {
       return ok(
         this.#execution(
           kunaLimitations(operation, this.#deadline, this.#heapRequest),
-          installation.value,
+          installation,
           answer.value,
         ),
       );

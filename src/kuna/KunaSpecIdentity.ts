@@ -28,7 +28,6 @@ import {
   hashStableFile,
   stableFileHashCause,
 } from "../filesystem/StableFileHash.js";
-import type { OwnedFileHandle } from "../filesystem/OwnedFileHandle.js";
 import {
   AnalysisCleanupLease,
   ArtifactReaderFailure,
@@ -99,11 +98,22 @@ const MAX_SPEC_TREE_ENTRIES = 100_000;
 const MAX_SPEC_TREE_BYTES = 2 * 1024 ** 3;
 const MAX_SPEC_TREE_DEPTH = 32;
 
+/** A closeable owner the caller's resource scope can retry. */
+export interface KunaSpecCloseOwner {
+  close(): Promise<void>;
+  readonly cleanupResources?: readonly string[];
+}
+
 export interface KunaSpecIdentityOptions {
   readonly platform: NodeJS.Platform;
   readonly signal?: AbortSignal;
+  /**
+   * Entry allowance for one tree. Production uses the module bound. A smaller
+   * value still returns the limit identity and does not hash a prefix.
+   */
+  readonly maxEntries?: number;
   readonly retainFailedClose: (
-    owner: OwnedFileHandle,
+    owner: KunaSpecCloseOwner,
     resource: string,
   ) => void;
 }
@@ -244,23 +254,37 @@ const usableComponent = (
 const childPath = (directory: string, name: string): string =>
   directory.endsWith("/") ? `${directory}${name}` : `${directory}/${name}`;
 
+const copyEntryName = (raw: string | Buffer): Buffer =>
+  Buffer.isBuffer(raw) ? Buffer.from(raw) : Buffer.from(raw);
+
+/**
+ * Read at most `remainingEntries` names. One extra read distinguishes a
+ * directory that ends on the allowance from one that exceeds it, without
+ * retaining the overflow name.
+ */
 const listDirectory = async (
   directory: string,
-  signal: AbortSignal | undefined,
-): Promise<readonly Buffer[]> => {
-  assertRegularFileActive(signal);
+  options: KunaSpecIdentityOptions,
+  remainingEntries: number,
+): Promise<{ readonly names: readonly Buffer[]; readonly limited: boolean }> => {
+  assertRegularFileActive(options.signal);
   const owner = new OwnedDirectoryHandle(
     await opendir(directory, { encoding: "buffer" as BufferEncoding }),
   );
   const names: Buffer[] = [];
   let failure: unknown;
+  let limited = false;
   try {
     for (;;) {
-      assertRegularFileActive(signal);
+      assertRegularFileActive(options.signal);
+      if (names.length >= remainingEntries) {
+        const extra = await owner.handle.read();
+        limited = extra !== null;
+        break;
+      }
       const entry = await owner.handle.read();
       if (entry === null) break;
-      const raw = entry.name as string | Buffer;
-      names.push(Buffer.isBuffer(raw) ? Buffer.from(raw) : Buffer.from(raw));
+      names.push(copyEntryName(entry.name as string | Buffer));
     }
   } catch (cause: unknown) {
     failure = cause;
@@ -268,13 +292,14 @@ const listDirectory = async (
   try {
     await owner.close();
   } catch (cause: unknown) {
-    const lease = AnalysisCleanupLease.forCloseOwner(
-      {
-        close: () => owner.close(),
-        cleanupResources: [directory],
-      },
-      directory,
-    );
+    // The scope must own the retry. A lease that exists only on the thrown
+    // error is dropped when the caller classifies that error.
+    const closeOwner: KunaSpecCloseOwner = {
+      close: () => owner.close(),
+      cleanupResources: [directory],
+    };
+    options.retainFailedClose(closeOwner, directory);
+    const lease = AnalysisCleanupLease.forCloseOwner(closeOwner, directory);
     throw new ArtifactReaderFailure(
       "unavailable",
       `Could not close specification directory ${directory}: ${errorMessage(cause)}`,
@@ -289,7 +314,7 @@ const listDirectory = async (
     );
   }
   if (failure !== undefined) throw failure;
-  return names;
+  return { names, limited };
 };
 
 const readLinkTarget = async (
@@ -348,16 +373,22 @@ const walkChildren = async (
   options: KunaSpecIdentityOptions,
 ): Promise<KunaSpecUnknownReason | undefined> => {
   if (frame.depth > MAX_SPEC_TREE_DEPTH) return "limit";
-  let names: readonly Buffer[];
+  const allowance = options.maxEntries ?? MAX_SPEC_TREE_ENTRIES;
+  let listed: { readonly names: readonly Buffer[]; readonly limited: boolean };
   try {
-    names = await listDirectory(frame.directory, options.signal);
+    listed = await listDirectory(
+      frame.directory,
+      options,
+      Math.max(0, allowance - state.entries.length),
+    );
   } catch (cause: unknown) {
     if (fatalIdentityFailure(cause)) throw cause;
     return "unreadable";
   }
-  for (const rawName of names) {
+  if (listed.limited) return "limit";
+  for (const rawName of listed.names) {
     assertRegularFileActive(options.signal);
-    if (state.entries.length >= MAX_SPEC_TREE_ENTRIES) return "limit";
+    if (state.entries.length >= allowance) return "limit";
     const component = decodeDirectoryEntryName(rawName);
     if (!usableComponent(component)) return "unreadable";
     const components = [...frame.components, component];

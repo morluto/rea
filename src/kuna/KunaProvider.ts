@@ -166,9 +166,17 @@ export class KunaProvider implements AnalysisProviderCandidate {
         reason: "Kuna decompiles executable images, not databases or archives.",
         diagnostics,
       };
-    // PE/COFF is admitted: kuna loads it (sections, relocations, imports) and
-    // its `.pdata` is a better boundary source than discovery. The Xbox/GDK
-    // x64 class has no other decompiler that runs at all.
+    // PE/COFF is admitted for x86-64: kuna loads it (sections, relocations,
+    // imports) and its `.pdata` is a better boundary source than discovery.
+    // The Xbox/GDK x64 class has no other decompiler that runs at all.
+    // Other PE architectures are not part of that verification.
+    if (target.format === "pe" && target.architecture !== "x86_64")
+      return {
+        status: "unsupported",
+        code: "architecture_unsupported",
+        reason: `REA verified the Kuna provider on x86-64 PE; ${target.architecture} PE is not admitted yet.`,
+        diagnostics: { ...diagnostics, architecture: target.architecture },
+      };
     if (
       target.format !== "elf" &&
       target.format !== "mach-o" &&

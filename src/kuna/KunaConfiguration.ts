@@ -58,6 +58,8 @@ export interface KunaConfiguration {
   readonly projectTimeoutLaunchValid?: boolean;
   readonly functionTimeoutLaunchValid?: boolean;
   readonly jobs: number;
+  /** Host whose path rules interpreted these settings, including spec roots. */
+  readonly platform: NodeJS.Platform;
   /**
    * `KUNA_SPECS` and `SLEIGHHOME` from the environment passed to
    * {@link readKunaConfiguration}. Empty when that environment did not set
@@ -290,6 +292,7 @@ export const readKunaConfiguration = (
     functionTimeoutSource: functionTimeout.value.source,
     functionTimeoutLaunchValid: functionTimeout.value.launchValid,
     jobs,
+    platform,
     externalSpecs: selectedKunaSpecs(environment),
   });
 };

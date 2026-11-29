@@ -29,7 +29,7 @@ import {
   observeStableFile,
   StableFileHashFailure,
 } from "../filesystem/StableFileHash.js";
-import type { OwnedFileHandle } from "../filesystem/OwnedFileHandle.js";
+import type { KunaSpecCloseOwner } from "./KunaSpecIdentity.js";
 import { prepareProcessOwnershipInspection } from "../process/ProcessOwnershipObservation.js";
 import type { ProviderProcessSupervisor } from "../process/ProviderProcess.js";
 import {
@@ -145,7 +145,7 @@ export interface KunaExportRequest {
   readonly signal: AbortSignal;
   readonly copyResources: ArtifactResourceScope;
   readonly retainFailedFileClose: (
-    owner: OwnedFileHandle,
+    owner: KunaSpecCloseOwner,
     resource: string,
   ) => void;
   readonly onStatus: (status: KunaExportStatus) => void;

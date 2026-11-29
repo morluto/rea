@@ -53,8 +53,11 @@ import {
   RegularFileCleanupFailure,
   regularFileCancellation,
 } from "../filesystem/OwnedRegularFile.js";
-import type { OwnedFileHandle } from "../filesystem/OwnedFileHandle.js";
-import type { KunaInstallation } from "./KunaInstallation.js";
+import type { KunaSpecCloseOwner } from "./KunaSpecIdentity.js";
+import {
+  refreshKunaInstallationSpecs,
+  type KunaInstallation,
+} from "./KunaInstallation.js";
 import {
   DEFAULT_KUNA_CACHE_MAX_BYTES,
   MAXIMUM_KUNA_CACHE_MAX_BYTES,
@@ -269,9 +272,9 @@ export class KunaProjectCache {
     }
   >();
   /** Hash descriptors whose close was not confirmed; staging stays until retry. */
-  readonly #retainedHashFiles = new Map<OwnedFileHandle, RetainedHashFile>();
+  readonly #retainedHashFiles = new Map<KunaSpecCloseOwner, RetainedHashFile>();
   /** Keep the exact close lease available for errors bound after a retry ends. */
-  readonly #hashRecords = new WeakMap<OwnedFileHandle, RetainedHashFile>();
+  readonly #hashRecords = new WeakMap<KunaSpecCloseOwner, RetainedHashFile>();
   /** Serialize owner release and staging retirement across concurrent lookups. */
   #hashRetry: Promise<void> = Promise.resolve();
   /** Each resource owner's release, read by the errors reporting it. */
@@ -467,15 +470,29 @@ export class KunaProjectCache {
   ): Promise<Result<KunaProject, AnalysisError>> {
     if (request.signal?.aborted === true)
       return err(cancelledBy(KUNA_EXPORT_OPERATION, request.signal));
+    let installation: KunaInstallation;
+    try {
+      installation = await refreshKunaInstallationSpecs(request.installation, {
+        ...(request.signal === undefined ? {} : { signal: request.signal }),
+        retainFailedClose: (owner, resource) => {
+          this.#retainHashFile(owner, "", null, resource);
+        },
+      });
+    } catch (cause: unknown) {
+      return err(
+        classifyProviderFailure(cause, kunaExportFailureDialect(request.signal)),
+      );
+    }
+    const current: KunaProjectRequest = { ...request, installation };
     const key = kunaProjectKey({
-      targetSha256: request.targetSha256,
-      targetBasename: basename(request.targetPath),
-      kunaSha256: request.installation.sha256,
-      kunaCommand: request.installation.configuration.command,
-      kunaExecutable: request.installation.executable,
-      kunaVersion: request.installation.version,
-      jobs: request.installation.configuration.jobs,
-      externalSpecs: request.installation.externalSpecIdentities,
+      targetSha256: current.targetSha256,
+      targetBasename: basename(current.targetPath),
+      kunaSha256: installation.sha256,
+      kunaCommand: installation.configuration.command,
+      kunaExecutable: installation.executable,
+      kunaVersion: installation.version,
+      jobs: installation.configuration.jobs,
+      externalSpecs: installation.externalSpecIdentities,
     });
     const running = this.#inflight.get(key);
     // A build whose waiters all left is winding down; a new request starts afresh.
@@ -484,7 +501,7 @@ export class KunaProjectCache {
     const controller = new AbortController();
     const listeners = new Set<(status: KunaExportStatus) => void>();
     // #produce reports its first status only after an await, once `created` exists.
-    const promise = this.#produce(key, request, controller.signal, (status) => {
+    const promise = this.#produce(key, current, controller.signal, (status) => {
       created.status = status;
       for (const listener of listeners) listener(status);
     });
@@ -504,7 +521,7 @@ export class KunaProjectCache {
       if (this.#unfinished.size === 0 && this.#capacity === "building")
         this.#scheduleEviction();
     });
-    return this.#await(created, request);
+    return this.#await(created, current);
   }
 
   /**
@@ -1270,7 +1287,7 @@ export class KunaProjectCache {
   }
 
   #retainHashFile(
-    owner: OwnedFileHandle,
+    owner: KunaSpecCloseOwner,
     key: string,
     staging: string | null,
     resource: string,

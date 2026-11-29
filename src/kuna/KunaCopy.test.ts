@@ -275,6 +275,7 @@ it("keeps staging until both copy descriptors close, then retires the exact work
       projectTimeoutSource: "default",
       functionTimeoutMs: 1000,
       functionTimeoutSource: "default",
+      platform: "linux",
       externalSpecs: [],
     },
   };

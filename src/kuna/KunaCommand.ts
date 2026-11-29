@@ -51,6 +51,13 @@ import {
 } from "./KunaInstallation.js";
 import type { KunaDeadline } from "./KunaConfiguration.js";
 import { KUNA_PROVIDER_ID } from "./KunaRelease.js";
+import {
+  comparableKunaExternalSpecs,
+  identifyKunaExternalSpecs,
+  kunaExternalSpecParameter,
+  sameKunaExternalSpecs,
+  type KunaSpecCloseOwner,
+} from "./KunaSpecIdentity.js";
 import type { ProviderFailureDialect } from "../providers/classifyProviderFailure.js";
 import { errorMessage } from "../kernel/errorMessage.js";
 
@@ -83,7 +90,7 @@ interface KunaCommandRequest {
   readonly stdout?: Writable | undefined;
   readonly signal: AbortSignal;
   readonly retainFailedFileClose: (
-    owner: OwnedFileHandle,
+    owner: KunaSpecCloseOwner,
     resource: string,
   ) => void;
   readonly launcher?: KunaProcessLauncher | undefined;
@@ -280,6 +287,63 @@ export const runKunaCommand = async (
                 userMessage: `Cannot verify ${installation.executable}: ${errorMessage(cause)}`,
               }),
     };
+  }
+  if (installation.configuration.externalSpecs.length > 0) {
+    try {
+      const observed = await identifyKunaExternalSpecs(
+        installation.configuration.externalSpecs,
+        {
+          platform: installation.configuration.platform,
+          signal: request.signal,
+          retainFailedClose: request.retainFailedFileClose,
+        },
+      );
+      // The key was chosen from this installation. A different tree, or a
+      // tree this read cannot confirm, must not be launched under it.
+      if (
+        !sameKunaExternalSpecs(
+          kunaExternalSpecParameter(installation.externalSpecIdentities),
+          observed,
+        )
+      )
+        return {
+          kind: "failed",
+          error: new ProviderAdapterError(KUNA_PROVIDER_ID, request.operation, {
+            userMessage:
+              "The Kuna specification tree changed since this command's identity was recorded; retry the command so its key matches the tree Kuna will read.",
+            diagnostics: {
+              expected_external_specs: comparableKunaExternalSpecs(
+                installation.externalSpecIdentities,
+              ),
+              observed_external_specs: comparableKunaExternalSpecs(observed),
+            },
+          }),
+        };
+    } catch (cause: unknown) {
+      if (cause instanceof RegularFileCleanupFailure) {
+        return {
+          kind: "failed",
+          error: kunaFileCleanupError(cause, request.operation),
+          fileCleanupFailure: cause,
+        };
+      }
+      const cancellation = regularFileCancellation(cause);
+      return {
+        kind: "failed",
+        error:
+          cause instanceof AnalysisError
+            ? cause
+            : cancellation !== undefined
+              ? cancelledBy(
+                  request.operation,
+                  carriedReason(cancellation.reason),
+                )
+              : new ProviderAdapterError(KUNA_PROVIDER_ID, request.operation, {
+                  cause,
+                  userMessage: `Cannot verify the Kuna specification tree: ${errorMessage(cause)}`,
+                }),
+      };
+    }
   }
   try {
     const snapshot = await runOwnedCommand(
