@@ -870,11 +870,17 @@ it. `cline_vscode_insiders`, `cline_vscodium`, `cline_cursor` and
 setup offers each where that editor's Cline settings folder exists.
 `VSCODE_APPDATA` applies to all of them; `VSCODE_PORTABLE` only to VS Code.
 `rea mcp add --agent cline` keeps add-mcp's meaning, VS Code. A same-named server in a Kiro,
-Mastra Code, Zed or Amp project file overrides the user registration; doctor
-reports the user file. Mastra Code keeps enabled state outside `mcp.json`, and
-Amp's managed settings and `amp.mcpPermissions` can block a server; doctor
-cannot observe either. When both Amp settings files exist, Amp does not
-document which it reads, so REA refuses to choose; merge them into one file.
+Mastra Code or Zed project file overrides the user registration; doctor
+reports the user file. Amp reads the nearest `.amp/settings.json` or
+`.amp/settings.jsonc` from the working directory up to the repository root, or
+only the working directory outside a Git repository. A same-named server there
+overrides the user entry, and doctor reports that workspace file. Use
+`rea uninstall --project DIR` to remove REA's row from the workspace file in
+`DIR`. Mastra Code keeps enabled state outside `mcp.json`, and Amp's managed
+settings, `amp.mcpPermissions` and workspace-server approval can block a
+server; doctor cannot observe these. When both Amp settings files exist in the
+user or one workspace directory, Amp does not document which it reads, so REA
+refuses to choose; merge them into one file.
 On Linux, `FLATPAK_XDG_CONFIG_HOME` selects Zed's folder as Zed itself does,
 and a Flathub Zed's `~/.var/app/dev.zed.Zed/config/zed` is used when only that
 folder exists; with both it and the native folder present, REA cannot tell which
