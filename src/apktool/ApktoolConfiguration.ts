@@ -293,7 +293,7 @@ export const inspectApktoolClient = async (
     throw new ApktoolConfigurationFailure(
       "launcher_unsupported",
       `The selected apktool launcher cannot be run through cmd.exe: ${cause.message}`,
-      `Set ${APKTOOL_COMMAND_ENV} to a launcher path without cmd.exe metacharacters (" % ^ ! & | < >), or to a native apktool executable.`,
+      `Set ${APKTOOL_COMMAND_ENV} to a native apktool executable, or to a launcher path whose arguments do not contain quotes, line breaks, or percent expansions.`,
       {
         selected_command: selection.command,
         command_source: selection.commandSource,

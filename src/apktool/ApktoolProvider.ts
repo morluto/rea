@@ -53,12 +53,12 @@ import {
 } from "../domain/apktool/apktoolResourceAnalysis.js";
 import { projectApktoolStringTables } from "./ApktoolStringTables.js";
 import {
-  AnalysisCapabilityUnavailableError,
   AnalysisProtocolError,
   cancelledBy,
   OwnerCancellation,
   unsupportedTarget,
 } from "../domain/analysisErrorCore.js";
+import { ConfigurationError } from "../domain/configurationErrors.js";
 import { analysisErrorWithCleanupDependencies } from "../domain/analysisErrorCleanup.js";
 import { err, ok, type Result } from "../domain/result.js";
 import { finalizedResult, runOwned } from "../providers/runOwned.js";
@@ -78,6 +78,7 @@ import { ownedProcessPrerequisiteAvailability } from "../providers/ownedProcessA
 import {
   ApktoolConfigurationFailure,
   apktoolConfigurationAvailability,
+  APKTOOL_COMMAND_ENV,
   apktoolInvocation,
   inspectApktoolClient,
   resolveApktoolCommand,
@@ -155,13 +156,13 @@ const runApktool = async (
     );
   } catch (cause) {
     if (!(cause instanceof WindowsBatchCommandError)) throw cause;
-    const reason = `The apktool batch launcher cannot receive REA's decode paths through cmd.exe: ${cause.message}`;
     return err(
-      new AnalysisCapabilityUnavailableError(
-        APKTOOL_PROVIDER_IDENTITY.id,
-        operation,
-        reason,
-        { cause, userMessage: reason },
+      new ConfigurationError(
+        `The apktool batch launcher cannot receive REA's decode paths through cmd.exe: ${cause.message}`,
+        {
+          cause,
+          remediationAction: `Use decode paths without quotes, line breaks, or percent expansions, or set ${APKTOOL_COMMAND_ENV} to a native apktool executable.`,
+        },
       ),
     );
   }
