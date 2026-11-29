@@ -175,7 +175,13 @@ it.each([false, true])(
       partitions: [
         { name: "boot", operations: [{ type: 0, data: Buffer.from("BOOT") }] },
       ],
-      ...(signed ? { payloadSignature: signature } : {}),
+      ...(signed
+        ? { payloadSignature: signature }
+        : {
+            payloadSignature: Buffer.alloc(0),
+            signaturesOffset: null,
+            signaturesSize: null,
+          }),
     });
     const snapshot = await scanCanonicalArtifactInventory(
       await writeCarrier(
@@ -184,6 +190,12 @@ it.each([false, true])(
       ),
     );
     expect(snapshot.coverage.status).toBe("unknown");
+    expect(
+      snapshot.occurrences.find((row) => row.logical_path === ".")
+        ?.format_metadata,
+    ).toMatchObject({
+      payload_signature_blob_size: signed ? signature.length : null,
+    });
     expect(snapshot.limitations.join(" ")).toContain(
       `5 byte(s) at offset ${String(payload.length)}`,
     );
