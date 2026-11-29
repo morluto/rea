@@ -14,7 +14,13 @@ const fixture = async () => {
   const configPath = join(home, ".mastracode", "mcp.json");
   await mkdir(dirname(configPath), { recursive: true });
   await writeFile(configPath, JSON.stringify({ mcpServers: {} }));
-  const [client] = supportedClients(home, process.platform, {}, {}, "mastracode");
+  const [client] = supportedClients(
+    home,
+    process.platform,
+    {},
+    {},
+    "mastracode",
+  );
   if (client === undefined) throw new Error("Mastra Code is not a client row");
   return { home, client, configPath };
 };
