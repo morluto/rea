@@ -163,7 +163,12 @@ type LinuxPackageCommandOutcome =
 
 export type LinuxPackageInstallOutcome =
   | LinuxPackageCommandOutcome
-  | { readonly status: "cancelled"; readonly cause: unknown }
+  | {
+      readonly status: "cancelled";
+      readonly cause: unknown;
+      /** Present when the completion window had already ended that transaction. */
+      readonly failure?: LinuxPackageInstallFailure;
+    }
   | {
       readonly status: "runtime_unavailable";
       readonly failure: LinuxHopperPythonError;
@@ -473,7 +478,7 @@ export const installLinuxHopper = async (
         options,
       );
       if (install.status === "cancelled")
-        return cancelledInstall(install.cause);
+        return cancelledInstall(install.cause, install.failure);
       if (install.status === "failed")
         return {
           status: "failed",
@@ -745,10 +750,14 @@ const publisherFailure = (
   ...(error.download === undefined ? {} : { download: error.download }),
 });
 
-const cancelledInstall = (cause: unknown): LinuxHopperInstallResult => ({
+const cancelledInstall = (
+  cause: unknown,
+  packageFailure?: LinuxPackageInstallFailure,
+): LinuxHopperInstallResult => ({
   status: "failed",
   reason: "cancelled",
   cancellationReason: cause,
+  ...(packageFailure === undefined ? {} : { packageFailure }),
 });
 
 const pythonInspectionFailure = (
@@ -802,7 +811,7 @@ const runPackageManagerCommand = async (
   signal?: AbortSignal,
 ): Promise<
   | LinuxPackageCommandOutcome
-  | { readonly status: "cancelled"; readonly cause: unknown }
+  | Extract<LinuxPackageInstallOutcome, { status: "cancelled" }>
 > => {
   if (isAborted(signal)) return { status: "cancelled", cause: signal.reason };
   const output = await execFileBoundedOutput(command.executable, command.args, {
@@ -822,35 +831,31 @@ const runPackageManagerCommand = async (
   const ownStatus =
     typeof output.exitCode === "number" &&
     !(command.completionBounded && output.exitCode === 124);
-  if (
-    windowElapsed &&
-    output.stopped === "timeout" &&
-    isAborted(signal) &&
-    !ownStatus
-  )
-    return { status: "cancelled", cause: signal.reason };
-  return {
-    status: "failed",
-    failure: {
-      command: formatCommandForDisplay(command.executable, command.args),
-      exitCode: output.exitCode,
-      // Preserve the separately captured streams and truncation marker.
-      stdout: output.stdout,
-      stderr: output.stderr,
-      outputTruncated: output.outputTruncated,
-      ...(windowElapsed
-        ? {
-            completionWindow: {
-              timeoutMs: PACKAGE_MANAGER_COMPLETION_MS,
-              signalDelivered:
-                output.stopped === "timeout"
-                  ? output.signalDelivered === true
-                  : true,
-            },
-          }
-        : {}),
-    },
+  // An explicit miss means the privileged process may still be running.
+  // Omission is not that miss: the caller can still cancel.
+  const stopUndelivered =
+    output.stopped === "timeout" && output.signalDelivered === false;
+  const failure: LinuxPackageInstallFailure = {
+    command: formatCommandForDisplay(command.executable, command.args),
+    exitCode: output.exitCode,
+    stdout: output.stdout,
+    stderr: output.stderr,
+    outputTruncated: output.outputTruncated,
+    ...(windowElapsed
+      ? {
+          completionWindow: {
+            timeoutMs: PACKAGE_MANAGER_COMPLETION_MS,
+            signalDelivered:
+              output.stopped === "timeout"
+                ? output.signalDelivered === true
+                : true,
+          },
+        }
+      : {}),
   };
+  if (windowElapsed && isAborted(signal) && !ownStatus && !stopUndelivered)
+    return { status: "cancelled", cause: signal.reason, failure };
+  return { status: "failed", failure };
 };
 
 /** Preserve argument boundaries in a command shown to the user. */

@@ -398,6 +398,7 @@ describe("Linux Hopper package completion window", () => {
           stderr: "locked",
           outputTruncated: false,
           stopped: "timeout",
+          signalDelivered: true,
         };
       });
     try {
@@ -405,7 +406,19 @@ describe("Linux Hopper package completion window", () => {
         await host.installPackage("rpm", "/tmp/verified-hopper.rpm", {
           signal: controller.signal,
         }),
-      ).toEqual({ status: "cancelled", cause });
+      ).toMatchObject({
+        status: "cancelled",
+        cause,
+        failure: {
+          exitCode: "SIGTERM",
+          stderr: "locked",
+          outputTruncated: false,
+          completionWindow: {
+            timeoutMs: 15 * 60_000,
+            signalDelivered: true,
+          },
+        },
+      });
       expect(command).toHaveBeenCalledTimes(1);
       expect(command.mock.calls[0]?.[2]).toEqual(
         expect.objectContaining({
@@ -532,6 +545,107 @@ describe("Linux Hopper package failure during drain", () => {
           timeoutMs: 15 * 60_000,
           signalDelivered: true,
         });
+      expect(command).toHaveBeenCalledTimes(1);
+    } finally {
+      command.mockRestore();
+      await host.close?.();
+    }
+  });
+});
+
+describe("Linux Hopper cancellation during a completion window", () => {
+  it("keeps the completion window when the caller aborts a wrapped timeout", async () => {
+    const isRoot = process.getuid?.() === 0;
+    const directory = await createTestTempDirectory(
+      "rea-package-window-124-abort-",
+    );
+    const host = systemLinuxHopperInstallHost(
+      { XDG_CACHE_HOME: directory },
+      async () => undefined,
+    );
+    const controller = new AbortController();
+    const cause = new Error("caller aborted at wrapped timeout");
+    const command = vi
+      .spyOn(boundedCommands, "execFileBoundedOutput")
+      .mockImplementation(async () => {
+        controller.abort(cause);
+        return {
+          exitCode: 124,
+          stdout: "",
+          stderr: "timed out",
+          outputTruncated: false,
+        };
+      });
+    try {
+      const result = await host.installPackage(
+        "rpm",
+        "/tmp/verified-hopper.rpm",
+        { signal: controller.signal },
+      );
+      if (isRoot) {
+        expect(result).toMatchObject({
+          status: "failed",
+          failure: { exitCode: 124 },
+        });
+        if (result.status === "failed")
+          expect(result.failure.completionWindow).toBeUndefined();
+      } else
+        expect(result).toMatchObject({
+          status: "cancelled",
+          cause,
+          failure: {
+            exitCode: 124,
+            stderr: "timed out",
+            completionWindow: {
+              timeoutMs: 15 * 60_000,
+              signalDelivered: true,
+            },
+          },
+        });
+      expect(command).toHaveBeenCalledTimes(1);
+    } finally {
+      command.mockRestore();
+      await host.close?.();
+    }
+  });
+
+  it("reports an undelivered package stop instead of a bare cancellation", async () => {
+    const directory = await createTestTempDirectory(
+      "rea-package-window-undelivered-",
+    );
+    const host = systemLinuxHopperInstallHost(
+      { XDG_CACHE_HOME: directory },
+      async () => undefined,
+    );
+    const controller = new AbortController();
+    const command = vi
+      .spyOn(boundedCommands, "execFileBoundedOutput")
+      .mockImplementation(async () => {
+        controller.abort(new Error("caller aborted after an undelivered stop"));
+        return {
+          exitCode: null,
+          stdout: "",
+          stderr: "",
+          outputTruncated: false,
+          stopped: "timeout",
+          signalDelivered: false,
+        };
+      });
+    try {
+      expect(
+        await host.installPackage("rpm", "/tmp/verified-hopper.rpm", {
+          signal: controller.signal,
+        }),
+      ).toMatchObject({
+        status: "failed",
+        failure: {
+          exitCode: null,
+          completionWindow: {
+            timeoutMs: 15 * 60_000,
+            signalDelivered: false,
+          },
+        },
+      });
       expect(command).toHaveBeenCalledTimes(1);
     } finally {
       command.mockRestore();

@@ -218,8 +218,7 @@ const stageFailure = (
       return {
         status: "failed",
         code: "setup_cancelled",
-        remediation:
-          "Setup was cancelled. Run rea doctor to inspect the current state before retrying.",
+        remediation: `${packageFailure === undefined ? "" : completionWindowText(packageFailure)}Setup was cancelled. Run rea doctor to inspect the current state before retrying.`,
       };
     case "destination_inspection":
       return {
