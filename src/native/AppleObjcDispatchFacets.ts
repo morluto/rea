@@ -6,7 +6,11 @@ import {
   type ObjcSwiftMetadata,
 } from "../domain/native/objcSwiftMetadata.js";
 import type { PointerResolution } from "../domain/apple/appleMachoFixups.js";
-import type { Segment, Section } from "../domain/apple/appleMachoSelection.js";
+import {
+  sectionRecordSpan,
+  type Segment,
+  type Section,
+} from "../domain/apple/appleMachoSelection.js";
 import { boundClassName, decodeObjcCategories } from "./AppleObjcCategories.js";
 import { readObjcPropertiesOf } from "./AppleObjcProperties.js";
 import { BinaryFormatFailure } from "../domain/binaryContainer.js";
@@ -95,6 +99,8 @@ export interface ObjcClassListScan {
   readonly unread: number;
   /** The record budget may have skipped a listed class. */
   readonly truncated: boolean;
+  /** Class-list sections that declare more slots than their file bytes back. */
+  readonly unbacked: readonly string[];
 }
 
 /**
@@ -316,7 +322,9 @@ export const decodeObjcDispatchFacets = (input: {
         "malformed",
         "Misaligned Objective-C protocol list",
       );
-    for (let index = 0; index < section.size / 8; index++) {
+    const span = sectionRecordSpan(section, 8);
+    if (span.unbacked !== null) failures.push(span.unbacked);
+    for (let index = 0; index < span.backed; index++) {
       if (budget.isFull()) {
         budget.markTruncated();
         break;
@@ -487,7 +495,9 @@ export const decodeObjcDispatchFacets = (input: {
       }
     }
   };
+  // Slots the file backs; declared slots past them are named, not scanned.
   let classListSlots = 0;
+  const classListUnbacked: string[] = [];
   let classListSlotsExamined = 0;
   let classListEntriesUnread = 0;
   for (const section of sections.filter(
@@ -498,8 +508,13 @@ export const decodeObjcDispatchFacets = (input: {
         "malformed",
         "Misaligned Objective-C class-list size",
       );
-    classListSlots += section.size / 8;
-    for (let index = 0; index < section.size / 8; index++) {
+    const span = sectionRecordSpan(section, 8);
+    if (span.unbacked !== null) {
+      failures.push(span.unbacked);
+      classListUnbacked.push(span.unbacked);
+    }
+    classListSlots += span.backed;
+    for (let index = 0; index < span.backed; index++) {
       if (budget.isFull()) {
         budget.markTruncated();
         break;
@@ -535,6 +550,7 @@ export const decodeObjcDispatchFacets = (input: {
   const classList: ObjcClassListScan = {
     examined: classListSlotsExamined,
     unread: classListEntriesUnread,
+    unbacked: classListUnbacked,
     truncated:
       objcClassListScanTruncated ||
       classListSlotsExamined < classListSlots ||

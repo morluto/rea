@@ -1974,6 +1974,67 @@ describe("Apple dispatch per-family record budgets", () => {
   });
 });
 
+/** One __DATA segment of 4096 file bytes and one section declared far past them. */
+const overdeclaredSectionImage = (name: string, size: number): Buffer => {
+  const bytes = Buffer.alloc(4096);
+  bytes.writeUInt32LE(0xfeedfacf, 0);
+  bytes.writeUInt32LE(0x0100000c, 4);
+  bytes.writeUInt32LE(2, 12);
+  bytes.writeUInt32LE(1, 16);
+  bytes.writeUInt32LE(152, 20);
+  bytes.writeUInt32LE(0x19, 32);
+  bytes.writeUInt32LE(152, 36);
+  bytes.write("__DATA", 40);
+  bytes.writeBigUInt64LE(base, 56);
+  bytes.writeBigUInt64LE(4096n, 64);
+  bytes.writeBigUInt64LE(4096n, 80);
+  bytes.writeUInt32LE(3, 88);
+  bytes.writeUInt32LE(3, 92);
+  bytes.writeUInt32LE(1, 96);
+  bytes.write(name, 104);
+  bytes.write("__DATA", 120);
+  // The last 16 file bytes start the section; the rest has no file backing.
+  bytes.writeBigUInt64LE(base + 0xff0n, 136);
+  bytes.writeBigUInt64LE(BigInt(size), 144);
+  bytes.writeUInt32LE(0xff0, 152);
+  return bytes;
+};
+
+describe("Apple metadata section file backing", () => {
+  it.each([
+    ["__objc_protolist", 8, "objc_class_method_ivar_metadata"],
+    ["__objc_classlist", 8, "objc_class_method_ivar_metadata"],
+    ["__objc_classlist", 8, "objc_class_list"],
+    ["__objc_catlist", 8, "objc_properties_categories"],
+    ["__swift5_proto", 4, "swift_conformances_static_witness_slots"],
+    ["__swift5_types", 4, "swift_declarations"],
+    ["__swift5_types", 4, "swift_class_vtable_descriptors"],
+  ] as const)(
+    "scans only the file-backed records of %s (%i-byte records) for %s",
+    (name, stride, facet) => {
+      const declared = 100_000;
+      const result = decodeAppleDispatchMetadata(
+        overdeclaredSectionImage(name, declared * stride),
+        10_000_000,
+        provenance,
+      );
+      const coverage = result.coverage.find((item) => item.facet === facet);
+      expect(coverage).toMatchObject({
+        status: "partial",
+        reason: expect.stringContaining(
+          `${name} at 0x100000ff0 declares ${String(declared)} records, but file bytes back only ${String(16 / stride)}`,
+        ),
+      });
+      expect(coverage?.reason).not.toContain("max_records_reached");
+      if (
+        facet.startsWith("swift_conformances") ||
+        facet === "swift_declarations"
+      )
+        expect(coverage?.examined).toBeLessThanOrEqual(16 / stride);
+    },
+  );
+});
+
 describe("Objective-C category-local record-budget coverage", () => {
   it.each(["instance", "class"] as const)(
     "marks category %s methods partial only when a declared entry is omitted",
@@ -2611,20 +2672,26 @@ describe("Apple dispatch unmapped protocol-list slot", () => {
 });
 
 describe("Apple dispatch list scan budget", () => {
-  it("bounds failed protocol-list slots by the record budget", () => {
-    // The section size is file-declared, so a crafted image can claim an
-    // arbitrarily large unmapped protocol list. Failed slots must spend the
-    // record budget like decoded ones, otherwise the loop runs unbounded.
-    const bytes = unmappedProtocolImage("protocol");
-    bytes.writeBigUInt64LE(80000n, 224);
-    const result = decodeAppleDispatchMetadata(bytes, 100, provenance);
-    const coverage = unmappedProtocolClassCoverage(result);
-    expect(coverage).toMatchObject({ status: "partial" });
-    expect(coverage?.reason).toContain("max_records_reached");
-    const failures =
-      coverage?.reason?.match(/Unmapped or ambiguous metadata pointer/g) ?? [];
-    expect(failures.length).toBeLessThanOrEqual(100);
-  });
+  it.each(["protocol", "class"] as const)(
+    "reads no %s-list slot beyond the file bytes its section declares",
+    (bad) => {
+      // The section size is file-declared, so a crafted image can claim an
+      // arbitrarily large unmapped list. Only file-backed slots are scanned,
+      // so the work follows the admitted input, not max_records.
+      const bytes = unmappedProtocolImage(bad);
+      bytes.writeBigUInt64LE(80000n, bad === "protocol" ? 224 : 144);
+      const result = decodeAppleDispatchMetadata(bytes, 10_000_000, provenance);
+      const coverage = unmappedProtocolClassCoverage(result);
+      expect(coverage).toMatchObject({ status: "partial" });
+      expect(coverage?.reason).toContain(
+        `__objc_${bad === "protocol" ? "proto" : "class"}list at 0x100009000 declares 10000 records, but file bytes back only 0`,
+      );
+      expect(coverage?.reason).not.toContain("max_records_reached");
+      expect(coverage?.reason).not.toContain(
+        "Unmapped or ambiguous metadata pointer",
+      );
+    },
+  );
 
   it("keeps independent facets complete when only zero-pointer list scanning is capped", () => {
     const bytes = unmappedProtocolImage("neither");
@@ -2673,23 +2740,6 @@ describe("Apple dispatch list scan budget", () => {
       expect(
         result.coverage.find((item) => item.facet === facet),
       ).toMatchObject({ status: "complete" });
-  });
-
-  it("bounds failed class-list slots by the record budget", () => {
-    // Same file-declared-size hazard as the protocol list: a crafted image
-    // can declare an arbitrarily large unmapped class list. Failed class
-    // slots must spend the record budget like decoded ones, otherwise the
-    // loop runs unbounded (each failed read produced an unbounded failure
-    // string with no budget spend).
-    const bytes = unmappedProtocolImage("class");
-    bytes.writeBigUInt64LE(80000n, 144);
-    const result = decodeAppleDispatchMetadata(bytes, 100, provenance);
-    const coverage = unmappedProtocolClassCoverage(result);
-    expect(coverage).toMatchObject({ status: "partial" });
-    expect(coverage?.reason).toContain("max_records_reached");
-    const failures =
-      coverage?.reason?.match(/Unmapped or ambiguous metadata pointer/g) ?? [];
-    expect(failures.length).toBeLessThanOrEqual(100);
   });
 
   it("reports the real failure for a mapped-but-malformed class at the budget boundary", () => {
@@ -3647,7 +3697,14 @@ describe("Objective-C protocol class properties", () => {
     };
     expect(() =>
       decodeObjcDispatchFacets({
-        sections: [{ name: "__objc_protolist", address: 0x1000n, size: 8 }],
+        sections: [
+          {
+            name: "__objc_protolist",
+            address: 0x1000n,
+            size: 8,
+            fileBackedSize: 8,
+          },
+        ],
         segments: [],
         readers,
         budget: {
@@ -3696,6 +3753,7 @@ describe("Objective-C class method owner index parity", () => {
         name: "__objc_classlist",
         address: 0x20000n,
         size: classNames.length * 8,
+        fileBackedSize: classNames.length * 8,
       },
     ];
     const readers: Parameters<typeof decodeObjcDispatchFacets>[0]["readers"] = {

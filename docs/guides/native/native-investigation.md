@@ -1157,6 +1157,11 @@ complete observation.
   reports `partial` coverage with `max_records_reached`, naming the effective
   value; retry with a larger `max_records` for the rest. Families that depend
   on it, such as relative pointers recorded by its records, are also partial.
+  Record lists (`__objc_classlist`, `__objc_protolist`, category lists,
+  `__swift5_proto`, `__swift5_types` and `__swift5_types2`) are scanned only
+  as far as file bytes back them. A section header that declares more records
+  leaves its facet partial with the declared and backed counts; the work
+  follows the admitted input, whatever `max_records` is.
   `swift_decls` lists each `__swift5_types` and `__swift5_types2` nominal type
   descriptor, which survives stripping: `kind` (`class`, `struct`, `enum`, or
   `actor` from the class actor flag), the descriptor's own `name`, `module`,
@@ -1198,8 +1203,9 @@ complete observation.
   how fully each one decodes: its counters count examined `__objc_classlist`
   slots and the non-meta classes found, and it is partial with
   `max_records_reached` when the Objective-C class family's `max_records`
-  allowance may have skipped a listed class, or with `class_objects_unreadable`
-  when a listed class object could not be read.
+  allowance may have skipped a listed class, with `class_objects_unreadable`
+  when a listed class object could not be read, or with both counts when the
+  class list declares more slots than its file bytes back.
   Pointers are decoded through the image's fixups:
   - `LC_DYLD_CHAINED_FIXUPS` rebases and binds, including the authenticated
     arm64e formats;
@@ -1319,10 +1325,11 @@ unknown.
 `class_list_coverage` reports how much of the class list the metadata reader
 examined, separately from `identity_coverage`: `complete`, `partial` with
 `max_records_reached` when the reader's record allowance for the Objective-C
-class family stopped the scan or `class_objects_unreadable` when listed class
-objects could not be read,
-`unsupported` when no reader can decode the image, `unknown` when the list was
-not read for the analyzed image, and `not_applicable` for other formats.
+class family stopped the scan, `class_objects_unreadable` when listed class
+objects could not be read, or the declared and file-backed slot counts when the
+class list declares slots its file bytes do not back; `unsupported` when no
+reader can decode the image, `unknown` when the list was not read for the
+analyzed image, and `not_applicable` for other formats.
 `examined` counts class-list slots and `decoded` the non-meta classes found. A
 filtered result with partial or unknown coverage does not establish that a
 class is absent. When the reader's input budget refuses a large image, the

@@ -5,7 +5,11 @@ import {
 } from "./AppleSwiftNominalTypes.js";
 import type { ObjcSwiftMetadata } from "../domain/native/objcSwiftMetadata.js";
 import type { PointerResolution } from "../domain/apple/appleMachoFixups.js";
-import type { Segment, Section } from "../domain/apple/appleMachoSelection.js";
+import {
+  sectionRecordSpan,
+  type Segment,
+  type Section,
+} from "../domain/apple/appleMachoSelection.js";
 import { BinaryFormatFailure } from "../domain/binaryContainer.js";
 import {
   issue,
@@ -374,7 +378,17 @@ export const decodeSwiftDispatchFacets = (input: {
         "malformed",
         "Misaligned Swift conformance section",
       );
-    for (let index = 0; index < section.size / 4; index++) {
+    const span = sectionRecordSpan(section, 4);
+    if (span.unbacked !== null)
+      issues.push(
+        issue(
+          "swift_conformances_static_witness_slots",
+          "section_unbacked",
+          span.unbacked,
+          `0x${section.address.toString(16)}`,
+        ),
+      );
+    for (let index = 0; index < span.backed; index++) {
       if (!budget.admit()) break;
       swiftExamined++;
       const field = section.address + BigInt(index * 4);

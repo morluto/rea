@@ -80,6 +80,7 @@ export const pushDispatchCoverage = (input: {
     ...(classList.unread > 0
       ? [`class_objects_unreadable: ${String(classList.unread)}`]
       : []),
+    ...classList.unbacked,
   ];
   result.coverage.push({
     facet: "objc_class_list",

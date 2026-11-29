@@ -269,7 +269,8 @@ export type SwiftContextReader = ReturnType<typeof createSwiftContextReader>;
  */
 export const decodeSwiftNominalTypes = (input: {
   readers: SwiftNominalReaders;
-  entries: readonly SwiftTypeRecord[];
+  /** Type records in section order, read lazily as the allowance admits them. */
+  entries: Iterable<SwiftTypeRecord>;
   result: ObjcSwiftMetadata;
   visitor: SwiftNominalVisitor;
   contextReader: SwiftContextReader;

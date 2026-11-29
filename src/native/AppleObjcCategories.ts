@@ -1,7 +1,10 @@
 import { malformedInput } from "../domain/parseFailure.js";
 import { expectedAppleMetadataReadFailure } from "./AppleMetadataReadFailure.js";
 import type { ObjcSwiftMetadata } from "../domain/native/objcSwiftMetadata.js";
-import type { Section } from "../domain/apple/appleMachoSelection.js";
+import {
+  sectionRecordSpan,
+  type Section,
+} from "../domain/apple/appleMachoSelection.js";
 import type { ObjcDispatchReaders } from "./AppleObjcDispatchFacets.js";
 import {
   inspectUndecodedClassPropertyList,
@@ -200,7 +203,17 @@ export const decodeObjcCategories = (input: {
         "malformed",
         "Misaligned Objective-C category list",
       );
-    for (let index = 0; index < section.size / 8; index++) {
+    const span = sectionRecordSpan(section, 8);
+    if (span.unbacked !== null)
+      input.issues.push(
+        issue(
+          "objc_properties_categories",
+          "section_unbacked",
+          span.unbacked,
+          `0x${section.address.toString(16)}`,
+        ),
+      );
+    for (let index = 0; index < span.backed; index++) {
       if (!input.admit()) break;
       examined++;
       const field = section.address + BigInt(index * 8);

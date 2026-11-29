@@ -55,7 +55,16 @@ import {
   BinaryFormatFailure,
   BinaryReader,
 } from "../domain/binaryContainer.js";
-import { parseMachoLayout } from "../domain/apple/appleMachoSelection.js";
+import {
+  parseMachoLayout,
+  sectionRecordSpan,
+} from "../domain/apple/appleMachoSelection.js";
+import {
+  issue,
+  type DecodeIssue,
+  type DispatchFacet,
+  type FacetDecodeFacts,
+} from "../domain/apple/appleDispatchDecodeFacts.js";
 import {
   selectMachoSlice,
   type AdmittedMachoSlice,
@@ -264,22 +273,38 @@ export function* decodeAppleDispatchMetadataSteps(
     budget: budgets.swiftConformances,
     result,
   });
-  const typeEntries: SwiftTypeRecord[] = [];
-  for (const section of sections.filter(({ name }) =>
-    SWIFT_TYPE_RECORD_SECTIONS.has(name),
-  )) {
-    if (section.size % 4 !== 0)
-      throw new BinaryFormatFailure(
-        "malformed",
-        "Misaligned Swift type section",
-      );
-    for (let index = 0; index < section.size / 4 && index < maxRecords; index++)
-      typeEntries.push({
-        address: section.address + BigInt(index * 4),
-        section: section.name,
-      });
-    if (section.size / 4 > maxRecords)
-      budgets.swiftDeclarations.markTruncated();
+  const typeSections = sections
+    .filter(({ name }) => SWIFT_TYPE_RECORD_SECTIONS.has(name))
+    .map((section) => {
+      if (section.size % 4 !== 0)
+        throw new BinaryFormatFailure(
+          "malformed",
+          "Misaligned Swift type section",
+        );
+      return { section, span: sectionRecordSpan(section, 4) };
+    });
+  // Unbacked type records hide declarations and the vtables they describe.
+  const unbackedTypeRecords = (facet: DispatchFacet): DecodeIssue[] =>
+    typeSections.flatMap(({ section, span }) =>
+      span.unbacked === null
+        ? []
+        : [
+            issue(
+              facet,
+              "section_unbacked",
+              span.unbacked,
+              `0x${section.address.toString(16)}`,
+            ),
+          ],
+    );
+  // Yield records as the decoder admits them; its allowance stops the scan.
+  function* typeEntries(): Generator<SwiftTypeRecord, void, void> {
+    for (const { section, span } of typeSections)
+      for (let index = 0; index < span.backed; index++)
+        yield {
+          address: section.address + BigInt(index * 4),
+          section: section.name,
+        };
   }
   const executable = (address: bigint) =>
     segments.some(
@@ -301,7 +326,7 @@ export function* decodeAppleDispatchMetadataSteps(
   });
   const declarations = decodeSwiftNominalTypes({
     contextReader,
-    entries: typeEntries,
+    entries: typeEntries(),
     result,
     visitor: vtables.visitor,
     readers: {
@@ -326,12 +351,27 @@ export function* decodeAppleDispatchMetadataSteps(
     maxRecords,
     families: budgets,
     fixups,
-    declarations,
-    vtables: vtables.facts(),
+    declarations: withIssues(
+      declarations,
+      unbackedTypeRecords("swift_declarations"),
+    ),
+    vtables: withIssues(
+      vtables.facts(),
+      unbackedTypeRecords("swift_class_vtable_descriptors"),
+    ),
     swift,
   });
   return result;
 }
+
+/** Facts of one facet with issues found outside its record decoder. */
+const withIssues = (
+  facts: FacetDecodeFacts,
+  issues: readonly DecodeIssue[],
+): FacetDecodeFacts =>
+  issues.length === 0
+    ? facts
+    : { ...facts, exhaustive: false, issues: [...issues, ...facts.issues] };
 
 const OPERATION = "inspect_native_dispatch_metadata";
 const MEBIBYTE = 1024 * 1024;
