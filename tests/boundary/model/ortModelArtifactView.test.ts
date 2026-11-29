@@ -4,8 +4,10 @@ import { expect, it } from "vitest";
 import { inspectAnalysisView } from "../../../src/application/analysisView/AnalysisViewService.js";
 import { createModelArtifactEvidence } from "../../../src/domain/model/modelArtifactEvidence.js";
 import {
+  modelArtifactPartialSchema,
   modelArtifactSchema,
   type ModelArtifact,
+  type ModelArtifactPartial,
 } from "../../../src/domain/model/modelArtifact.js";
 
 const location = {
@@ -94,7 +96,7 @@ const reportFixture = (): ModelArtifact => ({
   coverage: {
     header: "partial",
     tensor_data: "not-interpreted",
-    array_values: "complete",
+    array_values: "partial",
     tensor_ranges: "complete",
     storage_sizes: "complete",
     inputs: "partial",
@@ -103,6 +105,95 @@ const reportFixture = (): ModelArtifact => ({
     initializers: "complete",
   },
   limitations: ["One input type is unresolved."],
+});
+const partialReportFixture = (): ModelArtifactPartial => ({
+  kind: "model-artifact-partial",
+  artifact: {
+    path: resolve("synthetic.ort"),
+    observed_file_size: 512,
+    header_sha256: null,
+    sha256: null,
+    file_identity: "unverified",
+  },
+  format: "ort",
+  version: null,
+  ort_version: "6",
+  file_identifier: "ORTM",
+  byte_order: "little",
+  alignment: null,
+  declared_metadata_count: null,
+  declared_tensor_count: 0,
+  metadata: [],
+  tensor_declarations: [],
+  tensors: [],
+  inputs: [],
+  outputs: [],
+  operators: [],
+  coverage: {
+    header: "partial",
+    metadata: "partial",
+    tensors: "complete",
+    inputs: "complete",
+    outputs: "complete",
+    operators: "complete",
+  },
+  limitations: [],
+});
+const historicalSafetensorsReportFixture = (): ModelArtifact => ({
+  artifact: {
+    path: resolve("synthetic.safetensors"),
+    file_size: 68,
+    header_sha256: "cd".repeat(32),
+    header_length: 64,
+    sha256: null,
+    bytes_read: 64,
+    read_scope: "header",
+  },
+  format: "safetensors",
+  version: null,
+  byte_order: "little",
+  alignment: null,
+  tensor_data_offset: 64,
+  metadata: [],
+  tensors: [
+    {
+      index: 0,
+      name: "weight",
+      type: "F32",
+      type_id: null,
+      shape: ["1"],
+      data_offset: 0,
+      file_offset: 64,
+      byte_length: 4,
+      parameter_count: "1",
+      byte_length_state: "declared",
+      storage_validation: "consistent",
+      source_offset: 8,
+      source_length: 56,
+      json_pointer: "/weight",
+    },
+  ],
+  totals: {
+    confidence: "derived",
+    parameter_count: "1",
+    tensor_bytes: 4,
+    by_type: [
+      {
+        type: "F32",
+        tensors: 1,
+        parameter_count: "1",
+        bytes: 4,
+      },
+    ],
+  },
+  coverage: {
+    header: "complete",
+    tensor_data: "not-interpreted",
+    array_values: "complete",
+    tensor_ranges: "complete",
+    storage_sizes: "complete",
+  },
+  limitations: [],
 });
 const retain = (report = reportFixture()) =>
   createModelArtifactEvidence(
@@ -198,11 +289,132 @@ it("rejects ambiguous graph identities and non-positional operator indexes", () 
   expect(modelArtifactSchema.safeParse(reportFixture()).success).toBe(true);
 });
 
+it("requires ORT identity, graph, and graph coverage facets", () => {
+  expect(modelArtifactSchema.safeParse(reportFixture()).success).toBe(true);
+
+  for (const field of [
+    "ort_version",
+    "file_identifier",
+    "inputs",
+    "outputs",
+    "operators",
+  ] as const) {
+    const report = reportFixture();
+    delete report[field];
+    expect(modelArtifactSchema.safeParse(report).success, field).toBe(false);
+  }
+
+  for (const field of [
+    "inputs",
+    "outputs",
+    "operators",
+    "initializers",
+  ] as const) {
+    const report = reportFixture();
+    delete report.coverage[field];
+    expect(modelArtifactSchema.safeParse(report).success, field).toBe(false);
+  }
+});
+
+it("keeps ORT container, metadata, and initializer observations truthful", () => {
+  for (const field of ["header_length", "bytes_read"] as const) {
+    const report = reportFixture();
+    report.artifact[field] = report.artifact.file_size - 1;
+    expect(modelArtifactSchema.safeParse(report).success, field).toBe(false);
+  }
+
+  const fullMetadata = reportFixture();
+  fullMetadata.metadata.push({
+    index: 0,
+    key: "producer",
+    type: "STRING",
+    value: "unknown",
+    element_type: null,
+    element_count: null,
+    preview_complete: true,
+    ...location,
+  });
+  expect(modelArtifactSchema.safeParse(fullMetadata).success).toBe(false);
+
+  const completeArrayCoverage = reportFixture();
+  completeArrayCoverage.coverage.array_values = "complete";
+  expect(modelArtifactSchema.safeParse(completeArrayCoverage).success).toBe(
+    false,
+  );
+
+  expect(
+    modelArtifactPartialSchema.safeParse(partialReportFixture()).success,
+  ).toBe(true);
+  const declaredMetadata = partialReportFixture();
+  declaredMetadata.declared_metadata_count = 0;
+  expect(modelArtifactPartialSchema.safeParse(declaredMetadata).success).toBe(
+    false,
+  );
+
+  const completeMetadataCoverage = partialReportFixture();
+  completeMetadataCoverage.coverage.metadata = "complete";
+  expect(
+    modelArtifactPartialSchema.safeParse(completeMetadataCoverage).success,
+  ).toBe(false);
+
+  const retainedMetadata = partialReportFixture();
+  retainedMetadata.metadata = fullMetadata.metadata;
+  expect(modelArtifactPartialSchema.safeParse(retainedMetadata).success).toBe(
+    false,
+  );
+
+  const tensorDeclaration = partialReportFixture();
+  tensorDeclaration.tensor_declarations.push({
+    index: 0,
+    name: "weight",
+    type: "F32",
+    type_id: null,
+    shape: ["1"],
+    data_offset: null,
+    file_offset: null,
+    byte_length: 4,
+    parameter_count: "1",
+    byte_length_state: "declared",
+    storage_validation: "consistent",
+    ...location,
+  });
+  expect(modelArtifactPartialSchema.safeParse(tensorDeclaration).success).toBe(
+    false,
+  );
+});
+
+it("keeps the historical safetensors contract strict", () => {
+  expect(
+    modelArtifactSchema.safeParse(historicalSafetensorsReportFixture()).success,
+  ).toBe(true);
+
+  const nullTensorDataOffset = historicalSafetensorsReportFixture();
+  nullTensorDataOffset.tensor_data_offset = null;
+  expect(modelArtifactSchema.safeParse(nullTensorDataOffset).success).toBe(
+    false,
+  );
+
+  const partialHeader = historicalSafetensorsReportFixture();
+  partialHeader.coverage.header = "partial";
+  expect(modelArtifactSchema.safeParse(partialHeader).success).toBe(false);
+
+  const nullTensorOffsets = historicalSafetensorsReportFixture();
+  nullTensorOffsets.tensors[0]!.data_offset = null;
+  nullTensorOffsets.tensors[0]!.file_offset = null;
+  expect(modelArtifactSchema.safeParse(nullTensorOffsets).success).toBe(false);
+
+  const ortFacets = historicalSafetensorsReportFixture();
+  ortFacets.ort_version = null;
+  ortFacets.file_identifier = "ORTM";
+  ortFacets.inputs = [];
+  ortFacets.outputs = [];
+  ortFacets.operators = [];
+  ortFacets.coverage.initializers = "complete";
+  expect(modelArtifactSchema.safeParse(ortFacets).success).toBe(false);
+});
+
 it("does not reinterpret historical Evidence without graph observations as an empty graph", async () => {
-  const report = reportFixture();
-  delete report.inputs;
-  delete report.outputs;
-  delete report.operators;
+  const report = historicalSafetensorsReportFixture();
   const parent = retain(report);
   const result = await inspectAnalysisView({
     source: { kind: "inline", evidence: parent },

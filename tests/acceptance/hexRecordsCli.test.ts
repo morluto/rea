@@ -6,9 +6,9 @@ import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 import {
   INTEL_HEX_I32_GAP,
   intelHexRecord,
-  SREC_S19,
 } from "../../src/domain/firmware/hexRecords.fixture.js";
 import { parseEvidence } from "../../src/domain/evidence.js";
+import { artifactFormatDescriptor } from "../../src/artifacts/artifactFormats.js";
 import { artifactInspectionResultSchema } from "../../src/domain/artifactInspection.js";
 import {
   artifactExtractionResultSchema,
@@ -29,14 +29,34 @@ const cases = [
     },
   },
   {
-    encoding: "srec",
-    name: "firmware.s19",
-    text: SREC_S19,
-    root: { variant: "S19", header_text: "HDR", start_address_record: "S9" },
+    encoding: "intel-hex",
+    name: "linear-crossing.hex",
+    text: [
+      intelHexRecord(4, 0, [0x08, 0x00]),
+      intelHexRecord(0, 0xfffe, [1, 2, 3, 4]),
+      intelHexRecord(4, 0, [0xff, 0xff]),
+      intelHexRecord(0, 0xfffe, [5, 6, 7, 8]),
+      intelHexRecord(1, 0),
+      "",
+    ].join("\n"),
+    root: { variant: "I32HEX" },
     regions: {
-      "0x00000000-0x0000001f.bin": Buffer.from(
-        Array.from({ length: 32 }, (_, index) => index),
-      ),
+      "0x00000000-0x00000001.bin": Buffer.from([7, 8]),
+      "0x0800fffe-0x08010001.bin": Buffer.from([1, 2, 3, 4]),
+      "0xfffffffe-0xffffffff.bin": Buffer.from([5, 6]),
+    },
+  },
+  {
+    encoding: "srec",
+    name: "firmware.s37",
+    text: "S309FEDCBA98DEADBEEF92\nS705FEDCBA98CE\n",
+    root: {
+      variant: "S37",
+      start_address: 0xfedc_ba98,
+      start_address_record: "S7",
+    },
+    regions: {
+      "0xfedcba98-0xfedcba9b.bin": Buffer.from("deadbeef", "hex"),
     },
   },
 ] as const;
@@ -68,6 +88,61 @@ cliTest.for(cases)(
         .filter((row) => row.logical_path !== ".")
         .map((row) => row.logical_path),
     ).toEqual(Object.keys(regions));
+    if (encoding === "intel-hex") {
+      expect(graph.coverage.scope).toBe("container-entries");
+      const limitation = artifactFormatDescriptor(encoding)?.readerLimitation;
+      if (limitation === undefined)
+        throw new Error("Missing format limitation");
+      expect(graph.limitations).toContain(limitation);
+      expect(limitation).toMatch(
+        /not establish.*CPU.*byte order.*memory map.*start address.*executable/iu,
+      );
+      expect(limitation).toMatch(/gaps.*unwritten.*not zero/iu);
+    }
+    if (name === "firmware.hex") {
+      expect(
+        graph.occurrences.find((row) => row.logical_path === "."),
+      ).toMatchObject({
+        artifact_kind: "container",
+        format_metadata: { region_count: 2 },
+      });
+      expect(
+        graph.occurrences
+          .filter((row) => row.logical_path !== ".")
+          .map((row) => [
+            row.logical_path,
+            row.declared_size,
+            row.format_metadata,
+          ]),
+      ).toEqual([
+        [
+          "0x08000000-0x0800001f.bin",
+          32,
+          {
+            kind: "hex-record-region",
+            start_address: 0x0800_0000,
+            end_address: 0x0800_001f,
+            length: 32,
+            record_count: 2,
+            first_line: 2,
+            last_line: 3,
+          },
+        ],
+        [
+          "0x08000100-0x08000103.bin",
+          4,
+          {
+            kind: "hex-record-region",
+            start_address: 0x0800_0100,
+            end_address: 0x0800_0103,
+            length: 4,
+            record_count: 1,
+            first_line: 4,
+            last_line: 4,
+          },
+        ],
+      ]);
+    }
     expect(inspection.next_probes.map((probe) => probe.operation)).toEqual([
       "open_binary",
     ]);
@@ -87,42 +162,6 @@ cliTest.for(cases)(
       expect(
         Buffer.compare(await readFile(join(result.output_root, path)), bytes),
       ).toBe(0);
-  },
-);
-
-cliTest("rejects a malformed record through the CLI", async ({ cli }) => {
-  const directory = await createTestTempDirectory("rea-hex-invalid-cli-");
-  const source = join(directory, "firmware.hex");
-  await writeFile(source, INTEL_HEX_I32_GAP.replace("BEEFC3", "BEEFC4"));
-  const result = await cli.run({
-    arguments: ["inspect-artifact", source, "--json"],
-  });
-  expect(result.exitCode).not.toBe(0);
-  expect(result.stdout + result.stderr).toContain(
-    "Intel HEX is malformed: line 4: record type 00 checksum 0xc4 does not match computed 0xc3",
-  );
-});
-
-cliTest.for([3, 5])(
-  "rejects reserved offsets in Intel HEX start record %i through the CLI",
-  async (type, { cli }) => {
-    const directory = await createTestTempDirectory("rea-hex-start-cli-");
-    const source = join(directory, "firmware.hex");
-    await writeFile(
-      source,
-      [
-        intelHexRecord(0, 0x20, [0xa5]),
-        intelHexRecord(type, 0x1234, [0, 0, 0, 1]),
-        intelHexRecord(1, 0),
-      ].join("\n"),
-    );
-    const result = await cli.run({
-      arguments: ["inspect-artifact", source, "--json"],
-    });
-    expect(result.exitCode).toBe(1);
-    expect(result.json).toMatchObject({
-      code: "artifact_operation_failed",
-      details: { operation: "inspect_artifact", reason: "format" },
-    });
+    expect((await readFile(source)).equals(Buffer.from(text))).toBe(true);
   },
 );

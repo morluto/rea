@@ -7,7 +7,8 @@ import { modelArtifactSchema } from "../../src/domain/model/modelArtifact.js";
 import {
   analysisViewResultSchema,
   modelArtifactSummaryViewResultSchema,
-} from "../../src/domain/analysisView/analysisView.js";
+} from "../../src/domain/analysisView/analysisViewResult.js";
+import { fileIdentity } from "../fixtures/evidenceSubject.js";
 import { connectLocalToolsMcp } from "../fixtures/localToolsMcp.js";
 import { ortFixture } from "../fixtures/model/ort.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
@@ -40,7 +41,8 @@ cliTest(
       sha256: digest,
       read_scope: "full-file",
     });
-    expect(evidence.subject?.digest.sha256).toBe(digest);
+    expect(report.coverage.array_values).toBe("partial");
+    expect(fileIdentity(evidence.subject).sha256).toBe(digest);
     expect(report.inputs?.[0]).toMatchObject({ name: "images", type: "FLOAT" });
     expect(report.inputs?.[0]?.shape).toEqual([
       { kind: "symbol", symbol: "batch" },

@@ -4,18 +4,20 @@ import { modelArtifactSchema } from "../../domain/model/modelArtifact.js";
 import {
   modelArtifactPageViewResultSchema,
   modelArtifactSummaryViewResultSchema,
-} from "../../domain/analysisView/analysisView.js";
+} from "../../domain/analysisView/summarySchemas/modelArtifactSummarySchemas.js";
 import type { ToolContract } from "../toolContractTypes.js";
-import { toolContractMetadata } from "../toolEffects.js";
+import { toolContractMetadata, evidenceEffects } from "../toolEffects.js";
 import { evidenceResultOf } from "../toolOutputSchemaPrimitives.js";
 
 export const INSPECT_MODEL_ARTIFACT_CONTRACT = {
   name: "inspect_model_artifact",
-  ...toolContractMetadata("inspect_model_artifact"),
+  availability: "standalone",
+  cli: true,
+  ...toolContractMetadata("inspect_model_artifact", evidenceEffects),
   kind: "artifact-provider",
   requiresActiveTarget: true,
   description:
-    "Inspect local GGUF v2/v3, safetensors or ONNX Runtime ORT (ORTM FlatBuffers) declarations by content, without loading models or executing code. Default hash header reads declarations (the entire bounded container for ORT): full-file SHA-256 and Evidence subject are unknown; artifact.header_sha256 is a scoped prefix commitment, not weight identity. hash full additionally streams all file bytes for SHA-256. Optional view returns a selected metadata/tensor/type/input/output/operator page plus model context in this call. Summary retains complete Evidence for inspect_analysis_view kind model-artifact; its pages support selection, stable header-scoped indices and paging. Metadata arrays retain eight-element typed previews; scalar metadata is complete. Tensor counts, shapes, numeric type IDs and offsets are observed; textual types and parameter/storage totals use established format facts. Unknown or historically ambiguous GGUF types retain IDs with unknown nonempty byte lengths; ambiguous identities use AMBIGUOUS_<id> labels. Unresolved Q8_1 and K-block layouts also keep nonempty byte lengths unknown. ORT preserves its format version, symbolic graph dimensions, unknown types, operator domains/since-versions and initializer byte extents; unreadable tables have partial coverage. Tensor payload values, model behavior and inference quality are not interpreted. One active inspection, 100 MB header ceiling (whole-container ceiling for ORT) and 32 MiB retained-facts budget; resource refusals are explicit. No network, external files, Python, model runtime, extraction or deserialization of pickle.",
+    'Inspect GGUF v2/v3, safetensors or ONNX Runtime ORT metadata and declarations without loading weights or running inference. Default hash header commits only declarations for GGUF/safetensors; ORT declarations and payloads are interleaved, so both modes read the bounded container while only hash full publishes the full-file SHA-256 and Evidence subject. Tensor shapes/IDs/offsets are observed; textual types and totals are derived, with ambiguous layouts retaining unknown byte lengths. ORT preserves its format version, symbolic graph dimensions, unknown types, operator domains/since-versions and initializer extents; unreadable tables have partial coverage. Metadata arrays are eight-element previews; scalar metadata is complete. Default summary retains complete Evidence; detail complete returns all declarations inline. Optional view selects metadata/tensors/types or ORT inputs/outputs/operators. To page retained tensors, use inspect_analysis_view with source:{kind:"retained-evidence",evidence_id:"<parent_evidence_id>"} and view:{kind:"model-artifact",collection:"tensors",offset:0,limit:32}. No payload interpretation, quality claim, network, external-file read, model runtime or pickle deserialization; one inspection at a time with explicit resource refusals.',
   inputSchema: inspectModelArtifactInputSchema,
   outputSchema: evidenceResultOf(
     z.union([

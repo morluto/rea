@@ -1,5 +1,5 @@
 import { setImmediate } from "node:timers/promises";
-import { assertArtifactReadActive } from "../artifacts/ArtifactFileOperation.js";
+import { ParseFailureError } from "../domain/parseFailure.js";
 import type {
   ModelDimension,
   ModelGraphValue,
@@ -7,12 +7,9 @@ import type {
   ModelOperator,
   ModelTensor,
 } from "../domain/model/modelArtifact.js";
+import { assertArtifactReadActive } from "../resources/index.js";
 import { ModelHeaderReader } from "./ModelHeaderReader.js";
-import {
-  ModelFormatFailure,
-  ModelReportBudget,
-  rejectModel,
-} from "./ModelFormat.js";
+import { ModelReportBudget, rejectModel } from "./ModelFormat.js";
 import {
   OrtFlatBuffer,
   type OrtTable,
@@ -46,6 +43,8 @@ const TYPES: Readonly<Record<number, readonly [string, number | null]>> = {
 };
 
 type Facet = "inputs" | "outputs" | "operators" | "initializers";
+const DIMENSION_YIELD_INTERVAL = 256;
+
 export interface OrtHeaderResult {
   version: null;
   ort_version: string | null;
@@ -95,7 +94,6 @@ class OrtDeclarations {
     ],
   };
   readonly #values = new Map<string, ModelGraphValue | null>();
-  readonly #tensorNames = new Set<string>();
   readonly #completed = new Set<Facet>();
   #steps = 0;
   constructor(
@@ -138,12 +136,23 @@ class OrtDeclarations {
     }
   }
 
-  #attempt<T>(facet: Facet | "header", read: () => T): T | undefined {
+  async #attempt<T>(
+    facet: Facet | "header",
+    read: () => T | Promise<T>,
+  ): Promise<T | undefined> {
+    const budget = this.fb.budget.mark();
+    const limitations = this.result.limitations.length;
     try {
-      return read();
+      return await read();
     } catch (cause) {
-      if (!(cause instanceof ModelFormatFailure) || cause.kind !== "format")
+      if (!(cause instanceof ParseFailureError) || cause.kind !== "malformed")
         throw cause;
+      // A malformed row is not retained. Release its strings and row
+      // reservation, and remove any limitations derived only from its
+      // discarded fields. The durable partial-coverage limitation is charged
+      // after the rollback.
+      this.result.limitations.length = limitations;
+      this.fb.budget.restore(budget);
       this.#partial(
         facet,
         `ORT ${facet}: ${cause.message}. Readable sibling declarations are retained.`,
@@ -153,6 +162,9 @@ class OrtDeclarations {
   }
 
   async #checkpoint(): Promise<void> {
+    // Parsing work is not a retained report fact and cannot be rolled back
+    // when the current row is discarded.
+    this.fb.chargeWork();
     this.#progress();
     if (++this.#steps % 256 === 0) await setImmediate();
     assertArtifactReadActive(this.signal);
@@ -162,24 +174,60 @@ class OrtDeclarations {
     table: OrtTable,
     slot: number,
     facet: Facet | "header",
-    read: (entry: number, index: number) => void,
+    read: (entry: number) => void | Promise<void>,
   ): Promise<void> {
-    const vector = this.#attempt(facet, () => this.fb.vector(table, slot, 4));
+    const vector = await this.#attempt(facet, () =>
+      this.fb.vector(table, slot, 4),
+    );
     await this.#entries(vector, facet, read);
   }
 
   async #entries(
     vector: OrtVector | null | undefined,
     facet: Facet | "header",
-    read: (entry: number, index: number) => void,
+    read: (entry: number) => void | Promise<void>,
   ): Promise<void> {
+    // Empty or absent vectors are still collection boundaries: cancellation
+    // must not depend on a model having at least one retained row.
+    await this.#checkpoint();
     if (!vector) return;
-    // Charge before retaining any per-entry representation or indexing names.
-    this.fb.budget.charge(vector.count * 192);
     for (let index = 0; index < vector.count; index++) {
       await this.#checkpoint();
-      this.#attempt(facet, () => read(vector.offset + index * 4, index));
+      await this.#attempt(facet, () => {
+        // Commit the row reservation only when the row is retained. A
+        // malformed row restores this charge in #attempt.
+        this.fb.budget.charge(192);
+        return read(vector.offset + index * 4);
+      });
     }
+  }
+
+  async #duplicateInitializerNames(
+    vector: OrtVector | null | undefined,
+  ): Promise<Set<string>> {
+    const seen = new Set<string>();
+    const duplicates = new Set<string>();
+    if (!vector) return duplicates;
+    for (let index = 0; index < vector.count; index++) {
+      await this.#checkpoint();
+      const budget = this.fb.budget.mark();
+      const name = await this.#attempt("initializers", () => {
+        const table = this.fb.table(
+          this.fb.reference(vector.offset + index * 4),
+        );
+        const value = this.fb.text(table, 0);
+        if (value === null) rejectModel("ORT initializer is missing its name");
+        return value;
+      });
+      if (name === undefined) continue;
+      // This pass retains only duplicate identity, not a report row. The
+      // validated string stays decode-cached so the second pass does not repeat
+      // work, while its report charge is reserved again only if a row survives.
+      this.fb.budget.restore(budget);
+      if (seen.has(name)) duplicates.add(name);
+      else seen.add(name);
+    }
+    return duplicates;
   }
 
   #typeId(table: OrtTable, slot: number): number {
@@ -188,7 +236,7 @@ class OrtDeclarations {
     return id;
   }
 
-  #shape(table: OrtTable): ModelDimension[] | null {
+  async #shape(table: OrtTable): Promise<ModelDimension[] | null> {
     const shape = this.fb.child(table, 1);
     if (shape === null) return null;
     const vector = this.fb.vector(shape, 0, 4);
@@ -196,6 +244,10 @@ class OrtDeclarations {
     this.fb.budget.charge(vector.count * 128);
     const result: ModelDimension[] = [];
     for (let index = 0; index < vector.count; index++) {
+      if (index !== 0 && index % DIMENSION_YIELD_INTERVAL === 0) {
+        await setImmediate();
+        assertArtifactReadActive(this.signal);
+      }
       const dimension = this.fb.table(
         this.fb.reference(vector.offset + index * 4),
       );
@@ -228,7 +280,7 @@ class OrtDeclarations {
     return result;
   }
 
-  #value(table: OrtTable, name: string): ModelGraphValue {
+  async #value(table: OrtTable, name: string): Promise<ModelGraphValue> {
     const result: ModelGraphValue = {
       index: 0,
       name,
@@ -245,11 +297,6 @@ class OrtDeclarations {
     if (kind !== 1) {
       result.type_kind =
         kind === 2 ? "sequence" : kind === 3 ? "map" : "unknown";
-      this.#limitation(
-        kind === 2 || kind === 3
-          ? "ORT sequence and map graph value types retain their kind, but nested type declarations are not interpreted."
-          : "Unknown ORT graph value type unions remain unresolved rather than being treated as tensors.",
-      );
       return result;
     }
     const tensor = this.fb.child(type, 2);
@@ -257,11 +304,11 @@ class OrtDeclarations {
     result.type_kind = "tensor";
     result.type_id = this.#typeId(tensor, 0);
     result.type = TYPES[result.type_id]?.[0] ?? null;
+    result.shape = await this.#shape(tensor);
     if (result.type === null)
       this.#limitation(
         "Unknown ORT graph tensor element type IDs retain their numeric identity; no element type name or storage width is inferred.",
       );
-    result.shape = this.#shape(tensor);
     return result;
   }
 
@@ -291,29 +338,41 @@ class OrtDeclarations {
               json_pointer: null,
             }
           : { ...value, index: this.result[facet].length };
-      this.result[facet].push(row);
       if (value === undefined || value === null)
         this.#partial(
           facet,
           `ORT ${facet} include names without uniquely readable ValueInfo declarations; their types and shapes remain unknown.`,
         );
+      else if (row.type_kind !== "tensor")
+        this.#facetPartial(
+          facet,
+          row.type_kind === "unknown"
+            ? "Unknown ORT graph value type unions remain unresolved rather than being treated as tensors."
+            : "ORT sequence and map graph value types retain their kind, but nested type declarations are not interpreted.",
+        );
+      this.result[facet].push(row);
     });
     this.#completed.add(facet);
   }
 
-  #tensor(table: OrtTable): ModelTensor {
+  async #tensor(
+    table: OrtTable,
+    duplicateNames: ReadonlySet<string>,
+  ): Promise<ModelTensor> {
     const name = this.fb.text(table, 0);
     if (name === null) rejectModel("ORT initializer is missing its name");
-    if (this.#tensorNames.has(name))
+    if (duplicateNames.has(name))
       rejectModel("ORT initializer names are not unique");
     const dimensions = this.fb.vector(table, 2, 8);
     const shape: string[] = [];
     let parameters = 1n;
     this.fb.budget.charge((dimensions?.count ?? 0) * 64 + 512);
     for (let index = 0; index < (dimensions?.count ?? 0); index++) {
-      const dimension = this.fb.bytes.readBigInt64LE(
-        dimensions!.offset + index * 8,
-      );
+      if (index !== 0 && index % DIMENSION_YIELD_INTERVAL === 0) {
+        await setImmediate();
+        assertArtifactReadActive(this.signal);
+      }
+      const dimension = this.fb.longAt(dimensions!.offset + index * 8);
       if (dimension < 0n) rejectModel("ORT initializer dimension is negative");
       parameters *= dimension;
       if (parameters > 0xffffffffffffffffn)
@@ -349,7 +408,6 @@ class OrtDeclarations {
       this.#limitation(
         "Unknown ORT initializer element type IDs retain their numeric identity and declared local byte extents; storage sizes are unverified.",
       );
-    this.#tensorNames.add(name);
     return {
       index: this.result.tensors.length,
       name,
@@ -370,16 +428,18 @@ class OrtDeclarations {
   async read(): Promise<OrtHeaderResult> {
     const session = this.fb.table(this.fb.reference(0));
     this.result.ort_version =
-      this.#attempt("header", () => this.fb.text(session, 0)) ?? null;
+      (await this.#attempt("header", () => this.fb.text(session, 0))) ?? null;
     if (this.result.ort_version === null)
       this.#partial(
         "header",
         "ORT format version is unreadable or absent; compatibility with any ORT runtime is unknown.",
       );
-    this.#progress();
-    const model = this.#attempt("header", () => this.fb.child(session, 1));
+    await this.#checkpoint();
+    const model = await this.#attempt("header", () =>
+      this.fb.child(session, 1),
+    );
     const graph =
-      model && this.#attempt("header", () => this.fb.child(model, 7));
+      model && (await this.#attempt("header", () => this.fb.child(model, 7)));
     if (!graph) {
       for (const facet of [
         "inputs",
@@ -391,15 +451,18 @@ class OrtDeclarations {
           facet,
           "ORT model graph is unreadable or absent; graph inventories are unknown.",
         );
-      this.#progress();
+      await this.#checkpoint();
       return this.result;
     }
-    const initializers = this.#attempt("initializers", () =>
+    const initializers = await this.#attempt("initializers", () =>
       this.fb.vector(graph, 0, 4),
     );
     if (initializers !== undefined)
       this.result.declared_tensor_count = initializers?.count ?? 0;
-    await this.#each(graph, 1, "header", (entry) => {
+    const duplicateInitializers =
+      await this.#duplicateInitializerNames(initializers);
+    let duplicateValues = false;
+    await this.#each(graph, 1, "header", async (entry) => {
       const table = this.fb.table(this.fb.reference(entry));
       const name = this.fb.text(table, 0);
       if (name === null) rejectModel("ORT ValueInfo is missing its name");
@@ -407,15 +470,15 @@ class OrtDeclarations {
       // Reserve the readable identity before parsing fallible type and shape
       // details. A failure leaves the match explicitly unresolved.
       this.#values.set(name, null);
-      if (duplicate) {
-        this.#partial(
-          "header",
-          "ORT contains duplicate ValueInfo names; matching I/O types and shapes remain unknown.",
-        );
-      }
-      const value = this.#value(table, name);
+      if (duplicate) duplicateValues = true;
+      const value = await this.#value(table, name);
       if (!duplicate) this.#values.set(name, value);
     });
+    if (duplicateValues)
+      this.#partial(
+        "header",
+        "ORT contains duplicate ValueInfo names; matching I/O types and shapes remain unknown.",
+      );
     await this.#io(graph, 5, "inputs");
     await this.#io(graph, 6, "outputs");
     await this.#each(graph, 2, "operators", (entry) => {
@@ -441,12 +504,15 @@ class OrtDeclarations {
         );
     });
     this.#completed.add("operators");
-    await this.#entries(initializers, "initializers", (entry) => {
+    await this.#entries(initializers, "initializers", async (entry) => {
       this.result.tensors.push(
-        this.#tensor(this.fb.table(this.fb.reference(entry))),
+        await this.#tensor(
+          this.fb.table(this.fb.reference(entry)),
+          duplicateInitializers,
+        ),
       );
     });
-    const sparse: OrtVector | null | undefined = this.#attempt(
+    const sparse: OrtVector | null | undefined = await this.#attempt(
       "initializers",
       () => this.fb.vector(graph, 7, 4),
     );
@@ -456,7 +522,7 @@ class OrtDeclarations {
         "ORT sparse initializers are present but are not included in the dense initializer inventory.",
       );
     this.#completed.add("initializers");
-    this.#progress();
+    await this.#checkpoint();
     return this.result;
   }
 }

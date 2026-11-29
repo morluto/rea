@@ -5,9 +5,13 @@
  */
 type Field = string | number | bigint | (() => number) | undefined;
 class Writer {
-  readonly bytes = Buffer.alloc(65536);
+  readonly bytes: Buffer;
   position = 8;
   readonly fields = new Map<string, number>();
+
+  constructor(size = 65536) {
+    this.bytes = Buffer.alloc(size);
+  }
 
   align(width: number): void {
     this.position = Math.ceil(this.position / width) * width;
@@ -91,6 +95,11 @@ export interface OrtFixtureOptions {
   inputKind?: number;
   missingInput?: boolean;
   duplicateInput?: boolean;
+  duplicateInitializer?: boolean;
+  survivorInitializer?: boolean;
+  initializerDimensionCount?: number;
+  malformedOperatorReferences?: number;
+  emptyGraph?: boolean;
   tensorType?: number;
   tensorBytes?: number;
   externalOffset?: bigint;
@@ -100,7 +109,17 @@ export interface OrtFixtureOptions {
 }
 
 export const ortFixture = (options: OrtFixtureOptions = {}) => {
-  const writer = new Writer();
+  const initializerCount =
+    1 +
+    (options.duplicateInitializer ? 1 : 0) +
+    (options.survivorInitializer ? 1 : 0);
+  const dimensionCount = options.initializerDimensionCount ?? 2;
+  const writer = new Writer(
+    65536 +
+      initializerCount * dimensionCount * 8 +
+      (options.inputShape?.length ?? 0) * (options.duplicateInput ? 192 : 96) +
+      (options.malformedOperatorReferences ?? 0) * 4,
+  );
   const dimension = (value: string | bigint | null) => () =>
     writer.table([
       () =>
@@ -120,6 +139,7 @@ export const ortFixture = (options: OrtFixtureOptions = {}) => {
       dimensions: readonly (string | bigint | null)[] | null,
       type: number,
       label?: string,
+      kind = 1,
     ) =>
     () =>
       writer.table(
@@ -129,7 +149,7 @@ export const ortFixture = (options: OrtFixtureOptions = {}) => {
           () =>
             writer.table([
               undefined,
-              options.inputKind ?? 1,
+              kind,
               () =>
                 writer.table([
                   type,
@@ -144,12 +164,16 @@ export const ortFixture = (options: OrtFixtureOptions = {}) => {
         ],
         label,
       );
-  const tensor = () =>
+  const initializerShape =
+    options.initializerDimensionCount === undefined
+      ? [2n, 2n]
+      : Array.from({ length: dimensionCount }, () => 1n);
+  const tensor = (name: string, label: string) => () =>
     writer.table(
       [
-        "weight",
+        name,
         undefined,
-        () => writer.integers([2n, 2n]),
+        () => writer.integers(initializerShape),
         options.stringTensor ? 8 : (options.tensorType ?? 1),
         options.externalOffset === undefined && !options.stringTensor
           ? () => writer.raw(options.tensorBytes ?? 16)
@@ -162,61 +186,109 @@ export const ortFixture = (options: OrtFixtureOptions = {}) => {
           : undefined,
         options.externalOffset,
       ],
-      "tensor",
+      label,
     );
+  let malformedNodeOffset: number | undefined;
+  const malformedNode = () => {
+    malformedNodeOffset ??= writer.table(
+      ["x".repeat(50_000), undefined, "", 1, 0, "Malformed"],
+      "malformedNode",
+    );
+    return malformedNodeOffset;
+  };
   const graph = () =>
     writer.table(
       [
-        () => writer.vector([tensor]),
         () =>
-          writer.vector([
-            ...(options.missingInput
+          writer.vector(
+            options.emptyGraph
               ? []
               : [
-                  valueInfo(
-                    "images",
-                    shape,
-                    options.inputType ?? 1,
-                    "inputValue",
-                  ),
-                  ...(options.duplicateInput
-                    ? [
+                  tensor("weight", "tensor"),
+                  ...(options.duplicateInitializer
+                    ? [tensor("weight", "duplicateTensor")]
+                    : []),
+                  ...(options.survivorInitializer
+                    ? [tensor("survivor", "survivorTensor")]
+                    : []),
+                ],
+          ),
+        () =>
+          writer.vector(
+            options.emptyGraph
+              ? []
+              : [
+                  ...(options.missingInput
+                    ? []
+                    : [
                         valueInfo(
                           "images",
                           shape,
                           options.inputType ?? 1,
-                          "duplicateInputValue",
+                          "inputValue",
+                          options.inputKind,
                         ),
-                      ]
-                    : []),
-                ]),
-            valueInfo("result", ["batch", 3n, "height", "width"], 1),
-          ]),
-        () =>
-          writer.vector([
-            () =>
-              writer.table(
-                [
-                  "conv",
-                  undefined,
-                  "",
-                  options.missingOperatorVersion ? undefined : 10,
-                  0,
-                  "ConvInteger",
+                        ...(options.duplicateInput
+                          ? [
+                              valueInfo(
+                                "images",
+                                shape,
+                                options.inputType ?? 1,
+                                "duplicateInputValue",
+                                options.inputKind,
+                              ),
+                            ]
+                          : []),
+                      ]),
+                  valueInfo("result", ["batch", 3n, "height", "width"], 1),
                 ],
-                "node0",
-              ),
-            () =>
-              writer.table(
-                ["activation", undefined, "com.microsoft", 1, 1, "QuickGelu"],
-                "node1",
-              ),
-          ]),
-        2,
+          ),
+        () =>
+          writer.vector(
+            options.emptyGraph
+              ? []
+              : [
+                  () =>
+                    writer.table(
+                      [
+                        "conv",
+                        undefined,
+                        "",
+                        options.missingOperatorVersion ? undefined : 10,
+                        0,
+                        "ConvInteger",
+                      ],
+                      "node0",
+                    ),
+                  () =>
+                    writer.table(
+                      [
+                        "activation",
+                        undefined,
+                        "com.microsoft",
+                        1,
+                        1,
+                        "QuickGelu",
+                      ],
+                      "node1",
+                    ),
+                  ...Array.from(
+                    { length: options.malformedOperatorReferences ?? 0 },
+                    () => malformedNode,
+                  ),
+                ],
+          ),
+        options.emptyGraph ? 0 : 2,
         undefined,
-        () => writer.vector([() => writer.text("images")]),
-        () => writer.vector([() => writer.text("result")]),
-        options.sparseInitializer
+        () =>
+          writer.vector(
+            options.emptyGraph ? [] : [() => writer.text("images")],
+          ),
+        () =>
+          writer.vector(
+            options.emptyGraph ? [] : [() => writer.text("result")],
+          ),
+        options.sparseInitializer && !options.emptyGraph
           ? () => writer.vector([() => writer.table([])])
           : undefined,
       ],

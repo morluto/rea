@@ -1,12 +1,14 @@
 import { createHash } from "node:crypto";
 import { open, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { setImmediate } from "node:timers";
 import { expect, it, onTestFinished, vi } from "vitest";
 import { ModelArtifactProvider } from "../../../src/model/ModelArtifactProvider.js";
 import { ModelHeaderReader } from "../../../src/model/ModelHeaderReader.js";
 import { OrtFlatBuffer } from "../../../src/model/OrtFlatBuffer.js";
+import { ParseFailureError } from "../../../src/domain/parseFailure.js";
 import {
-  ModelFormatFailure,
+  MODEL_PARSE_WORK,
   ModelReportBudget,
 } from "../../../src/model/ModelFormat.js";
 import {
@@ -143,6 +145,10 @@ it.each([
     const result = await inspect(ortFixture({ inputType, inputKind }).bytes);
     if (!result.ok) throw result.error;
     expect(result.value.inputs?.[0]).toMatchObject(expected);
+    expect(result.value.coverage).toMatchObject({
+      inputs: inputKind === 1 ? "complete" : "partial",
+      outputs: "complete",
+    });
   },
 );
 
@@ -195,8 +201,8 @@ it("does not charge invalid shared strings to the retained report budget", () =>
       flatBuffer.textAt(0);
       throw new Error("Invalid UTF-8 string accepted");
     } catch (cause) {
-      expect(cause).toBeInstanceOf(ModelFormatFailure);
-      expect(cause).toMatchObject({ kind: "format" });
+      expect(cause).toBeInstanceOf(ParseFailureError);
+      expect(cause).toMatchObject({ kind: "malformed" });
     }
   }
 });
@@ -212,14 +218,48 @@ it("reserves valid string representation before decoding it", () => {
   try {
     expect(() => flatBuffer.textAt(0)).toThrow(
       expect.objectContaining({
-        kind: "capacity",
-        limit: "representation-bytes",
+        kind: "limit",
+        failure: expect.objectContaining({
+          limit: expect.objectContaining({ name: "representation-bytes" }),
+        }),
       }),
     );
     expect(decode).not.toHaveBeenCalled();
   } finally {
     decode.mockRestore();
   }
+});
+
+it("bounds decoded strings independently of rolled-back report charges", () => {
+  const count = 17;
+  const length = 1_000_000;
+  const references = count * 4;
+  const bytes = Buffer.alloc(references + count * (length + 5));
+  let target = references;
+  for (let index = 0; index < count; index++) {
+    const reference = index * 4;
+    bytes.writeUInt32LE(target - reference, reference);
+    bytes.writeUInt32LE(length, target);
+    bytes.fill(0x61, target + 4, target + 4 + length);
+    target += length + 5;
+  }
+  const budget = new ModelReportBudget();
+  const flatBuffer = new OrtFlatBuffer(bytes, budget);
+  for (let index = 0; index < count - 1; index++) {
+    const mark = budget.mark();
+    expect(flatBuffer.textAt(index * 4)).toHaveLength(length);
+    budget.restore(mark);
+  }
+  const mark = budget.mark();
+  expect(() => flatBuffer.textAt((count - 1) * 4)).toThrow(
+    expect.objectContaining({
+      kind: "limit",
+      failure: expect.objectContaining({
+        limit: expect.objectContaining({ name: "parse-cache-bytes" }),
+      }),
+    }),
+  );
+  budget.restore(mark);
 });
 
 it("keeps an omitted operator version unknown", async () => {
@@ -288,6 +328,61 @@ it("reports sparse initializer coverage explicitly", async () => {
   expect(result.value.limitations.join(" ")).toContain("sparse initializers");
 });
 
+it.each(["tensor", "duplicateTensor"] as const)(
+  "releases duplicate initializer rows when %s is malformed",
+  async (malformed) => {
+    const { bytes, fields } = ortFixture({
+      duplicateInitializer: true,
+      survivorInitializer: true,
+      initializerDimensionCount: 262_140,
+    });
+    // Fail after the large shape reservation. Whether the malformed duplicate
+    // comes first or second, neither duplicate may consume retained-report
+    // capacity needed by the unique survivor.
+    bytes.writeUInt32LE(0xffffffff, fields.get(`${malformed}.4`)!);
+    const result = await inspect(bytes);
+    if (!result.ok) throw result.error;
+    expect(result.value.tensors).toMatchObject([{ name: "survivor" }]);
+    expect(result.value.coverage).toMatchObject({
+      header: "partial",
+      initializers: "partial",
+    });
+    expect(result.value.limitations.join(" ")).toContain(
+      "initializer names are not unique",
+    );
+  },
+);
+
+it("releases retained-report charges for many malformed operator rows", async () => {
+  const { bytes, fields } = ortFixture({ malformedOperatorReferences: 120 });
+  bytes.writeUInt32LE(0xffffffff, fields.get("malformedNode.5")!);
+  const result = await inspect(bytes);
+  if (!result.ok) throw result.error;
+  expect(result.value.operators).toMatchObject([
+    { op_type: "ConvInteger" },
+    { op_type: "QuickGelu" },
+  ]);
+  expect(result.value.coverage.operators).toBe("partial");
+});
+
+it("bounds repeated discarded aliases with a typed CPU limit", async () => {
+  const { bytes, fields } = ortFixture({
+    malformedOperatorReferences: MODEL_PARSE_WORK + 1,
+  });
+  bytes.writeUInt32LE(0xffffffff, fields.get("malformedNode.5")!);
+  const result = await inspect(bytes);
+  if (result.ok) throw new Error("ORT parse-work limit was bypassed");
+  expect(result.error).toMatchObject({
+    _tag: "AnalysisResourceConstraintError",
+    resource: "cpu",
+    retryable: false,
+    reportedLimits: { maximum_parse_work: MODEL_PARSE_WORK },
+    cause: {
+      failure: { kind: "limit", limit: { name: "parse-work" } },
+    },
+  });
+});
+
 it.each(["pointer", "utf8", "field-width"] as const)(
   "retains readable operators when a sibling has invalid %s",
   async (corruption) => {
@@ -321,8 +416,9 @@ it("rejects an invalid root without native out-of-bounds errors", async () => {
   const result = await inspect(bytes);
   if (result.ok) throw new Error("Invalid root accepted");
   expect(result.error).toMatchObject({
-    _tag: "BinaryTargetError",
-    constraint: "file_format_rejected",
+    _tag: "AnalysisTargetFailureError",
+    operation: "inspect_model_artifact",
+    failure: { kind: "malformed" },
   });
 });
 
@@ -347,6 +443,83 @@ it("preserves unknown ORT format version strings without runtime compatibility c
     "compatibility is not established",
   );
 });
+
+it("honors cancellation at an empty graph collection boundary", async () => {
+  const { bytes } = ortFixture({ emptyGraph: true });
+  const root = await createTestTempDirectory("rea-ort-empty-cancel-");
+  const path = join(root, "model.ort");
+  await writeFile(path, bytes);
+  const handle = await open(path, "r");
+  const controller = new AbortController();
+  try {
+    const reader = new ModelHeaderReader(
+      handle,
+      bytes.length,
+      controller.signal,
+    );
+    const prefix = await reader.take(8);
+    await expect(
+      readOrtHeader(reader, prefix, () =>
+        controller.abort(new Error("stop before empty collections")),
+      ),
+    ).rejects.toMatchObject({ reason: "cancelled" });
+  } finally {
+    await handle.close();
+  }
+});
+
+it.each(["input", "initializer"] as const)(
+  "honors queued cancellation during a large %s dimension walk",
+  async (kind) => {
+    const dimensionCount = 4096;
+    const { bytes } = ortFixture(
+      kind === "input"
+        ? { inputShape: Array<bigint>(dimensionCount).fill(1n) }
+        : { initializerDimensionCount: dimensionCount },
+    );
+    const root = await createTestTempDirectory("rea-ort-dimension-cancel-");
+    const path = join(root, "model.ort");
+    await writeFile(path, bytes);
+    const handle = await open(path, "r");
+    const controller = new AbortController();
+    let progress: OrtHeaderResult | undefined;
+    const longAt = OrtFlatBuffer.prototype.longAt;
+    let reads = 0;
+    const spy = vi
+      .spyOn(OrtFlatBuffer.prototype, "longAt")
+      .mockImplementation(function (this: OrtFlatBuffer, offset) {
+        if (++reads === 16)
+          setImmediate(() => controller.abort(new Error("stop during shape")));
+        return longAt.call(this, offset);
+      });
+    try {
+      const reader = new ModelHeaderReader(
+        handle,
+        bytes.length,
+        controller.signal,
+      );
+      const prefix = await reader.take(8);
+      await expect(
+        readOrtHeader(reader, prefix, (snapshot) => {
+          progress = snapshot;
+        }),
+      ).rejects.toMatchObject({ reason: "cancelled" });
+      expect(reads).toBeLessThan(dimensionCount);
+      expect(progress).toMatchObject(
+        kind === "input"
+          ? { inputs: [], ort_coverage: { inputs: "partial" } }
+          : {
+              inputs: [{ name: "images" }],
+              tensors: [],
+              ort_coverage: { initializers: "partial" },
+            },
+      );
+    } finally {
+      spy.mockRestore();
+      await handle.close();
+    }
+  },
+);
 
 it("publishes only proven declarations before a cancelled collection walk", async () => {
   const { bytes } = ortFixture();
