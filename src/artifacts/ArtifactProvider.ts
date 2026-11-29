@@ -47,10 +47,10 @@ import { analyzeInterfaceBuilderBundle } from "./apple/InterfaceBuilderAnalysis.
 import { analyzeAppleAssetCatalogs } from "./apple/AppleAssetCatalogAnalysis.js";
 import {
   ARTIFACT_ANALYSIS_OPERATIONS,
-  artifactInventoryInputSchema,
   artifactExtractionExecutionSchema,
   type ArtifactAnalysisOperation,
 } from "../contracts/artifactToolContracts.js";
+import { artifactInventoryInputSchema } from "../contracts/artifactInventoryInputSchema.js";
 import {
   artifactTargetSelectedPath,
   type BinaryTarget,

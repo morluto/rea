@@ -160,6 +160,25 @@ const HEAVY_SHARED_MODULES = [
   ...DEFERRED_IMPORTS,
 ] as const;
 
+const ARTIFACT_REGISTRATION_IMPORTS = [
+  {
+    name: "inspect-artifact-contract",
+    path: "/dist/contracts/inspectArtifactToolContract.js",
+  },
+  {
+    name: "artifact-registrar",
+    path: "/dist/cli/artifactCommands.js",
+  },
+  {
+    name: "artifact-comparison",
+    path: "/dist/cli/artifactComparisonCommand.js",
+  },
+  {
+    name: "output-schema-groups",
+    path: "/dist/contracts/toolOutputSchemaGroups.js",
+  },
+] as const;
+
 // Report each resolved deferred package on stderr without changing resolution.
 const createResolutionHook = (
   entries: readonly { readonly name: string; readonly path: string }[],
@@ -331,6 +350,21 @@ describe("CLI startup imports", () => {
 });
 
 describe("CLI one-shot command imports", () => {
+  it("loads the inspection contract without the other artifact commands during discovery", async () => {
+    const inspection = await resolvedPackages(
+      ["scripts/rea.mjs", "inspect-artifact", "--schema"],
+      ARTIFACT_REGISTRATION_IMPORTS,
+    );
+    expect(inspection).toEqual(new Set(["inspect-artifact-contract"]));
+
+    const extraction = await resolvedPackages(
+      ["scripts/rea.mjs", "extract-artifact", "--schema"],
+      ARTIFACT_REGISTRATION_IMPORTS,
+    );
+    expect(extraction).toContain("artifact-registrar");
+    expect(extraction).toContain("output-schema-groups");
+  });
+
   it("loads only the selected diagnostic factory for a standalone command", async () => {
     const directory = await createTestTempDirectory(
       "rea-cli-diagnostics-imports-",

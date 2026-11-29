@@ -140,6 +140,15 @@ export const CLI_COMMAND_REGISTRATIONS = {
     () => import("./sqliteCommands.js"),
     "registerSqliteCommands",
   ),
+  inspectArtifact: withAnalysis(
+    () => import("./inspectArtifactCommand.js"),
+    (module, context) =>
+      module.registerInspectArtifactCommand(
+        context.cli,
+        context.logger,
+        context.analysis.runProviderAnalysis,
+      ),
+  ),
   artifact: withAnalysis(
     () => import("./artifactCommands.js"),
     (module, context) =>
@@ -334,6 +343,7 @@ const CLI_FAMILY_REGISTRATIONS: {
     "v8CodeCache",
     "mavenGradleMetadata",
     "sqlite",
+    "inspectArtifact",
     "artifact",
   ],
   managed: ["managed"],
