@@ -47,14 +47,12 @@ import {
   AnalysisCapabilityUnavailableError,
   AnalysisInputError,
   AnalysisResourceConstraintError,
-  AnalysisTimeoutError,
   cancelledBy,
   carriedReason,
   isAborted,
   OwnerCancellation,
 } from "../domain/analysisErrorCore.js";
 import type { AnalysisProfileCommitment } from "../domain/analysisProfile.js";
-import { analysisSettingLimit } from "../domain/analysisSettingDefinitions.js";
 import {
   analysisSearchPredicate,
   analysisSearchQuerySchema,
@@ -97,6 +95,7 @@ import {
   comparableKunaExternalSpecs,
   identifyKunaExternalSpecs,
   kunaExternalSpecParameter,
+  kunaSpecTreeTimeout,
   sameKunaExternalSpecs,
   type KunaExternalSpecRecord,
 } from "./KunaSpecIdentity.js";
@@ -1819,9 +1818,9 @@ export class KunaSessionClient implements AnalysisClient {
             const controller = new AbortController();
             const done = this.#readSpecIdentity(
               installation,
-              controller.signal,
+              context.signal,
               retain,
-              context.operation,
+              context,
             );
             const attempt = { done, controller };
             flight = attempt;
@@ -1936,7 +1935,7 @@ export class KunaSessionClient implements AnalysisClient {
     installation: KunaInstallation,
     signal: AbortSignal,
     retainFailedClose: KunaSpecConfirmationContext["retainFailedClose"],
-    operation: string,
+    context: KunaSpecConfirmationContext,
   ): Promise<Result<readonly KunaExternalSpecRecord[], AnalysisError>> {
     const committedRecords = committedKunaExternalSpecs(
       this.#profile?.parameters["external_specs"],
@@ -1946,6 +1945,9 @@ export class KunaSessionClient implements AnalysisClient {
         await identifyKunaExternalSpecs(
           installation.configuration.externalSpecs,
           {
+            operation: context.operation,
+            deadline: context.deadline,
+            budget: context.budget,
             platform: installation.configuration.platform,
             signal,
             ...(committedRecords === undefined
@@ -1957,8 +1959,10 @@ export class KunaSessionClient implements AnalysisClient {
       );
     } catch (cause: unknown) {
       if (cause instanceof RegularFileCleanupFailure)
-        return err(kunaFileCleanupError(cause, operation));
-      return err(classifyProviderFailure(cause, kunaSessionDialect(operation)));
+        return err(kunaFileCleanupError(cause, context.operation));
+      return err(
+        classifyProviderFailure(cause, kunaSessionDialect(context.operation)),
+      );
     }
   }
 
@@ -1988,17 +1992,8 @@ export class KunaSessionClient implements AnalysisClient {
   #specTimeout(context: {
     readonly operation: string;
     readonly deadline: KunaDeadline;
-  }): AnalysisTimeoutError {
-    const { setting, ms, source } = context.deadline;
-    const analysisSetting =
-      setting === "REA_KUNA_TIMEOUT_MS"
-        ? "kuna.function_timeout_ms"
-        : "kuna.project_timeout_ms";
-    return new AnalysisTimeoutError(context.operation, ms, {
-      limit: analysisSettingLimit(analysisSetting, ms, source),
-      userMessage: `Reading the Kuna specification tree did not finish within ${analysisSetting} (${String(ms)} ms).`,
-      remediationAction: `${analysisSetting} is ${String(ms)} ms. It can be changed at runtime with update_analysis_settings. The launch seed is ${setting}.`,
-    });
+  }) {
+    return kunaSpecTreeTimeout(context.operation, context.deadline);
   }
 
   /**

@@ -4,6 +4,9 @@ import { lstat, opendir, readlink, realpath, stat } from "node:fs/promises";
 
 import { z } from "zod";
 
+import { analysisSettingLimit } from "../domain/analysisSettingDefinitions.js";
+import { AnalysisTimeoutError } from "../domain/analysisErrorCore.js";
+import { Deadline } from "../domain/deadline.js";
 import { equalJsonValues, type JsonValue } from "../domain/jsonValue.js";
 import { digestCanonicalValue } from "../domain/canonicalDigest.js";
 import {
@@ -110,8 +113,24 @@ export interface KunaSpecCloseOwner {
   readonly cleanupResources?: readonly string[];
 }
 
-export interface KunaSpecIdentityOptions {
+/**
+ * The clock for one specification read. `ms` is the configured budget the
+ * error reports. `budget` is the shared clock, so a spawn can charge the
+ * scan and the child to one deadline. There is no unbounded read.
+ */
+export interface KunaSpecReadDeadline {
+  readonly operation: string;
+  readonly deadline: {
+    readonly setting: "REA_KUNA_TIMEOUT_MS" | "REA_KUNA_PROJECT_TIMEOUT_MS";
+    readonly ms: number;
+    readonly source: "default" | "setting" | "runtime";
+  };
+  readonly budget: Deadline;
+}
+
+export interface KunaSpecIdentityOptions extends KunaSpecReadDeadline {
   readonly platform: NodeJS.Platform;
+  /** Caller cancellation. The budget abort is separate and reports a timeout. */
   readonly signal?: AbortSignal;
   /**
    * Entry allowance for one tree. Production uses the module bound. A smaller
@@ -582,8 +601,32 @@ const identifySpecTree = async (
   };
 };
 
-/** Content identity of each selected specification tree, in variable order. */
-export const identifyKunaExternalSpecs = async (
+const specSettingId = (
+  setting: KunaSpecReadDeadline["deadline"]["setting"],
+): "kuna.function_timeout_ms" | "kuna.project_timeout_ms" =>
+  setting === "REA_KUNA_TIMEOUT_MS"
+    ? "kuna.function_timeout_ms"
+    : "kuna.project_timeout_ms";
+
+/** The specification read exceeded the deadline this scan was given. */
+export const kunaSpecTreeTimeout = (
+  operation: string,
+  deadline: KunaSpecReadDeadline["deadline"],
+): AnalysisTimeoutError => {
+  const analysisSetting = specSettingId(deadline.setting);
+  return new AnalysisTimeoutError(operation, deadline.ms, {
+    limit: analysisSettingLimit(analysisSetting, deadline.ms, deadline.source),
+    userMessage: `Reading the Kuna specification tree did not finish within ${analysisSetting} (${String(deadline.ms)} ms).`,
+    remediationAction: `${analysisSetting} is ${String(deadline.ms)} ms. It can be changed at runtime with update_analysis_settings. The launch seed is ${deadline.setting}.`,
+  });
+};
+
+const specScanCancelled = (cause: unknown): boolean =>
+  cause instanceof RegularFileCancelled ||
+  cause instanceof RegularFileOperationCancelled ||
+  regularFileCancellation(cause) !== undefined;
+
+const readKunaExternalSpecs = async (
   specs: readonly KunaSelectedSpec[],
   options: KunaSpecIdentityOptions,
 ): Promise<readonly KunaExternalSpecRecord[]> => {
@@ -603,4 +646,40 @@ export const identifyKunaExternalSpecs = async (
     );
   }
   return identified;
+};
+
+/**
+ * Content identity of each selected specification tree, in variable order.
+ * The walk stops when `budget` expires and reports that configured deadline.
+ */
+export const identifyKunaExternalSpecs = async (
+  specs: readonly KunaSelectedSpec[],
+  options: KunaSpecIdentityOptions,
+): Promise<readonly KunaExternalSpecRecord[]> => {
+  if (specs.length === 0) return [];
+  if (options.budget.remainingMs() === 0)
+    throw kunaSpecTreeTimeout(options.operation, options.deadline);
+  const controller = new AbortController();
+  const timer = setTimeout(
+    () => controller.abort(),
+    options.budget.remainingMs(),
+  );
+  timer.unref();
+  const signal =
+    options.signal === undefined
+      ? controller.signal
+      : AbortSignal.any([options.signal, controller.signal]);
+  try {
+    return await readKunaExternalSpecs(specs, { ...options, signal });
+  } catch (cause: unknown) {
+    if (options.signal?.aborted === true) throw cause;
+    if (
+      specScanCancelled(cause) &&
+      (controller.signal.aborted || options.budget.expired())
+    )
+      throw kunaSpecTreeTimeout(options.operation, options.deadline);
+    throw cause;
+  } finally {
+    clearTimeout(timer);
+  }
 };

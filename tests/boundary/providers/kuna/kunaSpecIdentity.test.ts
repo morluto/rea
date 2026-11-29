@@ -5,7 +5,9 @@ import { join } from "node:path";
 import { expect, it as test, vi } from "vitest";
 
 import { commitExecutionProfile } from "../../../../src/application/binary/BinarySessionExecution.js";
+import { DEFAULT_KUNA_FUNCTION_TIMEOUT_MS } from "../../../../src/domain/analysisResourceLimits.js";
 import { runWithAnalysisOperationSnapshot } from "../../../../src/domain/analysisOperationSnapshot.js";
+import { Deadline } from "../../../../src/domain/deadline.js";
 import { absoluteCallerPath } from "../../../../src/filesystem/callerPath.js";
 import { OwnedDirectoryHandle } from "../../../../src/filesystem/OwnedDirectoryHandle.js";
 import { OwnedFileHandle } from "../../../../src/filesystem/OwnedFileHandle.js";
@@ -20,7 +22,10 @@ import type { KunaInstallation } from "../../../../src/kuna/KunaInstallation.js"
 import { kunaProjectKey } from "../../../../src/kuna/KunaCacheManifest.js";
 import { kunaSessionDialect } from "../../../../src/kuna/KunaSessionEvidence.js";
 import { KunaProjectCache } from "../../../../src/kuna/KunaProjectCache.js";
-import { identifyKunaExternalSpecs } from "../../../../src/kuna/KunaSpecIdentity.js";
+import {
+  identifyKunaExternalSpecs,
+  type KunaSpecIdentityOptions,
+} from "../../../../src/kuna/KunaSpecIdentity.js";
 import { AnalysisCleanupLease } from "../../../../src/resources/AnalysisCleanupLease.js";
 import { classifyProviderFailure } from "../../../../src/providers/classifyProviderFailure.js";
 import type { RetainedResourceScope } from "../../../../src/ports/AnalysisProvider.js";
@@ -36,6 +41,23 @@ const it = test.skipIf(process.platform === "win32");
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u;
 
 const idleLease = () => new AnalysisCleanupLease(async () => undefined, []);
+
+/** Direct reads use the configured function timeout. Production passes its own clock. */
+const specRead = (
+  options: Omit<KunaSpecIdentityOptions, "operation" | "deadline" | "budget">,
+): KunaSpecIdentityOptions => {
+  const deadline = {
+    setting: "REA_KUNA_TIMEOUT_MS" as const,
+    ms: DEFAULT_KUNA_FUNCTION_TIMEOUT_MS,
+    source: "default" as const,
+  };
+  return {
+    operation: "kuna:spec-identity",
+    deadline,
+    budget: Deadline.after(deadline.ms),
+    ...options,
+  };
+};
 
 const recordedSha256 = (value: unknown): string => {
   if (!Array.isArray(value))
@@ -519,6 +541,59 @@ it("returns a typed timeout when the spec scan exceeds the operation deadline", 
   }
 });
 
+it("bounds an installation spec read with the function timeout", async () => {
+  const root = await createTestTempDirectory("rea-kuna-spec-install-timeout-");
+  const specs = join(root, "specs");
+  await mkdir(specs);
+  await writeFile(join(specs, "x.sla"), "version-a");
+  const kuna = await writeFakeKuna(root);
+  const original = StableFileHash.hashStableFile;
+  let markStarted: () => void = () => undefined;
+  const scanStarted = new Promise<void>((resolve) => {
+    markStarted = resolve;
+  });
+  const hash = vi
+    .spyOn(StableFileHash, "hashStableFile")
+    .mockImplementation(async (path, options) => {
+      if (!String(path).endsWith(".sla")) return original(path, options);
+      markStarted();
+      await new Promise<void>((resolve) => {
+        if (options.signal?.aborted === true) {
+          resolve();
+          return;
+        }
+        options.signal?.addEventListener("abort", () => resolve(), {
+          once: true,
+        });
+      });
+      return original(path, options);
+    });
+  const run = runWithAnalysisOperationSnapshot(
+    { revision: 1, overrides: { "kuna.function_timeout_ms": 200 } },
+    () =>
+      inspectKunaInstallationOwned({
+        REA_KUNA_COMMAND: kuna,
+        REA_KUNA_CACHE_DIR: join(root, "cache"),
+        KUNA_SPECS: specs,
+      }),
+  );
+  try {
+    await awaitAcknowledgement(scanStarted, run, "installation spec scan");
+    await expect(run).rejects.toMatchObject({
+      _tag: "AnalysisTimeoutError",
+      timeoutMs: 200,
+      limit: {
+        setting: "kuna.function_timeout_ms",
+        effective_value: 200,
+        unit: "ms",
+      },
+    });
+  } finally {
+    await Promise.allSettled([run]);
+    hash.mockRestore();
+  }
+});
+
 it("keeps a shared export's spec-close lease after the starting client closes", async () => {
   const root = await createTestTempDirectory("rea-kuna-spec-shared-");
   const specs = join(root, "specs");
@@ -595,11 +670,11 @@ it("stops a spec directory at the entry allowance", async () => {
   await writeFile(join(specs, "b.sla"), "b");
   const identified = await identifyKunaExternalSpecs(
     [{ variable: "KUNA_SPECS", path: specs }],
-    {
+    specRead({
       platform: "linux",
       maxEntries: 1,
       retainFailedClose: () => idleLease(),
-    },
+    }),
   );
   expect(identified).toMatchObject([
     {
@@ -628,14 +703,17 @@ it("retains a specification directory whose close failed", async () => {
     });
   let thrown: unknown;
   try {
-    await identifyKunaExternalSpecs([{ variable: "KUNA_SPECS", path: specs }], {
-      platform: "linux",
-      retainFailedClose: (owner, resource) => {
-        const lease = AnalysisCleanupLease.forCloseOwner(owner, resource);
-        retained.push(lease);
-        return lease;
-      },
-    });
+    await identifyKunaExternalSpecs(
+      [{ variable: "KUNA_SPECS", path: specs }],
+      specRead({
+        platform: "linux",
+        retainFailedClose: (owner, resource) => {
+          const lease = AnalysisCleanupLease.forCloseOwner(owner, resource);
+          retained.push(lease);
+          return lease;
+        },
+      }),
+    );
   } catch (cause: unknown) {
     thrown = cause;
   } finally {
@@ -670,14 +748,17 @@ it("binds a specification file close to the lease the hook returned", async () =
     });
   let thrown: unknown;
   try {
-    await identifyKunaExternalSpecs([{ variable: "KUNA_SPECS", path: specs }], {
-      platform: "linux",
-      retainFailedClose: (owner, resource) => {
-        const lease = AnalysisCleanupLease.forCloseOwner(owner, resource);
-        retained.push(lease);
-        return lease;
-      },
-    });
+    await identifyKunaExternalSpecs(
+      [{ variable: "KUNA_SPECS", path: specs }],
+      specRead({
+        platform: "linux",
+        retainFailedClose: (owner, resource) => {
+          const lease = AnalysisCleanupLease.forCloseOwner(owner, resource);
+          retained.push(lease);
+          return lease;
+        },
+      }),
+    );
   } catch (cause: unknown) {
     thrown = cause;
   } finally {
@@ -714,11 +795,14 @@ it("clears an installation file-close failure when its owner lease is released",
     });
   let thrown: unknown;
   try {
-    await identifyKunaExternalSpecs([{ variable: "KUNA_SPECS", path: specs }], {
-      platform: "linux",
-      retainFailedClose: (owner, resource) =>
-        resources.owner.retainClose?.(owner, resource) ?? idleLease(),
-    });
+    await identifyKunaExternalSpecs(
+      [{ variable: "KUNA_SPECS", path: specs }],
+      specRead({
+        platform: "linux",
+        retainFailedClose: (owner, resource) =>
+          resources.owner.retainClose?.(owner, resource) ?? idleLease(),
+      }),
+    );
   } catch (cause: unknown) {
     thrown = cause;
   } finally {
@@ -759,10 +843,10 @@ it("gives an unidentifiable specification a fresh non-reusable identity", async 
   ]);
   const relative = await identifyKunaExternalSpecs(
     [{ variable: "KUNA_SPECS", path: "relative/specs" }],
-    {
+    specRead({
       platform: "linux",
       retainFailedClose: () => idleLease(),
-    },
+    }),
   );
   expect(relative).toMatchObject([
     {
@@ -774,11 +858,11 @@ it("gives an unidentifiable specification a fresh non-reusable identity", async 
   ]);
   const reused = await identifyKunaExternalSpecs(
     [{ variable: "KUNA_SPECS", path: resolved }],
-    {
+    specRead({
       platform: "linux",
       committed: first.installation.externalSpecIdentities,
       retainFailedClose: () => idleLease(),
-    },
+    }),
   );
   expect(reused[0]).toMatchObject({
     status: "unknown",

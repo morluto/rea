@@ -7,7 +7,8 @@ import { randomUUID } from "node:crypto";
 import { realpath } from "node:fs/promises";
 import { appendCallerPath } from "../filesystem/callerPath.js";
 
-import type { Deadline } from "../domain/deadline.js";
+import { Deadline } from "../domain/deadline.js";
+import { ConfigurationError } from "../domain/configurationErrors.js";
 import { jsonValueSchema, type JsonValue } from "../domain/jsonValue.js";
 import type { AnalysisError } from "../domain/analysisErrorBase.js";
 import {
@@ -45,6 +46,7 @@ import type {
 } from "../process/ProviderProcess.js";
 import { admitKunaCommand } from "./KunaAdmission.js";
 import {
+  kunaFunctionDeadline,
   readKunaConfiguration,
   type KunaConfiguration,
   type KunaConfigurationFailure,
@@ -458,6 +460,28 @@ const recordPartialInstallationFileOperation = (
   return true;
 };
 
+/**
+ * The spec walk uses the function timeout, the same configured budget a
+ * single-function spawn spends (`REA_KUNA_TIMEOUT_MS`). When that timeout
+ * cannot be read, the version probe's deadline is the budget this
+ * installation already has. Neither clock is a new number.
+ */
+const installationSpecDeadline = (
+  configuration: KunaConfiguration,
+  probeDeadlineMs: number,
+): KunaDeadline => {
+  try {
+    return kunaFunctionDeadline(configuration);
+  } catch (cause: unknown) {
+    if (!(cause instanceof ConfigurationError)) throw cause;
+    return {
+      setting: "REA_KUNA_TIMEOUT_MS",
+      ms: probeDeadlineMs,
+      source: "default",
+    };
+  }
+};
+
 /** Resolve, version-probe and fingerprint the configured executable. */
 export const inspectKunaInstallation = async (
   environment: Readonly<NodeJS.ProcessEnv>,
@@ -723,8 +747,12 @@ export const inspectKunaInstallation = async (
     );
 
   const committed = committedKunaExternalSpecs(options.committedSpecs);
+  const specDeadline = installationSpecDeadline(configuration.value, deadline);
   const externalSpecIdentities = await options.resourceScope.run(() =>
     identifyKunaExternalSpecs(configuration.value.externalSpecs, {
+      operation: "kuna:installation",
+      deadline: specDeadline,
+      budget: Deadline.after(specDeadline.ms),
       platform: options.platform,
       ...(committed === undefined ? {} : { committed }),
       ...(options.signal === undefined ? {} : { signal: options.signal }),
