@@ -473,7 +473,11 @@ const versionedLauncherPath = (
     const next = segments[index + 1] ?? "";
     const third = segments[index + 2] ?? "";
     if (same(segment, "_npx") || same(segment, "fnm_multishells")) return true;
-    if (same(segment, "pnpm") && same(next, "dlx")) return true;
+    if (
+      (same(segment, "pnpm") || same(segment, "pnpm-cache")) &&
+      same(next, "dlx")
+    )
+      return true;
     if (same(segment, ".bun") && same(next, "install") && same(third, "cache"))
       return true;
     if (
@@ -483,7 +487,8 @@ const versionedLauncherPath = (
     )
       return true;
     if (
-      same(segment, ".volta") &&
+      (same(segment, ".volta") ||
+        (platform === "win32" && same(segment, "volta"))) &&
       same(next, "tools") &&
       same(third, "image") &&
       same(segments[index + 3] ?? "", "node")
@@ -497,7 +502,11 @@ const versionedLauncherPath = (
           : next.startsWith("node@")))
     )
       return true;
-    if (same(segment, "mise") && same(next, "installs")) return true;
+    // `latest` is mise's stable alias. A numbered install beside it is not.
+    if (same(segment, "mise") && same(next, "installs")) {
+      const version = segments[index + 3] ?? "";
+      if (!same(version, "latest")) return true;
+    }
   }
   return false;
 };

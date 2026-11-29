@@ -22,10 +22,13 @@ outside a versioned or cache directory, including when that alias is a symlink
 to a file inside one. Setup does not save a runtime or script path under an
 fnm session directory, `XDG_RUNTIME_DIR`, nvm (`nvm/versions/node`,
 `.nvm/versions/node`, or an nvm-windows `nvm\v<version>` directory), Volta's
-`tools/image/node` directory, a Homebrew `Cellar/node` keg, `mise/installs`,
-`_npx`, pnpm `dlx`, or the bun install cache. When every candidate is inside
-one of those directories, setup writes no registration command. Install Node
-outside them, or put that Node's stable alias on `PATH`, then rerun setup.
+`tools/image/node` directory (including `%LOCALAPPDATA%\Volta`), a Homebrew
+`Cellar/node` keg, a numbered `mise/installs` directory, `_npx`, pnpm `dlx`
+(including `%LOCALAPPDATA%\pnpm-cache\dlx`), or the bun install cache. Setup
+keeps mise's `installs/<tool>/latest` alias, whose spelling follows the current
+install. When every candidate is inside a rejected directory, setup writes no
+registration command. Install Node and REA outside those directories, or put
+stable aliases for both on `PATH`, then rerun setup.
 Setup refreshes a registration of another installed `rea-agents` package; when
 that installation is gone, restore it before repairing the registration,
 because an unidentified registration remains untouched. See
