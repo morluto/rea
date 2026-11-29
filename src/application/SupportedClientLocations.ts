@@ -1,3 +1,4 @@
+import { HOST_PLATFORM } from "../platform/HostPlatform.js";
 import { isEnoentError } from "./ClientConfigPath.js";
 import type {
   ClientRegistrationConnectionProfile,
@@ -604,7 +605,7 @@ export const kiroLocation = ({
     );
   };
   if (isRootOrAncestor(selected, home)) return ok(at(fallback));
-  if (platform === process.platform) {
+  if (platform === HOST_PLATFORM.platform) {
     let inspecting = selected;
     try {
       const physicalDirectory = realpathSync.native(selected);
