@@ -1,4 +1,4 @@
-import { mkdir, symlink, writeFile } from "node:fs/promises";
+import { mkdir, symlink, truncate, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
@@ -60,11 +60,19 @@ const fakeHost = ({
         return Promise.resolve({ stdout: `${CLT}\n` });
       if (arguments_[2] === "CFBundleIdentifier")
         return Promise.resolve({ stdout: `${BUNDLE}\n` });
+      if (arguments_[2] === "CFBundleExecutable")
+        return Promise.resolve({ stdout: "Hopper Disassembler\n" });
       return typeof pythonPath === "string"
         ? Promise.resolve({ stdout: `${pythonPath}\n` })
         : Promise.reject(pythonPath);
     },
     resolvePath,
+    hostCpus: () =>
+      Promise.resolve({
+        label: "fixture",
+        loadable: [ARM64],
+        undetermined: [],
+      }),
     image: (path) => Promise.resolve(images[path] ?? { state: "missing" }),
     listDirectory: (path) =>
       Promise.resolve(listings[path] ?? { state: "missing" }),
@@ -386,13 +394,21 @@ const systemHost = (
     },
   });
 
+/** Classify `path` for the host a Hopper executable (if any) establishes. */
+const imageOn = async (
+  host: MacHopperPythonHost,
+  path: string,
+  hopperExecutable?: string,
+) => host.image(path, await host.hostCpus(hopperExecutable));
+
 describe("macOS Hopper Python host", () => {
   it.each<readonly [string, NodeJS.Architecture, Buffer, string]>([
     ["an arm64 library", "arm64", thin(ARM64, 6), "compatible"],
     ["a universal library", "arm64", fat(X86_64, ARM64), "compatible"],
     ["a Python executable", "arm64", thin(ARM64, 2), "compatible"],
-    ["another architecture", "arm64", thin(X86_64, 6), "incompatible"],
-    ["a fat file without this host", "arm64", fat(X86_64), "incompatible"],
+    // Without Hopper's executable, Rosetta cannot be ruled out.
+    ["another architecture", "arm64", thin(X86_64, 6), "unknown"],
+    ["a fat file without this host", "arm64", fat(X86_64), "unknown"],
     ["text", "arm64", Buffer.from("not a library\n"), "incompatible"],
     ["an empty file", "arm64", Buffer.alloc(0), "incompatible"],
     // Complete structure, not a CPU type alone, establishes an image.
@@ -418,13 +434,14 @@ describe("macOS Hopper Python host", () => {
     const path = join(await createTestTempDirectory("rea-hopper-py-"), "image");
     await writeFile(path, bytes);
 
-    expect((await systemHost(architecture).image(path)).state).toBe(state);
+    expect((await imageOn(systemHost(architecture), path)).state).toBe(state);
   });
 
   it.each<readonly [Parameters<typeof hardware>[0], string, Buffer, string]>([
-    // x64 REA under Rosetta may sit beside a native or translated Hopper.
+    // x64 REA under Rosetta; Hopper's own executable is not given.
     ["apple-silicon", "an arm64 library", thin(ARM64, 6), "compatible"],
-    ["apple-silicon", "an x86_64 library", thin(X86_64, 6), "compatible"],
+    // Hopper's "Open using Rosetta" choice is not observed.
+    ["apple-silicon", "an x86_64 library", thin(X86_64, 6), "unknown"],
     // An Intel Hopper cannot load arm64 code.
     ["intel", "an arm64 library", thin(ARM64, 6), "incompatible"],
     ["intel", "an x86_64 library", thin(X86_64, 6), "compatible"],
@@ -441,25 +458,92 @@ describe("macOS Hopper Python host", () => {
       await writeFile(path, bytes);
 
       expect(
-        (await systemHost("x64", {}, hardware(answer)).image(path)).state,
+        (await imageOn(systemHost("x64", {}, hardware(answer)), path)).state,
       ).toBe(state);
     },
   );
+
+  it.each<readonly [string, Buffer, string, Buffer, string]>([
+    // LaunchServices runs an x86_64-only Hopper under Rosetta.
+    [
+      "an x86_64-only Hopper",
+      thin(X86_64, 2),
+      "an x86_64 library",
+      thin(X86_64, 6),
+      "compatible",
+    ],
+    [
+      "an x86_64-only Hopper",
+      thin(X86_64, 2),
+      "an arm64 library",
+      thin(ARM64, 6),
+      "incompatible",
+    ],
+    // A universal Hopper runs natively unless set to open using Rosetta.
+    [
+      "a universal Hopper",
+      fat(X86_64, ARM64),
+      "an arm64 library",
+      thin(ARM64, 6),
+      "compatible",
+    ],
+    [
+      "a universal Hopper",
+      fat(X86_64, ARM64),
+      "an x86_64 library",
+      thin(X86_64, 6),
+      "unknown",
+    ],
+    [
+      "an unreadable Hopper",
+      Buffer.from("not a Mach-O\n"),
+      "an x86_64 library",
+      thin(X86_64, 6),
+      "unknown",
+    ],
+  ])(
+    "on Apple silicon with %s classifies %s",
+    async (_hopperCase, hopper, _case, bytes, state) => {
+      const root = await createTestTempDirectory("rea-hopper-py-");
+      await writeFile(join(root, "Hopper"), hopper);
+      await writeFile(join(root, "image"), bytes);
+
+      expect(
+        (await imageOn(systemHost(), join(root, "image"), join(root, "Hopper")))
+          .state,
+      ).toBe(state);
+    },
+  );
+
+  it("keeps an image unknown when its command table exceeds the shared bound", async () => {
+    const path = join(await createTestTempDirectory("rea-hopper-py-"), "image");
+    const header = thin(ARM64, 6);
+    // 17 MiB of declared commands, inside the file but above the 16 MiB bound.
+    header.writeUInt32LE(1, 16);
+    header.writeUInt32LE(17 * 1024 * 1024, 20);
+    await writeFile(path, header);
+    await truncate(path, 32 + 17 * 1024 * 1024);
+
+    expect(await imageOn(systemHost(), path)).toMatchObject({
+      state: "unknown",
+      reason: expect.stringContaining("limit"),
+    });
+  });
 
   it("distinguishes directories and absent paths", async () => {
     const root = await createTestTempDirectory("rea-hopper-py-");
     const host = systemHost();
 
-    expect(await host.image(root)).toEqual({
+    expect(await imageOn(host, root)).toEqual({
       state: "incompatible",
       reason: "not a regular file",
     });
     await writeFile(join(root, "text"), "not a library\n");
-    expect(await host.image(join(root, "text"))).toEqual({
+    expect(await imageOn(host, join(root, "text"))).toEqual({
       state: "incompatible",
       reason: "not a Mach-O image",
     });
-    expect(await host.image(join(root, "absent"))).toEqual({
+    expect(await imageOn(host, join(root, "absent"))).toEqual({
       state: "missing",
     });
     expect(await host.listDirectory(join(root, "absent"))).toEqual({
@@ -480,7 +564,7 @@ describe("macOS Hopper Python host", () => {
       await symlink(join(directory, "hopper"), join(root, "alias"));
       const host = systemHost();
 
-      expect(await host.image(join(root, "alias"))).toEqual({
+      expect(await imageOn(host, join(root, "alias"))).toEqual({
         state: "compatible",
       });
       const direct = await host.resolvePath(join(directory, "hopper"));
@@ -501,7 +585,7 @@ describe("macOS Hopper Python host", () => {
       );
       await writeFile(path, thin(ARM64, 6), { mode: 0o000 });
 
-      expect(await systemHost().image(path)).toMatchObject({
+      expect(await imageOn(systemHost(), path)).toMatchObject({
         state: "unknown",
       });
     },
@@ -523,7 +607,7 @@ describe("macOS Hopper Python host", () => {
       signal: controller.signal,
     });
 
-    const failure: unknown = await host.image(path).catch((cause) => cause);
+    const failure: unknown = await imageOn(host, path).catch((cause) => cause);
     expect(failure).toBeInstanceOf(AnalysisCancelledError);
     expect(failure).toMatchObject({ operation: "doctor", cause: "stop" });
   });
@@ -540,7 +624,8 @@ describe("macOS Hopper Python host", () => {
     });
     const order: string[] = [];
 
-    const read = host.image(path).then((image) => {
+    const cpus = await host.hostCpus(undefined);
+    const read = host.image(path, cpus).then((image) => {
       order.push("read");
       return image;
     });

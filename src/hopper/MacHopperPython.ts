@@ -2,10 +2,15 @@ import { readdir, realpath, type FileHandle } from "node:fs/promises";
 import { posix } from "node:path";
 import { readFatContainerHeader } from "../domain/apple/machoContainer.js";
 import {
-  readMachoLoadCommandTableHeader,
+  readBoundedMachoLoadCommandTableHeader,
   validateMachoLoadCommandFraming,
+  type MachoBoundedCommandTableFailure,
 } from "../domain/apple/machoLoadCommands.js";
-import { cancelledBy, carriedReason } from "../domain/analysisErrorCore.js";
+import {
+  AnalysisCancelledError,
+  cancelledBy,
+  carriedReason,
+} from "../domain/analysisErrorCore.js";
 import { err, ok, type Result } from "../domain/result.js";
 import {
   RegularFileCleanupFailure,
@@ -87,7 +92,11 @@ export interface MacHopperPythonHost {
   ) => Promise<{ readonly stdout: string }>;
   /** The filesystem identity of a selected launcher. */
   readonly resolvePath: (path: string) => Promise<ResolvedPath>;
-  readonly image: (path: string) => Promise<MacHopperImage>;
+  /** The slices Hopper loads, from the hardware and Hopper's executable. */
+  readonly hostCpus: (
+    hopperExecutable: string | undefined,
+  ) => Promise<HostCpus>;
+  readonly image: (path: string, host: HostCpus) => Promise<MacHopperImage>;
   readonly listDirectory: (path: string) => Promise<DirectoryListing>;
 }
 
@@ -134,12 +143,15 @@ const commandEnvironment = (
 };
 
 /** The slices a Hopper on this host loads, as far as the probe established. */
-interface HostCpus {
+export interface HostCpus {
   readonly label: string;
   readonly loadable: readonly number[];
-  /** Slices that may or may not load, because the hardware is unknown. */
+  /** Slices that may or may not load; {@link undeterminedReason} says why. */
   readonly undetermined: readonly number[];
+  readonly undeterminedReason?: string;
 }
+
+type Hardware = "apple_silicon" | "intel" | "unknown";
 
 const INTEL: HostCpus = {
   label: "Intel x86_64",
@@ -148,85 +160,135 @@ const INTEL: HostCpus = {
 };
 
 /**
- * An arm64 REA establishes an arm64 host. An x64 REA runs either on an Intel
- * Mac or under Rosetta beside a native or translated Hopper, and only the
- * hardware tells them apart: Apple silicon reports `hw.optional.arm64` as 1,
- * also to a translated process.
+ * An arm64 REA establishes Apple silicon. An x64 REA runs on an Intel Mac or
+ * under Rosetta, and only the hardware tells them apart: Apple silicon
+ * reports `hw.optional.arm64` as 1, also to a translated process.
  */
-const readHostCpus = async (
+const readHardware = async (
   architecture: NodeJS.Architecture,
   run: MacHopperPythonHost["run"],
-): Promise<HostCpus> => {
-  if (architecture === "arm64")
-    return { label: "arm64", loadable: [ARM64], undetermined: [] };
+): Promise<Hardware> => {
+  if (architecture === "arm64") return "apple_silicon";
   try {
     const value = (
       await run("/usr/sbin/sysctl", ["-n", "hw.optional.arm64"])
     ).stdout.trim();
-    if (value === "1")
-      return {
-        label: "Apple silicon under Rosetta",
-        loadable: [ARM64, X86_64],
-        undetermined: [],
-      };
-    if (value === "0") return INTEL;
+    if (value === "1") return "apple_silicon";
+    if (value === "0") return "intel";
   } catch (cause: unknown) {
     const failure = execFileOutputFailure(cause);
     if (failure === undefined) throw cause;
     // Intel Macs do not define the key.
-    if (/unknown oid/u.test(failure.stderr)) return INTEL;
+    if (/unknown oid/u.test(failure.stderr)) return "intel";
   }
+  return "unknown";
+};
+
+/**
+ * Doctor starts Hopper through LaunchServices (`open -a`), which runs the
+ * application's own executable natively unless it has no arm64 slice or the
+ * user chose "Open using Rosetta". That choice is not observed, so on Apple
+ * silicon an x86_64-only candidate stays undetermined.
+ */
+const hostCpusFor = (
+  hardware: Hardware,
+  architecture: NodeJS.Architecture,
+  hopper: readonly number[] | undefined,
+): HostCpus => {
+  if (hardware === "intel") return INTEL;
+  if (hardware === "unknown")
+    return {
+      label: `${architecture}, hardware not established`,
+      loadable: [X86_64],
+      undetermined: [ARM64],
+      undeterminedReason:
+        "whether this Mac is Apple silicon is not established, so an arm64-only image may not load",
+    };
+  if (
+    hopper !== undefined &&
+    hopper.includes(X86_64) &&
+    !hopper.includes(ARM64)
+  )
+    return {
+      label: "Apple silicon, x86_64-only Hopper under Rosetta",
+      loadable: [X86_64],
+      undetermined: [],
+    };
   return {
-    label: `${architecture}, hardware not established`,
-    loadable: [X86_64],
-    undetermined: [ARM64],
+    label:
+      hopper === undefined || hopper.length === 0
+        ? "Apple silicon, Hopper's architectures not read"
+        : "Apple silicon, native Hopper",
+    loadable: [ARM64],
+    undetermined: [X86_64],
+    undeterminedReason:
+      "Hopper loads an x86_64-only image only when it opens using Rosetta, which doctor does not observe",
   };
 };
 
-/** A thin image's CPU type once its header, command table and framing hold. */
+const BOTH_CPUS = [ARM64, X86_64] as const;
+
+/** Positional reads that observe cancellation between chunks. */
+type ImageReader = (
+  handle: FileHandle,
+  position: number,
+  length: number,
+) => Promise<Buffer>;
+
+type ThinImageFailure = MachoBoundedCommandTableFailure;
+
+/**
+ * A thin image's CPU type once its header, command table and framing hold.
+ * The shared bounded admission caps the command table the framing walks.
+ */
 const readThinImage = async (
+  read: ImageReader,
   handle: FileHandle,
   offset: number,
   size: number,
   prefix?: Uint8Array,
-): Promise<Result<number | null, string>> => {
+): Promise<Result<number | null, ThinImageFailure>> => {
   const bytes =
-    prefix ??
-    (await readFileHandleRange(
-      handle,
-      offset,
-      Math.min(SLICE_PREFIX_BYTES, size),
-    ));
-  const table = readMachoLoadCommandTableHeader(bytes, size);
+    prefix ?? (await read(handle, offset, Math.min(SLICE_PREFIX_BYTES, size)));
+  const table = readBoundedMachoLoadCommandTableHeader(bytes, size);
   if (!table.ok) return table;
   if (table.value === null) return ok(null);
   const framed = await validateMachoLoadCommandFraming(table.value, {
     prefix: bytes,
     fileSize: size,
-    readWindow: (at, length) =>
-      readFileHandleRange(handle, offset + at, length),
+    readWindow: (at, length) => read(handle, offset + at, length),
   });
-  return framed.ok ? ok(table.value.identity.cpuType) : framed;
+  return framed.ok
+    ? ok(table.value.identity.cpuType)
+    : err({ kind: "malformed", message: framed.error });
 };
 
 type SliceFact =
   | { readonly state: "complete"; readonly cpuType: number }
-  | { readonly state: "unusable"; readonly reason: string };
+  | {
+      readonly state: "unusable";
+      readonly reason: string;
+      /** A work limit stopped the check, so validity is not established. */
+      readonly limited: boolean;
+    };
 
-/** Each declared slice this host could load, checked as a complete image. */
+type ImageStructure =
+  | { readonly kind: "slices"; readonly slices: readonly SliceFact[] }
+  | { readonly kind: "settled"; readonly image: MacHopperImage };
+
+const thinFailure = (failure: ThinImageFailure): MacHopperImage =>
+  failure.kind === "limit"
+    ? { state: "unknown", reason: failure.message }
+    : { state: "incompatible", reason: failure.message };
+
+/** Each declared slice of a relevant CPU type, checked as a complete image. */
 const readSlices = async (
+  read: ImageReader,
   handle: FileHandle,
   fileSize: number,
-  host: HostCpus,
-): Promise<
-  | { readonly kind: "slices"; readonly slices: readonly SliceFact[] }
-  | { readonly kind: "settled"; readonly image: MacHopperImage }
-> => {
-  const prefix = await readFileHandleRange(
-    handle,
-    0,
-    Math.min(HEADER_BYTES, fileSize),
-  );
+  relevant: readonly number[],
+): Promise<ImageStructure> => {
+  const prefix = await read(handle, 0, Math.min(HEADER_BYTES, fileSize));
   const fat = readFatContainerHeader(prefix, fileSize);
   if (fat.state === "malformed" || fat.state === "truncated")
     return {
@@ -239,12 +301,8 @@ const readSlices = async (
       image: { state: "unknown", reason: "the FAT table was not fully read" },
     };
   if (fat.state === "not-fat") {
-    const thin = await readThinImage(handle, 0, fileSize, prefix);
-    if (!thin.ok)
-      return {
-        kind: "settled",
-        image: { state: "incompatible", reason: thin.error },
-      };
+    const thin = await readThinImage(read, handle, 0, fileSize, prefix);
+    if (!thin.ok) return { kind: "settled", image: thinFailure(thin.error) };
     return thin.value === null
       ? {
           kind: "settled",
@@ -255,23 +313,27 @@ const readSlices = async (
           slices: [{ state: "complete", cpuType: thin.value }],
         };
   }
-  const relevant = [...host.loadable, ...host.undetermined];
   const slices: SliceFact[] = [];
   for (const [index, slice] of fat.slices.entries()) {
     if (!relevant.includes(slice.cpuType)) continue;
     const issue = fat.rangeIssues[index] ?? null;
     if (issue !== null) {
-      slices.push({ state: "unusable", reason: issue.detail });
+      slices.push({ state: "unusable", reason: issue.detail, limited: false });
       continue;
     }
-    const thin = await readThinImage(handle, slice.offset, slice.size);
+    const thin = await readThinImage(read, handle, slice.offset, slice.size);
     slices.push(
       !thin.ok
-        ? { state: "unusable", reason: `slice ${index}: ${thin.error}` }
+        ? {
+            state: "unusable",
+            reason: `slice ${index}: ${thin.error.message}`,
+            limited: thin.error.kind === "limit",
+          }
         : thin.value !== slice.cpuType
           ? {
               state: "unusable",
               reason: `slice ${index} does not hold the image its FAT entry declares`,
+              limited: false,
             }
           : { state: "complete", cpuType: thin.value },
     );
@@ -279,24 +341,30 @@ const readSlices = async (
   return { kind: "slices", slices };
 };
 
-const classifyImage = async (
-  handle: FileHandle,
-  fileSize: number,
-  host: HostCpus,
-): Promise<MacHopperImage> => {
-  const read = await readSlices(handle, fileSize, host);
-  if (read.kind === "settled") return read.image;
-  const { slices } = read;
-  const complete = slices.flatMap((slice) =>
+const completeCpuTypes = (slices: readonly SliceFact[]): readonly number[] =>
+  slices.flatMap((slice) =>
     slice.state === "complete" ? [slice.cpuType] : [],
   );
+
+const classifyImage = (
+  structure: ImageStructure,
+  host: HostCpus,
+): MacHopperImage => {
+  if (structure.kind === "settled") return structure.image;
+  const { slices } = structure;
+  const complete = completeCpuTypes(slices);
   if (complete.some((cpuType) => host.loadable.includes(cpuType)))
     return { state: "compatible" };
   if (complete.some((cpuType) => host.undetermined.includes(cpuType)))
     return {
       state: "unknown",
-      reason: `only an arm64 slice, and whether this host (${host.label}) loads it is unknown`,
+      reason: `no slice this host (${host.label}) certainly loads: ${host.undeterminedReason ?? "its loadability is not established"}`,
     };
+  const limited = slices.find(
+    (slice) => slice.state === "unusable" && slice.limited,
+  );
+  if (limited?.state === "unusable")
+    return { state: "unknown", reason: limited.reason };
   const unusable = slices.find((slice) => slice.state === "unusable");
   return {
     state: "incompatible",
@@ -318,7 +386,57 @@ export const createMacHopperPythonHost = (options: {
   const env = commandEnvironment(options.environment);
   const run: MacHopperPythonHost["run"] = (command, arguments_) =>
     options.run(command, arguments_, { env });
-  let hostCpus: Promise<HostCpus> | undefined;
+  const { signal } = options;
+  const read: ImageReader = (handle, position, length) =>
+    readFileHandleRange(handle, position, length, () => {
+      if (signal?.aborted === true) throw cancelledBy("doctor", signal);
+    });
+  let hardware: Promise<Hardware> | undefined;
+
+  // Files are read concurrently. Admitting each read to the probe scope makes
+  // its close wait for every peer, so a close that fails after another read
+  // rejected is retried and reported by that close.
+  const readStructure = (
+    path: string,
+    relevant: readonly number[],
+  ): Promise<ImageStructure> =>
+    options.resourceScope.run(async () => {
+      try {
+        return await withOwnedRegularFile(
+          path,
+          {
+            ...(signal === undefined ? {} : { signal }),
+            retainFailedClose: (owner) =>
+              options.resourceScope.retain(owner, path),
+          },
+          ({ handle, initial }) =>
+            readSlices(read, handle, initial.size, relevant),
+        );
+      } catch (cause: unknown) {
+        // Doctor recognizes only its own cancellation, so a file read's
+        // cancellation keeps the caller's reason across this boundary.
+        const cancellation = regularFileCancellation(cause);
+        if (cancellation !== undefined)
+          throw cancelledBy("doctor", carriedReason(cancellation.reason), {
+            ...(cause instanceof RegularFileCleanupFailure
+              ? {
+                  cleanup: {
+                    reason: errorMessage(cause.cleanupCause),
+                    resources: [path],
+                  },
+                }
+              : {}),
+            diagnostics: { hopper_python: { image: path } },
+          });
+        throw cause;
+      }
+    });
+
+  /** Only cancellation and retained cleanup failures stop the probe. */
+  const settles = (cause: unknown): boolean =>
+    cause instanceof AnalysisCancelledError ||
+    cause instanceof RegularFileCleanupFailure;
+
   return {
     run,
     resolvePath: async (path) => {
@@ -328,51 +446,40 @@ export const createMacHopperPythonHost = (options: {
         return { state: "unknown", reason: errorMessage(cause) };
       }
     },
-    // Candidates are read concurrently. Admitting each read to the probe scope
-    // makes its close wait for every peer, so a close that fails after another
-    // read rejected is retried and reported by that close.
-    image: (path) =>
-      options.resourceScope.run(async () => {
-        // Outside the read's catch, so a cancelled command is not an image.
-        const host = await (hostCpus ??= readHostCpus(
-          options.architecture,
-          run,
-        ));
-        try {
-          return await withOwnedRegularFile(
-            path,
-            {
-              ...(options.signal === undefined
-                ? {}
-                : { signal: options.signal }),
-              retainFailedClose: (owner) =>
-                options.resourceScope.retain(owner, path),
-            },
-            ({ handle, initial }) => classifyImage(handle, initial.size, host),
-          );
-        } catch (cause: unknown) {
-          // Doctor recognizes only its own cancellation, so a file read's
-          // cancellation keeps the caller's reason across this boundary.
-          const cancellation = regularFileCancellation(cause);
-          if (cancellation !== undefined)
-            throw cancelledBy("doctor", carriedReason(cancellation.reason), {
-              ...(cause instanceof RegularFileCleanupFailure
-                ? {
-                    cleanup: {
-                      reason: errorMessage(cause.cleanupCause),
-                      resources: [path],
-                    },
-                  }
-                : {}),
-              diagnostics: { hopper_python: { image: path } },
-            });
-          if (cause instanceof RegularFileCleanupFailure) throw cause;
-          if (isAbsent(cause)) return { state: "missing" };
-          return cause instanceof NonRegularFileReadError
-            ? { state: "incompatible", reason: "not a regular file" }
-            : { state: "unknown", reason: errorMessage(cause) };
-        }
-      }),
+    hostCpus: async (hopperExecutable) => {
+      const observed = await (hardware ??= readHardware(
+        options.architecture,
+        run,
+      ));
+      if (observed !== "apple_silicon" || hopperExecutable === undefined)
+        return hostCpusFor(observed, options.architecture, undefined);
+      let hopper: readonly number[] | undefined;
+      try {
+        const structure = await readStructure(hopperExecutable, BOTH_CPUS);
+        hopper =
+          structure.kind === "slices"
+            ? completeCpuTypes(structure.slices)
+            : undefined;
+      } catch (cause: unknown) {
+        if (settles(cause)) throw cause;
+        hopper = undefined;
+      }
+      return hostCpusFor(observed, options.architecture, hopper);
+    },
+    image: async (path, host) => {
+      try {
+        return classifyImage(
+          await readStructure(path, [...host.loadable, ...host.undetermined]),
+          host,
+        );
+      } catch (cause: unknown) {
+        if (settles(cause)) throw cause;
+        if (isAbsent(cause)) return { state: "missing" };
+        return cause instanceof NonRegularFileReadError
+          ? { state: "incompatible", reason: "not a regular file" }
+          : { state: "unknown", reason: errorMessage(cause) };
+      }
+    },
     listDirectory: async (path) => {
       try {
         return { state: "listed", entries: await readdir(path) };
@@ -410,7 +517,12 @@ const appBundleOf = (launcherPath: string): string | undefined => {
 };
 
 type BundleIdentity =
-  | { readonly state: "known"; readonly identifier: string }
+  | {
+      readonly state: "known";
+      readonly identifier: string;
+      /** The executable LaunchServices starts, when its Info.plist names one. */
+      readonly executable: string | undefined;
+    }
   | { readonly state: "unknown"; readonly reason: string };
 
 /** Runtime launches the file behind an alias, so identify that file's bundle. */
@@ -431,10 +543,18 @@ const readBundleIdentity = async (
       reason:
         "The Hopper launcher is not inside an application bundle, so its preferences domain is unknown.",
     };
-  const identifier = await commandOutput(host, "/usr/bin/defaults", [
-    "read",
-    posix.join(bundle, "Contents/Info"),
-    "CFBundleIdentifier",
+  const info = posix.join(bundle, "Contents/Info");
+  const [identifier, executable] = await Promise.all([
+    commandOutput(host, "/usr/bin/defaults", [
+      "read",
+      info,
+      "CFBundleIdentifier",
+    ]),
+    commandOutput(host, "/usr/bin/defaults", [
+      "read",
+      info,
+      "CFBundleExecutable",
+    ]),
   ]);
   return identifier === undefined
     ? {
@@ -442,12 +562,20 @@ const readBundleIdentity = async (
         reason:
           "The Hopper bundle identifier could not be read from its Info.plist.",
       }
-    : { state: "known", identifier };
+    : {
+        state: "known",
+        identifier,
+        executable:
+          executable === undefined || executable.includes("/")
+            ? undefined
+            : posix.join(bundle, "Contents/MacOS", executable),
+      };
 };
 
 const readPythonPath = async (
   host: MacHopperPythonHost,
   bundle: BundleIdentity,
+  cpus: HostCpus,
 ): Promise<PythonPath> => {
   if (bundle.state === "unknown") return bundle;
   try {
@@ -462,7 +590,7 @@ const readPythonPath = async (
     const path = stdout.endsWith("\n") ? stdout.slice(0, -1) : stdout;
     return path === ""
       ? { state: "unset" }
-      : { state: "set", path, image: await host.image(path) };
+      : { state: "set", path, image: await host.image(path, cpus) };
   } catch (cause: unknown) {
     const failure = execFileOutputFailure(cause);
     if (failure === undefined) throw cause;
@@ -479,6 +607,7 @@ const readPythonPath = async (
 const readFrameworkRoot = async (
   host: MacHopperPythonHost,
   { root, library }: { readonly root: string; readonly library: string },
+  cpus: HostCpus,
 ): Promise<FrameworkFacts> => {
   const versions = posix.join(root, "Versions");
   const listing = await host.listDirectory(versions);
@@ -497,7 +626,7 @@ const readFrameworkRoot = async (
       .sort()
       .map(async (version) => {
         const path = posix.join(versions, version, library);
-        return { path, image: await host.image(path) };
+        return { path, image: await host.image(path, cpus) };
       }),
   );
   return {
@@ -535,11 +664,14 @@ export const inspectMacHopperPython = async (
     commandOutput(host, "/usr/bin/xcode-select", ["-p"]),
   ]);
   const roots = frameworkRoots(developerDirectory);
+  const cpus = await host.hostCpus(
+    bundle.state === "known" ? bundle.executable : undefined,
+  );
   const [pythonPath, rootFacts] = await Promise.all([
-    readPythonPath(host, bundle),
-    Promise.all(roots.map((root) => readFrameworkRoot(host, root))),
+    readPythonPath(host, bundle, cpus),
+    Promise.all(roots.map((root) => readFrameworkRoot(host, root, cpus))),
   ]);
-  return projectCheck(bundle, pythonPath, {
+  return projectCheck(bundle, pythonPath, cpus, {
     searchedRoots: roots.map(({ root }) => root),
     frameworks: rootFacts.flatMap(({ frameworks }) => frameworks),
     rejected: rootFacts.flatMap(({ rejected }) => rejected),
@@ -551,6 +683,7 @@ export const inspectMacHopperPython = async (
 const projectCheck = (
   bundle: BundleIdentity,
   pythonPath: PythonPath,
+  cpus: HostCpus,
   facts: FrameworkFacts & { readonly searchedRoots: readonly string[] },
 ): DoctorCheck => {
   const domain =
@@ -565,6 +698,7 @@ const projectCheck = (
       scope: "hopper_python_default_and_framework_roots",
       hopper_interpreter: "unknown",
       bundle_identifier: bundle.state === "known" ? bundle.identifier : null,
+      host: cpus.label,
       python_path: pythonPathDetails(pythonPath),
       searched_roots: [...facts.searchedRoots],
       frameworks: [...facts.frameworks],
@@ -613,7 +747,7 @@ const projectCheck = (
           ok: false,
           classification: "unknown",
           detail: `PythonPath ${path} could not be checked: ${image.reason}`,
-          remediation: `Check that this account can read ${path}, then rerun rea doctor --provider hopper.`,
+          remediation: `Resolve the reported reason, for example by checking that this account can read ${path} or by pointing PythonPath at an image with a slice for this host, then rerun rea doctor --provider hopper.`,
         });
     }
   }

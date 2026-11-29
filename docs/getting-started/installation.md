@@ -1081,9 +1081,14 @@ is Unavailable`, and REA reports a startup timeout. `rea doctor` reports a
   registration leaves `HOME` or `DEVELOPER_DIR` unresolved, or no compatible
   framework exists under `/Library/Frameworks/Python.framework`,
   `/usr/local/Frameworks/Python.framework` or the active developer directory's
-  `Library/Frameworks/Python3.framework`. An x64 REA reads
+  `Library/Frameworks/Python3.framework`. Doctor starts Hopper through
+  LaunchServices, so the slice it needs follows Hopper's own executable: an
+  x86_64-only Hopper needs x86_64, and a universal Hopper on Apple silicon runs
+  natively unless it is set to open using Rosetta. That choice is not observed,
+  so there an x86_64-only image is `unknown`. An x64 REA reads
   `hw.optional.arm64` to tell an Intel Mac from Rosetta; when it cannot, an
-  image with only an arm64 slice is `unknown`;
+  image with only an arm64 slice is `unknown`. An image whose load commands
+  exceed the shared 16 MiB Mach-O bound is also `unknown`;
 - `unknown`, not failing: `PythonPath` names a compatible image, or it is unset
   and compatible candidates exist. Mach-O structure does not establish that
   Hopper loads Python: it refused a compatible library that is not Python.
