@@ -62,10 +62,12 @@ const readUpperLayers = async (
     }
     if (read.value !== undefined) add(path, read.value);
   }
-  // Windows alone lets any local account create these files by default.
+  // Windows alone lets any local account create these files by default. Any
+  // of them may be what a message relies on, so the caution names them all.
+  const system = documents.map(({ readOnlyPath }) => readOnlyPath);
   const caution =
-    context.platform === "win32" && last !== undefined
-      ? `On Windows any local account can create files under %ProgramData% by default, so confirm an administrator owns ${last} before trusting it.`
+    context.platform === "win32" && system.length > 0
+      ? `On Windows any local account can create files under %ProgramData% by default, so confirm an administrator owns ${system.join(" and ")} before trusting these settings.`
       : undefined;
   const managed = await readOpenCodeManagedPreferences(context);
   if (!managed.ok) return managed;

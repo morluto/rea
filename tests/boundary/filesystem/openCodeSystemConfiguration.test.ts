@@ -618,3 +618,18 @@ it.each([
     });
   },
 );
+
+it("asks a Windows user to check every system file that applies", async () => {
+  const { home, directory, systemPaths } = await layers({
+    "opencode.json": JSON.stringify({
+      policies: [{ action: "mcp.use", resource: "rea", effect: "deny" }],
+    }),
+    "opencode.jsonc": "{}",
+  });
+  const row = (
+    await resolveSupportedClients(home, "win32", {}, systemPaths)
+  ).find(({ name }) => name === "opencode");
+  expect(row?.inlineConfiguration?.caution).toContain(
+    `${join(directory, "opencode.json")} and ${join(directory, "opencode.jsonc")}`,
+  );
+});
