@@ -300,7 +300,13 @@ it("explains how to recover an oversized route row without changing the parent",
   });
   expect(projected.remediation.action).toContain("select fewer fields");
   expect(projected.remediation.action).toContain("no runtime override");
-  expect(projected.remediation.action).toContain("caller-supplied bundle");
+  // Main's fixed-allowance recovery names the local bundle; earlier prose
+  // named the caller-supplied bundle. Either sentence keeps the parent readable.
+  const parentRecovery = projected.remediation.action;
+  expect(
+    parentRecovery.includes("caller-supplied bundle") ||
+      parentRecovery.includes("local bundle or retained MCP session"),
+  ).toBe(true);
   const narrow = query(source, {
     ...selection,
     fields: ["classification", "confidence"],
