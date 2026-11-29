@@ -73,4 +73,58 @@ describe("execFileBoundedOutput", () => {
       execFileBoundedOutput("bad\0path", [], { env: {}, limit }),
     ).rejects.toMatchObject({ code: "ERR_INVALID_ARG_VALUE" });
   });
+
+  it.each([-1, 1.5])("rejects timeoutMs %s before spawn", (timeoutMs) => {
+    expect(() =>
+      execFileBoundedOutput(process.execPath, ["-e", "process.exit(0)"], {
+        env: {},
+        limit,
+        timeoutMs,
+      }),
+    ).toThrow(RangeError);
+  });
+
+  it("stops a process that is still running when the completion window elapses", async () => {
+    const started = performance.now();
+    const output = await execFileBoundedOutput(
+      process.execPath,
+      ["-e", "setTimeout(() => {}, 60_000)"],
+      { env: {}, limit, timeoutMs: 150 },
+    );
+    expect(performance.now() - started).toBeLessThan(2_000);
+    expect(output.stopped).toBe("timeout");
+    expect(output.outputTruncated).toBe(false);
+  });
+
+  it("lets an already aborted caller finish a process that exits inside the window", async () => {
+    const controller = new AbortController();
+    controller.abort(new Error("caller"));
+    await expect(
+      execFileBoundedOutput(process.execPath, ["-e", "process.exit(0)"], {
+        env: {},
+        limit,
+        timeoutMs: 60_000,
+        signal: controller.signal,
+      }),
+    ).resolves.toEqual({
+      exitCode: 0,
+      stdout: "",
+      stderr: "",
+      outputTruncated: false,
+    });
+  });
+
+  it("waits out the completion window after the caller has already aborted", async () => {
+    const controller = new AbortController();
+    controller.abort(new Error("caller"));
+    const started = performance.now();
+    const output = await execFileBoundedOutput(
+      process.execPath,
+      ["-e", "setTimeout(() => {}, 60_000)"],
+      { env: {}, limit, timeoutMs: 150, signal: controller.signal },
+    );
+    expect(performance.now() - started).toBeGreaterThanOrEqual(100);
+    expect(performance.now() - started).toBeLessThan(2_000);
+    expect(output.stopped).toBe("timeout");
+  });
 });
