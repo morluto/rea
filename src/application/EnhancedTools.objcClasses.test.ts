@@ -61,6 +61,7 @@ const createPort = (
     bindings: MachoImportBinding[];
     targetSelection: MachoTargetSelection | null;
     nameProfile: boolean;
+    classes: Array<{ name: string; address: string; meta?: boolean }>;
   }> = {},
 ): AnalysisOperationPort => ({
   execute: async (operation: AnalysisOperation) => {
@@ -92,7 +93,28 @@ const createPort = (
 
     if (nativeOverrides.metadataFailure !== undefined)
       return err(nativeOverrides.metadataFailure);
-    const result = objcSwiftMetadataSchema.parse({ db_save_result: null });
+    const result = objcSwiftMetadataSchema.parse({
+      db_save_result: null,
+      objc_classes: (nativeOverrides.classes ?? []).map((entry) => ({
+        name: entry.name,
+        super_class: null,
+        is_meta_class: entry.meta ?? false,
+        is_root_class: false,
+        ivar_count: 0,
+        instance_size: 16,
+        location: { address: entry.address, file_offset: null },
+        decode: { status: "decoded", reason: null },
+        evidence: [
+          {
+            kind: "binary_metadata",
+            description: "Objective-C class and class_ro_t records",
+            location: { address: entry.address, file_offset: null },
+            artifact_path: subject.path,
+            artifact_sha256: sha256,
+          },
+        ],
+      })),
+    });
     if (nativeOverrides.targetSelection !== null)
       result.target_selection = nativeOverrides.targetSelection ?? selection;
     result.objc_class_import_bindings = nativeOverrides.bindings ?? [
@@ -190,8 +212,92 @@ it("reports no applicable identity scan when names contain no owned class labels
       identity_coverage: { status: "not_applicable", reason: null },
     },
   });
-  expect(execute).toHaveBeenCalledTimes(1);
-  expect(execute.mock.calls[0]?.[0]).toBe("list_names");
+  expect(execute.mock.calls.map(([operation]) => operation)).toEqual([
+    "list_names",
+    "inspect_native_dispatch_metadata",
+  ]);
+});
+
+describe("Objective-C classes decoded from binary metadata", () => {
+  const swiftClass = "_TtC4Expo19ExpoModulesProvider";
+
+  it("lists a Swift @objc class that no class label names", async () => {
+    const tools = new EnhancedTools(
+      createPort({
+        names: [{ address: "0x3000", value: "_main" }],
+        bindings: [],
+        classes: [
+          { name: swiftClass, address: "0x100008000" },
+          { name: swiftClass, address: "0x100008028", meta: true },
+          { name: "AppDelegate", address: "0x100008050" },
+        ],
+      }),
+    );
+    await expect(
+      tools.executeValidated({
+        name: "get_objc_classes",
+        input: { pattern: "ExpoModulesProvider" },
+      }),
+    ).resolves.toEqual({
+      ok: true,
+      value: {
+        count: 1,
+        classes: [{ address: "0x100008000", name: swiftClass }],
+        identity_coverage: { status: "not_applicable", reason: null },
+      },
+    });
+  });
+
+  it("does not repeat a decoded class that a label already names", async () => {
+    const tools = new EnhancedTools(
+      createPort({
+        names: [{ address: "0x00001000", value: "OBJC_CLASS_$_Document" }],
+        bindings: [],
+        classes: [
+          { name: "Document", address: "0x1000" },
+          { name: "Viewer", address: "0x2000" },
+        ],
+      }),
+    );
+    await expect(
+      tools.executeValidated({
+        name: "get_objc_classes",
+        input: { pattern: "" },
+      }),
+    ).resolves.toMatchObject({
+      ok: true,
+      value: {
+        count: 2,
+        classes: [
+          { address: "0x00001000", name: "OBJC_CLASS_$_Document" },
+          { address: "0x2000", name: "Viewer" },
+        ],
+      },
+    });
+  });
+
+  it("does not call the metadata reader for a non-Mach-O target without labels", async () => {
+    const port = createPort({ names: [{ address: "0x3000", value: "main" }] });
+    const execute = vi.fn(
+      async (
+        ...call: Parameters<AnalysisOperationPort["execute"]>
+      ): ReturnType<AnalysisOperationPort["execute"]> => {
+        const result = await port.execute(...call);
+        return result.ok && call[0] === "list_names"
+          ? ok({ ...result.value, subject: { ...subject, format: "elf" } })
+          : result;
+      },
+    );
+    await expect(
+      new EnhancedTools({ execute }).executeValidated({
+        name: "get_objc_classes",
+        input: { pattern: "" },
+      }),
+    ).resolves.toMatchObject({ ok: true, value: { count: 0 } });
+    expect(execute.mock.calls.map(([operation]) => operation)).toEqual([
+      "list_names",
+    ]);
+  });
 });
 
 describe("Objective-C class import identity composition", () => {

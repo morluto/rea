@@ -1284,7 +1284,13 @@ complete observation.
   returns an invalid inventory, the error also keeps the direct operation's
   refusal under `details.diagnostics.binary_metadata_failure`.
 
-`get_objc_classes` keeps names from the provider inventory. It coalesces rows
+`get_objc_classes` keeps names from the provider inventory and, for a Mach-O
+target with proven matching identity, adds the non-meta classes that the
+selected image's own `__objc_classlist` decodes at addresses no class label
+names. Those rows carry the runtime class name, such as a Swift `@objc`
+class's `_TtC…` name, so a stripped image without class labels still lists its
+classes; the literal filter applies to that name. The class list follows the
+metadata reader's record budget, whose limitations stay in the result. It coalesces rows
 only when their exact selected-image pointer slots decode to the same class
 import, including its binding stream, library ordinal, resolved library, weak status, and addend. Weak streams use
 the implicit weak-lookup ordinal `-3` until an opcode supplies another ordinal. A literal filter is

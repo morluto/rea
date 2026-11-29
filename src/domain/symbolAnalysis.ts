@@ -4,8 +4,10 @@ import type { JsonValue } from "./jsonValue.js";
 import type { AddressedName } from "./native/nativeInventory.js";
 import type {
   MachoImportBinding,
+  ObjcClass,
   ObjcClassDiscoveryCoverage,
 } from "./native/objcSwiftMetadata.js";
+import { nativeAddressCoordinateInputSchema } from "./native/nativeAddress.js";
 import {
   classifySwiftSymbol,
   isSwiftSymbolName,
@@ -44,6 +46,48 @@ export const selectObjcClassCandidates = (
     seen.add(key);
     return true;
   });
+};
+
+/** Numeric offset of an observed address; equal offsets name one Mach-O location. */
+const addressOffset = (address: string): bigint | undefined => {
+  const parsed = nativeAddressCoordinateInputSchema.safeParse(address);
+  return parsed.success ? parsed.data.offset : undefined;
+};
+
+/**
+ * Classes decoded from the binary's own Objective-C class list, including
+ * Swift `@objc` classes that carry no class label in a stripped image. A
+ * class at an address that a selected label already names is that label's
+ * class and is not repeated. The literal filter applies to the runtime name.
+ */
+export const selectObjcMetadataClasses = (
+  classes: readonly ObjcClass[],
+  pattern: string,
+  labelled: readonly AddressedName[],
+): AddressedName[] => {
+  const known = new Set(
+    labelled.flatMap(({ address }) => {
+      const offset = addressOffset(address);
+      return offset === undefined ? [] : [offset];
+    }),
+  );
+  const selected: AddressedName[] = [];
+  for (const record of classes) {
+    const address = record.location?.address ?? null;
+    if (
+      record.is_meta_class !== false ||
+      address === null ||
+      record.evidence === undefined ||
+      record.evidence.length === 0 ||
+      (pattern.length > 0 && !record.name.includes(pattern))
+    )
+      continue;
+    const offset = addressOffset(address);
+    if (offset === undefined || known.has(offset)) continue;
+    known.add(offset);
+    selected.push({ address, name: record.name });
+  }
+  return selected;
 };
 
 /** Project selected class labels, coalescing only exact proven import identities. */

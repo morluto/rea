@@ -51,6 +51,7 @@ import {
   discoverObjcProtocols,
   projectObjcClassCandidates,
   selectObjcClassCandidates,
+  selectObjcMetadataClasses,
 } from "../domain/symbolAnalysis.js";
 import { inspectNativeDispatch } from "./native/NativeDispatchMetadataInspection.js";
 import { traceNativeValues } from "./native/NativeValueTrace.js";
@@ -60,6 +61,7 @@ import { ownedJsonValueSchema, type JsonValue } from "../domain/jsonValue.js";
 import {
   nativeDispatchMetadataResultSchema,
   MAX_DISPATCH_METADATA_RECORDS,
+  type ObjcClassDiscoveryCoverage,
 } from "../domain/native/objcSwiftMetadata.js";
 import { isMachOFormat } from "../domain/binaryTargetTypes.js";
 import { compareUnicodeCodePoints } from "../domain/unicodeCodePointOrder.js";
@@ -277,7 +279,19 @@ export class EnhancedTools {
       addressedNames(inventory.value.fact),
       pattern,
     );
-    if (candidates.length === 0)
+    // Without class labels, import identity has nothing to join. A Mach-O
+    // target still lists the classes its own metadata decodes.
+    const labelCoverage = (
+      coverage: ObjcClassDiscoveryCoverage,
+    ): ObjcClassDiscoveryCoverage =>
+      candidates.length === 0
+        ? { status: "not_applicable", reason: null }
+        : coverage;
+    const machoNames =
+      namesExecution.subject !== null &&
+      namesExecution.subject !== undefined &&
+      isMachOFormat(namesExecution.subject.format);
+    if (candidates.length === 0 && !machoNames)
       return ok(
         projectObjcClassCandidates(candidates, {
           bindings: [],
@@ -302,10 +316,10 @@ export class EnhancedTools {
       return ok(
         projectObjcClassCandidates(candidates, {
           bindings: [],
-          coverage: {
+          coverage: labelCoverage({
             status: "unknown",
             reason: bindingsExecution.error.reason,
-          },
+          }),
         }),
       );
     }
@@ -351,11 +365,11 @@ export class EnhancedTools {
       return ok(
         projectObjcClassCandidates(candidates, {
           bindings: [],
-          coverage: {
+          coverage: labelCoverage({
             status: "unknown",
             reason:
               "Native class-import facts did not prove matching artifact, architecture, and complete producer identity.",
-          },
+          }),
         }),
       );
 
@@ -369,18 +383,28 @@ export class EnhancedTools {
       .filter((reason): reason is string => reason !== null)
       .join("; ");
     return ok(
-      projectObjcClassCandidates(candidates, {
-        bindings: native.data.result.objc_class_import_bindings,
-        coverage: {
-          status:
-            coverage.status === "not_requested"
-              ? "unknown"
-              : coverage.status === "complete" && inventoryIncomplete
-                ? "partial"
-                : coverage.status,
-          reason: coverageReason.length === 0 ? null : coverageReason,
+      projectObjcClassCandidates(
+        [
+          ...candidates,
+          ...selectObjcMetadataClasses(
+            native.data.result.objc_classes,
+            pattern,
+            candidates,
+          ),
+        ],
+        {
+          bindings: native.data.result.objc_class_import_bindings,
+          coverage: labelCoverage({
+            status:
+              coverage.status === "not_requested"
+                ? "unknown"
+                : coverage.status === "complete" && inventoryIncomplete
+                  ? "partial"
+                  : coverage.status,
+            reason: coverageReason.length === 0 ? null : coverageReason,
+          }),
         },
-      }),
+      ),
     );
   }
 
