@@ -626,7 +626,9 @@ export const readEffectiveClientRegistrationConfiguration = async (
 > => {
   if (
     project === undefined ||
-    (client.format !== "opencode" && client.format !== "pi")
+    (client.format !== "opencode" &&
+      client.format !== "pi" &&
+      client.name !== "devin")
   )
     return readEffectiveUserConfiguration(client, resources, platform);
   if (client.configPathError !== undefined)
@@ -791,7 +793,8 @@ export const readEffectiveClientRegistrationConfiguration = async (
     sources.push(source);
   }
 
-  const original = projectRegistration(sources, client.format, platform);
+  const merge = projectMerge(client);
+  const original = projectRegistration(sources, merge, platform);
   if (!original.ok) return original;
   const proposed =
     candidates.size === 0
@@ -805,7 +808,7 @@ export const readEffectiveClientRegistrationConfiguration = async (
               ? source
               : { ...source, ...candidate };
           }),
-          client.format,
+          merge,
           platform,
         );
   if (!proposed.ok) return proposed;
@@ -887,10 +890,22 @@ export const readEffectiveClientRegistrationConfiguration = async (
   });
 };
 
+/**
+ * How a client combines same-named servers across layers: OpenCode overlays
+ * fields, Pi replaces or partially overrides, and Devin's higher file replaces
+ * the whole definition.
+ */
+type ProjectMerge = "opencode" | "pi" | "replace";
+
+const projectMerge = (client: SetupClient): ProjectMerge =>
+  client.format === "opencode" || client.format === "pi"
+    ? client.format
+    : "replace";
+
 /** Resolve the native merge for a single set of parsed layers. */
 const projectRegistration = (
   sources: readonly ClientConfigurationSource[],
-  format: "opencode" | "pi",
+  format: ProjectMerge,
   platform: NodeJS.Platform,
 ): Result<
   {
@@ -913,13 +928,13 @@ const projectRegistration = (
       : override;
   }
   const document =
-    format === "pi"
-      ? replacedServerConfiguration(sources)
-      : mergeClientConfigurationDocuments(sources, platform);
+    format === "opencode"
+      ? mergeClientConfigurationDocuments(sources, platform)
+      : replacedServerConfiguration(sources);
   return ok({
     active: activeDeclarations(
       declarations,
-      format === "pi" || clientServerRowsReplace(document?.dialect),
+      format !== "opencode" || clientServerRowsReplace(document?.dialect),
     ),
     document,
   });

@@ -662,6 +662,15 @@ These values are client-side deadlines, so increase them in `~/.codex/config.tom
 workload needs more time. Devin honors `XDG_CONFIG_HOME` for its
 `devin/mcp_config.json` on non-Windows systems.
 
+REA setup configures only Devin's user file. Devin also reads
+`.devin/mcp_config.json` and `.devin/mcp_config.local.json` from the current
+working directory up to the project root (the nearest `.git` or `.jj`). A
+local file outranks every shared file, a nested directory outranks its
+ancestors, and the highest `rea` entry replaces lower ones. Doctor evaluates
+these files in that order and names the file that wins. Use
+`rea uninstall --project DIR` to remove an owned entry from a project's
+`.devin` files.
+
 ### Codex with Moonshot or Kimi models
 
 An older REA input containing acyclic local references was rejected by a
