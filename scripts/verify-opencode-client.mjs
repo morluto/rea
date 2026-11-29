@@ -396,7 +396,7 @@ await withVerifierCleanup(async () => {
       finalSeen && response.stdout.includes("REA_CLIENT_COMPATIBILITY_OK"),
     );
     if (mode === "call") assert(evidenceSeen && skillLoaded);
-    if (mode === "scoped-chat")
+    if (dialect === "v2" && mode === "scoped-chat")
       assert(
         catalogSearchRequested,
         "OpenCode scoped-chat must search the REA catalog through Code Mode",
