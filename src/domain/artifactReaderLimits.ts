@@ -217,6 +217,17 @@ export const tarReaderLimitsSchema = z.strictObject({
 });
 export type TarReaderLimits = z.output<typeof tarReaderLimitsSchema>;
 
+/** A cpio name or symbolic link target is one path; PATH_MAX is 4096. */
+export const DEFAULT_CPIO_READER_LIMITS = {
+  name_bytes: 64 * 1024,
+  metadata_bytes: 64 * 1024 * 1024,
+};
+export const cpioReaderLimitsSchema = z.strictObject({
+  name_bytes: representedBytes,
+  metadata_bytes: bytes,
+});
+export type CpioReaderLimits = z.output<typeof cpioReaderLimitsSchema>;
+
 /** Kubernetes audit JSON is decoded one line at a time. */
 export const DEFAULT_KUBERNETES_AUDIT_LOG_READER_LIMITS = {
   line_bytes: 4 * 1024 * 1024,
@@ -404,6 +415,16 @@ export const artifactReaderLimitsInputSchema = z.strictObject({
     .describe(
       `tar admission; omitted fields use ${JSON.stringify(DEFAULT_TAR_READER_LIMITS)}. Extended-header bytes bound one pax or GNU long-name record; metadata bytes bound retained member metadata.`,
     ),
+  cpio: z
+    .strictObject({
+      name_bytes: cpioReaderLimitsSchema.shape.name_bytes.exactOptional(),
+      metadata_bytes:
+        cpioReaderLimitsSchema.shape.metadata_bytes.exactOptional(),
+    })
+    .exactOptional()
+    .describe(
+      `cpio admission; omitted fields use ${JSON.stringify(DEFAULT_CPIO_READER_LIMITS)}. Name bytes bound one member name or symbolic link target; metadata bytes bound retained member metadata.`,
+    ),
   kubernetes_audit_log: z
     .strictObject({
       line_bytes:
@@ -435,6 +456,7 @@ const readerLimitGroups = {
   deno: denoReaderLimitsSchema,
   wxapkg: wxapkgReaderLimitsSchema,
   tar: tarReaderLimitsSchema,
+  cpio: cpioReaderLimitsSchema,
   kubernetes_audit_log: kubernetesAuditLogReaderLimitsSchema,
 } as const;
 
@@ -454,6 +476,7 @@ export const artifactReaderLimitsSchema =
     media_asset: mediaAssetReaderLimitsSchema.exactOptional(),
     android_dtbo: androidDtboReaderLimitsSchema.exactOptional(),
     kubernetes_audit_log: kubernetesAuditLogReaderLimitsSchema.exactOptional(),
+    cpio: cpioReaderLimitsSchema.exactOptional(),
   });
 
 /**
@@ -511,6 +534,7 @@ export const resolveArtifactReaderLimits = (
   },
   wxapkg: { ...DEFAULT_WXAPKG_READER_LIMITS, ...selected?.wxapkg },
   tar: { ...DEFAULT_TAR_READER_LIMITS, ...selected?.tar },
+  cpio: { ...DEFAULT_CPIO_READER_LIMITS, ...selected?.cpio },
   kubernetes_audit_log: {
     ...DEFAULT_KUBERNETES_AUDIT_LOG_READER_LIMITS,
     ...selected?.kubernetes_audit_log,

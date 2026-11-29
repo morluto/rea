@@ -361,6 +361,66 @@ export const tarEntryMetadataSchema = z.strictObject({
   link_name: z.string().nullable(),
 });
 
+/** One carrier segment of a cpio file: a stored or gzip run of archives. */
+const cpioSegmentSchema = z.strictObject({
+  /** File offset of the segment's first byte. */
+  offset,
+  compression: z.enum(["none", "gzip"]),
+  /** Header dialects seen, from each header's magic. */
+  dialects: z.array(z.enum(["crc", "newc", "odc"])),
+  /** Archives in the segment, each ending in a `TRAILER!!!` member or cut off. */
+  archives: offset,
+  member_count: offset,
+  /** Bytes of the segment's cpio stream examined; for gzip, decompressed. */
+  stream_bytes: offset,
+  /**
+   * `trailer`: the last archive's trailer ended the segment. `eof`: the stream
+   * ended at a header boundary without one. `malformed` and `truncated`
+   * stopped the walk.
+   */
+  end_state: z.enum(["trailer", "eof", "malformed", "truncated"]),
+  /** Stream offset of the last trailer or of the failure. */
+  end_offset: offset,
+});
+
+/** What the cpio walk observed about the file, independent of member bytes. */
+export const cpioMetadataSchema = z.strictObject({
+  kind: z.literal("cpio"),
+  /** Carrier segments in file order, as a Linux initramfs concatenates them. */
+  segments: z.array(cpioSegmentSchema),
+  member_count: offset,
+  trailing_nonzero_bytes: offset,
+  /** crc members whose declared checksum differs from their data's sum. */
+  checksum_mismatches: offset,
+});
+export type CpioMetadata = z.infer<typeof cpioMetadataSchema>;
+
+/** One cpio header's declared fields. */
+export const cpioEntryMetadataSchema = z.strictObject({
+  kind: z.literal("cpio-entry"),
+  /** Index into the root's `segments`. */
+  segment: offset,
+  dialect: z.enum(["crc", "newc", "odc"]),
+  /** Offsets in the segment's stream; for gzip, in the decompressed stream. */
+  header_offset: offset,
+  data_offset: offset,
+  inode: offset,
+  /** Permission bits, including set-ID and sticky bits. */
+  mode: z.int().min(0).max(0o7777),
+  uid: offset,
+  gid: offset,
+  nlink: offset,
+  /** Seconds since the epoch. */
+  mtime: offset,
+  /**
+   * The crc dialect's declared checksum, and the sum of a regular file's data
+   * that REA computed; null for other dialects, and computed is null for
+   * members other than regular files, whose checksum the format leaves 0.
+   */
+  declared_checksum: offset.nullable(),
+  computed_checksum: offset.nullable(),
+});
+
 const switchExtentSchema = z.strictObject({ offset: uint32, size: uint32 });
 
 /**

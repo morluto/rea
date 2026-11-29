@@ -47,6 +47,7 @@ import { hasDebPackageHeader } from "./deb/debPackage.js";
 import { observePythonBytecodePrefix } from "./python/pythonBytecodeIdentity.js";
 import { hasSqliteHeader } from "./sqliteFormat.js";
 import { recognizeTarPrefix, tarHeaderRefusal } from "./tarFormat.js";
+import { cpioHeaderRefusal, recognizeCpioPrefix } from "./cpioFormat.js";
 import {
   hasDdsHeader,
   hasGlbHeader,
@@ -74,6 +75,7 @@ export type RecognizedArtifactFormat = Extract<
   | "unityfs"
   | "wxapkg"
   | "tar"
+  | "cpio"
   | "dds"
   | "glb"
   | "ktx"
@@ -240,6 +242,15 @@ export const ARTIFACT_FORMAT_RECOGNIZERS: readonly ArtifactFormatRecognizer[] =
       return reason === undefined
         ? undefined
         : { state: "refused", format: "tar", reason };
+    },
+    // A newc, crc or odc header, or a gzip member that starts with one.
+    ({ prefix }) => {
+      if (recognizeCpioPrefix(prefix) !== undefined)
+        return { state: "recognized", format: "cpio" };
+      const reason = cpioHeaderRefusal(prefix);
+      return reason === undefined
+        ? undefined
+        : { state: "refused", format: "cpio", reason };
     },
     when("dds", hasDdsHeader),
     when("glb", hasGlbHeader),

@@ -72,6 +72,7 @@ import { SwitchExecutableArtifactReader } from "./SwitchExecutableArtifactReader
 import { UnityFsArtifactReader } from "./UnityFsArtifactReader.js";
 import { WxapkgArtifactReader } from "./WxapkgArtifactReader.js";
 import { TarArtifactReader } from "./tar/TarArtifactReader.js";
+import { CpioArtifactReader } from "./cpio/CpioArtifactReader.js";
 import {
   GpuAssetArtifactReader,
   type GpuAssetFormat,
@@ -481,6 +482,21 @@ const NON_ZIP_FORMATS = {
         sourceOf(options),
         options.readerLimits?.expanded_bytes,
         options.readerLimits?.tar,
+      ),
+  }),
+  cpio: container("cpio", {
+    roleContainer: true,
+    retainClassifiedSource: true,
+    extractable: true,
+    absentInventory: "unavailable",
+    readerLimitation:
+      "cpio inventory lists newc, crc and odc members of plain or gzip-compressed archives, including the concatenated segments of a Linux initramfs. Devices, FIFOs, sockets and hard-link names without data are reported as omissions; zstd, xz, lz4, bzip2, LZMA and LZO segments are named but not read; member bytes are not interpreted.",
+    createReader: (path, options) =>
+      new CpioArtifactReader(
+        path,
+        sourceOf(options),
+        options.readerLimits?.expanded_bytes,
+        options.readerLimits?.cpio,
       ),
   }),
   nds: container("nds", {

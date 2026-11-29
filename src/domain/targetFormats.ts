@@ -26,6 +26,7 @@ export const BINARY_TARGET_FORMAT_KINDS = {
   unityfs: "archive",
   wxapkg: "archive",
   tar: "archive",
+  cpio: "archive",
   dds: "archive",
   glb: "archive",
   ktx: "archive",

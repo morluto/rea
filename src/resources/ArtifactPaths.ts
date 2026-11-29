@@ -74,7 +74,7 @@ export const withoutCurrentDirectoryPrefix = (name: string): string =>
  * replaces one per member.
  */
 export const currentDirectoryPrefixLimitation = (
-  format: "ZIP" | "tar",
+  format: "ZIP" | "tar" | "cpio",
   members: number,
 ): string =>
   `${String(members)} ${format} member name(s) have a leading current-directory prefix (./) omitted from their logical paths; each occurrence's source_path keeps the recorded name.`;
