@@ -393,6 +393,16 @@ and Claude Code reports that autocompact is thrashing. To avoid this:
 The sizes above come from REA's own `tools/list`. A live Claude Code session
 against DeepSeek's API is unverified.
 
+A readable `managed-mcp.json` has exclusive control. Claude Code then loads
+only that file's servers and any `managedMcpServers` from managed settings;
+the user entry in `~/.claude.json` is not loaded. An empty server map disables
+MCP except those managed servers. `deniedMcpServers` in
+`managed-settings.json` blocks a server by `serverName`. The files are
+`/etc/claude-code/managed-mcp.json` and `managed-settings.json` on Linux and
+WSL, `/Library/Application Support/ClaudeCode/` on macOS, and
+`C:\Program Files\ClaudeCode\` on Windows. Doctor reports that managed
+configuration, and setup does not edit it.
+
 Output schemas are omitted by default (`"REA_MCP_OUTPUT_SCHEMA_PROFILE": "off"`).
 `"compact"` bounds every advertised output schema. Both profiles keep canonical
 result validation and complete structured results; `compact` keeps a widened
@@ -518,6 +528,16 @@ Setup and doctor follow Qwen Code's tilde and working-directory-relative home
 overrides. Qwen Code also discovers personal skills in `~/.agents/skills`,
 where setup installs the bundled workflow.
 
+Qwen applies settings in this order: system defaults, the user file, the
+project `.qwen/settings.json`, then the system settings file. The system file
+is `/etc/qwen-code/settings.json` on Linux,
+`/Library/Application Support/QwenCode/settings.json` on macOS, and
+`C:\ProgramData\qwen-code\settings.json` on Windows.
+`QWEN_CODE_SYSTEM_SETTINGS_PATH` and `QWEN_CODE_SYSTEM_DEFAULTS_PATH` move
+those two files. A later `mcpServers.rea` replaces the user entry, and
+`mcp.excluded` drops `rea` when a pattern matches it, including `*`. Doctor
+reports that layer and setup does not edit it.
+
 If an existing direct-script registration fails with `env: node: No such file or
 directory`, refresh it through setup as described under [Launchers and PATH](#launchers-and-path).
 For an immediate Qwen-specific workaround, when Node is installed in
@@ -530,7 +550,10 @@ parent environment does not establish that Qwen removed Homebrew from it.
 ## Antigravity
 
 Antigravity 2.0 discovers personal skills in `~/.gemini/config/skills`.
-Setup installs its selected skill copy there.
+Setup installs its selected skill copy there. The user MCP file is
+`~/.gemini/config/mcp_config.json`. A workspace `.agents/mcp_config.json`
+applies only in that workspace and replaces a same-named user server. Doctor
+reports the workspace entry, and setup does not edit it.
 
 ## Cursor
 
@@ -542,12 +565,16 @@ bundled skill under the shared `~/.agents/skills`.
 
 ## Windsurf
 
-For Windsurf, setup writes `mcpServers.rea` into the user-level
-`~/.codeium/windsurf/mcp_config.json` (`%USERPROFILE%\.codeium\windsurf\mcp_config.json`
-on Windows). Entries carry `command`, `args`, and `env`; stdio is the default
-transport. Setup manages only this user-scope file. Windsurf has no
-client-specific skill directory, so setup installs the bundled skill under the
-shared `~/.agents/skills`.
+For Windsurf, setup writes `mcpServers.rea` into the Cortex file Cascade
+opens: `$XDG_CONFIG_HOME/devin/mcp_config.json` (default
+`~/.config/devin/mcp_config.json`), or `%APPDATA%\devin\mcp_config.json` on
+Windows. That is the same file as the Devin client. The editor discovery file
+`~/.codeium/windsurf/mcp_config.json`
+(`%USERPROFILE%\.codeium\windsurf\mcp_config.json` on Windows) does not change
+the Cortex file, so setup does not treat it as the live registration. Entries
+carry `command`, `args`, and `env`; stdio is the default transport. Windsurf
+has no client-specific skill directory, so setup installs the bundled skill
+under the shared `~/.agents/skills`.
 
 ## Command Code
 
@@ -630,7 +657,12 @@ the recovery snapshot. A green registration check establishes known
 configuration alignment; it does not prove that a particular client or fork
 successfully exposes every REA tool.
 
-Codex treats an unset or empty `CODEX_HOME` as `~/.codex`. Its MCP server
+Codex treats an unset or empty `CODEX_HOME` as `~/.codex`. A project
+`.codex/config.toml` overrides that user file only when the user file marks
+the directory trusted with `trust_level = "trusted"`. A trusted file closer to
+the working directory wins. Doctor reports that project entry, and setup does
+not edit it. An untrusted project file leaves the user registration in effect.
+Its MCP server
 registration supports `startup_timeout_sec` for connection initialization and
 `tool_timeout_sec` for each tool call. New REA registrations use a 30-second
 startup timeout and a tool timeout derived from the known provider
@@ -870,8 +902,12 @@ it. `cline_vscode_insiders`, `cline_vscodium`, `cline_cursor` and
 setup offers each where that editor's Cline settings folder exists.
 `VSCODE_APPDATA` applies to all of them; `VSCODE_PORTABLE` only to VS Code.
 `rea mcp add --agent cline` keeps add-mcp's meaning, VS Code. A same-named server in a Kiro,
-Mastra Code, Zed or Amp project file overrides the user registration; doctor
-reports the user file. Mastra Code keeps enabled state outside `mcp.json`, and
+Zed or Amp project file overrides the user registration; doctor
+reports the user file. Mastra Code loads `.mastracode/mcp.json`, then the
+project `.mcp.json`, then `~/.mastracode/mcp.json`. A project `rea` entry
+replaces the user entry, and doctor reports that project file. Setup does not
+edit it. `MASTRACODE_DISABLE_MCP`, when set to a non-empty value, turns every
+Mastra MCP source off. Mastra Code keeps enabled state outside `mcp.json`, and
 Amp's managed settings and `amp.mcpPermissions` can block a server; doctor
 cannot observe either. When both Amp settings files exist, Amp does not
 document which it reads, so REA refuses to choose; merge them into one file.

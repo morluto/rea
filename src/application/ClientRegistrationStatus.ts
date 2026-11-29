@@ -1,6 +1,7 @@
 import { clientProjectConfigurationPaths } from "./SupportedClientLocations.js";
 import { RegularFileCleanupFailure } from "../filesystem/OwnedRegularFile.js";
 import { readClientPolicyBlock } from "./GeminiClientSettings.js";
+import { readRegistrationOverride } from "./ClientRegistrationOverrides.js";
 import {
   contributingRegistrationSource,
   hasProjectRegistrationContribution,
@@ -267,13 +268,45 @@ export const readClientRegistrationInspections = async (
         });
         continue;
       }
-      const {
+      let {
         document: parsed,
         configPath,
         scope,
         launcherScope,
         launcherConfigPath,
       } = configuration.value;
+      const override = await readRegistrationOverride(
+        client,
+        parsed,
+        undefined,
+        options.resources,
+      );
+      if (!override.ok) {
+        if (
+          options.resources === undefined &&
+          override.error.cleanupFailure !== undefined
+        )
+          throw override.error.cleanupFailure;
+        record({
+          client: client.name,
+          config_path: override.error.path,
+          command: [],
+          command_identity: "unknown",
+          state: "invalid",
+          remediation: override.error.detail,
+        });
+        continue;
+      }
+      const live = override.value?.live;
+      if (live !== undefined) {
+        parsed = live.document;
+        configPath = live.path;
+        if (live.project) {
+          scope = "project";
+          launcherScope = "project";
+          launcherConfigPath = live.path;
+        }
+      }
       const launcherPath = launcherConfigPath ?? configPath;
       const launcherRegistrationScope = launcherScope ?? scope;
       selectedConfigPath = configPath;
@@ -282,18 +315,32 @@ export const readClientRegistrationInspections = async (
       const reportsAbsence =
         selected || client.registrationApplicability !== true;
       if (parsed === undefined) {
-        if (reportsAbsence)
+        if (override.value !== undefined)
+          record({
+            client: client.name,
+            config_path: configPath,
+            ...(selectedScope === undefined ? {} : { scope: selectedScope }),
+            command: [],
+            command_identity: "unknown",
+            state: "manual",
+            remediation: override.value.block,
+          });
+        else if (reportsAbsence)
           record(
             unavailableStatus(client, "missing", configPath, selectedScope),
           );
         continue;
       }
-      const policy = await readClientPolicyBlock(
-        client,
-        parsed,
-        undefined,
-        options.resources,
-      );
+      const policy =
+        override.value !== undefined
+          ? ok(override.value.block)
+          : await readClientPolicyBlock(
+              client,
+              parsed,
+              undefined,
+              options.resources,
+              override,
+            );
       if (!policy.ok) {
         if (
           options.resources === undefined &&

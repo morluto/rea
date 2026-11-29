@@ -23,6 +23,10 @@ import {
 } from "./ClientConfigurationFiles.js";
 import type { SetupClient } from "./SupportedClients.js";
 import { readJunieLocationBlock } from "./JunieClientSettings.js";
+import {
+  readRegistrationOverride,
+  type RegistrationOverride,
+} from "./ClientRegistrationOverrides.js";
 import { errorMessage } from "../kernel/errorMessage.js";
 
 type SettingsSource = { path: string; document: ClientConfigurationDocument };
@@ -131,9 +135,24 @@ export const readClientPolicyBlock = async (
   userDocument: ClientConfigurationDocument | undefined,
   desiredRegistration?: unknown,
   resources?: ArtifactResourceScope,
+  knownOverride?: Result<
+    RegistrationOverride | undefined,
+    ClientConfigurationFileError
+  >,
 ): Promise<Result<string | undefined, ClientConfigurationFileError>> => {
   if (client.junieSettings !== undefined)
     return readJunieLocationBlock(client.junieSettings, resources);
+  const registrationOverride =
+    knownOverride ??
+    (await readRegistrationOverride(
+      client,
+      userDocument,
+      desiredRegistration,
+      resources,
+    ));
+  if (!registrationOverride.ok) return registrationOverride;
+  if (registrationOverride.value !== undefined)
+    return ok(registrationOverride.value.block);
   if (client.name !== "gemini_cli" || client.geminiSettings === undefined)
     return ok(undefined);
   const settings = client.geminiSettings;

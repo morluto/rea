@@ -44,6 +44,11 @@ import {
   openCodeConfigurationPaths,
   existingOpenCodeConfigPath,
   geminiSettings,
+  qwenOverrideSettings,
+  claudeManagedSettings,
+  mastraOverrideSettings,
+  antigravityProjectSettings,
+  codexProjectSettings,
   devinDirectory,
   clineSettingsDirectory,
   clineVscodeSettingsDirectory,
@@ -88,6 +93,35 @@ export interface SetupClient {
   };
   /** Inputs deciding whether Junie loads its default user MCP location. */
   readonly junieSettings?: JunieLocationSettings;
+  /** Qwen layers above the user file. Project and system files are not write targets. */
+  readonly qwenSettings?: {
+    readonly defaultsPath: string;
+    readonly systemPath: string;
+    readonly projectPath: string;
+    readonly platform: NodeJS.Platform;
+  };
+  /** Claude Code administrator MCP files. Readable managed-mcp.json is exclusive. */
+  readonly claudeManagedSettings?: {
+    readonly managedMcpPath: string;
+    readonly managedSettingsPath: string;
+    readonly platform: NodeJS.Platform;
+  };
+  /** Mastra project files in descending priority, plus the process-wide disable switch. */
+  readonly mastraSettings?: {
+    readonly mcpDisabled: boolean;
+    readonly projectPaths: readonly string[];
+    readonly platform: NodeJS.Platform;
+  };
+  /** Antigravity's workspace file. It is not a setup write target. */
+  readonly antigravityProject?: {
+    readonly path: string;
+    readonly platform: NodeJS.Platform;
+  };
+  /** Codex walks this directory's ancestors and keeps only trusted project files. */
+  readonly codexProject?: {
+    readonly directory: string;
+    readonly platform: NodeJS.Platform;
+  };
   /** Unresolved path evidence only; consumers must not perform I/O on it. */
   readonly configPathError?: string;
   /** The access failure behind `configPathError`, when one was observed. */
@@ -643,7 +677,9 @@ export const SUPPORTED_CLIENT_DEFINITIONS = [
       ],
     },
     displayName: "Windsurf",
-    configPath: [".codeium", "windsurf", "mcp_config.json"],
+    // Cascade opens the Cortex file. The .codeium path is editor discovery only.
+    configPath: ({ home, platform, env }: ClientPathContext) =>
+      join(devinDirectory({ home, platform, env }), "mcp_config.json"),
     markerPath: [".codeium", "windsurf"],
     format: "json",
   }),
@@ -1331,6 +1367,34 @@ const layerLoadOrder = (
   return ordered.filter((path, index) => ordered.lastIndexOf(path) === index);
 };
 
+/** Higher layers for the clients whose user file is not always the live registration. */
+const registrationOverrideFields = (
+  name: string,
+  context: ClientPathContext,
+): Pick<
+  SetupClient,
+  | "qwenSettings"
+  | "claudeManagedSettings"
+  | "mastraSettings"
+  | "antigravityProject"
+  | "codexProject"
+> => {
+  switch (name) {
+    case "qwen_code":
+      return { qwenSettings: qwenOverrideSettings(context) };
+    case "claude_code":
+      return { claudeManagedSettings: claudeManagedSettings(context) };
+    case "mastracode":
+      return { mastraSettings: mastraOverrideSettings(context) };
+    case "antigravity":
+      return { antigravityProject: antigravityProjectSettings(context) };
+    case "codex":
+      return { codexProject: codexProjectSettings(context) };
+    default:
+      return {};
+  }
+};
+
 /** Describe every client location that setup, doctor, or uninstall may inspect. */
 export const supportedClients = (
   home: string,
@@ -1384,6 +1448,7 @@ export const supportedClients = (
           : {
               junieSettings: definition.junieSettings(context, location.value),
             }),
+        ...registrationOverrideFields(definition.name, context),
         ...(definition.configPaths === undefined
           ? {}
           : {

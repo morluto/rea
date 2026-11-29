@@ -120,7 +120,7 @@ export const piProjectSettings = (
 
 /** Native cwd-relative candidates in load order. This provides no write authority. */
 export const clientProjectConfigurationPaths = (
-  client: Pick<SetupClient, "format">,
+  client: Pick<SetupClient, "format" | "name">,
   projectDirectory: string,
   platform: NodeJS.Platform,
 ): readonly string[] => {
@@ -128,6 +128,14 @@ export const clientProjectConfigurationPaths = (
   const paths = platform === "win32" ? win32 : posix;
   if (client.format === "pi")
     return [paths.join(projectDirectory, ".pi", "mcp.json")];
+  if (client.name === "qwen_code")
+    return [paths.join(projectDirectory, ".qwen", "settings.json")];
+  if (client.name === "antigravity")
+    return [paths.join(projectDirectory, ".agents", "mcp_config.json")];
+  if (client.name === "mastracode")
+    return [paths.join(projectDirectory, ".mastracode", "mcp.json")];
+  if (client.name === "codex")
+    return [paths.join(projectDirectory, ".codex", "config.toml")];
   if (client.format !== "opencode") return [];
   const directories: string[] = [];
   let current = projectDirectory;
@@ -266,6 +274,97 @@ export const geminiSettings = ({
     platform,
   };
 };
+
+const pathFor = (platform: NodeJS.Platform) =>
+  platform === "win32" ? win32 : posix;
+
+const fixedSystemFile = (
+  platform: NodeJS.Platform,
+  files: {
+    readonly darwin: string;
+    readonly win32: string;
+    readonly linux: string;
+  },
+): string =>
+  platform === "darwin"
+    ? files.darwin
+    : platform === "win32"
+      ? files.win32
+      : files.linux;
+
+/** Qwen applies defaults, then the user file, then the project file, then system settings. */
+export const qwenOverrideSettings = (
+  context: ClientPathContext,
+): NonNullable<SetupClient["qwenSettings"]> => {
+  const paths = pathFor(context.platform);
+  const systemPath =
+    context.env.QWEN_CODE_SYSTEM_SETTINGS_PATH ||
+    fixedSystemFile(context.platform, {
+      darwin: "/Library/Application Support/QwenCode/settings.json",
+      win32: "C:\\ProgramData\\qwen-code\\settings.json",
+      linux: "/etc/qwen-code/settings.json",
+    });
+  return {
+    systemPath,
+    defaultsPath:
+      context.env.QWEN_CODE_SYSTEM_DEFAULTS_PATH ||
+      paths.join(paths.dirname(systemPath), "system-defaults.json"),
+    projectPath: paths.join(process.cwd(), ".qwen", "settings.json"),
+    platform: context.platform,
+  };
+};
+
+/** Claude Code's administrator files. A readable managed-mcp.json is exclusive. */
+export const claudeManagedSettings = (
+  context: ClientPathContext,
+): NonNullable<SetupClient["claudeManagedSettings"]> => ({
+  managedMcpPath: fixedSystemFile(context.platform, {
+    darwin: "/Library/Application Support/ClaudeCode/managed-mcp.json",
+    win32: "C:\\Program Files\\ClaudeCode\\managed-mcp.json",
+    linux: "/etc/claude-code/managed-mcp.json",
+  }),
+  managedSettingsPath: fixedSystemFile(context.platform, {
+    darwin: "/Library/Application Support/ClaudeCode/managed-settings.json",
+    win32: "C:\\Program Files\\ClaudeCode\\managed-settings.json",
+    linux: "/etc/claude-code/managed-settings.json",
+  }),
+  platform: context.platform,
+});
+
+/** Mastra's project files, highest priority first. `.mcp.json` is not discovery evidence. */
+export const mastraOverrideSettings = (
+  context: ClientPathContext,
+): NonNullable<SetupClient["mastraSettings"]> => {
+  const paths = pathFor(context.platform);
+  const disabled = context.env.MASTRACODE_DISABLE_MCP;
+  return {
+    mcpDisabled: disabled !== undefined && disabled !== "",
+    projectPaths: [
+      paths.join(process.cwd(), ".mastracode", "mcp.json"),
+      paths.join(process.cwd(), ".mcp.json"),
+    ],
+    platform: context.platform,
+  };
+};
+
+export const antigravityProjectSettings = (
+  context: ClientPathContext,
+): NonNullable<SetupClient["antigravityProject"]> => ({
+  path: pathFor(context.platform).join(
+    process.cwd(),
+    ".agents",
+    "mcp_config.json",
+  ),
+  platform: context.platform,
+});
+
+/** Codex project layers apply only for directories the user file marks trusted. */
+export const codexProjectSettings = (
+  context: ClientPathContext,
+): NonNullable<SetupClient["codexProject"]> => ({
+  directory: process.cwd(),
+  platform: context.platform,
+});
 
 export const devinDirectory = ({
   home,
