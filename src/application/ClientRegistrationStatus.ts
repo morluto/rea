@@ -1009,6 +1009,7 @@ const clientEvidencePresent = async (
   // A read-only inline layer (KILO_CONFIG_CONTENT) that sets REA's entry is
   // parsed evidence on its own, even when none of the client's folders exist.
   if (inlineRegistrationOrigins(client).length > 0) return ok(true);
+  const qwen = client.qwenMcpSettings;
   const discoveryPaths = new Set(client.discoveryPaths ?? []);
   const paths = [
     // Only the registration file can hold what REA wrote.
@@ -1022,8 +1023,11 @@ const clientEvidencePresent = async (
           evidence.projectDirectory,
           evidence.platform,
         )),
-    ...(client.qwenMcpSettings !== undefined &&
-    evidence.projectDirectory !== undefined
+    // Qwen's read-only layers are evidence for readiness inspection.
+    ...(qwen === undefined || evidence.ownership
+      ? []
+      : [qwen.defaults, qwen.system]),
+    ...(qwen !== undefined && evidence.projectDirectory !== undefined
       ? [qwenMcpWorkspacePath(evidence.projectDirectory, evidence.platform)]
       : []),
     ...(evidence.ownership ? clientOwnershipEvidencePaths(client) : []),
