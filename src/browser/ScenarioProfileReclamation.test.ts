@@ -118,6 +118,24 @@ it("keeps a profile whose owner marker comes from another host", async () => {
   await expect(existing(path)).resolves.toBe(true);
 });
 
+it("keeps a profile from another boot with the same hostname", async () => {
+  const root = await createTestTempDirectory("rea-scenario-other-boot-");
+  const path = await profileDirectory(root, "other-boot");
+  await writeScenarioProfileOwner(path, {
+    observeIdentity: staleOwner,
+    observeHost: async () => `host:${hostname()}:boot:other-machine`,
+  });
+  await writeChromiumSingletonLinks(path, 222);
+
+  const result = await reclaim(root, {
+    observeHost: async () => `host:${hostname()}:boot:this-machine`,
+  });
+
+  expect(result.reclaimed).toEqual([]);
+  expect(result.skipped).toEqual([{ path, reason: "owner host unknown" }]);
+  await expect(existing(path)).resolves.toBe(true);
+});
+
 it("keeps a profile whose Chromium lock was published by another host", async () => {
   const root = await createTestTempDirectory("rea-scenario-foreign-lock-");
   const path = await profileDirectory(root, "foreign-lock");
@@ -244,7 +262,7 @@ it("keeps a profile whose auxiliary singleton entry is a regular file", async ()
   const root = await createTestTempDirectory("rea-scenario-file-entry-");
   const path = await profileDirectory(root, "file-entry");
   await writeOwner(path);
-  await symlink("testhost-222", join(path, "SingletonLock"));
+  await symlink(`${hostname()}-222`, join(path, "SingletonLock"));
   await writeFile(join(path, "SingletonCookie"), "not a symlink");
 
   const result = await reclaim(root);

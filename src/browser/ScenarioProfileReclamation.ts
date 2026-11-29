@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { HOST_PLATFORM } from "../platform/HostPlatform.js";
 import { withOwnedRegularFile } from "../filesystem/OwnedRegularFile.js";
 import { readBoundedFileBytes } from "../process/BoundedFileBytes.js";
+import { execFileOutput } from "../process/ExecFileOutput.js";
 import {
   createSystemProcessOwnershipHost,
   systemProcessOwnershipHost,
@@ -22,6 +23,7 @@ export const SCENARIO_PROFILE_OWNER_FILE = ".rea-scenario-owner.json";
 /** Bound the marker before parsing it: it is only a small owner record. */
 const OWNER_MARKER_MAX_BYTES = 8 * 1024;
 const OWNER_MARKER_READ_TIMEOUT_MS = 2_000;
+const MACHINE_IDENTITY_TIMEOUT_MS = 2_000;
 
 /** Singleton entries Chromium creates while a profile is open. */
 const SINGLETON_LOCK = "SingletonLock";
@@ -57,18 +59,22 @@ export interface ScenarioProfileOwner {
 }
 
 /**
- * Bind process checks to the instance that made them. A temporary root shared
- * with another host or pid namespace holds processes this instance cannot
- * verify; without that binding a live remote browser's pid could look dead.
+ * Bind process checks to the boot and instance that made them. Hostname alone
+ * is not unique across cloned VMs or CI runners, and the initial Linux pid
+ * namespace inode is shared by ordinary hosts; a machine-scoped boot fact keeps
+ * a shared temporary root from making a remote live profile look stale.
  */
 export const observeScenarioOwnerHost = async (
   platform: NodeJS.Platform = HOST_PLATFORM.platform,
+  signal?: AbortSignal,
 ): Promise<string | undefined> => {
   try {
     const name = osHostname();
     if (name === "") return undefined;
-    if (platform !== "linux") return `host:${name}`;
-    return `host:${name}:pidns:${await readlink("/proc/self/ns/pid")}`;
+    const machine = await machineIdentity(platform, signal);
+    if (machine === undefined) return undefined;
+    if (platform !== "linux") return `host:${name}:${machine}`;
+    return `host:${name}:pidns:${await readlink("/proc/self/ns/pid")}:${machine}`;
   } catch {
     return undefined;
   }
@@ -101,14 +107,41 @@ const ownershipHostFor = (platform: NodeJS.Platform): ProcessOwnershipHost => {
   return host;
 };
 
-/** Whether a process id is still live; EPERM still means the process exists. */
-export const processIsAlive = (pid: number): boolean => {
-  if (!Number.isSafeInteger(pid) || pid <= 0) return false;
+/** A boot-scoped machine fact, opaque rather than parsed or formatted. */
+const machineIdentity = async (
+  platform: NodeJS.Platform,
+  signal?: AbortSignal,
+): Promise<string | undefined> => {
   try {
-    process.kill(pid, 0);
-    return true;
-  } catch (cause: unknown) {
-    return (cause as NodeJS.ErrnoException).code === "EPERM";
+    if (platform === "linux") {
+      const bytes = await withOwnedRegularFile(
+        "/proc/sys/kernel/random/boot_id",
+        {
+          symlinks: "reject",
+          ...(signal === undefined ? {} : { signal }),
+        },
+        (source) => readBoundedFileBytes(source.handle, 128, { signal }),
+      );
+      const bootId = bytes?.toString().trim();
+      return bootId === undefined || bootId === ""
+        ? undefined
+        : `boot:${bootId}`;
+    }
+    if (platform === "darwin") {
+      const { stdout } = await execFileOutput(
+        "sysctl",
+        ["-n", "kern.boottime"],
+        {
+          timeout: MACHINE_IDENTITY_TIMEOUT_MS,
+          signal,
+        },
+      );
+      const bootTime = stdout.trim();
+      return bootTime === "" ? undefined : `boot:${bootTime}`;
+    }
+    return undefined;
+  } catch {
+    return undefined;
   }
 };
 
@@ -181,7 +214,8 @@ export const writeScenarioProfileOwner = async (
       observeScenarioOwnerIdentity(ownerPid, platform, options.signal))
   )(pid);
   const hostIdentity = await (
-    options.observeHost ?? (() => observeScenarioOwnerHost(platform))
+    options.observeHost ??
+    (() => observeScenarioOwnerHost(platform, options.signal))
   )();
   const owner: ScenarioProfileOwner = {
     schema: 2,
@@ -359,7 +393,8 @@ export const reclaimStaleScenarioProfiles = async (
     ((pid: number) =>
       observeScenarioOwnerIdentity(pid, platform, options.signal));
   const observeHost =
-    options.observeHost ?? (() => observeScenarioOwnerHost(platform));
+    options.observeHost ??
+    (() => observeScenarioOwnerHost(platform, options.signal));
   const singletonFileSystem =
     options.singletonFileSystem ?? DEFAULT_SINGLETON_FILE_SYSTEM;
   let localHostname: string | undefined;
