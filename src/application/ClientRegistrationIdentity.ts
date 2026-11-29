@@ -6,7 +6,7 @@ import {
   readlinkSync,
   realpathSync,
 } from "node:fs";
-import { isAbsolute, posix, resolve } from "node:path";
+import { isAbsolute, posix, resolve, win32 } from "node:path";
 import {
   CURRENT_ENTRYPOINT_PATH,
   normalizeEntrypointPath,
@@ -99,7 +99,9 @@ export const managedClientLauncher = (
   const roots = transientLauncherRoots(environment);
   if (
     usesTransientLauncherPath(entrypoint, roots) ||
-    usesTransientLauncherPath(process.execPath, roots)
+    usesTransientLauncherPath(process.execPath, roots) ||
+    versionedLauncherPath(entrypoint, platform) ||
+    versionedLauncherPath(process.execPath, platform)
   )
     return undefined;
   const launcher = aubeShimLauncher(
@@ -329,14 +331,19 @@ const sameFileExecutableAlias = (
       path,
       (hop) => hop === excludedPath || transientLauncherPath(hop, roots),
     );
-  let fallback = selected;
-  if (excluded(selected)) {
+  const versioned = (path: string) => versionedLauncherPath(path, "linux");
+  let fallback: string | undefined = selected;
+  if (excluded(selected) || versioned(selected)) {
     try {
       fallback = realpathSync.native(selected);
-      if (excluded(fallback) || identify(fallback, selected) !== "owned")
-        return undefined;
+      if (
+        excluded(fallback) ||
+        versioned(fallback) ||
+        identify(fallback, selected) !== "owned"
+      )
+        fallback = undefined;
     } catch {
-      return undefined;
+      fallback = undefined;
     }
   }
   for (const { path: candidate } of posixPathCandidates(
@@ -345,7 +352,7 @@ const sameFileExecutableAlias = (
     { relativeEntries: "skip" },
   )) {
     if (identify(candidate, selected) !== "owned") continue;
-    if (excluded(candidate)) continue;
+    if (excluded(candidate) || versioned(candidate)) continue;
     try {
       accessSync(candidate, constants.X_OK);
       return candidate;
@@ -446,12 +453,56 @@ const transientLauncherPath = (
   );
 };
 
+/**
+ * A spelling under a version manager or package cache. The check is lexical:
+ * a same-file alias whose own path stays outside the root remains durable
+ * even when its target is inside one.
+ */
+const versionedLauncherPath = (
+  path: string,
+  platform: NodeJS.Platform,
+): boolean => {
+  const api = platform === "win32" ? win32 : posix;
+  const segments = api.normalize(path).split(api.sep).filter(Boolean);
+  const same = (segment: string, expected: string): boolean =>
+    platform === "win32"
+      ? segment.toLowerCase() === expected.toLowerCase()
+      : segment === expected;
+  for (let index = 0; index < segments.length; index += 1) {
+    const segment = segments[index] ?? "";
+    const next = segments[index + 1] ?? "";
+    const third = segments[index + 2] ?? "";
+    if (same(segment, "_npx") || same(segment, "fnm_multishells")) return true;
+    if (same(segment, "pnpm") && same(next, "dlx")) return true;
+    if (same(segment, ".bun") && same(next, "install") && same(third, "cache"))
+      return true;
+    if (same(segment, "nvm") && same(next, "versions") && same(third, "node"))
+      return true;
+    if (
+      same(segment, ".volta") &&
+      same(next, "tools") &&
+      same(third, "image") &&
+      same(segments[index + 3] ?? "", "node")
+    )
+      return true;
+    if (
+      same(segment, "Cellar") &&
+      (same(next, "node") ||
+        (platform === "win32"
+          ? next.toLowerCase().startsWith("node@")
+          : next.startsWith("node@")))
+    )
+      return true;
+    if (same(segment, "mise") && same(next, "installs")) return true;
+  }
+  return false;
+};
+
 export const transientClientLauncherPaths = (
   command: readonly string[],
   environment: Readonly<NodeJS.ProcessEnv>,
   platform: NodeJS.Platform,
 ): readonly string[] => {
-  if (platform === "win32") return [];
   const shim = registeredAubeShim(command);
   const paths =
     shim !== undefined
@@ -460,8 +511,12 @@ export const transientClientLauncherPaths = (
         ? command.slice(0, 2)
         : [];
   if (paths.length === 0) return [];
+  const versioned = (path: string) => versionedLauncherPath(path, platform);
+  if (platform === "win32") return paths.filter(versioned);
   const roots = transientLauncherRoots(environment);
-  return paths.filter((path) => usesTransientLauncherPath(path, roots));
+  return paths.filter(
+    (path) => usesTransientLauncherPath(path, roots) || versioned(path),
+  );
 };
 
 /** Prefer an executable PATH alias that proves the same selected REA file. */
@@ -471,9 +526,11 @@ const registrationEntrypointPath = (
   platform: NodeJS.Platform,
 ): string | undefined =>
   // A Windows command shim is a different program; file identity cannot prove
-  // its script target. Keep that platform's existing Node/script registration.
+  // its script target. A versioned spelling is still not durable.
   platform === "win32"
-    ? entrypoint
+    ? versionedLauncherPath(entrypoint, "win32")
+      ? undefined
+      : entrypoint
     : sameFileExecutableAlias(
         entrypoint,
         PRODUCT_IDENTITY.cliBinary,
@@ -490,7 +547,9 @@ export const registrationRuntimePath = (
   excludedPath?: string,
 ): string | undefined =>
   platform === "win32"
-    ? executable
+    ? versionedLauncherPath(executable, "win32")
+      ? undefined
+      : executable
     : sameFileExecutableAlias(
         executable,
         runtime,

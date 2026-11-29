@@ -15,6 +15,7 @@ import {
   currentClientRegistrationCommand,
   classifyClientRegistrationCommand,
   registrationRuntimePath,
+  transientClientLauncherPaths,
 } from "../../../src/application/ClientRegistrationIdentity.js";
 import { readClientRegistrationInspections } from "../../../src/application/ClientRegistrationStatus.js";
 import { javaScriptRuntime } from "../../../src/domain/runtimeVersion.js";
@@ -260,6 +261,63 @@ it.skipIf(process.platform === "win32")(
     expect(await readFile(config, "utf8")).toBe(original);
   },
 );
+
+it.skipIf(process.platform === "win32")(
+  "keeps a same-file runtime alias outside a versioned Homebrew Cellar path",
+  async () => {
+    const root = await createTestTempDirectory("rea-cellar-runtime-");
+    const selected = join(root, "Cellar", "node", "22.1.0", "bin", "node");
+    const alias = join(root, "opt", "node", "bin", "node");
+    await mkdir(dirname(selected), { recursive: true });
+    await mkdir(dirname(alias), { recursive: true });
+    await writeFile(selected, "runtime", { mode: 0o700 });
+    await symlink(selected, alias);
+    expect(
+      registrationRuntimePath(selected, "node", { PATH: "" }, "linux"),
+    ).toBeUndefined();
+    expect(
+      registrationRuntimePath(
+        selected,
+        "node",
+        { PATH: dirname(alias) },
+        "linux",
+      ),
+    ).toBe(alias);
+  },
+);
+
+it("treats version-manager and package-cache launcher spellings as transient", () => {
+  const command = (runtime: string) =>
+    transientClientLauncherPaths([runtime, "rea.mjs", "mcp"], {}, "win32");
+  expect(
+    command(
+      "C:\\Users\\a\\AppData\\Roaming\\nvm\\versions\\node\\v22\\node.exe",
+    ),
+  ).toEqual([
+    "C:\\Users\\a\\AppData\\Roaming\\nvm\\versions\\node\\v22\\node.exe",
+  ]);
+  expect(
+    command("C:\\Users\\a\\.volta\\tools\\image\\node\\22.1.0\\node.exe"),
+  ).toEqual(["C:\\Users\\a\\.volta\\tools\\image\\node\\22.1.0\\node.exe"]);
+  expect(
+    registrationRuntimePath("C:\\node\\node.exe", "node", {}, "win32"),
+  ).toBe("C:\\node\\node.exe");
+  expect(
+    registrationRuntimePath(
+      "/opt/homebrew/Cellar/node/22.1.0/bin/node",
+      "node",
+      {},
+      "linux",
+    ),
+  ).toBeUndefined();
+  expect(
+    transientClientLauncherPaths(
+      ["/tmp/cache/_npx/abc/node", "/tmp/pnpm/dlx/hash/node", "mcp"],
+      {},
+      "linux",
+    ),
+  ).toEqual(["/tmp/cache/_npx/abc/node", "/tmp/pnpm/dlx/hash/node"]);
+});
 
 it.skipIf(process.platform === "win32")(
   "keeps selected entrypoint when PATH aliases are foreign, unresolved, unexecutable or relative",
