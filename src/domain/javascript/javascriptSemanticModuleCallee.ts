@@ -61,6 +61,12 @@ const childSlot = (
 };
 
 /**
+ * Above this many origins a binding's writes are not copied per path, which
+ * would cost origins times writes on crafted input; each origin is marked once.
+ */
+const TRACKED_ORIGINS = 8;
+
+/**
  * Whether the source writes a member or an object containing it, through the
  * same binding or another binding of the module. Write order and execution are
  * not established, so a write anywhere leaves the member possibly replaced.
@@ -76,18 +82,28 @@ const writtenMembers = (
     for (const key of path) slot = childSlot(slot.members, key);
     slot.written = true;
   };
+  /** Bindings whose origins are already marked whole. */
+  const widened = new Set<string>();
   for (const operation of ir.objectOperations) {
     const { kind, objectBindingId, requireOrigin, propertyPath } = operation;
     if (kind !== "write") continue;
     // A computed key may name any member below the static keys before it.
     const path = propertyPath ?? operation.knownPathPrefix ?? [];
     if (objectBindingId !== null) record(objectBindingId, path);
-    for (const origin of requireOrigin !== undefined
-      ? [requireOrigin]
-      : objectBindingId === null
-        ? []
-        : (bindings.get(objectBindingId)?.provenance.origins ?? []))
-      record(origin.specifier, [...originPath(origin), ...path]);
+    const origins =
+      requireOrigin !== undefined
+        ? [requireOrigin]
+        : objectBindingId === null
+          ? []
+          : (bindings.get(objectBindingId)?.provenance.origins ?? []);
+    if (origins.length <= TRACKED_ORIGINS)
+      for (const origin of origins)
+        record(origin.specifier, [...originPath(origin), ...path]);
+    else if (objectBindingId !== null && !widened.has(objectBindingId)) {
+      widened.add(objectBindingId);
+      for (const origin of origins)
+        record(origin.specifier, originPath(origin));
+    }
     // The helper's result may be the module itself, so its writes reach it.
     if (operation.wrappedSpecifier !== undefined)
       record(operation.wrappedSpecifier, withoutDefault(path));

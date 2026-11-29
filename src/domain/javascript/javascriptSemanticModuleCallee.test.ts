@@ -359,6 +359,18 @@ describe("module members that are not the imported ones", () => {
     expect(replacements(source)).toEqual([undefined]);
   });
 
+  it("marks whole origins when a written binding may hold many modules", () => {
+    const choices = Array.from(
+      { length: 20 },
+      (_, index) => `flag ? require("m${String(index)}") : `,
+    ).join("");
+    expect(
+      replacements(
+        `const v = ${choices}require("vscode"); v.window.title = noop; require("vscode").commands.registerCommand("a", f);`,
+      ),
+    ).toEqual(["possible"]);
+  });
+
   it("keeps a member when only a sibling is written", () => {
     expect(
       replacements(
