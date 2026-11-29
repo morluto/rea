@@ -8,10 +8,9 @@ Scope:
 - Resolves: contributors/ci-audit.txt
 
 Task:
-=> Select the module matching the requested work:
-  => If the request concerns REA release notes, attribution, or release-note finalization:
-    => Run [ReleaseNotes]
-  => Else if the request concerns a CI or test audit:
-    => Run [CiAudit]
-  => Otherwise:
-    => Do not load either module
+=> If the request concerns REA release-note work:
+  => Run [ReleaseNotes]
+=> Else if the request concerns a CI or test audit:
+  => Run [CiAudit]
+=> Otherwise:
+  => Do not load either module

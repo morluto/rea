@@ -1,15 +1,35 @@
 Scope:
-- Audit CI and test correctness, fixture drift, false passes, or measured performance
-- Use ../../AGENTS.md, ../../docs/development/testing.md, and ../../CONTRIBUTING.md for current commands and contribution requirements
+- CI and test audit targets:
+  - Correctness
+  - Fixture drift
+  - False passes
+  - Measured performance
+
+Reference:
+- Current checkout rules:
+  - ../../AGENTS.md
+  - ../../docs/development/testing.md
+  - ../../CONTRIBUTING.md
 
 Constraint:
-- Investigation alone does not authorize edits, publication, pushes, or merges
+- Investigation alone grants no authorization for:
+  - Edits
+  - Publication
+  - Pushes
+  - Merges
 - Keep raw results and audit notes outside the tracked tree, normally in a task-specific /tmp directory
 - Do not modify another task's checkout
-- An audit can end with a verified fix, an evidence-backed recommendation, or an explicit stop
+- Permitted audit outcomes:
+  - Verified fix
+  - Evidence-backed recommendation
+  - Explicit stop
 - Use the current checkout guides and pinned toolchain, not commands remembered from an earlier audit
 - Preserve required coverage, check criteria, and existing permissions
-- Do not weaken assertions, suppress failures, add blanket retries, or raise deadlines merely to obtain a green run
+- Do not make these changes solely to obtain a passing run:
+  - Weaken assertions
+  - Suppress failures
+  - Add blanket retries
+  - Raise deadlines
 
 [Measurement]:
 - Resolves: ci-measurement.txt
@@ -47,7 +67,12 @@ Constraint:
 2. Reproduce the smallest instance against production behavior
 3. Trace the producer and affected consumers before selecting a fix
 4. Examine fixture drift:
-  - Compare with current admission requirements, protocol replies, named contracts, tool versions, and public entrypoints
+  - Compare fixtures with current interfaces:
+    - Admission requirements
+    - Protocol replies
+    - Named contracts
+    - Tool versions
+    - Public entrypoints
   - Search the affected fixture family, including other version strings
   - Confirm the test reaches its intended behavior rather than failing early
   - Preserve intentionally malformed fixtures and verify their expected rejection
@@ -58,7 +83,14 @@ Constraint:
   - Restore experimental mutations
 6. Check shared setup and test pruning:
   - Map each distinct assertion to a retained scenario
-  - Preserve malformed inputs, permissions, cancellation, cleanup failures, capacity, identity, and meaningful concurrency
+  - Preserve distinct coverage:
+    - Malformed inputs
+    - Permissions
+    - Cancellation
+    - Cleanup failures
+    - Capacity
+    - Identity
+    - Meaningful concurrency
 7. Distinguish simulated producers, boundary checks, and actual-provider evidence:
   - Inspect named skips and prerequisites
   - Do not infer real provider behavior from fixtures
@@ -67,7 +99,13 @@ Constraint:
   - Supported cost
   - Hypothesis
   - Unavailable evidence
-9. Record the baseline command, observed output and exit status, expectation, scope, and competing explanation
+9. Record the evidence:
+  - Baseline command
+  - Observed output
+  - Exit status
+  - Expected result
+  - Affected scope
+  - Competing explanation
 10. Attribute PR failures from their executed revision and a clean baseline:
   - Do not ignore a failure merely because it also exists on main
 11. Retry only for a specific transient explanation:
@@ -78,9 +116,17 @@ Constraint:
 [Efficiency]:
 - Consult [Measurement] for comparisons, caches, runner delays, and report handling
 - Compare equivalent completed work before claiming improvement
-- Separate setup and build time, test execution, instrumentation, dependency waits, and scheduling
+- Separate measured costs:
+  - Setup and build
+  - Test execution
+  - Instrumentation
+  - Dependency waits
+  - Scheduling
 - Report unmeasured costs
-- Prefer removing duplicate preparation, reusing immutable setup, and reducing repeated subprocess work to shrinking correctness coverage
+- Prefer reducing duplicate work to shrinking correctness coverage:
+  - Remove duplicate preparation
+  - Reuse immutable setup
+  - Reduce repeated subprocess work
 - Keep independent sessions when lifecycle or concurrency is tested
 - Keep live checks fresh; cached passes cannot validate current host, provider contents, permissions, or external state
 
@@ -92,7 +138,13 @@ Constraint:
   - Remove the literal instead of raising it
   - Keep promptness checks explicit
 5. Require an independent reason and retained failure detection for any change to retries, timeouts, or assertion controls
-6. Report confirmed findings with revision, reproduction, impact, correction, verification, and limits
+6. Report each confirmed finding:
+  - Revision
+  - Reproduction
+  - Impact
+  - Correction
+  - Verification
+  - Limits
 7. Report performance with the workload and measurements rather than a percentage alone
 8. Use English issue or PR records when requested
 9. Respect the user's assignment, commit identity, review, and merge preferences without generalizing them to others

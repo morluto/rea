@@ -1,40 +1,100 @@
 Scope:
 - Compare completed CI and test work
-- Assess cache ownership, runner waits, and output noise
+- Performance concerns:
+  - Cache ownership
+  - Runner waits
+  - Output noise
 
 Baseline:
-- Record source and workflow revisions, commands, test identities and counts, skips, assertions, exit status, coverage scope, and coverage thresholds
-- Record toolchain and provider versions, host resources, and prepared artifacts
+- Record the executed baseline:
+  - Source revision
+  - Workflow revision
+  - Commands
+  - Test identities
+  - Test counts
+  - Skips
+  - Assertions or output contract
+  - Exit status
+  - Coverage scope
+  - Coverage thresholds
+- Record the environment:
+  - Toolchain versions
+  - Provider versions
+  - Host resources
+  - Prepared artifacts
 - Inspect child status and reports independently; a successful wrapper does not prove a successful measured command
 - Report a focused pass and a global coverage-threshold failure separately
 
 Measurement:
-- Measure wall time, user and system CPU, and peak process-family memory
-- Record sampling intervals, missing samples, and cleanup limits
-- Distinguish RSS and PSS; summed RSS can double-count shared pages and parent-only RSS can miss child processes
+- Measure completed work:
+  - Wall time
+  - User CPU
+  - System CPU
+  - Peak process-family memory
+- Document measurement limitations:
+  - Sampling intervals
+  - Missing samples
+  - Cleanup limits
+- Distinguish RSS and PSS:
+  - Summed RSS can double-count shared pages
+  - Parent-only RSS can miss child processes
 - Use equivalent host tools on other platforms
 - State unknown costs, including agent tokens
-- Separate cold execution, warm file or build caches, warm runtime caches, and host interference
+- Separate run conditions:
+  - Cold execution
+  - Warm file or build caches
+  - Warm runtime caches
+  - Host interference
 - Repeat or alternate comparable runs where variance matters
-- Keep workload, instrumentation, and host conditions comparable
-- Treat reduced test counts, early rejection, lost coverage, or changed runners as nonequivalent
+- Keep comparison inputs equivalent:
+  - Workload
+  - Instrumentation
+  - Host conditions
+- Reject nonequivalent comparisons:
+  - Reduced test counts
+  - Early rejection
+  - Lost coverage
+  - Changed runners
 - Measure CI-wide claims end to end
 - Do not extrapolate a CI-wide speedup from one family or infer token or runtime savings from log bytes
 
 Cache:
-- Trace producer, consumers, lifetime, ownership, and inputs
-- Compare key coverage with actual files, result-affecting configuration, environment, generated data, tool versions, and host state
+- Trace each reused result:
+  - Producer
+  - Consumers
+  - Lifetime
+  - Ownership
+  - Inputs
+- Check key coverage against result-affecting inputs:
+  - Actual files
+  - Configuration
+  - Environment
+  - Generated data
+  - Tool versions
+  - Host state
 - Cache deterministic preparation or static analysis only when inputs fully describe the result
 - Give shared writers output ownership or locks; do not impose unnecessary global locks
 - Do not assume worker counts bound each worker's children; bound unrelated batches separately
 - Prove invalidation with an affected change and reuse with an irrelevant change where useful
-- Verify artifacts against revision, platform, runtime, and schema
-- Check restore misses, partial producers, stale or removed reports, and consumers after producer failures
+- Verify artifact compatibility:
+  - Revision
+  - Platform
+  - Runtime
+  - Schema
+- Check artifact failure paths:
+  - Restore miss
+  - Failed or partial producer
+  - Stale report
+  - Removed output
+  - Consumer after producer failure
 - Preserve deliberately concurrent cases and isolate test state
 
 Gate:
 - Check matrix expansion and all job pages
-- Check required gate aggregation after failed, cancelled, or skipped dependencies
+- Check required gate aggregation after each dependency outcome:
+  - Failure
+  - Cancellation
+  - Skip
 - Do not assume always() alone preserves upstream failure
 - Preserve diagnostics when uploads can run after failure
 - Fail closed on absent or malformed required reports
@@ -47,7 +107,11 @@ Runner:
 - Compare equivalent lanes and runner types before claiming a scheduling regression
 
 Console:
-- Preserve exit status, actionable errors, useful counts, and complete machine-readable artifacts
+- Preserve diagnostic outputs:
+  - Exit status
+  - Actionable errors
+  - Useful counts
+  - Complete machine-readable artifacts
 - Verify that generated-output exclusions do not hide authored source
 - Inject a controlled authored error and verify it still fails
 - Verify cached reports are restored

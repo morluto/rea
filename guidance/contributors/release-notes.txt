@@ -1,9 +1,21 @@
 Scope:
-- Prepare or revise REA release notes and verify contributor credit
-- Use ../../docs/development/releasing.md for publication authority and checkpoint rules
+- REA release-note work:
+  - Prepare release notes
+  - Revise release notes
+  - Verify contributor credit
+  - Finalize release notes
+  - Resume automatic proposals when requested
+
+Reference:
+- ../../docs/development/releasing.md:
+  - Publication authority
+  - Checkpoint rules
 
 Constraint:
-- Preparation does not authorize merging, tagging, or publication
+- Preparation grants no authorization for:
+  - Merging
+  - Tagging
+  - Publication
 - Preserve `always-bump-minor` instead of adopting OpenClaw calendar versioning
 - Use the proposed version, including its prerelease suffix
 - Preserve the existing publication path for releases without a contribution inventory
@@ -56,11 +68,18 @@ node scripts/release-notes.mjs render \
 
 [Editorial]:
 - Edit only the newest release section in CHANGELOG.md
-- Preserve the version, date, and link in its heading
+- Preserve the release heading fields:
+  - Version
+  - Date
+  - Link
 - Render single-line Markdown list items under the applicable headings:
   - Highlights: Release-defining user outcomes without a quota for small releases
   - Changes: Capabilities and meaningful behavior changes
-  - Fixes: Reliability, correctness, compatibility, and safety fixes
+  - Fixes:
+    - Reliability
+    - Correctness
+    - Compatibility
+    - Safety
 - Keep the existing breaking-changes heading when applicable:
   - Preserve the literal heading:
     """
@@ -68,7 +87,11 @@ node scripts/release-notes.mjs render \
     """
   - Include migration guidance and the original PR or commit references required by the checkpoint validator
 - Group related work by user impact and avoid duplication between Highlights and Changes
-- Keep internal cleanup, tests, CI, and routine documentation in the provenance inventory unless they merit a user-facing entry
+- Keep the following in provenance unless they merit a user-facing entry:
+  - Internal cleanup
+  - Tests
+  - CI
+  - Routine documentation
 - Inspect ambiguous PRs and diffs before making claims
 - Distinguish simulated checks from real-provider verification
 - Do not claim reverted work ships merely because the inventory contains it
@@ -82,15 +105,25 @@ node scripts/release-notes.mjs render \
   - Known co-authors
   - Confirmed closing-issue reporters
 - Keep all qualifying credit in the same line when grouping contributions
-- Place thanks in only one entry when Highlights, detailed notes, or migrations refer to the same work
+- Place thanks in only one entry when the same work appears in multiple locations:
+  - Highlights
+  - Detailed notes
+  - Migrations
 - Include the commit link and known human credit for a direct commit
 - Use the exact public credit prefix "Thanks @..."
 - Do not credit unrelated issue mentions as confirmed closure
 - Include issue links and explicit repository-qualified links where needed
-- Retain unresolved names and emails with [UnresolvedIdentity].user; do not guess handles or substitute the merger
+- Preserve unresolved identities:
+  - Retain names and emails with [UnresolvedIdentity].user
+  - Do not guess handles
+  - Do not substitute the merger
 - Exclude GitHub bots and known agent accounts from public thanks while retaining their metadata:
   - Known agents can have GitHub user type "User"
-  - Known agent trailer handles include @claude, @cursoragent, @codex, and @Copilot
+  - Known agent trailer handles:
+    - @claude
+    - @cursoragent
+    - @codex
+    - @Copilot
 - Omit self-thanks for "@morluto" while retaining authorship in the inventory
 - Keep other verified human contributors eligible
 - Treat the inventory as metadata evidence, not proof that a person authored a patch
@@ -128,7 +161,10 @@ node scripts/release-notes.mjs render \
   - Do not truncate contributor credit
   - Do not rely on Release Please overflow-link bodies
 6. Update the authorized release PR body:
-  - Preserve the Release Please header, footer, and component/version structure
+  - Preserve the Release Please structure:
+    - Header
+    - Footer
+    - Component/version structure
   - Use a body file with gh pr edit --body-file
   - Do not treat a CHANGELOG.md edit as a PR-body update
   - Push only authorized changes
