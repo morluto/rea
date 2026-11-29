@@ -1,0 +1,62 @@
+name: Native MCP registration
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "31 8 * * 2"
+  pull_request:
+    paths:
+      - ".github/workflows/real-client-registration.yml"
+      - "scripts/verify-codex-client.mjs"
+      - "scripts/verify-claude-client.mjs"
+      - "scripts/verify-gemini-client.mjs"
+      - "scripts/verify-opencode-client.mjs"
+      - "scripts/verify/clients/**"
+      - "src/application/*Client*.ts"
+      - "src/application/Setup*.ts"
+      - "src/config/**"
+      - "src/cli/setupCommands.ts"
+      - "src/server/DeferredEvidenceMcpServer.ts"
+      - "src/contracts/toolFamil*.ts"
+      - "src/server/createServer.ts"
+permissions:
+  contents: read
+jobs:
+  scoped-catalog:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - client: codex
+            package: "@openai/codex"
+            version: "0.172.0"
+          - client: claude
+            package: "@anthropic-ai/claude-code"
+            version: "2.1.332"
+          - client: gemini
+            package: "@google/gemini-cli"
+            version: "0.70.0"
+          - client: opencode
+            package: "opencode-ai"
+            version: "1.19.6"
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - run: npm ci
+      - name: Install native client in a disposable prefix
+        env:
+          CLIENT_PACKAGE: ${{ matrix.package }}
+          CLIENT_VERSION: ${{ github.event_name == 'schedule' && 'latest' || matrix.version }}
+        run: |
+          npm install --prefix "$RUNNER_TEMP/native-client" --no-package-lock --no-audit --no-fund "$CLIENT_PACKAGE@$CLIENT_VERSION"
+          echo "$RUNNER_TEMP/native-client/node_modules/.bin" >> "$GITHUB_PATH"
+      - name: Verify the catalog delivered to a loopback model
+        env:
+          CLIENT: ${{ matrix.client }}
+        run: npm run "verify:${CLIENT}-client" -- scoped-chat

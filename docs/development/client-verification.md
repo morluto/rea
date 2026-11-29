@@ -23,6 +23,66 @@ registration through the actual client, including a reduced `PATH` when checking
 desktop or service startup. Record the client version and launch environment
 separately from terminal doctor results. See [launcher troubleshooting](../getting-started/client-configuration.md#launchers-and-path).
 
+### Check the catalog delivered by a native client
+
+`npm run verify:codex-client` uses the installed Codex app-server and an isolated
+`CODEX_HOME`. It reads the registered servers and their tool names after startup.
+The production REA server must expose the selected families. Two probes must
+receive the literal selector with both the short and structured `env_vars`
+spellings, and a third must start with the selector absent. Use
+`REA_VERIFY_CODEX_COMMAND` to select a specific executable, including a desktop
+build's bundled CLI. The desktop Work window has its own registration path.
+
+Run `npm run verify:claude-client -- scoped-chat`,
+`npm run verify:gemini-client -- scoped-chat`, or
+`npm run verify:opencode-client -- scoped-chat` with that client installed.
+Each lane passes `--tool-families electron,javascript-runtime` only to REA setup.
+The client launches with the setting absent from its environment. A loopback
+model checks the exact registered tool names and returns a final answer.
+Claude Code can advertise deferred names in its system reminder. OpenCode V2
+can expose the namespace through its paginated Code Mode search. The receipt
+reports how many schemas the client actually sent inline.
+
+The **Native MCP registration** workflow runs pinned client versions on changes
+to the covered paths and on manual dispatch. Its weekly run checks the current
+npm releases. Desktop Work, IDE extensions, and other clients require their own
+launch evidence.
+
+### Check a desktop release
+
+Use a fresh, trusted test project with the client fully restarted. For the
+following Codex TOML, replace the paths with an absolute Node executable, the
+probe from a checkout with `npm ci`, and a fresh receipt path for each server.
+The probe records only successful initialization and the name of its one tool.
+
+```toml
+[mcp_servers.probe_literal]
+command = "/absolute/path/to/node"
+args = [
+  "/checkout/scripts/verify/clients/environment-probe.mjs",
+  "/test-project/literal.json",
+]
+env_vars = ["LANG"]
+[mcp_servers.probe_literal.env]
+REA_MCP_TOOL_FAMILIES = "electron,javascript-runtime"
+
+[mcp_servers.probe_control]
+command = "/absolute/path/to/node"
+args = [
+  "/checkout/scripts/verify/clients/environment-probe.mjs",
+  "/test-project/control.json",
+]
+env_vars = ["LANG"]
+```
+
+Start a Work turn. Expect `probe_environment_selected` for the literal and
+`probe_environment_absent` for the control. To check structured references,
+change one `env_vars` list to `[{name="LANG", source="local"}]`, use new receipt
+paths, and repeat. Swap which server gets the structured reference in a second
+fresh window. A missing receipt identifies a server that never completed
+initialization. A receipt with the wrong tool identifies a changed environment.
+Record the desktop and bundled CLI versions alongside the two results.
+
 ## Published Pi code-mode renderer limit
 
 A separate probe of the published `@earendil-works/pi-codemode` 1.1.0 and 1.2.0
