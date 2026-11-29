@@ -88,6 +88,15 @@ const resolveSuperclass = (
   }
 };
 
+/** What the `__objc_classlist` scan examined, in class-list slots. */
+export interface ObjcClassListScan {
+  readonly examined: number;
+  /** Examined slots whose class object could not be read. */
+  readonly unread: number;
+  /** The record budget may have skipped a listed class. */
+  readonly truncated: boolean;
+}
+
 /** Decode Objective-C protocol lists, classlists, methods, and ivars into `result`. */
 export const decodeObjcDispatchFacets = (input: {
   sections: readonly Section[];
@@ -103,6 +112,7 @@ export const decodeObjcDispatchFacets = (input: {
   categoriesExamined: number;
   objcListScanTruncated: boolean;
   objcClassListScanTruncated: boolean;
+  classList: ObjcClassListScan;
 } => {
   const {
     sections,
@@ -468,6 +478,9 @@ export const decodeObjcDispatchFacets = (input: {
       }
     }
   };
+  let classListSlots = 0;
+  let classListSlotsExamined = 0;
+  let classListEntriesUnread = 0;
   for (const section of sections.filter(
     ({ name }) => name === "__objc_classlist",
   )) {
@@ -476,6 +489,7 @@ export const decodeObjcDispatchFacets = (input: {
         "malformed",
         "Misaligned Objective-C class-list size",
       );
+    classListSlots += section.size / 8;
     for (let index = 0; index < section.size / 8; index++) {
       if (budget.isFull()) {
         budget.markTruncated();
@@ -488,8 +502,11 @@ export const decodeObjcDispatchFacets = (input: {
           objcClassListScanTruncated = true;
           break;
         }
+        classListSlotsExamined++;
+        classListEntriesUnread++;
         continue;
       }
+      classListSlotsExamined++;
       try {
         readClass(pointer.value);
       } catch (cause) {
@@ -499,10 +516,21 @@ export const decodeObjcDispatchFacets = (input: {
         // admitting again here would count one class twice: at the budget
         // boundary it would break before appending the failure reason, and
         // with larger limits malformed classes would starve valid ones.
+        classListEntriesUnread++;
         failures.push(`${hex(field)}: ${errorMessage(cause)}`);
       }
     }
   }
+  // A class the budget refused inside readClass leaves no record, so any
+  // truncation by the end of the class list may have skipped a class.
+  const classList: ObjcClassListScan = {
+    examined: classListSlotsExamined,
+    unread: classListEntriesUnread,
+    truncated:
+      objcClassListScanTruncated ||
+      classListSlotsExamined < classListSlots ||
+      budget.truncated,
+  };
   const categoriesExamined = decodeObjcCategories({
     sections,
     read,
@@ -520,5 +548,6 @@ export const decodeObjcDispatchFacets = (input: {
     categoriesExamined,
     objcListScanTruncated,
     objcClassListScanTruncated,
+    classList,
   };
 };
