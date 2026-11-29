@@ -1,4 +1,8 @@
 import {
+  claudeCodeMcpBlock,
+  readClaudeCodeMcpPolicy,
+} from "./ClaudeCodeMcpPolicy.js";
+import {
   qwenMcpRegistrationBlock,
   qwenMcpWorkspacePath,
   readQwenMcpSettings,
@@ -254,6 +258,38 @@ export const readClientRegistrationInspections = async (
     let selectedConfigPath = client.configPath;
     let selectedScope: ClientRegistrationScope | undefined;
     try {
+      const managed = await readClaudeCodeMcpPolicy(
+        client.claudeCodeManaged,
+        options.resources,
+      );
+      if (!managed.ok) {
+        if (
+          options.resources === undefined &&
+          managed.error.cleanupFailure !== undefined
+        )
+          throw managed.error.cleanupFailure;
+        record({
+          client: client.name,
+          config_path: managed.error.path,
+          command: [],
+          command_identity: "unknown",
+          state: "invalid",
+          remediation: managed.error.detail,
+        });
+        continue;
+      }
+      const controlled = claudeCodeMcpBlock(managed.value, undefined);
+      if (controlled !== undefined) {
+        record({
+          client: client.name,
+          config_path: controlled.path,
+          command: [],
+          command_identity: "unknown",
+          state: "manual",
+          remediation: controlled.reason,
+        });
+        continue;
+      }
       const configuration = await readEffectiveClientRegistrationConfiguration(
         client,
         options.resources,
@@ -357,16 +393,19 @@ export const readClientRegistrationInspections = async (
           );
         continue;
       }
+      const raw = effectiveClientServer(parsed, PRODUCT_IDENTITY.mcpServerKey);
       const policy =
-        client.qwenMcpSettings !== undefined
-          ? ok(undefined)
-          : await readClientPolicyBlock(
-              client,
-              parsed,
-              undefined,
-              options.resources,
-              options.environment ?? process.env,
-            );
+        client.claudeCodeManaged !== undefined
+          ? ok(claudeCodeMcpBlock(managed.value, raw)?.reason)
+          : client.qwenMcpSettings !== undefined
+            ? ok(undefined)
+            : await readClientPolicyBlock(
+                client,
+                parsed,
+                undefined,
+                options.resources,
+                options.environment ?? process.env,
+              );
       if (!policy.ok) {
         if (
           options.resources === undefined &&
@@ -385,7 +424,6 @@ export const readClientRegistrationInspections = async (
         continue;
       }
       const policyBlock = policy.value;
-      const raw = effectiveClientServer(parsed, PRODUCT_IDENTITY.mcpServerKey);
       if (raw === undefined) {
         const editabilityError =
           parsed.dialect === "dsh"
