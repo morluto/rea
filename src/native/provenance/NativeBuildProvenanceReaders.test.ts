@@ -330,7 +330,7 @@ it("classifies toolchain identification strings", () => {
   ).toEqual({
     kind: "compiler",
     name: "Clang",
-    version: "14.0.0",
+    version: "14.0.0-1ubuntu1",
   });
   expect(
     classifyToolchainIdent("rustc version 1.70.0 (90c541806 2023-05-31)"),

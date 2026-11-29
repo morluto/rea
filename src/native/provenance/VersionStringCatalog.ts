@@ -35,26 +35,32 @@ export const VERSION_STRING_CATALOG: readonly VersionStringPattern[] = [
   {
     id: "gcc-ident",
     kind: "compiler",
-    pattern: /GCC: \(([^)\0\n]{0,96})\) (\d+(?:\.\d+){0,2})\b/g,
+    pattern:
+      /GCC: \(([^)\0\n]{0,96})\) (\d+(?:\.\d+){0,2})\b(?:-[0-9A-Za-z.+~]{1,32})?(?: \d{8})?(?: \([^()\0\n]{1,64}\))?/g,
     name: fixed("GCC"),
     version: group(2),
-    basis: "GCC identification string (`GCC: (<vendor>) <version>`)",
+    basis:
+      "GCC identification string (`GCC: (<vendor>) <version>` with any build suffix, snapshot date, and parenthesized tag)",
   },
   {
     id: "clang-ident",
     kind: "compiler",
-    pattern: /\bclang version (\d+\.\d+\.\d+)/g,
+    pattern:
+      /\bclang version (\d+\.\d+\.\d+[a-z]{0,8}(?:-[0-9A-Za-z.+~]{1,48})?)(?: \([^()\0\n]{1,160}\))?/g,
     name: fixed("Clang"),
     version: group(1),
-    basis: "Clang identification string (`clang version <version>`)",
+    basis:
+      "Clang identification string (`clang version <version>` with any vendor suffix and parenthesized build id)",
   },
   {
     id: "rustc-ident",
     kind: "compiler",
-    pattern: /\brustc version (\d+\.\d+\.\d+)/g,
+    pattern:
+      /\brustc version (\d+\.\d+\.\d+(?:-[0-9A-Za-z.]{1,32})?)(?: \([0-9a-f]{7,40} \d{4}-\d\d-\d\d\))?/g,
     name: fixed("rustc"),
     version: group(1),
-    basis: "rustc identification string (`rustc version <version>`)",
+    basis:
+      "rustc identification string (`rustc version <version>[-<channel>] (<commit> <date>)`)",
   },
   {
     id: "zlib",

@@ -118,13 +118,14 @@ const IDENT_FORMATS: readonly {
     group: 2,
   },
   {
-    pattern: /\bclang version (\d+\.\d+\.\d+)/,
+    pattern:
+      /\bclang version (\d+\.\d+\.\d+[a-z]{0,8}(?:-[0-9A-Za-z.+~]{1,48})?)/,
     kind: "compiler",
     name: "Clang",
     group: 1,
   },
   {
-    pattern: /^rustc version (\d+\.\d+\.\d+)/,
+    pattern: /^rustc version (\d+\.\d+\.\d+(?:-[0-9A-Za-z.]{1,32})?)/,
     kind: "compiler",
     name: "rustc",
     group: 1,
@@ -335,7 +336,7 @@ const CPU_PROFILES: Readonly<Record<string, string>> = {
   A: "Application",
   R: "Real-time",
   M: "Microcontroller",
-  S: "Classic or Application",
+  S: "Application or Real-time (classic programmer's model)",
 };
 
 /** Bounded reader over one attribute subsection. */

@@ -332,3 +332,22 @@ describe("build provenance hostile and unreadable inputs", () => {
     expect(report.findings[0]?.name).toBe("iOS Simulator minimum version");
   });
 });
+
+it("reads the S CPU profile as Application or Real-time", () => {
+  const report = read(
+    elfProvenanceFixture([
+      {
+        name: ".ARM.attributes",
+        type: SHT_ARM_ATTRIBUTES,
+        data: armAttributesSection([{ tag: 7, number: 0x53 }]),
+      },
+    ]),
+  );
+  expect(report.findings).toContainEqual(
+    expect.objectContaining({
+      name: "Tag_CPU_arch_profile",
+      value: "83",
+      meaning: "Application or Real-time (classic programmer's model)",
+    }),
+  );
+});
