@@ -300,6 +300,25 @@ it("treats version-manager and package-cache launcher spellings as transient", (
     command("C:\\Users\\a\\.volta\\tools\\image\\node\\22.1.0\\node.exe"),
   ).toEqual(["C:\\Users\\a\\.volta\\tools\\image\\node\\22.1.0\\node.exe"]);
   expect(
+    command("C:\\Users\\a\\AppData\\Roaming\\nvm\\v22.1.0\\node.exe"),
+  ).toEqual(["C:\\Users\\a\\AppData\\Roaming\\nvm\\v22.1.0\\node.exe"]);
+  expect(
+    registrationRuntimePath(
+      "/home/alice/.nvm/versions/node/v22.1.0/bin/node",
+      "node",
+      {},
+      "linux",
+    ),
+  ).toBeUndefined();
+  expect(
+    registrationRuntimePath(
+      "C:\\Users\\a\\AppData\\Roaming\\nvm\\v22.1.0\\node.exe",
+      "node",
+      {},
+      "win32",
+    ),
+  ).toBeUndefined();
+  expect(
     registrationRuntimePath("C:\\node\\node.exe", "node", {}, "win32"),
   ).toBe("C:\\node\\node.exe");
   expect(

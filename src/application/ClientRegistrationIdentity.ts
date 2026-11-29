@@ -476,7 +476,11 @@ const versionedLauncherPath = (
     if (same(segment, "pnpm") && same(next, "dlx")) return true;
     if (same(segment, ".bun") && same(next, "install") && same(third, "cache"))
       return true;
-    if (same(segment, "nvm") && same(next, "versions") && same(third, "node"))
+    if (
+      (same(segment, "nvm") || same(segment, ".nvm")) &&
+      ((same(next, "versions") && same(third, "node")) ||
+        nvmVersionDirectory(next))
+    )
       return true;
     if (
       same(segment, ".volta") &&
@@ -496,6 +500,15 @@ const versionedLauncherPath = (
     if (same(segment, "mise") && same(next, "installs")) return true;
   }
   return false;
+};
+
+/** nvm-windows keeps each Node in `nvm/v<version>`, with no `versions/node`. */
+const nvmVersionDirectory = (segment: string): boolean => {
+  const version = segment.toLowerCase();
+  const digit = version.codePointAt(1);
+  return (
+    version.startsWith("v") && digit !== undefined && digit >= 48 && digit <= 57
+  );
 };
 
 export const transientClientLauncherPaths = (

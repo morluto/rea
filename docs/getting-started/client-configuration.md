@@ -17,17 +17,18 @@ the client can launch it.
 For JavaScript installations, setup registers the selected runtime
 executable and REA script by absolute path. On POSIX, it prefers executable
 `node` or `bun` and REA aliases on setup's `PATH` only when they resolve to the
-same selected files. Setup skips paths that pass through fnm multishell
-directories or `XDG_RUNTIME_DIR`, including through another symlink.
-This preserves durable manager aliases across
-version updates. When no eligible alias exists, setup uses the selected
-installation paths. This also applies when setup
-runs through a package runner: retain the selected cache entry and runtime while
-the registration uses them. Clearing either makes startup fail without resolving
-another package from the client's project. Setup refreshes a registration of
-another installed `rea-agents` package; when that installation is gone, restore
-it before repairing the registration, because an unidentified registration
-remains untouched. See
+same selected files. A same-file alias is kept only when its own spelling stays
+outside a versioned or cache directory, including when that alias is a symlink
+to a file inside one. Setup does not save a runtime or script path under an
+fnm session directory, `XDG_RUNTIME_DIR`, nvm (`nvm/versions/node`,
+`.nvm/versions/node`, or an nvm-windows `nvm\v<version>` directory), Volta's
+`tools/image/node` directory, a Homebrew `Cellar/node` keg, `mise/installs`,
+`_npx`, pnpm `dlx`, or the bun install cache. When every candidate is inside
+one of those directories, setup writes no registration command. Install Node
+outside them, or put that Node's stable alias on `PATH`, then rerun setup.
+Setup refreshes a registration of another installed `rea-agents` package; when
+that installation is gone, restore it before repairing the registration,
+because an unidentified registration remains untouched. See
 [installation and recovery](installation.md#package-runners-and-global-installation).
 
 For a supported Aube v2 package shim, setup saves a wrapper around the shim so
