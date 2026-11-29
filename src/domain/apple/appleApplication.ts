@@ -1,3 +1,4 @@
+import { isJavaScriptApplicationFormat } from "../javascript/javascriptApplicationFormats.js";
 import { evidenceSubjectDisplay } from "../evidence.js";
 import { z } from "zod";
 import { AnalysisInputError } from "../analysisErrorCore.js";
@@ -274,7 +275,7 @@ const classifyComponents = (
       executables.push(component);
     if (isWithinAnyRoot(path, frameworkRootSet)) frameworks.push(component);
     if (nativeLib) native_libraries.push(component);
-    if (format === "javascript-bundle") javascript.push(component);
+    if (isJavaScriptApplicationFormat(format)) javascript.push(component);
     if (
       anatomyTailMatches(path, ["_CodeSignature", "CodeResources"]) ||
       anatomyNameIs(tail, "embedded.mobileprovision") ||
@@ -325,7 +326,7 @@ const identifyRuntimeFamilies = (all: readonly Component[]) => {
   >();
   for (const { path, format } of all) {
     if (isMachOFormat(format)) families.add("native");
-    else if (format === "javascript-bundle") families.add("javascript");
+    else if (isJavaScriptApplicationFormat(format)) families.add("javascript");
     if (!families.has("swift-objective-c") && isSwiftRuntimeLibrary(path))
       families.add("swift-objective-c");
     const convention = nativeRuntimeConvention(path);
