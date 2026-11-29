@@ -531,8 +531,9 @@ interface StopRetention {
 
 /**
  * The leader has exited and a pipe is still open. Record group members whose
- * start times were read on this pass. A holder that is not in the group, or
- * a leader pid that was reused, stays an incomplete census and is not signalled.
+ * start times were read on this pass. The leader's child list is gone, so a
+ * detached worker that still holds the pipe is outside that group. The census
+ * stays incomplete, and those members are not signalled.
  */
 const descendantsOfExitedLeader = (
   leaderPid: number,
@@ -548,11 +549,9 @@ const descendantsOfExitedLeader = (
     pid: member.pid,
     startTime: member.startTime,
   }));
-  const incomplete =
-    group.lineageUnknown || group.capped || unfinishedDescendants.length === 0;
   return {
     ...(unfinishedDescendants.length === 0 ? {} : { unfinishedDescendants }),
-    ...(incomplete ? { censusIncomplete: true as const } : {}),
+    censusIncomplete: true,
   };
 };
 

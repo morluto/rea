@@ -298,10 +298,7 @@ describe("bounded command stop facts", () => {
         expect(output).not.toHaveProperty("stopped");
         expect(output).not.toHaveProperty("signalDelivered");
         if (process.platform === "linux")
-          expect(
-            output.censusIncomplete === true ||
-              (output.unfinishedDescendants?.length ?? 0) > 0,
-          ).toBe(true);
+          expect(output.censusIncomplete).toBe(true);
         else {
           expect(output).not.toHaveProperty("censusIncomplete");
           expect(output).not.toHaveProperty("unfinishedDescendants");
@@ -340,10 +337,7 @@ describe("bounded command abandoned output", () => {
       expect(output.outputTruncated).toBe(true);
       expect(output).not.toHaveProperty("stopped");
       if (process.platform === "linux")
-        expect(
-          output.censusIncomplete === true ||
-            (output.unfinishedDescendants?.length ?? 0) > 0,
-        ).toBe(true);
+        expect(output.censusIncomplete).toBe(true);
       else {
         expect(output).not.toHaveProperty("censusIncomplete");
         expect(output).not.toHaveProperty("unfinishedDescendants");
@@ -357,6 +351,42 @@ describe("bounded command abandoned output", () => {
         }
     }
   });
+
+  it.skipIf(process.platform !== "linux")(
+    "keeps the census incomplete when a group member holds the pipe",
+    async () => {
+      const started = performance.now();
+      let grandchild: number | undefined;
+      try {
+        const output = await execFileBoundedOutput(
+          process.execPath,
+          [
+            "-e",
+            "const {spawn}=require('node:child_process'); const child=spawn(process.execPath,['-e','setInterval(()=>{},1e9)'],{stdio:'inherit'}); process.stderr.write(String(child.pid)+'\\n'); child.unref(); process.exit(0);",
+          ],
+          { env: process.env, limit, timeoutMs: 200 },
+        );
+        grandchild = Number(output.stderr.trim().split(/\s+/u).at(-1));
+        expect(performance.now() - started).toBeLessThan(3_000);
+        expect(output.exitCode).toBe(0);
+        expect(output).not.toHaveProperty("stopped");
+        expect(output.censusIncomplete).toBe(true);
+        if (linuxChildListAvailable())
+          expect(output.unfinishedDescendants).toEqual(
+            expect.arrayContaining([
+              expect.objectContaining({ pid: grandchild }),
+            ]),
+          );
+      } finally {
+        if (grandchild !== undefined && Number.isInteger(grandchild))
+          try {
+            process.kill(grandchild, "SIGKILL");
+          } catch {
+            // The descendant already exited.
+          }
+      }
+    },
+  );
 });
 
 describe("bounded command descendant stop", () => {
