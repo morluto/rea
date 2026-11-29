@@ -9,6 +9,7 @@ import {
 import {
   PE_SECTION_HEADER_BYTES,
   peSectionTableExtent,
+  peSectionVirtualExtent,
   readPeSectionHeader,
 } from "./peSectionHeader.js";
 import { err, ok, type Result } from "./result.js";
@@ -149,6 +150,7 @@ export const validateWindowsNativeArtifact = (
 const DELAY_IMPORT_DIRECTORY = 13;
 const DELAY_DESCRIPTOR_BYTES = 32;
 const PE64_THUNK_BYTES = 8;
+const IMAGE_SCN_MEM_READ = 0x4000_0000;
 const IMAGE_SCN_MEM_WRITE = 0x8000_0000;
 
 /** Check the linker output before publication, independently of artifact identity. */
@@ -196,11 +198,18 @@ export const validateWindowsNativeDelayImports = (
     );
     if (section.ok) sections.push(section.value);
   }
-  const locate = (rva: number, length: number) => {
+  const locate = (
+    rva: number,
+    length: number,
+    backing: "file" | "image" = "file",
+  ) => {
     const candidates = sections.filter(
       (section) =>
         rva >= section.virtual_address &&
-        rva - section.virtual_address + length <= section.size &&
+        rva - section.virtual_address + length <=
+          (backing === "file"
+            ? section.size
+            : peSectionVirtualExtent(section.virtual_size, section.raw_size)) &&
         section.offset + section.size <= bytes.length,
     );
     const selected = uniqueKeyed(
@@ -235,6 +244,24 @@ export const validateWindowsNativeDelayImports = (
       if (address === 0n) return false;
     }
   };
+  const readableDllName = (rva: number): boolean => {
+    const section = locate(rva, 1);
+    if (
+      section === undefined ||
+      (section.characteristics & IMAGE_SCN_MEM_READ) === 0
+    )
+      return false;
+    const start = section.offset + rva - section.virtual_address;
+    return bytes.subarray(start, section.offset + section.size).indexOf(0) > 0;
+  };
+  const writableModuleHandle = (rva: number): boolean => {
+    // The loader may keep its initially zero handle in zero-filled image data.
+    const section = locate(rva, PE64_THUNK_BYTES, "image");
+    return (
+      section !== undefined &&
+      (section.characteristics & IMAGE_SCN_MEM_WRITE) !== 0
+    );
+  };
   const isNullDescriptor = (offset: number) =>
     bytes
       .subarray(offset, offset + DELAY_DESCRIPTOR_BYTES)
@@ -247,6 +274,7 @@ export const validateWindowsNativeDelayImports = (
   ) {
     const attributes = reader.u32(descriptor);
     const nameRva = reader.u32(descriptor + 4);
+    const moduleHandleRva = reader.u32(descriptor + 8);
     const iatRva = reader.u32(descriptor + 12);
     const namesRva = reader.u32(descriptor + 16);
     if (descriptor > start && isNullDescriptor(descriptor))
@@ -257,6 +285,10 @@ export const validateWindowsNativeDelayImports = (
       return fail(
         "has a delay-import address table outside writable PE data or inconsistent with its name table; check the MinGW linker",
       );
+    if (!readableDllName(nameRva))
+      return fail("has an unreadable or unterminated delay-import DLL name");
+    if (moduleHandleRva === 0 || !writableModuleHandle(moduleHandleRva))
+      return fail("has a delay-import module handle outside writable PE data");
   }
   // GNU ld places the null descriptor immediately after the advertised size.
   // Require the complete descriptor to remain mapped in the same section.

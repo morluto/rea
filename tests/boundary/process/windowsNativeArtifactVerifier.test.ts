@@ -73,6 +73,8 @@ const delayImportFixture = () => {
   bytes.writeUInt32LE(0xc000_0040, section + 36);
   bytes.writeUInt32LE(1, descriptors);
   bytes.writeUInt32LE(0x10b0, descriptors + 4);
+  bytes.writeUInt32LE(0x10a0, descriptors + 8);
+  bytes.write("fixture.dll\0", descriptors + 176, "ascii");
   bytes.writeUInt32LE(0x1080, descriptors + 12);
   bytes.writeUInt32LE(0x1040, descriptors + 16);
   bytes.writeBigUInt64LE(1n, descriptors + 64);
@@ -143,6 +145,26 @@ for (const mode of ["preinstall source", "packed source-free"]) {
         ...manifest,
         artifactBytes: bytes.length,
       });
+      // A module handle can be backed by zero-filled writable image data.
+      bytes.writeUInt32LE(200, section + 8);
+      bytes.writeUInt32LE(0x10c0, descriptors + 8);
+      await writeArtifact();
+      expect((await run()).exitCode).toBe(0);
+      bytes.writeUInt32LE(192, section + 8);
+
+      await writeArtifact();
+      expect((await run()).stderr).toContain(
+        "module handle outside writable PE data",
+      );
+      bytes.writeUInt32LE(0x10a0, descriptors + 8);
+
+      bytes.writeUInt32LE(0x10c0, descriptors + 4);
+      await writeArtifact();
+      expect((await run()).stderr).toContain(
+        "unreadable or unterminated delay-import DLL name",
+      );
+      bytes.writeUInt32LE(0x10b0, descriptors + 4);
+
       bytes.writeUInt32LE(32, directory + 4);
       await writeArtifact();
       expect((await run()).exitCode).toBe(0);
@@ -178,15 +200,23 @@ for (const mode of ["preinstall source", "packed source-free"]) {
       expect(readOnlyTail.exitCode).not.toBe(0);
       expect(readOnlyTail.stderr).toContain("outside writable PE data");
       // The loader reads a null terminator but does not patch that slot.
+      bytes.writeUInt32LE(0x1060, descriptors + 8);
       bytes.writeBigUInt64LE(0n, descriptors + 72);
       bytes.writeBigUInt64LE(0n, descriptors + 136);
       await writeArtifact();
       const readOnlyTerminator = await run();
       expect(readOnlyTerminator.exitCode, readOnlyTerminator.stderr).toBe(0);
+      bytes.writeUInt32LE(0x10a0, descriptors + 8);
+      await writeArtifact();
+      expect((await run()).stderr).toContain(
+        "module handle outside writable PE data",
+      );
+      bytes.writeUInt32LE(0x1060, descriptors + 8);
       bytes.writeBigUInt64LE(2n, descriptors + 72);
       bytes.writeBigUInt64LE(2n, descriptors + 136);
 
       bytes.writeUInt32LE(0xc000_0040, tailSection + 36);
+      bytes.writeUInt32LE(0x10a0, descriptors + 8);
       await writeArtifact();
       const writableTail = await run();
       expect(writableTail.exitCode, writableTail.stderr).toBe(0);
