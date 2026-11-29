@@ -372,7 +372,9 @@ export const decodeObjcDispatchFacets = (input: {
         const size = read.u32(entry + 28n);
         // Swift stores 0 as the offset of a field whose offset is not fixed,
         // and size 0 and alignment 1 for a field type without a fixed layout;
-        // its initializer assigns them at load.
+        // its initializer assigns them at load. A field of a zero-size type,
+        // such as `Void`, has the same bytes, and ivar_t does not record the
+        // field's type, so its size stays unknown too.
         const offsetAssignedAtLoad = swiftInitialized && value === 0;
         const layoutAssignedAtLoad = swiftInitialized && size === 0;
         result.objc_ivars.push({

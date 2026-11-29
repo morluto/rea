@@ -1179,7 +1179,9 @@ complete observation.
   layout from the Swift metadata initializer at load. In such a class, an ivar
   with a stored offset of 0 has a null `offset`. An ivar with a stored size of 0
   has a null `size`, `alignment` and `type_encoding`. Either row is partial with
-  `ivar_layout_assigned_at_load`.
+  `ivar_layout_assigned_at_load`. A field of a zero-size type, such as `Void`,
+  has the same stored bytes as a placeholder, and the ivar list does not record
+  the field's type, so its size is reported as unknown too.
   Pointers are decoded through the image's fixups:
   - `LC_DYLD_CHAINED_FIXUPS` rebases and binds, including the authenticated
     arm64e formats;
