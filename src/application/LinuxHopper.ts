@@ -6,7 +6,11 @@ import { access, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, posix } from "node:path";
 
-import { execFileBoundedOutput } from "../process/ExecFileBoundedOutput.js";
+import {
+  boundedStopLiveness,
+  execFileBoundedOutput,
+  type BoundedStopTransaction,
+} from "../process/ExecFileBoundedOutput.js";
 import { execFileOutput } from "../process/ExecFileOutput.js";
 import { ArtifactReaderFailure } from "../resources/index.js";
 import {
@@ -151,6 +155,16 @@ export interface LinuxPackageInstallFailure {
     readonly timeoutMs: number;
     readonly signalDelivered: boolean;
   };
+  /**
+   * The leader that was still this process when the stop was not delivered.
+   * Present only for that undelivered stop.
+   */
+  readonly unfinishedTransaction?: BoundedStopTransaction;
+  /**
+   * True when that stop could not see every process that might still read
+   * the staged archive.
+   */
+  readonly censusIncomplete?: true;
 }
 
 /** Whether the package-manager step installed the verified package. */
@@ -284,9 +298,12 @@ export interface LinuxHopperTemporaryCleanupFailure {
   readonly reason: string;
   /**
    * `transaction-exit` means a package command may still read this directory.
-   * Cleanup reports the path and does not remove it.
+   * Cleanup removes it once `transaction` has exited. Without `transaction`,
+   * the process cannot be confirmed, so cleanup keeps the directory.
    */
   readonly retainUntil?: "transaction-exit";
+  /** The process whose exit releases a `transaction-exit` hold. */
+  readonly transaction?: BoundedStopTransaction;
 }
 
 /** Own failed temporary cleanup until a later retry succeeds. */
@@ -302,10 +319,17 @@ export class LinuxHopperTemporaryCleanupOwner {
 
   async retry(
     cleanup: (path: string) => Promise<void>,
+    liveness: (
+      transaction: BoundedStopTransaction,
+    ) => "running" | "exited" | "unreadable" = boundedStopLiveness,
   ): Promise<AnalysisCleanupObservation | undefined> {
     const failures: string[] = [];
     for (const [path, failure] of this.pending) {
-      if (failure.retainUntil === "transaction-exit") {
+      if (
+        failure.retainUntil === "transaction-exit" &&
+        (failure.transaction === undefined ||
+          liveness(failure.transaction) !== "exited")
+      ) {
         failures.push(`${path} remains: ${failure.reason}`);
         continue;
       }
@@ -401,6 +425,30 @@ export const readLinuxDistribution = async (
     void cause;
     return undefined;
   }
+};
+
+/**
+ * Keep the staged archive while a recorded transaction can still read it,
+ * or while the stop could not see every process. An undelivered stop whose
+ * leader is already gone, and whose census was complete, does not need it.
+ */
+const retainedStagingCleanup = (
+  result: LinuxHopperInstallResult,
+  path: string,
+): LinuxHopperTemporaryCleanupFailure | undefined => {
+  if (result.status !== "failed") return undefined;
+  const failure = result.packageFailure;
+  if (failure?.completionWindow?.signalDelivered !== false) return undefined;
+  const transaction = failure.unfinishedTransaction;
+  if (transaction === undefined && failure.censusIncomplete !== true)
+    return undefined;
+  return {
+    path,
+    reason:
+      "The package transaction may still be running and can still read this directory.",
+    retainUntil: "transaction-exit",
+    ...(transaction === undefined ? {} : { transaction }),
+  };
 };
 
 /** Download, verify, install, and read back the official Hopper Linux package. */
@@ -531,21 +579,8 @@ export const installLinuxHopper = async (
     };
   }
   if (temporary === undefined) return result;
-  // The privileged process may still open this archive. Deleting it now
-  // makes that transaction fail with a missing file.
-  if (
-    result.status === "failed" &&
-    result.packageFailure?.completionWindow?.signalDelivered === false
-  )
-    return {
-      ...result,
-      cleanupFailure: {
-        path: temporary,
-        reason:
-          "The package transaction may still be running and can still read this directory.",
-        retainUntil: "transaction-exit",
-      },
-    };
+  const retained = retainedStagingCleanup(result, temporary);
+  if (retained !== undefined) return { ...result, cleanupFailure: retained };
   try {
     await host.cleanup(temporary);
     return result;
@@ -882,6 +917,12 @@ const runPackageManagerCommand = async (
                 : true,
           },
         }
+      : {}),
+    ...(stopUndelivered && output.unfinishedTransaction !== undefined
+      ? { unfinishedTransaction: output.unfinishedTransaction }
+      : {}),
+    ...(stopUndelivered && output.censusIncomplete === true
+      ? { censusIncomplete: true as const }
       : {}),
   };
   if (windowElapsed && isAborted(signal) && !ownStatus && !stopUndelivered)

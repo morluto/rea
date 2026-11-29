@@ -457,6 +457,7 @@ describe("Linux Hopper cleanup and failure details", () => {
       ...host.packageFailure,
       exitCode: null,
       completionWindow: { timeoutMs: 900_000, signalDelivered: false },
+      unfinishedTransaction: { pid: 4242, startTime: "100" },
     };
     expect(await installFixture(host)).toMatchObject({
       status: "failed",
@@ -466,8 +467,48 @@ describe("Linux Hopper cleanup and failure details", () => {
         reason:
           "The package transaction may still be running and can still read this directory.",
         retainUntil: "transaction-exit",
+        transaction: { pid: 4242, startTime: "100" },
       },
     });
+    expect(host.cleaned).toEqual([]);
+  });
+
+  it("removes the staging directory when an undelivered stop has no live transaction", async () => {
+    const host = new RecordingLinuxHost();
+    host.installSucceeds = false;
+    host.packageFailure = {
+      ...host.packageFailure,
+      exitCode: null,
+      completionWindow: { timeoutMs: 900_000, signalDelivered: false },
+    };
+    const result = await installFixture(host);
+    expect(result).toMatchObject({
+      status: "failed",
+      reason: "authorization_or_package_manager",
+    });
+    expect(result).not.toHaveProperty("cleanupFailure");
+    expect(host.cleaned).toEqual(["/tmp/rea test"]);
+  });
+
+  it("keeps the staging directory when the stop census is incomplete", async () => {
+    const host = new RecordingLinuxHost();
+    host.installSucceeds = false;
+    host.packageFailure = {
+      ...host.packageFailure,
+      exitCode: null,
+      completionWindow: { timeoutMs: 900_000, signalDelivered: false },
+      censusIncomplete: true,
+    };
+    const result = await installFixture(host);
+    expect(result).toMatchObject({
+      status: "failed",
+      cleanupFailure: {
+        path: "/tmp/rea test",
+        retainUntil: "transaction-exit",
+      },
+    });
+    if (result.status === "failed")
+      expect(result.cleanupFailure).not.toHaveProperty("transaction");
     expect(host.cleaned).toEqual([]);
   });
 
@@ -582,6 +623,33 @@ describe("Linux Hopper temporary cleanup ownership", () => {
       }),
     ).toMatchObject({ resources: ["/tmp/rea-hopper"] });
     expect(attempts).toBe(0);
+  });
+
+  it("removes the directory after the recorded transaction exits", async () => {
+    const owner = new LinuxHopperTemporaryCleanupOwner();
+    const states = ["running", "exited"] as const;
+    let index = 0;
+    owner.retain({
+      path: "/tmp/rea-hopper",
+      reason:
+        "The package transaction may still be running and can still read this directory.",
+      retainUntil: "transaction-exit",
+      transaction: { pid: 4242, startTime: "100" },
+    });
+    let attempts = 0;
+    const liveness = () => states[index++] ?? "exited";
+    expect(
+      await owner.retry(async () => {
+        attempts += 1;
+      }, liveness),
+    ).toMatchObject({ resources: ["/tmp/rea-hopper"] });
+    expect(attempts).toBe(0);
+    expect(
+      await owner.retry(async () => {
+        attempts += 1;
+      }, liveness),
+    ).toBeUndefined();
+    expect(attempts).toBe(1);
   });
 });
 
