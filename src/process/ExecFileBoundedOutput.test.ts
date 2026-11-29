@@ -320,10 +320,15 @@ describe("bounded command stop facts", () => {
         expect(output.exitCode).toBe(1);
         expect(output).not.toHaveProperty("stopped");
         expect(output).not.toHaveProperty("signalDelivered");
-        expect(
-          output.censusIncomplete === true ||
-            (output.unfinishedDescendants?.length ?? 0) > 0,
-        ).toBe(true);
+        if (process.platform === "linux")
+          expect(
+            output.censusIncomplete === true ||
+              (output.unfinishedDescendants?.length ?? 0) > 0,
+          ).toBe(true);
+        else {
+          expect(output).not.toHaveProperty("censusIncomplete");
+          expect(output).not.toHaveProperty("unfinishedDescendants");
+        }
       } finally {
         if (grandchild !== undefined && Number.isInteger(grandchild))
           try {
@@ -439,6 +444,58 @@ describe("bounded command descendant stop", () => {
           expect(await processHasStopped(grandchild as number)).toBe(true);
         } else expect(output.signalDelivered).toBe(false);
       } finally {
+        if (grandchild !== undefined && Number.isInteger(grandchild))
+          try {
+            process.kill(grandchild, "SIGKILL");
+          } catch {
+            // The descendant already exited.
+          }
+      }
+    },
+    15_000,
+  );
+
+  it.skipIf(process.platform !== "linux")(
+    "records a descendant whose stop was refused",
+    async () => {
+      const started = performance.now();
+      const originalProcessKill = process.kill.bind(process);
+      const groupKill = vi.spyOn(process, "kill").mockImplementation(((
+        pid: number,
+        signal?: NodeJS.Signals | number,
+      ) => {
+        if (typeof pid === "number" && pid > 0 && signal === "SIGKILL")
+          throw Object.assign(new Error("EPERM"), {
+            code: "EPERM",
+            syscall: "kill",
+          });
+        return originalProcessKill(pid, signal);
+      }) as typeof process.kill);
+      let grandchild: number | undefined;
+      try {
+        const output = await execFileBoundedOutput(
+          process.execPath,
+          [
+            "-e",
+            "const {spawn}=require('node:child_process'); const child=spawn(process.execPath,['-e','setInterval(()=>{},1e9)'],{detached:true,stdio:'inherit'}); child.unref(); process.stderr.write(String(child.pid)+'\\n'); setInterval(()=>{},1e9);",
+          ],
+          { env: process.env, limit, timeoutMs: 200 },
+        );
+        grandchild = Number(output.stderr.trim().split(/\s+/u).at(-1));
+        expect(performance.now() - started).toBeGreaterThanOrEqual(4_500);
+        expect(performance.now() - started).toBeLessThan(12_000);
+        expect(output.stopped).toBe("timeout");
+        expect(output.signalDelivered).toBe(false);
+        expect(Number.isInteger(grandchild)).toBe(true);
+        if (linuxChildListAvailable())
+          expect(output.unfinishedDescendants).toEqual(
+            expect.arrayContaining([
+              expect.objectContaining({ pid: grandchild }),
+            ]),
+          );
+        else expect(output.censusIncomplete).toBe(true);
+      } finally {
+        groupKill.mockRestore();
         if (grandchild !== undefined && Number.isInteger(grandchild))
           try {
             process.kill(grandchild, "SIGKILL");

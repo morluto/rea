@@ -401,7 +401,11 @@ const linuxGroupOfOriginalLeader = (
 const stopLinuxTree = (
   leaderPid: number,
   tracked: readonly TrackedProcess[],
-): StopOutcome => {
+): {
+  readonly outcome: StopOutcome;
+  readonly members: readonly TrackedProcess[];
+  readonly incomplete: boolean;
+} => {
   const leader = tracked.find((member) => member.pid === leaderPid);
   const discover = (
     current: readonly TrackedProcess[],
@@ -437,7 +441,11 @@ const stopLinuxTree = (
   const second = discover(first.members);
   outcome = combineStop(outcome, killTrackedProcesses(second.members));
   if (second.incomplete) outcome = "refused";
-  return outcome;
+  return {
+    outcome,
+    members: second.members,
+    incomplete: first.incomplete || second.incomplete,
+  };
 };
 
 const leaderHasExited = (child: ChildProcess): boolean =>
@@ -543,8 +551,14 @@ const undeliveredStop = (
 ): StopRetention => {
   const unfinishedTransaction =
     pid === undefined ? undefined : unfinishedTransactionOf(pid, tracked);
+  const unfinishedDescendants = tracked.members.flatMap((member) => {
+    if (pid !== undefined && member.pid === pid) return [];
+    if (processIdentity(member) === "gone") return [];
+    return [{ pid: member.pid, startTime: member.startTime }];
+  });
   return {
     ...(unfinishedTransaction === undefined ? {} : { unfinishedTransaction }),
+    ...(unfinishedDescendants.length === 0 ? {} : { unfinishedDescendants }),
     ...(tracked.lineageUnknown || tracked.capped
       ? { censusIncomplete: true as const }
       : {}),
@@ -647,8 +661,15 @@ const armBoundedStop = (
     if (signalLeader(child, "SIGTERM")) signalDelivered = true;
     grace = setTimeout(() => {
       if (tracked.members.length > 0 && child.pid !== undefined) {
-        let outcome = stopLinuxTree(child.pid, tracked.members);
-        if (tracked.capped || tracked.lineageUnknown) outcome = "refused";
+        const stoppedTree = stopLinuxTree(child.pid, tracked.members);
+        const lineageUnknown = tracked.lineageUnknown || stoppedTree.incomplete;
+        tracked = {
+          members: stoppedTree.members,
+          capped: tracked.capped,
+          lineageUnknown,
+        };
+        let outcome = stoppedTree.outcome;
+        if (tracked.capped || lineageUnknown) outcome = "refused";
         if (outcome === "refused") signalDelivered = false;
         else if (outcome === "stopped") signalDelivered = true;
       } else if (signalLeader(child, "SIGKILL")) signalDelivered = true;
