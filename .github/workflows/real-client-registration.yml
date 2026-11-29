@@ -40,8 +40,8 @@ jobs:
             package: "@google/gemini-cli"
             version: "0.70.0"
           - client: opencode
-            package: "opencode-ai"
-            version: "1.19.6"
+            package: "@opencode/cli"
+            version: "2.2.7"
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
