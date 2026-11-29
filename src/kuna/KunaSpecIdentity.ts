@@ -1,0 +1,535 @@
+import { randomUUID } from "node:crypto";
+import type { Stats } from "node:fs";
+import { lstat, opendir, readlink, realpath, stat } from "node:fs/promises";
+
+import { z } from "zod";
+
+import { equalJsonValues, type JsonValue } from "../domain/jsonValue.js";
+import { digestCanonicalValue } from "../domain/canonicalDigest.js";
+import {
+  compareUnicodeCodePoints,
+  compositeKey,
+} from "../domain/unicodeCodePointOrder.js";
+import { isQualifiedCallerPath } from "../filesystem/callerPath.js";
+import { decodeDirectoryEntryName } from "../filesystem/decodeDirectoryEntryName.js";
+import type { DirectoryEntryName } from "../filesystem/decodeDirectoryEntryName.js";
+import { OwnedDirectoryHandle } from "../filesystem/OwnedDirectoryHandle.js";
+import {
+  RegularFileCancelled,
+  RegularFileCleanupFailure,
+  regularFileCancellation,
+} from "../filesystem/OwnedRegularFile.js";
+import {
+  RegularFileChangedError,
+  RegularFileOperationCancelled,
+  assertRegularFileActive,
+} from "../filesystem/RegularFile.js";
+import {
+  hashStableFile,
+  stableFileHashCause,
+} from "../filesystem/StableFileHash.js";
+import type { OwnedFileHandle } from "../filesystem/OwnedFileHandle.js";
+import {
+  AnalysisCleanupLease,
+  ArtifactReaderFailure,
+} from "../resources/index.js";
+import { errorMessage } from "../kernel/errorMessage.js";
+
+/**
+ * Variables a source-built Kuna uses to find compiled SLEIGH specifications.
+ * A release executable carries those specifications and ignores both.
+ */
+export const KUNA_SPEC_VARIABLES = ["KUNA_SPECS", "SLEIGHHOME"] as const;
+
+export type KunaSpecVariable = (typeof KUNA_SPEC_VARIABLES)[number];
+
+/** Caller-selected path, preserved exactly, including when it is not absolute. */
+export interface KunaSelectedSpec {
+  readonly variable: KunaSpecVariable;
+  readonly path: string;
+}
+
+/**
+ * Why a selected tree has no content digest. A partial digest is not an
+ * identity: it could alias a different tree, so the caller must not reuse it.
+ */
+export const KUNA_SPEC_UNKNOWN_REASONS = [
+  "not_absolute",
+  "not_directory",
+  "unreadable",
+  "limit",
+  "cycle",
+  "unstable",
+] as const;
+
+export type KunaSpecUnknownReason = (typeof KUNA_SPEC_UNKNOWN_REASONS)[number];
+
+const SHA256_PATTERN = /^[0-9a-f]{64}$/u;
+
+/**
+ * One selected specification tree. `reuse_fence` exists only when the bytes
+ * could not be identified: each inspection then has its own cache and profile
+ * identity, so an unknown tree is never treated as compatible with another.
+ */
+export const kunaExternalSpecRecordSchema = z.discriminatedUnion("status", [
+  z.strictObject({
+    variable: z.enum(KUNA_SPEC_VARIABLES),
+    path: z.string().min(1),
+    status: z.literal("identified"),
+    sha256: z.string().regex(SHA256_PATTERN),
+  }),
+  z.strictObject({
+    variable: z.enum(KUNA_SPEC_VARIABLES),
+    path: z.string().min(1),
+    status: z.literal("unknown"),
+    reason: z.enum(KUNA_SPEC_UNKNOWN_REASONS),
+    reuse_fence: z.string().uuid(),
+  }),
+]);
+
+export type KunaExternalSpecRecord = z.infer<
+  typeof kunaExternalSpecRecordSchema
+>;
+
+/**
+ * Stop before a partial digest. These bounds keep installation from walking
+ * an unbounded tree; crossing one yields `limit`, which is not reusable.
+ */
+const MAX_SPEC_TREE_ENTRIES = 100_000;
+const MAX_SPEC_TREE_BYTES = 2 * 1024 ** 3;
+const MAX_SPEC_TREE_DEPTH = 32;
+
+export interface KunaSpecIdentityOptions {
+  readonly platform: NodeJS.Platform;
+  readonly signal?: AbortSignal;
+  readonly retainFailedClose: (
+    owner: OwnedFileHandle,
+    resource: string,
+  ) => void;
+}
+
+/** Paths set in the selected environment. Empty and absent values are omitted. */
+export const selectedKunaSpecs = (
+  environment: Readonly<NodeJS.ProcessEnv>,
+): readonly KunaSelectedSpec[] => {
+  const selected: KunaSelectedSpec[] = [];
+  for (const variable of KUNA_SPEC_VARIABLES) {
+    const path = environment[variable];
+    if (typeof path === "string" && path !== "")
+      selected.push({ variable, path });
+  }
+  return selected;
+};
+
+const unknownSpec = (
+  spec: KunaSelectedSpec,
+  reason: KunaSpecUnknownReason,
+): KunaExternalSpecRecord => ({
+  variable: spec.variable,
+  path: spec.path,
+  status: "unknown",
+  reason,
+  reuse_fence: randomUUID(),
+});
+
+const withoutReuseFence = (record: KunaExternalSpecRecord): JsonValue => {
+  if (record.status === "identified") return { ...record };
+  const { reuse_fence: _reuseFence, ...identity } = record;
+  return identity;
+};
+
+/** Identity comparable across inspections. The reuse fence is not content. */
+export const comparableKunaExternalSpecs = (
+  specs: readonly KunaExternalSpecRecord[],
+): JsonValue => specs.map(withoutReuseFence);
+
+/**
+ * Profile and cache material. Omitted when nothing was selected, so an
+ * installation without external specifications keeps its previous profile
+ * digest and export key. An unknown tree keeps `reuse_fence`, which makes
+ * each inspection's profile digest and export key distinct.
+ */
+export const kunaExternalSpecParameter = (
+  specs: readonly KunaExternalSpecRecord[],
+): JsonValue | undefined =>
+  specs.length === 0 ? undefined : (specs as unknown as JsonValue);
+
+/**
+ * True when a committed profile describes the same specification paths and
+ * content digests as this inspection. Reuse fences differ on every
+ * inspection, so they are not part of this comparison; the profile digest
+ * still includes them and therefore does not match another unknown tree.
+ */
+export const sameKunaExternalSpecs = (
+  committed: JsonValue | undefined,
+  observed: readonly KunaExternalSpecRecord[],
+): boolean => {
+  if (committed === undefined) return observed.length === 0;
+  const parsed = z.array(kunaExternalSpecRecordSchema).safeParse(committed);
+  if (!parsed.success) return false;
+  return equalJsonValues(
+    parsed.data.map(withoutReuseFence),
+    observed.map(withoutReuseFence),
+  );
+};
+
+const fatalIdentityFailure = (cause: unknown): boolean =>
+  cause instanceof ArtifactReaderFailure ||
+  cause instanceof RegularFileCleanupFailure ||
+  cause instanceof RegularFileCancelled ||
+  cause instanceof RegularFileOperationCancelled ||
+  regularFileCancellation(cause) !== undefined;
+
+const errorCode = (cause: unknown): string | undefined => {
+  const inner = stableFileHashCause(cause);
+  return typeof inner === "object" &&
+    inner !== null &&
+    "code" in inner &&
+    typeof inner.code === "string"
+    ? inner.code
+    : undefined;
+};
+
+const hashFailureReason = (cause: unknown): "unstable" | "unreadable" => {
+  const inner = stableFileHashCause(cause);
+  return inner instanceof RegularFileChangedError ? "unstable" : "unreadable";
+};
+
+const nodeIdentity = (stats: Stats): string =>
+  `${String(stats.dev)}:${String(stats.ino)}`;
+
+const fileType = (stats: Stats): string => {
+  if (stats.isFIFO()) return "fifo";
+  if (stats.isSocket()) return "socket";
+  if (stats.isBlockDevice()) return "block";
+  if (stats.isCharacterDevice()) return "character";
+  return "unknown";
+};
+
+const pathKey = (path: readonly DirectoryEntryName[]): string =>
+  compositeKey(
+    path.map((component) =>
+      component.kind === "decoded"
+        ? ["decoded", component.name]
+        : ["unrepresentable", component.rawHex],
+    ),
+  );
+
+type TreeEntry = {
+  readonly path: readonly DirectoryEntryName[];
+  readonly kind: "file" | "directory" | "symlink" | "other";
+  readonly sha256?: string;
+  readonly bytes?: number;
+  readonly target?: DirectoryEntryName;
+  readonly fileType?: string;
+};
+
+interface WalkFrame {
+  readonly directory: string;
+  readonly components: readonly DirectoryEntryName[];
+  readonly depth: number;
+}
+
+const usableComponent = (
+  component: DirectoryEntryName,
+): component is { readonly kind: "decoded"; readonly name: string } =>
+  component.kind === "decoded" &&
+  component.name !== "" &&
+  component.name !== "." &&
+  component.name !== ".." &&
+  !component.name.includes("/") &&
+  !component.name.includes("\\") &&
+  !component.name.includes("\0");
+
+const childPath = (directory: string, name: string): string =>
+  directory.endsWith("/") ? `${directory}${name}` : `${directory}/${name}`;
+
+const listDirectory = async (
+  directory: string,
+  signal: AbortSignal | undefined,
+): Promise<readonly Buffer[]> => {
+  assertRegularFileActive(signal);
+  const owner = new OwnedDirectoryHandle(
+    await opendir(directory, { encoding: "buffer" as BufferEncoding }),
+  );
+  const names: Buffer[] = [];
+  let failure: unknown;
+  try {
+    for (;;) {
+      assertRegularFileActive(signal);
+      const entry = await owner.handle.read();
+      if (entry === null) break;
+      const raw = entry.name as string | Buffer;
+      names.push(Buffer.isBuffer(raw) ? Buffer.from(raw) : Buffer.from(raw));
+    }
+  } catch (cause: unknown) {
+    failure = cause;
+  }
+  try {
+    await owner.close();
+  } catch (cause: unknown) {
+    const lease = AnalysisCleanupLease.forCloseOwner(
+      {
+        close: () => owner.close(),
+        cleanupResources: [directory],
+      },
+      directory,
+    );
+    throw new ArtifactReaderFailure(
+      "unavailable",
+      `Could not close specification directory ${directory}: ${errorMessage(cause)}`,
+      {
+        cause: failure ?? cause,
+        cleanup: {
+          reason: errorMessage(cause),
+          resources: [directory],
+        },
+        cleanupLeases: [lease],
+      },
+    );
+  }
+  if (failure !== undefined) throw failure;
+  return names;
+};
+
+const readLinkTarget = async (
+  path: string,
+): Promise<DirectoryEntryName | undefined> => {
+  try {
+    return decodeDirectoryEntryName(await readlink(path));
+  } catch {
+    return undefined;
+  }
+};
+
+interface WalkState {
+  readonly entries: TreeEntry[];
+  bytes: number;
+  readonly seen: Set<string>;
+  readonly stack: WalkFrame[];
+}
+
+const hashTreeFile = async (
+  path: string,
+  size: number,
+  state: WalkState,
+  components: readonly DirectoryEntryName[],
+  options: KunaSpecIdentityOptions,
+): Promise<KunaSpecUnknownReason | undefined> => {
+  if (
+    !Number.isSafeInteger(size) ||
+    size < 0 ||
+    size > MAX_SPEC_TREE_BYTES - state.bytes
+  )
+    return "limit";
+  try {
+    const hashed = await hashStableFile(path, {
+      ...(options.signal === undefined ? {} : { signal: options.signal }),
+      retainFailedClose: (owner) => options.retainFailedClose(owner, path),
+    });
+    state.bytes += hashed.bytes;
+    if (state.bytes > MAX_SPEC_TREE_BYTES) return "limit";
+    state.entries.push({
+      path: components,
+      kind: "file",
+      sha256: hashed.sha256,
+      bytes: hashed.bytes,
+    });
+    return undefined;
+  } catch (cause: unknown) {
+    if (fatalIdentityFailure(cause)) throw cause;
+    return hashFailureReason(cause);
+  }
+};
+
+const walkChildren = async (
+  frame: WalkFrame,
+  state: WalkState,
+  options: KunaSpecIdentityOptions,
+): Promise<KunaSpecUnknownReason | undefined> => {
+  if (frame.depth > MAX_SPEC_TREE_DEPTH) return "limit";
+  let names: readonly Buffer[];
+  try {
+    names = await listDirectory(frame.directory, options.signal);
+  } catch (cause: unknown) {
+    if (fatalIdentityFailure(cause)) throw cause;
+    return "unreadable";
+  }
+  for (const rawName of names) {
+    assertRegularFileActive(options.signal);
+    if (state.entries.length >= MAX_SPEC_TREE_ENTRIES) return "limit";
+    const component = decodeDirectoryEntryName(rawName);
+    if (!usableComponent(component)) return "unreadable";
+    const components = [...frame.components, component];
+    const path = childPath(frame.directory, component.name);
+    const reason = await considerChild(
+      path,
+      components,
+      frame.depth,
+      state,
+      options,
+    );
+    if (reason !== undefined) return reason;
+  }
+  return undefined;
+};
+
+const considerChild = async (
+  path: string,
+  components: readonly DirectoryEntryName[],
+  depth: number,
+  state: WalkState,
+  options: KunaSpecIdentityOptions,
+): Promise<KunaSpecUnknownReason | undefined> => {
+  let linked: Stats;
+  try {
+    linked = await lstat(path);
+  } catch (cause: unknown) {
+    if (fatalIdentityFailure(cause)) throw cause;
+    return "unreadable";
+  }
+  if (linked.isSymbolicLink())
+    return considerSymlink(path, components, depth, state, options);
+  if (linked.isDirectory())
+    return queueDirectory(path, linked, components, depth, state);
+  if (linked.isFile())
+    return hashTreeFile(path, linked.size, state, components, options);
+  state.entries.push({
+    path: components,
+    kind: "other",
+    fileType: fileType(linked),
+  });
+  return undefined;
+};
+
+const queueDirectory = (
+  directory: string,
+  stats: Stats,
+  components: readonly DirectoryEntryName[],
+  depth: number,
+  state: WalkState,
+): KunaSpecUnknownReason | undefined => {
+  const identity = nodeIdentity(stats);
+  if (state.seen.has(identity)) return "cycle";
+  state.seen.add(identity);
+  state.entries.push({ path: components, kind: "directory" });
+  state.stack.push({ directory, components, depth: depth + 1 });
+  return undefined;
+};
+
+const considerSymlink = async (
+  path: string,
+  components: readonly DirectoryEntryName[],
+  depth: number,
+  state: WalkState,
+  options: KunaSpecIdentityOptions,
+): Promise<KunaSpecUnknownReason | undefined> => {
+  let followed: Stats;
+  try {
+    followed = await stat(path);
+  } catch (cause: unknown) {
+    if (fatalIdentityFailure(cause)) throw cause;
+    if (errorCode(cause) === "ELOOP") return "cycle";
+    if (errorCode(cause) !== "ENOENT") return "unreadable";
+    const target = await readLinkTarget(path);
+    if (target === undefined) return "unreadable";
+    state.entries.push({ path: components, kind: "symlink", target });
+    return undefined;
+  }
+  if (followed.isDirectory()) {
+    let resolved: string;
+    try {
+      resolved = await realpath(path);
+    } catch (cause: unknown) {
+      if (fatalIdentityFailure(cause)) throw cause;
+      return errorCode(cause) === "ELOOP" ? "cycle" : "unreadable";
+    }
+    return queueDirectory(resolved, followed, components, depth, state);
+  }
+  if (followed.isFile())
+    return hashTreeFile(path, followed.size, state, components, options);
+  state.entries.push({
+    path: components,
+    kind: "other",
+    fileType: fileType(followed),
+  });
+  return undefined;
+};
+
+const identifySpecTree = async (
+  root: string,
+  options: KunaSpecIdentityOptions,
+): Promise<
+  | { readonly status: "identified"; readonly sha256: string }
+  | { readonly status: "unknown"; readonly reason: KunaSpecUnknownReason }
+> => {
+  if (!isQualifiedCallerPath(root, options.platform))
+    return { status: "unknown", reason: "not_absolute" };
+  let rootStats: Stats;
+  try {
+    rootStats = await lstat(root);
+  } catch (cause: unknown) {
+    if (fatalIdentityFailure(cause)) throw cause;
+    return {
+      status: "unknown",
+      reason: errorCode(cause) === "ENOTDIR" ? "not_directory" : "unreadable",
+    };
+  }
+  let directory = root;
+  if (rootStats.isSymbolicLink()) {
+    try {
+      directory = await realpath(root);
+      rootStats = await lstat(directory);
+    } catch (cause: unknown) {
+      if (fatalIdentityFailure(cause)) throw cause;
+      return {
+        status: "unknown",
+        reason: errorCode(cause) === "ELOOP" ? "cycle" : "unreadable",
+      };
+    }
+  }
+  if (!rootStats.isDirectory())
+    return { status: "unknown", reason: "not_directory" };
+  const state: WalkState = {
+    entries: [],
+    bytes: 0,
+    seen: new Set([nodeIdentity(rootStats)]),
+    stack: [{ directory, components: [], depth: 0 }],
+  };
+  while (state.stack.length > 0) {
+    const frame = state.stack.pop();
+    if (frame === undefined) break;
+    const reason = await walkChildren(frame, state, options);
+    if (reason !== undefined) return { status: "unknown", reason };
+  }
+  state.entries.sort((left, right) =>
+    compareUnicodeCodePoints(pathKey(left.path), pathKey(right.path)),
+  );
+  return {
+    status: "identified",
+    sha256: digestCanonicalValue(state.entries, "Kuna specification tree"),
+  };
+};
+
+/** Content identity of each selected specification tree, in variable order. */
+export const identifyKunaExternalSpecs = async (
+  specs: readonly KunaSelectedSpec[],
+  options: KunaSpecIdentityOptions,
+): Promise<readonly KunaExternalSpecRecord[]> => {
+  const identified: KunaExternalSpecRecord[] = [];
+  for (const spec of specs) {
+    assertRegularFileActive(options.signal);
+    const tree = await identifySpecTree(spec.path, options);
+    identified.push(
+      tree.status === "identified"
+        ? {
+            variable: spec.variable,
+            path: spec.path,
+            status: "identified",
+            sha256: tree.sha256,
+          }
+        : unknownSpec(spec, tree.reason),
+    );
+  }
+  return identified;
+};

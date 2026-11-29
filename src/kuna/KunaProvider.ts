@@ -51,6 +51,7 @@ import {
 } from "./KunaRelease.js";
 import { KunaRunSlots } from "./KunaRunSlots.js";
 import { KunaSessionClient } from "./KunaSessionClient.js";
+import { kunaExternalSpecParameter } from "./KunaSpecIdentity.js";
 import { kunaUnavailable } from "./KunaUnavailable.js";
 
 const KUNA_ARCHITECTURE_LABELS = {
@@ -249,6 +250,9 @@ export class KunaProvider implements AnalysisProviderCandidate {
       return err(error);
     }
     const { value } = installation;
+    const externalSpecs = kunaExternalSpecParameter(
+      value.externalSpecIdentities,
+    );
     return ok({
       releaseVerification: {
         status: value.verified
@@ -293,6 +297,9 @@ export class KunaProvider implements AnalysisProviderCandidate {
           },
           value_flow: "explicitly-unavailable-v1",
           cache_policy: "live",
+          ...(externalSpecs === undefined
+            ? {}
+            : { external_specs: externalSpecs }),
         },
       ),
     });

@@ -53,6 +53,10 @@ import {
   KUNA_VERIFIED_VERSION,
   KUNA_VERSION_PROBE_REMEDIATION,
 } from "./KunaRelease.js";
+import {
+  identifyKunaExternalSpecs,
+  type KunaExternalSpecRecord,
+} from "./KunaSpecIdentity.js";
 import { errorMessage } from "../kernel/errorMessage.js";
 
 /** `kuna --version` exits before loading specs or an input; it needs no budget beyond this. */
@@ -117,6 +121,12 @@ export interface KunaInstallation {
    * checks cannot match the configured path by argv prefix.
    */
   readonly script: boolean;
+  /**
+   * Content identity of each external specification tree selected by
+   * `configuration.externalSpecs`. Paths come from that snapshot; the digest
+   * covers the tree's bytes so an in-place rebuild is a different identity.
+   */
+  readonly externalSpecIdentities: readonly KunaExternalSpecRecord[];
 }
 
 /** Why the selected Kuna installation cannot be used. */
@@ -269,16 +279,13 @@ export const kunaChildEnvironment = (
   configuration: KunaConfiguration,
 ): NodeJS.ProcessEnv => {
   const home = appendCallerPath(configuration.cacheRoot, "home");
-  // A release kuna carries its compiled specs; a source build finds them
-  // through the engine's own variables, so both are forwarded when the caller
-  // set them. Losing them makes a build-only install unusable and the failure
-  // looks like a target problem.
-  const specs = ["KUNA_SPECS", "SLEIGHHOME"] as const;
+  // A release build carries compiled specifications. A source build finds
+  // them only through these variables, so the child receives the paths
+  // captured when configuration was read. The ambient process environment is
+  // not a caller selection and must not replace or supply them.
   const inherited: NodeJS.ProcessEnv = {};
-  for (const name of specs) {
-    const value = process.env[name];
-    if (value !== undefined && value !== "") inherited[name] = value;
-  }
+  for (const spec of configuration.externalSpecs)
+    inherited[spec.variable] = spec.path;
   return {
     HOME: home,
     XDG_CACHE_HOME: appendCallerPath(home, ".cache"),
@@ -654,6 +661,15 @@ export const inspectKunaInstallation = async (
       },
     );
 
+  const externalSpecIdentities = await options.resourceScope.run(() =>
+    identifyKunaExternalSpecs(configuration.value.externalSpecs, {
+      platform: options.platform,
+      ...(options.signal === undefined ? {} : { signal: options.signal }),
+      retainFailedClose: (owner, resource) =>
+        options.resourceScope.retain(owner, resource),
+    }),
+  );
+
   return ok({
     configuration: configuration.value,
     executable,
@@ -661,5 +677,6 @@ export const inspectKunaInstallation = async (
     verified: version === KUNA_VERIFIED_VERSION,
     ...fingerprint,
     script,
+    externalSpecIdentities,
   });
 };

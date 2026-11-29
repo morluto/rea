@@ -86,6 +86,10 @@ import {
 } from "./KunaInstallation.js";
 import { kunaProjectKey, type KunaProject } from "./KunaCacheManifest.js";
 import {
+  kunaExternalSpecParameter,
+  sameKunaExternalSpecs,
+} from "./KunaSpecIdentity.js";
+import {
   KunaPublishedProjectCleanupError,
   type KunaProjectCache,
 } from "./KunaProjectCache.js";
@@ -1736,6 +1740,28 @@ export class KunaSessionClient implements AnalysisClient {
             },
           }),
         );
+      const committedSpecs = this.#profile?.parameters["external_specs"];
+      if (
+        this.#profile !== undefined &&
+        !sameKunaExternalSpecs(
+          committedSpecs,
+          inspected.value.externalSpecIdentities,
+        )
+      ) {
+        const observedSpecs = kunaExternalSpecParameter(
+          inspected.value.externalSpecIdentities,
+        );
+        return err(
+          new ProviderAdapterError(KUNA_PROVIDER_ID, "health", {
+            userMessage:
+              "The Kuna specification tree changed after this target was opened; reopen the target to analyze it with the current specifications.",
+            diagnostics: {
+              committed_external_specs: committedSpecs ?? [],
+              observed_external_specs: observedSpecs ?? [],
+            },
+          }),
+        );
+      }
       return ok(inspected.value);
     } catch (cause: unknown) {
       return err(
@@ -1793,6 +1819,7 @@ export class KunaSessionClient implements AnalysisClient {
       kunaExecutable: installation.executable,
       kunaVersion: installation.version,
       jobs: installation.configuration.jobs,
+      externalSpecs: installation.externalSpecIdentities,
     });
     this.#key = key;
     const cached = await this.#cache.lookup(key, this.#session.signal);

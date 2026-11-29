@@ -1,15 +1,23 @@
-import { afterEach, expect, it } from "vitest";
+import { mkdir, writeFile } from "node:fs/promises";
+import { join } from "node:path";
 
+import { afterEach, expect, it as test } from "vitest";
+
+import { readKunaConfiguration } from "../../../../src/kuna/KunaConfiguration.js";
 import { kunaChildEnvironment } from "../../../../src/kuna/KunaInstallation.js";
-import type { KunaConfiguration } from "../../../../src/kuna/KunaConfiguration.js";
+import type { KunaProcessLauncher } from "../../../../src/kuna/KunaCommand.js";
+import { spawnOwnedProviderProcess } from "../../../../src/process/ProviderProcess.js";
+import { createTestTempDirectory } from "../../../fixtures/temporaryDirectory.js";
+import { writeFakeKuna } from "./fakeKuna.js";
+import { session } from "./kunaSessionFixture.js";
 
-const configuration = {
-  command: "/bin/kuna",
-  cacheRoot: "/cache/kuna",
-  jobs: 1,
-} as unknown as KunaConfiguration;
+const it = test.skipIf(process.platform === "win32");
 
-const saved = { specs: process.env.KUNA_SPECS, home: process.env.SLEIGHHOME };
+const saved = {
+  specs: process.env.KUNA_SPECS,
+  home: process.env.SLEIGHHOME,
+};
+
 afterEach(() => {
   for (const [key, value] of [
     ["KUNA_SPECS", saved.specs],
@@ -20,21 +28,73 @@ afterEach(() => {
   }
 });
 
-it("forwards the engine's own spec variables to the child", () => {
-  process.env.KUNA_SPECS = "/specs";
-  process.env.SLEIGHHOME = "/sleigh";
-  const env = kunaChildEnvironment(configuration);
-  expect(env.KUNA_SPECS).toBe("/specs");
-  expect(env.SLEIGHHOME).toBe("/sleigh");
-  // The cache home still wins over the caller's HOME.
-  expect(env.HOME).toBe("/cache/kuna/home");
-  expect(env.NO_COLOR).toBe("1");
+it("forwards specification paths from the selected environment", () => {
+  process.env.KUNA_SPECS = "/ambient/specs";
+  process.env.SLEIGHHOME = "/ambient/sleigh";
+  const configured = readKunaConfiguration(
+    {
+      REA_KUNA_COMMAND: "/opt/kuna/kuna",
+      HOME: "/home/analyst",
+      KUNA_SPECS: "/caller/specs",
+      SLEIGHHOME: "/caller/sleigh",
+    },
+    "linux",
+  );
+  if (!configured.ok) throw new Error(configured.error.reason);
+  expect(configured.value.externalSpecs).toEqual([
+    { variable: "KUNA_SPECS", path: "/caller/specs" },
+    { variable: "SLEIGHHOME", path: "/caller/sleigh" },
+  ]);
+  const env = kunaChildEnvironment(configured.value);
+  expect(env).toMatchObject({
+    KUNA_SPECS: "/caller/specs",
+    SLEIGHHOME: "/caller/sleigh",
+    HOME: "/home/analyst/.cache/rea/kuna/home",
+    NO_COLOR: "1",
+  });
 });
 
-it("leaves the variables absent when the caller set neither", () => {
-  delete process.env.KUNA_SPECS;
-  delete process.env.SLEIGHHOME;
-  const env = kunaChildEnvironment(configuration);
+it("omits specification variables the selected environment did not set", () => {
+  process.env.KUNA_SPECS = "/ambient/specs";
+  process.env.SLEIGHHOME = "/ambient/sleigh";
+  const configured = readKunaConfiguration(
+    {
+      REA_KUNA_COMMAND: "/opt/kuna/kuna",
+      HOME: "/home/analyst",
+      KUNA_SPECS: "",
+    },
+    "linux",
+  );
+  if (!configured.ok) throw new Error(configured.error.reason);
+  expect(configured.value.externalSpecs).toEqual([]);
+  const env = kunaChildEnvironment(configured.value);
   expect(env.KUNA_SPECS).toBeUndefined();
   expect(env.SLEIGHHOME).toBeUndefined();
+});
+
+it("gives the version probe the provider environment, not the ambient one", async () => {
+  process.env.KUNA_SPECS = "/ambient/specs";
+  process.env.SLEIGHHOME = "/ambient/sleigh";
+  const root = await createTestTempDirectory("rea-kuna-spec-env-");
+  const specs = join(root, "specs");
+  const sleigh = join(root, "sleigh");
+  await mkdir(specs);
+  await mkdir(sleigh);
+  await writeFile(join(specs, "x.sla"), "spec");
+  let child: NodeJS.ProcessEnv | undefined;
+  const launcher: KunaProcessLauncher = async (options) => {
+    child ??= options.hostEnvironment;
+    return spawnOwnedProviderProcess(options);
+  };
+  await session(
+    "rea-kuna-spec-env-session-",
+    {},
+    { KUNA_SPECS: specs, SLEIGHHOME: sleigh },
+    launcher,
+  );
+  expect(child).toMatchObject({
+    KUNA_SPECS: specs,
+    SLEIGHHOME: sleigh,
+    NO_COLOR: "1",
+  });
 });

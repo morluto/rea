@@ -475,6 +475,7 @@ export class KunaProjectCache {
       kunaExecutable: request.installation.executable,
       kunaVersion: request.installation.version,
       jobs: request.installation.configuration.jobs,
+      externalSpecs: request.installation.externalSpecIdentities,
     });
     const running = this.#inflight.get(key);
     // A build whose waiters all left is winding down; a new request starts afresh.
@@ -1003,6 +1004,7 @@ export class KunaProjectCache {
         kuna_executable: request.installation.executable,
         kuna_version: request.installation.version,
         jobs: request.installation.configuration.jobs,
+        external_specs: [...request.installation.externalSpecIdentities],
       },
       files: exported.files,
       summary: exported.summary,

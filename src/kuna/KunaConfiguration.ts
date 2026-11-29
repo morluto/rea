@@ -17,6 +17,10 @@ import {
   KUNA_COMMAND_REMEDIATION,
   KUNA_UNSUPPORTED_HOST_REMEDIATION,
 } from "./KunaRelease.js";
+import {
+  selectedKunaSpecs,
+  type KunaSelectedSpec,
+} from "./KunaSpecIdentity.js";
 
 /** Kuna caps its own decode lanes and worker pool at 32. */
 export const MAXIMUM_KUNA_JOBS = 32;
@@ -54,6 +58,13 @@ export interface KunaConfiguration {
   readonly projectTimeoutLaunchValid?: boolean;
   readonly functionTimeoutLaunchValid?: boolean;
   readonly jobs: number;
+  /**
+   * `KUNA_SPECS` and `SLEIGHHOME` from the environment passed to
+   * {@link readKunaConfiguration}. Empty when that environment did not set
+   * them. These are the caller's paths, not values read from `process.env`
+   * later.
+   */
+  readonly externalSpecs: readonly KunaSelectedSpec[];
 }
 
 /** One configured deadline and the setting that owns it. */
@@ -279,5 +290,6 @@ export const readKunaConfiguration = (
     functionTimeoutSource: functionTimeout.value.source,
     functionTimeoutLaunchValid: functionTimeout.value.launchValid,
     jobs,
+    externalSpecs: selectedKunaSpecs(environment),
   });
 };
