@@ -46,6 +46,7 @@ import { errorMessage } from "../kernel/errorMessage.js";
 import {
   reclaimStaleScenarioProfiles,
   writeScenarioProfileOwner,
+  type FailedCloseOwner,
 } from "./ScenarioProfileReclamation.js";
 
 const OPERATION = "capture_browser_scenario" as const;
@@ -1024,24 +1025,27 @@ export const openPlaywrightScenarioBrowser = async (
   // Reclaim what a terminated earlier run could not remove; a profile another
   // live owner still holds is left in place. Best effort: the deadline bounds
   // the sweep so a stale directory can never decide when this browser starts.
+  const retainMarkerClose = (owner: FailedCloseOwner): void => {
+    options.retainCleanup?.(
+      AnalysisCleanupLease.forCloseOwner(
+        owner,
+        "scenario profile owner marker",
+      ),
+    );
+  };
+  const sweepSignal = AbortSignal.any([
+    ...(options.signal === undefined ? [] : [options.signal]),
+    AbortSignal.timeout(SCENARIO_PROFILE_RECLAMATION_TIMEOUT_MS),
+  ]);
   await withPlaywrightExecutionBoundary(
     () =>
       reclaimStaleScenarioProfiles({
         platform,
-        ...(options.retainCleanup === undefined
-          ? {}
-          : {
-              retainFailedClose: (owner) => {
-                options.retainCleanup?.(
-                  AnalysisCleanupLease.forCloseOwner(
-                    owner,
-                    "scenario profile owner marker",
-                  ),
-                );
-              },
-            }),
+        signal: sweepSignal,
+        retainFailedClose: retainMarkerClose,
       }),
     SCENARIO_PROFILE_RECLAMATION_TIMEOUT_MS,
+    sweepSignal,
   ).catch(() => undefined);
   const profilePath = await createScenarioTempDirectory(
     environment,
@@ -1068,6 +1072,7 @@ export const openPlaywrightScenarioBrowser = async (
         writeScenarioProfileOwner(profilePath, {
           platform,
           signal: markerSignal,
+          retainFailedClose: retainMarkerClose,
         }),
       SCENARIO_PROFILE_OWNER_TIMEOUT_MS,
       markerSignal,

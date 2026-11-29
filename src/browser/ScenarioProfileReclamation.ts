@@ -4,6 +4,7 @@ import {
   readdir,
   rename,
   rm,
+  rmdir,
   writeFile,
 } from "node:fs/promises";
 import type { Stats, Dirent } from "node:fs";
@@ -75,11 +76,12 @@ export interface ScenarioProfileOwner {
 export const observeScenarioOwnerHost = async (
   platform: NodeJS.Platform = HOST_PLATFORM.platform,
   signal?: AbortSignal,
+  retainFailedClose?: (owner: FailedCloseOwner) => void,
 ): Promise<string | undefined> => {
   try {
     const name = osHostname();
     if (name === "") return undefined;
-    const machine = await machineIdentity(platform, signal);
+    const machine = await machineIdentity(platform, signal, retainFailedClose);
     if (machine === undefined) return undefined;
     if (platform !== "linux") return `host:${name}:${machine}`;
     return `host:${name}:pidns:${await readlink("/proc/self/ns/pid")}:${machine}`;
@@ -89,7 +91,7 @@ export const observeScenarioOwnerHost = async (
 };
 
 /** Structural close owner so callers can bind it to their own cleanup lease. */
-interface FailedCloseOwner {
+export interface FailedCloseOwner {
   readonly close: () => Promise<void>;
   readonly cleanupResources?: readonly string[] | undefined;
 }
@@ -124,7 +126,8 @@ const ownershipHostFor = (platform: NodeJS.Platform): ProcessOwnershipHost => {
 /** A boot-scoped machine fact, opaque rather than parsed or formatted. */
 const machineIdentity = async (
   platform: NodeJS.Platform,
-  signal?: AbortSignal,
+  signal: AbortSignal | undefined,
+  retainFailedClose: ((owner: FailedCloseOwner) => void) | undefined,
 ): Promise<string | undefined> => {
   try {
     if (platform === "linux") {
@@ -133,6 +136,7 @@ const machineIdentity = async (
         {
           symlinks: "reject",
           ...(signal === undefined ? {} : { signal }),
+          ...(retainFailedClose === undefined ? {} : { retainFailedClose }),
         },
         (source) => readBoundedFileBytes(source.handle, 128, { signal }),
       );
@@ -143,15 +147,17 @@ const machineIdentity = async (
     }
     if (platform === "darwin") {
       const { stdout } = await execFileOutput(
-        "sysctl",
+        "/usr/sbin/sysctl",
         ["-n", "kern.boottime"],
         {
           timeout: MACHINE_IDENTITY_TIMEOUT_MS,
           signal,
         },
       );
-      const bootTime = stdout.trim();
-      return bootTime === "" ? undefined : `boot:${bootTime}`;
+      // Keep only the kernel's boot seconds: the trailing date is display
+      // output that changes with the caller's time zone on the same boot.
+      const seconds = /sec = (\d+)/u.exec(stdout)?.[1];
+      return seconds === undefined ? undefined : `boot:${seconds}`;
     }
     return undefined;
   } catch {
@@ -218,6 +224,7 @@ export const writeScenarioProfileOwner = async (
       pid: number,
     ) => Promise<ScenarioOwnerIdentityObservation>;
     readonly observeHost?: () => Promise<string | undefined>;
+    readonly retainFailedClose?: (owner: FailedCloseOwner) => void;
   } = {},
 ): Promise<void> => {
   const pid = options.pid ?? process.pid;
@@ -229,7 +236,12 @@ export const writeScenarioProfileOwner = async (
   )(pid);
   const hostIdentity = await (
     options.observeHost ??
-    (() => observeScenarioOwnerHost(platform, options.signal))
+    (() =>
+      observeScenarioOwnerHost(
+        platform,
+        options.signal,
+        options.retainFailedClose,
+      ))
   )();
   const owner: ScenarioProfileOwner = {
     schema: 2,
@@ -401,7 +413,7 @@ export const reclaimStaleScenarioProfiles = async (
     readonly observeHost?: () => Promise<string | undefined>;
     readonly singletonFileSystem?: SingletonFileSystem;
     readonly retainFailedClose?: (owner: FailedCloseOwner) => void;
-    readonly removeDirectory?: (path: string) => Promise<void>;
+    readonly removeEntry?: (path: string) => Promise<void>;
   } = {},
 ): Promise<ScenarioProfileReclamation> => {
   const root = options.root ?? tmpdir();
@@ -415,7 +427,12 @@ export const reclaimStaleScenarioProfiles = async (
       observeScenarioOwnerIdentity(pid, platform, options.signal));
   const observeHost =
     options.observeHost ??
-    (() => observeScenarioOwnerHost(platform, options.signal));
+    (() =>
+      observeScenarioOwnerHost(
+        platform,
+        options.signal,
+        options.retainFailedClose,
+      ));
   const singletonFileSystem =
     options.singletonFileSystem ?? DEFAULT_SINGLETON_FILE_SYSTEM;
   let localHostname: string | undefined;
@@ -439,6 +456,7 @@ export const reclaimStaleScenarioProfiles = async (
     return { reclaimed, skipped };
   }
   for (const entry of entries) {
+    if (options.signal?.aborted === true) break;
     if (!entry.name.startsWith(SCENARIO_PROFILE_PREFIX)) continue;
     // A symlink is never a directory REA owns, even when it resolves to one.
     if (!entry.isDirectory()) continue;
@@ -501,9 +519,20 @@ export const reclaimStaleScenarioProfiles = async (
       continue;
     }
     try {
-      if (options.removeDirectory === undefined)
-        await rm(quarantine, { recursive: true, force: true, maxRetries: 3 });
-      else await options.removeDirectory(quarantine);
+      // Delete children first and the owner marker last. If any removal
+      // fails, the quarantined tree still carries proof of ownership so the
+      // next sweep retries instead of classifying it as unowned.
+      const removeEntry =
+        options.removeEntry ??
+        ((entry: string) =>
+          rm(entry, { recursive: true, force: true, maxRetries: 3 }));
+      const children = await readdir(quarantine);
+      for (const child of children) {
+        if (child === SCENARIO_PROFILE_OWNER_FILE) continue;
+        await removeEntry(join(quarantine, child));
+      }
+      await removeEntry(join(quarantine, SCENARIO_PROFILE_OWNER_FILE));
+      await rmdir(quarantine);
       reclaimed.push(path);
     } catch {
       skipped.push({ path, reason: "removal failed" });

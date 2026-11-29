@@ -5,6 +5,7 @@ import {
   mkdir,
   readdir,
   readlink,
+  rm,
   symlink,
   writeFile,
 } from "node:fs/promises";
@@ -384,7 +385,7 @@ it("keeps ownership when recursive removal fails partway", async () => {
   await writeChromiumSingletonLinks(path, 222);
 
   const first = await reclaim(root, {
-    removeDirectory: async () => {
+    removeEntry: async () => {
       throw new Error("simulated partial removal");
     },
   });
@@ -404,6 +405,25 @@ it("keeps ownership when recursive removal fails partway", async () => {
   const second = await reclaim(root);
   expect(second.reclaimed).toEqual([join(root, quarantined[0]!)]);
   expect(await readdir(root)).toEqual([]);
+});
+
+it("removes the owner marker after every other entry", async () => {
+  const root = await createTestTempDirectory("rea-scenario-last-marker-");
+  const path = await profileDirectory(root, "last-marker");
+  await writeOwner(path);
+  await writeChromiumSingletonLinks(path, 222);
+  const removed: string[] = [];
+
+  const result = await reclaim(root, {
+    removeEntry: async (entry) => {
+      removed.push(entry);
+      await rm(entry, { recursive: true, force: true });
+    },
+  });
+
+  expect(result.reclaimed).toEqual([path]);
+  expect(removed.length).toBeGreaterThan(1);
+  expect(removed.at(-1)).toContain(SCENARIO_PROFILE_OWNER_FILE);
 });
 
 it.skipIf(process.platform === "win32")(
