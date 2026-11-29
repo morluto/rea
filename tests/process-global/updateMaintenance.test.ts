@@ -409,7 +409,7 @@ describe("registration ownership in maintenance", () => {
       '{"mcp":{"rea":{"type":"local","command":["npx","-y","rea-agents@0.1.0","mcp"],"enabled":false}}}',
     );
     await writeClient(
-      "vscode",
+      "vscode_local",
       JSON.stringify({
         servers: { rea: { type: "stdio", command: entryPoint, args: ["mcp"] } },
       }),
@@ -458,7 +458,7 @@ describe("registration ownership in maintenance", () => {
     await expect(
       existingMaintenanceScope(home, entryPoint, process.env, isolated()),
     ).resolves.toEqual({
-      clients: ["codex", "vscode"],
+      clients: ["codex", "vscode_local"],
       skill: false,
       skillDestinations: [],
     });

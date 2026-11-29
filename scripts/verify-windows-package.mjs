@@ -167,9 +167,9 @@ try {
     "--client",
     "opencode",
     "--client",
-    "vscode",
+    "vscode_local",
     "--client",
-    "copilot_cli",
+    "vscode",
     "--skill=false",
     "--json",
   ];
@@ -190,7 +190,7 @@ try {
       ? [process.execPath, entry, "mcp"]
       : [entry, "mcp"];
   const clients = supportedClients(home, process.platform, setupEnvironment);
-  for (const id of ["opencode", "vscode", "copilot_cli"]) {
+  for (const id of ["opencode", "vscode_local", "copilot_cli"]) {
     const clientLocation = clients.find(({ name }) => name === id);
     if (clientLocation === undefined)
       throw new Error(`Missing packaged client ${id}`);
@@ -199,7 +199,7 @@ try {
     const registration =
       id === "opencode"
         ? config.mcp?.rea
-        : id === "vscode"
+        : id === "vscode_local"
           ? config.servers?.rea
           : config.mcpServers?.rea;
     const actualCommand =
@@ -236,7 +236,7 @@ try {
       })
     ).stdout,
   );
-  for (const id of ["opencode", "vscode", "copilot_cli"])
+  for (const id of ["opencode", "vscode_local", "copilot_cli"])
     if (
       uninstalled.items?.find(({ name }) => name === id)?.status !== "removed"
     )
@@ -267,7 +267,7 @@ try {
     tools: toolCount,
     mcp_doctor_target_free: true,
     ghidra_bridge: "present",
-    agent_setup: ["opencode", "vscode", "copilot_cli"],
+    agent_setup: ["opencode", "vscode_local", "copilot_cli"],
     setup_idempotent: true,
     uninstall: true,
     update,

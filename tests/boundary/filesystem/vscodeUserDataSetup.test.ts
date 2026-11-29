@@ -18,7 +18,7 @@ it("registers VS Code in VSCODE_APPDATA and preserves its configuration", async 
   await writeFile(expectedPath, original);
   const client = supportedClients(home, "linux", {
     VSCODE_APPDATA: appdata,
-  }).find(({ name }) => name === "vscode");
+  }).find(({ name }) => name === "vscode_local");
   expect(client).toBeDefined();
   if (client === undefined) throw new Error("VS Code client missing");
   expect(
@@ -70,7 +70,7 @@ it.each([
   const client = supportedClients(home, "linux", {
     ...env,
     VSCODE_CWD: root,
-  }).find(({ name }) => name === "vscode");
+  }).find(({ name }) => name === "vscode_local");
   expect(client?.configPath).toBe(expectedPath);
   if (client === undefined) throw new Error("VS Code client missing");
   expect(
@@ -90,7 +90,7 @@ it.each(["", undefined])(
     const client = supportedClients("/unused-home", "linux", {
       VSCODE_APPDATA: "relative data",
       VSCODE_CWD: cwd,
-    }).find(({ name }) => name === "vscode");
+    }).find(({ name }) => name === "vscode_local");
     expect(client?.configPath).toBe(
       join(process.cwd(), "relative data", "Code", "User", "mcp.json"),
     );
@@ -109,7 +109,7 @@ it.each([
   async ({ platform, suffix }) => {
     const home = await createTestTempDirectory("rea-vscode-default-");
     const client = supportedClients(home, platform, {}).find(
-      ({ name }) => name === "vscode",
+      ({ name }) => name === "vscode_local",
     );
     expect(client?.configPath).toBe(join(home, suffix));
   },

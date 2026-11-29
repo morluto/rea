@@ -699,8 +699,8 @@ describe("MSIX Claude Desktop setup", () => {
     host.clients = [
       msixClaudeDesktop("redirected"),
       {
-        name: "vscode",
-        registrationProfile: supportedClientRegistrationProfile("vscode"),
+        name: "vscode_local",
+        registrationProfile: supportedClientRegistrationProfile("vscode_local"),
         displayName: "VS Code",
         configPath: vscode,
       },
@@ -713,7 +713,7 @@ describe("MSIX Claude Desktop setup", () => {
     ];
 
     const blocked = await runSetup(
-      { ...options(true), clientIds: ["vscode", "codex"] },
+      { ...options(true), clientIds: ["vscode_local", "codex"] },
       host,
     );
     expect(blocked.status).toBe("needs_human");
@@ -763,7 +763,7 @@ describe("MSIX Claude Desktop setup", () => {
     ).toContain("migrated Claude Desktop storage");
 
     const blocked = await runSetup(
-      { ...options(true), clientIds: ["vscode"] },
+      { ...options(true), clientIds: ["vscode_local"] },
       host,
     );
     expect(blocked.status).toBe("needs_human");

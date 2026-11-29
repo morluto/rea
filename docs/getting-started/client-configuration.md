@@ -244,14 +244,18 @@ preserving your REA client entry. See the
 
 ## VS Code
 
-`rea setup --client vscode` configures the default VS Code user profile's
-`mcp.json`. Setup honors `VSCODE_PORTABLE` and `VSCODE_APPDATA` when they are
-present in its environment. It cannot infer a running window's named profile
-or `--user-data-dir`; configure that profile separately when needed.
+`rea setup --client vscode` uses the same Copilot registration as
+`rea setup --client copilot_cli`. It writes `mcpServers.rea` in
+`$COPILOT_HOME/mcp-config.json` or `~/.copilot/mcp-config.json` when
+`COPILOT_HOME` is unset. Doctor and uninstall accept the same client names.
+Run these commands on the host where the Copilot harness runs. See the
+[VS Code MCP configuration reference](https://code.visualstudio.com/docs/agents/reference/mcp-configuration).
 
-`rea setup --client copilot_cli` instead configures Copilot's user
-`mcp-config.json`. VS Code can forward eligible profile servers to Copilot
-sessions; see the [VS Code MCP configuration reference](https://code.visualstudio.com/docs/agents/reference/mcp-configuration).
+Use `--client vscode_local` for the deprecated Local harness. It targets the
+default VS Code user profile's `mcp.json` and honors `VSCODE_PORTABLE` and
+`VSCODE_APPDATA`. Configure named profiles and custom `--user-data-dir` paths
+separately. `rea mcp add --agent vscode` keeps its editor-managed file format
+and locations for add-mcp compatibility.
 
 ## GitHub Copilot CLI
 

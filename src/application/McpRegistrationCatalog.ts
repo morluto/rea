@@ -73,7 +73,7 @@ export const MCP_REGISTRATION_CLIENTS = {
   mcporter: "mcporter",
   opencode: "opencode",
   pi: "pi",
-  vscode: "vscode",
+  vscode: "vscode_local",
   windsurf: "windsurf",
   zed: "zed",
   amp: "amp",
