@@ -31,7 +31,9 @@ The production REA server must expose the selected families. Two probes must
 receive the literal selector with both the short and structured `env_vars`
 spellings, and a third must start with the selector absent. Use
 `REA_VERIFY_CODEX_COMMAND` to select a specific executable, including a desktop
-build's bundled CLI. The desktop Work window has its own registration path.
+build's bundled CLI. On a registration failure, the verifier prints the path to
+a JSON report with the status response and the last 64 KiB of client stderr.
+The desktop Work window has its own registration path.
 
 Run `npm run verify:claude-client -- scoped-chat`,
 `npm run verify:gemini-client -- scoped-chat`, or
@@ -45,7 +47,9 @@ reports how many schemas the client actually sent inline.
 
 The **Native MCP registration** workflow runs pinned client versions on changes
 to the covered paths and on manual dispatch. Its weekly run checks the current
-npm releases. Desktop Work, IDE extensions, and other clients require their own
+npm releases. Each client installs and runs in a container with a copy of the
+tracked source and no GitHub credentials or runner mounts. The Codex job uploads
+its registration failure report when available. Desktop Work, IDE extensions, and other clients require their own
 launch evidence.
 
 ### Check a desktop release

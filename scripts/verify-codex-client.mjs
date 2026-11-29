@@ -89,12 +89,19 @@ await withVerifierFixture(
       expectedCommand: null,
       sweepTokenOwnedProcesses: true,
     });
-    const supervisor = new ProviderProcessSupervisor({
-      ...owned,
-      ownsProcessLifetime: true,
-      cleanup:
-        owned.cleanup ?? (() => cleanupOwnedProcessGroup(owned.ownership)),
-    });
+    const supervisor = new ProviderProcessSupervisor(
+      {
+        ...owned,
+        ownsProcessLifetime: true,
+        cleanup:
+          owned.cleanup ?? (() => cleanupOwnedProcessGroup(owned.ownership)),
+      },
+      {
+        captureStdout: false,
+        maxDiagnosticBytes: 64 * 1024,
+        diagnosticRetention: "tail",
+      },
+    );
     lab.releaseAfter(async () => {
       const cleanup = await supervisor.stop();
       assert.notEqual(
@@ -112,6 +119,7 @@ await withVerifierFixture(
     const reader = lines[Symbol.asyncIterator]();
     const send = (message) =>
       owned.process.stdin.write(JSON.stringify(message) + "\n");
+    let statusResponse = null;
     const request = async (id, method, params) => {
       send({ id, method, params });
       for (;;) {
@@ -122,6 +130,7 @@ await withVerifierFixture(
         );
         const message = JSON.parse(line.value);
         if (message.id !== id) continue;
+        if (method === "mcpServerStatus/list") statusResponse = message;
         assert.equal(message.error, undefined, JSON.stringify(message.error));
         return message.result;
       }
@@ -158,6 +167,29 @@ await withVerifierFixture(
           checked: ["plain", "structured", "control", "rea"],
         }) + "\n",
       );
+    } catch (cause) {
+      // Run after the supervisor drains stderr and before the fixture is removed.
+      lab.releaseAfter(async () => {
+        const path =
+          process.env.REA_VERIFY_CODEX_FAILURE_PATH ??
+          join(
+            (
+              await VerifierFixture.keepArtifacts({
+                prefix: "rea-codex-failure-",
+              })
+            ).path,
+            "codex-registration-failure.json",
+          );
+        const report = {
+          client: version,
+          error: cause instanceof Error ? cause.message : String(cause),
+          statusResponse,
+          stderr: supervisor.snapshot().stderr,
+        };
+        await writeFile(path, JSON.stringify(report, null, 2) + "\n");
+        process.stderr.write(`Codex registration failure report: ${path}\n`);
+      });
+      throw cause;
     } finally {
       lines.close();
       owned.process.stdin.end();
