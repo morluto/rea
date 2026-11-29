@@ -10,7 +10,7 @@ import { artifactExpansionBudgetBytes } from "../../domain/artifactExpansionBudg
 import { Budget } from "../../domain/budget.js";
 import type { TarMetadata } from "../../domain/formatMetadata/packageAndGameMetadata.js";
 import type { ArtifactFormatMetadata } from "../../domain/artifactFormatMetadata.js";
-import { hasGzipMagic } from "../../domain/tarFormat.js";
+import { hasGzipMagic } from "../../domain/gzipMember.js";
 import type { StableRegularFileDescriptor } from "../../filesystem/RegularFile.js";
 import {
   ArtifactFileSource,
@@ -30,14 +30,15 @@ import { ArtifactPreparation } from "../ArtifactPreparation.js";
 import { readArtifactFileBytes } from "../ArtifactFileRange.js";
 import { OwnedAsyncArtifactStreams } from "../OwnedAsyncArtifactStreams.js";
 import {
-  GzipTarStream,
-  PlainTarStream,
-  TarStreamEnded,
-  type TarByteStream,
-} from "./TarByteStream.js";
+  CarrierStreamEnded,
+  GzipCarrierStream,
+  PlainCarrierStream,
+  type CarrierByteStream,
+} from "../CarrierByteStream.js";
 import { walkTar, type TarMember } from "./TarWalk.js";
 
 const CHUNK_BYTES = 64 * 1024;
+const TAR_STREAM = { format: "tar" } as const;
 
 type TarEntry = ArtifactEntry & {
   readonly formatMetadata: Extract<
@@ -81,7 +82,7 @@ export class TarArtifactReader implements ArtifactReader {
   /** Plaintext bytes allowed across gzip decompression and stored member reads. */
   #inflation = new Budget(0);
   /** An idle gzip decompression positioned after the last member it served. */
-  #idle: GzipTarStream | undefined;
+  #idle: GzipCarrierStream | undefined;
   #closing = false;
 
   constructor(
@@ -215,10 +216,10 @@ export class TarArtifactReader implements ArtifactReader {
     this.#inflation = new Budget(
       this.#expandedBytes ?? artifactExpansionBudgetBytes(initial.size),
     );
-    const stream: TarByteStream =
+    const stream: CarrierByteStream =
       compression === "gzip"
-        ? new GzipTarStream(handle, initial.size, this.#charge)
-        : new PlainTarStream(handle, initial.size);
+        ? new GzipCarrierStream(handle, initial.size, this.#charge, TAR_STREAM)
+        : new PlainCarrierStream(handle, initial.size, TAR_STREAM);
     let walk;
     try {
       walk = await walkTar(stream, signal, this.limits);
@@ -327,11 +328,12 @@ export class TarArtifactReader implements ArtifactReader {
     signal: AbortSignal,
   ): AsyncGenerator<Buffer> {
     const idle = this.#idle;
-    let stream: GzipTarStream;
+    let stream: GzipCarrierStream;
     if (idle !== undefined && idle.position <= member.dataOffset) {
       this.#idle = undefined;
       stream = idle;
-    } else stream = new GzipTarStream(handle, size, this.#charge);
+    } else
+      stream = new GzipCarrierStream(handle, size, this.#charge, TAR_STREAM);
     let finished = false;
     try {
       try {
@@ -354,7 +356,7 @@ export class TarArtifactReader implements ArtifactReader {
           yield chunk;
         }
       } catch (cause: unknown) {
-        if (cause instanceof TarStreamEnded)
+        if (cause instanceof CarrierStreamEnded)
           throw new ArtifactReaderFailure("integrity", cause.message, {
             integrityCheck: "declared-size",
             cause,

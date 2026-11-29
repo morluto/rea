@@ -23,7 +23,7 @@ import type {
 import { TarArtifactReader } from "./TarArtifactReader.js";
 import { walkTar } from "./TarWalk.js";
 import { DEFAULT_TAR_READER_LIMITS } from "../../domain/artifactReaderLimits.js";
-import { GzipTarStream, TarStreamEnded } from "./TarByteStream.js";
+import { CarrierStreamEnded, GzipCarrierStream } from "../CarrierByteStream.js";
 import {
   gzipTarFixture,
   RELEASE_TAR_MEMBERS,
@@ -379,7 +379,7 @@ describe("truncated tar", () => {
   });
 
   it("refuses a gzip stream that ends before the first tar block as the carrier's own failure", async () => {
-    const ended = new TarStreamEnded(
+    const ended = new CarrierStreamEnded(
       {
         kind: "truncated",
         format: "gzip",
@@ -446,13 +446,18 @@ describe("gzip expansion", () => {
     let refused = false;
     const handle = await open(path, "r");
     const { size } = await handle.stat();
-    const stream = new GzipTarStream(handle, size, (bytes) => {
-      if (charged + bytes > allowance) {
-        refused = true;
-        throw new Error("allowance exhausted");
-      }
-      charged += bytes;
-    });
+    const stream = new GzipCarrierStream(
+      handle,
+      size,
+      (bytes) => {
+        if (charged + bytes > allowance) {
+          refused = true;
+          throw new Error("allowance exhausted");
+        }
+        charged += bytes;
+      },
+      { format: "tar" },
+    );
     try {
       expect((await stream.read(1)).length).toBe(1);
       // Read nothing more; production alone must reach the allowance.
@@ -647,7 +652,9 @@ describe("tar header edge cases", () => {
   it("raises cancellation from a gzip read that is waiting for output", async () => {
     // A descriptor whose reads never complete keeps the inflater waiting.
     const handle = { read: () => new Promise<never>(() => undefined) };
-    const stream = new GzipTarStream(handle, 1024, () => undefined);
+    const stream = new GzipCarrierStream(handle, 1024, () => undefined, {
+      format: "tar",
+    });
     const controller = new AbortController();
     try {
       const pending = stream.read(1, controller.signal);

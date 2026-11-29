@@ -26,7 +26,10 @@ import {
   currentDirectoryPrefixLimitation,
   withoutCurrentDirectoryPrefix,
 } from "../../resources/index.js";
-import { TarStreamEnded, type TarByteStream } from "./TarByteStream.js";
+import {
+  CarrierStreamEnded,
+  type CarrierByteStream,
+} from "../CarrierByteStream.js";
 
 /*
  * `artifact_limits.tar.extended_header_bytes` bounds one pax extended header
@@ -118,7 +121,7 @@ const GNU_SPARSE_EXTENSION_EXTENDED_OFFSET = 504;
 /** Skip the sparse-map extension blocks that follow an old GNU sparse header. */
 const skipGnuSparseExtensions = async (
   header: Buffer,
-  stream: TarByteStream,
+  stream: CarrierByteStream,
   signal: AbortSignal | undefined,
 ): Promise<"complete" | "truncated"> => {
   let extended = header[GNU_SPARSE_HEADER_EXTENDED_OFFSET] !== 0;
@@ -227,7 +230,7 @@ const OMITTED_TYPEFLAGS: ReadonlyMap<number, ArtifactTraversalOmissionKind> =
 
 /** Whether the bytes from the stream position to its end are all zero. */
 const countTrailingNonZero = async (
-  stream: TarByteStream,
+  stream: CarrierByteStream,
   signal: AbortSignal | undefined,
 ): Promise<number> => {
   let nonZero = 0;
@@ -246,7 +249,7 @@ const countTrailingNonZero = async (
  * a refusal; the first header must be valid.
  */
 export const walkTar = async (
-  stream: TarByteStream,
+  stream: CarrierByteStream,
   signal: AbortSignal | undefined,
   limits: TarReaderLimits,
 ): Promise<TarWalk> => {
@@ -576,7 +579,7 @@ export const walkTar = async (
       }
     }
   } catch (cause: unknown) {
-    if (!(cause instanceof TarStreamEnded)) throw cause;
+    if (!(cause instanceof CarrierStreamEnded)) throw cause;
     // Nothing of the tar stream was read: the carrier's failure is the file's.
     if (stream.position === 0) throw artifactParseFailure(cause, signal);
     endState = cause.kind;
