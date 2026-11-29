@@ -98,3 +98,64 @@ export const rehashSuperMetadata = (bytes: Buffer, offset: number): void => {
   bytes.fill(0, offset + 12, offset + 44);
   writeSha256(bytes, offset + 12, bytes.subarray(offset, tablesStart));
 };
+
+/** Synthesized checksummed image whose admitted slot exceeds a default MCP frame. */
+export const largeAndroidSuperFixture = (): Buffer => {
+  const partitionCounts = [14_000, 100] as const;
+  const metadataBytes =
+    Math.ceil((128 + 76 * partitionCounts[0] + 112) / 512) * 512;
+  const metadataEnd = 12288 + 4 * metadataBytes;
+  const bytes = Buffer.alloc(metadataEnd + 4096);
+  geometry.copy(bytes, 4096);
+  bytes.writeUInt32LE(metadataBytes, 4096 + 40);
+  rehashSuperGeometry(bytes, 4096);
+  bytes.copy(bytes, 8192, 4096, 4096 + geometry.length);
+  for (const [slot, count] of partitionCounts.entries()) {
+    const offset = 12288 + slot * metadataBytes;
+    const header = bytes.subarray(offset, offset + 128);
+    const tables = bytes.subarray(
+      offset + 128,
+      offset + 128 + 76 * count + 112,
+    );
+    rawMetadata.copy(header, 0, 0, 128);
+    header.writeUInt32LE(tables.length, 44);
+    let tableOffset = 0;
+    for (const [index, [records, stride]] of (
+      [
+        [count, 52],
+        [count, 24],
+        [1, 48],
+        [1, 64],
+      ] as const
+    ).entries()) {
+      const descriptor = 80 + index * 12;
+      header.writeUInt32LE(tableOffset, descriptor);
+      header.writeUInt32LE(records, descriptor + 4);
+      header.writeUInt32LE(stride, descriptor + 8);
+      tableOffset += records * stride;
+    }
+    for (let index = 0; index < count; index++) {
+      tables.write(
+        `partition_${String(index).padStart(6, "0")}_for_delivery`,
+        index * 52,
+      );
+      tables.writeUInt32LE(index, index * 52 + 40);
+      tables.writeUInt32LE(1, index * 52 + 44);
+      // A zero-filled logical block, without any carrier payload.
+      tables.writeBigUInt64LE(8n, 52 * count + index * 24);
+      tables.writeUInt32LE(1, 52 * count + index * 24 + 8);
+    }
+    tables.write("default", tableOffset - 112);
+    tables.writeBigUInt64LE(BigInt(metadataEnd / 512), tableOffset - 64);
+    tables.writeBigUInt64LE(BigInt(bytes.length), tableOffset - 48);
+    tables.write("super", tableOffset - 40);
+    rehashSuperMetadata(bytes, offset);
+    bytes.copy(
+      bytes,
+      offset + 2 * metadataBytes,
+      offset,
+      offset + 128 + tables.length,
+    );
+  }
+  return bytes;
+};

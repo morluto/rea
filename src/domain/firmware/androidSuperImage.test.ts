@@ -197,7 +197,20 @@ describe("Android super image metadata", () => {
           },
         },
       },
+      partial: {
+        coverage: "unknown",
+        metadata: {
+          copies: [{ slot: 0, copy: "primary", metadata_offset: 12288 }],
+        },
+        partitions: [
+          { slot: 0, name: "system_a", record_offset: 12416 },
+          { slot: 0, name: "vendor_a" },
+        ],
+      },
     });
+    expect(
+      await read(bytes, { ...limits, record_count: 5 }),
+    ).not.toHaveProperty("partial");
     expect(await read(bytes, { ...limits, record_count: 12 })).toMatchObject({
       ok: true,
     });

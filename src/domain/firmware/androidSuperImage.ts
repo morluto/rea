@@ -330,9 +330,11 @@ type RedundantRead<T> =
 const readRedundant = async <T>(
   primary: () => Promise<T>,
   backup: () => Promise<T>,
+  onPrimaryFailure?: (failure: SuperCopyFailure) => void,
 ): Promise<RedundantRead<T>> => {
   const first = await attemptRead(primary);
   if (first.ok) return { kind: "primary", value: first.value };
+  onPrimaryFailure?.(first.error);
   const second = await attemptRead(backup);
   return second.ok
     ? { kind: "backup", value: second.value, primaryFailure: first.error }
@@ -379,11 +381,19 @@ interface Inventory {
   readonly coverage: "complete" | "unknown";
 }
 
+type InventoryResult =
+  | Result<Inventory, ParseFailureError>
+  | {
+      readonly ok: false;
+      readonly error: ParseFailureError;
+      readonly partial: Inventory;
+    };
+
 export const readAndroidSuperImage = async (
   fileSize: number,
   read: ReadRange,
   limits: AndroidSuperImageReaderLimits = DEFAULT_ANDROID_SUPER_IMAGE_READER_LIMITS,
-): Promise<Result<Inventory, ParseFailureError>> => {
+): Promise<InventoryResult> => {
   try {
     checkRange(fileSize, 0, 4, "image");
     const template = geometryMagicAt(await read(0, 4), 0);
@@ -426,6 +436,7 @@ export const readAndroidSuperImage = async (
     const copies: Copy[] = [];
     const failedCopies: CopyFailure[] = [];
     let coverage: Inventory["coverage"] = "complete";
+    let recordLimit: ParseFailureError | undefined;
     const partitions: SuperPartition[] = [];
     if (template) {
       const parsed = await readAt({
@@ -447,13 +458,28 @@ export const readAndroidSuperImage = async (
           copy: "backup",
           metadata_offset: primary.metadata_offset + metadataSpan,
         } as const;
-        const result = await readRedundant(
-          () => readAt(primary),
-          () => readAt(backup),
-        );
+        let result: RedundantRead<Awaited<ReturnType<typeof readAt>>>;
+        try {
+          result = await readRedundant(
+            () => readAt(primary),
+            () => readAt(backup),
+            (failure) => failedCopies.push({ ...primary, failure }),
+          );
+        } catch (cause: unknown) {
+          if (
+            !(cause instanceof ParseFailureError) ||
+            cause.failure.kind !== "limit" ||
+            copies.length === 0
+          )
+            throw cause;
+          recordLimit = cause;
+          coverage = "unknown";
+          limitations.push(
+            `Android super record limit stopped inventory at slot ${String(slot)}. Remaining slots are unknown.`,
+          );
+          break;
+        }
 
-        if (result.kind !== "primary")
-          failedCopies.push({ ...primary, failure: result.primaryFailure });
         if (result.kind === "unreadable") {
           failedCopies.push({ ...backup, failure: result.backupFailure });
           coverage = "unknown";
@@ -496,7 +522,7 @@ export const readAndroidSuperImage = async (
       limitations.push(
         "Some Android super linear extents extend beyond the captured image.",
       );
-    return ok({
+    const inventory: Inventory = {
       metadata: {
         kind: ANDROID_SUPER_FORMAT,
         layout: template ? "metadata-only" : "raw",
@@ -511,7 +537,10 @@ export const readAndroidSuperImage = async (
       partitions,
       limitations,
       coverage,
-    });
+    };
+    return recordLimit === undefined
+      ? ok(inventory)
+      : { ok: false, error: recordLimit, partial: inventory };
   } catch (cause: unknown) {
     if (cause instanceof ParseFailureError) return err(cause);
     throw cause;

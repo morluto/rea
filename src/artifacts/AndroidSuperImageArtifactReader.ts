@@ -25,17 +25,18 @@ import {
 } from "../resources/index.js";
 import { readArtifactFileBytes } from "./ArtifactFileRange.js";
 import { ArtifactPreparation } from "./ArtifactPreparation.js";
+import { ArtifactTraversalLimitFailure } from "./ArtifactTraversalObservation.js";
+
+type InventoryResult = Awaited<ReturnType<typeof readAndroidSuperImage>>;
+type Inventory = Extract<InventoryResult, { ok: true }>["value"];
 
 export class AndroidSuperImageArtifactReader implements ArtifactReader {
   readonly format = ANDROID_SUPER_FORMAT;
   readonly #scope = new ArtifactResourceScope();
   readonly #source: ArtifactFileSource;
   readonly #preparation = new ArtifactPreparation();
-  #inventory:
-    | Extract<
-        Awaited<ReturnType<typeof readAndroidSuperImage>>,
-        { ok: true }
-      >["value"]
+  #prepared:
+    | { readonly inventory: Inventory; readonly limit?: ParseFailureError }
     | undefined;
   #closing = false;
 
@@ -52,14 +53,14 @@ export class AndroidSuperImageArtifactReader implements ArtifactReader {
   }
 
   formatMetadata(): AndroidSuperImageMetadata | undefined {
-    return structuredClone(this.#inventory?.metadata);
+    return structuredClone(this.#prepared?.inventory.metadata);
   }
 
   async *entries(
     signal?: AbortSignal,
     options?: ArtifactTraversalOptions,
   ): AsyncIterable<ArtifactEntry> {
-    const inventory = await this.#scope.run(async () => {
+    const { inventory, limit } = await this.#scope.run(async () => {
       this.#assertOpen(signal);
       await this.#preparation.run(
         signal,
@@ -68,7 +69,7 @@ export class AndroidSuperImageArtifactReader implements ArtifactReader {
       );
       this.#assertOpen(signal);
       await this.#source.read(signal);
-      return this.#inventory!;
+      return this.#prepared!;
     });
     for (const { record_offset, ...partition } of inventory.partitions) {
       this.#assertOpen(signal);
@@ -96,6 +97,8 @@ export class AndroidSuperImageArtifactReader implements ArtifactReader {
       limitations: inventory.limitations,
     });
     this.#assertOpen(signal);
+    if (limit !== undefined)
+      throw new ArtifactTraversalLimitFailure(readerFailure(limit));
   }
 
   async open(entry: ArtifactEntry, signal?: AbortSignal): Promise<Readable> {
@@ -114,7 +117,7 @@ export class AndroidSuperImageArtifactReader implements ArtifactReader {
     this.#closing = true;
     await this.#scope.close();
     await this.#source.close();
-    this.#inventory = undefined;
+    this.#prepared = undefined;
     this.#preparation.clear();
   }
 
@@ -144,8 +147,10 @@ export class AndroidSuperImageArtifactReader implements ArtifactReader {
     );
     await this.#source.read(signal);
     this.#assertOpen(signal);
-    if (!inventory.ok) throw readerFailure(inventory.error);
-    this.#inventory = inventory.value;
+    if (inventory.ok) this.#prepared = { inventory: inventory.value };
+    else if ("partial" in inventory)
+      this.#prepared = { inventory: inventory.partial, limit: inventory.error };
+    else throw readerFailure(inventory.error);
   }
 }
 

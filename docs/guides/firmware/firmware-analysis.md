@@ -599,8 +599,13 @@ The per-call `artifact_limits.android_super_image` policy defaults to four
 slots, 2 MiB of declared metadata reservation, and 8,192 table records
 across inspected copies. The supported maxima are eight slots, 8 MiB, and
 32,768 records. The metadata reservation includes the primary and backup
-slots of a raw image. These controls bound metadata work. The shared Evidence
-workflow still hashes the entire carrier, including before reader admission.
+slots of a raw image. If the record budget stops a later slot, the operation
+reports a retryable limit failure and partial Evidence with the verified slots
+and unknown coverage for the remainder. MCP can retain and page this Evidence.
+The limits bound metadata work. REA hashes the entire carrier before reader
+admission and makes another full pass to validate its identity before releasing
+partial Evidence. If that pass fails, REA withholds the Evidence and reports
+the record limit as a secondary diagnostic.
 Partition extraction, EROFS and ext4 decoding, companion-device contents, and
 AVB verification are outside this inventory.
 

@@ -2,7 +2,10 @@ import type { EspFlashSelection } from "../../domain/firmware/espFlashLocation.j
 import type { ArtifactIntegrityPolicyName } from "../../domain/artifactIntegrityPolicy.js";
 import type { AsarHeaderAdmission } from "../../config/asarHeaderAdmission.js";
 import type { ArtifactResourceScope } from "../../resources/index.js";
-import type { ArtifactReaderLimits } from "../../domain/artifactReaderLimits.js";
+import type {
+  ArtifactReaderLimits,
+  ArtifactReaderLimitsInput,
+} from "../../domain/artifactReaderLimits.js";
 
 /** Options shared by artifact inventory scans. */
 export interface ArtifactInventoryOptions {
@@ -14,6 +17,8 @@ export interface ArtifactInventoryOptions {
       }
     | undefined;
   readonly readerLimits?: ArtifactReaderLimits | undefined;
+  /** Explicit caller settings to record separately from effective limits. */
+  readonly requestedReaderLimits?: ArtifactReaderLimitsInput | undefined;
   readonly resourceScope: ArtifactResourceScope;
   /** Identity of a previously admitted file root; directory roots have no file digest. */
   readonly expectedRootSha256?: string | undefined;

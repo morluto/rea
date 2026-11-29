@@ -1,10 +1,13 @@
 import { createHash } from "node:crypto";
+import { appendFileSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { TextReader, Uint8ArrayWriter, ZipWriter } from "@zip.js/zip.js";
 import { afterEach, expect, it, vi } from "vitest";
 import { createTestTempDirectory } from "../../../tests/fixtures/temporaryDirectory.js";
 import { ArtifactProvider } from "../ArtifactProvider.js";
+import { AndroidSuperImageArtifactReader } from "../AndroidSuperImageArtifactReader.js";
+import { androidSuperFixture } from "../../../tests/fixtures/androidSuperImage.js";
 import {
   ArtifactReaderFailure,
   malformedArtifact,
@@ -22,6 +25,65 @@ import {
 } from "./scanCanonical.js";
 
 afterEach(() => vi.restoreAllMocks());
+
+it.each(["carrier change", "cancellation"] as const)(
+  "retains the record limit when %s prevents Android super revalidation",
+  async (interruption) => {
+    const root = await createTestTempDirectory(
+      "rea-inventory-super-revalidate-",
+    );
+    const path = join(root, "super.img");
+    const bytes = androidSuperFixture("raw");
+    await writeFile(path, bytes);
+    const controller = new AbortController();
+    const metadata = AndroidSuperImageArtifactReader.prototype.formatMetadata;
+    vi.spyOn(
+      AndroidSuperImageArtifactReader.prototype,
+      "formatMetadata",
+    ).mockImplementation(function (this: AndroidSuperImageArtifactReader) {
+      const observed = metadata.call(this);
+      expect(observed?.copies).toMatchObject([{ slot: 0, copy: "primary" }]);
+      if (interruption === "carrier change")
+        appendFileSync(path, Buffer.from([1]));
+      else controller.abort("cancel carrier revalidation");
+      return observed;
+    });
+    const client = new ArtifactProvider({}).createClient({
+      kind: "archive",
+      format: "android-super-image",
+      path,
+      sha256: createHash("sha256").update(bytes).digest("hex"),
+    });
+    try {
+      const result = await client.execute(
+        "inspect_artifact",
+        {
+          artifact_limits: { android_super_image: { record_count: 11 } },
+        },
+        { signal: controller.signal },
+      );
+      if (result.ok) throw new Error("Expected carrier identity failure");
+      const failure = projectAnalysisError(result.error);
+      expect(failure).toMatchObject({
+        code:
+          interruption === "carrier change" ? "artifact_changed" : "cancelled",
+        details: {
+          secondary_failures: [
+            {
+              code: "partial",
+              details: {
+                reader_limit: { effective_value: 11, required_value: 12 },
+              },
+            },
+          ],
+        },
+      });
+      expect(failure.details).not.toHaveProperty("partial_observation");
+    } finally {
+      expect((await client.close()).ok).toBe(true);
+    }
+  },
+);
 
 it("reports a cancelled ChangeTime settle as inventory cancellation", async () => {
   const root = await createTestTempDirectory("rea-inventory-settle-cancel-");

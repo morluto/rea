@@ -140,7 +140,11 @@ export const createProviderOperationToolHandler =
           );
           if (!execution.ok)
             return progress.complete(
-              server.delivery.toCallToolResult(execution, contract),
+              server.delivery.toPartialErrorToolResult(
+                execution.error,
+                contract.returnsTargetContent,
+                dependencies.recordEvidence,
+              ),
             );
           const sourceEvidence = execution.value.sourceEvidence ?? [];
           const sourceRecorded = recordEvidenceSources(

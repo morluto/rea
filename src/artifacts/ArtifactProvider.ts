@@ -65,14 +65,12 @@ import { interfaceBuilderLimitsSchema } from "../domain/apple/interfaceBuilderGr
 import { err, ok, type Result } from "../domain/result.js";
 import { artifactCapabilities } from "./ArtifactProviderMetadata.js";
 import { ARTIFACT_GRAPH_PROVIDER } from "../domain/investigationProviders.js";
-import {
-  createEvidence,
-  type EvidenceSubjectTarget,
-} from "../domain/evidence.js";
+import type { EvidenceSubjectTarget } from "../domain/evidence.js";
 import { binaryTargetSelection } from "../domain/targetIdentity.js";
 import type { ArtifactInventoryResult } from "../domain/artifactGraph.js";
 import {
   artifactInventorySubject,
+  createArtifactInventoryEvidence,
   type ArtifactInventorySubject as InventorySubject,
 } from "../domain/artifactInventoryEvidence.js";
 import { freezeJsonSnapshot } from "../domain/immutableJson.js";
@@ -666,6 +664,7 @@ const inventoryRuntimeOptions = (
   asarHeaderAdmission: runtimeAsarHeaderAdmission(environment, settings),
   ...(options?.signal === undefined ? {} : { signal: options.signal }),
   integrity: parsed.integrity_policy,
+  requestedReaderLimits: parsed.artifact_limits,
   ...policy.readerLimits(parsed.artifact_limits),
 });
 
@@ -778,25 +777,14 @@ const inspectInventory = async (
   });
   // The freshly parsed inventory is exclusively owned here. Sealing it lets
   // the nested Evidence share it instead of cloning and re-digesting it.
-  const inventoryResult = freezeJsonSnapshot(
-    await inventory(inventoryParameters),
-  );
+  const inventoryResult = await inventory(inventoryParameters);
   const { subject, rootImage: image } = describe(inventoryResult);
   // Sealed at creation, the nested Evidence is borrowed when the session
   // records it as a source, rather than parsed and digested again.
-  const inventoryEvidence = createEvidence(
+  const inventoryEvidence = createArtifactInventoryEvidence(
     subject,
-    ARTIFACT_GRAPH_PROVIDER,
-    {
-      operation: "inventory_artifact",
-      parameters: inventoryParameters,
-      result: inventoryResult,
-      rawResult: null,
-      limitations: inventoryResult.limitations,
-      // The nested inventory already names every occurrence's logical path.
-      locations: [],
-    },
-    { immutable: true },
+    inventoryParameters,
+    inventoryResult,
   );
   // The returned execution and its Evidence then reuse this owned report.
   const result = freezeJsonSnapshot(

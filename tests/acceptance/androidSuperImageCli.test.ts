@@ -2,7 +2,9 @@ import { readFile, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { expect } from "vitest";
+import { z } from "zod";
 
+import { artifactInventoryResultSchema } from "../../src/domain/artifactGraph.js";
 import { artifactInspectionResultSchema } from "../../src/domain/artifactInspection.js";
 import { parseEvidence } from "../../src/domain/evidence.js";
 import { sha256Hex } from "../../src/kernel/sha256Hex.js";
@@ -62,6 +64,58 @@ cliTest(
     expect(extracted.json).toMatchObject({ code: "unsupported_target" });
     await expect(stat(output)).rejects.toMatchObject({ code: "ENOENT" });
     expect((await readFile(path)).equals(bytes)).toBe(true);
+  },
+);
+
+cliTest(
+  "retains verified Android super partitions in the record limit failure",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-android-super-limit-cli-");
+    const path = join(root, "super.img");
+    const bytes = androidSuperFixture("raw");
+    await writeFile(path, bytes);
+
+    const inspected = await cli.run({
+      arguments: [
+        "inspect-artifact",
+        path,
+        "--artifact-limits",
+        JSON.stringify({ android_super_image: { record_count: 11 } }),
+        "--json",
+      ],
+    });
+    expect(inspected.exitCode, inspected.stdout + inspected.stderr).toBe(1);
+    expect(inspected.json).toMatchObject({
+      code: "partial",
+      retryable: true,
+      details: {
+        reader_limit: { effective_value: 11, required_value: 12 },
+      },
+    });
+    const { details } = z
+      .object({ details: z.object({ partial_observation: z.unknown() }) })
+      .parse(inspected.json);
+    const partial = parseEvidence(details.partial_observation);
+    expect(partial.operation).toBe("inventory_artifact");
+    expect(
+      artifactInventoryResultSchema.parse(partial.normalized_result),
+    ).toMatchObject({
+      manifest: { root_sha256: sha256Hex(bytes) },
+      coverage: { scope: "container-entries", status: "unknown" },
+      occurrences: [
+        {
+          logical_path: ".",
+          format_metadata: {
+            copies: [{ slot: 0, copy: "primary", metadata_offset: 12288 }],
+          },
+        },
+        {
+          logical_path: "slot-0/system_a",
+          source_location: { offset: 12416, length: 52 },
+        },
+        { logical_path: "slot-0/vendor_a" },
+      ],
+    });
   },
 );
 
