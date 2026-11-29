@@ -106,14 +106,15 @@ await withVerifierCleanup(async () => {
       // Pin an unscoped, full REA catalog so inherited REA_MCP_TOOL_FAMILIES
       // or REA_MCP_TOOL_CATALOG_PROFILE=hot-cold cannot hide analysis tools
       // the fixture requires on the first model request. Clear the other
-      // result-affecting REA MCP registration settings so an inherited
-      // capacity or schema seed cannot reject the fixture's tool calls.
+      // result-affecting REA MCP registration settings and the agent-result
+      // delivery budget so an inherited capacity, schema, or budget seed
+      // cannot reject or summarize away the fixture's tool calls. Delete
+      // those names case-insensitively: on Windows a mixed-case alias such
+      // as Opencode_Config survives a separate OPENCODE_CONFIG: undefined
+      // key, and WindowsOwnedProcess filters only undefined entries.
       ...process.env,
       HOME: account,
       USERPROFILE: account,
-      OPENCODE_CONFIG: undefined,
-      OPENCODE_CONFIG_CONTENT: undefined,
-      OPENCODE_CONFIG_DIR: profile,
       XDG_CONFIG_HOME: join(lab, "config"),
       XDG_CACHE_HOME: join(lab, "cache"),
       XDG_DATA_HOME: join(lab, "data"),
@@ -127,19 +128,32 @@ await withVerifierCleanup(async () => {
       // packages through the `plugins` configuration and the redirected
       // configuration directory instead.
       ...(dialect === "v1" ? { OPENCODE_PURE: "true" } : {}),
-      REA_MCP_TOOL_FAMILIES: undefined,
-      REA_MCP_TOOL_CATALOG_PROFILE: "full",
-      REA_MCP_INPUT_SCHEMA_PROFILE: undefined,
-      REA_MCP_OUTPUT_SCHEMA_PROFILE: undefined,
-      REA_MCP_MAX_RESPONSE_BYTES: undefined,
-      REA_MCP_MAX_INPUT_ELEMENTS: undefined,
-      REA_MCP_INITIALIZE_BUDGET_MS: undefined,
-      REA_MCP_TOOLS_LIST_BUDGET_MS: undefined,
-      REA_MCP_TOOLS_LIST_PAGE_BYTES: undefined,
-      REA_MCP_FIRST_CATALOG_BUDGET_MS: undefined,
-      REA_MCP_DOCTOR_DEADLINE_MS: undefined,
       REA_PROCESS_RUN_ID: verifier.run_id,
     };
+    for (const key of Object.keys(environment)) {
+      if (
+        [
+          "opencode_config",
+          "opencode_config_content",
+          "opencode_config_dir",
+          "rea_mcp_tool_families",
+          "rea_mcp_tool_catalog_profile",
+          "rea_mcp_input_schema_profile",
+          "rea_mcp_output_schema_profile",
+          "rea_mcp_max_response_bytes",
+          "rea_mcp_max_input_elements",
+          "rea_mcp_initialize_budget_ms",
+          "rea_mcp_tools_list_budget_ms",
+          "rea_mcp_tools_list_page_bytes",
+          "rea_mcp_first_catalog_budget_ms",
+          "rea_mcp_doctor_deadline_ms",
+          "rea_agent_result_budget_bytes",
+        ].includes(key.toLowerCase())
+      )
+        delete environment[key];
+    }
+    environment.OPENCODE_CONFIG_DIR = profile;
+    environment.REA_MCP_TOOL_CATALOG_PROFILE = "full";
     try {
       clientVersion = await readClientVersion(commands, command, environment);
     } catch (cause) {
