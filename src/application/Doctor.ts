@@ -702,25 +702,117 @@ const launcherInstallation = async (
     : posix.dirname(resolved);
 };
 
+/** libnpmexec keeps the first 16 hex digits of the sha512 spec hash. */
+const NPX_CACHE_KEY_HEX_DIGITS = 16;
+/** pnpm dlx used a 64-digit sha256 key, then a 32-digit key. */
+const PNPM_DLX_KEY_HEX_DIGITS = [64, 32] as const;
+const HEX_DIGITS = /^[a-f0-9]+$/u;
+/** pnpm's prepare directory is `<time>-<pid>` in hex, later base36. */
+const PNPM_DLX_PREPARE = /^[a-z0-9]+-[a-z0-9]+$/u;
 /**
- * A package runner's cache shim names no installation of its own. `npx` and
- * pnpm's `dlx` extract the package under a hashed cache directory that a later
- * run or a cache prune replaces, so listing one beside a global launcher made
- * doctor report two installations of one package.
+ * Yarn's temp name is `xfs-` plus 8 hex digits. `Math.ceil` of the generator's
+ * range can yield the 9-digit value `100000000`.
+ */
+const YARN_DLX_TEMP = /^xfs-[0-9a-f]{8,9}$/u;
+const YARN_DLX_DIR = /^dlx-[0-9]+$/u;
+/** POSIX bunx cache root. A scoped package adds one directory under it. */
+const BUNX_CACHE_DIR = /^\.bunx-[0-9]+$/u;
+/**
+ * Windows bunx, and older POSIX bunx, use one temp directory
+ * `bunx-<uid>-<package>`. A scoped name puts a slash after the scope.
+ */
+const BUNX_TEMP_DIR = /^bunx-[0-9]+-.+$/u;
+
+const hexDigits = (segment: string | undefined, width: number): boolean =>
+  segment !== undefined && segment.length === width && HEX_DIGITS.test(segment);
+
+const segmentAt = (
+  segments: readonly string[],
+  index: number,
+): string | undefined => (index >= 0 ? segments[index] : undefined);
+
+/**
+ * `which` and `where` list the PATH entry. The cache marker is on that
+ * spelling, so this splits the listed path before symlink resolution.
+ * Windows folds case and treats `\` as a separator. POSIX keeps the listed
+ * spelling: `which` does not emit `\`, and a backslash can belong to a name.
+ */
+const packageRunnerSegments = (
+  path: string,
+  platform: NodeJS.Platform,
+): readonly string[] =>
+  (platform === "win32" ? path.replace(/\\/gu, "/").toLowerCase() : path)
+    .split("/")
+    .filter((segment) => segment.length > 0);
+
+/** Index of `node_modules` when the path ends at `node_modules/.bin/<file>`. */
+const packageRunnerBinRoot = (
+  segments: readonly string[],
+): number | undefined => {
+  if (segments.length < 3) return undefined;
+  const modules = segments.length - 3;
+  const file = segments[modules + 2];
+  return segments[modules] === "node_modules" &&
+    segments[modules + 1] === ".bin" &&
+    file !== undefined &&
+    file.length > 0
+    ? modules
+    : undefined;
+};
+
+const npxCache = (segments: readonly string[], modules: number): boolean =>
+  segmentAt(segments, modules - 2) === "_npx" &&
+  hexDigits(segmentAt(segments, modules - 1), NPX_CACHE_KEY_HEX_DIGITS);
+
+const pnpmDlxCache = (
+  segments: readonly string[],
+  modules: number,
+): boolean => {
+  const leaf = segmentAt(segments, modules - 1);
+  const key = segmentAt(segments, modules - 2);
+  return (
+    segmentAt(segments, modules - 3) === "dlx" &&
+    PNPM_DLX_KEY_HEX_DIGITS.some((width) => hexDigits(key, width)) &&
+    (leaf === "pkg" || (leaf !== undefined && PNPM_DLX_PREPARE.test(leaf)))
+  );
+};
+
+const yarnDlxCache = (segments: readonly string[], modules: number): boolean =>
+  YARN_DLX_TEMP.test(segmentAt(segments, modules - 2) ?? "") &&
+  YARN_DLX_DIR.test(segmentAt(segments, modules - 1) ?? "");
+
+const bunxCache = (segments: readonly string[], modules: number): boolean =>
+  BUNX_TEMP_DIR.test(segmentAt(segments, modules - 1) ?? "") ||
+  BUNX_TEMP_DIR.test(segmentAt(segments, modules - 2) ?? "") ||
+  BUNX_CACHE_DIR.test(segmentAt(segments, modules - 2) ?? "") ||
+  BUNX_CACHE_DIR.test(segmentAt(segments, modules - 3) ?? "");
+
+/**
+ * A package runner's cache shim names no installation of its own. npm, pnpm,
+ * Yarn, and Bun extract the package under a cache directory that a later run
+ * or a cache prune replaces, so listing that PATH entry beside a global
+ * launcher made doctor report two installations of one package.
+ *
+ * The listed path ends at `node_modules/.bin/<bin>` under one of:
+ * - npm exec: `_npx/<16 hex>`
+ * - pnpm dlx: `dlx/<64 or 32 hex>/pkg` or `dlx/<64 or 32 hex>/<time>-<pid>`
+ * - yarn dlx: `xfs-<8 or 9 hex>/dlx-<pid>`
+ * - bunx: `.bunx-<uid>/<package>` or `bunx-<uid>-<package>`
+ *
+ * A directory that is only named `_npx`, `dlx`, or `.bun` is not a cache.
  */
 const packageRunnerCacheShim = (
   path: string,
   platform: NodeJS.Platform,
 ): boolean => {
-  const normalized =
-    platform === "win32" ? path.replace(/\\/gu, "/").toLowerCase() : path;
+  const segments = packageRunnerSegments(path, platform);
+  const modules = packageRunnerBinRoot(segments);
   return (
-    /(?:^|\/)_npx\/[a-f0-9]{16}\/node_modules\/\.bin\/[^/]+$/u.test(
-      normalized,
-    ) ||
-    /(?:^|\/)dlx\/(?:[a-f0-9]{32}|[a-f0-9]{64})\/(?:pkg|[a-z0-9]+-[a-z0-9]+)\/node_modules\/\.bin\/[^/]+$/u.test(
-      normalized,
-    )
+    modules !== undefined &&
+    (npxCache(segments, modules) ||
+      pnpmDlxCache(segments, modules) ||
+      yarnDlxCache(segments, modules) ||
+      bunxCache(segments, modules))
   );
 };
 

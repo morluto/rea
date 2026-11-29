@@ -1,4 +1,4 @@
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir } from "node:fs/promises";
 import { join, posix } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 
@@ -1365,6 +1365,115 @@ describe("doctor standard Linux Hopper paths", () => {
   );
 });
 
+const silentCommand = {
+  stdout: "",
+  stderr: "",
+  stdoutBytes: 0,
+  stderrBytes: 0,
+};
+
+const NPX_KEY = "af752b9a01234567";
+const PNPM_KEY_64 = "a".repeat(64);
+const PNPM_KEY_32 = "b".repeat(32);
+
+const POSIX_CACHE_SHIMS = [
+  `/__rea_doctor_fixture__/.npm/_npx/${NPX_KEY}/node_modules/.bin/rea`,
+  `/__rea_doctor_fixture__/custom-cache/dlx/${PNPM_KEY_64}/pkg/node_modules/.bin/rea`,
+  `/__rea_doctor_fixture__/pnpm-cache/dlx/${PNPM_KEY_64}/19a0bc1-1c/node_modules/.bin/rea`,
+  `/__rea_doctor_fixture__/custom-cache/dlx/${PNPM_KEY_32}/mip2flf3-5z/node_modules/.bin/rea`,
+  "/private/tmp/xfs-904b1c07/dlx-74/node_modules/.bin/rea",
+  "/private/tmp/xfs-100000000/dlx-74/node_modules/.bin/rea",
+  "/__rea_doctor_fixture__/.bun/install/cache/.bunx-1000/rea@1.2.3/node_modules/.bin/rea",
+  "/__rea_doctor_fixture__/.bun/install/cache/.bunx-1000/@scope/rea@1.2.3/node_modules/.bin/rea",
+  "/tmp/bunx-0-rea@1.2.3/node_modules/.bin/rea",
+  "/tmp/bunx-1000-@scope/rea@1.2.3/node_modules/.bin/rea",
+] as const;
+
+const POSIX_INSTALLATIONS = [
+  "/__rea_doctor_fixture__/usr/local/bin/rea",
+  "/__rea_doctor_fixture__/opt/_npx/bin/rea",
+  "/__rea_doctor_fixture__/opt/pnpm/dlx/bin/rea",
+  "/__rea_doctor_fixture__/.bun/bin/rea",
+  "/__rea_doctor_fixture__/.yarn/bin/rea",
+  "/__rea_doctor_fixture__/src/rea/node_modules/.bin/rea",
+  `/__rea_doctor_fixture__/cache/_NPX/${NPX_KEY}/node_modules/.bin/rea`,
+  `/__rea_doctor_fixture__/cache/_npx/${NPX_KEY.toUpperCase()}/node_modules/.bin/rea`,
+  "/__rea_doctor_fixture__/cache/_npx/af752b9a0123456/node_modules/.bin/rea",
+  "/__rea_doctor_fixture__/cache/dlx/abcdef0123456789/pkg/node_modules/.bin/rea",
+  "/__rea_doctor_fixture__/opt/xfs-904b1c0/dlx-74/node_modules/.bin/rea",
+  "/__rea_doctor_fixture__/opt/tools/dlx-74/node_modules/.bin/rea",
+  "/__rea_doctor_fixture__/cache\\_npx\\af752b9a01234567\\node_modules\\.bin\\rea",
+] as const;
+
+const WINDOWS_CACHE_SHIMS = [
+  `C:\\__rea_doctor_fixture__\\npm-cache\\_NPX\\${NPX_KEY.toUpperCase()}\\NODE_MODULES\\.BIN\\rea.cmd`,
+  `C:\\__rea_doctor_fixture__\\pnpm-cache\\DLX\\${PNPM_KEY_64.toUpperCase()}\\PKG\\NODE_MODULES\\.BIN\\rea.cmd`,
+  `C:\\__rea_doctor_fixture__\\custom\\DLX\\${PNPM_KEY_32.toUpperCase()}\\19A0BC1-1C\\NODE_MODULES\\.BIN\\rea.CMD`,
+  "C:\\Users\\a\\AppData\\Local\\Temp\\xfs-904B1C07\\dlx-18596\\node_modules\\.bin\\rea.cmd",
+  "C:\\Users\\a\\AppData\\Local\\Temp\\BUNX-501-Rea@1.2.3\\NODE_MODULES\\.BIN\\rea.CMD",
+  "C:\\Users\\a\\AppData\\Local\\Temp\\bunx-501-@Scope\\rea@1.2.3\\node_modules\\.bin\\rea.exe",
+  "C:\\__rea_doctor_fixture__\\.bun\\install\\cache\\.BUNX-1000\\@scope\\rea@1.2.3\\node_modules\\.bin\\rea.exe",
+] as const;
+
+const WINDOWS_FORWARD_SLASH_SHIMS = [
+  `C:/__rea_doctor_fixture__/npm-cache/_NPX/${NPX_KEY.toUpperCase()}/NODE_MODULES/.BIN/rea.cmd`,
+  `C:/__rea_doctor_fixture__/custom-cache/dlx/${PNPM_KEY_32}/mip2flf3-5z/node_modules/.bin/rea.cmd`,
+  "C:/Users/a/AppData/Local/Temp/xfs-904B1C07/dlx-18596/node_modules/.bin/rea.cmd",
+  "C:/Users/a/AppData/Local/Temp/bunx-501-Rea@1.2.3/node_modules/.bin/rea.exe",
+  "C:/__rea_doctor_fixture__/.bun/install/cache/.BUNX-1000/@scope/rea@1.2.3/node_modules/.bin/rea.exe",
+] as const;
+
+const WINDOWS_INSTALLATIONS = [
+  "C:\\__rea_doctor_fixture__\\nodejs\\rea.cmd",
+  "C:\\__rea_doctor_fixture__\\_npx\\bin\\rea.cmd",
+  "C:\\__rea_doctor_fixture__\\pnpm\\dlx\\bin\\rea.cmd",
+  "C:\\__rea_doctor_fixture__\\.bun\\bin\\rea.exe",
+  "C:\\__rea_doctor_fixture__\\.yarn\\bin\\rea.cmd",
+  "D:\\__rea_doctor_fixture__\\src\\rea\\node_modules\\.bin\\rea.cmd",
+] as const;
+
+const listedLaunchers = (
+  shims: readonly string[],
+  installations: readonly string[],
+): readonly string[] => {
+  const lines: string[] = [];
+  const count = Math.max(shims.length, installations.length);
+  for (let index = 0; index < count; index += 1) {
+    const shim = shims[index];
+    const installation = installations[index];
+    if (shim !== undefined) lines.push(shim);
+    if (installation !== undefined) lines.push(installation);
+  }
+  return lines;
+};
+
+const installationsFrom = (
+  platform: NodeJS.Platform,
+  lines: readonly string[],
+) =>
+  runDoctor(
+    undefined,
+    systemDoctorHost({
+      platform,
+      environment: {
+        PATH: "",
+        HOME: "/__rea_doctor_fixture__/home",
+        USERPROFILE: "C:\\__rea_doctor_fixture__\\home",
+      },
+      execFileOutput: (command, arguments_) => {
+        const listed =
+          platform === "win32"
+            ? command === "where" && arguments_.join(" ") === "rea"
+            : command === "which" && arguments_.join(" ") === "-a rea";
+        return Promise.resolve(
+          listed
+            ? { ...silentCommand, stdout: lines.join("\n") }
+            : silentCommand,
+        );
+      },
+    }),
+  );
+
 describe("doctor installation count", () => {
   it("reports one installation when several launchers resolve to it", async () => {
     const result = await runDoctor(
@@ -1385,105 +1494,40 @@ describe("doctor installation count", () => {
     });
   });
 
-  it("omits npx and pnpm dlx cache shims from the launcher list", async () => {
-    const root = await createTestTempDirectory("rea-doctor-caches-");
-    const prefix = join(root, "npm");
-    const npxShim = join(
-      root,
-      "npm-cache",
-      "_npx",
-      "af752b9a01234567",
-      "node_modules",
-      ".bin",
-    );
-    const dlxV10Shim = join(
-      root,
-      "pnpm-cache",
-      "dlx",
-      "a".repeat(64),
-      "19a0bc1-1c",
-      "node_modules",
-      ".bin",
-    );
-    const dlxV11Shim = join(
-      root,
-      "custom-cache",
-      "dlx",
-      "b".repeat(32),
-      "mip2flf3-5z",
-      "node_modules",
-      ".bin",
-    );
-    const durableNpx = join(root, "_npx", "bin");
-    const durableDlx = join(root, "pnpm", "dlx", "bin");
-    const paths = [
-      npxShim,
-      prefix,
-      dlxV10Shim,
-      durableNpx,
-      dlxV11Shim,
-      durableDlx,
-    ];
-    for (const directory of paths) {
-      await mkdir(directory, { recursive: true });
-      await writeFile(join(directory, "rea"), "");
-    }
+  it.each<[NodeJS.Platform, readonly string[], readonly string[]]>([
+    ["linux", POSIX_CACHE_SHIMS, POSIX_INSTALLATIONS],
+    ["win32", WINDOWS_CACHE_SHIMS, WINDOWS_INSTALLATIONS],
+  ])(
+    "on %s omits package-runner cache shims and keeps durable launchers",
+    async (platform, shims, installations) => {
+      const result = await installationsFrom(platform, [
+        ...listedLaunchers(shims, installations),
+      ]);
+      expect(result.identity?.installations).toEqual({
+        paths: [...installations],
+        state: "multiple",
+      });
+    },
+  );
 
-    const onWindows = process.platform === "win32";
-    const result = await runDoctor(
-      undefined,
-      systemDoctorHost({
-        platform: process.platform,
-        environment: { PATH: "", HOME: root, USERPROFILE: root },
-        execFileOutput: async (command, arguments_) =>
-          command === (onWindows ? "where" : "which") &&
-          arguments_.join(" ") === (onWindows ? "rea" : "-a rea")
-            ? {
-                stdout: paths
-                  .map((directory) => join(directory, "rea"))
-                  .join("\n"),
-                stderr: "",
-                stdoutBytes: 0,
-                stderrBytes: 0,
-              }
-            : { stdout: "", stderr: "", stdoutBytes: 0, stderrBytes: 0 },
-      }),
-    );
-
-    expect(result.identity?.installations).toEqual({
-      paths: [prefix, durableNpx, durableDlx].map((directory) =>
-        join(directory, "rea"),
-      ),
-      state: "multiple",
-    });
-  });
-
-  it("omits Windows npx cache shims regardless of path spelling", async () => {
-    const root = await createTestTempDirectory("rea-doctor-win-cache-");
-    const npm = join(root, "Program Files", "nodejs");
-    await mkdir(npm, { recursive: true });
-    await writeFile(join(npm, "rea.cmd"), "");
-
-    const result = await runDoctor(
-      undefined,
-      systemDoctorHost({
-        platform: "win32",
-        environment: { PATH: "", USERPROFILE: root },
-        execFileOutput: async (command, arguments_) =>
-          command === "where" && arguments_.join(" ") === "rea"
-            ? {
-                stdout: `${join(npm, "rea.cmd")}\nC:\\Users\\a\\AppData\\Local\\npm-cache\\_NPX\\AF752B9A01234567\\NODE_MODULES\\.BIN\\rea.cmd`,
-                stderr: "",
-                stdoutBytes: 0,
-                stderrBytes: 0,
-              }
-            : { stdout: "", stderr: "", stdoutBytes: 0, stderrBytes: 0 },
-      }),
-    );
-
-    expect(result.identity?.installations).toEqual({
-      paths: [join(npm, "rea.cmd")],
-      state: "single",
-    });
-  });
+  it.each<[NodeJS.Platform, string, readonly string[]]>([
+    ["linux", POSIX_INSTALLATIONS[0], POSIX_CACHE_SHIMS],
+    [
+      "win32",
+      WINDOWS_INSTALLATIONS[0],
+      [...WINDOWS_CACHE_SHIMS, ...WINDOWS_FORWARD_SLASH_SHIMS],
+    ],
+  ])(
+    "on %s reports one installation when cache shims share PATH",
+    async (platform, installation, shims) => {
+      const result = await installationsFrom(platform, [
+        installation,
+        ...shims,
+      ]);
+      expect(result.identity?.installations).toEqual({
+        paths: [installation],
+        state: "single",
+      });
+    },
+  );
 });
