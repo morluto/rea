@@ -124,21 +124,26 @@ it("prefers settings.json when one workspace has both settings.json and settings
   );
 });
 
-it("reports the selected Amp workspace registration with approval unknown", async () => {
+it("reports the selected Amp workspace registration with approval unknown and retains pinned launcher repair", async () => {
   const { home, projectDirectory } = await fixture();
   const workspace = join(projectDirectory, ".amp", "settings.json");
-  await writeSettings(workspace, { rea: server("workspace") });
+  await writeSettings(workspace, {
+    rea: { command: "npx", args: ["-y", "rea-agents@0.0.1", "mcp"] },
+  });
   const cwd = vi.spyOn(process, "cwd").mockReturnValue(projectDirectory);
   try {
     const statuses = await readClientRegistrationStatuses(home, undefined, {
       platform: process.platform,
       environment: {},
     });
-    expect(statuses.find(({ client }) => client === "amp")).toMatchObject({
+    const status = statuses.find(({ client }) => client === "amp");
+    expect(status).toMatchObject({
       config_path: workspace,
       scope: "project",
       state: "unknown",
     });
+    expect(status?.remediation).toContain("rea-agents@0.0.1");
+    expect(status?.remediation).toContain("amp mcp doctor rea");
   } finally {
     cwd.mockRestore();
   }

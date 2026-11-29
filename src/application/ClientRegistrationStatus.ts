@@ -504,9 +504,6 @@ export const readClientRegistrationInspections = async (
             ? nativeApplicability.error.cause.message
             : undefined) ??
           policyBlock ??
-          (ampApprovalUnknown
-            ? "Amp requires approval for workspace MCP servers. Run amp mcp doctor rea in the project to check its approval and connection."
-            : undefined) ??
           (packageReference !== undefined &&
           (packageVersionDrift || launcherRegistrationScope === "project")
             ? packageLauncherRemediation(
@@ -531,6 +528,9 @@ export const readClientRegistrationInspections = async (
           (commandFacts.installation === "other"
             ? `The saved launcher starts another installed ${PRODUCT_IDENTITY.packageName} package or runtime, not the installation running this check. ${remediation(effectiveClient, launcherPath, launcherRegistrationScope)}`
             : undefined),
+        approvalRemediation: ampApprovalUnknown
+          ? "Amp requires approval for workspace MCP servers. Run amp mcp doctor rea in the project to check its approval and connection."
+          : undefined,
         packageReference,
         advisory:
           registrationEnvironment?.ok === true
@@ -727,6 +727,7 @@ const configuredStatus = (input: {
   readonly commandIdentity: ClientRegistrationCommandIdentity;
   readonly state: "aligned" | "stale" | "unknown";
   readonly policyRemediation: string | undefined;
+  readonly approvalRemediation: string | undefined;
   readonly packageReference: string | undefined;
   readonly advisory: string | undefined;
   readonly configuration: EffectiveClientRegistrationConfiguration;
@@ -740,6 +741,7 @@ const configuredStatus = (input: {
     commandIdentity,
     state,
     policyRemediation,
+    approvalRemediation,
     packageReference,
     advisory,
     configuration,
@@ -800,7 +802,7 @@ const configuredStatus = (input: {
       : undefined;
   const repairs = [
     ...new Set(
-      [launcherRepair, activationRepair].filter(
+      [launcherRepair, activationRepair, approvalRemediation].filter(
         (message): message is string => message !== undefined,
       ),
     ),
