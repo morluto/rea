@@ -53,6 +53,7 @@ import type { ArtifactResourceScope } from "../resources/index.js";
 
 import {
   clientRegistrationActivation,
+  hasPositiveCodexStartupTimeout,
   parseClientRegistrationPolicy,
   parseClientRegistrationLauncher,
   clientRegistrationOwnershipRemediation,
@@ -520,6 +521,9 @@ export const readClientRegistrationInspections = async (
             : undefined) ??
           (transientPaths.length > 0 && commandFacts.identity === "owned"
             ? `The saved launcher uses a session path (${transientPaths.join(", ")}). ${remediation(effectiveClient, launcherPath, launcherRegistrationScope)}`
+            : undefined) ??
+          (commandFacts.installation === "other"
+            ? `The saved launcher starts another installed ${PRODUCT_IDENTITY.packageName} package or runtime, not the installation running this check. ${remediation(effectiveClient, launcherPath, launcherRegistrationScope)}`
             : undefined),
         packageReference,
         advisory:
@@ -600,7 +604,7 @@ const registrationAligned = ({
     return "stale";
   if (
     client.name === "codex" &&
-    (registration.startup_timeout_sec === undefined ||
+    (!hasPositiveCodexStartupTimeout(registration) ||
       registration.tool_timeout_sec === undefined)
   )
     return "stale";
@@ -617,8 +621,13 @@ const registrationAligned = ({
   // value of a caller-owned expression as an advisory.
   if (client.format === "dsh" && registration.toolCallTimeoutMs === undefined)
     return "stale";
-  // Legacy package runners remain owned, but setup migrates them to the selected installation.
-  if (commandFacts.package !== undefined) return "stale";
+  // Legacy package runners and launchers of another installed REA package
+  // remain owned, but setup migrates them to the selected installation.
+  if (
+    commandFacts.package !== undefined ||
+    commandFacts.installation === "other"
+  )
+    return "stale";
   // Owning the script does not establish how its shebang interpreter resolves
   // in the client. Setup migrates these launchers without losing ownership.
   if (commandFacts.launch === "managed_shim")
@@ -818,7 +827,7 @@ const timeoutAdvisory = (
     return "The effective timeout is unknown because toolCallTimeoutMs is a caller-owned Cordis expression.";
   const providerAllowance = mcpProviderDeadlineAllowanceMs(timeoutInputs);
   const inMilliseconds = client.name === "kimi" || client.name === "dsh";
-  // A bigint is beyond the safe Number range, so rounding cannot cross the allowance.
+  // Values too large for exact Number conversion already exceed the allowance.
   const toolTimeoutMs = Number(toolTimeout) * (inMilliseconds ? 1 : 1000);
   const batchScope =
     timeoutInputs.ghidraDecompileTimeoutMs !== undefined &&

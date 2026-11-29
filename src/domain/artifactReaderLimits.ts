@@ -138,6 +138,20 @@ export type AndroidSuperImageReaderLimits = z.output<
   typeof androidSuperImageReaderLimitsSchema
 >;
 
+/**
+ * Media asset admission. Ogg, RIFF and Bink headers bound neither the pages
+ * walked for the Opus header packets nor the RIFF chunk count, so the regions
+ * one container lists are admitted against this count.
+ */
+export const DEFAULT_MEDIA_ASSET_READER_LIMITS = {
+  region_count: DEFAULT_ARTIFACT_MEMBER_COUNT,
+};
+export const mediaAssetReaderLimitsSchema = z.strictObject({
+  region_count: count,
+});
+export type MediaAssetReaderLimits = z.output<
+  typeof mediaAssetReaderLimitsSchema
+>;
 export const DEFAULT_ISO9660_READER_LIMITS = {
   descriptor_count: 64,
   directory_depth: 64,
@@ -207,6 +221,13 @@ export const wxapkgReaderLimitsSchema = z.strictObject({
 });
 export type WxapkgReaderLimits = z.output<typeof wxapkgReaderLimitsSchema>;
 
+export const DEFAULT_ZIP_READER_LIMITS = {
+  member_count: DEFAULT_ARTIFACT_MEMBER_COUNT,
+};
+export const zipReaderLimitsSchema = z.strictObject({
+  member_count: count,
+});
+
 export const DEFAULT_TAR_READER_LIMITS = {
   extended_header_bytes: 1024 * 1024,
   metadata_bytes: 64 * 1024 * 1024,
@@ -216,6 +237,19 @@ export const tarReaderLimitsSchema = z.strictObject({
   metadata_bytes: bytes,
 });
 export type TarReaderLimits = z.output<typeof tarReaderLimitsSchema>;
+
+/** Kubernetes audit JSON is decoded one line at a time. */
+export const DEFAULT_KUBERNETES_AUDIT_LOG_READER_LIMITS = {
+  line_bytes: 4 * 1024 * 1024,
+};
+/** Bound the one-line UTF-8 and JSON decoder working set. */
+export const MAX_KUBERNETES_AUDIT_LINE_BYTES = 16 * 1024 * 1024;
+const kubernetesAuditLogReaderLimitsSchema = z.strictObject({
+  line_bytes: bytes.max(MAX_KUBERNETES_AUDIT_LINE_BYTES),
+});
+export type KubernetesAuditLogReaderLimits = z.output<
+  typeof kubernetesAuditLogReaderLimitsSchema
+>;
 
 /** Input selections preserve omission; only the producing operation resolves defaults. */
 export const artifactReaderLimitsInputSchema = z.strictObject({
@@ -324,6 +358,15 @@ export const artifactReaderLimitsInputSchema = z.strictObject({
     .describe(
       `Android super image admission; omitted fields use ${JSON.stringify(DEFAULT_ANDROID_SUPER_IMAGE_READER_LIMITS)}. Metadata bytes bound the declared reservation, including raw backup slots. Record count bounds total table records examined across copies.`,
     ),
+  media_asset: z
+    .strictObject({
+      region_count:
+        mediaAssetReaderLimitsSchema.shape.region_count.exactOptional(),
+    })
+    .exactOptional()
+    .describe(
+      `Ogg Opus, RIFF/XMA2, Bink 2 and Vulkan pipeline-cache admission; omitted fields use ${JSON.stringify(DEFAULT_MEDIA_ASSET_READER_LIMITS)}. Region count bounds the Ogg header pages and RIFF chunks walked and listed.`,
+    ),
   iso9660: z
     .strictObject({
       descriptor_count:
@@ -384,6 +427,14 @@ export const artifactReaderLimitsInputSchema = z.strictObject({
     .describe(
       `wxapkg admission; omitted fields use ${JSON.stringify(DEFAULT_WXAPKG_READER_LIMITS)}. Table bytes bound the member table read; directory bytes bound its retained representation.`,
     ),
+  zip: z
+    .strictObject({
+      member_count: zipReaderLimitsSchema.shape.member_count.exactOptional(),
+    })
+    .exactOptional()
+    .describe(
+      `ZIP admission; omitted fields use ${JSON.stringify(DEFAULT_ZIP_READER_LIMITS)}. Member count bounds central-directory records retained for one archive, including zero-byte members.`,
+    ),
   tar: z
     .strictObject({
       extended_header_bytes:
@@ -394,6 +445,15 @@ export const artifactReaderLimitsInputSchema = z.strictObject({
     .exactOptional()
     .describe(
       `tar admission; omitted fields use ${JSON.stringify(DEFAULT_TAR_READER_LIMITS)}. Extended-header bytes bound one pax or GNU long-name record; metadata bytes bound retained member metadata.`,
+    ),
+  kubernetes_audit_log: z
+    .strictObject({
+      line_bytes:
+        kubernetesAuditLogReaderLimitsSchema.shape.line_bytes.exactOptional(),
+    })
+    .exactOptional()
+    .describe(
+      `Kubernetes audit log admission; omitted fields use ${JSON.stringify(DEFAULT_KUBERNETES_AUDIT_LOG_READER_LIMITS)}. Line bytes bound one JSON record before decoding.`,
     ),
   expanded_bytes: bytes
     .exactOptional()
@@ -412,11 +472,14 @@ const readerLimitGroups = {
   android_vbmeta: androidVbmetaReaderLimitsSchema,
   android_sparse_image: androidSparseImageReaderLimitsSchema,
   android_super_image: androidSuperImageReaderLimitsSchema,
+  media_asset: mediaAssetReaderLimitsSchema,
   iso9660: iso9660ReaderLimitsSchema,
   android_dtbo: androidDtboReaderLimitsSchema,
   deno: denoReaderLimitsSchema,
   wxapkg: wxapkgReaderLimitsSchema,
+  zip: zipReaderLimitsSchema,
   tar: tarReaderLimitsSchema,
+  kubernetes_audit_log: kubernetesAuditLogReaderLimitsSchema,
 } as const;
 
 const resolvedArtifactReaderLimitsSchema = z.strictObject({
@@ -427,13 +490,16 @@ export type ArtifactReaderLimits = z.output<
   typeof resolvedArtifactReaderLimitsSchema
 >;
 
-// Earlier Evidence may omit later Android image policies.
+// Earlier Evidence may omit reader policies added in later versions.
 export const artifactReaderLimitsSchema =
   resolvedArtifactReaderLimitsSchema.extend({
     android_vbmeta: androidVbmetaReaderLimitsSchema.exactOptional(),
     android_sparse_image: androidSparseImageReaderLimitsSchema.exactOptional(),
     android_super_image: androidSuperImageReaderLimitsSchema.exactOptional(),
+    media_asset: mediaAssetReaderLimitsSchema.exactOptional(),
     android_dtbo: androidDtboReaderLimitsSchema.exactOptional(),
+    zip: zipReaderLimitsSchema.exactOptional(),
+    kubernetes_audit_log: kubernetesAuditLogReaderLimitsSchema.exactOptional(),
   });
 
 /**
@@ -445,6 +511,7 @@ export const ARTIFACT_MEMBER_COUNT_PARAMETERS = [
   "artifact_limits.dotnet_bundle.entry_count",
   "artifact_limits.node_sea.asset_count",
   "artifact_limits.deno.vfs_entries",
+  "artifact_limits.zip.member_count",
 ] as const satisfies readonly ArtifactReaderLimitParameter[];
 
 export const resolveArtifactReaderLimits = (
@@ -479,6 +546,10 @@ export const resolveArtifactReaderLimits = (
     ...DEFAULT_ANDROID_SUPER_IMAGE_READER_LIMITS,
     ...selected?.android_super_image,
   },
+  media_asset: {
+    ...DEFAULT_MEDIA_ASSET_READER_LIMITS,
+    ...selected?.media_asset,
+  },
   iso9660: { ...DEFAULT_ISO9660_READER_LIMITS, ...selected?.iso9660 },
   android_dtbo: {
     ...DEFAULT_ANDROID_DTBO_READER_LIMITS,
@@ -490,7 +561,16 @@ export const resolveArtifactReaderLimits = (
     ...selected?.deno,
   },
   wxapkg: { ...DEFAULT_WXAPKG_READER_LIMITS, ...selected?.wxapkg },
+  zip: {
+    ...DEFAULT_ZIP_READER_LIMITS,
+    member_count: memberCount,
+    ...selected?.zip,
+  },
   tar: { ...DEFAULT_TAR_READER_LIMITS, ...selected?.tar },
+  kubernetes_audit_log: {
+    ...DEFAULT_KUBERNETES_AUDIT_LOG_READER_LIMITS,
+    ...selected?.kubernetes_audit_log,
+  },
   ...(selected?.expanded_bytes === undefined
     ? {}
     : { expanded_bytes: selected.expanded_bytes }),
@@ -513,6 +593,8 @@ export const artifactMemberCountSelected = (
       return selected?.node_sea?.asset_count !== undefined;
     case "artifact_limits.deno.vfs_entries":
       return selected?.deno?.vfs_entries !== undefined;
+    case "artifact_limits.zip.member_count":
+      return selected?.zip?.member_count !== undefined;
   }
 };
 
