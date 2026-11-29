@@ -632,6 +632,8 @@ const unreadableRows = (value: unknown, fields: readonly string[]): boolean =>
 const exactText = (value: unknown): string | null =>
   typeof value === "string" && value !== "" ? value : null;
 
+const PLATFORMS = ["mac", "linux", "win"] as const;
+
 const menuGroups = (menus: unknown) =>
   rowsOf(menus).flatMap((record) =>
     Object.entries(record).flatMap(([menu, items]) =>
@@ -640,7 +642,11 @@ const menuGroups = (menus: unknown) =>
         : [
             {
               menu,
-              commands: rowsOf(items).map((row) => exactText(row.command)),
+              // `alt` is the command run when the item is used with Alt.
+              commands: rowsOf(items).flatMap((row) => [
+                exactText(row.command),
+                ...(row.alt === undefined ? [] : [exactText(row.alt)]),
+              ]),
             },
           ],
     ),
@@ -650,7 +656,9 @@ const menuGroups = (menus: unknown) =>
 const unreadableMenus = (menus: unknown): boolean =>
   menus !== undefined &&
   (!isRow(menus) ||
-    Object.values(menus).some((rows) => unreadableRows(rows, ["command"])));
+    Object.values(menus).some((rows) =>
+      unreadableRows(rows, ["command", "alt"]),
+    ));
 
 const parsePackageJsonDocument = (
   text: string,
@@ -773,11 +781,20 @@ const parsePackageJsonDocument = (
           : menuGroups(contributesRaw?.menus),
       keybindings:
         unreadContributes ||
-        unreadableRows(contributesRaw?.keybindings, ["command", "key"])
+        unreadableRows(contributesRaw?.keybindings, [
+          "command",
+          "key",
+          ...PLATFORMS,
+        ])
           ? null
           : rowsOf(contributesRaw?.keybindings).map((row) => ({
               command: exactText(row.command),
               key: exactText(row.key),
+              ...Object.fromEntries(
+                PLATFORMS.filter((name) => row[name] !== undefined).map(
+                  (name) => [name, exactText(row[name])],
+                ),
+              ),
             })),
     },
     extensionDependencies: parseExtensionList(record.extensionDependencies),

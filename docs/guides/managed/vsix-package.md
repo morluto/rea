@@ -107,8 +107,9 @@ establish write order or execution, so a command with only such calls is
 `undetermined`. `identity: possible` marks a call on a binding that may hold
 something other than `vscode`, with the same effect. Calls whose identifier is
 not a string literal appear in `unresolved_registrations`. `menus` lists the
-known commands each menu invokes, and each command's `keybindings` lists its
-keys; both are null when not recorded or not all rows could be read.
+known commands each menu invokes, including `alt` commands, and each command's
+`keybindings` lists its keys, including `mac`, `linux` and `win` overrides; both
+are null when not recorded or not all rows could be read.
 
 When the result is larger than the agent result budget, MCP returns a retained
 summary of counts; page the complete record with `inspect_analysis_view` kind
@@ -122,9 +123,10 @@ does not prove that a command has no handler.
 analyzed, analysis was truncated, or any registration identifier is unresolved,
 because it could be that command. So does a `vscode` call whose computed key may
 name a registration function, or a call on a binding that may hold one of
-several members. It also applies when a call named `commands.registerCommand` or
-`commands.registerTextEditorCommand` cannot be traced to any module, even if it
-belongs to unrelated code. It also replaces `registered_undeclared` when the
+several members. So does reaching a registration function through `call`,
+`apply` or `bind`. It also applies when a call named `commands.registerCommand`
+or `commands.registerTextEditorCommand` cannot be traced to any module, even if
+it belongs to unrelated code. It also replaces `registered_undeclared` when the
 manifest was not read or an older record omitted commands. Absence is not
 claimed when any source was skipped or unparsed, or for application Evidence
 recorded before callee facts existed; rerun the analysis for those.

@@ -7,7 +7,14 @@ const contributes = (
   commands: readonly string[],
   extra: {
     menus?: { menu: string; commands: (string | null)[] }[] | null;
-    keybindings?: { command: string | null; key: string | null }[] | null;
+    keybindings?:
+      | {
+          command: string | null;
+          key: string | null;
+          mac?: string;
+          linux?: string;
+        }[]
+      | null;
   } = {},
 ) => ({
   commands: commands.map(
@@ -102,7 +109,8 @@ describe("VS Code command correlation", () => {
     ['vscode.commands[name]("demo.a", f);', "undetermined"],
     ['vscode[group].registerCommand("demo.a", f);', "undetermined"],
     ['vscode.window[name]("demo.a", f);', "not_found"],
-    ["vscode.commands[name].call(f);", "not_found"],
+    ["vscode.commands[name].call(f);", "undetermined"],
+    ["vscode.window[name].call(f);", "not_found"],
   ])("judges the computed call %s", (call, status) => {
     const result = correlate(`${VSCODE}${call}`, contributes(["demo.a"]));
     expect(result.commands[0]?.status).toBe(status);
@@ -136,6 +144,27 @@ describe("VS Code command correlation", () => {
     });
   });
 
+  it.each([
+    'vscode.commands.registerCommand.call(vscode.commands, "demo.a", f);',
+    'vscode.commands.registerCommand.apply(vscode.commands, ["demo.a", f]);',
+    'const register = vscode.commands.registerCommand.bind(vscode.commands); register("demo.a", f);',
+    'getApi().commands.registerCommand.call(api, "demo.a", f);',
+  ])("leaves an indirect registration undetermined: %s", (call) => {
+    const result = correlate(`${VSCODE}${call}`, contributes(["demo.a"]));
+    expect(result.commands[0]?.status).toBe("undetermined");
+  });
+
+  it("does not count a constructor expression as a registration", () => {
+    const result = correlate(
+      `${VSCODE}new vscode.commands.registerCommand("demo.a", f);`,
+      contributes(["demo.a"]),
+    );
+    expect(result.commands[0]).toMatchObject({
+      status: "not_found",
+      registrations: [],
+    });
+  });
+
   it("keeps a built-at-run-time identifier unresolved", () => {
     const result = correlate(
       `${VSCODE}vscode.commands.registerCommand(prefix + ".a", f);`,
@@ -159,13 +188,19 @@ describe("VS Code command correlation", () => {
       VSCODE,
       contributes(["demo.a"], {
         menus: [{ menu: "editor/context", commands: ["demo.a", null, "x"] }],
-        keybindings: [{ command: "demo.a", key: "ctrl+h" }],
+        keybindings: [
+          { command: "demo.a", key: "ctrl+h", mac: "cmd+h" },
+          { command: "demo.a", key: null, linux: "alt+h" },
+        ],
       }),
     );
     expect(result.menus).toEqual([
       { menu: "editor/context", commands: ["demo.a"] },
     ]);
-    expect(result.commands[0]).toMatchObject({ keybindings: ["ctrl+h"] });
+    expect(result.commands[0]?.keybindings).toEqual([
+      { key: "ctrl+h", mac: "cmd+h" },
+      { key: null, linux: "alt+h" },
+    ]);
   });
 
   it("reports unread menus and keybindings as unknown", () => {

@@ -799,10 +799,18 @@ function* createReturnSiteNodes(
 /** Only the VS Code extension host API is published as a callee fact. */
 const CALLEE_FACT_MODULE = "vscode";
 
-/** A member chain named like a VS Code command registration. */
-const namesRegistration = (path: readonly (string | null)[] = []): boolean =>
-  path.at(-2) === "commands" &&
-  ["registerCommand", "registerTextEditorCommand"].includes(path.at(-1) ?? "");
+/** A chain naming a VS Code command registration, direct or via `call`. */
+const namesRegistration = (path: readonly (string | null)[] = []): boolean => {
+  const named = ["call", "apply", "bind"].includes(path.at(-1) ?? "")
+    ? path.slice(0, -1)
+    : path;
+  return (
+    named.at(-2) === "commands" &&
+    ["registerCommand", "registerTextEditorCommand"].includes(
+      named.at(-1) ?? "",
+    )
+  );
+};
 
 function* createCallSiteNodes(
   file: JavaScriptArtifactFile,

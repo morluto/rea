@@ -289,9 +289,13 @@ const menuSchema = z.strictObject({
   menu: z.string().min(1),
   commands: z.array(nullableText),
 });
-const keybindingSchema = z.strictObject({
+/** Platform fields appear only when the manifest overrides `key` there. */
+export const vsixKeybindingSchema = z.strictObject({
   command: nullableText,
   key: nullableText,
+  mac: nullableText.exactOptional(),
+  linux: nullableText.exactOptional(),
+  win: nullableText.exactOptional(),
 });
 
 // A side is null when its manifest was not read, so no disagreement is
@@ -383,7 +387,7 @@ export const vsixPackageSchema = z.strictObject({
     commands_omitted: uint,
     /** Null when package.json was not read, or in older Evidence. */
     menus: z.array(menuSchema).nullable().default(null),
-    keybindings: z.array(keybindingSchema).nullable().default(null),
+    keybindings: z.array(vsixKeybindingSchema).nullable().default(null),
   }),
   extension_dependencies: declaredIdsSchema,
   extension_pack: declaredIdsSchema,

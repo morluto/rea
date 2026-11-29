@@ -3,7 +3,7 @@ import { z } from "zod";
 import { evidenceInputSchema } from "../evidenceReference.js";
 import type { JavaScriptSemanticGraph } from "../javascript/javascriptSemanticGraph.js";
 import { compareUnicodeCodePoints } from "../unicodeCodePointOrder.js";
-import type { VsixPackage } from "./vsixPackage.js";
+import { vsixKeybindingSchema, type VsixPackage } from "./vsixPackage.js";
 
 /** Inline or exact retained Evidence for both sides of the correlation. */
 export const correlateVsixRegistrationsInputSchema = z.strictObject({
@@ -29,6 +29,8 @@ const registrationSchema = z.strictObject({
 });
 type Registration = z.output<typeof registrationSchema>;
 
+const shortcutSchema = vsixKeybindingSchema.omit({ command: true });
+
 const commandSchema = z.strictObject({
   command: z.string(),
   status: z.enum([
@@ -39,7 +41,7 @@ const commandSchema = z.strictObject({
   ]),
   title: z.string().nullable(),
   registrations: z.array(registrationSchema),
-  keybindings: z.array(z.string()).nullable(),
+  keybindings: z.array(shortcutSchema).nullable(),
 });
 
 const count = z.int().nonnegative();
@@ -97,6 +99,13 @@ const mayRegisterSchema = z.tuple([
   z.literal("commands").nullable(),
   z.enum(REGISTRATIONS).nullable(),
 ]);
+/** `call`, `apply` and `bind` reach the function without calling it by name. */
+const withoutInvoker = (path: readonly (string | null)[]) =>
+  ["call", "apply", "bind"].includes(path.at(-1) ?? "")
+    ? path.slice(0, -1)
+    : null;
+const mayRegister = (path: readonly (string | null)[] | null): boolean =>
+  mayRegisterSchema.safeParse(path).success;
 /**
  * A call that may be a registration without establishing which: a computed
  * key, or another member the called binding may hold.
@@ -109,8 +118,9 @@ const uncertainCalleeSchema = z
   })
   .refine(
     ({ path, other_paths: others = [] }) =>
-      (path.includes(null) && mayRegisterSchema.safeParse(path).success) ||
-      others.some((other) => mayRegisterSchema.safeParse(other).success),
+      (path.includes(null) && mayRegister(path)) ||
+      [path, ...others].some((member) => mayRegister(withoutInvoker(member))) ||
+      others.some(mayRegister),
   );
 const argumentsSchema = z.array(
   z.object({ index: z.number(), value: z.unknown() }),
@@ -122,7 +132,8 @@ const registrationsOf = (graph: JavaScriptSemanticGraph) => {
   const unresolved: Registration[] = [];
   let uncertain = false;
   for (const node of graph.nodes) {
-    if (node.kind !== "call-site") continue;
+    // `new` constructs a value; it is not a registration call.
+    if (node.kind !== "call-site" || node.label === "construct") continue;
     uncertain ||=
       node.properties.unattributed_registration === true ||
       uncertainCalleeSchema.safeParse(node.properties.module_callee).success;
@@ -152,12 +163,12 @@ const registrationsOf = (graph: JavaScriptSemanticGraph) => {
   return { byCommand, unresolved, uncertain };
 };
 
-const groupBy = <Row extends { readonly command: string | null }>(
+const groupBy = <Row extends { readonly command: string | null }, Item>(
   rows: readonly Row[] | null,
-  value: (row: Row) => string | null,
+  value: (row: Row) => Item | null,
 ) => {
   if (rows === null) return null;
-  const groups = new Map<string, string[]>();
+  const groups = new Map<string, Item[]>();
   for (const row of rows) {
     const item = value(row);
     if (row.command === null || item === null) continue;
@@ -240,7 +251,9 @@ export const correlateVsixRegistrations = ({
   for (const { command, title } of contributes.commands)
     if (command !== null && !declared.has(command))
       declared.set(command, title);
-  const keys = groupBy(contributes.keybindings, ({ key }) => key);
+  const keys = groupBy(contributes.keybindings, ({ command: _, ...shortcut }) =>
+    Object.values(shortcut).every((key) => key === null) ? null : shortcut,
+  );
   const { entries, complete } = callCoverage(semanticGraph, entryPoints);
   // An unread manifest or a capped older list cannot show an ID is undeclared.
   const allDeclared =
