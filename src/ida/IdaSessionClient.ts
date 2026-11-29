@@ -561,7 +561,9 @@ export class IdaSessionClient implements AnalysisClient {
 
   /**
    * A headless worker opens REA's private thin input, the selected slice
-   * extracted from a universal file. The attached GUI database is the user's;
+   * extracted from a universal file; the database-open request does not fix
+   * an image base, so REA has not verified where IDA maps it. The attached
+   * GUI database is the user's;
    * it may be rebased, patched or decrypted while the input digest it records
    * stays the same.
    */
@@ -572,7 +574,7 @@ export class IdaSessionClient implements AnalysisClient {
           reason:
             "The attached IDA database may rebase, patch or decrypt this image",
         }
-      : { kind: "rea-thin-image" };
+      : { kind: "rea-thin-image-unverified-base", engine: "IDA" };
   }
 
   #health(metadata: JsonValue) {

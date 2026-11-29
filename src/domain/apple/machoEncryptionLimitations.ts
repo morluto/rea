@@ -60,14 +60,15 @@ export const machoTargetSliceOffset = (
 
 /**
  * What a provider's engine loaded for the analyzed slice. Only a thin image of
- * exactly this slice that REA handed to the engine itself, without
- * caller-chosen load options, is established at the slice's declared VM
- * addresses: the thin target, or a thin copy REA extracted from a universal
- * file. An engine that selected the slice from a universal container, and any
- * program REA did not create, may use other addresses.
+ * exactly this slice that REA handed to an engine known to map it at its
+ * declared VM addresses, without caller-chosen load options, is established
+ * there. An engine whose load base REA has not verified, an engine that
+ * selected the slice from a universal container, and any program REA did not
+ * create may use other addresses.
  */
 export type MachoProgramInput =
   | { readonly kind: "rea-thin-image" }
+  | { readonly kind: "rea-thin-image-unverified-base"; readonly engine: string }
   | { readonly kind: "rea-universal-container"; readonly engine: string }
   | { readonly kind: "other-program"; readonly reason: string };
 
@@ -75,9 +76,11 @@ export type MachoProgramInput =
 const unestablishedMapping = (program: MachoProgramInput): string | undefined =>
   program.kind === "rea-thin-image"
     ? undefined
-    : program.kind === "rea-universal-container"
-      ? `${program.engine} loaded the universal container and selected this slice itself`
-      : program.reason;
+    : program.kind === "rea-thin-image-unverified-base"
+      ? `${program.engine} loaded REA's thin image of this slice, but REA has not verified that ${program.engine} maps it at the slice's declared addresses`
+      : program.kind === "rea-universal-container"
+        ? `${program.engine} loaded the universal container and selected this slice itself`
+        : program.reason;
 
 /** The encryption state of the analyzed slice could not be established. */
 export const machoEncryptionUnknownLimitation = (reason: string): string =>

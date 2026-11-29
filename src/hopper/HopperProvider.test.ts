@@ -615,10 +615,14 @@ describe("Hopper results on an encrypted Mach-O slice", () => {
     }
   };
 
-  it("states ciphertext offsets and declared addresses for REA's own image", async () => {
+  it("states ciphertext offsets but not addresses for REA's own image, whose load base is unverified", async () => {
     const notes = await encryptionNotes(encryptedMacho(1));
     expect(notes).toContain(
-      "Bytes 16384-32768 (input file offsets, end exclusive) of the slice at offset 0 are ciphertext (cryptid 1), at VM addresses 0x100004000-0x100008000 (end exclusive)",
+      "Bytes 16384-32768 (input file offsets, end exclusive) of the slice at offset 0 are ciphertext (cryptid 1);",
+    );
+    expect(notes).not.toContain("0x100004000");
+    expect(notes).toContain(
+      "Hopper loaded REA's thin image of this slice, but REA has not verified that Hopper maps it at the slice's declared addresses; whether its program memory still holds this ciphertext, and at which addresses, is unknown.",
     );
   });
 
@@ -648,12 +652,16 @@ describe("Hopper results on an encrypted Mach-O slice", () => {
     expect(notes).not.toMatch(/ciphertext|Encryption status/u);
   });
 
-  it("states declared addresses for the thin slice REA prepared from a universal file", async () => {
+  it("states container offsets but not addresses for the thin slice REA prepared from a universal file", async () => {
     const notes = await encryptionNotes(encryptedUniversalMacho(1), {
       universal: { prepared: true },
     });
     expect(notes).toContain(
-      "Bytes 32768-49152 (input file offsets, end exclusive) of the slice at offset 16384 are ciphertext (cryptid 1), at VM addresses 0x100004000-0x100008000 (end exclusive)",
+      "Bytes 32768-49152 (input file offsets, end exclusive) of the slice at offset 16384 are ciphertext (cryptid 1);",
+    );
+    expect(notes).not.toContain("0x100004000");
+    expect(notes).toContain(
+      "Hopper loaded REA's thin image of this slice, but REA has not verified that Hopper maps it at the slice's declared addresses; whether its program memory still holds this ciphertext, and at which addresses, is unknown.",
     );
   });
 

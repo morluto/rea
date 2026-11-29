@@ -411,6 +411,7 @@ export class HopperProvider implements AnalysisProviderCandidate {
     // derived loader arguments Hopper opens REA's thin image of the slice: a
     // prepared image, or a private copy of a thin target. Without a prepared
     // image a universal file reaches Hopper whole, through its FAT loader.
+    // REA does not verify the base Hopper loads the thin image at.
     let encryptionLimitations: readonly string[] | undefined =
       machoTargetSliceOffset(target) === undefined ? [] : undefined;
     const machoProgram: MachoProgramInput =
@@ -421,7 +422,7 @@ export class HopperProvider implements AnalysisProviderCandidate {
               "Hopper loaded this image with configured loader arguments, which may rebase it",
           }
         : preparedImage !== undefined || target.format === "mach-o"
-          ? { kind: "rea-thin-image" }
+          ? { kind: "rea-thin-image-unverified-base", engine: "Hopper" }
           : { kind: "rea-universal-container", engine: "Hopper" };
     const projectExecution = (
       operation: AnalysisOperation,

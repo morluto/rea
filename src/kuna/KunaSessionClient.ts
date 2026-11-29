@@ -356,11 +356,13 @@ export class KunaSessionClient implements AnalysisClient {
     );
     if (!installation.ok) return installation;
     try {
-      // Kuna admits only thin images and analyzes a private copy of one.
+      // Kuna admits only thin images and analyzes a private copy of one. It
+      // reports addresses itself; REA classifies them against the declared
+      // sections but has not verified the base Kuna maps the copy at.
       this.#encryptionLimitations ??=
         await readMachoTargetEncryptionLimitations(
           this.#target,
-          { kind: "rea-thin-image" },
+          { kind: "rea-thin-image-unverified-base", engine: "Kuna" },
           this.#resourceScope,
           options.signal,
         );

@@ -19,9 +19,14 @@ const encryptionNotes = async (cryptid: number) => {
   return (await run(open(), "health")).limitations.join("\n");
 };
 
-it("states the ciphertext range of an encrypted slice on Kuna results", async () => {
-  expect(await encryptionNotes(1)).toContain(
-    "Bytes 16384-32768 (input file offsets, end exclusive) of the slice at offset 0 are ciphertext (cryptid 1), at VM addresses 0x100004000-0x100008000 (end exclusive)",
+it("states the ciphertext offsets of an encrypted slice on Kuna results, with addresses unknown", async () => {
+  const notes = await encryptionNotes(1);
+  expect(notes).toContain(
+    "Bytes 16384-32768 (input file offsets, end exclusive) of the slice at offset 0 are ciphertext (cryptid 1);",
+  );
+  expect(notes).not.toContain("0x100004000");
+  expect(notes).toContain(
+    "Kuna loaded REA's thin image of this slice, but REA has not verified that Kuna maps it at the slice's declared addresses; whether its program memory still holds this ciphertext, and at which addresses, is unknown.",
   );
 });
 
