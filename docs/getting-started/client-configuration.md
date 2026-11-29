@@ -248,7 +248,9 @@ Setup detects the native Copilot integration from VS Code's user directory.
 `rea setup --client github-copilot` and `rea setup --client copilot_cli`
 select it explicitly. Setup writes `mcpServers.rea` in
 `$COPILOT_HOME/mcp-config.json` or `~/.copilot/mcp-config.json` when
-`COPILOT_HOME` is unset. Doctor and uninstall accept the same client names.
+`COPILOT_HOME` is unset. `rea doctor --client` accepts the same client names.
+Plain `rea uninstall` scans supported clients for REA registrations and takes
+no `--client` flag.
 Run these commands on the host where the Copilot harness runs. See the
 [VS Code MCP configuration reference](https://code.visualstudio.com/docs/agents/reference/mcp-configuration).
 
