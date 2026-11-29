@@ -11,10 +11,7 @@ import {
 } from "./ClientConfigurationFiles.js";
 
 export type { ClientRegistrationScope };
-import {
-  effectiveClientServer,
-  type ClientConfigurationDocument,
-} from "./ClientConfigurationDocument.js";
+import { effectiveClientServer } from "./ClientConfigurationDocument.js";
 import { lstat, stat } from "node:fs/promises";
 import { err, ok, type Result } from "../domain/result.js";
 
@@ -65,7 +62,7 @@ import {
 import { admitClientStdioConnection } from "./ClientRegistrationConnection.js";
 import type { ConfigurationError } from "../domain/configurationErrors.js";
 import { errorMessage } from "../kernel/errorMessage.js";
-import { isAbsentClientConfigPath } from "./ClientConfigPath.js";
+import { isAbsentClientConfigPath, isEnoentError } from "./ClientConfigPath.js";
 
 interface ClientRegistrationStatusBase {
   readonly client: string;
@@ -115,11 +112,6 @@ export type ClientRegistrationStatus = ClientRegistrationStatusBase &
         readonly remediation: string;
       }
   );
-
-export type UnhealthyClientRegistrationStatus = Exclude<
-  ClientRegistrationStatus,
-  { readonly state: "aligned" }
->;
 
 interface ClientRegistrationReadOptions {
   readonly platform: NodeJS.Platform;
@@ -528,6 +520,9 @@ export const readClientRegistrationInspections = async (
             : undefined) ??
           (transientPaths.length > 0 && commandFacts.identity === "owned"
             ? `The saved launcher uses a session path (${transientPaths.join(", ")}). ${remediation(effectiveClient, launcherPath, launcherRegistrationScope)}`
+            : undefined) ??
+          (commandFacts.installation === "other"
+            ? `The saved launcher starts another installed ${PRODUCT_IDENTITY.packageName} package or runtime, not the installation running this check. ${remediation(effectiveClient, launcherPath, launcherRegistrationScope)}`
             : undefined),
         packageReference,
         advisory:
@@ -571,7 +566,7 @@ export const readClientRegistrationInspections = async (
       record(
         unavailableStatus(
           client,
-          isMissing(cause) ? "missing" : "invalid",
+          isEnoentError(cause) ? "missing" : "invalid",
           selectedConfigPath,
           selectedScope,
         ),
@@ -625,8 +620,13 @@ const registrationAligned = ({
   // value of a caller-owned expression as an advisory.
   if (client.format === "dsh" && registration.toolCallTimeoutMs === undefined)
     return "stale";
-  // Legacy package runners remain owned, but setup migrates them to the selected installation.
-  if (commandFacts.package !== undefined) return "stale";
+  // Legacy package runners and launchers of another installed REA package
+  // remain owned, but setup migrates them to the selected installation.
+  if (
+    commandFacts.package !== undefined ||
+    commandFacts.installation === "other"
+  )
+    return "stale";
   // Owning the script does not establish how its shebang interpreter resolves
   // in the client. Setup migrates these launchers without losing ownership.
   if (commandFacts.launch === "managed_shim")
@@ -703,7 +703,7 @@ const missingTransientLauncherRemediation = async (
     try {
       await stat(path);
     } catch (cause) {
-      if (isMissing(cause)) {
+      if (isEnoentError(cause)) {
         const detail = `The saved session launcher path ${path} is missing.`;
         return client.format === "dsh"
           ? `${detail} Run rea setup --client dsh to review and refresh the installed REA registration, then restart the client.`
@@ -944,6 +944,3 @@ const clientEvidencePresent = async (
   }
   return unavailable === undefined ? ok(false) : err(unavailable);
 };
-
-const isMissing = (cause: unknown): boolean =>
-  cause instanceof Error && "code" in cause && cause.code === "ENOENT";

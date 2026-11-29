@@ -24,8 +24,10 @@ version updates. When no eligible alias exists, setup uses the selected
 installation paths. This also applies when setup
 runs through a package runner: retain the selected cache entry and runtime while
 the registration uses them. Clearing either makes startup fail without resolving
-another package from the client's project. Restore the same installation before
-repairing it; an unidentified registration remains untouched. See
+another package from the client's project. Setup refreshes a registration of
+another installed `rea-agents` package; when that installation is gone, restore
+it before repairing the registration, because an unidentified registration
+remains untouched. See
 [installation and recovery](installation.md#package-runners-and-global-installation).
 
 For a supported Aube v2 package shim, setup saves a wrapper around the shim so
@@ -57,8 +59,9 @@ the runtime command, preserving the REA script arguments and other settings.
 Rerun setup to review the registration and restart the client.
 
 Doctor JSON records each registration's `command_identity` as `owned`, `foreign`,
-or `unknown`, separately from its readiness `state`. An invalid timeout or client
-policy can leave ownership established. Setup uses that recorded observation for
+or `unknown`, separately from its readiness `state`. A launcher of another
+installed `rea-agents` package or runtime is `owned` with a `stale` state. An
+invalid timeout or client policy can leave ownership established. Setup uses that recorded observation for
 its default client selection, then inspects selected configuration again before
 planning writes; a missing or unreadable launcher remains unknown.
 
@@ -158,7 +161,10 @@ flag; FastMCP was tested with explicit refresh calls. Neither establishes
 automatic refresh for every installed version or other client. Keep `full`
 until refresh is established for the selected client and configuration.
 See the [discovery contract](../reference/mcp-contracts.md#hotcold-catalog-discovery) for
-pagination, identity and family-scope semantics.
+pagination, identity and family-scope semantics. An exact call to an in-scope
+tool that is still unloaded returns the `discover_tools` arguments needed to
+load it. After discovery, refresh the catalog if your client caches the tool
+list, then retry the original call.
 
 Analysis tools, including `inspect_analysis_view`, load on demand. For example,
 load `inspect_api_contract` and supply its `view` to answer an initial OpenAPI
@@ -192,6 +198,11 @@ explicit refreshes; other clients' automatic refresh remains unverified.
 
 ## FastMCP and Unsloth SSE catalog limits
 
+The server now pages an oversized `tools/list` response, so a client that
+follows `nextCursor` loads the default catalog without the settings below.
+The settings remain the way to keep the whole catalog in one response and
+reduce the context it costs.
+
 If an HTTP client reports `Server-sent event exceeded the 1048576 byte limit`
 during `tools/list`, merge these settings into the **REA server process's**
 environment, then reconnect:
@@ -218,11 +229,12 @@ initial tools in 33,903 bytes, then explicitly refreshed through 34 loaded
 tools. Hot/cold alone later exceeded the SSE limit during refresh. Follow
 the [refresh requirements](#hotcold-catalogs).
 
-The Unsloth report [#9093](https://github.com/morluto/rea/issues/9093) fails at
-catalog delivery; the Unsloth application itself was not exercised in this
-trial. Schema compaction does not bound analysis results. Continue to use
-summary/detail selection and tool-specific paging for larger results; client
-receive limits and full Evidence access still apply.
+The Unsloth report [#9093](https://github.com/morluto/rea/issues/9093) failed at
+catalog delivery; pagination now delivers the default catalog to clients that
+follow cursors, and the settings above keep it in one response. The Unsloth
+application itself was not exercised in this trial. Schema compaction does not
+bound analysis results. Continue to use summary/detail selection and tool-specific
+paging for larger results; client receive limits and full Evidence access still apply.
 
 ## Fiddler Everywhere alongside REA
 
