@@ -212,3 +212,17 @@ it.each([
 ] as const)("keeps the request when a setter joins the getter: %s", (call) => {
   expect(requestsFor(call)).toHaveLength(1);
 });
+
+/**
+ * An unknown computed key sits somewhere in the literal, and a getter after it runs at
+ * that place. Measured on Node 24.22.1,
+ * `const key = "agent"; http.request({ [key]: null, path: "/a b", get agent() { this.path = "/ok"; return undefined; } })`
+ * constructs a request with `/ok`, so the ordering is uncertain rather than the key
+ * absent, and the operation is kept.
+ */
+it("keeps the request when a computed key could hold the getter's position", () => {
+  const [request] = requestsFor(
+    `const key = "agent"; http.request({ [key]: null, path: "/a b", get agent() { this.path = "/ok"; return undefined; } })`,
+  );
+  expect(request).toBeDefined();
+});

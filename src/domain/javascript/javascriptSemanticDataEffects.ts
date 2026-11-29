@@ -811,7 +811,13 @@ const optionGetterPrecedesMember = (
         t.isStringLiteral(property.key, { value: "__proto__" }))
     )
       continue;
-    if (name === null) continue;
+    // An unknown computed key may occupy any of the positions a later getter needs,
+    // so the ordering is uncertain rather than the key absent: skipping it loses the
+    // getter's place. Measured on Node 24.22.1,
+    // `const key = "agent"; http.request({ [key]: null, path: "/a b", get agent() { this.path = "/ok"; return undefined; } })`
+    // constructs a request with `/ok`, because the getter runs where the computed key
+    // sits. The spread branch above already answers `true` for the same reason.
+    if (name === null) return true;
     if (!firstIndex.has(name)) firstIndex.set(name, position);
     lastDescriptor.set(name, { node: property });
     recordAccessor(property, name);
