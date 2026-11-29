@@ -6,7 +6,10 @@ import {
   effectiveClientServer,
   type ClientConfigurationDocument,
 } from "../../../src/application/ClientConfigurationDocument.js";
-import { readEffectiveClientRegistrationConfiguration } from "../../../src/application/ClientConfigurationFiles.js";
+import {
+  readCopilotBareProjectEvidence,
+  readEffectiveClientRegistrationConfiguration,
+} from "../../../src/application/ClientConfigurationFiles.js";
 import { readClientRegistrationStatuses } from "../../../src/application/ClientRegistrationStatus.js";
 import { supportedClients } from "../../../src/application/SupportedClients.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
@@ -336,6 +339,29 @@ it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
         expect(result.error).toMatchObject({ kind: "unknown_project_root" });
     } finally {
       await chmod(repository, 0o755);
+    }
+  },
+);
+
+it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+  "preserves unreadable bare-map applicability as unknown",
+  async () => {
+    const { client, projectDirectory } = await fixture();
+    const path = join(projectDirectory, ".mcp.json");
+    await writeConfiguration(path, { rea: server("bare") });
+    await chmod(path, 0o000);
+    try {
+      const result = await readCopilotBareProjectEvidence(
+        client,
+        [path],
+        process.platform,
+        undefined,
+      );
+      expect(result.ok).toBe(false);
+      if (!result.ok)
+        expect(result.error).toMatchObject({ kind: "unreadable", path });
+    } finally {
+      await chmod(path, 0o644);
     }
   },
 );

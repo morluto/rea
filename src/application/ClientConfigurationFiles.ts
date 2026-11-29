@@ -1266,7 +1266,12 @@ export const readCopilotBareProjectEvidence = async (
       resources,
     );
     if (parsed.ok && parsed.value?.serversPath.length === 0) return ok(true);
-    if (!parsed.ok && parsed.error.cleanupFailure !== undefined) return parsed;
+    if (
+      !parsed.ok &&
+      (parsed.error.kind === "unreadable" ||
+        parsed.error.cleanupFailure !== undefined)
+    )
+      return parsed;
   }
   return ok(false);
 };
