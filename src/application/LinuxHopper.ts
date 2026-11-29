@@ -522,6 +522,20 @@ export const installLinuxHopper = async (
     };
   }
   if (temporary === undefined) return result;
+  // The privileged process may still open this archive. Deleting it now
+  // makes that transaction fail with a missing file.
+  if (
+    result.status === "failed" &&
+    result.packageFailure?.completionWindow?.signalDelivered === false
+  )
+    return {
+      ...result,
+      cleanupFailure: {
+        path: temporary,
+        reason:
+          "The package transaction may still be running and can still read this directory.",
+      },
+    };
   try {
     await host.cleanup(temporary);
     return result;

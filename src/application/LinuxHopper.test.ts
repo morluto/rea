@@ -446,6 +446,26 @@ describe("Linux Hopper cleanup and failure details", () => {
     expect(host.cleaned).toEqual(["/tmp/rea test"]);
   });
 
+  it("keeps the staging directory when the package stop was not delivered", async () => {
+    const host = new RecordingLinuxHost();
+    host.installSucceeds = false;
+    host.packageFailure = {
+      ...host.packageFailure,
+      exitCode: null,
+      completionWindow: { timeoutMs: 900_000, signalDelivered: false },
+    };
+    expect(await installFixture(host)).toMatchObject({
+      status: "failed",
+      reason: "authorization_or_package_manager",
+      cleanupFailure: {
+        path: "/tmp/rea test",
+        reason:
+          "The package transaction may still be running and can still read this directory.",
+      },
+    });
+    expect(host.cleaned).toEqual([]);
+  });
+
   it("preserves a successful install result when temporary cleanup fails", async () => {
     const host = new RecordingLinuxHost();
     host.cleanupFails = true;
