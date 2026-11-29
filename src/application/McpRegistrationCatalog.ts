@@ -194,7 +194,8 @@ export const mcpClientRegistrationProfile = (
 
 const projectTarget = async (
   id: McpRegistrationClientId,
-  context: McpRegistrationLocationContext,
+  context: McpRegistrationLocationContext &
+    Pick<McpRegistrationSelection, "systemPaths">,
 ): Promise<Result<McpRegistrationClient, CatalogFailure>> => {
   const descriptor = clientDescriptor(id);
   if (descriptor.projectLocation === undefined)
@@ -213,7 +214,7 @@ const projectTarget = async (
         context.home,
         context.platform,
         context.environment,
-        undefined,
+        context.systemPaths,
         descriptor.setupName,
       )
     : [];
@@ -242,6 +243,9 @@ const projectTarget = async (
     ...(userClient === undefined || !descriptor.verifyEffectiveProject
       ? {}
       : { projectConfiguration: { directory: context.cwd, userClient } }),
+    ...(id === "claude-code" && userClient !== undefined
+      ? { setupClient: userClient }
+      : {}),
     format: descriptor.projectFormat ?? descriptor.format,
   });
 };
