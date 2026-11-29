@@ -248,6 +248,57 @@ describe("Objective-C classes decoded from binary metadata", () => {
     });
   });
 
+  it("lists decoded classes when the names profile proves no slice selection", async () => {
+    // Ghidra's analysis profile carries no Mach-O target selection, so import
+    // identity stays unproven while the native image still names its classes.
+    const tools = new EnhancedTools(
+      createPort({
+        names: [{ address: "0x3000", value: "_main" }],
+        nameProfile: false,
+        bindings: [],
+        classes: [{ name: swiftClass, address: "0x100008000" }],
+      }),
+    );
+    await expect(
+      tools.executeValidated({
+        name: "get_objc_classes",
+        input: { pattern: "" },
+      }),
+    ).resolves.toEqual({
+      ok: true,
+      value: {
+        count: 1,
+        classes: [{ address: "0x100008000", name: swiftClass }],
+        identity_coverage: { status: "not_applicable", reason: null },
+      },
+    });
+  });
+
+  it("keeps a decoded class whose label names another address space", async () => {
+    const tools = new EnhancedTools(
+      createPort({
+        names: [{ address: "overlay:0x1000", value: "OBJC_CLASS_$_Document" }],
+        bindings: [],
+        classes: [{ name: "Document", address: "0x1000" }],
+      }),
+    );
+    await expect(
+      tools.executeValidated({
+        name: "get_objc_classes",
+        input: { pattern: "" },
+      }),
+    ).resolves.toMatchObject({
+      ok: true,
+      value: {
+        count: 2,
+        classes: [
+          { address: "overlay:0x1000", name: "OBJC_CLASS_$_Document" },
+          { address: "0x1000", name: "Document" },
+        ],
+      },
+    });
+  });
+
   it("does not repeat a decoded class that a label already names", async () => {
     const tools = new EnhancedTools(
       createPort({

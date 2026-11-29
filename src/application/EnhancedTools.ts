@@ -335,35 +335,49 @@ export class EnhancedTools {
     const nativeSelection = native.success
       ? native.data.result.target_selection
       : undefined;
-    if (
-      !native.success ||
-      nameSubject === null ||
-      nameSubject === undefined ||
-      bindingSubject === null ||
-      bindingSubject === undefined ||
-      nameSubject.sha256 !== bindingSubject.sha256 ||
-      nameSubject.architecture === undefined ||
-      bindingSubject.architecture === undefined ||
-      nameSubject.architecture !== bindingSubject.architecture ||
-      !isMachOFormat(nameSubject.format) ||
-      nameSubject.format !== bindingSubject.format ||
-      native.data.target_sha256 !== nameSubject.sha256 ||
-      native.data.target_architecture !== nameSubject.architecture ||
-      native.data.provider.id !== bindingsExecution.value.provider.id ||
-      namesExecution.analysisProfile?.provider.id !==
-        namesExecution.provider.id ||
-      nativeSelection === undefined ||
-      !machoTargetSelectionMatchesArchitecture(
+    // The native reader's records name the classes of the image it read.
+    // They need only that image to be the names' target slice. Joining
+    // import identities also needs the names provider's own selection proof.
+    const sameImage =
+      native.success &&
+      nameSubject !== null &&
+      nameSubject !== undefined &&
+      bindingSubject !== null &&
+      bindingSubject !== undefined &&
+      nameSubject.sha256 === bindingSubject.sha256 &&
+      nameSubject.architecture !== undefined &&
+      nameSubject.architecture === bindingSubject.architecture &&
+      isMachOFormat(nameSubject.format) &&
+      nameSubject.format === bindingSubject.format &&
+      native.data.target_sha256 === nameSubject.sha256 &&
+      native.data.target_architecture === nameSubject.architecture &&
+      native.data.provider.id === bindingsExecution.value.provider.id &&
+      nativeSelection !== undefined &&
+      machoTargetSelectionMatchesArchitecture(
         nativeSelection,
         nameSubject.architecture,
-      ) ||
-      !machoTargetSelectionMatchesFormat(nativeSelection, nameSubject.format) ||
+      ) &&
+      machoTargetSelectionMatchesFormat(nativeSelection, nameSubject.format);
+    const classes = [
+      ...candidates,
+      ...(sameImage
+        ? selectObjcMetadataClasses(
+            native.data.result.objc_classes,
+            pattern,
+            candidates,
+          )
+        : []),
+    ];
+    if (
+      !sameImage ||
+      namesExecution.analysisProfile?.provider.id !==
+        namesExecution.provider.id ||
       !sameMachoTargetSelection(namesSelection, nativeSelection) ||
       native.data.result.objc_class_import_bindings === undefined ||
       native.data.result.objc_class_import_binding_coverage === undefined
     )
       return ok(
-        projectObjcClassCandidates(candidates, {
+        projectObjcClassCandidates(classes, {
           bindings: [],
           coverage: labelCoverage({
             status: "unknown",
@@ -383,28 +397,18 @@ export class EnhancedTools {
       .filter((reason): reason is string => reason !== null)
       .join("; ");
     return ok(
-      projectObjcClassCandidates(
-        [
-          ...candidates,
-          ...selectObjcMetadataClasses(
-            native.data.result.objc_classes,
-            pattern,
-            candidates,
-          ),
-        ],
-        {
-          bindings: native.data.result.objc_class_import_bindings,
-          coverage: labelCoverage({
-            status:
-              coverage.status === "not_requested"
-                ? "unknown"
-                : coverage.status === "complete" && inventoryIncomplete
-                  ? "partial"
-                  : coverage.status,
-            reason: coverageReason.length === 0 ? null : coverageReason,
-          }),
-        },
-      ),
+      projectObjcClassCandidates(classes, {
+        bindings: native.data.result.objc_class_import_bindings,
+        coverage: labelCoverage({
+          status:
+            coverage.status === "not_requested"
+              ? "unknown"
+              : coverage.status === "complete" && inventoryIncomplete
+                ? "partial"
+                : coverage.status,
+          reason: coverageReason.length === 0 ? null : coverageReason,
+        }),
+      }),
     );
   }
 
