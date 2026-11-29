@@ -131,6 +131,19 @@ it("keeps a profile whose Chromium lock was published by another host", async ()
   await expect(existing(path)).resolves.toBe(true);
 });
 
+it("keeps a profile whose lock owner cannot be checked", async () => {
+  const root = await createTestTempDirectory("rea-scenario-unknown-lock-");
+  const path = await profileDirectory(root, "unknown-lock");
+  await writeOwner(path);
+  await writeChromiumSingletonLinks(path, 222);
+
+  const result = await reclaim(root, { isProcessAlive: () => undefined });
+
+  expect(result.reclaimed).toEqual([]);
+  expect(result.skipped).toEqual([{ path, reason: "profile lock is held" }]);
+  await expect(existing(path)).resolves.toBe(true);
+});
+
 it("keeps a profile whose recorded owner is still live", async () => {
   const root = await createTestTempDirectory("rea-scenario-live-");
   const path = await profileDirectory(root, "live");

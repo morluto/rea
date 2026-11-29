@@ -6,7 +6,11 @@ import { join } from "node:path";
 import { HOST_PLATFORM } from "../platform/HostPlatform.js";
 import { withOwnedRegularFile } from "../filesystem/OwnedRegularFile.js";
 import { readBoundedFileBytes } from "../process/BoundedFileBytes.js";
-import { createSystemProcessOwnershipHost } from "../process/ProcessOwnershipObservation.js";
+import {
+  createSystemProcessOwnershipHost,
+  systemProcessOwnershipHost,
+} from "../process/ProcessOwnershipObservation.js";
+import type { ProcessOwnershipHost } from "../process/ProcessOwnership.js";
 import { processIdentityHasExited } from "../process/ProcessLifecycle.js";
 
 /** Scenario profile directories REA creates directly inside the temp root. */
@@ -81,6 +85,22 @@ const DEFAULT_SINGLETON_FILE_SYSTEM: SingletonFileSystem = {
   readlink,
 };
 
+/** Non-ambient platforms are only used by tests; share one host per platform. */
+const NON_AMBIENT_OWNERSHIP_HOSTS = new Map<
+  NodeJS.Platform,
+  ProcessOwnershipHost
+>();
+
+const ownershipHostFor = (platform: NodeJS.Platform): ProcessOwnershipHost => {
+  if (platform === HOST_PLATFORM.platform) return systemProcessOwnershipHost;
+  let host = NON_AMBIENT_OWNERSHIP_HOSTS.get(platform);
+  if (host === undefined) {
+    host = createSystemProcessOwnershipHost(platform);
+    NON_AMBIENT_OWNERSHIP_HOSTS.set(platform, host);
+  }
+  return host;
+};
+
 /** Whether a process id is still live; EPERM still means the process exists. */
 export const processIsAlive = (pid: number): boolean => {
   if (!Number.isSafeInteger(pid) || pid <= 0) return false;
@@ -105,7 +125,7 @@ export const observeScenarioOwnerIdentity = async (
 ): Promise<ScenarioOwnerIdentityObservation> => {
   if (!Number.isSafeInteger(pid) || pid <= 0) return { state: "unavailable" };
   try {
-    const host = createSystemProcessOwnershipHost(platform);
+    const host = ownershipHostFor(platform);
     if (host.processIdentities === undefined) return { state: "unavailable" };
     const observed = (await host.processIdentities([{ pid }], signal)).get(pid);
     if (observed === undefined) return { state: "unavailable" };
@@ -117,6 +137,22 @@ export const observeScenarioOwnerIdentity = async (
   } catch {
     return { state: "unavailable" };
   }
+};
+
+/**
+ * Native liveness of a published lock owner. `kill(pid, 0)` still succeeds for
+ * an unreaped zombie, which cannot hold a profile; the shared identity reader
+ * distinguishes zombie/dead. An unreadable identity stays unknown.
+ */
+const nativeLockOwnerIsAlive = async (
+  pid: number,
+  platform: NodeJS.Platform,
+  signal?: AbortSignal,
+): Promise<boolean | undefined> => {
+  const observed = await observeScenarioOwnerIdentity(pid, platform, signal);
+  if (observed.state === "gone") return false;
+  if (observed.state === "readable") return true;
+  return undefined;
 };
 
 /**
@@ -245,7 +281,9 @@ const singletonLockPid = (
  */
 const profileLockIsHeld = async (
   profilePath: string,
-  isProcessAlive: (pid: number) => boolean,
+  isProcessAlive: (
+    pid: number,
+  ) => boolean | undefined | Promise<boolean | undefined>,
   fileSystem: SingletonFileSystem,
   localHostname: string | undefined,
 ): Promise<boolean> => {
@@ -275,7 +313,10 @@ const profileLockIsHeld = async (
   // interrupted startup may still leave an orphaned browser using the path.
   if (lockTarget === undefined) return true;
   const pid = singletonLockPid(lockTarget, localHostname);
-  return pid === undefined || isProcessAlive(pid);
+  if (pid === undefined) return true;
+  const alive = await isProcessAlive(pid);
+  // Unknown (including an unreadable native identity) is never proof of exit.
+  return alive !== false;
 };
 
 export interface ScenarioProfileReclamation {
@@ -298,7 +339,9 @@ export const reclaimStaleScenarioProfiles = async (
     readonly root?: string;
     readonly platform?: NodeJS.Platform;
     readonly signal?: AbortSignal;
-    readonly isProcessAlive?: (pid: number) => boolean;
+    readonly isProcessAlive?: (
+      pid: number,
+    ) => boolean | undefined | Promise<boolean | undefined>;
     readonly observeIdentity?: (
       pid: number,
     ) => Promise<ScenarioOwnerIdentityObservation>;
@@ -308,7 +351,9 @@ export const reclaimStaleScenarioProfiles = async (
 ): Promise<ScenarioProfileReclamation> => {
   const root = options.root ?? tmpdir();
   const platform = options.platform ?? HOST_PLATFORM.platform;
-  const isProcessAlive = options.isProcessAlive ?? processIsAlive;
+  const isProcessAlive =
+    options.isProcessAlive ??
+    ((pid: number) => nativeLockOwnerIsAlive(pid, platform, options.signal));
   const observeIdentity =
     options.observeIdentity ??
     ((pid: number) =>
