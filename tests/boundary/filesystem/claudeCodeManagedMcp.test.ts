@@ -139,3 +139,19 @@ it("refuses project mcp add while the managed file is authoritative", async () =
     value: { status: "configured" },
   });
 });
+
+it("reports a Claude name deny before suggesting an absent registration be created", async () => {
+  const { client, report, system } = await fixture();
+  const path = join(system, "managed-settings.json");
+  await rm(client.configPath);
+  expect(await report()).toMatchObject({ state: "missing" });
+  await writeFile(
+    path,
+    JSON.stringify({ deniedMcpServers: [{ serverName: "rea" }] }),
+  );
+  expect(await report()).toMatchObject({
+    state: "manual",
+    config_path: path,
+    remediation: expect.stringContaining("deniedMcpServers"),
+  });
+});

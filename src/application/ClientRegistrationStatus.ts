@@ -264,7 +264,7 @@ export const readClientRegistrationInspections = async (
         });
         continue;
       }
-      const controlled = managed.value.control;
+      const controlled = claudeCodeMcpBlock(managed.value, undefined);
       if (controlled !== undefined) {
         record({
           client: client.name,
