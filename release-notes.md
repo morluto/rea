@@ -156,6 +156,7 @@
 * **firmware:** inventory and extract UBI image volumes offline ([#13333](https://github.com/morluto/rea/issues/13333)) ([14b4d1f](https://github.com/morluto/rea/commit/14b4d1f7ad8ede0c4c8e162e6ab55e2a09e2a6e0))
 * **flutter:** give Flutter APK admission per-call apk_limits ([#14623](https://github.com/morluto/rea/issues/14623)) ([49e2eca](https://github.com/morluto/rea/commit/49e2eca4f971bc154badfae47ac80c7edcf97018))
 * **frida:** add optional limit and offset paging to list_frida_processes ([#13854](https://github.com/morluto/rea/issues/13854)) ([9ec23ad](https://github.com/morluto/rea/commit/9ec23ad03bb6feef0ad208170652858eabcb3e4a))
+* **ghidra:** admit raw 8051 images ([#15057](https://github.com/morluto/rea/issues/15057)) ([6f36de3](https://github.com/morluto/rea/commit/6f36de3012febe22e43ceea9ca9820d4b9437d19))
 * **ghidra:** admit RISC-V ilp32f ELF with a derived calling convention ([#8401](https://github.com/morluto/rea/issues/8401)) ([d8aadcc](https://github.com/morluto/rea/commit/d8aadcc69bc65412e1e1545e25f23256f6ab5d8b))
 * **ghidra:** define function-pointer members and typedefs ([#14889](https://github.com/morluto/rea/issues/14889)) ([8ff311b](https://github.com/morluto/rea/commit/8ff311b4ca0c67bfe45d811aecb6a68483a649af)), refs [#14887](https://github.com/morluto/rea/issues/14887)
 * **ghidra:** open M-profile raw images at a separate load base ([#7951](https://github.com/morluto/rea/issues/7951)) ([0b51ca0](https://github.com/morluto/rea/commit/0b51ca03de173fcf22059b5512647bc1461022df))
