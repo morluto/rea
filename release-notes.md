@@ -645,6 +645,7 @@
 * **setup:** normalize win32 paths and trailing backslashes in fxLocation ([#14725](https://github.com/morluto/rea/issues/14725)) ([65311cf](https://github.com/morluto/rea/commit/65311cff1e8f02b76f2eca6cdf52a07fc59d82b9))
 * **setup:** preserve caller comments on detached DSH aliases ([#13032](https://github.com/morluto/rea/issues/13032)) ([270c3a6](https://github.com/morluto/rea/commit/270c3a6b285b30c71bcd2f57fad451417769840f))
 * **setup:** preserve Goose configuration root selection ([#13297](https://github.com/morluto/rea/issues/13297)) ([e726f89](https://github.com/morluto/rea/commit/e726f89bcb5d07af5699301856454aff9416d482))
+* **setup:** preserve native Codex registration settings ([#15119](https://github.com/morluto/rea/issues/15119)) ([3928b39](https://github.com/morluto/rea/commit/3928b3981aced0950072dcdbcaceead901f3d577))
 * **setup:** preserve unresolved registration settings ([#13573](https://github.com/morluto/rea/issues/13573)) ([df87857](https://github.com/morluto/rea/commit/df8785796fc868c452652f9ed912fc9fa84cffa6))
 * **setup:** prove the REA script under both path traversal semantics ([956074b](https://github.com/morluto/rea/commit/956074b20e56c45427fa06a4b100da2c540f9e36))
 * **setup:** recognize DSH registrations nested in Cordis groups ([#13037](https://github.com/morluto/rea/issues/13037)) ([9fd8c8d](https://github.com/morluto/rea/commit/9fd8c8d90331a16164a9849d56bf84ed8682b139))
