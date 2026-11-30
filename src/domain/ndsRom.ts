@@ -640,6 +640,7 @@ export const parseNdsLayout = (
           );
           continue;
         }
+        directoryCount += 1;
         const main = index * FNT_MAIN_ENTRY_BYTES;
         let at = readUint32At(fnt, main, true);
         const subtableEnd = subtableEnds.get(at);
@@ -650,7 +651,6 @@ export const parseNdsLayout = (
           );
           continue;
         }
-        directoryCount += 1;
         let fileId = readUint16At(fnt, main + 4, true);
         const names = new Set<string>();
         for (;;) {

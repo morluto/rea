@@ -219,6 +219,7 @@ describe("DS ROM layout", () => {
       rom.length,
     );
     expect(layout.complete).toBe(false);
+    expect(layout.metadata.directory_count).toBe(1);
     expect(layout.limitations).toContain(
       "DS FNT main table is missing 1 of its 2 declared directory rows.",
     );
@@ -473,37 +474,46 @@ describe("DS ROM layout", () => {
     );
   });
 
-  it("leaves FAT contents unnamed when two rows share a short FNT subtable", () => {
-    const rom = ndsRomFixture();
-    const tables = tablesOf(rom);
-    const fnt = Buffer.alloc(64);
-    // Root names two directories, each with a different FAT file ID.
-    Buffer.from([0x81, 0x61, 1, 0xf0, 0x81, 0x62, 2, 0xf0, 0]).copy(fnt, 24);
-    fnt.writeUInt32LE(24, 0);
-    fnt.writeUInt16LE(3, 6);
-    for (const [row, fileId] of [
-      [8, 1],
-      [16, 2],
-    ] as const) {
-      fnt.writeUInt32LE(33, row);
-      fnt.writeUInt16LE(fileId, row + 4);
-      fnt.writeUInt16LE(0xf000, row + 6);
-    }
-    Buffer.from([1, 0x78, 0]).copy(fnt, 33);
-    const layout = parseNdsLayout(
-      parseNdsHeader(rom),
-      { ...tables, fnt },
-      rom.length,
-    );
-    expect(layout.complete).toBe(false);
-    expect(layout.regions.map(({ path }) => path)).toEqual([
-      "arm9.bin",
-      "arm7.bin",
-      "overlays/arm9/overlay_0000.bin",
-      "fat/00001.bin",
-      "fat/00002.bin",
-    ]);
-  });
+  it.each([
+    { name: "a shared short subtable", start: 33, directories: 3 },
+    { name: "a start inside the main table", start: 16, directories: 3 },
+    { name: "a start past the FNT", start: 65, directories: 3 },
+    { name: "a start shared with the root", start: 24, directories: 1 },
+  ])(
+    "retains reached directories but withholds names for $name",
+    ({ start, directories }) => {
+      const rom = ndsRomFixture();
+      const tables = tablesOf(rom);
+      const fnt = Buffer.alloc(64);
+      // Root names two directories, each with a different FAT file ID.
+      Buffer.from([0x81, 0x61, 1, 0xf0, 0x81, 0x62, 2, 0xf0, 0]).copy(fnt, 24);
+      fnt.writeUInt32LE(24, 0);
+      fnt.writeUInt16LE(3, 6);
+      for (const [row, fileId] of [
+        [8, 1],
+        [16, 2],
+      ] as const) {
+        fnt.writeUInt32LE(start, row);
+        fnt.writeUInt16LE(fileId, row + 4);
+        fnt.writeUInt16LE(0xf000, row + 6);
+      }
+      Buffer.from([1, 0x78, 0]).copy(fnt, 33);
+      const layout = parseNdsLayout(
+        parseNdsHeader(rom),
+        { ...tables, fnt },
+        rom.length,
+      );
+      expect(layout.complete).toBe(false);
+      expect(layout.metadata.directory_count).toBe(directories);
+      expect(layout.regions.map(({ path }) => path)).toEqual([
+        "arm9.bin",
+        "arm7.bin",
+        "overlays/arm9/overlay_0000.bin",
+        "fat/00001.bin",
+        "fat/00002.bin",
+      ]);
+    },
+  );
 
   it.each([
     {
@@ -558,7 +568,7 @@ describe("DS ROM layout", () => {
     },
   );
 
-  it("stops walking when directories share one subtable", () => {
+  it("rejects a shared subtable while retaining reached directories", () => {
     const rom = ndsRomFixture();
     const directories = 64;
     // Root lists directories 0xF001.., all pointing at one subtable of files.
@@ -597,8 +607,16 @@ describe("DS ROM layout", () => {
     expect(layout.limitations).toContainEqual(
       expect.stringContaining("DS FNT subtables overlap"),
     );
-    // The scan stops after about one table's worth of bytes, not 63 rescans.
-    expect(layout.metadata.directory_count).toBeLessThan(directories / 2);
+    expect(layout.metadata.directory_count).toBe(directories);
+    expect(
+      layout.limitations.filter((line) => line.includes("subtables overlap")),
+    ).toHaveLength(NDS_LIMITATION_EXAMPLES);
+    expect(layout.limitations).toContain(
+      `DS FNT subtable: ${String(directories - 1 - NDS_LIMITATION_EXAMPLES)} more limitations of this kind are not itemized.`,
+    );
+    expect(layout.regions.some(({ path }) => path.startsWith("data/"))).toBe(
+      false,
+    );
   });
 
   it("refuses FNT directory chains deeper than the directory-depth allowance", () => {
