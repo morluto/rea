@@ -1,3 +1,4 @@
+import { noProviderEffects } from "../../../tests/fixtures/analysisExecution.js";
 import { unknownTarget } from "../../domain/targetIdentity.js";
 import { displayedEvidenceSubject } from "../../../tests/fixtures/evidenceSubject.js";
 import { describe, expect, it } from "vitest";
@@ -808,15 +809,7 @@ describe("document-scoped snapshot admission", () => {
       provider: ANALYSIS_SNAPSHOT_PROVIDER,
       available: true,
       reason: null,
-      effects: {
-        mutatesArtifact: false,
-        launchesProcess: false,
-        mayShowUi: false,
-        mayAccessNetwork: false,
-        mayWriteFilesystem: false,
-        changesPermissions: false,
-        requiresRoot: false,
-      },
+      effects: noProviderEffects(),
       limitations: [],
     };
     const parameters = { procedure: "0x1000" };
@@ -1022,15 +1015,7 @@ describe("analysis snapshot cache partitioning", () => {
         provider: ANALYSIS_SNAPSHOT_PROVIDER,
         available: true,
         reason: null,
-        effects: {
-          mutatesArtifact: false,
-          launchesProcess: false,
-          mayShowUi: false,
-          mayAccessNetwork: false,
-          mayWriteFilesystem: false,
-          changesPermissions: false,
-          requiresRoot: false,
-        },
+        effects: noProviderEffects(),
         limitations: [],
       };
       expect(isSnapshotCacheable(operation, descriptor, parameters)).toBe(

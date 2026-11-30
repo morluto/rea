@@ -26,6 +26,7 @@ import type {
 } from "../../../src/ports/AnalysisProvider.js";
 import type { AndroidAnalysisPort } from "../../../src/ports/android/AndroidAnalysisPort.js";
 import {
+  noProviderEffects,
   createFixtureProviderIdentity,
   observed as ok,
 } from "../../fixtures/analysisExecution.js";
@@ -841,15 +842,7 @@ const provider = (closed: string[]): AnalysisProvider => {
     operation: "current_document",
     available: true,
     reason: null,
-    effects: {
-      mutatesArtifact: false,
-      launchesProcess: false,
-      mayShowUi: false,
-      mayAccessNetwork: false,
-      mayWriteFilesystem: false,
-      changesPermissions: false,
-      requiresRoot: false,
-    },
+    effects: noProviderEffects(),
     limitations: [],
   };
   return {

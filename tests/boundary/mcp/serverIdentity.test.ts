@@ -29,7 +29,10 @@ import { sessionOutputSchemas } from "../../../src/contracts/toolOutputSchemaGro
 import type { PromptContract } from "../../../src/contracts/promptContracts.js";
 import { createServer } from "../../../src/server/createServer.js";
 import { createServerIdentity } from "../../../src/process/ServerIdentity.js";
-import { observed } from "../../fixtures/analysisExecution.js";
+import {
+  noProviderEffects,
+  observed,
+} from "../../fixtures/analysisExecution.js";
 import type {
   AnalysisProvider,
   CapabilityDescriptor,
@@ -49,15 +52,7 @@ const availabilityProvider = (
     operation,
     available: true,
     reason: null,
-    effects: {
-      mutatesArtifact: false,
-      launchesProcess: false,
-      mayShowUi: false,
-      mayAccessNetwork: false,
-      mayWriteFilesystem: false,
-      changesPermissions: false,
-      requiresRoot: false,
-    },
+    effects: noProviderEffects(),
     limitations: [],
   });
   return {
