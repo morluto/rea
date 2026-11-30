@@ -653,8 +653,19 @@ it("binds provider build reuse to the current run while keeping standalone dispa
   expect(buildSteps[stage]?.run).toContain(
     "node scripts/ci/portable-build-cache.mjs snapshot .cache/ci-build-plan.json",
   );
+  const appleCondition = z.string().parse(jobs["apple-artifacts"]?.if);
+  expect(appleCondition).toBe(
+    "needs.changes.outputs.apple == 'true' && needs.build.outputs.apple_test_gate != 'false'",
+  );
+  expect(jobs.build?.outputs).toMatchObject({
+    apple_test_gate: "${{ steps.apple-tests.outputs.apple }}",
+  });
+  const appleCacheCondition = appleCondition.replace(
+    "needs.build.outputs.apple_test_gate",
+    "steps.apple-tests.outputs.apple",
+  );
   expect(buildSteps[stage]?.if).toBe(
-    "needs.changes.outputs.build_cache == 'true'",
+    `needs.changes.outputs.build_cache == 'true' || (${appleCacheCondition})`,
   );
   expect(buildSteps[stage]?.shell).toBe("bash");
   expect(buildSteps[stage]?.["continue-on-error"]).not.toBe(true);
@@ -706,17 +717,19 @@ it("binds provider build reuse to the current run while keeping standalone dispa
             step.with?.name === "rea-build-cache",
         ),
     );
-  const cacheConditions = cacheConsumers.map((job) =>
-    z.string().parse(job.if).replace("needs.changes.", "steps.plan."),
-  );
+  const cacheConditions = cacheConsumers.map((job) => z.string().parse(job.if));
+  expect(cacheConditions).toContain(appleCondition);
+  const earlyCacheConditions = cacheConditions
+    .filter((condition) => condition !== appleCondition)
+    .map((condition) => condition.replace("needs.changes.", "steps.plan."));
   expect(cacheOutput.startsWith("${{ ") && cacheOutput.endsWith(" }}")).toBe(
     true,
   );
   expect(new Set(cacheOutput.slice(4, -3).split(/\s*\|\|\s*/u))).toEqual(
-    new Set(cacheConditions),
+    new Set(earlyCacheConditions),
   );
   expect(jobs.build?.if).toBe(
-    "needs.changes.outputs.code == 'true' || needs.changes.outputs.build_cache == 'true'",
+    "needs.changes.outputs.code == 'true' || needs.changes.outputs.build_cache == 'true' || needs.changes.outputs.apple == 'true'",
   );
   for (const name of ["test-shard", "test-shard-broad"])
     expect(jobs[name]?.if).toBe(
