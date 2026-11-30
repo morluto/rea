@@ -23,7 +23,7 @@
 
 [Quick start](#quick-start) · [Showcases](#showcases) · [How REA works](#how-rea-works) · [What you can analyze](#what-you-can-analyze) · [Build RL environments](#build-rl-environments) · [FAQ](#faq) · [Documentation](#documentation)
 
-<code>npx rea-agents setup</code>
+<code>npm install --global rea-agents</code> · <code>rea setup</code>
 
 </div>
 
@@ -76,7 +76,8 @@ With [Node.js and npm](docs/reference/supported-targets.md) installed, run this 
 directory outside the project you plan to analyze.
 
 ```bash
-npx rea-agents setup
+npm install --global rea-agents
+rea setup
 ```
 
 Choose your agent, review and approve the setup plan, then restart your agent.
@@ -126,10 +127,11 @@ instructions.
 rea update
 ```
 
-If you use `npx`, refresh your agent setup with:
+To install the latest release globally and refresh your agent setup:
 
 ```bash
-npx rea-agents@latest setup
+npm install --global rea-agents@latest
+rea setup
 ```
 
 Review the setup changes and restart your agent. See
@@ -244,7 +246,7 @@ Hopper manually if needed. See
 <details>
 <summary><strong>What does installing the skill from skills.sh do?</strong></summary>
 
-The skill supplies investigation instructions for your agent. Use `npx rea-agents setup`
+The skill supplies investigation instructions for your agent. Install globally with `npm install --global rea-agents` and run `rea setup`
 to register REA's MCP server and install the matching instructions, then restart
 your agent. See [skill-only installation](docs/getting-started/installation.md#skill-only-installation).
 
@@ -278,10 +280,11 @@ For a CLI installed with `npm install --global` or `bun add --global`:
 rea update
 ```
 
-For agent setup through `npx`:
+To refresh with the latest global release:
 
 ```bash
-npx rea-agents@latest setup
+npm install --global rea-agents@latest
+rea setup
 ```
 
 If you're using an agent, complete the [setup refresh](#update-rea) and restart

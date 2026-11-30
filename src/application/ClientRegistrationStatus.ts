@@ -529,6 +529,7 @@ export const readClientRegistrationInspections = async (
                   launcherPath,
                   launcherRegistrationScope,
                 ),
+                options.environment ?? process.env,
               )
             : undefined) ??
           (commandFacts.installation === "other"

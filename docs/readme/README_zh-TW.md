@@ -23,7 +23,7 @@
 
 [快速開始](#快速開始) · [案例](#案例) · [REA 的工作原理](#rea-的工作原理) · [可以分析什麼](#可以分析什麼) · [建立 RL 環境](#build-rl-environments) · [常見問題](#常見問題) · [文件](#文件)
 
-<code>npx rea-agents setup</code>
+<code>npm install --global rea-agents</code> · <code>rea setup</code>
 
 </div>
 
@@ -72,7 +72,8 @@ REA 將 AI 代理連接到分析工具，用於檢查原生二進位檔案、Jav
 安裝 [Node.js 和 npm](../reference/supported-targets.md) 後，在目標專案以外可信任的目錄中執行下列指令。
 
 ```bash
-npx rea-agents setup
+npm install --global rea-agents
+rea setup
 ```
 
 選擇 AI 代理，檢查計劃中的變更並核准。設定流程會添加 REA 的 MCP 服務和對應的工作流程指引，並備份已有組態。完成後重新啟動 AI 代理。
@@ -119,7 +120,8 @@ rea update
 如果使用 `npx`，通過以下命令更新 AI 代理設定：
 
 ```bash
-npx rea-agents@latest setup
+npm install --global rea-agents@latest
+rea setup
 ```
 
 [更新與解除安裝](../getting-started/installation.md#diagnose-update-and-remove)
@@ -211,7 +213,7 @@ REA 會在操作需要時啟動 Hopper。在 macOS 上，首次執行時可能�
 <details>
 <summary><strong>從 skills.sh 安裝 skill 有什麼作用？</strong></summary>
 
-skill 為 AI 代理提供調查指引。使用 `npx rea-agents setup` 註冊 REA 的 MCP 服務並安裝對應的指引，然後重新啟動 AI 代理。見[僅安裝 skill](../getting-started/installation.md#skill-only-installation)。
+skill 為 AI 代理提供調查指引。使用 `npm install --global rea-agents` / `rea setup` 註冊 REA 的 MCP 服務並安裝對應的指引，然後重新啟動 AI 代理。見[僅安裝 skill](../getting-started/installation.md#skill-only-installation)。
 
 </details>
 
@@ -243,7 +245,8 @@ rea update
 通過 `npx` 設定 AI 代理時使用：
 
 ```bash
-npx rea-agents@latest setup
+npm install --global rea-agents@latest
+rea setup
 ```
 
 如果正在使用 AI 代理，請完成[設定更新](#更新-rea)並重新啟動 AI 代理。重試同一任務。如果問題仍然存在，請[提交 issue](https://github.com/morluto/rea/issues)，附上 REA 版本、目標類型、復現步驟和錯誤輸出。

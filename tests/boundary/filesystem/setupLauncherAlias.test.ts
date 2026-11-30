@@ -16,6 +16,7 @@ import {
   classifyClientRegistrationCommand,
   registrationRuntimePath,
   transientClientLauncherPaths,
+  transientLauncherRemediation,
 } from "../../../src/application/ClientRegistrationIdentity.js";
 import { readClientRegistrationInspections } from "../../../src/application/ClientRegistrationStatus.js";
 import { javaScriptRuntime } from "../../../src/domain/runtimeVersion.js";
@@ -558,4 +559,161 @@ it("rejects versioned Aube store targets beneath mise latest and additional mana
   expect(registrationRuntimePath("/snap/bin/node", "node", {}, "linux")).toBe(
     "/snap/bin/node",
   );
+});
+
+it("recognizes configured version-manager environment roots", () => {
+  expect(
+    registrationRuntimePath(
+      "/opt/js/tools/image/node/22.1.0/bin/node",
+      "node",
+      { VOLTA_HOME: "/opt/js" },
+      "linux",
+    ),
+  ).toBeUndefined();
+  expect(
+    registrationRuntimePath(
+      "/opt/js/bin/node",
+      "node",
+      { VOLTA_HOME: "/opt/js" },
+      "linux",
+    ),
+  ).toBe("/opt/js/bin/node");
+  expect(
+    registrationRuntimePath(
+      "/custom/nvm/versions/node/v22.14.0/bin/node",
+      "node",
+      { NVM_DIR: "/custom/nvm" },
+      "linux",
+    ),
+  ).toBeUndefined();
+  expect(
+    registrationRuntimePath(
+      "D:\\dev\\tools\\v22.14.0\\node.exe",
+      "node",
+      { nvm_home: "D:\\dev\\tools" },
+      "win32",
+    ),
+  ).toBeUndefined();
+  expect(
+    registrationRuntimePath(
+      "/opt/fnm/node-versions/v22.14.0/installation/bin/node",
+      "node",
+      { FNM_DIR: "/opt/fnm" },
+      "linux",
+    ),
+  ).toBeUndefined();
+  expect(
+    registrationRuntimePath(
+      "/opt/fnm/aliases/default/bin/node",
+      "node",
+      { FNM_DIR: "/opt/fnm" },
+      "linux",
+    ),
+  ).toBe("/opt/fnm/aliases/default/bin/node");
+  expect(
+    registrationRuntimePath(
+      "/opt/mise-data/installs/node/22.14.0/bin/node",
+      "node",
+      { MISE_DATA_DIR: "/opt/mise-data" },
+      "linux",
+    ),
+  ).toBeUndefined();
+  expect(
+    registrationRuntimePath(
+      "/opt/mise-data/shims/node",
+      "node",
+      { MISE_DATA_DIR: "/opt/mise-data" },
+      "linux",
+    ),
+  ).toBe("/opt/mise-data/shims/node");
+  expect(
+    registrationRuntimePath(
+      "/opt/mise-tools/node/22.14.0/bin/node",
+      "node",
+      { MISE_INSTALLS_DIR: "/opt/mise-tools" },
+      "linux",
+    ),
+  ).toBeUndefined();
+  expect(
+    registrationRuntimePath(
+      "/opt/mise-tools/node/latest/bin/node",
+      "node",
+      { MISE_INSTALLS_DIR: "/opt/mise-tools" },
+      "linux",
+    ),
+  ).toBe("/opt/mise-tools/node/latest/bin/node");
+  expect(
+    registrationRuntimePath(
+      "/opt/asdf-root/installs/nodejs/22.14.0/bin/node",
+      "node",
+      { ASDF_DATA_DIR: "/opt/asdf-root" },
+      "linux",
+    ),
+  ).toBeUndefined();
+  expect(
+    registrationRuntimePath(
+      "/opt/asdf-root/shims/node",
+      "node",
+      { ASDF_DATA_DIR: "/opt/asdf-root" },
+      "linux",
+    ),
+  ).toBe("/opt/asdf-root/shims/node");
+  expect(
+    registrationRuntimePath(
+      "/opt/nodenv-root/versions/22.14.0/bin/node",
+      "node",
+      { NODENV_ROOT: "/opt/nodenv-root" },
+      "linux",
+    ),
+  ).toBeUndefined();
+  expect(
+    registrationRuntimePath(
+      "/opt/nodenv-root/shims/node",
+      "node",
+      { NODENV_ROOT: "/opt/nodenv-root" },
+      "linux",
+    ),
+  ).toBe("/opt/nodenv-root/shims/node");
+  expect(
+    registrationRuntimePath(
+      "/opt/nvs-root/node/22.14.0/x64/bin/node",
+      "node",
+      { NVS_HOME: "/opt/nvs-root" },
+      "linux",
+    ),
+  ).toBeUndefined();
+  expect(
+    registrationRuntimePath(
+      "/opt/nvs-root/default/bin/node",
+      "node",
+      { NVS_HOME: "/opt/nvs-root" },
+      "linux",
+    ),
+  ).toBe("/opt/nvs-root/default/bin/node");
+});
+
+it("recognizes custom HOMEBREW_CELLAR roots and configured remediation paths", () => {
+  expect(
+    registrationRuntimePath(
+      "/opt/pkg-cellar/node@22/22.14.0/bin/node",
+      "node",
+      { HOMEBREW_CELLAR: "/opt/pkg-cellar" },
+      "darwin",
+    ),
+  ).toBeUndefined();
+  expect(
+    transientClientLauncherPaths(
+      ["/opt/js/tools/image/node/22.1.0/bin/node", "/opt/bin/rea", "mcp"],
+      { VOLTA_HOME: "/opt/js" },
+      "linux",
+    ),
+  ).toEqual(["/opt/js/tools/image/node/22.1.0/bin/node"]);
+  expect(
+    transientLauncherRemediation(
+      ["/opt/js/tools/image/node/22.1.0/bin/node"],
+      "linux",
+      "Run rea setup again.",
+      { VOLTA_HOME: "/opt/js" },
+    ),
+  ).toContain("version-manager or package-cache path");
 });

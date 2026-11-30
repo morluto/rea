@@ -23,7 +23,7 @@
 
 [Pornire rapidă](#pornire-rapidă) · [Studii de caz](#studii-de-caz) · [Cum funcționează REA](#cum-funcționează-rea) · [Ce poți analiza](#ce-poți-analiza) · [Construiește medii RL](#build-rl-environments) · [Întrebări frecvente](#întrebări-frecvente) · [Documentație](#documentație)
 
-<code>npx rea-agents setup</code>
+<code>npm install --global rea-agents</code> · <code>rea setup</code>
 
 </div>
 
@@ -74,7 +74,8 @@ Programul de configurare înregistrează REA în agentul tău și instalează in
 După ce instalezi [Node.js și npm](../reference/supported-targets.md), rulează comanda dintr-un director de încredere aflat în afara proiectului de analizat.
 
 ```bash
-npx rea-agents setup
+npm install --global rea-agents
+rea setup
 ```
 
 Alege agenții, verifică modificările propuse și aprobă-le. Configurarea adaugă
@@ -128,7 +129,8 @@ rea update
 Dacă folosești `npx`, actualizează configurarea agentului cu:
 
 ```bash
-npx rea-agents@latest setup
+npm install --global rea-agents@latest
+rea setup
 ```
 
 [Actualizare și dezinstalare](../getting-started/installation.md#diagnose-update-and-remove)
@@ -241,7 +243,7 @@ Consultă [pornirea Hopper și depanarea](../getting-started/installation.md#lau
 <details>
 <summary><strong>Ce face instalarea skill-ului de pe skills.sh?</strong></summary>
 
-Skill-ul oferă agentului instrucțiuni de investigare. Folosește `npx rea-agents setup`
+Skill-ul oferă agentului instrucțiuni de investigare. Folosește `npm install --global rea-agents` / `rea setup`
 pentru a înregistra serverul MCP REA și a instala instrucțiunile corespunzătoare,
 apoi repornește agentul. Consultă [instalarea doar a skill-ului](../getting-started/installation.md#skill-only-installation).
 
@@ -279,7 +281,8 @@ rea update
 Pentru configurarea agentului prin `npx`:
 
 ```bash
-npx rea-agents@latest setup
+npm install --global rea-agents@latest
+rea setup
 ```
 
 Dacă folosești un agent, finalizează [actualizarea configurării](#actualizează-rea)

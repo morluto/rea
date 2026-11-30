@@ -28,7 +28,8 @@ features:
 ## Start with one command
 
 ```bash
-npx rea-agents setup
+npm install --global rea-agents
+rea setup
 ```
 
 Choose your agent, review the planned changes, and approve setup. Native binary

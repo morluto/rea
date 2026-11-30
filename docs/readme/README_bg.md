@@ -23,7 +23,7 @@
 
 [Бърз старт](#бърз-старт) · [Примери](#примери) · [Как работи REA](#как-работи-rea) · [Какво можете да анализирате](#какво-можете-да-анализирате) · [Създаване на RL среди](#build-rl-environments) · [Често задавани въпроси](#често-задавани-въпроси) · [Документация](#документация)
 
-<code>npx rea-agents setup</code>
+<code>npm install --global rea-agents</code> · <code>rea setup</code>
 
 </div>
 
@@ -74,7 +74,8 @@ REA свързва агента ви с инструменти за изслед
 След като инсталирате [Node.js и npm](../reference/supported-targets.md), изпълнете командата в доверена директория извън проекта за анализ.
 
 ```bash
-npx rea-agents setup
+npm install --global rea-agents
+rea setup
 ```
 
 Изберете агентите си, прегледайте предложените промени и ги одобрете. Настройката
@@ -133,7 +134,8 @@ rea update
 Ако използвате `npx`, обновете настройката на агента си с:
 
 ```bash
-npx rea-agents@latest setup
+npm install --global rea-agents@latest
+rea setup
 ```
 
 [Обновяване и деинсталиране](../getting-started/installation.md#diagnose-update-and-remove)
@@ -252,7 +254,7 @@ REA стартира Hopper, когато дадена операция се н�
 <summary><strong>Какво прави инсталирането на умението (skill) от skills.sh?</strong></summary>
 
 Умението дава на агента ви инструкции как да провежда изследвания. Използвайте
-`npx rea-agents setup`, за да регистрирате MCP сървъра на REA и да инсталирате
+`npm install --global rea-agents` / `rea setup`, за да регистрирате MCP сървъра на REA и да инсталирате
 съответните инструкции, след което рестартирайте агента. Вижте
 [инсталиране само на умението](../getting-started/installation.md#skill-only-installation).
 
@@ -291,7 +293,8 @@ rea update
 За настройка на агента чрез `npx`:
 
 ```bash
-npx rea-agents@latest setup
+npm install --global rea-agents@latest
+rea setup
 ```
 
 Ако използвате агент, извършете

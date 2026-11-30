@@ -23,7 +23,7 @@
 
 [Jaldi shuru karein](#jaldi-shuru-karein) · [Amli misaalein](#amli-misaalein) · [REA kaise kaam karta hai](#rea-kaise-kaam-karta-hai) · [Kya kuch analyze kar sakte hain](#kya-kuch-analyze-kar-sakte-hain) · [RL environments banayein](#build-rl-environments) · [FAQ](#faq) · [Documentation](#documentation)
 
-<code>npx rea-agents setup</code>
+<code>npm install --global rea-agents</code> · <code>rea setup</code>
 
 </div>
 
@@ -74,7 +74,8 @@ Setup REA ko aapke agent ke saath register karta hai aur uske mutabiq workflow i
 [Node.js aur npm](../reference/supported-targets.md) install karne ke baad yeh command target project se bahar kisi bharosemand directory mein chalayein.
 
 ```bash
-npx rea-agents setup
+npm install --global rea-agents
+rea setup
 ```
 
 Apne agents select karein, proposed changes dekhein aur approve karein. Setup
@@ -127,7 +128,8 @@ rea update
 Agar aap `npx` use karte hain to agent setup is tarah update karein:
 
 ```bash
-npx rea-agents@latest setup
+npm install --global rea-agents@latest
+rea setup
 ```
 
 [Update aur uninstall](../getting-started/installation.md#diagnose-update-and-remove)
@@ -246,7 +248,7 @@ dekhein.
 
 Skill aapke agent ko jaanch karne ki instructions deti hai. REA ka MCP server
 register karne aur matching instructions install karne ke liye
-`npx rea-agents setup` use karein, phir agent restart karein.
+`npm install --global rea-agents` / `rea setup` use karein, phir agent restart karein.
 [Sirf skill ki installation](../getting-started/installation.md#skill-only-installation) dekhein.
 
 </details>
@@ -283,7 +285,8 @@ rea update
 `npx` se agent setup ke liye:
 
 ```bash
-npx rea-agents@latest setup
+npm install --global rea-agents@latest
+rea setup
 ```
 
 Agar agent use kar rahe hain to [setup refresh](#rea-update-karein) complete

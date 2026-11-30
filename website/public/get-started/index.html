@@ -347,7 +347,7 @@ npm -v</code></pre>
                     </button>
                   </div>
                   <pre><code id="node-windows-shim">npm.cmd install --global rea-agents
-rea setup</code></pre>
+rea.cmd setup</code></pre>
                 </div>
               </details>
               <details class="evidence-details" id="node-macos-help">
@@ -399,9 +399,14 @@ rea setup</code></pre>
 arch=$(uname -m | sed 's/x86_64/x64/;s/aarch64/arm64/')
 file=$(curl -fsSL https://nodejs.org/dist/latest-v24.x/SHASUMS256.txt | awk "/linux-${arch}\\.tar\\.xz$/ {print \$2; exit}")
 curl -fsSL "https://nodejs.org/dist/latest-v24.x/${file}" | tar -xJ -C "$HOME/.local" --strip-components=1
-grep -q '\$HOME/.local/bin' ~/.profile 2&gt;/dev/null || echo 'export PATH="$HOME/.local/bin:$PATH"' &gt;&gt; ~/.profile</code></pre>
+for rc in "$HOME/.profile" "$HOME/.bashrc" "$HOME/.zshrc"; do
+  grep -Fq '$HOME/.local/bin' "$rc" 2&gt;/dev/null || echo 'export PATH="$HOME/.local/bin:$PATH"' &gt;&gt; "$rc"
+done</code></pre>
                 </div>
-                <p>Close the terminal, open it again, then:</p>
+                <p>
+                  Enable the path in this terminal (saved for new Bash, Zsh, and
+                  login shells) and verify:
+                </p>
                 <div class="code-block">
                   <div class="code-header">
                     <span>Linux</span
@@ -414,7 +419,8 @@ grep -q '\$HOME/.local/bin' ~/.profile 2&gt;/dev/null || echo 'export PATH="$HOM
                       Copy
                     </button>
                   </div>
-                  <pre><code id="node-linux-install">node -v
+                  <pre><code id="node-linux-install">export PATH="$HOME/.local/bin:$PATH"
+node -v
 npm -v</code></pre>
                 </div>
                 <p>
@@ -1804,7 +1810,7 @@ rea setup</code></pre>
                   </button>
                 </div>
                 <pre><code id="windows-setup-command">npm.cmd install --global rea-agents
-rea setup</code></pre>
+rea.cmd setup</code></pre>
               </div>
             </details>
             <details class="evidence-details">
