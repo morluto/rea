@@ -87,16 +87,15 @@ file's `source_location` is its byte range in the
 image; extracted children are classified by content, so a `setup.exe` inside
 the image reports `pe`.
 
-A multi-extent file whose extents are adjacent is read as one range. A
-multi-extent file with separated extents, or an interleaved file (non-zero
-file unit size or gap), is listed but not read: its occurrence has
-`hash_status: "unavailable"` and a limitation, and a complete extraction
-fails with `unavailable`. Opening such a file first rechecks the image's
-identity, as opening a readable file does, so a changed image fails as a
-changed source rather than as an unread layout. Its `source_location` covers only the bytes stored
-contiguously at the start of its first extent: that whole extent, or its first
-file unit when the first extent is interleaved. Select other occurrences with
-`occurrence_ids` to extract them.
+A multi-extent file whose extents are adjacent is read as one range. Separated
+extents are streamed in directory record order for hashing and extraction.
+For a separated file, `source_location` covers the first extent only.
+
+An interleaved file (non-zero file unit size or gap) is listed with
+`hash_status: "unavailable"`. Its `source_location` covers only the first
+contiguous file unit. Opening a file rechecks the image's identity before
+serving or refusing its contents. Use `occurrence_ids` to extract selected
+readable files from an image with interleaved files.
 
 ## Bounded work
 
@@ -114,8 +113,8 @@ truncated rather than over the limit. The walk yields to the event loop and
 checks for cancellation every 256 records or padded directory sectors, whether
 or not they list an entry, so a long multi-extent chain or padding run is
 cancellable. Declared file bytes share the
-artifact expansion budget; separated and interleaved files, which are not
-read, are not charged. A directory whose extent was already visited is
+artifact expansion budget, including separately listed ranges that reuse the
+same physical bytes. Interleaved files are excluded from that charge. A directory whose extent was already visited is
 a malformed cycle. A directory extent is malformed when it lacks its `.` and
 `..` records, when `.` does not describe the directory's own extent or `..`
 its parent's (extent block, data length, and extended attribute length; the
