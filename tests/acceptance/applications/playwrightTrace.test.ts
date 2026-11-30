@@ -693,3 +693,68 @@ cliTest(
     }
   },
 );
+
+cliTest("continues filtered trace pages at the view byte budget", async () => {
+  const texts = Array.from({ length: 16 }, (_, index) =>
+    String.fromCharCode(97 + index).repeat(400_000),
+  );
+  const trace = [
+    JSON.stringify({ type: "context-options", version: 10 }),
+    ...texts.map((text, time) =>
+      JSON.stringify({ type: "console", messageType: "log", text, time }),
+    ),
+    "",
+  ].join("\n");
+  const fixture = await playwrightTraceFixture({ trace, network: "" });
+  const { call } = await traceMcp();
+  const view = {
+    kind: "playwright-trace",
+    collection: "events",
+    kinds: ["console"],
+    fields: ["text"],
+    limit: texts.length,
+  };
+  const first = await call("inspect_playwright_trace", {
+    path: fixture.path,
+    trace_limits: { facts_bytes: 96 * 1024 * 1024 },
+    view,
+  });
+  if (first.isError) throw new Error(JSON.stringify(parseMcpToolError(first)));
+  const page = analysisViewResultSchema.parse(
+    parseEvidence(first.structuredContent).normalized_result,
+  );
+  expect(page.coverage).toEqual({
+    status: "page",
+    examined: 2,
+    total: texts.length,
+    next_offset: 2,
+    exhausted: false,
+  });
+  if (page.kind !== "playwright-trace") throw new Error("Expected trace page");
+  expect(page.items.map((item) => "text" in item && item.text?.[0])).toEqual([
+    "a",
+    "b",
+  ]);
+  const second = await call("inspect_analysis_view", {
+    source: { kind: "retained-evidence", evidence_id: page.parent_evidence_id },
+    view: { ...view, offset: 2 },
+  });
+  if (second.isError)
+    throw new Error(JSON.stringify(parseMcpToolError(second)));
+  const next = analysisViewResultSchema.parse(
+    parseEvidence(second.structuredContent).normalized_result,
+  );
+  expect(next.coverage).toEqual({
+    status: "page",
+    examined: 2,
+    total: texts.length,
+    next_offset: 4,
+    exhausted: false,
+  });
+  if (next.kind !== "playwright-trace")
+    throw new Error("Expected trace continuation");
+  expect(next.items.map((item) => "text" in item && item.text?.[0])).toEqual([
+    "c",
+    "d",
+  ]);
+});

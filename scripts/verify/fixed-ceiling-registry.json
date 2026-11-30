@@ -15,6 +15,30 @@
       "reason": "Bounds the reply to `adb version`, a short fixed-format banner; no analysis input passes through it."
     }
   },
+  "src/android/AndroidMappingFile.ts": {
+    "\"The Android mapping file byte allowance\"": {
+      "class": "pending",
+      "issue": 14235,
+      "reason": "The 64 MiB caller-selected mapping snapshot is a resource policy without a per-call control."
+    },
+    "\"The Android mapping index allowance\"": {
+      "class": "pending",
+      "issue": 14235,
+      "reason": "The retained ProGuard mapping index allowance is a resource policy without a per-call control."
+    },
+    "\"The Android mapping projection allowance\"": {
+      "class": "pending",
+      "issue": 14235,
+      "reason": "The retained per-class ProGuard mapping projection allowance is a resource policy without a per-call control."
+    }
+  },
+  "src/android/JadxAnalysis.ts": {
+    "\"The Android JNI relationship report allowance\"": {
+      "class": "pending",
+      "issue": 14235,
+      "reason": "The retained Android JNI relationship report allowance is a resource policy without a per-call control."
+    }
+  },
   "src/android/JadxSession.ts": {
     "`The external DEX ${failure.stage} representation allowance`": {
       "class": "protocol",
@@ -57,6 +81,18 @@
     "\"The apktool version-output capture allowance (decode_timeout_ms does not raise it)\"": {
       "class": "protocol",
       "reason": "Bounds the reply to `apktool --version`, a short fixed-format banner; no analysis input passes through it."
+    }
+  },
+  "src/application/JsonAuthenticationHeadroom.ts": {
+    "\"The single-string JSON serialization limit\"": {
+      "class": "representation",
+      "reason": "JSON.stringify cannot materialize a single UTF-16 string above the JavaScript runtime's MAX_STRING_LENGTH ceiling."
+    }
+  },
+  "src/application/JsonInputFile.ts": {
+    "\"The JavaScript runtime single-string length limit\"": {
+      "class": "representation",
+      "reason": "An individual JSON scalar must materialize as one JavaScript string, bounded by node:buffer constants.MAX_STRING_LENGTH."
     }
   },
   "src/artifacts/AndroidBootImageArtifactReader.ts": {
@@ -226,6 +262,13 @@
       "reason": "Reuses ANALYSIS_VIEW_PAGE_ALLOWANCE declared by analysisViewErrors.ts for recorded-array view pages."
     }
   },
+  "src/domain/apiContract/contractFactAllowance.ts": {
+    "\"The API contract retained-facts allowance\"": {
+      "class": "pending",
+      "issue": 14237,
+      "reason": "The 32 MiB retained-facts budget is a producer resource policy for OpenAPI and GraphQL. It has no caller control yet; reply paging happens after the facts are materialized."
+    }
+  },
   "src/domain/apiContract/GraphqlDocuments.ts": {
     "`The GraphQL AST nesting allowance of ${String(GRAPHQL_CONTRACT_LIMITS.astDepth)} levels`": {
       "class": "representation",
@@ -242,6 +285,13 @@
     "allowance": {
       "class": "forwarding",
       "reason": "`fixedNativeAllowance` relays the allowance its caller names."
+    }
+  },
+  "src/domain/pngVisualDiff.ts": {
+    "\"The screenshot comparison working-memory allowance\"": {
+      "class": "pending",
+      "issue": 14234,
+      "reason": "The 256 MiB PNG comparison memory estimate is an REA policy without a per-call control; this refusal previously had only prose recovery."
     }
   },
   "src/domain/xmlDocument.ts": {
