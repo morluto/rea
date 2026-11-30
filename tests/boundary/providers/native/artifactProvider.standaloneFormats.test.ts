@@ -185,7 +185,7 @@ it("keeps bytes that only resemble a pyc frame unsupported", async () => {
   ).resolves.toMatchObject({ code: "target_unavailable" });
 });
 
-it("keeps a plain ar archive that is not a Debian package unsupported", async () => {
+it("inventories a plain ar archive and its members", async () => {
   const directory = await createTestTempDirectory("rea-standalone-format-");
   const path = join(directory, "libhello.a");
   await writeFile(
@@ -193,11 +193,22 @@ it("keeps a plain ar archive that is not a Debian package unsupported", async ()
     arArchive([{ name: "hello.o", data: Buffer.from("object") }]),
   );
 
-  await expect(
-    runProviderAnalysis(path, "inspect_artifact", {}).then(
+  const evidence = parseEvidence(
+    await runProviderAnalysis(path, "inspect_artifact", {}).then(
       projectCliAnalysisResult,
     ),
-  ).resolves.toMatchObject({ code: "target_unavailable" });
+  );
+  const inspection = artifactInspectionResultSchema.parse(
+    evidence.normalized_result,
+  );
+  expect(inspection.subject.root_format).toBe("ar");
+  expect(
+    inspection.substeps[0]?.evidence.normalized_result.occurrences,
+  ).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ logical_path: "hello.o" }),
+    ]),
+  );
 });
 
 it("inventories an Image4 IM4P payload", async () => {
