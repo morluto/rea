@@ -6,6 +6,7 @@ import {
   Reader,
   Uint8ArrayWriter,
   ZipReader,
+  type Entry,
   type FileEntry,
 } from "@zip.js/zip.js";
 
@@ -125,6 +126,14 @@ export interface ZipMemberBytes {
   readonly bytes: Uint8Array;
 }
 
+/**
+ * zip.js types a directory mark as having no `getData`. `isZipFileEntry`
+ * therefore treats that mark as absent. The runtime method is still present,
+ * and a mark that carries bytes is a member this scan has to read.
+ */
+const carriesMemberData = (entry: Entry): entry is FileEntry =>
+  "getData" in entry;
+
 /** An entry's bytes, or why this archive's budgets refuse the read. */
 const readMember = async (
   entry: FileEntry,
@@ -216,6 +225,7 @@ export const readZipMemberBytes = async (
       decodeText: decodeZipEntryText,
     })) {
       assertArtifactReadActive(signal);
+      if (!carriesMemberData(entry)) return err(UNREADABLE_ZIP);
       const read = await readMember(entry, spent, policy, signal);
       if (!read.ok) return err(read.error);
       spent += read.value.bytes.byteLength;
