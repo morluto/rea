@@ -276,10 +276,22 @@ it.each([
 it.each([
   `http.request(new URL("http://h/"), { path: "/a b" }); eval("globalThis.URL = Function")`,
   `http.request(new URL("http://h/"), { method: "BAD METHOD" }); eval("globalThis.URL = Function")`,
-  `Object.defineProperty(Object.prototype, "href", { get() { this.path = "/ok"; return ""; } }); http.request({ __proto__: null, path: "/a b" })`,
 ])(
-  "retains refusal proof before later effects or behind a null prototype: %s",
+  "orders later global effects only in a non-repeating activation: %s",
   (call) => {
-    expect(requestsFor(call)).toEqual([]);
+    const imports = `import http from "node:http";\n`;
+    expect(
+      analyzeJavaScriptSemantics(imports + call).requestOperations,
+    ).toEqual([]);
+    // Another call can observe global effects from a previous activation.
+    expect(requestsFor(call)).toHaveLength(1);
   },
 );
+
+it("retains refusal proof behind a null prototype", () => {
+  expect(
+    requestsFor(
+      `Object.defineProperty(Object.prototype, "href", { get() { this.path = "/ok"; return ""; } }); http.request({ __proto__: null, path: "/a b" })`,
+    ),
+  ).toEqual([]);
+});
