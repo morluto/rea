@@ -157,7 +157,7 @@ describe("Objective-C class-object coverage units", () => {
   it("keeps object counts and truncation separate when the metaclass exceeds the budget", () => {
     const result = decodeAppleDispatchMetadata(
       classWithMetaclass(),
-      2,
+      1,
       provenance,
     );
 
@@ -238,7 +238,8 @@ describe("Objective-C class-list discovery coverage", () => {
     expect(classList(result)).toEqual({
       facet: "objc_class_list",
       status: "partial",
-      reason: "max_records_reached",
+      reason:
+        "max_records_reached: this family stopped at max_records 1; retry with a larger max_records for the rest",
       examined: 1,
       decoded: 1,
     });

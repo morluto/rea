@@ -1845,10 +1845,18 @@ describe("Objective-C declaration-local record-budget coverage", () => {
   });
 
   it("marks omitted class methods, ivars, properties, and adopted protocols partial", () => {
+    // The class object has its own allowance, so each member list declares
+    // one entry more than the members' allowance of one record.
+    const secondEntry = (bytes: Buffer, field: number, count: number) => {
+      const list = Number(bytes.readBigUInt64LE(field) - base);
+      if (count === 8) bytes.writeBigUInt64LE(2n, list);
+      else bytes.writeUInt32LE(2, list + count);
+    };
     const methodBytes = fixture();
     methodBytes.writeUInt32LE(2, 0x300);
     methodBytes.writeBigUInt64LE(0n, 0x330);
     methodBytes.writeBigUInt64LE(0n, 0x340);
+    secondEntry(methodBytes, 0x320, 4);
     const methodLimited = decodeAppleDispatchMetadata(
       methodBytes,
       1,
@@ -1856,7 +1864,7 @@ describe("Objective-C declaration-local record-budget coverage", () => {
     );
     expect(methodLimited.objc_classes[0]).toMatchObject({
       name: "Fixture",
-      methods: [],
+      methods: [{ selector: "performAction:" }],
       decode: { status: "partial", reason: "max_records_reached" },
     });
 
@@ -1865,19 +1873,21 @@ describe("Objective-C declaration-local record-budget coverage", () => {
     ivarBytes.writeBigUInt64LE(0n, 0x328);
     ivarBytes.writeBigUInt64LE(0n, 0x340);
     ivarBytes.writeUInt32LE(2, 0x300);
+    secondEntry(ivarBytes, 0x330, 4);
     const ivarsLimited = decodeAppleDispatchMetadata(ivarBytes, 1, provenance);
     expect(ivarsLimited.objc_classes[0]).toMatchObject({
       name: "Fixture",
-      ivar_count: 1,
+      ivar_count: 2,
       decode: { status: "partial", reason: "max_records_reached" },
     });
-    expect(ivarsLimited.objc_ivars).toEqual([]);
+    expect(ivarsLimited.objc_ivars).toHaveLength(1);
 
     const propertyBytes = fixture();
     propertyBytes.writeBigUInt64LE(0n, 0x320);
     propertyBytes.writeBigUInt64LE(0n, 0x328);
     propertyBytes.writeBigUInt64LE(0n, 0x330);
     propertyBytes.writeUInt32LE(2, 0x300);
+    secondEntry(propertyBytes, 0x340, 4);
     const propertiesLimited = decodeAppleDispatchMetadata(
       propertyBytes,
       1,
@@ -1885,7 +1895,7 @@ describe("Objective-C declaration-local record-budget coverage", () => {
     );
     expect(propertiesLimited.objc_classes[0]).toMatchObject({
       name: "Fixture",
-      properties: [],
+      properties: [expect.anything()],
       decode: { status: "partial", reason: "max_records_reached" },
     });
 
@@ -1894,6 +1904,7 @@ describe("Objective-C declaration-local record-budget coverage", () => {
     adoptedBytes.writeBigUInt64LE(0n, 0x330);
     adoptedBytes.writeBigUInt64LE(0n, 0x340);
     adoptedBytes.writeUInt32LE(2, 0x300);
+    secondEntry(adoptedBytes, 0x328, 8);
     const adoptedLimited = decodeAppleDispatchMetadata(
       adoptedBytes,
       1,
@@ -1901,9 +1912,9 @@ describe("Objective-C declaration-local record-budget coverage", () => {
     );
     expect(adoptedLimited.objc_classes[0]).toMatchObject({
       name: "Fixture",
-      protocols: [],
       decode: { status: "partial", reason: "max_records_reached" },
     });
+    expect(adoptedLimited.objc_classes[0]?.protocols).toHaveLength(1);
   });
 
   it("keeps genuinely empty class method lists decoded at the record limit", () => {
@@ -1923,6 +1934,39 @@ describe("Objective-C declaration-local record-budget coverage", () => {
 });
 
 describe("Apple dispatch per-family record budgets", () => {
+  it("finds every listed class when its members exceed max_records", () => {
+    // Three methods against an allowance of two: the members stop, the
+    // class list does not.
+    const result = decodeAppleDispatchMetadata(
+      objcRecordBudgetMacho("class", [0x700, 0x704, 0x708]),
+      2,
+      provenance,
+    );
+    const facet = (name: string) =>
+      result.coverage.find((item) => item.facet === name);
+    expect(result.objc_classes).toMatchObject([
+      {
+        name: "FixtureClass",
+        decode: { status: "partial", reason: "max_records_reached" },
+      },
+    ]);
+    // Each admitted method entry records one implementation.
+    expect(result.objc_dispatch_implementations).toHaveLength(2);
+    expect(facet("objc_class_list")).toEqual({
+      facet: "objc_class_list",
+      status: "complete",
+      reason: null,
+      examined: 1,
+      decoded: 1,
+    });
+    expect(facet("objc_class_method_ivar_metadata")).toMatchObject({
+      status: "partial",
+      reason: expect.stringContaining(
+        "max_records_reached: this family stopped at max_records 2",
+      ),
+    });
+  });
+
   it("decodes Swift declarations after Objective-C classes reach max_records", () => {
     const result = decodeAppleDispatchMetadata(
       objcAndSwiftRecordBudgetMacho(),
@@ -1932,8 +1976,14 @@ describe("Apple dispatch per-family record budgets", () => {
     const facet = (name: string) =>
       result.coverage.find((item) => item.facet === name);
 
+    // The class object has its own allowance; its methods spend the
+    // members' single record.
     expect(result.objc_classes).toMatchObject([
-      { name: "FixtureClass", methods: [] },
+      {
+        name: "FixtureClass",
+        methods: [{ selector: "classMethod" }],
+        decode: { status: "partial", reason: "max_records_reached" },
+      },
     ]);
     expect(facet("objc_class_method_ivar_metadata")).toMatchObject({
       status: "partial",
@@ -1941,12 +1991,12 @@ describe("Apple dispatch per-family record budgets", () => {
         "max_records_reached: this family stopped at max_records 1; retry with a larger max_records for the rest",
       ),
     });
-    // The class list is read on the class family's allowance, so its
-    // discovery coverage stays partial when that family stops.
+    // Member records do not spend the class objects' allowance, so the
+    // one listed class is still found.
     expect(facet("objc_class_list")).toEqual({
       facet: "objc_class_list",
-      status: "partial",
-      reason: "max_records_reached",
+      status: "complete",
+      reason: null,
       examined: 1,
       decoded: 1,
     });
@@ -3817,6 +3867,7 @@ describe("Objective-C protocol class properties", () => {
           isFull: () => false,
           markTruncated: () => {},
         },
+        classObjectBudget: createDispatchRecordBudget(10),
         categoryBudget: createDispatchRecordBudget(10),
         relativePointerBudget: createDispatchRecordBudget(10),
         maxListSlots: 10,
@@ -3938,6 +3989,7 @@ describe("Objective-C class method owner index parity", () => {
         isFull: () => budget <= 0,
         markTruncated: () => {},
       },
+      classObjectBudget: createDispatchRecordBudget(1000),
       categoryBudget: createDispatchRecordBudget(1000),
       relativePointerBudget: createDispatchRecordBudget(1000),
       maxListSlots: 100,

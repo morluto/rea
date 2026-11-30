@@ -216,7 +216,8 @@ export function* decodeAppleDispatchMetadataSteps(
   // family decoded first cannot leave a later one empty, and coverage names
   // only the families that reached it.
   const budgets: Readonly<Record<DispatchFamily, DispatchRecordBudget>> = {
-    objcClasses: createDispatchRecordBudget(maxRecords),
+    objcClassObjects: createDispatchRecordBudget(maxRecords),
+    objcMembers: createDispatchRecordBudget(maxRecords),
     objcCategories: createDispatchRecordBudget(maxRecords),
     relativePointers: createDispatchRecordBudget(maxRecords),
     swiftConformances: createDispatchRecordBudget(maxRecords),
@@ -249,7 +250,8 @@ export function* decodeAppleDispatchMetadataSteps(
     sections,
     segments,
     readers,
-    budget: budgets.objcClasses,
+    classObjectBudget: budgets.objcClassObjects,
+    budget: budgets.objcMembers,
     categoryBudget: budgets.objcCategories,
     relativePointerBudget: budgets.relativePointers,
     maxListSlots: maxRecords,

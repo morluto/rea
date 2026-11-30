@@ -482,7 +482,7 @@ export const nativeDispatchMetadataInputSchema = z.strictObject({
     .min(1)
     .default(DEFAULT_DISPATCH_METADATA_RECORDS)
     .describe(
-      "Records decoded per metadata family (Objective-C classes and protocols, categories, relative pointers, Swift conformances, declarations, vtables). Omitted: 5000. A family that reaches it reports max_records_reached in its coverage.",
+      "Records decoded per metadata family (Objective-C class objects; Objective-C protocols and class and protocol members; categories; relative pointers; Swift conformances, declarations, vtables). Omitted: 5000. A family that reaches it reports max_records_reached in its coverage.",
     ),
   objc_class_import_addresses: z
     .array(z.string())

@@ -20,7 +20,14 @@ describe.skipIf(process.platform !== "darwin")(
       async ([owner], { cli }) => {
         const directory = await createTestTempDirectory("rea-objc-budget-");
         const path = join(directory, "fixture.macho");
-        await writeFile(path, objcRecordBudgetMacho(owner));
+        // A class object has its own allowance, so the class declares one
+        // method more than the members' allowance of one record.
+        await writeFile(
+          path,
+          owner === "class"
+            ? objcRecordBudgetMacho(owner, [0x700, 0x704])
+            : objcRecordBudgetMacho(owner),
+        );
         const output = await cli.run({
           arguments: [
             "inspect-native-dispatch-metadata",
@@ -47,10 +54,10 @@ describe.skipIf(process.platform !== "darwin")(
           expect(result?.objc_classes).toMatchObject([
             {
               name: "FixtureClass",
-              methods: [],
               decode: { status: "partial", reason: "max_records_reached" },
             },
           ]);
+          expect(result?.objc_dispatch_implementations).toHaveLength(1);
         }
         expect(result?.coverage).toEqual(
           expect.arrayContaining([

@@ -1150,10 +1150,11 @@ complete observation.
   file size, the effective budget and its source, and either the budget to
   select or, above 1 GiB, a deep analysis provider.
   `max_records` (CLI `--max-records`, default 5000) applies to each metadata
-  family separately: Objective-C classes and protocols with their methods,
-  ivars and properties; categories; relative pointers; Swift conformances;
-  Swift declarations; and Swift vtables. A large family cannot leave a later
-  one empty. A family that reaches the allowance keeps its decoded prefix and
+  family separately: Objective-C class and metaclass objects; Objective-C
+  protocols with the methods, ivars and properties of classes and protocols;
+  categories; relative pointers; Swift conformances; Swift declarations; and
+  Swift vtables. A large family cannot leave a later one empty, and member
+  records cannot leave listed classes undiscovered. A family that reaches the allowance keeps its decoded prefix and
   reports `partial` coverage with `max_records_reached`, naming the effective
   value; retry with a larger `max_records` for the rest. Families that depend
   on it, such as relative pointers recorded by its records, are also partial.
@@ -1210,8 +1211,8 @@ complete observation.
   The `objc_class_list` facet states which classes the image lists, apart from
   how fully each one decodes: its counters count examined `__objc_classlist`
   slots and the non-meta classes found, and it is partial with
-  `max_records_reached` when the Objective-C class family's `max_records`
-  allowance may have skipped a listed class, with `class_objects_unreadable`
+  `max_records_reached` when the class objects' `max_records` allowance may
+  have skipped a listed class, with `class_objects_unreadable`
   when a listed class object could not be read, or with both counts when the
   class list declares more slots than its file bytes back.
   Pointers are decoded through the image's fixups:

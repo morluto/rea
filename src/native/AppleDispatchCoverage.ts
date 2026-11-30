@@ -28,7 +28,10 @@ const describeFixups = (fixups: PointerFixups): string => {
 
 /** Metadata families that each spend their own max_records allowance. */
 export type DispatchFamily =
-  | "objcClasses"
+  /** Class and metaclass objects reached from the class list. */
+  | "objcClassObjects"
+  /** Protocols, and the methods, ivars and properties of classes and protocols. */
+  | "objcMembers"
   | "objcCategories"
   | "relativePointers"
   | "swiftConformances"
@@ -78,9 +81,10 @@ export const pushDispatchCoverage = (input: {
     vtables,
     swift,
   } = input;
+  const limit = recordLimitReason(maxRecords);
   // Which classes the image lists, apart from how fully each one decoded.
   const classListReasons = [
-    ...(classList.truncated ? ["max_records_reached"] : []),
+    ...(classList.truncated ? [limit] : []),
     ...(classList.unread > 0
       ? [`class_objects_unreadable: ${String(classList.unread)}`]
       : []),
@@ -95,11 +99,12 @@ export const pushDispatchCoverage = (input: {
       ({ is_meta_class }) => is_meta_class === false,
     ).length,
   });
-  const limit = recordLimitReason(maxRecords);
   // Class properties are read with their classes, so a class list that
   // stopped early also leaves property coverage incomplete.
   const classesTruncated =
-    families.objcClasses.truncated || objcClassListScanTruncated;
+    families.objcClassObjects.truncated ||
+    families.objcMembers.truncated ||
+    objcClassListScanTruncated;
   const categoriesTruncated =
     classesTruncated || families.objcCategories.truncated;
   // Unvisited types also leave their vtables unvisited.
@@ -148,7 +153,11 @@ export const pushDispatchCoverage = (input: {
   const classReasons = [
     ...failures,
     ...classRecords,
-    ...(families.objcClasses.truncated || objcListScanTruncated ? [limit] : []),
+    ...(families.objcClassObjects.truncated ||
+    families.objcMembers.truncated ||
+    objcListScanTruncated
+      ? [limit]
+      : []),
     // A protocol adopted only by an unread category list was never visited.
     ...(categoryProtocolDiscovery.allowanceStopped
       ? [

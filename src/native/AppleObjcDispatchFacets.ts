@@ -101,7 +101,7 @@ export interface ObjcClassListScan {
   readonly examined: number;
   /** Examined slots whose class object could not be read. */
   readonly unread: number;
-  /** The record budget may have skipped a listed class. */
+  /** The class-object allowance may have skipped a listed class. */
   readonly truncated: boolean;
   /** Class-list sections that declare more slots than their file bytes back. */
   readonly unbacked: readonly string[];
@@ -109,13 +109,18 @@ export interface ObjcClassListScan {
 
 /**
  * Decode Objective-C protocol lists, classlists, methods, ivars and categories
- * into `result`. Classes and protocols, categories, and the relative pointers
- * their method lists record each spend their own family's allowance.
+ * into `result`. Class objects; protocols with the methods, ivars and
+ * properties of classes and protocols; categories; and the relative pointers
+ * their method lists record each spend their own family's allowance, so
+ * member records cannot leave listed classes undiscovered.
  */
 export const decodeObjcDispatchFacets = (input: {
   sections: readonly Section[];
   segments: readonly Segment[];
   readers: ObjcDispatchReaders;
+  /** Class and metaclass objects reached from the class list. */
+  classObjectBudget: DispatchRecordBudget;
+  /** Protocols, and the members of classes and protocols. */
   budget: DispatchRecordBudget;
   categoryBudget: DispatchRecordBudget;
   relativePointerBudget: DispatchRecordBudget;
@@ -135,6 +140,7 @@ export const decodeObjcDispatchFacets = (input: {
     sections,
     segments,
     readers: read,
+    classObjectBudget,
     budget,
     categoryBudget,
     relativePointerBudget,
@@ -299,7 +305,7 @@ export const decodeObjcDispatchFacets = (input: {
   // Record decoders retain their existing admission ownership.
   let objcListScanTruncated = false;
   let objcClassListScanTruncated = false;
-  const createListSlotReader = () => {
+  const createListSlotReader = (slotBudget: DispatchRecordBudget) => {
     let listSlotsExamined = 0;
     return (field: bigint): Result<bigint, "unmapped" | "exhausted"> => {
       if (listSlotsExamined >= maxListSlots) {
@@ -311,14 +317,14 @@ export const decodeObjcDispatchFacets = (input: {
         return ok(read.pointer(field));
       } catch (cause: unknown) {
         if (expectedAppleMetadataReadFailure(cause) === null) throw cause;
-        const admitted = budget.admit();
+        const admitted = slotBudget.admit();
         failures.push(`${hex(field)}: ${errorMessage(cause)}`);
         return err(admitted ? "unmapped" : "exhausted");
       }
     };
   };
-  const readProtocolListSlot = createListSlotReader();
-  const readClassListSlot = createListSlotReader();
+  const readProtocolListSlot = createListSlotReader(budget);
+  const readClassListSlot = createListSlotReader(classObjectBudget);
   for (const section of sections.filter(
     ({ name }) => name === "__objc_protolist",
   )) {
@@ -352,7 +358,8 @@ export const decodeObjcDispatchFacets = (input: {
   }
   const visited = new Set<bigint>();
   const readClass = (address: bigint, meta = false) => {
-    if (address === 0n || visited.has(address) || !budget.admit()) return;
+    if (address === 0n || visited.has(address) || !classObjectBudget.admit())
+      return;
     // Coverage counts admitted class objects, including recursively visited
     // metaclasses, in the same units as the decoded objc_classes rows.
     classObjectsExamined++;
@@ -520,8 +527,8 @@ export const decodeObjcDispatchFacets = (input: {
     }
     classListSlots += span.backed;
     for (let index = 0; index < span.backed; index++) {
-      if (budget.isFull()) {
-        budget.markTruncated();
+      if (classObjectBudget.isFull()) {
+        classObjectBudget.markTruncated();
         break;
       }
       const field = section.address + BigInt(index * 8);
@@ -550,8 +557,8 @@ export const decodeObjcDispatchFacets = (input: {
       }
     }
   }
-  // A class the budget refused inside readClass leaves no record, so any
-  // truncation by the end of the class list may have skipped a class.
+  // A class the class-object allowance refused inside readClass leaves no
+  // record, so its truncation by the end of the list may have skipped one.
   const classList: ObjcClassListScan = {
     examined: classListSlotsExamined,
     unread: classListEntriesUnread,
@@ -559,7 +566,7 @@ export const decodeObjcDispatchFacets = (input: {
     truncated:
       objcClassListScanTruncated ||
       classListSlotsExamined < classListSlots ||
-      budget.truncated,
+      classObjectBudget.truncated,
   };
   const categories = decodeObjcCategories({
     sections,
