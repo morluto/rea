@@ -3,6 +3,7 @@ import type { ArtifactFormatId } from "./artifactGraph.js";
 import { hasAndroidBootImageMagic } from "./androidBootImageFormat.js";
 import { hasAndroidDtboMagic } from "./firmware/androidDtboFormat.js";
 import { hasBinaryPlistSignature } from "./apple/appleArchiveFormat.js";
+import { hasAxmlHeader } from "./axmlFormat.js";
 import { hasImage4Prefix } from "./apple/image4.js";
 import { hasDfuSePrefix, isDfuSeFile } from "./firmware/dfuse.js";
 import { ESP8266_REFUSAL, recognizeEspImage } from "./firmware/espImage.js";
@@ -73,6 +74,7 @@ export type RecognizedArtifactFormat = Extract<
   | "godot-pck"
   | "unityfs"
   | "wxapkg"
+  | "axml"
   | "tar"
   | "dds"
   | "glb"
@@ -231,6 +233,7 @@ export const ARTIFACT_FORMAT_RECOGNIZERS: readonly ArtifactFormatRecognizer[] =
       "wxapkg",
       (prefix) => hasWxapkgEncryptedMagic(prefix) || hasWxapkgHeader(prefix),
     ),
+    when("axml", hasAxmlHeader),
     when("apple-img4", hasImage4Prefix),
     // A ustar or GNU header, or a gzip member whose first block is one.
     ({ prefix }) => {

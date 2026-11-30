@@ -151,6 +151,7 @@ The [REA website](https://rea.tools/) has worked examples and product pages.
 - [Sega Mega Drive ROMs](guides/firmware/mega-drive-roms.md)
 - [Nintendo 64 ROMs](guides/firmware/n64-roms.md)
 - [WeChat mini-program wxapkg archives](wxapkg.md)
+- [Android binary XML (AXML)](axml.md)
 - [macOS flat installer packages](macos-pkg.md)
 - [ISO 9660 disc images](guides/firmware/iso9660-images.md)
 - [tar and gzip-compressed tar archives](tar-archives.md)

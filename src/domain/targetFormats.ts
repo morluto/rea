@@ -25,6 +25,7 @@ export const BINARY_TARGET_FORMAT_KINDS = {
   "godot-pck": "archive",
   unityfs: "archive",
   wxapkg: "archive",
+  axml: "archive",
   tar: "archive",
   dds: "archive",
   glb: "archive",
