@@ -958,17 +958,25 @@ describe("Ghidra platform support", () => {
     ).toBe("read-only-relocation-limitations");
   });
 
-  it("keeps Windows annotation mutation unavailable independently of native controls", () => {
+  it.each([
+    "annotate_native_function",
+    "set_address_name",
+    "set_addresses_names",
+    "define_native_data_types",
+  ])("keeps Windows %s unavailable with actionable recovery", (operation) => {
     const ghidra = provider(installationHost("win32"));
-    expect(
-      ghidra
-        .capabilities()
-        .find(({ operation }) => operation === "annotate_native_function"),
-    ).toMatchObject({
+    const capability = ghidra
+      .capabilities()
+      .find((entry) => entry.operation === operation);
+    expect(capability).toMatchObject({
       available: false,
       reason: "Windows Ghidra P0 does not admit database mutation.",
       availabilityCode: "unsupported_host",
+      remediation: expect.stringContaining(
+        "No configuration flag enables database edits",
+      ),
     });
+    expect(capability?.remediation).toContain("WSL2/Linux");
   });
 });
 

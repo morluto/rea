@@ -62,6 +62,34 @@ fixtures have no entry routine or imports and expose two exported functions.
 The same native snapshot, path-admission and cleanup requirements apply to EXEs
 and DLLs.
 
+## Database edit boundary
+
+Windows P0 is read-only. These database-edit operations are unavailable:
+
+| Operation                  | Windows P0  |
+| -------------------------- | ----------- |
+| `annotate_native_function` | Unavailable |
+| `set_address_name`         | Unavailable |
+| `set_addresses_names`      | Unavailable |
+| `define_native_data_types` | Unavailable |
+
+They return `capability_unavailable` before an edit starts. No configuration
+flag enables them, and changing the Windows MCP registration does not change
+the bridge's mutation boundary.
+
+For annotations from a Windows machine, run a separate Linux REA session inside
+WSL2. Install REA, Linux Ghidra and a supported Linux JDK in that environment
+using the [Ghidra setup instructions](../getting-started/installation.md#ghidra),
+and meet the [Linux process requirements](../getting-started/installation.md#linux-owned-process-prerequisite).
+Use Linux paths and reopen the target as a fresh import. Run the MCP server
+inside WSL2 too; connecting a client to the existing Windows server leaves the
+Windows boundary in place. A supported Linux or macOS host is another option.
+
+The new session has its own analysis state. In the default ephemeral mode,
+closing it discards annotations; original executable bytes remain unchanged.
+See [Ghidra provider semantics](ghidra-provider.md) for the separate optional
+checkpoint behavior.
+
 ## Configuration
 
 ```powershell
