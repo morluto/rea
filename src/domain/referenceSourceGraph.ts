@@ -9,6 +9,7 @@ import {
   createReferenceSourcePathLookup,
   isPortableAbsoluteReferenceTarget,
 } from "./referenceSourcePathIdentity.js";
+import { firstNonIncreasingIndex } from "./canonicalOrdering.js";
 import { compareUnicodeCodePoints } from "./unicodeCodePointOrder.js";
 import { digestSchema, prefixedDigestSchema } from "./digests.js";
 import { nonEmptyTextSchema } from "./textSchemas.js";
@@ -281,18 +282,13 @@ const checkSortedUnique = (
   field: string,
   context: z.RefinementCtx,
 ): void => {
-  for (let index = 1; index < values.length; index += 1)
-    if (
-      compareUnicodeCodePoints(values[index - 1] ?? "", values[index] ?? "") >=
-      0
-    ) {
-      context.addIssue({
-        code: "custom",
-        message: `${field} must be sorted and unique by Unicode code point`,
-        path: [field, index],
-      });
-      return;
-    }
+  const index = firstNonIncreasingIndex(values);
+  if (index !== undefined)
+    context.addIssue({
+      code: "custom",
+      message: `${field} must be sorted and unique by Unicode code point`,
+      path: [field, index],
+    });
 };
 
 /** Derive the canonical language index from inventoried source files. */

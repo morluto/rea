@@ -253,9 +253,10 @@ export class AndroidOtaPayloadArtifactReader implements ArtifactReader {
         : withAndroidOtaPayloadSignature(payload.value, payloadSignature);
     if (parsed.ok) {
       this.#payload = parsed.value;
-      this.#coverageStatus = parsed.value.blobTruncated
-        ? "unknown"
-        : "complete";
+      this.#coverageStatus =
+        parsed.value.blobTruncated || parsed.value.unclaimedSuffixBytes > 0
+          ? "unknown"
+          : "complete";
       this.#limitations = [...parsed.value.limitations];
     } else {
       if (parsed.error.kind === "limit") throw parseFailure(parsed.error);
