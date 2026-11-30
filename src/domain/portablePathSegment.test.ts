@@ -33,7 +33,6 @@ describe("isPortablePathSegment", () => {
     "a.con",
     "CONIN$notes.txt",
     "conout$backup",
-    "CONOUT$.txt",
   ])("accepts portable segment %j", (segment) => {
     expect(isPortablePathSegment(segment)).toBe(true);
   });
@@ -71,6 +70,8 @@ describe("isPortablePathSegment", () => {
     "lpt³",
     "CONIN$",
     "ConOut$",
+    "CONOUT$.txt",
+    "conin$ .log",
     "trailing.",
     "trailing ",
   ])("rejects non-portable segment %j", (segment) => {
