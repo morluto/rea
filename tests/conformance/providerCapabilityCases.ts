@@ -49,6 +49,12 @@ export const PROVIDER_CAPABILITY_CONFORMANCE: Readonly<
   byteEntropy: {
     cases: ["tests/acceptance/byteEntropyWindowsIdentity.test.ts"],
   },
+  rawBytes: {
+    cases: [
+      "tests/acceptance/rawBytesCli.test.ts",
+      "tests/boundary/mcp/rawBytesMcp.test.ts",
+    ],
+  },
   cutter: { cases: ["tests/boundary/cli/cutterStatusAttributionCli.test.ts"] },
   debPackage: { cases: ["tests/acceptance/debPackageCli.test.ts"] },
   desktopApplication: {
