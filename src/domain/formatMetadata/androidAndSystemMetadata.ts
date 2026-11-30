@@ -341,7 +341,6 @@ export const axmlMetadataSchema = z.strictObject({
   namespace_count: offset,
   declared_size: offset,
 });
-export type AxmlMetadata = z.infer<typeof axmlMetadataSchema>;
 
 /** The decoded XML text region; counts describe the rendered document. */
 export const axmlDocumentMetadataSchema = z.strictObject({
