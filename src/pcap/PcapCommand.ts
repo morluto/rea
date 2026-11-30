@@ -7,10 +7,11 @@ import {
 } from "../process/ArtifactCommandPath.js";
 import {
   ArtifactReaderFailure,
-  artifactFileCancellationCause,
+  artifactFileCancellationError,
 } from "../resources/index.js";
 import { randomUUID } from "node:crypto";
 import { fixedAllowanceOptions } from "../domain/fixedAllowanceRemediation.js";
+import { pcapProducerLimit } from "../domain/pcap/pcapAnalysis.js";
 import {
   AnalysisError,
   type AnalysisCapturedOutput,
@@ -20,10 +21,10 @@ import { createPcapDiagnosticProjection } from "./PcapDiagnosticOutput.js";
 import {
   AnalysisCapabilityUnavailableError,
   AnalysisProtocolError,
-  AnalysisUnsupportedTargetError,
   cancelledBy,
-  carriedReason,
+  unsupportedTarget,
 } from "../domain/analysisErrorCore.js";
+import { ConfigurationError } from "../domain/configurationErrors.js";
 import {
   OwnedCommandFailure,
   ownedCommandResources,
@@ -71,6 +72,12 @@ export interface PcapCommandOutput {
 export interface PcapCommandLimits {
   readonly timeoutMs: number;
   readonly maxOutputBytes: number;
+  /**
+   * Set when the caller selected `maxOutputBytes` through
+   * `producer_limits.output_bytes`. Without it, the output budget is the
+   * fixed capture allowance of a version or summary probe.
+   */
+  readonly outputBytesControl?: "producer_limits.output_bytes";
 }
 
 /** Owned process execution shared by version probes and capture reads. */
@@ -128,9 +135,10 @@ export const runPcapCommand = async (options: {
         diagnostic,
       )
     )
-      return new AnalysisUnsupportedTargetError(
+      return unsupportedTarget(
         operation,
         options.inputPath,
+        "pcap",
         diagnostic,
         details,
       );
@@ -239,10 +247,7 @@ export const runPcapCommand = async (options: {
       throw cause;
     }
     if (cause instanceof ArtifactReaderFailure && cause.reason === "cancelled")
-      throw cancelledBy(
-        operation,
-        carriedReason(artifactFileCancellationCause(cause)),
-      );
+      throw artifactFileCancellationError(operation, cause);
     if (
       cause instanceof OwnedCommandFailure &&
       cause.cleanupOwner !== undefined
@@ -266,12 +271,22 @@ export const runPcapCommand = async (options: {
               },
             }
           : {};
-    if (cause instanceof WindowsBatchCommandError)
-      throw pcapToolUnavailable(
-        operation,
-        `Cannot run selected tool ${command}: ${cause.message}`,
-        { cause, ...cleanupDetails },
-      );
+    if (cause instanceof WindowsBatchCommandError) {
+      const message =
+        cause.reason === "invalid_comspec"
+          ? `Cannot run selected tool ${command}: ${cause.message}`
+          : `Cannot run selected tool ${command} because a batch argument cannot be passed to cmd.exe: ${cause.message}`;
+      const remediationAction =
+        cause.reason === "invalid_comspec"
+          ? "Set COMSPEC to an absolute cmd.exe path."
+          : "Remove quotes, line breaks, and percent expansions from the batch arguments, including REA runtime paths.";
+      throw new ConfigurationError(message, {
+        cause,
+        ...cleanupDetails,
+        userMessage: `${message} ${remediationAction}`,
+        remediationAction,
+      });
+    }
     const selectedLimiter =
       options.nativeBound?.limiter?.command.invocationPath;
     const launchedPath = selectedLimiter ?? command;
@@ -308,11 +323,18 @@ export const runPcapCommand = async (options: {
       timeout: { ms: limits.timeoutMs },
       outputLimit: {
         limits: { max_output_bytes: limits.maxOutputBytes },
-        recovery: fixedAllowanceOptions(
-          "The packet-tool output capture allowance",
-          "capture",
-          { limit: limits.maxOutputBytes, unit: "bytes" },
-        ),
+        ...(limits.outputBytesControl === undefined
+          ? {
+              recovery: fixedAllowanceOptions(
+                "The packet-tool output capture allowance",
+                "capture",
+                { limit: limits.maxOutputBytes, unit: "bytes" },
+              ),
+            }
+          : {
+              recovery: { retryable: false },
+              limit: pcapProducerLimit("output_bytes", limits.maxOutputBytes),
+            }),
       },
       memoryLimitBytes: options.nativeBound?.memoryLimitBytes,
       launchUnavailable: (failure, details) => {

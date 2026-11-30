@@ -19,6 +19,11 @@ import {
 } from "./artifactIdentity.js";
 import { createEvidence } from "./evidence.js";
 import { parseArtifactInventoryEvidence } from "./artifactInventoryEvidence.js";
+import {
+  artifactInventorySummarySchema,
+  projectArtifactInventoryView,
+} from "./analysisView/artifactInventoryView.js";
+import { resolveArtifactReaderLimits } from "./artifactReaderLimits.js";
 import { compareUnicodeCodePoints } from "./unicodeCodePointOrder.js";
 
 const inventoryCarrier = (inventory: ArtifactInventoryResult) =>
@@ -108,6 +113,52 @@ const relationInventory = (
   inventory.manifest.edge_count = inventory.edges.length;
   return { inventory, evidence: commit(inventory) };
 };
+
+it.each([
+  { absent: "left", absentCoverage: "complete", classification: "added" },
+  { absent: "right", absentCoverage: "complete", classification: "removed" },
+  { absent: "left", absentCoverage: "unknown", classification: "unknown" },
+  { absent: "right", absentCoverage: "unknown", classification: "unknown" },
+] as const)(
+  "classifies a member missing on the $absent with $absentCoverage coverage as $classification",
+  ({ absent, absentCoverage, classification }) => {
+    const { inventory: present } = relationInventory();
+    const { inventory: missing } = relationInventory();
+    const entry = missing.occurrences.find(
+      ({ logical_path }) => logical_path === "one.js",
+    )!;
+    missing.occurrences = missing.occurrences.filter((row) => row !== entry);
+    missing.nodes = missing.nodes.filter(
+      ({ artifact_id }) => artifact_id !== entry.artifact_id,
+    );
+    missing.edges = missing.edges.filter(
+      ({ occurrence_id }) => occurrence_id !== entry.occurrence_id,
+    );
+    missing.manifest.occurrence_count = missing.occurrences.length;
+    missing.manifest.node_count = missing.nodes.length;
+    missing.manifest.edge_count = missing.edges.length;
+    missing.coverage = { scope: "container-entries", status: absentCoverage };
+    present.coverage = {
+      scope: "container-entries",
+      status: absentCoverage === "complete" ? "unknown" : "complete",
+    };
+    const missingEvidence = commit(missing);
+    const presentEvidence = commit(present);
+    const result =
+      absent === "left"
+        ? compareArtifacts(missingEvidence, presentEvidence)
+        : compareArtifacts(presentEvidence, missingEvidence);
+    expect(result.status).toBe("unknown");
+    expect(
+      result.changes.find(({ logical_path }) => logical_path === "one.js"),
+    ).toMatchObject({
+      classification,
+      dimensions: [classification === "unknown" ? "availability" : "content"],
+    });
+    expect(result.summary.added).toBe(classification === "added" ? 1 : 0);
+    expect(result.summary.removed).toBe(classification === "removed" ? 1 : 0);
+  },
+);
 
 it.each(["left", "right"] as const)(
   "does not infer a relation change from an omitted edge on the %s",
@@ -525,7 +576,7 @@ const recordObservation = (
   record: {
     readonly content?: string;
     readonly encrypted?: boolean;
-    readonly executable?: boolean;
+    readonly executable?: boolean | null;
     readonly limitations?: string[];
     readonly unpacked?: boolean;
   } = {},
@@ -564,7 +615,7 @@ const recordObservation = (
     artifact_format: "unknown",
     declared_size: 0,
     compressed_size: null,
-    executable: record.executable ?? false,
+    executable: record.executable === undefined ? false : record.executable,
     encrypted,
     hash_status:
       sha256 !== undefined
@@ -584,6 +635,153 @@ const recordObservation = (
   inventory.manifest.occurrence_count = inventory.occurrences.length;
   return commit(inventory);
 };
+
+it("compares NDS CPU entry addresses with identical member content", () => {
+  const arm9 = {
+    kind: "nds-entry",
+    role: "arm9",
+    file_id: null,
+    ram_address: 0x0200_0000,
+    entry_address: 0x0200_0000,
+    overlay: null,
+  } as const satisfies FormatMetadata;
+  const content = { content: "1" };
+
+  expect(
+    compareArtifacts(
+      recordObservation(arm9, content),
+      recordObservation({ ...arm9, entry_address: 0x0200_0004 }, content),
+    ),
+  ).toMatchObject({
+    status: "changed",
+    changes: [{ classification: "changed", dimensions: ["metadata"] }],
+  });
+});
+
+it("compares NDS overlay RAM addresses with identical member content and ignores FAT IDs", () => {
+  const overlay = {
+    kind: "nds-entry",
+    role: "arm9-overlay",
+    file_id: 2,
+    ram_address: null,
+    entry_address: null,
+    overlay: {
+      overlay_id: 0,
+      ram_address: 0x0220_0000,
+      ram_size: 0x100,
+      bss_size: 0,
+      static_init_start: 0,
+      static_init_end: 0,
+      flags: 0,
+    },
+  } as const satisfies FormatMetadata;
+  const content = { content: "1" };
+  const left = recordObservation(overlay, content);
+
+  expect(
+    compareArtifacts(
+      left,
+      recordObservation(
+        {
+          ...overlay,
+          overlay: { ...overlay.overlay, ram_address: 0x0220_0100 },
+        },
+        content,
+      ),
+    ),
+  ).toMatchObject({
+    status: "changed",
+    changes: [{ classification: "changed", dimensions: ["metadata"] }],
+  });
+  expect(
+    compareArtifacts(
+      left,
+      recordObservation({ ...overlay, file_id: 3 }, content),
+    ),
+  ).toMatchObject({ status: "unchanged", changes: [] });
+});
+
+it("ignores Nintendo 64 dump-order metadata when the served bytes match", () => {
+  const program = {
+    kind: "n64-rom-entry",
+    role: "program",
+    source_order: "z64",
+    decoded: false,
+  } as const satisfies FormatMetadata;
+  const content = { content: "1" };
+  expect(
+    compareArtifacts(
+      recordObservation(program, content),
+      recordObservation(
+        { ...program, source_order: "v64", decoded: true },
+        content,
+      ),
+    ),
+  ).toMatchObject({ status: "unchanged", changes: [] });
+
+  const root = {
+    kind: "n64-rom",
+    source_order: "z64",
+    rom_bytes: 0x1008,
+    pi_dom1_config: 0x8037_1240,
+    clock_rate: 0x0f,
+    boot_address: 0x8000_0400,
+    libultra_release: 0x20,
+    crc: {
+      status: "match",
+      declared_crc1: 1,
+      declared_crc2: 2,
+      computed_crc1: 1,
+      computed_crc2: 2,
+    },
+    ipl3_crc32: 0,
+    cic: "6102/7101",
+    title_raw_hex: "20".repeat(20),
+    title_ascii: "REA TEST".padEnd(20, " "),
+    media_byte: 0x4e,
+    media_name: "cartridge",
+    cartridge_id: "RE",
+    cartridge_id_hex: "5245",
+    destination_byte: 0x45,
+    destination_code: "E",
+    destination_name: "North America",
+    version: 1,
+  } as const satisfies FormatMetadata;
+  expect(
+    compareArtifacts(
+      declared(root),
+      declared({
+        ...root,
+        source_order: "n64",
+        crc: { ...root.crc, status: "mismatch" },
+      }),
+    ),
+  ).toMatchObject({ status: "unchanged", changes: [] });
+});
+
+it("does not emit a declaration for NDS filesystem files compared against extracted files", () => {
+  const fileEntry = {
+    kind: "nds-entry",
+    role: "file",
+    file_id: 2,
+    ram_address: null,
+    entry_address: null,
+    overlay: null,
+  } as const satisfies FormatMetadata;
+  const extractedFile = observation({ hash_status: "verified" });
+
+  for (const [left, right] of [
+    [declared(fileEntry), extractedFile],
+    [extractedFile, declared(fileEntry)],
+    [declared(fileEntry), declared({ ...fileEntry, file_id: 5 })],
+  ] as const) {
+    expect(compareArtifacts(left, right)).toMatchObject({
+      status: "unchanged",
+      changes: [],
+      limitations: [],
+    });
+  }
+});
 
 const espImageSegment: FormatMetadata = {
   kind: "esp-image-segment",
@@ -631,6 +829,48 @@ it("compares an ESP segment declaration without its layout or derived class", ()
   ).toMatchObject({ status: "unchanged", changes: [] });
   expect(
     compareArtifacts(declared(espImageSegment), declared(movedSegment)),
+  ).toMatchObject({
+    status: "changed",
+    changes: [{ classification: "changed", dimensions: ["metadata"] }],
+  });
+});
+
+const ubiVolume: FormatMetadata = {
+  kind: "ubi-volume",
+  id: 0,
+  name: "rootfs",
+  name_bytes_hex: null,
+  type: "dynamic",
+  reserved_pebs: 4,
+  alignment: 1,
+  data_pad: 0,
+  update_marker: false,
+  flags: 0,
+  autoresize: false,
+  usable_leb_size: 126_976,
+  used_ebs: null,
+  mapped_leb_count: 2,
+  stale_leb_copy_count: 0,
+  missing_leb_count: 0,
+  first_missing_leb: null,
+  data_bytes: 253_952,
+  extractable: true,
+  source_ranges: [],
+};
+
+it("compares a UBI volume declaration without its PEB placement", () => {
+  expect(
+    compareArtifacts(
+      declared(ubiVolume),
+      declared({
+        ...ubiVolume,
+        source_ranges: [{ lnum: 0, peb: 7, offset: 7 * 131_072, length: 64 }],
+      }),
+    ),
+  ).toMatchObject({ status: "unchanged", changes: [] });
+  // A renumbered volume keeps its path and bytes but not its lookup identity.
+  expect(
+    compareArtifacts(declared(ubiVolume), declared({ ...ubiVolume, id: 1 })),
   ).toMatchObject({
     status: "changed",
     changes: [{ classification: "changed", dimensions: ["metadata"] }],
@@ -892,4 +1132,262 @@ it("names the constraint an unchanged comparison with changes violates", () => {
     code: "evidence_integrity_mismatch",
     details: { constraint: "unchanged-has-no-changes" },
   });
+});
+
+it("reports stored directory filename spelling changes on symlinks and unavailable entries", () => {
+  const nfc = "\u00e9.link";
+  const nfd = "e\u0301.link";
+  const directoryWithLink = (options: {
+    readonly sourcePath?: string;
+    readonly hashStatus: ArtifactOccurrence["hash_status"];
+    readonly linkTarget?: { readonly text: string; readonly hex: string };
+  }) => {
+    const inventory = artifactInventoryResultSchema.parse(
+      ARTIFACT_COMPARISON_EXAMPLE.left.normalized_result,
+    );
+    const root = inventory.occurrences[0]!;
+    const rootNode = inventory.nodes[0]!;
+    const rootId = inventory.manifest.root_artifact_id;
+    inventory.manifest.root_format = "directory";
+    inventory.nodes = [{ ...rootNode, format: "directory", size: 0 }];
+    inventory.occurrences = [
+      {
+        ...root,
+        entry_kind: "directory",
+        artifact_kind: "container",
+        artifact_format: "directory",
+        declared_size: 0,
+      },
+      {
+        occurrence_id: occurrenceIdForLocation({
+          rootArtifactId: rootId,
+          logicalPath: nfc,
+          entryKind: "symlink",
+        }),
+        artifact_id: null,
+        parent_occurrence_id: root.occurrence_id,
+        relationship_coverage: "complete",
+        logical_path: nfc,
+        entry_kind: "symlink",
+        artifact_kind: "resource",
+        artifact_format: "file",
+        declared_size: null,
+        compressed_size: null,
+        executable: false,
+        encrypted: false,
+        hash_status: options.hashStatus,
+        source_location: null,
+        ...(options.sourcePath === undefined
+          ? {}
+          : { source_path: options.sourcePath }),
+        ...(options.linkTarget === undefined
+          ? {}
+          : { link_target: options.linkTarget }),
+        limitations: [],
+      },
+    ];
+    inventory.edges = [];
+    inventory.coverage = { scope: "container-entries", status: "complete" };
+    inventory.manifest.node_count = inventory.nodes.length;
+    inventory.manifest.occurrence_count = inventory.occurrences.length;
+    inventory.manifest.edge_count = 0;
+    return commit(inventory);
+  };
+
+  const linkTarget = {
+    text: "target.txt",
+    hex: Buffer.from("target.txt", "utf8").toString("hex"),
+  };
+  expect(
+    compareArtifacts(
+      directoryWithLink({ hashStatus: "not-hashed", linkTarget }),
+      directoryWithLink({
+        sourcePath: nfd,
+        hashStatus: "not-hashed",
+        linkTarget,
+      }),
+    ),
+  ).toMatchObject({
+    status: "changed",
+    changes: [
+      expect.objectContaining({
+        logical_path: nfc,
+        classification: "changed",
+        dimensions: ["metadata"],
+      }),
+    ],
+  });
+
+  expect(
+    compareArtifacts(
+      directoryWithLink({ hashStatus: "unavailable" }),
+      directoryWithLink({ sourcePath: nfd, hashStatus: "unavailable" }),
+    ),
+  ).toMatchObject({
+    status: "changed",
+    changes: [
+      expect.objectContaining({
+        logical_path: nfc,
+        classification: "changed",
+        dimensions: ["metadata", "availability"],
+      }),
+    ],
+  });
+});
+
+it("reads, projects, and compares saved inventories whose effective_limits omit android_dtbo", () => {
+  // Every current group except the later android_dtbo policy.
+  const { android_dtbo: _dtbo, ...historicalLimits } =
+    resolveArtifactReaderLimits();
+  const makeHistoricalEvidence = (secondContent: string) => {
+    const base = relationInventory(secondContent);
+    const inventory = artifactInventoryResultSchema.parse({
+      ...base.inventory,
+      effective_limits: historicalLimits,
+    });
+    return commit(inventory);
+  };
+
+  const left = makeHistoricalEvidence("2");
+  const right = makeHistoricalEvidence("3");
+
+  const parsedLeft = parseArtifactInventoryEvidence(left);
+  expect(parsedLeft.inventory.effectiveLimits).toEqual(historicalLimits);
+  expect(
+    Object.hasOwn(parsedLeft.inventory.effectiveLimits!, "android_dtbo"),
+  ).toBe(false);
+
+  const summaryView = projectArtifactInventoryView(
+    {
+      predicateType: left.predicate_type,
+      evidenceId: left.evidence_id,
+      operation: "inventory_artifact",
+      subject: left.subject,
+      normalizedResult: left.normalized_result,
+      limitations: left.limitations,
+    },
+    { kind: "summary" },
+  );
+  expect(summaryView.ok).toBe(true);
+  if (summaryView.ok && summaryView.value.kind === "summary") {
+    const summary = artifactInventorySummarySchema.parse(
+      summaryView.value.summary,
+    );
+    expect(summary.effective_limits).toEqual(historicalLimits);
+    expect(Object.hasOwn(summary.effective_limits!, "android_dtbo")).toBe(
+      false,
+    );
+  }
+
+  const compared = compareArtifacts(left, right);
+  expect(compared).toMatchObject({
+    status: "changed",
+    changes: [
+      expect.objectContaining({
+        logical_path: "two.js",
+        classification: "changed",
+      }),
+    ],
+  });
+});
+
+it.each([null, false, true])(
+  "does not infer executable changes from unknown permissions versus %s",
+  (executable) => {
+    const result = compareArtifacts(
+      packingObservation(undefined, "verified", false, { executable: null }),
+      packingObservation(undefined, "verified", false, { executable }),
+    );
+    expect(result).toMatchObject({
+      status: "unknown",
+      changes: [{ classification: "unknown", dimensions: ["availability"] }],
+    });
+  },
+);
+
+it("preserves content changes alongside unknown permissions", () => {
+  const result = compareArtifacts(
+    packingObservation(undefined, "verified", false, { executable: null }),
+    packingObservation(undefined, "verified", true, { executable: true }),
+  );
+  expect(result.changes[0]).toMatchObject({
+    classification: "changed",
+    dimensions: expect.arrayContaining(["content", "availability"]),
+  });
+  expect(result.changes[0]?.dimensions).not.toContain("executable");
+});
+
+const arDeclaration = (mode: number | null, external: boolean) => ({
+  kind: "ar-entry" as const,
+  source_path: "object.o",
+  header_offset: 8,
+  member_bytes: 4,
+  mode,
+  uid: null,
+  gid: null,
+  mtime: null,
+  external,
+});
+it.each([false, true])(
+  "keeps ar permission uncertainty for external=%s",
+  (external) => {
+    for (const mode of [null, 0o644, 0o755]) {
+      const left = arDeclaration(null, external);
+      const right = arDeclaration(mode, external);
+      const result = compareArtifacts(
+        external
+          ? recordObservation(left, { executable: null })
+          : declared(left),
+        external
+          ? recordObservation(right, {
+              executable: mode === null ? null : (mode & 0o111) !== 0,
+            })
+          : declared(right),
+      );
+      expect(result.changes).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            classification: "unknown",
+            dimensions: ["availability"],
+          }),
+        ]),
+      );
+    }
+    const result = compareArtifacts(
+      external
+        ? recordObservation(arDeclaration(0o644, external), {
+            executable: false,
+          })
+        : declared(arDeclaration(0o644, external)),
+      external
+        ? recordObservation(arDeclaration(0o755, external), {
+            executable: true,
+          })
+        : declared(arDeclaration(0o755, external)),
+    );
+    expect(result.changes).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          classification: "changed",
+          dimensions: expect.arrayContaining(["metadata"]),
+        }),
+      ]),
+    );
+  },
+);
+
+it("distinguishes nested members of the same external thin archive", () => {
+  const metadata = arDeclaration(0o644, true);
+  const result = compareArtifacts(
+    recordObservation({ ...metadata, nested_member_offset: 84 }),
+    recordObservation({ ...metadata, nested_member_offset: 208 }),
+  );
+  expect(result.changes).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        classification: "changed",
+        dimensions: ["metadata"],
+      }),
+    ]),
+  );
 });

@@ -1,3 +1,4 @@
+import { clientProjectConfigurationPaths } from "./SupportedClientLocations.js";
 import { err, ok, type Result } from "../domain/result.js";
 import { RegularFileCleanupFailure } from "../filesystem/OwnedRegularFile.js";
 import { readRegularFileText } from "../process/RegularFileRead.js";
@@ -5,19 +6,19 @@ import {
   clientServerRowsReplace,
   effectiveClientServer,
   parseClientConfiguration,
-  clientConfigurationValuesEqual,
   type ClientConfigurationDocument,
   type ClientConfigurationFormat,
   type ClientInlineConfiguration,
   type ClientRegistrationDialect,
 } from "./ClientConfigurationDocument.js";
+import { clientConfigurationValuesEqual } from "./ClientConfigurationValues.js";
+import type { SetupClient } from "./SupportedClients.js";
 import {
-  clientProjectConfigurationPaths,
-  type SetupClient,
-} from "./SupportedClients.js";
-import { clientRegistrationEnvironment } from "./ClientRegistrationEnvironment.js";
+  ClientRegistrationEnvironmentShapeError,
+  clientRegistrationEnvironment,
+} from "./ClientRegistrationEnvironment.js";
 import type { ArtifactResourceScope } from "../resources/index.js";
-import type { ConfigurationError } from "../domain/configurationErrors.js";
+import { ConfigurationError } from "../domain/configurationErrors.js";
 import { mergeEnvironmentOverrides } from "../process/snapshotEnvironment.js";
 import { PRODUCT_IDENTITY } from "../identity.js";
 import { isRecord } from "../kernel/isRecord.js";
@@ -25,7 +26,9 @@ import { errorMessage } from "../kernel/errorMessage.js";
 import { lstat, realpath } from "node:fs/promises";
 import { posix, win32 } from "node:path";
 import { isQualifiedCallerPath } from "../filesystem/callerPath.js";
-import { isAbsentClientConfigPath } from "./ClientConfigPath.js";
+import { canonicalCallerPath } from "../filesystem/canonicalCallerPath.js";
+import { isAbsentClientConfigPath, isEnoentError } from "./ClientConfigPath.js";
+import { gitWorktreeRootOrCwd } from "./McpRegistrationGit.js";
 
 export type ClientRegistrationScope = "user" | "project";
 
@@ -86,7 +89,7 @@ const invalidEnvironment = (
 
 /** A named source failure that setup can explain without losing the bad path. */
 export interface ClientConfigurationFileError {
-  readonly kind: "unreadable" | "malformed";
+  readonly kind: "unreadable" | "malformed" | "unknown_project_root";
   readonly path: string;
   readonly detail: string;
   readonly cleanupFailure?: RegularFileCleanupFailure;
@@ -150,8 +153,7 @@ export const readConfigurationText = async (
       ),
     );
   } catch (cause: unknown) {
-    if (cause instanceof Error && "code" in cause && cause.code === "ENOENT")
-      return ok(undefined);
+    if (isEnoentError(cause)) return ok(undefined);
     return err({
       kind: "unreadable",
       path,
@@ -175,15 +177,14 @@ export const readConfigurationFile = async (
   if (!source.ok) return source;
   const content = source.value;
   if (content === undefined) return ok(undefined);
-  try {
-    return ok(parseClientConfiguration(content, format));
-  } catch (cause: unknown) {
-    return err({
-      kind: "malformed",
-      path,
-      detail: `Configuration ${path} is malformed: ${errorMessage(cause)}`,
-    });
-  }
+  const parsed = parseClientConfiguration(content, format);
+  return parsed.ok
+    ? parsed
+    : err({
+        kind: "malformed",
+        path,
+        detail: `Configuration ${path} is malformed: ${parsed.error.detail}`,
+      });
 };
 
 /** Read each layer; setup may validate its writable layer with proposed overrides. */
@@ -353,23 +354,25 @@ export const clientWriteDialect = (
 export const clientConfigurationForWrite = (
   parsed: ClientConfigurationDocument,
   sources: readonly ClientConfigurationDocument[],
-): ClientConfigurationDocument => {
+): Result<ClientConfigurationDocument, ConfigurationError> => {
   if (
     parsed.dialect !== "opencode" ||
     clientWriteDialect(parsed.dialect, sources) !== "opencode_v2"
   )
-    return parsed;
+    return ok(parsed);
   if (Object.hasOwn(parsed.servers, "servers"))
-    throw new TypeError(
-      "A legacy OpenCode server named servers conflicts with the effective native server table; repair this ambiguity before setup",
+    return err(
+      new ConfigurationError(
+        "A legacy OpenCode server named servers conflicts with the effective native server table. Repair this ambiguity before rerunning setup.",
+      ),
     );
-  return {
+  return ok({
     ...parsed,
     dialect: "opencode_v2",
     serversPath: ["mcp", "servers"],
     servers: {},
     legacyServers: parsed.servers,
-  };
+  });
 };
 
 /** Project a client's effective user registration without modifying its source files. */
@@ -596,8 +599,15 @@ export const hasProjectRegistrationContribution = ({
 }: EffectiveClientRegistrationConfiguration): boolean =>
   declarations.some(({ source }) => source.scope === "project");
 
-interface ProjectConfigurationReadOptions {
+export interface ProjectConfigurationReadOptions {
+  /** Directory selected by the client's native project location rule. */
   readonly projectDirectory: string;
+  /** The registration transaction must still select a native project source. */
+  readonly writeTarget?: {
+    readonly path: string;
+    readonly transactionPath: string;
+    readonly allowMissing: boolean;
+  };
   readonly mode?: "ownership";
   /** Original and proposed layers from the transaction owner's snapshots. */
   readonly candidates?: readonly {
@@ -606,6 +616,32 @@ interface ProjectConfigurationReadOptions {
     readonly replacement: ClientConfigurationDocument;
   }[];
 }
+
+/** Apply the same native location rule to discovery, registration and provider reads. */
+export const resolveClientProjectConfiguration = async (
+  client: Pick<SetupClient, "format">,
+  cwd: string | undefined,
+  context: Parameters<typeof gitWorktreeRootOrCwd>[0],
+): Promise<ProjectConfigurationReadOptions | undefined> => {
+  if (cwd === undefined) return undefined;
+  const projectDirectory =
+    client.format === "mastracode" &&
+    isQualifiedCallerPath(cwd, context.platform)
+      ? await gitWorktreeRootOrCwd(context, cwd)
+      : cwd;
+  return { projectDirectory };
+};
+
+/** Clients whose effective registration includes native project layers. */
+const supportsProjectConfigurationWalk = (
+  client: Pick<SetupClient, "name" | "format">,
+): boolean =>
+  client.format === "opencode" ||
+  client.format === "pi" ||
+  client.format === "mastracode" ||
+  client.name === "antigravity" ||
+  client.format === "amp" ||
+  client.name === "devin";
 
 /** Read actual user layers, with a project view only when a directory is expressly supplied. */
 export const readEffectiveClientRegistrationConfiguration = async (
@@ -616,10 +652,7 @@ export const readEffectiveClientRegistrationConfiguration = async (
 ): Promise<
   Result<EffectiveClientRegistrationConfiguration, ClientConfigurationFileError>
 > => {
-  if (
-    project === undefined ||
-    (client.format !== "opencode" && client.format !== "pi")
-  )
+  if (project === undefined || !supportsProjectConfigurationWalk(client))
     return readEffectiveUserConfiguration(client, resources, platform);
   if (client.configPathError !== undefined)
     return readEffectiveUserConfiguration(client, resources, platform);
@@ -636,15 +669,41 @@ export const readEffectiveClientRegistrationConfiguration = async (
     client,
     project.projectDirectory,
     platform,
+    project.writeTarget,
   );
   if (!paths.ok) return paths;
+  const target = project.writeTarget;
+  if (target !== undefined) {
+    const selected = paths.value.find(({ path }) => path === target.path);
+    if (selected?.userPath !== undefined)
+      return err({
+        kind: "unreadable",
+        path: target.path,
+        scope: "project",
+        detail: `Project configuration ${target.path} aliases the user configuration at ${selected.userPath}. Select a project-only file.`,
+      });
+    if (selected?.aliasesWriteTarget !== true)
+      return err({
+        kind: "unreadable",
+        path: target.path,
+        scope: "project",
+        detail:
+          "The selected file could not be verified in the native project configuration load order.",
+      });
+  }
   const candidates = new Map<
     string,
     NonNullable<ProjectConfigurationReadOptions["candidates"]>[number]
   >();
   const userOverrides = new Set(client.openCodeUserOverridePaths);
   const layers = paths.value.filter(
-    ({ userPath }) => userPath === undefined || userOverrides.has(userPath),
+    // Mastra Code and Devin also load a user file at project precedence
+    // when a project path resolves to the same file.
+    ({ userPath }) =>
+      userPath === undefined ||
+      client.name === "devin" ||
+      client.format === "mastracode" ||
+      userOverrides.has(userPath),
   );
   const userAliasPaths = new Map(
     project.mode === "ownership"
@@ -677,6 +736,14 @@ export const readEffectiveClientRegistrationConfiguration = async (
       });
     candidates.set(path, candidate);
   }
+  const publication =
+    target === undefined ? undefined : candidates.get(target.path);
+  if (publication !== undefined)
+    for (const { path, userPath, aliasesWriteTarget } of layers) {
+      // An atomic replacement updates what symlinks to the destination read.
+      if (aliasesWriteTarget && userPath === undefined)
+        candidates.set(path, publication);
+    }
   if (layers.length === 0 && userAliasPaths.size === 0)
     return readEffectiveUserConfiguration(client, resources, platform);
 
@@ -728,7 +795,12 @@ export const readEffectiveClientRegistrationConfiguration = async (
       // Preserve this occurrence in native order while retaining the user
       // file's parsed snapshot and ownership.
       const source = userByPath.get(userPath);
-      if (source !== undefined) sources.push(source);
+      if (source?.sourcePath !== undefined)
+        sources.push(
+          client.name === "devin"
+            ? { ...source, sourcePath: path, scope: "project" }
+            : source,
+        );
       continue;
     }
     let source = projectSources.get(path);
@@ -755,7 +827,7 @@ export const readEffectiveClientRegistrationConfiguration = async (
     sources.push(source);
   }
 
-  const original = projectRegistration(sources, client.format, platform);
+  const original = projectRegistration(sources, client, platform);
   if (!original.ok) return original;
   const proposed =
     candidates.size === 0
@@ -769,7 +841,7 @@ export const readEffectiveClientRegistrationConfiguration = async (
               ? source
               : { ...source, ...candidate };
           }),
-          client.format,
+          client,
           platform,
         );
   if (!proposed.ok) return proposed;
@@ -854,7 +926,7 @@ export const readEffectiveClientRegistrationConfiguration = async (
 /** Resolve the native merge for a single set of parsed layers. */
 const projectRegistration = (
   sources: readonly ClientConfigurationSource[],
-  format: "opencode" | "pi",
+  client: Pick<SetupClient, "format">,
   platform: NodeJS.Platform,
 ): Result<
   {
@@ -866,7 +938,7 @@ const projectRegistration = (
   const declarations = serverDeclarations(sources);
   const winning = declarations.at(-1);
   if (
-    format === "pi" &&
+    client.format === "pi" &&
     winning?.source.scope === "project" &&
     isPiPartialServerOverride(winning.entry)
   ) {
@@ -876,14 +948,17 @@ const projectRegistration = (
       ? ok({ document: withPiOverride(sources, active), active })
       : override;
   }
+  // OpenCode can overlay fields across layers. The other clients select
+  // one whole server definition per name.
   const document =
-    format === "pi"
-      ? replacedServerConfiguration(sources)
-      : mergeClientConfigurationDocuments(sources, platform);
+    client.format === "opencode"
+      ? mergeClientConfigurationDocuments(sources, platform)
+      : replacedServerConfiguration(sources);
   return ok({
     active: activeDeclarations(
       declarations,
-      format === "pi" || clientServerRowsReplace(document?.dialect),
+      client.format !== "opencode" ||
+        clientServerRowsReplace(document?.dialect),
     ),
     document,
   });
@@ -980,59 +1055,95 @@ const filesystemPathKey = (path: string, platform: NodeJS.Platform): string =>
     ? win32.normalize(path).toLowerCase()
     : posix.normalize(path);
 
-const physicalPathKey = async (
-  path: string,
-  platform: NodeJS.Platform,
-): Promise<string> =>
-  filesystemPathKey(await realpath(path).catch(() => path), platform);
+interface PresentProjectSource {
+  readonly path: string;
+  readonly userPath?: string;
+  readonly aliasesWriteTarget?: true;
+}
 
 /** Project discovery cannot reclassify the current user's physical settings file. */
 const presentProjectSources = async (
   client: SetupClient,
   projectDirectory: string,
   platform: NodeJS.Platform,
+  writeTarget?: ProjectConfigurationReadOptions["writeTarget"],
 ): Promise<
-  Result<
-    readonly { readonly path: string; readonly userPath?: string }[],
-    ClientConfigurationFileError
-  >
+  Result<readonly PresentProjectSource[], ClientConfigurationFileError>
 > => {
+  const physicalPath =
+    writeTarget === undefined ? realpath : canonicalCallerPath;
+  const keyOf = async (path: string) =>
+    filesystemPathKey(await physicalPath(path).catch(() => path), platform);
+  const targetKey =
+    writeTarget === undefined
+      ? undefined
+      : filesystemPathKey(writeTarget.transactionPath, platform);
   const userPaths = client.configPaths ?? [client.configPath];
-  const user = new Map(
-    await Promise.all(
-      userPaths.map(
-        async (path) => [await physicalPathKey(path, platform), path] as const,
-      ),
-    ),
+  const user = new Map<string, string>();
+  const userKeys = await Promise.all(
+    userPaths.map(async (path) => {
+      try {
+        return {
+          path,
+          key: filesystemPathKey(await physicalPath(path), platform),
+        };
+      } catch (cause: unknown) {
+        // A dangling user link might become active when the project file is
+        // created. A non-directory ancestor cannot lead to that destination.
+        if (
+          writeTarget?.allowMissing === true &&
+          !(
+            cause instanceof Error &&
+            "code" in cause &&
+            cause.code === "ENOTDIR"
+          )
+        )
+          return { path, cause };
+        return { path, key: filesystemPathKey(path, platform) };
+      }
+    }),
   );
+  for (const { path, key, cause } of userKeys) {
+    if (key === undefined)
+      return err({
+        kind: "unreadable",
+        path,
+        scope: "user",
+        detail: `User configuration path ${path} could not be verified before creating project settings: ${errorMessage(cause)}.`,
+      });
+    user.set(key, path);
+  }
   const nativePaths = clientProjectConfigurationPaths(
     client,
     projectDirectory,
     platform,
   );
-  const project = new Map<string, { path: string; userPath?: string }>();
-  for (const candidate of new Set(nativePaths)) {
+  if (!nativePaths.ok) return nativePaths;
+  const project = new Map<string, PresentProjectSource>();
+  for (const candidate of new Set(nativePaths.value)) {
     try {
       await lstat(candidate);
     } catch (cause: unknown) {
-      if (isAbsentClientConfigPath(cause)) continue;
-      return err({
-        kind: "unreadable",
-        path: candidate,
-        scope: "project",
-        detail: `Project configuration ${candidate} could not be inspected: ${errorMessage(cause)}`,
-      });
+      if (!isAbsentClientConfigPath(cause))
+        return err({
+          kind: "unreadable",
+          path: candidate,
+          scope: "project",
+          detail: `Project configuration ${candidate} could not be inspected: ${errorMessage(cause)}`,
+        });
+      if (writeTarget?.allowMissing !== true || candidate !== writeTarget.path)
+        continue;
     }
-    const userPath = user.get(await physicalPathKey(candidate, platform));
-    project.set(
-      candidate,
-      userPath === undefined
-        ? { path: candidate }
-        : { path: candidate, userPath },
-    );
+    const key = await keyOf(candidate);
+    const userPath = user.get(key);
+    project.set(candidate, {
+      path: candidate,
+      ...(userPath === undefined ? {} : { userPath }),
+      ...(key === targetKey ? { aliasesWriteTarget: true } : {}),
+    });
   }
   return ok(
-    nativePaths.flatMap((path) => {
+    nativePaths.value.flatMap((path) => {
       const source = project.get(path);
       return source === undefined ? [] : [source];
     }),
@@ -1157,20 +1268,22 @@ const contributingEnvironmentSource = (
 ): ClientConfigurationSource | undefined => {
   const normalize = (name: string): string =>
     platform === "win32" ? name.toUpperCase() : name;
-  const rejected = new Set(
-    error.settings.flatMap(({ setting }) => {
-      const parts = setting.split(".");
-      return [normalize(setting), normalize(parts.at(-1) ?? setting)];
-    }),
-  );
+  const keys =
+    error instanceof ClientRegistrationEnvironmentShapeError
+      ? error.invalidKeys
+      : error.settings.map(({ setting }) => setting);
+  const rejected = new Set(keys.map(normalize));
+  const invalidMap =
+    error instanceof ClientRegistrationEnvironmentShapeError &&
+    keys.length === 0;
   return declarations.findLast(({ source, entry }) => {
     if (!isRecord(entry) || !Object.hasOwn(entry, source.environmentKey))
       return false;
+    if (invalidMap) return true;
     const environment = entry[source.environmentKey];
     return (
-      rejected.has(normalize(source.environmentKey)) ||
-      (isRecord(environment) &&
-        Object.keys(environment).some((key) => rejected.has(normalize(key))))
+      isRecord(environment) &&
+      Object.keys(environment).some((key) => rejected.has(normalize(key)))
     );
   })?.source;
 };
