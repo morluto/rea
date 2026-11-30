@@ -5,7 +5,7 @@ import { join } from "node:path";
 import type { DesktopTaskReader } from "../../domain/desktop/appTask.js";
 import type { TaskFileView } from "../../domain/desktop/appTaskChecks.js";
 import { processWorkerCleanup } from "../../process/OwnedWorkerRuntime.js";
-import { OwnedCommandFailure } from "../../process/OwnedCommand.js";
+import { readCompletedCommandAnswer } from "../../process/readCompletedCommandAnswer.js";
 import {
   readerFailure,
   retainReaderCleanup,
@@ -29,27 +29,6 @@ export type ReaderFileBytes =
   | { readonly kind: "absent" }
   | { readonly kind: "error"; readonly error: string }
   | { readonly kind: "bytes"; readonly bytes: Buffer };
-
-/** Recover only a complete, valid answer emitted before later finalization failed. */
-const completedReaderAnswer = (
-  cause: unknown,
-): { readonly view: TaskFileView | undefined } | undefined => {
-  if (
-    !(cause instanceof OwnedCommandFailure) ||
-    cause.collectionFailure ||
-    cause.snapshot?.exitCode !== 0 ||
-    cause.snapshot.outputIncomplete === true
-  )
-    return undefined;
-  const stdout = cause.snapshot.stdout;
-  if (stdout.invalidUtf8 || stdout.bytes !== stdout.observedBytes)
-    return undefined;
-  try {
-    return { view: readerAnswerView(stdout.text) };
-  } catch {
-    return undefined;
-  }
-};
 
 /** Each reader's view of the bytes `bytesOf` gives for its file, each written to a private folder the runner reads. */
 export const readerViewsOfBytes = async (
@@ -75,14 +54,17 @@ export const readerViewsOfBytes = async (
       views.set(reader.id, { format: null, view: null, error: file.error });
       continue;
     }
-    const folder = await mkdtemp(join(tmpdir(), "rea-reader-bytes-")).catch(
+    // The runner works in this owner directly; a short name leaves room for
+    // the command's temporary Unix sockets.
+    const folder = await mkdtemp(join(tmpdir(), "rea-")).catch(
       (cause: unknown) => {
         throw readerFailure(cause, { views, absent });
       },
     );
     let failure: { readonly cause: unknown } | undefined;
     try {
-      const path = join(folder, reader.file.split("/").at(-1) ?? "file");
+      // A fixed name stays clear of the runner's file, home and t folders.
+      const path = join(folder, "source");
       await writeFile(path, file.bytes);
       // The runner works inside this folder, so removing it cleans up after a runner that was killed.
       const result = await run(
@@ -98,7 +80,9 @@ export const readerViewsOfBytes = async (
       else views.set(reader.id, view);
     } catch (cause: unknown) {
       failure = { cause };
-      const completed = completedReaderAnswer(cause);
+      const completed = readCompletedCommandAnswer(cause, (stdout) => ({
+        view: readerAnswerView(stdout),
+      }));
       if (completed !== undefined) {
         if (completed.view === undefined) absent.push(reader.id);
         else views.set(reader.id, completed.view);

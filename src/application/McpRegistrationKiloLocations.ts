@@ -181,7 +181,11 @@ export const kiloProjectLocation = async (
   const inlineConfiguration = inline.value;
   return ok({
     configPath,
+    projectRoot: worktree.root,
     configPaths: layers.map((layer) => layer.path),
+    readOnlyConfigPaths: layers
+      .filter(({ authority }) => authority === "readonly")
+      .map(({ path }) => path),
     ...(inlineConfiguration === undefined ? {} : { inlineConfiguration }),
   });
 };

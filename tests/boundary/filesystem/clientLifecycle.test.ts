@@ -57,7 +57,6 @@ const DETECTED_CLIENT_ORDER = [
   "commandcode",
   "qwen_code",
   "kimi",
-  "vscode",
   "trae",
   "workbuddy",
   "lm_studio",
@@ -104,6 +103,32 @@ describe("client configuration filesystem lifecycle", () => {
     expect(await detectClients(emptyHome)).toEqual([]);
   });
 
+  it("detects Copilot from VS Code without selecting the Local harness", async () => {
+    const home = await createTestTempDirectory("rea-vscode-copilot-");
+    const appData = join(home, "vscode-data");
+    const copilotHome = join(home, "copilot-data");
+    const profile = join(appData, "Code", "User");
+    await mkdir(profile, { recursive: true });
+    await writeFile(join(profile, "mcp.json"), '{"servers":{}}');
+    const detected = await detectClients(home, HOST_PLATFORM.platform, {
+      VSCODE_APPDATA: appData,
+      COPILOT_HOME: copilotHome,
+    });
+    expect(
+      detected.map(({ name, configPath, format }) => ({
+        name,
+        configPath,
+        format,
+      })),
+    ).toEqual([
+      {
+        name: "copilot_cli",
+        configPath: join(copilotHome, "mcp-config.json"),
+        format: "copilot_cli",
+      },
+    ]);
+  });
+
   it("does not detect Gemini CLI from Antigravity's shared .gemini storage", async () => {
     const home = await createTestTempDirectory("rea-detect-gemini-");
     const antigravity = supportedClients(home, HOST_PLATFORM.platform).find(
@@ -117,6 +142,27 @@ describe("client configuration filesystem lifecycle", () => {
     expect(await names()).toEqual(["antigravity"]);
     await writeFile(join(home, ".gemini", "settings.json"), "{}\n");
     expect(await names()).toEqual(["gemini_cli", "antigravity"]);
+  });
+
+  it("detects Windsurf Next from its own discovery folder", async () => {
+    const home = await createTestTempDirectory("rea-detect-windsurf-");
+    const [devin] = supportedClients(
+      home,
+      HOST_PLATFORM.platform,
+      {},
+      {},
+      "devin",
+    );
+    if (devin?.markerPath === undefined)
+      throw new Error("Devin marker is missing");
+    await mkdir(devin.markerPath, { recursive: true });
+    const names = async () =>
+      (await detectClients(home, HOST_PLATFORM.platform, {})).map(
+        ({ name }) => name,
+      );
+    expect(await names()).toEqual(["devin"]);
+    await mkdir(join(home, ".codeium", "windsurf-next"), { recursive: true });
+    expect(await names()).toEqual(["windsurf", "devin"]);
   });
 
   it("preserves unrelated Codex TOML and supports an installed command", async () => {
@@ -1109,7 +1155,7 @@ describe("Grok Build scalar and nested values", () => {
     });
   });
 
-  it("removes a nested array inside a Grok REA table", async () => {
+  it("removes Grok nested settings on uninstall and retains them on refresh", async () => {
     const home = await createTestTempDirectory("rea-grok-nested-array-");
     const configPath = join(home, ".grok/config.toml");
     await mkdir(dirname(configPath), { recursive: true });
@@ -1131,7 +1177,6 @@ describe("Grok Build scalar and nested values", () => {
     );
     const removed = await readFile(configPath, "utf8");
     expect(removed).toContain("[privacy]");
-    expect(removed).not.toContain("[1, 2]");
     expect(parseToml(removed)).toMatchObject({ privacy: { share: false } });
     expect(parseToml(removed)).not.toHaveProperty("mcp_servers.rea");
 
@@ -1150,11 +1195,15 @@ describe("Grok Build scalar and nested values", () => {
     ).toMatchObject({ status: "configured" });
     const configured = await readFile(configPath, "utf8");
     expect(configured).toContain("[privacy]");
-    expect(configured).not.toContain("[1, 2]");
     expect(parseToml(configured)).toMatchObject({
       privacy: { share: false },
       mcp_servers: {
-        rea: { command: "rea", args: ["mcp"], startup_timeout_sec: 30 },
+        rea: {
+          command: "rea",
+          args: ["mcp"],
+          extra: [[1, 2]],
+          startup_timeout_sec: 30,
+        },
       },
     });
   });

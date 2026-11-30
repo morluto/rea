@@ -516,6 +516,7 @@ it("reports activation using only the key each client honors", async () => {
   const launcher = { command: process.execPath, args: [entry, "mcp"] };
   const codex = join(home, ".codex", "config.toml");
   const kimi = join(home, ".kimi-code", "mcp.json");
+  await mkdir(join(home, ".codeium", "windsurf"), { recursive: true });
   const devin = join(
     platform === "win32"
       ? join(home, "AppData", "Roaming", "devin")
@@ -557,9 +558,10 @@ it("reports activation using only the key each client honors", async () => {
         },
       }),
     );
+    const environment = { XDG_CONFIG_HOME: join(home, ".config") };
     const inspections = await readClientRegistrationInspections(home, entry, {
       platform,
-      environment: { XDG_CONFIG_HOME: join(home, ".config") },
+      environment,
     });
     expect(
       inspections.map(({ status, activation }) => ({
@@ -587,7 +589,21 @@ it("reports activation using only the key each client honors", async () => {
         state: disabled ? "stale" : "aligned",
         activation: expected,
       },
+      {
+        name: "windsurf",
+        path: devin,
+        state: disabled ? "stale" : "aligned",
+        activation: expected,
+      },
     ]);
+    const maintenance = await existingMaintenanceScope(
+      home,
+      entry,
+      environment,
+      { platform },
+    );
+    expect(maintenance.clients.includes("devin")).toBe(!disabled);
+    expect(maintenance.clients).not.toContain("windsurf");
   }
 });
 

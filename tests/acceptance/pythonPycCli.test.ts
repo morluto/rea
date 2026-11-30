@@ -566,16 +566,11 @@ cliTest(
     });
     expect(result.exitCode).toBe(1);
     expect(result.json).toMatchObject({
-      code: "invalid_request",
+      code: "unsupported_target",
       details: {
         operation: "inspect_python_pyc",
-        issues: [
-          {
-            path: ["path"],
-            reason: "invalid_format",
-            message: expect.stringContaining("shorter than a 16-byte CPython"),
-          },
-        ],
+        failure_kind: "malformed",
+        reason: expect.stringContaining("shorter than a 16-byte CPython"),
       },
     });
     expect(result.json).not.toHaveProperty("normalized_result");
@@ -707,13 +702,43 @@ cliTest(
       expect.soft(result.json, flag).toMatchObject({
         code: "resource_constraint",
         retryable: false,
-        details: { resource, reported_limits: { boundary, maximum } },
+        details: {
+          resource,
+          reported_limits: { boundary, maximum },
+          limit: { parameter: field, effective_value: maximum, cli_flag: flag },
+        },
         remediation: {
-          action: expect.stringContaining(
-            `Raise ${field} (${flag}) above ${maximum}`,
-          ),
+          action: expect.stringContaining(`Raise ${field} above ${maximum}`),
         },
       });
     }
+  },
+);
+
+cliTest(
+  "adds the CLI flag to a pyc budget refusal's structured limit",
+  async ({ cli }) => {
+    const directory = await createTestTempDirectory("rea-pyc-cli-limit-");
+    const path = join(directory, "sample.pyc");
+    await writeFile(path, pythonPycFixture("py311", { nested: true }));
+    const refused = await cli.run({
+      arguments: ["inspect-python-pyc", path, "--max-objects", "1", "--json"],
+    });
+    expect(refused.exitCode).toBe(1);
+    expect(refused.json).toMatchObject({
+      code: "resource_constraint",
+      details: {
+        limit: {
+          control_kind: "parameter",
+          parameter: "max_objects",
+          effective_value: 1,
+          cli_flag: "--max-objects",
+        },
+      },
+    });
+    // The service names contract fields; only the CLI spells flags.
+    expect(
+      JSON.stringify((refused.json as { remediation: unknown }).remediation),
+    ).not.toContain("--");
   },
 );
