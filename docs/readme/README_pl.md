@@ -71,6 +71,8 @@ Konfigurator rejestruje REA w Twoim agencie i instaluje pasujące instrukcje pra
 
 Po zainstalowaniu [Node.js i npm](../reference/supported-targets.md) uruchom polecenie w zaufanym katalogu poza analizowanym projektem.
 
+Konfiguracja klienta wymaga ścieżek do Node.js i REA, które pozostają dostępne po aktualizacjach. Jeśli używasz `nvm`, `fnm` lub innego menedżera wersji, przed wykonaniem tych poleceń postępuj zgodnie z [instrukcją instalacji](../getting-started/installation.md#package-runners-and-global-installation).
+
 ```bash
 npm install --global rea-agents
 rea setup

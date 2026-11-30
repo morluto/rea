@@ -71,6 +71,8 @@ REA เชื่อมเอเจนต์ของคุณกับเคร�
 
 เมื่อติดตั้ง [Node.js และ npm](../reference/supported-targets.md) แล้ว ให้รันคำสั่งนี้จากไดเรกทอรีที่เชื่อถือได้ภายนอกโครงการที่ต้องการวิเคราะห์
 
+การตั้งค่าไคลเอนต์ต้องใช้พาธของ Node.js และ REA ที่ยังคงเข้าถึงได้หลังการอัปเดต หากใช้ `nvm`, `fnm` หรือตัวจัดการเวอร์ชันอื่น ให้ทำตาม[คู่มือการติดตั้ง](../getting-started/installation.md#package-runners-and-global-installation)ก่อนเรียกใช้คำสั่งเหล่านี้
+
 ```bash
 npm install --global rea-agents
 rea setup

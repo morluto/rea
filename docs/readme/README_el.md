@@ -73,6 +73,8 @@
 
 Αφού εγκαταστήσεις [Node.js και npm](../reference/supported-targets.md), εκτέλεσε την εντολή από έναν έμπιστο κατάλογο έξω από το έργο που θα αναλύσεις.
 
+Η ρύθμιση του client απαιτεί διαδρομές για τα Node.js και REA που παραμένουν διαθέσιμες μετά τις ενημερώσεις. Αν χρησιμοποιείτε `nvm`, `fnm` ή άλλον διαχειριστή εκδόσεων, ακολουθήστε τον [οδηγό εγκατάστασης](../getting-started/installation.md#package-runners-and-global-installation) πριν εκτελέσετε αυτές τις εντολές.
+
 ```bash
 npm install --global rea-agents
 rea setup

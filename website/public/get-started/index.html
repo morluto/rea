@@ -298,9 +298,9 @@ npm -v</code></pre>
               </div>
               <p>
                 If <code>node -v</code> prints v22.23.4+, v24.22.1+ or
-                v26.12.1+, you're ready. If it prints an older version or "not
-                recognized" / "command not found", install
-                <span translate="no">Node.js</span> 24 LTS:
+                v26.12.1+, check that its path stays valid after updates. If it
+                prints an older version or "not recognized" / "command not
+                found", install <span translate="no">Node.js</span> 24 LTS:
               </p>
               <details class="evidence-details" id="node-windows-help">
                 <summary translate="no">Windows (PowerShell)</summary>
@@ -823,6 +823,16 @@ rea setup --client claude_desktop</code></pre>
           </section>
           <section class="article-section" id="agent">
             <h2>3. Connect REA</h2>
+            <p>
+              Client setup needs Node.js and REA paths that remain available
+              after updates. For <code>nvm</code>, <code>fnm</code>, or another
+              version manager, follow the
+              <a
+                href="https://github.com/morluto/rea/blob/main/docs/getting-started/installation.md#package-runners-and-global-installation"
+                >installation guide</a
+              >
+              before these commands.
+            </p>
             <p>Copy this into your coding agent:</p>
             <div class="agent-terminal">
               <div class="terminal-header">
@@ -843,8 +853,7 @@ rea setup --client claude_desktop</code></pre>
               <p class="terminal-prompt">
                 <span class="prompt-symbol" aria-hidden="true">›</span
                 ><span id="agent-install-prompt"
-                  >Install REA globally and connect it to this coding agent
-                  with
+                  >Install REA globally and connect it to this coding agent with
                   <span translate="no">npm install --global rea-agents</span>
                   and <span translate="no">rea setup</span>. Show me the setup
                   plan for approval, then verify the installation.</span

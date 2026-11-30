@@ -63,6 +63,8 @@ REA ایجنت شما را به ابزارهایی برای بررسی باین�
 
 پس از نصب [Node.js و npm](../reference/supported-targets.md)، دستور زیر را از پوشه‌ای قابل اعتماد خارج از پروژه‌ای که می‌خواهید تحلیل کنید اجرا کنید.
 
+راه‌اندازی کلاینت به مسیرهای Node.js و REA نیاز دارد که پس از به‌روزرسانی‌ها نیز در دسترس بمانند. اگر از `nvm`، `fnm` یا مدیر نسخهٔ دیگری استفاده می‌کنید، پیش از اجرای این فرمان‌ها [راهنمای نصب](../getting-started/installation.md#package-runners-and-global-installation) را دنبال کنید.
+
 ```bash
 npm install --global rea-agents
 rea setup

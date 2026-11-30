@@ -73,6 +73,8 @@ Programul de configurare înregistrează REA în agentul tău și instalează in
 
 După ce instalezi [Node.js și npm](../reference/supported-targets.md), rulează comanda dintr-un director de încredere aflat în afara proiectului de analizat.
 
+Configurarea clientului necesită căi către Node.js și REA care rămân disponibile după actualizări. Dacă folosești `nvm`, `fnm` sau alt manager de versiuni, urmează [ghidul de instalare](../getting-started/installation.md#package-runners-and-global-installation) înainte de a executa aceste comenzi.
+
 ```bash
 npm install --global rea-agents
 rea setup

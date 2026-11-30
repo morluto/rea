@@ -71,6 +71,8 @@ Setup enregistre REA auprès de votre agent et installe les instructions de work
 
 Une fois [Node.js et npm](../reference/supported-targets.md) installés, lancez cette commande depuis un répertoire de confiance en dehors du projet à analyser.
 
+La configuration du client nécessite des chemins vers Node.js et REA qui restent disponibles après les mises à jour. Si vous utilisez `nvm`, `fnm` ou un autre gestionnaire de versions, suivez le [guide d’installation](../getting-started/installation.md#package-runners-and-global-installation) avant d’exécuter ces commandes.
+
 ```bash
 npm install --global rea-agents
 rea setup

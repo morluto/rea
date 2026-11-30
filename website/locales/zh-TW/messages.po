@@ -67,15 +67,15 @@ msgstr "透過N0zoM1z0*10十月2026"
 #: website/public/blog/touhou-reconstruction/index.html:1105
 #: website/public/contributors/index.html:2273
 #: website/public/examples/dino-lab/index.html:500
-#: website/public/faq/index.html:601
-#: website/public/first-investigation/index.html:563
-#: website/public/get-started/index.html:1889
+#: website/public/faq/index.html:611
+#: website/public/first-investigation/index.html:573
+#: website/public/get-started/index.html:1898
 #: website/public/guides/browser/index.html:532
 #: website/public/guides/index.html:326
 #: website/public/guides/javascript/index.html:536
 #: website/public/guides/native/index.html:537
 #: website/public/guides/rl-environments/index.html:544
-#: website/public/index.html:1335 website/public/showcase/aegis/index.html:840
+#: website/public/index.html:1345 website/public/showcase/aegis/index.html:840
 #: website/public/showcase/ctf/index.html:802
 #: website/public/showcase/dx-ball/index.html:810
 #: website/public/showcase/index.html:362
@@ -2007,15 +2007,15 @@ msgctxt "page:faq/index.html"
 msgid "How do I install REA?"
 msgstr "如何安裝 REA？"
 
-#: website/public/faq/index.html:248
+#: website/public/faq/index.html:258
 msgctxt "page:faq/index.html"
 msgid "Terminal · agent setup"
 msgstr "終端 · 配置程式設計助手"
 
-#: website/public/faq/index.html:249 website/public/faq/index.html:291
-#: website/public/faq/index.html:310 website/public/faq/index.html:395
-#: website/public/faq/index.html:442 website/public/faq/index.html:482
-#: website/public/faq/index.html:502
+#: website/public/faq/index.html:259 website/public/faq/index.html:301
+#: website/public/faq/index.html:320 website/public/faq/index.html:405
+#: website/public/faq/index.html:452 website/public/faq/index.html:492
+#: website/public/faq/index.html:512
 msgctxt "page:faq/index.html"
 msgid "Copy"
 msgstr "複製"
@@ -2023,7 +2023,7 @@ msgstr "複製"
 # Reviewed for readable setup and analysis terminology.
 #. {ph0}: <a href="../get-started/">
 #. {ph1}: </a>
-#: website/public/faq/index.html:261
+#: website/public/faq/index.html:271
 #, python-brace-format
 msgctxt "page:faq/index.html"
 msgid ""
@@ -2035,12 +2035,12 @@ msgstr ""
 "setup 會註冊 REA 的 MCP "
 "連線，並安裝配套的調查技能。完成後重啟助手，再提供目標路徑和問題。{ph0}檢視安裝指南{ph1}，瞭解前置條件和第一次分析的步驟。"
 
-#: website/public/faq/index.html:270
+#: website/public/faq/index.html:280
 msgctxt "page:faq/index.html"
 msgid "Which coding agents can use REA?"
 msgstr "哪些程式設計助手能使用 REA？"
 
-#: website/public/faq/index.html:271
+#: website/public/faq/index.html:281
 msgctxt "page:faq/index.html"
 msgid ""
 "Any agent that supports local MCP servers. Setup includes Claude Code, "
@@ -2054,37 +2054,37 @@ msgstr ""
 
 #. {ph0}: <a href="../get-started/#agent">
 #. {ph1}: </a>
-#: website/public/faq/index.html:278
+#: website/public/faq/index.html:288
 #, python-brace-format
 msgctxt "page:faq/index.html"
 msgid "{ph0}Connect your coding agent{ph1}."
 msgstr "{ph0}連線程式設計助手{ph1}。"
 
-#: website/public/faq/index.html:283
+#: website/public/faq/index.html:293
 msgctxt "page:faq/index.html"
 msgid "How do I update REA?"
 msgstr "如何更新 REA？"
 
-#: website/public/faq/index.html:284
+#: website/public/faq/index.html:294
 msgctxt "page:faq/index.html"
 msgid ""
 "REA releases frequently, including bug fixes. If you installed the CLI with "
 "npm:"
 msgstr "REA 更新很頻繁，也會持續修復 bug。如果你透過 npm 安裝了 CLI："
 
-#: website/public/faq/index.html:290
+#: website/public/faq/index.html:300
 msgctxt "page:faq/index.html"
 msgid "Terminal · installed CLI"
 msgstr "終端 · 已安裝的 CLI"
 
-#: website/public/faq/index.html:309
+#: website/public/faq/index.html:319
 msgctxt "page:faq/index.html"
 msgid "Terminal · refresh agent setup"
 msgstr "終端 · 重新整理助手配置"
 
 # Reviewed for readable setup and analysis terminology.
 #. {ph0}: <code>npx -y rea-agents@latest</code>
-#: website/public/faq/index.html:322
+#: website/public/faq/index.html:332
 #, python-brace-format
 msgctxt "page:faq/index.html"
 msgid ""
@@ -2095,14 +2095,14 @@ msgstr ""
 "檢查變更後，重啟程式設計助手。REA 的連線配置指定了包版本，重新執行 setup 才會讓助手使用新版本。臨時執行 CLI 命令時，在 {ph0} "
 "後面接具體命令即可。"
 
-#: website/public/faq/index.html:330
+#: website/public/faq/index.html:340
 msgctxt "page:faq/index.html"
 msgid "Is installing the skill from skills.sh enough?"
 msgstr "只從 skills.sh 安裝技能就夠了嗎？"
 
 #. {ph0}: <a href="#install">
 #. {ph1}: </a>
-#: website/public/faq/index.html:333
+#: website/public/faq/index.html:343
 #, python-brace-format
 msgctxt "page:faq/index.html"
 msgid ""
@@ -2112,24 +2112,24 @@ msgid ""
 msgstr ""
 "技能告訴助手如何開展調查。還需要執行 {ph0}REA setup{ph1}，連線 MCP 伺服器並安裝配套技能。隨後重啟助手，它才能呼叫工具。"
 
-#: website/public/faq/index.html:344
+#: website/public/faq/index.html:354
 msgctxt "page:faq/index.html"
 msgid "Analysis"
 msgstr "分析"
 
-#: website/public/faq/index.html:347
+#: website/public/faq/index.html:357
 msgctxt "page:faq/index.html"
 msgid "What can I analyze with REA?"
 msgstr "REA 可以分析什麼？"
 
-#: website/public/faq/index.html:348
+#: website/public/faq/index.html:358
 msgctxt "page:faq/index.html"
 msgid "Start with the kind of software you have:"
 msgstr "根據手裡的軟體型別選擇："
 
 #. {ph0}: <a href="../guides/native/" >
 #. {ph1}: </a >
-#: website/public/faq/index.html:350
+#: website/public/faq/index.html:360
 #, python-brace-format
 msgctxt "page:faq/index.html"
 msgid ""
@@ -2139,7 +2139,7 @@ msgstr "{ph0}原生可執行檔案和庫{ph1}：函式、彙編、虛擬碼和�
 
 #. {ph0}: <a href="../guides/javascript/" >
 #. {ph1}: </a >
-#: website/public/faq/index.html:355
+#: website/public/faq/index.html:365
 #, python-brace-format
 msgctxt "page:faq/index.html"
 msgid ""
@@ -2149,7 +2149,7 @@ msgstr "{ph0}JavaScript 和 Electron 應用{ph1}：模組、匯入、IPC 和原�
 
 #. {ph0}: <a href="../guides/browser/">
 #. {ph1}: </a>
-#: website/public/faq/index.html:360
+#: website/public/faq/index.html:370
 #, python-brace-format
 msgctxt "page:faq/index.html"
 msgid "{ph0}Browser pages{ph1}: scripts, requests and runtime observations."
@@ -2157,7 +2157,7 @@ msgstr "{ph0}瀏覽器頁面{ph1}：指令碼、請求和執行時觀察。"
 
 #. {ph0}: <a href="../showcase/">
 #. {ph1}: </a>
-#: website/public/faq/index.html:365
+#: website/public/faq/index.html:375
 #, python-brace-format
 msgctxt "page:faq/index.html"
 msgid ""
@@ -2166,12 +2166,12 @@ msgid ""
 "investigations."
 msgstr "REA 也提供託管程式集、Android APK、韌體和打包資源的分析流程。{ph0}檢視案例{ph1}，瞭解完整的調查過程。"
 
-#: website/public/faq/index.html:373
+#: website/public/faq/index.html:383
 msgctxt "page:faq/index.html"
 msgid "Do I need Hopper, Ghidra or IDA?"
 msgstr "需要 Hopper、Ghidra 或 IDA 嗎？"
 
-#: website/public/faq/index.html:374
+#: website/public/faq/index.html:384
 msgctxt "page:faq/index.html"
 msgid ""
 "Deep native analysis uses one of them. Static JavaScript and .NET inspection"
@@ -2180,7 +2180,7 @@ msgstr "深度原生分析需要其中一個工具。靜態 JavaScript 和 .NET 
 
 #. {ph0}: <a href="../get-started/#native">
 #. {ph1}: </a>
-#: website/public/faq/index.html:379
+#: website/public/faq/index.html:389
 #, python-brace-format
 msgctxt "page:faq/index.html"
 msgid ""
@@ -2191,26 +2191,26 @@ msgstr ""
 "連線已有的 Ghidra 或 IDA 安裝，或讓 setup 檢測 Hopper "
 "並提出安裝計劃。可用的分析後端取決於你的系統和分析目標。{ph0}配置原生分析{ph1}。"
 
-#: website/public/faq/index.html:387
+#: website/public/faq/index.html:397
 msgctxt "page:faq/index.html"
 msgid "Can I use REA without a coding agent?"
 msgstr "不用程式設計助手，也能用 REA 嗎？"
 
-#: website/public/faq/index.html:388
+#: website/public/faq/index.html:398
 msgctxt "page:faq/index.html"
 msgid ""
 "Yes. The CLI uses the same analysis workflows. For a local JavaScript or "
 "Electron app:"
 msgstr "可以。CLI 使用同一套分析流程。對於本地 JavaScript 或 Electron 應用："
 
-#: website/public/faq/index.html:394
+#: website/public/faq/index.html:404
 msgctxt "page:faq/index.html"
 msgid "Terminal · static application analysis"
 msgstr "終端 · 靜態應用分析"
 
 #. {ph0}: <a href="../get-started/#terminal">
 #. {ph1}: </a>
-#: website/public/faq/index.html:407
+#: website/public/faq/index.html:417
 #, python-brace-format
 msgctxt "page:faq/index.html"
 msgid ""
@@ -2219,13 +2219,13 @@ msgid ""
 msgstr "把路徑換成解包後的應用目錄或 ASAR 檔案。{ph0}檢視 CLI 的安裝方式{ph1}。"
 
 # Reviewed for readable setup and analysis terminology.
-#: website/public/faq/index.html:414
+#: website/public/faq/index.html:424
 msgctxt "page:faq/index.html"
 msgid "What code does REA return?"
 msgstr "REA 會返回什麼程式碼？"
 
 # Reviewed for readable setup and analysis terminology.
-#: website/public/faq/index.html:415
+#: website/public/faq/index.html:425
 msgctxt "page:faq/index.html"
 msgid ""
 "Native analysis returns assembly and pseudocode, with calls, references and "
@@ -2237,7 +2237,7 @@ msgstr "原生程式分析返回彙編、虛擬碼、函式呼叫、引用和相
 #. {ph1}: </a >
 #. {ph2}: <a href="../showcase/ctf/">
 #. {ph3}: </a>
-#: website/public/faq/index.html:420
+#: website/public/faq/index.html:430
 #, python-brace-format
 msgctxt "page:faq/index.html"
 msgid ""
@@ -2247,12 +2247,12 @@ msgid ""
 msgstr ""
 "助手根據這些結果解釋行為，或編寫實現並測試。{ph0}DX-Ball 計算規則{ph1}和{ph2}CTF flag 檢查器{ph3}展示了這個過程。"
 
-#: website/public/faq/index.html:431
+#: website/public/faq/index.html:441
 msgctxt "page:faq/index.html"
 msgid "What should I ask my agent?"
 msgstr "應該向助手提什麼問題？"
 
-#: website/public/faq/index.html:432
+#: website/public/faq/index.html:442
 msgctxt "page:faq/index.html"
 msgid ""
 "Give it a local target and one behavior to investigate. For a JavaScript or "
@@ -2267,7 +2267,7 @@ msgstr "提供一個本地目標，以及一個想調查的行為。比如 JavaS
 #. {ph5}: <i>
 #. {ph6}: </i>
 #. {ph7}: </span >
-#: website/public/faq/index.html:438
+#: website/public/faq/index.html:448
 #, python-brace-format
 msgctxt "page:faq/index.html"
 msgid "{ph0}{ph1}{ph2}{ph3}{ph4}{ph5}{ph6}{ph7}Your coding agent"
@@ -2275,7 +2275,7 @@ msgstr "{ph0}{ph1}{ph2}{ph3}{ph4}{ph5}{ph6}{ph7}你的程式設計助手"
 
 #. {ph0}: <a href="../guides/">
 #. {ph1}: </a>
-#: website/public/faq/index.html:461
+#: website/public/faq/index.html:471
 #, python-brace-format
 msgctxt "page:faq/index.html"
 msgid ""
@@ -2283,18 +2283,18 @@ msgid ""
 "native, Electron and browser examples."
 msgstr "把路徑換成自己的目標。{ph0}指南{ph1}提供了原生、Electron 和瀏覽器示例的 prompt。"
 
-#: website/public/faq/index.html:471
+#: website/public/faq/index.html:481
 msgctxt "page:faq/index.html"
 msgid "Troubleshooting"
 msgstr "故障排除"
 
-#: website/public/faq/index.html:474
+#: website/public/faq/index.html:484
 msgctxt "page:faq/index.html"
 msgid "Why can't my agent see the REA tools?"
 msgstr "為什麼助手看不到 REA 工具？"
 
 #. {ph0}: <code>doctor</code>
-#: website/public/faq/index.html:475
+#: website/public/faq/index.html:485
 #, python-brace-format
 msgctxt "page:faq/index.html"
 msgid ""
@@ -2302,7 +2302,7 @@ msgid ""
 " {ph0}; for Codex:"
 msgstr "安裝後重啟或重新連線助手。用 {ph0} 檢查 REA 註冊情況。以 Codex 為例："
 
-#: website/public/faq/index.html:481
+#: website/public/faq/index.html:491
 msgctxt "page:faq/index.html"
 msgid "Terminal · check one client"
 msgstr "終端 · 檢查一個客戶端"
@@ -2310,7 +2310,7 @@ msgstr "終端 · 檢查一個客戶端"
 #. {ph0}: <code>codex</code>
 #. {ph1}: <code>claude_code</code>
 #. {ph2}: <code>cursor</code>
-#: website/public/faq/index.html:493
+#: website/public/faq/index.html:503
 #, python-brace-format
 msgctxt "page:faq/index.html"
 msgid ""
@@ -2318,14 +2318,14 @@ msgid ""
 "shows a missing or stale registration, run setup for that client:"
 msgstr "把 {ph0} 換成客戶端 ID，例如 {ph1} 或 {ph2}。如果報告顯示註冊缺失或過期，為這個客戶端執行 setup："
 
-#: website/public/faq/index.html:501
+#: website/public/faq/index.html:511
 msgctxt "page:faq/index.html"
 msgid "Terminal · repair one client's setup"
 msgstr "終端 · 修復一個客戶端的配置"
 
 #. {ph0}: <a href="../get-started/#help">
 #. {ph1}: </a>
-#: website/public/faq/index.html:513
+#: website/public/faq/index.html:523
 #, python-brace-format
 msgctxt "page:faq/index.html"
 msgid ""
@@ -2334,14 +2334,14 @@ msgid ""
 "diagnostics{ph1}."
 msgstr "確認計劃後重啟客戶端。如果註冊正常但工具仍未出現，檢查客戶端的 MCP 連線錯誤。{ph0}檢視更多配置診斷{ph1}。"
 
-#: website/public/faq/index.html:521
+#: website/public/faq/index.html:531
 msgctxt "page:faq/index.html"
 msgid "Do I need to start Hopper first?"
 msgstr "需要先啟動 Hopper 嗎？"
 
 #. {ph0}: <a href="../get-started/#native">
 #. {ph1}: </a >
-#: website/public/faq/index.html:522
+#: website/public/faq/index.html:532
 #, python-brace-format
 msgctxt "page:faq/index.html"
 msgid ""
@@ -2352,14 +2352,14 @@ msgstr ""
 "REA 會在操作需要時啟動 Hopper。在 macOS "
 "上，首次使用時先完成演示模式或許可證啟用的選擇，再進行無人值守分析。{ph0}檢視原生分析配置{ph1}。"
 
-#: website/public/faq/index.html:531
+#: website/public/faq/index.html:541
 msgctxt "page:faq/index.html"
 msgid "What should I do if I hit a bug?"
 msgstr "遇到 bug 怎麼辦？"
 
 #. {ph0}: <a href="#update">
 #. {ph1}: </a>
-#: website/public/faq/index.html:532
+#: website/public/faq/index.html:542
 #, python-brace-format
 msgctxt "page:faq/index.html"
 msgid ""
@@ -2369,7 +2369,7 @@ msgstr "先{ph0}更新 REA{ph1}，重啟助手，再試一次相同任務。新�
 
 #. {ph0}: <a href="https://github.com/morluto/rea/issues/new/choose" >
 #. {ph1}: </a >
-#: website/public/faq/index.html:536
+#: website/public/faq/index.html:546
 #, python-brace-format
 msgctxt "page:faq/index.html"
 msgid ""
@@ -2379,24 +2379,24 @@ msgid ""
 msgstr ""
 "如果問題仍然存在，{ph0}提交 issue{ph1}，附上 REA 版本、作業系統、目標型別、復現步驟和錯誤輸出。涉及原生分析時，也寫明分析後端。"
 
-#: website/public/faq/index.html:550
+#: website/public/faq/index.html:560
 msgctxt "page:faq/index.html"
 msgid "Data and sharing"
 msgstr "資料與分享"
 
-#: website/public/faq/index.html:553
+#: website/public/faq/index.html:563
 msgctxt "page:faq/index.html"
 msgid "Does REA upload my app?"
 msgstr "REA 會上傳我的應用嗎？"
 
-#: website/public/faq/index.html:554
+#: website/public/faq/index.html:564
 msgctxt "page:faq/index.html"
 msgid ""
 "REA analyzes targets on your machine. Your agent receives the results, and "
 "its model provider's data policy applies to those results."
 msgstr "REA 在你的機器上分析目標。助手會收到分析結果，這些結果受其模型服務商的資料政策約束。"
 
-#: website/public/faq/index.html:561
+#: website/public/faq/index.html:571
 msgctxt "page:faq/index.html"
 msgid "How can I share an example or contribute?"
 msgstr "如何分享案例或參與貢獻？"
@@ -2405,7 +2405,7 @@ msgstr "如何分享案例或參與貢獻？"
 #. {ph1}: </a >
 #. {ph2}: <a href="https://github.com/morluto/rea/pulls">
 #. {ph3}: </a >
-#: website/public/faq/index.html:562
+#: website/public/faq/index.html:572
 #, python-brace-format
 msgctxt "page:faq/index.html"
 msgid ""
@@ -2419,7 +2419,7 @@ msgstr ""
 
 #. {ph0}: <a href="https://discord.gg/GkcryMnJDM">
 #. {ph1}: </a>
-#: website/public/faq/index.html:574
+#: website/public/faq/index.html:584
 #, python-brace-format
 msgctxt "page:faq/index.html"
 msgid ""
@@ -2449,42 +2449,42 @@ msgctxt "page:faq/index.html"
 msgid "Frequently asked questions about REA"
 msgstr "REA 常見問題"
 
-#: website/public/faq/index.html:249
+#: website/public/faq/index.html:259
 msgctxt "page:faq/index.html"
 msgid "Copy REA setup command"
 msgstr "複製REA設定命令"
 
-#: website/public/faq/index.html:291
+#: website/public/faq/index.html:301
 msgctxt "page:faq/index.html"
 msgid "Copy REA update command"
 msgstr "複製REA更新命令"
 
-#: website/public/faq/index.html:310
+#: website/public/faq/index.html:320
 msgctxt "page:faq/index.html"
 msgid "Copy agent setup refresh command"
 msgstr "複製程式設計助手設定重新整理命令"
 
-#: website/public/faq/index.html:395
+#: website/public/faq/index.html:405
 msgctxt "page:faq/index.html"
 msgid "Copy REA CLI analysis command"
 msgstr "複製REA CLI分析命令"
 
-#: website/public/faq/index.html:442
+#: website/public/faq/index.html:452
 msgctxt "page:faq/index.html"
 msgid "Copy example analysis prompt"
 msgstr "複製示例分析提示"
 
-#: website/public/faq/index.html:482
+#: website/public/faq/index.html:492
 msgctxt "page:faq/index.html"
 msgid "Copy client diagnosis command"
 msgstr "複製客戶端診斷命令"
 
-#: website/public/faq/index.html:502
+#: website/public/faq/index.html:512
 msgctxt "page:faq/index.html"
 msgid "Copy scoped setup command"
 msgstr "複製作用域設定命令"
 
-#: website/public/faq/index.html:601
+#: website/public/faq/index.html:611
 msgctxt "page:faq/index.html"
 msgid "Back to top"
 msgstr "回到頂部"
@@ -2574,44 +2574,44 @@ msgstr "1. 把助手連線到 REA"
 #. {ph5}: <i>
 #. {ph6}: </i>
 #. {ph7}: </span >
-#: website/public/first-investigation/index.html:252
-#: website/public/first-investigation/index.html:306
-#: website/public/first-investigation/index.html:428
+#: website/public/first-investigation/index.html:262
+#: website/public/first-investigation/index.html:316
+#: website/public/first-investigation/index.html:438
 #, python-brace-format
 msgctxt "page:first-investigation/index.html"
 msgid "{ph0}{ph1}{ph2}{ph3}{ph4}{ph5}{ph6}{ph7}Your coding agent"
 msgstr "{ph0}{ph1}{ph2}{ph3}{ph4}{ph5}{ph6}{ph7}你的程式設計助手"
 
-#: website/public/first-investigation/index.html:257
-#: website/public/first-investigation/index.html:280
-#: website/public/first-investigation/index.html:311
-#: website/public/first-investigation/index.html:433
-#: website/public/first-investigation/index.html:474
-#: website/public/first-investigation/index.html:491
+#: website/public/first-investigation/index.html:267
+#: website/public/first-investigation/index.html:290
+#: website/public/first-investigation/index.html:321
+#: website/public/first-investigation/index.html:443
+#: website/public/first-investigation/index.html:484
+#: website/public/first-investigation/index.html:501
 msgctxt "page:first-investigation/index.html"
 msgid "Copy"
 msgstr "複製"
 
-#: website/public/first-investigation/index.html:276
+#: website/public/first-investigation/index.html:286
 msgctxt "page:first-investigation/index.html"
 msgid "Or run this command in your terminal:"
 msgstr "或者在終端中執行此命令:"
 
-#: website/public/first-investigation/index.html:292
+#: website/public/first-investigation/index.html:302
 msgctxt "page:first-investigation/index.html"
 msgid ""
 "Review the plan, approve the setup, then restart your agent. Already "
 "connected? Continue below."
 msgstr "檢視計劃，確認配置後重啟助手。如果已經連線，直接繼續。"
 
-#: website/public/first-investigation/index.html:298
+#: website/public/first-investigation/index.html:308
 msgctxt "page:first-investigation/index.html"
 msgid "2. Ask where the CSV is written"
 msgstr "2. 問清 CSV 寫到哪裡"
 
 #. {ph0}: <strong>
 #. {ph1}: </strong>
-#: website/public/first-investigation/index.html:299
+#: website/public/first-investigation/index.html:309
 #, python-brace-format
 msgctxt "page:first-investigation/index.html"
 msgid ""
@@ -2622,7 +2622,7 @@ msgstr ""
 "示例是一個包含六個檔案的 Electron 應用，帶有{ph0}Export notes（匯出筆記）{ph1}按鈕。助手無需安裝或啟動 Electron"
 " 就能檢查程式碼。"
 
-#: website/public/first-investigation/index.html:334
+#: website/public/first-investigation/index.html:344
 msgctxt "page:first-investigation/index.html"
 msgid ""
 "Your agent downloads the files and gives the unpacked folder to REA for "
@@ -2632,14 +2632,14 @@ msgstr "助手會下載並解壓檔案，再把目錄交給 REA 檢查。"
 #. {ph0}: <a class="button" href="../examples/notes-example.zip"
 #. download="notes-example.zip" >
 #. {ph1}: </a >
-#: website/public/first-investigation/index.html:338
+#: website/public/first-investigation/index.html:348
 #, python-brace-format
 msgctxt "page:first-investigation/index.html"
 msgid "{ph0}Download example ZIP{ph1}"
 msgstr "{ph0}下載示例ZIP{ph1}"
 
 #. {ph0}: <code>notes-example</code>
-#: website/public/first-investigation/index.html:346
+#: website/public/first-investigation/index.html:356
 #, python-brace-format
 msgctxt "page:first-investigation/index.html"
 msgid ""
@@ -2647,12 +2647,12 @@ msgid ""
 " path to the {ph0} folder and the same export question."
 msgstr "如果助手不能下載檔案，你也可以手動解壓。把 {ph0} 資料夾的路徑交給它，再問同一個匯出問題。"
 
-#: website/public/first-investigation/index.html:353
+#: website/public/first-investigation/index.html:363
 msgctxt "page:first-investigation/index.html"
 msgid "3. Follow the answer back to the code"
 msgstr "3. 從回答追蹤到程式碼"
 
-#: website/public/first-investigation/index.html:354
+#: website/public/first-investigation/index.html:364
 msgctxt "page:first-investigation/index.html"
 msgid "Look for a short explanation with file and line references:"
 msgstr "尋找帶檔案和行號的簡短解釋："
@@ -2661,7 +2661,7 @@ msgstr "尋找帶檔案和行號的簡短解釋："
 #. {ph1}: <code>notes.csv</code>
 #. {ph2}: <code>id</code>
 #. {ph3}: <code>title</code>
-#: website/public/first-investigation/index.html:356
+#: website/public/first-investigation/index.html:366
 #, python-brace-format
 msgctxt "page:first-investigation/index.html"
 msgid ""
@@ -2670,19 +2670,19 @@ msgid ""
 "{ph3}."
 msgstr "按鈕傳送 {ph0} 訊息。主程序把筆記轉換為 CSV，並將 {ph1} 寫到使用者的下載資料夾。列名為 {ph2} 和 {ph3}。"
 
-#: website/public/first-investigation/index.html:364
+#: website/public/first-investigation/index.html:374
 msgctxt "page:first-investigation/index.html"
 msgid "From the button to the file writer"
 msgstr "從按鈕到檔案寫入"
 
-#: website/public/first-investigation/index.html:393
+#: website/public/first-investigation/index.html:403
 msgctxt "page:first-investigation/index.html"
 msgid ""
 "REA’s static analysis pairs the message with its handler. The destination is"
 " read from code."
 msgstr "REA 的靜態分析把訊息和處理函式關聯起來。匯出位置是從程式碼中讀到的。"
 
-#: website/public/first-investigation/index.html:409
+#: website/public/first-investigation/index.html:419
 msgctxt "page:first-investigation/index.html"
 msgid ""
 "The file path, formatter and write call are together in this handler. Ask "
@@ -2691,54 +2691,54 @@ msgstr "檔案路徑、格式化函式和寫入呼叫都在這個處理函式中
 
 #. {ph0}: <a href="../guides/javascript/#follow" >
 #. {ph1}: </a >
-#: website/public/first-investigation/index.html:414
+#: website/public/first-investigation/index.html:424
 #, python-brace-format
 msgctxt "page:first-investigation/index.html"
 msgid "{ph0}See the full code trace and recorded REA result{ph1}."
 msgstr "{ph0}檢視完整的程式碼追蹤和記錄的 REA 結果{ph1}。"
 
-#: website/public/first-investigation/index.html:421
+#: website/public/first-investigation/index.html:431
 msgctxt "page:first-investigation/index.html"
 msgid "4. Check a prediction"
 msgstr "4. 檢查預測"
 
-#: website/public/first-investigation/index.html:422
+#: website/public/first-investigation/index.html:432
 msgctxt "page:first-investigation/index.html"
 msgid ""
 "A comma separates CSV columns. What happens when a note title itself "
 "contains a comma or quotation marks?"
 msgstr "CSV 用逗號分隔各列。如果筆記標題本身包含逗號或引號，會發生什麼？"
 
-#: website/public/first-investigation/index.html:466
+#: website/public/first-investigation/index.html:476
 msgctxt "page:first-investigation/index.html"
 msgid "Run the check yourself"
 msgstr "自己檢查一下"
 
 #. {ph0}: <code>notes-example</code>
-#: website/public/first-investigation/index.html:467
+#: website/public/first-investigation/index.html:477
 #, python-brace-format
 msgctxt "page:first-investigation/index.html"
 msgid "Open a terminal in the unpacked {ph0} folder:"
 msgstr "在解壓後的 {ph0} 資料夾裡開啟終端："
 
-#: website/public/first-investigation/index.html:508
+#: website/public/first-investigation/index.html:518
 msgctxt "page:first-investigation/index.html"
 msgid "5. Ask another question"
 msgstr "5. 再問一個問題"
 
-#: website/public/first-investigation/index.html:509
+#: website/public/first-investigation/index.html:519
 msgctxt "page:first-investigation/index.html"
 msgid "Try a follow-up in the same conversation:"
 msgstr "在同一段對話中繼續提問："
 
-#: website/public/first-investigation/index.html:511
+#: website/public/first-investigation/index.html:521
 msgctxt "page:first-investigation/index.html"
 msgid ""
 "What happens if the file can’t be written? Follow the error back to the "
 "page."
 msgstr "如果檔案無法寫入，會發生什麼？沿著錯誤處理追蹤回頁面。"
 
-#: website/public/first-investigation/index.html:516
+#: website/public/first-investigation/index.html:526
 msgctxt "page:first-investigation/index.html"
 msgid ""
 "Or give your agent an app of your own and ask about one button, file or "
@@ -2749,7 +2749,7 @@ msgstr "也可以提供自己的應用，詢問其中一個按鈕、檔案或行
 #. {ph1}: </a >
 #. {ph2}: <span >
 #. {ph3}: </span >
-#: website/public/first-investigation/index.html:521
+#: website/public/first-investigation/index.html:531
 #, python-brace-format
 msgctxt "page:first-investigation/index.html"
 msgid ""
@@ -2761,7 +2761,7 @@ msgstr "{ph0}Notion 如何複製文字和 HTML{ph1}{ph2}追蹤打包 Electron �
 #. {ph1}: </a >
 #. {ph2}: <span >
 #. {ph3}: </span >
-#: website/public/first-investigation/index.html:527
+#: website/public/first-investigation/index.html:537
 #, python-brace-format
 msgctxt "page:first-investigation/index.html"
 msgid ""
@@ -2773,7 +2773,7 @@ msgstr "{ph0}DX-Ball 如何計算聲音左右位置{ph1}{ph2}檢視原始指令�
 #. {ph1}: </a >
 #. {ph2}: <span >
 #. {ph3}: </span >
-#: website/public/first-investigation/index.html:535
+#: website/public/first-investigation/index.html:545
 #, python-brace-format
 msgctxt "page:first-investigation/index.html"
 msgid ""
@@ -2803,33 +2803,33 @@ msgctxt "page:first-investigation/index.html"
 msgid "Your first REA investigation"
 msgstr "你的第一次REA調查"
 
-#: website/public/first-investigation/index.html:257
+#: website/public/first-investigation/index.html:267
 msgctxt "page:first-investigation/index.html"
 msgid "Copy REA installation prompt"
 msgstr "複製REA安裝提示"
 
-#: website/public/first-investigation/index.html:280
+#: website/public/first-investigation/index.html:290
 msgctxt "page:first-investigation/index.html"
 msgid "Copy setup command"
 msgstr "複製安裝命令"
 
-#: website/public/first-investigation/index.html:311
+#: website/public/first-investigation/index.html:321
 msgctxt "page:first-investigation/index.html"
 msgid "Copy Notes investigation prompt"
 msgstr "複製筆記調查提示"
 
-#: website/public/first-investigation/index.html:433
+#: website/public/first-investigation/index.html:443
 msgctxt "page:first-investigation/index.html"
 msgid "Copy CSV check prompt"
 msgstr "複製CSV檢查提示"
 
-#: website/public/first-investigation/index.html:474
-#: website/public/first-investigation/index.html:491
+#: website/public/first-investigation/index.html:484
+#: website/public/first-investigation/index.html:501
 msgctxt "page:first-investigation/index.html"
 msgid "Copy formatter check command"
 msgstr "複製格式化程式檢查命令"
 
-#: website/public/first-investigation/index.html:563
+#: website/public/first-investigation/index.html:573
 msgctxt "page:first-investigation/index.html"
 msgid "Back to top"
 msgstr "回到頂部"
@@ -2879,26 +2879,26 @@ msgstr "終端機"
 #: website/public/get-started/index.html:608
 #: website/public/get-started/index.html:638
 #: website/public/get-started/index.html:804
-#: website/public/get-started/index.html:834
-#: website/public/get-started/index.html:860
-#: website/public/get-started/index.html:876
-#: website/public/get-started/index.html:923
-#: website/public/get-started/index.html:956
-#: website/public/get-started/index.html:1111
-#: website/public/get-started/index.html:1173
-#: website/public/get-started/index.html:1196
-#: website/public/get-started/index.html:1220
-#: website/public/get-started/index.html:1268
-#: website/public/get-started/index.html:1343
-#: website/public/get-started/index.html:1369
-#: website/public/get-started/index.html:1386
-#: website/public/get-started/index.html:1629
-#: website/public/get-started/index.html:1688
-#: website/public/get-started/index.html:1707
-#: website/public/get-started/index.html:1729
-#: website/public/get-started/index.html:1772
-#: website/public/get-started/index.html:1802
-#: website/public/get-started/index.html:1824
+#: website/public/get-started/index.html:844
+#: website/public/get-started/index.html:869
+#: website/public/get-started/index.html:885
+#: website/public/get-started/index.html:932
+#: website/public/get-started/index.html:965
+#: website/public/get-started/index.html:1120
+#: website/public/get-started/index.html:1182
+#: website/public/get-started/index.html:1205
+#: website/public/get-started/index.html:1229
+#: website/public/get-started/index.html:1277
+#: website/public/get-started/index.html:1352
+#: website/public/get-started/index.html:1378
+#: website/public/get-started/index.html:1395
+#: website/public/get-started/index.html:1638
+#: website/public/get-started/index.html:1697
+#: website/public/get-started/index.html:1716
+#: website/public/get-started/index.html:1738
+#: website/public/get-started/index.html:1781
+#: website/public/get-started/index.html:1811
+#: website/public/get-started/index.html:1833
 msgctxt "page:get-started/index.html"
 msgid "Copy"
 msgstr "複製"
@@ -2959,13 +2959,13 @@ msgstr "{ph0}尋求幫助{ph1}"
 #. {ph5}: <i>
 #. {ph6}: </i>
 #. {ph7}: </span >
-#: website/public/get-started/index.html:829
+#: website/public/get-started/index.html:839
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid "{ph0}{ph1}{ph2}{ph3}{ph4}{ph5}{ph6}{ph7}Your coding agent"
 msgstr "{ph0}{ph1}{ph2}{ph3}{ph4}{ph5}{ph6}{ph7}你的程式設計助手"
 
-#: website/public/get-started/index.html:856
+#: website/public/get-started/index.html:865
 msgctxt "page:get-started/index.html"
 msgid "Or run setup yourself"
 msgstr "也可以自己執行 setup"
@@ -3029,7 +3029,7 @@ msgstr ""
 "用 {ph0} {ph1} 貼上命令（macOS：{ph2} {ph3}；Linux 終端：{ph4} {ph5} {ph6}），再按 Enter。"
 
 # Adapted from Kaoru0822's Traditional Chinese draft in PR #1737.
-#: website/public/get-started/index.html:892
+#: website/public/get-started/index.html:901
 msgctxt "page:get-started/index.html"
 msgid ""
 "Choose your client and review the setup plan. REA adds its MCP connection "
@@ -3037,7 +3037,7 @@ msgid ""
 "configuration. It asks before applying the changes."
 msgstr "選擇你的用戶端並檢查設定計畫。REA 會加入它的 MCP 連線和對應的調查 skill，並備份現有的設定。套用變更前，它會先詢問你。"
 
-#: website/public/get-started/index.html:906
+#: website/public/get-started/index.html:915
 msgctxt "page:get-started/index.html"
 msgid "How do I restart my client?"
 msgstr "如何重啟客戶端？"
@@ -3046,7 +3046,7 @@ msgstr "如何重啟客戶端？"
 #. {ph1}: </strong>
 #. {ph2}: <kbd>⌘</kbd>
 #. {ph3}: <kbd>Q</kbd>
-#: website/public/get-started/index.html:907
+#: website/public/get-started/index.html:916
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -3060,7 +3060,7 @@ msgstr ""
 
 #. {ph0}: <strong>
 #. {ph1}: </strong>
-#: website/public/get-started/index.html:914
+#: website/public/get-started/index.html:923
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -3068,7 +3068,7 @@ msgid ""
 " and start it again."
 msgstr "{ph0}終端助手{ph1}（Claude Code、Codex、Gemini CLI）：退出當前會話，再啟動一次。"
 
-#: website/public/get-started/index.html:1018
+#: website/public/get-started/index.html:1027
 msgctxt "page:get-started/index.html"
 msgid "How do I get a folder's full path?"
 msgstr "怎麼取得資料夾的完整路徑？"
@@ -3077,7 +3077,7 @@ msgstr "怎麼取得資料夾的完整路徑？"
 #. {ph1}: </strong>
 #. {ph2}: <em>
 #. {ph3}: </em>
-#: website/public/get-started/index.html:1020
+#: website/public/get-started/index.html:1029
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -3091,7 +3091,7 @@ msgstr ""
 #. {ph1}: </strong>
 #. {ph2}: <em>
 #. {ph3}: </em>
-#: website/public/get-started/index.html:1025
+#: website/public/get-started/index.html:1034
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -3101,7 +3101,7 @@ msgstr "{ph0}macOS：{ph1}在 Finder 中右鍵資料夾，按住 Option，選擇
 
 #. {ph0}: <strong>
 #. {ph1}: </strong>
-#: website/public/get-started/index.html:1029
+#: website/public/get-started/index.html:1038
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -3109,27 +3109,27 @@ msgid ""
 "appears."
 msgstr "{ph0}所有系統：{ph1}把資料夾拖進終端視窗，也能顯示路徑。"
 
-#: website/public/get-started/index.html:1034
-#: website/public/get-started/index.html:1795
+#: website/public/get-started/index.html:1043
+#: website/public/get-started/index.html:1804
 msgctxt "page:get-started/index.html"
 msgid "In a terminal, put quotes around a path that contains spaces."
 msgstr "在終端裡，包含空格的路徑需要加引號。"
 
-#: website/public/get-started/index.html:1622
+#: website/public/get-started/index.html:1631
 msgctxt "page:get-started/index.html"
 msgid ""
 "Analyze a JavaScript or Electron application folder or ASAR archive without "
 "running the app:"
 msgstr "靜態分析 JavaScript 或 Electron 應用目錄、ASAR 檔案，無需啟動應用："
 
-#: website/public/get-started/index.html:1628
+#: website/public/get-started/index.html:1637
 msgctxt "page:get-started/index.html"
 msgid "Static application analysis"
 msgstr "靜態應用分析"
 
 #. {ph0}: <code>.asar</code>
 #. {ph1}: <code>"D:/apps/example"</code>
-#: website/public/get-started/index.html:1640
+#: website/public/get-started/index.html:1649
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -3137,13 +3137,13 @@ msgid ""
 "Windows, a path such as {ph1} works here."
 msgstr "把路徑換成解包後的應用目錄或 {ph0} 檔案。Windows 上也可以使用 {ph1} 這樣的路徑。"
 
-#: website/public/get-started/index.html:1646
+#: website/public/get-started/index.html:1655
 msgctxt "page:get-started/index.html"
 msgid "Where do I find an app's .asar file?"
 msgstr "在哪裡找到應用的 .asar 檔案？"
 
 #. {ph0}: <code>resources</code>
-#: website/public/get-started/index.html:1647
+#: website/public/get-started/index.html:1656
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid "Electron apps usually keep it in a {ph0} folder:"
@@ -3154,7 +3154,7 @@ msgstr "Electron 應用通常把它放在 {ph0} 資料夾中："
 #. {ph2}: <code
 #. >C:\Users\&lt;you&gt;\AppData\Local\Programs\&lt;App&gt;\resources\app.asar</code
 #. >
-#: website/public/get-started/index.html:1652
+#: website/public/get-started/index.html:1661
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid "{ph0}Windows:{ph1} {ph2}"
@@ -3166,7 +3166,7 @@ msgstr "{ph0} Windows :{ph1} {ph2}"
 #. >/Applications/&lt;App&gt;.app/Contents/Resources/app.asar</code >
 #. {ph3}: <em>
 #. {ph4}: </em>
-#: website/public/get-started/index.html:1658
+#: website/public/get-started/index.html:1667
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -3177,20 +3177,20 @@ msgstr "{ph0}macOS：{ph1}{ph2}（右鍵應用，選擇{ph3}“顯示包內容�
 #. {ph0}: <strong>
 #. {ph1}: </strong>
 #. {ph2}: <code>/opt/&lt;App&gt;/resources/app.asar</code>
-#: website/public/get-started/index.html:1666
+#: website/public/get-started/index.html:1675
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid "{ph0}Linux:{ph1} often {ph2}"
 msgstr "{ph0}Linux：{ph1}通常位於 {ph2}"
 
 #. {ph0}: <code>app.asar</code>
-#: website/public/get-started/index.html:1671
+#: website/public/get-started/index.html:1680
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid "Some apps install elsewhere. Search the app's folder for {ph0}."
 msgstr "有些應用安裝在其他位置。在應用目錄裡搜尋 {ph0}。"
 
-#: website/public/get-started/index.html:1676
+#: website/public/get-started/index.html:1685
 msgctxt "page:get-started/index.html"
 msgid ""
 "The result identifies the app, shows connections between modules and gives "
@@ -3199,36 +3199,36 @@ msgid ""
 msgstr "結果會識別應用，展示模組之間的關係，並給出原始碼位置。REA 無法解析的關係會在結果中註明。"
 
 #. {ph0}: <code>rea</code>
-#: website/public/get-started/index.html:1681
+#: website/public/get-started/index.html:1690
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid "If you'd like a permanent {ph0} command in your shell:"
 msgstr "如果希望在 shell 中直接使用 {ph0} 命令："
 
-#: website/public/get-started/index.html:1687
+#: website/public/get-started/index.html:1696
 msgctxt "page:get-started/index.html"
 msgid "Install the CLI"
 msgstr "安裝CLI"
 
 #. {ph0}: <a href="../guides/javascript/" >
 #. {ph1}: </a >
-#: website/public/get-started/index.html:1699
+#: website/public/get-started/index.html:1708
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid "{ph0}Continue with the JavaScript application guide{ph1}"
 msgstr "{ph0}繼續看 JavaScript 應用指南{ph1}"
 
-#: website/public/get-started/index.html:1216
+#: website/public/get-started/index.html:1225
 msgctxt "page:get-started/index.html"
 msgid "Connect your Ghidra installation"
 msgstr "連線已有的 Ghidra"
 
-#: website/public/get-started/index.html:1186
+#: website/public/get-started/index.html:1195
 msgctxt "page:get-started/index.html"
 msgid "Connect Ghidra on Windows"
 msgstr "在 Windows 上連線 Ghidra"
 
-#: website/public/get-started/index.html:1187
+#: website/public/get-started/index.html:1196
 msgctxt "page:get-started/index.html"
 msgid ""
 "Windows x64 has experimental, read-only support for native x86 and x64 PE "
@@ -3236,31 +3236,31 @@ msgid ""
 "Ghidra 12.2 installation and a 64-bit JDK 25 or newer:"
 msgstr ""
 
-#: website/public/get-started/index.html:1210
+#: website/public/get-started/index.html:1219
 msgctxt "page:get-started/index.html"
 msgid ""
 "Replace the two paths with your installations, then review setup's plan."
 msgstr "把兩個路徑換成安裝位置，再檢視 setup 計劃。"
 
-#: website/public/get-started/index.html:1089
+#: website/public/get-started/index.html:1098
 msgctxt "page:get-started/index.html"
 msgid ""
 "Connect Hopper on macOS or Linux. Run the setup command above; it detects an"
 " existing installation or offers an installation plan for your approval."
 msgstr "在 macOS 或 Linux 上連線 Hopper。執行上面的 setup 命令，它會檢測已有安裝，或提出安裝計劃供你確認。"
 
-#: website/public/get-started/index.html:1753
+#: website/public/get-started/index.html:1762
 msgctxt "page:get-started/index.html"
 msgid "Getting help"
 msgstr "尋求幫助"
 
-#: website/public/get-started/index.html:1755
+#: website/public/get-started/index.html:1764
 msgctxt "page:get-started/index.html"
 msgid "If your agent doesn't see REA"
 msgstr "助手看不到 REA 工具時"
 
 #. {ph0}: <code>doctor</code>
-#: website/public/get-started/index.html:1756
+#: website/public/get-started/index.html:1765
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -3268,22 +3268,22 @@ msgid ""
 "{ph0}; for Codex:"
 msgstr "配置後重啟或重新連線客戶端。用 {ph0} 檢查 REA 連線。以 Codex 為例："
 
-#: website/public/get-started/index.html:1767
+#: website/public/get-started/index.html:1776
 msgctxt "page:get-started/index.html"
 msgid "If a provider needs attention"
 msgstr "分析後端出現問題時"
 
-#: website/public/get-started/index.html:1768
+#: website/public/get-started/index.html:1777
 msgctxt "page:get-started/index.html"
 msgid "Check the provider you're using. For Ghidra:"
 msgstr "檢查正在使用的分析後端。以 Ghidra 為例："
 
-#: website/public/get-started/index.html:1771
+#: website/public/get-started/index.html:1780
 msgctxt "page:get-started/index.html"
 msgid "Check one provider"
 msgstr "檢查一個分析後端"
 
-#: website/public/get-started/index.html:1783
+#: website/public/get-started/index.html:1792
 msgctxt "page:get-started/index.html"
 msgid "The report gives the failed check and a suggested next step."
 msgstr "報告會列出失敗的檢查和建議的下一步。"
@@ -3292,7 +3292,7 @@ msgstr "報告會列出失敗的檢查和建議的下一步。"
 #. {ph1}: </a >
 #. {ph2}: <span>
 #. {ph3}: </span>
-#: website/public/get-started/index.html:1849
+#: website/public/get-started/index.html:1858
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -3303,7 +3303,7 @@ msgstr "{ph0}REA FAQ{ph1}{ph2}關於更新、助手和分析的常見解答。{p
 #. {ph1}: </a >
 #. {ph2}: <span >
 #. {ph3}: </span >
-#: website/public/get-started/index.html:1853
+#: website/public/get-started/index.html:1862
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -3315,7 +3315,7 @@ msgstr "{ph0}選擇調查指南{ph1}{ph2}二進位制、Electron 應用和瀏覽
 #. {ph1}: </a >
 #. {ph2}: <span>
 #. {ph3}: </span>
-#: website/public/get-started/index.html:1860
+#: website/public/get-started/index.html:1869
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -3327,7 +3327,7 @@ msgstr "{ph0}GitHub issues{ph1}{ph2}附上命令與診斷結果，反饋問題�
 #. {ph1}: </a >
 #. {ph2}: <span>
 #. {ph3}: </span>
-#: website/public/get-started/index.html:1864
+#: website/public/get-started/index.html:1873
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -3380,27 +3380,27 @@ msgctxt "page:get-started/index.html"
 msgid "REA getting started guide"
 msgstr "REA入門指南"
 
-#: website/public/get-started/index.html:834
+#: website/public/get-started/index.html:844
 msgctxt "page:get-started/index.html"
 msgid "Copy REA installation prompt"
 msgstr "複製REA安裝提示"
 
-#: website/public/get-started/index.html:1629
+#: website/public/get-started/index.html:1638
 msgctxt "page:get-started/index.html"
 msgid "Copy JavaScript analysis command"
 msgstr "複製JavaScript分析命令"
 
-#: website/public/get-started/index.html:1688
+#: website/public/get-started/index.html:1697
 msgctxt "page:get-started/index.html"
 msgid "Copy CLI installation command"
 msgstr "複製CLI安裝命令"
 
-#: website/public/get-started/index.html:1772
+#: website/public/get-started/index.html:1781
 msgctxt "page:get-started/index.html"
 msgid "Copy provider diagnosis command"
 msgstr "複製提供者診斷命令"
 
-#: website/public/get-started/index.html:1889
+#: website/public/get-started/index.html:1898
 msgctxt "page:get-started/index.html"
 msgid "Back to top"
 msgstr "回到頂部"
@@ -4902,20 +4902,20 @@ msgctxt "page:index.html"
 msgid "Skip to content"
 msgstr "跳轉到內容"
 
-#: website/public/index.html:333 website/public/index.html:346
-#: website/public/index.html:344
+#: website/public/index.html:343 website/public/index.html:356
+#: website/public/index.html:354
 msgctxt "page:index.html"
 msgid "On this page"
 msgstr "在本頁"
 
-#: website/public/index.html:234 website/public/index.html:334
+#: website/public/index.html:234 website/public/index.html:344
 msgctxt "page:index.html"
 msgid "Set up REA"
 msgstr "安裝與配置 REA"
 
 #. {ph0}: <a href="#setup" aria-current="location">
 #. {ph1}: </a>
-#: website/public/index.html:348
+#: website/public/index.html:358
 #, python-brace-format
 msgctxt "page:index.html"
 msgid "{ph0}Set up REA{ph1}"
@@ -4923,7 +4923,7 @@ msgstr "{ph0}安裝與配置 REA{ph1}"
 
 #. {ph0}: <a href="#dinosaur">
 #. {ph1}: </a>
-#: website/public/index.html:350
+#: website/public/index.html:360
 #, python-brace-format
 msgctxt "page:index.html"
 msgid "{ph0}Dinosaur game{ph1}"
@@ -4931,7 +4931,7 @@ msgstr "{ph0}恐龍游戲{ph1}"
 
 #. {ph0}: <a href="#calculator">
 #. {ph1}: </a>
-#: website/public/index.html:351
+#: website/public/index.html:361
 #, python-brace-format
 msgctxt "page:index.html"
 msgid "{ph0}Calculator{ph1}"
@@ -4939,7 +4939,7 @@ msgstr "{ph0}計算器{ph1}"
 
 #. {ph0}: <a href="#try-rea">
 #. {ph1}: </a>
-#: website/public/index.html:354
+#: website/public/index.html:364
 #, python-brace-format
 msgctxt "page:index.html"
 msgid "{ph0}Try REA{ph1}"
@@ -4947,7 +4947,7 @@ msgstr "{ph0}試試REA {ph1}"
 
 #. {ph0}: <a href="#analyze">
 #. {ph1}: </a>
-#: website/public/index.html:355
+#: website/public/index.html:365
 #, python-brace-format
 msgctxt "page:index.html"
 msgid "{ph0}Go deeper{ph1}"
@@ -4965,7 +4965,7 @@ msgctxt "page:index.html"
 msgid "Find out how{ph0}software works."
 msgstr "弄清楚{ph0}軟體如何工作。"
 
-#: website/public/index.html:235
+#: website/public/index.html:245
 msgctxt "page:index.html"
 msgid "Copy this into your coding agent:"
 msgstr "把這段話複製給程式設計助手："
@@ -4978,33 +4978,33 @@ msgstr "把這段話複製給程式設計助手："
 #. {ph5}: <i>
 #. {ph6}: </i>
 #. {ph7}: </span >
-#: website/public/index.html:238 website/public/index.html:1150
+#: website/public/index.html:248 website/public/index.html:1160
 #, python-brace-format
 msgctxt "page:index.html"
 msgid "{ph0}{ph1}{ph2}{ph3}{ph4}{ph5}{ph6}{ph7}Your coding agent"
 msgstr "{ph0}{ph1}{ph2}{ph3}{ph4}{ph5}{ph6}{ph7}你的程式設計助手"
 
-#: website/public/index.html:243 website/public/index.html:269
-#: website/public/index.html:562 website/public/index.html:643
-#: website/public/index.html:867 website/public/index.html:1154
-#: website/public/index.html:1241 website/public/index.html:1269
+#: website/public/index.html:253 website/public/index.html:279
+#: website/public/index.html:572 website/public/index.html:653
+#: website/public/index.html:877 website/public/index.html:1164
+#: website/public/index.html:1251 website/public/index.html:1279
 msgctxt "page:index.html"
 msgid "Copy"
 msgstr "複製"
 
-#: website/public/index.html:265
+#: website/public/index.html:275
 msgctxt "page:index.html"
 msgid "Or run this in your terminal:"
 msgstr "也可以在終端執行："
 
-#: website/public/index.html:281
+#: website/public/index.html:291
 msgctxt "page:index.html"
 msgid "Approve the setup plan, then restart your agent."
 msgstr "確認安裝計劃後，重啟程式設計助手。"
 
 #. {ph0}: <span>
 #. {ph1}: </span>
-#: website/public/index.html:409
+#: website/public/index.html:419
 #, python-brace-format
 msgctxt "page:index.html"
 msgid "{ph0}01{ph1} Decode branches"
@@ -5012,7 +5012,7 @@ msgstr "{ph0}01{ph1} 分析分支"
 
 #. {ph0}: <span>
 #. {ph1}: </span>
-#: website/public/index.html:417
+#: website/public/index.html:427
 #, python-brace-format
 msgctxt "page:index.html"
 msgid "{ph0}02{ph1} Trace calls"
@@ -5020,7 +5020,7 @@ msgstr "{ph0}02{ph1} 追蹤函式呼叫"
 
 #. {ph0}: <span>
 #. {ph1}: </span>
-#: website/public/index.html:425
+#: website/public/index.html:435
 #, python-brace-format
 msgctxt "page:index.html"
 msgid "{ph0}03{ph1} Recover the rule"
@@ -5030,20 +5030,20 @@ msgstr "{ph0}03{ph1} 還原計算規則"
 #. {ph1}: </span>
 #. {ph2}: <span class="assembly-disclosure" aria-hidden="true" >
 #. {ph3}: </span>
-#: website/public/index.html:436
+#: website/public/index.html:446
 #, python-brace-format
 msgctxt "page:index.html"
 msgid "{ph0}Original x64 · selected instructions{ph1} {ph2}{ph3}"
 msgstr "{ph0}原始 x64 指令節選{ph1} {ph2}{ph3}"
 
-#: website/public/index.html:478
+#: website/public/index.html:488
 msgctxt "page:index.html"
 msgid "01 · Which branch?"
 msgstr "01 · 走哪個分支？"
 
 #. {ph0}: <strong>
 #. {ph1}: </strong>
-#: website/public/index.html:479
+#: website/public/index.html:489
 #, python-brace-format
 msgctxt "page:index.html"
 msgid ""
@@ -5051,29 +5051,29 @@ msgid ""
 "these?”"
 msgstr "“{ph0}0x5b？0x5c？{ph1}兩個跳轉去了同一個位置。它們對應哪些運算子？”"
 
-#: website/public/index.html:483
+#: website/public/index.html:493
 msgctxt "page:index.html"
 msgid "Look up the command IDs, then label the branch."
 msgstr "查詢命令 ID，再標明分支含義。"
 
-#: website/public/index.html:489
+#: website/public/index.html:499
 msgctxt "page:index.html"
 msgid "Divide ÷"
 msgstr "除÷"
 
-#: website/public/index.html:493
+#: website/public/index.html:503
 msgctxt "page:index.html"
 msgid "Multiply ×"
 msgstr "乘×"
 
-#: website/public/index.html:498
+#: website/public/index.html:508
 msgctxt "page:index.html"
 msgid "02 · What do the calls do?"
 msgstr "02 · 這些函式呼叫做什麼？"
 
 #. {ph0}: <strong >
 #. {ph1}: </strong >
-#: website/public/index.html:499
+#: website/public/index.html:509
 #, python-brace-format
 msgctxt "page:index.html"
 msgid ""
@@ -5081,24 +5081,24 @@ msgid ""
 "value goes in?{ph1}”"
 msgstr "“100 很明確，但函式呼叫只有地址。{ph0}哪個負責除法？傳進去的是哪個值？{ph1}”"
 
-#: website/public/index.html:505
+#: website/public/index.html:515
 msgctxt "page:index.html"
 msgid "Inspect the helpers and trace the stored values."
 msgstr "檢查輔助函式，追蹤儲存的數值。"
 
-#: website/public/index.html:515
+#: website/public/index.html:525
 msgctxt "page:index.html"
 msgid "Divide"
 msgstr "除法"
 
-#: website/public/index.html:520
+#: website/public/index.html:530
 msgctxt "page:index.html"
 msgid "03 · What is the rule?"
 msgstr "03 · 規則是什麼？"
 
 #. {ph0}: <strong>
 #. {ph1}: </strong>
-#: website/public/index.html:521
+#: website/public/index.html:531
 #, python-brace-format
 msgctxt "page:index.html"
 msgid ""
@@ -5106,25 +5106,25 @@ msgid ""
 "after +.”"
 msgstr "“這個分支乘上了另一個輸入。所以在 + 之後，{ph0}10% 表示 200 的 10%{ph1}。”"
 
-#: website/public/index.html:525
+#: website/public/index.html:535
 msgctxt "page:index.html"
 msgid "Name the operands and check both operator paths."
 msgstr "確定運算元的含義，並檢查兩條運算路徑。"
 
-#: website/public/index.html:534
+#: website/public/index.html:544
 msgctxt "page:index.html"
 msgid "An analyst thinking at a computer"
 msgstr "在電腦前思考的分析師"
 
-#: website/public/index.html:543 website/public/index.html:468
-#: website/public/index.html:534
+#: website/public/index.html:553 website/public/index.html:478
+#: website/public/index.html:544
 msgctxt "page:index.html"
 msgid "Illustrative expert reasoning"
 msgstr "專家思考過程示意"
 
 #. {ph0}: <strong >
 #. {ph1}: </strong >
-#: website/public/index.html:546
+#: website/public/index.html:556
 #, python-brace-format
 msgctxt "page:index.html"
 msgid ""
@@ -5140,87 +5140,87 @@ msgstr "{ph0}你需要讀懂指令、追蹤呼叫，再還原計算過程。{ph1
 #. {ph5}: <i>
 #. {ph6}: </i>
 #. {ph7}: </span >
-#: website/public/index.html:557
+#: website/public/index.html:567
 #, python-brace-format
 msgctxt "page:index.html"
 msgid "{ph0}{ph1}{ph2}{ph3}{ph4}{ph5}{ph6}{ph7}Example prompt · Calculator"
 msgstr "{ph0}{ph1}{ph2}{ph3}{ph4}{ph5}{ph6}{ph7}示例 prompt · 計算器"
 
-#: website/public/index.html:579
+#: website/public/index.html:589
 msgctxt "page:index.html"
 msgid "Example answer · based on the findings"
 msgstr "示例回答 · 根據分析結果"
 
 #. {ph0}: <strong>
 #. {ph1}: </strong>
-#: website/public/index.html:582
+#: website/public/index.html:592
 #, python-brace-format
 msgctxt "page:index.html"
 msgid ""
 "After +, the % button takes {ph0}a percentage of the first number.{ph1}"
 msgstr "在 + 之後，% 按鈕計算的是{ph0}第一個數的百分比。{ph1}"
 
-#: website/public/index.html:595
+#: website/public/index.html:605
 msgctxt "page:index.html"
 msgid "REA supplies"
 msgstr "REA 提供"
 
-#: website/public/index.html:596
+#: website/public/index.html:606
 msgctxt "page:index.html"
 msgid "The handler’s instructions, decompiled code and calls."
 msgstr "處理函式的指令、反編譯程式碼和呼叫關係。"
 
-#: website/public/index.html:601
+#: website/public/index.html:611
 msgctxt "page:index.html"
 msgid "Your agent explains"
 msgstr "程式設計助手解釋"
 
-#: website/public/index.html:602
+#: website/public/index.html:612
 msgctxt "page:index.html"
 msgid "Which branch applies, what it calculates and how to rebuild it."
 msgstr "走哪個分支、怎樣計算，以及如何重新實現。"
 
-#: website/public/index.html:626
+#: website/public/index.html:636
 msgctxt "page:index.html"
 msgid "Example 01 · Chrome’s dinosaur game"
 msgstr "示例 01 · Chrome 小恐龍游戲"
 
-#: website/public/index.html:627
+#: website/public/index.html:637
 msgctxt "page:index.html"
 msgid "Why does the dinosaur get faster?"
 msgstr "為什麼恐龍變得更快？"
 
-#: website/public/index.html:706
+#: website/public/index.html:716
 msgctxt "page:index.html"
 msgid "Play"
 msgstr "開始"
 
-#: website/public/index.html:709
+#: website/public/index.html:719
 msgctxt "page:index.html"
 msgid "Jump ↑"
 msgstr "跳躍 ↑"
 
-#: website/public/index.html:710
+#: website/public/index.html:720
 msgctxt "page:index.html"
 msgid "Restart"
 msgstr "重新開始"
 
-#: website/public/index.html:713
+#: website/public/index.html:723
 msgctxt "page:index.html"
 msgid "Speed"
 msgstr "速度"
 
-#: website/public/index.html:723
+#: website/public/index.html:733
 msgctxt "page:index.html"
 msgid "Use the recovered acceleration rule"
 msgstr "使用還原的加速規則"
 
-#: website/public/index.html:727
+#: website/public/index.html:737
 msgctxt "page:index.html"
 msgid "Original rule: start at 6, then increase toward 13."
 msgstr "原版規則：速度從 6 開始，逐漸增加到 13。"
 
-#: website/public/index.html:730
+#: website/public/index.html:740
 msgctxt "page:index.html"
 msgid "Move the slider to set your own speed. Space or Jump clears a cactus."
 msgstr "拖動滑塊，選擇自己的速度。按空格鍵或“跳躍”越過仙人掌。"
@@ -5231,7 +5231,7 @@ msgstr "拖動滑塊，選擇自己的速度。按空格鍵或“跳躍”越過
 #. {ph3}: </span >
 #. {ph4}: <span class="terminal-cursor" aria-hidden="true">
 #. {ph5}: </span>
-#: website/public/index.html:652
+#: website/public/index.html:662
 #, python-brace-format
 msgctxt "page:index.html"
 msgid ""
@@ -5244,18 +5244,18 @@ msgstr ""
 
 #. {ph0}: <a href="https://wayou.github.io/t-rex-runner/" >
 #. {ph1}: </a >
-#: website/public/index.html:750
+#: website/public/index.html:760
 #, python-brace-format
 msgctxt "page:index.html"
 msgid "Inspected target: {ph0}wayou’s Chromium-derived browser edition{ph1}."
 msgstr "分析目標：{ph0}wayou 基於 Chromium 製作的瀏覽器版本{ph1}。"
 
-#: website/public/index.html:741
+#: website/public/index.html:751
 msgctxt "page:index.html"
 msgid "Open the speed lab →"
 msgstr "開啟速度實驗室 →"
 
-#: website/public/index.html:772
+#: website/public/index.html:782
 msgctxt "page:index.html"
 msgid "What each part does"
 msgstr "各部分負責什麼"
@@ -5266,7 +5266,7 @@ msgstr "各部分負責什麼"
 #. {ph3}: </span >
 #. {ph4}: <span class="flow-note" >
 #. {ph5}: </span >
-#: website/public/index.html:774
+#: website/public/index.html:784
 #, python-brace-format
 msgctxt "page:index.html"
 msgid ""
@@ -5280,7 +5280,7 @@ msgstr "{ph0}01 · REA{ph1}{ph2}讀取正在執行的遊戲指令碼{ph3}{ph4}�
 #. {ph3}: </span >
 #. {ph4}: <span class="flow-note" >
 #. {ph5}: </span >
-#: website/public/index.html:781
+#: website/public/index.html:791
 #, python-brace-format
 msgctxt "page:index.html"
 msgid ""
@@ -5295,7 +5295,7 @@ msgstr ""
 #. {ph3}: </span >
 #. {ph4}: <span class="flow-note" >
 #. {ph5}: </span >
-#: website/public/index.html:789
+#: website/public/index.html:799
 #, python-brace-format
 msgctxt "page:index.html"
 msgid ""
@@ -5303,13 +5303,13 @@ msgid ""
 "acceleration, then choose your own pace.{ph5}"
 msgstr "{ph0}03 · 你{ph1}{ph2}調整速度，親自試玩{ph3}{ph4}先體驗原版加速，再選擇自己的節奏。{ph5}"
 
-#: website/public/index.html:747
+#: website/public/index.html:757
 msgctxt "page:index.html"
 msgid "See the script, checks and how to try the analysis"
 msgstr "檢視指令碼、驗證過程和分析步驟"
 
 #. {ph0}: <code>index.js</code>
-#: website/public/index.html:799
+#: website/public/index.html:809
 #, python-brace-format
 msgctxt "page:index.html"
 msgid ""
@@ -5317,7 +5317,7 @@ msgid ""
 "and returned the loaded {ph0}, including its source and digest."
 msgstr "REA 透過本地除錯連線檢查 HTTP 瀏覽器版本，返回了已載入的 {ph0}，包含原始碼和摘要。"
 
-#: website/public/index.html:812
+#: website/public/index.html:822
 msgctxt "page:index.html"
 msgid ""
 "We called the original game’s update function in a controlled browser check,"
@@ -5329,7 +5329,7 @@ msgstr ""
 
 #. {ph0}: <a href="examples/dino-lab/">
 #. {ph1}: </a>
-#: website/public/index.html:818
+#: website/public/index.html:828
 #, python-brace-format
 msgctxt "page:index.html"
 msgid ""
@@ -5342,7 +5342,7 @@ msgstr "新小遊戲保留了這條速度規則。繪圖、跳躍和碰撞程式
 #. {ph1}: </a>
 #. {ph2}: <a href="https://wayou.github.io/t-rex-runner/" >
 #. {ph3}: </a >
-#: website/public/index.html:824
+#: website/public/index.html:834
 #, python-brace-format
 msgctxt "page:index.html"
 msgid ""
@@ -5357,41 +5357,41 @@ msgstr ""
 #. {ph1}: </a >
 #. {ph2}: <a href="assets/licenses/dinosaur.txt" >
 #. {ph3}: </a >
-#: website/public/index.html:833
+#: website/public/index.html:843
 #, python-brace-format
 msgctxt "page:index.html"
 msgid ""
 "{ph0}Inspected speed code{ph1} · {ph2}Chromium Authors · BSD license{ph3}"
 msgstr "{ph0}分析的速度程式碼{ph1} · {ph2}Chromium Authors · BSD 許可證{ph3}"
 
-#: website/public/index.html:850
+#: website/public/index.html:860
 msgctxt "page:index.html"
 msgid "Example 02 · Windows Calculator"
 msgstr "示例 02 · Windows 計算器"
 
-#: website/public/index.html:851
+#: website/public/index.html:861
 msgctxt "page:index.html"
 msgid "Rebuild Calculator’s % button."
 msgstr "重新實現計算器的 % 按鈕。"
 
-#: website/public/index.html:956
+#: website/public/index.html:966
 msgctxt "page:index.html"
 msgid "Reset"
 msgstr "重置"
 
-#: website/public/index.html:964
+#: website/public/index.html:974
 msgctxt "page:index.html"
 msgid "10% of 200 = 20. Then 200 + 20 = 220."
 msgstr "200的10%=20. 則200+20=220。"
 
-#: website/public/index.html:967
+#: website/public/index.html:977
 msgctxt "page:index.html"
 msgid "Interactive illustration of the inspected percentage rule."
 msgstr "根據實際分析得到的百分比規則製作的互動示例。"
 
 #. {ph0}: <code>previous = 200</code>
 #. {ph1}: <code>current = 10</code>
-#: website/public/index.html:975
+#: website/public/index.html:985
 #, python-brace-format
 msgctxt "page:index.html"
 msgid "For this example, {ph0} and {ph1}."
@@ -5403,7 +5403,7 @@ msgstr "對於這個例子, {ph0} 和 {ph1}."
 #. {ph3}: </span >
 #. {ph4}: <span class="terminal-cursor" aria-hidden="true">
 #. {ph5}: </span>
-#: website/public/index.html:876
+#: website/public/index.html:886
 #, python-brace-format
 msgctxt "page:index.html"
 msgid ""
@@ -5414,7 +5414,7 @@ msgstr ""
 "{ph0}›{ph1}{ph2}用 REA 檢查 Windows 計算器的 % 按鈕。還原 + 和 × "
 "後的規則，再做一個同時採用這兩條規則的小計算器。{ph3}{ph4}{ph5}"
 
-#: website/public/index.html:892
+#: website/public/index.html:902
 msgctxt "page:index.html"
 msgid "With +"
 msgstr "在 + 之後"
@@ -5422,13 +5422,13 @@ msgstr "在 + 之後"
 #. {ph0}: <span>
 #. {ph1}: </span >
 #. {ph2}: <code>10% of 200 = 20 → 200 + 20 = 220</code>
-#: website/public/index.html:893
+#: website/public/index.html:903
 #, python-brace-format
 msgctxt "page:index.html"
 msgid "{ph0}Take 10% of the first number.{ph1}{ph2}"
 msgstr "{ph0}取第一個數字的10％。{ph1}{ph2}"
 
-#: website/public/index.html:899
+#: website/public/index.html:909
 msgctxt "page:index.html"
 msgid "With ×"
 msgstr "在 × 之後"
@@ -5436,13 +5436,13 @@ msgstr "在 × 之後"
 #. {ph0}: <span>
 #. {ph1}: </span>
 #. {ph2}: <code>200 × 0.1 = 20</code>
-#: website/public/index.html:900
+#: website/public/index.html:910
 #, python-brace-format
 msgctxt "page:index.html"
 msgid "{ph0}Turn 10% into 0.1.{ph1}{ph2}"
 msgstr "{ph0}把10%變成0.1。{ph1}{ph2}"
 
-#: website/public/index.html:990
+#: website/public/index.html:1000
 msgctxt "page:index.html"
 msgid "From the installed app to a working % button"
 msgstr "從已安裝的應用，到能執行的 % 按鈕"
@@ -5454,7 +5454,7 @@ msgstr "從已安裝的應用，到能執行的 % 按鈕"
 #. {ph4}: <span class="flow-note" >
 #. {ph5}: <code>100</code>
 #. {ph6}: </span >
-#: website/public/index.html:1003
+#: website/public/index.html:1013
 #, python-brace-format
 msgctxt "page:index.html"
 msgid ""
@@ -5470,7 +5470,7 @@ msgstr ""
 #. {ph3}: </span >
 #. {ph4}: <span class="flow-note" >
 #. {ph5}: </span >
-#: website/public/index.html:1011
+#: website/public/index.html:1021
 #, python-brace-format
 msgctxt "page:index.html"
 msgid ""
@@ -5481,12 +5481,12 @@ msgstr ""
 "{ph0}03 · 程式設計助手解釋{ph1}{ph2}解釋並復現規則{ph3}{ph4}對照 Microsoft 的原始碼核實分支，再試試上面的 + "
 "和 ×。{ph5}"
 
-#: website/public/index.html:974
+#: website/public/index.html:984
 msgctxt "page:index.html"
 msgid "See the real code and how the answer was checked"
 msgstr "檢視實際程式碼和驗證方式"
 
-#: website/public/index.html:1046
+#: website/public/index.html:1056
 msgctxt "page:index.html"
 msgid ""
 "Inspected with REA 4.1.0: Windows Calculator 11.2508.4.0, x64. The readable "
@@ -5506,7 +5506,7 @@ msgstr ""
 #. {ph3}: </a >
 #. {ph4}: <a href="guides/native/">
 #. {ph5}: </a>
-#: website/public/index.html:1051
+#: website/public/index.html:1061
 #, python-brace-format
 msgctxt "page:index.html"
 msgid ""
@@ -5514,73 +5514,73 @@ msgid ""
 "{ph4}Native setup guide{ph5}"
 msgstr "{ph0}百分比實現{ph1} · {ph2}Microsoft 測試用例{ph3} · {ph4}原生分析配置指南{ph5}"
 
-#: website/public/index.html:1185
+#: website/public/index.html:1195
 msgctxt "page:index.html"
 msgid "Your first investigation"
 msgstr "第一次調查"
 
-#: website/public/index.html:1186
+#: website/public/index.html:1196
 msgctxt "page:index.html"
 msgid "Try REA on a small app."
 msgstr "用一個小應用試試 REA。"
 
-#: website/public/index.html:1187
+#: website/public/index.html:1197
 msgctxt "page:index.html"
 msgid ""
 "Download our Notes example, trace its CSV export, and check one changed "
 "input."
 msgstr "下載 Notes 示例，追蹤 CSV 匯出，再修改一個輸入來驗證。"
 
-#: website/public/index.html:1192
+#: website/public/index.html:1202
 msgctxt "page:index.html"
 msgid "Try the guided example"
 msgstr "跟著示例開始"
 
-#: website/public/index.html:1209
+#: website/public/index.html:1219
 msgctxt "page:index.html"
 msgid "Native binaries"
 msgstr "原生二進位制"
 
-#: website/public/index.html:1210
+#: website/public/index.html:1220
 msgctxt "page:index.html"
 msgid ""
 "Inspect functions, strings, references and call relationships in executables"
 " and libraries."
 msgstr "檢查可執行檔案和庫中的函式、字串、引用和函式呼叫關係。"
 
-#: website/public/index.html:1214
+#: website/public/index.html:1224
 msgctxt "page:index.html"
 msgid "Native analysis guide"
 msgstr "原生分析指南"
 
-#: website/public/index.html:1217
+#: website/public/index.html:1227
 msgctxt "page:index.html"
 msgid "JavaScript & Electron"
 msgstr "JavaScript&Electron"
 
-#: website/public/index.html:1219
+#: website/public/index.html:1229
 msgctxt "page:index.html"
 msgid "Application workflows"
 msgstr "應用分析流程"
 
-#: website/public/index.html:1222
+#: website/public/index.html:1232
 msgctxt "page:index.html"
 msgid "Browser & runtime activity"
 msgstr "瀏覽器與執行時活動"
 
-#: website/public/index.html:1223
+#: website/public/index.html:1233
 msgctxt "page:index.html"
 msgid ""
 "Capture selected browser or process activity, then compare the results "
 "across runs."
 msgstr "記錄指定的瀏覽器或程序活動，再比較不同執行的結果。"
 
-#: website/public/index.html:1227
+#: website/public/index.html:1237
 msgctxt "page:index.html"
 msgid "Browser observation guide"
 msgstr "瀏覽器觀察指南"
 
-#: website/public/index.html:1298
+#: website/public/index.html:1308
 msgctxt "page:index.html"
 msgid "Any questions?"
 msgstr "有什麼問題嗎？"
@@ -5592,49 +5592,49 @@ msgid ""
 " Follow clear guides and try interactive examples with REA."
 msgstr "和程式設計助手一起分析應用、二進位制檔案和瀏覽器行為。跟著清晰的指南，體驗 REA 的互動示例。"
 
-#: website/public/index.html:243
+#: website/public/index.html:253
 msgctxt "page:index.html"
 msgid "Copy REA installation prompt"
 msgstr "複製REA安裝提示"
 
-#: website/public/index.html:269
+#: website/public/index.html:279
 msgctxt "page:index.html"
 msgid "Copy setup command"
 msgstr "複製安裝命令"
 
-#: website/public/index.html:404
+#: website/public/index.html:414
 msgctxt "page:index.html"
 msgid "Follow the manual Calculator analysis"
 msgstr "按照手動計算器分析"
 
-#: website/public/index.html:562
+#: website/public/index.html:572
 msgctxt "page:index.html"
 msgid "Copy Calculator percentage question"
 msgstr "複製計算器百分比問題"
 
-#: website/public/index.html:696
+#: website/public/index.html:706
 msgctxt "page:index.html"
 msgid ""
 "Dinosaur mini-game. Use the Jump button or press Space while the game is "
 "focused."
 msgstr "小恐龍游戲。點選“跳躍”，或在遊戲獲得焦點後按空格鍵。"
 
-#: website/public/index.html:643
+#: website/public/index.html:653
 msgctxt "page:index.html"
 msgid "Copy dinosaur analysis prompt"
 msgstr "複製恐龍分析提示"
 
-#: website/public/index.html:913
+#: website/public/index.html:923
 msgctxt "page:index.html"
 msgid "Choose the calculation"
 msgstr "選擇計算"
 
-#: website/public/index.html:867
+#: website/public/index.html:877
 msgctxt "page:index.html"
 msgid "Copy Calculator analysis prompt"
 msgstr "複製計算器分析提示"
 
-#: website/public/index.html:1335
+#: website/public/index.html:1345
 msgctxt "page:index.html"
 msgid "Back to top"
 msgstr "回到頂部"
@@ -9902,15 +9902,15 @@ msgstr "指南"
 #: website/public/blog/touhou-reconstruction/index.html:1097
 #: website/public/contributors/index.html:2265
 #: website/public/examples/dino-lab/index.html:492
-#: website/public/faq/index.html:593
-#: website/public/first-investigation/index.html:555
-#: website/public/get-started/index.html:1881
+#: website/public/faq/index.html:603
+#: website/public/first-investigation/index.html:565
+#: website/public/get-started/index.html:1890
 #: website/public/guides/browser/index.html:524
 #: website/public/guides/index.html:318
 #: website/public/guides/javascript/index.html:528
 #: website/public/guides/native/index.html:529
 #: website/public/guides/rl-environments/index.html:536
-#: website/public/index.html:1327 website/public/showcase/aegis/index.html:832
+#: website/public/index.html:1337 website/public/showcase/aegis/index.html:832
 #: website/public/showcase/ctf/index.html:794
 #: website/public/showcase/dx-ball/index.html:802
 #: website/public/showcase/index.html:354
@@ -9925,15 +9925,15 @@ msgstr "原始碼"
 #: website/public/blog/touhou-reconstruction/index.html:1098
 #: website/public/contributors/index.html:2266
 #: website/public/examples/dino-lab/index.html:493
-#: website/public/faq/index.html:594
-#: website/public/first-investigation/index.html:556
-#: website/public/get-started/index.html:1882
+#: website/public/faq/index.html:604
+#: website/public/first-investigation/index.html:566
+#: website/public/get-started/index.html:1891
 #: website/public/guides/browser/index.html:525
 #: website/public/guides/index.html:319
 #: website/public/guides/javascript/index.html:529
 #: website/public/guides/native/index.html:530
 #: website/public/guides/rl-environments/index.html:537
-#: website/public/index.html:1328 website/public/showcase/aegis/index.html:833
+#: website/public/index.html:1338 website/public/showcase/aegis/index.html:833
 #: website/public/showcase/ctf/index.html:795
 #: website/public/showcase/dx-ball/index.html:803
 #: website/public/showcase/index.html:355
@@ -9948,15 +9948,15 @@ msgstr "MIT 許可證"
 #: website/public/blog/touhou-reconstruction/index.html:1099
 #: website/public/contributors/index.html:2267
 #: website/public/examples/dino-lab/index.html:494
-#: website/public/faq/index.html:595
-#: website/public/first-investigation/index.html:557
-#: website/public/get-started/index.html:1883
+#: website/public/faq/index.html:605
+#: website/public/first-investigation/index.html:567
+#: website/public/get-started/index.html:1892
 #: website/public/guides/browser/index.html:526
 #: website/public/guides/index.html:320
 #: website/public/guides/javascript/index.html:530
 #: website/public/guides/native/index.html:531
 #: website/public/guides/rl-environments/index.html:538
-#: website/public/index.html:1329 website/public/showcase/aegis/index.html:834
+#: website/public/index.html:1339 website/public/showcase/aegis/index.html:834
 #: website/public/showcase/ctf/index.html:796
 #: website/public/showcase/dx-ball/index.html:804
 #: website/public/showcase/index.html:356
@@ -9971,15 +9971,15 @@ msgstr "加入社群"
 #: website/public/blog/touhou-reconstruction/index.html:1100
 #: website/public/contributors/index.html:2268
 #: website/public/examples/dino-lab/index.html:495
-#: website/public/faq/index.html:596
-#: website/public/first-investigation/index.html:558
-#: website/public/get-started/index.html:1884
+#: website/public/faq/index.html:606
+#: website/public/first-investigation/index.html:568
+#: website/public/get-started/index.html:1893
 #: website/public/guides/browser/index.html:527
 #: website/public/guides/index.html:321
 #: website/public/guides/javascript/index.html:531
 #: website/public/guides/native/index.html:532
 #: website/public/guides/rl-environments/index.html:539
-#: website/public/index.html:1330 website/public/showcase/aegis/index.html:835
+#: website/public/index.html:1340 website/public/showcase/aegis/index.html:835
 #: website/public/showcase/ctf/index.html:797
 #: website/public/showcase/dx-ball/index.html:805
 #: website/public/showcase/index.html:357
@@ -9994,12 +9994,12 @@ msgctxt "page:examples/dino-lab/index.html"
 msgid "REA · selected script source"
 msgstr "REA · 選定指令碼源"
 
-#: website/public/first-investigation/index.html:401
+#: website/public/first-investigation/index.html:411
 msgctxt "page:first-investigation/index.html"
 msgid "Source"
 msgstr "原始碼"
 
-#: website/public/first-investigation/index.html:455
+#: website/public/first-investigation/index.html:465
 msgctxt "page:first-investigation/index.html"
 msgid "Expected formatter output"
 msgstr "預期格式化程式輸出"
@@ -10084,27 +10084,27 @@ msgctxt "page:guides/native/index.html"
 msgid "Recovered C · excerpt"
 msgstr "恢復C · 摘錄"
 
-#: website/public/index.html:321 website/public/index.html:1077
+#: website/public/index.html:331 website/public/index.html:1087
 msgctxt "page:index.html"
 msgid "Showcases →"
 msgstr "檢視案例 →"
 
-#: website/public/index.html:806
+#: website/public/index.html:816
 msgctxt "page:index.html"
 msgid "Selected settings from the inspected script"
 msgstr "實際指令碼中的設定節選"
 
-#: website/public/index.html:981
+#: website/public/index.html:991
 msgctxt "page:index.html"
 msgid "Readable summary of the % handler"
 msgstr "% 處理函式的可讀摘要"
 
-#: website/public/index.html:1025
+#: website/public/index.html:1035
 msgctxt "page:index.html"
 msgid "REA · selected original instructions"
 msgstr "REA · 原始指令節選"
 
-#: website/public/index.html:1036
+#: website/public/index.html:1046
 msgctxt "page:index.html"
 msgid "Operator IDs · Microsoft’s source"
 msgstr "運算子 ID · Microsoft 原始碼"
@@ -10436,7 +10436,7 @@ msgstr "譯文正在更新，這一頁暫時顯示英文。"
 #. {ph4}: </span >
 #. {ph5}: <span class="terminal-cursor" aria-hidden="true">
 #. {ph6}: </span>
-#: website/public/faq/index.html:451
+#: website/public/faq/index.html:461
 #, python-brace-format
 msgctxt "page:faq/index.html"
 msgid ""
@@ -10454,7 +10454,7 @@ msgstr ""
 #. {ph5}: </span >
 #. {ph6}: <span class="terminal-cursor" aria-hidden="true">
 #. {ph7}: </span>
-#: website/public/first-investigation/index.html:320
+#: website/public/first-investigation/index.html:330
 #, python-brace-format
 msgctxt "page:first-investigation/index.html"
 msgid ""
@@ -10509,7 +10509,7 @@ msgstr ""
 #. {ph5}: <span class="flow-note" >
 #. {ph6}: <code>notes.exportCsv()</code>
 #. {ph7}: </span >
-#: website/public/first-investigation/index.html:366
+#: website/public/first-investigation/index.html:376
 #, python-brace-format
 msgctxt "page:first-investigation/index.html"
 msgid "{ph0}Page · {ph1}{ph2}{ph3}Export notes{ph4}{ph5}Calls {ph6}.{ph7}"
@@ -10523,7 +10523,7 @@ msgstr "{ph0}頁面 · {ph1}{ph2}{ph3}Export notes（匯出筆記）{ph4}{ph5}�
 #. {ph5}: </span >
 #. {ph6}: <span class="flow-note" >
 #. {ph7}: </span >
-#: website/public/first-investigation/index.html:374
+#: website/public/first-investigation/index.html:384
 #, python-brace-format
 msgctxt "page:first-investigation/index.html"
 msgid ""
@@ -10540,7 +10540,7 @@ msgstr "{ph0}橋接 · {ph1}{ph2}{ph3}{ph4}{ph5}{ph6}向主程序傳送命名訊
 #. {ph6}: <span class="flow-note" >
 #. {ph7}: <code>csv.js</code>
 #. {ph8}: </span >
-#: website/public/first-investigation/index.html:382
+#: website/public/first-investigation/index.html:392
 #, python-brace-format
 msgctxt "page:first-investigation/index.html"
 msgid ""
@@ -10550,7 +10550,7 @@ msgstr ""
 "{ph0}處理函式 · {ph1}{ph2}{ph3}寫入 {ph4}{ph5}{ph6}呼叫 {ph7} 中的格式化函式，再寫入檔案。{ph8}"
 
 #. {ph0}: <span translate="no">main.js</span>
-#: website/public/first-investigation/index.html:400
+#: website/public/first-investigation/index.html:410
 #, python-brace-format
 msgctxt "page:first-investigation/index.html"
 msgid "{ph0} · lines 8–12"
@@ -10565,7 +10565,7 @@ msgstr "{ph0} · 第 8–12 行"
 #. {ph6}: </span >
 #. {ph7}: <span class="terminal-cursor" aria-hidden="true">
 #. {ph8}: </span>
-#: website/public/first-investigation/index.html:442
+#: website/public/first-investigation/index.html:452
 #, python-brace-format
 msgctxt "page:first-investigation/index.html"
 msgid ""
@@ -10577,7 +10577,7 @@ msgstr ""
 "格式化函式驗證。展示預測和實際輸出。{ph6}{ph7}{ph8}"
 
 #. {ph0}: <span translate="no">Node.js</span>
-#: website/public/first-investigation/index.html:460
+#: website/public/first-investigation/index.html:470
 #, python-brace-format
 msgctxt "page:first-investigation/index.html"
 msgid ""
@@ -10602,19 +10602,6 @@ msgstr ""
 msgctxt "page:get-started/index.html"
 msgid "Don't have {ph0}, or not sure?"
 msgstr "還沒安裝 {ph0}，或不確定？"
-
-#. {ph0}: <code>node -v</code>
-#. {ph1}: <span translate="no">Node.js</span>
-#: website/public/get-started/index.html:299
-#, python-brace-format
-msgctxt "page:get-started/index.html"
-msgid ""
-"If {ph0} prints v22.23.4+, v24.22.1+ or v26.12.1+, you're ready. If it "
-"prints an older version or \"not recognized\" / \"command not found\", "
-"install {ph1} 24 LTS:"
-msgstr ""
-"如果 {ph0} 顯示 v22.23.4+、v24.22.1+ 或 v26.12.1+，就可以繼續。如果版本更舊，或顯示“無法識別”/“command "
-"not found”，先安裝 {ph1} 24 LTS："
 
 #. {ph0}: <span translate="no">export.js</span>
 #: website/public/guides/browser/index.html:464
@@ -10662,7 +10649,7 @@ msgstr "下載示例並解壓縮。 存檔包含完整的 {ph0} 資料夾。 分
 #. {ph0}: <span translate="no">Node.js</span>
 #. {ph1}: <a href="get-started/">
 #. {ph2}: </a>
-#: website/public/index.html:306
+#: website/public/index.html:316
 #, python-brace-format
 msgctxt "page:index.html"
 msgid ""
@@ -10677,7 +10664,7 @@ msgstr "第一次使用，還沒安裝 {ph0} 或程式設計助手？{ph1}跟著
 #. {ph4}: </span >
 #. {ph5}: <span class="terminal-cursor" aria-hidden="true">
 #. {ph6}: </span>
-#: website/public/index.html:571
+#: website/public/index.html:581
 #, python-brace-format
 msgctxt "page:index.html"
 msgid ""
@@ -10687,7 +10674,7 @@ msgstr ""
 "{ph0}›{ph1}{ph2}用 REA 檢查 Windows 計算器。為什麼 {ph3} 會得到 220？{ph4}{ph5}{ph6}"
 
 #. {ph0}: <span translate="no">index.js</span>
-#: website/public/index.html:758
+#: website/public/index.html:768
 #, python-brace-format
 msgctxt "page:index.html"
 msgid "REA · loaded {ph0} · selected lines"
@@ -10701,7 +10688,7 @@ msgstr "REA · 已載入 {ph0} · 程式碼節選"
 #. {ph5}: <span class="flow-note" >
 #. {ph6}: <code>ms-calculator:</code>
 #. {ph7}: </span >
-#: website/public/index.html:994
+#: website/public/index.html:1004
 #, python-brace-format
 msgctxt "page:index.html"
 msgid ""
@@ -11922,63 +11909,63 @@ msgstr "{ph0}詳細證據記錄{ph1}包含歷史比較結果與實驗背景。"
 
 #. {ph0}: <a href="#showcases">
 #. {ph1}: </a>
-#: website/public/index.html:352
+#: website/public/index.html:362
 #, python-brace-format
 msgctxt "page:index.html"
 msgid "{ph0}Showcases{ph1}"
 msgstr "{ph0}案例展示{ph1}"
 
-#: website/public/index.html:1071
+#: website/public/index.html:1081
 msgctxt "page:index.html"
 msgid "REA case studies."
 msgstr "REA 實際案例。"
 
-#: website/public/index.html:1081
+#: website/public/index.html:1091
 msgctxt "page:index.html"
 msgid "Android · APK analysis"
 msgstr "Android · APK 分析"
 
-#: website/public/index.html:1082
+#: website/public/index.html:1092
 msgctxt "page:index.html"
 msgid "How an authenticator generates a login code"
 msgstr "驗證器如何生成登入驗證碼"
 
-#: website/public/index.html:1087
+#: website/public/index.html:1097
 msgctxt "page:index.html"
 msgid "Read the Android case study"
 msgstr "閱讀Android案例研究"
 
-#: website/public/index.html:1092
+#: website/public/index.html:1102
 msgctxt "page:index.html"
 msgid "Electron · Feature tracing"
 msgstr "Electron · 功能追蹤"
 
-#: website/public/index.html:1093
+#: website/public/index.html:1103
 msgctxt "page:index.html"
 msgid "How Notion copies text and HTML"
 msgstr "Notion 如何複製文字和 HTML"
 
-#: website/public/index.html:1098
+#: website/public/index.html:1108
 msgctxt "page:index.html"
 msgid "Read the Notion case study"
 msgstr "閱讀Notion案例研究"
 
-#: website/public/index.html:1103
+#: website/public/index.html:1113
 msgctxt "page:index.html"
 msgid "Native · Reconstruction"
 msgstr "原生程式 · 重建"
 
-#: website/public/index.html:1104
+#: website/public/index.html:1114
 msgctxt "page:index.html"
 msgid "DX-Ball's sound-pan calculation"
 msgstr "DX-Ball 的聲像計算"
 
-#: website/public/index.html:1109
+#: website/public/index.html:1119
 msgctxt "page:index.html"
 msgid "Read the DX-Ball case study"
 msgstr "閱讀DX-Ball案例研究"
 
-#: website/public/index.html:286 website/public/index.html:287
+#: website/public/index.html:296 website/public/index.html:297
 msgctxt "page:index.html"
 msgid "Setup options"
 msgstr "配置方式"
@@ -12266,24 +12253,24 @@ msgctxt "page:get-started/index.html"
 msgid "3. Connect REA"
 msgstr "3. 連接 REA"
 
-#: website/public/get-started/index.html:826
+#: website/public/get-started/index.html:836
 msgctxt "page:get-started/index.html"
 msgid "Copy this into your coding agent:"
 msgstr "把這段話複製給程式設計助手："
 
-#: website/public/get-started/index.html:872
+#: website/public/get-started/index.html:881
 msgctxt "page:get-started/index.html"
 msgid "For one specific client, add its setup ID:"
 msgstr "如果只設定一個指定用戶端，附上它的 setup ID："
 
-#: website/public/get-started/index.html:897
+#: website/public/get-started/index.html:906
 msgctxt "page:get-started/index.html"
 msgid ""
 "MCP is the connection that lets your agent call REA. The skill gives it a "
 "workflow for investigating software."
 msgstr "MCP 讓程式開發助手能夠呼叫 REA；skill 則告訴它分析軟體時該怎樣使用這些工具。"
 
-#: website/public/get-started/index.html:901
+#: website/public/get-started/index.html:910
 msgctxt "page:get-started/index.html"
 msgid ""
 "For the first exercise, you can skip the optional Hopper installation. "
@@ -12292,7 +12279,7 @@ msgstr "第一次練習可以跳過可選的 Hopper 安裝。setup 完成後，�
 
 #. {ph0}: <code>codex</code>
 #. {ph1}: <code>"healthy": true</code>
-#: website/public/get-started/index.html:934
+#: website/public/get-started/index.html:943
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -12300,19 +12287,19 @@ msgid ""
 " Then ask your agent:"
 msgstr "把 {ph0} 換成你用戶端的 setup ID。檢查通過時會顯示 {ph1}。然後問程式開發助手："
 
-#: website/public/get-started/index.html:940
+#: website/public/get-started/index.html:949
 msgctxt "page:get-started/index.html"
 msgid "Check that REA is connected and show me which REA tools you can use."
 msgstr "檢查 REA 是否已連接，並告訴我你能使用哪些 REA 工具。"
 
-#: website/public/get-started/index.html:947
+#: website/public/get-started/index.html:956
 msgctxt "page:get-started/index.html"
 msgid "4. Try your first investigation"
 msgstr "4. 開始第一次分析"
 
 #. {ph0}: <strong>
 #. {ph1}: </strong>
-#: website/public/get-started/index.html:948
+#: website/public/get-started/index.html:957
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -12323,7 +12310,7 @@ msgstr ""
 "示例是一個包含六個檔案的 Electron 應用，帶有{ph0}Export notes（匯出筆記）{ph1}按鈕。助手無需安裝或啟動 Electron"
 " 就能檢查程式碼。"
 
-#: website/public/get-started/index.html:955
+#: website/public/get-started/index.html:964
 msgctxt "page:get-started/index.html"
 msgid "Your coding agent"
 msgstr "你的程式開發助手"
@@ -12337,7 +12324,7 @@ msgstr "你的程式開發助手"
 #. {ph5}: </span >
 #. {ph6}: <span class="terminal-cursor" aria-hidden="true">
 #. {ph7}: </span>
-#: website/public/get-started/index.html:965
+#: website/public/get-started/index.html:974
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -12349,7 +12336,7 @@ msgstr ""
 "{ph0}›{ph1}{ph2}下載 {ph3}，放進一個新的示例資料夾並解壓。用 REA 找出點選 Export notes 後發生了什麼。展示 "
 "{ph4} 寫到哪裡、有哪些欄位，以及相關檔案和行號。{ph5}{ph6}{ph7}"
 
-#: website/public/get-started/index.html:979
+#: website/public/get-started/index.html:988
 msgctxt "page:get-started/index.html"
 msgid "Look for a short explanation with file and line references:"
 msgstr "尋找帶檔案和行號的簡短解釋："
@@ -12358,7 +12345,7 @@ msgstr "尋找帶檔案和行號的簡短解釋："
 #. {ph1}: <code>notes.csv</code>
 #. {ph2}: <code>id</code>
 #. {ph3}: <code>title</code>
-#: website/public/get-started/index.html:981
+#: website/public/get-started/index.html:990
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -12369,13 +12356,13 @@ msgstr "按鈕傳送 {ph0} 訊息。主程序把筆記轉換為 CSV，並將 {ph
 
 #. {ph0}: <a href="../first-investigation/#check" >
 #. {ph1}: </a >
-#: website/public/get-started/index.html:988
+#: website/public/get-started/index.html:997
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid "{ph0}Check a prediction in the guided exercise →{ph1}"
 msgstr "{ph0}跟著練習檢查一個預測 →{ph1}"
 
-#: website/public/get-started/index.html:994
+#: website/public/get-started/index.html:1003
 msgctxt "page:get-started/index.html"
 msgid "Download the example yourself, or use your own app"
 msgstr "自行下載範例，或使用自己的應用程式"
@@ -12383,14 +12370,14 @@ msgstr "自行下載範例，或使用自己的應用程式"
 #. {ph0}: <a class="button" href="../examples/notes-example.zip"
 #. download="notes-example.zip" >
 #. {ph1}: </a >
-#: website/public/get-started/index.html:997
+#: website/public/get-started/index.html:1006
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid "{ph0}Download example ZIP{ph1}"
 msgstr "{ph0}下載示例ZIP{ph1}"
 
 #. {ph0}: <code>notes-example</code>
-#: website/public/get-started/index.html:1005
+#: website/public/get-started/index.html:1014
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -12399,7 +12386,7 @@ msgid ""
 msgstr "如果助手不能下載檔案，你也可以手動解壓。把 {ph0} 資料夾的路徑交給它，再問同一個匯出問題。"
 
 #. {ph0}: <code>/absolute/path/to/app</code>
-#: website/public/get-started/index.html:1011
+#: website/public/get-started/index.html:1020
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -12407,66 +12394,66 @@ msgid ""
 "relevant files and lines."
 msgstr "用 REA 檢查 {ph0} 中的應用程式。找出它怎樣匯出資料，並給出相關檔案和行號。"
 
-#: website/public/get-started/index.html:1041
+#: website/public/get-started/index.html:1050
 msgctxt "page:get-started/index.html"
 msgid "Analyze another kind of software"
 msgstr "分析其他類型的軟體"
 
-#: website/public/get-started/index.html:1042
+#: website/public/get-started/index.html:1051
 msgctxt "page:get-started/index.html"
 msgid ""
 "Choose the section for your target. A provider is the local analysis tool "
 "REA uses for that kind of software."
 msgstr "按目標類型展開下面的步驟。Provider 指 REA 分析這類軟體時使用的本機工具。"
 
-#: website/public/get-started/index.html:1047
+#: website/public/get-started/index.html:1056
 msgctxt "page:get-started/index.html"
 msgid "Native executables and libraries · Hopper, Ghidra or IDA"
 msgstr "原生執行檔和函式庫 · Hopper、Ghidra 或 IDA"
 
-#: website/public/get-started/index.html:1050
+#: website/public/get-started/index.html:1059
 msgctxt "page:get-started/index.html"
 msgid ""
 "Install one analysis tool on the computer running REA. The host is your "
 "operating system; the target is the program you want to inspect."
 msgstr "在執行 REA 的電腦上安裝一個分析工具。Host 指你使用的作業系統，target 指要分析的程式。"
 
-#: website/public/get-started/index.html:1059
+#: website/public/get-started/index.html:1068
 msgctxt "page:get-started/index.html"
 msgid "Provider"
 msgstr "分析工具"
 
-#: website/public/get-started/index.html:1068
+#: website/public/get-started/index.html:1077
 msgctxt "page:get-started/index.html"
 msgid "Unavailable"
 msgstr "不支援"
 
-#: website/public/get-started/index.html:1074
+#: website/public/get-started/index.html:1083
 msgctxt "page:get-started/index.html"
 msgid "x64 · experimental"
 msgstr "x64 · 實驗性支援"
 
-#: website/public/get-started/index.html:1080
+#: website/public/get-started/index.html:1089
 msgctxt "page:get-started/index.html"
 msgid "Verified profiles"
 msgstr "已驗證的設定"
 
-#: website/public/get-started/index.html:1081
+#: website/public/get-started/index.html:1090
 msgctxt "page:get-started/index.html"
 msgid "Verified headless profile"
 msgstr "已驗證的無介面設定"
 
-#: website/public/get-started/index.html:1082
+#: website/public/get-started/index.html:1091
 msgctxt "page:get-started/index.html"
 msgid "See provider guide"
 msgstr "參閱 provider 指南"
 
-#: website/public/get-started/index.html:1088
+#: website/public/get-started/index.html:1097
 msgctxt "page:get-started/index.html"
 msgid "Hopper · let setup install or connect it"
 msgstr "Hopper · 透過 setup 安裝或連接"
 
-#: website/public/get-started/index.html:1094
+#: website/public/get-started/index.html:1103
 msgctxt "page:get-started/index.html"
 msgid ""
 "Choose Hopper in setup and review its separate installation plan. On macOS, "
@@ -12476,7 +12463,7 @@ msgstr ""
 "在 setup 中選擇 Hopper，查看它的獨立安裝計畫。macOS 首次打開 Hopper 時選擇試用模式或啟用授權；Linux 的 setup "
 "會準備支援的試用版及其專用顯示環境。"
 
-#: website/public/get-started/index.html:1122
+#: website/public/get-started/index.html:1131
 msgctxt "page:get-started/index.html"
 msgid ""
 "If macOS asks for Automation permission, allow the app that starts REA in "
@@ -12486,18 +12473,18 @@ msgstr "如果 macOS 請求自動化權限，在「系統設定 → 隱私權與
 #. {ph0}: <a href="https://github.com/morluto/rea/blob/main/docs/getting-
 #. started/installation.md#hopper" >
 #. {ph1}: </a >
-#: website/public/get-started/index.html:1127
+#: website/public/get-started/index.html:1136
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid "{ph0}Hopper setup and troubleshooting{ph1}"
 msgstr "{ph0}Hopper 安裝與疑難排解{ph1}"
 
-#: website/public/get-started/index.html:1135
+#: website/public/get-started/index.html:1144
 msgctxt "page:get-started/index.html"
 msgid "Ghidra · install the free analysis tool and Java"
 msgstr "Ghidra · 安裝免費的分析工具和 Java"
 
-#: website/public/get-started/index.html:1139
+#: website/public/get-started/index.html:1148
 msgctxt "page:get-started/index.html"
 msgid ""
 "Install a 64-bit JDK 25 or newer, including the Java compiler. Choose the "
@@ -12505,7 +12492,7 @@ msgid ""
 msgstr ""
 
 #. {ph0}: <code>ghidra_…_PUBLIC_….zip</code>
-#: website/public/get-started/index.html:1144
+#: website/public/get-started/index.html:1153
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -12516,7 +12503,7 @@ msgstr ""
 #. {ph0}: <code>ghidraRun</code>
 #. {ph1}: <code>ghidraRun.bat</code>
 #. {ph2}: <code>GHIDRA_INSTALL_DIR</code>
-#: website/public/get-started/index.html:1149
+#: website/public/get-started/index.html:1158
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -12530,7 +12517,7 @@ msgstr "找到解壓縮後包含 {ph0} 或 {ph1} 的資料夾，把該資料夾�
 #. href="https://github.com/NationalSecurityAgency/ghidra/releases/tag/Ghidra_12.2_build"
 #. >
 #. {ph3}: </a >
-#: website/public/get-started/index.html:1155
+#: website/public/get-started/index.html:1164
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid "{ph0}Download a JDK{ph1} · {ph2}Download Ghidra 12.2{ph3}"
@@ -12538,7 +12525,7 @@ msgstr ""
 
 #. {ph0}: <code>java.home</code>
 #. {ph1}: <code>JAVA_HOME</code>
-#: website/public/get-started/index.html:1165
+#: website/public/get-started/index.html:1174
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -12546,7 +12533,7 @@ msgid ""
 "second confirms the compiler is installed:"
 msgstr "檢查 Java。第一條指令會顯示 {ph0}，將該資料夾用於 {ph1}；第二條確認編譯器已安裝："
 
-#: website/public/get-started/index.html:1281
+#: website/public/get-started/index.html:1290
 msgctxt "page:get-started/index.html"
 msgid ""
 "Keep these commands in the same terminal session. Rerun setup after setting "
@@ -12561,7 +12548,7 @@ msgstr "在同一個終端機工作階段中執行這些指令。設定路徑後
 #. href="https://github.com/morluto/rea/blob/main/docs/providers/windows-
 #. ghidra-p0.md" >
 #. {ph3}: </a >
-#: website/public/get-started/index.html:1286
+#: website/public/get-started/index.html:1295
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -12569,12 +12556,12 @@ msgid ""
 "guide{ph3}"
 msgstr "{ph0}Ghidra 設定與架構要求{ph1} · {ph2}Windows Ghidra 指南{ph3}"
 
-#: website/public/get-started/index.html:1299
+#: website/public/get-started/index.html:1308
 msgctxt "page:get-started/index.html"
 msgid "IDA · connect an existing installation"
 msgstr "IDA · 連接既有安裝"
 
-#: website/public/get-started/index.html:1300
+#: website/public/get-started/index.html:1309
 msgctxt "page:get-started/index.html"
 msgid ""
 "Use the IDA provider guide to prepare an upstream MCP registration. Choose "
@@ -12583,7 +12570,7 @@ msgid ""
 msgstr ""
 "按 IDA provider 指南準備上游 MCP 設定。可以連接已打開原始程式的 IDA 介面，或使用建立獨立資料庫的無介面 supervisor。"
 
-#: website/public/get-started/index.html:1305
+#: website/public/get-started/index.html:1314
 msgctxt "page:get-started/index.html"
 msgid ""
 "Verified profiles include the Windows legacy GUI and headless supervisor, "
@@ -12593,7 +12580,7 @@ msgstr ""
 "已驗證的設定包括 Windows 舊版 GUI 與無介面 supervisor，以及 macOS arm64 上的 IDA Professional "
 "9.1 無介面 supervisor。可選的原生 GUI 橋接另有版本和平台要求。"
 
-#: website/public/get-started/index.html:1400
+#: website/public/get-started/index.html:1409
 msgctxt "page:get-started/index.html"
 msgid ""
 "Use the JSON registration file you prepared with the provider guide, then "
@@ -12604,13 +12591,13 @@ msgstr "使用按 provider 指南準備好的 JSON 設定檔，再執行 setup �
 #. href="https://github.com/morluto/rea/blob/main/docs/providers/ida-
 #. provider.md" >
 #. {ph1}: </a >
-#: website/public/get-started/index.html:1404
+#: website/public/get-started/index.html:1413
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid "{ph0}IDA profiles, registration examples and verified platforms{ph1}"
 msgstr "{ph0}IDA 設定、註冊範例與已驗證平台{ph1}"
 
-#: website/public/get-started/index.html:1412
+#: website/public/get-started/index.html:1421
 msgctxt "page:get-started/index.html"
 msgid ""
 "Once connected, give your agent the original executable's full path and name"
@@ -12619,128 +12606,128 @@ msgstr "連接後，把原始執行檔的完整路徑和分析工具名稱告訴
 
 #. {ph0}: <a href="../guides/native/">
 #. {ph1}: </a>
-#: website/public/get-started/index.html:1424
+#: website/public/get-started/index.html:1433
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid "{ph0}Follow a native analysis example{ph1}"
 msgstr "{ph0}跟著範例分析原生程式{ph1}"
 
-#: website/public/get-started/index.html:1429
+#: website/public/get-started/index.html:1438
 msgctxt "page:get-started/index.html"
 msgid "Websites, Android, .NET, firmware and other targets"
 msgstr "網站、Android、.NET、韌體及其他目標"
 
-#: website/public/get-started/index.html:1432
+#: website/public/get-started/index.html:1441
 msgctxt "page:get-started/index.html"
 msgid ""
 "Open the guide for the target you have. Each guide gives the additional "
 "tools, supported hosts and first command."
 msgstr "打開對應目標的指南，其中會列出額外工具、支援的平台和第一條分析指令。"
 
-#: website/public/get-started/index.html:1440
+#: website/public/get-started/index.html:1449
 msgctxt "page:get-started/index.html"
 msgid "Target"
 msgstr "目標"
 
-#: website/public/get-started/index.html:1441
+#: website/public/get-started/index.html:1450
 msgctxt "page:get-started/index.html"
 msgid "Tools to prepare"
 msgstr "需要準備的工具"
 
-#: website/public/get-started/index.html:1442
+#: website/public/get-started/index.html:1451
 msgctxt "page:get-started/index.html"
 msgid "Guide"
 msgstr "指南"
 
-#: website/public/get-started/index.html:1447
+#: website/public/get-started/index.html:1456
 msgctxt "page:get-started/index.html"
 msgid "JavaScript / Electron"
 msgstr "JavaScript / Electron"
 
 #. {ph0}: <a href="../guides/javascript/">
 #. {ph1}: </a>
-#: website/public/get-started/index.html:1449
-#: website/public/get-started/index.html:1454
-#: website/public/get-started/index.html:1459
-#: website/public/get-started/index.html:1469
-#: website/public/get-started/index.html:1479
-#: website/public/get-started/index.html:1489
-#: website/public/get-started/index.html:1499
-#: website/public/get-started/index.html:1509
-#: website/public/get-started/index.html:1519
-#: website/public/get-started/index.html:1529
-#: website/public/get-started/index.html:1539
-#: website/public/get-started/index.html:1549
-#: website/public/get-started/index.html:1559
-#: website/public/get-started/index.html:1569
-#: website/public/get-started/index.html:1579
-#: website/public/get-started/index.html:1589
+#: website/public/get-started/index.html:1458
+#: website/public/get-started/index.html:1463
+#: website/public/get-started/index.html:1468
+#: website/public/get-started/index.html:1478
+#: website/public/get-started/index.html:1488
+#: website/public/get-started/index.html:1498
+#: website/public/get-started/index.html:1508
+#: website/public/get-started/index.html:1518
+#: website/public/get-started/index.html:1528
+#: website/public/get-started/index.html:1538
+#: website/public/get-started/index.html:1548
+#: website/public/get-started/index.html:1558
+#: website/public/get-started/index.html:1568
+#: website/public/get-started/index.html:1578
+#: website/public/get-started/index.html:1588
+#: website/public/get-started/index.html:1598
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid "{ph0}Open guide{ph1}"
 msgstr "{ph0}查看指南{ph1}"
 
-#: website/public/get-started/index.html:1452
+#: website/public/get-started/index.html:1461
 msgctxt "page:get-started/index.html"
 msgid "Website"
 msgstr "網站"
 
-#: website/public/get-started/index.html:1457
+#: website/public/get-started/index.html:1466
 msgctxt "page:get-started/index.html"
 msgid ".NET / Flutter / packages"
 msgstr ".NET / Flutter / 軟體套件"
 
-#: website/public/get-started/index.html:1467
+#: website/public/get-started/index.html:1476
 msgctxt "page:get-started/index.html"
 msgid "Android APK"
 msgstr "Android APK"
 
-#: website/public/get-started/index.html:1477
+#: website/public/get-started/index.html:1486
 msgctxt "page:get-started/index.html"
 msgid "Android device"
 msgstr "Android 裝置"
 
-#: website/public/get-started/index.html:1487
+#: website/public/get-started/index.html:1496
 msgctxt "page:get-started/index.html"
 msgid "Android resources"
 msgstr "Android 資源"
 
-#: website/public/get-started/index.html:1497
+#: website/public/get-started/index.html:1506
 msgctxt "page:get-started/index.html"
 msgid "JEB project"
 msgstr "JEB 專案"
 
-#: website/public/get-started/index.html:1507
+#: website/public/get-started/index.html:1516
 msgctxt "page:get-started/index.html"
 msgid "Firmware"
 msgstr "韌體"
 
-#: website/public/get-started/index.html:1517
+#: website/public/get-started/index.html:1526
 msgctxt "page:get-started/index.html"
 msgid "WASM"
 msgstr "WASM"
 
-#: website/public/get-started/index.html:1547
+#: website/public/get-started/index.html:1556
 msgctxt "page:get-started/index.html"
 msgid "ELF / Linux crash"
 msgstr "ELF / Linux 當機記錄"
 
-#: website/public/get-started/index.html:1557
+#: website/public/get-started/index.html:1566
 msgctxt "page:get-started/index.html"
 msgid "HAR / SAZ / mitmproxy"
 msgstr "HAR / SAZ / mitmproxy"
 
-#: website/public/get-started/index.html:1567
+#: website/public/get-started/index.html:1576
 msgctxt "page:get-started/index.html"
 msgid "PCAP / PCAPNG"
 msgstr "PCAP / PCAPNG"
 
-#: website/public/get-started/index.html:1577
+#: website/public/get-started/index.html:1586
 msgctxt "page:get-started/index.html"
 msgid "Logic signals"
 msgstr "邏輯訊號"
 
-#: website/public/get-started/index.html:1587
+#: website/public/get-started/index.html:1596
 msgctxt "page:get-started/index.html"
 msgid "Process behavior"
 msgstr "程序行為"
@@ -12759,7 +12746,7 @@ msgstr "程序行為"
 #. {ph5}: </a >
 #. {ph6}: <a href="../guides/">
 #. {ph7}: </a>
-#: website/public/get-started/index.html:1599
+#: website/public/get-started/index.html:1608
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -12769,18 +12756,18 @@ msgstr ""
 "{ph0}Flutter 指南{ph1} · {ph2}軟體套件與資源{ph3} · {ph4}EVM 位元碼{ph5} · "
 "{ph6}全部分析指南{ph7}"
 
-#: website/public/get-started/index.html:1619
+#: website/public/get-started/index.html:1628
 msgctxt "page:get-started/index.html"
 msgid "Use REA from a terminal"
 msgstr "在終端機中使用 REA"
 
-#: website/public/get-started/index.html:1621
+#: website/public/get-started/index.html:1630
 msgctxt "page:get-started/index.html"
 msgid "CLI commands, global installation and curl"
 msgstr "CLI 指令、全域安裝與 curl"
 
 #. {ph0}: <code>main</code>
-#: website/public/get-started/index.html:1718
+#: website/public/get-started/index.html:1727
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -12788,26 +12775,26 @@ msgid ""
 "list. Ghidra must be configured first."
 msgstr "把 {ph0} 換成目標函式清單中的名稱或位址。先完成 Ghidra 設定再執行。"
 
-#: website/public/get-started/index.html:1722
+#: website/public/get-started/index.html:1731
 msgctxt "page:get-started/index.html"
 msgid ""
 "On macOS or Linux, you can also use the curl installer after preparing "
 "Node.js:"
 msgstr "macOS 或 Linux 準備好 Node.js 後，也可以使用 curl 安裝："
 
-#: website/public/get-started/index.html:1760
+#: website/public/get-started/index.html:1769
 msgctxt "page:get-started/index.html"
 msgid ""
 "Use the client check in step 3 with your setup ID. In editor clients, enable"
 " REA in MCP settings and allow its tools in the agent chat."
 msgstr "在第 3 步的檢查指令中填寫你的 setup ID。使用編輯器時，在 MCP 設定中啟用 REA，並在助手聊天中允許使用它的工具。"
 
-#: website/public/get-started/index.html:1788
+#: website/public/get-started/index.html:1797
 msgctxt "page:get-started/index.html"
 msgid "Windows, WSL and paths with spaces"
 msgstr "Windows、WSL 與含空白的路徑"
 
-#: website/public/get-started/index.html:1789
+#: website/public/get-started/index.html:1798
 msgctxt "page:get-started/index.html"
 msgid ""
 "Use Windows PowerShell for Windows clients and analysis tools. If your agent"
@@ -12817,19 +12804,19 @@ msgstr ""
 "Windows 用戶端和分析工具使用 Windows PowerShell。如果程式開發助手在 WSL 內執行，就在那個 Linux 環境中安裝 "
 "Node.js 和 REA，並使用 Linux 路徑。無介面 provider 與 REA 在同一個系統環境中執行。"
 
-#: website/public/get-started/index.html:1798
+#: website/public/get-started/index.html:1807
 msgctxt "page:get-started/index.html"
 msgid "Windows setup command:"
 msgstr "Windows setup 指令："
 
-#: website/public/get-started/index.html:1816
+#: website/public/get-started/index.html:1825
 msgctxt "page:get-started/index.html"
 msgid "Update or remove REA"
 msgstr "更新或移除 REA"
 
 #. {ph0}: <code>rea update</code>
 #. {ph1}: <code>rea uninstall</code>
-#: website/public/get-started/index.html:1836
+#: website/public/get-started/index.html:1845
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -12840,7 +12827,7 @@ msgstr "全域安裝的 CLI 用 {ph0} 更新。使用 {ph1} 移除 REA 的用戶
 #. {ph0}: <a href="https://github.com/morluto/rea/blob/main/docs/getting-
 #. started/installation.md#diagnose-update-and-remove" >
 #. {ph1}: </a >
-#: website/public/get-started/index.html:1841
+#: website/public/get-started/index.html:1850
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid "{ph0}Update and uninstall details{ph1}"
@@ -12860,26 +12847,26 @@ msgstr "複製 Windows REA setup 指令"
 #: website/public/get-started/index.html:608
 #: website/public/get-started/index.html:638
 #: website/public/get-started/index.html:804
-#: website/public/get-started/index.html:860
-#: website/public/get-started/index.html:876
-#: website/public/get-started/index.html:923
-#: website/public/get-started/index.html:1111
-#: website/public/get-started/index.html:1173
-#: website/public/get-started/index.html:1196
-#: website/public/get-started/index.html:1220
-#: website/public/get-started/index.html:1268
-#: website/public/get-started/index.html:1343
-#: website/public/get-started/index.html:1369
-#: website/public/get-started/index.html:1386
-#: website/public/get-started/index.html:1707
-#: website/public/get-started/index.html:1729
-#: website/public/get-started/index.html:1802
-#: website/public/get-started/index.html:1824
+#: website/public/get-started/index.html:869
+#: website/public/get-started/index.html:885
+#: website/public/get-started/index.html:932
+#: website/public/get-started/index.html:1120
+#: website/public/get-started/index.html:1182
+#: website/public/get-started/index.html:1205
+#: website/public/get-started/index.html:1229
+#: website/public/get-started/index.html:1277
+#: website/public/get-started/index.html:1352
+#: website/public/get-started/index.html:1378
+#: website/public/get-started/index.html:1395
+#: website/public/get-started/index.html:1716
+#: website/public/get-started/index.html:1738
+#: website/public/get-started/index.html:1811
+#: website/public/get-started/index.html:1833
 msgctxt "page:get-started/index.html"
 msgid "Copy command"
 msgstr "複製指令"
 
-#: website/public/get-started/index.html:956
+#: website/public/get-started/index.html:965
 msgctxt "page:get-started/index.html"
 msgid "Copy Notes investigation prompt"
 msgstr "複製筆記調查提示"
@@ -12914,14 +12901,14 @@ msgctxt "page:get-started/index.html"
 msgid "OpenCode · choose an AI model"
 msgstr "OpenCode · 選擇 AI 模型"
 
-#: website/public/get-started/index.html:1327
+#: website/public/get-started/index.html:1336
 msgctxt "page:get-started/index.html"
 msgid "Prepare the IDA registration file"
 msgstr "準備 IDA 設定檔"
 
 #. {ph0}: <code>ida-mcp.json</code>
 #. {ph1}: <code>.txt</code>
-#: website/public/get-started/index.html:1328
+#: website/public/get-started/index.html:1337
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -12935,7 +12922,7 @@ msgstr ""
 #. {ph0}: <code>idb_open</code>
 #. {ph1}: <code>idb_list</code>
 #. {ph2}: <code>idb_close</code>
-#: website/public/get-started/index.html:1335
+#: website/public/get-started/index.html:1344
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -12946,7 +12933,7 @@ msgstr "如果使用提供 {ph0}、{ph1} 和 {ph2} 的無介面 supervisor，檔
 #. {ph0}: <code>command</code>
 #. {ph1}: <code>args</code>
 #. {ph2}: <code>env</code>
-#: website/public/get-started/index.html:1358
+#: website/public/get-started/index.html:1367
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -12957,12 +12944,12 @@ msgstr ""
 "如果連接舊版 1.4.0 GUI 服務，把可用的 {ph0}、{ph1} 和可選的 {ph2} 複製到檔案中。先在 IDA "
 "中打開原始程式並啟動上游外掛，再讓 REA 分析。"
 
-#: website/public/get-started/index.html:1527
+#: website/public/get-started/index.html:1536
 msgctxt "page:get-started/index.html"
 msgid "SQLite database"
 msgstr "SQLite 資料庫"
 
-#: website/public/get-started/index.html:1537
+#: website/public/get-started/index.html:1546
 msgctxt "page:get-started/index.html"
 msgid "EVM bytecode"
 msgstr "EVM 位元碼"
@@ -13013,7 +13000,7 @@ msgid ""
 "in step 3{ph1}."
 msgstr "查看並確認計畫，重新打開 Claude，再{ph0}按第 3 步檢查連接{ph1}。"
 
-#: website/public/get-started/index.html:1232
+#: website/public/get-started/index.html:1241
 msgctxt "page:get-started/index.html"
 msgid ""
 "Replace both paths with your existing installations. For a fresh macOS or "
@@ -13023,12 +13010,12 @@ msgstr ""
 "把兩個路徑換成你已有的安裝位置。如果剛在 macOS 或 Linux arm64 上解壓縮 "
 "Ghidra，先為這台電腦編譯原生反編譯器，再繼續下面的步驟。"
 
-#: website/public/get-started/index.html:1238
+#: website/public/get-started/index.html:1247
 msgctxt "page:get-started/index.html"
 msgid "Build Ghidra's native decompiler"
 msgstr "編譯 Ghidra 的原生反編譯器"
 
-#: website/public/get-started/index.html:1239
+#: website/public/get-started/index.html:1248
 msgctxt "page:get-started/index.html"
 msgid ""
 "On macOS, the build needs Xcode Command Line Tools, make and bison. Use the "
@@ -13038,7 +13025,7 @@ msgstr "macOS 編譯需要 Xcode Command Line Tools、make 和 bison。選擇符
 #. {ph0}: <a href="https://github.com/morluto/rea/blob/main/docs/getting-
 #. started/installation.md#missing-macos-native-decompiler" >
 #. {ph1}: </a >
-#: website/public/get-started/index.html:1244
+#: website/public/get-started/index.html:1253
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid "{ph0}macOS · Intel{ph1}"
@@ -13047,7 +13034,7 @@ msgstr "{ph0}macOS · Intel{ph1}"
 #. {ph0}: <a href="https://github.com/morluto/rea/blob/main/docs/getting-
 #. started/installation.md#macos-arm64-native-decompiler" >
 #. {ph1}: </a >
-#: website/public/get-started/index.html:1250
+#: website/public/get-started/index.html:1259
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid "{ph0}macOS · Apple Silicon{ph1}"
@@ -13057,19 +13044,19 @@ msgstr "{ph0}macOS · Apple Silicon{ph1}"
 #. href="https://github.com/NationalSecurityAgency/ghidra/blob/Ghidra_12.2_build/GhidraDocs/GettingStarted.md#building-
 #. native-components" >
 #. {ph1}: </a >
-#: website/public/get-started/index.html:1256
+#: website/public/get-started/index.html:1265
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid "{ph0}Linux arm64 · native build instructions{ph1}"
 msgstr "{ph0}Linux arm64 · 原生元件編譯說明{ph1}"
 
-#: website/public/get-started/index.html:1264
+#: website/public/get-started/index.html:1273
 msgctxt "page:get-started/index.html"
 msgid "Then check Ghidra and save its paths for your client:"
 msgstr "然後檢查 Ghidra，並為用戶端儲存這些路徑："
 
 #. {ph0}: <span translate="no">200 + 10%</span>
-#: website/public/index.html:392
+#: website/public/index.html:402
 #, python-brace-format
 msgctxt "page:index.html"
 msgid "Why does Calculator give 220 for {ph0}?"
@@ -13077,7 +13064,7 @@ msgstr "為什麼計算機中的 {ph0} 得到 220？"
 
 #. {ph0}: <a href="#what-is-re">
 #. {ph1}: </a>
-#: website/public/index.html:349
+#: website/public/index.html:359
 #, python-brace-format
 msgctxt "page:index.html"
 msgid "{ph0}How it works{ph1}"
@@ -13100,12 +13087,12 @@ msgctxt "page:index.html"
 msgid "See an example ↓"
 msgstr "看一個例子 ↓"
 
-#: website/public/index.html:364
+#: website/public/index.html:374
 msgctxt "page:index.html"
 msgid "How it works"
 msgstr "如何運作"
 
-#: website/public/index.html:366
+#: website/public/index.html:376
 msgctxt "page:index.html"
 msgid ""
 "Reverse engineering means learning how software works by inspecting the "
@@ -13113,81 +13100,81 @@ msgid ""
 "and help you rebuild it."
 msgstr "逆向工程就是透過檢查程式本身，了解軟體如何運作。有了 REA，你的助手可以追蹤程式碼、解釋一個功能，並幫你重新實作它。"
 
-#: website/public/index.html:373
+#: website/public/index.html:383
 msgctxt "page:index.html"
 msgid "Ask about one feature"
 msgstr "問一個具體功能"
 
-#: website/public/index.html:374
+#: website/public/index.html:384
 msgctxt "page:index.html"
 msgid "Give your agent a program or page and a question."
 msgstr "給助手一個程式或頁面，再提一個問題。"
 
-#: website/public/index.html:377
+#: website/public/index.html:387
 msgctxt "page:index.html"
 msgid "Inspect the program"
 msgstr "檢查程式"
 
-#: website/public/index.html:384
+#: website/public/index.html:394
 msgctxt "page:index.html"
 msgid "Explain it, then try a change"
 msgstr "理解它，再試著修改"
 
-#: website/public/index.html:385
+#: website/public/index.html:395
 msgctxt "page:index.html"
 msgid "Your agent uses the findings to explain or rebuild the feature."
 msgstr "助手根據這些發現解釋或重新實作這個功能。"
 
-#: website/public/index.html:401
+#: website/public/index.html:411
 msgctxt "page:index.html"
 msgid "Follow the instructions step by step"
 msgstr "一步步閱讀指令"
 
-#: website/public/index.html:554
+#: website/public/index.html:564
 msgctxt "page:index.html"
 msgid "Ask your agent the same question"
 msgstr "向助手提同一個問題"
 
-#: website/public/index.html:767
+#: website/public/index.html:777
 msgctxt "page:index.html"
 msgid ""
 "Start at 6. Add 0.001 each update without a collision, while speed is below "
 "13."
 msgstr "起始速度為 6。速度低於 13 時，每次沒有發生碰撞的更新增加 0.001。"
 
-#: website/public/index.html:1072
+#: website/public/index.html:1082
 msgctxt "page:index.html"
 msgid ""
 "Explore a feature in a released app or game, with code and checked results."
 msgstr "查看已發行應用程式或遊戲中的一個功能，以及相關程式碼和驗證結果。"
 
-#: website/public/index.html:1083
+#: website/public/index.html:1093
 msgctxt "page:index.html"
 msgid ""
 "Trace Aegis's six-digit login code through its released APK, then move a "
 "demo clock to see why it changes every 30 seconds."
 msgstr "在 Aegis 已發行的 APK 中追蹤六位登入驗證碼，再移動示範時鐘，看看它為什麼每 30 秒變化一次。"
 
-#: website/public/index.html:1094
+#: website/public/index.html:1104
 msgctxt "page:index.html"
 msgid ""
 "Follow Notion's packaged JavaScript to the system clipboard and see how a "
 "copy preserves rich block data."
 msgstr "從 Notion 打包的 JavaScript 追蹤到系統剪貼簿，看看複製如何保留豐富的區塊資料。"
 
-#: website/public/index.html:1105
+#: website/public/index.html:1115
 msgctxt "page:index.html"
 msgid ""
 "Recover how a ball's position becomes left/right sound in a 1996 Windows "
 "game."
 msgstr "還原一款 1996 年 Windows 遊戲如何把球的位置轉成左右聲道的聲音。"
 
-#: website/public/index.html:1201
+#: website/public/index.html:1211
 msgctxt "page:index.html"
 msgid "Choose your target."
 msgstr "選擇你的目標。"
 
-#: website/public/index.html:1202
+#: website/public/index.html:1212
 msgctxt "page:index.html"
 msgid ""
 "These guides cover setup and a first investigation for each kind of "
@@ -13196,7 +13183,7 @@ msgstr "這些指南介紹各類軟體的環境設定和第一次調查。"
 
 #. {ph0}: <a href="#calculator">
 #. {ph1}: </a>
-#: website/public/index.html:609
+#: website/public/index.html:619
 #, python-brace-format
 msgctxt "page:index.html"
 msgid ""
@@ -13212,13 +13199,13 @@ msgstr "彙編節選自已安裝的計算器 DLL。思考過程和回答用於�
 #. {ph5}: <i>
 #. {ph6}: </i>
 #. {ph7}: </span >
-#: website/public/index.html:1236
+#: website/public/index.html:1246
 #, python-brace-format
 msgctxt "page:index.html"
 msgid "{ph0}{ph1}{ph2}{ph3}{ph4}{ph5}{ph6}{ph7}Example prompt · Website"
 msgstr "{ph0}{ph1}{ph2}{ph3}{ph4}{ph5}{ph6}{ph7}示例 prompt · 網站"
 
-#: website/public/index.html:1259
+#: website/public/index.html:1269
 msgctxt "page:index.html"
 msgid "Yes, this one."
 msgstr "對，就是這個網站。"
@@ -13231,7 +13218,7 @@ msgstr "對，就是這個網站。"
 #. {ph5}: <i>
 #. {ph6}: </i>
 #. {ph7}: </span >
-#: website/public/index.html:1264
+#: website/public/index.html:1274
 #, python-brace-format
 msgctxt "page:index.html"
 msgid ""
@@ -13244,7 +13231,7 @@ msgstr "{ph0}{ph1}{ph2}{ph3}{ph4}{ph5}{ph6}{ph7}示例 prompt · 遊戲重建"
 #. {ph3}: </span >
 #. {ph4}: <span class="terminal-cursor" aria-hidden="true">
 #. {ph5}: </span>
-#: website/public/index.html:1278
+#: website/public/index.html:1288
 #, python-brace-format
 msgctxt "page:index.html"
 msgid ""
@@ -13256,18 +13243,18 @@ msgstr ""
 
 #. {ph0}: <a href="showcase/dx-ball/">
 #. {ph1}: </a>
-#: website/public/index.html:1287
+#: website/public/index.html:1297
 #, python-brace-format
 msgctxt "page:index.html"
 msgid "{ph0}See the DX-Ball case study →{ph1}"
 msgstr "{ph0}檢視 DX-Ball 案例 →{ph1}"
 
-#: website/public/index.html:1241
+#: website/public/index.html:1251
 msgctxt "page:index.html"
 msgid "Copy website project prompt"
 msgstr "複製網站專案提示"
 
-#: website/public/index.html:1269
+#: website/public/index.html:1279
 msgctxt "page:index.html"
 msgid "Copy game reconstruction prompt"
 msgstr "複製遊戲重建提示"
@@ -13279,7 +13266,7 @@ msgstr "複製遊戲重建提示"
 #. {ph4}: </span >
 #. {ph5}: <span class="terminal-cursor" aria-hidden="true">
 #. {ph6}: </span>
-#: website/public/index.html:1250
+#: website/public/index.html:1260
 #, python-brace-format
 msgctxt "page:index.html"
 msgid ""
@@ -13287,26 +13274,26 @@ msgid ""
 "me.{ph4}{ph5}{ph6}"
 msgstr "{ph0}›{ph1}{ph2}用 REA 檢查 {ph3}。幫我克隆這個網站。{ph4}{ph5}{ph6}"
 
-#: website/public/index.html:1231
+#: website/public/index.html:1241
 msgctxt "page:index.html"
 msgid "Try a larger project"
 msgstr "試一個更大的專案"
 
-#: website/public/index.html:621
+#: website/public/index.html:631
 msgctxt "page:index.html"
 msgid ""
 "Let’s try two examples: change a game’s speed, then rebuild Calculator’s % "
 "button."
 msgstr "試兩個例子吧：先改變遊戲速度，再重新實作計算機的 % 按鈕。"
 
-#: website/public/index.html:629
+#: website/public/index.html:639
 msgctxt "page:index.html"
 msgid ""
 "The game gets faster as you run. To rebuild it with a speed control, we "
 "first need to find out how the speed changes."
 msgstr "遊戲會隨著奔跑越來越快。要重新實作它並加上速度控制，我們先得弄清速度怎麼變化。"
 
-#: website/public/index.html:635
+#: website/public/index.html:645
 msgctxt "page:index.html"
 msgid "1. Ask about the speed"
 msgstr "1. 問一問速度"
@@ -13319,52 +13306,52 @@ msgstr "1. 問一問速度"
 #. {ph5}: <i>
 #. {ph6}: </i>
 #. {ph7}: </span >
-#: website/public/index.html:638
+#: website/public/index.html:648
 #, python-brace-format
 msgctxt "page:index.html"
 msgid ""
 "{ph0}{ph1}{ph2}{ph3}{ph4}{ph5}{ph6}{ph7}Example question · Dinosaur game"
 msgstr "{ph0}{ph1}{ph2}{ph3}{ph4}{ph5}{ph6}{ph7}範例問題 · 恐龍遊戲"
 
-#: website/public/index.html:661
+#: website/public/index.html:671
 msgctxt "page:index.html"
 msgid "2. Find the speed rule"
 msgstr "2. 找到速度規則"
 
-#: website/public/index.html:662
+#: website/public/index.html:672
 msgctxt "page:index.html"
 msgid ""
 "REA lets the agent read the game’s running code. The speed starts at 6 and "
 "increases a little each update while it is below 13."
 msgstr "REA 讓助手讀到遊戲正在執行的程式碼。速度從 6 開始，低於 13 時，每次更新都會增加一點。"
 
-#: website/public/index.html:669
+#: website/public/index.html:679
 msgctxt "page:index.html"
 msgid "3. Play the result"
 msgstr "3. 玩一玩結果"
 
-#: website/public/index.html:670
+#: website/public/index.html:680
 msgctxt "page:index.html"
 msgid ""
 "We rebuilt that rule in the mini-game below and added a speed slider. Press "
 "Play, then choose your own speed."
 msgstr "我們把這條規則用在下面的小遊戲裡，加上了速度滑桿。點擊開始，再選一個自己的速度。"
 
-#: website/public/index.html:735
+#: website/public/index.html:745
 msgctxt "page:index.html"
 msgid ""
 "Enable JavaScript to play. You can still read the rule and open the source "
 "code below."
 msgstr "開啟 JavaScript 就能玩。你仍然可以閱讀規則，並展開下方的原始碼。"
 
-#: website/public/index.html:853
+#: website/public/index.html:863
 msgctxt "page:index.html"
 msgid ""
 "The % button does different things after + and ×. Let’s find both rules and "
 "try them in a small calculator."
 msgstr "% 按鈕在 + 和 × 之後做的事情不同。我們來找出兩條規則，在一個小計算機裡試試。"
 
-#: website/public/index.html:859
+#: website/public/index.html:869
 msgctxt "page:index.html"
 msgid "1. Ask about the % button"
 msgstr "1. 問一問 % 按鈕"
@@ -13377,35 +13364,35 @@ msgstr "1. 問一問 % 按鈕"
 #. {ph5}: <i>
 #. {ph6}: </i>
 #. {ph7}: </span >
-#: website/public/index.html:862
+#: website/public/index.html:872
 #, python-brace-format
 msgctxt "page:index.html"
 msgid "{ph0}{ph1}{ph2}{ph3}{ph4}{ph5}{ph6}{ph7}Example question · Calculator"
 msgstr "{ph0}{ph1}{ph2}{ph3}{ph4}{ph5}{ph6}{ph7}範例問題 · 計算機"
 
-#: website/public/index.html:885
+#: website/public/index.html:895
 msgctxt "page:index.html"
 msgid "2. Find both rules"
 msgstr "2. 找到兩條規則"
 
-#: website/public/index.html:886
+#: website/public/index.html:896
 msgctxt "page:index.html"
 msgid ""
 "REA helps the agent read the code behind the % button. It applies two "
 "different rules:"
 msgstr "REA 幫助助手讀到 % 按鈕背後的程式碼。它使用兩條不同的規則："
 
-#: website/public/index.html:907
+#: website/public/index.html:917
 msgctxt "page:index.html"
 msgid "3. Try the % button"
 msgstr "3. 試試 % 按鈕"
 
-#: website/public/index.html:908
+#: website/public/index.html:918
 msgctxt "page:index.html"
 msgid "We recreated both rules below. Choose + or ×, press %, then press =."
 msgstr "我們在下面重新實作了兩條規則。選 + 或 ×，按 %，再按 =。"
 
-#: website/public/index.html:288
+#: website/public/index.html:298
 msgctxt "page:index.html"
 msgid "Setup for your platform:"
 msgstr "依你的平台設定："
@@ -13413,14 +13400,14 @@ msgstr "依你的平台設定："
 #. {ph0}: <a href="get-started/#curl-installation" >
 #. {ph1}: <span translate="no">curl</span>
 #. {ph2}: </a >
-#: website/public/index.html:299
+#: website/public/index.html:309
 #, python-brace-format
 msgctxt "page:index.html"
 msgid "Other install options: {ph0}{ph1} →{ph2}"
 msgstr "其他安裝方式：{ph0}{ph1} →{ph2}"
 
 #. {ph0}: <code>rea setup</code>
-#: website/public/get-started/index.html:1740
+#: website/public/get-started/index.html:1749
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -13433,7 +13420,7 @@ msgstr "依設定提示連接你的助手。如果沒有出現提示，執行 {p
 #. setup" >
 #. {ph1}: </a >
 #. {ph2}: <code>6.4.0</code>
-#: website/public/get-started/index.html:1311
+#: website/public/get-started/index.html:1320
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -13446,7 +13433,7 @@ msgstr ""
 #. {ph0}: <code>node scripts/rea.mjs doctor --provider ida --json</code>
 #. {ph1}: <code>node scripts/rea.mjs setup</code>
 #. {ph2}: <code>npx</code>
-#: website/public/get-started/index.html:1320
+#: website/public/get-started/index.html:1329
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -13456,7 +13443,7 @@ msgstr "在已建置的原始碼目錄中，執行 {ph0} 和 {ph1}，不要使�
 
 #. {ph0}: <code>rea</code>
 #. {ph1}: <code>"$HOME/.local/bin/rea" setup</code>
-#: website/public/get-started/index.html:1744
+#: website/public/get-started/index.html:1753
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -13465,7 +13452,7 @@ msgid ""
 msgstr "如果終端找不到 {ph0}，請使用安裝器印出的執行檔路徑。在 Linux 上，預設的設定命令是 {ph1}。"
 
 #. {ph0}: <code>/absolute/path/to/program</code>
-#: website/public/get-started/index.html:1417
+#: website/public/get-started/index.html:1426
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -13479,15 +13466,15 @@ msgstr "使用 REA 和我已設定的分析工具檢查 {ph0}。列出其中的�
 #: website/public/blog/touhou-reconstruction/index.html:1096
 #: website/public/contributors/index.html:2264
 #: website/public/examples/dino-lab/index.html:491
-#: website/public/faq/index.html:592
-#: website/public/first-investigation/index.html:554
-#: website/public/get-started/index.html:1880
+#: website/public/faq/index.html:602
+#: website/public/first-investigation/index.html:564
+#: website/public/get-started/index.html:1889
 #: website/public/guides/browser/index.html:523
 #: website/public/guides/index.html:317
 #: website/public/guides/javascript/index.html:527
 #: website/public/guides/native/index.html:528
 #: website/public/guides/rl-environments/index.html:535
-#: website/public/index.html:1326 website/public/showcase/aegis/index.html:831
+#: website/public/index.html:1336 website/public/showcase/aegis/index.html:831
 #: website/public/showcase/ctf/index.html:793
 #: website/public/showcase/dx-ball/index.html:801
 #: website/public/showcase/index.html:353
@@ -14075,18 +14062,18 @@ msgstr ""
 
 #. {ph0}: <a href="#rl-environments">
 #. {ph1}: </a>
-#: website/public/index.html:353
+#: website/public/index.html:363
 #, python-brace-format
 msgctxt "page:index.html"
 msgid "{ph0}RL environments{ph1}"
 msgstr "{ph0}RL 環境{ph1}"
 
-#: website/public/index.html:1121
+#: website/public/index.html:1131
 msgctxt "page:index.html"
 msgid "Build RL environments."
 msgstr "建立 RL 環境"
 
-#: website/public/index.html:1122
+#: website/public/index.html:1132
 msgctxt "page:index.html"
 msgid ""
 "Turn a recorded web app session into a runnable environment for training and"
@@ -14097,7 +14084,7 @@ msgstr "將錄製的 Web 應用程式工作階段轉為可執行的環境，用�
 #. {ph1}: </a >
 #. {ph2}: <a href="https://x.com/reatools/status/2112574822584918075?s=20" >
 #. {ph3}: </a >
-#: website/public/index.html:1136
+#: website/public/index.html:1146
 #, python-brace-format
 msgctxt "page:index.html"
 msgid "{ph0}Build an RL environment{ph1} · {ph2}Watch the demo on X{ph3}"
@@ -14189,7 +14176,7 @@ msgctxt "page:showcase/index.html"
 msgid "{ph0}Read the guide{ph1} · {ph2}Watch the video{ph3}"
 msgstr "{ph0}建立環境指南{ph1} · {ph2}在 X 上觀看示範{ph3}"
 
-#: website/public/index.html:1147
+#: website/public/index.html:1157
 msgctxt "page:index.html"
 msgid "With REA set up in your agent, give it a task like this:"
 msgstr "在代理中設定好 REA 後，將下方範例的網址與資料夾任務替換為你自己的："
@@ -14202,7 +14189,7 @@ msgstr "在代理中設定好 REA 後，將下方範例的網址與資料夾任�
 #. {ph5}: </span >
 #. {ph6}: <span class="terminal-cursor" aria-hidden="true">
 #. {ph7}: </span>
-#: website/public/index.html:1163
+#: website/public/index.html:1173
 #, python-brace-format
 msgctxt "page:index.html"
 msgid ""
@@ -14216,37 +14203,37 @@ msgstr ""
 "涵蓋列出、建立、重新命名與刪除資料夾。可以建立和刪除測試資料夾， 但不要修改既有資料。 將環境儲存到名為 {ph4} "
 "的資料夾。檢查哪些操作可用，並告訴我如何執行。{ph5}{ph6}{ph7}"
 
-#: website/public/index.html:1175
+#: website/public/index.html:1185
 msgctxt "page:index.html"
 msgid "Example prompt. Replace the URL and folder tasks with your own."
 msgstr "範例提示詞。請替換為你的應用程式網址與任務。"
 
-#: website/public/index.html:1154
+#: website/public/index.html:1164
 msgctxt "page:index.html"
 msgid "Copy example prompt"
 msgstr "複製提示詞"
 
-#: website/public/index.html:315
+#: website/public/index.html:325
 msgctxt "page:index.html"
 msgid "Build RL environments →"
 msgstr "建立 RL 環境 →"
 
-#: website/public/index.html:318
+#: website/public/index.html:328
 msgctxt "page:index.html"
 msgid "Record a web app for training and testing agents."
 msgstr "錄製 Web 應用程式，用於訓練與測試代理。"
 
-#: website/public/index.html:322
+#: website/public/index.html:332
 msgctxt "page:index.html"
 msgid "Investigations and interactive demos."
 msgstr "調查過程與互動示範。"
 
-#: website/public/index.html:325
+#: website/public/index.html:335
 msgctxt "page:index.html"
 msgid "Blog →"
 msgstr "部落格 →"
 
-#: website/public/index.html:326
+#: website/public/index.html:336
 msgctxt "page:index.html"
 msgid "Methods and reconstruction notes."
 msgstr "方法與軟體重建筆記。"
@@ -14268,14 +14255,14 @@ msgctxt "shared"
 msgid "Blue REA lettering beside disassembly, hex data and an agent workflow."
 msgstr "藍色 REA 字樣旁顯示反組譯程式碼、十六進位資料與代理程式的工作流程。"
 
-#: website/public/index.html:378
+#: website/public/index.html:388
 msgctxt "page:index.html"
 msgid ""
 "REA helps your agent read the code and see what the program does while it "
 "runs."
 msgstr "REA 協助你的代理閱讀程式碼，了解程式執行時的行為。"
 
-#: website/public/index.html:1127
+#: website/public/index.html:1137
 msgctxt "page:index.html"
 msgid ""
 "Your agent records the browser's requests and the app's responses. REA uses "
@@ -14283,21 +14270,21 @@ msgid ""
 "running the original app."
 msgstr "你的代理會記錄瀏覽器送出的請求和應用程式傳回的回應。REA 利用這些資料建立本機環境，讓代理不必執行原應用程式就能練習任務。"
 
-#: website/public/index.html:1132
+#: website/public/index.html:1142
 msgctxt "page:index.html"
 msgid ""
 "To support folder deletion, the recording must show the folder before "
 "deletion and confirm it is gone afterward."
 msgstr "若要支援刪除資料夾，記錄必須包含刪除前的資料夾，並確認它在刪除後已不存在。"
 
-#: website/public/index.html:1218
+#: website/public/index.html:1228
 msgctxt "page:index.html"
 msgid "Follow the code inside a JavaScript desktop app."
 msgstr "追蹤 JavaScript 桌面應用程式內部的程式碼。"
 
 #. {ph0}: <a href="faq/">
 #. {ph1}: </a>
-#: website/public/index.html:1300
+#: website/public/index.html:1310
 #, python-brace-format
 msgctxt "page:index.html"
 msgid "{ph0}Read the FAQ{ph1} for setup help and common questions."
@@ -14305,7 +14292,7 @@ msgstr "{ph0}閱讀常見問題{ph1}，取得安裝協助與常見問題解答�
 
 #. {ph0}: <a href="https://discord.gg/GkcryMnJDM">
 #. {ph1}: </a>
-#: website/public/index.html:1304
+#: website/public/index.html:1314
 #, python-brace-format
 msgctxt "page:index.html"
 msgid "{ph0}Join Discord{ph1} to get help and discuss your investigations."
@@ -14313,7 +14300,7 @@ msgstr "{ph0}加入 Discord{ph1}，取得協助並討論你的分析。"
 
 #. {ph0}: <a href="https://github.com/morluto/rea/issues/new/choose" >
 #. {ph1}: </a >
-#: website/public/index.html:1308
+#: website/public/index.html:1318
 #, python-brace-format
 msgctxt "page:index.html"
 msgid "Report a bug or request a feature in {ph0}GitHub issues{ph1}."
@@ -14324,7 +14311,7 @@ msgctxt "page:index.html"
 msgid "REA: Reverse Engineering for Your Coding Agent"
 msgstr "REA: 和程式設計助手一起做逆向工程"
 
-#: website/public/index.html:391
+#: website/public/index.html:401
 msgctxt "page:index.html"
 msgid "See the full Calculator investigation"
 msgstr "展開完整的計算機調查"
@@ -14373,7 +14360,7 @@ msgid ""
 " or a release that includes it."
 msgstr ""
 
-#: website/public/get-started/index.html:1070
+#: website/public/get-started/index.html:1079
 msgctxt "page:get-started/index.html"
 msgid "x86_64 installer on supported distributions"
 msgstr ""
@@ -14395,7 +14382,7 @@ msgid ""
 "another option."
 msgstr ""
 
-#: website/public/get-started/index.html:1100
+#: website/public/get-started/index.html:1109
 msgctxt "page:get-started/index.html"
 msgid ""
 "Automated Linux setup requires an x86_64 host running Ubuntu 24.04+, Fedora "
@@ -14417,7 +14404,7 @@ msgid ""
 "use Ghidra on Linux arm64."
 msgstr ""
 
-#: website/public/faq/index.html:302
+#: website/public/faq/index.html:312
 msgctxt "page:faq/index.html"
 msgid ""
 "Follow the setup refresh command printed by the update. Or reinstall the "
@@ -14432,7 +14419,7 @@ msgstr "依照更新輸出的命令重新整理設定。或者重新安裝最新
 #. {ph5}: </span >
 #. {ph6}: <span class="terminal-cursor" aria-hidden="true">
 #. {ph7}: </span>
-#: website/public/first-investigation/index.html:266
+#: website/public/first-investigation/index.html:276
 #, python-brace-format
 msgctxt "page:first-investigation/index.html"
 msgid ""
@@ -14443,7 +14430,7 @@ msgstr ""
 "{ph0}›{ph1}{ph2}使用 {ph3} 和 {ph4} 全域安裝 "
 "REA，並連線到這個程式設計助手。先展示安裝計劃，等我確認後再執行，然後驗證安裝結果。{ph5}{ph6}{ph7}"
 
-#: website/public/first-investigation/index.html:279
+#: website/public/first-investigation/index.html:289
 msgctxt "page:first-investigation/index.html"
 msgid "Terminal · install and setup"
 msgstr "終端 · 安裝並設定"
@@ -14472,7 +14459,7 @@ msgstr "在目前終端啟用該路徑（也會寫入新的 Bash、Zsh 和登入
 #. {ph5}: </span >
 #. {ph6}: <span class="terminal-cursor" aria-hidden="true">
 #. {ph7}: </span>
-#: website/public/get-started/index.html:843
+#: website/public/get-started/index.html:853
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -14483,14 +14470,14 @@ msgstr ""
 "{ph0}›{ph1}{ph2}使用 {ph3} 和 {ph4} 全域安裝 "
 "REA，並連線到這個程式設計助手。先展示安裝計劃，等我確認後再執行，然後驗證安裝結果。{ph5}{ph6}{ph7}"
 
-#: website/public/get-started/index.html:887
+#: website/public/get-started/index.html:896
 msgctxt "page:get-started/index.html"
 msgid ""
 "In REA's client list, use the arrow keys to move, Space to select your "
 "client and Enter to continue."
 msgstr "在 REA 的用戶端清單中，用方向鍵移動、空白鍵選擇，然後按 Enter 繼續。"
 
-#: website/public/get-started/index.html:1817
+#: website/public/get-started/index.html:1826
 msgctxt "page:get-started/index.html"
 msgid ""
 "To refresh your agent connection, run setup again, review its plan and "
@@ -14510,7 +14497,7 @@ msgstr "複製 Linux 的 Node.js 安裝命令"
 #. {ph5}: </span >
 #. {ph6}: <span class="terminal-cursor" aria-hidden="true">
 #. {ph7}: </span>
-#: website/public/index.html:252
+#: website/public/index.html:262
 #, python-brace-format
 msgctxt "page:index.html"
 msgid ""
@@ -14521,10 +14508,97 @@ msgstr ""
 "{ph0}›{ph1}{ph2}使用 {ph3} 和 {ph4} 全域安裝 "
 "REA，並連線到這個程式設計助手。先展示安裝計劃，等我確認後再執行，然後驗證安裝結果。{ph5}{ph6}{ph7}"
 
-#: website/public/index.html:268
+#: website/public/index.html:278
 msgctxt "page:index.html"
 msgid "Terminal · install and setup"
 msgstr "終端 · 安裝並設定"
+
+#. {ph0}: <code>nvm</code>
+#. {ph1}: <code>fnm</code>
+#. {ph2}: <a href="https://github.com/morluto/rea/blob/main/docs/getting-
+#. started/installation.md#package-runners-and-global-installation" >
+#. {ph3}: </a >
+#: website/public/faq/index.html:246
+#, python-brace-format
+msgctxt "page:faq/index.html"
+msgid ""
+"Client setup needs Node.js and REA paths that remain available after "
+"updates. For {ph0}, {ph1}, or another version manager, follow the "
+"{ph2}installation guide{ph3} before these commands."
+msgstr ""
+"用戶端設定需要在更新後仍可使用的 Node.js 和 REA 路徑。如果使用 {ph0}、{ph1} "
+"或其他版本管理工具，請先按照{ph2}安裝指南{ph3}操作，再執行這些命令。"
+
+#. {ph0}: <code>nvm</code>
+#. {ph1}: <code>fnm</code>
+#. {ph2}: <a href="https://github.com/morluto/rea/blob/main/docs/getting-
+#. started/installation.md#package-runners-and-global-installation" >
+#. {ph3}: </a >
+#: website/public/first-investigation/index.html:250
+#, python-brace-format
+msgctxt "page:first-investigation/index.html"
+msgid ""
+"Client setup needs Node.js and REA paths that remain available after "
+"updates. For {ph0}, {ph1}, or another version manager, follow the "
+"{ph2}installation guide{ph3} before these commands."
+msgstr ""
+"用戶端設定需要在更新後仍可使用的 Node.js 和 REA 路徑。如果使用 {ph0}、{ph1} "
+"或其他版本管理工具，請先按照{ph2}安裝指南{ph3}操作，再執行這些命令。"
+
+#. {ph0}: <code>node -v</code>
+#. {ph1}: <span translate="no">Node.js</span>
+#: website/public/get-started/index.html:299
+#, python-brace-format
+msgctxt "page:get-started/index.html"
+msgid ""
+"If {ph0} prints v22.23.4+, v24.22.1+ or v26.12.1+, check that its path stays"
+" valid after updates. If it prints an older version or \"not recognized\" / "
+"\"command not found\", install {ph1} 24 LTS:"
+msgstr ""
+"如果 {ph0} 顯示 v22.23.4+、v24.22.1+ 或 v26.12.1+，請檢查其路徑在更新後是否仍然有效。如果顯示較舊的版本或 "
+"\"not recognized\" / \"command not found\"，請安裝 {ph1} 24 LTS："
+
+#. {ph0}: <code>nvm</code>
+#. {ph1}: <code>fnm</code>
+#. {ph2}: <a href="https://github.com/morluto/rea/blob/main/docs/getting-
+#. started/installation.md#package-runners-and-global-installation" >
+#. {ph3}: </a >
+#: website/public/get-started/index.html:826
+#, python-brace-format
+msgctxt "page:get-started/index.html"
+msgid ""
+"Client setup needs Node.js and REA paths that remain available after "
+"updates. For {ph0}, {ph1}, or another version manager, follow the "
+"{ph2}installation guide{ph3} before these commands."
+msgstr ""
+"用戶端設定需要在更新後仍可使用的 Node.js 和 REA 路徑。如果使用 {ph0}、{ph1} "
+"或其他版本管理工具，請先按照{ph2}安裝指南{ph3}操作，再執行這些命令。"
+
+#. {ph0}: <code>nvm</code>
+#. {ph1}: <code>fnm</code>
+#. {ph2}: <a href="https://github.com/morluto/rea/blob/main/docs/getting-
+#. started/installation.md#package-runners-and-global-installation" >
+#. {ph3}: </a >
+#: website/public/index.html:235
+#, python-brace-format
+msgctxt "page:index.html"
+msgid ""
+"Client setup needs Node.js and REA paths that remain available after "
+"updates. For {ph0}, {ph1}, or another version manager, follow the "
+"{ph2}installation guide{ph3} before these commands."
+msgstr ""
+"用戶端設定需要在更新後仍可使用的 Node.js 和 REA 路徑。如果使用 {ph0}、{ph1} "
+"或其他版本管理工具，請先按照{ph2}安裝指南{ph3}操作，再執行這些命令。"
+
+#, python-brace-format
+#~ msgctxt "page:get-started/index.html"
+#~ msgid ""
+#~ "If {ph0} prints v22.23.4+, v24.22.1+ or v26.12.1+, you're ready. If it "
+#~ "prints an older version or \"not recognized\" / \"command not found\", "
+#~ "install {ph1} 24 LTS:"
+#~ msgstr ""
+#~ "如果 {ph0} 顯示 v22.23.4+、v24.22.1+ 或 v26.12.1+，就可以繼續。如果版本更舊，或顯示“無法識別”/“command "
+#~ "not found”，先安裝 {ph1} 24 LTS："
 
 #, python-brace-format
 #~ msgctxt "page:faq/index.html"

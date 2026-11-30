@@ -71,6 +71,8 @@ La configurazione registra REA con il tuo agente e installa le istruzioni di wor
 
 Dopo aver installato [Node.js e npm](../reference/supported-targets.md), esegui questo comando da una directory attendibile esterna al progetto da analizzare.
 
+La configurazione del client richiede percorsi di Node.js e REA che rimangano disponibili dopo gli aggiornamenti. Se usi `nvm`, `fnm` o un altro gestore di versioni, segui la [guida all’installazione](../getting-started/installation.md#package-runners-and-global-installation) prima di eseguire questi comandi.
+
 ```bash
 npm install --global rea-agents
 rea setup

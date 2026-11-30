@@ -71,6 +71,8 @@ REA 将智能体连接到分析工具，用于检查原生二进制文件、Java
 
 安装 [Node.js 和 npm](../reference/supported-targets.md) 后，在目标项目之外的可信目录中运行以下命令。
 
+客户端设置需要在更新后仍可使用的 Node.js 和 REA 路径。如果使用 `nvm`、`fnm` 或其他版本管理工具，请先按照[安装指南](../getting-started/installation.md#package-runners-and-global-installation)操作，再执行这些命令。
+
 ```bash
 npm install --global rea-agents
 rea setup

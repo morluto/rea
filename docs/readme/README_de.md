@@ -71,6 +71,8 @@ Die Einrichtung registriert REA bei deinem Agenten und installiert passende Work
 
 Führe diesen Befehl mit installiertem [Node.js und npm](../reference/supported-targets.md) in einem vertrauenswürdigen Verzeichnis außerhalb des zu analysierenden Projekts aus.
 
+Die Client-Einrichtung benötigt Pfade zu Node.js und REA, die nach Updates weiterhin verfügbar sind. Wenn du `nvm`, `fnm` oder einen anderen Versionsmanager verwendest, folge vor diesen Befehlen der [Installationsanleitung](../getting-started/installation.md#package-runners-and-global-installation).
+
 ```bash
 npm install --global rea-agents
 rea setup

@@ -71,6 +71,8 @@ Thiết lập đăng ký REA với tác nhân và cài hướng dẫn công vi�
 
 Sau khi cài [Node.js và npm](../reference/supported-targets.md), chạy lệnh sau từ một thư mục đáng tin cậy bên ngoài dự án cần phân tích.
 
+Việc thiết lập máy khách cần các đường dẫn tới Node.js và REA vẫn khả dụng sau khi cập nhật. Nếu dùng `nvm`, `fnm` hoặc trình quản lý phiên bản khác, hãy làm theo [hướng dẫn cài đặt](../getting-started/installation.md#package-runners-and-global-installation) trước khi chạy các lệnh này.
+
 ```bash
 npm install --global rea-agents
 rea setup

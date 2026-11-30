@@ -71,6 +71,8 @@ REA はエージェントを分析ツールにつなぎ、ネイティブバイ�
 
 [Node.js と npm](../reference/supported-targets.md) をインストールしてから、解析対象のプロジェクト外にある信頼できるディレクトリで次のコマンドを実行します。
 
+クライアントのセットアップには、更新後も利用できる Node.js と REA のパスが必要です。`nvm`、`fnm`、または別のバージョン管理ツールを使用している場合は、これらのコマンドを実行する前に[インストールガイド](../getting-started/installation.md#package-runners-and-global-installation)に従ってください。
+
 ```bash
 npm install --global rea-agents
 rea setup

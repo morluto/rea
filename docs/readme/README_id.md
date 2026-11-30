@@ -71,6 +71,8 @@ Proses penyiapan mendaftarkan REA ke agen Anda dan memasang instruksi alur kerja
 
 Setelah memasang [Node.js dan npm](../reference/supported-targets.md), jalankan perintah ini dari direktori tepercaya di luar proyek yang ingin Anda analisis.
 
+Penyiapan klien memerlukan jalur Node.js dan REA yang tetap tersedia setelah pembaruan. Jika menggunakan `nvm`, `fnm`, atau pengelola versi lainnya, ikuti [panduan instalasi](../getting-started/installation.md#package-runners-and-global-installation) sebelum menjalankan perintah berikut.
+
 ```bash
 npm install --global rea-agents
 rea setup

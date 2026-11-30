@@ -71,6 +71,8 @@ Kurulum, REA'yı ajanınıza kaydeder ve uyumlu iş akışı talimatlarını yü
 
 [Node.js ve npm](../reference/supported-targets.md) kuruluysa bu komutu inceleyeceğiniz projenin dışında, güvendiğiniz bir dizinde çalıştırın.
 
+İstemci kurulumu, güncellemelerden sonra da kullanılabilir kalan Node.js ve REA yolları gerektirir. `nvm`, `fnm` veya başka bir sürüm yöneticisi kullanıyorsanız bu komutları çalıştırmadan önce [kurulum kılavuzunu](../getting-started/installation.md#package-runners-and-global-installation) izleyin.
+
 ```bash
 npm install --global rea-agents
 rea setup

@@ -71,6 +71,8 @@
 
 بعد تثبيت [Node.js وnpm](../reference/supported-targets.md)، شغّل الأمر التالي من مجلد موثوق خارج المشروع الذي تريد تحليله.
 
+يتطلب إعداد العميل مسارات لـ Node.js وREA تظل متاحة بعد التحديثات. إذا كنت تستخدم `nvm` أو `fnm` أو مدير إصدارات آخر، فاتبع [دليل التثبيت](../getting-started/installation.md#package-runners-and-global-installation) قبل تنفيذ هذه الأوامر.
+
 ```bash
 npm install --global rea-agents
 rea setup

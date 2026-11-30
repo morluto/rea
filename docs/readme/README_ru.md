@@ -71,6 +71,8 @@ REA подключает вашего агента к инструментам �
 
 Установите [Node.js и npm](../reference/supported-targets.md) и выполните команду в доверенном каталоге за пределами исследуемого проекта.
 
+Для настройки клиента нужны пути к Node.js и REA, которые остаются доступными после обновлений. Если вы используете `nvm`, `fnm` или другой менеджер версий, следуйте [руководству по установке](../getting-started/installation.md#package-runners-and-global-installation), прежде чем выполнять эти команды.
+
 ```bash
 npm install --global rea-agents
 rea setup

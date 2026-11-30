@@ -71,6 +71,8 @@ REA는 에이전트를 분석 도구에 연결해 네이티브 바이너리, Jav
 
 [Node.js와 npm](../reference/supported-targets.md)을 설치한 다음 분석 대상 프로젝트 외부의 신뢰할 수 있는 디렉터리에서 다음 명령을 실행하세요.
 
+클라이언트 설정에는 업데이트 후에도 사용할 수 있는 Node.js 및 REA 경로가 필요합니다. `nvm`, `fnm` 또는 다른 버전 관리자를 사용한다면 아래 명령을 실행하기 전에 [설치 가이드](../getting-started/installation.md#package-runners-and-global-installation)를 따르세요.
+
 ```bash
 npm install --global rea-agents
 rea setup

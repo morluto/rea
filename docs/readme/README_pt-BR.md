@@ -71,6 +71,8 @@ A configuração registra o REA no seu agente e instala as instruções de traba
 
 Com [Node.js e npm](../reference/supported-targets.md) instalados, execute este comando em um diretório confiável fora do projeto que você vai analisar.
 
+A configuração do cliente precisa de caminhos para Node.js e REA que continuem disponíveis após as atualizações. Se você usa `nvm`, `fnm` ou outro gerenciador de versões, siga o [guia de instalação](../getting-started/installation.md#package-runners-and-global-installation) antes de executar estes comandos.
+
 ```bash
 npm install --global rea-agents
 rea setup

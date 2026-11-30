@@ -71,6 +71,8 @@ REA 將 AI 代理連接到分析工具，用於檢查原生二進位檔案、Jav
 
 安裝 [Node.js 和 npm](../reference/supported-targets.md) 後，在目標專案以外可信任的目錄中執行下列指令。
 
+用戶端設定需要在更新後仍可使用的 Node.js 和 REA 路徑。如果使用 `nvm`、`fnm` 或其他版本管理工具，請先按照[安裝指南](../getting-started/installation.md#package-runners-and-global-installation)操作，再執行這些命令。
+
 ```bash
 npm install --global rea-agents
 rea setup

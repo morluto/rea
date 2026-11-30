@@ -73,6 +73,8 @@ Setup REA ko aapke agent ke saath register karta hai aur uske mutabiq workflow i
 
 [Node.js aur npm](../reference/supported-targets.md) install karne ke baad yeh command target project se bahar kisi bharosemand directory mein chalayein.
 
+Client setup ke liye Node.js aur REA ke aise paths chahiye jo updates ke baad bhi dastiyab rahen. Agar aap `nvm`, `fnm`, ya koi aur version manager istemal karte hain, to in commands ko chalane se pehle [installation guide](../getting-started/installation.md#package-runners-and-global-installation) par amal karein.
+
 ```bash
 npm install --global rea-agents
 rea setup
