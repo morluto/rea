@@ -49,8 +49,9 @@ describe("HopperRequestQueue deadlines", () => {
       },
     });
     expect(sent).toEqual([1]);
+    // The deadline elapsed before the abort, so the caller timed out.
     expect(queue.activity()).toMatchObject({
-      callerState: "cancelled",
+      callerState: "timed_out",
       queuedRequests: 1,
     });
     expect(vi.getTimerCount()).toBe(0);
@@ -127,9 +128,13 @@ describe("HopperRequestQueue deadlines", () => {
         },
       },
     );
-    await expect(pending).resolves.toMatchObject({
-      ok: false,
-      error: { cause: reason },
+    const result = await pending;
+    if (result.ok) throw new Error("Expected cancellation");
+    expect(result.error.cause).toBe(reason);
+    // The slot was reserved but nothing was sent, so nothing reached Hopper.
+    expect(result.error.ownPresentation()?.details).toEqual({
+      operation: "hopper",
+      cleanup: "complete",
     });
     expect(vi.getTimerCount()).toBe(0);
     expect(send).not.toHaveBeenCalled();
