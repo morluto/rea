@@ -137,7 +137,10 @@ it("runs every managed static inspection independently of an active native targe
     details: { operation: "inspect_managed_artifact", path: nativePath },
   });
   const members = structured(
-    await client.callTool({ name: "inspect_managed_members", arguments: {} }),
+    await client.callTool({
+      name: "inspect_managed_members",
+      arguments: { path },
+    }),
   );
   expect(members).toMatchObject({
     operation: "inspect_managed_members",
@@ -153,10 +156,13 @@ it("runs every managed static inspection independently of an active native targe
   expect(otherArtifact).toMatchObject({
     subject: { local_path: otherPath, identity: { format: "pe" } },
   });
-  const reusedOtherTarget = structured(
-    await client.callTool({ name: "inspect_managed_members", arguments: {} }),
+  const otherMembers = structured(
+    await client.callTool({
+      name: "inspect_managed_members",
+      arguments: { path: otherPath },
+    }),
   );
-  expect(reusedOtherTarget).toMatchObject({
+  expect(otherMembers).toMatchObject({
     operation: "inspect_managed_members",
     subject: { local_path: otherPath, identity: { format: "pe" } },
   });
@@ -194,6 +200,111 @@ it("runs every managed static inspection independently of an active native targe
     },
   });
   await assertFieldMemberRefToken(client, fieldTokenPath);
+});
+
+it("resolves an omitted managed path to the open PE and drops it on close and reset", async () => {
+  const directory = await createTestTempDirectory(
+    "rea-managed-path-lifecycle-",
+  );
+  const leftPath = join(directory, "left.dll");
+  const rightPath = join(directory, "right.dll");
+  await writeFile(leftPath, buildManagedPeFixture({ methodName: "Left" }));
+  await writeFile(rightPath, buildManagedPeFixture({ methodName: "Right" }));
+  const session = composeBinarySession(new AnalysisProviderRegistry([]), [
+    new ManagedStaticProvider(),
+  ]);
+  const { client } = await createApplicationMcpHarness({
+    session,
+    clientIdentity: { name: "managed-path-lifecycle", version: "1.0.0" },
+  });
+  const missingManagedPath = (operation: string) => ({
+    code: "invalid_request",
+    details: {
+      operation,
+      issues: [
+        {
+          path: ["path"],
+          reason: "missing_argument",
+          message: "Pass path or open_binary a managed PE.",
+        },
+      ],
+    },
+  });
+  const expectMissingManagedPath = (
+    result: CallToolResult,
+    operation: string,
+  ): void => {
+    const projected = parseMcpToolError(result);
+    expect(projected.error).toMatchObject(missingManagedPath(operation));
+    const text = JSON.stringify(projected);
+    expect(text).not.toContain(leftPath);
+    expect(text).not.toContain(rightPath);
+  };
+
+  const selected = structured(
+    await client.callTool({
+      name: "inspect_managed_artifact",
+      arguments: { path: leftPath },
+    }),
+  );
+  expect(selected).toMatchObject({
+    subject: { local_path: leftPath, identity: { format: "pe" } },
+  });
+  expect(
+    (
+      await client.callTool({
+        name: "open_binary",
+        arguments: { path: rightPath },
+      })
+    ).isError,
+  ).not.toBe(true);
+  expect(
+    structured(
+      await client.callTool({ name: "binary_session", arguments: {} }),
+    ),
+  ).toMatchObject({ result: { open: true, path: rightPath, format: "pe" } });
+  const opened = structured(
+    await client.callTool({
+      name: "inspect_managed_artifact",
+      arguments: {},
+    }),
+  );
+  expect(opened).toMatchObject({
+    subject: { local_path: rightPath, identity: { format: "pe" } },
+  });
+  expect(opened.subject).not.toMatchObject({ local_path: leftPath });
+  expect(
+    (await client.callTool({ name: "close_binary", arguments: {} })).isError,
+  ).not.toBe(true);
+  expect(
+    structured(
+      await client.callTool({ name: "binary_session", arguments: {} }),
+    ),
+  ).toMatchObject({ result: { open: false } });
+  expectMissingManagedPath(
+    await client.callTool({
+      name: "inspect_managed_members",
+      arguments: {},
+    }),
+    "inspect_managed_members",
+  );
+  expect(
+    structured(
+      await client.callTool({ name: "reset_investigation", arguments: {} }),
+    ),
+  ).toMatchObject({ result: { retained_target: false } });
+  expect(
+    structured(
+      await client.callTool({ name: "binary_session", arguments: {} }),
+    ),
+  ).toMatchObject({ result: { open: false } });
+  expectMissingManagedPath(
+    await client.callTool({
+      name: "inspect_managed_native_boundaries",
+      arguments: {},
+    }),
+    "inspect_managed_native_boundaries",
+  );
 });
 
 it("compares observed call-target names through the managed MCP contract", async () => {
@@ -477,6 +588,9 @@ const verifyManagedComparisonAndReconstruction = async (
       }),
     ),
   );
+  expect(right).toMatchObject({
+    subject: { local_path: rightPath, identity: { format: "pe" } },
+  });
   const compared = inlineEvidence(
     structured(
       await client.callTool({

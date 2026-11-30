@@ -38,7 +38,7 @@ export const registerManagedCommands = (
   registerManagedWorkflowCommands(cli, logger);
 };
 
-/** The one-shot CLI opens its target; MCP may reuse a selected one. */
+/** The one-shot CLI opens its target; MCP uses an explicit path or the open managed PE. */
 const managedTarget = {
   sessionTarget: { description: "Managed PE executable or assembly path" },
   omit: { path: "The CLI selects the managed target as its first argument" },

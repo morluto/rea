@@ -15,19 +15,17 @@ import { err } from "../domain/result.js";
 import type { ProviderOperation } from "./providerOperationToolHandler.js";
 
 /**
- * Route managed PE/CLI operations to the execution-free managed reader. A
- * call without `path` reads the managed file last selected through this
- * server, else the active target when it is a managed PE; the selection
- * lasts as long as the returned router.
+ * Route managed PE/CLI operations to the execution-free managed reader.
+ * A call without `path` reads the active target when it is a managed PE.
  */
-export const managedAnalysisForAdmission = (
-  activeTarget: (() => BinaryTarget | undefined) | undefined,
-  createManagedBinarySession: () =>
-    | ManagedBinarySessionPort
-    | Promise<ManagedBinarySessionPort>,
-): ((analysis: AnalysisOperationPort) => AnalysisOperationPort) => {
-  let selectedManagedPath: string | undefined;
-  return (analysis) => ({
+export const managedAnalysisForAdmission =
+  (
+    activeTarget: (() => BinaryTarget | undefined) | undefined,
+    createManagedBinarySession: () =>
+      | ManagedBinarySessionPort
+      | Promise<ManagedBinarySessionPort>,
+  ): ((analysis: AnalysisOperationPort) => AnalysisOperationPort) =>
+  (analysis) => ({
     execute: async (operation, parameters, executionOptions) => {
       if (!isManagedToolName(operation))
         return analysis.execute(operation, parameters, executionOptions);
@@ -36,34 +34,28 @@ export const managedAnalysisForAdmission = (
       const path =
         typeof requestedPath === "string"
           ? requestedPath
-          : (selectedManagedPath ??
-            (target?.format === "pe" && target.managed
-              ? target.path
-              : undefined));
+          : target?.format === "pe" && target.managed
+            ? target.path
+            : undefined;
       if (path === undefined)
         return err(
           new AnalysisInputError(operation, undefined, [
             {
               path: ["path"],
               reason: "missing_argument",
-              message:
-                "Provide a managed PE/CLI path or first select one with inspect_managed_artifact.",
+              message: "Pass path or open_binary a managed PE.",
             },
           ]),
         );
-      const execution = await runManagedProviderExecution(
+      return runManagedProviderExecution(
         { createManagedBinarySession },
         path,
         operation,
         executionOptions?.signal,
         parameters,
       );
-      if (execution.ok && typeof requestedPath === "string")
-        selectedManagedPath = requestedPath;
-      return execution;
     },
   });
-};
 
 /**
  * Route an `inspect_artifact` call that names a path to the path's own
