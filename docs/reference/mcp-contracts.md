@@ -1177,6 +1177,17 @@ rejects the cursor and the client restarts without one. Opening or closing a tar
 health transition leaves that catalog unchanged and does not emit
 `notifications/tools/list_changed`.
 
+Each listed domain tool carries its owning family in `_meta`, for example
+`{ "io.github.morluto/rea": { "family": "native" } }`. The value is a
+`tools.families` ID from the product catalog, using the same vocabulary as
+[`REA_MCP_TOOL_FAMILIES`](#tool-family-advertising-scope). Clients and gateways
+can use it to group definitions without inferring families from tool names.
+
+Family metadata does not report current availability or load additional tools.
+Read `binary_session` for current target, provider, and host availability. The
+adapter's `discover_tools` has no selectable family and omits this metadata;
+it remains available independently of the selected families.
+
 Call `binary_session` with `{}` and read `result.tool_availability` to choose a
 callable operation for the current target, provider, host, and negotiated client
 capabilities. The default result contains the complete inventory in groups that

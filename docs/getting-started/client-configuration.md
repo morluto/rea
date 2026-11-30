@@ -1244,6 +1244,10 @@ listed tool before opting into hot/cold on another Harness version. To restore
 upfront advertisement, run `rea setup --client dsh --tool-catalog-profile full`
 and restart Harness.
 
+REA also advertises [tool-family metadata](../reference/mcp-contracts.md#identity-and-discovery)
+that a compatible client or gateway can use to group definitions. Those labels
+do not establish support for loading tools during an active task.
+
 REA's optional [native client verification](../development/testing.md#end-to-end-integration-and-golden-evidence)
 checks headless chat, skill loading, all tool input schemas and actual analysis
 using the installed Harness and a local model fixture. This establishes the
