@@ -184,6 +184,38 @@ describe("discoverCompatibleGhidraJavaCandidates", () => {
 });
 
 describe("discoverCompatibleGhidraJavaCandidates on Linux and Windows", () => {
+  it("does not reprobe the Linux PATH JVM the installation already probed", async () => {
+    const environment = { PATH: "/usr/bin" };
+    const installation = await inspectGhidraInstallation(
+      {
+        resourceOwner: inspectionResources.owner,
+        environment,
+        platform: "linux",
+        architecture: "x64",
+        installDir: INSTALL,
+      },
+      {
+        readText: () => "application.version=12.2\napplication.java.min=25\n",
+        executable: () => true,
+        probeJava: () => missingJavaProbe,
+      },
+    );
+    expect(installation.javaCommand).toBe("/usr/bin/java");
+    const probed: string[] = [];
+
+    await expect(
+      discoverCompatibleGhidraJavaCandidates(
+        installation,
+        { environment, resourceOwner: inspectionResources.owner },
+        {
+          ...candidateHost({}, {}, probed),
+          executable: () => true,
+        },
+      ),
+    ).resolves.toEqual([]);
+    expect(probed).toEqual([]);
+  });
+
   it("deduplicates Linux JVM aliases and rejects runtimes admission refuses", async () => {
     const installation = await failedJavaInstallation(
       "linux",

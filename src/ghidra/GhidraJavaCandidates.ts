@@ -5,15 +5,15 @@ import { cancelledBy, carriedReason } from "../domain/analysisErrorCore.js";
 import { compareUnicodeCodePoints } from "../domain/unicodeCodePointOrder.js";
 import { isExecutableFileSync } from "../filesystem/regularFileProbe.js";
 import type { RetainedResourceScope } from "../ports/AnalysisProvider.js";
+import type { GhidraInstallationInspection } from "./GhidraInstallation.js";
 import {
   ghidraDiscoveryDirectoryEntries,
   ghidraJavaAdmitted,
   ghidraJavaEnvironment,
   homebrewJavaCommands,
   javaLaunchersOnPath,
-  type GhidraInstallationHost,
-  type GhidraInstallationInspection,
-} from "./GhidraInstallation.js";
+  type GhidraJavaSelectionHost,
+} from "./GhidraJavaSelection.js";
 import { probeGhidraJava } from "./GhidraJavaProbe.js";
 
 const OPERATION = "ghidra:java-candidates";
@@ -27,7 +27,7 @@ export interface GhidraJavaCandidate {
 
 /** The installation host's discovery seams, plus realpath for deduplication. */
 export type GhidraJavaCandidateHost = Required<
-  Pick<GhidraInstallationHost, "directoryEntries" | "executable" | "probeJava">
+  Pick<GhidraJavaSelectionHost, "directoryEntries" | "executable" | "probeJava">
 > & { readonly realpath: (path: string) => string };
 
 const systemGhidraJavaCandidateHost = (): GhidraJavaCandidateHost => ({

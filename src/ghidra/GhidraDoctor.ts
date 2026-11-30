@@ -12,9 +12,9 @@ import {
 } from "./GhidraAdmission.js";
 import {
   inspectGhidraInstallation,
-  type GhidraInstallationCheck,
   type GhidraInstallationInspection,
 } from "./GhidraInstallation.js";
+import type { GhidraInstallationCheck } from "./GhidraInstallationChecks.js";
 import {
   discoverCompatibleGhidraJavaCandidates,
   type GhidraJavaCandidate,
