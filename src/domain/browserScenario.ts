@@ -18,6 +18,7 @@ import {
   savedPlaceholderNames,
   validBasicCredentialUsername,
 } from "./browserScenarioValues.js";
+import { isTransportCredentialHeader } from "./explicitSensitiveValues.js";
 import type { JsonValue } from "./jsonValue.js";
 
 export const browserScenarioInputSchema = z.strictObject({
@@ -219,7 +220,33 @@ const validateRequestSteps = (
           ["actions", index, "headers", position, "value", "parts", 1],
           "Basic credentials take their password from a declared secret, a saved value, a cookie or local storage, not a literal",
         );
+      // Evidence records literals as written, so a transport credential must come from a reference.
+      if (
+        isTransportCredentialHeader(header.name) &&
+        header.value.source === "literal" &&
+        header.value.value !== ""
+      )
+        addIssue(
+          context,
+          ["actions", index, "headers", position, "value"],
+          `${header.name} takes its value from a declared secret, a saved value, a cookie or local storage, not a literal`,
+        );
     });
+  });
+};
+
+/** Cookie seeds carry transport credentials, which Evidence would record as written. */
+const validateCookieSeeds = (
+  scenario: ScenarioShape,
+  context: z.RefinementCtx,
+): void => {
+  scenario.storage.cookies.forEach((cookie, index) => {
+    if (cookie.value.source === "literal" && cookie.value.value !== "")
+      addIssue(
+        context,
+        ["storage", "cookies", index, "value"],
+        "Cookie seeds take their value from a declared secret, not a literal",
+      );
   });
 };
 
@@ -282,6 +309,7 @@ const validateBrowserScenario = (
   );
 
   validateRequestSteps(scenario, context);
+  validateCookieSeeds(scenario, context);
   validateSavedValues(scenario, context);
   // Reference identity is global; source uses remain in the parsed scenario.
   const references = new Set(scenario.actions.flatMap(actionSecretReferences));

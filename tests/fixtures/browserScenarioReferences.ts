@@ -25,7 +25,7 @@ export const browserScenarioReferences = (
           ? [
               {
                 name: "fixture",
-                value: { source: "literal", value: "fixture" },
+                value: { source: "secret", secret_id: "token" },
                 destination: { url: "http://127.0.0.1:1/", query: entries },
                 http_only: false,
                 secure: false,

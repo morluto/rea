@@ -1260,7 +1260,7 @@ it.each([
             http_only: true,
             secure: true,
             same_site: "Lax",
-            value: { source: "literal", value: "selected" },
+            value: { source: "literal", value: "" },
             destination: { url: "https://storage.example.test/" },
           },
         ],

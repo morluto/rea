@@ -248,8 +248,9 @@ language environments.
 
 HTTP(S) URLs may include ordinary query values and fragments directly. Use
 ordered structured query entries when a value needs to reference a declared
-environment-backed secret. Form, storage, and cookie values are either literal
-strings or declared secret references; request step headers can also read a
+environment-backed secret. Form and storage values are either literal
+strings or declared secret references; cookie seed values come from declared
+secrets, since Evidence records literals as written. Request step headers can also read a
 cookie or local storage value from the page, and request steps and `goto`
 destinations can send [saved values](#saved-values). Raw URL userinfo credentials are rejected.
 Captured credential-header
@@ -452,7 +453,10 @@ data you may change. This scenario creates one item:
   their own header. Each part is a literal, a declared secret, a saved value, a
   cookie or a local storage entry, so a header a frontend builds from a login
   token can be sent too; the password is never a literal other than empty, since
-  Evidence records literals as written, and a username with a colon fails the
+  Evidence records literals as written. A transport credential header such as
+  Authorization likewise takes its value from a declared secret, a saved
+  value, a cookie or local storage, never a non-empty literal. A username
+  with a colon fails the
   step, since Basic authentication ends the username at its first colon. The
   encoded value is redacted however short, as
   `[REDACTED:page:<step_id>.<header>]`, and parts read from the page are

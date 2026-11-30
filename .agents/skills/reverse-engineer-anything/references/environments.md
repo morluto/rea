@@ -187,7 +187,9 @@ About `request` steps:
   `"Bearer "` or `"Basic "`. Each credential part is a literal, secret, saved
   value, cookie or local storage entry, so a header the frontend builds from a
   login token (the username and the token) can be copied too; the password is
-  a secret or saved value, never a literal. Copy the
+  a secret or saved value, never a literal. Transport credential headers such
+  as Authorization likewise take a secret, saved or page value, never a
+  literal, and cookie seeds take declared secrets. Copy the
   headers the application's own requests send (a CSRF header such as
   `X-CSRFToken` from the `csrftoken` cookie, a bearer token). Values read from the page are redacted from records made after they
   are read, not from the login response that returned them, and values
