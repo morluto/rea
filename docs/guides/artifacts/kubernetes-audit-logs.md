@@ -1,0 +1,105 @@
+# Kubernetes audit logs
+
+REA inventories exported Kubernetes API audit logs locally. It reports line,
+stage and verb totals, plus a bounded sample of requests joined by `auditID`.
+It does not contact a cluster or run `kubectl`.
+
+## Inspect a log
+
+Use a JSON-lines file with one audit event per line. The first non-empty record
+must contain a string `auditID` and a recognized stage: `RequestReceived`,
+`ResponseStarted`, `ResponseComplete` or `Panic`. REA accepts leading blank lines,
+JSON whitespace and a leading UTF-8 BOM.
+
+```bash
+rea inspect-artifact /artifacts/audit.jsonl --json
+```
+
+The format name is `kubernetes-audit-log`. In the `inventory_artifact` substep,
+find the root occurrence with `logical_path: "."`. Its `format_metadata` contains
+the audit inventory. The log declares no child members.
+
+For MCP, select the absolute file path with `open_binary`, then call
+`inspect_artifact` in that session.
+
+## Read the inventory
+
+| Fields                                                                     | Meaning                                                                         |
+| -------------------------------------------------------------------------- | ------------------------------------------------------------------------------- |
+| `line_count`, `event_count`                                                | Lines scanned and valid audit stage lines. Blank lines count as lines.          |
+| `stage_counts`, `verb_counts`                                              | Histograms with `label` and `count` rows.                                       |
+| `events`                                                                   | A sample of requests grouped by `audit_id`, rather than every stage line.       |
+| `oversized_line_count`, `line_bytes_limit`                                 | Lines omitted by the effective per-line allowance.                              |
+| `malformed_line_count`, `malformed_lines`, `omitted_malformed_lines`       | Invalid records, sampled diagnostics and diagnostics omitted from that sample.  |
+| `unsampled_event_line_count`, `unlisted_verb_line_count`                   | Valid stage lines or verb occurrences outside the retained samples.             |
+| `sample_missing_terminal_stage_count`, `sample_duplicate_stage_line_count` | Missing terminal stages and duplicate stage lines within the request sample.    |
+| `depth_limited_line_count`, `trailing_bytes`                               | Lines that reach the JSON depth bound and bytes in the final unterminated line. |
+
+Each sampled request can retain its URI, verb, user, groups, source IPs, user
+agent, resource, namespace, object name and response code. Its `stages` retain
+the stage name, source line, parsed request timestamp and response code.
+Timestamps use epoch milliseconds. Missing or uninterpretable optional fields
+are `null`.
+
+The flags `request_fields_omitted`, `depth_limited` and `unsupported_version`
+explain gaps in request data. `omitted_stage_lines` counts stage records beyond
+the retained sample.
+
+For example, `RequestReceived` and `ResponseComplete` records with the same
+`auditID` contribute two to `event_count` and form one sampled request.
+A final line without a newline is still processed when it fits the allowance.
+
+## Bounds and recovery
+
+The reader refuses files larger than 4 GiB. Use smaller exported files for
+larger captures.
+
+The default line allowance is 4 MiB. Larger lines count as oversized and do not
+contribute to event, stage or verb totals. Raise the allowance on the next call,
+up to 16 MiB:
+
+```bash
+rea inspect-artifact /artifacts/audit.jsonl \
+  --artifact-limits '{"kubernetes_audit_log":{"line_bytes":8388608}}' --json
+```
+
+For MCP, pass the same policy to `inspect_artifact`:
+
+```json
+{
+  "artifact_limits": {
+    "kubernetes_audit_log": { "line_bytes": 8388608 }
+  }
+}
+```
+
+The result reports the effective policy in `effective_limits.kubernetes_audit_log`.
+See [artifact reader admission](../../reference/limits-and-recovery.md#artifact-reader-admission)
+for shared control semantics.
+
+The inventory retains at most 32 audit IDs, four stage records per ID,
+16 malformed-line diagnostics and 32 verb labels. Distinct stages take
+precedence over repeated stages. Aggregate counters include admitted lines
+beyond these samples.
+
+Optional sample text shares a 128 KiB budget. ID and verb keys longer than
+128 UTF-16 units are not sampled. JSON nesting stops at 64 containers.
+Omitted fields remain unknown. There is no pagination or filtering for the
+event sample.
+
+## Interpretation limits
+
+The reader interprets `audit.k8s.io/v1` and `audit.k8s.io/v1beta1` records.
+A missing `apiVersion` uses the same interpretation. Other declared versions
+retain their audit ID and stage, with a limitation and unknown request fields.
+After recognition, the reader continues past malformed records and inspects
+later valid records.
+
+Coverage remains `unknown`. This inventory does not establish capture
+completeness, audit-policy coverage or authenticity.
+
+The reader skips unknown fields, annotations, impersonation details and
+request/response bodies when it interprets valid records. There is no raw-record
+collection or body-inspection control. Diagnostic excerpts can include source
+text. Usernames, groups, source IPs and user agents can remain in the metadata.
+This output is not a redacted export. REA does not modify the source file.
