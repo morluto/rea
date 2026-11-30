@@ -70,7 +70,6 @@ describe("RomfsArtifactReader boundaries", () => {
 
     const deepPath = await writeBoundaryImage(
       buildRomfsImage({
-        includeRootDotEntries: false,
         entries: [nest(3)],
       }).bytes,
     );

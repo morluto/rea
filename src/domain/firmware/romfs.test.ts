@@ -73,7 +73,71 @@ describe("romfs domain parser", () => {
     });
   });
 
-  it("parses nested directories, regular files, symlinks, hardlinks, and special nodes", async () => {
+  it.each([false, true])(
+    "reads files from a detached root child chain (root hardlink: %s)",
+    async (rootHardlink) => {
+      const files = [
+        { kind: "file", name: "first.txt", content: "first payload" },
+        { kind: "file", name: "second.txt", content: "second payload" },
+      ] as const;
+      const root: RomfsFixtureNode = {
+        kind: "directory",
+        name: "root",
+        includeDotEntries: false,
+        children: files,
+      };
+      const built = buildRomfsImage({
+        includeRootDotEntries: false,
+        entries: rootHardlink
+          ? [{ kind: "hardlink", name: ".", targetPath: "root" }, root]
+          : [root],
+      });
+      const rootOffset = built.headerOffsets.get("root")!;
+      expect(built.bytes.readUInt32BE(rootOffset) >>> 4).toBe(0);
+      expect(built.bytes.readUInt32BE(rootOffset + 4)).toBe(
+        built.headerOffsets.get("root/first.txt"),
+      );
+
+      const reader = bufferReader(built.bytes);
+      const result = await parseRomfsImage(built.bytes.length, reader);
+      if (!result.ok) throw new Error(result.error.message);
+      expect(result.value.complete).toBe(true);
+      expect(result.value.metadata).toMatchObject({
+        directory_count: 0,
+        file_count: 2,
+        hardlink_count: 0,
+      });
+      expect(result.value.entries.map((entry) => entry.path)).toEqual(
+        files.map((file) => file.name),
+      );
+      for (const [index, entry] of result.value.entries.entries()) {
+        if (entry.dataOffset === null || entry.size === null)
+          throw new Error("Expected an extractable file range");
+        const extracted = await reader.read(entry.dataOffset, entry.size);
+        expect(extracted.equals(Buffer.from(files[index]!.content))).toBe(true);
+      }
+    },
+  );
+
+  it("rejects a cycle in root hardlinks", async () => {
+    const built = buildRomfsImage({
+      includeRootDotEntries: false,
+      entries: [
+        { kind: "hardlink", name: ".", targetPath: "alias" },
+        { kind: "hardlink", name: "alias", targetPath: "." },
+      ],
+    });
+    const result = await parseRomfsImage(
+      built.bytes.length,
+      bufferReader(built.bytes),
+    );
+    expect(result).toMatchObject({
+      ok: false,
+      error: { kind: "malformed", message: expect.stringContaining("cycle") },
+    });
+  });
+
+  it("parses nested entries with a genromfs self-pointing root", async () => {
     const built = buildRomfsImage({
       volumeName: "uclinux-root",
       entries: [
@@ -134,6 +198,10 @@ describe("romfs domain parser", () => {
       ],
     });
 
+    expect(built.bytes.readUInt32BE(built.firstHeaderOffset) & 7).toBe(1);
+    expect(built.bytes.readUInt32BE(built.firstHeaderOffset + 4)).toBe(
+      built.firstHeaderOffset,
+    );
     const result = await parseRomfsImage(
       built.bytes.length,
       bufferReader(built.bytes),
@@ -355,7 +423,6 @@ describe("romfs domain parser", () => {
 
   it("rejects cyclic next_filehdr and spec_info pointers as malformed", async () => {
     const built = buildRomfsImage({
-      includeRootDotEntries: false,
       entries: [
         {
           kind: "directory",
@@ -412,7 +479,7 @@ describe("romfs domain parser", () => {
     expect(rangeRes.ok).toBe(false);
     if (!rangeRes.ok) expect(rangeRes.error.kind).toBe("malformed");
 
-    // Unaligned spec_info on a directory header.
+    // Unaligned spec_info on the root directory header.
     const dirBuilt = buildRomfsImage({
       includeRootDotEntries: false,
       entries: [{ kind: "directory", name: "d", children: [] }],
@@ -424,8 +491,13 @@ describe("romfs domain parser", () => {
       unaligned.length,
       bufferReader(unaligned),
     );
-    expect(alignRes.ok).toBe(false);
-    if (!alignRes.ok) expect(alignRes.error.kind).toBe("malformed");
+    expect(alignRes).toMatchObject({
+      ok: false,
+      error: {
+        kind: "malformed",
+        message: expect.stringContaining("spec_info pointer"),
+      },
+    });
   });
 
   it("enforces directory depth, entry count, filename length, and path budget ceilings", async () => {
@@ -440,7 +512,6 @@ describe("romfs domain parser", () => {
           };
 
     const deep = buildRomfsImage({
-      includeRootDotEntries: false,
       entries: [makeNested(4)],
     });
     const depthRes = await parseRomfsImage(deep.bytes.length, {

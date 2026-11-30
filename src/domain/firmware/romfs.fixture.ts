@@ -152,7 +152,7 @@ export const buildRomfsImage = (
       const entry: PlannedEntry = {
         path: null,
         isDot: true,
-        typeCode: 0,
+        typeCode: dotName === "." && prefix === "" ? 1 : 0,
         executable: false,
         nameBytes,
         paddedName,

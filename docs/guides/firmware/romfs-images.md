@@ -28,7 +28,10 @@ The root occurrence's `format_metadata` (`kind: "romfs"`) records:
   on a 4-byte-aligned window). A mismatch adds a limitation and leaves coverage
   `unknown`.
 - `first_header_offset`: byte offset immediately after the 16-byte-padded volume
-  name where the root directory's sibling chain begins.
+  name where the root inode header starts. The reader follows root hardlinks
+  through `spec_info` and starts the root directory's child chain at the
+  resolved directory's `spec_info`. If the resolved header has another type,
+  the reader treats the chain at `first_header_offset` as the root entries.
 - Walk summary counts: `directory_count`, `file_count`, `symlink_count`,
   `hardlink_count`, `special_node_count`, and `invalid_header_checksum_count`.
 
