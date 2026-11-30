@@ -65,3 +65,31 @@ it("extracts inflated GZIP segments", async () => {
     await resourceScope.close();
   }
 });
+
+it.each([
+  ["stored", bfltFile({ text: TEXT, data: DATA }).subarray(0, 84)],
+  ["GZDATA", bfltFile({ text: TEXT, data: DATA.subarray(0, 4), flags: 0x08 })],
+] as const)(
+  "retains complete text when %s data is short",
+  async (kind, bytes) => {
+    if (kind === "GZDATA") {
+      const declaredEnd = 64 + TEXT.length + DATA.length;
+      bytes.writeUInt32BE(declaredEnd, 16);
+      bytes.writeUInt32BE(declaredEnd + 16, 20);
+    }
+    const path = await createTestTempFile(
+      "rea-bflt-short-data-",
+      "app.flt",
+      bytes,
+    );
+    const snapshot = await scanCanonicalArtifactInventory(path);
+    expect(snapshot.coverage.status).toBe("unknown");
+    const members = snapshot.occurrences.filter(
+      (row) => row.logical_path !== ".",
+    );
+    expect(members).toMatchObject([
+      { logical_path: "text.bin", source_location: { offset: 0, length: 80 } },
+    ]);
+    expect(members).toHaveLength(1);
+  },
+);
