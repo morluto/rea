@@ -2042,3 +2042,46 @@ it("raises cpio member-count and decoded-archive-byte allowances when artifact_l
     await raisedLarge.reader.close();
   }
 });
+
+it("resolves forward cpio aliases and retires a completed inode group", () => {
+  const linked = { mode: 0o100644, inode: 12, links: 2 };
+  const data = Buffer.from("hello");
+  const parsed = parseCpioOdc(
+    buildCpioOdc([
+      { ...linked, name: "alias.txt" },
+      { ...linked, name: "original.txt", data },
+      { ...linked, name: "empty.txt" },
+      { ...linked, name: "empty-alias.txt" },
+    ]),
+  );
+  if (!parsed.ok) throw parsed.error;
+  expect(parsed.value.map((member) => member.contents?.toString())).toEqual([
+    "hello",
+    "hello",
+    "",
+    "",
+  ]);
+
+  const independent = parseCpioOdc(
+    buildCpioOdc([{ ...linked, name: "separate.txt" }]),
+  );
+  if (!independent.ok) throw independent.error;
+  expect(independent.value[0]?.size).toBe(0);
+});
+
+it("retains each recorded body when a cpio link group disagrees", () => {
+  const linked = { mode: 0o100644, inode: 12, links: 3 };
+  const parsed = parseCpioOdc(
+    buildCpioOdc([
+      { ...linked, name: "first.txt", data: Buffer.from("first") },
+      { ...linked, name: "second.txt", data: Buffer.from("second") },
+      { ...linked, name: "unresolved.txt" },
+    ]),
+  );
+  if (!parsed.ok) throw parsed.error;
+  expect(parsed.value.map((member) => member.contents?.toString())).toEqual([
+    "first",
+    "second",
+    "",
+  ]);
+});

@@ -109,13 +109,17 @@ export const isInstallScriptName = (name: string): boolean => {
 interface CpioHardLinkGroup {
   contents: Buffer | undefined;
   conflicting: boolean;
+  remaining: number;
   readonly aliases: number[];
 }
 
 const parseCpioOdcInto = (
   bytes: Buffer,
   members: CpioMember[],
-  hardLinks: Map<string, CpioHardLinkGroup>,
+  hardLinks: {
+    active: Map<string, CpioHardLinkGroup>;
+    complete: CpioHardLinkGroup[];
+  },
   remainingMembers: number = MACOS_PKG_MAX_CPIO_MEMBERS,
   packageMaxMembers: number = Math.max(
     MACOS_PKG_MAX_CPIO_MEMBERS,
@@ -282,15 +286,20 @@ const parseCpioOdcInto = (
         const inode = octalField(header, 12, 6, "ino");
         if (!inode.ok) return inode;
         const key = `${device.value}:${inode.value}`;
-        const group = hardLinks.get(key) ?? {
+        const group = hardLinks.active.get(key) ?? {
           contents: undefined,
           conflicting: false,
+          remaining: links.value,
           aliases: [],
         };
         if (contents.length === 0) group.aliases.push(members.length);
         else if (group.contents === undefined) group.contents = contents;
         else if (!group.contents.equals(contents)) group.conflicting = true;
-        hardLinks.set(key, group);
+        group.remaining--;
+        if (group.remaining === 0) {
+          hardLinks.active.delete(key);
+          hardLinks.complete.push(group);
+        } else hardLinks.active.set(key, group);
       }
     }
     members.push({
@@ -309,6 +318,7 @@ const parseCpioOdcInto = (
 export interface CpioOdcPrefix {
   /** Members read completely before the archive ended or failed. */
   readonly members: readonly CpioMember[];
+  readonly aliasBytes: number;
   /** The parse failure, or null when the trailer and padding were valid. */
   readonly failure: MacosPkgParseError | null;
 }
@@ -326,7 +336,10 @@ export const parseCpioOdcPrefix = (
   ),
 ): CpioOdcPrefix => {
   const members: CpioMember[] = [];
-  const hardLinks = new Map<string, CpioHardLinkGroup>();
+  const hardLinks = {
+    active: new Map<string, CpioHardLinkGroup>(),
+    complete: new Array<CpioHardLinkGroup>(),
+  };
   const parsed = parseCpioOdcInto(
     bytes,
     members,
@@ -336,13 +349,18 @@ export const parseCpioOdcPrefix = (
   );
   // Some writers store the body only once. Resolve aliases within this
   // archive regardless of member order, sharing the retained byte buffer.
-  for (const { contents, conflicting, aliases } of hardLinks.values()) {
+  let aliasBytes = 0;
+  for (const { contents, conflicting, aliases } of [
+    ...hardLinks.complete,
+    ...hardLinks.active.values(),
+  ]) {
     if (contents === undefined || conflicting) continue;
+    aliasBytes += contents.length * aliases.length;
     for (const index of aliases) {
       members[index] = { ...members[index]!, size: contents.length, contents };
     }
   }
-  return { members, failure: parsed.ok ? null : parsed.error };
+  return { members, aliasBytes, failure: parsed.ok ? null : parsed.error };
 };
 
 /**
@@ -400,6 +418,7 @@ export interface ArchiveInventory {
   readonly compression: PayloadCompression;
   readonly members: readonly CpioMember[];
   readonly decodedBytes: number;
+  readonly aliasBytes: number;
   /** Set when members were read but the archive tail was damaged. */
   readonly partialFailure: MacosPkgParseError | null;
 }
@@ -417,6 +436,7 @@ const inventoryParsedArchive = (
     compression,
     members: parsed.members,
     decodedBytes,
+    aliasBytes: parsed.aliasBytes,
     partialFailure: parsed.failure,
   });
 };

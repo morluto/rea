@@ -1128,6 +1128,10 @@ export class MacosPkgArtifactReader implements ArtifactReader {
         });
       return 0;
     }
+    // An alias shares a retained buffer, but reading or materializing it
+    // consumes its full content size from the package-wide budget.
+    const chargedBytes = parsed.value.decodedBytes + parsed.value.aliasBytes;
+    if (chargedBytes > remainingBudget) return "over-budget";
     // A damaged tail keeps the members read before it and records why the
     // rest of the archive could not be read.
     if (parsed.value.partialFailure !== null)
@@ -1233,7 +1237,7 @@ export class MacosPkgArtifactReader implements ArtifactReader {
         origin: { kind: "memory", bytes: bytesForOpen },
       });
     }
-    return parsed.value.decodedBytes;
+    return chargedBytes;
   }
 
   /**
