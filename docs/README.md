@@ -172,6 +172,10 @@ The [REA website](https://rea.tools/) has worked examples and product pages.
 - [Recorded packet capture inspection](guides/data/packet-captures.md)
 - [Packet capture summaries](guides/data/pcap-analysis.md)
 
+## Audit logs
+
+- [Kubernetes audit logs](guides/artifacts/kubernetes-audit-logs.md)
+
 ## Process capture and instrumentation
 
 - [Process capture](guides/runtime/process-capture.md)
