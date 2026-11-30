@@ -53,18 +53,14 @@ it.each(["selected", "full"] as const)(
     );
     try {
       const first = runtime.closeCliResources();
-      const rejected = expect(first).rejects.toMatchObject({
-        cleanupRejections: [{ cause: failure }],
-      });
+      const rejected = expect(first).rejects.toBe(failure);
       expect(runtime.closeCliResources()).toBe(first);
       release();
       await rejected;
       expect(invocation).toBeDefined();
       expect(invocation?.scope()).toBe(retained);
       expect(attempts).toBe(1);
-      await expect(runtime.closeCliResources()).rejects.toMatchObject({
-        cleanupRejections: [{ cause: failure }],
-      });
+      await expect(runtime.closeCliResources()).rejects.toBe(failure);
       expect(attempts).toBe(2);
       denied = false;
       await runtime.closeCliResources();
