@@ -25,7 +25,7 @@
 
 [Бърз старт](#бърз-старт) · [Примери](#примери) · [Как работи REA](#как-работи-rea) · [Какво можете да анализирате](#какво-можете-да-анализирате) · [Създаване на RL среди](#build-rl-environments) · [Често задавани въпроси](#често-задавани-въпроси) · [Документация](#документация)
 
-<a href="../getting-started/installation.md#user-owned-npm-installation"><code>npm install --global rea-agents</code></a> · <code>rea setup</code>
+<code>npx rea-agents setup</code>
 
 </div>
 
@@ -85,11 +85,8 @@ REA свързва агента ви с инструменти за изслед
 
 След като инсталирате [Node.js и npm](../reference/supported-targets.md), изпълнете командата в доверена директория извън проекта за анализ.
 
-Настройката на клиента изисква пътища до Node.js и REA, които остават достъпни след актуализации, както и npm префикс с права за запис. За системен Node.js, `nvm`, `fnm` или друг мениджър на версии следвайте [ръководството за инсталиране](../getting-started/installation.md#package-runners-and-global-installation), преди да изпълните тези команди.
-
 ```bash
-npm install --global rea-agents
-rea setup
+npx rea-agents setup
 ```
 
 Изберете агентите си, прегледайте предложените промени и ги одобрете. Настройката
@@ -124,7 +121,7 @@ npx -y rea-agents@latest analyze-javascript-application /absolute/path/to/app --
 Резултатът включва модули, импорти, границите на Electron и доказателствата за
 тях. Заменете пътя с вашата цел, например `"D:/apps/example"` в Windows.
 
-[За да инсталирате командата `rea` за редовна употреба:](../getting-started/installation.md#user-owned-npm-installation)
+За да инсталирате командата `rea` за редовна употреба:
 
 ```bash
 npm install --global rea-agents
@@ -145,11 +142,10 @@ rea --help
 rea update
 ```
 
-За да инсталирате най-новото издание глобално и да обновите настройката на агента:
+Ако използвате `npx`, обновете настройката на агента си с:
 
 ```bash
-npm install --global rea-agents@latest
-rea setup
+npx rea-agents@latest setup
 ```
 
 [Обновяване и деинсталиране](../getting-started/installation.md#diagnose-update-and-remove)
@@ -268,7 +264,7 @@ REA стартира Hopper, когато дадена операция се н�
 <summary><strong>Какво прави инсталирането на умението (skill) от skills.sh?</strong></summary>
 
 Умението дава на агента ви инструкции как да провежда изследвания. Използвайте
-`npm install --global rea-agents` / `rea setup`, за да регистрирате MCP сървъра на REA и да инсталирате
+`npx rea-agents setup`, за да регистрирате MCP сървъра на REA и да инсталирате
 съответните инструкции, след което рестартирайте агента. Вижте
 [инсталиране само на умението](../getting-started/installation.md#skill-only-installation).
 
@@ -304,11 +300,10 @@ REA анализира целите локално. Агентът ви полу
 rea update
 ```
 
-За обновяване до най-новото глобално издание:
+За настройка на агента чрез `npx`:
 
 ```bash
-npm install --global rea-agents@latest
-rea setup
+npx rea-agents@latest setup
 ```
 
 Ако използвате агент, извършете
