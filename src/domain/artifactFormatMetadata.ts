@@ -419,8 +419,10 @@ const declarationsByKind: {
    * What a romfs entry header declares beyond its bytes: its type, executable
    * bit, and for a hard link the logical path of its target. Header offsets are
    * layout, so a hard link compares by target path, and an unresolved target
-   * stays unknown. A name stored as non-UTF-8 bytes compares by those bytes,
-   * so its Latin-1 spelling never equals the same characters stored as UTF-8.
+   * stays unknown. The stored name compares exactly, since the logical path
+   * normalizes it to NFC or replaces an unsafe name. A name stored as
+   * non-UTF-8 bytes also compares by those bytes, so its Latin-1 spelling never
+   * equals the same characters stored as UTF-8.
    */
   "romfs-entry": {
     declaration: (metadata) =>
@@ -428,12 +430,14 @@ const declarationsByKind: {
         ? {
             entry_type: metadata.entry_type,
             executable: metadata.executable,
+            source_name: metadata.source_name,
             source_name_bytes_hex: metadata.source_name_bytes_hex ?? null,
             hardlink_target: metadata.hardlink_target ?? null,
           }
         : {
             entry_type: metadata.entry_type,
             executable: metadata.executable,
+            source_name: metadata.source_name,
             source_name_bytes_hex: metadata.source_name_bytes_hex ?? null,
           },
     unreadable: (metadata) =>

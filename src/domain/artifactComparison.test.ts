@@ -954,6 +954,31 @@ it("compares a romfs name stored as non-UTF-8 bytes by those bytes", () => {
   ).toMatchObject({ status: "unchanged", changes: [] });
 });
 
+it("compares a romfs name by its stored spelling, not its NFC path", () => {
+  const romfsFile: FormatMetadata = {
+    kind: "romfs-entry",
+    header_offset: 0x60,
+    entry_type: "file",
+    spec_info: 0,
+    executable: false,
+    header_checksum_valid: true,
+    source_name: "\u00e9",
+  };
+  // Composed and decomposed spellings share the NFC logical path.
+  expect(
+    compareArtifacts(
+      recordObservation(romfsFile),
+      recordObservation({ ...romfsFile, source_name: "e\u0301" }),
+    ).changes,
+  ).toEqual([
+    expect.objectContaining({
+      logical_path: "record",
+      classification: "changed",
+      dimensions: ["metadata"],
+    }),
+  ]);
+});
+
 it("retains a changed declaration when content is unavailable", () => {
   expect(
     compareArtifacts(
