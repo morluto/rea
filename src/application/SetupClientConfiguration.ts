@@ -376,7 +376,7 @@ const persistClientConfiguration = async ({
   const enableOmp =
     Array.isArray(ompDisabled) &&
     ompDisabled.includes(PRODUCT_IDENTITY.mcpServerKey);
-  const document =
+  const assembled =
     enableOmp && Array.isArray(ompDisabled)
       ? {
           ...registered,
@@ -385,6 +385,12 @@ const persistClientConfiguration = async ({
           ),
         }
       : registered;
+  // Muse Code requires the numeric version at the root, and the desired server
+  // row does not carry it, so the value the write projection established is kept.
+  const document =
+    parsed.dialect === "muse" && !Object.hasOwn(assembled, "schema_version")
+      ? { schema_version: parsed.document.schema_version, ...assembled }
+      : assembled;
   const serialized = serializeClientConfiguration(
     document,
     format,
@@ -396,6 +402,11 @@ const persistClientConfiguration = async ({
       clientServerPath(parsed, PRODUCT_IDENTITY.mcpServerKey),
       ...(legacyPath === undefined ? [] : [legacyPath]),
       ...(enableOmp ? [[OMP_DISABLED_SERVERS_KEY]] : []),
+      // Muse Code requires the numeric version at the root, so it is written with
+      // the registration rather than only living in the in-memory document.
+      ...(parsed.dialect === "muse" ? [["schema_version"]] : []),
+      // Muse Code requires the numeric version at the root, so it is written with
+      // the registration rather than only living in the in-memory document.
     ],
     // Ownership admission above covers every legacy member removed here.
     { removeShadowedMembersAt: legacyPath === undefined ? [] : [legacyPath] },
@@ -1380,6 +1391,10 @@ const registrationCurrent = (
   desired: unknown,
 ): boolean =>
   parsed.requiresRewrite !== true &&
+  // Muse Code rejects a settings file without the required numeric version, so a
+  // document that lacks it is not current even when its server row already matches.
+  (parsed.dialect !== "muse" ||
+    typeof parsed.document.schema_version === "number") &&
   (parsed.dialect !== "dsh" || dshDocument(parsed.document).ready) &&
   clientConfigurationValuesEqual(
     parsed.servers[PRODUCT_IDENTITY.mcpServerKey],
