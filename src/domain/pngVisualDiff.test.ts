@@ -258,7 +258,9 @@ describe("PNG comparison memory budget", () => {
           "Capture smaller screenshots or reduce their viewport dimensions.",
       });
       expect(projected.remediation.action).toContain("fixed byte allowance");
-      expect(projected.remediation.action).toContain("Capture smaller screenshots");
+      expect(projected.remediation.action).toContain(
+        "Capture smaller screenshots",
+      );
     }
   });
 });
