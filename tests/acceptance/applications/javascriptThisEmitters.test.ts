@@ -47,6 +47,10 @@ for (const [label, target] of [
     'process.getBuiltinModule("events").EventEmitter.prototype.on',
   ],
   [
+    "computed builtin module getter",
+    'process[`getBuiltinModule`]("events").EventEmitter.prototype.on',
+  ],
+  [
     "awaited module import",
     '(await import("node:events")).EventEmitter.prototype.on',
   ],

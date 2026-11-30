@@ -102,6 +102,8 @@ it("retains a local emitter operation after outer dynamic code", () => {
 
 it.each([
   'process.getBuiltinModule("events").EventEmitter.prototype.on = replacement;',
+  'process[`getBuiltinModule`]("events").EventEmitter.prototype.on = replacement;',
+  'const {[`getBuiltinModule`]: get} = process; get("events").EventEmitter.prototype.on = replacement;',
   '(await import("node:events")).EventEmitter.prototype.on = replacement;',
   'const pending = import("node:events"); const ns = await pending; ns.EventEmitter.init = replacement;',
   'const {getBuiltinModule} = process; getBuiltinModule("events").EventEmitter.prototype.on = replacement;',
@@ -127,6 +129,7 @@ it.each([
   'const box = await {pending: import("node:events")}; box.pending.EventEmitter = replacement;',
   'const process = {getBuiltinModule() {return {};}}; process.getBuiltinModule("events").EventEmitter = replacement;',
   'process.getBuiltinModule("fs").EventEmitter = replacement;',
+  'const process = {[`getBuiltinModule`]() {return {};}}; process[`getBuiltinModule`]("events").EventEmitter = replacement;',
 ])(
   "does not confuse unrelated values with an acquired events namespace: %s",
   (write) => {

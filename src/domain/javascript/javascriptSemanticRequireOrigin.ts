@@ -1721,8 +1721,7 @@ const hasModuleAcquisitionSyntax = (
     enter: (node) => {
       if (
         t.isImportExpression(node) ||
-        t.isIdentifier(node, { name: "getBuiltinModule" }) ||
-        t.isStringLiteral(node, { value: "getBuiltinModule" })
+        semanticStaticPropertyKey(node, false) === "getBuiltinModule"
       )
         found = true;
     },
