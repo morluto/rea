@@ -622,37 +622,48 @@ const leaseDirectoryName = () =>
   uid === undefined ? "rea-mcp-l" : `rea-mcp-l-${uid}`;
 
 /**
- * Owner-private lease directory whose complete socket pathname fits sun_path.
- * Prefer the admitted cache root so clients that share one cache identity
- * (same XDG_CACHE_HOME / ~/.cache / LOCALAPPDATA parent) also share the lease
- * even when their TMPDIR values differ. When that root is already long, fall
- * back to `/tmp` so hashing the filename alone cannot still exceed the
- * Unix-socket pathname limit.
+ * Owner-private lease directory candidates whose complete socket pathname fits
+ * sun_path. Prefer the admitted cache root so clients that share one cache
+ * identity (same XDG_CACHE_HOME / ~/.cache / LOCALAPPDATA parent) also share
+ * the lease even when their TMPDIR values differ. When that root is already
+ * long, include `/tmp` so hashing the filename alone cannot still exceed the
+ * Unix-socket pathname limit. Bind and connect try each candidate: some
+ * executable caches (network/FUSE) admit regular files but reject AF_UNIX.
+ *
+ * @returns {string[]}
  */
-const leaseSocketRootPath = () => {
+const leaseSocketRootCandidates = () => {
   const name = leaseDirectoryName();
   const sampleName = `${"0".repeat(32)}.sock`;
+  /** @type {string[]} */
+  const roots = [];
+  const seen = new Set();
   for (const root of [
     join(resolvedTemporaryRoot(cacheRoot), name),
     join("/tmp", name),
   ]) {
+    if (seen.has(root)) continue;
+    seen.add(root);
     if (
       Buffer.byteLength(join(root, sampleName), "utf8") <=
       POSIX_SOCKET_PATH_LIMIT
     )
-      return root;
+      roots.push(root);
   }
-  return join("/tmp", name);
+  if (roots.length === 0) roots.push(join("/tmp", name));
+  return roots;
 };
 
-const ensureLeaseSocketRoot = () => {
-  const root = leaseSocketRootPath();
+/** Preferred lease root for length-budget checks; bind may fall back later. */
+const leaseSocketRootPath = () => leaseSocketRootCandidates()[0];
+
+const ensureLeaseSocketRoot = (root = leaseSocketRootPath()) => {
   mkdirSync(root, { recursive: true, mode: 0o700 });
   verifyOwnedCachePath(root, "root");
   return root;
 };
 
-const leaseSocketPath = (lockPath) => {
+const leaseSocketPath = (lockPath, root = leaseSocketRootPath()) => {
   const key = lockIdentityKey(lockPath);
   if (process.platform === "win32") {
     // Named pipes vanish with the last handle; hash the full lock path so
@@ -660,28 +671,29 @@ const leaseSocketPath = (lockPath) => {
     return `\\\\.\\pipe\\rea-plugin-mcp-lock-${key}`;
   }
   // Hashed name under a length-checked owner-private directory.
-  return join(leaseSocketRootPath(), `${key}.sock`);
+  return join(root, `${key}.sock`);
 };
 
+/** POSIX socket paths to try for bind/connect, preferred root first. */
+const posixLeaseSocketPaths = (lockPath) =>
+  leaseSocketRootCandidates().map((root) => leaseSocketPath(lockPath, root));
+
 /**
- * Live lease for the install lock. The OS ends the listening socket when this
- * process exits, so a reused PID cannot keep the lock (OwnedLease pattern).
+ * Listen for a lock lease on one socket path.
+ * @param {string} socketPath
+ * @returns {Promise<import("node:net").Server>}
  */
-const bindLockLease = (lockPath) => {
-  const socketPath = leaseSocketPath(lockPath);
-  if (process.platform !== "win32") {
-    ensureLeaseSocketRoot();
-    try {
-      rmSync(socketPath, { force: true });
-    } catch {
-      // A missing socket is the common case for a fresh lock directory.
-    }
-  }
+const listenLockLease = (socketPath) => {
   const server = createServer();
   server.unref();
   return new Promise((resolve, reject) => {
     const onError = (cause) => {
       server.off("error", onError);
+      try {
+        server.close();
+      } catch {
+        // Listen never completed.
+      }
       reject(cause);
     };
     server.once("error", onError);
@@ -695,13 +707,51 @@ const bindLockLease = (lockPath) => {
           // Best-effort; directory mode already restricts the parent.
         }
       }
+      resolve(server);
+    });
+  });
+};
+
+/**
+ * Live lease for the install lock. The OS ends the listening socket when this
+ * process exits, so a reused PID cannot keep the lock (OwnedLease pattern).
+ * On POSIX, retry the local `/tmp` candidate when the preferred cache root
+ * rejects AF_UNIX nodes.
+ */
+const bindLockLease = async (lockPath) => {
+  if (process.platform === "win32") {
+    const server = await listenLockLease(leaseSocketPath(lockPath));
+    heldLockServers.add(server);
+    writeFileSync(join(lockPath, "pid"), `${String(process.pid)}\n`, {
+      mode: 0o600,
+    });
+    return server;
+  }
+
+  /** @type {unknown} */
+  let lastCause;
+  for (const root of leaseSocketRootCandidates()) {
+    const socketPath = leaseSocketPath(lockPath, root);
+    try {
+      ensureLeaseSocketRoot(root);
+      try {
+        rmSync(socketPath, { force: true });
+      } catch {
+        // A missing socket is the common case for a fresh lock directory.
+      }
+      const server = await listenLockLease(socketPath);
       heldLockServers.add(server);
       writeFileSync(join(lockPath, "pid"), `${String(process.pid)}\n`, {
         mode: 0o600,
       });
-      resolve(server);
-    });
-  });
+      return server;
+    } catch (cause) {
+      lastCause = cause;
+    }
+  }
+  throw lastCause instanceof Error
+    ? lastCause
+    : new Error("failed to bind install lock lease");
 };
 
 const releaseLockLease = (server) => {
@@ -714,10 +764,10 @@ const releaseLockLease = (server) => {
   }
 };
 
-/** True only while the recorded lock holder still serves its live lease. */
-const lockOwnerAlive = (lockPath) =>
+/** Probe one lease socket; true only while a holder is listening there. */
+const probeLockLease = (socketPath) =>
   new Promise((resolve) => {
-    const socket = createConnection(leaseSocketPath(lockPath));
+    const socket = createConnection(socketPath);
     const done = (alive) => {
       socket.removeAllListeners();
       try {
@@ -732,6 +782,19 @@ const lockOwnerAlive = (lockPath) =>
     socket.once("error", () => done(false));
     socket.once("timeout", () => done(false));
   });
+
+/**
+ * True only while the recorded lock holder still serves its live lease.
+ * Try each POSIX candidate so a holder that fell back to `/tmp` stays visible.
+ */
+const lockOwnerAlive = async (lockPath) => {
+  if (process.platform === "win32")
+    return probeLockLease(leaseSocketPath(lockPath));
+  for (const socketPath of posixLeaseSocketPaths(lockPath)) {
+    if (await probeLockLease(socketPath)) return true;
+  }
+  return false;
+};
 
 /**
  * Remember a Windows lock whose private ACL this process already confirmed so
@@ -938,6 +1001,47 @@ const retryRetainedStagingCleanup = () => {
     } catch (cause) {
       process.stderr.write(
         `REA plugin retained staging cleanup ownership at ${staging}: ${cause instanceof Error ? cause.message : String(cause)}.\n`,
+      );
+    }
+  }
+};
+
+/**
+ * Remove complete ready prefixes left by older pins/ABIs/native targets on this
+ * host. Shared NFS caches keep other hosts' trees (install keys include host
+ * identity); lease directories, locks, and staging are left alone.
+ */
+const retireObsoleteReadyPrefixes = () => {
+  let entries;
+  try {
+    entries = readdirSync(cacheRoot, { withFileTypes: true });
+  } catch {
+    return;
+  }
+  const hostSuffix = `-${hostInstallIdentity()}`;
+  const leaseName = leaseDirectoryName();
+  for (const entry of entries) {
+    if (!entry.isDirectory()) continue;
+    if (
+      entry.name === installKey ||
+      entry.name === leaseName ||
+      entry.name.endsWith(".lock") ||
+      isStagingDirectoryName(entry.name) ||
+      !entry.name.endsWith(hostSuffix)
+    )
+      continue;
+    const obsolete = join(cacheRoot, entry.name);
+    try {
+      verifyOwnedCachePath(obsolete, "prefix");
+      accessSync(readyMarkerPath(obsolete));
+    } catch {
+      continue;
+    }
+    try {
+      rmSync(obsolete, { recursive: true, force: true });
+    } catch (cause) {
+      process.stderr.write(
+        `REA plugin retained obsolete ready prefix at ${obsolete}: ${cause instanceof Error ? cause.message : String(cause)}.\n`,
       );
     }
   }
@@ -1325,6 +1429,7 @@ if (process.exitCode === 1) {
     lockPath = join(cacheRoot, `${installKey}.lock`);
     staging = join(cacheRoot, `${installKey}.staging-${String(process.pid)}`);
     retryRetainedStagingCleanup();
+    retireObsoleteReadyPrefixes();
     // Yield so a SIGTERM that arrived during sync rmSync can run while this
     // observer is still installed (Node cannot deliver it until JavaScript yields).
     await allowPendingCancellation();
@@ -1485,6 +1590,9 @@ if (process.exitCode === 1) {
             // --include=optional wins over ambient optional=false /
             // npm_config_optional so platform packages for node-pty and
             // @napi-rs/lzma stay in the ready cache.
+            // --ignore-scripts=false wins over ambient ignore-scripts so
+            // optional install scripts (for example Frida/prebuild-install)
+            // still populate native bindings before the ready marker.
             // Pin host cpu/os/libc so ambient npm_config_cpu (and siblings)
             // cannot mark this install-key ready with foreign native packages.
             const nativeTargetArguments = [
@@ -1498,6 +1606,7 @@ if (process.exitCode === 1) {
                 "install",
                 "--omit=dev",
                 "--include=optional",
+                "--ignore-scripts=false",
                 "--no-fund",
                 "--no-audit",
                 "--no-update-notifier",

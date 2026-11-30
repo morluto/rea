@@ -705,6 +705,8 @@ writeFileSync(entry, "process.exit(0);", { mode: 0o600 });
     // Legacy optional=false would otherwise omit platform natives from the
     // ready cache while npm still exits zero.
     npm_config_optional: "false",
+    // ignore-scripts would skip Frida/prebuild-install while still exiting 0.
+    npm_config_ignore_scripts: "true",
   });
   const result = await closed;
   expect(result.code, result.stderr).toBe(0);
@@ -714,6 +716,7 @@ writeFileSync(entry, "process.exit(0);", { mode: 0o600 });
   expect(reported.argv).toContain(`--cpu=${process.arch}`);
   expect(reported.argv).toContain(`--os=${process.platform}`);
   expect(reported.argv).toContain("--include=optional");
+  expect(reported.argv).toContain("--ignore-scripts=false");
   expect(reported.argv).not.toContain(`--cpu=${foreignArch}`);
   expect(reported.argv).not.toContain("--os=freebsd");
   if (process.platform === "linux") {
@@ -775,7 +778,7 @@ mkdirSync(dirname(entry), { recursive: true, mode: 0o700 });
 writeFileSync(entry, "process.stdout.write('current-arch'); process.exit(0);", { mode: 0o600 });
 `,
   );
-  const { child, closed } = start([version], {
+  const { closed } = start([version], {
     ...process.env,
     ...temp.env,
     PATH: `${bin}${delimiter}${process.env.PATH ?? ""}`,
@@ -788,7 +791,8 @@ writeFileSync(entry, "process.stdout.write('current-arch'); process.exit(0);", {
   await access(join(currentPrefix, READY_MARKER));
   expect(basename(currentPrefix)).toBe(installKeyFor(version));
   expect(basename(currentPrefix)).not.toBe(wrongKey);
-  expect(await readFile(wrongEntry, "utf8")).toContain("wrong-arch");
+  // Same-host obsolete ready prefixes are retired on startup.
+  await expect(access(wrongPrefix)).rejects.toMatchObject({ code: "ENOENT" });
 });
 
 it("does not reuse a ready cache keyed for a different Node module ABI", async () => {
@@ -850,7 +854,8 @@ writeFileSync(entry, "process.stdout.write('current-abi'); process.exit(0);", { 
   await access(join(currentPrefix, READY_MARKER));
   expect(basename(currentPrefix)).toBe(installKeyFor(version));
   expect(basename(currentPrefix)).not.toBe(wrongKey);
-  expect(await readFile(wrongEntry, "utf8")).toContain("wrong-abi");
+  // Same-host obsolete ready prefixes are retired on startup.
+  await expect(access(wrongPrefix)).rejects.toMatchObject({ code: "ENOENT" });
 });
 
 it("recovers an install lock abandoned before its owner record and an abandoned recovery directory", async () => {
@@ -2018,6 +2023,101 @@ writeFileSync(
 );
 
 it.skipIf(process.platform === "win32")(
+  "falls back to /tmp when the preferred cache root rejects AF_UNIX sockets",
+  async () => {
+    const version = "6.8.0-published-socket-fallback";
+    const temp = await createLauncherTemp();
+    const leaseDirectoryName =
+      uid === undefined ? "rea-mcp-l" : `rea-mcp-l-${uid}`;
+    const lockPath = lockPathFor(version, temp.temporaryRoot);
+    const lockKey = createHash("sha256")
+      .update(lockPath)
+      .digest("hex")
+      .slice(0, 32);
+    const preferredLeaseRoot = join(temp.cacheRoot, leaseDirectoryName);
+    const preferredLeaseSocket = join(preferredLeaseRoot, `${lockKey}.sock`);
+    const fallbackLeaseSocket = join("/tmp", leaseDirectoryName, `${lockKey}.sock`);
+    expect(preferredLeaseSocket).not.toBe(fallbackLeaseSocket);
+
+    await mkdir(temp.cacheRoot, { recursive: true, mode: 0o700 });
+    if (uid !== undefined) await chmod(temp.cacheRoot, 0o700);
+    await mkdir(preferredLeaseRoot, { recursive: true, mode: 0o700 });
+    if (uid !== undefined) await chmod(preferredLeaseRoot, 0o700);
+    // A directory at the preferred socket path makes listen() fail after the
+    // non-recursive rmSync no-op, simulating a cache FS that rejects AF_UNIX.
+    await mkdir(preferredLeaseSocket, { recursive: true, mode: 0o700 });
+    await rm(fallbackLeaseSocket, { force: true }).catch(() => undefined);
+
+    const bin = await createTestTempDirectory(
+      "rea-published-socket-fallback-npm-",
+    );
+    const npmEntry = join(bin, "npm-cli.cjs");
+    const startedPath = join(bin, "started");
+    const releasePath = join(bin, "release");
+    await writeFile(
+      npmEntry,
+      `#!/usr/bin/env node
+const { mkdirSync, readFileSync, writeFileSync } = require("node:fs");
+const { dirname, join } = require("node:path");
+const startedPath = ${JSON.stringify(startedPath)};
+const releasePath = ${JSON.stringify(releasePath)};
+const sleep = (ms) =>
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+const prefix = process.argv[process.argv.indexOf("--prefix") + 1];
+const entry = join(prefix, "node_modules", "rea-agents", "scripts", "rea.mjs");
+mkdirSync(dirname(entry), { recursive: true, mode: 0o700 });
+writeFileSync(entry, "process.stdout.write('imported-too-early');", { mode: 0o600 });
+writeFileSync(startedPath, prefix);
+for (;;) {
+  try {
+    readFileSync(releasePath);
+    break;
+  } catch {
+    sleep(20);
+  }
+}
+writeFileSync(
+  entry,
+  "process.stdout.write('socket-fallback'); process.exit(0);",
+  { mode: 0o600 },
+);
+`,
+    );
+
+    const { closed } = start([version], {
+      ...process.env,
+      ...temp.env,
+      PATH: `${bin}${delimiter}${process.env.PATH ?? ""}`,
+      npm_execpath: npmEntry,
+    });
+    await waitForFile(startedPath);
+    await access(fallbackLeaseSocket);
+    // Preferred path remains a blocking directory, not a listening socket.
+    expect((await lstat(preferredLeaseSocket)).isDirectory()).toBe(true);
+
+    const waiter = start([version], {
+      ...process.env,
+      ...temp.env,
+      PATH: `${bin}${delimiter}${process.env.PATH ?? ""}`,
+      npm_execpath: npmEntry,
+    });
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    expect(waiter.child.exitCode).toBeNull();
+
+    await writeFile(releasePath, "go", { mode: 0o600 });
+    const [firstResult, secondResult] = await Promise.all([
+      closed,
+      waiter.closed,
+    ]);
+    expect(firstResult.code, firstResult.stderr).toBe(0);
+    expect(secondResult.code, secondResult.stderr).toBe(0);
+    expect(firstResult.stdout).toBe("socket-fallback");
+    expect(secondResult.stdout).toBe("socket-fallback");
+    await access(join(installPrefix(version, temp.temporaryRoot), READY_MARKER));
+  },
+);
+
+it.skipIf(process.platform === "win32")(
   "applies the host sun_path budget when selecting a preferred lease socket root",
   async () => {
     const version = "6.8.0-published-sun-path-budget";
@@ -2247,8 +2347,8 @@ writeFileSync(entry, "process.stdout.write('after-fresh-claim'); process.exit(0)
   );
   const launcherSource = await readFile(launcher, "utf8");
   const delayedAlive = launcherSource.replace(
-    "const lockOwnerAlive = (lockPath) =>\n  new Promise((resolve) => {",
-    "const lockOwnerAlive = (lockPath) =>\n  new Promise((resolve) => {\n    const settle = resolve;\n    resolve = (alive) => setTimeout(() => settle(alive), 200);",
+    "const lockOwnerAlive = async (lockPath) => {",
+    "const lockOwnerAlive = async (lockPath) => {\n  await new Promise((r) => setTimeout(r, 200));",
   );
   expect(delayedAlive).not.toBe(launcherSource);
   await writeFile(fixtureLauncher, delayedAlive, { mode: 0o600 });
@@ -2524,7 +2624,7 @@ mkdirSync(dirname(entry), { recursive: true, mode: 0o700 });
 writeFileSync(entry, "process.stdout.write('after-obsolete-cleanup'); process.exit(0);", { mode: 0o600 });
 `,
   );
-  const { child, closed } = start([version], {
+  const { closed } = start([version], {
     ...process.env,
     ...temp.env,
     PATH: `${bin}${delimiter}${process.env.PATH ?? ""}`,
@@ -2535,6 +2635,86 @@ writeFileSync(entry, "process.stdout.write('after-obsolete-cleanup'); process.ex
   expect(result.stdout).toBe("after-obsolete-cleanup");
   await expect(access(staging)).rejects.toMatchObject({ code: "ENOENT" });
   await access(join(activeStaging, "active.txt"));
+});
+
+it("retires an obsolete same-host ready prefix and keeps a foreign-host tree", async () => {
+  const version = "6.8.0-published-ready-retire";
+  const temp = await createLauncherTemp();
+  await mkdir(temp.cacheRoot, { recursive: true, mode: 0o700 });
+  if (uid !== undefined) await chmod(temp.cacheRoot, 0o700);
+
+  const obsoleteKey = [
+    "0.0.0-old-ready",
+    process.platform,
+    nativeRuntimeTargetFor(),
+    process.arch,
+    `abi${nodeModuleAbi}`,
+    hostInstallIdentityFor(),
+  ].join("-");
+  expect(obsoleteKey).not.toBe(installKeyFor(version));
+  const obsoletePrefix = join(temp.cacheRoot, obsoleteKey);
+  const obsoleteEntry = join(
+    obsoletePrefix,
+    "node_modules",
+    "rea-agents",
+    "scripts",
+    "rea.mjs",
+  );
+  await mkdir(dirname(obsoleteEntry), { recursive: true, mode: 0o700 });
+  await writeFile(obsoleteEntry, "process.exit(0);", { mode: 0o600 });
+  await writeFile(join(obsoletePrefix, READY_MARKER), "0.0.0-old-ready", {
+    mode: 0o600,
+  });
+
+  const foreignKey = [
+    "0.0.0-foreign-ready",
+    process.platform,
+    nativeRuntimeTargetFor(),
+    process.arch,
+    `abi${nodeModuleAbi}`,
+    "other-host-identity",
+  ].join("-");
+  const foreignPrefix = join(temp.cacheRoot, foreignKey);
+  const foreignEntry = join(
+    foreignPrefix,
+    "node_modules",
+    "rea-agents",
+    "scripts",
+    "rea.mjs",
+  );
+  await mkdir(dirname(foreignEntry), { recursive: true, mode: 0o700 });
+  await writeFile(foreignEntry, "process.exit(0);", { mode: 0o600 });
+  await writeFile(join(foreignPrefix, READY_MARKER), "0.0.0-foreign-ready", {
+    mode: 0o600,
+  });
+
+  const bin = await createTestTempDirectory(
+    "rea-published-ready-retire-npm-",
+  );
+  const npmEntry = join(bin, "npm-cli.cjs");
+  await writeFile(
+    npmEntry,
+    `#!/usr/bin/env node
+const { mkdirSync, writeFileSync } = require("node:fs");
+const { dirname, join } = require("node:path");
+const prefix = process.argv[process.argv.indexOf("--prefix") + 1];
+const entry = join(prefix, "node_modules", "rea-agents", "scripts", "rea.mjs");
+mkdirSync(dirname(entry), { recursive: true, mode: 0o700 });
+writeFileSync(entry, "process.stdout.write('retired-obsolete'); process.exit(0);", { mode: 0o600 });
+`,
+  );
+  const { closed } = start([version], {
+    ...process.env,
+    ...temp.env,
+    PATH: `${bin}${delimiter}${process.env.PATH ?? ""}`,
+    npm_execpath: npmEntry,
+  });
+  const result = await closed;
+  expect(result.code).toBe(0);
+  expect(result.stdout).toBe("retired-obsolete");
+  await expect(access(obsoletePrefix)).rejects.toMatchObject({ code: "ENOENT" });
+  await access(join(foreignPrefix, READY_MARKER));
+  await access(join(installPrefix(version, temp.temporaryRoot), READY_MARKER));
 });
 
 it.skipIf(uid === undefined || process.platform === "win32")(
