@@ -10,8 +10,10 @@ import {
   PSP_PBP_FORMAT,
   PSP_PBP_HEADER_BYTES,
   PSP_PBP_MAX_PARAM_SFO_BYTES,
+  PSP_PBP_MAX_PARAM_SFO_DECODED_BYTES,
   PSP_PBP_MAX_PARAM_SFO_ENTRIES,
   PSP_PBP_PARAM_SFO_BYTES_LIMIT,
+  PSP_PBP_PARAM_SFO_DECODED_BYTES_LIMIT,
   PSP_PBP_PARAM_SFO_ENTRIES_LIMIT,
   pspPbpRecognition,
 } from "./pspPbp.js";
@@ -21,6 +23,7 @@ import {
   defaultParamSfoFixture,
   encryptedPrxStubFixture,
   minimalPspElfFixture,
+  repeatedRangeParamSfoFixture,
   syntheticIconBytes,
 } from "./pspPbp.fixture.js";
 
@@ -353,5 +356,51 @@ describe("Sony PSP PBP domain parser", () => {
         }),
       }),
     );
+  });
+
+  it("refuses repeated PARAM.SFO data ranges past the decoded byte allowance before decoding them", () => {
+    const repeatedHex = repeatedRangeParamSfoFixture(
+      PSP_PBP_MAX_PARAM_SFO_ENTRIES,
+      4096,
+    );
+    expect(repeatedHex.length).toBeLessThan(PSP_PBP_MAX_PARAM_SFO_BYTES);
+    expect(() => parseParamSfo(repeatedHex)).toThrowError(
+      expect.objectContaining({
+        failure: expect.objectContaining({
+          kind: "limit",
+          limit: expect.objectContaining({
+            name: PSP_PBP_PARAM_SFO_DECODED_BYTES_LIMIT,
+            maximum: PSP_PBP_MAX_PARAM_SFO_DECODED_BYTES,
+          }),
+        }),
+      }),
+    );
+
+    const repeatedString = repeatedRangeParamSfoFixture(
+      PSP_PBP_MAX_PARAM_SFO_ENTRIES,
+      8192,
+      0x0004,
+    );
+    expect(() => parseParamSfo(repeatedString)).toThrowError(
+      expect.objectContaining({
+        failure: expect.objectContaining({
+          kind: "limit",
+          limit: expect.objectContaining({
+            name: PSP_PBP_PARAM_SFO_DECODED_BYTES_LIMIT,
+          }),
+        }),
+      }),
+    );
+  });
+
+  it("still decodes repeated PARAM.SFO ranges that fit the decoded byte allowance", () => {
+    const decoded = parseParamSfo(
+      repeatedRangeParamSfoFixture(PSP_PBP_MAX_PARAM_SFO_ENTRIES, 512),
+    );
+    expect(decoded.paramSfo?.entries).toHaveLength(
+      PSP_PBP_MAX_PARAM_SFO_ENTRIES,
+    );
+    expect(decoded.paramSfo?.entries[0]?.raw_hex).toHaveLength(1024);
+    expect(parseParamSfo(defaultParamSfoFixture()).paramSfo).not.toBeNull();
   });
 });

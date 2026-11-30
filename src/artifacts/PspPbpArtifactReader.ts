@@ -7,6 +7,7 @@ import {
   PSP_PBP_FORMAT,
   PSP_PBP_HEADER_BYTES,
   PSP_PBP_PARAM_SFO_BYTES_LIMIT,
+  PSP_PBP_PARAM_SFO_DECODED_BYTES_LIMIT,
   PSP_PBP_PARAM_SFO_ENTRIES_LIMIT,
   type PspPbpMetadata,
 } from "../domain/pspPbp.js";
@@ -22,6 +23,50 @@ import {
   positionalRegionEntry,
   type PositionalArtifactEntries,
 } from "./PositionalArtifactReader.js";
+
+const paramSfoLimitFailure = (
+  cause: ParseFailureError,
+): ReturnType<typeof artifactFixedLimitFailure> | undefined => {
+  if (cause.failure.kind !== "limit") return undefined;
+  const { name, maximum } = cause.failure.limit;
+  if (name === PSP_PBP_PARAM_SFO_BYTES_LIMIT)
+    return artifactFixedLimitFailure(
+      {
+        name: "The PSP PBP PARAM.SFO byte allowance",
+        kind: "parser",
+        limit: maximum,
+        unit: "bytes",
+      },
+      cause.message,
+      "memory",
+      { cause },
+    );
+  if (name === PSP_PBP_PARAM_SFO_DECODED_BYTES_LIMIT)
+    return artifactFixedLimitFailure(
+      {
+        name: "The PSP PBP PARAM.SFO decoded byte allowance",
+        kind: "parser",
+        limit: maximum,
+        unit: "bytes",
+      },
+      cause.message,
+      "memory",
+      { cause },
+    );
+  if (name === PSP_PBP_PARAM_SFO_ENTRIES_LIMIT)
+    return artifactFixedLimitFailure(
+      {
+        name: "The PSP PBP PARAM.SFO entry allowance",
+        kind: "parser",
+        limit: maximum,
+        unit: "entries",
+      },
+      cause.message,
+      "capacity",
+      { cause },
+    );
+  return undefined;
+};
 
 /**
  * Sony PSP PBP container (`\x00PBP`): 40-byte header, embedded `PARAM.SFO`
@@ -90,33 +135,8 @@ export class PspPbpArtifactReader extends PositionalArtifactReader<PspPbpMetadat
       container = buildPspPbpContainer(header, paramSfoBytes, dataPspPrefix);
     } catch (cause: unknown) {
       if (cause instanceof ParseFailureError) {
-        if (cause.failure.kind === "limit") {
-          const { name, maximum } = cause.failure.limit;
-          if (name === PSP_PBP_PARAM_SFO_BYTES_LIMIT)
-            throw artifactFixedLimitFailure(
-              {
-                name: "The PSP PBP PARAM.SFO byte allowance",
-                kind: "parser",
-                limit: maximum,
-                unit: "bytes",
-              },
-              cause.message,
-              "memory",
-              { cause },
-            );
-          if (name === PSP_PBP_PARAM_SFO_ENTRIES_LIMIT)
-            throw artifactFixedLimitFailure(
-              {
-                name: "The PSP PBP PARAM.SFO entry allowance",
-                kind: "parser",
-                limit: maximum,
-                unit: "entries",
-              },
-              cause.message,
-              "capacity",
-              { cause },
-            );
-        }
+        const limitFailure = paramSfoLimitFailure(cause);
+        if (limitFailure !== undefined) throw limitFailure;
         throw artifactParseFailure(cause, signal);
       }
       throw cause;

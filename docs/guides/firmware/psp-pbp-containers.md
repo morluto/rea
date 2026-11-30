@@ -99,13 +99,17 @@ coverage is `unknown` and a limitation names each cause:
 A file shorter than 40 bytes is truncated. Offsets before byte 40 or
 non-monotonic section offsets are malformed.
 
-Two fixed representation allowances bound `PARAM.SFO` decoding (with no runtime
-override in this release):
+Three fixed representation allowances bound `PARAM.SFO` decoding (with no
+runtime override in this release):
 
 - "The PSP PBP PARAM.SFO byte allowance" (`psp_pbp.param_sfo_bytes`):
   `262,144` bytes (256 KiB).
 - "The PSP PBP PARAM.SFO entry allowance" (`psp_pbp.param_sfo_entries`):
   `256` entries.
+- "The PSP PBP PARAM.SFO decoded byte allowance"
+  (`psp_pbp.param_sfo_decoded_bytes`): `524,288` bytes (512 KiB) of decoded
+  keys, strings, hex (2 bytes per source byte), and uint32 values. Entries that
+  repeat or overlap one key or data range count each time.
 
 Aggregate readable section bytes are also checked against
 `artifact_limits.expanded_bytes`.
@@ -128,5 +132,6 @@ Synthetic PBP containers cover header parsing, unknown PBP versions, rich
 `PARAM.SFO` tables (UTF-8, non-null-terminated UTF-8, uint32, and unknown format
 codes), unencrypted ELF `DATA.PSP` extraction, `~PSP` encrypted PRX handling,
 header gaps, malformed `PARAM.SFO`, truncated headers and sections,
-non-monotonic offsets, and both fixed `PARAM.SFO` ceilings. No commercial PSP
+non-monotonic offsets, all three fixed `PARAM.SFO` ceilings, and repeated data
+ranges. No commercial PSP
 binaries or assets were used.

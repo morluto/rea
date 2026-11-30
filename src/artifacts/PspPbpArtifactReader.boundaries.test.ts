@@ -6,6 +6,7 @@ import { createTestTempFile } from "../../tests/fixtures/temporaryDirectory.js";
 import { parseBinaryTarget } from "../application/BinaryTargetResolver.js";
 import {
   PSP_PBP_MAX_PARAM_SFO_BYTES,
+  PSP_PBP_MAX_PARAM_SFO_DECODED_BYTES,
   PSP_PBP_MAX_PARAM_SFO_ENTRIES,
 } from "../domain/pspPbp.js";
 import {
@@ -13,6 +14,7 @@ import {
   buildPspPbpFixture,
   defaultParamSfoFixture,
   minimalPspElfFixture,
+  repeatedRangeParamSfoFixture,
 } from "../domain/pspPbp.fixture.js";
 import type {
   ArtifactEntry,
@@ -128,6 +130,27 @@ describe("Sony PSP PBP boundaries", () => {
         kind: "parser",
         limit: PSP_PBP_MAX_PARAM_SFO_ENTRIES,
         unit: "entries",
+      },
+    });
+  });
+
+  it("refuses repeated PARAM.SFO data ranges above the 512 KiB decoded byte allowance", async () => {
+    const pbp = buildPspPbpFixture({
+      sections: {
+        "PARAM.SFO": repeatedRangeParamSfoFixture(
+          PSP_PBP_MAX_PARAM_SFO_ENTRIES,
+          4096,
+        ),
+      },
+    });
+    await expect(read(pbp)).rejects.toMatchObject({
+      reason: "limit",
+      boundary: "memory",
+      fixedAllowance: {
+        name: "The PSP PBP PARAM.SFO decoded byte allowance",
+        kind: "parser",
+        limit: PSP_PBP_MAX_PARAM_SFO_DECODED_BYTES,
+        unit: "bytes",
       },
     });
   });

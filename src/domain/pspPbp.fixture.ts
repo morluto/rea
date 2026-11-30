@@ -208,3 +208,33 @@ export const buildPspPbpFixture = (
 
   return Buffer.concat(chunks);
 };
+
+/**
+ * Build a `\x00PSF` table whose entries all share one key and one data range,
+ * so decoded metadata grows with the entry count rather than the table size.
+ */
+export const repeatedRangeParamSfoFixture = (
+  entryCount: number,
+  dataLen: number,
+  dataFormat = 0x9999,
+): Buffer => {
+  const keyTableStart = PSP_SFO_HEADER_BYTES + entryCount * 16;
+  const keyTable = Buffer.from("K\0\0\0", "latin1");
+  const dataTableStart = keyTableStart + keyTable.length;
+  const bytes = Buffer.alloc(dataTableStart + dataLen, 0x41);
+  bytes.set([0x00, 0x50, 0x53, 0x46], 0);
+  bytes.writeUInt32LE(0x0000_0101, 4);
+  bytes.writeUInt32LE(keyTableStart, 8);
+  bytes.writeUInt32LE(dataTableStart, 12);
+  bytes.writeUInt32LE(entryCount, 16);
+  for (let index = 0; index < entryCount; index += 1) {
+    const offset = PSP_SFO_HEADER_BYTES + index * 16;
+    bytes.writeUInt16LE(0, offset);
+    bytes.writeUInt16LE(dataFormat, offset + 2);
+    bytes.writeUInt32LE(dataLen, offset + 4);
+    bytes.writeUInt32LE(dataLen, offset + 8);
+    bytes.writeUInt32LE(0, offset + 12);
+  }
+  keyTable.copy(bytes, keyTableStart);
+  return bytes;
+};

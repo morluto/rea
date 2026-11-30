@@ -134,6 +134,10 @@
       "class": "representation",
       "reason": "Bounds the embedded PARAM.SFO table read into memory for metadata decoding (256 KiB). Real PSP PARAM.SFO tables are typically a few hundred bytes; a larger section is refused before allocation."
     },
+    "\"The PSP PBP PARAM.SFO decoded byte allowance\"": {
+      "class": "representation",
+      "reason": "Bounds decoded PARAM.SFO keys, strings, hex, and uint32 values retained in Evidence JSON (512 KiB). Entries can repeat or overlap key and data ranges, which would otherwise multiply retained metadata far beyond the 256 KiB table; the total is counted before each value is created."
+    },
     "\"The PSP PBP PARAM.SFO entry allowance\"": {
       "class": "representation",
       "reason": "Bounds retained PARAM.SFO metadata entries (256 entries) inside Evidence JSON. Real PSP PARAM.SFO tables declare roughly 10-30 entries."

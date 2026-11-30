@@ -40,6 +40,17 @@ export const PSP_PBP_MAX_PARAM_SFO_ENTRIES = 256;
 /** Named limit raised when PARAM.SFO entry_count exceeds {@link PSP_PBP_MAX_PARAM_SFO_ENTRIES}. */
 export const PSP_PBP_PARAM_SFO_ENTRIES_LIMIT = "psp_pbp.param_sfo_entries";
 
+/**
+ * Maximum decoded PARAM.SFO metadata bytes (keys, strings, hex at 2 bytes per
+ * source byte, and 4 bytes per uint32) retained across all entries (512 KiB).
+ * Entries may reuse one key or data range, so this is counted per entry.
+ */
+export const PSP_PBP_MAX_PARAM_SFO_DECODED_BYTES =
+  2 * PSP_PBP_MAX_PARAM_SFO_BYTES;
+/** Named limit raised when decoded PARAM.SFO metadata exceeds {@link PSP_PBP_MAX_PARAM_SFO_DECODED_BYTES}. */
+export const PSP_PBP_PARAM_SFO_DECODED_BYTES_LIMIT =
+  "psp_pbp.param_sfo_decoded_bytes";
+
 const SFO_FORMAT_UTF8_NON_TERMINATED = 0x0004;
 const SFO_FORMAT_UTF8 = 0x0204;
 const SFO_FORMAT_UINT32 = 0x0404;
@@ -254,8 +265,8 @@ export interface DecodedParamSfo {
 }
 
 /**
- * Decode an embedded `PARAM.SFO` (`\x00PSF`) table. Exceeding the fixed byte
- * or entry ceiling throws a named `decodeLimit`. Any malformed structure leaves
+ * Decode an embedded `PARAM.SFO` (`\x00PSF`) table. Exceeding the fixed byte,
+ * entry, or decoded-byte ceiling throws a named `decodeLimit`. Any malformed structure leaves
  * `paramSfo: null` with a limitation so the rest of the PBP remains readable.
  */
 export const parseParamSfo = (bytes: Uint8Array): DecodedParamSfo => {
@@ -322,10 +333,26 @@ export const parseParamSfo = (bytes: Uint8Array): DecodedParamSfo => {
 
   const entries: PspPbpParamSfoEntry[] = [];
   const limitations: string[] = [];
+  let decodedBytes = 0;
 
   for (let index = 0; index < entryCount; index += 1) {
     const entryOffset =
       PSP_SFO_HEADER_BYTES + index * PSP_SFO_INDEX_ENTRY_BYTES;
+    // Count decoded output before creating it: entries may repeat one range.
+    const charge = (bytesToDecode: number): void => {
+      decodedBytes += bytesToDecode;
+      if (decodedBytes > PSP_PBP_MAX_PARAM_SFO_DECODED_BYTES)
+        throw decodeLimit(
+          PSP_PBP_FORMAT,
+          `PSP PBP PARAM.SFO decodes to more than ${String(PSP_PBP_MAX_PARAM_SFO_DECODED_BYTES)} metadata bytes (512 KiB) by entry ${String(index)}. Entries may repeat key or data ranges. This release has no runtime override.`,
+          {
+            name: PSP_PBP_PARAM_SFO_DECODED_BYTES_LIMIT,
+            maximum: PSP_PBP_MAX_PARAM_SFO_DECODED_BYTES,
+            required: decodedBytes,
+          },
+          { offset: entryOffset, field: `param_sfo.entries[${String(index)}]` },
+        );
+    };
     const keyOffset = reader.u16(entryOffset);
     const dataFormat = reader.u16(entryOffset + 2);
     const dataLen = reader.u32(entryOffset + 4);
@@ -349,6 +376,7 @@ export const parseParamSfo = (bytes: Uint8Array): DecodedParamSfo => {
           `PARAM.SFO entry ${String(index)} key is not NUL-terminated before the data table; metadata was not decoded.`,
         ],
       };
+    charge(keyEnd - keyStart);
     const key = decodeStrictUtf8(bytes.subarray(keyStart, keyEnd));
     if (key === undefined)
       return {
@@ -375,8 +403,10 @@ export const parseParamSfo = (bytes: Uint8Array): DecodedParamSfo => {
     if (dataFormat === SFO_FORMAT_UTF8) {
       let trimmedEnd = rawSlice.length;
       while (trimmedEnd > 0 && rawSlice[trimmedEnd - 1] === 0) trimmedEnd -= 1;
+      charge(trimmedEnd);
       const decoded = decodeStrictUtf8(rawSlice.subarray(0, trimmedEnd));
       if (decoded === undefined) {
+        charge(2 * rawSlice.length);
         limitations.push(
           `PARAM.SFO UTF-8 entry "${key}" contains invalid UTF-8 bytes; raw bytes were preserved as hex.`,
         );
@@ -403,8 +433,10 @@ export const parseParamSfo = (bytes: Uint8Array): DecodedParamSfo => {
         });
       }
     } else if (dataFormat === SFO_FORMAT_UTF8_NON_TERMINATED) {
+      charge(rawSlice.length);
       const decoded = decodeStrictUtf8(rawSlice);
       if (decoded === undefined) {
+        charge(2 * rawSlice.length);
         limitations.push(
           `PARAM.SFO UTF-8 entry "${key}" contains invalid UTF-8 bytes; raw bytes were preserved as hex.`,
         );
@@ -432,6 +464,7 @@ export const parseParamSfo = (bytes: Uint8Array): DecodedParamSfo => {
       }
     } else if (dataFormat === SFO_FORMAT_UINT32) {
       if (dataLen === 4) {
+        charge(4);
         entries.push({
           key,
           data_format: dataFormat,
@@ -443,6 +476,7 @@ export const parseParamSfo = (bytes: Uint8Array): DecodedParamSfo => {
           raw_hex: null,
         });
       } else {
+        charge(2 * rawSlice.length);
         limitations.push(
           `PARAM.SFO uint32 entry "${key}" has length ${String(dataLen)} instead of 4; raw bytes were preserved as hex.`,
         );
@@ -458,6 +492,7 @@ export const parseParamSfo = (bytes: Uint8Array): DecodedParamSfo => {
         });
       }
     } else {
+      charge(2 * rawSlice.length);
       limitations.push(
         `PARAM.SFO entry "${key}" uses unknown data format 0x${dataFormat.toString(16).padStart(4, "0")}; raw bytes were preserved as hex.`,
       );
