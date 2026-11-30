@@ -72,7 +72,10 @@ import { ProviderCleanupError } from "../domain/providerCleanupError.js";
 import { UnclassifiedProviderFailure } from "../domain/unclassifiedProviderFailure.js";
 import { ownedJsonValueSchema } from "../domain/jsonValue.js";
 import { createPcapEvidence } from "../domain/pcap/pcapEvidence.js";
-import { preparePcapNativeBound } from "./PcapNativeBound.js";
+import {
+  assertPcapCaptureHostSupported,
+  preparePcapNativeBound,
+} from "./PcapNativeBound.js";
 import { PcapSnapshot } from "./PcapSnapshot.js";
 import {
   readStableArtifact,
@@ -683,7 +686,6 @@ export class PcapProvider {
     signal?: AbortSignal,
   ): Promise<ProviderAvailability> {
     try {
-      const { client } = await this.client("inspect_pcap_client", signal);
       if (!pcapCaptureHostSupported(this.platform))
         return {
           status: "unavailable",
@@ -691,8 +693,9 @@ export class PcapProvider {
           reason:
             "No enforceable native memory boundary is available for capture summaries on this host.",
           remediation: PCAP_CAPTURE_HOST_REMEDIATION,
-          diagnostics: client,
+          diagnostics: {},
         };
+      const { client } = await this.client("inspect_pcap_client", signal);
       await this.prepareCaptureBound("inspect_pcap_client", signal);
       return {
         status: "available",
@@ -916,6 +919,8 @@ export class PcapProvider {
     let result: Result<AnalysisExecution, AnalysisError>;
     try {
       if (signal?.aborted) throw cancelledBy(request.operation, signal);
+      if (request.operation === "inspect_pcap_capture")
+        assertPcapCaptureHostSupported(this.platform, request.operation);
       const { selection, client } = await this.client(
         request.operation,
         signal,

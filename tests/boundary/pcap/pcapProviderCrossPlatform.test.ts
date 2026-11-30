@@ -609,6 +609,43 @@ it.skipIf(isWindows).each([
   },
 );
 
+it.skipIf(isWindows)(
+  "refuses an unsupported capture host before resolving missing tools",
+  async () => {
+    const launcher = vi.fn<NonNullable<PcapCommandLauncher>>(async () => {
+      throw new Error("An unsupported host must not launch a tool");
+    });
+    const provider = new PcapProvider({
+      environment: {
+        REA_TSHARK_COMMAND: "/nonexistent/tshark",
+        REA_CAPINFOS_COMMAND: "/nonexistent/capinfos",
+      },
+      platform: "darwin",
+      launcher,
+    });
+    onTestFinished(() => provider.close());
+    expect(await provider.inspectAvailability()).toMatchObject({
+      status: "unavailable",
+      code: "unsupported_host",
+    });
+    const result = await provider.execute({
+      operation: "inspect_pcap_capture",
+      input: { path: "/any/capture.pcap" },
+    });
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    const projected = projectAnalysisError(result.error);
+    expect(projected).toMatchObject({
+      code: "capability_unavailable",
+      details: { provider_id: "pcap", operation: "inspect_pcap_capture" },
+    });
+    expect(projected.message).toContain("native memory bound");
+    expect(projected.message).not.toContain("was not found");
+    expect(projected.remediation.action).not.toContain("PATH");
+    expect(launcher).not.toHaveBeenCalled();
+  },
+);
+
 it.each(["availability", "execution"] as const)(
   "preserves a capinfos cleanup failure after missing TShark during %s",
   async (entry) => {
