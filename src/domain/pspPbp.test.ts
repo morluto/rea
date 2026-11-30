@@ -1,11 +1,13 @@
 import { describe, expect, it } from "vitest";
 
+import { ParseFailureError } from "./parseFailure.js";
 import {
   buildPspPbpContainer,
   checkParamSfoByteLimit,
   observeDataPspPrefix,
   parseParamSfo,
   parsePspPbpHeader,
+  PSP_PBP_FORMAT,
   PSP_PBP_HEADER_BYTES,
   PSP_PBP_MAX_PARAM_SFO_BYTES,
   PSP_PBP_MAX_PARAM_SFO_ENTRIES,
@@ -223,6 +225,28 @@ describe("Sony PSP PBP domain parser", () => {
         magicHex: "12345678",
         limitations: [],
       },
+    );
+  });
+
+  it("reports a typed truncation when the final PBP slot offset is incomplete", () => {
+    const pbp = buildPspPbpFixture();
+    const header = pbp.subarray(0, PSP_PBP_HEADER_BYTES - 1);
+    const parse = () => parsePspPbpHeader(header, pbp.length);
+
+    expect(parse).toThrowError(ParseFailureError);
+    expect(parse).toThrowError(
+      expect.objectContaining({
+        failure: expect.objectContaining({
+          kind: "truncated",
+          format: PSP_PBP_FORMAT,
+          offset: 0,
+          field: "header",
+          extent: {
+            availableBytes: PSP_PBP_HEADER_BYTES - 1,
+            requiredBytes: PSP_PBP_HEADER_BYTES,
+          },
+        }),
+      }),
     );
   });
 

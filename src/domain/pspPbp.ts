@@ -1,4 +1,5 @@
 import { byteToHex } from "../kernel/byteToHex.js";
+import { createBinaryReaderCache } from "./binaryContainer.js";
 import {
   PSP_PBP_SLOTS,
   type PspPbpEntryMetadata,
@@ -45,15 +46,7 @@ const SFO_FORMAT_UINT32 = 0x0404;
 
 const utf8Strict = strictUtf8Decoder("strip-signature");
 
-const readUInt16LE = (bytes: Uint8Array, offset: number): number =>
-  (bytes[offset] ?? 0) | ((bytes[offset + 1] ?? 0) << 8);
-
-const readUInt32LE = (bytes: Uint8Array, offset: number): number =>
-  ((bytes[offset] ?? 0) |
-    ((bytes[offset + 1] ?? 0) << 8) |
-    ((bytes[offset + 2] ?? 0) << 16) |
-    ((bytes[offset + 3] ?? 0) << 24)) >>>
-  0;
+const readerFor = createBinaryReaderCache(true, PSP_PBP_FORMAT);
 
 const hexBytes = (bytes: Uint8Array): string =>
   Array.from(bytes, (byte) => byteToHex(byte)).join("");
@@ -161,13 +154,14 @@ export const parsePspPbpHeader = (
       { offset: 0, field: "magic" },
     );
 
-  const versionRaw = readUInt32LE(headerBytes, 4);
+  const reader = readerFor(headerBytes);
+  const versionRaw = reader.u32(4);
   const versionMajor = (versionRaw >>> 16) & 0xffff;
   const versionMinor = versionRaw & 0xffff;
 
   const offsets: number[] = [];
   for (let index = 0; index < PSP_PBP_SLOTS.length; index += 1) {
-    const slotOffset = readUInt32LE(headerBytes, 8 + index * 4);
+    const slotOffset = reader.u32(8 + index * 4);
     const slotName = PSP_PBP_SLOTS[index]!;
     if (slotOffset < PSP_PBP_HEADER_BYTES)
       throw malformedInput(
@@ -291,12 +285,13 @@ export const parseParamSfo = (bytes: Uint8Array): DecodedParamSfo => {
       ],
     };
 
-  const versionRaw = readUInt32LE(bytes, 4);
-  const versionMajor = bytes[4] ?? 0;
-  const versionMinor = bytes[5] ?? 0;
-  const keyTableStart = readUInt32LE(bytes, 8);
-  const dataTableStart = readUInt32LE(bytes, 12);
-  const entryCount = readUInt32LE(bytes, 16);
+  const reader = readerFor(bytes);
+  const versionRaw = reader.u32(4);
+  const versionMajor = versionRaw & 0xff;
+  const versionMinor = (versionRaw >>> 8) & 0xff;
+  const keyTableStart = reader.u32(8);
+  const dataTableStart = reader.u32(12);
+  const entryCount = reader.u32(16);
 
   if (entryCount > PSP_PBP_MAX_PARAM_SFO_ENTRIES)
     throw decodeLimit(
@@ -331,11 +326,11 @@ export const parseParamSfo = (bytes: Uint8Array): DecodedParamSfo => {
   for (let index = 0; index < entryCount; index += 1) {
     const entryOffset =
       PSP_SFO_HEADER_BYTES + index * PSP_SFO_INDEX_ENTRY_BYTES;
-    const keyOffset = readUInt16LE(bytes, entryOffset);
-    const dataFormat = readUInt16LE(bytes, entryOffset + 2);
-    const dataLen = readUInt32LE(bytes, entryOffset + 4);
-    const dataMaxLen = readUInt32LE(bytes, entryOffset + 8);
-    const dataOffset = readUInt32LE(bytes, entryOffset + 12);
+    const keyOffset = reader.u16(entryOffset);
+    const dataFormat = reader.u16(entryOffset + 2);
+    const dataLen = reader.u32(entryOffset + 4);
+    const dataMaxLen = reader.u32(entryOffset + 8);
+    const dataOffset = reader.u32(entryOffset + 12);
 
     const keyStart = keyTableStart + keyOffset;
     if (keyStart >= dataTableStart)
@@ -444,7 +439,7 @@ export const parseParamSfo = (bytes: Uint8Array): DecodedParamSfo => {
           data_len: dataLen,
           data_max_len: dataMaxLen,
           string_value: null,
-          uint32_value: readUInt32LE(rawSlice, 0),
+          uint32_value: reader.u32(dataStart),
           raw_hex: null,
         });
       } else {
