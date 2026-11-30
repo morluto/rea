@@ -66,7 +66,7 @@ import {
   type SpawnedOwnedProviderProcess,
   spawnOwnedProviderProcess,
 } from "../process/ProviderProcess.js";
-import { ghidraJavaEnvironment } from "./GhidraInstallation.js";
+import { ghidraJavaEnvironment } from "./GhidraJavaSelection.js";
 import {
   ghidraJavaLaunch,
   GhidraLaunchSupportError,

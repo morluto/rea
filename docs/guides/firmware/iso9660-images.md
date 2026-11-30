@@ -27,11 +27,22 @@ level, which tree supplied names (`name_source`), and the directory and file
 counts are derived from the descriptors found and the tree walked.
 
 Both-endian fields are decoded from both halves. A disagreement is a
-malformed image. Only 2048-byte logical blocks and file structure version 1
+malformed image, except in the data length of a directory record inside a
+directory extent. REA takes that length from its little-endian half, as
+Linux, libarchive, and pycdlib do, because mastering programs have written
+images whose big-endian copy is wrong. A file or directory entry whose
+record disagrees carries a limitation with both values; which one is
+correct is unknown.
+Disagreements in the opening `.` and `..` records are reported as container
+limitations with the directory, record offset, and both stored values. Those
+records do not become separate entries. These warnings do not change which
+records were examined.
+Only 2048-byte logical blocks and file structure version 1
 are decoded; other values return `unsupported_target`. A volume set size of
 0, a sequence number outside the set, or a volume space that ends before the
 descriptor set terminator is malformed. The descriptor's root record must be
-a single-extent directory with identifier 0x00 on this volume.
+a single-extent directory with identifier 0x00 on this volume, whose data
+length agrees in both halves.
 
 Every directory record names its volume. A volume sequence number of 0 or
 above the declared volume set size names no volume and is malformed. Another
@@ -110,8 +121,10 @@ a malformed cycle. A directory extent is malformed when it lacks its `.` and
 its parent's (extent block, data length, and extended attribute length; the
 root's `..` describes the root), or when a later record uses identifier 0x00
 or 0x01. In the Joliet tree, a `..` that describes its own directory is also
-accepted: libisofs (xorriso) writes every Joliet `..` record that way. A record whose even-length identifier lacks its zero padding byte, or
-that declares an interleave gap without a file unit size, is malformed. An
+accepted: libisofs (xorriso) writes every Joliet `..` record that way. A record too short to hold the padding byte after its even-length identifier, or
+that declares an interleave gap without a file unit size, is malformed. The
+padding byte's value is not checked: some discs store a nonzero byte there,
+and Linux, libarchive, pycdlib, and 7-Zip step over it. An
 extent that starts or ends, counting
 interleave gaps, outside the declared volume is malformed. An extent inside
 the declared volume that the image ends before or within is `truncated`.

@@ -1719,8 +1719,9 @@ backups identify the original bytes, and identical repeats create no new backup.
 Client IDs are case-insensitive for the helper-compatible catalog; documented
 aliases include `droid`/`factory`, `gemini`, `grok`, `kilo`/`kilocode`, `kimi`,
 `kiro`, `mastra`, `pi-agent`, `hermes-agent`, `cline-vscode`, and
-`codeium`/`cascade`. `github-copilot` selects VS Code; use
-`github-copilot-cli` for Copilot CLI. Amp uses `--agent amp`.
+`codeium`/`cascade`. `github-copilot` and `github-copilot-cli` select native
+Copilot configuration. Use `vscode` or `vscode_local` for VS Code's Local
+harness. Amp uses `--agent amp`.
 
 Kilo project registration follows its native configuration layers and requires a
 verified Git worktree. Selected `KILO_CONFIG`, `KILO_CONFIG_DIR` and

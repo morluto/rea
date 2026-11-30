@@ -88,8 +88,9 @@ export const kunaSessionDialect = (
   // caller's cancellation, with the cleanup this session still owns.
   readCleanup: (read, primary) =>
     sourceReadCleanupFailure(KUNA_PROVIDER_ID, read, primary, operation),
-  unclassified: (cause) =>
+  unclassified: (cause, details) =>
     new ProviderAdapterError(KUNA_PROVIDER_ID, operation, {
+      ...details,
       cause,
       userMessage: `Kuna ${operation} failed: ${errorMessage(cause)}`,
     }),

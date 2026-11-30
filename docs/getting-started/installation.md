@@ -6,6 +6,7 @@ Setup previews configuration changes and asks for approval before applying them.
 | Task                                  | Section                                                                                                             |
 | ------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
 | Connect an agent                      | [Start setup](#start-setup), then [review changes](#review-setup-changes)                                           |
+| Run REA without registering MCP       | [One-off CLI use](#one-off-cli-use)                                                                                 |
 | Install a Claude Code/Codex plugin    | [Agent plugins and marketplaces](#agent-plugins-and-marketplaces)                                                   |
 | Install the Cursor Marketplace plugin | [Cursor Marketplace](#cursor-marketplace)                                                                           |
 | Run unreleased code                   | [Run REA from a checkout](#run-rea-from-a-checkout)                                                                 |
@@ -13,6 +14,31 @@ Setup previews configuration changes and asks for approval before applying them.
 | Configure an analysis engine          | [Hopper](#hopper), [Ghidra](#ghidra), the [IDA guide](../providers/ida-provider.md), or [Kuna](../kuna-provider.md) |
 | Update or remove REA                  | [Maintenance](#diagnose-update-and-remove)                                                                          |
 | Resolve a client-specific problem     | [Client configuration](client-configuration.md)                                                                     |
+
+## One-off CLI use
+
+For a one-off inspection, run the CLI from a trusted working directory
+outside the target project and any REA source checkout. Package runners may
+select a project-local executable before REA starts; see
+[Package runners and global installation](#package-runners-and-global-installation).
+This does not change agent registrations:
+
+```bash
+npx rea-agents@latest inspect-artifact /absolute/path/to/archive.zip --json
+```
+
+This reads the selected artifact without configuring an MCP client. npm may
+prompt to install the REA package for the command; package installation is
+separate from MCP registration. See [CLI and Evidence](cli.md) for other
+single-command inspections.
+
+Use MCP when the task needs retained Evidence pages, a live provider session,
+or several related tool calls. A setup-created MCP registration persists after
+the client session ends; stopping the session does not remove the registration.
+For opt-in Claude Code use, follow the [project/profile instructions](#limit-rea-to-one-project-or-agent-profile)
+and remove the scoped entry explicitly afterward. Other clients have their
+own registration and removal steps; REA does not promise automatic temporary
+attachment and configuration restoration across clients.
 
 ## Start setup
 
@@ -706,11 +732,11 @@ hosted connector; see [its configuration](client-configuration.md#other-client-s
 | Devin                     | `devin`                 |
 | OpenCode                  | `opencode`              |
 | Antigravity               | `antigravity`           |
-| GitHub Copilot CLI        | `copilot_cli`           |
+| GitHub Copilot            | `copilot_cli`           |
 | Command Code              | `commandcode`           |
 | Qwen Code                 | `qwen_code`             |
 | Kimi Code                 | `kimi`                  |
-| VS Code                   | `vscode`                |
+| VS Code (Local harness)   | `vscode`                |
 | Grok Build                | `grok_build`            |
 | OMP                       | `omp`                   |
 | Pi                        | `pi`                    |
@@ -1326,7 +1352,12 @@ bounds; the selected executable still undergoes the normal Java probe and
 admission checks. REA does not invoke Homebrew or install a JDK. Failed
 discovery probes remain available in installation diagnostics. Doctor distinguishes an absent Java
 command from a command that runs and fails, and retains bounded probe output
-and any parsed properties when the selected runtime cannot be admitted.
+and any parsed properties when the selected runtime cannot be admitted. When
+the Java check fails after configuration passes, doctor probes other installed
+JDKs (PATH launchers, plus `/Library/Java/JavaVirtualMachines`,
+`~/Library/Java/JavaVirtualMachines` and Homebrew on macOS, or `/usr/lib/jvm` on
+Linux). It names those that pass every Java admission check in the remediation
+and in the check's `details.compatible_jdks`. It does not change `JAVA_HOME`.
 
 On Windows, configure the existing installation in PowerShell:
 
@@ -2136,7 +2167,7 @@ terminal, use the package runner at the version the plugin pins:
 <!-- x-release-please-start-version -->
 
 ```bash
-npx -y rea-agents@6.10.1 doctor --provider ghidra --json
+npx -y rea-agents@7.0.0 doctor --provider ghidra --json
 ```
 
 <!-- x-release-please-end -->
@@ -2169,7 +2200,7 @@ therefore runs the published package instead of a local build:
   "mcpServers": {
     "rea": {
       "command": "npx",
-      "args": ["-y", "rea-agents@6.10.1", "mcp"]
+      "args": ["-y", "rea-agents@7.0.0", "mcp"]
     }
   }
 }

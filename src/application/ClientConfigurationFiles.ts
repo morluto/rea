@@ -28,6 +28,7 @@ import { posix, win32 } from "node:path";
 import { isQualifiedCallerPath } from "../filesystem/callerPath.js";
 import { canonicalCallerPath } from "../filesystem/canonicalCallerPath.js";
 import { isAbsentClientConfigPath, isEnoentError } from "./ClientConfigPath.js";
+import { gitWorktreeRootOrCwd } from "./McpRegistrationGit.js";
 
 export type ClientRegistrationScope = "user" | "project";
 
@@ -599,6 +600,7 @@ export const hasProjectRegistrationContribution = ({
   declarations.some(({ source }) => source.scope === "project");
 
 export interface ProjectConfigurationReadOptions {
+  /** Directory selected by the client's native project location rule. */
   readonly projectDirectory: string;
   /** The registration transaction must still select a native project source. */
   readonly writeTarget?: {
@@ -615,13 +617,31 @@ export interface ProjectConfigurationReadOptions {
   }[];
 }
 
+/** Apply the same native location rule to discovery, registration and provider reads. */
+export const resolveClientProjectConfiguration = async (
+  client: Pick<SetupClient, "format">,
+  cwd: string | undefined,
+  context: Parameters<typeof gitWorktreeRootOrCwd>[0],
+): Promise<ProjectConfigurationReadOptions | undefined> => {
+  if (cwd === undefined) return undefined;
+  const projectDirectory =
+    client.format === "mastracode" &&
+    isQualifiedCallerPath(cwd, context.platform)
+      ? await gitWorktreeRootOrCwd(context, cwd)
+      : cwd;
+  return { projectDirectory };
+};
+
 /** Clients whose effective registration includes native project layers. */
 const supportsProjectConfigurationWalk = (
   client: Pick<SetupClient, "name" | "format">,
 ): boolean =>
   client.format === "opencode" ||
   client.format === "pi" ||
-  client.name === "antigravity";
+  client.format === "mastracode" ||
+  client.name === "antigravity" ||
+  client.format === "amp" ||
+  client.name === "devin";
 
 /** Read actual user layers, with a project view only when a directory is expressly supplied. */
 export const readEffectiveClientRegistrationConfiguration = async (
@@ -677,7 +697,13 @@ export const readEffectiveClientRegistrationConfiguration = async (
   >();
   const userOverrides = new Set(client.openCodeUserOverridePaths);
   const layers = paths.value.filter(
-    ({ userPath }) => userPath === undefined || userOverrides.has(userPath),
+    // Mastra Code and Devin also load a user file at project precedence
+    // when a project path resolves to the same file.
+    ({ userPath }) =>
+      userPath === undefined ||
+      client.name === "devin" ||
+      client.format === "mastracode" ||
+      userOverrides.has(userPath),
   );
   const userAliasPaths = new Map(
     project.mode === "ownership"
@@ -769,7 +795,12 @@ export const readEffectiveClientRegistrationConfiguration = async (
       // Preserve this occurrence in native order while retaining the user
       // file's parsed snapshot and ownership.
       const source = userByPath.get(userPath);
-      if (source !== undefined) sources.push(source);
+      if (source?.sourcePath !== undefined)
+        sources.push(
+          client.name === "devin"
+            ? { ...source, sourcePath: path, scope: "project" }
+            : source,
+        );
       continue;
     }
     let source = projectSources.get(path);
@@ -917,8 +948,8 @@ const projectRegistration = (
       ? ok({ document: withPiOverride(sources, active), active })
       : override;
   }
-  // Pi and Antigravity select one whole server definition per name; only
-  // OpenCode overlays fields across layers.
+  // OpenCode can overlay fields across layers. The other clients select
+  // one whole server definition per name.
   const document =
     client.format === "opencode"
       ? mergeClientConfigurationDocuments(sources, platform)
