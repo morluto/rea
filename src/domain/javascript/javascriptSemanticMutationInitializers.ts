@@ -235,6 +235,12 @@ const topLevelStatementPosition = (
 ): StatementPosition | null =>
   node === undefined ? null : cachedTopLevelStatementPosition(node, parents);
 
+/** Whether a site can execute at most once per program evaluation. */
+export const semanticIsNonRepeatingTopLevel = (
+  node: t.Node,
+  parents: WeakMap<t.Node, t.Node>,
+): boolean => topLevelStatementPosition(node, parents) !== null;
+
 export const semanticTopLevelEffectFollowsCapture = (
   capture: t.Node,
   effect: t.Node | undefined,
