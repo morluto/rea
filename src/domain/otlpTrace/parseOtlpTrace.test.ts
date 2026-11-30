@@ -769,6 +769,49 @@ describe("parseOtlpTrace parent links", () => {
     expect(report.summary.with_parent).toBe(1);
   });
 
+  it("does not claim a parent is missing when the span allowance skipped it", () => {
+    // The child is recorded first, so with a one-span allowance it is retained
+    // and its parent is never examined. The parent is present in the export, so
+    // reporting it as an orphan would be an absence claim the stop cannot back.
+    const parsed = parseOtlpTrace(
+      envelope([
+        span({ spanId: "2".repeat(16), parentSpanId: "1".repeat(16) }),
+        span({ spanId: "1".repeat(16) }),
+      ]),
+      artifact,
+      { maxSpans: 1 },
+    );
+    if (!parsed.ok) throw new Error(parsed.problem);
+    const report = otlpTraceSchema.parse(parsed.value);
+    expect(report.spans.map((entry) => entry.span_id)).toEqual([
+      "2".repeat(16),
+    ]);
+    expect(report.orphan_span_ids).toEqual([]);
+    expect(report.summary.orphans).toBe(0);
+    expect(report.diagnostics.map((entry) => entry.code)).not.toContain(
+      "missing-parent",
+    );
+    expect(report.limitations.join(" ")).toContain(
+      "Parent relationships were not evaluated",
+    );
+  });
+
+  it("still reports a missing parent when the whole export was examined", () => {
+    const parsed = parseOtlpTrace(
+      envelope([
+        span({ spanId: "2".repeat(16), parentSpanId: "1".repeat(16) }),
+      ]),
+      artifact,
+      { maxSpans: 1 },
+    );
+    if (!parsed.ok) throw new Error(parsed.problem);
+    const report = otlpTraceSchema.parse(parsed.value);
+    expect(report.orphan_span_ids).toEqual(["1".repeat(16)]);
+    expect(report.diagnostics.map((entry) => entry.code)).toContain(
+      "missing-parent",
+    );
+  });
+
   it("identifies the source of malformed and unidentifiable span entries", () => {
     const report = parse(envelope([null, span({ spanId: "broken" })]));
     expect(

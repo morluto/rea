@@ -29,7 +29,8 @@ diagnostics with source pointers.
 
 - **Identity is recorded, not reconstructed.** A parent identifier the export
   does not contain is reported in `orphan_span_ids` with a `missing-parent`
-  diagnostic. Its children stay parented to an unrecorded span and are not
+  diagnostic once the whole export has been examined. Its children stay parented
+  to an unrecorded span and are not
   promoted to roots. An invalid parent retains its original JSON value in
   `parent_span_id_raw` and has `parent_span_id_state: "invalid"`; missing and
   zero-value parent IDs have state `absent`. `roots` lists only spans that declare no parent at all, so a
@@ -81,7 +82,10 @@ before parsing, bounding allocation even when individual fields are very small.
 `max_spans` defaults to 50,000 and accepts up to 100,000. `max_attributes` defaults
 to 128 and accepts up to 512 per span or resource. The inventory reports the
 effective controls, affected records report omitted attributes, and dropped spans
-are indicated by a diagnostic and limitation.
+are indicated by a diagnostic and limitation. When the span allowance stops the
+inventory, parent relationships are not evaluated: a parent may be present in the
+export but skipped, so no span is reported in `orphan_span_ids` and no
+`missing-parent` diagnostic is emitted for that import.
 
 Diagnostics retain the first 1000 findings in processing order, sorted by ID
 for display. If more occur, a limitation gives the omitted count; later findings

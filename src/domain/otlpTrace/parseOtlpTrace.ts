@@ -905,26 +905,32 @@ export const parseOtlpTrace = (
     }
     byId.set(key, span);
   }
-  // Keys carry the trace id so two traces cannot suppress each other's
-  // missing-parent report; only the span id is part of the public result.
+  // A missing parent is a claim about absence, so it needs the whole export
+  // examined. When the span allowance stops the inventory, a parent may be
+  // present in the source but skipped, and byId cannot tell the two apart.
+  // Report no missing parents then; the limitation states why.
   const orphanParents = new Map<string, string>();
-  for (const span of walked.spans) {
-    const parent = span.parent_span_id;
-    if (parent === null || parent === "0000000000000000") continue;
-    if (parent === span.span_id)
+  if (!walked.spansTruncated) {
+    // Keys carry the trace id so two traces cannot suppress each other's
+    // missing-parent report; only the span id is part of the public result.
+    for (const span of walked.spans) {
+      const parent = span.parent_span_id;
+      if (parent === null || parent === "0000000000000000") continue;
+      if (parent === span.span_id)
+        problems.add(() => ({
+          code: "self-parent",
+          pointer: span.source_pointer,
+          message: `Span ${span.span_id} names itself as its parent.`,
+        }));
+      else if (!byId.has(spanKey(span.trace_id, parent)))
+        orphanParents.set(spanKey(span.trace_id, parent), parent);
+    }
+    for (const [key, parent] of orphanParents) {
       problems.add(() => ({
-        code: "self-parent",
-        pointer: span.source_pointer,
-        message: `Span ${span.span_id} names itself as its parent.`,
+        code: "missing-parent",
+        message: `Parent span id ${parent} is referenced but not present in trace ${key.slice(0, key.indexOf(":"))}; its children remain parented to an unrecorded span.`,
       }));
-    else if (!byId.has(spanKey(span.trace_id, parent)))
-      orphanParents.set(spanKey(span.trace_id, parent), parent);
-  }
-  for (const [key, parent] of orphanParents) {
-    problems.add(() => ({
-      code: "missing-parent",
-      message: `Parent span id ${parent} is referenced but not present in trace ${key.slice(0, key.indexOf(":"))}; its children remain parented to an unrecorded span.`,
-    }));
+    }
   }
   // A span whose recorded parent link is unreadable is not a root: it may be a
   // damaged child, so only a span that declares no parent counts as a root.
@@ -1036,7 +1042,7 @@ export const parseOtlpTrace = (
         ...LIMITATIONS,
         ...(walked.spansTruncated
           ? [
-              `The export declares more than ${String(budget.maxSpans)} spans; the inventory stops at the allowance and no completeness claim is made.`,
+              `The export declares more than ${String(budget.maxSpans)} spans; the inventory stops at the allowance and no completeness claim is made. Parent relationships were not evaluated because skipped spans were not examined.`,
             ]
           : []),
         ...(walked.attributesTruncated
