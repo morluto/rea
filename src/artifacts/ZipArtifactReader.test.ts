@@ -599,6 +599,66 @@ it("refuses to open ZIP symlink entries even when unixMode is absent", async () 
   }
 });
 
+it("dispatches only small deflated members to zip.js's inline path", async () => {
+  const root = await createTestTempDirectory("rea-zip-small-deflate-");
+  const path = join(root, "mixed.zip");
+  const members = [
+    { name: "small", content: Buffer.alloc(1024, 42), level: 6 },
+    { name: "large", content: Buffer.alloc(128 * 1024, 42), level: 6 },
+    { name: "stored", content: Buffer.alloc(1024, 42), level: 0 },
+  ];
+  const writer = new ZipWriter(new Uint8ArrayWriter());
+  for (const member of members)
+    await writer.add(member.name, new Uint8ArrayReader(member.content), {
+      level: member.level,
+    });
+  await writeFile(path, await writer.close());
+
+  const selected = new Map<
+    string,
+    readonly [boolean | undefined, boolean | undefined]
+  >();
+  const original = ZipReader.prototype.getEntriesGenerator;
+  const spy = vi
+    .spyOn(ZipReader.prototype, "getEntriesGenerator")
+    .mockImplementation(async function* (this: ZipReader<unknown>, options) {
+      for await (const entry of original.call(this, options)) {
+        if (!entry.directory) {
+          const getData = entry.getData.bind(entry);
+          entry.getData = (sink, extractionOptions) => {
+            selected.set(entry.filename, [
+              extractionOptions?.useWebWorkers,
+              extractionOptions?.useCompressionStream,
+            ]);
+            return getData(sink, extractionOptions);
+          };
+        }
+        yield entry;
+      }
+      return true;
+    });
+  onTestFinished(() => spy.mockRestore());
+  const reader = new ZipArtifactReader(path, "zip");
+  try {
+    const entries = await collectEntries(reader);
+    expect(entries).toHaveLength(members.length);
+    for (const [index, entry] of entries.entries()) {
+      expect(await buffer(await reader.open(entry))).toEqual(
+        members[index]?.content,
+      );
+    }
+    expect(selected).toEqual(
+      new Map([
+        ["small", [false, false]],
+        ["large", [undefined, undefined]],
+        ["stored", [undefined, undefined]],
+      ]),
+    );
+  } finally {
+    await reader.close();
+  }
+});
+
 describe("ZipArtifactReader decompression budget", () => {
   it("refuses an archive whose entries declare more than its size can justify", async () => {
     const directory = await createTestTempDirectory("rea-zip-budget-bomb-");
