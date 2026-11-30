@@ -1000,6 +1000,7 @@ complete observation.
   variants. OpenStep text supports UTF-8 and BOM-marked UTF-16 in both byte
   orders. String Catalog rows preserve authored translations and states.
   `InfoPlist` rows carry the corresponding base plist value when available.
+  In a versioned framework, that value comes from the table's own version.
   Interface Builder rows preserve the exported object ID, property and class
   when the comment agrees with the key. A recognizable key shape alone is
   labeled as inferred. Same-name nibs in the sibling `Base.lproj` are
@@ -1012,7 +1013,8 @@ complete observation.
   For example, `rea inspect-apple-localizations ./Fixture.app --value-filter Bonjour --json`
   searches direct values and variation values. The report includes exact counts
   for decoded files, matching rows and returned rows. Use `next_offset` to
-  continue a page. Conflicting catalogs and compiled tables, unreadable files,
+  continue a page. Same-name catalogs and compiled tables conflict within a
+  bundle or framework version. Conflicting files, unreadable files,
   and unsupported `.loctable` files have explicit file statuses. Coverage
   describes the acquired resources and authored values, with symlink targets,
   runtime locale fallback and live string use outside that coverage.

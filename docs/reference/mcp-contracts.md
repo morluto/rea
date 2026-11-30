@@ -1447,14 +1447,18 @@ resource readers remain read-only within the selected bundle.
 or single string table, independently of any open target. Omit `path` to
 inspect the active app or admitted app-resource root. For a resource session
 opened through a symlink, `target_path` records the caller spelling and reads
-use the canonical root admitted when the session opened. A standalone table
-can supply a file identity. Directory coverage is scoped to the enumerated
-members and individual source digests, without a whole-tree hash. Filters
-are case-sensitive substrings and inspect both ordinary and variant values.
+use the canonical root admitted when the session opened. If that root
+redirects to another directory, the pathless call fails and you can reopen
+the app or supply an explicit path. A standalone table can supply a file
+identity. Directory coverage is scoped to the enumerated members and
+individual source digests, without a whole-tree hash. Filters are
+case-sensitive substrings and inspect both ordinary and variant values.
 Partial decoding, acquisition limits and page bounds each have coverage
 fields in the result. Bundle metadata distinguishes missing plists from
 unknown applicability, including unresolved framework versions and plist
-symlinks. Source values and any numeric projection limitations are retained.
+symlinks. Within versioned frameworks, `InfoPlist` rows use their own version's
+base plist, and same-name catalog conflicts are checked within each version.
+Source values and any numeric projection limitations are retained.
 
 Omit `detail` to receive complete Evidence when it fits the agent result
 budget and a retained summary with counts and coverage otherwise. Use

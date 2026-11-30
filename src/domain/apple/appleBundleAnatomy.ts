@@ -163,7 +163,7 @@ export const projectAppleDirectoryBundles = (
   }
   return [...bundlePaths(tree, ["."])].sort(compare).map((path) => ({
     path,
-    infoPlist: selectDirectoryInfoPlist(path, tree, links, inventoryComplete),
+    ...projectDirectoryBundleContents(path, tree, links, inventoryComplete),
   }));
 };
 
@@ -401,13 +401,13 @@ const infoPlistPath = (
   );
 };
 
-/** A link can block applicability even when the inventory traversal is complete. */
-const selectDirectoryInfoPlist = (
+/** Resolve each observed version independently of the bundle-wide Current selection. */
+const projectDirectoryBundleContents = (
   bundle: string,
   tree: Tree,
   links: ReadonlyMap<string, ReadonlyMap<string, string | null>>,
   inventoryComplete: boolean,
-): InfoPlistSelection => {
+) => {
   const absent = { status: "absent", path: null } as const;
   const unresolved = (
     location: string,
@@ -439,67 +439,96 @@ const selectDirectoryInfoPlist = (
     named(directory, name, tree.directories.get(directory));
   const root = directoryOf(bundle);
   const layout = bundleLayout(bundle, tree);
+  const infoPlistInDirectory = (directory: string): InfoPlistSelection => {
+    let blocked: string | undefined;
+    const findResource = (candidate: ReturnType<typeof named>) => {
+      if (candidate?.link) blocked = candidate.path;
+      return candidate?.path ?? null;
+    };
+    const path = infoPlistInContentDirectory(
+      directory,
+      layout,
+      (parent, name) =>
+        blocked === undefined
+          ? findResource(named(parent, name, tree.files.get(parent)?.keys()))
+          : null,
+      (parent, name) => findResource(namedContent(parent, name)),
+    );
+    if (blocked !== undefined)
+      return unresolved(
+        blocked,
+        "Info.plist applicability is unknown because this symlink was not followed.",
+        path,
+      );
+    return path === null ? absent : { path, status: "selected" };
+  };
+  const directories = contentDirectories(bundle, layout, tree);
+  const versions =
+    layout === "versioned-framework"
+      ? directories.map((path) => ({
+          path,
+          infoPlist: infoPlistInDirectory(path),
+        }))
+      : [];
+  const primary = (infoPlist: InfoPlistSelection, infoPlistRoot = bundle) => ({
+    infoPlist,
+    infoPlistRoot,
+    versions,
+  });
   const layoutDirectory =
     namedContent(root, "Contents") ?? namedContent(root, "Versions");
   if (layoutDirectory?.link)
-    return unresolved(
-      layoutDirectory.path,
-      "Info.plist applicability is unknown because this directory symlink was not followed.",
+    return primary(
+      unresolved(
+        layoutDirectory.path,
+        "Info.plist applicability is unknown because this directory symlink was not followed.",
+      ),
     );
 
-  const directories = contentDirectories(bundle, layout, tree);
-  let directory = directories[0];
   if (layout === "versioned-framework" && layoutDirectory !== null) {
-    const versions = layoutDirectory.path;
-    const current = namedContent(versions, "Current");
+    const versionsPath = layoutDirectory.path;
+    const current = namedContent(versionsPath, "Current");
     if (current !== null) {
-      const link = links.get(versions)?.get(posix.basename(current.path));
+      const link = links.get(versionsPath)?.get(posix.basename(current.path));
       // Current is usable only when its stored relative target names an
       // observed real version directly. No filesystem lookup follows the link.
       const child = link?.replace(/^\.\//u, "").replace(/\/$/u, "");
       const destination =
-        child === undefined ? null : joinPath(versions, child);
-      directory = directories.find((path) => path === destination);
-      if (directory === undefined)
-        return unresolved(
-          current.path,
-          "The applicable framework Info.plist could not be established from Versions/Current.",
+        child === undefined ? null : joinPath(versionsPath, child);
+      const selected = versions.find(({ path }) => path === destination);
+      if (selected === undefined)
+        return primary(
+          unresolved(
+            current.path,
+            "The applicable framework Info.plist could not be established from Versions/Current.",
+          ),
         );
-    } else if (directories.length > 1) {
-      return unresolved(
-        versions,
-        "Several framework versions were observed and no Versions/Current established the applicable Info.plist.",
-      );
-    } else if (!inventoryComplete) {
-      return unresolved(
-        versions,
-        "Directory traversal was incomplete and no Versions/Current established the applicable Info.plist.",
-      );
+      return primary(selected.infoPlist, selected.path);
     }
+    if (versions.length > 1)
+      return primary(
+        unresolved(
+          versionsPath,
+          "Several framework versions were observed and no Versions/Current established the applicable Info.plist.",
+        ),
+      );
+    if (!inventoryComplete)
+      return primary(
+        unresolved(
+          versionsPath,
+          "Directory traversal was incomplete and no Versions/Current established the applicable Info.plist.",
+        ),
+      );
+    const [only] = versions;
+    return only === undefined
+      ? primary(absent)
+      : primary(only.infoPlist, only.path);
   }
-  if (directory === undefined) return absent;
 
-  let blocked: string | undefined;
-  const findResource = (candidate: ReturnType<typeof named>) => {
-    if (candidate?.link) blocked = candidate.path;
-    return candidate?.path ?? null;
-  };
-  const path = infoPlistInContentDirectory(
-    directory,
-    layout,
-    (parent, name) =>
-      blocked === undefined
-        ? findResource(named(parent, name, tree.files.get(parent)?.keys()))
-        : null,
-    (parent, name) => findResource(namedContent(parent, name)),
+  const [directory] = directories;
+  return primary(
+    directory === undefined ? absent : infoPlistInDirectory(directory),
   );
-  if (blocked !== undefined)
-    return unresolved(
-      blocked,
-      "Info.plist applicability is unknown because this symlink was not followed.",
-      path,
-    );
-  return path === null ? absent : { path, status: "selected" };
 };
 
 const executableCandidates = (

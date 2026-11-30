@@ -251,24 +251,21 @@ const localizationExecution = async (
   parameters: Readonly<Record<string, JsonValue>>,
   resources: ArtifactResourceScope,
   signal?: AbortSignal,
-  callerPath = path,
+  admittedRoot?: string,
 ) => {
   const result = await inspectAppleLocalizations(
     path,
     appleLocalizationInputSchema.parse(parameters),
     resources,
     signal,
-    callerPath,
+    admittedRoot,
   );
   const sha256 =
     result.target_kind === "file" ? result.files[0]?.sha256 : undefined;
   return createAnalysisExecution(result, ARTIFACT_GRAPH_PROVIDER, {
     limitations: result.limitations,
     locations: [],
-    subject:
-      sha256 === undefined
-        ? null
-        : { path: callerPath, sha256, format: "file" },
+    subject: sha256 === undefined ? null : { path, sha256, format: "file" },
   });
 };
 
@@ -310,11 +307,11 @@ class BundleResourceArtifactClient implements AnalysisClient {
       if (operation === "inspect_apple_localizations")
         return ok(
           await localizationExecution(
-            this.root.canonicalPath,
+            this.root.callerPath,
             parameters,
             this.#resourceScope,
             options?.signal,
-            this.root.callerPath,
+            this.root.canonicalPath,
           ),
         );
       const resourceRoot = serializedResourceRoot(this.root);

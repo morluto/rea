@@ -7,6 +7,7 @@ import { createTestTempDirectory } from "../../../tests/fixtures/temporaryDirect
 import {
   appleLocalizationInputSchema,
   appleLocalizationResultSchema,
+  type AppleLocalizationResult,
 } from "../../domain/apple/appleLocalization.js";
 import { sha256Hex } from "../../kernel/sha256Hex.js";
 import {
@@ -159,24 +160,43 @@ it("keeps bundle ownership, declaration values, and Interface Builder provenance
   );
 });
 
-it("distinguishes absent and unresolved bundle metadata and uses an observed current version", async () => {
+it("uses the owning framework version for plist values and catalog conflicts", async () => {
   const root = await createTestTempDirectory("rea-localization-framework-");
-  const framework = "Sample.framework/Versions";
-  const base = { CFBundleDisplayName: "First" };
-  await file(root, framework + "/A/Resources/Info.plist", build(base));
+  const versions = "Sample.framework/Versions";
+  const first = versions + "/A/Resources";
+  const second = versions + "/B/Resources";
   await file(
     root,
-    framework + "/B/Resources/Info.plist",
+    first + "/Info.plist",
+    build({ CFBundleDisplayName: "First" }),
+  );
+  await file(
+    root,
+    second + "/Info.plist",
     build({
       CFBundleDisplayName: "Second",
       CFBundleDevelopmentRegion: "fr",
     }),
   );
+  const firstInfo = first + "/fr.lproj/InfoPlist.strings";
+  const secondInfo = second + "/fr.lproj/InfoPlist.strings";
+  await file(root, firstInfo, '"CFBundleDisplayName" = "Premier";');
+  await file(root, secondInfo, '"CFBundleDisplayName" = "Deuxième";');
+  const catalog = '{"sourceLanguage":"en","version":"1.0","strings":{}}';
+  await file(root, first + "/Shared.xcstrings", catalog);
+  await file(root, second + "/fr.lproj/Shared.strings", '"hello" = "Salut";');
+  await file(root, second + "/Conflict.xcstrings", catalog);
   await file(
     root,
-    framework + "/B/Resources/fr.lproj/InfoPlist.strings",
-    '"CFBundleDisplayName" = "Deuxième";',
+    second + "/fr.lproj/Conflict.strings",
+    '"hello" = "Bonjour";',
   );
+  const expectedPlistValues = [
+    { source_file: firstInfo, base_info_plist_value: "First" },
+    { source_file: secondInfo, base_info_plist_value: "Second" },
+  ];
+  const plistEntries = (report: AppleLocalizationResult) =>
+    report.entries.filter(({ table }) => table === "InfoPlist");
   const unresolved = await inspect(root);
   expect(unresolved.bundles).toMatchObject([
     { path: ".", info_plist: { path: null, status: "absent" } },
@@ -188,21 +208,27 @@ it("distinguishes absent and unresolved bundle metadata and uses an observed cur
   expect(unresolved.limitations).toContainEqual(
     expect.stringContaining("Several framework versions were observed"),
   );
-  expect(unresolved.entries[0]).not.toHaveProperty("base_info_plist_value");
+  expect(plistEntries(unresolved)).toMatchObject(expectedPlistValues);
+  expect(unresolved.files).toMatchObject([
+    { path: first + "/Shared.xcstrings", status: "decoded" },
+    { path: firstInfo, status: "decoded" },
+    { path: second + "/Conflict.xcstrings", status: "conflict" },
+    { path: second + "/fr.lproj/Conflict.strings", status: "conflict" },
+    { path: secondInfo, status: "decoded" },
+    { path: second + "/fr.lproj/Shared.strings", status: "decoded" },
+  ]);
 
   if (process.platform === "win32") return;
-  await symlink("B", join(root, framework, "Current"), "dir");
+  await symlink("B", join(root, versions, "Current"), "dir");
   const selected = await inspect(root);
   expect(selected.bundles[1]).toMatchObject({
     info_plist: {
-      path: framework + "/B/Resources/Info.plist",
+      path: second + "/Info.plist",
       status: "decoded",
     },
     CFBundleDevelopmentRegion: "fr",
   });
-  expect(selected.entries[0]).toMatchObject({
-    base_info_plist_value: "Second",
-  });
+  expect(plistEntries(selected)).toMatchObject(expectedPlistValues);
 });
 
 it.skipIf(process.platform === "win32")(

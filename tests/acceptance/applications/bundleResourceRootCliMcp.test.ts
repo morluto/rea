@@ -5,6 +5,7 @@ import {
   lstat,
   mkdir,
   readFile,
+  rename,
   symlink,
   unlink,
   writeFile,
@@ -303,7 +304,7 @@ const errorBody = (response: {
 };
 
 it.skipIf(process.platform === "win32")(
-  "localizes the admitted app after its caller symlink is retargeted",
+  "keeps the admitted localization root when the caller alias moves and rejects redirection of the root itself",
   async () => {
     const root = await createTestTempDirectory("rea-localization-admission-");
     const first = await createKeylessBundle(root, "First");
@@ -340,6 +341,27 @@ it.skipIf(process.platform === "win32")(
         entries: [{ key: "name", value }],
       });
     }
+
+    await rename(first, join(root, "Moved.app"));
+    await symlink(second, first, "dir");
+    const refused = await call("inspect_apple_localizations", {});
+    expect(refused.isError, JSON.stringify(refused)).toBe(true);
+    expect(errorBody(refused)).toMatchObject({
+      error: {
+        category: "integrity_mismatch",
+        retryable: false,
+        details: { integrity_check: "admitted-identity" },
+      },
+    });
+
+    const explicit = await call("inspect_apple_localizations", { path: first });
+    expect(explicit.isError, JSON.stringify(explicit)).not.toBe(true);
+    expect(
+      parseEvidence(explicit.structuredContent).normalized_result,
+    ).toMatchObject({
+      target_path: first,
+      entries: [{ key: "name", value: "Second" }],
+    });
   },
 );
 

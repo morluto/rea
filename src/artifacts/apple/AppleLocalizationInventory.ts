@@ -86,6 +86,7 @@ export interface InspectionInventory {
   readonly bundles: AppleLocalizationBundle[];
   readonly tables: {
     source: FileSource;
+    contentRoot: string | null;
     read?: () => Promise<StableArtifactSnapshot>;
     documents: readonly string[];
   }[];
@@ -136,41 +137,29 @@ export const recoverableFileFailure = (cause: unknown): boolean =>
 
 type LocalizationDirectory = AppleLocalizationBundle["localizations"][number];
 
-const bundleMetadata = async (input: {
-  bundle: BundleInventory;
+const observeInfoPlist = async (input: {
+  selection: BundleInventory["infoPlist"];
   entry: ArtifactEntry | undefined;
   inventory: InspectionInventory;
   read: (entry: ArtifactEntry) => Promise<StableArtifactSnapshot>;
   budget: number;
-  includeBaseValues: boolean;
-  baseValues: Map<string, Record<string, JsonValue>>;
-}): Promise<AppleLocalizationBundle> => {
-  const {
-    bundle,
-    entry,
-    inventory,
-    read,
-    budget,
-    includeBaseValues,
-    baseValues,
-  } = input;
-  const { path, status } = bundle.infoPlist;
-  const root: AppleLocalizationBundle = {
-    path: bundle.path,
-    info_plist: {
-      path,
-      status:
-        status === "absent" && inventory.inventory === "complete"
-          ? "absent"
-          : "unknown",
-    },
-    localizations: [],
-  };
-  if (status === "unknown") {
-    inventory.limitations.push(bundle.infoPlist.limitation);
-    return root;
-  }
-  if (status === "absent" || entry === undefined || path === null) return root;
+}): Promise<{
+  infoPlist: AppleLocalizationBundle["info_plist"];
+  values?: Record<string, JsonValue>;
+}> => {
+  const { selection, entry, inventory, read, budget } = input;
+  const { path, status } = selection;
+  if (status === "unknown") inventory.limitations.push(selection.limitation);
+  if (status !== "selected" || entry === undefined)
+    return {
+      infoPlist: {
+        path,
+        status:
+          status === "absent" && inventory.inventory === "complete"
+            ? "absent"
+            : "unknown",
+      },
+    };
   let sha256: string | undefined;
   try {
     const snapshot = await read(entry);
@@ -181,22 +170,12 @@ const bundleMetadata = async (input: {
     );
     for (const limitation of limitations)
       inventory.limitations.push(path + ": " + limitation);
-    if (includeBaseValues) baseValues.set(bundle.path, values);
-    const { CFBundleDevelopmentRegion, CFBundleLocalizations } = values;
-    return {
-      ...root,
-      info_plist: { path, status: "decoded", sha256 },
-      ...(CFBundleDevelopmentRegion === undefined
-        ? {}
-        : { CFBundleDevelopmentRegion }),
-      ...(CFBundleLocalizations === undefined ? {} : { CFBundleLocalizations }),
-    };
+    return { infoPlist: { path, status: "decoded", sha256 }, values };
   } catch (cause: unknown) {
     if (!recoverableFileFailure(cause)) throw cause;
     inventory.limitations.push(path + ": " + errorMessage(cause));
     return {
-      ...root,
-      info_plist: {
+      infoPlist: {
         path,
         status: "unreadable",
         ...(sha256 === undefined ? {} : { sha256 }),
@@ -291,11 +270,13 @@ const collectTables = (input: {
   members: readonly ArtifactEntry[];
   directories: ReadonlyMap<string, LocalizationDirectory>;
   bundlePath: (path: string) => string;
+  contentRoot: (path: string) => string;
   read: (entry: ArtifactEntry) => Promise<StableArtifactSnapshot>;
 }) => {
-  const { members, directories, bundlePath, read } = input;
+  const { members, directories, bundlePath, contentRoot, read } = input;
   const sources: {
     source: FileSource;
+    contentRoot: string;
     read?: () => Promise<StableArtifactSnapshot>;
     candidateKey: string | undefined;
   }[] = [];
@@ -316,6 +297,7 @@ const collectTables = (input: {
       );
       sources.push({
         source,
+        contentRoot: contentRoot(path),
         candidateKey:
           localization === undefined
             ? undefined
@@ -365,7 +347,15 @@ export const collectDirectory = async (
   );
   const roots = new Set(bundles.map(({ path }) => path));
   const bundlePath = (path: string) => findWithinRoot(path, roots) ?? ".";
-  const infoPaths = new Set(bundles.map(({ infoPlist }) => infoPlist.path));
+  const contentRoots = new Set(roots);
+  const infoPaths = new Set<string | null>();
+  for (const bundle of bundles) {
+    infoPaths.add(bundle.infoPlist.path);
+    for (const version of bundle.versions) {
+      contentRoots.add(version.path);
+      infoPaths.add(version.infoPlist.path);
+    }
+  }
   const infoFiles = new Map(
     members
       .filter(({ path }) => infoPaths.has(path))
@@ -393,11 +383,12 @@ export const collectDirectory = async (
     members,
     directories,
     bundlePath,
+    contentRoot: (path) => findWithinRoot(path, contentRoots) ?? ".",
     read,
   });
-  const infoTableBundles = new Set(
-    tables.flatMap(({ source }) =>
-      source.table === "InfoPlist" ? [source.bundle_path] : [],
+  const infoTableRoots = new Set(
+    tables.flatMap(({ source, contentRoot }) =>
+      source.table === "InfoPlist" ? [contentRoot] : [],
     ),
   );
   const baseValues = new Map<string, Record<string, JsonValue>>();
@@ -408,20 +399,39 @@ export const collectDirectory = async (
     limitations: [...traversal.limitations],
     inventory: traversal.status,
   };
-  for (const bundle of bundles) {
-    const metadata = await bundleMetadata({
-      bundle,
-      entry: infoFiles.get(bundle.infoPlist.path ?? ""),
+  const observe = (selection: BundleInventory["infoPlist"]) =>
+    observeInfoPlist({
+      selection,
+      entry: infoFiles.get(selection.path ?? ""),
       inventory,
-      baseValues,
       read,
       budget: input.max_plist_decode_bytes,
-      includeBaseValues: infoTableBundles.has(bundle.path),
     });
+  for (const bundle of bundles) {
+    const { infoPlist, values } = await observe(bundle.infoPlist);
+    if (values !== undefined && infoTableRoots.has(bundle.infoPlistRoot))
+      baseValues.set(bundle.infoPlistRoot, values);
+    const { CFBundleDevelopmentRegion, CFBundleLocalizations } = values ?? {};
     inventory.bundles.push({
-      ...metadata,
+      path: bundle.path,
+      info_plist: infoPlist,
+      ...(CFBundleDevelopmentRegion === undefined
+        ? {}
+        : { CFBundleDevelopmentRegion }),
+      ...(CFBundleLocalizations === undefined ? {} : { CFBundleLocalizations }),
       localizations: byBundle.get(bundle.path) ?? [],
     });
   }
+  // Reuse the bundle-wide observation above for its selected version.
+  for (const bundle of bundles)
+    for (const version of bundle.versions) {
+      if (
+        version.path === bundle.infoPlistRoot ||
+        !infoTableRoots.has(version.path)
+      )
+        continue;
+      const { values } = await observe(version.infoPlist);
+      if (values !== undefined) baseValues.set(version.path, values);
+    }
   return inventory;
 };

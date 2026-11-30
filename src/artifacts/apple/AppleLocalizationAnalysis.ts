@@ -54,18 +54,22 @@ const fileFailureStatus = (cause: unknown): AppleLocalizationFile["status"] => {
     : "unreadable";
 };
 
-const conflictKey = (source: FileSource): string =>
-  JSON.stringify([source.bundle_path, source.table]);
+const conflictKey = ({
+  contentRoot,
+  source,
+}: InspectionInventory["tables"][number]): string =>
+  JSON.stringify([contentRoot, source.table]);
 
 const catalogConflicts = (
   tables: InspectionInventory["tables"],
 ): ReadonlySet<string> => {
   const catalogs = new Set<string>();
   const compiled = new Set<string>();
-  for (const { source } of tables) {
-    if (source.extension === ".xcstrings") catalogs.add(conflictKey(source));
+  for (const table of tables) {
+    const { source } = table;
+    if (source.extension === ".xcstrings") catalogs.add(conflictKey(table));
     if (source.extension === ".strings" || source.extension === ".stringsdict")
-      compiled.add(conflictKey(source));
+      compiled.add(conflictKey(table));
   }
   return new Set([...catalogs].filter((key) => compiled.has(key)));
 };
@@ -193,7 +197,8 @@ const collectFileResults = async (
   let attempted = 0;
   let decoded = 0;
   let truncated = 0;
-  for (const { source, read, documents } of inventory.tables) {
+  for (const table of inventory.tables) {
+    const { source, contentRoot, read, documents } = table;
     assertArtifactReadActive(signal);
     const reportFailure = (
       status: AppleLocalizationFile["status"],
@@ -217,10 +222,10 @@ const collectFileResults = async (
       );
       continue;
     }
-    if (conflicts.has(conflictKey(source))) {
+    if (conflicts.has(conflictKey(table))) {
       reportFailure(
         "conflict",
-        "A same-name String Catalog and compiled strings table coexist in this bundle.",
+        "A same-name String Catalog and compiled strings table coexist in this bundle or framework version.",
       );
       continue;
     }
@@ -251,8 +256,8 @@ const collectFileResults = async (
       );
       const fileFormat = { source_format: format, ...metadata };
       const base =
-        source.table === "InfoPlist" && source.bundle_path !== null
-          ? inventory.baseValues.get(source.bundle_path)
+        source.table === "InfoPlist" && contentRoot !== null
+          ? inventory.baseValues.get(contentRoot)
           : undefined;
       appendTable({
         entries: decodedEntries,
@@ -330,12 +335,12 @@ export const inspectAppleLocalizations = (
   input: AppleLocalizationInput,
   resources: ArtifactResourceScope,
   signal?: AbortSignal,
-  callerPath = path,
+  admittedRoot?: string,
 ): Promise<AppleLocalizationResult> =>
   resources.run(async () => {
     assertArtifactReadActive(signal);
-    const canonical = await resolveArtifactSourcePath(path);
-    if (!(await stat(canonical)).isDirectory()) {
+    const canonical = admittedRoot ?? (await resolveArtifactSourcePath(path));
+    if (admittedRoot === undefined && !(await stat(canonical)).isDirectory()) {
       const extension = localizationExtension(path);
       if (extension === undefined || extension === ".loctable")
         throw unsupportedArtifact(
@@ -349,12 +354,13 @@ export const inspectAppleLocalizations = (
         extension,
       );
       const report = await buildReport(
-        { target_path: callerPath, target_kind: "file" },
+        { target_path: path, target_kind: "file" },
         {
           bundles: [],
           tables: [
             {
               source,
+              contentRoot: null,
               documents: [],
               read: () =>
                 readStableArtifact(
@@ -377,18 +383,33 @@ export const inspectAppleLocalizations = (
       assertArtifactReadActive(signal);
       return report;
     }
+    const selectedPath = admittedRoot ?? path;
     const reader = new DirectoryArtifactReader(canonical, "omit");
-    const outcome = await collectDirectory(reader, path, input, signal)
+    const outcome = await reader
+      .rootObservation()
+      .then(({ canonicalPath }) => {
+        if (canonicalPath !== canonical)
+          throw new ArtifactReaderFailure(
+            "integrity",
+            "The localization reader resolved to a different directory.",
+            {
+              integrityCheck: "admitted-identity",
+              userMessage:
+                "The selected artifact root was redirected. Reopen the selected app or choose a path, then retry.",
+            },
+          );
+        return collectDirectory(reader, selectedPath, input, signal);
+      })
       .then((inventory) =>
         buildReport(
-          { target_path: callerPath, target_kind: "directory" },
+          { target_path: path, target_kind: "directory" },
           inventory,
           input,
           signal,
         ),
       )
       .then(async (value) => {
-        await assertArtifactSelectedSource(canonical, path);
+        await assertArtifactSelectedSource(canonical, selectedPath);
         return value;
       })
       .then(
