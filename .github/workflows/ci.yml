@@ -1233,6 +1233,13 @@ jobs:
           tests/boundary/filesystem/directoryArtifactReaderOpen.test.ts
           tests/boundary/filesystem/javascriptPackagePrecedence.test.ts
           tests/boundary/filesystem/javascriptArtifactContentIdentity.test.ts
+      - name: Verify Ghidra transport defaults and MCP byte search on Windows
+        if: matrix.suite == 'capabilities'
+        run: >-
+          npx vitest run --coverage.enabled=false
+          tests/boundary/providers/ghidra/ghidraClient.test.ts
+          tests/boundary/mcp/ghidraInventoryMcp.test.ts
+          --testNamePattern "passes the .* transport to the launcher|searches bytes through MCP and the socket bridge with pagination and skipped coverage"
       # Use the runtime prepared above. npm pack still runs prepack.
       - name: Verify real Node Inspector discovery and observation
         timeout-minutes: 10
