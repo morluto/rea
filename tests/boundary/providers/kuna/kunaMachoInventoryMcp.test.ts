@@ -5,6 +5,7 @@ import { expect } from "vitest";
 
 import { AnalysisProviderRegistry } from "../../../../src/application/binary/AnalysisProviderRegistry.js";
 import { composeBinarySession } from "../../../../src/application/binary/BinarySessionComposition.js";
+import { analysisViewResultSchema } from "../../../../src/domain/analysisView/analysisViewResult.js";
 import {
   DECOMPILE_DIRECTORY_INDEX_NAME,
   decompileDirectoryIndexSchema,
@@ -601,4 +602,103 @@ test("limits large enriched MCP reference pages by bytes and resumes at the next
   expect(second.item[0]?.source_address).toBe(
     `0x${(0x5000 + first.item.length - 1).toString(16)}`,
   );
+});
+
+test("recovers projected Kuna reference rows after raising the runtime budget", async ({
+  mcp,
+}) => {
+  const { client, kuna, observe } = await machoSession(
+    mcp,
+    "rea-kuna-structure-projection-budget-",
+    machoInventoryImage(),
+    {
+      extraXrefSources: Array.from(
+        { length: 12 },
+        (_, index) => 0x5000 + index,
+      ),
+      pointerAliasReferences: true,
+    },
+  );
+  const analyze = () =>
+    observe("analyze_function", { procedure: "main", include_structure: true });
+  const incoming = async ({
+    normalized_result,
+  }: Awaited<ReturnType<typeof analyze>>) => {
+    const summary = normalized_result as { parent_evidence_id: string };
+    const page = await observe("inspect_analysis_view", {
+      source: {
+        kind: "retained-evidence",
+        evidence_id: summary.parent_evidence_id,
+      },
+      view: { kind: "native", facet: "incoming_references", limit: 50 },
+    });
+    const result = analysisViewResultSchema.parse(page.normalized_result);
+    if (result.kind !== "native")
+      throw new Error("Expected a native reference page");
+    return result;
+  };
+  const baseline = await incoming(await analyze());
+  expect(baseline).toMatchObject({
+    coverage: { total: 14, next_offset: null },
+    source_coverage: { status: "partial" },
+  });
+  const setting = "kuna.reference_projection_bytes";
+  const inspected = await client.callTool({
+    name: "inspect_analysis_settings",
+    arguments: { settings: [setting] },
+  });
+  expect(inspected.structuredContent).toMatchObject({
+    settings: [
+      {
+        setting,
+        default_value: 16 * 1024 * 1024,
+        value: 16 * 1024 * 1024,
+        minimum: 1024,
+        maximum: 32 * 1024 * 1024,
+        source: "default",
+        applies_at: "next_operation",
+      },
+    ],
+  });
+  const set = async (value: number) => {
+    const result = await client.callTool({
+      name: "update_analysis_settings",
+      arguments: { changes: [{ setting, action: "set", value }] },
+    });
+    expect(result.isError, JSON.stringify(result.content)).not.toBe(true);
+  };
+  await set(1024);
+  const limited = await analyze();
+  const limitedPage = await incoming(limited);
+  const retained = limitedPage.coverage.total;
+  expect(retained).toBeGreaterThan(0);
+  expect(retained).toBeLessThan(baseline.coverage.total);
+  expect(
+    Buffer.byteLength(JSON.stringify(limitedPage.item)),
+  ).toBeLessThanOrEqual(1024);
+  const projection = {
+    omitted_rows: baseline.coverage.total - retained,
+    limit: { setting, effective_value: 1024, source: "runtime", unit: "bytes" },
+    remediation: {
+      action: expect.stringContaining("update_analysis_settings"),
+    },
+  };
+  expect(limited.normalized_result).toMatchObject({
+    summary: { scoped_coverage: { incoming_references: projection } },
+  });
+  expect(limitedPage).toMatchObject({
+    coverage: { next_offset: null },
+    source_coverage: { ...baseline.source_coverage, ...projection },
+  });
+  await set(16 * 1024);
+  const recovered = await incoming(await analyze());
+  expect(recovered).toMatchObject({
+    coverage: baseline.coverage,
+    item: baseline.item,
+    source_coverage: baseline.source_coverage,
+  });
+  expect(await incoming(limited)).toEqual(limitedPage);
+  expect(
+    (await fakeKunaCalls(kuna)).filter(({ argv }) => argv[0] === "xrefs"),
+  ).toHaveLength(2);
 });

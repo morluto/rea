@@ -84,7 +84,6 @@ const ambiguousProcedureNames = (
       ...snapshot.dossier.callees,
     ])
       observe(procedure);
-    if (hasScopedFunctionReferences(snapshot.dossier)) continue;
     for (const edge of snapshot.dossier.incoming_references) {
       observe(edge.source_procedure);
       observe(edge.target_procedure);

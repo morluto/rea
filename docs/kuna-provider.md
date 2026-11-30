@@ -101,10 +101,15 @@ establish full-function equality.
 
 CFG acquisition uses `kuna.function_timeout_ms`. Each reference direction
 uses `kuna.project_timeout_ms` and shares the existing session reference cache.
-Each enrichment producer uses a 16 MiB output ceiling, and each normalized reference
-direction has a 16 MiB projection ceiling to bound representation growth.
-`omitted_rows` reports rows excluded by that projection ceiling. Successful
-sibling facets remain available after a producer fails.
+Each enrichment producer uses a separate 16 MiB engine-output ceiling.
+`kuna.reference_projection_bytes` bounds compact UTF-8 JSON per normalized
+reference direction. The default is 16 MiB, with a range of 1 KiB to 32 MiB.
+When the limit omits rows, the dossier summary and retained reference view
+report `omitted_rows`, the effective `limit`, and recovery instructions. To
+recover more rows, raise the setting with MCP `update_analysis_settings`,
+repeat `analyze_function` with `include_structure: true`, and page the new
+Evidence. Existing pages cover the rows admitted to their original dossier.
+Successful sibling facets remain available after a producer fails.
 
 Measured with Kuna 1.1000 on Linux x86-64, on two source-owned ELF fixtures.
 Median dossier acquisition from three runs per mode is shown below. Cold runs

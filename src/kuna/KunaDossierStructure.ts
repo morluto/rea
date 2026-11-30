@@ -2,10 +2,12 @@ import type { AnalysisError } from "../domain/analysisErrorBase.js";
 import { AnalysisCancelledError } from "../domain/analysisErrorCore.js";
 import { analysisErrorUserMessage } from "../domain/analysisErrorPresentation.js";
 import { projectAnalysisErrorWithoutCapturedOutput } from "../domain/analysisErrorProjection.js";
+import { currentAnalysisSettingOverride } from "../domain/analysisOperationSnapshot.js";
+import { DEFAULT_KUNA_REFERENCE_PROJECTION_BYTES } from "../domain/analysisResourceLimits.js";
+import { analysisSettingLimit } from "../domain/analysisSettingDefinitions.js";
 import type { FunctionDossier } from "../domain/native/functionDossier.js";
 import type { Result } from "../domain/result.js";
 import { jsonValueByteLength } from "../domain/jsonValueByteLength.js";
-import { KUNA_XREF_OUTPUT_BYTES } from "./KunaReferenceFiles.js";
 import {
   KUNA_FUNCTION_FLOW_OPERATION,
   type KunaFlowEntry,
@@ -19,6 +21,7 @@ import type { KunaReferenceQueries } from "./KunaReferenceQueries.js";
 type Coverage = NonNullable<FunctionDossier["scoped_coverage"]>;
 type Facet = NonNullable<Coverage["cfg"]>;
 type Edges = FunctionDossier["incoming_references"];
+const projectionSetting = "kuna.reference_projection_bytes";
 const unavailableKind = {
   available: false as const,
   reason:
@@ -71,12 +74,12 @@ const procedureIdentity = (
         },
       };
 
-const edges = (observation: KunaReferences | undefined) => {
+const edges = (observation: KunaReferences | undefined, budget: number) => {
   const rows: Edges = [];
   if (observation === undefined) return { rows, omitted: 0 };
   const pointers = observation.storedPointers ?? [];
   const total = observation.instructionReferences.length + pointers.length;
-  let remaining = KUNA_XREF_OUTPUT_BYTES - 2;
+  let remaining = budget - 2;
   const admit = (row: Edges[number]) => {
     const bytes = jsonValueByteLength(row, remaining) + Number(rows.length > 0);
     if (bytes > remaining) return false;
@@ -164,6 +167,8 @@ export const acquireKunaDossierStructure = async (
   signal: AbortSignal | undefined,
   earlierFailure: AnalysisError | undefined,
 ) => {
+  const override = currentAnalysisSettingOverride(projectionSetting);
+  const budget = override ?? DEFAULT_KUNA_REFERENCE_PROJECTION_BYTES;
   let terminal = earlierFailure;
   const flow =
     terminal === undefined
@@ -182,8 +187,8 @@ export const acquireKunaDossierStructure = async (
   const incoming = pair?.incoming.ok === true ? pair.incoming.value : undefined;
   const outgoing =
     pair?.outgoing?.ok === true ? pair.outgoing.value : undefined;
-  const inboundProjection = edges(incoming);
-  const outboundProjection = edges(outgoing);
+  const inboundProjection = edges(incoming, budget);
+  const outboundProjection = edges(outgoing, budget);
   const cfgCoverage = coverage(
     "bounded-reachability",
     KUNA_FUNCTION_FLOW_OPERATION,
@@ -197,9 +202,23 @@ export const acquireKunaDossierStructure = async (
     omitted: number,
   ): Facet => {
     const result = coverage(scope, producer, observation, "partial");
-    return result.status !== "unknown" && omitted > 0
-      ? { ...result, omitted_rows: omitted }
-      : result;
+    if (result.status === "unknown" || omitted === 0) return result;
+    const limit = analysisSettingLimit(
+      projectionSetting,
+      budget,
+      override === undefined ? "default" : "runtime",
+    );
+    return {
+      ...result,
+      omitted_rows: omitted,
+      limit,
+      remediation: {
+        action:
+          budget < limit.maximum
+            ? `Raise ${projectionSetting} with update_analysis_settings, then repeat analyze_function with include_structure: true and page the new Evidence.`
+            : `${projectionSetting} is at its maximum. Pagination can read the admitted rows in this Evidence; a separate xrefs query can inspect references to an exact address within its own limits.`,
+      },
+    };
   };
   const scoped_coverage: Coverage = {
     cfg:

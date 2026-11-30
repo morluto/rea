@@ -32,6 +32,7 @@ export interface AnalysisSettingValues {
   readonly "jeb.mcp_timeout_ms": number;
   readonly "kuna.project_timeout_ms": number;
   readonly "kuna.function_timeout_ms": number;
+  readonly "kuna.reference_projection_bytes": number;
   readonly "pwntools.max_input_bytes": number;
   readonly "producer.output_bytes": number;
   readonly "windows.change_time_drift_ms": number;

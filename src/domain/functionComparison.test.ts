@@ -1777,26 +1777,50 @@ describe("function call endpoint identity", () => {
     ).toMatchObject({ status: "changed" });
   });
 
-  it("shares procedure-name ambiguity across call and reference observations", () => {
-    const observed = (base: "0x1000" | "0x2000") =>
-      functionDossierSchema.parse({
-        ...dossierWithReference(base, "call"),
-        callees: [procedure(base === "0x1000" ? "0x1020" : "0x2020", "helper")],
-      });
-    const result = compareFunctions(
-      functionSnapshotFixture(observe("a", observed("0x1000"))),
-      functionSnapshotFixture(observe("b", observed("0x2000"))),
-    );
-    for (const dimension of ["calls", "references"])
-      expect(
-        result.dimensions.find((value) => value.dimension === dimension),
-      ).toMatchObject({
-        status: "unknown",
-        limitations: [
-          expect.stringContaining("unique comparable procedure entry"),
-        ],
-      });
-  });
+  it.each([false, true])(
+    "shares observed procedure-name ambiguity with scoped references set to %s",
+    (scoped) => {
+      const observed = (base: "0x1000" | "0x2000") =>
+        functionDossierSchema.parse({
+          ...dossierWithReference(base, "call"),
+          callees: [
+            procedure(base === "0x1000" ? "0x1020" : "0x2020", "helper"),
+          ],
+          ...(scoped
+            ? {
+                scoped_coverage: {
+                  outgoing_references: {
+                    status: "partial",
+                    scope: "outgoing-selection",
+                    source: {
+                      producer: "kuna:xrefs-from",
+                      sha256: "a".repeat(64),
+                      bytes: 100,
+                    },
+                  },
+                },
+              }
+            : {}),
+        });
+      const result = compareFunctions(
+        functionSnapshotFixture(observe("a", observed("0x1000"))),
+        functionSnapshotFixture(observe("b", observed("0x2000"))),
+      );
+      for (const dimension of ["calls", "references"])
+        expect(
+          result.dimensions.find((value) => value.dimension === dimension),
+        ).toMatchObject({
+          status: "unknown",
+          limitations:
+            dimension === "references" && scoped
+              ? [
+                  "Left: Reference coverage is scoped to the producer's selection.",
+                  "Right: Reference coverage is scoped to the producer's selection.",
+                ]
+              : [expect.stringContaining("unique comparable procedure entry")],
+        });
+    },
+  );
 });
 
 describe("function comparison unnamed reference endpoints", () => {

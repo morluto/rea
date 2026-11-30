@@ -2,6 +2,7 @@ import { z } from "zod";
 import { requirePresence } from "../schemaConstraints.js";
 import { err, ok, type Result } from "../result.js";
 import { AnalysisOutputError } from "../analysisErrorCore.js";
+import { analysisSettingLimitSchema } from "../analysisSettingDefinitions.js";
 import type { JsonValue } from "../jsonValue.js";
 import {
   procedureIdentitySchema,
@@ -65,6 +66,8 @@ export const scopedFunctionFacetSchema = z.discriminatedUnion("status", [
       .strictObject({ start: z.string(), end: z.string() })
       .exactOptional(),
     omitted_rows: z.int().positive().exactOptional(),
+    limit: analysisSettingLimitSchema.exactOptional(),
+    remediation: z.strictObject({ action: z.string().min(1) }).exactOptional(),
     source: z.strictObject({
       producer: z.string().min(1),
       sha256: z.string().regex(/^[a-f0-9]{64}$/u),
