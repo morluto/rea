@@ -1,3 +1,4 @@
+import { HOST_PLATFORM } from "../platform/HostPlatform.js";
 import { isAbsentClientConfigPath, isEnoentError } from "./ClientConfigPath.js";
 import type {
   ClientRegistrationConnectionProfile,
@@ -5,7 +6,7 @@ import type {
 } from "./ClientRegistrationProfile.js";
 import { dirname, join, posix, resolve, win32 } from "node:path";
 import { fileURLToPath } from "node:url";
-import { lstatSync, statSync } from "node:fs";
+import { lstatSync, realpathSync, statSync } from "node:fs";
 import { err, ok, type Result } from "../domain/result.js";
 import {
   absoluteCallerPath,
@@ -703,6 +704,68 @@ export const fxLocation = ({
     configPath: pathApi.join(normalizedTarget, "mcp.json"),
     markerPath: normalizedTarget,
   });
+};
+
+/**
+ * Kiro's global root: an absolute `KIRO_HOME` moves it, including
+ * `settings/mcp.json`. Kiro ignores the variable and falls back to `~/.kiro`
+ * when it is relative (or drive-less on Windows), the filesystem root, the
+ * home folder, or an ancestor of home, so REA does the same instead of
+ * refusing the value.
+ */
+export const kiroLocation = ({
+  home,
+  platform,
+  env,
+}: ClientPathContext): Result<ClientLocation, ClientPathFailure> => {
+  const pathApi = platform === "win32" ? win32 : posix;
+  const fallback = pathApi.join(home, ".kiro");
+  const at = (directory: string): ClientLocation => ({
+    configPath: pathApi.join(directory, "settings", "mcp.json"),
+    markerPath: directory,
+  });
+  const value = env.KIRO_HOME;
+  if (!value || clientPathDependence(value, platform) !== undefined)
+    return ok(at(fallback));
+  const normalized = pathApi.normalize(value);
+  const root = pathApi.parse(normalized).root;
+  const selected =
+    normalized.length > root.length
+      ? normalized.replace(platform === "win32" ? /[\\/]+$/u : /\/+$/u, "")
+      : normalized;
+  const comparable = (path: string): string =>
+    platform === "win32" ? path.toLowerCase() : path;
+  const isRootOrAncestor = (directory: string, userHome: string): boolean => {
+    const relativeHome = pathApi.relative(
+      comparable(directory),
+      comparable(userHome),
+    );
+    return (
+      comparable(directory) === comparable(pathApi.parse(directory).root) ||
+      relativeHome === "" ||
+      (relativeHome !== ".." &&
+        !relativeHome.startsWith(`..${pathApi.sep}`) &&
+        !pathApi.isAbsolute(relativeHome))
+    );
+  };
+  if (isRootOrAncestor(selected, home)) return ok(at(fallback));
+  if (platform === HOST_PLATFORM.platform) {
+    let inspecting = selected;
+    try {
+      const physicalDirectory = realpathSync.native(selected);
+      inspecting = home;
+      const physicalHome = realpathSync.native(home);
+      if (isRootOrAncestor(physicalDirectory, physicalHome))
+        return ok(at(fallback));
+    } catch (cause: unknown) {
+      if (!isEnoentError(cause))
+        return err({
+          path: inspecting,
+          message: `Could not verify the Kiro profile path ${inspecting}: ${errorMessage(cause)}`,
+        });
+    }
+  }
+  return ok(at(selected));
 };
 
 /**
