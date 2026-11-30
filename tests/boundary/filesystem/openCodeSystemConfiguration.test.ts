@@ -17,12 +17,17 @@ import { readClientRegistrationStatuses } from "../../../src/application/ClientR
 import {
   clientRefreshRefusal,
   configureClientConfiguration,
+  inspectClientConfiguration,
 } from "../../../src/application/SetupClientConfiguration.js";
 import {
   runUninstall,
   systemUninstallHost,
 } from "../../../src/application/Uninstall.js";
 import { resolveMcpRegistrationClients } from "../../../src/application/McpRegistrationCatalog.js";
+import {
+  prepareRegistration,
+  verifyEffectiveRegistration,
+} from "../../../src/application/McpRegistrationConfiguration.js";
 import { ArtifactResourceScope } from "../../../src/resources/ArtifactResourceScope.js";
 import { registerMcpClientsOnHost } from "../../fixtures/mcpRegistration.js";
 import {
@@ -124,6 +129,36 @@ it("refuses a setup write that an owned but different system entry overrides", a
     }),
   ).toMatchObject({
     alignment: "refused",
+    remediation: expect.stringContaining(
+      `${join(directory, "opencode.json")} overrides REA's rea registration`,
+    ),
+  });
+});
+
+it("accepts the same enabled legacy launcher from the user and system layers", async () => {
+  const { row } = await layers({ "opencode.json": registration(command) });
+  expect(await inspectClientConfiguration(row, {}, command)).toMatchObject({
+    status: "already_current",
+  });
+});
+
+it("checks the writable OpenCode dialect when the upper row replaces its environment", async () => {
+  const { row, user, directory } = await layers({
+    "opencode.json": registration(command),
+  });
+  await writeFile(
+    user,
+    JSON.stringify({ mcp: { servers: { rea: { type: "local", command } } } }),
+  );
+
+  expect(
+    await inspectClientConfiguration(
+      row,
+      { REA_MCP_TOOL_FAMILIES: "electron" },
+      command,
+    ),
+  ).toMatchObject({
+    status: "invalid",
     remediation: expect.stringContaining(
       `${join(directory, "opencode.json")} overrides REA's rea registration`,
     ),
@@ -382,6 +417,60 @@ it.each([
     "opencode.json": JSON.stringify({ policies }),
   });
   expect(await status()).toMatchObject({ state: "aligned" });
+});
+
+it.each(["re*", "r?a"])(
+  "applies a matching OpenCode policy for %s",
+  async (pattern) => {
+    const { status } = await layers({
+      "opencode.json": JSON.stringify({ policies: [deny(pattern)] }),
+    });
+    expect(await status()).toMatchObject({
+      state: "stale",
+      remediation: expect.stringContaining("denies mcp.use"),
+    });
+  },
+);
+
+it("rechecks OpenCode's global policy during registration verification", async () => {
+  const { directory, home, systemPaths } = await layers({});
+  const resources = new ArtifactResourceScope();
+  const selected = await resolveMcpRegistrationClients(
+    {
+      agents: ["opencode"],
+      global: true,
+      cwd: home,
+      home,
+      platform,
+      environment: {},
+      systemPaths,
+    },
+    resources,
+  );
+  if (!selected.ok) throw selected.error;
+  const [client] = selected.value;
+  if (client === undefined) throw new Error("OpenCode registration is missing");
+  const prepared = await prepareRegistration(
+    client.configPath,
+    client,
+    { command: command[0] ?? "", args: command.slice(1) },
+    platform,
+  );
+  if (!prepared.ok) throw prepared.error;
+  expect(
+    await verifyEffectiveRegistration(prepared.value, prepared.value.contents),
+  ).toMatchObject({ ok: true });
+
+  await writeFile(
+    join(directory, "opencode.json"),
+    JSON.stringify({ policies: [deny("rea")] }),
+  );
+  expect(
+    await verifyEffectiveRegistration(prepared.value, prepared.value.contents),
+  ).toMatchObject({
+    ok: false,
+    error: { message: expect.stringContaining("denies mcp.use") },
+  });
 });
 
 it("lets a system deny outrank a user allow", async () => {

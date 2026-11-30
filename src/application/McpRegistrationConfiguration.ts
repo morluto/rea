@@ -1,3 +1,4 @@
+import { mastracodeMcpDisabledPolicy } from "./MastraCodeSettings.js";
 import { ConfigurationError } from "../domain/configurationErrors.js";
 import type { ClientRegistrationCommand } from "../domain/clientRegistrationCommand.js";
 import { errorMessage } from "../kernel/errorMessage.js";
@@ -29,6 +30,7 @@ import {
 } from "./ClientConfigurationFiles.js";
 import { replaceClientRegistrationLauncher } from "./ClientRegistration.js";
 import { readClientPolicyBlock } from "./GeminiClientSettings.js";
+import { readOpenCodePolicyBlock } from "./OpenCodePolicy.js";
 import { admitClientStdioConnection } from "./ClientRegistrationConnection.js";
 import type { McpRegistrationClient } from "./McpRegistrationCatalog.js";
 import { readRegularFileTextSnapshot } from "../process/RegularFileRead.js";
@@ -44,6 +46,22 @@ const configurationLayerFailure = (
 ): Result<never, ConfigurationError> => {
   if (error.cleanupFailure !== undefined) throw error.cleanupFailure;
   return err(new ConfigurationError(error.detail));
+};
+
+const verifyOpenCodeRegistrationPolicy = async (
+  setupClient: McpRegistrationClient["setupClient"],
+  platform: NodeJS.Platform,
+): Promise<Result<void, ConfigurationError>> => {
+  if (setupClient?.name !== "opencode") return ok(undefined);
+  const policy = await readOpenCodePolicyBlock(
+    setupClient,
+    platform,
+    undefined,
+  );
+  if (!policy.ok) return configurationLayerFailure(policy.error);
+  return policy.value === undefined
+    ? ok(undefined)
+    : err(new ConfigurationError(policy.value));
 };
 
 const registrationDocumentFailure = (
@@ -73,14 +91,23 @@ const registrationDocumentFailure = (
 /**
  * Merge REA's entry into one selected client document. `platform` is the host
  * the catalog resolved the client for; it decides the document's environment
- * name rules.
+ * name rules. `launcherEnvironment` is the environment the client will start
+ * in, which decides client-level MCP switches such as Mastra Code's.
  */
 export const prepareRegistration = async (
   path: string,
   client: McpRegistrationClient,
   launcher: ClientRegistrationCommand,
   platform: NodeJS.Platform,
+  launcherEnvironment: Readonly<NodeJS.ProcessEnv> = process.env,
 ) => {
+  if (client.id === "mastracode") {
+    const disabled = mastracodeMcpDisabledPolicy(launcherEnvironment);
+    if (disabled !== undefined)
+      return err(
+        new ConfigurationError(`${disabled} No settings were written.`),
+      );
+  }
   const snapshot = await readRegularFileTextSnapshot(path, {
     symlinks: "reject",
   }).catch((cause: unknown) => {
@@ -136,6 +163,8 @@ export const prepareRegistration = async (
       client.setupClient,
       parsed,
       desired.value,
+      undefined,
+      launcherEnvironment,
       platform,
     );
     if (!policy.ok) return configurationLayerFailure(policy.error);
@@ -265,19 +294,14 @@ const verifyProjectLauncher = async (
     readonly allowMissing: boolean;
   },
 ): Promise<Result<void, ConfigurationError>> => {
+  if (client.scope !== "project" || client.projectConfiguration === undefined)
+    return ok(undefined);
   const project = client.projectConfiguration;
-  if (project === undefined) return ok(undefined);
-  const policy = await readClientPolicyBlock(
+  const policy = await verifyOpenCodeRegistrationPolicy(
     project.userClient,
-    undefined,
-    undefined,
     platform,
   );
-  if (!policy.ok) return configurationLayerFailure(policy.error);
-  if (policy.value !== undefined)
-    return err(
-      new ConfigurationError(`${policy.value} No settings were written.`),
-    );
+  if (!policy.ok) return policy;
   const effective = await readEffectiveClientRegistrationConfiguration(
     project.userClient,
     undefined,
@@ -315,6 +339,11 @@ export const verifyEffectiveRegistration = async (
   targetText: string,
 ): Promise<Result<void, ConfigurationError>> => {
   const { client, launcher, platform } = prepared;
+  const policy = await verifyOpenCodeRegistrationPolicy(
+    client.setupClient,
+    platform,
+  );
+  if (!policy.ok) return policy;
   const parsed = parseClientConfiguration(targetText, client.format);
   if (!parsed.ok) return registrationDocumentFailure(client, parsed.error);
   const layers = await readClientConfigurationFiles(

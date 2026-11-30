@@ -44,20 +44,38 @@ const mcpStatements = (
   );
 };
 
-/** `*` is any run of characters and `?` is one, over the whole name. */
+/** Match the whole name using bounded state per name character. */
 const matches = (
   pattern: string,
   name: string,
   platform: NodeJS.Platform,
-): boolean =>
-  new RegExp(
-    `^${pattern
-      .replaceAll("\\", "/")
-      .replace(/[.+^${}()|[\]\\]/gu, "\\$&")
-      .replaceAll("*", ".*")
-      .replaceAll("?", ".")}$`,
-    platform === "win32" ? "si" : "s",
-  ).test(name);
+): boolean => {
+  if (platform === "win32") {
+    pattern = pattern.toLowerCase();
+    name = name.toLowerCase();
+  }
+
+  const positions = new Uint8Array(name.length + 1);
+  positions[0] = 1;
+  for (let offset = 0; offset < pattern.length; offset++) {
+    const character = pattern[offset] === "\\" ? "/" : pattern[offset];
+    if (character === "*") {
+      // A star can preserve a match or extend it to every following position.
+      for (let index = 1; index < positions.length; index++)
+        if (positions[index - 1] === 1) positions[index] = 1;
+      continue;
+    }
+
+    for (let index = name.length; index > 0; index--)
+      positions[index] =
+        positions[index - 1] === 1 &&
+        (character === "?" || character === name[index - 1])
+          ? 1
+          : 0;
+    positions[0] = 0;
+  }
+  return positions[name.length] === 1;
+};
 
 /**
  * Why OpenCode would not load REA's server. Policies from higher authority are

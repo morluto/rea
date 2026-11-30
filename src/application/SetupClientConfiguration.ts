@@ -247,6 +247,8 @@ const configureClientDocument = async (
     client,
     parsed,
     policyEntry.value,
+    undefined,
+    launcherEnvironment,
     platform,
   );
   if (!policy.ok) {
@@ -289,6 +291,7 @@ const configureClientDocument = async (
     files.value,
     desired,
     platform,
+    parsed,
   );
   if (override !== undefined)
     return { status: "failed", reason: "read_only_override", detail: override };
@@ -655,6 +658,7 @@ const readClientRefresh = async (
     files.value,
     desired,
     platform,
+    parsed,
   );
   if (overrideOrigin !== undefined)
     return ok({
@@ -669,8 +673,9 @@ const readClientRefresh = async (
     client,
     parsed,
     desired,
-    platform,
     resources,
+    launcherEnvironment,
+    platform,
   );
   if (!policy.ok) {
     throwCleanupFailure(policy.error);
@@ -874,6 +879,7 @@ const discoveredInlineSettings = async (
       refresh.sources,
       desired.value,
       platform,
+      refresh.parsed,
     ) === undefined
       ? { origin, settings }
       : undefined,
@@ -997,6 +1003,8 @@ const inspectClientDocument = async (
         client,
         undefined,
         desired.value,
+        undefined,
+        launcherEnvironment,
         platform,
       );
       if (!policy.ok) {
@@ -1070,6 +1078,7 @@ const inspectClientDocument = async (
       files.value,
       desired.value,
       platform,
+      parsed,
     );
     if (override !== undefined)
       return { status: "invalid", remediation: override };
@@ -1077,6 +1086,8 @@ const inspectClientDocument = async (
       client,
       parsed,
       desired.value,
+      undefined,
+      launcherEnvironment,
       platform,
     );
     if (!policy.ok) {
@@ -1134,8 +1145,15 @@ const inlineOverrideBlocker = (
   sources: readonly ClientConfigurationSource[],
   desired: unknown,
   platform: NodeJS.Platform,
+  target?: ClientConfigurationDocument,
 ): string | undefined => {
-  const origin = inlineRegistrationOverride(client, sources, desired, platform);
+  const origin = inlineRegistrationOverride(
+    client,
+    sources,
+    desired,
+    platform,
+    target,
+  );
   return origin === undefined
     ? undefined
     : inlineOverrideRemediation(client, origin);

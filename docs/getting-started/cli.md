@@ -1719,8 +1719,9 @@ backups identify the original bytes, and identical repeats create no new backup.
 Client IDs are case-insensitive for the helper-compatible catalog; documented
 aliases include `droid`/`factory`, `gemini`, `grok`, `kilo`/`kilocode`, `kimi`,
 `kiro`, `mastra`, `pi-agent`, `hermes-agent`, `cline-vscode`, and
-`codeium`/`cascade`. `github-copilot` selects VS Code; use
-`github-copilot-cli` for Copilot CLI. Amp uses `--agent amp`.
+`codeium`/`cascade`. `github-copilot` and `github-copilot-cli` select native
+Copilot configuration. Use `vscode` or `vscode_local` for VS Code's Local
+harness. Amp uses `--agent amp`.
 
 Kilo project registration follows its native configuration layers and requires a
 verified Git worktree. Selected `KILO_CONFIG`, `KILO_CONFIG_DIR` and
@@ -1949,7 +1950,8 @@ the total token count and have no next offset.
 
 ### `inspect-devicetree`
 
-Inspect an explicit local FDT v16/v17 blob without execution or an external tool.
+Inspect an explicit local FDT blob without execution or an external tool. Supports
+v16, v17 and later versions backwards compatible with v17.
 Returns header, reservations, node/property tree, derived standard values and
 selected phandle references. See [devicetree inspection](../devicetree.md) for
 limits and retained-view pagination.

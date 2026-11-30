@@ -10,6 +10,9 @@ import {
   androidInputSchemas,
   androidResultSchemas,
 } from "../../../src/domain/android/androidAnalysis.js";
+import { AnalysisResourceConstraintError } from "../../../src/domain/analysisErrorCore.js";
+import { projectAnalysisError } from "../../../src/domain/analysisErrorProjection.js";
+import { ANDROID_JNI_REPORT_BYTES } from "../../../src/domain/android/androidJniBindings.js";
 import type { JsonValue } from "../../../src/domain/jsonValue.js";
 import {
   ANDROID_MAPPING_LIMITS,
@@ -55,6 +58,109 @@ const engine = {
   worker_count: 1,
   heap_limit_mib: null,
 };
+
+it.each([undefined, "unrelated.Class"])(
+  "refuses global JNI relationship expansion with structured facts (class=%s)",
+  async (className) => {
+    const tools: JadxToolPort = {
+      listClasses: () => Promise.reject(new Error("unexpected class query")),
+      json: () => Promise.reject(new Error("unexpected JADX JSON call")),
+      text: () => Promise.reject(new Error("unexpected JADX text call")),
+    };
+    const failure = await analyzeJadxRequest(
+      tools,
+      {
+        operation: "inspect_android_jni_bindings",
+        input: {
+          path: "/fixture.apk",
+          ...(className === undefined ? {} : { class_name: className }),
+        },
+      },
+      {
+        loaded: undefined,
+        engine,
+        jni: {
+          apkSha256: "a".repeat(64),
+          inventory: () =>
+            Promise.resolve({
+              scope: "apk-root-dex-declarations",
+              methods: [
+                {
+                  source_index: 0,
+                  class_name: `fixture.${"$".repeat(1_500_000)}`,
+                  method_name: "nativeCall",
+                  descriptor: "()V",
+                  dex_entry: "classes.dex",
+                  dex_entry_index: 0,
+                  class_index: 0,
+                  method_index: 0,
+                },
+              ],
+              coverage: {
+                status: "complete",
+                dex_entries: 1,
+                examined_dex_entries: 1,
+                examined_classes: 1,
+                examined_methods: 1,
+              },
+              unknowns: [],
+              manifest_splits: {
+                status: "observed",
+                required_split_types: [],
+                split_required: false,
+              },
+            }),
+          libraries: () =>
+            Promise.resolve({
+              libraries: [],
+              inventory: {
+                status: "complete",
+                examined_entries: 0,
+                selected_libraries: 0,
+                unknowns: [],
+              },
+            }),
+        },
+      },
+    ).then(
+      () => undefined,
+      (cause: unknown) => cause,
+    );
+    expect(failure).toBeInstanceOf(AnalysisResourceConstraintError);
+    if (!(failure instanceof AnalysisResourceConstraintError))
+      throw new Error("JNI relationship expansion must be refused");
+    expect(failure).toMatchObject({
+      resource: "memory",
+      retryable: false,
+      reportedLimits: { limit_bytes: ANDROID_JNI_REPORT_BYTES },
+      fixedAllowance: {
+        name: "The Android JNI relationship report allowance",
+        kind: "report",
+        limit: ANDROID_JNI_REPORT_BYTES,
+        unit: "bytes",
+      },
+    });
+    expect(failure.fixedAllowance).not.toHaveProperty("narrowing");
+    const projected = projectAnalysisError(failure);
+    expect(projected).toMatchObject({
+      code: "resource_constraint",
+      retryable: false,
+      details: {
+        resource: "memory",
+        reported_limits: { limit_bytes: ANDROID_JNI_REPORT_BYTES },
+        refusal: {
+          kind: "fixed_ceiling",
+          operation: "inspect_android_jni_bindings",
+          allowance: "The Android JNI relationship report allowance",
+          allowance_kind: "report",
+          limit: ANDROID_JNI_REPORT_BYTES,
+          unit: "bytes",
+        },
+      },
+    });
+    expect(projected.details?.refusal).not.toHaveProperty("narrowing");
+  },
+);
 
 it.each([
   ["", "", true, true, null],
