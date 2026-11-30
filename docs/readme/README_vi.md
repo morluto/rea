@@ -23,7 +23,7 @@
 
 [Bắt đầu nhanh](#bắt-đầu-nhanh) · [Các nghiên cứu điển hình](#các-nghiên-cứu-điển-hình) · [Cách REA hoạt động](#cách-rea-hoạt-động) · [Những gì bạn có thể phân tích](#những-gì-bạn-có-thể-phân-tích) · [Xây dựng môi trường RL](#build-rl-environments) · [Câu hỏi thường gặp](#câu-hỏi-thường-gặp) · [Tài liệu](#tài-liệu)
 
-<code>npx rea-agents setup</code>
+<a href="../getting-started/installation.md#user-owned-npm-installation"><code>npm install --global rea-agents</code></a> · <code>rea setup</code>
 
 </div>
 
@@ -71,8 +71,11 @@ Thiết lập đăng ký REA với tác nhân và cài hướng dẫn công vi�
 
 Sau khi cài [Node.js và npm](../reference/supported-targets.md), chạy lệnh sau từ một thư mục đáng tin cậy bên ngoài dự án cần phân tích.
 
+Việc thiết lập ứng dụng khách cần các đường dẫn Node.js và REA vẫn khả dụng sau khi cập nhật, cùng với tiền tố npm có quyền ghi. Nếu dùng Node.js được cài ở cấp hệ thống, `nvm`, `fnm` hoặc trình quản lý phiên bản khác, hãy làm theo [hướng dẫn cài đặt](../getting-started/installation.md#package-runners-and-global-installation) trước khi chạy các lệnh này.
+
 ```bash
-npx rea-agents setup
+npm install --global rea-agents
+rea setup
 ```
 
 Chọn các tác nhân, xem lại những thay đổi được đề xuất và chấp thuận. Quá trình thiết lập thêm máy chủ MCP của REA cùng hướng dẫn quy trình tương ứng, đồng thời sao lưu cấu hình hiện có. Sau đó khởi động lại tác nhân.
@@ -97,7 +100,7 @@ npx -y rea-agents@latest analyze-javascript-application /absolute/path/to/app --
 
 Kết quả bao gồm mô-đun, các khai báo import, ranh giới Electron và bằng chứng tương ứng. Thay đường dẫn bằng mục tiêu của bạn, chẳng hạn `"D:/apps/example"` trên Windows.
 
-Để cài lệnh `rea` cho việc sử dụng thường xuyên:
+[Để cài lệnh `rea` cho việc sử dụng thường xuyên:](../getting-started/installation.md#user-owned-npm-installation)
 
 ```bash
 npm install --global rea-agents
@@ -116,10 +119,11 @@ Với CLI được cài bằng `npm install --global` / `bun add --global`:
 rea update
 ```
 
-Nếu dùng `npx`, cập nhật thiết lập tác nhân bằng:
+Để cài bản phát hành mới nhất ở phạm vi toàn cục và làm mới thiết lập tác nhân:
 
 ```bash
-npx rea-agents@latest setup
+npm install --global rea-agents@latest
+rea setup
 ```
 
 [Cập nhật và gỡ cài đặt](../getting-started/installation.md#diagnose-update-and-remove)
@@ -209,7 +213,7 @@ REA khởi chạy Hopper khi một thao tác cần đến nó. Trên macOS, hộ
 <details>
 <summary><strong>Cài skill từ skills.sh có tác dụng gì?</strong></summary>
 
-Skill cung cấp hướng dẫn điều tra cho tác nhân. Dùng `npx rea-agents setup` để đăng ký máy chủ MCP của REA và cài hướng dẫn tương ứng, sau đó khởi động lại tác nhân. Xem [chỉ cài skill](../getting-started/installation.md#skill-only-installation).
+Skill cung cấp hướng dẫn điều tra cho tác nhân. Dùng `npm install --global rea-agents` / `rea setup` để đăng ký máy chủ MCP của REA và cài hướng dẫn tương ứng, sau đó khởi động lại tác nhân. Xem [chỉ cài skill](../getting-started/installation.md#skill-only-installation).
 
 </details>
 
@@ -238,10 +242,11 @@ Với CLI được cài bằng npm:
 rea update
 ```
 
-Với thiết lập tác nhân qua `npx`:
+Để làm mới lên bản phát hành toàn cục mới nhất:
 
 ```bash
-npx rea-agents@latest setup
+npm install --global rea-agents@latest
+rea setup
 ```
 
 Nếu dùng tác nhân, hãy hoàn tất [làm mới thiết lập](#cập-nhật-rea) và khởi động lại nó. Thử lại cùng tác vụ. Nếu vấn đề vẫn còn, [mở issue](https://github.com/morluto/rea/issues) với phiên bản REA, loại mục tiêu, các bước tái hiện và đầu ra lỗi.

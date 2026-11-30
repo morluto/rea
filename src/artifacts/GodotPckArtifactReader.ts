@@ -38,6 +38,7 @@ const PACK_DIR_ENCRYPTED = 1;
 const PACK_REL_FILEBASE = 2;
 const PACK_SPARSE_BUNDLE = 4;
 const PACK_FILE_ENCRYPTED = 1;
+const PACK_FILE_REMOVAL = 2;
 const DIRECTORY_CHUNK_BYTES = 64 * 1024;
 const UTF8 = strictUtf8Decoder("preserve");
 
@@ -98,6 +99,7 @@ export class GodotPckArtifactReader extends PositionalArtifactReader {
     );
     const entries: PositionalArtifactEntry[] = [];
     let retainedBytes = 0;
+    let removalRecords = 0;
     let declaredPlaintextBytes = 0n;
     const expansionBudget = BigInt(
       this.expandedBytes ??
@@ -112,6 +114,10 @@ export class GodotPckArtifactReader extends PositionalArtifactReader {
         index,
         retainedBytes,
       );
+      if (metadata === undefined) {
+        removalRecords++;
+        continue;
+      }
       // Aliases are valid, but each path causes another hash/copy. Admit the
       // complete directory before yielding anything, including all-zero claims.
       if (!metadata.encrypted) {
@@ -145,7 +151,18 @@ export class GodotPckArtifactReader extends PositionalArtifactReader {
         );
     }
     await this.verifyCarrier(signal);
-    return { entries, coverage: { status: "complete", limitations: [] } };
+    return {
+      entries,
+      coverage:
+        removalRecords === 0
+          ? { status: "complete", limitations: [] }
+          : {
+              status: "unknown",
+              limitations: [
+                `${String(removalRecords)} Godot PCK patch removal record(s) were omitted from the stored-file inventory.`,
+              ],
+            },
+    };
   }
   async #readEntry(
     cursor: PckCursor,
@@ -166,12 +183,14 @@ export class GodotPckArtifactReader extends PositionalArtifactReader {
     const md5 = (await cursor.bytes(16)).toString("hex");
     // Godot 3's format 1 has neither per-file flags nor a file-base field.
     const flags = header.format_version === 1 ? 0 : await cursor.uint32();
-    if ((flags & ~PACK_FILE_ENCRYPTED) !== 0)
+    if ((flags & ~(PACK_FILE_ENCRYPTED | PACK_FILE_REMOVAL)) !== 0)
       throw new ArtifactReaderFailure(
         "unavailable",
-        `Godot patch or unknown member flags are unsupported: 0x${flags.toString(16)}`,
+        `Godot unknown member flags are unsupported: 0x${flags.toString(16)}`,
       );
     const sourcePath = pckMemberPath(rawPath);
+    // A format 2–4 removal references a path in an overlay, with no member bytes.
+    if ((flags & PACK_FILE_REMOVAL) !== 0) return undefined;
     if (header.format_version === 1 && offset === 0n)
       throw new ArtifactReaderFailure(
         "unavailable",
