@@ -287,6 +287,7 @@ const exactOffset = (value: bigint): number => {
 export const readSafetensorsHeader = async (
   reader: ModelHeaderReader,
   first: Buffer,
+  lengthSuffix?: Buffer,
 ): Promise<{
   version: null;
   byte_order: "little";
@@ -303,7 +304,7 @@ export const readSafetensorsHeader = async (
   // ZIP's four-byte signature is also a valid little-endian header length.
   const zip = first.equals(Buffer.from([0x50, 0x4b, 3, 4]));
   if ((pickle || zip) && reader.size < 9) rejectPickle();
-  const second = await reader.take(4);
+  const second = lengthSuffix ?? (await reader.take(4));
   reader.excludeSafetensorsLengthPrefix();
   // first and second are exact four-byte takes of the little-endian u64 prefix.
   const length =
@@ -317,7 +318,7 @@ export const readSafetensorsHeader = async (
   )
     rejectPickle();
   if (brace !== 0x7b)
-    rejectModel("File does not contain a GGUF or safetensors header");
+    rejectModel("File does not contain a GGUF, safetensors or ORTM header");
   reader.requireFileExtent(8, length);
   const size = Number(length);
   reader.guarantee(size - 1);
@@ -358,7 +359,10 @@ export const readSafetensorsHeader = async (
       });
     }
   }
-  const tensors: ModelTensor[] = [];
+  const tensors: (ModelTensor & {
+    data_offset: number;
+    file_offset: number;
+  })[] = [];
   const unknownTypes = new Set<string>();
   const tensor_data_offset = 8 + size;
   const names = Object.keys(root)

@@ -37,12 +37,14 @@ import { analysisErrorWithCleanupFailure } from "../domain/analysisErrorCleanup.
 import { ModelHeaderReader } from "./ModelHeaderReader.js";
 import { GgufHeader } from "./GgufHeader.js";
 import { readSafetensorsHeader } from "./SafetensorsHeader.js";
+import { readOrtHeader } from "./OrtHeader.js";
 import {
   modelCapacityFailure,
   modelCapacityConstraint,
   MODEL_REPORT_BYTES,
 } from "./ModelFormat.js";
 import { jsonValueByteLength } from "../domain/jsonValueByteLength.js";
+import type { JsonValue } from "../domain/jsonValue.js";
 import { parseFailureAnalysisError } from "../domain/parseFailureAnalysisError.js";
 import { ProviderCleanupError } from "../domain/providerCleanupError.js";
 import {
@@ -188,11 +190,19 @@ export class ModelArtifactProvider implements ModelArtifactPort {
         error.partialObservation === undefined &&
         partialProgress !== undefined &&
         (partialProgress.coverage.header === "complete" ||
+          partialProgress.version !== null ||
+          partialProgress.ort_version !== undefined ||
+          partialProgress.file_identifier !== undefined ||
+          partialProgress.byte_order !== null ||
+          partialProgress.alignment !== null ||
           partialProgress.declared_metadata_count !== null ||
           partialProgress.declared_tensor_count !== null ||
           partialProgress.metadata.length > 0 ||
           partialProgress.tensor_declarations.length > 0 ||
-          partialProgress.tensors.length > 0)
+          partialProgress.tensors.length > 0 ||
+          (partialProgress.inputs?.length ?? 0) > 0 ||
+          (partialProgress.outputs?.length ?? 0) > 0 ||
+          (partialProgress.operators?.length ?? 0) > 0)
       ) {
         const parsed = modelArtifactPartialSchema.safeParse(partialProgress);
         if (parsed.success)
@@ -225,7 +235,13 @@ export class ModelArtifactProvider implements ModelArtifactPort {
       );
     const reader = new ModelHeaderReader(file, Number(initial.size), signal);
     const first = await reader.take(4);
-    const format = first.equals(Buffer.from("GGUF")) ? "gguf" : "safetensors";
+    const gguf = first.equals(Buffer.from("GGUF"));
+    const second = !gguf && reader.size >= 8 ? await reader.take(4) : undefined;
+    const format = gguf
+      ? "gguf"
+      : second?.equals(Buffer.from("ORTM"))
+        ? "ort"
+        : "safetensors";
     const partial: ModelArtifactPartial = {
       kind: "model-artifact-partial",
       artifact: {
@@ -248,6 +264,13 @@ export class ModelArtifactProvider implements ModelArtifactPort {
         header: "partial",
         metadata: "not-started",
         tensors: "not-started",
+        ...(format === "ort"
+          ? {
+              inputs: "not-started" as const,
+              outputs: "not-started" as const,
+              operators: "not-started" as const,
+            }
+          : {}),
       },
       limitations: [
         "This partial observation contains only rows fully parsed before the interrupted read.",
@@ -256,7 +279,7 @@ export class ModelArtifactProvider implements ModelArtifactPort {
       ],
     };
     retainProgress(partial);
-    const parsed =
+    const header =
       format === "gguf"
         ? await new GgufHeader(reader).read({
             onHeader: (info) => {
@@ -279,22 +302,77 @@ export class ModelArtifactProvider implements ModelArtifactPort {
             onTensorDeclaration: (row) => partial.tensor_declarations.push(row),
             onLimitation: (message) => partial.limitations.push(message),
           })
-        : await readSafetensorsHeader(reader, first);
+        : format === "ort"
+          ? await readOrtHeader(
+              reader,
+              Buffer.concat([first, second!]),
+              (progress) => {
+                partial.ort_version = progress.ort_version;
+                partial.file_identifier = progress.file_identifier;
+                partial.byte_order = progress.byte_order;
+                partial.alignment = progress.alignment;
+                // ORT metadata_props are intentionally outside this reader's
+                // interpreted surface, so an empty retained array does not
+                // prove that the source declared zero metadata properties.
+                partial.declared_metadata_count = null;
+                partial.declared_tensor_count = progress.declared_tensor_count;
+                partial.metadata = progress.metadata;
+                partial.tensors = progress.tensors;
+                partial.inputs = progress.inputs;
+                partial.outputs = progress.outputs;
+                partial.operators = progress.operators;
+                partial.coverage = {
+                  header: progress.ort_coverage.header,
+                  metadata: "partial",
+                  tensors: progress.ort_coverage.initializers,
+                  inputs: progress.ort_coverage.inputs,
+                  outputs: progress.ort_coverage.outputs,
+                  operators: progress.ort_coverage.operators,
+                };
+                partial.limitations = [
+                  ...new Set([...partial.limitations, ...progress.limitations]),
+                ];
+              },
+            )
+          : await readSafetensorsHeader(reader, first, second);
+    const { ort_coverage, declared_tensor_count, ...parsed } = {
+      ort_coverage: undefined,
+      declared_tensor_count: undefined,
+      ...header,
+    };
     partial.version = parsed.version;
     partial.byte_order = parsed.byte_order;
     partial.alignment = parsed.alignment;
     partial.metadata = parsed.metadata;
-    partial.declared_metadata_count = parsed.metadata.length;
-    partial.declared_tensor_count = parsed.tensors.length;
+    partial.declared_metadata_count =
+      format === "ort" ? null : parsed.metadata.length;
+    partial.declared_tensor_count =
+      declared_tensor_count === undefined
+        ? parsed.tensors.length
+        : declared_tensor_count;
     partial.tensor_declarations = [];
     partial.tensors = parsed.tensors;
+    if ("ort_version" in parsed) {
+      partial.ort_version = parsed.ort_version;
+      partial.file_identifier = parsed.file_identifier;
+      partial.inputs = parsed.inputs;
+      partial.outputs = parsed.outputs;
+      partial.operators = parsed.operators;
+    }
     partial.limitations = [
       ...new Set([...partial.limitations, ...parsed.limitations]),
     ];
     partial.coverage = {
-      header: "complete",
-      metadata: "complete",
-      tensors: "complete",
+      header: ort_coverage?.header ?? "complete",
+      metadata: format === "ort" ? "partial" : "complete",
+      tensors: ort_coverage?.initializers ?? "complete",
+      ...(ort_coverage === undefined
+        ? {}
+        : {
+            inputs: ort_coverage.inputs,
+            outputs: ort_coverage.outputs,
+            operators: ort_coverage.operators,
+          }),
     };
     const header_length = reader.position;
     const hashes = await reader.finish(input.hash === "full");
@@ -359,7 +437,9 @@ export class ModelArtifactProvider implements ModelArtifactPort {
         header_length,
         ...hashes,
         read_scope:
-          input.hash === "full" ? ("full-file" as const) : ("header" as const),
+          input.hash === "full" || format === "ort"
+            ? ("full-file" as const)
+            : ("header" as const),
       },
       format,
       ...parsed,
@@ -375,9 +455,11 @@ export class ModelArtifactProvider implements ModelArtifactPort {
       coverage: {
         header: "complete" as const,
         tensor_data: "not-interpreted" as const,
-        array_values: parsed.metadata.every((row) => row.preview_complete)
-          ? ("complete" as const)
-          : ("partial" as const),
+        array_values:
+          format !== "ort" &&
+          parsed.metadata.every((row) => row.preview_complete)
+            ? ("complete" as const)
+            : ("partial" as const),
         storage_sizes: parsed.tensors.every(
           (row) => row.storage_validation === "consistent",
         )
@@ -386,12 +468,24 @@ export class ModelArtifactProvider implements ModelArtifactPort {
         tensor_ranges: parsed.tensors.every((row) => row.byte_length !== null)
           ? ("complete" as const)
           : ("partial" as const),
+        ...ort_coverage,
       },
       limitations: [
         "Facts are file declarations; model behavior, weight values and compatibility with an inference runtime were not verified.",
-        "Header SHA-256 commits only to the recorded prefix; file size is a separate observation. Different weights may share these declarations.",
+        ...(format === "ort"
+          ? [
+              "ORT declarations and payloads are interleaved. The header commitment covers the entire bounded FlatBuffer, including uninterpreted tensor bytes.",
+              "Totals cover only retained dense initializer declarations; inspect initializer coverage before treating them as model-wide totals.",
+            ]
+          : [
+              "Header SHA-256 commits only to the recorded prefix; file size is a separate observation. Different weights may share these declarations.",
+            ]),
         ...(input.hash === "header"
-          ? ["Full-file SHA-256 is unknown because tensor data was not read."]
+          ? [
+              format === "ort"
+                ? "Full-file SHA-256 and Evidence subject remain unset because hash full was not requested; ORT inspection nevertheless reads the complete bounded container."
+                : "Full-file SHA-256 is unknown because tensor data was not read.",
+            ]
           : [
               "Full-file SHA-256 required streaming the entire file, including tensor data, without interpreting it.",
             ]),
@@ -403,7 +497,11 @@ export class ModelArtifactProvider implements ModelArtifactPort {
         ...parsed.limitations,
       ],
     };
-    if (jsonValueByteLength(report, MODEL_REPORT_BYTES) > MODEL_REPORT_BYTES)
+    // Producer-owned optional fields are omitted, never set to undefined.
+    if (
+      jsonValueByteLength(report as JsonValue, MODEL_REPORT_BYTES) >
+      MODEL_REPORT_BYTES
+    )
       throw modelCapacityFailure("report-bytes", "Model report exceeds 32 MiB");
     return modelArtifactSchema.parse(report);
   }

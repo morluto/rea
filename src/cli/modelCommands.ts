@@ -21,7 +21,7 @@ export const registerModelCommands = (
     INSPECT_MODEL_ARTIFACT_CONTRACT,
     {
       description:
-        "Inspect GGUF or safetensors headers without loading model weights",
+        "Inspect GGUF, safetensors or ORT declarations without a model runtime",
       positionals: ["path"],
       callerPaths: ["path"],
       evidenceDelivery: true,
@@ -33,7 +33,7 @@ export const registerModelCommands = (
         path: { description: "Local model file, detected by content" },
         hash: {
           description:
-            "header reads declarations only; full additionally streams all bytes for SHA-256",
+            "header reads declarations (the whole container for ORT); full requests full-file SHA-256",
         },
         view: {
           description:

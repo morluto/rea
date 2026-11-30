@@ -41,7 +41,9 @@ export class ModelArtifactService {
         validateReport: (report, parameters) =>
           report.artifact.path === parameters.path &&
           report.artifact.read_scope ===
-            (parameters.hash === "full" ? "full-file" : "header") &&
+            (parameters.hash === "full" || report.format === "ort"
+              ? "full-file"
+              : "header") &&
           (parameters.hash === "header"
             ? report.artifact.sha256 === null
             : report.artifact.sha256 !== null),

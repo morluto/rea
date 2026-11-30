@@ -9,17 +9,20 @@ import {
   modelMetadataSchema,
   modelTensorSchema,
   modelSourceSchema,
+  modelGraphValueSchema,
+  modelOperatorSchema,
   type ModelArtifact,
 } from "../model/modelArtifact.js";
 import type { AnalysisError } from "../analysisErrorBase.js";
 import {
+  analysisViewInputError,
   invalidAnalysisViewSubject,
   invalidAnalysisView,
 } from "./analysisViewErrors.js";
 import { createAnalysisViewResultReader } from "./analysisViewParent.js";
 import { isImmutableJsonSnapshot } from "../immutableJson.js";
 import { filterSet, pickFields, selectViewRows } from "./selectViewRows.js";
-import { ok, type Result } from "../result.js";
+import { err, ok, type Result } from "../result.js";
 import type { AnalysisViewParent } from "./analysisViewParent.js";
 import {
   assertOwnedView,
@@ -37,13 +40,23 @@ import { evidenceFileTarget } from "../evidence.js";
 const HEADLINE_TEXT_LIMIT = 512;
 
 export const modelArtifactSummarySchema = modelArtifactObjectSchema
-  .omit({ metadata: true, tensors: true, totals: true })
+  .omit({
+    metadata: true,
+    tensors: true,
+    totals: true,
+    inputs: true,
+    outputs: true,
+    operators: true,
+  })
   .extend({
     totals: modelArtifactObjectSchema.shape.totals.omit({ by_type: true }),
     counts: z.strictObject({
       metadata: z.number().int().nonnegative(),
       tensors: z.number().int().nonnegative(),
       types: z.number().int().nonnegative(),
+      inputs: z.number().int().nonnegative().optional(),
+      outputs: z.number().int().nonnegative().optional(),
+      operators: z.number().int().nonnegative().optional(),
     }),
     headlines: z.array(
       modelMetadataSchema.omit({
@@ -61,6 +74,9 @@ const summarizeModel = (
   const {
     tensors,
     metadata,
+    inputs,
+    outputs,
+    operators,
     totals: { by_type, ...totals },
     ...identity
   } = report;
@@ -86,6 +102,9 @@ const summarizeModel = (
       tensors: tensors.length,
       metadata: metadata.length,
       types: by_type.length,
+      ...(inputs === undefined ? {} : { inputs: inputs.length }),
+      ...(outputs === undefined ? {} : { outputs: outputs.length }),
+      ...(operators === undefined ? {} : { operators: operators.length }),
     },
     headlines: metadata
       .filter(
@@ -127,6 +146,8 @@ export const modelArtifactViewItemsSchema = z.union([
   z.array(modelTypeRowSchema.partial().required({ index: true })),
   z.array(modelTensorSchema.partial().required({ index: true })),
   z.array(modelMetadataSchema.partial().required({ index: true })),
+  z.array(modelGraphValueSchema.partial().required({ index: true })),
+  z.array(modelOperatorSchema.partial().required({ index: true })),
 ]);
 export const modelArtifactViewContextSchema = z.strictObject({
   source: modelSourceSchema,
@@ -140,6 +161,8 @@ type Checked = {
   model: z.infer<typeof modelContextSchema>;
   names: Map<string, number>;
   keys: Map<string, number>;
+  inputNames: Map<string, number>;
+  outputNames: Map<string, number>;
   typeRows: z.infer<typeof modelTypeRowSchema>[];
   types: Map<string, number>;
 };
@@ -174,6 +197,12 @@ const read = (parent: AnalysisViewParent): Result<Checked, AnalysisError> => {
     ),
     names: new Map(report.tensors.map((row) => [row.name, row.index])),
     keys: new Map(report.metadata.map((row) => [row.key, row.index])),
+    inputNames: new Map(
+      (report.inputs ?? []).map((row) => [row.name, row.index]),
+    ),
+    outputNames: new Map(
+      (report.outputs ?? []).map((row) => [row.name, row.index]),
+    ),
   };
   if (reusable) checked.set(report, value);
   return ok(value);
@@ -186,7 +215,7 @@ export const projectModelArtifactView = (
 ) => {
   if (view.kind !== "summary" && view.kind !== "model-artifact")
     return invalidAnalysisView(
-      "Model Evidence supports summary and model-artifact metadata/tensor/type pages",
+      "Model Evidence supports summary and model-artifact metadata/tensor/type/input/output/operator pages",
     );
   assertOwnedView<
     SummaryAnalysisView | z.output<typeof modelArtifactViewRequestSchema>
@@ -199,6 +228,8 @@ export const projectModelArtifactView = (
     model,
     names,
     keys,
+    inputNames,
+    outputNames,
     types: typeIndices,
     typeRows,
   } = parsed.value;
@@ -212,7 +243,9 @@ export const projectModelArtifactView = (
       "Tensor values, runtime execution and inference quality were not inspected.",
       ...(report.artifact.sha256 === null
         ? [
-            "Full-file content identity is unknown; header_sha256 commits only to declarations.",
+            report.format === "ort"
+              ? "The full-file Evidence subject is unset because full hashing was not requested; header_sha256 commits to the complete bounded ORT container."
+              : "Full-file content identity is unknown; header_sha256 commits only to declarations.",
           ]
         : []),
     ],
@@ -232,24 +265,53 @@ export const projectModelArtifactView = (
       },
       coverage: completeWithinViewCoverage(1),
     });
+  if (
+    (view.collection === "inputs" ||
+      view.collection === "outputs" ||
+      view.collection === "operators") &&
+    report[view.collection] === undefined
+  )
+    return err(
+      analysisViewInputError([
+        {
+          path: ["view", "collection"],
+          reason: "invalid_value",
+          message: `This model Evidence does not record ${view.collection}; absence of observations does not establish an empty graph collection`,
+        },
+      ]),
+    );
   const rows =
     view.collection === "tensors"
       ? report.tensors
       : view.collection === "metadata"
         ? report.metadata
-        : typeRows;
+        : view.collection === "types"
+          ? typeRows
+          : view.collection === "inputs"
+            ? (report.inputs ?? [])
+            : view.collection === "outputs"
+              ? (report.outputs ?? [])
+              : (report.operators ?? []);
   const selectedNames =
-    view.collection === "tensors"
+    view.collection === "tensors" ||
+    view.collection === "inputs" ||
+    view.collection === "outputs"
       ? view.names
       : view.collection === "metadata"
         ? view.keys
-        : view.types;
+        : view.collection === "types"
+          ? view.types
+          : undefined;
   const lookup =
     view.collection === "tensors"
       ? names
       : view.collection === "metadata"
         ? keys
-        : typeIndices;
+        : view.collection === "inputs"
+          ? inputNames
+          : view.collection === "outputs"
+            ? outputNames
+            : typeIndices;
   const indices = filterSet(view.indices);
   const types =
     view.collection === "tensors" && view.types !== undefined
@@ -259,19 +321,35 @@ export const projectModelArtifactView = (
     view.collection === "tensors" && view.storage_validation !== undefined
       ? new Set(view.storage_validation)
       : undefined;
+  const opTypes =
+    view.collection === "operators" ? filterSet(view.op_types) : undefined;
+  const domains =
+    view.collection === "operators" ? filterSet(view.domains) : undefined;
   const fields = filterSet<string>(view.fields);
   const projectRow = (row: (typeof rows)[number], index: number) =>
     fields === undefined
       ? { ...row, index }
       : { ...pickFields(row as Record<string, unknown>, fields), index };
   const matchesRow =
-    types === undefined && storageStates === undefined
+    types === undefined &&
+    storageStates === undefined &&
+    opTypes === undefined &&
+    domains === undefined
       ? undefined
       : (row: (typeof rows)[number]) =>
-          (types === undefined || types.has(row.type)) &&
+          (types === undefined ||
+            ("type" in row && row.type !== null && types.has(row.type))) &&
           (storageStates === undefined ||
             ("storage_validation" in row &&
-              storageStates.has(row.storage_validation)));
+              storageStates.has(row.storage_validation))) &&
+          (opTypes === undefined ||
+            ("op_type" in row &&
+              row.op_type !== null &&
+              opTypes.has(row.op_type))) &&
+          (domains === undefined ||
+            ("domain" in row &&
+              row.domain !== null &&
+              domains.has(row.domain)));
   let candidateIndices: ReadonlySet<number> | undefined;
   if (selectedNames !== undefined) {
     const matched = new Set<number>();
