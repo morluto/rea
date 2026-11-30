@@ -1,3 +1,4 @@
+import type { EvidenceInspectionRecords } from "../../domain/evidenceRecordSummary.js";
 import type { BinaryTarget } from "../../domain/binaryTargetTypes.js";
 import type { Evidence } from "../../domain/evidence.js";
 import type { EvidenceBundle } from "../../domain/evidenceBundle.js";
@@ -10,7 +11,11 @@ import type {
   UpdateUnknownInput,
 } from "../../domain/residualUnknown.js";
 import type { Result } from "../../domain/result.js";
-import { EvidenceLedger, type EvidenceImportDelta } from "./EvidenceLedger.js";
+import {
+  EvidenceLedger,
+  type EvidenceImportDelta,
+  type EvidenceRecordDelta,
+} from "./EvidenceLedger.js";
 import { unknownMutationEvidence } from "./UnknownEvidence.js";
 import type {
   EvidenceReader,
@@ -48,11 +53,35 @@ export class InvestigationRecords
     return this.#evidence.statistics();
   }
 
+  /** Check live headroom before constructing a recovery representation. */
+  admitRecoveryObservation(
+    input: unknown,
+    operation: string,
+    additional: {
+      readonly valueBytes: number;
+      readonly serializedUtf16Bytes: number;
+    },
+  ): Result<void, AnalysisError> {
+    return admitInvestigationAuthentication(
+      input,
+      operation,
+      this.retentionPolicy,
+      additional,
+    );
+  }
+
   /** Record immutable Evidence idempotently; reject conflicting content. */
   recordEvidence(
     evidence: Evidence,
   ): Result<"added" | "duplicate", AnalysisError> {
     return this.#evidence.record(evidence);
+  }
+
+  /** Return the ledger's actual metadata delta without inventing provenance. */
+  recordEvidenceWithMetadata(
+    evidence: Evidence,
+  ): Result<EvidenceRecordDelta, AnalysisError> {
+    return this.#evidence.recordWithMetadata(evidence);
   }
 
   /** Check one semantic Evidence ID without exposing stored values. */
@@ -70,9 +99,18 @@ export class InvestigationRecords
     return this.#evidence.forAnalysis(evidenceId);
   }
 
+  /** Borrow the current immutable records without constructing a bundle. */
+  recordsForAnalysis(): readonly Evidence[] {
+    return this.#evidence.recordsForAnalysis();
+  }
+
   /** Export a detached deterministic bundle of Evidence and Unknown revisions. */
   exportEvidenceBundle(): EvidenceBundle {
     return this.#evidence.export();
+  }
+
+  evidenceInspectionRecords(): EvidenceInspectionRecords {
+    return this.#evidence.evidenceInspectionRecords();
   }
 
   /** Borrow an authenticated immutable bundle snapshot without copying its records. */

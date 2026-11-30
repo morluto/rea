@@ -1,4 +1,3 @@
-import { fstatSync } from "node:fs";
 import {
   lstat,
   mkdir,
@@ -7,13 +6,14 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { dirname, join } from "node:path";
+import { buffer } from "node:stream/consumers";
 
 import { createPackage } from "@electron/asar";
 import { describe, expect, it } from "vitest";
 
 import { AsarArtifactReader } from "../../../src/artifacts/AsarArtifactReader.js";
 import { withVerifierCleanup } from "../../../scripts/lib/verifier-cleanup.mjs";
-import { awaitAcknowledgement } from "../../fixtures/lifecycleAcknowledgement.js";
+import { phaseGate } from "../../support/lifecycleHarness.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
 const CONTENT = "module.exports = 'owned';\n";
@@ -28,7 +28,7 @@ const createArchive = async (content = CONTENT) => {
   return { archive };
 };
 
-type OpenedHandle = { readonly path: string; readonly fd: number };
+type OpenedHandle = { readonly path: string; readonly handle: FileHandle };
 type ReaderHooks = {
   readonly beforeAdoption?: (path: string, handle: FileHandle) => Promise<void>;
   readonly close?: (handle: FileHandle) => Promise<void>;
@@ -39,7 +39,7 @@ const createTrackedReader = (archive: string, hooks: ReaderHooks = {}) => {
   const reader = new AsarArtifactReader(archive, {
     openFile: async (path, flags) => {
       const handle = await openFile(path, flags);
-      opened.push({ path, fd: handle.fd });
+      opened.push({ path, handle });
       await hooks.beforeAdoption?.(path, handle);
       return {
         get fd() {
@@ -76,19 +76,22 @@ const openPackedMember = async (
   return { output, handle, root: dirname(handle.path) };
 };
 
-const expectDescriptorOpen = (fd: number): void => {
-  expect(fstatSync(fd).isFile()).toBe(true);
+const expectDescriptorOpen = async ({
+  handle,
+}: OpenedHandle): Promise<void> => {
+  expect((await handle.stat()).isFile()).toBe(true);
 };
 
-const expectDescriptorClosed = (fd: number): void => {
-  expect(() => fstatSync(fd)).toThrow();
+const expectDescriptorClosed = ({ handle }: OpenedHandle): void => {
+  // The OS can reassign the old descriptor number after close.
+  expect(handle.fd).toBe(-1);
 };
 
 const expectSnapshotRemoved = async (
-  fd: number,
+  descriptor: OpenedHandle,
   root: string,
 ): Promise<void> => {
-  expectDescriptorClosed(fd);
+  expectDescriptorClosed(descriptor);
   await expect(lstat(root)).rejects.toMatchObject({ code: "ENOENT" });
 };
 
@@ -104,12 +107,12 @@ describe("ASAR reader cleanup", () => {
         root,
       } = await openPackedMember(reader, opened);
       expect(memberHandle.path).toContain("rea-asar-snapshot-");
-      expectDescriptorOpen(memberHandle.fd);
+      await expectDescriptorOpen(memberHandle);
       expect(output.destroyed).toBe(false);
 
       await reader.close();
 
-      await expectSnapshotRemoved(memberHandle.fd, root);
+      await expectSnapshotRemoved(memberHandle, root);
     } finally {
       await reader.close();
     }
@@ -143,48 +146,40 @@ describe("ASAR reader cleanup", () => {
       await expect(reader.close()).rejects.toMatchObject({
         cleanup: { resources: [memberHandle.path] },
       });
-      expectDescriptorOpen(memberHandle.fd);
+      await expectDescriptorOpen(memberHandle);
       expect((await lstat(root)).isDirectory()).toBe(true);
       expect(await packedMember(reader)).toMatchObject({ path: "main.js" });
 
       await reader.close();
 
-      await expectSnapshotRemoved(memberHandle.fd, root);
+      await expectSnapshotRemoved(memberHandle, root);
     } finally {
       await reader.close();
     }
   });
 
-  it("closes a member handle adopted while reader shutdown is queued", async () => {
+  it("closes a snapshot handle adopted while reader shutdown is queued", async () => {
     const { archive } = await createArchive();
     let pauseMemberOpen = false;
-    let memberOpenReached!: () => void;
-    let releaseMemberOpen!: () => void;
-    const memberOpenStarted = new Promise<void>((resolve) => {
-      memberOpenReached = resolve;
-    });
-    const memberOpenGate = new Promise<void>((resolve) => {
-      releaseMemberOpen = resolve;
-    });
+    const memberOpen = phaseGate();
     const { reader, opened } = createTrackedReader(archive, {
       beforeAdoption: async (path) => {
         if (pauseMemberOpen && path.includes("rea-asar-snapshot-")) {
           pauseMemberOpen = false;
-          memberOpenReached();
-          await memberOpenGate;
+          await memberOpen.hold();
         }
       },
     });
 
-    let opening: ReturnType<typeof reader.open> | undefined;
+    let opening: ReturnType<typeof reader.openContainer> | undefined;
     let closing: ReturnType<typeof reader.close> | undefined;
     await withVerifierCleanup(async () => {
-      const entry = await packedMember(reader);
+      await reader.prepareContainer();
       pauseMemberOpen = true;
-      opening = reader.open(entry);
-      await awaitAcknowledgement(memberOpenStarted, opening, "member open");
+      opening = reader.openContainer();
+      await memberOpen.reached(opening, "snapshot handle open");
       closing = reader.close();
-      releaseMemberOpen();
+      memberOpen.release();
       const output = await opening;
       const memberHandle = latestHandle(opened);
       const root = dirname(memberHandle.path);
@@ -192,9 +187,9 @@ describe("ASAR reader cleanup", () => {
       await closing;
 
       expect(output.destroyed).toBe(true);
-      await expectSnapshotRemoved(memberHandle.fd, root);
+      await expectSnapshotRemoved(memberHandle, root);
     }, [
-      releaseMemberOpen,
+      memberOpen.release,
       async () => {
         await opening;
       },
@@ -207,7 +202,7 @@ describe("ASAR reader cleanup", () => {
 });
 
 describe("ASAR preparation cleanup", () => {
-  it("retains a zero-byte member handle when its first close fails", async () => {
+  it("retains the snapshot handle after reading a zero-byte member when close fails", async () => {
     const { archive } = await createArchive("");
     let failNextClose = false;
     const { reader, opened } = createTrackedReader(archive, {
@@ -221,18 +216,30 @@ describe("ASAR preparation cleanup", () => {
     });
     try {
       const entry = await packedMember(reader);
+      const openedBeforeRead = opened.length;
+      const controller = new AbortController();
+      const reason = { entry: entry.path };
+      const opening = reader.open(entry, controller.signal);
+      controller.abort(reason);
+      const failure: unknown = await opening.catch((cause: unknown) => cause);
+      expect(failure).toMatchObject({ reason: "cancelled" });
+      expect(failure instanceof Error && failure.cause).toBe(reason);
+      expect((await buffer(await reader.open(entry))).toString("utf8")).toBe(
+        "",
+      );
+      expect(opened).toHaveLength(openedBeforeRead);
+      const handle = latestHandle(opened);
       failNextClose = true;
-      await expect(reader.open(entry)).rejects.toMatchObject({
+      await expect(reader.close()).rejects.toMatchObject({
         cleanup: {
           reason: "empty member close denied",
-          resources: [expect.any(String)],
+          resources: [handle.path],
         },
       });
-      const handle = latestHandle(opened);
-      expectDescriptorOpen(handle.fd);
+      await expectDescriptorOpen(handle);
       expect((await lstat(dirname(handle.path))).isDirectory()).toBe(true);
       await reader.close();
-      await expectSnapshotRemoved(handle.fd, dirname(handle.path));
+      await expectSnapshotRemoved(handle, dirname(handle.path));
     } finally {
       await reader.close();
     }
@@ -257,7 +264,7 @@ describe("ASAR preparation cleanup", () => {
     });
     try {
       await expect(packedMember(reader)).rejects.toMatchObject({
-        reason: "format",
+        reason: "malformed",
         message: "ASAR header has invalid Pickle extents",
         cleanup: {
           reason: closeFailure.message,
@@ -265,10 +272,10 @@ describe("ASAR preparation cleanup", () => {
         },
       });
       const handle = latestHandle(opened);
-      expectDescriptorOpen(handle.fd);
+      await expectDescriptorOpen(handle);
       expect((await lstat(dirname(handle.path))).isDirectory()).toBe(true);
       await reader.close();
-      await expectSnapshotRemoved(handle.fd, dirname(handle.path));
+      await expectSnapshotRemoved(handle, dirname(handle.path));
     } finally {
       await reader.close();
     }
@@ -292,7 +299,7 @@ it("forwards cancellation of an unconsumed packed member and closes its exact de
       cancellation: { reason: null },
     });
     await reader.close();
-    expectDescriptorClosed(descriptor.fd);
+    expectDescriptorClosed(descriptor);
   } finally {
     await reader.close();
   }
@@ -309,12 +316,15 @@ it.each(["snapshot", "member"])(
     );
     let active = stage === "snapshot";
     const { reader, opened } = createTrackedReader(archive, {
-      beforeAdoption: async (_path, handle) => {
-        if (active)
-          handle.read = (async () => {
+      beforeAdoption: async (path, handle) => {
+        const originalRead = handle.read;
+        handle.read = (async (...args: readonly unknown[]) => {
+          if (active && (stage === "snapshot" || path !== archive)) {
             controller.abort(null);
             throw failure;
-          }) as FileHandle["read"];
+          }
+          return Reflect.apply(originalRead, handle, args);
+        }) as FileHandle["read"];
       },
     });
     try {
@@ -337,7 +347,7 @@ it.each(["snapshot", "member"])(
         cause: failure,
       });
       await reader.close();
-      for (const handle of opened) expectDescriptorClosed(handle.fd);
+      for (const handle of opened) expectDescriptorClosed(handle);
     } finally {
       await reader.close();
     }

@@ -1,4 +1,9 @@
-import type { ToolContract } from "../contracts/toolContractTypes.js";
+import {
+  REA_MCP_META_KEY,
+  type ToolContract,
+  type ToolFamilyMeta,
+} from "../contracts/toolContractTypes.js";
+import { toolFamilyId } from "../contracts/toolFamilies.js";
 import type { StandardSchemaWithJSON } from "@modelcontextprotocol/server";
 import type { z } from "zod";
 import {
@@ -9,6 +14,10 @@ import {
   toolInputSchemaWithMetadata,
   toolOutputSchemaWithMetadata,
 } from "../contracts/toolSchemaMetadata.js";
+import {
+  canReferenceInlineEvidence,
+  markEvidenceInput,
+} from "./evidenceInputRegistration.js";
 
 /** Project the canonical Zod contracts directly into SDK registration. */
 export const toolRegistrationOptions = <Contract extends ToolContract>(
@@ -22,7 +31,11 @@ export const toolRegistrationOptions = <Contract extends ToolContract>(
   >;
   readonly outputSchema: Contract["outputSchema"];
   readonly annotations: Contract["annotations"];
+  readonly _meta?: ToolFamilyMeta;
 } => {
+  // Every catalog contract has a family (toolFamilies.test.ts). A renamed test
+  // fixture has none, and advertises no family rather than a guessed one.
+  const family = toolFamilyId(contract.name);
   const advertised = toolInputSchemaWithMetadata(contract);
   const evidenceInputs = getEvidenceInputContract<Contract["inputSchema"]>(
     contract.inputSchema,
@@ -40,9 +53,14 @@ export const toolRegistrationOptions = <Contract extends ToolContract>(
   return {
     title: contract.title,
     description: contract.description,
-    inputSchema,
+    inputSchema: evidenceInputs.hasEvidenceReferenceAlternative
+      ? markEvidenceInput(inputSchema)
+      : inputSchema,
     outputSchema: toolOutputSchemaWithMetadata(contract),
     annotations: contract.annotations,
+    ...(family === undefined
+      ? {}
+      : { _meta: { [REA_MCP_META_KEY]: { family } } }),
   };
 };
 
@@ -60,5 +78,10 @@ export const applicationToolRegistrationOptions = <
       validate: (value: unknown) => ({ value }),
     },
   };
-  return { ...registration, inputSchema };
+  return {
+    ...registration,
+    inputSchema: canReferenceInlineEvidence(registration.inputSchema)
+      ? markEvidenceInput(inputSchema)
+      : inputSchema,
+  };
 };
