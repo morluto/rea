@@ -2,11 +2,12 @@ import { clientCatalogFixture } from "./verify/clients/catalog.mjs";
 import assert from "node:assert/strict";
 import { verifyClientSetupAndReadSkillBody } from "./verify/clients/setup.mjs";
 import { createHash } from "node:crypto";
-import { mkdir, writeFile } from "node:fs/promises";
+import { access, mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import Ajv2020 from "ajv/dist/2020.js";
 import { currentClientRegistrationCommand } from "../dist/application/ClientRegistrationIdentity.js";
+import { clientProjectConfigurationPaths } from "../dist/application/SupportedClientLocations.js";
 import { registeredAubeShim } from "../dist/process/AubeBinShim.js";
 import { isPathWithinRoot } from "../dist/domain/localPath.js";
 import { createVerifierCommands } from "./lib/verify-commands.mjs";
@@ -52,6 +53,34 @@ assert(
   "REA_VERIFY_OPENCODE_DIALECT must be v1 or v2",
 );
 const catalogFixture = clientCatalogFixture(mode);
+/** Refuse foreign OpenCode V2 project layers above the lab workspace. */
+async function assertNoAncestorOpenCodeProjectConfig(
+  workspaceDirectory,
+  selectedDialect,
+) {
+  if (selectedDialect !== "v2") return;
+  const projectConfigs = clientProjectConfigurationPaths(
+    { name: "opencode", format: "opencode" },
+    workspaceDirectory,
+    process.platform,
+  );
+  assert(
+    projectConfigs.ok,
+    "OpenCode V2 project configuration paths must resolve for the lab workspace",
+  );
+  for (const path of projectConfigs.value) {
+    await access(path).then(
+      () => {
+        assert.fail(
+          `OpenCode V2 would load ancestor project configuration at ${path}; remove it before claiming lab isolation`,
+        );
+      },
+      (cause) => {
+        if (cause?.code !== "ENOENT") throw cause;
+      },
+    );
+  }
+}
 const verifier = createVerifierRun();
 const { path: lab } = await VerifierFixture.keepArtifacts({
   prefix: "rea-opencode-client-",
@@ -374,6 +403,12 @@ await withVerifierCleanup(async () => {
           assert(configured.includes("// Keep caller configuration."));
       },
     });
+    // OpenCode V2 loads every opencode.json(c) and .opencode/opencode.json(c)
+    // from the filesystem root to cwd, including ancestors beyond the Git
+    // root. A foreign file there can merge provider, plugin, or MCP settings
+    // into the private server and launch unrelated code while the receipt
+    // still claims external plugins were disabled.
+    await assertNoAncestorOpenCodeProjectConfig(workspace, dialect);
     const response = await saveVerifierCommandOutput(
       () =>
         commands.exec(
@@ -440,7 +475,7 @@ await withVerifierCleanup(async () => {
       externalPlugins:
         dialect === "v1"
           ? "disabled through native OPENCODE_PURE"
-          : "disabled through the OpenCode V2 plugins configuration and a redirected configuration directory without a plugin directory",
+          : "disabled through the OpenCode V2 plugins configuration, a redirected configuration directory without a plugin directory, and confirmed absence of ancestor project configuration",
       mcpToolSurface:
         dialect === "v2"
           ? mode === "scoped-chat"

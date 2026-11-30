@@ -244,9 +244,13 @@ preserved JSONC comments and idempotence, activates the installed skill,
 validates all forwarded input schemas and verifies complete JavaScript Evidence
 for a Unicode path. JSONC is the default fixture; set
 `REA_VERIFY_OPENCODE_CONFIG_FORMAT=json` for JSON. Use `-- chat` for ordinary
-chat with REA enabled, `-- scoped-chat` to check a reduced registered catalog
-through OpenCode V2's paginated Code Mode search, or `REA_VERIFY_RUNTIME_ROOT`
-for a production-only installed package.
+chat with REA enabled, or `-- scoped-chat` to check a reduced registered catalog
+through OpenCode V2's paginated Code Mode search. On Windows, `call` requires
+`REA_VERIFY_RUNTIME_ROOT` pointing at a matching packaged runtime or build:
+this checkout's native artifact cannot complete the JavaScript Evidence step,
+so Windows source-checkout call coverage remains unverified. On POSIX,
+`REA_VERIFY_RUNTIME_ROOT` still selects an optional production-only installed
+package.
 The default lane targets OpenCode V2: it registers REA in the native
 `mcp.servers` table, reads additional skill sources from the `skills` array,
 grants tool access with a `permissions` ruleset, and starts a private server so
