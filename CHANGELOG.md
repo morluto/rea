@@ -6,8 +6,10 @@
 
 - Large analyses stay usable in agent sessions. REA can return a compact answer and keep the complete Evidence available to page, including partial observations from failed calls.
 - Focused CLI commands and MCP sessions load less at startup. Native readers use bounded file reads, and JavaScript analysis reuses indexing work across passes.
-- Inspect more shipped software and firmware offline, from installer packages and container images to interrupt tables, console ROMs, and operating system audit logs.
-- Choose from more native analysis routes, including official headless Hex-Rays IDA MCP, x86-64 PE in Kuna, and raw 8051 images in Ghidra.
+- Inspect more shipped software and acquired data offline, including macOS installers, Debian packages, VS Code extensions, OCI image layouts, console ROMs, and system audit logs.
+- Inspect firmware offline. Read Apple Image4 and Qualcomm MBN images, extract UBI volumes and Android DTBO blobs, and decode ARM M-profile and RISC-V interrupt vectors, ESP-IDF NVS partitions, and EDK2 UEFI variable stores.
+- Analyze more embedded CPU targets in Ghidra. Open raw 8051 images, set a load address for ARM M-profile firmware, and analyze RISC-V `ilp32f` ELF or supported MIPS32 `o32` images with missing section tables.
+- Use the official Hex-Rays IDA MCP headlessly or select Kuna to analyze x86-64 PE binaries.
 - Compare two release directories directly and see which members changed. Each complete tree gets a reproducible content digest.
 - Define Ghidra function signatures and data types in the analysis project. Long batches can decompile ahead, and an acknowledged read cancellation can leave the session open.
 - Automate recovery with structured target errors, retry hints, and the exact control to adjust when an analysis hits a configurable budget.
