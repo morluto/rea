@@ -51,6 +51,7 @@ import {
 } from "./KunaRelease.js";
 import { KunaRunSlots } from "./KunaRunSlots.js";
 import { KunaSessionClient } from "./KunaSessionClient.js";
+import { kunaExternalSpecParameter } from "./KunaSpecIdentity.js";
 import { kunaUnavailable } from "./KunaUnavailable.js";
 
 const KUNA_ARCHITECTURE_LABELS = {
@@ -66,6 +67,7 @@ const KUNA_ARCHITECTURE_LABELS = {
   m68k: null,
   hexagon: null,
   xtensa: null,
+  "8051": null,
 } as const satisfies Record<BinaryArchitecture, string | null>;
 
 const kunaArchitectureLabels = new Intl.ListFormat("en-GB").format(
@@ -165,14 +167,29 @@ export class KunaProvider implements AnalysisProviderCandidate {
         reason: "Kuna decompiles executable images, not databases or archives.",
         diagnostics,
       };
-    if (target.format !== "elf" && target.format !== "mach-o")
+    // PE/COFF is admitted for x86-64: kuna loads it (sections, relocations,
+    // imports) and its `.pdata` is a better boundary source than discovery.
+    // The Xbox/GDK x64 class has no other decompiler that runs at all.
+    // Other PE architectures are not part of that verification.
+    if (target.format === "pe" && target.architecture !== "x86_64")
+      return {
+        status: "unsupported",
+        code: "architecture_unsupported",
+        reason: `REA verified the Kuna provider on x86-64 PE; ${target.architecture} PE is not admitted yet.`,
+        diagnostics: { ...diagnostics, architecture: target.architecture },
+      };
+    if (
+      target.format !== "elf" &&
+      target.format !== "mach-o" &&
+      target.format !== "pe"
+    )
       return {
         status: "unsupported",
         code: "target_format_unsupported",
         reason:
           target.format === "mach-o-universal"
             ? "REA's Kuna provider has no verified universal Mach-O slice selection yet; open a thin slice or use another provider."
-            : `REA verified the Kuna provider on ELF and thin Mach-O images; ${target.format} is not admitted yet.`,
+            : `REA verified the Kuna provider on ELF, thin Mach-O and PE images; ${target.format} is not admitted yet.`,
         diagnostics,
       };
     if (KUNA_ARCHITECTURE_LABELS[target.architecture] === null)
@@ -242,6 +259,9 @@ export class KunaProvider implements AnalysisProviderCandidate {
       return err(error);
     }
     const { value } = installation;
+    const externalSpecs = kunaExternalSpecParameter(
+      value.externalSpecIdentities,
+    );
     return ok({
       releaseVerification: {
         status: value.verified
@@ -286,6 +306,9 @@ export class KunaProvider implements AnalysisProviderCandidate {
           },
           value_flow: "explicitly-unavailable-v1",
           cache_policy: "live",
+          ...(externalSpecs === undefined
+            ? {}
+            : { external_specs: externalSpecs }),
         },
       ),
     });

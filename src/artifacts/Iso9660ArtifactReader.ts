@@ -11,16 +11,10 @@ import type {
   Iso9660EntryMetadata,
   Iso9660Metadata,
 } from "../domain/formatMetadata/androidAndSystemMetadata.js";
-import type {
-  ParseFailure,
-  ParseFailureError,
-  ParseFailureKind,
-} from "../domain/parseFailure.js";
 import type { Result } from "../domain/result.js";
 import {
   admitIso9660Extent,
   extentOf,
-  parsedIso9660,
   ISO9660_DESCRIPTOR_OFFSET,
   ISO9660_LIMITS,
   ISO9660_SECTOR_BYTES,
@@ -37,13 +31,21 @@ import {
   iso9660MemberIsAssociated,
   iso9660MemberIsHidden,
   iso9660PathSegment,
+  type Iso9660DataLengthDisagreement,
   type Iso9660Member,
 } from "../domain/iso9660/iso9660Members.js";
 import {
   parseIso9660VolumeDescriptors,
   type Iso9660VolumeDescriptorSet,
 } from "../domain/iso9660/iso9660VolumeDescriptors.js";
-import { malformedInput, unsupportedInput } from "../domain/parseFailure.js";
+import {
+  captureParseFailure,
+  malformedInput,
+  unsupportedInput,
+  type ParseFailure,
+  type ParseFailureError,
+  type ParseFailureKind,
+} from "../domain/parseFailure.js";
 import type { StableRegularFileDescriptor } from "../filesystem/RegularFile.js";
 import {
   ArtifactEntryContentUnavailable,
@@ -131,6 +133,7 @@ export class Iso9660ArtifactReader extends PositionalArtifactReader<Iso9660Metad
     const fileSize = initial.size;
     const available = Math.max(0, fileSize - ISO9660_DESCRIPTOR_OFFSET);
     const descriptorBytes = await readArtifactFileBytes(
+      "iso9660",
       handle,
       ISO9660_DESCRIPTOR_OFFSET,
       Math.min(
@@ -154,7 +157,7 @@ export class Iso9660ArtifactReader extends PositionalArtifactReader<Iso9660Metad
       formatMetadata: toMetadata(volume, tree),
       coverage: {
         status: volume.treeCoverage,
-        limitations: [...volume.limitations],
+        limitations: [...volume.limitations, ...tree.limitations],
       },
     };
   }
@@ -199,6 +202,7 @@ export class Iso9660ArtifactReader extends PositionalArtifactReader<Iso9660Metad
       const extent = tree.directoryExtent(directory);
       this.assertOpen(signal);
       const bytes = await readArtifactFileBytes(
+        "iso9660",
         handle,
         extent.dataOffset,
         extent.dataLength,
@@ -215,15 +219,26 @@ export class Iso9660ArtifactReader extends PositionalArtifactReader<Iso9660Metad
             size: volume.volumeSetSize,
             sequence: volume.volumeSequenceNumber,
           },
-          { self: directory.record, parent: directory.parent },
+          {
+            self: directory.record,
+            parent: directory.parent,
+            parentMayBeSelf: joliet,
+          },
         ),
         joliet,
         (section) => tree.admitExtent(section),
+        (disagreement, role) =>
+          tree.limitations.push(
+            dataLengthLimitation(
+              disagreement,
+              `${role} record in directory ${JSON.stringify(directory.path || "/")}`,
+            ),
+          ),
       );
       const used = new Set<string>();
       const children: PendingDirectory[] = [];
       while (true) {
-        const next = unwrap(parsedIso9660(() => members.next()));
+        const next = unwrap(captureParseFailure(() => members.next()));
         if (next.done) break;
         if (++steps % 256 === 0) await setImmediate();
         this.assertOpen(signal);
@@ -242,6 +257,7 @@ export class Iso9660ArtifactReader extends PositionalArtifactReader<Iso9660Metad
 /** Entries and the bounds one traversal has spent. */
 class IsoTree {
   readonly entries: IsoEntry[] = [];
+  readonly limitations: string[] = [];
   directoryCount = 0;
   fileCount = 0;
   readonly #visited: Set<number>;
@@ -419,6 +435,12 @@ const parseFailure = <Kind extends ParseFailureKind>(
   return mapped instanceof Error ? mapped : failure;
 };
 
+const dataLengthLimitation = (
+  { recordOffset, littleEndian, bigEndian }: Iso9660DataLengthDisagreement,
+  subject = "entry",
+): string =>
+  `ISO 9660 directory record at byte ${String(recordOffset)} stores data_length ${String(littleEndian)} in its little-endian half and ${String(bigEndian)} in its big-endian copy; the ${subject} uses the little-endian value, and which half is correct is unknown.`;
+
 const entryFor = (
   member: Iso9660Member,
   {
@@ -457,6 +479,9 @@ const entryFor = (
             "ISO 9660 empty file records the unallocated extent sentinel; source_location repeats the declared block and names no stored bytes.",
           ]
         : []),
+      ...member.dataLengthDisagreements.map((disagreement) =>
+        dataLengthLimitation(disagreement),
+      ),
       ...(member.identifierCharset === "undeclared"
         ? [
             "ISO 9660 primary identifier has bytes above 0x7F, which ECMA-119 does not assign; they are shown as Latin-1 and the intended characters are unknown.",

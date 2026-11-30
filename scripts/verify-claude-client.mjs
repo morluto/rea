@@ -1,7 +1,8 @@
+import { clientCatalogFixture } from "./verify/clients/catalog.mjs";
 import assert from "node:assert/strict";
-import { verifyClientSetup } from "./verify/clients/setup.mjs";
+import { verifyClientSetupAndReadSkillBody } from "./verify/clients/setup.mjs";
 import { createHash } from "node:crypto";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import Ajv2020 from "ajv/dist/2020.js";
@@ -13,7 +14,8 @@ import {
 } from "../dist/contracts/toolContracts.js";
 import { createVerifierCommands } from "./lib/verify-commands.mjs";
 import { withVerifierCleanup } from "./lib/verifier-cleanup.mjs";
-import { publishClientReceipt } from "./verify/clients/receipt.mjs";
+import { readClientVersion } from "./verify/clients/version.mjs";
+import { receiptContext, publishReceipt } from "./verify/clients/receipt.mjs";
 import { saveVerifierCommandOutput } from "./lib/verifier-command-output.mjs";
 import {
   CLIENT_JAVASCRIPT_FIXTURE_SOURCE,
@@ -24,6 +26,7 @@ import {
   sortVerifierNames,
 } from "./lib/mcp-verifier-results.mjs";
 import {
+  containsText,
   findClientResult,
   isClientJavaScriptEvidence,
 } from "./verify/clients/result-discovery.mjs";
@@ -37,9 +40,10 @@ const runtimeRoot = process.env.REA_VERIFY_RUNTIME_ROOT ?? repo;
 const command = process.env.REA_VERIFY_CLAUDE_COMMAND ?? "claude";
 const mode = process.argv[2] ?? "call";
 assert(
-  ["chat", "call"].includes(mode),
-  "Usage: verify-claude-client.mjs [chat|call]",
+  ["chat", "scoped-chat", "call"].includes(mode),
+  "Usage: verify-claude-client.mjs [chat|scoped-chat|call]",
 );
+const catalogFixture = clientCatalogFixture(mode);
 const verifier = createVerifierRun();
 const { path: lab } = await VerifierFixture.keepArtifacts({
   prefix: "rea-claude-client-",
@@ -77,14 +81,9 @@ await withVerifierCleanup(async () => {
       CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
       REA_PROCESS_RUN_ID: verifier.run_id,
     };
+    delete environment.REA_MCP_TOOL_FAMILIES;
     try {
-      clientVersion = (
-        await commands.exec(command, ["--version"], {
-          env: environment,
-          timeout: 30_000,
-          stdin: "pipe",
-        })
-      ).stdout.trim();
+      clientVersion = await readClientVersion(commands, command, environment);
     } catch (cause) {
       // npm installs put only a claude.cmd shim on PATH, which Node does not spawn without a shell.
       const windowsHint =
@@ -103,14 +102,6 @@ await withVerifierCleanup(async () => {
       strict: false,
       validateFormats: false,
     });
-    const containsText = (value, text) => {
-      if (typeof value === "string") return value.includes(text);
-      if (value && typeof value === "object")
-        return Object.values(value).some((nested) =>
-          containsText(nested, text),
-        );
-      return false;
-    };
     const decodeClaudeResult = (text) =>
       JSON.parse(
         // Native Claude appends this resource hint. Original bodies remain in request artifacts.
@@ -134,6 +125,38 @@ await withVerifierCleanup(async () => {
         const analysis = tools.find((t) =>
           t.name.endsWith("analyze_javascript_application"),
         );
+        if (
+          mode === "scoped-chat" &&
+          tools.some((tool) => tool.name === "ToolSearch")
+        ) {
+          // Claude advertises deferred names in its own reminder before loading schemas.
+          const prefix = "mcp__rea__";
+          const names = new Set(
+            tools
+              .map(({ name }) => name)
+              .filter((name) => name.startsWith(prefix)),
+          );
+          const visibleCount = names.size;
+          for (const message of body.messages) {
+            if (message.role !== "user" || !Array.isArray(message.content))
+              continue;
+            for (const part of message.content) {
+              if (
+                part.type !== "text" ||
+                !part.text.startsWith("<system-reminder>")
+              )
+                continue;
+              for (const line of part.text.split("\n"))
+                if (line.startsWith(prefix)) names.add(line);
+            }
+          }
+          if (names.size > visibleCount) {
+            catalogFixture.assertNames(names, prefix);
+            catalogSize = names.size;
+            finalSeen = true;
+            return [{ type: "text", text: "REA_CLIENT_COMPATIBILITY_OK" }];
+          }
+        }
         if (!analysis) {
           // Native automatic discovery can begin the conversation while MCP is still connecting.
           const wait = tools.find((t) => t.name === "WaitForMcpServers");
@@ -148,16 +171,8 @@ await withVerifierCleanup(async () => {
           0,
           -"analyze_javascript_application".length,
         );
-        const expected = sortVerifierNames(
-          TOOL_CONTRACTS.map((t) => prefix + t.name),
-        );
-        const reaTools = tools.filter((t) => t.name.startsWith(prefix));
+        const reaTools = catalogFixture.check(tools, prefix);
         catalogSize = reaTools.length;
-        assert.deepEqual(
-          sortVerifierNames(reaTools.map((t) => t.name)),
-          expected,
-          "Claude must forward the complete REA catalog after connection",
-        );
         if (schemasChecked === 0) {
           for (const tool of reaTools) {
             assert(
@@ -246,7 +261,7 @@ await withVerifierCleanup(async () => {
           await writeFile(join(lab, "claude-evidence.json"), bytes);
           evidenceSeen = true;
         }
-        if (mode === "chat" || (sessionStatusSeen && evidenceSeen)) {
+        if (mode !== "call" || (sessionStatusSeen && evidenceSeen)) {
           finalSeen = true;
           return [{ type: "text", text: "REA_CLIENT_COMPATIBILITY_OK" }];
         }
@@ -269,7 +284,8 @@ await withVerifierCleanup(async () => {
       2,
     );
     await writeFile(configPath, original);
-    await verifyClientSetup({
+    expectedSkillBody = await verifyClientSetupAndReadSkillBody({
+      setupArguments: catalogFixture.setupArguments,
       client: "claude_code",
       commands,
       runtimeRoot,
@@ -283,22 +299,6 @@ await withVerifierCleanup(async () => {
         assert.equal(JSON.parse(configured).theme, "light");
       },
     });
-    const installedSkill = await readFile(
-      join(skillDirectory, "SKILL.md"),
-      "utf8",
-    );
-    assert(installedSkill.includes("name: reverse-engineer-anything"));
-    const lines = installedSkill.split("\n");
-    const headerEnd = lines.indexOf("---", 1);
-    assert(
-      lines[0] === "---" && headerEnd > 0,
-      "Installed skill must have its authored frontmatter",
-    );
-    expectedSkillBody = lines
-      .slice(headerEnd + 1)
-      .join("\n")
-      .trim();
-    assert(expectedSkillBody.length > 0);
     const response = await saveVerifierCommandOutput(
       () =>
         commands.exec(
@@ -327,7 +327,7 @@ await withVerifierCleanup(async () => {
                 ],
               },
             }),
-            mode === "chat"
+            mode !== "call"
               ? "Say hello briefly."
               : `Use the REA skill and tools to analyze the JavaScript directory ${target}. Report the result.`,
           ],
@@ -367,18 +367,12 @@ await withVerifierCleanup(async () => {
   passed = true;
 }, [
   async () => {
-    const receipt = {
+    await publishReceipt({
       client: "Claude Code",
       clientVersion,
       mode,
       passed,
-      artifacts: lab,
-      runtimeRoot,
-      host: {
-        platform: process.platform,
-        architecture: process.arch,
-        node: process.versions.node,
-      },
+      ...receiptContext(lab, runtimeRoot),
       modelFixture:
         "loopback Anthropic Messages/SSE; synthetic usage and native resource hints; no live API claim",
       discovery:
@@ -397,7 +391,6 @@ await withVerifierCleanup(async () => {
       probes: fixture?.probes,
       fixtureFailure: fixture?.failure,
       verifier: await completeVerifierRun(verifier),
-    };
-    await publishClientReceipt(lab, receipt);
+    });
   },
 ]);

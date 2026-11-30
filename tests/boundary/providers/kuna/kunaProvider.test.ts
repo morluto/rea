@@ -93,8 +93,15 @@ it("discovers configuration without probing and admits only verified targets", a
     configured.inspectTargetSupport(executable("mach-o", "arm64")).status,
   ).toBe("supported");
   expect(
-    configured.inspectTargetSupport(executable("pe", "x86_64")),
-  ).toMatchObject({ status: "unsupported", code: "target_format_unsupported" });
+    configured.inspectTargetSupport(executable("pe", "x86_64")).status,
+  ).toBe("supported");
+  expect(
+    configured.inspectTargetSupport(executable("pe", "arm64")),
+  ).toMatchObject({
+    status: "unsupported",
+    code: "architecture_unsupported",
+    diagnostics: { target_format: "pe", architecture: "arm64" },
+  });
   expect(
     configured.inspectTargetSupport(executable("mach-o-universal", "arm64")),
   ).toMatchObject({ code: "target_format_unsupported" });

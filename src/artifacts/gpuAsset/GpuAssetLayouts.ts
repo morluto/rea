@@ -1,3 +1,11 @@
+import {
+  fitRegions,
+  malformed,
+  type AssetExtent,
+  type AssetLayout,
+  type AssetRead,
+  type AssetRegion,
+} from "../AssetLayout.js";
 import type {
   DdsMetadata,
   GlbMetadata,
@@ -9,35 +17,9 @@ import { BinaryReader } from "../../domain/binaryContainer.js";
 import { boundedList } from "../../domain/boundedList.js";
 import { parseLastWinsJson } from "../../domain/jsonDuplicateMember.js";
 import { decodeStrictUtf8 } from "../../domain/strictUtf8.js";
-import {
-  malformedInput,
-  type ParseFailureError,
-} from "../../domain/parseFailure.js";
 
-/** One declared byte region a GPU asset header names. */
-export interface GpuAssetRegion {
-  readonly path: string;
-  readonly role: GpuAssetRegionMetadata["role"];
-  readonly index: number;
-  readonly offset: number;
-  readonly length: number;
-}
-
-export interface GpuAssetLayout<Metadata> {
-  readonly metadata: Metadata;
-  readonly regions: readonly GpuAssetRegion[];
-  readonly limitations: readonly string[];
-  /**
-   * Whether every region the declarations name was examined. Separate from
-   * the extent check: a GLB can be consistent yet have images not listed.
-   */
-  readonly regionsExamined: "complete" | "unknown";
-}
-
-/** Bounded positional reads of the carrier. Short reads return fewer bytes. */
-export type GpuAssetRead = (offset: number, length: number) => Promise<Buffer>;
-
-type Extent = "consistent" | "truncated" | "trailing-bytes";
+export type GpuAssetRegion = AssetRegion<GpuAssetRegionMetadata["role"]>;
+export type GpuAssetLayout<Metadata> = AssetLayout<Metadata, GpuAssetRegion>;
 
 /** Largest GLB JSON chunk parsed for counts; the chunk stays a region either way. */
 export const GLB_JSON_PARSE_BYTES = 16 * 1024 * 1024;
@@ -50,52 +32,6 @@ const MAX_GLB_IMAGES = 4096;
  * extension chunks; the allowance stops zero-length chunk floods.
  */
 const MAX_GLB_CHUNKS = 1024;
-
-/**
- * Keep regions that fit the file and name each one that does not. A region
- * past the end is dropped, never clipped, so a listed region always holds
- * exactly its declared bytes.
- */
-const fitRegions = (
-  format: string,
-  regions: readonly GpuAssetRegion[],
-  fileSize: number,
-  declaredEnd: number,
-): {
-  readonly regions: GpuAssetRegion[];
-  readonly limitations: string[];
-  readonly extent: Extent;
-} => {
-  const kept: GpuAssetRegion[] = [];
-  const limitations: string[] = [];
-  for (const region of regions)
-    if (region.offset + region.length <= fileSize) kept.push(region);
-    else
-      limitations.push(
-        `${format} ${region.role} ${String(region.index)} declares bytes ${String(region.offset)}..${String(region.offset + region.length)} but the file ends at ${String(fileSize)}; the file is truncated and the region was not listed.`,
-      );
-  if (limitations.length === 0 && declaredEnd > fileSize)
-    limitations.push(
-      `${format} declares ${String(declaredEnd)} bytes but the file holds ${String(fileSize)}; the file is truncated.`,
-    );
-  const extent: Extent =
-    limitations.length > 0
-      ? "truncated"
-      : declaredEnd < fileSize
-        ? "trailing-bytes"
-        : "consistent";
-  if (extent === "trailing-bytes")
-    limitations.push(
-      `${String(fileSize - declaredEnd)} byte(s) follow the last declared ${format} region at offset ${String(declaredEnd)}; they were not interpreted.`,
-    );
-  return { regions: kept, limitations, extent };
-};
-
-const malformed = (
-  format: string,
-  detail: string,
-  offset: number,
-): ParseFailureError<"malformed"> => malformedInput(format, detail, { offset });
 
 // DXGI_FORMAT values (dxgiformat.h) with a derived storage size.
 const DXGI_BLOCK_BYTES = new Map<number, number>([
@@ -320,20 +256,46 @@ const GLB_MIME_EXTENSIONS = new Map([
 
 const arrayOf = (value: unknown): readonly unknown[] =>
   Array.isArray(value) ? value : [];
-const recordOf = (value: unknown): Readonly<Record<string, unknown>> =>
+const asRecord = (
+  value: unknown,
+): Readonly<Record<string, unknown>> | undefined =>
   value !== null && typeof value === "object" && !Array.isArray(value)
     ? (value as Record<string, unknown>)
-    : {};
+    : undefined;
 const indexOf = (value: unknown): number | undefined =>
   Number.isSafeInteger(value) && (value as number) >= 0
     ? (value as number)
     : undefined;
 
+const readGlbJsonChunk = async (
+  read: AssetRead,
+  offset: number,
+  length: number,
+): Promise<{
+  readonly status: GlbMetadata["json_status"];
+  readonly json: Readonly<Record<string, unknown>>;
+}> => {
+  if (length > GLB_JSON_PARSE_BYTES) return { status: "limit", json: {} };
+  const bytes = await read(offset, length);
+  try {
+    // glTF JSON is UTF-8; counts follow the last of duplicate members,
+    // as JavaScript glTF loaders do. Only a JSON object is a glTF root.
+    const parsed = asRecord(
+      parseLastWinsJson(decodeStrictUtf8(bytes, "strip-signature")),
+    );
+    return parsed === undefined
+      ? { status: "invalid", json: {} }
+      : { status: "parsed", json: parsed };
+  } catch {
+    return { status: "invalid", json: {} };
+  }
+};
+
 /** GLB chunks, glTF collection counts and images stored in the BIN chunk. */
 export const glbLayout = async (
   header: Buffer,
   fileSize: number,
-  read: GpuAssetRead,
+  read: AssetRead,
 ): Promise<GpuAssetLayout<GlbMetadata>> => {
   if (header.length < 12)
     throw malformed("glb", "GLB header is shorter than 12 bytes", 0);
@@ -347,7 +309,7 @@ export const glbLayout = async (
   const regions: GpuAssetRegion[] = [];
   const end = Math.min(declaredLength, fileSize);
   let jsonStatus: GlbMetadata["json_status"] = "invalid";
-  let json: Record<string, unknown> = {};
+  let json: Readonly<Record<string, unknown>> = {};
   let binOffset: number | undefined;
   let binLength = 0;
   let regionsExamined: GpuAssetLayout<GlbMetadata>["regionsExamined"] =
@@ -395,20 +357,9 @@ export const glbLayout = async (
       length,
     });
     if (index === 0 && at + 8 + length <= fileSize) {
-      if (length > GLB_JSON_PARSE_BYTES) jsonStatus = "limit";
-      else
-        try {
-          // glTF JSON is UTF-8; counts follow the last of duplicate members,
-          // as JavaScript glTF loaders do.
-          json = recordOf(
-            parseLastWinsJson(
-              decodeStrictUtf8(await read(at + 8, length), "strip-signature"),
-            ),
-          );
-          jsonStatus = "parsed";
-        } catch {
-          jsonStatus = "invalid";
-        }
+      const parsed = await readGlbJsonChunk(read, at + 8, length);
+      jsonStatus = parsed.status;
+      json = parsed.json;
     }
     if (type === GLB_BIN && binOffset === undefined) {
       binOffset = at + 8;
@@ -433,6 +384,12 @@ export const glbLayout = async (
   for (const [key, value] of Object.entries(json))
     if (Array.isArray(value)) counts[key] = value.length;
   const bufferViews = arrayOf(json["bufferViews"]);
+  if (Object.hasOwn(json, "images") && !Array.isArray(json["images"])) {
+    regionsExamined = "unknown";
+    limitations.push(
+      "The GLB images member is not a JSON array; embedded images were not listed.",
+    );
+  }
   const images = boundedList(arrayOf(json["images"]), MAX_GLB_IMAGES);
   if (images.omitted > 0) regionsExamined = "unknown";
   let unresolvedImages = 0;
@@ -443,25 +400,36 @@ export const glbLayout = async (
       `The GLB declares ${String(images.omitted)} image(s) past the ${String(MAX_GLB_IMAGES)}-image listing allowance; their bytes stay inside the BIN chunk region.`,
     );
   images.items.forEach((image, index) => {
+    const imageRecord = asRecord(image);
+    if (imageRecord === undefined) {
+      unresolvedImages++;
+      return;
+    }
     // An image named by URI is outside the GLB, not one of its regions.
-    if (recordOf(image)["bufferView"] === undefined) {
+    if (imageRecord["bufferView"] === undefined) {
       // Only a URI string establishes an external source.
-      if (typeof recordOf(image)["uri"] === "string") externalImages++;
+      if (typeof imageRecord["uri"] === "string") externalImages++;
       else unresolvedImages++;
       return;
     }
-    const view = recordOf(
-      bufferViews[indexOf(recordOf(image)["bufferView"]) ?? -1],
-    );
+    const viewIndex = indexOf(imageRecord["bufferView"]);
+    const view =
+      viewIndex === undefined ? undefined : asRecord(bufferViews[viewIndex]);
+    if (view === undefined) {
+      unresolvedImages++;
+      return;
+    }
     const bufferIndex = indexOf(view["buffer"]);
-    const buffer = bufferIndex === undefined ? undefined : buffers[bufferIndex];
+    const buffer =
+      bufferIndex === undefined ? undefined : asRecord(buffers[bufferIndex]);
     // glTF 2.0 GLB: only buffers[0] without a uri is the BIN chunk. A buffer
     // with a uri is external, so its images are not GLB regions either.
-    if (buffer !== undefined && typeof recordOf(buffer)["uri"] === "string") {
+    if (buffer !== undefined && typeof buffer["uri"] === "string") {
       externalImages++;
       return;
     }
-    const start = indexOf(view["byteOffset"] ?? 0);
+    const start =
+      view["byteOffset"] === undefined ? 0 : indexOf(view["byteOffset"]);
     const length = indexOf(view["byteLength"]);
     if (
       binOffset === undefined ||
@@ -469,12 +437,13 @@ export const glbLayout = async (
       buffer === undefined ||
       start === undefined ||
       length === undefined ||
-      start + length > binLength
+      start > binLength ||
+      length > binLength - start
     ) {
       unresolvedImages++;
       return;
     }
-    const mime = recordOf(image)["mimeType"];
+    const mime = imageRecord["mimeType"];
     const extension =
       typeof mime === "string"
         ? (GLB_MIME_EXTENSIONS.get(mime) ?? "bin")
@@ -493,7 +462,7 @@ export const glbLayout = async (
       `${String(unresolvedImages)} GLB image(s) name no URI and no bufferView that resolves inside the BIN chunk; they were not listed.`,
     );
   }
-  const asset = recordOf(json["asset"]);
+  const asset = asRecord(json["asset"]);
   const fit = fitRegions("GLB", regions, fileSize, declaredLength);
   return {
     metadata: {
@@ -502,9 +471,9 @@ export const glbLayout = async (
       declared_length: declaredLength,
       chunks,
       asset_version:
-        typeof asset["version"] === "string" ? asset["version"] : null,
+        typeof asset?.["version"] === "string" ? asset["version"] : null,
       asset_generator:
-        typeof asset["generator"] === "string" ? asset["generator"] : null,
+        typeof asset?.["generator"] === "string" ? asset["generator"] : null,
       counts,
       extensions_used: arrayOf(json["extensionsUsed"]).filter(
         (value): value is string => typeof value === "string",
@@ -533,7 +502,7 @@ export const glbLayout = async (
 export const ktxLayout = async (
   header: Buffer,
   fileSize: number,
-  read: GpuAssetRead,
+  read: AssetRead,
 ): Promise<GpuAssetLayout<KtxMetadata>> => {
   if (header.length < 64)
     throw malformed("ktx", "KTX header is shorter than 64 bytes", 0);
@@ -591,7 +560,7 @@ export const ktxLayout = async (
     fit.limitations.push(
       `KTX declares ${String(Math.max(1, levels))} mip level(s) but the file ends at ${String(fileSize)} after ${String(levelsRead)}; the file is truncated.`,
     );
-  const extent: Extent =
+  const extent: AssetExtent =
     levelsRead < Math.max(1, levels) ? "truncated" : fit.extent;
   return {
     metadata: {
@@ -624,7 +593,7 @@ const KTX2_SUPERCOMPRESSION = ["none", "BasisLZ", "Zstandard", "ZLIB"];
 export const ktx2Layout = async (
   header: Buffer,
   fileSize: number,
-  read: GpuAssetRead,
+  read: AssetRead,
 ): Promise<GpuAssetLayout<Ktx2Metadata>> => {
   if (header.length < 80)
     throw malformed(

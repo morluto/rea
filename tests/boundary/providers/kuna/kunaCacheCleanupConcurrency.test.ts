@@ -69,6 +69,7 @@ test.each([false, true])(
           kunaExecutable: installed.value.executable,
           kunaVersion: installed.value.version,
           jobs: installed.value.configuration.jobs,
+          externalSpecs: installed.value.externalSpecIdentities,
         });
         keys.push(key);
         const pending = cache.build(
