@@ -1,4 +1,4 @@
-import { writeFile } from "node:fs/promises";
+import { open, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { afterEach, describe, expect, it } from "vitest";
@@ -52,6 +52,44 @@ describe("Ghidra local transport", () => {
     });
   });
 
+  it.skipIf(process.platform !== "win32")(
+    "waits for a complete Windows record while its writer remains open",
+    async () => {
+      const root = await createTestTempDirectory("rea-ghidra-publication-");
+      const runtime = await createGhidraTestRuntime(root);
+      runtimes.push(runtime);
+      const path = join(runtime.path, "bridge-endpoint.json");
+      const endpoint = {
+        transport: "authenticated-loopback-tcp" as const,
+        path,
+      };
+      const writer = await open(path, "wx");
+      try {
+        await expect(observeGhidraEndpoint(endpoint)).resolves.toEqual({
+          ok: true,
+          value: null,
+        });
+        await writer.write('{"host":"127.0.0.1","port":');
+        await expect(observeGhidraEndpoint(endpoint)).resolves.toEqual({
+          ok: true,
+          value: null,
+        });
+        await writer.write("49152}");
+        await expect(observeGhidraEndpoint(endpoint)).resolves.toEqual({
+          ok: true,
+          value: null,
+        });
+        await writer.write("\n");
+        await expect(observeGhidraEndpoint(endpoint)).resolves.toEqual({
+          ok: true,
+          value: { host: "127.0.0.1", port: 49152 },
+        });
+      } finally {
+        await writer.close();
+      }
+    },
+  );
+
   it.each([
     { host: "0.0.0.0", port: 49152 },
     { host: "127.0.0.1", port: 0 },
@@ -64,7 +102,7 @@ describe("Ghidra local transport", () => {
       runtimes.push(runtime);
       const path = await publishGhidraTestEndpoint(
         runtime,
-        JSON.stringify(value),
+        `${JSON.stringify(value)}\n`,
       );
 
       await expect(

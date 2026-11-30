@@ -114,6 +114,9 @@ export const observeGhidraEndpoint = async (
           MAX_TCP_ENDPOINT_BYTES,
         );
         assertArtifactReadActive(options.signal);
+        // Windows publishes in place. Its final newline commits the record;
+        // native reads can observe a prefix while the writer still owns it.
+        if (!encoded.endsWith("\n")) return null;
         return parseTcpEndpoint(endpoint, encoded);
       }
       return withArtifactRegularFile(

@@ -133,7 +133,7 @@ else {
         port: address.port,
       })}\n`;
       if (process.platform === "win32") {
-        // Match the bridge's CREATE_NEW publication under the Windows guard.
+        // Match the bridge: publish in place, with a final newline for readiness.
         await writeFile(endpointPath, contents, { flag: "wx" });
       } else {
         const pending = `${endpointPath}.pending`;
