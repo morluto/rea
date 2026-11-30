@@ -787,3 +787,75 @@ it("recognizes custom HOMEBREW_CELLAR roots and configured remediation paths", (
     ),
   ).toContain("uses a session path");
 });
+
+it.each([
+  ["VOLTA_HOME", ["tools", "image", "node", "22.1.0", "bin", "node"]],
+  ["BUN_INSTALL_CACHE_DIR", ["package", "rea.mjs"]],
+] as const)(
+  "recognizes canonical paths beneath a linked %s",
+  async (setting, parts) => {
+    const root = await createTestTempDirectory("rea-linked-launcher-root-");
+    const physicalRoot = join(root, "physical-store");
+    const linkedRoot = join(root, "configured-store");
+    const stored = join(physicalRoot, ...parts);
+    await mkdir(dirname(stored), { recursive: true });
+    await writeFile(stored, "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+    await symlink(
+      physicalRoot,
+      linkedRoot,
+      process.platform === "win32" ? "junction" : "dir",
+    );
+    const selected = await realpath(stored);
+    const environment = { [setting]: linkedRoot, PATH: "" };
+    expect(
+      registrationRuntimePath(selected, "node", environment, process.platform),
+    ).toBeUndefined();
+    expect(
+      transientClientLauncherPaths(
+        [join(root, "stable-node"), selected, "mcp"],
+        environment,
+        process.platform,
+      ),
+    ).toEqual([selected]);
+
+    await rm(linkedRoot);
+    expect(
+      registrationRuntimePath(
+        join(linkedRoot, ...parts),
+        "node",
+        environment,
+        process.platform,
+      ),
+    ).toBeUndefined();
+    const outside = join(root, "stable-node");
+    await writeFile(outside, "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+    expect(
+      registrationRuntimePath(outside, "node", environment, process.platform),
+    ).toBe(outside);
+  },
+);
+
+it.skipIf(process.platform === "win32")(
+  "preserves a stable same-file alias outside a linked manager root",
+  async () => {
+    const root = await createTestTempDirectory("rea-linked-manager-alias-");
+    const physicalRoot = join(root, "physical-store");
+    const linkedRoot = join(root, "configured-store");
+    const stored = join(physicalRoot, "tools/image/node/22.1.0/bin/node");
+    await mkdir(dirname(stored), { recursive: true });
+    await writeFile(stored, "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+    await symlink(physicalRoot, linkedRoot, "dir");
+    const bin = join(root, "stable-bin");
+    await mkdir(bin);
+    const alias = join(bin, "node");
+    await symlink(stored, alias);
+    expect(
+      registrationRuntimePath(
+        await realpath(stored),
+        "node",
+        { VOLTA_HOME: linkedRoot, PATH: bin },
+        process.platform,
+      ),
+    ).toBe(alias);
+  },
+);

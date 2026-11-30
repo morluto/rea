@@ -622,14 +622,28 @@ const subpathUnderConfiguredRoot = (
   const api = platform === "win32" ? win32 : posix;
   if (!api.isAbsolute(target) || !api.isAbsolute(root)) return undefined;
   const targetSegments = normalizedPathSegments(target, platform);
-  const rootSegments = normalizedPathSegments(root, platform);
-  if (rootSegments.length === 0 || targetSegments.length <= rootSegments.length)
+  const subpath = (spelling: string): readonly string[] | undefined => {
+    const rootSegments = normalizedPathSegments(spelling, platform);
+    if (
+      rootSegments.length === 0 ||
+      targetSegments.length <= rootSegments.length
+    )
+      return undefined;
+    return rootSegments.every((segment, index) =>
+      same(targetSegments[index] ?? "", segment),
+    )
+      ? targetSegments.slice(rootSegments.length)
+      : undefined;
+  };
+  const lexical = subpath(root);
+  if (lexical !== undefined) return lexical;
+  try {
+    // Match canonical process paths without resolving stable candidate aliases.
+    return subpath(realpathSync.native(root));
+  } catch {
+    // A missing configured root still supports the lexical comparison above.
     return undefined;
-  return rootSegments.every((segment, index) =>
-    same(targetSegments[index] ?? "", segment),
-  )
-    ? targetSegments.slice(rootSegments.length)
-    : undefined;
+  }
 };
 
 const windowsSessionLauncherPath = (
