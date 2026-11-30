@@ -1,8 +1,9 @@
+import { TextReader, Uint8ArrayWriter, ZipWriter } from "@zip.js/zip.js";
 import { createVerifierCommands } from "../../../scripts/lib/verify-commands.mjs";
 import { withVerifierCleanup } from "../../../scripts/lib/verifier-cleanup.mjs";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { describe, expect, it, onTestFinished } from "vitest";
@@ -161,9 +162,13 @@ const HEAVY_SHARED_MODULES = [
 ] as const;
 
 // Report each resolved deferred package on stderr without changing resolution.
-const createResolutionHook = (
-  entries: readonly { readonly name: string; readonly path: string }[],
-): string =>
+interface ImportMarker {
+  readonly name: string;
+  readonly path: string;
+  readonly bundledSource?: boolean;
+}
+
+const createResolutionHook = (entries: readonly ImportMarker[]): string =>
   `data:text/javascript,${encodeURIComponent(`
 import { registerHooks } from "node:module";
 const imports = ${JSON.stringify(entries)};
@@ -171,6 +176,7 @@ registerHooks({
   resolve(specifier, context, next) {
     const resolved = next(specifier, context);
     const name = imports.find((item) => {
+      if (item.bundledSource) return false;
       if (resolved.url.includes(item.path)) return true;
       if (!item.path.startsWith("/dist/") || !item.path.endsWith(".js")) return false;
       const facade = "/dist/cli-runtime/" + item.path.slice(6, -3).split("/").join("__") + "-";
@@ -180,6 +186,20 @@ registerHooks({
     if (name !== undefined)
       process.stderr.write(${JSON.stringify(MARKER)} + name.name + "\\n");
     return resolved;
+  },
+  load(url, context, next) {
+    const loaded = next(url, context);
+    if (!url.includes("/dist/cli-runtime/") || loaded.source == null) return loaded;
+    const bundled = imports.filter((item) => item.bundledSource);
+    if (bundled.length === 0) return loaded;
+    const source = typeof loaded.source === "string"
+      ? loaded.source
+      : Buffer.from(loaded.source).toString("utf8");
+    for (const item of bundled) {
+      if (source.includes("// " + item.path.slice(1) + "\\n"))
+        process.stderr.write(${JSON.stringify(MARKER)} + item.name + "\\n");
+    }
+    return loaded;
   },
 });
 `)}`;
@@ -194,10 +214,7 @@ const resolvedMarkers = (stderr: string): ReadonlySet<string> =>
 
 const resolvedPackages = async (
   arguments_: readonly string[],
-  entries: readonly {
-    readonly name: string;
-    readonly path: string;
-  }[] = DEFERRED_IMPORTS,
+  entries: readonly ImportMarker[] = DEFERRED_IMPORTS,
 ): Promise<ReadonlySet<string>> => {
   const commands = await createVerifierCommands();
   onTestFinished(() => commands.close());
@@ -313,6 +330,80 @@ describe("CLI startup imports", () => {
         "--json",
       ]),
     ).resolves.toEqual(new Set(["javascript-application"]));
+  });
+
+  it("detects marked modules by source inside bundled chunks", async () => {
+    const directory = "dist/cli-runtime";
+    const names = (await readdir(directory)).filter((name) =>
+      name.endsWith(".js"),
+    );
+    const chunks = await Promise.all(
+      names.map(async (name) => {
+        const path = join(directory, name);
+        return { path, source: await readFile(path, "utf8") };
+      }),
+    );
+    const controls = [
+      {
+        name: "composed-workflow-evidence",
+        path: "/dist/application/WorkflowEvidence.js",
+        symbol: /export \{[^}]*\bcreateWorkflowEvidence\b/u,
+        bundledSource: true,
+      },
+      {
+        name: "one-shot-operation-catalog",
+        path: "/dist/application/oneShotOperationInput.js",
+        symbol: /export \{[^}]*\badmitOneShotOperation\b/u,
+        bundledSource: true,
+      },
+    ];
+    const entries = controls.map(({ symbol }) => {
+      const chunk = chunks.find(({ source }) => symbol.test(source));
+      if (chunk === undefined)
+        throw new Error("Missing bundled control export");
+      return "./" + chunk.path.replaceAll("\\", "/");
+    });
+    const imports = await resolvedPackages(
+      evaluate(
+        entries
+          .map((entry) => `await import(${JSON.stringify(entry)});`)
+          .join("\n"),
+      ),
+      controls,
+    );
+    expect(imports).toEqual(new Set(controls.map(({ name }) => name)));
+  });
+
+  it("inspects a ZIP without loading unrelated provider and workflow modules", async () => {
+    const directory = await createTestTempDirectory(
+      "rea-cli-artifact-imports-",
+    );
+    const archive = join(directory, "fixture.zip");
+    const zip = new ZipWriter(new Uint8ArrayWriter());
+    await zip.add("hello.txt", new TextReader("hello"));
+    await writeFile(archive, await zip.close());
+
+    const imports = await resolvedPackages(
+      ["scripts/rea.mjs", "inspect-artifact", archive, "--json"],
+      [
+        {
+          name: "artifact-session",
+          path: "/dist/composition/artifactSession.js",
+        },
+        { name: "binary-composition", path: "/dist/composition/binary.js" },
+        {
+          name: "one-shot-operation-catalog",
+          path: "/dist/application/oneShotOperationInput.js",
+          bundledSource: true,
+        },
+        {
+          name: "composed-workflow-evidence",
+          path: "/dist/application/WorkflowEvidence.js",
+          bundledSource: true,
+        },
+      ],
+    );
+    expect(imports).toEqual(new Set(["artifact-session"]));
   });
 
   it("loads native provider composition when a provider operation is called", async () => {

@@ -11,6 +11,15 @@ import {
 } from "../protobufWire.js";
 import type { WebNetworkCapture } from "../webNetworkCapture.js";
 import { filterSet } from "./selectViewRows.js";
+import type { JsonValue } from "../jsonValue.js";
+import { jsonValueByteLength } from "../jsonValueByteLength.js";
+import { ok } from "../result.js";
+import {
+  ANALYSIS_VIEW_PAGE_BYTES,
+  analysisViewPageTooLarge,
+} from "./analysisViewErrors.js";
+import { viewPageBytesWithDigest } from "./analysisViewPageBudget.js";
+import { PLACEHOLDER_COVERAGE } from "./byteBoundedViewRows.js";
 import { pageViewCoverage } from "./analysisViewCoverage.js";
 
 const body = {
@@ -180,9 +189,12 @@ const selectFields = (
 };
 
 /** Pages select owner-parsed facts; neither payloads nor descriptors are decoded again. */
-export const projectProtobufCapturePage = (
+export const projectProtobufCapturePage = <
+  Shared extends { readonly parent_evidence_id: string },
+>(
   report: WebNetworkCapture,
   view: Request,
+  shared: Shared,
 ) => {
   const reusable = isImmutableJsonSnapshot(report);
   let bodies = reusable ? checkedBodies.get(report) : undefined;
@@ -207,6 +219,26 @@ export const projectProtobufCapturePage = (
       : undefined;
   let total = 0;
   const items: Record<string, unknown>[] = [];
+  const envelope = {
+    ...shared,
+    kind: "protobuf" as const,
+    view,
+    retained_decoded_bodies: bodies.length,
+  };
+  const tooLarge = () =>
+    analysisViewPageTooLarge(
+      shared.parent_evidence_id,
+      "The selected Protobuf projection cannot fit in one analysis-view page.",
+      { collection: view.collection },
+    );
+  let pageBytes = viewPageBytesWithDigest({
+    ...envelope,
+    items: [],
+    source_status: "complete", // Reserve the longest possible status.
+    coverage: PLACEHOLDER_COVERAGE,
+  } as unknown as JsonValue);
+  if (pageBytes > ANALYSIS_VIEW_PAGE_BYTES) return tooLarge();
+  let byteLimited = false;
   let sourceStatus: "complete" | "partial" | "unknown" =
     report.protobuf_coverage?.status === "partial"
       ? "partial"
@@ -231,7 +263,7 @@ export const projectProtobufCapturePage = (
           : selectFields(decoding, selection);
     const from = Math.max(0, view.offset - total);
     const to = Math.min(rows.length, view.offset + view.limit - total);
-    for (let index = from; index < to; index++) {
+    for (let index = from; index < to && !byteLimited; index++) {
       const source = rows[index]!;
       const row: Record<string, unknown> =
         view.collection === "bodies"
@@ -274,7 +306,6 @@ export const projectProtobufCapturePage = (
               "schema_enum_values",
             ].includes(key),
         );
-      const chosen = new Set([...mandatory, ...keys]);
       const projected: Record<string, unknown> = {
         record_ordinal: recordOrdinal,
         body_pointer: decoding.pointer,
@@ -284,23 +315,32 @@ export const projectProtobufCapturePage = (
       };
       for (const key of keys)
         if (
-          chosen.has(key) &&
           Object.hasOwn(row, key) &&
           !["frames", "fields", "pointer"].includes(key)
         )
           projected[key] = row[key];
       for (const key of mandatory)
         if (Object.hasOwn(row, key)) projected[key] = row[key];
+      const rowBytes =
+        jsonValueByteLength(
+          projected as JsonValue,
+          ANALYSIS_VIEW_PAGE_BYTES - pageBytes,
+        ) + Number(items.length > 0);
+      if (pageBytes + rowBytes > ANALYSIS_VIEW_PAGE_BYTES) {
+        if (items.length === 0) return tooLarge();
+        // Keep counting matches and collecting source coverage across later bodies.
+        byteLimited = true;
+        break;
+      }
+      pageBytes += rowBytes;
       items.push(projected);
     }
     total += rows.length;
   }
-  return {
-    kind: "protobuf" as const,
-    view,
+  return ok({
+    ...envelope,
     items: protobufViewItemsSchema.parse(items),
     source_status: sourceStatus,
-    retained_decoded_bodies: bodies.length,
     coverage: pageViewCoverage(view.offset, items.length, total),
-  };
+  });
 };

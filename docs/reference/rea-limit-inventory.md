@@ -61,6 +61,9 @@ override is `source: "runtime"`. The structured field is `update_mode: "runtime"
 | `javascript.analysis_timeout_ms`             | none (`analysis_timeout_ms`)                     | `src/domain/javascript/javascriptAnalysisResourceControls.ts` | 300000                                    |     1 |                             2147483647 | per operation         |
 | `javascript.max_heap_mb`                     | none (`max_heap_mb`)                             | `src/domain/javascript/javascriptAnalysisResourceControls.ts` | 1024                                      |   128 |                                  16384 | next worker           |
 | `wasm.command_timeout_ms`                    | none (`command_timeout_ms`)                      | `src/domain/wasm/wasmArtifact.ts`                             | 30000                                     |     1 |                             2147483647 | per operation         |
+| `yara.command_timeout_ms`                    | `REA_YARA_COMMAND_TIMEOUT_MS`                    | `src/domain/yara/yaraMatches.ts`                              | 60000                                     |     1 |                             2147483647 | per operation         |
+| `yara.max_output_bytes`                      | `REA_YARA_MAX_OUTPUT_BYTES`                      | `src/domain/yara/yaraMatches.ts`                              | 67108864                                  |  4096 |                             1073741824 | per operation         |
+| `yara.max_matches`                           | `REA_YARA_MAX_MATCHES`                           | `src/domain/yara/yaraMatches.ts`                              | 256                                       |     1 |                                 100000 | per operation         |
 | `native.matching_representation_bytes`       | `REA_NATIVE_MATCHING_REPRESENTATION_BYTES`       | `src/domain/analysisResourceLimits.ts`                        | 100663296                                 |     1 |                             1073741824 | per operation         |
 | `delivery.agent_result_budget_bytes`         | `REA_AGENT_RESULT_BUDGET_BYTES`                  | `src/domain/analysisResourceLimits.ts`                        | 32768                                     |  4096 |                               10485760 | per operation         |
 | `delivery.cli_retained_evidence_bytes`       | `REA_CLI_RETAINED_EVIDENCE_BYTES`                | `src/domain/analysisResourceLimits.ts`                        | 268435456                                 |     0 |                            68719476736 | per CLI invocation    |
@@ -188,6 +191,7 @@ or logger.
 | `REA_WABT_BIN_DIRECTORY`             | `src/wasm/WabtArtifactProvider.ts`                 | Filesystem root of the WABT tools.          |
 | `REA_WAKARU_COMMAND`                 | `src/application/SetupRegistrationEnvironment.ts`  | Caller-selected command.                    |
 | `REA_XPROP_COMMAND`                  | `src/application/desktop/DesktopCaptureFailure.ts` | Caller-selected command.                    |
+| `REA_YARA_COMMAND`                   | `src/application/SetupRegistrationEnvironment.ts`  | Caller-selected command.                    |
 
 `REA_MANAGED_LINUX_HOPPER_LAUNCHER` is a fixed path constant, and
 `REA_WORKFLOW_PROVIDER` is a provider identity object. Neither is an
@@ -234,6 +238,8 @@ These parameters report that limit:
 | `inspect_il2cpp_metadata`                     | `max_native_index_bytes`          | 1073741824 |     1 |            `Number.MAX_SAFE_INTEGER` | `src/domain/il2cpp/il2cppMetadata.ts`     |
 | `inspect_elf_notes`, `inspect_elf_debug_link` | `max_file_bytes`                  | 67108864   |    64 |                            536870912 | `src/domain/native/elfReadBudgets.ts`     |
 | `inspect_elf_notes`, `inspect_elf_debug_link` | `max_entries`                     | 128        |     1 |                                  256 | `src/domain/native/elfReadBudgets.ts`     |
+| `inspect_kernel_module`                       | `max_file_bytes`                  | 67108864   |    64 |                            536870912 | `src/domain/native/kernelModule.ts`       |
+| `inspect_kernel_module`                       | `max_entries`                     | 8192       |     1 |                                65536 | `src/domain/native/kernelModule.ts`       |
 | `inspect_rust_binary`                         | `max_compressed_dependency_bytes` | 1048576    |     1 |        `buffer.constants.MAX_LENGTH` | `src/domain/rust/rustDependencyBudget.ts` |
 | `inspect_rust_binary`                         | `max_inflated_dependency_bytes`   | 8388608    |     1 | `buffer.constants.MAX_STRING_LENGTH` | `src/domain/rust/rustDependencyBudget.ts` |
 | `inspect_rust_binary`                         | `max_dependency_inflate_ratio`    | 64         |     1 |            `Number.MAX_SAFE_INTEGER` | `src/domain/rust/rustDependencyBudget.ts` |
