@@ -549,7 +549,7 @@ describe("rea trace-call-path CLI workflow", () => {
     expect(fixture.reads).toEqual([]);
   });
 
-  it("delivers a bounded summary with --detail summary and writes the complete Evidence bundle with --evidence-output", async () => {
+  it("delivers a bounded summary with --detail summary and writes the complete Evidence bundle with --evidence_output", async () => {
     const fixture = await createCallPathCli({
       symbols: { _start: "0x1000", _goal: "0x3000" },
       callees: {
@@ -563,27 +563,32 @@ describe("rea trace-call-path CLI workflow", () => {
       "_goal",
       "--detail",
       "summary",
-      "--evidence-output",
+      "--evidence_output",
       evidencePath,
     ]);
-    expect(exitCode).toBe(0);
+    expect(exitCode, JSON.stringify(output)).toBe(0);
     expect(output).toMatchObject({
-      operation: "trace_call_path",
-      normalized_result: {
-        kind: "summary",
-        parent_operation: "trace_call_path",
-        summary: {
-          start: "0x1000",
-          goal: "0x3000",
-          direction: "forward",
-          goal_status: "reached",
-          nodes: 3,
-          edges: 2,
-          traversal_path_length: 3,
-          failures: 0,
-          nodes_visited: 3,
-          unknowns: 0,
-          truncated: false,
+      evidence_bundle: {
+        path: evidencePath,
+      },
+      summary: {
+        operation: "inspect_analysis_view",
+        normalized_result: {
+          kind: "summary",
+          parent_operation: "trace_call_path",
+          summary: {
+            start: "0x1000",
+            goal: "0x3000",
+            direction: "forward",
+            goal_status: "reached",
+            nodes: 3,
+            edges: 2,
+            traversal_path_length: 3,
+            failures: 0,
+            nodes_visited: 3,
+            unknowns: 0,
+            truncated: false,
+          },
         },
       },
     });
