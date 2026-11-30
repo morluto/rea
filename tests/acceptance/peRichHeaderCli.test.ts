@@ -2,6 +2,8 @@ import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect } from "vitest";
 import { BINARY_DIAGNOSTICS_TOOL_CONTRACTS } from "../../src/contracts/native/binaryDiagnosticsToolContracts.js";
+import { analysisRefusalRemediation } from "../../src/domain/analysisRefusal.js";
+import { runWithAnalysisRefusalSpelling } from "../../src/domain/analysisRefusalSpelling.js";
 import {
   peRichHeaderImage,
   RICH_FIXTURE_ENTRIES,
@@ -108,21 +110,38 @@ cliTest("fails closed at the entry budget", async ({ cli }) => {
     arguments: ["inspect-pe-rich-header", overCeilingPath, "--json"],
   });
   expect(overCeiling.exitCode).toBe(1);
+  const overCeilingLimit = {
+    control_kind: "parameter",
+    parameter: "max_entries",
+    effective_value: 1024,
+    default_value: 1024,
+    required_value: 65537,
+    unit: "count",
+    minimum: 1,
+    maximum: 65536,
+    applies_at: "next_call",
+  } as const;
   expect(overCeiling.json).toMatchObject({
     code: "resource_constraint",
     retryable: false,
     details: {
-      limit: {
-        control_kind: "parameter",
-        parameter: "max_entries",
-        cli_flag: "--max-entries",
-        effective_value: 1024,
-        required_value: 65537,
-        maximum: 65536,
-      },
+      limit: { ...overCeilingLimit, cli_flag: "--max-entries" },
     },
+    // Recovery is the shared refusal formatter over the expected limit.
     remediation: {
-      action: expect.stringContaining("above the max_entries maximum"),
+      action: runWithAnalysisRefusalSpelling(
+        {
+          callerLifetime: "invocation",
+          control: () => "--max-entries",
+          call: () => "the next inspect-pe-rich-header run",
+        },
+        () =>
+          analysisRefusalRemediation({
+            kind: "adjustable_budget",
+            operation: "inspect_pe_rich_header",
+            budget: overCeilingLimit,
+          }),
+      ),
     },
   });
 });
