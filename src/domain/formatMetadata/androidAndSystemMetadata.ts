@@ -341,7 +341,6 @@ export const axmlMetadataSchema = z.strictObject({
   namespace_count: offset,
   declared_size: offset,
 });
-export type AxmlMetadata = z.infer<typeof axmlMetadataSchema>;
 
 /** Android compiled resource table facts from the chunk stream. */
 export const arscMetadataSchema = z.strictObject({
