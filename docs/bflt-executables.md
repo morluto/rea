@@ -78,7 +78,8 @@ the file. Other problems become limitations beside the facts that still hold:
 - a data segment past the image, which leaves coverage unknown. A complete
   code segment is still available as `text.bin`;
 - an entry point outside text, or `bss_end` before `data_end`;
-- a relocation table past the image, in which case relocations are not
-  listed;
+- a relocation table starting before the data segment or ending past the
+  image leaves coverage unknown. Complete text and data segments remain
+  available;
 - more than 64 relocations, where the inline list is truncated and
   `relocations.bin` keeps the full table.

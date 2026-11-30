@@ -398,15 +398,22 @@ export const parseBflt = (
       : null;
   const relocations: number[] = [];
   let outOfRange: number | null = null;
+  let tableRead = false;
   const relocEnd = relocStart + relocCount * RELOCATION_BYTES;
   if (image !== null && relocCount > 0) {
-    if (relocEnd > image.length) {
+    if (relocStart < Math.max(BFLT_HEADER_SIZE, dataStart)) {
+      limitations.push(
+        `The relocation table starts before the data segment at ${hex(relocStart)}; relocations are not listed.`,
+      );
+      complete = false;
+    } else if (relocEnd > image.length) {
       limitations.push(
         `The relocation table [${hex(relocStart)}, ${hex(relocEnd)}) runs past the ${String(image.length)}-byte ${compressedFrom === undefined ? "file" : "inflated image"}; relocations are not listed.`,
       );
       complete = false;
     } else {
       const table = image.range(relocStart, relocEnd);
+      tableRead = true;
       outOfRange = relocLimit === null ? null : 0;
       for (let index = 0; index < relocCount; index += 1) {
         const value = u32(table, index * RELOCATION_BYTES);
@@ -423,7 +430,6 @@ export const parseBflt = (
   } else if (relocCount === 0 && !oldFormat) {
     outOfRange = 0;
   }
-  const tableRead = image !== null && relocEnd <= image.length;
   const truncated = relocations.length < relocCount && tableRead;
   if (truncated)
     limitations.push(
