@@ -274,9 +274,10 @@ it("concatenates contiguous and separated extents and refuses interleaved files"
         reason: "integrity",
         integrityCheck: "entry-metadata",
       });
-      if (layout === "fragmented")
+      if (layout === "fragmented") {
+        expect(entry).not.toHaveProperty("separatedExtents");
         expect((await buffer(await reader.open(entry))).equals(big)).toBe(true);
-      else
+      } else
         await expect(reader.open(entry)).rejects.toMatchObject({
           reason: "unavailable",
           limitation: entry.limitations[0],

@@ -69,8 +69,10 @@ import {
 
 type IsoEntry = PositionalArtifactEntry & {
   readonly formatMetadata: Iso9660EntryMetadata;
-  readonly separatedExtents?: readonly Iso9660Extent[];
 };
+
+// Only the stored entry can address its read plan. Inventory copies never carry it.
+const separatedExtents = new WeakMap<IsoEntry, readonly Iso9660Extent[]>();
 
 interface PendingDirectory {
   readonly record: Pick<
@@ -142,7 +144,7 @@ export class Iso9660ArtifactReader extends PositionalArtifactReader<
     carrier: StableRegularFileDescriptor,
     member: ArtifactMemberLifecycle,
   ): Readable | undefined {
-    const extents = entry.separatedExtents;
+    const extents = separatedExtents.get(entry);
     if (extents === undefined) return undefined;
     return decodedArtifactMemberSource(member, (onStateChange) =>
       this.#readExtents(extents, carrier, member, onStateChange),
@@ -515,7 +517,7 @@ const entryFor = (
 ): IsoEntry => {
   const first = member.extents[0]!;
   const layout = member.directory ? "contiguous" : member.layout;
-  return {
+  const entry: IsoEntry = {
     path,
     sourcePath,
     kind: member.directory ? "directory" : "file",
@@ -552,7 +554,6 @@ const entryFor = (
         : []),
     ],
     adapterKey: `iso9660:${String(index)}`,
-    ...(layout === "fragmented" ? { separatedExtents: member.extents } : {}),
     formatMetadata: {
       kind: "iso9660-entry",
       index,
@@ -569,6 +570,8 @@ const entryFor = (
       interleave_gap_size: member.interleaveGapSize,
     },
   };
+  if (layout === "fragmented") separatedExtents.set(entry, member.extents);
+  return entry;
 };
 
 const toMetadata = (
