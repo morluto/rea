@@ -2,6 +2,7 @@ import { sqliteDatabaseCapability } from "./sqlite/SqliteDatabaseCapability.js";
 import { persistentDebuggerHostSupported } from "../process/PersistentDebuggerHost.js";
 import { pcapCaptureHostSupported } from "../domain/pcap/pcapAnalysis.js";
 import { describe, expect, it } from "vitest";
+import { z } from "zod";
 
 import {
   buildCapabilityInventory,
@@ -601,7 +602,7 @@ describe("partial navigation availability", () => {
     expect(
       TOOL_CONTRACTS.find((tool) => tool.name === "get_navigation_context"),
     ).toMatchObject({
-      requiresActiveTarget: true,
+      availability: "active-target",
     });
   });
   it("allows explicit documents when the provider has no current-document getter", () => {
@@ -1255,9 +1256,31 @@ describe("declared contract availability", () => {
       });
   });
 
+  it("declares an open target only for tools that take no caller-selected file, and reports it as required", () => {
+    const activeTarget = TOOL_CONTRACTS.filter(
+      (contract) =>
+        "availability" in contract && contract.availability === "active-target",
+    );
+    expect(activeTarget.length).toBeGreaterThan(0);
+    const tools = inventory({ processCaptureEnabled: false });
+    for (const contract of activeTarget) {
+      const input = z.toJSONSchema(contract.inputSchema, { io: "input" });
+      expect(
+        "required" in input && Array.isArray(input.required)
+          ? input.required
+          : [],
+        contract.name,
+      ).not.toContain("path");
+      expect(tools.get(contract.name), contract.name).toMatchObject({
+        available: false,
+        reason: "target_required",
+      });
+    }
+  });
+
   it("refuses each host-restricted declaration on an unsupported host before its configuration", () => {
     const hosted = declared.flatMap(({ name, availability }) =>
-      availability === "standalone" ? [] : [{ name, ...availability }],
+      typeof availability === "string" ? [] : [{ name, ...availability }],
     );
     expect(hosted.length).toBeGreaterThan(0);
     const tools = inventory({

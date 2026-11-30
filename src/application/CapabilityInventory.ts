@@ -145,7 +145,6 @@ type AvailabilityContext = {
   readonly targetOpen: boolean;
   readonly cleanupRetry: AnalysisCleanupRetry | undefined;
   readonly resourceSession: boolean;
-  readonly requiresActiveTarget: boolean;
   readonly targetKind:
     | "executable"
     | "database"
@@ -345,9 +344,6 @@ export const buildCapabilityInventory = (
       targetOpen: status.open,
       cleanupRetry: status.cleanup_retry,
       resourceSession: status.session_kind === "bundle_resources",
-      requiresActiveTarget:
-        "requiresActiveTarget" in contract &&
-        contract.requiresActiveTarget === true,
       targetKind: status.kind,
       targetFormat: status.format,
       descriptors,
@@ -504,7 +500,7 @@ const availabilityFor = (context: AvailabilityContext): Availability => {
   if (
     context.targetOpen &&
     context.resourceSession &&
-    context.requiresActiveTarget &&
+    context.declared === "active-target" &&
     !isBundleResourceOperation(context.name) &&
     (workflowAvailability === null || context.kind === "session")
   )
@@ -576,7 +572,7 @@ const workflowAvailabilityFor = (
   const { name, kind, policy, declared } = context;
   if (declared === "standalone")
     return { reason: "available", remediation: null };
-  if (declared !== undefined) {
+  if (declared !== undefined && declared !== "active-target") {
     const host = hostFeatureAvailability(policy, declared.host);
     return declared.host === "evmInterface" && host.reason === "available"
       ? evmLimiterAvailability(policy)
@@ -896,10 +892,10 @@ const targetAvailability = ({
   targetFormat,
   targetOpen,
   cleanupRetry,
-  requiresActiveTarget,
+  declared,
   descriptors,
 }: AvailabilityContext): Availability | null => {
-  if (!targetOpen && requiresActiveTarget)
+  if (!targetOpen && declared === "active-target")
     return {
       reason: "target_required",
       remediation:
