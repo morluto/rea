@@ -96,6 +96,74 @@ it("retains completed JavaScript Evidence when cancellation arrives during final
   }
 });
 
+it("retains completed Evidence and inspector remediation when an artifact and the final hook both fail", async () => {
+  const root = await createTestTempDirectory("cli-js-mixed-cleanup-");
+  await writeFile(join(root, "index.js"), "export const answer = 42;\n");
+  const host = new CliJavaScriptAnalysisHost("invocation");
+  let denied = true;
+  const inspection = {
+    capability: "process_table",
+    command: "/bin/ps",
+    system_code: "EPERM",
+  };
+  const hookFailure = new ProviderCleanupError(
+    "javascript-static-analysis",
+    ["fixture-worker"],
+    { inspection },
+    {
+      operation: "analyze_javascript_application",
+      remediationAction: "Run from a host context that permits /bin/ps.",
+    },
+  );
+  host.scope().retain({
+    kind: "lease",
+    resource: "fixture-artifact",
+    lease: {
+      async release() {
+        if (denied) throw new Error("artifact busy");
+      },
+    },
+  });
+  host.scope().addCloseHook(async () => {
+    if (denied) throw hookFailure;
+  });
+  try {
+    const result = await runCliJavaScriptApplicationAnalysis(
+      { input_path: root },
+      {},
+      undefined,
+      undefined,
+      host,
+    );
+    expect(result).toMatchObject({
+      code: "cleanup_incomplete",
+      details: {
+        partial_observation: {
+          operation: "analyze_javascript_application",
+          normalized_result: { input_path: root },
+        },
+        diagnostics: {
+          cleanup_error: {
+            details: {
+              diagnostics: {
+                cleanup_error_2: {
+                  details: { diagnostics: { inspection } },
+                  remediation: {
+                    action: "Run from a host context that permits /bin/ps.",
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
+    });
+  } finally {
+    denied = false;
+    await host.close();
+  }
+});
+
 it("keeps the primary analysis error when one-shot finalization fails and retains its owner for retry", async () => {
   const host = new CliJavaScriptAnalysisHost("invocation");
   let denied = true;

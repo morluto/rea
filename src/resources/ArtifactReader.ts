@@ -46,6 +46,8 @@ export interface ArtifactReaderFailureOptions extends ErrorOptions {
   readonly cleanup?: AnalysisCleanupObservation | undefined;
   /** Exact authority for all reported cleanup; undefined leaves ownership unknown. */
   readonly cleanupLeases?: readonly AnalysisCleanupLease[] | undefined;
+  /** Independently rejected closes; retain their typed facts and ownership. */
+  readonly cleanupRejections?: readonly unknown[] | undefined;
   readonly partialObservation?: AnalysisPartialObservation | undefined;
   /** The constrained resource bound for a limit failure. */
   readonly boundary?: ArtifactLimitBoundary;
@@ -334,6 +336,7 @@ export class ArtifactReaderFailure extends Error {
   readonly cancellation: { readonly reason: unknown } | undefined;
   readonly cleanup: AnalysisCleanupObservation | undefined;
   readonly cleanupLeases: readonly AnalysisCleanupLease[] | undefined;
+  readonly cleanupRejections: readonly unknown[] | undefined;
   partialObservation: AnalysisPartialObservation | undefined;
   /** The constrained bound for a `limit` reason, when the reader knows it. */
   readonly boundary: ArtifactLimitBoundary | undefined;
@@ -402,6 +405,7 @@ export class ArtifactReaderFailure extends Error {
     this.cleanup = options?.cleanup;
     this.cleanupLeases =
       options?.cleanupLeases ?? (this.cleanup === undefined ? [] : undefined);
+    this.cleanupRejections = options?.cleanupRejections;
     this.partialObservation = options?.partialObservation;
     this.boundary = options?.boundary;
     this.observedBytes = options?.observedBytes;

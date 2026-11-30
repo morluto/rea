@@ -17,7 +17,6 @@ import {
   artifactPrimaryCleanupLeases,
 } from "./ArtifactReader.js";
 import { AnalysisCleanupLease } from "./AnalysisCleanupLease.js";
-import { errorMessage } from "../kernel/errorMessage.js";
 
 /**
  * Capabilities the scope needs from an output tree and a private runtime
@@ -88,7 +87,7 @@ export type ArtifactCleanupAttempt =
 /** Retry failure carrying the exact retained owners that did not release. */
 export class ArtifactResourceRetryFailure extends ArtifactReaderFailure {
   readonly failedOwners: readonly ArtifactResourceOwner[];
-  override readonly cleanupLeases: readonly AnalysisCleanupLease[];
+  override readonly cleanupLeases: readonly AnalysisCleanupLease[] | undefined;
   constructor(
     failures: readonly {
       readonly owner: ArtifactResourceOwner;
@@ -99,7 +98,11 @@ export class ArtifactResourceRetryFailure extends ArtifactReaderFailure {
   ) {
     super("unavailable", message, options);
     this.failedOwners = failures.map(({ owner }) => owner);
-    this.cleanupLeases = [...new Set(failures.map(({ lease }) => lease))];
+    // Retained leases cannot confirm release of an independently rejected hook.
+    this.cleanupLeases =
+      options?.cleanupRejections === undefined
+        ? [...new Set(failures.map(({ lease }) => lease))]
+        : undefined;
   }
 }
 
@@ -306,9 +309,18 @@ export class ArtifactResourceScope {
     if (failures.length === 0) return ok(undefined);
     if (failures.length === 1) return err(failures[0]);
     return err(
-      new AggregateError(
-        failures,
-        failures.map((cause) => errorMessage(cause)).join("; "),
+      new ArtifactReaderFailure(
+        "unavailable",
+        "Close hooks remain incomplete",
+        {
+          cause: new AggregateError(failures),
+          cleanupRejections: failures,
+          cleanup: failures
+            .map((cause) =>
+              ArtifactReaderFailure.cleanupObservation(cause, "close hook"),
+            )
+            .reduce(appendCleanupObservation),
+        },
       ),
     );
   }
@@ -350,6 +362,7 @@ export class ArtifactResourceScope {
         "Retained cleanup and a close hook both failed",
       ),
       cleanup: observation,
+      cleanupRejections: [cleanup, hookFailure],
     };
     const message = `Artifact cleanup remains incomplete: ${observation.resources.join(", ")}`;
     if (cleanup instanceof ArtifactResourceRetryFailure)

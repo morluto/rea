@@ -20,7 +20,11 @@ import {
   ArtifactReaderFailure,
   type ArtifactReader,
 } from "./ArtifactReader.js";
-import { translateArtifactFailure } from "./ArtifactOperationFailure.js";
+import {
+  translateArtifactFailure,
+  translateArtifactCloseFailure,
+} from "./ArtifactOperationFailure.js";
+import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
 
 it("waits for admitted operations and shares concurrent close", async () => {
   const scope = new ArtifactResourceScope();
@@ -180,6 +184,139 @@ it("rejects a close hook's undefined reason and retries through the same scope",
   }
 });
 
+it.each(["artifact", "hook"] as const)(
+  "preserves typed close diagnostics when the %s owner recovers first",
+  async (first) => {
+    const scope = new ArtifactResourceScope();
+    let artifactDenied = true;
+    let hookDenied = true;
+    let hookReleased = false;
+    const owner = {
+      kind: "lease" as const,
+      resource: "artifact lease",
+      lease: {
+        async release() {
+          if (artifactDenied) throw new Error("artifact busy");
+        },
+      },
+    };
+    scope.retain(owner);
+    const inspection = {
+      capability: "process_table",
+      command: "/bin/ps",
+      system_code: "EPERM",
+    };
+    const hookFailure = new ProviderCleanupError(
+      "fixture",
+      ["worker"],
+      { inspection },
+      {
+        operation: "analyze_javascript_application",
+        remediationAction: "Run from a host context that permits /bin/ps.",
+      },
+    );
+    hookFailure.bindCleanupReleaseClaim({
+      get cleanupReleased() {
+        return hookReleased;
+      },
+    });
+    scope.addCloseHook(async () => {
+      if (hookDenied) throw hookFailure;
+      hookReleased = true;
+    });
+    try {
+      const cause = await scope.close().catch((failure: unknown) => failure);
+      expect(cause).toBeInstanceOf(ArtifactResourceRetryFailure);
+      expect(
+        (cause as ArtifactResourceRetryFailure).cleanupLeases,
+      ).toBeUndefined();
+      const error = translateArtifactCloseFailure(
+        "fixture",
+        "analyze_javascript_application",
+        cause,
+        "resources",
+      );
+      expect(projectAnalysisError(error, "invocation")).toMatchObject({
+        code: "cleanup_incomplete",
+        details: {
+          resources: ["artifact lease", "worker"],
+          diagnostics: {
+            cleanup_error_2: {
+              details: { diagnostics: { inspection } },
+              remediation: {
+                action: "Run from a host context that permits /bin/ps.",
+              },
+            },
+          },
+        },
+      });
+      if (first === "artifact") {
+        artifactDenied = false;
+        await scope.release(owner);
+        expect(error.cleanupResources).toEqual(["worker"]);
+      } else {
+        hookDenied = false;
+        await expect(scope.close()).rejects.toBeInstanceOf(
+          ArtifactResourceRetryFailure,
+        );
+        expect(error.cleanupResources).toEqual(["artifact lease"]);
+      }
+      expect(error.cleanupIncomplete).toBe(true);
+      artifactDenied = false;
+      hookDenied = false;
+      await scope.close();
+      expect(error.cleanupIncomplete).toBe(false);
+      expect(error.cleanupResources).toEqual([]);
+    } finally {
+      artifactDenied = false;
+      hookDenied = false;
+      await scope.close();
+    }
+  },
+);
+
+it.each([undefined, new AnalysisOutputError("write", "hook output failed")])(
+  "keeps an unowned hook rejection unconfirmed after all retained artifact leases release (%s)",
+  async (rejection) => {
+    const scope = new ArtifactResourceScope();
+    let denied = true;
+    const owner = {
+      kind: "lease" as const,
+      resource: "artifact lease",
+      lease: {
+        async release() {
+          if (denied) throw new Error("artifact busy");
+        },
+      },
+    };
+    scope.retain(owner);
+    scope.addCloseHook(async () => {
+      if (denied) throw rejection;
+    });
+    try {
+      const cause = await scope.close().catch((failure: unknown) => failure);
+      const error = translateArtifactCloseFailure(
+        "fixture",
+        "close",
+        cause,
+        "resources",
+      );
+      denied = false;
+      await scope.release(owner);
+      expect(error.cleanupIncomplete).toBe(true);
+      expect(error.cleanupResources).toEqual(
+        rejection === undefined ? ["resources"] : [],
+      );
+      await scope.close();
+      // An opaque rejection never supplied a release claim for this report.
+      expect(error.cleanupIncomplete).toBe(true);
+    } finally {
+      denied = false;
+      await scope.close();
+    }
+  },
+);
+
 it.each([
   { name: "null", reason: null },
   { name: "false", reason: false },
@@ -214,13 +351,15 @@ it("runs and retries all close hooks in order, preserving their exact failures",
 
   try {
     const failure = await scope.close().catch((cause: unknown) => cause);
-    if (!(failure instanceof AggregateError))
+    if (!(failure instanceof ArtifactReaderFailure))
       throw new Error("Expected all hook failures");
-    expect(failure.errors).toStrictEqual(reasons);
-    expect(failure.errors[2]).toBe(reasons[2]);
+    expect(failure.cleanupRejections).toStrictEqual(reasons);
+    expect(failure.cleanupRejections?.[2]).toBe(reasons[2]);
     expect(attempted).toStrictEqual(reasons);
 
-    await expect(scope.close()).rejects.toMatchObject({ errors: reasons });
+    await expect(scope.close()).rejects.toMatchObject({
+      cleanupRejections: reasons,
+    });
     expect(attempted).toStrictEqual([...reasons, ...reasons]);
   } finally {
     denied = false;

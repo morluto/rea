@@ -5,21 +5,19 @@ import { publishCliAnalysisEvidence } from "./analysisEvidenceDelivery.js";
 import { JAVASCRIPT_APPLICATION_PROVIDER } from "../domain/investigationProviders.js";
 import { createProgressReporter } from "../ports/ProgressReporter.js";
 import {
-  ArtifactReaderFailure,
   ArtifactResourceScope,
+  translateArtifactCloseFailure,
 } from "../resources/index.js";
 import { analysisErrorWithCleanupDependencies } from "../domain/analysisErrorCleanup.js";
 import { completeProviderEvidence } from "../application/ProviderOperationExecution.js";
 import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
 import type { JsonValue } from "../domain/jsonValue.js";
-import { ProviderCleanupError } from "../domain/providerCleanupError.js";
 import { analysisInputErrorFromIssues } from "../domain/inputIssueProjection.js";
 import { javaScriptSourcePathsSchema } from "../domain/javascript/javascriptSourceSelection.js";
 import { parseCliJsonInput } from "./cliJsonInput.js";
 import { writeCliProgressLine } from "./cliProgress.js";
 import { ownCliProcessResource } from "./cliResources.js";
 import type { AnalysisCallerLifetime } from "../domain/analysisErrorBase.js";
-import { bindArtifactFileCleanup } from "../resources/index.js";
 import { finishAnalysisCommand } from "./finishAnalysisCommand.js";
 import { projectCliAnalysisResult } from "./projectCliAnalysisResult.js";
 
@@ -139,17 +137,12 @@ export const runCliJavaScriptApplicationAnalysis = async (
     // Retry failed owners without stopping a healthy parked worker.
     await resources.retryCleanup();
   } catch (cause: unknown) {
-    const cleanup = ArtifactReaderFailure.cleanupObservation(
+    const failure = translateArtifactCloseFailure(
+      JAVASCRIPT_APPLICATION_PROVIDER.id,
+      OPERATION,
       cause,
       "JavaScript application resources",
     );
-    const failure = new ProviderCleanupError(
-      JAVASCRIPT_APPLICATION_PROVIDER.id,
-      cleanup.resources,
-      { reason: cleanup.reason },
-      { cause, operation: "analyze_javascript_application" },
-    );
-    bindArtifactFileCleanup(cause, failure);
     const completed = result.ok
       ? completeProviderEvidence(result.value, signal)
       : result;

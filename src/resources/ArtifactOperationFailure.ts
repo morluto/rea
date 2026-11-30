@@ -8,11 +8,91 @@ import { AnalysisError } from "../domain/analysisErrorBase.js";
 import { AnalysisTargetFailureError } from "../domain/analysisErrorCore.js";
 import { ArtifactOperationError } from "../domain/artifactOperationError.js";
 import { InternalInvariantError } from "../domain/internalInvariant.js";
+import { providerCleanupErrorFromCloseRejections } from "../domain/analysisErrorCleanup.js";
+import { childFailureDiagnostics } from "../domain/analysisErrorProjection.js";
+import { ProviderCleanupError } from "../domain/providerCleanupError.js";
 import { ArtifactReaderFailure } from "./ArtifactReader.js";
 import {
   artifactFileCancellationCause,
   bindArtifactFileCleanup,
 } from "./ArtifactFileOperation.js";
+
+/** Translate independent rejected closes without inferring ownership from their cause chain. */
+export const translateArtifactCloseFailure = (
+  providerId: string,
+  operation: string,
+  cause: unknown,
+  fallbackResource: string,
+): AnalysisError => {
+  if (cause instanceof AnalysisError) return cause;
+  const observation = ArtifactReaderFailure.cleanupObservation(
+    cause,
+    fallbackResource,
+  );
+  if (
+    cause instanceof ArtifactReaderFailure &&
+    cause.cleanupRejections !== undefined
+  ) {
+    const children = cause.cleanupRejections.map((rejection) => ({
+      cause: rejection,
+      error: translateArtifactCloseFailure(
+        providerId,
+        operation,
+        rejection,
+        fallbackResource,
+      ),
+    }));
+    const diagnostics = childFailureDiagnostics(
+      Object.fromEntries(
+        children.map(({ error }, index) => [
+          `cleanup_error_${index + 1}`,
+          { error },
+        ]),
+      ),
+      { reason: observation.reason },
+    );
+    const error = providerCleanupErrorFromCloseRejections(
+      providerId,
+      children.map(({ cause: rejection, error: child }) => ({
+        cause: rejection,
+        cleanupOwner:
+          (rejection instanceof AnalysisError && rejection.cleanupIncomplete) ||
+          (rejection instanceof ArtifactReaderFailure &&
+            ((rejection.cleanup !== undefined &&
+              rejection.cleanupLeases !== undefined) ||
+              rejection.cleanupRejections !== undefined))
+            ? child
+            : undefined,
+        unconfirmedResources: child.cleanupResources,
+      })),
+      diagnostics.diagnostics ?? {},
+      {
+        operation,
+        message: observation.reason,
+        ...(diagnostics.invocationDiagnostics === undefined
+          ? {}
+          : { invocationDiagnostics: diagnostics.invocationDiagnostics }),
+      },
+    );
+    if (cause.partialObservation !== undefined)
+      error.retainPartialObservation(cause.partialObservation);
+    return error;
+  }
+  const error = new ProviderCleanupError(
+    providerId,
+    observation.resources,
+    { reason: observation.reason },
+    { cause, operation },
+  );
+  if (cause instanceof ArtifactReaderFailure && cause.cleanup !== undefined)
+    bindArtifactFileCleanup(cause, error);
+  if (
+    cause instanceof ArtifactReaderFailure &&
+    cause.partialObservation !== undefined
+  )
+    error.retainPartialObservation(cause.partialObservation);
+  return error;
+};
 
 /**
  * Translate one artifact boundary failure while retaining cleanup evidence. A
