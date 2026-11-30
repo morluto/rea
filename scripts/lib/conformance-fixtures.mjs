@@ -37,14 +37,23 @@ export const parseConformanceFixtureManifest = (manifest) => {
     for (const [prefix, count] of [
       ["symbolPrefix", "symbolCount"],
       ["stringPrefix", "stringCount"],
-    ])
-      if (
-        (expectations[prefix] === undefined) !==
-        (expectations[count] === undefined)
-      )
+    ]) {
+      const prefixValue = expectations[prefix];
+      const countValue = expectations[count];
+      if (prefixValue === undefined && countValue === undefined) continue;
+      if ((prefixValue === undefined) !== (countValue === undefined))
         throw new Error(
           `Conformance fixture declarations must carry ${prefix} and ${count} together`,
         );
+      if (
+        typeof prefixValue !== "string" ||
+        !Number.isSafeInteger(countValue) ||
+        countValue < 0
+      )
+        throw new Error(
+          `Invalid conformance fixture ${prefix}/${count} expectation: prefix must be a string and count must be a nonnegative safe integer`,
+        );
+    }
   }
   return manifest;
 };
