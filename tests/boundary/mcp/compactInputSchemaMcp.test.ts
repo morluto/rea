@@ -360,9 +360,20 @@ describe("MCP compact input schema canonical enforcement", () => {
       executable: "node",
       environment: { REA_PROCESS_RUN_ID: "caller-value" },
     };
+    const reservedWithTrailingNewline = {
+      executable: "node",
+      environment: { "REA_PROCESS_RUN_ID\n": "caller-value" },
+    };
     expect(validate(valid)).toBe(true);
     expect(processScenarioSchema.safeParse(valid).success).toBe(true);
+    // The portable dialect has no property-name rules, so the served
+    // description names the reserved key and the handler enforces it.
+    expect(advertised.description).toContain("REA_PROCESS_RUN_ID is reserved");
     expect(processScenarioSchema.safeParse(reserved).success).toBe(false);
+    expect(validate(reservedWithTrailingNewline)).toBe(true);
+    expect(
+      processScenarioSchema.safeParse(reservedWithTrailingNewline).success,
+    ).toBe(true);
     const result = await client.callTool({
       name: contract.name,
       arguments: reserved,

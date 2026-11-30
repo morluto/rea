@@ -1,4 +1,5 @@
 import { Ajv2020 } from "ajv/dist/2020.js";
+import { fc } from "@fast-check/vitest";
 import { expect, it } from "vitest";
 
 import { TOOL_CONTRACTS } from "../../../src/contracts/toolContracts.js";
@@ -38,7 +39,11 @@ const CONSTRAINT_KEYWORDS = [
   "multipleOf",
   "minItems",
 ] as const;
-type ConstraintKeyword = (typeof CONSTRAINT_KEYWORDS)[number] | "required";
+// `generated` marks a property-generated value, whose broken rule is unknown.
+type ConstraintKeyword =
+  | (typeof CONSTRAINT_KEYWORDS)[number]
+  | "required"
+  | "generated";
 
 // Ordered so that a length-valid candidate comes first; the first candidate
 // the pattern rejects is used.
@@ -277,52 +282,101 @@ const guidanceNamesRule = (
   );
 };
 
+/** One constrained field of one contract example, and its served tool. */
+interface ParitySite {
+  readonly tool: string;
+  readonly canonical: { safeParse(input: unknown): { success: boolean } };
+  readonly description: string;
+  readonly validate: (input: unknown) => boolean;
+  readonly example: unknown;
+  readonly mutation: Mutation;
+}
+
+let cachedSites: Promise<readonly ParitySite[]> | undefined;
+
+/** Every constrained field reachable from every contract example. */
+const paritySites = (): Promise<readonly ParitySite[]> =>
+  (cachedSites ??= (async () => {
+    const served = new Map(
+      (await servedToolCatalog()).map((tool) => [tool.name, tool]),
+    );
+    const ajv = new Ajv2020({
+      strict: false,
+      validateFormats: false,
+      inlineRefs: false,
+      code: { optimize: false },
+    });
+    const sites: ParitySite[] = [];
+    for (const contract of TOOL_CONTRACTS) {
+      const tool = served.get(contract.name);
+      if (tool === undefined) throw new Error(`${contract.name} is not served`);
+      const compiled = ajv.compile(tool.inputSchema);
+      const validate = (input: unknown): boolean => compiled(input);
+      const canonical = canonicalInputSchema(contract.name);
+      for (const example of contract.examples) {
+        const collector = new MutationCollector(canonical);
+        collector.visit(canonical, {
+          value: example.input,
+          present: true,
+          path: [],
+        });
+        for (const mutation of collector.mutations)
+          if (mutation.path.length > 0)
+            sites.push({
+              tool: contract.name,
+              canonical: contract.inputSchema,
+              description: tool.description ?? "",
+              validate,
+              example: example.input,
+              mutation,
+            });
+      }
+    }
+    return sites;
+  })());
+
+/**
+ * Judge the site's derived violation, or a generated value at its field:
+ * false when the canonical parser accepts the input, true when the served
+ * schema rejects it or the description names the rule, otherwise the finding.
+ * Guidance never covers a generated value, whose broken rule is unknown.
+ */
+const judge = (
+  site: ParitySite,
+  generated?: { readonly value: unknown },
+): Finding | boolean => {
+  const mutation: Mutation =
+    generated === undefined
+      ? site.mutation
+      : {
+          path: site.mutation.path,
+          schema: site.mutation.schema,
+          keyword: "generated",
+          value: generated.value,
+        };
+  const input = applyMutation(site.example, mutation);
+  if (site.canonical.safeParse(input).success) return false;
+  if (!site.validate(input) || guidanceNamesRule(site.description, mutation))
+    return true;
+  return {
+    tool: site.tool,
+    path: describePath(mutation.path),
+    keyword: mutation.keyword,
+  };
+};
+
+/** The exhaustive deterministic sweep: one violating value per site. */
 const servedParityFindings = async (): Promise<{
   readonly findings: readonly Finding[];
   readonly checked: number;
 }> => {
-  const served = new Map(
-    (await servedToolCatalog()).map((tool) => [tool.name, tool]),
-  );
-  const ajv = new Ajv2020({
-    strict: false,
-    validateFormats: false,
-    inlineRefs: false,
-    code: { optimize: false },
-  });
   const findings = new Map<string, Finding>();
   let checked = 0;
-  for (const contract of TOOL_CONTRACTS) {
-    const tool = served.get(contract.name);
-    if (tool === undefined) throw new Error(`${contract.name} is not served`);
-    const validate = ajv.compile(tool.inputSchema);
-    const canonical = canonicalInputSchema(contract.name);
-    for (const example of contract.examples) {
-      const collector = new MutationCollector(canonical);
-      collector.visit(canonical, {
-        value: example.input,
-        present: true,
-        path: [],
-      });
-      for (const mutation of collector.mutations) {
-        if (mutation.path.length === 0) continue;
-        const input = applyMutation(example.input, mutation);
-        // Only a value the canonical parser refuses is a violation.
-        if (contract.inputSchema.safeParse(input).success) continue;
-        checked += 1;
-        if (
-          !validate(input) ||
-          guidanceNamesRule(tool.description ?? "", mutation)
-        )
-          continue;
-        const finding = {
-          tool: contract.name,
-          path: describePath(mutation.path),
-          keyword: mutation.keyword,
-        };
-        findings.set(findingKey(finding), finding);
-      }
-    }
+  for (const site of await paritySites()) {
+    const verdict = judge(site);
+    if (verdict === false) continue;
+    checked += 1;
+    if (verdict !== true) findings.set(findingKey(verdict), verdict);
   }
   return { findings: [...findings.values()], checked };
 };
@@ -590,23 +644,166 @@ const KNOWN_GAPS: Readonly<Record<string, KnownGap>> = {
   },
 };
 
+const knownGapEntries = Object.values(KNOWN_GAPS).flatMap(
+  ({ findings }) => findings,
+);
+
 it("serves every canonical input constraint as a schema rule or guidance", async () => {
   const { findings, checked } = await servedParityFindings();
   // Every constrained field of every contract example was exercised.
   expect(checked).toBeGreaterThan(10_000);
-  const entries = Object.values(KNOWN_GAPS).flatMap(({ findings }) => findings);
   expect(
     findings
       .filter(
-        (finding) => !entries.some((entry) => matchesKnownGap(entry, finding)),
+        (finding) =>
+          !knownGapEntries.some((entry) => matchesKnownGap(entry, finding)),
       )
       .map(findingKey),
     "served schemas accept these canonical violations without guidance",
   ).toEqual([]);
   expect(
-    entries.filter(
+    knownGapEntries.filter(
       (entry) => !findings.some((finding) => matchesKnownGap(entry, finding)),
     ),
     "these known gaps are fixed; remove them",
   ).toEqual([]);
+});
+
+// Absolute-path fields at the root, nested in objects and inside arrays. The
+// sweep must derive a violating value for each one from a contract example.
+const ABSOLUTE_PATH_FIELDS = [
+  "analyze_javascript_application input_path",
+  "binary_session expected_server_path",
+  "capture_browser_scenario browser.executable_path",
+  "capture_electron_scenario application_path",
+  "capture_electron_scenario application_root",
+  "capture_electron_scenario executable_path",
+  "close_binary snapshot_path",
+  "compare_bundles left_bundle_path",
+  "compare_bundles right_bundle_path",
+  "decompile_all output_directory",
+  "export_evidence_bundle path",
+  "export_web_scripts capture_path",
+  "export_web_scripts output_directory",
+  "extract_artifact output_root",
+  "extract_firmware output_directory",
+  "extract_firmware path",
+  "import_evidence_bundle path",
+  "inspect_analysis_view source.path",
+  "inspect_api_contract operations_path",
+  "inspect_api_contract path",
+  "inspect_apple_ips path",
+  "inspect_byte_entropy path",
+  "inspect_deb_package path",
+  "inspect_devicetree path",
+  "inspect_elf_debug_link candidate_path",
+  "inspect_elf_debug_link path",
+  "inspect_elf_notes path",
+  "inspect_elf_unwind_ranges path",
+  "inspect_firmware_regions path",
+  "inspect_go_binary path",
+  "inspect_kernel_module path",
+  "inspect_macho_function_starts path",
+  "inspect_managed_artifact path",
+  "inspect_maven_gradle_metadata path",
+  "inspect_nuget_nupkg path",
+  "inspect_oci_image_layout path",
+  "inspect_playwright_trace path",
+  "inspect_python_pyc path",
+  "inspect_v8_code_cache path",
+  "inspect_vsix_package path",
+  "inspect_yara_matches path",
+  "inspect_yara_matches rule_paths.[]",
+  "open_binary path",
+  "open_binary snapshot_path",
+  "recover_javascript_sources additional_paths.[]",
+  "recover_javascript_sources output_directory",
+  "recover_javascript_sources path",
+] as const;
+
+it("derives violations for root, nested and array path fields", async () => {
+  const visited = new Set(
+    (await paritySites())
+      .filter(({ mutation }) => mutation.keyword === "pattern")
+      .map(({ tool, mutation }) => `${tool} ${describePath(mutation.path)}`),
+  );
+  expect(ABSOLUTE_PATH_FIELDS.filter((field) => !visited.has(field))).toEqual(
+    [],
+  );
+});
+
+/**
+ * Fields whose canonical rule lives in a `.refine()` or transform, so the
+ * served schema has no keyword for it and no guidance names it. The generated
+ * property found each; the value is one input runtime rejects and the served
+ * schema accepts. Endpoint fields are #15319; the UEFI paths and Frida
+ * programs check absoluteness in a refinement instead of the shared pattern.
+ */
+const REFINEMENT_GAPS: Readonly<Record<string, string>> = {
+  "capture_web_screenshot cdp_endpoint": "a",
+  "extract_uefi_firmware output_directory": "a",
+  "extract_uefi_firmware path": "a",
+  "guided_workflows workflow_id": "a",
+  "inspect_electron_page cdp_endpoint": "a",
+  "inspect_native_data_type address": "jpc^!",
+  "inspect_uefi_firmware path": "a",
+  "inspect_uefi_nvram path": "a",
+  "inspect_web_event_listeners cdp_endpoint": "a",
+  "inspect_web_page cdp_endpoint": "a",
+  "inspect_with_objdump path": "a",
+  "inspect_with_objdump symbol": ".",
+  "instrument_with_frida program": "a",
+  "list_browser_targets cdp_endpoint": "a",
+  "list_electron_targets cdp_endpoint": "a",
+  "list_javascript_runtime_targets inspector_endpoint": "a",
+  "observe_javascript_runtime inspector_endpoint": "a",
+  "observe_web_execution cdp_endpoint": "a",
+  "observe_web_session cdp_endpoint": "a",
+  "record_unknown domain": " ",
+  "start_frida_session program": "a",
+};
+
+it("keeps the refinement gaps current", async () => {
+  const sites = await paritySites();
+  // A gap remains while some example still lets the value through.
+  const fixed = Object.entries(REFINEMENT_GAPS).filter(
+    ([field, value]) =>
+      !sites.some(
+        (site) =>
+          `${site.tool} ${describePath(site.mutation.path)}` === field &&
+          typeof judge(site, { value }) !== "boolean",
+      ),
+  );
+  expect(fixed, "these refinement gaps are fixed; remove them").toEqual([]);
+});
+
+// Relative paths, separators, NUL, whitespace and arbitrary short text.
+const stringViolation = fc.oneof(
+  fc.stringMatching(/^[a-z][a-z0-9_-]{0,12}(?:\/[a-z0-9_.-]{1,8}){0,2}$/u),
+  fc.constantFrom("", ".", "..", "a", "\u0000", " ", "C:", "\\\\"),
+  fc.string({ maxLength: 24 }),
+);
+
+it("serves string constraints for generated values", async () => {
+  const sites = (await paritySites()).filter(
+    ({ mutation }) =>
+      mutation.keyword !== "required" &&
+      (mutation.schema.type === "string" || mutation.keyword === "pattern"),
+  );
+  // The property checks the rule a generated value breaks, not the keyword
+  // that selected its site, so a known gap covers the whole field.
+  const known = (finding: Finding): boolean =>
+    Object.hasOwn(REFINEMENT_GAPS, `${finding.tool} ${finding.path}`) ||
+    knownGapEntries.some(
+      (entry) =>
+        matchesKnownGap(entry, finding) ||
+        entry.startsWith(`${finding.tool} ${finding.path} `),
+    );
+  fc.assert(
+    fc.property(fc.constantFrom(...sites), stringViolation, (site, value) => {
+      const verdict = judge(site, { value });
+      return typeof verdict === "boolean" || known(verdict);
+    }),
+    { seed: 15_328, numRuns: 200 },
+  );
 });

@@ -18,7 +18,6 @@ import {
   recursiveReferences,
   resolveReference,
 } from "../../fixtures/mcpAdvertisedSchemaValidity.js";
-import { toolRegistrationOptions } from "../../../src/server/toolRegistrationOptions.js";
 import { servedCatalog } from "../../../src/application/environment/environmentState.js";
 import { environmentToolAnswer } from "../../../src/application/environment/environmentToolAnswer.js";
 import { createEnvironmentMcpServer } from "../../../src/server/environment/serveEnvironment.js";
@@ -33,6 +32,10 @@ import {
 import { advertisedToolPresentation } from "../../../src/contracts/mcpSchemaPresentation.js";
 import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
 import { servedToolCatalog } from "../../fixtures/servedToolCatalog.js";
+import {
+  canonicalInputSchema,
+  canonicalOutputSchema,
+} from "../../fixtures/canonicalOutputSchema.js";
 
 interface ToolSchemas {
   readonly name: string;
@@ -77,29 +80,6 @@ function expectStrictInputSchemaParity(
     expect(contract.inputSchema.safeParse(malformed).success, name).toBe(false);
     expect(validate(malformed), name).toBe(false);
   }
-}
-
-let cachedContractSchemas:
-  | Promise<Awaited<ReturnType<Client["listTools"]>>["tools"]>
-  | undefined;
-
-/**
- * Canonical contract schemas after SDK conversion, registered on a bare SDK
- * server. This is not what `tools/list` serves: schema parity checks read
- * `servedToolCatalog`, which includes the compact presentation.
- */
-function listCanonicalContractSchemas() {
-  cachedContractSchemas ??= (async () => {
-    const server = new McpServer({ name: "schema-validation", version: "0" });
-    for (const contract of TOOL_CONTRACTS)
-      server.registerTool(
-        contract.name,
-        toolRegistrationOptions(contract),
-        async () => ({ content: [] }),
-      );
-    return listAdvertisedTools(server);
-  })();
-  return cachedContractSchemas;
 }
 
 async function listAdvertisedTools(server: McpServer) {
@@ -367,43 +347,6 @@ it("finds references only in input schema positions, not literal data", () => {
   ).toEqual(["nested.inputSchema.properties.default.items.$ref"]);
 });
 
-const advertiseAndEnforceProcessEnvironmentKeyConstraint =
-  async (): Promise<void> => {
-    const contract = TOOL_CONTRACTS.find(
-      ({ name }) => name === "capture_process_scenario",
-    );
-    const advertised = (await servedToolCatalog()).find(
-      ({ name }) => name === "capture_process_scenario",
-    );
-    if (contract === undefined || advertised === undefined)
-      throw new Error("Process capture tool was not advertised");
-
-    const validate = new Ajv2020({
-      strict: false,
-      validateFormats: false,
-    }).compile(advertised.inputSchema);
-    const valid = { executable: "node", environment: { APP_MODE: "test" } };
-    const reserved = {
-      executable: "node",
-      environment: { REA_PROCESS_RUN_ID: "caller-value" },
-    };
-    const reservedWithTrailingNewline = {
-      executable: "node",
-      environment: { "REA_PROCESS_RUN_ID\n": "caller-value" },
-    };
-    expect(validate(valid)).toBe(true);
-    expect(contract.inputSchema.safeParse(valid).success).toBe(true);
-    // The portable dialect has no property-name rules, so the served
-    // description names the reserved key; runtime rejects it
-    // (compactInputSchemaMcp.test.ts calls the tool).
-    expect(contract.inputSchema.safeParse(reserved).success).toBe(false);
-    expect(advertised.description).toContain("REA_PROCESS_RUN_ID is reserved");
-    expect(validate(reservedWithTrailingNewline)).toBe(true);
-    expect(
-      contract.inputSchema.safeParse(reservedWithTrailingNewline).success,
-    ).toBe(true);
-  };
-
 describe("served environment catalogs", () => {
   it("lists portable schemas for bulk bodies, pinned queries and fixed members", async () => {
     const edition = { format: "HC", featured: 1 };
@@ -497,12 +440,19 @@ describe("MCP JSON Schema validity", () => {
       TOOL_CONTRACTS.map(({ name }) => name).sort(),
     );
     expect(advertisedSchemaErrors(served)).toEqual([]);
-    const tools = await listCanonicalContractSchemas();
+    expectKnownAuthorityHints(served);
+    // The canonical contract schemas, which validating clients bind for
+    // output and the compact presentation projects for input.
+    const tools = TOOL_CONTRACTS.map(({ name }) => ({
+      name,
+      inputSchema: canonicalInputSchema(name),
+      outputSchema: canonicalOutputSchema(name),
+    }));
     expect(advertisedSchemaErrors(tools)).toEqual([]);
     expect(localInputReferences(tools)).toEqual([]);
     expect(recursiveReferences(tools)).toEqual([]);
-    expectKnownAuthorityHints(tools);
     const byName = new Map(tools.map((tool) => [tool.name, tool]));
+    const servedByName = new Map(served.map((tool) => [tool.name, tool]));
     expectManagedLocalSignatureSchema(byName.get("inspect_managed_members"));
     const comparison = byName.get("compare_web_captures")?.inputSchema;
     for (const side of ["before", "after"])
@@ -522,8 +472,9 @@ describe("MCP JSON Schema validity", () => {
       );
     for (const contract of TOOL_CONTRACTS) {
       const tool = byName.get(contract.name);
-      expect(tool?.title?.trim(), contract.name).toBeTruthy();
-      expect(tool?.description?.trim(), contract.name).toBeTruthy();
+      const listed = servedByName.get(contract.name);
+      expect(listed?.title?.trim(), contract.name).toBeTruthy();
+      expect(listed?.description?.trim(), contract.name).toBeTruthy();
       const examples = advertisedInputExamples(contract);
       expect(tool?.inputSchema.examples, contract.name).toEqual(
         examples.length === 0 ? undefined : examples,
@@ -653,11 +604,6 @@ describe("MCP root input schemas", () => {
     ).toBe(true);
   });
 });
-
-it(
-  "advertises and enforces the process-owned environment key constraint",
-  advertiseAndEnforceProcessEnvironmentKeyConstraint,
-);
 
 const advertiseAndEnforceItemSelectorCollectionConstraints =
   async (): Promise<void> => {
