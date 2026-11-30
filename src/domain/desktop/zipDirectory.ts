@@ -31,7 +31,7 @@ export interface ZipDirectory {
   readonly declaredOffset: number;
   /** The first file entries' records, as stored, in directory order. */
   readonly records: readonly Uint8Array[];
-  /** File entries the directory lists, directories left out. */
+  /** Entries the caller keeps. An empty directory is left out, and a directory that carries bytes counts only when requested. */
   readonly count: number;
 }
 
@@ -157,7 +157,9 @@ const endsInSlash = (
 export const scanZipDirectory = (
   bytes: Uint8Array,
   keep: number,
+  options?: { readonly payloadDirectories?: boolean },
 ): ZipDirectory | undefined => {
+  const payloadDirectories = options?.payloadDirectories === true;
   const reader = new BinaryReader(
     Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength),
     true,
@@ -186,7 +188,11 @@ export const scanZipDirectory = (
       slash ||
       ((external >>> 16) & UNIX_TYPE) === UNIX_DIRECTORY ||
       (reader.u16(at + 4) >> 8 === 0 && (external & MSDOS_DIRECTORY) !== 0);
-    if (!directory) {
+    // A directory mark does not mean the record is empty. The state view
+    // still skips those records. A scan that must see their bytes asks to keep
+    // one whose compressed or uncompressed size is not zero.
+    const carriesBytes = reader.u32(at + 20) !== 0 || reader.u32(at + 24) !== 0;
+    if (!directory || (payloadDirectories && carriesBytes)) {
       count += 1;
       if (records.length < keep) records.push(bytes.subarray(at, next));
     }

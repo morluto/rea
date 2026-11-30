@@ -16,6 +16,17 @@ it("returns the inflated bytes of a deflate member", async () => {
   expect(Buffer.from(read.value[0]?.bytes ?? []).toString()).toBe(text);
 });
 
+it("returns a deflate member marked with the MS-DOS directory bit", async () => {
+  const text = "kept-value";
+  const read = await readZipMemberBytes(
+    zipArchive([{ name: "profile.txt", data: text, external: 0x10 }]),
+  );
+  expect(read.ok).toBe(true);
+  if (!read.ok) return;
+  expect(read.value.map((member) => member.name)).toEqual(["profile.txt"]);
+  expect(Buffer.from(read.value[0]?.bytes ?? []).toString()).toBe(text);
+});
+
 it("refuses a listing past the file budget instead of skipping the rest", async () => {
   const read = await readZipMemberBytes(
     zipArchive([

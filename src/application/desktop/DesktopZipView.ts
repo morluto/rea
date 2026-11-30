@@ -95,9 +95,17 @@ const readEntry = async (
  * The records the view lists, then a reader over those records alone.
  * Undefined when the central directory cannot be read.
  */
-const openListedZip = (bytes: Uint8Array, policy: DesktopViewPolicy) => {
+const openListedZip = (
+  bytes: Uint8Array,
+  policy: DesktopViewPolicy,
+  payloadDirectories = false,
+) => {
   // The directory is scanned first, so zip.js sees only the records the view lists.
-  const directory = scanZipDirectory(bytes, policy.zip_entries);
+  const directory = scanZipDirectory(
+    bytes,
+    policy.zip_entries,
+    payloadDirectories ? { payloadDirectories: true } : undefined,
+  );
   if (directory === undefined) return undefined;
   return {
     directory,
@@ -195,7 +203,7 @@ export const readZipMemberBytes = async (
 ): Promise<Result<readonly ZipMemberBytes[], string>> => {
   const policy = options?.policy ?? DESKTOP_VIEW_DEFAULTS;
   const signal = options?.signal;
-  const opened = openListedZip(bytes, policy);
+  const opened = openListedZip(bytes, policy, true);
   if (opened === undefined) return err(UNREADABLE_ZIP);
   const members: ZipMemberBytes[] = [];
   let spent = 0;
@@ -208,7 +216,6 @@ export const readZipMemberBytes = async (
       decodeText: decodeZipEntryText,
     })) {
       assertArtifactReadActive(signal);
-      if (entry.directory) continue;
       const read = await readMember(entry, spent, policy, signal);
       if (!read.ok) return err(read.error);
       spent += read.value.bytes.byteLength;

@@ -13,11 +13,31 @@ import {
 const VALUE = "e-Plum7-Kite-Throwaway-42";
 const SECRETS = [{ handle: "master", value: VALUE }] as const;
 
-const hiddenZip = (name = "profile.txt"): Buffer => {
+const hiddenZip = (name = "profile.txt", external?: number): Buffer => {
   // 200 repeats deflate without leaving the secret in the stored bytes, and
   // stay under the zip ratio of 100. 400 repeats expand past that ratio.
   const filler = "0123456789".repeat(200);
-  return zipArchive([{ name, data: `${filler}${VALUE}${filler}` }]);
+  return zipArchive([
+    {
+      name,
+      data: `${filler}${VALUE}${filler}`,
+      ...(external === undefined ? {} : { external }),
+    },
+  ]);
+};
+
+/** A valid zip shifted by a stub, with directory and local offsets moved with it. */
+const prefixedZip = (zip: Buffer): Buffer => {
+  const stub = Buffer.from("MZ self-extracting stub\n");
+  const shifted = Buffer.concat([stub, zip]);
+  const eocd = shifted.length - 22;
+  const directory = shifted.readUInt32LE(eocd + 16) + stub.length;
+  shifted.writeUInt32LE(directory, eocd + 16);
+  shifted.writeUInt32LE(
+    shifted.readUInt32LE(directory + 42) + stub.length,
+    directory + 42,
+  );
+  return shifted;
 };
 
 const closedReason = (scan: SeedScan): string => {
@@ -45,6 +65,23 @@ it("finds a deflated zip member the raw archive does not show", async () => {
   expect(secretsIn(zip, [...SECRETS])).toEqual([]);
   expect(
     await scanSeedFile({ path: "seed/profile.zip", bytes: zip }, [...SECRETS]),
+  ).toEqual({ handles: ["master"] });
+});
+
+it("finds a deflate member marked with the MS-DOS directory bit", async () => {
+  const zip = hiddenZip("profile.txt", 0x10);
+  expect(secretsIn(zip, [...SECRETS])).toEqual([]);
+  expect(
+    await scanSeedFile({ path: "seed/profile.zip", bytes: zip }, [...SECRETS]),
+  ).toEqual({ handles: ["master"] });
+});
+
+it("finds a secret in a zip after a prepended stub", async () => {
+  const zip = prefixedZip(hiddenZip());
+  expect(zip[0]).not.toBe(0x50);
+  expect(secretsIn(zip, [...SECRETS])).toEqual([]);
+  expect(
+    await scanSeedFile({ path: "seed/profile.exe", bytes: zip }, [...SECRETS]),
   ).toEqual({ handles: ["master"] });
 });
 
@@ -80,6 +117,21 @@ it("finds a secret in a gzip member of a zip", async () => {
   expect(
     await scanSeedFile({ path: "seed/profile.zip", bytes: zip }, [...SECRETS]),
   ).toEqual({ handles: ["master"] });
+});
+
+it("refuses a zip member whose gzip stream cannot be read", async () => {
+  const zip = zipArchive([
+    {
+      name: "profile.txt.gz",
+      data: Uint8Array.from([
+        0x1f, 0x8b, 0x08, 0, 0, 0, 0, 0, 0, 0xff, 1, 2, 3,
+      ]),
+    },
+  ]);
+  const scan = await scanSeedFile({ path: "seed/profile.zip", bytes: zip }, [
+    ...SECRETS,
+  ]);
+  expect(closedReason(scan)).toContain("not a readable gzip stream");
 });
 
 it("refuses an encrypted member, a method it cannot read, and a damaged member", async () => {
@@ -134,6 +186,7 @@ it("refuses a nested zip and an unreadable zip", async () => {
 it.each([
   ["xz", [0xfd, 0x37, 0x7a, 0x58, 0x5a, 0x00]],
   ["zstd", [0x28, 0xb5, 0x2f, 0xfd]],
+  ["zstd", [0x51, 0x2a, 0x4d, 0x18]],
   ["bzip2", [0x42, 0x5a, 0x68]],
   ["7z", [0x37, 0x7a, 0xbc, 0xaf, 0x27, 0x1c]],
 ] as const)("refuses a %s seed file", async (name, header) => {
@@ -156,6 +209,20 @@ it("refuses xz bytes carried inside gzip", async () => {
     ...SECRETS,
   ]);
   expect(closedReason(scan)).toContain("xz");
+});
+
+it("reads a short skippable prefix as file bytes", async () => {
+  const scan = await scanSeedFile(
+    {
+      path: "seed/profile.txt",
+      bytes: Buffer.concat([
+        Uint8Array.from([0x51, 0x2a, 0x4d]),
+        Buffer.from(VALUE),
+      ]),
+    },
+    [...SECRETS],
+  );
+  expect(scan).toEqual({ handles: ["master"] });
 });
 
 it("refuses a gzip stream that cannot be read", async () => {

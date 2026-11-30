@@ -1,12 +1,13 @@
 import { counted } from "../../domain/desktop/appExportUnowned.js";
 import {
   gzipInside,
-  isUncheckedGzip,
   MAX_GUNZIPPED_BYTES,
   secretsIn,
   type KnownSecret,
 } from "../../domain/desktop/buildSecrets.js";
+import { scanZipDirectory } from "../../domain/desktop/zipDirectory.js";
 import { isGzip, UNREADABLE_GZIP } from "../../domain/desktop/gzipDocument.js";
+import { zstandardFrameKind } from "../../domain/compression/zstandardFrameWire.js";
 import { ZIP_EOCD_BYTES } from "../../domain/zipEndOfCentralDirectory.js";
 import {
   hasZipLocalHeader,
@@ -32,8 +33,6 @@ export interface SeedScan {
  */
 const CLOSED_CONTAINERS = [
   { name: "an xz file", magic: [0xfd, 0x37, 0x7a, 0x58, 0x5a, 0x00] },
-  { name: "a zstd file", magic: [0x28, 0xb5, 0x2f, 0xfd] },
-  { name: "a zstd file", magic: [0x50, 0x2a, 0x4d, 0x18] },
   { name: "a bzip2 file", magic: [0x42, 0x5a, 0x68] },
   { name: "a 7z file", magic: [0x37, 0x7a, 0xbc, 0xaf, 0x27, 0x1c] },
 ] as const;
@@ -52,16 +51,23 @@ const startsWith = (bytes: Uint8Array, magic: readonly number[]): boolean =>
   magic.every((byte, index) => bytes[index] === byte);
 
 const closedContainer = (bytes: Uint8Array): string | undefined => {
+  // The frame reader owns the whole skippable range, not only its first magic.
+  if (zstandardFrameKind(bytes, 0) !== undefined)
+    return "a zstd file, which the secret scan does not open";
   for (const container of CLOSED_CONTAINERS)
     if (startsWith(bytes, container.magic))
       return `${container.name}, which the secret scan does not open`;
   return undefined;
 };
 
-/** The same zip recognition the state view uses, before it opens an archive. */
+/**
+ * A zip the state view would open at the first byte, or one whose central
+ * directory is still readable after a prepended stub.
+ */
 const isZipDocument = (bytes: Uint8Array): boolean =>
   hasZipLocalHeader(bytes) ||
-  (bytes.length >= ZIP_EOCD_BYTES && hasZipSignature(bytes));
+  (bytes.length >= ZIP_EOCD_BYTES && hasZipSignature(bytes)) ||
+  scanZipDirectory(bytes, 1) !== undefined;
 
 const blockedContent = (
   name: string,
@@ -85,10 +91,15 @@ const memberScan = (
     ...secretsIn(Buffer.from(member.name), secrets),
     ...secretsIn(member.bytes, secrets, inner),
   ];
-  if (isUncheckedGzip(member.bytes, inner))
+  if (inner?.ok === false && inner.error === "too_large")
     return withHandles([handles], {
       kind: "closed",
       reason: `${member.name} is a gzip file that expands past ${String(GZIP_LIMIT_MIB)} MiB`,
+    });
+  if (inner?.ok === false)
+    return withHandles([handles], {
+      kind: "closed",
+      reason: `${member.name} is ${UNREADABLE_GZIP}`,
     });
   const opened = inner?.ok === true ? inner.value : member.bytes;
   const blocked = blockedContent(member.name, opened);
