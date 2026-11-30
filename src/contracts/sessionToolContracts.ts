@@ -170,7 +170,7 @@ export const SESSION_TOOL_CONTRACTS = [
   session(
     "match_native_functions",
     evidenceEffects,
-    "Pair two retained list_procedures inventories by unique exact symbols, then unique identical observed bytes. Optional same-context name/body/byte/dossier Evidence adds static facts; compatible CFG/call/string fingerprints propose unresolved groups only. Duplicate candidates stay unresolved, and only_left/right means unpaired within inputs, not proven addition/removal. Default summary retains the full matching for function-matches pages; complete returns every group. byte-sources identifies selected read_bytes Evidence: intersect IDs with function evidence_links. Dossier pairs supply retained-reference compare_functions inputs.",
+    "Pair two retained list_procedures inventories by unique exact symbols, then unique identical observed bytes. Optional same-context name/body/byte/dossier Evidence adds provider facts; optional same-target format-owned symbol Evidence (inspect_macho, inspect_macho_function_starts, inspect_binary_layout, ELF inspect_native_exports) corroborates exact address-and-name function symbols when a provider omits symbol origin. Compatible CFG/call/string fingerprints propose unresolved groups only. Duplicate candidates stay unresolved, and only_left/right means unpaired within inputs, not proven addition/removal. Default summary retains the full matching for function-matches pages; complete returns every group. byte-sources identifies selected read_bytes Evidence: intersect IDs with function evidence_links. Dossier pairs supply retained-reference compare_functions inputs.",
     matchNativeFunctionsInputSchema,
   ),
   session(
