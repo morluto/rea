@@ -38,6 +38,7 @@ import {
 } from "./ClientRegistrationIdentity.js";
 import { CURRENT_ENTRYPOINT_PATH } from "../process/CurrentEntrypointPath.js";
 import { dshToolCallTimeout } from "./DshCordisPatch.js";
+import { clientRegistrationCommandLookup } from "./ClientRegistrationEnvironment.js";
 
 const tomlTimeoutSchema = z.union([
   z.number().positive(),
@@ -105,7 +106,7 @@ export const clientRegistrationActivation = (
     !ignoresDisabledKey.has(client.name) &&
     registration.disabled === true) ||
     (registration.enabled === false &&
-      !ignoresEnabledKey.has(client.name) &&
+      !ignoresEnabledKey.has(client.registrationProfile.nativeClient) &&
       !clientServerForcedEnabled(parsed, PRODUCT_IDENTITY.mcpServerKey)) ||
     sharedDisabled ||
     clientServerListedDisabled(parsed, PRODUCT_IDENTITY.mcpServerKey)
@@ -118,13 +119,26 @@ const codexApprovalModeSchema = z.enum(["auto", "prompt", "writes", "approve"]);
 const codexToolPolicySchema = z
   .object({
     approval_mode: codexApprovalModeSchema.optional(),
-    output_token_limit: z
-      .union([z.number().int().positive(), z.bigint().positive()])
-      .optional(),
+    output_token_limit: z.bigint().positive().optional(),
   })
   .passthrough();
 const codexPolicySchema = z
   .object({
+    startup_timeout_ms: z.bigint().nonnegative().optional(),
+    cwd: z.string().optional(),
+    required: z.boolean().optional(),
+    supports_parallel_tool_calls: z.boolean().optional(),
+    env_vars: z
+      .array(
+        z.union([
+          z.string(),
+          z.strictObject({
+            name: z.string(),
+            source: z.enum(["local", "remote"]).optional(),
+          }),
+        ]),
+      )
+      .optional(),
     default_tools_approval_mode: codexApprovalModeSchema.optional(),
     enabled_tools: z.array(z.string()).optional(),
     disabled_tools: z.array(z.string()).optional(),
@@ -204,12 +218,12 @@ export const clientRegistrationOwnership = (
     dialect: client.format ?? "json",
     profile: client.registrationProfile,
   });
-  return parsed.ok
-    ? classifyClientRegistrationCommand(
-        [parsed.value.command, ...parsed.value.args],
-        currentCommandPath,
-      )
-    : "unknown";
+  if (!parsed.ok) return "unknown";
+  return classifyClientRegistrationCommand(
+    [parsed.value.command, ...parsed.value.args],
+    currentCommandPath,
+    clientRegistrationCommandLookup(value, client),
+  );
 };
 
 /** Explain the same ownership admission decision in setup and doctor. */
@@ -217,7 +231,7 @@ export const clientRegistrationOwnershipRemediation = (
   ownership: Exclude<ClientRegistrationCommandIdentity, "owned">,
   paths: readonly string[],
 ): string =>
-  `The existing "${PRODUCT_IDENTITY.mcpServerKey}" registration read from ${paths.join(", ")} has ${ownership} ownership and was not changed. Review its launcher and manually rename or remove that registration before rerunning setup. A different installation path does not prove REA ownership.`;
+  `The existing "${PRODUCT_IDENTITY.mcpServerKey}" registration read from ${paths.join(", ")} has ${ownership} ownership and was not changed. Review its launcher and manually rename or remove that registration before rerunning setup. A different launcher path proves REA ownership only when it resolves to the CLI script of an installed ${PRODUCT_IDENTITY.packageName} package.`;
 
 /** Policy belongs to the client dialect, and is validated before refresh writes. */
 const validateClientPolicy = (
@@ -554,14 +568,18 @@ export const refreshClientRegistration = (
     existing.enable === false
   )
     registration.enable = false;
-  if (client.name === "codex" || client.name === "grok_build")
-    registration.startup_timeout_sec =
-      positiveTimeout(existing.startup_timeout_sec) ??
-      MCP_STARTUP_POLICY.codexStartupTimeoutSeconds;
+  if (
+    (client.name === "codex" && !hasPositiveCodexStartupTimeout(existing)) ||
+    (client.name === "grok_build" &&
+      positiveTimeout(existing.startup_timeout_sec) === undefined)
+  )
+    registration.startup_timeout_sec = BigInt(
+      MCP_STARTUP_POLICY.codexStartupTimeoutSeconds,
+    );
   if (client.name === "codex")
     registration.tool_timeout_sec =
       positiveTimeout(existing.tool_timeout_sec) ??
-      recommendedMcpToolTimeoutSeconds(timeoutInputs);
+      BigInt(recommendedMcpToolTimeoutSeconds(timeoutInputs));
   if (client.name === "kimi") {
     registration.startupTimeoutMs =
       positiveTimeout(existing.startupTimeoutMs) ??
@@ -574,9 +592,16 @@ export const refreshClientRegistration = (
 };
 
 const positiveTimeout = (value: unknown): number | bigint | undefined => {
-  // TOML keeps integers beyond the safe Number range exact as bigint.
+  // TOML integers and floating-point values have distinct native types.
   if (typeof value === "bigint") return value > 0n ? value : undefined;
   return typeof value === "number" && Number.isFinite(value) && value > 0
     ? value
     : undefined;
 };
+
+/** Codex selects seconds when present, otherwise milliseconds. */
+export const hasPositiveCodexStartupTimeout = (
+  entry: Readonly<Record<string, unknown>>,
+): boolean =>
+  positiveTimeout(entry.startup_timeout_sec ?? entry.startup_timeout_ms) !==
+  undefined;

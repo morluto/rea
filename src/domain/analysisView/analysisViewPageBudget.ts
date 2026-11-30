@@ -1,0 +1,21 @@
+import type { JsonValue } from "../jsonValue.js";
+import { jsonValueByteLength } from "../jsonValueByteLength.js";
+import { ANALYSIS_VIEW_PAGE_BYTES } from "./analysisViewErrors.js";
+
+// Sealing adds a comma and the digest member to an existing object.
+// The standalone measurement includes two braces instead of that comma.
+const DIGEST_BYTES = jsonValueByteLength({ view_digest: "0".repeat(64) }) - 1;
+export const VIEW_PROJECTION_BYTES = ANALYSIS_VIEW_PAGE_BYTES - DIGEST_BYTES;
+
+/** Measure a nonempty page envelope with its eventual digest, up to the page budget. */
+export const viewPageBytesWithDigest = (envelope: JsonValue): number =>
+  DIGEST_BYTES + jsonValueByteLength(envelope, VIEW_PROJECTION_BYTES);
+
+/** Reserve the longest coverage status and counters while measuring an unfinished page. */
+export const WIDEST_VIEW_PAGE_COVERAGE = {
+  status: "complete-within-view",
+  examined: Number.MAX_SAFE_INTEGER,
+  total: Number.MAX_SAFE_INTEGER,
+  next_offset: Number.MAX_SAFE_INTEGER,
+  exhausted: false,
+} as const;

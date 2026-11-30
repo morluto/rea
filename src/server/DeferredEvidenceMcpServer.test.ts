@@ -4,11 +4,14 @@ import type { Tool, ServerContext } from "@modelcontextprotocol/server";
 import { afterEach, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { DISCOVER_TOOLS } from "../contracts/catalog/catalogDiscovery.js";
+import { REA_MCP_META_KEY } from "../contracts/toolContractTypes.js";
 import { presentAdvertisedOutputSchema } from "../contracts/compactOutputSchema.js";
 import { COMPACT_OUTPUT_SCHEMA_PRESENTATION } from "../contracts/mcpSchemaPresentation.js";
 import { isRecord } from "../kernel/isRecord.js";
 import type { RecordedMcpCatalog } from "../recordedMcpCatalog.js";
 import { DeferredEvidenceMcpServer } from "./DeferredEvidenceMcpServer.js";
+import { OwnerCancellation } from "../domain/analysisErrorCore.js";
+import { waitFor } from "../../tests/support/testWait.js";
 import {
   DEFAULT_MCP_TOOLS_LIST_PAGE_BUDGET,
   parseMcpToolsListPageBudget,
@@ -24,6 +27,7 @@ import {
 
 const input = z.strictObject({ n: z.number().int().nonnegative().default(3) });
 const output = z.strictObject({ n: z.number().int() });
+const familyMeta = { [REA_MCP_META_KEY]: { family: "artifact" } };
 const parameters = {
   document: {
     description: "Document name",
@@ -55,6 +59,7 @@ const catalog: RecordedMcpCatalog = {
         io: "input",
       }) as Tool["inputSchema"],
       outputSchema: z.toJSONSchema(output),
+      _meta: familyMeta,
     },
   ],
   toolFamilies: { fixture: "artifact" },
@@ -131,7 +136,11 @@ const fixture = async (
       target.materialize(() => {
         target.registerTool(
           "fixture",
-          { inputSchema: input, outputSchema: canonicalOutput },
+          {
+            inputSchema: input,
+            outputSchema: canonicalOutput,
+            _meta: familyMeta,
+          },
           async (args, context) => {
             calls(args.n, context);
             await options.execute?.();
@@ -254,9 +263,9 @@ it("loads cold definitions without initializing analysis and preserves canonical
     catalog.identity.digests.combined_sha256,
   );
   expect(identity.counts.mcp_tools).toBe(2);
-  expect((await f.client.listTools()).tools.map(({ name }) => name)).toEqual([
-    "discover_tools",
-  ]);
+  const initial = (await f.client.listTools()).tools;
+  expect(initial.map(({ name }) => name)).toEqual(["discover_tools"]);
+  expect(initial[0]?._meta?.[REA_MCP_META_KEY]).toBeUndefined();
   const changed = vi.fn();
   f.client.setNotificationHandler("notifications/tools/list_changed", changed);
   const discover = () =>
@@ -265,6 +274,11 @@ it("loads cold definitions without initializing analysis and preserves canonical
       arguments: { names: ["fixture"] },
     });
   expect((await discover()).isError).not.toBe(true);
+  expect(f.loads()).toBe(0);
+  expect(
+    (await f.client.listTools()).tools.find(({ name }) => name === "fixture")
+      ?._meta,
+  ).toEqual(familyMeta);
   expect(f.loads()).toBe(0);
   expect(changed).toHaveBeenCalledTimes(1);
   await discover();
@@ -279,6 +293,10 @@ it("loads cold definitions without initializing analysis and preserves canonical
     (await f.client.callTool({ name: "fixture", arguments: {} }))
       .structuredContent,
   ).toEqual({ n: 3 });
+  expect(
+    (await f.client.listTools()).tools.find(({ name }) => name === "fixture")
+      ?._meta,
+  ).toEqual(familyMeta);
   expect(f.server.catalogIdentity).toEqual(identity);
   expect(changed).toHaveBeenCalledTimes(1);
   const independent = await fixture({ progressive: true });
@@ -354,6 +372,7 @@ it("discovers without initialization, then shares one canonical runtime and pres
   expect(before.tools).toEqual(
     catalog.tools.map(({ outputSchema: _output, ...tool }) => tool),
   );
+  expect(before.tools[0]?._meta).toEqual(familyMeta);
   expect((await f.client.listPrompts()).prompts).toEqual(
     catalog.prompts.map(({ parameters: _parameters, ...prompt }) => prompt),
   );
@@ -567,6 +586,27 @@ it("joins late initialization during close and prevents target execution", async
     startup.release();
     await Promise.allSettled([pending, closing]);
   }
+});
+
+it("cancels in-flight initialization when the server closes", async () => {
+  const startupSignals: AbortSignal[] = [];
+  const server = new DeferredEvidenceMcpServer(
+    catalog,
+    new ToolResultDelivery(1024 * 1024),
+    async (_target, signal) => {
+      startupSignals.push(signal);
+      // Startup that only ends when cancelled: close must not wait it out.
+      await new Promise<void>((resolve) => {
+        signal.addEventListener("abort", () => resolve(), { once: true });
+      });
+    },
+  );
+  const loading = server.ensureRuntime();
+  await waitFor(() => expect(startupSignals).toHaveLength(1));
+  await server.close();
+  await loading;
+  expect(startupSignals[0]?.aborted).toBe(true);
+  expect(startupSignals[0]?.reason).toBe(OwnerCancellation.ownerClosed);
 });
 
 it("retains failed cleanup for retry without loading a replacement runtime", async () => {

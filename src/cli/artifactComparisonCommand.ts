@@ -60,7 +60,7 @@ export const registerArtifactComparisonCommand = (
               resources,
               inventoryPath: async (source, sourceSignal) => {
                 const { createArtifactPathInspection } =
-                  await import("../composition/binary.js");
+                  await import("../composition/artifactSession.js");
                 return inventoryArtifactPath(
                   createArtifactPathInspection(environment),
                   source,
