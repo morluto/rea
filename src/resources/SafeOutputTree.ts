@@ -1,5 +1,8 @@
 import { invariantViolation } from "../domain/internalInvariant.js";
-import { windowsDestinationPathIssue } from "../domain/portablePathSegment.js";
+import {
+  hasWindowsReservedFilenameCharacter,
+  windowsDestinationPathIssue,
+} from "../domain/portablePathSegment.js";
 import { HOST_PLATFORM } from "../platform/HostPlatform.js";
 import { createHash } from "node:crypto";
 import { constants } from "node:fs";
@@ -896,6 +899,11 @@ const normalizeDestinationPath = (
         "path",
         `Windows destination cannot materialize artifact path: ${JSON.stringify(path)}; Windows names cannot contain U+0001-U+001F.`,
       );
+    // Win32 has no file name for these characters, so creating the destination
+    // fails with a bare ENOENT that reads as a missing path. Refuse the name
+    // itself, before any extraction path is created.
+    if (hasWindowsReservedFilenameCharacter(path))
+      throw new DestinationPathUnrepresentableFailure(path, {});
   }
   return path;
 };

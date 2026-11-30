@@ -191,7 +191,7 @@
           </a>
           <a
             class="nav-x"
-            href="https://x.com/reatools"
+            href="https://x.com/intent/follow?screen_name=reatools"
             aria-label="Follow REA on X"
             title="Follow REA on X"
           >
@@ -243,17 +243,6 @@
                   run setup, choose your coding agent and review the proposed
                   changes.
                 </p>
-                <p>
-                  Client setup needs Node.js and REA paths that remain available
-                  after updates, plus a writable npm prefix. For system Node.js,
-                  <code>nvm</code>, <code>fnm</code>, or another version
-                  manager, follow the
-                  <a
-                    href="https://github.com/morluto/rea/blob/main/docs/getting-started/installation.md#package-runners-and-global-installation"
-                    >installation guide</a
-                  >
-                  before these commands.
-                </p>
                 <div class="code-block">
                   <div class="code-header">
                     <span>Terminal · agent setup</span
@@ -266,8 +255,7 @@
                       Copy
                     </button>
                   </div>
-                  <pre><code id="faq-setup">npm install --global rea-agents
-rea setup</code></pre>
+                  <pre><code id="faq-setup">npx rea-agents@latest setup</code></pre>
                 </div>
                 <p>
                   Setup registers REA's MCP connection and installs the matching
@@ -293,9 +281,29 @@ rea setup</code></pre>
               <details class="faq-item" id="update">
                 <summary>How do I update REA?</summary>
                 <p>
-                  REA releases frequently, including bug fixes. If you installed
-                  the CLI with npm:
+                  REA releases frequently, including bug fixes. If you set up
+                  your agent with <code>npx</code>, run setup again:
                 </p>
+                <div class="code-block">
+                  <div class="code-header">
+                    <span>Terminal · refresh agent setup</span
+                    ><button
+                      class="copy-button"
+                      type="button"
+                      data-copy="faq-update-agent"
+                      aria-label="Copy agent setup refresh command"
+                    >
+                      Copy
+                    </button>
+                  </div>
+                  <pre><code id="faq-update-agent">npx rea-agents@latest setup</code></pre>
+                </div>
+                <p>
+                  Review the changes and restart your agent. Running setup again
+                  points your agent at the new release. You can also ask your
+                  agent to update REA for you.
+                </p>
+                <p>If you installed the CLI with npm:</p>
                 <div class="code-block">
                   <div class="code-header">
                     <span>Terminal · installed CLI</span
@@ -311,29 +319,8 @@ rea setup</code></pre>
                   <pre><code id="faq-update-cli">rea update</code></pre>
                 </div>
                 <p>
-                  Follow the setup refresh command printed by the update. Or
-                  reinstall the latest global package and refresh your agent
-                  setup:
-                </p>
-                <div class="code-block">
-                  <div class="code-header">
-                    <span>Terminal · refresh agent setup</span
-                    ><button
-                      class="copy-button"
-                      type="button"
-                      data-copy="faq-update-agent"
-                      aria-label="Copy agent setup refresh command"
-                    >
-                      Copy
-                    </button>
-                  </div>
-                  <pre><code id="faq-update-agent">npm install --global rea-agents@latest
-rea setup</code></pre>
-                </div>
-                <p>
-                  Review the changes and restart your agent. Its REA connection
-                  pins a package version, so refreshing setup makes it use the
-                  new release. For one-off CLI commands, use
+                  Follow the setup refresh command printed by the update. For
+                  one-off CLI commands, use
                   <code>npx -y rea-agents@latest</code> followed by the command.
                 </p>
               </details>
@@ -519,7 +506,7 @@ rea setup</code></pre>
                       Copy
                     </button>
                   </div>
-                  <pre><code id="faq-repair">rea setup --client codex</code></pre>
+                  <pre><code id="faq-repair">npx rea-agents@latest setup --client codex</code></pre>
                 </div>
                 <p>
                   Review its plan and restart the client. If registration is
@@ -596,16 +583,36 @@ rea setup</code></pre>
     <!-- website:footer:start -->
     <!-- prettier-ignore -->
     <footer class="site-footer">
-      <div class="container footer-inner">
-        <p>REA · Reverse Engineer Anything</p>
-        <div class="footer-links">
-          <a href="../faq/">FAQ</a
-          ><a href="../contributors/">Contributors</a
-          ><a href="https://github.com/morluto/rea">Source</a
-          ><a href="https://github.com/morluto/rea/blob/main/LICENSE">MIT license</a
-          ><a href="https://discord.gg/GkcryMnJDM">Join the community</a
-          ><a href="https://x.com/reatools">Follow us on X</a>
+      <div class="container">
+        <div class="footer-grid">
+          <div class="footer-about">
+            <a class="footer-brand" href="../"
+              ><span class="brand-name">REA</span
+              ><span class="footer-caption" data-i18n-skip>Reverse Engineer Anything</span></a
+            >
+            <p>Understand how any app works, with your coding agent. Free and open source for macOS, Windows and Linux.</p>
+          </div>
+          <nav class="footer-column" aria-labelledby="footer-product">
+            <h2 id="footer-product">Product</h2>
+            <ul>
+              <li><a href="../get-started/">Get started</a></li>
+              <li><a href="../guides/">Guides</a></li>
+              <li><a href="../showcase/">Showcases</a></li>
+              <li><a href="../faq/">FAQ</a></li>
+              <li><a href="https://github.com/morluto/rea/tree/main/docs">Docs</a></li>
+            </ul>
+          </nav>
+          <nav class="footer-column" aria-labelledby="footer-community">
+            <h2 id="footer-community">Community</h2>
+            <ul>
+              <li><a href="https://github.com/morluto/rea">GitHub</a></li>
+              <li><a href="https://discord.gg/GkcryMnJDM">Discord</a></li>
+              <li><a href="https://x.com/intent/follow?screen_name=reatools">X</a></li>
+              <li><a href="../contributors/">Contributors</a></li>
+            </ul>
+          </nav>
         </div>
+        <p class="footer-legal"><a href="https://github.com/morluto/rea/blob/main/LICENSE">MIT license</a></p>
       </div>
     </footer>
     <p class="sr-only" id="copy-status" role="status" aria-live="polite"></p>
