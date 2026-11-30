@@ -202,9 +202,13 @@ const resolveLinkRun = (
           ({ base }) => !names.has(base!) || metadataFor.has(base!),
         )
       ) {
+        // Groups completed before the first possible sidecar have the same
+        // boundary under either interpretation.
+        const firstOptional = run.indexOf(possibleMetadata[0]!);
+        const boundary = firstOptional - (firstOptional % count);
         if (data.some(({ index }) => members[index]!.size > 0))
-          withholdEmptyLinks(members, run);
-        return 0;
+          withholdEmptyLinks(members, run.slice(boundary));
+        data = run.slice(0, boundary);
       }
     }
   }
@@ -429,11 +433,11 @@ const parseCpioOdcInto = (
     if (kind === "file" && contents !== null) {
       const links = octalField(header, 36, 6, "nlink");
       if (!links.ok) return links;
+      const device = octalField(header, 6, 6, "dev");
+      if (!device.ok) return device;
+      const inode = octalField(header, 12, 6, "ino");
+      if (!inode.ok) return inode;
       if (links.value > 1) {
-        const device = octalField(header, 6, 6, "dev");
-        if (!device.ok) return device;
-        const inode = octalField(header, 12, 6, "ino");
-        if (!inode.ok) return inode;
         const key = `${String(device.value)}:${String(inode.value)}`;
         const records = hardLinks.get(key) ?? [];
         records.push({ index: members.length, linkCount: links.value });
