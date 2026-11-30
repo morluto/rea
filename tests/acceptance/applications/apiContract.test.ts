@@ -302,6 +302,81 @@ cliTest(
 );
 
 cliTest(
+  "lists operations from same-document Path Items through CLI and MCP",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-path-item-reference-");
+    const path = join(root, "contract.json");
+    await writeFile(
+      path,
+      JSON.stringify({
+        openapi: "3.1.0",
+        info: { title: "Fixture", version: "1" },
+        paths: {
+          "/direct": { get: { operationId: "direct" } },
+          "/shared": { $ref: "#/components/pathItems/Shared" },
+        },
+        components: {
+          pathItems: {
+            Shared: {
+              get: { operationId: "readShared" },
+              post: { operationId: "createShared" },
+            },
+          },
+        },
+      }),
+    );
+    const { call } = await connectLocalToolsMcp({
+      REA_MCP_TOOL_FAMILIES: "application,session",
+    });
+    const complete = await call("inspect_api_contract", {
+      path,
+      detail: "complete",
+    });
+    expect(complete.isError, JSON.stringify(complete.content)).not.toBe(true);
+    const parent = parseEvidence(complete.structuredContent);
+    const report = apiContractSchema.parse(parent.normalized_result);
+    expect(
+      report.operations.map(({ path, method, source_pointer }) => [
+        path,
+        method,
+        source_pointer,
+      ]),
+    ).toEqual([
+      ["/direct", "GET", "/paths/~1direct/get"],
+      ["/shared", "GET", "/components/pathItems/Shared/get"],
+      ["/shared", "POST", "/components/pathItems/Shared/post"],
+    ]);
+    expect(report.summary).toMatchObject({
+      declared: 3,
+      unresolved_path_items: 0,
+    });
+    const referencePage = asView(
+      await call("inspect_analysis_view", {
+        source: retained(parent),
+        view: { kind: "api-contract", collection: "path-item-references" },
+      }),
+    );
+    expect(referencePage).toMatchObject({
+      items: [
+        {
+          state: "resolved",
+          source_pointer: "/paths/~1shared/$ref",
+          target_pointer: "/components/pathItems/Shared",
+        },
+      ],
+    });
+    const cliResult = await cli.run({
+      arguments: ["inspect-api-contract", path, "--json"],
+    });
+    expect(cliResult.exitCode, cliResult.stderr).toBe(0);
+    expect(parseEvidence(cliResult.json)).toEqual({
+      ...parent,
+      caller_input_path: path,
+    });
+  },
+);
+
+cliTest(
   "keeps unresolved references, malformed siblings and partial coverage offline",
   async ({ cli }) => {
     let requests = 0;
