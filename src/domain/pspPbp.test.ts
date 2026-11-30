@@ -510,6 +510,35 @@ describe("Sony PSP PBP domain parser", () => {
     ]);
   });
 
+  it("keeps a 0x0204 SFO value with bytes after its NUL terminator as hex", () => {
+    const sfo = buildParamSfoFixture([
+      {
+        key: "TITLE",
+        format: "raw",
+        dataFormat: 0x0204,
+        bytes: Buffer.from("Demo\0junk\0", "utf8"),
+        maxLen: 12,
+      },
+      { key: "DISC_ID", format: "utf8", value: "ULUS00000" },
+    ]);
+    const decoded = parseParamSfo(sfo);
+    expect(decoded.paramSfo?.title).toBeNull();
+    expect(decoded.paramSfo?.disc_id).toBe("ULUS00000");
+    expect(decoded.paramSfo?.entries[0]).toEqual(
+      expect.objectContaining({
+        key: "TITLE",
+        format_kind: "utf8",
+        string_value: null,
+        raw_hex: Buffer.from("Demo\0junk\0", "utf8").toString("hex"),
+      }),
+    );
+    expect(decoded.limitations).toEqual([
+      expect.stringContaining(
+        '"TITLE" has non-zero bytes after its NUL terminator',
+      ),
+    ]);
+  });
+
   it("still decodes repeated PARAM.SFO ranges that fit the decoded byte allowance", () => {
     const decoded = parseParamSfo(
       repeatedRangeParamSfoFixture(PSP_PBP_MAX_PARAM_SFO_ENTRIES, 512),

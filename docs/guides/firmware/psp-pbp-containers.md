@@ -48,9 +48,9 @@ When `PARAM.SFO` is non-empty and in bounds, the reader decodes its 20-byte
 - `0x0204` (`utf8`): NUL-terminated UTF-8 string (trailing NUL padding trimmed).
 - `0x0004` (`binary`): binary data, kept as `raw_hex` without text decoding.
 - `0x0404` (`uint32`): 4-byte little-endian unsigned integer.
-- Any other format code (`unknown`), a `utf8` value with invalid UTF-8 bytes or
-  no NUL within its declared length, or a non-4-byte uint32 value retains
-  `raw_hex` and records a limitation.
+- Any other format code (`unknown`), a `utf8` value with invalid UTF-8 bytes,
+  no NUL within its declared length, or non-zero bytes after its first NUL, or
+  a non-4-byte uint32 value retains `raw_hex` and records a limitation.
 
 A malformed `PARAM.SFO` (missing `\x00PSF` magic, truncated header, out-of-bounds
 key or data table, or unterminated key) leaves `param_sfo` as `null` and adds a

@@ -421,16 +421,23 @@ export const parseParamSfo = (bytes: Uint8Array): DecodedParamSfo => {
         });
         continue;
       }
-      let trimmedEnd = rawSlice.length;
-      while (trimmedEnd > 0 && rawSlice[trimmedEnd - 1] === 0) trimmedEnd -= 1;
+      const terminator = rawSlice.indexOf(0);
+      const trailingBytes = rawSlice
+        .subarray(terminator + 1)
+        .some((byte) => byte !== 0);
+      const trimmedEnd = trailingBytes ? 0 : terminator;
       charge(trimmedEnd);
-      const decoded = decodeStrictUtf8(rawSlice.subarray(0, trimmedEnd));
+      const decoded = trailingBytes
+        ? undefined
+        : decodeStrictUtf8(rawSlice.subarray(0, trimmedEnd));
       if (decoded === undefined) {
         // Only the hex fallback is retained; drop the string attempt's charge.
         decodedBytes -= trimmedEnd;
         charge(2 * rawSlice.length);
         limitations.push(
-          `PARAM.SFO UTF-8 entry "${key}" contains invalid UTF-8 bytes; raw bytes were preserved as hex.`,
+          trailingBytes
+            ? `PARAM.SFO UTF-8 entry "${key}" has non-zero bytes after its NUL terminator; raw bytes were preserved as hex.`
+            : `PARAM.SFO UTF-8 entry "${key}" contains invalid UTF-8 bytes; raw bytes were preserved as hex.`,
         );
         entries.push({
           key,
