@@ -235,12 +235,10 @@ const NPM_CMD_SHIM_PREAMBLE_LINES: readonly RegExp[] = [
   /^set "_prog=%dp0%[\\/]node\.exe"$/iu,
   /^\) else \($/iu,
   /^set "_prog=node"$/iu,
-  /^set pathext=%pathext:;\.js;=;%$/iu,
-  /^\)$/iu,
 ];
 
 const NPM_CMD_SHIM_LAUNCH =
-  /^endLocal & (?:goto #_undefined_# 2>NUL \|\| title %COMSPEC% & )?"%_prog%"\s+"%dp0%([\\/][^"%!]+)"\s+%\*$/iu;
+  /^endLocal & (?:goto #_undefined_# 2>NUL \|\| title %COMSPEC% & )?(set PATHEXT=%PATHEXT:;\.JS;=;% & )?"%_prog%"\s+"%dp0%([\\/][^"%!]+)"\s+%\*$/iu;
 
 /**
  * Recover the script an npm Windows `rea.cmd` shim launches. Ownership matches
@@ -259,14 +257,20 @@ const windowsReaCmdScript = (cmdPath: string): string | undefined => {
     .split(/\r?\n/u)
     .map((line) => line.trim())
     .filter((line) => line !== "");
-  if (lines.length !== NPM_CMD_SHIM_PREAMBLE_LINES.length + 1) return undefined;
+  // cmd-shim 9 moves PATHEXT from the ELSE block to the final launch line.
+  const legacy = lines.length === NPM_CMD_SHIM_PREAMBLE_LINES.length + 3;
+  if (!legacy && lines.length !== NPM_CMD_SHIM_PREAMBLE_LINES.length + 2)
+    return undefined;
   for (let index = 0; index < NPM_CMD_SHIM_PREAMBLE_LINES.length; index++) {
     if (!NPM_CMD_SHIM_PREAMBLE_LINES[index]!.test(lines[index]!))
       return undefined;
   }
+  if (lines.at(-2) !== ")") return undefined;
+  if (legacy && !/^set pathext=%pathext:;\.js;=;%$/iu.test(lines.at(-3)!))
+    return undefined;
   const match = NPM_CMD_SHIM_LAUNCH.exec(lines[lines.length - 1]!);
-  if (match === null) return undefined;
-  const relative = match[1]!.replace(/^[\\/]/u, "");
+  if (match === null || (match[1] === undefined) !== legacy) return undefined;
+  const relative = match[2]!.replace(/^[\\/]/u, "");
   const rawParts = relative.split(/[/\\]/u);
   if (rawParts.slice(1).includes("..")) return undefined;
   // Host path rules: Windows keeps UNC `//server/share` roots; fixtures on
