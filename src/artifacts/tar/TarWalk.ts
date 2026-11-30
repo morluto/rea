@@ -34,8 +34,8 @@ import { TarStreamEnded, type TarByteStream } from "./TarByteStream.js";
  * few attributes; the allowance only stops a declared size from forcing an
  * arbitrary allocation. `artifact_limits.tar.metadata_bytes` bounds retained
  * member metadata: a fixed per-member charge plus decoded paths, links and
- * pax owner names, and the global pax map, for streams of many tiny members or repeated
- * pax global headers.
+ * pax owner names, and the global pax map, for streams of many tiny members or
+ * repeated pax global headers.
  */
 const MEMBER_OVERHEAD_BYTES = 512;
 /** One map entry retained with a pax keyword, besides its key and value bytes. */

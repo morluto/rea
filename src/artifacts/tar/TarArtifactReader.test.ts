@@ -750,6 +750,50 @@ describe("tar header edge cases", () => {
     expect(accepted.coverage[0]?.status).toBe("complete");
   });
 
+  it("keeps inherited owner charges when a global name is replaced", async () => {
+    const owner = "a".repeat(3_000);
+    const replacement = "b".repeat(3_000);
+    const globalOwner = (value: string) => {
+      const pax = Buffer.from(`3012 uname=${value}\n`);
+      return Buffer.concat([
+        tarHeader({ name: "GlobalHead", type: "g" }, pax.length),
+        pax,
+        Buffer.alloc(512 - (pax.length % 512)),
+      ]);
+    };
+    const inventory = async (fourthMember: boolean) => {
+      const archive = Buffer.concat([
+        globalOwner(owner),
+        tarHeader({ name: "first" }, 0),
+        tarHeader({ name: "second" }, 0),
+        globalOwner(replacement),
+        tarHeader({ name: "third" }, 0),
+        ...(fourthMember ? [tarHeader({ name: "fourth" }, 0)] : []),
+        end,
+      ]);
+      const reader = new TarArtifactReader(
+        await write("pax-global-owner-budget.tar", archive),
+        undefined,
+        undefined,
+        { ...DEFAULT_TAR_READER_LIMITS, metadata_bytes: 30_000 },
+      );
+      try {
+        const entries: ArtifactEntry[] = [];
+        for await (const entry of reader.entries()) entries.push(entry);
+        return entries;
+      } finally {
+        await reader.close();
+      }
+    };
+    expect(
+      (await inventory(false)).map((entry) => entry.formatMetadata?.uname),
+    ).toEqual([owner, owner, replacement]);
+    await expect(inventory(true)).rejects.toMatchObject({
+      reason: "limit",
+      readerLimit: { parameter: "artifact_limits.tar.metadata_bytes" },
+    });
+  });
+
   it("charges hdrcharset=BINARY warnings to the retained metadata allowance", async () => {
     const metadataBytes = 64 * 1024;
     // The same-sized uname leaves the global map charge unchanged; only the
