@@ -133,3 +133,28 @@ it("exposes a legacy-only row to a removal read", () => {
   if (!preserved.ok) return;
   expect(Object.keys(preserved.value.legacyServers)).toEqual(["rea"]);
 });
+
+/**
+ * Muse Code reads `schema_version` as a required number. A stored string is
+ * refused by a write instead of being preserved and reported as success, while a
+ * removal still reads the document for its tables.
+ */
+describe("Muse Code schema version type", () => {
+  const stringVersion = '{"schema_version":"1","mcpServers":{}}';
+
+  it("refuses a write over a non-numeric version", () => {
+    const refused = parseClientConfiguration(stringVersion, "muse");
+    expect(refused.ok).toBe(false);
+    if (refused.ok) return;
+    expect(refused.error.kind).toBe("shape");
+  });
+
+  it("still reads the document for a removal", () => {
+    const preserved = parseClientConfiguration(
+      stringVersion,
+      "muse",
+      "preserve",
+    );
+    expect(preserved.ok).toBe(true);
+  });
+});

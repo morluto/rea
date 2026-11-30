@@ -425,6 +425,19 @@ const readClientDocument = (
     throw new ClientConfigurationShapeError(
       `Muse Code holds both "mcpServers" and the legacy "mcp_servers"; it disables MCP for the session when both exist, so REA will not choose one. Keep a single table (preferably "mcpServers") and run setup again.`,
     );
+  // Muse Code reads `schema_version` as a required number and rejects a file whose
+  // value is anything else, so a write refuses a stored string instead of
+  // preserving it and reporting success. A removal still reads the document, since
+  // it only needs the tables to establish ownership.
+  if (
+    format === "muse" &&
+    ambiguity === "refuse" &&
+    Object.hasOwn(document, "schema_version") &&
+    typeof document.schema_version !== "number"
+  )
+    throw new ClientConfigurationShapeError(
+      `Muse Code requires a numeric "schema_version", and this settings file stores ${JSON.stringify(document.schema_version)}. Set it to a number and run setup again.`,
+    );
   const value = document[serversKey];
   const servers =
     value === undefined ? {} : requireObject(value, `"${serversKey}"`);
