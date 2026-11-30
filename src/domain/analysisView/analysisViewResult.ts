@@ -677,6 +677,11 @@ export const batchDecompileViewResultSchema = z
         view: batchDecompileViewCollections.pseudocode.request,
         item: batchDecompileViewCollections.pseudocode.item,
       }),
+      z.strictObject({
+        ...batchDecompilePage,
+        view: batchDecompileViewCollections.pseudocode.compactRequest,
+        item: batchDecompileViewCollections.pseudocode.compactItem,
+      }),
     ]),
   );
 

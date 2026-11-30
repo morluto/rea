@@ -390,7 +390,33 @@ describe("batchDecompileView compact error diagnostics", () => {
           selector: "mismatched_refusal_op",
         }),
       },
-      // 7 & 8: Repeated duplicate selectors with different per-item outcomes
+      // 7: Both errors omit details.operation (e.g. Kuna data-entry refusal: must NOT equate!)
+      {
+        address: "both_missing_op",
+        procedure: {
+          status: "unknown",
+          error: ambiguousError(undefined, { selector: "both_missing_op" }),
+        },
+        status: "error",
+        error: ambiguousError(undefined, { selector: "both_missing_op" }),
+      },
+      // 8: Both errors share the same mismatched details.refusal.operation (must NOT equate!)
+      {
+        address: "both_mismatched_refusal_op",
+        procedure: {
+          status: "unknown",
+          error: ambiguousError("procedure_address", {
+            selector: "both_mismatched_refusal_op",
+            refusalOperation: "other_operation",
+          }),
+        },
+        status: "error",
+        error: ambiguousError("procedure_pseudo_code", {
+          selector: "both_mismatched_refusal_op",
+          refusalOperation: "other_operation",
+        }),
+      },
+      // 9 & 10: Repeated duplicate selectors with different per-item outcomes
       {
         address: "dup",
         procedure: {
@@ -515,6 +541,20 @@ describe("batchDecompileView compact error diagnostics", () => {
       },
       {
         index: 7,
+        address: "both_missing_op",
+        procedure: { status: "unknown", error: { projection: "compact" } },
+        status: "error",
+        error: { projection: "compact" },
+      },
+      {
+        index: 8,
+        address: "both_mismatched_refusal_op",
+        procedure: { status: "unknown", error: { projection: "compact" } },
+        status: "error",
+        error: { projection: "compact" },
+      },
+      {
+        index: 9,
         address: "dup",
         procedure: {
           status: "unknown",
@@ -527,7 +567,7 @@ describe("batchDecompileView compact error diagnostics", () => {
         error: { projection: "compact" },
       },
       {
-        index: 8,
+        index: 10,
         address: "dup",
         procedure: {
           status: "unknown",
@@ -537,7 +577,7 @@ describe("batchDecompileView compact error diagnostics", () => {
         error: { projection: "compact", code: "execution_failure" },
       },
       {
-        index: 9,
+        index: 11,
         address: "0x405000",
         procedure: {
           status: "resolved",
@@ -687,5 +727,150 @@ describe("batchDecompileView compact error diagnostics", () => {
         ],
       }),
     ).toBeUndefined();
+
+    // Switching from compact items with inline pseudocode preserves compact error_detail.
+    expect(
+      smallerBatchDecompileSelection({
+        kind: "batch-decompile",
+        view: {
+          ...baseView,
+          include_pseudocode: true,
+          error_detail: "compact",
+        },
+        items: [{ index: 2, status: "ok", procedure: { status: "unknown" } }],
+      }),
+    ).toEqual({
+      kind: "batch-decompile",
+      collection: "pseudocode",
+      index: 2,
+      error_detail: "compact",
+    });
+
+    // Oversized pseudocode page with an error-bearing procedure compacts errors first.
+    const pseudocodeView = {
+      kind: "batch-decompile" as const,
+      collection: "pseudocode" as const,
+      index: 2,
+      offset: 0,
+      limit: 16_384,
+    };
+    expect(
+      smallerBatchDecompileSelection({
+        kind: "batch-decompile",
+        view: pseudocodeView,
+        item: { procedure: { status: "unknown" } },
+      }),
+    ).toEqual({ ...pseudocodeView, error_detail: "compact" });
+
+    // Once compact (or error-free), pseudocode pages halve limit while preserving error_detail.
+    expect(
+      smallerBatchDecompileSelection({
+        kind: "batch-decompile",
+        view: { ...pseudocodeView, error_detail: "compact" },
+        item: { procedure: { status: "unknown" } },
+      }),
+    ).toEqual({ ...pseudocodeView, limit: 8_192, error_detail: "compact" });
+  });
+
+  it("supports compact error_detail on pseudocode pages without restoring omitted diagnostics", () => {
+    const diagnostics = ghidraDiagnostics();
+    const { parent } = batchParent([
+      {
+        address: "fallback_ok",
+        procedure: {
+          status: "unknown",
+          error: ambiguousError("procedure_address", {
+            selector: "fallback_ok",
+            diagnostics,
+          }),
+        },
+        status: "ok",
+        pseudocode: "int fallback_ok(void) { return 1; }",
+      },
+      {
+        address: "0x405000",
+        procedure: {
+          status: "resolved",
+          address: "0x405000",
+          name: null,
+          name_error: ambiguousError("address_name", {
+            selector: "0x405000",
+            diagnostics,
+          }),
+        },
+        status: "ok",
+        pseudocode: "void named(void) {}",
+      },
+    ]);
+    const projectBody = (
+      index: number,
+      errorDetail?: "complete" | "compact",
+    ) => {
+      const admitted = batchDecompileViewRequestSchema.parse({
+        kind: "batch-decompile",
+        collection: "pseudocode",
+        index,
+        ...(errorDetail === undefined ? {} : { error_detail: errorDetail }),
+      });
+      const projected = projectAnalysisView(parent, admitted);
+      if (!projected.ok) throw projected.error;
+      expect(analysisViewResultSchema.safeParse(projected.value).success).toBe(
+        true,
+      );
+      return projected.value;
+    };
+
+    const completeBody = projectBody(0);
+    const compactBody = projectBody(0, "compact");
+    const compactNameErrorBody = projectBody(1, "compact");
+    if (
+      completeBody.kind !== "batch-decompile" ||
+      !("item" in completeBody) ||
+      compactBody.kind !== "batch-decompile" ||
+      !("item" in compactBody) ||
+      compactNameErrorBody.kind !== "batch-decompile" ||
+      !("item" in compactNameErrorBody)
+    )
+      throw new Error("Expected batch-decompile pseudocode view");
+
+    expect(completeBody.item.procedure).toMatchObject({
+      status: "unknown",
+      error: { details: { diagnostics } },
+    });
+    expect(compactBody.item.procedure).toMatchObject({
+      status: "unknown",
+      error: {
+        projection: "compact",
+        details: { operation: "procedure_address" },
+        omitted_detail_keys: ["diagnostics"],
+        complete_error_in_parent: true,
+      },
+    });
+    expect(JSON.stringify(compactBody.item)).not.toContain("runtime_root");
+    expect(compactNameErrorBody.item.procedure).toMatchObject({
+      status: "resolved",
+      address: "0x405000",
+      name: null,
+      name_error: {
+        projection: "compact",
+        details: { operation: "address_name" },
+        omitted_detail_keys: ["diagnostics"],
+        complete_error_in_parent: true,
+      },
+    });
+
+    // Strict schema forbids mixing complete and compact pseudocode items.
+    expect(
+      analysisViewResultSchema.safeParse({
+        ...completeBody,
+        item: compactBody.item,
+      }).success,
+    ).toBe(false);
+    expect(
+      analysisViewResultSchema.safeParse({
+        ...compactBody,
+        item: completeBody.item,
+      }).success,
+    ).toBe(false);
   });
 });

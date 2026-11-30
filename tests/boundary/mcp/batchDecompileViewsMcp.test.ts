@@ -1273,3 +1273,88 @@ it("recovers an oversized single failed batch row by offering compact error_deta
     },
   ]);
 });
+
+it("preserves compact error_detail when paging an oversized body with oversized lookup diagnostics", async () => {
+  const budget = 64 * 1024;
+  const hugeDiagnostics = {
+    diagnostic_scope: "request",
+    padding: "d".repeat(budget),
+  };
+  const largeBody = `int fallback(void) { /*${"x".repeat(budget * 2)}*/ }`;
+  const harness = await connect("compact", {
+    budget,
+    execute: (operation, input) => {
+      if (operation === "procedure_address")
+        return Promise.resolve(
+          err(
+            new GhidraSessionError(
+              "remote",
+              "no function: fallback",
+              hugeDiagnostics,
+              { remoteCode: "procedure_not_found" },
+            ),
+          ),
+        );
+      if (operation === "procedure_pseudo_code")
+        return Promise.resolve(ok({ value: largeBody, limitations: [] }));
+      return Promise.resolve(ok(ghidraFixtureResult(operation, input)));
+    },
+  });
+  const summary = viewOf(
+    (
+      await harness.call("batch_decompile", {
+        addresses: ["fallback"],
+        detail: "summary",
+      })
+    ).evidence,
+  );
+  const parentId = z.string().parse(summary.parent_evidence_id);
+  const overflow = parseMcpToolError(
+    await harness.reply("inspect_analysis_view", {
+      source: retained(parentId),
+      view: {
+        kind: "batch-decompile",
+        collection: "items",
+        include_pseudocode: true,
+        error_detail: "compact",
+      },
+    }),
+  ).error;
+  expect(overflow.code).toBe("resource_constraint");
+  const continuation = z
+    .object({
+      details: z.object({
+        reported_limits: z.object({
+          continuation: z.object({
+            name: z.literal("inspect_analysis_view"),
+            arguments: inspectAnalysisViewContract.inputSchema,
+          }),
+        }),
+      }),
+    })
+    .parse(overflow).details.reported_limits.continuation;
+  expect(continuation.arguments.view).toMatchObject({
+    kind: "batch-decompile",
+    collection: "pseudocode",
+    index: 0,
+    error_detail: "compact",
+  });
+  const recovered = await harness.call(
+    continuation.name,
+    continuation.arguments,
+  );
+  expect(viewOf(recovered.evidence).item).toMatchObject({
+    index: 0,
+    address: "fallback",
+    procedure: {
+      status: "unknown",
+      error: {
+        projection: "compact",
+        details: { operation: "procedure_address" },
+        omitted_detail_keys: ["diagnostics"],
+        complete_error_in_parent: true,
+      },
+    },
+    pseudocode_code_units: largeBody.length,
+  });
+});

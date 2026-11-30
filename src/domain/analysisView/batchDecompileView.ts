@@ -92,15 +92,14 @@ const itemsRequestBaseShape = {
     ),
 };
 
+// detail-level: how much of each retained error object the caller asks to see, not what was examined.
+const errorDetailSchema = z.enum(["complete", "compact"]).exactOptional();
+
 const itemsRequestSchema = z.strictObject({
   ...itemsRequestBaseShape,
-  // detail-level: how much of each retained error object the caller asks to see, not what was examined.
-  error_detail: z
-    .enum(["complete", "compact"])
-    .exactOptional()
-    .describe(
-      'Diagnostic detail for failed identity lookups and item errors. Omitted or "complete" returns exact retained error objects. "compact" keeps actionable error fields and operation provenance, omits verbose provider diagnostics, and references the item error when identity-lookup and decompile errors match on every structured field except details.operation (and a matching details.refusal.operation); complete retained errors remain in the parent Evidence.',
-    ),
+  error_detail: errorDetailSchema.describe(
+    'Diagnostic detail for failed identity lookups and item errors. Omitted or "complete" returns exact retained error objects. "compact" keeps actionable error fields and operation provenance, omits verbose provider diagnostics, and references the item error when identity-lookup and decompile errors both record details.operation and match on every structured field except details.operation (and a matching details.refusal.operation); complete retained errors remain in the parent Evidence.',
+  ),
 });
 
 const completeItemsRequestSchema = z.strictObject({
@@ -113,7 +112,7 @@ const compactItemsRequestSchema = z.strictObject({
   error_detail: z.literal("compact"),
 });
 
-const pseudocodeRequestSchema = z.strictObject({
+const pseudocodeRequestBaseShape = {
   kind: z.literal("batch-decompile"),
   collection: z.literal("pseudocode"),
   index: z.int().nonnegative().describe("Exact item position from a row."),
@@ -125,6 +124,23 @@ const pseudocodeRequestSchema = z.strictObject({
     .describe(
       "UTF-16 code units in this page. A page size only: coverage reports the complete body and the next offset.",
     ),
+};
+
+const pseudocodeRequestSchema = z.strictObject({
+  ...pseudocodeRequestBaseShape,
+  error_detail: errorDetailSchema.describe(
+    'Diagnostic detail for failed identity or label lookups on this item\'s procedure field. Omitted or "complete" returns exact retained error objects; "compact" omits verbose provider diagnostics while keeping actionable error fields and operation provenance.',
+  ),
+});
+
+const completePseudocodeRequestSchema = z.strictObject({
+  ...pseudocodeRequestBaseShape,
+  error_detail: z.literal("complete").exactOptional(),
+});
+
+const compactPseudocodeRequestSchema = z.strictObject({
+  ...pseudocodeRequestBaseShape,
+  error_detail: z.literal("compact"),
 });
 
 /** Select rows of a completed batch or page one retained pseudocode body. */
@@ -179,7 +195,6 @@ const matchingProcedureErrorSchema = z.strictObject({
   operation: z
     .string()
     .min(1)
-    .exactOptional()
     .describe(
       "Operation recorded on the retained procedure lookup error, kept separate from the item error's operation.",
     ),
@@ -326,9 +341,16 @@ export const batchDecompileViewCollections = {
     compactRows: z.array(compactBatchDecompileRowSchema),
   },
   pseudocode: {
-    request: pseudocodeRequestSchema,
+    request: completePseudocodeRequestSchema,
     item: z.strictObject({
       ...itemIdentity,
+      ...analysisTextPageItemSchema.shape,
+      pseudocode_code_units: z.int().positive(),
+    }),
+    compactRequest: compactPseudocodeRequestSchema,
+    compactItem: z.strictObject({
+      ...itemPosition,
+      procedure: standaloneCompactProcedureSchema,
       ...analysisTextPageItemSchema.shape,
       pseudocode_code_units: z.int().positive(),
     }),
@@ -409,30 +431,19 @@ const nonEmptyDetailString = (
   return typeof value === "string" && value.length > 0 ? value : undefined;
 };
 
-const refusalWithoutOperation = (
-  refusal: JsonValue | undefined,
-  operation: JsonValue,
-): Readonly<Record<string, JsonValue>> | undefined => {
-  if (!isRecord(refusal) || refusal.operation !== operation) return undefined;
-  const { operation: _refusalOperation, ...restRefusal } = refusal;
-  return restRefusal;
-};
-
 const errorWithoutOperation = (
   error: AnalysisErrorProjection,
-): Readonly<Record<string, JsonValue>> => {
-  if (error.details === undefined || !("operation" in error.details))
-    return error;
-  const operation = error.details.operation;
+  operation: string,
+): Readonly<Record<string, JsonValue>> | undefined => {
+  if (error.details === undefined) return undefined;
   const { operation: _operation, ...restDetails } = error.details;
-  const normalizedRefusal = refusalWithoutOperation(
-    restDetails.refusal,
-    operation,
-  );
-  const normalizedDetails: Readonly<Record<string, JsonValue>> =
-    normalizedRefusal === undefined
-      ? restDetails
-      : { ...restDetails, refusal: normalizedRefusal };
+  let normalizedDetails: Readonly<Record<string, JsonValue>> = restDetails;
+  if (isRecord(restDetails.refusal) && "operation" in restDetails.refusal) {
+    if (restDetails.refusal.operation !== operation) return undefined;
+    const { operation: _refusalOperation, ...restRefusal } =
+      restDetails.refusal;
+    normalizedDetails = { ...restDetails, refusal: restRefusal };
+  }
   const { details: _details, ...topLevel } = error;
   return Object.keys(normalizedDetails).length === 0
     ? topLevel
@@ -440,34 +451,32 @@ const errorWithoutOperation = (
 };
 
 /**
- * True only when every structured field of both complete retained errors matches
- * canonically except `details.operation`. Never infers equivalence from text alone.
+ * Returns the lookup error's recorded operation only when both complete
+ * retained errors carry non-empty `details.operation`, any recorded
+ * `details.refusal.operation` agrees with its enclosing `details.operation`,
+ * and every other structured field matches canonically. Never infers
+ * equivalence from text alone.
  */
-const errorsMatchExceptOperation = (
+const matchingLookupOperation = (
   lookupError: AnalysisErrorProjection,
   decompileError: AnalysisErrorProjection,
-): boolean => {
-  const lookupHasOperation =
-    lookupError.details !== undefined && "operation" in lookupError.details;
-  const decompileHasOperation =
-    decompileError.details !== undefined &&
-    "operation" in decompileError.details;
-  if (lookupHasOperation !== decompileHasOperation) return false;
-  if (
-    lookupHasOperation &&
-    (nonEmptyDetailString(lookupError, "operation") === undefined ||
-      nonEmptyDetailString(decompileError, "operation") === undefined)
-  )
-    return false;
-  const lookupCanonical = serializeCanonicalValue(
-    errorWithoutOperation(lookupError),
+): string | undefined => {
+  const lookupOperation = nonEmptyDetailString(lookupError, "operation");
+  const decompileOperation = nonEmptyDetailString(decompileError, "operation");
+  if (lookupOperation === undefined || decompileOperation === undefined)
+    return undefined;
+  const normalizedLookup = errorWithoutOperation(lookupError, lookupOperation);
+  const normalizedDecompile = errorWithoutOperation(
+    decompileError,
+    decompileOperation,
   );
-  const decompileCanonical = serializeCanonicalValue(
-    errorWithoutOperation(decompileError),
-  );
-  return (
-    lookupCanonical !== undefined && lookupCanonical === decompileCanonical
-  );
+  if (normalizedLookup === undefined || normalizedDecompile === undefined)
+    return undefined;
+  const lookupCanonical = serializeCanonicalValue(normalizedLookup);
+  const decompileCanonical = serializeCanonicalValue(normalizedDecompile);
+  return lookupCanonical !== undefined && lookupCanonical === decompileCanonical
+    ? lookupOperation
+    : undefined;
 };
 
 const compactBatchError = (
@@ -508,14 +517,14 @@ const compactBatchError = (
 
 const matchingProcedureError = (
   lookupError: AnalysisErrorProjection,
+  operation: string,
 ): z.output<typeof matchingProcedureErrorSchema> => {
-  const operation = nonEmptyDetailString(lookupError, "operation");
   const providerId = nonEmptyDetailString(lookupError, "provider_id");
   return {
     projection: "matches-item-error-except-operation",
     code: lookupError.code,
     category: lookupError.category,
-    ...(operation === undefined ? {} : { operation }),
+    operation,
     ...(providerId === undefined ? {} : { provider_id: providerId }),
     complete_error_in_parent: true,
   };
@@ -542,15 +551,18 @@ const compactStandaloneProcedure = (
 const compactErrorItemProcedure = (
   procedure: BatchProcedureIdentity,
   itemError: AnalysisErrorProjection,
-): z.output<typeof errorItemCompactProcedureSchema> =>
-  procedure.status === "resolved"
-    ? compactResolvedProcedure(procedure)
-    : {
-        status: "unknown",
-        error: errorsMatchExceptOperation(procedure.error, itemError)
-          ? matchingProcedureError(procedure.error)
-          : compactBatchError(procedure.error),
-      };
+): z.output<typeof errorItemCompactProcedureSchema> => {
+  if (procedure.status === "resolved")
+    return compactResolvedProcedure(procedure);
+  const matchedOperation = matchingLookupOperation(procedure.error, itemError);
+  return {
+    status: "unknown",
+    error:
+      matchedOperation === undefined
+        ? compactBatchError(procedure.error)
+        : matchingProcedureError(procedure.error, matchedOperation),
+  };
+};
 
 const batchUnknowns = (
   items: readonly BatchDecompileItem[],
@@ -681,9 +693,7 @@ export const projectBatchDecompileView = (
   if (!parsed.ok) return parsed;
   const batch = parsed.value;
   const compactErrors =
-    view.kind === "batch-decompile" &&
-    view.collection === "items" &&
-    view.error_detail === "compact";
+    view.kind === "batch-decompile" && view.error_detail === "compact";
   const shared = {
     parent_evidence_id: parent.evidenceId,
     parent_operation: OPERATION,
@@ -771,9 +781,28 @@ export const projectBatchDecompileView = (
     );
   const page = analysisTextPage(item.pseudocode, view.offset, view.limit);
   if (!page.ok) return page;
+  const { error_detail, ...restView } = view;
+  if (error_detail === "compact")
+    return ok({
+      kind: "batch-decompile" as const,
+      view: { ...restView, error_detail: "compact" as const },
+      ...shared,
+      ...context,
+      item: {
+        index: view.index,
+        address: item.address,
+        procedure: compactStandaloneProcedure(item.procedure),
+        pseudocode_code_units: item.pseudocode.length,
+        ...page.value.item,
+      },
+      coverage: page.value.coverage,
+    });
   return ok({
     kind: "batch-decompile" as const,
-    view,
+    view:
+      error_detail === undefined
+        ? restView
+        : { ...restView, error_detail: "complete" as const },
     ...shared,
     ...context,
     item: {
@@ -787,6 +816,11 @@ export const projectBatchDecompileView = (
   });
 };
 
+const deliveredProcedureSchema = z.looseObject({
+  status: z.string(),
+  name_error: z.unknown().optional(),
+});
+
 const deliveredPageSchema = z.looseObject({
   view: batchDecompileViewRequestSchema,
   items: z
@@ -794,16 +828,21 @@ const deliveredPageSchema = z.looseObject({
       z.looseObject({
         index: z.int(),
         status: z.string(),
-        procedure: z
-          .looseObject({
-            status: z.string(),
-            name_error: z.unknown().optional(),
-          })
-          .optional(),
+        procedure: deliveredProcedureSchema.optional(),
       }),
     )
     .optional(),
+  item: z
+    .looseObject({
+      procedure: deliveredProcedureSchema.optional(),
+    })
+    .optional(),
 });
+
+const procedureHasError = (
+  procedure: z.output<typeof deliveredProcedureSchema> | undefined,
+): boolean =>
+  procedure?.status === "unknown" || procedure?.name_error !== undefined;
 
 /**
  * The next selection when a delivered page did not fit: fewer rows, then one
@@ -823,21 +862,29 @@ export const smallerBatchDecompileSelection = (
     return undefined;
   const page = deliveredPageSchema.safeParse(delivered);
   if (!page.success) return undefined;
-  const { view, items = [] } = page.data;
-  if (view.collection === "pseudocode")
+  const { view, items = [], item } = page.data;
+  if (view.collection === "pseudocode") {
+    if (view.error_detail !== "compact" && procedureHasError(item?.procedure))
+      return { ...view, error_detail: "compact" };
     return view.limit > 1
       ? { ...view, limit: Math.floor(view.limit / 2) }
       : undefined;
+  }
   if (items.length > 1) return { ...view, limit: Math.floor(items.length / 2) };
   const [row] = items;
   if (row?.status === "ok" && view.include_pseudocode)
-    return { kind: view.kind, collection: "pseudocode", index: row.index };
+    return {
+      kind: view.kind,
+      collection: "pseudocode",
+      index: row.index,
+      ...(view.error_detail === "compact"
+        ? { error_detail: "compact" as const }
+        : {}),
+    };
   if (
     row !== undefined &&
     view.error_detail !== "compact" &&
-    (row.status === "error" ||
-      row.procedure?.status === "unknown" ||
-      row.procedure?.name_error !== undefined)
+    (row.status === "error" || procedureHasError(row.procedure))
   )
     return { ...view, error_detail: "compact" };
   return undefined;
