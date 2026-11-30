@@ -433,6 +433,12 @@ describe("update failures and version boundaries", () => {
       "remediation",
       expect.not.stringContaining("npm install --global"),
     );
+    expect(result).toHaveProperty(
+      "remediation",
+      expect.stringContaining(
+        "If you set up REA with npx, run npx rea-agents@latest setup",
+      ),
+    );
     expect(host.installedVersions).toEqual([]);
   });
 
