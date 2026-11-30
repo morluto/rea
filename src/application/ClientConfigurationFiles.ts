@@ -849,7 +849,7 @@ export const readEffectiveClientRegistrationConfiguration = async (
       // dialect, so parse that view (bare maps included) and apply the
       // same load checks ordinary project rows get.
       const source = userByPath.get(userPath);
-      if (source === undefined) continue;
+      if (source === undefined || source.sourcePath === undefined) continue;
       if (client.format !== "copilot_cli") {
         sources.push(
           client.name === "devin"
