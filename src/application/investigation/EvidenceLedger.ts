@@ -89,6 +89,7 @@ export class EvidenceLedger {
   #sortedUnknownHeads: readonly ResidualUnknown[] | undefined;
   #recordBytes = new Map<string, number>();
   #cachedImmutableBundle: EvidenceBundle | undefined;
+  #cachedInspectionRecords: EvidenceInspectionRecords | undefined;
   readonly #retained: Budget;
   constructor(
     private readonly retentionPolicy: InvestigationRetentionPolicy = {},
@@ -329,12 +330,15 @@ export class EvidenceLedger {
 
   /** Read the facts used by partial Evidence inspection in canonical ID order. */
   evidenceInspectionRecords(): EvidenceInspectionRecords {
-    return {
-      records: [...this.#records.values()].sort((left, right) =>
-        compareUnicodeCodePoints(left.evidence_id, right.evidence_id),
+    this.#cachedInspectionRecords ??= Object.freeze({
+      records: Object.freeze(
+        [...this.#records.values()].sort((left, right) =>
+          compareUnicodeCodePoints(left.evidence_id, right.evidence_id),
+        ),
       ),
       unknownRevisions: this.#unknownRevisions.size,
-    };
+    });
+    return this.#cachedInspectionRecords;
   }
 
   /** Check whether one immutable Evidence ID is present in this ledger. */
@@ -586,6 +590,7 @@ export class EvidenceLedger {
     this.#records.clear();
     this.#unknownRevisions.clear();
     this.#cachedImmutableBundle = undefined;
+    this.#cachedInspectionRecords = undefined;
     this.#unknownHeads.clear();
     this.#sortedUnknownHeads = undefined;
     this.#retained.restore(0);
@@ -779,6 +784,7 @@ export class EvidenceLedger {
 
   #commitAccounting(changes: RetentionChanges): void {
     this.#cachedImmutableBundle = undefined;
+    this.#cachedInspectionRecords = undefined;
     for (const [id, bytes] of changes.recordBytes)
       this.#recordBytes.set(id, bytes);
     // #admitChanges admitted the delta against the same, unchanged allowance.

@@ -137,6 +137,9 @@ it("inspects retained pages without constructing an Evidence bundle", async () =
   expect(unknown.isError).not.toBe(true);
   const canonicalBundle = session.immutableEvidenceBundle();
   expect(canonicalBundle.unknowns).toHaveLength(1);
+  const snapshot = session.evidenceInspectionRecords();
+  expect(snapshot).toBe(session.evidenceInspectionRecords());
+  expect(Object.isFrozen(snapshot.records)).toBe(true);
   const builder = vi.spyOn(session, "immutableEvidenceBundle");
   try {
     for (const detail of ["summary", "records", "links"] as const) {
@@ -153,6 +156,17 @@ it("inspects retained pages without constructing an Evidence bundle", async () =
     const complete = await reply({ detail: "complete" });
     expect(complete.structuredContent).toMatchObject({
       result: canonicalBundle,
+    });
+    expect(builder).toHaveBeenCalledOnce();
+    expect(session.evidenceInspectionRecords()).toBe(snapshot);
+    expect(session.recordEvidence(unretainedSource).ok).toBe(true);
+    expect(session.evidenceInspectionRecords()).not.toBe(snapshot);
+    const page = await reply({
+      detail: "records",
+      filters: { evidence_id: unretainedSource.evidence_id },
+    });
+    expect(page.structuredContent).toMatchObject({
+      result: { records: [unretainedSource] },
     });
     expect(builder).toHaveBeenCalledOnce();
   } finally {
