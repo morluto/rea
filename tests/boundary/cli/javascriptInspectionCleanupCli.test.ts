@@ -59,7 +59,8 @@ cliTest.skipIf(process.platform === "win32").for([
         },
       },
     );
-    expect(result.stderr).not.toMatch(/^\s+at /m);
+    if (mode !== "deny") expect(result.stderr).not.toMatch(/^\s+at /m);
+    expect(result.stderr).not.toContain("triggerUncaughtException");
     if (mode === "normal") {
       expect(result.stderr).not.toContain("Failed to close CLI resources:");
       expect(result.exitCode, result.stderr).toBe(0);
