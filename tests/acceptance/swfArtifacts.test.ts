@@ -265,3 +265,57 @@ cliTest(
     );
   },
 );
+
+cliTest.for([
+  {
+    field: "binary_data_count",
+    tags: [binary(1, Buffer.from("A")), binary(2, Buffer.from("B"))],
+    required: 2,
+  },
+  {
+    field: "symbol_bytes",
+    // Two six-byte SymbolClass payloads charge the same aggregate budget.
+    tags: [
+      tag(76, Buffer.from("\x01\0\x01\0A\0")),
+      tag(76, Buffer.from("\x01\0\x02\0B\0")),
+    ],
+    required: 12,
+  },
+] as const)(
+  "admits SWF at the exact $field limit and refuses one unit below it",
+  async ({ field, tags, required }, { cli }) => {
+    const root = await createTestTempDirectory("rea-swf-boundary-");
+    const path = join(root, "movie.swf");
+    await writeFile(path, movie(tags));
+    const inspect = (selected: number) =>
+      cli.run({
+        arguments: [
+          "inspect-artifact",
+          path,
+          "--artifact-limits",
+          JSON.stringify({ swf: { [field]: selected } }),
+          "--json",
+        ],
+      });
+
+    const refused = await inspect(required - 1);
+    expect(refused.exitCode).toBe(1);
+    expect(refused.json).toMatchObject({
+      code: "partial",
+      details: {
+        reader_limit: {
+          parameter: `artifact_limits.swf.${field}`,
+          effective_value: required - 1,
+          required_value: required,
+          applies_at: "next_operation",
+        },
+      },
+    });
+
+    const recovered = await inspect(required);
+    expect(recovered.exitCode, recovered.stdout + recovered.stderr).toBe(0);
+    expect(readInventory(recovered.json).effective_limits?.swf?.[field]).toBe(
+      required,
+    );
+  },
+);
