@@ -178,6 +178,34 @@ it("inventories NRO segments and ASET icon, NACP and RomFS", async () => {
   }
 });
 
+it.each([0n, 0x37n])(
+  "omits an ASET asset starting inside its header at %s",
+  async (relative) => {
+    const image = buildNro({
+      assets: {
+        icon: Buffer.from("icon-bytes"),
+        romfs: Buffer.from("romfs-bytes"),
+      },
+    });
+    const aset = image.readUInt32LE(0x18);
+    image.writeBigUInt64LE(relative, aset + 0x28);
+    const snapshot = await scanCanonicalArtifactInventory(
+      await writeCarrier("overlap.nro", image),
+    );
+    expect(snapshot.coverage.status).toBe("unknown");
+    expect(snapshot.limitations.join(" ")).toContain(
+      "romfs asset starts inside the ASET header",
+    );
+    expect(snapshot.occurrences.map((row) => row.logical_path).sort()).toEqual([
+      ".",
+      "assets/icon.jpg",
+      "data.bin",
+      "rodata.bin",
+      "text.bin",
+    ]);
+  },
+);
+
 it("keeps NRO assets when bytes follow the last ASET range", async () => {
   const image = buildNro({ assets: { romfs: Buffer.from("romfs-bytes") } });
   const suffix = Buffer.from("extra");
