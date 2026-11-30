@@ -69,9 +69,9 @@ msgstr "Автор: N0zoM1z0 · 10 октября 2026"
 #: website/public/blog/touhou-reconstruction/index.html:1105
 #: website/public/contributors/index.html:2273
 #: website/public/examples/dino-lab/index.html:500
-#: website/public/faq/index.html:611
-#: website/public/first-investigation/index.html:573
-#: website/public/get-started/index.html:1932
+#: website/public/faq/index.html:612
+#: website/public/first-investigation/index.html:574
+#: website/public/get-started/index.html:1939
 #: website/public/guides/browser/index.html:532
 #: website/public/guides/index.html:326
 #: website/public/guides/javascript/index.html:536
@@ -2329,15 +2329,15 @@ msgctxt "page:faq/index.html"
 msgid "How do I install REA?"
 msgstr "Как установить REA?"
 
-#: website/public/faq/index.html:258
+#: website/public/faq/index.html:259
 msgctxt "page:faq/index.html"
 msgid "Terminal · agent setup"
 msgstr "Терминал · настройка агента"
 
-#: website/public/faq/index.html:259 website/public/faq/index.html:301
-#: website/public/faq/index.html:320 website/public/faq/index.html:405
-#: website/public/faq/index.html:452 website/public/faq/index.html:492
-#: website/public/faq/index.html:512
+#: website/public/faq/index.html:260 website/public/faq/index.html:302
+#: website/public/faq/index.html:321 website/public/faq/index.html:406
+#: website/public/faq/index.html:453 website/public/faq/index.html:493
+#: website/public/faq/index.html:513
 msgctxt "page:faq/index.html"
 msgid "Copy"
 msgstr "Копировать"
@@ -2345,7 +2345,7 @@ msgstr "Копировать"
 # Reviewed for readable setup and analysis terminology.
 #. {ph0}: <a href="../get-started/">
 #. {ph1}: </a>
-#: website/public/faq/index.html:271
+#: website/public/faq/index.html:272
 #, python-brace-format
 msgctxt "page:faq/index.html"
 msgid ""
@@ -2359,12 +2359,12 @@ msgstr ""
 "файлу и вопрос. Требования и шаги первого анализа описаны в {ph0}руководстве"
 " по настройке{ph1}."
 
-#: website/public/faq/index.html:280
+#: website/public/faq/index.html:281
 msgctxt "page:faq/index.html"
 msgid "Which coding agents can use REA?"
 msgstr "Какие агенты кодирования могут использовать REA?"
 
-#: website/public/faq/index.html:281
+#: website/public/faq/index.html:282
 msgctxt "page:faq/index.html"
 msgid ""
 "Any agent that supports local MCP servers. Setup includes Claude Code, "
@@ -2379,18 +2379,18 @@ msgstr ""
 
 #. {ph0}: <a href="../get-started/#agent">
 #. {ph1}: </a>
-#: website/public/faq/index.html:288
+#: website/public/faq/index.html:289
 #, python-brace-format
 msgctxt "page:faq/index.html"
 msgid "{ph0}Connect your coding agent{ph1}."
 msgstr "{ph0}Подключите свой кодирующий агент{ph1}."
 
-#: website/public/faq/index.html:293
+#: website/public/faq/index.html:294
 msgctxt "page:faq/index.html"
 msgid "How do I update REA?"
 msgstr "Как обновить REA?"
 
-#: website/public/faq/index.html:294
+#: website/public/faq/index.html:295
 msgctxt "page:faq/index.html"
 msgid ""
 "REA releases frequently, including bug fixes. If you installed the CLI with "
@@ -2398,19 +2398,19 @@ msgid ""
 msgstr ""
 "REA релизы часто, включая исправления ошибок. Если вы установили CLI с npm:"
 
-#: website/public/faq/index.html:300
+#: website/public/faq/index.html:301
 msgctxt "page:faq/index.html"
 msgid "Terminal · installed CLI"
 msgstr "Терминал · установлен CLI"
 
-#: website/public/faq/index.html:319
+#: website/public/faq/index.html:320
 msgctxt "page:faq/index.html"
 msgid "Terminal · refresh agent setup"
 msgstr "Терминал · настройка агента обновления"
 
 # Reviewed for readable setup and analysis terminology.
 #. {ph0}: <code>npx -y rea-agents@latest</code>
-#: website/public/faq/index.html:332
+#: website/public/faq/index.html:333
 #, python-brace-format
 msgctxt "page:faq/index.html"
 msgid ""
@@ -2422,14 +2422,14 @@ msgstr ""
 "фиксированную версию пакета. Повторите настройку, чтобы агент перешёл на "
 "новую версию. Для разового вызова CLI добавьте нужную команду после {ph0}."
 
-#: website/public/faq/index.html:340
+#: website/public/faq/index.html:341
 msgctxt "page:faq/index.html"
 msgid "Is installing the skill from skills.sh enough?"
 msgstr "Устанавливается навык из навыков.этого достаточно?"
 
 #. {ph0}: <a href="#install">
 #. {ph1}: </a>
-#: website/public/faq/index.html:343
+#: website/public/faq/index.html:344
 #, python-brace-format
 msgctxt "page:faq/index.html"
 msgid ""
@@ -2442,24 +2442,24 @@ msgstr ""
 "соответствующий навык, затем перезапустите свой агент, чтобы он мог вызвать "
 "инструменты."
 
-#: website/public/faq/index.html:354
+#: website/public/faq/index.html:355
 msgctxt "page:faq/index.html"
 msgid "Analysis"
 msgstr "Анализ"
 
-#: website/public/faq/index.html:357
+#: website/public/faq/index.html:358
 msgctxt "page:faq/index.html"
 msgid "What can I analyze with REA?"
 msgstr "Что я могу проанализировать с помощью REA?"
 
-#: website/public/faq/index.html:358
+#: website/public/faq/index.html:359
 msgctxt "page:faq/index.html"
 msgid "Start with the kind of software you have:"
 msgstr "Начните с того программного обеспечения, которое у вас есть:"
 
 #. {ph0}: <a href="../guides/native/" >
 #. {ph1}: </a >
-#: website/public/faq/index.html:360
+#: website/public/faq/index.html:361
 #, python-brace-format
 msgctxt "page:faq/index.html"
 msgid ""
@@ -2471,7 +2471,7 @@ msgstr ""
 
 #. {ph0}: <a href="../guides/javascript/" >
 #. {ph1}: </a >
-#: website/public/faq/index.html:365
+#: website/public/faq/index.html:366
 #, python-brace-format
 msgctxt "page:faq/index.html"
 msgid ""
@@ -2483,7 +2483,7 @@ msgstr ""
 
 #. {ph0}: <a href="../guides/browser/">
 #. {ph1}: </a>
-#: website/public/faq/index.html:370
+#: website/public/faq/index.html:371
 #, python-brace-format
 msgctxt "page:faq/index.html"
 msgid "{ph0}Browser pages{ph1}: scripts, requests and runtime observations."
@@ -2493,7 +2493,7 @@ msgstr ""
 
 #. {ph0}: <a href="../showcase/">
 #. {ph1}: </a>
-#: website/public/faq/index.html:375
+#: website/public/faq/index.html:376
 #, python-brace-format
 msgctxt "page:faq/index.html"
 msgid ""
@@ -2505,12 +2505,12 @@ msgstr ""
 "APK для Android, встроенного ПО и упакованных ресурсов. {ph0}Смотрите "
 "примеры проведенных исследований{ph1}."
 
-#: website/public/faq/index.html:383
+#: website/public/faq/index.html:384
 msgctxt "page:faq/index.html"
 msgid "Do I need Hopper, Ghidra or IDA?"
 msgstr "Нужен ли мне Hopper, Ghidra или IDA?"
 
-#: website/public/faq/index.html:384
+#: website/public/faq/index.html:385
 msgctxt "page:faq/index.html"
 msgid ""
 "Deep native analysis uses one of them. Static JavaScript and .NET inspection"
@@ -2522,7 +2522,7 @@ msgstr ""
 
 #. {ph0}: <a href="../get-started/#native">
 #. {ph1}: </a>
-#: website/public/faq/index.html:389
+#: website/public/faq/index.html:390
 #, python-brace-format
 msgctxt "page:faq/index.html"
 msgid ""
@@ -2535,12 +2535,12 @@ msgstr ""
 "сервер определяют, какого провайдера можно использовать. {ph0}Настройте "
 "анализ программ с машинным кодом{ph1}."
 
-#: website/public/faq/index.html:397
+#: website/public/faq/index.html:398
 msgctxt "page:faq/index.html"
 msgid "Can I use REA without a coding agent?"
 msgstr "Могу ли я использовать REA без кодирующего агента?"
 
-#: website/public/faq/index.html:398
+#: website/public/faq/index.html:399
 msgctxt "page:faq/index.html"
 msgid ""
 "Yes. The CLI uses the same analysis workflows. For a local JavaScript or "
@@ -2549,14 +2549,14 @@ msgstr ""
 "Да. В CLI используются те же рабочие процессы анализа. Для локального "
 "приложения JavaScript или Electron:"
 
-#: website/public/faq/index.html:404
+#: website/public/faq/index.html:405
 msgctxt "page:faq/index.html"
 msgid "Terminal · static application analysis"
 msgstr "Терминал · статический анализ приложений"
 
 #. {ph0}: <a href="../get-started/#terminal">
 #. {ph1}: </a>
-#: website/public/faq/index.html:417
+#: website/public/faq/index.html:418
 #, python-brace-format
 msgctxt "page:faq/index.html"
 msgid ""
@@ -2567,13 +2567,13 @@ msgstr ""
 "{ph0}Используйте CLI{ph1} для параметров установки."
 
 # Reviewed for readable setup and analysis terminology.
-#: website/public/faq/index.html:424
+#: website/public/faq/index.html:425
 msgctxt "page:faq/index.html"
 msgid "What code does REA return?"
 msgstr "Какой код возвращает REA?"
 
 # Reviewed for readable setup and analysis terminology.
-#: website/public/faq/index.html:425
+#: website/public/faq/index.html:426
 msgctxt "page:faq/index.html"
 msgid ""
 "Native analysis returns assembly and pseudocode, with calls, references and "
@@ -2588,7 +2588,7 @@ msgstr ""
 #. {ph1}: </a >
 #. {ph2}: <a href="../showcase/ctf/">
 #. {ph3}: </a>
-#: website/public/faq/index.html:430
+#: website/public/faq/index.html:431
 #, python-brace-format
 msgctxt "page:faq/index.html"
 msgid ""
@@ -2600,12 +2600,12 @@ msgstr ""
 " тестирования реализации. {ph0}Расчет{ph1} DX-Ball и {ph2}проверка флага "
 "CTF{ph3} показывают, как работает этот процесс."
 
-#: website/public/faq/index.html:441
+#: website/public/faq/index.html:442
 msgctxt "page:faq/index.html"
 msgid "What should I ask my agent?"
 msgstr "Что спросить у помощника?"
 
-#: website/public/faq/index.html:442
+#: website/public/faq/index.html:443
 msgctxt "page:faq/index.html"
 msgid ""
 "Give it a local target and one behavior to investigate. For a JavaScript or "
@@ -2622,7 +2622,7 @@ msgstr ""
 #. {ph5}: <i>
 #. {ph6}: </i>
 #. {ph7}: </span >
-#: website/public/faq/index.html:448
+#: website/public/faq/index.html:449
 #, python-brace-format
 msgctxt "page:faq/index.html"
 msgid "{ph0}{ph1}{ph2}{ph3}{ph4}{ph5}{ph6}{ph7}Your coding agent"
@@ -2630,7 +2630,7 @@ msgstr "{ph0}{ph1}{ph2}{ph3}{ph4}{ph5}{ph6}{ph7}Ваш кодирующий аг
 
 #. {ph0}: <a href="../guides/">
 #. {ph1}: </a>
-#: website/public/faq/index.html:471
+#: website/public/faq/index.html:472
 #, python-brace-format
 msgctxt "page:faq/index.html"
 msgid ""
@@ -2640,18 +2640,18 @@ msgstr ""
 "Замените путь на целевой. В {ph0}руководствах{ph1} приведены подсказки для "
 "примеров в native, Electron и браузере."
 
-#: website/public/faq/index.html:481
+#: website/public/faq/index.html:482
 msgctxt "page:faq/index.html"
 msgid "Troubleshooting"
 msgstr "Диагностика"
 
-#: website/public/faq/index.html:484
+#: website/public/faq/index.html:485
 msgctxt "page:faq/index.html"
 msgid "Why can't my agent see the REA tools?"
 msgstr "Почему мой агент не может видеть инструменты REA?"
 
 #. {ph0}: <code>doctor</code>
-#: website/public/faq/index.html:485
+#: website/public/faq/index.html:486
 #, python-brace-format
 msgctxt "page:faq/index.html"
 msgid ""
@@ -2661,7 +2661,7 @@ msgstr ""
 "Перезапустите или повторно подключите свой агент после настройки. Проверьте "
 "его регистрацию REA в {ph0}; для Codex :"
 
-#: website/public/faq/index.html:491
+#: website/public/faq/index.html:492
 msgctxt "page:faq/index.html"
 msgid "Terminal · check one client"
 msgstr "Терминал · проверьте одного клиента"
@@ -2669,7 +2669,7 @@ msgstr "Терминал · проверьте одного клиента"
 #. {ph0}: <code>codex</code>
 #. {ph1}: <code>claude_code</code>
 #. {ph2}: <code>cursor</code>
-#: website/public/faq/index.html:503
+#: website/public/faq/index.html:504
 #, python-brace-format
 msgctxt "page:faq/index.html"
 msgid ""
@@ -2680,14 +2680,14 @@ msgstr ""
 "Если в отчете отображается отсутствие или устаревшая регистрация, запустите "
 "программу установки для этого клиента:"
 
-#: website/public/faq/index.html:511
+#: website/public/faq/index.html:512
 msgctxt "page:faq/index.html"
 msgid "Terminal · repair one client's setup"
 msgstr "Терминал · исправление настроек одного клиента"
 
 #. {ph0}: <a href="../get-started/#help">
 #. {ph1}: </a>
-#: website/public/faq/index.html:523
+#: website/public/faq/index.html:524
 #, python-brace-format
 msgctxt "page:faq/index.html"
 msgid ""
@@ -2699,14 +2699,14 @@ msgstr ""
 "успешно, но инструменты по-прежнему отсутствуют, проверьте ошибку "
 "подключения клиента MCP. {ph0}Дополнительная диагностика настройки{ph1}."
 
-#: website/public/faq/index.html:531
+#: website/public/faq/index.html:532
 msgctxt "page:faq/index.html"
 msgid "Do I need to start Hopper first?"
 msgstr "Нужно ли мне сначала запускать Hopper?"
 
 #. {ph0}: <a href="../get-started/#native">
 #. {ph1}: </a >
-#: website/public/faq/index.html:532
+#: website/public/faq/index.html:533
 #, python-brace-format
 msgctxt "page:faq/index.html"
 msgid ""
@@ -2719,14 +2719,14 @@ msgstr ""
 "демонстрационный режим или активацию лицензии. {ph0}Смотрите раздел "
 "Настройка собственного провайдера{ph1}."
 
-#: website/public/faq/index.html:541
+#: website/public/faq/index.html:542
 msgctxt "page:faq/index.html"
 msgid "What should I do if I hit a bug?"
 msgstr "Что делать, если я нашёл ошибку?"
 
 #. {ph0}: <a href="#update">
 #. {ph1}: </a>
-#: website/public/faq/index.html:542
+#: website/public/faq/index.html:543
 #, python-brace-format
 msgctxt "page:faq/index.html"
 msgid ""
@@ -2738,7 +2738,7 @@ msgstr ""
 
 #. {ph0}: <a href="https://github.com/morluto/rea/issues/new/choose" >
 #. {ph1}: </a >
-#: website/public/faq/index.html:546
+#: website/public/faq/index.html:547
 #, python-brace-format
 msgctxt "page:faq/index.html"
 msgid ""
@@ -2750,17 +2750,17 @@ msgstr ""
 "систему, тип устройства, шаги для воспроизведения и вывод ошибки. Укажите "
 "имя поставщика, если проблема связана с анализом программ с машинным кодом."
 
-#: website/public/faq/index.html:560
+#: website/public/faq/index.html:561
 msgctxt "page:faq/index.html"
 msgid "Data and sharing"
 msgstr "Данные и обмен ими"
 
-#: website/public/faq/index.html:563
+#: website/public/faq/index.html:564
 msgctxt "page:faq/index.html"
 msgid "Does REA upload my app?"
 msgstr "Загружает ли REA мое приложение?"
 
-#: website/public/faq/index.html:564
+#: website/public/faq/index.html:565
 msgctxt "page:faq/index.html"
 msgid ""
 "REA analyzes targets on your machine. Your agent receives the results, and "
@@ -2770,7 +2770,7 @@ msgstr ""
 " этим результатам применяется политика в отношении данных, установленная его"
 " поставщиком моделей."
 
-#: website/public/faq/index.html:571
+#: website/public/faq/index.html:572
 msgctxt "page:faq/index.html"
 msgid "How can I share an example or contribute?"
 msgstr "Как я могу поделиться примером или внести свой вклад?"
@@ -2779,7 +2779,7 @@ msgstr "Как я могу поделиться примером или внес
 #. {ph1}: </a >
 #. {ph2}: <a href="https://github.com/morluto/rea/pulls">
 #. {ph3}: </a >
-#: website/public/faq/index.html:572
+#: website/public/faq/index.html:573
 #, python-brace-format
 msgctxt "page:faq/index.html"
 msgid ""
@@ -2795,7 +2795,7 @@ msgstr ""
 
 #. {ph0}: <a href="https://discord.gg/GkcryMnJDM">
 #. {ph1}: </a>
-#: website/public/faq/index.html:584
+#: website/public/faq/index.html:585
 #, python-brace-format
 msgctxt "page:faq/index.html"
 msgid ""
@@ -2831,42 +2831,42 @@ msgctxt "page:faq/index.html"
 msgid "Frequently asked questions about REA"
 msgstr "Часто задаваемые вопросы о REA"
 
-#: website/public/faq/index.html:259
+#: website/public/faq/index.html:260
 msgctxt "page:faq/index.html"
 msgid "Copy REA setup command"
 msgstr "Скопировать установочную команду REA"
 
-#: website/public/faq/index.html:301
+#: website/public/faq/index.html:302
 msgctxt "page:faq/index.html"
 msgid "Copy REA update command"
 msgstr "Скопировать команду обновления REA"
 
-#: website/public/faq/index.html:320
+#: website/public/faq/index.html:321
 msgctxt "page:faq/index.html"
 msgid "Copy agent setup refresh command"
 msgstr "Команда обновления настройки агента копирования"
 
-#: website/public/faq/index.html:405
+#: website/public/faq/index.html:406
 msgctxt "page:faq/index.html"
 msgid "Copy REA CLI analysis command"
 msgstr "Скопировать команду анализа REA CLI"
 
-#: website/public/faq/index.html:452
+#: website/public/faq/index.html:453
 msgctxt "page:faq/index.html"
 msgid "Copy example analysis prompt"
 msgstr "Запрос на копирование примера анализа"
 
-#: website/public/faq/index.html:492
+#: website/public/faq/index.html:493
 msgctxt "page:faq/index.html"
 msgid "Copy client diagnosis command"
 msgstr "Скопировать команду диагностики клиента"
 
-#: website/public/faq/index.html:512
+#: website/public/faq/index.html:513
 msgctxt "page:faq/index.html"
 msgid "Copy scoped setup command"
 msgstr "Команда настройки в области копирования"
 
-#: website/public/faq/index.html:611
+#: website/public/faq/index.html:612
 msgctxt "page:faq/index.html"
 msgid "Back to top"
 msgstr "Наверх"
@@ -2958,30 +2958,30 @@ msgstr "1. Подключите своего агента к REA."
 #. {ph5}: <i>
 #. {ph6}: </i>
 #. {ph7}: </span >
-#: website/public/first-investigation/index.html:262
-#: website/public/first-investigation/index.html:316
-#: website/public/first-investigation/index.html:438
+#: website/public/first-investigation/index.html:263
+#: website/public/first-investigation/index.html:317
+#: website/public/first-investigation/index.html:439
 #, python-brace-format
 msgctxt "page:first-investigation/index.html"
 msgid "{ph0}{ph1}{ph2}{ph3}{ph4}{ph5}{ph6}{ph7}Your coding agent"
 msgstr "{ph0}{ph1}{ph2}{ph3}{ph4}{ph5}{ph6}{ph7}Ваш кодирующий агент"
 
-#: website/public/first-investigation/index.html:267
-#: website/public/first-investigation/index.html:290
-#: website/public/first-investigation/index.html:321
-#: website/public/first-investigation/index.html:443
-#: website/public/first-investigation/index.html:484
-#: website/public/first-investigation/index.html:501
+#: website/public/first-investigation/index.html:268
+#: website/public/first-investigation/index.html:291
+#: website/public/first-investigation/index.html:322
+#: website/public/first-investigation/index.html:444
+#: website/public/first-investigation/index.html:485
+#: website/public/first-investigation/index.html:502
 msgctxt "page:first-investigation/index.html"
 msgid "Copy"
 msgstr "Копировать"
 
-#: website/public/first-investigation/index.html:286
+#: website/public/first-investigation/index.html:287
 msgctxt "page:first-investigation/index.html"
 msgid "Or run this command in your terminal:"
 msgstr "Или запустите эту команду в своем терминале:"
 
-#: website/public/first-investigation/index.html:302
+#: website/public/first-investigation/index.html:303
 msgctxt "page:first-investigation/index.html"
 msgid ""
 "Review the plan, approve the setup, then restart your agent. Already "
@@ -2990,14 +2990,14 @@ msgstr ""
 "Ознакомьтесь с планом, одобрите настройку, затем перезапустите свой агент. "
 "Вы уже подключены? Продолжение ниже."
 
-#: website/public/first-investigation/index.html:308
+#: website/public/first-investigation/index.html:309
 msgctxt "page:first-investigation/index.html"
 msgid "2. Ask where the CSV is written"
 msgstr "2. Спросите, где записан CSV"
 
 #. {ph0}: <strong>
 #. {ph1}: </strong>
-#: website/public/first-investigation/index.html:309
+#: website/public/first-investigation/index.html:310
 #, python-brace-format
 msgctxt "page:first-investigation/index.html"
 msgid ""
@@ -3009,7 +3009,7 @@ msgstr ""
 "кнопкой {ph0}экспорта заметок{ph1}. Ваш агент может проверить его код, не "
 "устанавливая и не запуская Electron."
 
-#: website/public/first-investigation/index.html:344
+#: website/public/first-investigation/index.html:345
 msgctxt "page:first-investigation/index.html"
 msgid ""
 "Your agent downloads the files and gives the unpacked folder to REA for "
@@ -3020,14 +3020,14 @@ msgstr ""
 #. {ph0}: <a class="button" href="../examples/notes-example.zip"
 #. download="notes-example.zip" >
 #. {ph1}: </a >
-#: website/public/first-investigation/index.html:348
+#: website/public/first-investigation/index.html:349
 #, python-brace-format
 msgctxt "page:first-investigation/index.html"
 msgid "{ph0}Download example ZIP{ph1}"
 msgstr "{ph0}Пример загрузки ZIP-файла{ph1}"
 
 #. {ph0}: <code>notes-example</code>
-#: website/public/first-investigation/index.html:356
+#: website/public/first-investigation/index.html:357
 #, python-brace-format
 msgctxt "page:first-investigation/index.html"
 msgid ""
@@ -3038,12 +3038,12 @@ msgstr ""
 "самостоятельно. Укажите путь к папке {ph0} и задайте тот же вопрос об "
 "экспорте."
 
-#: website/public/first-investigation/index.html:363
+#: website/public/first-investigation/index.html:364
 msgctxt "page:first-investigation/index.html"
 msgid "3. Follow the answer back to the code"
 msgstr "3. Следуйте ответу обратно к коду"
 
-#: website/public/first-investigation/index.html:364
+#: website/public/first-investigation/index.html:365
 msgctxt "page:first-investigation/index.html"
 msgid "Look for a short explanation with file and line references:"
 msgstr "Ищите краткое объяснение со ссылками на файлы и строки:"
@@ -3052,7 +3052,7 @@ msgstr "Ищите краткое объяснение со ссылками н�
 #. {ph1}: <code>notes.csv</code>
 #. {ph2}: <code>id</code>
 #. {ph3}: <code>title</code>
-#: website/public/first-investigation/index.html:366
+#: website/public/first-investigation/index.html:367
 #, python-brace-format
 msgctxt "page:first-investigation/index.html"
 msgid ""
@@ -3064,12 +3064,12 @@ msgstr ""
 "CSV и записывает {ph1} в папку загрузок пользователя. Это столбцы {ph2} и "
 "{ph3}."
 
-#: website/public/first-investigation/index.html:374
+#: website/public/first-investigation/index.html:375
 msgctxt "page:first-investigation/index.html"
 msgid "From the button to the file writer"
 msgstr "От кнопки до устройства записи файлов"
 
-#: website/public/first-investigation/index.html:403
+#: website/public/first-investigation/index.html:404
 msgctxt "page:first-investigation/index.html"
 msgid ""
 "REA’s static analysis pairs the message with its handler. The destination is"
@@ -3078,7 +3078,7 @@ msgstr ""
 "Статический анализ REA сопоставляет сообщение с его обработчиком. Адресат "
 "считывается из кода."
 
-#: website/public/first-investigation/index.html:419
+#: website/public/first-investigation/index.html:420
 msgctxt "page:first-investigation/index.html"
 msgid ""
 "The file path, formatter and write call are together in this handler. Ask "
@@ -3090,19 +3090,19 @@ msgstr ""
 
 #. {ph0}: <a href="../guides/javascript/#follow" >
 #. {ph1}: </a >
-#: website/public/first-investigation/index.html:424
+#: website/public/first-investigation/index.html:425
 #, python-brace-format
 msgctxt "page:first-investigation/index.html"
 msgid "{ph0}See the full code trace and recorded REA result{ph1}."
 msgstr ""
 "{ph0}Посмотрите полную трассировку кода и записанный результат{ph1} REA."
 
-#: website/public/first-investigation/index.html:431
+#: website/public/first-investigation/index.html:432
 msgctxt "page:first-investigation/index.html"
 msgid "4. Check a prediction"
 msgstr "4. Проверьте прогноз"
 
-#: website/public/first-investigation/index.html:432
+#: website/public/first-investigation/index.html:433
 msgctxt "page:first-investigation/index.html"
 msgid ""
 "A comma separates CSV columns. What happens when a note title itself "
@@ -3111,29 +3111,29 @@ msgstr ""
 "Столбцы CSV разделены запятой. Что происходит, когда заголовок заметки сам "
 "по себе содержит запятую или кавычки?"
 
-#: website/public/first-investigation/index.html:476
+#: website/public/first-investigation/index.html:477
 msgctxt "page:first-investigation/index.html"
 msgid "Run the check yourself"
 msgstr "Проведите проверку самостоятельно"
 
 #. {ph0}: <code>notes-example</code>
-#: website/public/first-investigation/index.html:477
+#: website/public/first-investigation/index.html:478
 #, python-brace-format
 msgctxt "page:first-investigation/index.html"
 msgid "Open a terminal in the unpacked {ph0} folder:"
 msgstr "Откройте терминал в распакованной папке {ph0}:"
 
-#: website/public/first-investigation/index.html:518
+#: website/public/first-investigation/index.html:519
 msgctxt "page:first-investigation/index.html"
 msgid "5. Ask another question"
 msgstr "5. Задайте еще один вопрос"
 
-#: website/public/first-investigation/index.html:519
+#: website/public/first-investigation/index.html:520
 msgctxt "page:first-investigation/index.html"
 msgid "Try a follow-up in the same conversation:"
 msgstr "Попробуйте продолжить тот же разговор:"
 
-#: website/public/first-investigation/index.html:521
+#: website/public/first-investigation/index.html:522
 msgctxt "page:first-investigation/index.html"
 msgid ""
 "What happens if the file can’t be written? Follow the error back to the "
@@ -3142,7 +3142,7 @@ msgstr ""
 "Что произойдет, если файл не может быть записан? Вернитесь на страницу, "
 "указанную в сообщении об ошибке."
 
-#: website/public/first-investigation/index.html:526
+#: website/public/first-investigation/index.html:527
 msgctxt "page:first-investigation/index.html"
 msgid ""
 "Or give your agent an app of your own and ask about one button, file or "
@@ -3155,7 +3155,7 @@ msgstr ""
 #. {ph1}: </a >
 #. {ph2}: <span >
 #. {ph3}: </span >
-#: website/public/first-investigation/index.html:531
+#: website/public/first-investigation/index.html:532
 #, python-brace-format
 msgctxt "page:first-investigation/index.html"
 msgid ""
@@ -3169,7 +3169,7 @@ msgstr ""
 #. {ph1}: </a >
 #. {ph2}: <span >
 #. {ph3}: </span >
-#: website/public/first-investigation/index.html:537
+#: website/public/first-investigation/index.html:538
 #, python-brace-format
 msgctxt "page:first-investigation/index.html"
 msgid ""
@@ -3183,7 +3183,7 @@ msgstr ""
 #. {ph1}: </a >
 #. {ph2}: <span >
 #. {ph3}: </span >
-#: website/public/first-investigation/index.html:545
+#: website/public/first-investigation/index.html:546
 #, python-brace-format
 msgctxt "page:first-investigation/index.html"
 msgid ""
@@ -3218,33 +3218,33 @@ msgctxt "page:first-investigation/index.html"
 msgid "Your first REA investigation"
 msgstr "Ваше первое расследование REA"
 
-#: website/public/first-investigation/index.html:267
+#: website/public/first-investigation/index.html:268
 msgctxt "page:first-investigation/index.html"
 msgid "Copy REA installation prompt"
 msgstr "Скопировать запрос на установку REA"
 
-#: website/public/first-investigation/index.html:290
+#: website/public/first-investigation/index.html:291
 msgctxt "page:first-investigation/index.html"
 msgid "Copy setup command"
 msgstr "Команда настройки копирования"
 
-#: website/public/first-investigation/index.html:321
+#: website/public/first-investigation/index.html:322
 msgctxt "page:first-investigation/index.html"
 msgid "Copy Notes investigation prompt"
 msgstr "Запрос на копирование заметок для расследования"
 
-#: website/public/first-investigation/index.html:443
+#: website/public/first-investigation/index.html:444
 msgctxt "page:first-investigation/index.html"
 msgid "Copy CSV check prompt"
 msgstr "Скопировать запрос проверки CSV"
 
-#: website/public/first-investigation/index.html:484
-#: website/public/first-investigation/index.html:501
+#: website/public/first-investigation/index.html:485
+#: website/public/first-investigation/index.html:502
 msgctxt "page:first-investigation/index.html"
 msgid "Copy formatter check command"
 msgstr "Команда проверки форматирования копии"
 
-#: website/public/first-investigation/index.html:573
+#: website/public/first-investigation/index.html:574
 msgctxt "page:first-investigation/index.html"
 msgid "Back to top"
 msgstr "Наверх"
@@ -3281,38 +3281,38 @@ msgstr "Терминал"
 #: website/public/get-started/index.html:310
 #: website/public/get-started/index.html:340
 #: website/public/get-started/index.html:370
-#: website/public/get-started/index.html:393
-#: website/public/get-started/index.html:416
-#: website/public/get-started/index.html:447
-#: website/public/get-started/index.html:481
-#: website/public/get-started/index.html:512
-#: website/public/get-started/index.html:526
-#: website/public/get-started/index.html:544
-#: website/public/get-started/index.html:596
-#: website/public/get-started/index.html:610
-#: website/public/get-started/index.html:642
-#: website/public/get-started/index.html:672
-#: website/public/get-started/index.html:838
-#: website/public/get-started/index.html:878
-#: website/public/get-started/index.html:903
-#: website/public/get-started/index.html:919
-#: website/public/get-started/index.html:966
-#: website/public/get-started/index.html:999
-#: website/public/get-started/index.html:1154
-#: website/public/get-started/index.html:1216
-#: website/public/get-started/index.html:1239
-#: website/public/get-started/index.html:1263
-#: website/public/get-started/index.html:1311
-#: website/public/get-started/index.html:1386
-#: website/public/get-started/index.html:1412
-#: website/public/get-started/index.html:1429
-#: website/public/get-started/index.html:1672
-#: website/public/get-started/index.html:1731
-#: website/public/get-started/index.html:1750
-#: website/public/get-started/index.html:1772
-#: website/public/get-started/index.html:1815
-#: website/public/get-started/index.html:1845
-#: website/public/get-started/index.html:1867
+#: website/public/get-started/index.html:396
+#: website/public/get-started/index.html:419
+#: website/public/get-started/index.html:450
+#: website/public/get-started/index.html:484
+#: website/public/get-started/index.html:515
+#: website/public/get-started/index.html:529
+#: website/public/get-started/index.html:547
+#: website/public/get-started/index.html:599
+#: website/public/get-started/index.html:613
+#: website/public/get-started/index.html:645
+#: website/public/get-started/index.html:675
+#: website/public/get-started/index.html:841
+#: website/public/get-started/index.html:882
+#: website/public/get-started/index.html:907
+#: website/public/get-started/index.html:923
+#: website/public/get-started/index.html:970
+#: website/public/get-started/index.html:1003
+#: website/public/get-started/index.html:1158
+#: website/public/get-started/index.html:1220
+#: website/public/get-started/index.html:1243
+#: website/public/get-started/index.html:1267
+#: website/public/get-started/index.html:1315
+#: website/public/get-started/index.html:1390
+#: website/public/get-started/index.html:1416
+#: website/public/get-started/index.html:1433
+#: website/public/get-started/index.html:1676
+#: website/public/get-started/index.html:1738
+#: website/public/get-started/index.html:1757
+#: website/public/get-started/index.html:1779
+#: website/public/get-started/index.html:1822
+#: website/public/get-started/index.html:1852
+#: website/public/get-started/index.html:1874
 msgctxt "page:get-started/index.html"
 msgid "Copy"
 msgstr "Копировать"
@@ -3330,7 +3330,7 @@ msgstr ""
 
 #. {ph0}: <code>nodejs</code>
 #. {ph1}: <code>node -v</code>
-#: website/public/get-started/index.html:460
+#: website/public/get-started/index.html:463
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -3342,7 +3342,7 @@ msgstr ""
 
 #. {ph0}: <a href="https://nodejs.org/en/download">
 #. {ph1}: </a>
-#: website/public/get-started/index.html:466
+#: website/public/get-started/index.html:469
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -3376,14 +3376,14 @@ msgstr "{ph0}Получение помощи{ph1}"
 #. {ph5}: <i>
 #. {ph6}: </i>
 #. {ph7}: </span >
-#: website/public/get-started/index.html:873
+#: website/public/get-started/index.html:877
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid "{ph0}{ph1}{ph2}{ph3}{ph4}{ph5}{ph6}{ph7}Your coding agent"
 msgstr ""
 "{ph0}{ph1}{ph2}{ph3}{ph4}{ph5}{ph6}{ph7}Ваш ИИ-помощник для программирования"
 
-#: website/public/get-started/index.html:899
+#: website/public/get-started/index.html:903
 msgctxt "page:get-started/index.html"
 msgid "Or run setup yourself"
 msgstr "Или запустите программу настройки самостоятельно"
@@ -3452,7 +3452,7 @@ msgstr ""
 "Введите команду с помощью {ph0} {ph1} ( macOS : {ph2} {ph3}; Linux для "
 "терминалов: {ph4} {ph5} {ph6}), затем нажмите Enter."
 
-#: website/public/get-started/index.html:935
+#: website/public/get-started/index.html:939
 msgctxt "page:get-started/index.html"
 msgid ""
 "Choose your client and review the setup plan. REA adds its MCP connection "
@@ -3463,7 +3463,7 @@ msgstr ""
 "и соответствующий навык исследования, сохраняя резервную копию существующей "
 "конфигурации. Перед применением изменений он спрашивает вашего разрешения."
 
-#: website/public/get-started/index.html:949
+#: website/public/get-started/index.html:953
 msgctxt "page:get-started/index.html"
 msgid "How do I restart my client?"
 msgstr "Как мне перезапустить мой клиент?"
@@ -3472,7 +3472,7 @@ msgstr "Как мне перезапустить мой клиент?"
 #. {ph1}: </strong>
 #. {ph2}: <kbd>⌘</kbd>
 #. {ph3}: <kbd>Q</kbd>
-#: website/public/get-started/index.html:950
+#: website/public/get-started/index.html:954
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -3489,7 +3489,7 @@ msgstr ""
 
 #. {ph0}: <strong>
 #. {ph1}: </strong>
-#: website/public/get-started/index.html:957
+#: website/public/get-started/index.html:961
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -3499,7 +3499,7 @@ msgstr ""
 "{ph0}Терминальные агенты{ph1} ( Claude Code , Codex , Gemini CLI ): выйдите "
 "из сеанса и запустите его снова."
 
-#: website/public/get-started/index.html:1061
+#: website/public/get-started/index.html:1065
 msgctxt "page:get-started/index.html"
 msgid "How do I get a folder's full path?"
 msgstr "Как мне получить полный путь к папке?"
@@ -3508,7 +3508,7 @@ msgstr "Как мне получить полный путь к папке?"
 #. {ph1}: </strong>
 #. {ph2}: <em>
 #. {ph3}: </em>
-#: website/public/get-started/index.html:1063
+#: website/public/get-started/index.html:1067
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -3523,7 +3523,7 @@ msgstr ""
 #. {ph1}: </strong>
 #. {ph2}: <em>
 #. {ph3}: </em>
-#: website/public/get-started/index.html:1068
+#: website/public/get-started/index.html:1072
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -3535,7 +3535,7 @@ msgstr ""
 
 #. {ph0}: <strong>
 #. {ph1}: </strong>
-#: website/public/get-started/index.html:1072
+#: website/public/get-started/index.html:1076
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -3545,13 +3545,13 @@ msgstr ""
 "{ph0}Любая система:{ph1} перетащите папку в окно терминала, и появится путь "
 "к ней."
 
-#: website/public/get-started/index.html:1077
-#: website/public/get-started/index.html:1838
+#: website/public/get-started/index.html:1081
+#: website/public/get-started/index.html:1845
 msgctxt "page:get-started/index.html"
 msgid "In a terminal, put quotes around a path that contains spaces."
 msgstr "В терминале заключите путь, содержащий пробелы, в кавычки."
 
-#: website/public/get-started/index.html:1665
+#: website/public/get-started/index.html:1669
 msgctxt "page:get-started/index.html"
 msgid ""
 "Analyze a JavaScript or Electron application folder or ASAR archive without "
@@ -3560,14 +3560,14 @@ msgstr ""
 "Проанализируйте папку приложения JavaScript или Electron или архив ASAR, не "
 "запуская приложение:"
 
-#: website/public/get-started/index.html:1671
+#: website/public/get-started/index.html:1675
 msgctxt "page:get-started/index.html"
 msgid "Static application analysis"
 msgstr "Статический анализ приложений"
 
 #. {ph0}: <code>.asar</code>
 #. {ph1}: <code>"D:/apps/example"</code>
-#: website/public/get-started/index.html:1683
+#: website/public/get-started/index.html:1687
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -3577,13 +3577,13 @@ msgstr ""
 "Замените путь на каталог вашего извлеченного приложения или файл {ph0}. В "
 "Windows здесь работает путь, например {ph1}."
 
-#: website/public/get-started/index.html:1689
+#: website/public/get-started/index.html:1693
 msgctxt "page:get-started/index.html"
 msgid "Where do I find an app's .asar file?"
 msgstr "Где мне найти asar-файл приложения?"
 
 #. {ph0}: <code>resources</code>
-#: website/public/get-started/index.html:1690
+#: website/public/get-started/index.html:1694
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid "Electron apps usually keep it in a {ph0} folder:"
@@ -3594,7 +3594,7 @@ msgstr "Приложения Electron обычно хранят его в пап
 #. {ph2}: <code
 #. >C:\Users\&lt;you&gt;\AppData\Local\Programs\&lt;App&gt;\resources\app.asar</code
 #. >
-#: website/public/get-started/index.html:1695
+#: website/public/get-started/index.html:1699
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid "{ph0}Windows:{ph1} {ph2}"
@@ -3606,7 +3606,7 @@ msgstr "{ph0} Windows :{ph1} {ph2}"
 #. >/Applications/&lt;App&gt;.app/Contents/Resources/app.asar</code >
 #. {ph3}: <em>
 #. {ph4}: </em>
-#: website/public/get-started/index.html:1701
+#: website/public/get-started/index.html:1705
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -3619,14 +3619,14 @@ msgstr ""
 #. {ph0}: <strong>
 #. {ph1}: </strong>
 #. {ph2}: <code>/opt/&lt;App&gt;/resources/app.asar</code>
-#: website/public/get-started/index.html:1709
+#: website/public/get-started/index.html:1713
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid "{ph0}Linux:{ph1} often {ph2}"
 msgstr "{ph0} Linux :{ph1} часто {ph2}"
 
 #. {ph0}: <code>app.asar</code>
-#: website/public/get-started/index.html:1714
+#: website/public/get-started/index.html:1718
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid "Some apps install elsewhere. Search the app's folder for {ph0}."
@@ -3634,7 +3634,7 @@ msgstr ""
 "Некоторые приложения устанавливаются в другом месте. Найдите в папке "
 "приложения {ph0}."
 
-#: website/public/get-started/index.html:1719
+#: website/public/get-started/index.html:1723
 msgctxt "page:get-started/index.html"
 msgid ""
 "The result identifies the app, shows connections between modules and gives "
@@ -3645,30 +3645,30 @@ msgstr ""
 "указывает местоположение их источников. В результате отмечаются соединения, "
 "которые REA не может разрешить."
 
-#: website/public/get-started/index.html:1730
+#: website/public/get-started/index.html:1737
 msgctxt "page:get-started/index.html"
 msgid "Install the CLI"
 msgstr "Установите CLI"
 
 #. {ph0}: <a href="../guides/javascript/" >
 #. {ph1}: </a >
-#: website/public/get-started/index.html:1742
+#: website/public/get-started/index.html:1749
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid "{ph0}Continue with the JavaScript application guide{ph1}"
 msgstr "{ph0}Продолжайте читать руководство по применению JavaScript{ph1}"
 
-#: website/public/get-started/index.html:1259
+#: website/public/get-started/index.html:1263
 msgctxt "page:get-started/index.html"
 msgid "Connect your Ghidra installation"
 msgstr "Подключите вашу установку Ghidra"
 
-#: website/public/get-started/index.html:1229
+#: website/public/get-started/index.html:1233
 msgctxt "page:get-started/index.html"
 msgid "Connect Ghidra on Windows"
 msgstr "Подключите Ghidra к Windows"
 
-#: website/public/get-started/index.html:1230
+#: website/public/get-started/index.html:1234
 msgctxt "page:get-started/index.html"
 msgid ""
 "Windows x64 has experimental, read-only support for native x86 and x64 PE "
@@ -3676,14 +3676,14 @@ msgid ""
 "Ghidra 12.2 installation and a 64-bit JDK 25 or newer:"
 msgstr ""
 
-#: website/public/get-started/index.html:1253
+#: website/public/get-started/index.html:1257
 msgctxt "page:get-started/index.html"
 msgid ""
 "Replace the two paths with your installations, then review setup's plan."
 msgstr ""
 "Замените эти два пути вашими установками, затем просмотрите план установки."
 
-#: website/public/get-started/index.html:1132
+#: website/public/get-started/index.html:1136
 msgctxt "page:get-started/index.html"
 msgid ""
 "Connect Hopper on macOS or Linux. Run the setup command above; it detects an"
@@ -3693,18 +3693,18 @@ msgstr ""
 "установки; она обнаружит существующую установку или предложит план установки"
 " для вашего одобрения."
 
-#: website/public/get-started/index.html:1796
+#: website/public/get-started/index.html:1803
 msgctxt "page:get-started/index.html"
 msgid "Getting help"
 msgstr "Получение помощи"
 
-#: website/public/get-started/index.html:1798
+#: website/public/get-started/index.html:1805
 msgctxt "page:get-started/index.html"
 msgid "If your agent doesn't see REA"
 msgstr "Если ваш агент не видит REA"
 
 #. {ph0}: <code>doctor</code>
-#: website/public/get-started/index.html:1799
+#: website/public/get-started/index.html:1806
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -3714,22 +3714,22 @@ msgstr ""
 "Перезапустите или повторно подключите клиент после установки. Проверьте его "
 "REA-соединение с {ph0}; для Codex :"
 
-#: website/public/get-started/index.html:1810
+#: website/public/get-started/index.html:1817
 msgctxt "page:get-started/index.html"
 msgid "If a provider needs attention"
 msgstr "Если поставщик услуг нуждается во внимании"
 
-#: website/public/get-started/index.html:1811
+#: website/public/get-started/index.html:1818
 msgctxt "page:get-started/index.html"
 msgid "Check the provider you're using. For Ghidra:"
 msgstr "Проверьте, каким провайдером вы пользуетесь. Для Ghidra :"
 
-#: website/public/get-started/index.html:1814
+#: website/public/get-started/index.html:1821
 msgctxt "page:get-started/index.html"
 msgid "Check one provider"
 msgstr "Проверьте одного поставщика"
 
-#: website/public/get-started/index.html:1826
+#: website/public/get-started/index.html:1833
 msgctxt "page:get-started/index.html"
 msgid "The report gives the failed check and a suggested next step."
 msgstr ""
@@ -3740,7 +3740,7 @@ msgstr ""
 #. {ph1}: </a >
 #. {ph2}: <span>
 #. {ph3}: </span>
-#: website/public/get-started/index.html:1892
+#: website/public/get-started/index.html:1899
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -3753,7 +3753,7 @@ msgstr ""
 #. {ph1}: </a >
 #. {ph2}: <span >
 #. {ph3}: </span >
-#: website/public/get-started/index.html:1896
+#: website/public/get-started/index.html:1903
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -3767,7 +3767,7 @@ msgstr ""
 #. {ph1}: </a >
 #. {ph2}: <span>
 #. {ph3}: </span>
-#: website/public/get-started/index.html:1903
+#: website/public/get-started/index.html:1910
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -3781,7 +3781,7 @@ msgstr ""
 #. {ph1}: </a >
 #. {ph2}: <span>
 #. {ph3}: </span>
-#: website/public/get-started/index.html:1907
+#: website/public/get-started/index.html:1914
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -3815,12 +3815,12 @@ msgctxt "page:get-started/index.html"
 msgid "Copy Node.js installation command for Windows"
 msgstr "Скопируйте команду установки Node.js для Windows"
 
-#: website/public/get-started/index.html:393
+#: website/public/get-started/index.html:396
 msgctxt "page:get-started/index.html"
 msgid "Copy Homebrew Node.js installation command"
 msgstr "Скопировать команду установки Homebrew Node.js"
 
-#: website/public/get-started/index.html:447
+#: website/public/get-started/index.html:450
 msgctxt "page:get-started/index.html"
 msgid "Copy Node.js 24 commands for Linux"
 msgstr "Скопируйте 24 команды Node.js для Linux"
@@ -3836,27 +3836,27 @@ msgctxt "page:get-started/index.html"
 msgid "REA getting started guide"
 msgstr "REA руководство по началу работы"
 
-#: website/public/get-started/index.html:878
+#: website/public/get-started/index.html:882
 msgctxt "page:get-started/index.html"
 msgid "Copy REA installation prompt"
 msgstr "Скопировать запрос на установку REA"
 
-#: website/public/get-started/index.html:1672
+#: website/public/get-started/index.html:1676
 msgctxt "page:get-started/index.html"
 msgid "Copy JavaScript analysis command"
 msgstr "Скопировать команду анализа JavaScript"
 
-#: website/public/get-started/index.html:1731
+#: website/public/get-started/index.html:1738
 msgctxt "page:get-started/index.html"
 msgid "Copy CLI installation command"
 msgstr "Скопировать команду установки CLI"
 
-#: website/public/get-started/index.html:1815
+#: website/public/get-started/index.html:1822
 msgctxt "page:get-started/index.html"
 msgid "Copy provider diagnosis command"
 msgstr "Команда диагностики поставщика копирования"
 
-#: website/public/get-started/index.html:1932
+#: website/public/get-started/index.html:1939
 msgctxt "page:get-started/index.html"
 msgid "Back to top"
 msgstr "Наверх"
@@ -10898,9 +10898,9 @@ msgstr "Руководства"
 #: website/public/blog/touhou-reconstruction/index.html:1097
 #: website/public/contributors/index.html:2265
 #: website/public/examples/dino-lab/index.html:492
-#: website/public/faq/index.html:603
-#: website/public/first-investigation/index.html:565
-#: website/public/get-started/index.html:1924
+#: website/public/faq/index.html:604
+#: website/public/first-investigation/index.html:566
+#: website/public/get-started/index.html:1931
 #: website/public/guides/browser/index.html:524
 #: website/public/guides/index.html:318
 #: website/public/guides/javascript/index.html:528
@@ -10921,9 +10921,9 @@ msgstr "Исходный код"
 #: website/public/blog/touhou-reconstruction/index.html:1098
 #: website/public/contributors/index.html:2266
 #: website/public/examples/dino-lab/index.html:493
-#: website/public/faq/index.html:604
-#: website/public/first-investigation/index.html:566
-#: website/public/get-started/index.html:1925
+#: website/public/faq/index.html:605
+#: website/public/first-investigation/index.html:567
+#: website/public/get-started/index.html:1932
 #: website/public/guides/browser/index.html:525
 #: website/public/guides/index.html:319
 #: website/public/guides/javascript/index.html:529
@@ -10944,9 +10944,9 @@ msgstr "Лицензия MIT"
 #: website/public/blog/touhou-reconstruction/index.html:1099
 #: website/public/contributors/index.html:2267
 #: website/public/examples/dino-lab/index.html:494
-#: website/public/faq/index.html:605
-#: website/public/first-investigation/index.html:567
-#: website/public/get-started/index.html:1926
+#: website/public/faq/index.html:606
+#: website/public/first-investigation/index.html:568
+#: website/public/get-started/index.html:1933
 #: website/public/guides/browser/index.html:526
 #: website/public/guides/index.html:320
 #: website/public/guides/javascript/index.html:530
@@ -10967,9 +10967,9 @@ msgstr "Вступить в сообщество"
 #: website/public/blog/touhou-reconstruction/index.html:1100
 #: website/public/contributors/index.html:2268
 #: website/public/examples/dino-lab/index.html:495
-#: website/public/faq/index.html:606
-#: website/public/first-investigation/index.html:568
-#: website/public/get-started/index.html:1927
+#: website/public/faq/index.html:607
+#: website/public/first-investigation/index.html:569
+#: website/public/get-started/index.html:1934
 #: website/public/guides/browser/index.html:527
 #: website/public/guides/index.html:321
 #: website/public/guides/javascript/index.html:531
@@ -10990,12 +10990,12 @@ msgctxt "page:examples/dino-lab/index.html"
 msgid "REA · selected script source"
 msgstr "REA · выбранный источник скрипта"
 
-#: website/public/first-investigation/index.html:411
+#: website/public/first-investigation/index.html:412
 msgctxt "page:first-investigation/index.html"
 msgid "Source"
 msgstr "Исходный код"
 
-#: website/public/first-investigation/index.html:465
+#: website/public/first-investigation/index.html:466
 msgctxt "page:first-investigation/index.html"
 msgid "Expected formatter output"
 msgstr "Ожидаемый результат форматирования"
@@ -11432,7 +11432,7 @@ msgstr "Перевод обновляется. Пока прочтите эту 
 #. {ph4}: </span >
 #. {ph5}: <span class="terminal-cursor" aria-hidden="true">
 #. {ph6}: </span>
-#: website/public/faq/index.html:461
+#: website/public/faq/index.html:462
 #, python-brace-format
 msgctxt "page:faq/index.html"
 msgid ""
@@ -11452,7 +11452,7 @@ msgstr ""
 #. {ph5}: </span >
 #. {ph6}: <span class="terminal-cursor" aria-hidden="true">
 #. {ph7}: </span>
-#: website/public/first-investigation/index.html:330
+#: website/public/first-investigation/index.html:331
 #, python-brace-format
 msgctxt "page:first-investigation/index.html"
 msgid ""
@@ -11513,7 +11513,7 @@ msgstr ""
 #. {ph5}: <span class="flow-note" >
 #. {ph6}: <code>notes.exportCsv()</code>
 #. {ph7}: </span >
-#: website/public/first-investigation/index.html:376
+#: website/public/first-investigation/index.html:377
 #, python-brace-format
 msgctxt "page:first-investigation/index.html"
 msgid "{ph0}Page · {ph1}{ph2}{ph3}Export notes{ph4}{ph5}Calls {ph6}.{ph7}"
@@ -11529,7 +11529,7 @@ msgstr ""
 #. {ph5}: </span >
 #. {ph6}: <span class="flow-note" >
 #. {ph7}: </span >
-#: website/public/first-investigation/index.html:384
+#: website/public/first-investigation/index.html:385
 #, python-brace-format
 msgctxt "page:first-investigation/index.html"
 msgid ""
@@ -11548,7 +11548,7 @@ msgstr ""
 #. {ph6}: <span class="flow-note" >
 #. {ph7}: <code>csv.js</code>
 #. {ph8}: </span >
-#: website/public/first-investigation/index.html:392
+#: website/public/first-investigation/index.html:393
 #, python-brace-format
 msgctxt "page:first-investigation/index.html"
 msgid ""
@@ -11559,7 +11559,7 @@ msgstr ""
 "форматирования в {ph7} и записывает файл.{ph8}"
 
 #. {ph0}: <span translate="no">main.js</span>
-#: website/public/first-investigation/index.html:410
+#: website/public/first-investigation/index.html:411
 #, python-brace-format
 msgctxt "page:first-investigation/index.html"
 msgid "{ph0} · lines 8–12"
@@ -11574,7 +11574,7 @@ msgstr "{ph0} · строки 8-12"
 #. {ph6}: </span >
 #. {ph7}: <span class="terminal-cursor" aria-hidden="true">
 #. {ph8}: </span>
-#: website/public/first-investigation/index.html:452
+#: website/public/first-investigation/index.html:453
 #, python-brace-format
 msgctxt "page:first-investigation/index.html"
 msgid ""
@@ -11588,7 +11588,7 @@ msgstr ""
 "результат.{ph6}{ph7}{ph8}"
 
 #. {ph0}: <span translate="no">Node.js</span>
-#: website/public/first-investigation/index.html:470
+#: website/public/first-investigation/index.html:471
 #, python-brace-format
 msgctxt "page:first-investigation/index.html"
 msgid ""
@@ -13346,17 +13346,17 @@ msgstr ""
 "disabled on this system\"{ph1}, используйте вместо него {ph3}. Для npm "
 "используйте {ph4}:"
 
-#: website/public/get-started/index.html:473
+#: website/public/get-started/index.html:476
 msgctxt "page:get-started/index.html"
 msgid "Make a working folder for your agent"
 msgstr "Создайте рабочую папку для агента"
 
-#: website/public/get-started/index.html:474
+#: website/public/get-started/index.html:477
 msgctxt "page:get-started/index.html"
 msgid "In your terminal, make a folder for the exercise, then move into it:"
 msgstr "В терминале создайте папку для упражнения и перейдите в неё:"
 
-#: website/public/get-started/index.html:493
+#: website/public/get-started/index.html:496
 msgctxt "page:get-started/index.html"
 msgid ""
 "Keep this terminal open for the next step. If you already have a working "
@@ -13365,12 +13365,12 @@ msgstr ""
 "Оставьте этот терминал открытым для следующего шага. Если у вас уже есть "
 "рабочая папка, откройте её вместо новой."
 
-#: website/public/get-started/index.html:500
+#: website/public/get-started/index.html:503
 msgctxt "page:get-started/index.html"
 msgid "2. Choose a coding agent"
 msgstr "2. Выберите ИИ-помощника для программирования"
 
-#: website/public/get-started/index.html:501
+#: website/public/get-started/index.html:504
 msgctxt "page:get-started/index.html"
 msgid ""
 "Your agent is the AI you talk to. REA supplies the inspection tools it uses."
@@ -13380,12 +13380,12 @@ msgstr ""
 "для исследования программ. Выберите одно приложение-клиент ниже; если раньше"
 " им не пользовались, откройте инструкции."
 
-#: website/public/get-started/index.html:507
+#: website/public/get-started/index.html:510
 msgctxt "page:get-started/index.html"
 msgid "Codex · use your ChatGPT account"
 msgstr "Codex · используйте свой аккаунт ChatGPT"
 
-#: website/public/get-started/index.html:555
+#: website/public/get-started/index.html:558
 msgctxt "page:get-started/index.html"
 msgid ""
 "Choose “Sign in with ChatGPT”, complete the browser sign-in, then return to "
@@ -13396,40 +13396,40 @@ msgstr ""
 
 #. {ph0}: <a href="https://learn.chatgpt.com/docs/codex/cli" >
 #. {ph1}: </a >
-#: website/public/get-started/index.html:560
+#: website/public/get-started/index.html:563
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid "{ph0}Codex installation and sign-in{ph1}"
 msgstr "{ph0}Установка Codex и вход в аккаунт{ph1}"
 
-#: website/public/get-started/index.html:567
+#: website/public/get-started/index.html:570
 msgctxt "page:get-started/index.html"
 msgid "Cursor, Windsurf or VS Code · use an editor"
 msgstr "Cursor, Windsurf или VS Code · используйте редактор"
 
-#: website/public/get-started/index.html:569
+#: website/public/get-started/index.html:572
 msgctxt "page:get-started/index.html"
 msgid "Install the editor for your operating system and sign in."
 msgstr ""
 "Установите редактор для своей операционной системы и войдите в аккаунт."
 
-#: website/public/get-started/index.html:572
+#: website/public/get-started/index.html:575
 msgctxt "page:get-started/index.html"
 msgid "Open the rea-work folder you made in step 1."
 msgstr "Откройте папку rea-work, созданную на шаге 1."
 
-#: website/public/get-started/index.html:591
+#: website/public/get-started/index.html:594
 msgctxt "page:get-started/index.html"
 msgid "Claude Code · use your Claude account"
 msgstr "Claude Code · используйте свой аккаунт Claude"
 
-#: website/public/get-started/index.html:592
+#: website/public/get-started/index.html:595
 msgctxt "page:get-started/index.html"
 msgid "Install using the command for your operating system:"
 msgstr "Установите с помощью команды для своей операционной системы:"
 
 #. {ph0}: <code>claude</code>
-#: website/public/get-started/index.html:621
+#: website/public/get-started/index.html:624
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -13443,13 +13443,13 @@ msgstr ""
 
 #. {ph0}: <a href="https://code.claude.com/docs/en/setup" >
 #. {ph1}: </a >
-#: website/public/get-started/index.html:626
+#: website/public/get-started/index.html:629
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid "{ph0}Claude Code installation and account options{ph1}"
 msgstr "{ph0}Установка Claude Code и варианты аккаунтов{ph1}"
 
-#: website/public/get-started/index.html:633
+#: website/public/get-started/index.html:636
 msgctxt "page:get-started/index.html"
 msgid "Claude Desktop · use a desktop chat"
 msgstr "Claude Desktop · используйте настольный чат"
@@ -13459,7 +13459,7 @@ msgstr "Claude Desktop · используйте настольный чат"
 #. {ph2}: <a href="https://github.com/morluto/rea/blob/main/docs/getting-
 #. started/client-configuration.md#claude-desktop" >
 #. {ph3}: </a >
-#: website/public/get-started/index.html:658
+#: website/public/get-started/index.html:661
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -13471,7 +13471,7 @@ msgstr ""
 
 #. {ph0}: <code>opencode</code>
 #. {ph1}: <code>/connect</code>
-#: website/public/get-started/index.html:683
+#: website/public/get-started/index.html:686
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -13483,23 +13483,23 @@ msgstr ""
 
 #. {ph0}: <a href="https://opencode.ai/docs/" >
 #. {ph1}: </a >
-#: website/public/get-started/index.html:688
+#: website/public/get-started/index.html:691
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid "{ph0}OpenCode installation and model setup{ph1}"
 msgstr "{ph0}Установка OpenCode и настройка модели{ph1}"
 
-#: website/public/get-started/index.html:695
+#: website/public/get-started/index.html:698
 msgctxt "page:get-started/index.html"
 msgid "All supported clients and setup IDs"
 msgstr "Все поддерживаемые клиенты и их идентификаторы для настройки"
 
-#: website/public/get-started/index.html:704
+#: website/public/get-started/index.html:707
 msgctxt "page:get-started/index.html"
 msgid "Client"
 msgstr "Клиент"
 
-#: website/public/get-started/index.html:705
+#: website/public/get-started/index.html:708
 msgctxt "page:get-started/index.html"
 msgid "Setup ID"
 msgstr "Идентификатор для настройки"
@@ -13510,7 +13510,7 @@ msgstr "Идентификатор для настройки"
 #. {ph2}: <a href="https://github.com/morluto/rea/blob/main/docs/getting-
 #. started/installation.md#released-package-and-main" >
 #. {ph3}: </a >
-#: website/public/get-started/index.html:818
+#: website/public/get-started/index.html:821
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -13520,13 +13520,13 @@ msgstr ""
 "{ph0}Настройка клиентов и устранение неполадок{ph1} · {ph2}Доступность в "
 "выпусках{ph3}"
 
-#: website/public/get-started/index.html:830
+#: website/public/get-started/index.html:833
 msgctxt "page:get-started/index.html"
 msgid "Grok Bot · connect on its hosted computer"
 msgstr "Grok Bot · подключите на компьютере, где он работает"
 
 #. {ph0}: <code>rea</code>
-#: website/public/get-started/index.html:831
+#: website/public/get-started/index.html:834
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -13539,28 +13539,28 @@ msgstr ""
 #. {ph0}: <a href="https://github.com/morluto/rea/blob/main/docs/getting-
 #. started/client-configuration.md#other-client-settings" >
 #. {ph1}: </a >
-#: website/public/get-started/index.html:849
+#: website/public/get-started/index.html:852
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid "{ph0}Grok Bot connector instructions{ph1}"
 msgstr "{ph0}Инструкции по подключению Grok Bot{ph1}"
 
-#: website/public/get-started/index.html:859
+#: website/public/get-started/index.html:862
 msgctxt "page:get-started/index.html"
 msgid "3. Connect REA"
 msgstr "3. Подключите REA"
 
-#: website/public/get-started/index.html:870
+#: website/public/get-started/index.html:874
 msgctxt "page:get-started/index.html"
 msgid "Copy this into your coding agent:"
 msgstr "Вставьте этот запрос в своего ИИ-помощника для программирования:"
 
-#: website/public/get-started/index.html:915
+#: website/public/get-started/index.html:919
 msgctxt "page:get-started/index.html"
 msgid "For one specific client, add its setup ID:"
 msgstr "Для конкретного клиента добавьте его идентификатор для настройки:"
 
-#: website/public/get-started/index.html:940
+#: website/public/get-started/index.html:944
 msgctxt "page:get-started/index.html"
 msgid ""
 "MCP is the connection that lets your agent call REA. The skill gives it a "
@@ -13569,7 +13569,7 @@ msgstr ""
 "MCP — это соединение, через которое агент вызывает REA. Навык задаёт порядок"
 " действий для исследования программ."
 
-#: website/public/get-started/index.html:944
+#: website/public/get-started/index.html:948
 msgctxt "page:get-started/index.html"
 msgid ""
 "For the first exercise, you can skip the optional Hopper installation. "
@@ -13580,7 +13580,7 @@ msgstr ""
 
 #. {ph0}: <code>codex</code>
 #. {ph1}: <code>"healthy": true</code>
-#: website/public/get-started/index.html:977
+#: website/public/get-started/index.html:981
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -13590,21 +13590,21 @@ msgstr ""
 "Замените {ph0} идентификатором своего клиента для настройки. При успешной "
 "проверке выводится {ph1}. Затем попросите агента:"
 
-#: website/public/get-started/index.html:983
+#: website/public/get-started/index.html:987
 msgctxt "page:get-started/index.html"
 msgid "Check that REA is connected and show me which REA tools you can use."
 msgstr ""
 "Проверь, что REA подключён, и покажи, какие инструменты REA ты можешь "
 "использовать."
 
-#: website/public/get-started/index.html:990
+#: website/public/get-started/index.html:994
 msgctxt "page:get-started/index.html"
 msgid "4. Try your first investigation"
 msgstr "4. Попробуйте первое исследование"
 
 #. {ph0}: <strong>
 #. {ph1}: </strong>
-#: website/public/get-started/index.html:991
+#: website/public/get-started/index.html:995
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -13616,7 +13616,7 @@ msgstr ""
 "кнопкой {ph0}экспорта заметок{ph1}. Ваш агент может проверить его код, не "
 "устанавливая и не запуская Electron."
 
-#: website/public/get-started/index.html:998
+#: website/public/get-started/index.html:1002
 msgctxt "page:get-started/index.html"
 msgid "Your coding agent"
 msgstr "Ваш ИИ-помощник для программирования"
@@ -13630,7 +13630,7 @@ msgstr "Ваш ИИ-помощник для программирования"
 #. {ph5}: </span >
 #. {ph6}: <span class="terminal-cursor" aria-hidden="true">
 #. {ph7}: </span>
-#: website/public/get-started/index.html:1008
+#: website/public/get-started/index.html:1012
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -13644,7 +13644,7 @@ msgstr ""
 "записывается {ph4}, какие поля он содержит, а также соответствующие файлы и "
 "строки.{ph5}{ph6}{ph7}"
 
-#: website/public/get-started/index.html:1022
+#: website/public/get-started/index.html:1026
 msgctxt "page:get-started/index.html"
 msgid "Look for a short explanation with file and line references:"
 msgstr "Ищите краткое объяснение со ссылками на файлы и строки:"
@@ -13653,7 +13653,7 @@ msgstr "Ищите краткое объяснение со ссылками н�
 #. {ph1}: <code>notes.csv</code>
 #. {ph2}: <code>id</code>
 #. {ph3}: <code>title</code>
-#: website/public/get-started/index.html:1024
+#: website/public/get-started/index.html:1028
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -13667,13 +13667,13 @@ msgstr ""
 
 #. {ph0}: <a href="../first-investigation/#check" >
 #. {ph1}: </a >
-#: website/public/get-started/index.html:1031
+#: website/public/get-started/index.html:1035
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid "{ph0}Check a prediction in the guided exercise →{ph1}"
 msgstr "{ph0}Проверьте предсказание в пошаговом упражнении →{ph1}"
 
-#: website/public/get-started/index.html:1037
+#: website/public/get-started/index.html:1041
 msgctxt "page:get-started/index.html"
 msgid "Download the example yourself, or use your own app"
 msgstr "Скачайте пример сами или используйте своё приложение"
@@ -13681,14 +13681,14 @@ msgstr "Скачайте пример сами или используйте с�
 #. {ph0}: <a class="button" href="../examples/notes-example.zip"
 #. download="notes-example.zip" >
 #. {ph1}: </a >
-#: website/public/get-started/index.html:1040
+#: website/public/get-started/index.html:1044
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid "{ph0}Download example ZIP{ph1}"
 msgstr "{ph0}Пример загрузки ZIP-файла{ph1}"
 
 #. {ph0}: <code>notes-example</code>
-#: website/public/get-started/index.html:1048
+#: website/public/get-started/index.html:1052
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -13700,7 +13700,7 @@ msgstr ""
 "экспорте."
 
 #. {ph0}: <code>/absolute/path/to/app</code>
-#: website/public/get-started/index.html:1054
+#: website/public/get-started/index.html:1058
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -13710,12 +13710,12 @@ msgstr ""
 "Исследуй приложение по пути {ph0} с помощью REA. Найди, как оно экспортирует"
 " данные, и покажи соответствующие файлы и строки."
 
-#: website/public/get-started/index.html:1084
+#: website/public/get-started/index.html:1088
 msgctxt "page:get-started/index.html"
 msgid "Analyze another kind of software"
 msgstr "Исследуйте другой вид программ"
 
-#: website/public/get-started/index.html:1085
+#: website/public/get-started/index.html:1089
 msgctxt "page:get-started/index.html"
 msgid ""
 "Choose the section for your target. A provider is the local analysis tool "
@@ -13724,13 +13724,13 @@ msgstr ""
 "Выберите раздел для своей цели. Провайдер анализа — это локальный "
 "инструмент, который REA использует для этого вида программ."
 
-#: website/public/get-started/index.html:1090
+#: website/public/get-started/index.html:1094
 msgctxt "page:get-started/index.html"
 msgid "Native executables and libraries · Hopper, Ghidra or IDA"
 msgstr ""
 "Исполняемые файлы и библиотеки машинного кода · Hopper, Ghidra или IDA"
 
-#: website/public/get-started/index.html:1093
+#: website/public/get-started/index.html:1097
 msgctxt "page:get-started/index.html"
 msgid ""
 "Install one analysis tool on the computer running REA. The host is your "
@@ -13740,42 +13740,42 @@ msgstr ""
 "это ваша операционная система, а цель — программа, которую вы хотите "
 "исследовать."
 
-#: website/public/get-started/index.html:1102
+#: website/public/get-started/index.html:1106
 msgctxt "page:get-started/index.html"
 msgid "Provider"
 msgstr "Провайдер анализа"
 
-#: website/public/get-started/index.html:1111
+#: website/public/get-started/index.html:1115
 msgctxt "page:get-started/index.html"
 msgid "Unavailable"
 msgstr "Недоступно"
 
-#: website/public/get-started/index.html:1117
+#: website/public/get-started/index.html:1121
 msgctxt "page:get-started/index.html"
 msgid "x64 · experimental"
 msgstr "x64 · экспериментально"
 
-#: website/public/get-started/index.html:1123
+#: website/public/get-started/index.html:1127
 msgctxt "page:get-started/index.html"
 msgid "Verified profiles"
 msgstr "Проверенные профили"
 
-#: website/public/get-started/index.html:1124
+#: website/public/get-started/index.html:1128
 msgctxt "page:get-started/index.html"
 msgid "Verified headless profile"
 msgstr "Проверенный профиль без графического интерфейса"
 
-#: website/public/get-started/index.html:1125
+#: website/public/get-started/index.html:1129
 msgctxt "page:get-started/index.html"
 msgid "See provider guide"
 msgstr "См. руководство провайдера"
 
-#: website/public/get-started/index.html:1131
+#: website/public/get-started/index.html:1135
 msgctxt "page:get-started/index.html"
 msgid "Hopper · let setup install or connect it"
 msgstr "Hopper · разрешите установщику установить или подключить его"
 
-#: website/public/get-started/index.html:1137
+#: website/public/get-started/index.html:1141
 msgctxt "page:get-started/index.html"
 msgid ""
 "Choose Hopper in setup and review its separate installation plan. On macOS, "
@@ -13787,7 +13787,7 @@ msgstr ""
 "лицензию. В Linux установщик подготавливает поддерживаемую демоверсию и "
 "отдельный дисплей для неё."
 
-#: website/public/get-started/index.html:1165
+#: website/public/get-started/index.html:1169
 msgctxt "page:get-started/index.html"
 msgid ""
 "If macOS asks for Automation permission, allow the app that starts REA in "
@@ -13800,18 +13800,18 @@ msgstr ""
 #. {ph0}: <a href="https://github.com/morluto/rea/blob/main/docs/getting-
 #. started/installation.md#hopper" >
 #. {ph1}: </a >
-#: website/public/get-started/index.html:1170
+#: website/public/get-started/index.html:1174
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid "{ph0}Hopper setup and troubleshooting{ph1}"
 msgstr "{ph0}Настройка Hopper и устранение неполадок{ph1}"
 
-#: website/public/get-started/index.html:1178
+#: website/public/get-started/index.html:1182
 msgctxt "page:get-started/index.html"
 msgid "Ghidra · install the free analysis tool and Java"
 msgstr "Ghidra · установите бесплатный инструмент анализа и Java"
 
-#: website/public/get-started/index.html:1182
+#: website/public/get-started/index.html:1186
 msgctxt "page:get-started/index.html"
 msgid ""
 "Install a 64-bit JDK 25 or newer, including the Java compiler. Choose the "
@@ -13819,7 +13819,7 @@ msgid ""
 msgstr ""
 
 #. {ph0}: <code>ghidra_…_PUBLIC_….zip</code>
-#: website/public/get-started/index.html:1187
+#: website/public/get-started/index.html:1191
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -13830,7 +13830,7 @@ msgstr ""
 #. {ph0}: <code>ghidraRun</code>
 #. {ph1}: <code>ghidraRun.bat</code>
 #. {ph2}: <code>GHIDRA_INSTALL_DIR</code>
-#: website/public/get-started/index.html:1192
+#: website/public/get-started/index.html:1196
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -13846,7 +13846,7 @@ msgstr ""
 #. href="https://github.com/NationalSecurityAgency/ghidra/releases/tag/Ghidra_12.2_build"
 #. >
 #. {ph3}: </a >
-#: website/public/get-started/index.html:1198
+#: website/public/get-started/index.html:1202
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid "{ph0}Download a JDK{ph1} · {ph2}Download Ghidra 12.2{ph3}"
@@ -13854,7 +13854,7 @@ msgstr ""
 
 #. {ph0}: <code>java.home</code>
 #. {ph1}: <code>JAVA_HOME</code>
-#: website/public/get-started/index.html:1208
+#: website/public/get-started/index.html:1212
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -13864,7 +13864,7 @@ msgstr ""
 "Проверьте Java. Первая команда выводит {ph0}; используйте эту папку для "
 "{ph1}. Вторая подтверждает, что компилятор установлен:"
 
-#: website/public/get-started/index.html:1324
+#: website/public/get-started/index.html:1328
 msgctxt "page:get-started/index.html"
 msgid ""
 "Keep these commands in the same terminal session. Rerun setup after setting "
@@ -13882,7 +13882,7 @@ msgstr ""
 #. href="https://github.com/morluto/rea/blob/main/docs/providers/windows-
 #. ghidra-p0.md" >
 #. {ph3}: </a >
-#: website/public/get-started/index.html:1329
+#: website/public/get-started/index.html:1333
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -13892,12 +13892,12 @@ msgstr ""
 "{ph0}Настройка Ghidra и требования к архитектуре{ph1} · {ph2}Руководство по "
 "Ghidra в Windows{ph3}"
 
-#: website/public/get-started/index.html:1342
+#: website/public/get-started/index.html:1346
 msgctxt "page:get-started/index.html"
 msgid "IDA · connect an existing installation"
 msgstr "IDA · подключите существующую установку"
 
-#: website/public/get-started/index.html:1343
+#: website/public/get-started/index.html:1347
 msgctxt "page:get-started/index.html"
 msgid ""
 "Use the IDA provider guide to prepare an upstream MCP registration. Choose "
@@ -13909,7 +13909,7 @@ msgstr ""
 "бинарным файлом или к супервизору без графического интерфейса, который "
 "открывает отдельную базу данных."
 
-#: website/public/get-started/index.html:1348
+#: website/public/get-started/index.html:1352
 msgctxt "page:get-started/index.html"
 msgid ""
 "Verified profiles include the Windows legacy GUI and headless supervisor, "
@@ -13921,7 +13921,7 @@ msgstr ""
 "интерфейса в macOS arm64 с IDA Professional 9.1. У необязательного нативного"
 " моста к GUI свои требования к версиям и платформам."
 
-#: website/public/get-started/index.html:1443
+#: website/public/get-started/index.html:1447
 msgctxt "page:get-started/index.html"
 msgid ""
 "Use the JSON registration file you prepared with the provider guide, then "
@@ -13934,13 +13934,13 @@ msgstr ""
 #. href="https://github.com/morluto/rea/blob/main/docs/providers/ida-
 #. provider.md" >
 #. {ph1}: </a >
-#: website/public/get-started/index.html:1447
+#: website/public/get-started/index.html:1451
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid "{ph0}IDA profiles, registration examples and verified platforms{ph1}"
 msgstr "{ph0}Профили IDA, примеры регистрации и проверенные платформы{ph1}"
 
-#: website/public/get-started/index.html:1455
+#: website/public/get-started/index.html:1459
 msgctxt "page:get-started/index.html"
 msgid ""
 "Once connected, give your agent the original executable's full path and name"
@@ -13951,18 +13951,18 @@ msgstr ""
 
 #. {ph0}: <a href="../guides/native/">
 #. {ph1}: </a>
-#: website/public/get-started/index.html:1467
+#: website/public/get-started/index.html:1471
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid "{ph0}Follow a native analysis example{ph1}"
 msgstr "{ph0}Пройдите пример анализа машинного кода{ph1}"
 
-#: website/public/get-started/index.html:1472
+#: website/public/get-started/index.html:1476
 msgctxt "page:get-started/index.html"
 msgid "Websites, Android, .NET, firmware and other targets"
 msgstr "Сайты, Android, .NET, прошивки и другие цели"
 
-#: website/public/get-started/index.html:1475
+#: website/public/get-started/index.html:1479
 msgctxt "page:get-started/index.html"
 msgid ""
 "Open the guide for the target you have. Each guide gives the additional "
@@ -13971,110 +13971,110 @@ msgstr ""
 "Откройте руководство для своей цели. В каждом указаны дополнительные "
 "инструменты, поддерживаемые хосты и первая команда."
 
-#: website/public/get-started/index.html:1483
+#: website/public/get-started/index.html:1487
 msgctxt "page:get-started/index.html"
 msgid "Target"
 msgstr "Цель"
 
-#: website/public/get-started/index.html:1484
+#: website/public/get-started/index.html:1488
 msgctxt "page:get-started/index.html"
 msgid "Tools to prepare"
 msgstr "Необходимые инструменты"
 
-#: website/public/get-started/index.html:1485
+#: website/public/get-started/index.html:1489
 msgctxt "page:get-started/index.html"
 msgid "Guide"
 msgstr "Руководство"
 
-#: website/public/get-started/index.html:1490
+#: website/public/get-started/index.html:1494
 msgctxt "page:get-started/index.html"
 msgid "JavaScript / Electron"
 msgstr "JavaScript / Electron"
 
 #. {ph0}: <a href="../guides/javascript/">
 #. {ph1}: </a>
-#: website/public/get-started/index.html:1492
-#: website/public/get-started/index.html:1497
-#: website/public/get-started/index.html:1502
-#: website/public/get-started/index.html:1512
-#: website/public/get-started/index.html:1522
-#: website/public/get-started/index.html:1532
-#: website/public/get-started/index.html:1542
-#: website/public/get-started/index.html:1552
-#: website/public/get-started/index.html:1562
-#: website/public/get-started/index.html:1572
-#: website/public/get-started/index.html:1582
-#: website/public/get-started/index.html:1592
-#: website/public/get-started/index.html:1602
-#: website/public/get-started/index.html:1612
-#: website/public/get-started/index.html:1622
-#: website/public/get-started/index.html:1632
+#: website/public/get-started/index.html:1496
+#: website/public/get-started/index.html:1501
+#: website/public/get-started/index.html:1506
+#: website/public/get-started/index.html:1516
+#: website/public/get-started/index.html:1526
+#: website/public/get-started/index.html:1536
+#: website/public/get-started/index.html:1546
+#: website/public/get-started/index.html:1556
+#: website/public/get-started/index.html:1566
+#: website/public/get-started/index.html:1576
+#: website/public/get-started/index.html:1586
+#: website/public/get-started/index.html:1596
+#: website/public/get-started/index.html:1606
+#: website/public/get-started/index.html:1616
+#: website/public/get-started/index.html:1626
+#: website/public/get-started/index.html:1636
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid "{ph0}Open guide{ph1}"
 msgstr "{ph0}Открыть руководство{ph1}"
 
-#: website/public/get-started/index.html:1495
+#: website/public/get-started/index.html:1499
 msgctxt "page:get-started/index.html"
 msgid "Website"
 msgstr "Сайт"
 
-#: website/public/get-started/index.html:1500
+#: website/public/get-started/index.html:1504
 msgctxt "page:get-started/index.html"
 msgid ".NET / Flutter / packages"
 msgstr ".NET / Flutter / пакеты"
 
-#: website/public/get-started/index.html:1510
+#: website/public/get-started/index.html:1514
 msgctxt "page:get-started/index.html"
 msgid "Android APK"
 msgstr "Android APK"
 
-#: website/public/get-started/index.html:1520
+#: website/public/get-started/index.html:1524
 msgctxt "page:get-started/index.html"
 msgid "Android device"
 msgstr "Устройство Android"
 
-#: website/public/get-started/index.html:1530
+#: website/public/get-started/index.html:1534
 msgctxt "page:get-started/index.html"
 msgid "Android resources"
 msgstr "Ресурсы Android"
 
-#: website/public/get-started/index.html:1540
+#: website/public/get-started/index.html:1544
 msgctxt "page:get-started/index.html"
 msgid "JEB project"
 msgstr "Проект JEB"
 
-#: website/public/get-started/index.html:1550
+#: website/public/get-started/index.html:1554
 msgctxt "page:get-started/index.html"
 msgid "Firmware"
 msgstr "Прошивка"
 
-#: website/public/get-started/index.html:1560
+#: website/public/get-started/index.html:1564
 msgctxt "page:get-started/index.html"
 msgid "WASM"
 msgstr "WASM"
 
-#: website/public/get-started/index.html:1590
+#: website/public/get-started/index.html:1594
 msgctxt "page:get-started/index.html"
 msgid "ELF / Linux crash"
 msgstr "ELF / сбой Linux"
 
-#: website/public/get-started/index.html:1600
+#: website/public/get-started/index.html:1604
 msgctxt "page:get-started/index.html"
 msgid "HAR / SAZ / mitmproxy"
 msgstr "HAR / SAZ / mitmproxy"
 
-#: website/public/get-started/index.html:1610
+#: website/public/get-started/index.html:1614
 msgctxt "page:get-started/index.html"
 msgid "PCAP / PCAPNG"
 msgstr "PCAP / PCAPNG"
 
-#: website/public/get-started/index.html:1620
+#: website/public/get-started/index.html:1624
 msgctxt "page:get-started/index.html"
 msgid "Logic signals"
 msgstr "Логические сигналы"
 
-#: website/public/get-started/index.html:1630
+#: website/public/get-started/index.html:1634
 msgctxt "page:get-started/index.html"
 msgid "Process behavior"
 msgstr "Поведение процесса"
@@ -14093,7 +14093,7 @@ msgstr "Поведение процесса"
 #. {ph5}: </a >
 #. {ph6}: <a href="../guides/">
 #. {ph7}: </a>
-#: website/public/get-started/index.html:1642
+#: website/public/get-started/index.html:1646
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -14103,18 +14103,18 @@ msgstr ""
 "{ph0}Руководство по Flutter{ph1} · {ph2}Пакеты и ресурсы{ph3} · {ph4}Байткод"
 " EVM{ph5} · {ph6}Все руководства по исследованию{ph7}"
 
-#: website/public/get-started/index.html:1662
+#: website/public/get-started/index.html:1666
 msgctxt "page:get-started/index.html"
 msgid "Use REA from a terminal"
 msgstr "Используйте REA из терминала"
 
-#: website/public/get-started/index.html:1664
+#: website/public/get-started/index.html:1668
 msgctxt "page:get-started/index.html"
 msgid "CLI commands, global installation and curl"
 msgstr "Команды CLI, глобальная установка и curl"
 
 #. {ph0}: <code>main</code>
-#: website/public/get-started/index.html:1761
+#: website/public/get-started/index.html:1768
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -14124,7 +14124,7 @@ msgstr ""
 "Замените {ph0} именем или адресом функции из списка функций цели. Сначала "
 "нужно настроить Ghidra."
 
-#: website/public/get-started/index.html:1765
+#: website/public/get-started/index.html:1772
 msgctxt "page:get-started/index.html"
 msgid ""
 "On macOS or Linux, you can also use the curl installer after preparing "
@@ -14133,7 +14133,7 @@ msgstr ""
 "В macOS или Linux после подготовки Node.js можно также воспользоваться "
 "установщиком через curl:"
 
-#: website/public/get-started/index.html:1803
+#: website/public/get-started/index.html:1810
 msgctxt "page:get-started/index.html"
 msgid ""
 "Use the client check in step 3 with your setup ID. In editor clients, enable"
@@ -14143,12 +14143,12 @@ msgstr ""
 " В редакторах включите REA в настройках MCP и разрешите его инструменты в "
 "чате агента."
 
-#: website/public/get-started/index.html:1831
+#: website/public/get-started/index.html:1838
 msgctxt "page:get-started/index.html"
 msgid "Windows, WSL and paths with spaces"
 msgstr "Windows, WSL и пути с пробелами"
 
-#: website/public/get-started/index.html:1832
+#: website/public/get-started/index.html:1839
 msgctxt "page:get-started/index.html"
 msgid ""
 "Use Windows PowerShell for Windows clients and analysis tools. If your agent"
@@ -14160,19 +14160,19 @@ msgstr ""
 " используйте там пути Linux. Провайдеры без графического интерфейса работают"
 " на том же хосте, что и REA."
 
-#: website/public/get-started/index.html:1841
+#: website/public/get-started/index.html:1848
 msgctxt "page:get-started/index.html"
 msgid "Windows setup command:"
 msgstr "Команда настройки для Windows:"
 
-#: website/public/get-started/index.html:1859
+#: website/public/get-started/index.html:1866
 msgctxt "page:get-started/index.html"
 msgid "Update or remove REA"
 msgstr "Обновите или удалите REA"
 
 #. {ph0}: <code>rea update</code>
 #. {ph1}: <code>rea uninstall</code>
-#: website/public/get-started/index.html:1879
+#: website/public/get-started/index.html:1886
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -14185,7 +14185,7 @@ msgstr ""
 #. {ph0}: <a href="https://github.com/morluto/rea/blob/main/docs/getting-
 #. started/installation.md#diagnose-update-and-remove" >
 #. {ph1}: </a >
-#: website/public/get-started/index.html:1884
+#: website/public/get-started/index.html:1891
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid "{ph0}Update and uninstall details{ph1}"
@@ -14196,40 +14196,40 @@ msgctxt "page:get-started/index.html"
 msgid "Copy Windows REA setup command"
 msgstr "Копировать команду настройки REA для Windows"
 
-#: website/public/get-started/index.html:481
-#: website/public/get-started/index.html:512
-#: website/public/get-started/index.html:526
-#: website/public/get-started/index.html:544
-#: website/public/get-started/index.html:596
-#: website/public/get-started/index.html:610
-#: website/public/get-started/index.html:642
-#: website/public/get-started/index.html:672
-#: website/public/get-started/index.html:838
-#: website/public/get-started/index.html:903
-#: website/public/get-started/index.html:919
-#: website/public/get-started/index.html:966
-#: website/public/get-started/index.html:1154
-#: website/public/get-started/index.html:1216
-#: website/public/get-started/index.html:1239
-#: website/public/get-started/index.html:1263
-#: website/public/get-started/index.html:1311
-#: website/public/get-started/index.html:1386
-#: website/public/get-started/index.html:1412
-#: website/public/get-started/index.html:1429
-#: website/public/get-started/index.html:1750
-#: website/public/get-started/index.html:1772
-#: website/public/get-started/index.html:1845
-#: website/public/get-started/index.html:1867
+#: website/public/get-started/index.html:484
+#: website/public/get-started/index.html:515
+#: website/public/get-started/index.html:529
+#: website/public/get-started/index.html:547
+#: website/public/get-started/index.html:599
+#: website/public/get-started/index.html:613
+#: website/public/get-started/index.html:645
+#: website/public/get-started/index.html:675
+#: website/public/get-started/index.html:841
+#: website/public/get-started/index.html:907
+#: website/public/get-started/index.html:923
+#: website/public/get-started/index.html:970
+#: website/public/get-started/index.html:1158
+#: website/public/get-started/index.html:1220
+#: website/public/get-started/index.html:1243
+#: website/public/get-started/index.html:1267
+#: website/public/get-started/index.html:1315
+#: website/public/get-started/index.html:1390
+#: website/public/get-started/index.html:1416
+#: website/public/get-started/index.html:1433
+#: website/public/get-started/index.html:1757
+#: website/public/get-started/index.html:1779
+#: website/public/get-started/index.html:1852
+#: website/public/get-started/index.html:1874
 msgctxt "page:get-started/index.html"
 msgid "Copy command"
 msgstr "Копировать команду"
 
-#: website/public/get-started/index.html:999
+#: website/public/get-started/index.html:1003
 msgctxt "page:get-started/index.html"
 msgid "Copy Notes investigation prompt"
 msgstr "Запрос на копирование заметок для расследования"
 
-#: website/public/get-started/index.html:573
+#: website/public/get-started/index.html:576
 msgctxt "page:get-started/index.html"
 msgid ""
 "Open its AI chat and choose Agent mode. In Windsurf or Devin Desktop, open "
@@ -14244,7 +14244,7 @@ msgstr ""
 #. {ph3}: </a >
 #. {ph4}: <a href="https://code.visualstudio.com/docs/setup/copilot" >
 #. {ph5}: </a >
-#: website/public/get-started/index.html:579
+#: website/public/get-started/index.html:582
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -14254,19 +14254,19 @@ msgstr ""
 "{ph0}Настройка Cursor{ph1} · {ph2}Настройка Windsurf / Devin Desktop{ph3} · "
 "{ph4}Настройка VS Code и Copilot{ph5}"
 
-#: website/public/get-started/index.html:668
+#: website/public/get-started/index.html:671
 msgctxt "page:get-started/index.html"
 msgid "OpenCode · choose an AI model"
 msgstr "OpenCode · выберите модель ИИ"
 
-#: website/public/get-started/index.html:1370
+#: website/public/get-started/index.html:1374
 msgctxt "page:get-started/index.html"
 msgid "Prepare the IDA registration file"
 msgstr "Подготовьте файл регистрации IDA"
 
 #. {ph0}: <code>ida-mcp.json</code>
 #. {ph1}: <code>.txt</code>
-#: website/public/get-started/index.html:1371
+#: website/public/get-started/index.html:1375
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -14281,7 +14281,7 @@ msgstr ""
 #. {ph0}: <code>idb_open</code>
 #. {ph1}: <code>idb_list</code>
 #. {ph2}: <code>idb_close</code>
-#: website/public/get-started/index.html:1378
+#: website/public/get-started/index.html:1382
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -14294,7 +14294,7 @@ msgstr ""
 #. {ph0}: <code>command</code>
 #. {ph1}: <code>args</code>
 #. {ph2}: <code>env</code>
-#: website/public/get-started/index.html:1401
+#: website/public/get-started/index.html:1405
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -14307,22 +14307,22 @@ msgstr ""
 "бинарный файл в IDA и запустите плагин на стороне IDA, прежде чем просить "
 "REA его исследовать."
 
-#: website/public/get-started/index.html:1570
+#: website/public/get-started/index.html:1574
 msgctxt "page:get-started/index.html"
 msgid "SQLite database"
 msgstr "База данных SQLite"
 
-#: website/public/get-started/index.html:1580
+#: website/public/get-started/index.html:1584
 msgctxt "page:get-started/index.html"
 msgid "EVM bytecode"
 msgstr "Байткод EVM"
 
-#: website/public/get-started/index.html:508
+#: website/public/get-started/index.html:511
 msgctxt "page:get-started/index.html"
 msgid "Install Codex using the command for your operating system:"
 msgstr "Установите Codex с помощью команды для своей операционной системы:"
 
-#: website/public/get-started/index.html:537
+#: website/public/get-started/index.html:540
 msgctxt "page:get-started/index.html"
 msgid ""
 "After installation, reopen your terminal and return to the working folder. "
@@ -14344,12 +14344,12 @@ msgstr ""
 "(.pkg){ph1}, откройте его и следуйте инструкциям. Затем снова откройте "
 "Терминал."
 
-#: website/public/get-started/index.html:389
+#: website/public/get-started/index.html:392
 msgctxt "page:get-started/index.html"
 msgid "Already use Homebrew?"
 msgstr "Уже пользуетесь Homebrew?"
 
-#: website/public/get-started/index.html:634
+#: website/public/get-started/index.html:637
 msgctxt "page:get-started/index.html"
 msgid ""
 "Install Claude Desktop on Windows or macOS and sign in. Quit it completely, "
@@ -14361,7 +14361,7 @@ msgstr ""
 
 #. {ph0}: <a href="#check-connection">
 #. {ph1}: </a>
-#: website/public/get-started/index.html:654
+#: website/public/get-started/index.html:657
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -14371,7 +14371,7 @@ msgstr ""
 "Просмотрите и одобрите план, снова откройте Claude, затем {ph0}проверьте "
 "подключение по шагу 3{ph1}."
 
-#: website/public/get-started/index.html:1275
+#: website/public/get-started/index.html:1279
 msgctxt "page:get-started/index.html"
 msgid ""
 "Replace both paths with your existing installations. For a fresh macOS or "
@@ -14382,12 +14382,12 @@ msgstr ""
 "macOS или Linux arm64 перед продолжением соберите нативный декомпилятор для "
 "своего компьютера."
 
-#: website/public/get-started/index.html:1281
+#: website/public/get-started/index.html:1285
 msgctxt "page:get-started/index.html"
 msgid "Build Ghidra's native decompiler"
 msgstr "Соберите нативный декомпилятор Ghidra"
 
-#: website/public/get-started/index.html:1282
+#: website/public/get-started/index.html:1286
 msgctxt "page:get-started/index.html"
 msgid ""
 "On macOS, the build needs Xcode Command Line Tools, make and bison. Use the "
@@ -14399,7 +14399,7 @@ msgstr ""
 #. {ph0}: <a href="https://github.com/morluto/rea/blob/main/docs/getting-
 #. started/installation.md#missing-macos-native-decompiler" >
 #. {ph1}: </a >
-#: website/public/get-started/index.html:1287
+#: website/public/get-started/index.html:1291
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid "{ph0}macOS · Intel{ph1}"
@@ -14408,7 +14408,7 @@ msgstr "{ph0}macOS · Intel{ph1}"
 #. {ph0}: <a href="https://github.com/morluto/rea/blob/main/docs/getting-
 #. started/installation.md#macos-arm64-native-decompiler" >
 #. {ph1}: </a >
-#: website/public/get-started/index.html:1293
+#: website/public/get-started/index.html:1297
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid "{ph0}macOS · Apple Silicon{ph1}"
@@ -14418,13 +14418,13 @@ msgstr "{ph0}macOS · Apple Silicon{ph1}"
 #. href="https://github.com/NationalSecurityAgency/ghidra/blob/Ghidra_12.2_build/GhidraDocs/GettingStarted.md#building-
 #. native-components" >
 #. {ph1}: </a >
-#: website/public/get-started/index.html:1299
+#: website/public/get-started/index.html:1303
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid "{ph0}Linux arm64 · native build instructions{ph1}"
 msgstr "{ph0}Linux arm64 · инструкции по нативной сборке{ph1}"
 
-#: website/public/get-started/index.html:1307
+#: website/public/get-started/index.html:1311
 msgctxt "page:get-started/index.html"
 msgid "Then check Ghidra and save its paths for your client:"
 msgstr "Затем проверьте Ghidra и сохраните пути к нему для своего клиента:"
@@ -14826,7 +14826,7 @@ msgid "Other install options: {ph0}{ph1} →{ph2}"
 msgstr "Другие способы установки: {ph0}{ph1} →{ph2}"
 
 #. {ph0}: <code>rea setup</code>
-#: website/public/get-started/index.html:1783
+#: website/public/get-started/index.html:1790
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -14841,7 +14841,7 @@ msgstr ""
 #. setup" >
 #. {ph1}: </a >
 #. {ph2}: <code>6.4.0</code>
-#: website/public/get-started/index.html:1354
+#: website/public/get-started/index.html:1358
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -14855,7 +14855,7 @@ msgstr ""
 #. {ph0}: <code>node scripts/rea.mjs doctor --provider ida --json</code>
 #. {ph1}: <code>node scripts/rea.mjs setup</code>
 #. {ph2}: <code>npx</code>
-#: website/public/get-started/index.html:1363
+#: website/public/get-started/index.html:1367
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -14867,7 +14867,7 @@ msgstr ""
 
 #. {ph0}: <code>rea</code>
 #. {ph1}: <code>"$HOME/.local/bin/rea" setup</code>
-#: website/public/get-started/index.html:1787
+#: website/public/get-started/index.html:1794
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -14878,7 +14878,7 @@ msgstr ""
 "который вывел установщик. В Linux команда настройки по умолчанию — {ph1}."
 
 #. {ph0}: <code>/absolute/path/to/program</code>
-#: website/public/get-started/index.html:1460
+#: website/public/get-started/index.html:1464
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -14895,9 +14895,9 @@ msgstr ""
 #: website/public/blog/touhou-reconstruction/index.html:1096
 #: website/public/contributors/index.html:2264
 #: website/public/examples/dino-lab/index.html:491
-#: website/public/faq/index.html:602
-#: website/public/first-investigation/index.html:564
-#: website/public/get-started/index.html:1923
+#: website/public/faq/index.html:603
+#: website/public/first-investigation/index.html:565
+#: website/public/get-started/index.html:1930
 #: website/public/guides/browser/index.html:523
 #: website/public/guides/index.html:317
 #: website/public/guides/javascript/index.html:527
@@ -15783,7 +15783,7 @@ msgid ""
 msgstr ""
 
 #. {ph0}: <code>--client</code>
-#: website/public/get-started/index.html:696
+#: website/public/get-started/index.html:699
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -15799,7 +15799,7 @@ msgstr ""
 #. {ph5}: <code>workbuddy</code>
 #. {ph6}: <code>zcode</code>
 #. {ph7}: <code>freebuff</code>
-#: website/public/get-started/index.html:812
+#: website/public/get-started/index.html:815
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -15818,7 +15818,7 @@ msgid ""
 " or a release that includes it."
 msgstr ""
 
-#: website/public/get-started/index.html:1113
+#: website/public/get-started/index.html:1117
 msgctxt "page:get-started/index.html"
 msgid "x86_64 installer on supported distributions"
 msgstr ""
@@ -15840,7 +15840,7 @@ msgid ""
 "another option."
 msgstr ""
 
-#: website/public/get-started/index.html:1143
+#: website/public/get-started/index.html:1147
 msgctxt "page:get-started/index.html"
 msgid ""
 "Automated Linux setup requires an x86_64 host running Ubuntu 24.04+, Fedora "
@@ -15862,7 +15862,7 @@ msgid ""
 "use Ghidra on Linux arm64."
 msgstr ""
 
-#: website/public/faq/index.html:312
+#: website/public/faq/index.html:313
 msgctxt "page:faq/index.html"
 msgid ""
 "Follow the setup refresh command printed by the update. Or reinstall the "
@@ -15879,7 +15879,7 @@ msgstr ""
 #. {ph5}: </span >
 #. {ph6}: <span class="terminal-cursor" aria-hidden="true">
 #. {ph7}: </span>
-#: website/public/first-investigation/index.html:276
+#: website/public/first-investigation/index.html:277
 #, python-brace-format
 msgctxt "page:first-investigation/index.html"
 msgid ""
@@ -15891,13 +15891,13 @@ msgstr ""
 " помощью {ph3} и {ph4}. Сначала покажи план изменений и дождись моего "
 "одобрения. Затем проверь установку.{ph5}{ph6}{ph7}"
 
-#: website/public/first-investigation/index.html:289
+#: website/public/first-investigation/index.html:290
 msgctxt "page:first-investigation/index.html"
 msgid "Terminal · install and setup"
 msgstr "Терминал · установка и настройка"
 
 #. {ph0}: <code>sudo apt install curl xz-utils</code>
-#: website/public/get-started/index.html:408
+#: website/public/get-started/index.html:411
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -15907,7 +15907,7 @@ msgstr ""
 "Если нет curl и инструментов xz, сначала установите их. В Debian или Ubuntu "
 "выполните {ph0}; в других дистрибутивах используйте свой пакетный менеджер."
 
-#: website/public/get-started/index.html:440
+#: website/public/get-started/index.html:443
 msgctxt "page:get-started/index.html"
 msgid ""
 "Enable the path in this terminal (saved for new Bash, Zsh, and login shells)"
@@ -15924,7 +15924,7 @@ msgstr ""
 #. {ph5}: </span >
 #. {ph6}: <span class="terminal-cursor" aria-hidden="true">
 #. {ph7}: </span>
-#: website/public/get-started/index.html:887
+#: website/public/get-started/index.html:891
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -15936,7 +15936,7 @@ msgstr ""
 " помощью {ph3} и {ph4}. Сначала покажи план изменений и дождись моего "
 "одобрения. Затем проверь установку.{ph5}{ph6}{ph7}"
 
-#: website/public/get-started/index.html:930
+#: website/public/get-started/index.html:934
 msgctxt "page:get-started/index.html"
 msgid ""
 "In REA's client list, use the arrow keys to move, Space to select your "
@@ -15945,7 +15945,7 @@ msgstr ""
 "В списке клиентов REA перемещайтесь стрелками, выберите клиент клавишей "
 "Space и нажмите Enter для продолжения."
 
-#: website/public/get-started/index.html:1860
+#: website/public/get-started/index.html:1867
 msgctxt "page:get-started/index.html"
 msgid ""
 "To refresh your agent connection, run setup again, review its plan and "
@@ -15954,7 +15954,7 @@ msgstr ""
 "Чтобы обновить подключение агента, снова выполните setup, просмотрите план и"
 " перезапустите клиент."
 
-#: website/public/get-started/index.html:416
+#: website/public/get-started/index.html:419
 msgctxt "page:get-started/index.html"
 msgid "Copy Node.js installation command for Linux"
 msgstr "Скопировать команду установки Node.js для Linux"
@@ -16055,8 +16055,8 @@ msgstr ""
 #. {ph0}: <code>PATH</code>
 #. {ph1}: <code>~/.zprofile</code>
 #. {ph2}: <a href="https://github.com/morluto/rea/blob/main/docs/getting-
-#. started/installation.md#user-owned-npm-installation">
-#. {ph3}: </a>
+#. started/installation.md#user-owned-npm-installation" >
+#. {ph3}: </a >
 #: website/public/get-started/index.html:382
 #, python-brace-format
 msgctxt "page:get-started/index.html"
@@ -16073,7 +16073,7 @@ msgstr ""
 #. {ph2}: <a href="https://github.com/morluto/rea/blob/main/docs/getting-
 #. started/installation.md#package-runners-and-global-installation" >
 #. {ph3}: </a >
-#: website/public/get-started/index.html:860
+#: website/public/get-started/index.html:863
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -16089,10 +16089,10 @@ msgstr ""
 "{ph2}руководству по установке{ph3}."
 
 #. {ph0}: <a href="https://github.com/morluto/rea/blob/main/docs/getting-
-#. started/installation.md#user-owned-npm-installation">
+#. started/installation.md#user-owned-npm-installation" >
 #. {ph1}: <code>rea</code>
-#. {ph2}: </a>
-#: website/public/get-started/index.html:1724
+#. {ph2}: </a >
+#: website/public/get-started/index.html:1728
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid "{ph0}If you'd like a permanent {ph1} command in your shell{ph2}:"
