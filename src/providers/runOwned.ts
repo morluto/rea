@@ -215,7 +215,9 @@ const closeFailure = (
     artifactCloseFailureDialect(
       options.providerId,
       options.operation,
-      options.fallbackResource ?? `${options.operation} resources`,
+      cause instanceof ArtifactReaderFailure
+        ? (options.fallbackResource ?? `${options.operation} resources`)
+        : [],
     ),
   );
 };
