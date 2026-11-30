@@ -1178,16 +1178,21 @@ const javaRemediation = (
     : `Update JAVA_HOME to the root of ${range} installation.`;
 };
 
+/** Directory names for optional JDK discovery; an unreadable root lists none. */
+export const ghidraDiscoveryDirectoryEntries = (
+  path: string,
+): readonly string[] => {
+  try {
+    return readdirSync(path);
+  } catch {
+    // Optional discovery cannot replace explicit Java selection or admission.
+    return [];
+  }
+};
+
 export const systemGhidraInstallationHost = (): GhidraInstallationHost => ({
   readText: readGhidraInstallationProperties,
-  directoryEntries(path) {
-    try {
-      return readdirSync(path);
-    } catch {
-      // Optional discovery cannot replace explicit Java selection or admission.
-      return [];
-    }
-  },
+  directoryEntries: ghidraDiscoveryDirectoryEntries,
   executableHeader: readGhidraExecutableHeader,
   executable: isExecutableFileSync,
   probeJava: probeGhidraJava,

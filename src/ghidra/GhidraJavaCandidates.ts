@@ -1,24 +1,20 @@
-import { readdirSync, realpathSync } from "node:fs";
+import { realpathSync } from "node:fs";
 import { posix, win32 } from "node:path";
 import { AnalysisError } from "../domain/analysisErrorBase.js";
 import { cancelledBy, carriedReason } from "../domain/analysisErrorCore.js";
-import type { Result } from "../domain/result.js";
 import { compareUnicodeCodePoints } from "../domain/unicodeCodePointOrder.js";
 import { isExecutableFileSync } from "../filesystem/regularFileProbe.js";
 import type { RetainedResourceScope } from "../ports/AnalysisProvider.js";
 import {
+  ghidraDiscoveryDirectoryEntries,
   ghidraJavaAdmitted,
   ghidraJavaEnvironment,
   homebrewJavaCommands,
   javaLaunchersOnPath,
+  type GhidraInstallationHost,
   type GhidraInstallationInspection,
 } from "./GhidraInstallation.js";
-import {
-  probeGhidraJava,
-  type GhidraJavaObservation,
-  type GhidraJavaProbeFailure,
-  type GhidraJavaProbeOptions,
-} from "./GhidraJavaProbe.js";
+import { probeGhidraJava } from "./GhidraJavaProbe.js";
 
 const OPERATION = "ghidra:java-candidates";
 
@@ -29,30 +25,13 @@ export interface GhidraJavaCandidate {
   readonly major: number;
 }
 
-export interface GhidraJavaCandidateHost {
-  readonly directoryEntries: (path: string) => readonly string[];
-  readonly executable: (path: string) => boolean;
-  readonly realpath: (path: string) => string;
-  readonly probeJava: (
-    command: string,
-    environment: NodeJS.ProcessEnv,
-    options: GhidraJavaProbeOptions,
-  ) =>
-    | Result<GhidraJavaObservation, GhidraJavaProbeFailure | AnalysisError>
-    | Promise<
-        Result<GhidraJavaObservation, GhidraJavaProbeFailure | AnalysisError>
-      >;
-}
+/** The installation host's discovery seams, plus realpath for deduplication. */
+export type GhidraJavaCandidateHost = Required<
+  Pick<GhidraInstallationHost, "directoryEntries" | "executable" | "probeJava">
+> & { readonly realpath: (path: string) => string };
 
 const systemGhidraJavaCandidateHost = (): GhidraJavaCandidateHost => ({
-  directoryEntries(directory) {
-    try {
-      return readdirSync(directory);
-    } catch {
-      // A missing JVM root only means no candidates there.
-      return [];
-    }
-  },
+  directoryEntries: ghidraDiscoveryDirectoryEntries,
   executable: isExecutableFileSync,
   realpath(target) {
     try {
