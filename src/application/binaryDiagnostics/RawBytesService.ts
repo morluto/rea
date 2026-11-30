@@ -1,6 +1,5 @@
 import { constants } from "node:fs";
 import { open, stat } from "node:fs/promises";
-import { isAbsolute } from "node:path";
 import type { z } from "zod";
 import type { ExecutionOptions } from "../../ports/AnalysisProvider.js";
 import { RAW_BYTES_PROVIDER } from "../../domain/investigationProviders.js";
@@ -247,14 +246,6 @@ export class RawBytesService {
     options?: ExecutionOptions,
   ): Promise<Result<Evidence, AnalysisError>> {
     const { operation, path } = observation;
-    if (!isAbsolute(path))
-      return err(
-        invalidInput(
-          operation,
-          "path",
-          "Expected an absolute filesystem path on this host.",
-        ),
-      );
     const invalid = (field: string, message: string) =>
       invalidInput(operation, field, message);
     const evidenceFromReport = (report: Report): Evidence =>

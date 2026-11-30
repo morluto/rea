@@ -1,5 +1,5 @@
 import { writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { expect } from "vitest";
 import { toolContract } from "../../src/contracts/toolContracts.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
@@ -48,6 +48,25 @@ cliTest("searches a raw file through the public CLI", async ({ cli }) => {
     evidence.normalized_result.matches.map(({ offset }) => offset),
   ).toEqual([120]);
 });
+
+cliTest(
+  "resolves relative paths for both raw byte commands",
+  async ({ cli }) => {
+    const path = await fixture();
+    for (const [command, options, contract] of [
+      ["inspect-raw-bytes", ["--length", "4"], "inspect_raw_bytes"],
+      ["search-raw-bytes", ["50 45"], "search_raw_bytes"],
+    ] as const) {
+      const result = await cli.run({
+        arguments: [command, basename(path), ...options, "--json"],
+        cwd: dirname(path),
+      });
+      expect(result.exitCode, result.stderr).toBe(0);
+      const evidence = toolContract(contract).outputSchema.parse(result.json);
+      expect(evidence.normalized_result.artifact.path).toBe(path);
+    }
+  },
+);
 
 cliTest("refuses a read longer than the ceiling", async ({ cli }) => {
   const path = await fixture();

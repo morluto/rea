@@ -135,6 +135,10 @@ mcpTest(
           name: "inspect_raw_bytes",
           arguments: { path: "data.bin", offset: 0, length: 4 },
         },
+        {
+          name: "search_raw_bytes",
+          arguments: { path: "data.bin", pattern: "50" },
+        },
       ];
       for (const call of cases) {
         const response = await client.callTool(call);
