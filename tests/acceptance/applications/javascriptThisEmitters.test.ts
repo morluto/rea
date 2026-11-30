@@ -30,9 +30,11 @@ const fixtureSource = `
       const stable = createEmitter();
       stable.on('ready', () => {}); stable.emit('ready');
       function install() {
-        this.on('computed', () => {});
+        this.on('computed', () => {}); // computed-outer
         return {
-          [this.emit('computed')]() { this.emit('computed'); }
+          [this.emit('computed')]() { // computed-key
+            this.emit('computed'); // computed-body
+          }
         };
       }
       `;
@@ -162,6 +164,9 @@ cliTest(
       (n) => n.kind === "event" && n.properties.event_name === "computed",
     );
     expect(computed).toHaveLength(2);
+    const outer = eventAtMarker(graph, "computed-outer");
+    expect(eventAtMarker(graph, "computed-key")).toBe(outer);
+    expect(eventAtMarker(graph, "computed-body")).not.toBe(outer);
     const registration = computed.find((n) =>
       eventRelations(n.node_id).some(
         (r) => r.relation === "registers-listener",
