@@ -472,6 +472,37 @@ const versionedCacheSegment = (
   (same(segment, ".bun") && same(next, "install") && same(third, "cache")) ||
   (same(segment, "node_modules") && same(next, ".mise") && third !== "");
 
+/** Bunx keeps executable packages in these cache trees, including scoped names. */
+const bunxExecutionCacheSegment = (
+  segments: readonly string[],
+  index: number,
+  platform: NodeJS.Platform,
+  same: SegmentEquals,
+): boolean => {
+  const segment = segments[index] ?? "";
+  const marker = platform === "win32" ? segment.toLowerCase() : segment;
+  const legacy = /^bunx-\d+-(.+)$/u.exec(marker);
+  let packageName = legacy?.[1];
+  let next = index + 1;
+  if (packageName === undefined) {
+    if (!/^\.bunx-\d+$/u.test(marker)) return false;
+    packageName = segments[next] ?? "";
+    next += 1;
+  }
+  if (packageName.startsWith("@")) {
+    if (packageName.length === 1 || packageName.includes("@", 1)) return false;
+    packageName = segments[next] ?? "";
+    next += 1;
+  }
+  const selector = packageName.indexOf("@");
+  return (
+    selector > 0 &&
+    selector < packageName.length - 1 &&
+    same(segments[next] ?? "", "node_modules") &&
+    (segments[next + 1] ?? "") !== ""
+  );
+};
+
 const versionedPosixPackageSegment = (
   segments: readonly string[],
   index: number,
@@ -788,6 +819,7 @@ const versionedLauncherPath = (
           segments[index + 2] ?? "",
           same,
         ) ||
+        bunxExecutionCacheSegment(segments, index, platform, same) ||
         versionedPosixPackageSegment(segments, index, platform) ||
         versionedRuntimeManagerSegment(segments, index, same, platform) ||
         versionedPolyglotManagerSegment(segments, index, same),

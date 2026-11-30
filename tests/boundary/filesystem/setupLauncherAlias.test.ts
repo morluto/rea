@@ -561,6 +561,92 @@ it("rejects versioned Aube store targets beneath mise latest and additional mana
   );
 });
 
+it("recognizes Bunx execution caches without exported cache settings", () => {
+  const cases = [
+    ["linux", "/tmp/bunx-0-rea-agents@latest/node_modules/.bin/rea"],
+    [
+      "darwin",
+      "/private/tmp/bunx-501-@scope/cli@1.0.0/node_modules/@scope/cli/bin.js",
+    ],
+    [
+      "linux",
+      "/custom/cache/.bunx-1000/rea-agents@latest+trust/node_modules/.bin/rea",
+    ],
+    [
+      "linux",
+      "/custom/cache/.bunx-1000/@scope/cli@tag@hash/node_modules/@scope/cli/bin.js",
+    ],
+    [
+      "win32",
+      "C:\\Temp\\bunx-0-rea-agents@latest\\node_modules\\.bin\\rea.cmd",
+    ],
+    [
+      "win32",
+      "C:\\Temp\\BUNX-0-@scope\\cli@1.0.0\\node_modules\\@scope\\cli\\bin.js",
+    ],
+  ] as const;
+  for (const [platform, script] of cases) {
+    const runtime =
+      platform === "win32" ? "C:\\node\\node.exe" : "/usr/bin/node";
+    expect(
+      transientClientLauncherPaths([runtime, script, "mcp"], {}, platform),
+      script,
+    ).toEqual([script]);
+  }
+});
+
+it("keeps durable paths that only resemble Bunx cache names", () => {
+  for (const script of [
+    "/opt/bunx-tools/bin/rea",
+    "/work/bunx-0-project/node_modules/.bin/rea",
+    "/work/.bunx-1000/project/node_modules/.bin/rea",
+    "/opt/bunx-0-pkg@1.0.0/bin/rea",
+    "/work/bunx-user-pkg@1.0.0/node_modules/.bin/rea",
+    "/work/.bunx-user/pkg@1.0.0/node_modules/.bin/rea",
+    "/work/bunx-0-pkg@/node_modules/.bin/rea",
+    "/home/alice/.bun/bin/rea",
+  ]) {
+    expect(
+      transientClientLauncherPaths(
+        ["/usr/bin/node", script, "mcp"],
+        {},
+        "linux",
+      ),
+      script,
+    ).toEqual([]);
+  }
+});
+
+it.skipIf(process.platform === "win32")(
+  "keeps a stable same-file alias outside a Bunx execution cache",
+  async () => {
+    const root = await createTestTempDirectory("rea-bunx-alias-");
+    const selected = join(
+      root,
+      "bunx-0-pkg@latest",
+      "node_modules",
+      "pkg",
+      "node",
+    );
+    const alias = join(root, "stable", "node");
+    await mkdir(dirname(selected), { recursive: true });
+    await mkdir(dirname(alias), { recursive: true });
+    await writeFile(selected, "runtime", { mode: 0o700 });
+    await symlink(selected, alias);
+    expect(
+      registrationRuntimePath(selected, "node", { PATH: "" }, "linux"),
+    ).toBeUndefined();
+    expect(
+      registrationRuntimePath(
+        selected,
+        "node",
+        { PATH: dirname(alias) },
+        "linux",
+      ),
+    ).toBe(alias);
+  },
+);
+
 it("recognizes configured version-manager environment roots", () => {
   expect(
     registrationRuntimePath(

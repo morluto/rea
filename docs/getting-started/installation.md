@@ -2250,7 +2250,7 @@ backups, then restart the client. Unrelated or unidentified registrations remain
 untouched. Setup does not prewarm a separate package-runner command.
 
 If setup itself runs from a package-runner cache (`_npx`, `pnpm dlx`, or the
-bun install cache) or an unaliased version-manager directory without a durable
+Bunx execution cache) or an unaliased version-manager directory without a durable
 same-file alias on `PATH`, setup refuses to save those transient paths and writes
 no client registration command. Install Node.js and `rea-agents` globally from
 durable paths (or provide stable same-file aliases on `PATH`), then run `rea setup`
@@ -2284,7 +2284,7 @@ npm exec --yes --package=rea-agents@2.4.0 -- rea doctor --json
 For persistent MCP client registrations, install Node.js and REA from durable
 locations (`npm install --global rea-agents` then `rea setup`, or an Aube shim /
 stable same-file `PATH` aliases outside cache and versioned directories). Running
-setup from a package-runner cache (`_npx`, `pnpm dlx`, `.bun/install/cache`) or
+setup from a package-runner cache (`_npx`, `pnpm dlx`, or a Bunx execution cache) or
 from an unaliased `nvm`, `fnm`, Volta, `Homebrew Cellar`, `asdf`, `nodenv`,
 versioned `nvs`, `/nix/store`, numbered `mise/installs`, or numbered `/snap`
 location writes no client registration command. Setup with a durable global
