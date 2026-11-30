@@ -30,6 +30,9 @@ const WINDOWS_RESERVED_DEVICE_NAME = new RegExp(
   "iu",
 );
 
+/** Console input/output are also Windows device names. */
+const WINDOWS_RESERVED_CONSOLE_DEVICE_NAME = /^(?:conin|conout)\$$/iu;
+
 /**
  * Whether a single path segment is portable across POSIX and Windows
  * destinations: nonempty, not `.` or `..`, free of `/` and NUL, admitted by
@@ -46,4 +49,5 @@ export const isPortablePathSegment = (segment: string): boolean =>
   windowsDestinationPathIssue(segment) === undefined &&
   !WINDOWS_RESERVED_FILENAME_CHARACTER.test(segment) &&
   !WINDOWS_RESERVED_DEVICE_NAME.test(segment) &&
+  !WINDOWS_RESERVED_CONSOLE_DEVICE_NAME.test(segment) &&
   !/[. ]$/u.test(segment);
