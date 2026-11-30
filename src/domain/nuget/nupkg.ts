@@ -1,4 +1,7 @@
-import type { AnalysisParameterLimit } from "../analysisSettings.js";
+import {
+  parameterBudgetLimitFor,
+  parameterBudgetSchema,
+} from "../parameterBudget.js";
 import { z } from "zod";
 
 import { digestSchema } from "../digests.js";
@@ -20,6 +23,7 @@ export const MAX_INSPECT_NUGET_NUPKG_NUSPEC_BYTES = 16 * 1024 * 1024;
 /** Each per-call budget's schema bounds and omitted value. */
 export const NUGET_NUPKG_BUDGETS = {
   max_file_bytes: {
+    unit: "bytes",
     minimum: 16,
     maximum: MAX_INSPECT_NUGET_NUPKG_FILE_BYTES,
     // Above nuget.org's 250 MB package ceiling. The ZIP is read by range and
@@ -27,11 +31,13 @@ export const NUGET_NUPKG_BUDGETS = {
     default_value: 256 * 1024 * 1024,
   },
   max_entries: {
+    unit: "count",
     minimum: 1,
     maximum: MAX_INSPECT_NUGET_NUPKG_ENTRIES,
     default_value: 4096,
   },
   max_nuspec_bytes: {
+    unit: "bytes",
     minimum: 1,
     maximum: MAX_INSPECT_NUGET_NUPKG_NUSPEC_BYTES,
     default_value: 1024 * 1024,
@@ -40,17 +46,8 @@ export const NUGET_NUPKG_BUDGETS = {
 export type NugetNupkgBudget = keyof typeof NUGET_NUPKG_BUDGETS;
 
 /** The per-call control that stopped a package read, from the schema's bounds. */
-export const nugetNupkgBudgetLimit = (
-  parameter: NugetNupkgBudget,
-  effectiveValue: number,
-): AnalysisParameterLimit => ({
-  control_kind: "parameter",
-  parameter,
-  effective_value: effectiveValue,
-  unit: parameter === "max_entries" ? "count" : "bytes",
-  ...NUGET_NUPKG_BUDGETS[parameter],
-  applies_at: "next_call",
-});
+export const nugetNupkgBudgetLimit =
+  parameterBudgetLimitFor<NugetNupkgBudget>(NUGET_NUPKG_BUDGETS);
 
 /** Path-derived NuGet folder roles; restore-time asset selection is not observed. */
 export const NUGET_NUPKG_ENTRY_ROLES = [
@@ -115,33 +112,19 @@ export const inspectNugetNupkgInputSchema = z.strictObject({
   path: absoluteLocalPathStringSchema.describe(
     "Absolute filesystem path to a NuGet .nupkg package",
   ),
-  max_file_bytes: z
-    .number()
-    .int()
-    .min(NUGET_NUPKG_BUDGETS.max_file_bytes.minimum)
-    .max(NUGET_NUPKG_BUDGETS.max_file_bytes.maximum)
-    .default(NUGET_NUPKG_BUDGETS.max_file_bytes.default_value)
-    .describe(
-      `Maximum stable artifact bytes to read (default ${String(NUGET_NUPKG_BUDGETS.max_file_bytes.default_value)})`,
-    ),
-  max_entries: z
-    .number()
-    .int()
-    .min(NUGET_NUPKG_BUDGETS.max_entries.minimum)
-    .max(NUGET_NUPKG_BUDGETS.max_entries.maximum)
-    .default(NUGET_NUPKG_BUDGETS.max_entries.default_value)
-    .describe(
-      "Maximum ZIP entries to inventory; exceeding the budget fails without partial success",
-    ),
-  max_nuspec_bytes: z
-    .number()
-    .int()
-    .min(NUGET_NUPKG_BUDGETS.max_nuspec_bytes.minimum)
-    .max(NUGET_NUPKG_BUDGETS.max_nuspec_bytes.maximum)
-    .default(NUGET_NUPKG_BUDGETS.max_nuspec_bytes.default_value)
-    .describe(
-      "Maximum expanded bytes to decode for the .nuspec and the OPC _rels/.rels member; exceeding the budget fails without partial success",
-    ),
+  max_file_bytes: parameterBudgetSchema(
+    NUGET_NUPKG_BUDGETS.max_file_bytes,
+  ).describe(
+    `Maximum stable artifact bytes to read (default ${String(NUGET_NUPKG_BUDGETS.max_file_bytes.default_value)})`,
+  ),
+  max_entries: parameterBudgetSchema(NUGET_NUPKG_BUDGETS.max_entries).describe(
+    "Maximum ZIP entries to inventory; exceeding the budget fails without partial success",
+  ),
+  max_nuspec_bytes: parameterBudgetSchema(
+    NUGET_NUPKG_BUDGETS.max_nuspec_bytes,
+  ).describe(
+    "Maximum expanded bytes to decode for the .nuspec and the OPC _rels/.rels member; exceeding the budget fails without partial success",
+  ),
 });
 
 const nullableText = z.string().min(1).nullable();

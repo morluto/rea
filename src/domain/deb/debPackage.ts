@@ -1,8 +1,7 @@
 import { z } from "zod";
 
-import type { AnalysisParameterLimit } from "../analysisSettings.js";
 import {
-  parameterBudgetLimit,
+  parameterBudgetLimitFor,
   parameterBudgetSchema,
   type ParameterBudget,
 } from "../parameterBudget.js";
@@ -85,15 +84,8 @@ export const DEB_PACKAGE_BUDGETS = {
   ParameterBudget
 >;
 
-export const debPackageBudgetLimit = (
-  parameter: keyof typeof DEB_PACKAGE_BUDGETS,
-  effectiveValue: number,
-): AnalysisParameterLimit =>
-  parameterBudgetLimit(
-    parameter,
-    DEB_PACKAGE_BUDGETS[parameter],
-    effectiveValue,
-  );
+export const debPackageBudgetLimit =
+  parameterBudgetLimitFor(DEB_PACKAGE_BUDGETS);
 
 /** Debian relationship operators recorded from control text. */
 export const DEB_VERSION_OPERATORS = ["<<", "<=", "=", ">=", ">>"] as const;
