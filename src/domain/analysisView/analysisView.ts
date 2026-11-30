@@ -184,11 +184,38 @@ const unsupportedParent = (
     [{ path: ["view", "kind"], reason: "invalid_value" }],
   );
 
+import { omitParentFactsFromPage } from "./analysisViewParentFacts.js";
+
+/**
+ * Views that state parent facts once: the summary view, summary collections
+ * (a routes or bundle summary states its inventory's facts once), and the
+ * standalone CycloneDX document, whose rea:limitation properties must stay
+ * consistent with the view's limitations and whose document dominates the
+ * envelope. Every other view references parent facts by parent_evidence_id.
+ */
+const statesParentFactsOnce = (view: AnalysisViewRequest): boolean =>
+  view.kind === "summary" ||
+  ("collection" in view && view.collection === "summary") ||
+  view.kind === "cyclonedx";
+
 /** Check a projector result against the result union before sealing it. */
 const sealProjected = (
   projected: Result<UnsignedAnalysisView, AnalysisError>,
+  parent: AnalysisViewParent,
+  view: AnalysisViewRequest,
 ): Result<AnalysisViewResult, AnalysisError> =>
-  projected.ok ? ok(sealAnalysisView(projected.value)) : projected;
+  projected.ok
+    ? ok(
+        sealAnalysisView(
+          // A page restates nothing the retained parent already states: the
+          // summary view (and the parent itself) states those facts once, and
+          // every page references them by parent_evidence_id.
+          statesParentFactsOnce(view)
+            ? projected.value
+            : omitParentFactsFromPage(parent, projected.value),
+        ),
+      )
+    : projected;
 
 /** Named source owners for views that need no extra decoder or accumulator. */
 type RetainedViewProjector = (
@@ -404,45 +431,47 @@ export const projectAnalysisView = (
       ]),
     );
   if (view.kind === "cyclonedx")
-    return sealProjected(projectCycloneDxView(parent, view));
+    return sealProjected(projectCycloneDxView(parent, view), parent, view);
   if (view.kind === "recorded-array") {
-    return sealProjected(projectRecordedArrayView(parent, view));
+    return sealProjected(projectRecordedArrayView(parent, view), parent, view);
   }
   if (view.kind === "evidence-json")
     return sealProjected(
       projectEvidenceJsonView(parent, view, evidenceJsonPageBytes),
+      parent,
+      view,
     );
   if (view.kind === "javascript-routes") {
     const projected = projectJavaScriptRoutesView(parent, view);
-    return sealProjected(projected);
+    return sealProjected(projected, parent, view);
   }
   if (view.kind === "web-bundle") {
     const projected = projectWebBundleView(parent, view);
-    return sealProjected(projected);
+    return sealProjected(projected, parent, view);
   }
   if (isGroupingView(view)) {
     const grouped = projectGroupingView(parent, view, accumulators);
-    return sealProjected(grouped);
+    return sealProjected(grouped, parent, view);
   }
   if (parent.operation === "inspect_web_network_capture") {
     const projected = projectWebNetworkCaptureView(parent, view);
-    return sealProjected(projected);
+    return sealProjected(projected, parent, view);
   }
   if (parent.operation === "inspect_pcap_capture") {
     const projected = projectPcapCaptureView(parent, view);
-    return sealProjected(projected);
+    return sealProjected(projected, parent, view);
   }
   if (parent.operation === "inspect_byte_entropy") {
     const report = readByteEntropyParent(parent);
     if (!report.ok) return report;
     const projected = projectByteEntropyView(parent, report.value, view);
-    return sealProjected(projected);
+    return sealProjected(projected, parent, view);
   }
   if (parent.operation === "inspect_binary_layout") {
     const layout = readBinaryLayoutParent(parent);
     if (!layout.ok) return layout;
     const projected = projectBinaryLayoutView(parent, layout.value, view);
-    return sealProjected(projected);
+    return sealProjected(projected, parent, view);
   }
   if (parent.operation === "analyze_javascript_application") {
     const analysis = readJavaScriptParent(parent);
@@ -452,18 +481,18 @@ export const projectAnalysisView = (
       analysis.value,
       view,
     );
-    return sealProjected(projected);
+    return sealProjected(projected, parent, view);
   }
   if (parent.operation === "analyze_function") {
     const native = readFunctionDossierParent(parent);
     if (!native.ok) return native;
     const projected = projectNativeFunctionView(parent, native.value, view);
-    return sealProjected(projected);
+    return sealProjected(projected, parent, view);
   }
   const project = retainedViewProjectors.get(parent.operation);
   if (project !== undefined) {
     const projected = project(parent, view);
-    return sealProjected(projected);
+    return sealProjected(projected, parent, view);
   }
   return err(unsupportedParent(parent, view));
 };

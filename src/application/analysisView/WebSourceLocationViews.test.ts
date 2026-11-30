@@ -88,8 +88,19 @@ it("keeps all alternatives in summary and continues a byte-limited match page", 
     },
   });
   const single = await readView(parent, { ...view, limit: 1 });
-  // Leave room for the coverage fields while keeping the second row over budget.
-  const maxBytes = Buffer.byteLength(JSON.stringify(single)) + 64;
+  // The projector budgets the pre-strip page, while the delivered page omits
+  // parent-stated limitations: size the allowance from the summary's full
+  // limitations (the page's pre-strip list), not from the delivered page.
+  const summaryLimitations = (
+    summary.value.normalized_result as unknown as {
+      limitations: readonly string[];
+    }
+  ).limitations;
+  const singleRecord = single as unknown as Record<string, unknown>;
+  const maxBytes =
+    Buffer.byteLength(
+      JSON.stringify({ ...singleRecord, limitations: [...summaryLimitations] }),
+    ) + 64;
   const first = await readView(parent, { ...view, max_bytes: maxBytes });
   expect(first).toMatchObject({
     items: [{ match_index: 0, source_index: 0 }],
