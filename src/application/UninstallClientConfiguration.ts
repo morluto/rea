@@ -24,6 +24,7 @@ export const uninstallConfigPaths = (
     ...(client.readOnlyLowerLayers === true
       ? [client.configPath]
       : (client.configPaths ?? [client.configPath])),
+    ...(client.retiredConfigPaths ?? []),
     ...(client.msixPackage === undefined
       ? []
       : [

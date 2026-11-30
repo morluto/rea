@@ -1,3 +1,4 @@
+import { clientCatalogFixture } from "./verify/clients/catalog.mjs";
 import assert from "node:assert/strict";
 import { verifyClientSetupAndReadSkillBody } from "./verify/clients/setup.mjs";
 import { createHash } from "node:crypto";
@@ -39,9 +40,10 @@ const runtimeRoot = process.env.REA_VERIFY_RUNTIME_ROOT ?? repo;
 const command = process.env.REA_VERIFY_CLAUDE_COMMAND ?? "claude";
 const mode = process.argv[2] ?? "call";
 assert(
-  ["chat", "call"].includes(mode),
-  "Usage: verify-claude-client.mjs [chat|call]",
+  ["chat", "scoped-chat", "call"].includes(mode),
+  "Usage: verify-claude-client.mjs [chat|scoped-chat|call]",
 );
+const catalogFixture = clientCatalogFixture(mode);
 const verifier = createVerifierRun();
 const { path: lab } = await VerifierFixture.keepArtifacts({
   prefix: "rea-claude-client-",
@@ -79,6 +81,7 @@ await withVerifierCleanup(async () => {
       CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
       REA_PROCESS_RUN_ID: verifier.run_id,
     };
+    delete environment.REA_MCP_TOOL_FAMILIES;
     try {
       clientVersion = await readClientVersion(commands, command, environment);
     } catch (cause) {
@@ -122,6 +125,38 @@ await withVerifierCleanup(async () => {
         const analysis = tools.find((t) =>
           t.name.endsWith("analyze_javascript_application"),
         );
+        if (
+          mode === "scoped-chat" &&
+          tools.some((tool) => tool.name === "ToolSearch")
+        ) {
+          // Claude advertises deferred names in its own reminder before loading schemas.
+          const prefix = "mcp__rea__";
+          const names = new Set(
+            tools
+              .map(({ name }) => name)
+              .filter((name) => name.startsWith(prefix)),
+          );
+          const visibleCount = names.size;
+          for (const message of body.messages) {
+            if (message.role !== "user" || !Array.isArray(message.content))
+              continue;
+            for (const part of message.content) {
+              if (
+                part.type !== "text" ||
+                !part.text.startsWith("<system-reminder>")
+              )
+                continue;
+              for (const line of part.text.split("\n"))
+                if (line.startsWith(prefix)) names.add(line);
+            }
+          }
+          if (names.size > visibleCount) {
+            catalogFixture.assertNames(names, prefix);
+            catalogSize = names.size;
+            finalSeen = true;
+            return [{ type: "text", text: "REA_CLIENT_COMPATIBILITY_OK" }];
+          }
+        }
         if (!analysis) {
           // Native automatic discovery can begin the conversation while MCP is still connecting.
           const wait = tools.find((t) => t.name === "WaitForMcpServers");
@@ -136,16 +171,8 @@ await withVerifierCleanup(async () => {
           0,
           -"analyze_javascript_application".length,
         );
-        const expected = sortVerifierNames(
-          TOOL_CONTRACTS.map((t) => prefix + t.name),
-        );
-        const reaTools = tools.filter((t) => t.name.startsWith(prefix));
+        const reaTools = catalogFixture.check(tools, prefix);
         catalogSize = reaTools.length;
-        assert.deepEqual(
-          sortVerifierNames(reaTools.map((t) => t.name)),
-          expected,
-          "Claude must forward the complete REA catalog after connection",
-        );
         if (schemasChecked === 0) {
           for (const tool of reaTools) {
             assert(
@@ -234,7 +261,7 @@ await withVerifierCleanup(async () => {
           await writeFile(join(lab, "claude-evidence.json"), bytes);
           evidenceSeen = true;
         }
-        if (mode === "chat" || (sessionStatusSeen && evidenceSeen)) {
+        if (mode !== "call" || (sessionStatusSeen && evidenceSeen)) {
           finalSeen = true;
           return [{ type: "text", text: "REA_CLIENT_COMPATIBILITY_OK" }];
         }
@@ -258,6 +285,7 @@ await withVerifierCleanup(async () => {
     );
     await writeFile(configPath, original);
     expectedSkillBody = await verifyClientSetupAndReadSkillBody({
+      setupArguments: catalogFixture.setupArguments,
       client: "claude_code",
       commands,
       runtimeRoot,
@@ -299,7 +327,7 @@ await withVerifierCleanup(async () => {
                 ],
               },
             }),
-            mode === "chat"
+            mode !== "call"
               ? "Say hello briefly."
               : `Use the REA skill and tools to analyze the JavaScript directory ${target}. Report the result.`,
           ],
