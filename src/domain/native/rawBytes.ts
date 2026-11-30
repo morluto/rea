@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { localPathStringSchema } from "../localPath.js";
+import { absoluteLocalPathStringSchema } from "../localPath.js";
 import {
   bytePatternFields,
   decodeBytePattern,
@@ -33,7 +33,7 @@ const offsetSchema = z
   .max(Number.MAX_SAFE_INTEGER);
 
 export const inspectRawBytesInputSchema = z.strictObject({
-  path: localPathStringSchema,
+  path: absoluteLocalPathStringSchema,
   offset: offsetSchema
     .default(0)
     .describe(
@@ -49,7 +49,7 @@ export const inspectRawBytesInputSchema = z.strictObject({
 
 export const searchRawBytesInputSchema = z
   .strictObject({
-    path: localPathStringSchema,
+    path: absoluteLocalPathStringSchema,
     pattern: bytePatternFields.pattern
       .max(MAX_RAW_BYTE_PATTERN_TEXT_LENGTH)
       .describe(bytePatternFields.pattern.description ?? ""),

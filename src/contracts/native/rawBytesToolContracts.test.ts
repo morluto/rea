@@ -33,6 +33,21 @@ it("keeps both public inputs closed and bounded", () => {
   ).toBe(false);
 });
 
+it("requires absolute local paths for both public inputs", () => {
+  for (const [contract, input] of [
+    [inspect, { length: 1 }],
+    [search, { pattern: "50" }],
+  ] as const) {
+    expect(
+      contract.inputSchema.safeParse({ ...input, path: "relative.bin" })
+        .success,
+    ).toBe(false);
+    expect(
+      contract.inputSchema.safeParse({ ...input, path: "/file" }).success,
+    ).toBe(true);
+  }
+});
+
 it("declares both tools read-only evidence producers that return target content", () => {
   for (const contract of [inspect, search]) {
     expect(contract.effects).toMatchObject({
