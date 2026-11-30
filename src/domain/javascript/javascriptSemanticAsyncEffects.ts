@@ -34,6 +34,7 @@ import {
   requiredModuleSurfaceTouched,
 } from "./javascriptSemanticEffectLog.js";
 import { createGlobalReferenceReader } from "./javascriptSemanticAmbientWrites.js";
+import { semanticGlobalCodeSites } from "./javascriptSemanticEffectRecord.js";
 import { range } from "./javascriptStaticAnalysisHelpers.js";
 import {
   builtinDataEffectCallablePath,
@@ -279,6 +280,7 @@ const provenNativeEventEmitterReceiver = (
   call: t.Node,
   state: JavaScriptSemanticAnalysisState,
 ): boolean => {
+  if (semanticGlobalCodeSites(state).length > 0) return false;
   if (!t.isIdentifier(receiver)) return false;
   const binding = resolveSemanticBindingState(state, receiver, receiver.name);
   if (binding === undefined) return false;
@@ -307,7 +309,11 @@ const provenNativeEventEmitterReceiver = (
   // any of its members, or an escape of its prototype object, replaces what the
   // method call selects.
   if (
-    requiredModuleSurfaceTouched(state, "events", ["EventEmitter", "default"])
+    requiredModuleSurfaceTouched(state, "events", [
+      "EventEmitter",
+      "default",
+      "init",
+    ])
   )
     return false;
   if (

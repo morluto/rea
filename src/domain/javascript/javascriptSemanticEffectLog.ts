@@ -782,7 +782,7 @@ export const bindingMethodMayHaveChanged = (
 
 /**
  * Whether a member of the required module `specifier` was written anywhere in
- * the source, or its exported object or selected constructor was handed to a
+ * the source, or its exported object or selected mutable entry was handed to a
  * call that may write one.
  * The module is shared by every value built from it, so these effects are not
  * ordered against a read.
@@ -790,7 +790,7 @@ export const bindingMethodMayHaveChanged = (
 export const requiredModuleSurfaceTouched = (
   state: JavaScriptSemanticAnalysisState,
   specifier: string,
-  constructors: readonly string[],
+  mutableEntries: readonly string[],
 ): boolean =>
   (state.requiredModuleEffects.get(specifier) ?? []).some(
     ({ path, kind }) =>
@@ -803,7 +803,7 @@ export const requiredModuleSurfaceTouched = (
           key === "prototype" ||
           // The prototype's constructor is another reference to the class.
           (key === "constructor" && path[index - 1] === "prototype") ||
-          constructors.includes(key),
+          mutableEntries.includes(key),
       ),
   );
 

@@ -79,12 +79,66 @@ it("retains an operation after the ChildProcess prototype changes", () => {
 it.each([
   `${esm}configure(EventEmitter.prototype.constructor);
    const emitter = new EventEmitter(); emitter.on("ready");`,
+  `${esm}configure(EventEmitter.init);
+   const emitter = new EventEmitter(); emitter.on("ready");`,
+  `${esm}configure(EventEmitter.init.prototype.constructor);
+   const emitter = new EventEmitter(); emitter.on("ready");`,
   `import {spawn, ChildProcess} from "node:child_process";
    configure(ChildProcess.prototype.constructor);
    const child = spawn("worker"); child.on("exit");`,
 ])("retains operations after a prototype constructor escapes: %s", (source) => {
   expect(operations(source)).toHaveLength(1);
 });
+
+it("retains a local emitter operation after outer dynamic code", () => {
+  expect(
+    operations(`${esm}
+    eval('EventEmitter.prototype.on = function(event, listener = () => {}) {}');
+    function run() { const emitter = new EventEmitter(); emitter.on("ready"); }
+    run();
+  `),
+  ).toHaveLength(1);
+});
+
+it.each([
+  'process.getBuiltinModule("events").EventEmitter.prototype.on = replacement;',
+  '(await import("node:events")).EventEmitter.prototype.on = replacement;',
+  'const pending = import("node:events"); const ns = await pending; ns.EventEmitter.init = replacement;',
+  'const {getBuiltinModule} = process; getBuiltinModule("events").EventEmitter.prototype.on = replacement;',
+  'process.getBuiltinModule.call(null, "events").EventEmitter.prototype.on = replacement;',
+  'const proc = process; const get = proc.getBuiltinModule; get("events").EventEmitter.prototype.on = replacement;',
+  'import {getBuiltinModule as get} from "node:process"; get("events").EventEmitter.prototype.on = replacement;',
+  'const {pending} = {pending: import("node:events")}; const ns = await pending; ns.EventEmitter.prototype.on = replacement;',
+])(
+  "retains operations after a shared-module acquisition writes the method: %s",
+  (write) => {
+    expect(
+      operations(`${esm}
+    import replacement from "./replacement.js";
+    ${write}
+    const emitter = new EventEmitter(); emitter.on("ready");
+  `),
+    ).toHaveLength(1);
+  },
+);
+
+it.each([
+  'const pending = import("node:events"); pending.EventEmitter = replacement;',
+  'const box = await {pending: import("node:events")}; box.pending.EventEmitter = replacement;',
+  'const process = {getBuiltinModule() {return {};}}; process.getBuiltinModule("events").EventEmitter = replacement;',
+  'process.getBuiltinModule("fs").EventEmitter = replacement;',
+])(
+  "does not confuse unrelated values with an acquired events namespace: %s",
+  (write) => {
+    expect(
+      operations(`${esm}
+    import replacement from "./replacement.js";
+    ${write}
+    const emitter = new EventEmitter(); emitter.on("ready");
+  `),
+    ).toEqual([]);
+  },
+);
 
 /**
  * Node's `EventEmitter` validates argument 1 with `checkListener` before it
