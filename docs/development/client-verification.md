@@ -255,7 +255,10 @@ chat with REA enabled, or `-- scoped-chat` to check a reduced registered catalog
 through OpenCode V2's paginated Code Mode search. On Windows, `call` requires
 `REA_VERIFY_RUNTIME_ROOT` pointing at a matching packaged runtime or build:
 this checkout's native artifact cannot complete the JavaScript Evidence step,
-so Windows source-checkout call coverage remains unverified. On POSIX,
+so Windows source-checkout call coverage remains unverified. The native-client
+CI lane builds matching Windows controls, packs and installs the runtime from
+the tested head, then records its source revision and package digest beside the
+V2 call receipt. On POSIX,
 checked-in V2 coverage is `scoped-chat` Code Mode catalog search only; POSIX V2
 `call` and JavaScript Evidence remain unverified.
 `REA_VERIFY_RUNTIME_ROOT` still selects an optional production-only installed
