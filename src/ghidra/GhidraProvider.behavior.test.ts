@@ -7730,8 +7730,8 @@ describe("Windows Ghidra readiness repair", () => {
       if (!closed.ok) throw closed.error;
     });
 
-    // Complete binary_session output: readiness-gated groups keep the repair,
-    // the static mutation refusal declares none.
+    // Readiness-gated groups keep the native repair; the static mutation
+    // refusal keeps its separate guidance for a WSL2/Linux session.
     const status = z
       .object({
         analysis_provider_candidates: z.array(analysisProviderCandidate),
@@ -7743,11 +7743,14 @@ describe("Windows Ghidra readiness repair", () => {
     expect(
       groups.find(({ operations }) => operations.includes("list_procedures")),
     ).toMatchObject({ available: false, remediation: owner.remediation });
-    expect(
-      groups.find(({ operations }) =>
-        operations.includes("annotate_native_function"),
-      ),
-    ).not.toHaveProperty("remediation");
+    const mutation = groups.find(({ operations }) =>
+      operations.includes("annotate_native_function"),
+    );
+    expect(mutation).toMatchObject({
+      available: false,
+      remediation: expect.stringContaining("Windows Ghidra P0 is read-only."),
+    });
+    expect(mutation).not.toMatchObject({ remediation: owner.remediation });
 
     // An explicit selection returns the same owner repair as its recovery.
     const selected = await registry.select(peTarget("x86_64"), "ghidra");
