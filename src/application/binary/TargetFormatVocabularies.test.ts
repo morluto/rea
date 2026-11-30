@@ -126,6 +126,7 @@ const TARGETS: TargetFixtures = {
   nds: { ...archive, format: "nds" },
   "mega-drive-rom": { ...archive, format: "mega-drive-rom" },
   "n64-rom": { ...archive, format: "n64-rom" },
+  "psp-pbp": { ...archive, format: "psp-pbp" },
   "godot-pck": { ...archive, format: "godot-pck" },
   unityfs: { ...archive, format: "unityfs" },
   wxapkg: { ...archive, format: "wxapkg" },

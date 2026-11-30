@@ -171,6 +171,8 @@ const PATH_SCOPES = {
     "src/domain/megaDriveRom*.ts",
     "src/artifacts/N64RomArtifactReader*.ts",
     "src/domain/n64Rom*.ts",
+    "src/artifacts/PspPbpArtifactReader*.ts",
+    "src/domain/pspPbp*.ts",
     "src/hopper/BridgeLauncher.ts",
     "src/hopper/HopperErrors.ts",
     "tests/boundary/providers/hopper/hopperMacLaunchArguments.test.ts",

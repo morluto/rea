@@ -604,6 +604,12 @@ Image4 property allowance is 256 properties. The Image4 string allowance is
 string counts as one element and is not loaded to measure it. See
 [Image4 containers](../guides/apple/image4-containers.md).
 
+Sony PSP PBP `PARAM.SFO` decoding refuses two representation allowances. "The
+PSP PBP PARAM.SFO byte allowance" (`psp_pbp.param_sfo_bytes`) is 262,144 bytes
+(256 KiB). "The PSP PBP PARAM.SFO entry allowance" (`psp_pbp.param_sfo_entries`)
+is 256 entries. This release has no runtime override for them. See
+[Sony PSP PBP containers](../guides/firmware/psp-pbp-containers.md).
+
 ## Typed refusals
 
 A producer that refuses a request types the refusal instead of leaving

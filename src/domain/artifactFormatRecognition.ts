@@ -13,6 +13,7 @@ import { hasGodotPckHeader } from "./godotPckFormat.js";
 import { nesContainerFormat, parseInesLayout } from "./inesContainer.js";
 import { type MegaDriveLayout, recognizeMegaDriveRom } from "./megaDriveRom.js";
 import { n64RomRecognition } from "./n64Rom.js";
+import { pspPbpRecognition } from "./pspPbp.js";
 import { hasNdsHeader } from "./ndsRom.js";
 import {
   hasIso9660Signature,
@@ -69,6 +70,7 @@ export type RecognizedArtifactFormat = Extract<
   | "nds"
   | "mega-drive-rom"
   | "n64-rom"
+  | "psp-pbp"
   | "zip"
   | "godot-pck"
   | "unityfs"
@@ -223,6 +225,13 @@ export const ARTIFACT_FORMAT_RECOGNIZERS: readonly ArtifactFormatRecognizer[] =
       return claim.state === "recognized"
         ? { state: "recognized", format: "n64-rom" }
         : { state: "refused", format: "n64-rom", reason: claim.reason };
+    },
+    ({ prefix, fileSize }) => {
+      const claim = pspPbpRecognition(prefix, fileSize);
+      if (claim === undefined) return undefined;
+      return claim.state === "recognized"
+        ? { state: "recognized", format: "psp-pbp" }
+        : { state: "refused", format: "psp-pbp", reason: claim.reason };
     },
     when("zip", hasZipSignature),
     when("godot-pck", hasGodotPckHeader),

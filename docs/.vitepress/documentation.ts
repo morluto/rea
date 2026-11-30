@@ -614,6 +614,11 @@ export const documentationSections = [
         route: "/n64-roms",
       },
       {
+        text: "Sony PSP PBP containers",
+        source: "guides/firmware/psp-pbp-containers.md",
+        route: "/psp-pbp-containers",
+      },
+      {
         text: "WeChat mini-program wxapkg archives",
         source: "wxapkg.md",
         route: "/wxapkg",

@@ -22,6 +22,7 @@ export const BINARY_TARGET_FORMAT_KINDS = {
   nds: "archive",
   "mega-drive-rom": "archive",
   "n64-rom": "archive",
+  "psp-pbp": "archive",
   "godot-pck": "archive",
   unityfs: "archive",
   wxapkg: "archive",

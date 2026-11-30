@@ -1,0 +1,333 @@
+import { describe, expect, it } from "vitest";
+
+import {
+  buildPspPbpContainer,
+  checkParamSfoByteLimit,
+  observeDataPspPrefix,
+  parseParamSfo,
+  parsePspPbpHeader,
+  PSP_PBP_HEADER_BYTES,
+  PSP_PBP_MAX_PARAM_SFO_BYTES,
+  PSP_PBP_MAX_PARAM_SFO_ENTRIES,
+  PSP_PBP_PARAM_SFO_BYTES_LIMIT,
+  PSP_PBP_PARAM_SFO_ENTRIES_LIMIT,
+  pspPbpRecognition,
+} from "./pspPbp.js";
+import {
+  buildParamSfoFixture,
+  buildPspPbpFixture,
+  defaultParamSfoFixture,
+  encryptedPrxStubFixture,
+  minimalPspElfFixture,
+  syntheticIconBytes,
+} from "./pspPbp.fixture.js";
+
+describe("Sony PSP PBP domain parser", () => {
+  it("recognizes valid PBP prefixes and refuses truncated magic prefixes", () => {
+    const valid = buildPspPbpFixture();
+    expect(pspPbpRecognition(valid, valid.length)).toEqual({
+      state: "recognized",
+    });
+    expect(pspPbpRecognition(valid.subarray(0, 4), valid.length)).toEqual({
+      state: "recognized",
+    });
+    expect(pspPbpRecognition(valid.subarray(0, 20), 20)).toEqual({
+      state: "refused",
+      reason: expect.stringContaining("needs 40 bytes"),
+    });
+    expect(pspPbpRecognition(Buffer.from("NOTPBP"), 100)).toBeUndefined();
+  });
+
+  it("parses header version, all 8 slot offsets/lengths, PARAM.SFO and ELF DATA.PSP", () => {
+    const sfo = defaultParamSfoFixture();
+    const icon = syntheticIconBytes();
+    const elf = minimalPspElfFixture();
+    const psar = Buffer.from("PSAR-STUB", "ascii");
+    const pbp = buildPspPbpFixture({
+      version: 0x0001_0001,
+      sections: {
+        "PARAM.SFO": sfo,
+        "ICON0.PNG": icon,
+        "DATA.PSP": elf,
+        "DATA.PSAR": psar,
+      },
+    });
+
+    const header = parsePspPbpHeader(
+      pbp.subarray(0, PSP_PBP_HEADER_BYTES),
+      pbp.length,
+    );
+    expect(header.versionRaw).toBe(0x0001_0001);
+    expect(header.versionMajor).toBe(1);
+    expect(header.versionMinor).toBe(1);
+    expect(header.headerGapBytes).toBe(0);
+    expect(header.limitations).toEqual([]);
+
+    const container = buildPspPbpContainer(
+      header,
+      pbp.subarray(
+        header.slots[0]!.offset,
+        header.slots[0]!.offset + header.slots[0]!.length,
+      ),
+      pbp.subarray(header.slots[6]!.offset, header.slots[6]!.offset + 4),
+    );
+    expect(container.limitations).toEqual([]);
+    expect(container.metadata).toMatchObject({
+      kind: "psp-pbp",
+      version_raw: 0x0001_0001,
+      version_major: 1,
+      version_minor: 1,
+      file_bytes: pbp.length,
+      header_gap_bytes: 0,
+      data_psp_kind: "elf",
+      data_psp_encrypted: false,
+      data_psp_magic_hex: "7f454c46",
+      param_sfo: {
+        version_raw: 0x0000_0101,
+        version_major: 1,
+        version_minor: 1,
+        entry_count: 7,
+        title: "Synthetic Homebrew Demo",
+        disc_id: "UCJS10041",
+        category: "MG",
+        app_ver: "01.00",
+        psp_system_ver: "6.61",
+        bootable: 1,
+        parental_level: 1,
+      },
+    });
+    expect(container.metadata.slots).toHaveLength(8);
+    expect(container.regions.map((region) => region.path)).toEqual([
+      "PARAM.SFO",
+      "ICON0.PNG",
+      "DATA.PSP",
+      "DATA.PSAR",
+    ]);
+    expect(container.regions.every((region) => !region.encrypted)).toBe(true);
+  });
+
+  it("retains unknown PBP versions without rejecting them", () => {
+    const pbp = buildPspPbpFixture({ version: 0x0002_0005 });
+    const header = parsePspPbpHeader(pbp, pbp.length);
+    expect(header.versionRaw).toBe(0x0002_0005);
+    expect(header.versionMajor).toBe(2);
+    expect(header.versionMinor).toBe(5);
+  });
+
+  it("reports header gap bytes when offsets[0] > 40", () => {
+    const pbp = buildPspPbpFixture({ headerGapBytes: 24 });
+    const header = parsePspPbpHeader(pbp, pbp.length);
+    expect(header.headerGapBytes).toBe(24);
+    expect(header.limitations).toEqual([
+      expect.stringContaining("24 unattributed gap bytes"),
+    ]);
+  });
+
+  it("decodes UTF-8 non-null-terminated, UTF-8 null-terminated, uint32, and unknown SFO data formats", () => {
+    const sfo = buildParamSfoFixture([
+      { key: "TITLE", format: "utf8", value: "Test Title" },
+      { key: "NONTERM", format: "utf8-non-terminated", value: "RAW-UTF8" },
+      { key: "BOOTABLE", format: "uint32", value: 1 },
+      {
+        key: "CUSTOM_BIN",
+        format: "raw",
+        dataFormat: 0x0904,
+        bytes: Buffer.from([0xde, 0xad, 0xbe, 0xef]),
+      },
+    ]);
+    const decoded = parseParamSfo(sfo);
+    expect(decoded.paramSfo).not.toBeNull();
+    expect(decoded.paramSfo?.entries).toEqual([
+      expect.objectContaining({
+        key: "TITLE",
+        data_format: 0x0204,
+        format_kind: "utf8",
+        string_value: "Test Title",
+        uint32_value: null,
+        raw_hex: null,
+      }),
+      expect.objectContaining({
+        key: "NONTERM",
+        data_format: 0x0004,
+        format_kind: "utf8-non-terminated",
+        string_value: "RAW-UTF8",
+        uint32_value: null,
+        raw_hex: null,
+      }),
+      expect.objectContaining({
+        key: "BOOTABLE",
+        data_format: 0x0404,
+        format_kind: "uint32",
+        string_value: null,
+        uint32_value: 1,
+        raw_hex: null,
+      }),
+      expect.objectContaining({
+        key: "CUSTOM_BIN",
+        data_format: 0x0904,
+        format_kind: "unknown",
+        string_value: null,
+        uint32_value: null,
+        raw_hex: "deadbeef",
+      }),
+    ]);
+    expect(decoded.limitations).toEqual([
+      expect.stringContaining("unknown data format 0x0904"),
+    ]);
+  });
+
+  it("leaves param_sfo null with a limitation on malformed PARAM.SFO without dropping other sections", () => {
+    const pbp = buildPspPbpFixture({
+      sections: {
+        "PARAM.SFO": Buffer.from("BAD-SFO-PAYLOAD-BYTES"),
+        "DATA.PSP": minimalPspElfFixture(),
+      },
+    });
+    const header = parsePspPbpHeader(pbp, pbp.length);
+    const container = buildPspPbpContainer(
+      header,
+      pbp.subarray(
+        header.slots[0]!.offset,
+        header.slots[0]!.offset + header.slots[0]!.length,
+      ),
+      pbp.subarray(header.slots[6]!.offset, header.slots[6]!.offset + 4),
+    );
+    expect(container.metadata.param_sfo).toBeNull();
+    expect(container.metadata.data_psp_kind).toBe("elf");
+    expect(container.regions.map((region) => region.path)).toEqual([
+      "PARAM.SFO",
+      "DATA.PSP",
+    ]);
+    expect(container.limitations).toEqual([
+      expect.stringContaining("PSF magic"),
+    ]);
+  });
+
+  it("classifies ~PSP encrypted PRX, empty, and unknown DATA.PSP payloads", () => {
+    expect(observeDataPspPrefix(encryptedPrxStubFixture())).toEqual({
+      kind: "encrypted-prx",
+      encrypted: true,
+      magicHex: "7e505350",
+      limitations: [expect.stringContaining("~PSP encrypted PRX")],
+    });
+    expect(observeDataPspPrefix(undefined)).toEqual({
+      kind: "empty",
+      encrypted: false,
+      magicHex: null,
+      limitations: [],
+    });
+    expect(observeDataPspPrefix(Buffer.from([0x12, 0x34, 0x56, 0x78]))).toEqual(
+      {
+        kind: "unknown",
+        encrypted: false,
+        magicHex: "12345678",
+        limitations: [],
+      },
+    );
+  });
+
+  it("rejects non-monotonic offsets, offsets before 40, and truncated headers", () => {
+    const short = Buffer.from([0x00, 0x50, 0x42, 0x50, 0, 0, 1, 0]);
+    expect(() => parsePspPbpHeader(short, short.length)).toThrowError(
+      expect.objectContaining({
+        failure: expect.objectContaining({
+          kind: "truncated",
+          field: "header",
+        }),
+      }),
+    );
+
+    const beforeHeader = buildPspPbpFixture();
+    beforeHeader.writeUInt32LE(20, 8);
+    expect(() =>
+      parsePspPbpHeader(beforeHeader, beforeHeader.length),
+    ).toThrowError(
+      expect.objectContaining({
+        failure: expect.objectContaining({
+          kind: "malformed",
+          field: "offsets[0]",
+        }),
+      }),
+    );
+
+    const nonMonotonic = buildPspPbpFixture();
+    const first = nonMonotonic.readUInt32LE(8);
+    nonMonotonic.writeUInt32LE(first + 16, 8);
+    nonMonotonic.writeUInt32LE(first + 8, 12);
+    expect(() =>
+      parsePspPbpHeader(nonMonotonic, nonMonotonic.length),
+    ).toThrowError(
+      expect.objectContaining({
+        failure: expect.objectContaining({
+          kind: "malformed",
+          field: "offsets[1]",
+        }),
+      }),
+    );
+  });
+
+  it("reports slots extending past EOF as limitations and omits them from regions", () => {
+    const pbp = buildPspPbpFixture({
+      sections: {
+        "PARAM.SFO": defaultParamSfoFixture(),
+        "DATA.PSP": minimalPspElfFixture(),
+      },
+    });
+    const truncated = pbp.subarray(0, pbp.length - 16);
+    const header = parsePspPbpHeader(truncated, truncated.length);
+    const container = buildPspPbpContainer(
+      header,
+      truncated.subarray(
+        header.slots[0]!.offset,
+        header.slots[0]!.offset + header.slots[0]!.length,
+      ),
+      truncated.subarray(header.slots[6]!.offset, header.slots[6]!.offset + 4),
+    );
+    expect(container.regions.map((region) => region.path)).toEqual([
+      "PARAM.SFO",
+    ]);
+    expect(container.metadata.param_sfo?.title).toBe("Synthetic Homebrew Demo");
+    expect(container.limitations.join("\n")).toContain("DATA.PSP");
+    expect(container.limitations.join("\n")).toContain("DATA.PSAR");
+  });
+
+  it("enforces fixed ceilings on PARAM.SFO byte size and entry count", () => {
+    expect(() =>
+      checkParamSfoByteLimit({
+        slot: "PARAM.SFO",
+        slotIndex: 0,
+        offset: 40,
+        length: PSP_PBP_MAX_PARAM_SFO_BYTES + 1,
+        inBounds: true,
+      }),
+    ).toThrowError(
+      expect.objectContaining({
+        failure: expect.objectContaining({
+          kind: "limit",
+          limit: expect.objectContaining({
+            name: PSP_PBP_PARAM_SFO_BYTES_LIMIT,
+            maximum: PSP_PBP_MAX_PARAM_SFO_BYTES,
+          }),
+        }),
+      }),
+    );
+
+    const tooManyEntries = Buffer.alloc(20);
+    tooManyEntries.set([0x00, 0x50, 0x53, 0x46], 0);
+    tooManyEntries.writeUInt32LE(0x0000_0101, 4);
+    tooManyEntries.writeUInt32LE(20, 8);
+    tooManyEntries.writeUInt32LE(20, 12);
+    tooManyEntries.writeUInt32LE(PSP_PBP_MAX_PARAM_SFO_ENTRIES + 1, 16);
+    expect(() => parseParamSfo(tooManyEntries)).toThrowError(
+      expect.objectContaining({
+        failure: expect.objectContaining({
+          kind: "limit",
+          limit: expect.objectContaining({
+            name: PSP_PBP_PARAM_SFO_ENTRIES_LIMIT,
+            maximum: PSP_PBP_MAX_PARAM_SFO_ENTRIES,
+          }),
+        }),
+      }),
+    );
+  });
+});

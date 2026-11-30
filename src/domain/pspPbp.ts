@@ -1,0 +1,628 @@
+import { byteToHex } from "../kernel/byteToHex.js";
+import {
+  PSP_PBP_SLOTS,
+  type PspPbpEntryMetadata,
+  type PspPbpMetadata,
+  type PspPbpParamSfo,
+  type PspPbpParamSfoEntry,
+  type PspPbpSlot,
+} from "./formatMetadata/packageAndGameMetadata.js";
+import { decodeLimit, malformedInput, truncatedInput } from "./parseFailure.js";
+import { strictUtf8Decoder } from "./strictUtf8.js";
+
+export type { PspPbpMetadata, PspPbpParamSfo, PspPbpSlot };
+
+/**
+ * Sony PSP PBP container (`\x00PBP`) and embedded `PARAM.SFO` (`\x00PSF`)
+ * table. PBP stores a 40-byte little-endian header holding magic, version and
+ * eight monotonically increasing section offsets. `PARAM.SFO` holds UTF-8 and
+ * uint32 metadata entries. `DATA.PSP` is observed only by its leading 4 bytes
+ * to distinguish unencrypted ELF from `~PSP` encrypted PRX payloads without
+ * decrypting or executing anything.
+ */
+export const PSP_PBP_FORMAT = "psp-pbp" as const;
+
+/** Fixed size of the PBP container header: magic, version, and 8 uint32 offsets. */
+export const PSP_PBP_HEADER_BYTES = 40;
+/** Fixed size of the PARAM.SFO (`\x00PSF`) header. */
+export const PSP_SFO_HEADER_BYTES = 20;
+/** Fixed size of one PARAM.SFO index table entry. */
+const PSP_SFO_INDEX_ENTRY_BYTES = 16;
+
+/** Maximum PARAM.SFO byte length decoded into structured metadata (256 KiB). */
+export const PSP_PBP_MAX_PARAM_SFO_BYTES = 256 * 1024;
+/** Named limit raised when PARAM.SFO exceeds {@link PSP_PBP_MAX_PARAM_SFO_BYTES}. */
+export const PSP_PBP_PARAM_SFO_BYTES_LIMIT = "psp_pbp.param_sfo_bytes";
+
+/** Maximum PARAM.SFO entry count decoded into structured metadata. */
+export const PSP_PBP_MAX_PARAM_SFO_ENTRIES = 256;
+/** Named limit raised when PARAM.SFO entry_count exceeds {@link PSP_PBP_MAX_PARAM_SFO_ENTRIES}. */
+export const PSP_PBP_PARAM_SFO_ENTRIES_LIMIT = "psp_pbp.param_sfo_entries";
+
+const SFO_FORMAT_UTF8_NON_TERMINATED = 0x0004;
+const SFO_FORMAT_UTF8 = 0x0204;
+const SFO_FORMAT_UINT32 = 0x0404;
+
+const utf8Strict = strictUtf8Decoder("strip-signature");
+
+const readUInt16LE = (bytes: Uint8Array, offset: number): number =>
+  (bytes[offset] ?? 0) | ((bytes[offset + 1] ?? 0) << 8);
+
+const readUInt32LE = (bytes: Uint8Array, offset: number): number =>
+  ((bytes[offset] ?? 0) |
+    ((bytes[offset + 1] ?? 0) << 8) |
+    ((bytes[offset + 2] ?? 0) << 16) |
+    ((bytes[offset + 3] ?? 0) << 24)) >>>
+  0;
+
+const hexBytes = (bytes: Uint8Array): string =>
+  Array.from(bytes, (byte) => byteToHex(byte)).join("");
+
+const decodeStrictUtf8 = (bytes: Uint8Array): string | undefined => {
+  try {
+    return utf8Strict.decode(bytes);
+  } catch {
+    return undefined;
+  }
+};
+
+/** True when leading bytes start with the 4-byte `\x00PBP` signature. */
+export const hasPspPbpMagic = (bytes: Uint8Array): boolean =>
+  bytes.length >= 4 &&
+  bytes[0] === 0x00 &&
+  bytes[1] === 0x50 &&
+  bytes[2] === 0x42 &&
+  bytes[3] === 0x50;
+
+const hasPsfMagic = (bytes: Uint8Array): boolean =>
+  bytes.length >= 4 &&
+  bytes[0] === 0x00 &&
+  bytes[1] === 0x50 &&
+  bytes[2] === 0x53 &&
+  bytes[3] === 0x46;
+
+export type PspPbpClaim =
+  | { readonly state: "recognized" }
+  | { readonly state: "refused"; readonly reason: string };
+
+/**
+ * Claim a Sony PSP PBP container from leading bytes and total file size.
+ * A file with `\x00PBP` magic shorter than the 40-byte header is refused so
+ * binary target resolution and inventory agree on the same truncated boundary.
+ */
+export const pspPbpRecognition = (
+  prefix: Uint8Array,
+  fileSize: number,
+): PspPbpClaim | undefined => {
+  if (!hasPspPbpMagic(prefix)) return undefined;
+  if (!Number.isSafeInteger(fileSize) || fileSize < PSP_PBP_HEADER_BYTES)
+    return {
+      state: "refused",
+      reason: `PSP PBP header needs ${String(PSP_PBP_HEADER_BYTES)} bytes; the file has ${String(fileSize)}`,
+    };
+  return { state: "recognized" };
+};
+
+/** One parsed PBP slot with its declared range and whether it fits the file. */
+export interface PspPbpParsedSlot {
+  readonly slot: PspPbpSlot;
+  readonly slotIndex: number;
+  readonly offset: number;
+  readonly length: number;
+  readonly inBounds: boolean;
+}
+
+/** Validated PBP header facts before reading PARAM.SFO or DATA.PSP magic. */
+export interface PspPbpHeader {
+  readonly versionRaw: number;
+  readonly versionMajor: number;
+  readonly versionMinor: number;
+  readonly fileBytes: number;
+  readonly headerGapBytes: number;
+  readonly slots: readonly PspPbpParsedSlot[];
+  readonly limitations: readonly string[];
+}
+
+/**
+ * Parse and validate the 40-byte PBP header. Offsets before byte 40 or
+ * non-monotonic offsets are malformed. Offsets or declared section ends past
+ * `fileSize` are recorded as limitations and excluded from listed regions.
+ */
+export const parsePspPbpHeader = (
+  headerBytes: Uint8Array,
+  fileSize: number,
+): PspPbpHeader => {
+  if (!Number.isSafeInteger(fileSize) || fileSize < 0)
+    throw malformedInput(
+      PSP_PBP_FORMAT,
+      `PSP PBP length ${String(fileSize)} is not a byte count.`,
+      { offset: 0, field: "file_bytes" },
+    );
+  if (
+    fileSize < PSP_PBP_HEADER_BYTES ||
+    headerBytes.length < PSP_PBP_HEADER_BYTES
+  )
+    throw truncatedInput(
+      PSP_PBP_FORMAT,
+      `PSP PBP header needs ${String(PSP_PBP_HEADER_BYTES)} bytes; the file has ${String(Math.min(fileSize, headerBytes.length))}.`,
+      {
+        offset: 0,
+        field: "header",
+        extent: {
+          availableBytes: Math.min(fileSize, headerBytes.length),
+          requiredBytes: PSP_PBP_HEADER_BYTES,
+        },
+      },
+    );
+  if (!hasPspPbpMagic(headerBytes))
+    throw malformedInput(
+      PSP_PBP_FORMAT,
+      "PSP PBP magic (00 50 42 50) is absent from the first 4 bytes.",
+      { offset: 0, field: "magic" },
+    );
+
+  const versionRaw = readUInt32LE(headerBytes, 4);
+  const versionMajor = (versionRaw >>> 16) & 0xffff;
+  const versionMinor = versionRaw & 0xffff;
+
+  const offsets: number[] = [];
+  for (let index = 0; index < PSP_PBP_SLOTS.length; index += 1) {
+    const slotOffset = readUInt32LE(headerBytes, 8 + index * 4);
+    const slotName = PSP_PBP_SLOTS[index]!;
+    if (slotOffset < PSP_PBP_HEADER_BYTES)
+      throw malformedInput(
+        PSP_PBP_FORMAT,
+        `PSP PBP slot ${slotName} offset ${String(slotOffset)} lies inside the 40-byte header.`,
+        { offset: 8 + index * 4, field: `offsets[${String(index)}]` },
+      );
+    if (index > 0 && slotOffset < offsets[index - 1]!)
+      throw malformedInput(
+        PSP_PBP_FORMAT,
+        `PSP PBP slot ${slotName} offset ${String(slotOffset)} precedes ${PSP_PBP_SLOTS[index - 1]!} offset ${String(offsets[index - 1]!)}.`,
+        { offset: 8 + index * 4, field: `offsets[${String(index)}]` },
+      );
+    offsets.push(slotOffset);
+  }
+
+  const limitations: string[] = [];
+  const headerGapBytes = offsets[0]! - PSP_PBP_HEADER_BYTES;
+  if (headerGapBytes > 0)
+    limitations.push(
+      `PSP PBP header has ${String(headerGapBytes)} unattributed gap bytes between offset ${String(PSP_PBP_HEADER_BYTES)} and ${PSP_PBP_SLOTS[0]} offset ${String(offsets[0]!)}.`,
+    );
+
+  const slots: PspPbpParsedSlot[] = [];
+  for (let index = 0; index < PSP_PBP_SLOTS.length; index += 1) {
+    const slot = PSP_PBP_SLOTS[index]!;
+    const offset = offsets[index]!;
+    const nextOffset =
+      index + 1 < PSP_PBP_SLOTS.length ? offsets[index + 1]! : fileSize;
+    if (offset > fileSize) {
+      const length = index + 1 < PSP_PBP_SLOTS.length ? nextOffset - offset : 0;
+      limitations.push(
+        `PSP PBP slot ${slot} offset ${String(offset)} lies past the ${String(fileSize)}-byte file; it is omitted from inventory.`,
+      );
+      slots.push({ slot, slotIndex: index, offset, length, inBounds: false });
+      continue;
+    }
+    if (nextOffset > fileSize) {
+      const length = nextOffset - offset;
+      limitations.push(
+        `PSP PBP slot ${slot} (${String(offset)}..${String(nextOffset)}) extends past the ${String(fileSize)}-byte file; it is omitted from inventory.`,
+      );
+      slots.push({ slot, slotIndex: index, offset, length, inBounds: false });
+      continue;
+    }
+    slots.push({
+      slot,
+      slotIndex: index,
+      offset,
+      length: nextOffset - offset,
+      inBounds: true,
+    });
+  }
+
+  return {
+    versionRaw,
+    versionMajor,
+    versionMinor,
+    fileBytes: fileSize,
+    headerGapBytes,
+    slots,
+    limitations,
+  };
+};
+
+/**
+ * Enforce the fixed byte allowance on PARAM.SFO before reading its bytes from
+ * the carrier. Returns undefined when PARAM.SFO is absent, out-of-bounds, or
+ * within the 256 KiB ceiling.
+ */
+export const checkParamSfoByteLimit = (slot: PspPbpParsedSlot): void => {
+  if (!slot.inBounds || slot.length === 0) return;
+  if (slot.length > PSP_PBP_MAX_PARAM_SFO_BYTES)
+    throw decodeLimit(
+      PSP_PBP_FORMAT,
+      `PSP PBP PARAM.SFO is ${String(slot.length)} bytes. The fixed ceiling is ${String(PSP_PBP_MAX_PARAM_SFO_BYTES)} bytes (256 KiB). This release has no runtime override.`,
+      {
+        name: PSP_PBP_PARAM_SFO_BYTES_LIMIT,
+        maximum: PSP_PBP_MAX_PARAM_SFO_BYTES,
+        required: slot.length,
+      },
+      { offset: slot.offset, field: "param_sfo" },
+    );
+};
+
+/** Result of decoding an embedded PARAM.SFO (`\x00PSF`) section. */
+export interface DecodedParamSfo {
+  readonly paramSfo: PspPbpParamSfo | null;
+  readonly limitations: readonly string[];
+}
+
+/**
+ * Decode an embedded `PARAM.SFO` (`\x00PSF`) table. Exceeding the fixed byte
+ * or entry ceiling throws a named `decodeLimit`. Any malformed structure leaves
+ * `paramSfo: null` with a limitation so the rest of the PBP remains readable.
+ */
+export const parseParamSfo = (bytes: Uint8Array): DecodedParamSfo => {
+  if (bytes.length > PSP_PBP_MAX_PARAM_SFO_BYTES)
+    throw decodeLimit(
+      PSP_PBP_FORMAT,
+      `PSP PBP PARAM.SFO is ${String(bytes.length)} bytes. The fixed ceiling is ${String(PSP_PBP_MAX_PARAM_SFO_BYTES)} bytes (256 KiB). This release has no runtime override.`,
+      {
+        name: PSP_PBP_PARAM_SFO_BYTES_LIMIT,
+        maximum: PSP_PBP_MAX_PARAM_SFO_BYTES,
+        required: bytes.length,
+      },
+      { offset: 0, field: "param_sfo" },
+    );
+  if (bytes.length < PSP_SFO_HEADER_BYTES)
+    return {
+      paramSfo: null,
+      limitations: [
+        `PARAM.SFO is ${String(bytes.length)} bytes, shorter than the 20-byte PSF header; metadata was not decoded.`,
+      ],
+    };
+  if (!hasPsfMagic(bytes))
+    return {
+      paramSfo: null,
+      limitations: [
+        "PARAM.SFO does not begin with the 4-byte PSF magic (00 50 53 46); metadata was not decoded.",
+      ],
+    };
+
+  const versionRaw = readUInt32LE(bytes, 4);
+  const versionMajor = bytes[4] ?? 0;
+  const versionMinor = bytes[5] ?? 0;
+  const keyTableStart = readUInt32LE(bytes, 8);
+  const dataTableStart = readUInt32LE(bytes, 12);
+  const entryCount = readUInt32LE(bytes, 16);
+
+  if (entryCount > PSP_PBP_MAX_PARAM_SFO_ENTRIES)
+    throw decodeLimit(
+      PSP_PBP_FORMAT,
+      `PSP PBP PARAM.SFO declares ${String(entryCount)} entries. The fixed ceiling is ${String(PSP_PBP_MAX_PARAM_SFO_ENTRIES)} entries. This release has no runtime override.`,
+      {
+        name: PSP_PBP_PARAM_SFO_ENTRIES_LIMIT,
+        maximum: PSP_PBP_MAX_PARAM_SFO_ENTRIES,
+        required: entryCount,
+      },
+      { offset: 16, field: "param_sfo.entry_count" },
+    );
+
+  const indexEnd =
+    PSP_SFO_HEADER_BYTES + entryCount * PSP_SFO_INDEX_ENTRY_BYTES;
+  if (
+    keyTableStart < indexEnd ||
+    keyTableStart > bytes.length ||
+    dataTableStart < keyTableStart ||
+    dataTableStart > bytes.length
+  )
+    return {
+      paramSfo: null,
+      limitations: [
+        `PARAM.SFO table offsets (key_table_start=${String(keyTableStart)}, data_table_start=${String(dataTableStart)}) are inconsistent with ${String(entryCount)} entries in ${String(bytes.length)} bytes; metadata was not decoded.`,
+      ],
+    };
+
+  const entries: PspPbpParamSfoEntry[] = [];
+  const limitations: string[] = [];
+
+  for (let index = 0; index < entryCount; index += 1) {
+    const entryOffset =
+      PSP_SFO_HEADER_BYTES + index * PSP_SFO_INDEX_ENTRY_BYTES;
+    const keyOffset = readUInt16LE(bytes, entryOffset);
+    const dataFormat = readUInt16LE(bytes, entryOffset + 2);
+    const dataLen = readUInt32LE(bytes, entryOffset + 4);
+    const dataMaxLen = readUInt32LE(bytes, entryOffset + 8);
+    const dataOffset = readUInt32LE(bytes, entryOffset + 12);
+
+    const keyStart = keyTableStart + keyOffset;
+    if (keyStart >= dataTableStart)
+      return {
+        paramSfo: null,
+        limitations: [
+          `PARAM.SFO entry ${String(index)} key offset ${String(keyOffset)} lies outside the key table; metadata was not decoded.`,
+        ],
+      };
+    let keyEnd = keyStart;
+    while (keyEnd < dataTableStart && bytes[keyEnd] !== 0) keyEnd += 1;
+    if (keyEnd >= dataTableStart)
+      return {
+        paramSfo: null,
+        limitations: [
+          `PARAM.SFO entry ${String(index)} key is not NUL-terminated before the data table; metadata was not decoded.`,
+        ],
+      };
+    const key = decodeStrictUtf8(bytes.subarray(keyStart, keyEnd));
+    if (key === undefined)
+      return {
+        paramSfo: null,
+        limitations: [
+          `PARAM.SFO entry ${String(index)} key is not valid UTF-8; metadata was not decoded.`,
+        ],
+      };
+
+    const dataStart = dataTableStart + dataOffset;
+    if (
+      dataLen > dataMaxLen ||
+      dataStart > bytes.length ||
+      dataMaxLen > bytes.length - dataStart
+    )
+      return {
+        paramSfo: null,
+        limitations: [
+          `PARAM.SFO entry "${key}" data range (offset ${String(dataOffset)}, len ${String(dataLen)}, max ${String(dataMaxLen)}) leaves the ${String(bytes.length)}-byte table; metadata was not decoded.`,
+        ],
+      };
+
+    const rawSlice = bytes.subarray(dataStart, dataStart + dataLen);
+    if (dataFormat === SFO_FORMAT_UTF8) {
+      let trimmedEnd = rawSlice.length;
+      while (trimmedEnd > 0 && rawSlice[trimmedEnd - 1] === 0) trimmedEnd -= 1;
+      const decoded = decodeStrictUtf8(rawSlice.subarray(0, trimmedEnd));
+      if (decoded === undefined) {
+        limitations.push(
+          `PARAM.SFO UTF-8 entry "${key}" contains invalid UTF-8 bytes; raw bytes were preserved as hex.`,
+        );
+        entries.push({
+          key,
+          data_format: dataFormat,
+          format_kind: "utf8",
+          data_len: dataLen,
+          data_max_len: dataMaxLen,
+          string_value: null,
+          uint32_value: null,
+          raw_hex: hexBytes(rawSlice),
+        });
+      } else {
+        entries.push({
+          key,
+          data_format: dataFormat,
+          format_kind: "utf8",
+          data_len: dataLen,
+          data_max_len: dataMaxLen,
+          string_value: decoded,
+          uint32_value: null,
+          raw_hex: null,
+        });
+      }
+    } else if (dataFormat === SFO_FORMAT_UTF8_NON_TERMINATED) {
+      const decoded = decodeStrictUtf8(rawSlice);
+      if (decoded === undefined) {
+        limitations.push(
+          `PARAM.SFO UTF-8 entry "${key}" contains invalid UTF-8 bytes; raw bytes were preserved as hex.`,
+        );
+        entries.push({
+          key,
+          data_format: dataFormat,
+          format_kind: "utf8-non-terminated",
+          data_len: dataLen,
+          data_max_len: dataMaxLen,
+          string_value: null,
+          uint32_value: null,
+          raw_hex: hexBytes(rawSlice),
+        });
+      } else {
+        entries.push({
+          key,
+          data_format: dataFormat,
+          format_kind: "utf8-non-terminated",
+          data_len: dataLen,
+          data_max_len: dataMaxLen,
+          string_value: decoded,
+          uint32_value: null,
+          raw_hex: null,
+        });
+      }
+    } else if (dataFormat === SFO_FORMAT_UINT32) {
+      if (dataLen === 4) {
+        entries.push({
+          key,
+          data_format: dataFormat,
+          format_kind: "uint32",
+          data_len: dataLen,
+          data_max_len: dataMaxLen,
+          string_value: null,
+          uint32_value: readUInt32LE(rawSlice, 0),
+          raw_hex: null,
+        });
+      } else {
+        limitations.push(
+          `PARAM.SFO uint32 entry "${key}" has length ${String(dataLen)} instead of 4; raw bytes were preserved as hex.`,
+        );
+        entries.push({
+          key,
+          data_format: dataFormat,
+          format_kind: "uint32",
+          data_len: dataLen,
+          data_max_len: dataMaxLen,
+          string_value: null,
+          uint32_value: null,
+          raw_hex: hexBytes(rawSlice),
+        });
+      }
+    } else {
+      limitations.push(
+        `PARAM.SFO entry "${key}" uses unknown data format 0x${dataFormat.toString(16).padStart(4, "0")}; raw bytes were preserved as hex.`,
+      );
+      entries.push({
+        key,
+        data_format: dataFormat,
+        format_kind: "unknown",
+        data_len: dataLen,
+        data_max_len: dataMaxLen,
+        string_value: null,
+        uint32_value: null,
+        raw_hex: hexBytes(rawSlice),
+      });
+    }
+  }
+
+  const stringField = (name: string): string | null =>
+    entries.find((entry) => entry.key === name && entry.string_value !== null)
+      ?.string_value ?? null;
+  const uint32Field = (name: string): number | null =>
+    entries.find((entry) => entry.key === name && entry.uint32_value !== null)
+      ?.uint32_value ?? null;
+
+  return {
+    paramSfo: {
+      version_raw: versionRaw,
+      version_major: versionMajor,
+      version_minor: versionMinor,
+      key_table_start: keyTableStart,
+      data_table_start: dataTableStart,
+      entry_count: entryCount,
+      title: stringField("TITLE"),
+      disc_id: stringField("DISC_ID"),
+      category: stringField("CATEGORY"),
+      app_ver: stringField("APP_VER"),
+      psp_system_ver: stringField("PSP_SYSTEM_VER"),
+      bootable: uint32Field("BOOTABLE"),
+      parental_level: uint32Field("PARENTAL_LEVEL"),
+      entries,
+    },
+    limitations,
+  };
+};
+
+/** Leading-magic observation of the DATA.PSP payload. */
+export interface ObservedDataPsp {
+  readonly kind: PspPbpMetadata["data_psp_kind"];
+  readonly encrypted: boolean;
+  readonly magicHex: string | null;
+  readonly limitations: readonly string[];
+}
+
+/**
+ * Classify `DATA.PSP` from its leading 4 bytes without decrypting or executing
+ * anything. `\x7fELF` is unencrypted ELF; `~PSP` is an encrypted PRX payload.
+ */
+export const observeDataPspPrefix = (
+  prefix: Uint8Array | undefined,
+): ObservedDataPsp => {
+  if (prefix === undefined || prefix.length === 0)
+    return { kind: "empty", encrypted: false, magicHex: null, limitations: [] };
+  const sample = prefix.subarray(0, Math.min(4, prefix.length));
+  const magicHex = hexBytes(sample);
+  if (
+    sample.length === 4 &&
+    sample[0] === 0x7f &&
+    sample[1] === 0x45 &&
+    sample[2] === 0x4c &&
+    sample[3] === 0x46
+  )
+    return { kind: "elf", encrypted: false, magicHex, limitations: [] };
+  if (
+    sample.length === 4 &&
+    sample[0] === 0x7e &&
+    sample[1] === 0x50 &&
+    sample[2] === 0x53 &&
+    sample[3] === 0x50
+  )
+    return {
+      kind: "encrypted-prx",
+      encrypted: true,
+      magicHex,
+      limitations: [
+        "DATA.PSP carries the ~PSP encrypted PRX header; REA lists its stored byte range and does not decrypt it.",
+      ],
+    };
+  return { kind: "unknown", encrypted: false, magicHex, limitations: [] };
+};
+
+/** One non-empty in-bounds PBP section prepared for positional listing. */
+export interface PspPbpRegion {
+  readonly path: PspPbpSlot;
+  readonly offset: number;
+  readonly length: number;
+  readonly encrypted: boolean;
+  readonly metadata: PspPbpEntryMetadata;
+}
+
+/** Complete container metadata, limitations and listed non-empty regions. */
+export interface PspPbpContainer {
+  readonly metadata: PspPbpMetadata;
+  readonly limitations: readonly string[];
+  readonly regions: readonly PspPbpRegion[];
+}
+
+/**
+ * Combine validated PBP header facts, optional `PARAM.SFO` bytes, and optional
+ * leading `DATA.PSP` bytes into one inventory representation.
+ */
+export const buildPspPbpContainer = (
+  header: PspPbpHeader,
+  paramSfoBytes: Uint8Array | undefined,
+  dataPspPrefix: Uint8Array | undefined,
+): PspPbpContainer => {
+  const limitations: string[] = [...header.limitations];
+  const sfoResult: DecodedParamSfo =
+    paramSfoBytes === undefined || paramSfoBytes.length === 0
+      ? { paramSfo: null, limitations: [] }
+      : parseParamSfo(paramSfoBytes);
+  limitations.push(...sfoResult.limitations);
+
+  const dataPsp = observeDataPspPrefix(dataPspPrefix);
+  limitations.push(...dataPsp.limitations);
+
+  const regions: PspPbpRegion[] = [];
+  for (const slot of header.slots) {
+    if (!slot.inBounds || slot.length === 0) continue;
+    regions.push({
+      path: slot.slot,
+      offset: slot.offset,
+      length: slot.length,
+      encrypted: slot.slot === "DATA.PSP" && dataPsp.encrypted,
+      metadata: {
+        kind: "psp-pbp-entry",
+        slot: slot.slot,
+        slot_index: slot.slotIndex,
+        offset: slot.offset,
+        length: slot.length,
+      },
+    });
+  }
+
+  const metadata = {
+    kind: "psp-pbp",
+    version_raw: header.versionRaw,
+    version_major: header.versionMajor,
+    version_minor: header.versionMinor,
+    file_bytes: header.fileBytes,
+    header_gap_bytes: header.headerGapBytes,
+    slots: header.slots.map((slot) => ({
+      slot: slot.slot,
+      slot_index: slot.slotIndex,
+      offset: slot.offset,
+      length: slot.length,
+    })),
+    param_sfo: sfoResult.paramSfo,
+    data_psp_kind: dataPsp.kind,
+    data_psp_encrypted: dataPsp.encrypted,
+    data_psp_magic_hex: dataPsp.magicHex,
+  } satisfies PspPbpMetadata;
+
+  return { metadata, limitations, regions };
+};

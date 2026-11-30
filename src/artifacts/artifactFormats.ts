@@ -45,6 +45,7 @@ import { GodotPckArtifactReader } from "./GodotPckArtifactReader.js";
 import { InesArtifactReader } from "./InesArtifactReader.js";
 import { MegaDriveRomArtifactReader } from "./MegaDriveRomArtifactReader.js";
 import { N64RomArtifactReader } from "./N64RomArtifactReader.js";
+import { PspPbpArtifactReader } from "./PspPbpArtifactReader.js";
 import { NdsRomArtifactReader } from "./NdsRomArtifactReader.js";
 import { Iso9660ArtifactReader } from "./Iso9660ArtifactReader.js";
 import { Image4ArtifactReader } from "./Image4ArtifactReader.js";
@@ -517,6 +518,20 @@ const NON_ZIP_FORMATS = {
       "Nintendo 64 ROM inventory reports cartridge header facts, the IPL3/CIC variant and the CRC pair when that variant is known. header.bin, ipl3.bin and program.z64 are big-endian ranges: stored when the dump is z64, decoded when it is v64 or n64. Nothing is executed or patched. A CRC mismatch is a limitation.",
     createReader: (path, options) =>
       new N64RomArtifactReader(
+        path,
+        sourceOf(options),
+        options.readerLimits?.expanded_bytes,
+      ),
+  }),
+  "psp-pbp": container("psp-pbp", {
+    roleContainer: true,
+    retainClassifiedSource: true,
+    extractable: true,
+    absentInventory: "unavailable",
+    readerLimitation:
+      "Sony PSP PBP inventory reports the 40-byte container header, all eight section offsets and sizes, embedded PARAM.SFO metadata within fixed byte and entry ceilings, and the leading magic of DATA.PSP. Non-empty sections are listed as stored byte ranges; ~PSP encrypted PRX payloads stay flagged encrypted and are not decrypted, and nothing is executed.",
+    createReader: (path, options) =>
+      new PspPbpArtifactReader(
         path,
         sourceOf(options),
         options.readerLimits?.expanded_bytes,
