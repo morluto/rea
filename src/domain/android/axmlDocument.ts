@@ -847,8 +847,17 @@ class BufferedAxmlDecoder implements RegionDecoder<AxmlDocumentImage> {
           scanFrames.length > 0
         )
           mixedElements.add(scanFrames[scanFrames.length - 1]!);
-        if (sType === CHUNK_START_ELEMENT) scanFrames.push(scanOrdinal++);
-        else if (sType === CHUNK_END_ELEMENT) scanFrames.pop();
+        if (sType === CHUNK_START_ELEMENT) {
+          // Past the depth or element admission the decoding pass rejects
+          // the document anyway, so the scan must not retain further state
+          // for it either.
+          if (
+            scanFrames.length >= limits.depth ||
+            scanOrdinal >= limits.elements
+          )
+            break;
+          scanFrames.push(scanOrdinal++);
+        } else if (sType === CHUNK_END_ELEMENT) scanFrames.pop();
         else if (sType === CHUNK_CDATA && scanFrames.length > 0)
           mixedElements.add(scanFrames[scanFrames.length - 1]!);
         scan += scanChunk.value.size;
