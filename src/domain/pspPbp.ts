@@ -306,18 +306,6 @@ export const parseParamSfo = (bytes: Uint8Array): DecodedParamSfo => {
   const dataTableStart = reader.u32(12);
   const entryCount = reader.u32(16);
 
-  if (entryCount > PSP_PBP_MAX_PARAM_SFO_ENTRIES)
-    throw decodeLimit(
-      PSP_PBP_FORMAT,
-      `PSP PBP PARAM.SFO declares ${String(entryCount)} entries. The fixed ceiling is ${String(PSP_PBP_MAX_PARAM_SFO_ENTRIES)} entries. This release has no runtime override.`,
-      {
-        name: PSP_PBP_PARAM_SFO_ENTRIES_LIMIT,
-        maximum: PSP_PBP_MAX_PARAM_SFO_ENTRIES,
-        required: entryCount,
-      },
-      { offset: 16, field: "param_sfo.entry_count" },
-    );
-
   const indexEnd =
     PSP_SFO_HEADER_BYTES + entryCount * PSP_SFO_INDEX_ENTRY_BYTES;
   if (
@@ -332,6 +320,19 @@ export const parseParamSfo = (bytes: Uint8Array): DecodedParamSfo => {
         `PARAM.SFO table offsets (key_table_start=${String(keyTableStart)}, data_table_start=${String(dataTableStart)}) are inconsistent with ${String(entryCount)} entries in ${String(bytes.length)} bytes; metadata was not decoded.`,
       ],
     };
+
+  // Only a table that fits the buffer reaches the entry allowance.
+  if (entryCount > PSP_PBP_MAX_PARAM_SFO_ENTRIES)
+    throw decodeLimit(
+      PSP_PBP_FORMAT,
+      `PSP PBP PARAM.SFO declares ${String(entryCount)} entries. The fixed ceiling is ${String(PSP_PBP_MAX_PARAM_SFO_ENTRIES)} entries. This release has no runtime override.`,
+      {
+        name: PSP_PBP_PARAM_SFO_ENTRIES_LIMIT,
+        maximum: PSP_PBP_MAX_PARAM_SFO_ENTRIES,
+        required: entryCount,
+      },
+      { offset: 16, field: "param_sfo.entry_count" },
+    );
 
   const entries: PspPbpParamSfoEntry[] = [];
   const limitations: string[] = [];
@@ -408,6 +409,8 @@ export const parseParamSfo = (bytes: Uint8Array): DecodedParamSfo => {
       charge(trimmedEnd);
       const decoded = decodeStrictUtf8(rawSlice.subarray(0, trimmedEnd));
       if (decoded === undefined) {
+        // Only the hex fallback is retained; drop the string attempt's charge.
+        decodedBytes -= trimmedEnd;
         charge(2 * rawSlice.length);
         limitations.push(
           `PARAM.SFO UTF-8 entry "${key}" contains invalid UTF-8 bytes; raw bytes were preserved as hex.`,
@@ -438,6 +441,7 @@ export const parseParamSfo = (bytes: Uint8Array): DecodedParamSfo => {
       charge(rawSlice.length);
       const decoded = decodeStrictUtf8(rawSlice);
       if (decoded === undefined) {
+        decodedBytes -= rawSlice.length;
         charge(2 * rawSlice.length);
         limitations.push(
           `PARAM.SFO UTF-8 entry "${key}" contains invalid UTF-8 bytes; raw bytes were preserved as hex.`,

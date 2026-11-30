@@ -387,7 +387,18 @@ describe("Sony PSP PBP domain parser", () => {
     tooManyEntries.writeUInt32LE(20, 8);
     tooManyEntries.writeUInt32LE(20, 12);
     tooManyEntries.writeUInt32LE(PSP_PBP_MAX_PARAM_SFO_ENTRIES + 1, 16);
-    expect(() => parseParamSfo(tooManyEntries)).toThrowError(
+    // The index table cannot fit, so this is malformed metadata, not a limit.
+    expect(parseParamSfo(tooManyEntries)).toEqual({
+      paramSfo: null,
+      limitations: [
+        expect.stringContaining("are inconsistent with 257 entries"),
+      ],
+    });
+    const fittingTooManyEntries = repeatedRangeParamSfoFixture(
+      PSP_PBP_MAX_PARAM_SFO_ENTRIES + 1,
+      4,
+    );
+    expect(() => parseParamSfo(fittingTooManyEntries)).toThrowError(
       expect.objectContaining({
         failure: expect.objectContaining({
           kind: "limit",
@@ -433,6 +444,26 @@ describe("Sony PSP PBP domain parser", () => {
         }),
       }),
     );
+  });
+
+  it("charges only the retained hex when a UTF-8 PARAM.SFO value fails to decode", () => {
+    const dataLen = 200 * 1024;
+    for (const dataFormat of [0x0204, 0x0004]) {
+      const sfo = repeatedRangeParamSfoFixture(1, dataLen, dataFormat);
+      const dataStart = sfo.length - dataLen;
+      sfo.fill(0xff, dataStart, sfo.length - 1);
+      sfo[sfo.length - 1] = dataFormat === 0x0204 ? 0 : 0xff;
+      // String attempt plus hex would exceed 512 KiB; the retained hex does not.
+      expect(dataLen + 2 * dataLen).toBeGreaterThan(
+        PSP_PBP_MAX_PARAM_SFO_DECODED_BYTES,
+      );
+      const decoded = parseParamSfo(sfo);
+      expect(decoded.paramSfo?.entries[0]?.string_value).toBeNull();
+      expect(decoded.paramSfo?.entries[0]?.raw_hex).toHaveLength(2 * dataLen);
+      expect(decoded.limitations).toEqual([
+        expect.stringContaining("invalid UTF-8"),
+      ]);
+    }
   });
 
   it("still decodes repeated PARAM.SFO ranges that fit the decoded byte allowance", () => {
