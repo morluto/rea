@@ -7,6 +7,7 @@ import { javascriptApplicationAnalysisResultSchema } from "../../../src/domain/j
 import { connectLocalToolsMcp } from "../../fixtures/localToolsMcp.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
+import { analyzeJavaScriptDirectory } from "../../support/cli/javascriptApplication.js";
 
 const fixtureSource = `
       class Base {
@@ -38,6 +39,70 @@ const fixtureSource = `
         };
       }
       `;
+
+for (const [label, target] of [
+  ["intact native emitter", null],
+  [
+    "builtin module getter",
+    'process.getBuiltinModule("events").EventEmitter.prototype.on',
+  ],
+  [
+    "computed builtin module getter",
+    'process[`getBuiltinModule`]("events").EventEmitter.prototype.on',
+  ],
+  [
+    "awaited module import",
+    '(await import("node:events")).EventEmitter.prototype.on',
+  ],
+] as const) {
+  cliTest(
+    `preserves missing-listener certainty for ${label} through CLI and stdio MCP`,
+    async ({ cli }) => {
+      const root = await createTestTempDirectory("rea-native-emitter-");
+      await writeFile(
+        join(root, "main.mjs"),
+        `
+      import {EventEmitter} from "node:events";
+      ${
+        target === null
+          ? ""
+          : `
+        const nativeOn = EventEmitter.prototype.on;
+        function replacement(name, listener = () => {}) {
+          return nativeOn.call(this, name, listener);
+        }
+        ${target} = replacement;
+      `
+      }
+      const emitter = new EventEmitter();
+      emitter.on("ready");
+    `,
+      );
+      for (const surface of ["CLI", "stdio MCP"] as const) {
+        const { semantic_graph: graph } = await analyzeJavaScriptDirectory(
+          surface,
+          cli,
+          root,
+        );
+        const events = graph.nodes.filter(
+          (node) =>
+            node.kind === "event" && node.properties.event_name === "ready",
+        );
+        expect(events).toHaveLength(target === null ? 0 : 1);
+        if (target !== null) {
+          expect(
+            graph.relations.some(
+              (relation) =>
+                relation.relation === "registers-listener" &&
+                (relation.source_node_id === events[0]?.node_id ||
+                  relation.target_node_id === events[0]?.node_id),
+            ),
+          ).toBe(true);
+        }
+      }
+    },
+  );
+}
 
 type SemanticGraph = ReturnType<
   typeof javascriptApplicationAnalysisResultSchema.parse

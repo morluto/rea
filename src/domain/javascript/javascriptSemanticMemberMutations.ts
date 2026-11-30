@@ -22,6 +22,7 @@ import {
   semanticRequireExportsIdentity,
   semanticRequireOrigin,
   semanticRequireOriginCandidate,
+  semanticAcquiredModuleSources,
   semanticRequireLoaderAt,
   hasSemanticCreateRequireFactoryOrigin,
 } from "./javascriptSemanticRequireOrigin.js";
@@ -946,6 +947,26 @@ export function* collectSemanticMemberMutationsSteps(
     definiteReceiver = true,
     selection?: MutationSelectionContext,
   ): void => {
+    // This query owns its alias traversal; run it once per source rather than
+    // repeating the same walk for every intermediate binding below.
+    for (const source of semanticAcquiredModuleSources(
+      node,
+      state,
+      originAt,
+      () => work.charge(),
+    )) {
+      const shared = semanticMutableBuiltinOrigin(
+        {
+          specifier: source.specifier,
+          resolutionMode: source.resolutionMode,
+          importedPath: [],
+        },
+        [...source.path, ...path],
+        effect === "escape",
+      );
+      if (shared !== undefined)
+        recordRequiredEffect(shared.specifier, shared.path, effect, mutation);
+    }
     type JoinedProjection = {
       readonly path: PropertyPath;
       readonly definiteReceiver: boolean;
