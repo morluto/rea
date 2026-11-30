@@ -14,6 +14,8 @@ import {
 } from "../../src/domain/artifactGraph.js";
 import {
   buildProductArchive,
+  buildXar,
+  gzipCpio,
   truncatedPkgHeader,
 } from "../../src/artifacts/macosPkg/MacosPkg.fixture.js";
 
@@ -94,5 +96,47 @@ cliTest(
       kind: "macos-pkg",
       refusals: [expect.objectContaining({ code: "truncated-header" })],
     });
+  },
+);
+
+cliTest(
+  "extracts macOS package hard-link aliases with their archived contents",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-macos-pkg-hardlinks-");
+    const source = join(root, "hardlinks.pkg");
+    const data = Buffer.from("hello from payload\n");
+    const member = { inode: 12, links: 2, mode: 0o100644 };
+    await writeFile(
+      source,
+      buildXar({
+        files: [
+          {
+            path: "Payload",
+            bytes: gzipCpio([
+              { ...member, name: "original.txt", data },
+              { ...member, name: "alias.txt" },
+              { name: "empty.txt", mode: member.mode },
+            ]),
+          },
+        ],
+      }),
+    );
+    const extracted = await cli.run({
+      arguments: ["extract-artifact", source, "--json"],
+      environment: { TMPDIR: root, TMP: root, TEMP: root },
+    });
+    expect(extracted.exitCode, extracted.stdout + extracted.stderr).toBe(0);
+    const result = artifactExtractionResultSchema.parse(
+      parseEvidence(extracted.json).normalized_result,
+    );
+    for (const path of ["original.txt", "alias.txt"]) {
+      const contents = await readFile(
+        join(result.output_root, "Payload", path),
+      );
+      expect(contents.equals(data), path).toBe(true);
+    }
+    expect(
+      await readFile(join(result.output_root, "Payload", "empty.txt")),
+    ).toHaveLength(0);
   },
 );

@@ -47,6 +47,8 @@ export interface CpioFixtureMember {
   readonly mode: number;
   readonly uid?: number;
   readonly gid?: number;
+  readonly inode?: number;
+  readonly links?: number;
   readonly data?: Buffer;
 }
 
@@ -66,11 +68,11 @@ export const buildCpioOdc = (members: readonly CpioFixtureMember[]): Buffer => {
     const header = Buffer.from(
       CPIO_ODC_MAGIC +
         octal(0, 6) +
-        octal(0, 6) +
+        octal(member.inode ?? 0, 6) +
         octal(member.mode, 6) +
         octal(member.uid ?? 0, 6) +
         octal(member.gid ?? 0, 6) +
-        octal(1, 6) +
+        octal(member.links ?? 1, 6) +
         octal(0, 6) +
         octal(0, 11) +
         octal(name.length, 6) +

@@ -106,9 +106,16 @@ export const isInstallScriptName = (name: string): boolean => {
   return base === "preinstall" || base === "postinstall";
 };
 
+interface CpioHardLinkGroup {
+  contents: Buffer | undefined;
+  conflicting: boolean;
+  readonly aliases: number[];
+}
+
 const parseCpioOdcInto = (
   bytes: Buffer,
   members: CpioMember[],
+  hardLinks: Map<string, CpioHardLinkGroup>,
   remainingMembers: number = MACOS_PKG_MAX_CPIO_MEMBERS,
   packageMaxMembers: number = Math.max(
     MACOS_PKG_MAX_CPIO_MEMBERS,
@@ -266,6 +273,26 @@ const parseCpioOdcInto = (
       contents = Buffer.from(body);
       symlinkTarget = observedSymlinkTarget(contents).text;
     } else if (kind === "file") contents = Buffer.from(body);
+    if (kind === "file" && contents !== null) {
+      const links = octalField(header, 36, 6, "nlink");
+      if (!links.ok) return links;
+      if (links.value > 1) {
+        const device = octalField(header, 6, 6, "dev");
+        if (!device.ok) return device;
+        const inode = octalField(header, 12, 6, "ino");
+        if (!inode.ok) return inode;
+        const key = `${device.value}:${inode.value}`;
+        const group = hardLinks.get(key) ?? {
+          contents: undefined,
+          conflicting: false,
+          aliases: [],
+        };
+        if (contents.length === 0) group.aliases.push(members.length);
+        else if (group.contents === undefined) group.contents = contents;
+        else if (!group.contents.equals(contents)) group.conflicting = true;
+        hardLinks.set(key, group);
+      }
+    }
     members.push({
       name,
       kind,
@@ -299,12 +326,22 @@ export const parseCpioOdcPrefix = (
   ),
 ): CpioOdcPrefix => {
   const members: CpioMember[] = [];
+  const hardLinks = new Map<string, CpioHardLinkGroup>();
   const parsed = parseCpioOdcInto(
     bytes,
     members,
+    hardLinks,
     remainingMembers,
     packageMaxMembers,
   );
+  // Some writers store the body only once. Resolve aliases within this
+  // archive regardless of member order, sharing the retained byte buffer.
+  for (const { contents, conflicting, aliases } of hardLinks.values()) {
+    if (contents === undefined || conflicting) continue;
+    for (const index of aliases) {
+      members[index] = { ...members[index]!, size: contents.length, contents };
+    }
+  }
   return { members, failure: parsed.ok ? null : parsed.error };
 };
 
