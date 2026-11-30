@@ -14,39 +14,82 @@ import { ArtifactFileSource } from "../resources/ArtifactFileSource.js";
 import { ArtifactResourceScope } from "../resources/ArtifactResourceScope.js";
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
 
-const journal = async () => {
+const journal = async (objects = 40) => {
   const bytes = journalBytes({
-    objects: Array.from({ length: 40 }, () => ({ type: 1, size: 32 })),
+    objects: Array.from({ length: objects }, () => ({ type: 1, size: 32 })),
   });
   const directory = await createTestTempDirectory("rea-record-page-");
   const path = join(directory, "system.journal");
   await writeFile(path, bytes);
   return {
     path,
+    bytes: bytes.length,
     sha256: createHash("sha256").update(bytes).digest("hex"),
   };
 };
 
-it("reads the window starting at the requested record", async () => {
-  const { path, sha256 } = await journal();
-  const items = await readFormatRecordHeaderPage({
-    path,
-    format: "systemd-journal",
-    sha256,
-    start: 36,
-    limit: 2,
-  });
-  expect(items.map(({ offset }) => offset)).toEqual([
-    HEADER_BYTES + 36 * 32,
-    HEADER_BYTES + 37 * 32,
-  ]);
+it("reads the requested window and verifies the digest in one descriptor pass", async () => {
+  const { path, sha256, bytes } = await journal(4096);
+  const read = ArtifactFileSource.prototype.read;
+  let descriptorResults: (() => Promise<number>) | undefined;
+  const source = vi
+    .spyOn(ArtifactFileSource.prototype, "read")
+    .mockImplementationOnce(async function (this: ArtifactFileSource, signal) {
+      const admitted = await read.call(this, signal);
+      const reads = vi.spyOn(admitted.handle, "read");
+      descriptorResults = async () => {
+        const results = await Promise.all(
+          reads.mock.results.map(({ value }) => value),
+        );
+        return results.reduce((total, result) => total + result.bytesRead, 0);
+      };
+      return admitted;
+    });
+  try {
+    const items = await readFormatRecordHeaderPage({
+      path,
+      format: "systemd-journal",
+      sha256,
+      start: 4094,
+      limit: 2,
+    });
+    expect(items.map(({ offset }) => offset)).toEqual([
+      HEADER_BYTES + 4094 * 32,
+      HEADER_BYTES + 4095 * 32,
+    ]);
+    expect(await descriptorResults?.()).toBe(bytes);
+  } finally {
+    source.mockRestore();
+  }
 });
 
-it("stops a page cancelled mid-read and releases its reader", async () => {
+it("checks digest mismatch before reporting parse damage from replacement bytes", async () => {
+  const { path, sha256 } = await journal();
+  await writeFile(path, "replacement");
+  const observe = vi.fn();
+  await expect(
+    readFormatRecordHeaderPage(
+      {
+        path,
+        format: "systemd-journal",
+        sha256,
+        start: 0,
+        limit: 2,
+      },
+      observe,
+    ),
+  ).rejects.toMatchObject({
+    reason: "integrity",
+    integrityCheck: "container-identity",
+  });
+  expect(observe).not.toHaveBeenCalled();
+});
+
+it("stops a page cancelled after descriptor admission and releases its reader", async () => {
   const { path, sha256 } = await journal();
   const controller = new AbortController();
   const read = ArtifactFileSource.prototype.read;
-  // Abort once the page has bound its digest and started the windowed read.
+  // Abort after opening the descriptor and before digest/decoder streaming.
   const spy = vi
     .spyOn(ArtifactFileSource.prototype, "read")
     .mockImplementation(async function (this: ArtifactFileSource, signal) {
