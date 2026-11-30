@@ -100,17 +100,17 @@ export const managedClientLauncher = (
   const roots = transientLauncherRoots(environment);
   // The running Node may itself be versioned. A durable alias is decided below,
   // so rejecting that runtime here would skip a still-valid mise shim.
-  if (
-    usesTransientLauncherPath(entrypoint, roots) ||
-    versionedLauncherPath(entrypoint, platform)
-  )
-    return undefined;
+  if (usesTransientLauncherPath(entrypoint, roots)) return undefined;
   const launcher = aubeShimLauncher(
     entrypoint,
     PRODUCT_IDENTITY.cliBinary,
     runtimePath,
   );
-  if (launcher === undefined || usesTransientLauncherPath(launcher.shim, roots))
+  if (
+    launcher === undefined ||
+    usesTransientLauncherPath(launcher.shim, roots) ||
+    versionedLauncherPath(launcher.shim, platform)
+  )
     return undefined;
   // A fallback that walks through the sibling fails when the sibling disappears.
   const fallbackRuntime = registrationRuntimePath(
@@ -459,6 +459,102 @@ const transientLauncherPath = (
  * a same-file alias whose own path stays outside the root remains durable
  * even when its target is inside one.
  */
+const versionedCacheSegment = (
+  segment: string,
+  next: string,
+  third: string,
+  same: (segment: string, expected: string) => boolean,
+): boolean =>
+  same(segment, "_npx") ||
+  ((same(segment, "pnpm") || same(segment, "pnpm-cache")) &&
+    same(next, "dlx")) ||
+  (same(segment, ".bun") && same(next, "install") && same(third, "cache")) ||
+  (same(segment, "node_modules") && same(next, ".mise") && third !== "");
+
+const versionedPosixPackageSegment = (
+  segments: readonly string[],
+  index: number,
+  platform: NodeJS.Platform,
+): boolean => {
+  if (platform === "win32" || index !== 0) return false;
+  const segment = segments[0] ?? "";
+  const next = segments[1] ?? "";
+  const third = segments[2] ?? "";
+  return (
+    (segment === "nix" && next === "store" && third !== "") ||
+    (segment === "snap" &&
+      next !== "" &&
+      next !== "bin" &&
+      /^\d+$/u.test(third))
+  );
+};
+
+const versionedNvmOrVoltaSegment = (
+  segments: readonly string[],
+  index: number,
+  same: (segment: string, expected: string) => boolean,
+  platform: NodeJS.Platform,
+): boolean => {
+  const segment = segments[index] ?? "";
+  const next = segments[index + 1] ?? "";
+  const third = segments[index + 2] ?? "";
+  const isNvm = same(segment, "nvm") || same(segment, ".nvm");
+  const isVolta =
+    same(segment, ".volta") || (platform === "win32" && same(segment, "volta"));
+  return (
+    (isNvm &&
+      ((same(next, "versions") && same(third, "node")) ||
+        nvmVersionDirectory(next))) ||
+    (isVolta &&
+      same(next, "tools") &&
+      same(third, "image") &&
+      same(segments[index + 3] ?? "", "node"))
+  );
+};
+
+const versionedRuntimeManagerSegment = (
+  segments: readonly string[],
+  index: number,
+  same: (segment: string, expected: string) => boolean,
+  platform: NodeJS.Platform,
+): boolean => {
+  const segment = segments[index] ?? "";
+  const next = segments[index + 1] ?? "";
+  const third = segments[index + 2] ?? "";
+  const cellarPrefix =
+    platform === "win32"
+      ? next.toLowerCase().startsWith("node@")
+      : next.startsWith("node@");
+  return (
+    same(segment, "fnm_multishells") ||
+    (same(segment, "node-versions") && same(third, "installation")) ||
+    (same(segment, "Cellar") && (same(next, "node") || cellarPrefix)) ||
+    versionedNvmOrVoltaSegment(segments, index, same, platform)
+  );
+};
+
+const versionedPolyglotManagerSegment = (
+  segments: readonly string[],
+  index: number,
+  same: (segment: string, expected: string) => boolean,
+): boolean => {
+  const segment = segments[index] ?? "";
+  const next = segments[index + 1] ?? "";
+  const third = segments[index + 2] ?? "";
+  // `latest` is mise's stable alias. A numbered install beside it is not.
+  if (same(segment, "mise") && same(next, "installs"))
+    return !same(segments[index + 3] ?? "", "latest");
+  return (
+    ((same(segment, ".asdf") || same(segment, "asdf")) &&
+      same(next, "installs")) ||
+    ((same(segment, ".nodenv") || same(segment, "nodenv")) &&
+      same(next, "versions")) ||
+    ((same(segment, ".nvs") || same(segment, "nvs")) &&
+      !same(next, "default") &&
+      nvsVersionDirectory(third))
+  );
+};
+
 const versionedLauncherPath = (
   path: string,
   platform: NodeJS.Platform,
@@ -469,54 +565,23 @@ const versionedLauncherPath = (
     platform === "win32"
       ? segment.toLowerCase() === expected.toLowerCase()
       : segment === expected;
-  for (let index = 0; index < segments.length; index += 1) {
-    const segment = segments[index] ?? "";
-    const next = segments[index + 1] ?? "";
-    const third = segments[index + 2] ?? "";
-    if (same(segment, "_npx") || same(segment, "fnm_multishells")) return true;
-    // fnm's PATH entry is a session link. Node resolves it into this tree.
-    if (
-      same(segment, "node-versions") &&
-      same(segments[index + 2] ?? "", "installation")
-    )
-      return true;
-    if (
-      (same(segment, "pnpm") || same(segment, "pnpm-cache")) &&
-      same(next, "dlx")
-    )
-      return true;
-    if (same(segment, ".bun") && same(next, "install") && same(third, "cache"))
-      return true;
-    if (
-      (same(segment, "nvm") || same(segment, ".nvm")) &&
-      ((same(next, "versions") && same(third, "node")) ||
-        nvmVersionDirectory(next))
-    )
-      return true;
-    if (
-      (same(segment, ".volta") ||
-        (platform === "win32" && same(segment, "volta"))) &&
-      same(next, "tools") &&
-      same(third, "image") &&
-      same(segments[index + 3] ?? "", "node")
-    )
-      return true;
-    if (
-      same(segment, "Cellar") &&
-      (same(next, "node") ||
-        (platform === "win32"
-          ? next.toLowerCase().startsWith("node@")
-          : next.startsWith("node@")))
-    )
-      return true;
-    // `latest` is mise's stable alias. A numbered install beside it is not.
-    if (same(segment, "mise") && same(next, "installs")) {
-      const version = segments[index + 3] ?? "";
-      if (!same(version, "latest")) return true;
-    }
-  }
-  return false;
+  return segments.some(
+    (segment, index) =>
+      versionedCacheSegment(
+        segment,
+        segments[index + 1] ?? "",
+        segments[index + 2] ?? "",
+        same,
+      ) ||
+      versionedPosixPackageSegment(segments, index, platform) ||
+      versionedRuntimeManagerSegment(segments, index, same, platform) ||
+      versionedPolyglotManagerSegment(segments, index, same),
+  );
 };
+
+/** NVS keeps each installed runtime under `<root>/<remote>/<semver>`. */
+const nvsVersionDirectory = (segment: string): boolean =>
+  /^v?\d+\.\d+\.\d+/u.test(segment);
 
 /** nvm-windows keeps each Node in `nvm/v<version>`, with no `versions/node`. */
 const nvmVersionDirectory = (segment: string): boolean => {

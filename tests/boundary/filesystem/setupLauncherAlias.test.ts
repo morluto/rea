@@ -209,7 +209,17 @@ it.skipIf(process.platform === "win32")(
         { PATH: valid },
         "win32",
       ),
-    ).toBe(process.execPath);
+    ).toBe(
+      registrationRuntimePath(process.execPath, runtime, { PATH: "" }, "win32"),
+    );
+    expect(
+      registrationRuntimePath(
+        "C:\\nodejs\\node.exe",
+        "node",
+        { PATH: valid },
+        "win32",
+      ),
+    ).toBe("C:\\nodejs\\node.exe");
   },
 );
 
@@ -469,3 +479,83 @@ it.skipIf(process.platform === "win32")(
     );
   },
 );
+
+it("rejects versioned Aube store targets beneath mise latest and additional manager trees", () => {
+  const storeEntrypoint =
+    "/home/alice/.local/share/mise/installs/rea/latest/node_modules/.mise/rea-agents@6.7.0/node_modules/rea-agents/scripts/rea.mjs";
+  expect(
+    transientClientLauncherPaths(
+      ["/usr/local/bin/node", storeEntrypoint, "mcp"],
+      {},
+      "linux",
+    ),
+  ).toEqual([storeEntrypoint]);
+  expect(
+    transientClientLauncherPaths(
+      [
+        "/usr/local/bin/node",
+        "/home/alice/.local/share/mise/installs/rea/latest/node_modules/.bin/rea",
+        "mcp",
+      ],
+      {},
+      "linux",
+    ),
+  ).toEqual([]);
+  expect(
+    registrationRuntimePath(
+      "/home/alice/.asdf/installs/nodejs/22.14.0/bin/node",
+      "node",
+      {},
+      "linux",
+    ),
+  ).toBeUndefined();
+  expect(
+    registrationRuntimePath(
+      "/home/alice/.nodenv/versions/22.14.0/bin/node",
+      "node",
+      {},
+      "linux",
+    ),
+  ).toBeUndefined();
+  expect(
+    registrationRuntimePath(
+      "/home/alice/.nvs/node/22.14.0/x64/bin/node",
+      "node",
+      {},
+      "linux",
+    ),
+  ).toBeUndefined();
+  expect(
+    registrationRuntimePath(
+      "/home/alice/.nvs/default/bin/node",
+      "node",
+      {},
+      "linux",
+    ),
+  ).toBe("/home/alice/.nvs/default/bin/node");
+  expect(
+    registrationRuntimePath(
+      "/nix/store/abc123-nodejs-24.0.0/bin/node",
+      "node",
+      {},
+      "linux",
+    ),
+  ).toBeUndefined();
+  expect(
+    registrationRuntimePath(
+      "/home/alice/.nix-profile/bin/node",
+      "node",
+      {},
+      "linux",
+    ),
+  ).toBe("/home/alice/.nix-profile/bin/node");
+  expect(
+    registrationRuntimePath("/snap/node/9527/bin/node", "node", {}, "linux"),
+  ).toBeUndefined();
+  expect(
+    registrationRuntimePath("/snap/node/current/bin/node", "node", {}, "linux"),
+  ).toBe("/snap/node/current/bin/node");
+  expect(registrationRuntimePath("/snap/bin/node", "node", {}, "linux")).toBe(
+    "/snap/bin/node",
+  );
+});

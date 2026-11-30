@@ -315,11 +315,7 @@ it.skipIf(process.platform === "win32")(
     await mkdir(dirname(foreign), { recursive: true });
     await writeFile(foreign, "console.log('different package');\n");
 
-    expect(registerCommand(entrypoint)).toEqual([
-      process.execPath,
-      entrypoint,
-      "mcp",
-    ]);
+    expect(registerCommand(entrypoint)).toEqual([]);
     expect(classifyClientRegistrationCommand([shim, "mcp"], entrypoint)).toBe(
       "foreign",
     );
@@ -342,11 +338,7 @@ it.skipIf(process.platform === "win32")(
       ),
     );
 
-    expect(registerCommand(entrypoint)).toEqual([
-      process.execPath,
-      entrypoint,
-      "mcp",
-    ]);
+    expect(registerCommand(entrypoint)).toEqual([]);
   },
 );
 
@@ -376,11 +368,7 @@ it
       if (cause === "different-bound-node")
         await bindAubeShimNode(shim, "6.7.0", interpreter);
     }
-    expect(registerCommand(entrypoint)).toEqual([
-      process.execPath,
-      entrypoint,
-      "mcp",
-    ]);
+    expect(registerCommand(entrypoint)).toEqual([]);
     // A parsed shim that starts another runtime runs REA's script, but never
     // this installation; an unparsed marker proves nothing.
     expect(

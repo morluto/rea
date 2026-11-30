@@ -20,15 +20,20 @@ executable and REA script by absolute path. On POSIX, it prefers executable
 same selected files. A same-file alias is kept only when its own spelling stays
 outside a versioned or cache directory, including when that alias is a symlink
 to a file inside one. Setup does not save a runtime or script path under an
-fnm session directory, `XDG_RUNTIME_DIR`, nvm (`nvm/versions/node`,
-`.nvm/versions/node`, or an nvm-windows `nvm\v<version>` directory), Volta's
-`tools/image/node` directory (including `%LOCALAPPDATA%\Volta`), a Homebrew
-`Cellar/node` keg, a numbered `mise/installs` directory, `_npx`, pnpm `dlx`
-(including `%LOCALAPPDATA%\pnpm-cache\dlx`), or the bun install cache. Setup
-keeps mise's `installs/<tool>/latest` alias, whose spelling follows the current
-install. When every candidate is inside a rejected directory, setup writes no
-registration command. Install Node and REA outside those directories, or put
-stable aliases for both on `PATH`, then rerun setup.
+fnm session directory, `XDG_RUNTIME_DIR`, fnm's `node-versions/<version>/installation`
+directory, nvm (`nvm/versions/node`, `.nvm/versions/node`, or an nvm-windows
+`nvm\v<version>` directory), Volta's `tools/image/node` directory (including
+`%LOCALAPPDATA%\Volta`), a Homebrew `Cellar/node` keg, a numbered
+`mise/installs` directory, an Aube `node_modules/.mise/<package>` directory,
+`asdf/installs`, `nodenv/versions`, versioned `nvs/<remote>/<version>`,
+`/nix/store`, a numbered `/snap/<package>/<revision>` directory, `_npx`, pnpm
+`dlx` (including `%LOCALAPPDATA%\pnpm-cache\dlx`), or the bun install cache.
+Setup keeps mise's `installs/<tool>/latest` alias for its outer executable or
+bin shim (while still rejecting direct `node_modules/.mise` script paths inside
+it), `nvs/default`, Nix profile aliases outside `/nix/store`, and `/snap/bin`
+or `/snap/<package>/current`. When every candidate is inside a rejected
+directory, setup writes no registration command. Install Node and REA outside
+those directories, or put stable aliases for both on `PATH`, then rerun setup.
 Setup refreshes a registration of another installed `rea-agents` package; when
 that installation is gone, restore it before repairing the registration,
 because an unidentified registration remains untouched. See
