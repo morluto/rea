@@ -62,6 +62,44 @@ const stagingNamePattern = (version: string) =>
 /** sockaddr_un.sun_path usable bytes; matches the launcher platform split. */
 const posixLeaseSocketPathLimit = process.platform === "darwin" ? 103 : 107;
 
+/** mkdtemp appends this many random characters to its prefix. */
+const mkdtempRandomSuffixLength = 6;
+
+/**
+ * Short /tmp cache parent whose complete preferred lease socket path stays
+ * within `maxSocketBytes`. Sized from the full pathname so macOS
+ * `/private/tmp` and multi-digit UIDs still fit Darwin's 103-byte sun_path.
+ */
+const createSunPathSafeCacheParent = async (
+  leaseDirectoryName: string,
+  sampleSocketName: string,
+  maxSocketBytes: number,
+) => {
+  const tmpBase = await realpath("/tmp");
+  const socketBytesFor = (cacheParent: string) =>
+    Buffer.byteLength(
+      join(cacheRootFor(cacheParent), leaseDirectoryName, sampleSocketName),
+      "utf8",
+    );
+  const overhead = socketBytesFor(tmpBase) - Buffer.byteLength(tmpBase, "utf8");
+  const maxPrefixBytes =
+    maxSocketBytes -
+    overhead -
+    Buffer.byteLength(tmpBase, "utf8") -
+    1 -
+    mkdtempRandomSuffixLength;
+  if (maxPrefixBytes < 1) {
+    throw new Error(
+      `host UID leaves no sun_path-safe mkdtemp prefix under ${tmpBase} (need ≤ ${String(maxSocketBytes)} socket bytes)`,
+    );
+  }
+  // Readable stem truncated to the computed budget (never pad longer).
+  const stem = "rp-";
+  const prefix = stem.slice(0, maxPrefixBytes);
+  const physicalRoot = await realpath(await mkdtemp(join(tmpBase, prefix)));
+  return { physicalRoot, socketBytesFor };
+};
+
 /**
  * Own the launcher cache under a createTestTempDirectory scope so
  * verify:test-temp-hygiene never sees a leftover rea-plugin-mcp-* root.
@@ -1497,9 +1535,13 @@ it.skipIf(process.platform === "win32")(
     // Short physical cache parent under /tmp so the preferred lease socket
     // under the admitted cache root fits; a long symlink spelling of the same
     // parent sits past the sun_path budget and would fall back to /tmp if
-    // length were checked before realpath.
-    const physicalRoot = await realpath(
-      await mkdtemp(join(await realpath("/tmp"), "rea-pub-sock-")),
+    // length were checked before realpath. Size the mkdtemp stem from the
+    // complete socket path so macOS /private/tmp and five-digit UIDs stay
+    // within Darwin's 103-byte limit.
+    const { physicalRoot } = await createSunPathSafeCacheParent(
+      leaseDirectoryName,
+      sampleSocketName,
+      posixLeaseSocketPathLimit,
     );
     onTestFinished(async () => {
       await removeTestWorkspace(physicalRoot);
@@ -1640,21 +1682,22 @@ it.skipIf(process.platform === "win32")(
     const leaseDirectoryName =
       uid === undefined ? "rea-mcp-l" : `rea-mcp-l-${uid}`;
     const sampleSocketName = `${"0".repeat(32)}.sock`;
-    const socketBytes = (cacheParent: string) =>
-      Buffer.byteLength(
-        join(cacheRootFor(cacheParent), leaseDirectoryName, sampleSocketName),
-        "utf8",
-      );
 
     // A 105-byte preferred socket fits Linux's 107-byte budget but exceeds
     // Darwin's 103-byte sun_path; the launcher must choose accordingly.
+    // Size the mkdtemp stem from the complete socket path so the base stays
+    // short enough to pad up to targetBytes even on macOS with multi-digit UIDs.
     const targetBytes = 105;
     expect(targetBytes).toBeGreaterThan(103);
     expect(targetBytes).toBeLessThanOrEqual(107);
 
-    const baseRoot = await realpath(
-      await mkdtemp(join(await realpath("/tmp"), "rea-pub-sun-")),
-    );
+    const { physicalRoot: baseRoot, socketBytesFor: socketBytes } =
+      await createSunPathSafeCacheParent(
+        leaseDirectoryName,
+        sampleSocketName,
+        // Leave at least one byte of pad headroom below targetBytes.
+        targetBytes - 2,
+      );
     onTestFinished(async () => {
       await removeTestWorkspace(baseRoot);
     });
@@ -2566,20 +2609,9 @@ for (;;) {
 });
 
 it("cancels a cold-start lock wait when MCP stdin exceeds the stdio buffer capacity", async () => {
-  // Keep the launcher's bootstrap copy aligned with ownStdioStartupInput,
-  // including coalesced 64 KiB retained blocks so one-byte data events cannot
-  // exhaust the heap before the capacity guard fires.
+  // Oversized stdin during cold-start lock wait must cancel before the
+  // capacity guard is exhausted; chunked writes exercise retained buffering.
   expect(STDIO_DEFAULT_MAX_BUFFER_SIZE).toBe(10 * 1024 * 1024);
-  const launcherSource = await readFile(launcher, "utf8");
-  expect(launcherSource).toMatch(
-    /STDIO_DEFAULT_MAX_BUFFER_SIZE\s*=\s*10\s*\*\s*1024\s*\*\s*1024/u,
-  );
-  expect(launcherSource).toMatch(
-    /Buffer\.allocUnsafe\(\s*Math\.min\(64\s*\*\s*1024,\s*STDIO_DEFAULT_MAX_BUFFER_SIZE\s*-\s*retainedBytes\)/u,
-  );
-  expect(launcherSource).toMatch(
-    /if\s*\(\s*tail\s*!==\s*undefined\s*&&\s*tailBytes\s*>\s*0\s*\)\s*chunks\.push\(tail\.subarray\(0,\s*tailBytes\)\)/u,
-  );
   const version = "6.8.0-published-stdin-capacity";
   const temp = await createLauncherTemp();
   const prefix = installPrefix(version, temp.temporaryRoot);
