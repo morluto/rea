@@ -673,6 +673,53 @@ writeFileSync(entry, "process.exit(0);", { mode: 0o600 });
   expect(await readFile(join(prefix, READY_MARKER), "utf8")).toBe(version);
 });
 
+it("pins host cpu/os/libc on npm install over ambient npm_config overrides", async () => {
+  const version = "6.8.0-published-native-target-pin";
+  const temp = await createLauncherTemp();
+  const prefix = installPrefix(version, temp.temporaryRoot);
+  await rm(prefix, { recursive: true, force: true });
+  const bin = await createTestTempDirectory("rea-published-npm-native-pin-");
+  const npmEntry = join(bin, "npm-cli.cjs");
+  const foreignArch = process.arch === "arm64" ? "x64" : "arm64";
+  await writeFile(
+    npmEntry,
+    `#!/usr/bin/env node
+const { mkdirSync, writeFileSync } = require("node:fs");
+const { dirname, join } = require("node:path");
+const args = process.argv.slice(2);
+process.stderr.write(JSON.stringify({ argv: args }) + "\\n");
+const prefix = args[args.indexOf("--prefix") + 1];
+const entry = join(prefix, "node_modules", "rea-agents", "scripts", "rea.mjs");
+mkdirSync(dirname(entry), { recursive: true, mode: 0o700 });
+writeFileSync(entry, "process.exit(0);", { mode: 0o600 });
+`,
+  );
+  const { child, closed } = start([version], {
+    ...process.env,
+    ...temp.env,
+    PATH: `${bin}${delimiter}${process.env.PATH ?? ""}`,
+    npm_execpath: npmEntry,
+    npm_config_cpu: foreignArch,
+    npm_config_os: "freebsd",
+    npm_config_libc: "musl",
+  });
+  const result = await closed;
+  expect(result.code, result.stderr).toBe(0);
+  const reported = JSON.parse(
+    result.stderr.slice(result.stderr.indexOf("{")),
+  ) as { argv: string[] };
+  expect(reported.argv).toContain(`--cpu=${process.arch}`);
+  expect(reported.argv).toContain(`--os=${process.platform}`);
+  expect(reported.argv).not.toContain(`--cpu=${foreignArch}`);
+  expect(reported.argv).not.toContain("--os=freebsd");
+  if (process.platform === "linux") {
+    expect(reported.argv).toContain(`--libc=${nativeRuntimeTargetFor()}`);
+  } else {
+    expect(reported.argv.some((arg) => arg.startsWith("--libc="))).toBe(false);
+  }
+  await access(join(prefix, READY_MARKER));
+});
+
 it("does not reuse a ready cache keyed for a different CPU architecture", async () => {
   const version = "6.8.0-published-arch-mismatch";
   const temp = await createLauncherTemp();
@@ -1546,6 +1593,11 @@ it.skipIf(process.platform === "win32")(
     );
     const unusableXdg = join(workspace, "xdg-is-a-file");
     await writeFile(unusableXdg, "not-a-directory", { mode: 0o600 });
+    const home = join(workspace, "home");
+    await mkdir(home, { recursive: true, mode: 0o700 });
+    // Block the default ~/.cache candidate (file, not directory) so admission
+    // continues to TMPDIR instead of creating a usable home cache.
+    await writeFile(join(home, ".cache"), "not-a-directory", { mode: 0o600 });
     const tmpRoot = join(workspace, "tmp");
     await mkdir(tmpRoot, { recursive: true, mode: 0o700 });
     await seedPublishedRuntime(
@@ -1566,8 +1618,7 @@ process.exit(1);
     const { child, closed } = start([version], {
       ...process.env,
       XDG_CACHE_HOME: unusableXdg,
-      // Keep HOME away from a usable ~/.cache so the next candidate is TMPDIR.
-      HOME: join(workspace, "no-home-cache"),
+      HOME: home,
       TMPDIR: tmpRoot,
       TEMP: tmpRoot,
       TMP: tmpRoot,
@@ -1579,6 +1630,150 @@ process.exit(1);
     expect(result.code, result.stderr).toBe(0);
     expect(result.stdout).toBe("tmpdir-fallback");
     await access(join(installPrefix(version, tmpRoot), READY_MARKER));
+  },
+);
+
+it.skipIf(process.platform === "win32")(
+  "creates a missing XDG_CACHE_HOME before probing executable mappings",
+  async () => {
+    const version = "6.8.0-published-xdg-create";
+    const workspace = await createTestTempDirectory(
+      "rea-published-xdg-create-",
+    );
+    const xdgRoot = join(workspace, "missing-xdg");
+    const tmpRoot = join(workspace, "tmp");
+    await mkdir(tmpRoot, { recursive: true, mode: 0o700 });
+    await expect(access(xdgRoot)).rejects.toMatchObject({ code: "ENOENT" });
+    const bin = join(workspace, "bin");
+    await mkdir(bin);
+    const npmEntry = join(bin, "npm-cli.cjs");
+    await writeFile(
+      npmEntry,
+      `#!/usr/bin/env node
+const { mkdirSync, writeFileSync } = require("node:fs");
+const { dirname, join } = require("node:path");
+const prefix = process.argv[process.argv.indexOf("--prefix") + 1];
+const entry = join(prefix, "node_modules", "rea-agents", "scripts", "rea.mjs");
+mkdirSync(dirname(entry), { recursive: true, mode: 0o700 });
+writeFileSync(entry, "process.stdout.write('created-xdg'); process.exit(0);", { mode: 0o600 });
+`,
+    );
+    const { closed } = start([version], {
+      ...process.env,
+      XDG_CACHE_HOME: xdgRoot,
+      // Prefer creating the caller-selected XDG over ~/.cache or TMPDIR.
+      HOME: join(workspace, "no-home-cache"),
+      TMPDIR: tmpRoot,
+      TEMP: tmpRoot,
+      TMP: tmpRoot,
+      PATH: `${bin}${delimiter}${process.env.PATH ?? ""}`,
+      npm_execpath: npmEntry,
+    });
+    const result = await closed;
+    expect(result.code, result.stderr).toBe(0);
+    expect(result.stdout).toBe("created-xdg");
+    await access(xdgRoot);
+    await access(join(installPrefix(version, xdgRoot), READY_MARKER));
+    await expect(access(cacheRootFor(tmpRoot))).rejects.toMatchObject({
+      code: "ENOENT",
+    });
+  },
+);
+
+it.skipIf(process.platform === "win32")(
+  "creates the default ~/.cache when XDG_CACHE_HOME is unset",
+  async () => {
+    const version = "6.8.0-published-home-cache-create";
+    const workspace = await createTestTempDirectory(
+      "rea-published-home-cache-create-",
+    );
+    const home = join(workspace, "home");
+    await mkdir(home, { recursive: true, mode: 0o700 });
+    const homeCache = join(home, ".cache");
+    const tmpRoot = join(workspace, "tmp");
+    await mkdir(tmpRoot, { recursive: true, mode: 0o700 });
+    await expect(access(homeCache)).rejects.toMatchObject({ code: "ENOENT" });
+    const bin = join(workspace, "bin");
+    await mkdir(bin);
+    const npmEntry = join(bin, "npm-cli.cjs");
+    await writeFile(
+      npmEntry,
+      `#!/usr/bin/env node
+const { mkdirSync, writeFileSync } = require("node:fs");
+const { dirname, join } = require("node:path");
+const prefix = process.argv[process.argv.indexOf("--prefix") + 1];
+const entry = join(prefix, "node_modules", "rea-agents", "scripts", "rea.mjs");
+mkdirSync(dirname(entry), { recursive: true, mode: 0o700 });
+writeFileSync(entry, "process.stdout.write('created-home-cache'); process.exit(0);", { mode: 0o600 });
+`,
+    );
+    const env: NodeJS.ProcessEnv = {
+      ...process.env,
+      HOME: home,
+      TMPDIR: tmpRoot,
+      TEMP: tmpRoot,
+      TMP: tmpRoot,
+      PATH: `${bin}${delimiter}${process.env.PATH ?? ""}`,
+      npm_execpath: npmEntry,
+    };
+    delete env.XDG_CACHE_HOME;
+    const { closed } = start([version], env);
+    const result = await closed;
+    expect(result.code, result.stderr).toBe(0);
+    expect(result.stdout).toBe("created-home-cache");
+    await access(homeCache);
+    await access(join(installPrefix(version, homeCache), READY_MARKER));
+    await expect(access(cacheRootFor(tmpRoot))).rejects.toMatchObject({
+      code: "ENOENT",
+    });
+  },
+);
+
+it.skipIf(process.platform === "win32")(
+  "preserves trailing whitespace in a caller-selected XDG_CACHE_HOME",
+  async () => {
+    const version = "6.8.0-published-xdg-trailing-space";
+    const workspace = await createTestTempDirectory("rea-published-xdg-space-");
+    // Final path component ends with a space; trim would select a different dir.
+    const xdgRoot = join(workspace, "cache-dir ");
+    await mkdir(xdgRoot, { recursive: true, mode: 0o700 });
+    expect(xdgRoot.endsWith(" ")).toBe(true);
+    const trimmedSibling = xdgRoot.trimEnd();
+    expect(trimmedSibling).not.toBe(xdgRoot);
+    await mkdir(trimmedSibling, { recursive: true, mode: 0o700 });
+    const tmpRoot = join(workspace, "tmp");
+    await mkdir(tmpRoot, { recursive: true, mode: 0o700 });
+    const bin = join(workspace, "bin");
+    await mkdir(bin);
+    const npmEntry = join(bin, "npm-cli.cjs");
+    await writeFile(
+      npmEntry,
+      `#!/usr/bin/env node
+const { mkdirSync, writeFileSync } = require("node:fs");
+const { dirname, join } = require("node:path");
+const prefix = process.argv[process.argv.indexOf("--prefix") + 1];
+const entry = join(prefix, "node_modules", "rea-agents", "scripts", "rea.mjs");
+mkdirSync(dirname(entry), { recursive: true, mode: 0o700 });
+writeFileSync(entry, "process.stdout.write('spaced-xdg'); process.exit(0);", { mode: 0o600 });
+`,
+    );
+    const { closed } = start([version], {
+      ...process.env,
+      XDG_CACHE_HOME: xdgRoot,
+      HOME: join(workspace, "no-home-cache"),
+      TMPDIR: tmpRoot,
+      TEMP: tmpRoot,
+      TMP: tmpRoot,
+      PATH: `${bin}${delimiter}${process.env.PATH ?? ""}`,
+      npm_execpath: npmEntry,
+    });
+    const result = await closed;
+    expect(result.code, result.stderr).toBe(0);
+    expect(result.stdout).toBe("spaced-xdg");
+    await access(join(installPrefix(version, xdgRoot), READY_MARKER));
+    await expect(
+      access(join(installPrefix(version, trimmedSibling), READY_MARKER)),
+    ).rejects.toMatchObject({ code: "ENOENT" });
   },
 );
 
@@ -2277,6 +2472,60 @@ writeFileSync(entry, "process.stdout.write('after-retry-cleanup'); process.exit(
   expect(result.code).toBe(0);
   expect(result.stdout).toBe("after-retry-cleanup");
   await expect(access(staging)).rejects.toMatchObject({ code: "ENOENT" });
+});
+
+it("retries retained staging cleanup left under an obsolete install key", async () => {
+  const version = "6.8.0-published-staging-obsolete-key";
+  const temp = await createLauncherTemp();
+  const obsoleteKey = [
+    "0.0.0-obsolete",
+    process.platform,
+    nativeRuntimeTargetFor(),
+    process.arch === "arm64" ? "x64" : "arm64",
+    `abi${nodeModuleAbi}`,
+    hostInstallIdentityFor(),
+  ].join("-");
+  expect(obsoleteKey).not.toBe(installKeyFor(version));
+  const staging = join(temp.cacheRoot, `${obsoleteKey}.staging-999`);
+  await mkdir(temp.cacheRoot, { recursive: true, mode: 0o700 });
+  if (uid !== undefined) await chmod(temp.cacheRoot, 0o700);
+  await mkdir(staging, { recursive: true, mode: 0o700 });
+  await writeFile(join(staging, "leftover.txt"), "stale-obsolete", {
+    mode: 0o600,
+  });
+  await writeFile(join(staging, CLEANUP_OWNER), `999999\n${staging}\n`, {
+    mode: 0o600,
+  });
+  // Markerless staging for another key must stay (active install).
+  const activeStaging = join(temp.cacheRoot, `${obsoleteKey}.staging-1000`);
+  await mkdir(activeStaging, { recursive: true, mode: 0o700 });
+  await writeFile(join(activeStaging, "active.txt"), "live", { mode: 0o600 });
+  const bin = await createTestTempDirectory(
+    "rea-published-staging-obsolete-npm-",
+  );
+  const npmEntry = join(bin, "npm-cli.cjs");
+  await writeFile(
+    npmEntry,
+    `#!/usr/bin/env node
+const { mkdirSync, writeFileSync } = require("node:fs");
+const { dirname, join } = require("node:path");
+const prefix = process.argv[process.argv.indexOf("--prefix") + 1];
+const entry = join(prefix, "node_modules", "rea-agents", "scripts", "rea.mjs");
+mkdirSync(dirname(entry), { recursive: true, mode: 0o700 });
+writeFileSync(entry, "process.stdout.write('after-obsolete-cleanup'); process.exit(0);", { mode: 0o600 });
+`,
+  );
+  const { child, closed } = start([version], {
+    ...process.env,
+    ...temp.env,
+    PATH: `${bin}${delimiter}${process.env.PATH ?? ""}`,
+    npm_execpath: npmEntry,
+  });
+  const result = await closed;
+  expect(result.code).toBe(0);
+  expect(result.stdout).toBe("after-obsolete-cleanup");
+  await expect(access(staging)).rejects.toMatchObject({ code: "ENOENT" });
+  await access(join(activeStaging, "active.txt"));
 });
 
 it.skipIf(uid === undefined || process.platform === "win32")(

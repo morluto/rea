@@ -106,27 +106,40 @@ const directoryAllowsNativeExecutableCode = (directory) => {
 };
 
 /**
+ * True when a caller-selected cache path is non-empty without rewriting its
+ * bytes. Trailing or embedded whitespace is significant path identity.
+ */
+const isNonEmptyPath = (candidate) =>
+  typeof candidate === "string" && candidate.trim() !== "";
+
+/**
  * POSIX parents preferred for the native runtime cache. Prefer durable user
  * cache locations over TMPDIR: /tmp is commonly mounted noexec.
+ * User-cache candidates may be created when missing; TMPDIR must already exist.
+ *
+ * @returns {{ path: string, createIfMissing: boolean }[]}
  */
 const posixCacheParentCandidates = () => {
-  /** @type {string[]} */
+  /** @type {{ path: string, createIfMissing: boolean }[]} */
   const candidates = [];
   const seen = new Set();
-  const add = (candidate) => {
-    if (candidate === undefined) return;
-    const trimmed = candidate.trim();
-    if (trimmed === "" || !isAbsolute(trimmed) || seen.has(trimmed)) return;
-    seen.add(trimmed);
-    candidates.push(trimmed);
+  const add = (candidate, createIfMissing) => {
+    if (
+      !isNonEmptyPath(candidate) ||
+      !isAbsolute(candidate) ||
+      seen.has(candidate)
+    )
+      return;
+    seen.add(candidate);
+    candidates.push({ path: candidate, createIfMissing });
   };
-  add(process.env.XDG_CACHE_HOME);
+  add(process.env.XDG_CACHE_HOME, true);
   try {
-    add(join(homedir(), ".cache"));
+    add(join(homedir(), ".cache"), true);
   } catch {
     // homedir() throws when HOME/USERPROFILE cannot be resolved.
   }
-  add(tmpdir());
+  add(tmpdir(), false);
   return candidates;
 };
 
@@ -139,17 +152,29 @@ const posixCacheParentCandidates = () => {
  */
 const cacheParentRoot = () => {
   if (process.platform === "win32") {
-    const local = process.env.LOCALAPPDATA?.trim();
-    if (local) return local;
+    const local = process.env.LOCALAPPDATA;
+    if (isNonEmptyPath(local) && isAbsolute(local)) return local;
     throw new Error(
       "LOCALAPPDATA is required for the Windows executable cache",
     );
   }
-  for (const candidate of posixCacheParentCandidates()) {
+  for (const {
+    path: candidate,
+    createIfMissing,
+  } of posixCacheParentCandidates()) {
     try {
-      // Admit the parent before probing so a missing/broken path fails closed
-      // to the next candidate rather than creating it under a foreign root.
-      statSync(candidate === "" ? candidate : `${candidate}/.`);
+      try {
+        // Admit an existing parent before probing. Do not create TMPDIR or a
+        // foreign root; only the selected XDG/user-cache may be created.
+        statSync(candidate === "" ? candidate : `${candidate}/.`);
+      } catch {
+        if (!createIfMissing) continue;
+        mkdirSync(candidate, { recursive: true, mode: 0o700 });
+        const created = statSync(
+          candidate === "" ? candidate : `${candidate}/.`,
+        );
+        if (!created.isDirectory()) continue;
+      }
       if (directoryAllowsNativeExecutableCode(candidate)) return candidate;
     } catch {
       // Try the next candidate.
@@ -165,12 +190,17 @@ const cacheParentRoot = () => {
  * rewrites this to the physical path used for lock and lease identity.
  * Windows prefers LOCALAPPDATA when set; admission still requires it.
  */
-let cacheRoot = join(
-  process.platform === "win32" && process.env.LOCALAPPDATA?.trim()
-    ? process.env.LOCALAPPDATA.trim()
-    : process.env.XDG_CACHE_HOME?.trim() || tmpdir(),
-  cacheDirectoryName,
-);
+const initialCacheParent = () => {
+  if (process.platform === "win32") {
+    const local = process.env.LOCALAPPDATA;
+    if (isNonEmptyPath(local)) return local;
+  } else {
+    const xdg = process.env.XDG_CACHE_HOME;
+    if (isNonEmptyPath(xdg)) return xdg;
+  }
+  return tmpdir();
+};
+let cacheRoot = join(initialCacheParent(), cacheDirectoryName);
 
 /**
  * Linux libc family for host-native addon selection (gnu vs musl). Frida and
@@ -861,7 +891,21 @@ const removeStaging = (staging) => {
   }
 };
 
-/** Retry cleanup for staging directories this install key previously retained. */
+/**
+ * True for a retained or active staging directory name. Matches the current
+ * install key and obsolete keys left after a pin/ABI/host change.
+ */
+const isStagingDirectoryName = (name) => {
+  const index = name.lastIndexOf(".staging-");
+  if (index <= 0) return false;
+  return /^\d+$/u.test(name.slice(index + ".staging-".length));
+};
+
+/**
+ * Retry cleanup for staging directories previously retained with an owner
+ * marker. Scan across install keys so a marketplace pin or ABI change still
+ * removes obsolete marked trees; skip markerless active staging.
+ */
 const retryRetainedStagingCleanup = () => {
   let entries;
   try {
@@ -869,9 +913,8 @@ const retryRetainedStagingCleanup = () => {
   } catch {
     return;
   }
-  const prefix = `${installKey}.staging-`;
   for (const entry of entries) {
-    if (!entry.isDirectory() || !entry.name.startsWith(prefix)) continue;
+    if (!entry.isDirectory() || !isStagingDirectoryName(entry.name)) continue;
     const staging = join(cacheRoot, entry.name);
     try {
       verifyOwnedCachePath(staging, "prefix");
@@ -1108,11 +1151,15 @@ const runOwnedInstaller = (invocation, installer) =>
     child.once("error", (cause) => {
       if (installer.forceTimer !== undefined)
         clearTimeout(installer.forceTimer);
+      installer.child = undefined;
       reject(cause);
     });
     child.once("exit", (status, signal) => {
       if (installer.forceTimer !== undefined)
         clearTimeout(installer.forceTimer);
+      // Drop live-child ownership before cache publication / ACL / staging
+      // cleanup so a late cancel cannot taskkill/kill a reused PID.
+      installer.child = undefined;
       if (installer.shutdown !== undefined) {
         // npm is gone; make sure nothing it started outlives staging cleanup.
         signalInstaller(child, "SIGKILL");
@@ -1425,6 +1472,14 @@ if (process.exitCode === 1) {
             // --prefix alone does not override ambient global=true /
             // npm_config_global; Unix then writes {prefix}/lib/node_modules while
             // cacheEntry() requires {prefix}/node_modules.
+            // Pin host cpu/os/libc so ambient npm_config_cpu (and siblings)
+            // cannot mark this install-key ready with foreign native packages.
+            const nativeTargetArguments = [
+              `--cpu=${process.arch}`,
+              `--os=${process.platform}`,
+            ];
+            if (process.platform === "linux")
+              nativeTargetArguments.push(`--libc=${linuxLibcFamily()}`);
             invocation = npmInvocation(
               [
                 "install",
@@ -1433,6 +1488,7 @@ if (process.exitCode === 1) {
                 "--no-audit",
                 "--no-update-notifier",
                 "--global=false",
+                ...nativeTargetArguments,
                 "--prefix",
                 staging,
                 `${PACKAGE}@${version}`,
