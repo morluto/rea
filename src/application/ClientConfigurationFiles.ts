@@ -644,7 +644,9 @@ const supportsProjectConfigurationWalk = (
   client.format === "pi" ||
   client.format === "copilot_cli" ||
   client.format === "mastracode" ||
-  client.name === "antigravity";
+  client.name === "antigravity" ||
+  client.format === "amp" ||
+  client.name === "devin";
 
 const isSelectedLocalCopilotSource = (
   path: string,
@@ -712,12 +714,13 @@ export const readEffectiveClientRegistrationConfiguration = async (
   >();
   const userOverrides = new Set(client.openCodeUserOverridePaths);
   const layers = paths.value.filter(
-    // Mastra Code also reuses a user file at its project precedence when
-    // the current directory is home or a project path resolves to that file.
-    // Copilot likewise opens a project symlink to its user file at that
-    // project position, so the alias occurrence replays below.
+    // Mastra Code and Devin also load a user file at project precedence
+    // when a project path resolves to the same file. Copilot likewise
+    // opens a project symlink to its user file at that project position,
+    // so the alias occurrence replays below.
     ({ userPath }) =>
       userPath === undefined ||
+      client.name === "devin" ||
       client.format === "mastracode" ||
       client.format === "copilot_cli" ||
       userOverrides.has(userPath),
@@ -848,7 +851,11 @@ export const readEffectiveClientRegistrationConfiguration = async (
       const source = userByPath.get(userPath);
       if (source === undefined) continue;
       if (client.format !== "copilot_cli") {
-        sources.push(source);
+        sources.push(
+          client.name === "devin"
+            ? { ...source, sourcePath: path, scope: "project" }
+            : source,
+        );
         continue;
       }
       const parsed = await readConfigurationFile(

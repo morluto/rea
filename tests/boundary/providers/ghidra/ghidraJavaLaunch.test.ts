@@ -19,10 +19,8 @@ import {
   GhidraLaunchSupportError,
   ghidraJavaLaunch,
 } from "../../../../src/ghidra/GhidraJavaLaunch.js";
-import {
-  inspectGhidraInstallation,
-  ghidraJavaEnvironment,
-} from "../../../../src/ghidra/GhidraInstallation.js";
+import { inspectGhidraInstallation } from "../../../../src/ghidra/GhidraInstallation.js";
+import { ghidraJavaEnvironment } from "../../../../src/ghidra/GhidraJavaSelection.js";
 import {
   SUPPORTED_GHIDRA_VERSION,
   SUPPORTED_GHIDRA_JAVA_MAJOR,
