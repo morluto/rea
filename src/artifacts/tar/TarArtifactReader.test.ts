@@ -710,6 +710,46 @@ describe("tar header edge cases", () => {
     }
   });
 
+  it("charges retained pax owner names across members", async () => {
+    const owner = "a".repeat(8_000);
+    const group = "b".repeat(8_000);
+    const archive = Buffer.concat([
+      ...[
+        ["uname", owner],
+        ["gname", group],
+      ].map(([key, value], index) => {
+        const pax = Buffer.from(`8012 ${key}=${value}\n`);
+        return Buffer.concat([
+          tarHeader({ name: "PaxHeader", type: "x" }, pax.length),
+          pax,
+          Buffer.alloc(512 - (pax.length % 512)),
+          tarHeader({ name: `file-${String(index)}` }, 0),
+        ]);
+      }),
+      end,
+    ]);
+    const reader = new TarArtifactReader(
+      await write("pax-owner-budget.tar", archive),
+      undefined,
+      undefined,
+      { ...DEFAULT_TAR_READER_LIMITS, metadata_bytes: 24 * 1024 },
+    );
+    try {
+      await expect(async () => {
+        for await (const entry of reader.entries()) void entry;
+      }).rejects.toMatchObject({
+        reason: "limit",
+        readerLimit: { parameter: "artifact_limits.tar.metadata_bytes" },
+      });
+    } finally {
+      await reader.close();
+    }
+    const accepted = await read(archive);
+    expect(accepted.entries[0]?.formatMetadata).toMatchObject({ uname: owner });
+    expect(accepted.entries[1]?.formatMetadata).toMatchObject({ gname: group });
+    expect(accepted.coverage[0]?.status).toBe("complete");
+  });
+
   it("charges hdrcharset=BINARY warnings to the retained metadata allowance", async () => {
     const metadataBytes = 64 * 1024;
     // The same-sized uname leaves the global map charge unchanged; only the
