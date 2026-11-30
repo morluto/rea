@@ -143,7 +143,10 @@ are not evidence of absence.
 Encrypted directories retain their header and declared file count with unknown
 entry coverage. Individually encrypted members retain directory metadata with
 unknown content identity; REA does not decrypt them. Sparse bundles likewise
-retain header facts with unknown member coverage. Extraction refuses an
+retain header facts with unknown member coverage. For formats 2–4,
+flagged patch removal records are omitted from the stored-file inventory.
+The reader reports their count and unknown coverage, and keeps the ordinary
+members available. Extraction refuses an
 unreadable directory or encrypted member. This capability does not recover
 keys, decode Godot resources, decompile GDScript bytecode, analyze signals,
 apply patch/removal entries or execute targets.
