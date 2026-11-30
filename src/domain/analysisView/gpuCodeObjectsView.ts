@@ -21,8 +21,6 @@ import {
 } from "./analysisViewShape.js";
 import {
   ANALYSIS_VIEW_PAGE_BUDGET_RECOVERY,
-  ANALYSIS_VIEW_PAGE_BYTES,
-  analysisViewPageTooLarge,
   invalidAnalysisViewSubject,
   invalidAnalysisView,
 } from "./analysisViewErrors.js";
@@ -38,9 +36,9 @@ import { jsonValueByteLength } from "../jsonValueByteLength.js";
 import { AnalysisResourceConstraintError } from "../analysisErrorCore.js";
 import { evidenceFileTarget } from "../evidence.js";
 import {
-  viewPageBytesWithDigest,
-  WIDEST_VIEW_PAGE_COVERAGE,
-} from "./analysisViewPageBudget.js";
+  PLACEHOLDER_COVERAGE,
+  selectByteBoundedViewRows,
+} from "./byteBoundedViewRows.js";
 export const gpuCodeObjectsViewRequestSchema = z.discriminatedUnion(
   "collection",
   [
@@ -348,30 +346,16 @@ export const projectGpuCodeObjectsView = (
       : undefined;
   const fields =
     view.fields === undefined ? defaults : new Set<string>(view.fields);
-  const items: Record<string, JsonValue>[] = [];
   const envelope = {
     kind: "gpu-code-objects" as const,
     view,
     ...shared,
     source_coverage: report.coverage,
-    items,
+    items: [],
     ptx: null,
-    coverage: WIDEST_VIEW_PAGE_COVERAGE,
+    coverage: PLACEHOLDER_COVERAGE,
   };
-  const tooLarge = () =>
-    analysisViewPageTooLarge(
-      parent.evidenceId,
-      "GPU page exceeds the 1 MiB response budget; select fewer fields.",
-    );
-  let bytes = viewPageBytesWithDigest(envelope as unknown as JsonValue);
-  if (bytes > ANALYSIS_VIEW_PAGE_BYTES) return tooLarge();
-  let total = 0;
-  let pageFull = false;
-  for (const row of rows) {
-    if (!matches(row)) continue;
-    const ordinal = total++;
-    if (ordinal < view.offset || items.length >= view.limit || pageFull)
-      continue;
+  const project = (row: (typeof rows)[number]) => {
     const projected: Record<string, JsonValue> = {};
     for (const [key, value] of Object.entries(row))
       if (
@@ -394,17 +378,29 @@ export const projectGpuCodeObjectsView = (
         fields.has(key)
       )
         projected[key] = value;
-    const added =
-      jsonValueByteLength(projected, ANALYSIS_VIEW_PAGE_BYTES - bytes) +
-      Number(items.length > 0);
-    if (bytes + added > ANALYSIS_VIEW_PAGE_BYTES) {
-      if (items.length === 0) return tooLarge();
-      pageFull = true;
-      continue;
-    }
-    bytes += added;
-    items.push(projected);
-  }
+    return projected;
+  };
+  const page = selectByteBoundedViewRows(
+    rows,
+    view,
+    {
+      matches:
+        ids === undefined &&
+        objectIds === undefined &&
+        names === undefined &&
+        targets === undefined
+          ? undefined
+          : matches,
+      project,
+    },
+    {
+      parentEvidenceId: parent.evidenceId,
+      envelope: envelope as unknown as JsonValue,
+      facet: `GPU ${view.collection}`,
+    },
+  );
+  if (!page.ok) return page;
+  const { rows: items, total } = page.value;
   return ok({
     ...envelope,
     items: gpuCodeObjectsItemsSchema.parse(items),
