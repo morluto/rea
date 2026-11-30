@@ -4,6 +4,8 @@ import { err, ok, type Result } from "../../domain/result.js";
 import {
   inspectEvidenceLinks,
   selectEvidenceRecords,
+  selectExactEvidenceRecord,
+  type EvidenceRecordLookup,
   summarizeEvidenceBundle,
   type EvidenceBundleSummary,
   type EvidenceLinkInspection,
@@ -24,7 +26,9 @@ const DELIVERY_FIELDS = [
 
 /** Select complete delivery, discovery metadata, complete records, or link membership. */
 export const inspectEvidenceBundle = (
-  bundle: EvidenceBundle,
+  source:
+    | EvidenceBundle
+    | (EvidenceRecordLookup & { immutableEvidenceBundle(): EvidenceBundle }),
   options: {
     readonly detail: InspectionDetail;
     readonly filters?: EvidenceRecordFilters | undefined;
@@ -76,6 +80,22 @@ export const inspectEvidenceBundle = (
         }),
       ),
     );
+  if (
+    "immutableEvidenceBundle" in source &&
+    options.detail === "records" &&
+    options.filters?.evidence_id !== undefined
+  )
+    return ok(
+      selectExactEvidenceRecord(
+        source,
+        { ...options.filters, evidence_id: options.filters.evidence_id },
+        { offset: options.offset, limit: options.limit },
+      ),
+    );
+  const bundle =
+    "immutableEvidenceBundle" in source
+      ? source.immutableEvidenceBundle()
+      : source;
   if (options.detail === "records")
     return ok(
       selectEvidenceRecords(bundle, options.filters, {

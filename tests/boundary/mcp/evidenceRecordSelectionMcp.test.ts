@@ -1,7 +1,7 @@
 import { withCanonicalOutputSchema } from "../../fixtures/canonicalOutputSchema.js";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { afterAll, expect, it } from "vitest";
+import { afterAll, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { createAnalysisProfile } from "../../../src/domain/analysisProfile.js";
 import { createEvidence, parseEvidence } from "../../../src/domain/evidence.js";
@@ -115,6 +115,44 @@ const connect = async (
   };
   return { client, session, reply, select };
 };
+
+it("looks up exact record pages without building a bundle", async () => {
+  const { select, session } = await connect();
+  const bundle = vi.spyOn(session, "immutableEvidenceBundle");
+  try {
+    const filters = { evidence_id: trace.evidence_id };
+    const found = await select({ filters, limit: 1 });
+    expect(found.selection).toMatchObject({
+      total_retained_records: LEDGER.length,
+      matching_records: 1,
+      records: [trace],
+      missing_evidence_links: [unretainedSource.evidence_id],
+      next_offset: null,
+    });
+    const absent = await select({
+      filters: { evidence_id: unretainedSource.evidence_id },
+    });
+    const mismatch = await select({
+      filters: { ...filters, operation: "procedure_pseudo_code" },
+    });
+    for (const { selection } of [absent, mismatch])
+      expect(selection).toMatchObject({
+        matching_records: 0,
+        records: [],
+        next_offset: null,
+      });
+    const pastEnd = await select({ filters, offset: 1 });
+    expect(pastEnd.selection).toMatchObject({
+      matching_records: 1,
+      records: [],
+      missing_evidence_links: [],
+      next_offset: null,
+    });
+    expect(bundle).not.toHaveBeenCalled();
+  } finally {
+    bundle.mockRestore();
+  }
+});
 
 it.each(["compact"] as const)(
   "returns selected complete records with retained identities (%s)",

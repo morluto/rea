@@ -589,8 +589,7 @@ export const bindSessionRecordTools = ({
   get_evidence_bundle: {
     admission: "sdk",
     admitted: true,
-    value: async (input) =>
-      inspectEvidenceBundle(session.immutableEvidenceBundle(), input),
+    value: async (input) => inspectEvidenceBundle(session, input),
   },
   list_unknowns: {
     admission: "sdk",
