@@ -10,6 +10,7 @@ import {
 import { dirname, join } from "node:path";
 import { afterAll, beforeAll, beforeEach, expect } from "vitest";
 
+import { isRecord } from "../../../src/kernel/isRecord.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
 import {
@@ -117,6 +118,13 @@ const cases = [
     // Pi loads mcp.json with strict JSON.parse, so REA's reader admits JSON only.
     client: "pi",
     path: ".pi/agent/mcp.json",
+    text: '{"mcpServers":{},}',
+    diagnostic: "Configuration is not valid JSON and was not changed",
+    syntax: "JSON",
+  },
+  {
+    client: "mastracode",
+    path: ".mastracode/mcp.json",
     text: '{"mcpServers":{},}',
     diagnostic: "Configuration is not valid JSON and was not changed",
     syntax: "JSON",
@@ -318,6 +326,228 @@ cliTest(
           ok: false,
         }),
       ]),
+    });
+  },
+);
+
+cliTest(
+  "doctor attributes the Mastra Code registration to the winning project file",
+  async ({ cli, processes }) => {
+    const home = await createTestTempDirectory("rea-doctor-mastra-home-");
+    const project = await createTestTempDirectory("rea-doctor-mastra-project-");
+    const userConfig = join(home, ".mastracode", "mcp.json");
+    const sharedProjectConfig = join(project, ".mcp.json");
+    const nativeProjectConfig = join(project, ".mastracode", "mcp.json");
+    const writeRegistration = async (path: string, command: string) => {
+      await mkdir(dirname(path), { recursive: true });
+      await writeFile(
+        path,
+        JSON.stringify({ mcpServers: { rea: { command } } }),
+      );
+    };
+    const doctor = (
+      cwd = project,
+      options: readonly string[] = [],
+      environment: NodeJS.ProcessEnv = {},
+    ) =>
+      cli.run({
+        arguments: [
+          "doctor",
+          "--client",
+          "mastracode",
+          "--skill=false",
+          "--json",
+          ...options,
+        ],
+        cwd,
+        environment: {
+          HOME: home,
+          USERPROFILE: home,
+          XDG_CONFIG_HOME: join(home, ".config"),
+          ...environment,
+        },
+      });
+    const expectRegistration = async (
+      configPath: string,
+      command: string,
+      scope: "project" | "user",
+      cwd?: string,
+    ) => {
+      const result = await doctor(cwd);
+      expect(result.json).toMatchObject({
+        identity: {
+          registrations: [
+            expect.objectContaining({
+              client: "mastracode",
+              config_path: configPath,
+              command: [command],
+              scope,
+            }),
+          ],
+        },
+      });
+    };
+
+    // The entire server row is replaced, so a lower HTTP URL cannot turn the
+    // project's stdio registration into an ambiguous transport.
+    await mkdir(dirname(userConfig), { recursive: true });
+    await writeFile(
+      userConfig,
+      JSON.stringify({
+        mcpServers: { rea: { url: "https://example.invalid/mcp" } },
+      }),
+    );
+    await writeRegistration(sharedProjectConfig, "shared-project-server");
+    await expectRegistration(
+      sharedProjectConfig,
+      "shared-project-server",
+      "project",
+    );
+
+    await writeRegistration(nativeProjectConfig, "native-project-server");
+    await expectRegistration(
+      nativeProjectConfig,
+      "native-project-server",
+      "project",
+    );
+
+    const init = await processes.run("git", ["init", "--quiet"], {
+      cwd: project,
+    });
+    expect(init.exitCode, init.stderr).toBe(0);
+    const nested = join(project, "subdirectory");
+    await mkdir(nested);
+    await writeFile(
+      userConfig,
+      JSON.stringify({
+        mcpServers: {
+          rea: {
+            command: "user-server",
+            env: { GHIDRA_INSTALL_DIR: join(home, "missing-ghidra") },
+          },
+        },
+      }),
+    );
+    const { json: nestedReport } = await doctor(nested, [
+      "--provider",
+      "ghidra",
+    ]);
+    expect(nestedReport).toMatchObject({
+      identity: {
+        registrations: [
+          expect.objectContaining({
+            client: "mastracode",
+            config_path: nativeProjectConfig,
+            command: ["native-project-server"],
+            scope: "project",
+          }),
+        ],
+      },
+    });
+    if (
+      !isRecord(nestedReport) ||
+      !Array.isArray(nestedReport.providerInspections)
+    )
+      throw new Error("Doctor did not report provider inspections");
+    const ghidra = nestedReport.providerInspections.find(
+      (inspection: unknown) =>
+        isRecord(inspection) && inspection.id === "ghidra",
+    );
+    expect(ghidra).toHaveProperty("configured", null);
+    expect(ghidra).toHaveProperty("available", null);
+    expect(ghidra).toHaveProperty(
+      "checks.0.code",
+      "project_provider_settings_unapproved",
+    );
+
+    const { json: disabledReport } = await doctor(
+      nested,
+      ["--provider", "ghidra"],
+      {
+        MASTRACODE_DISABLE_MCP: "1",
+        GHIDRA_INSTALL_DIR: join(home, "missing-terminal-ghidra"),
+      },
+    );
+    expect(disabledReport).toMatchObject({
+      identity: {
+        registrations: expect.arrayContaining([
+          expect.objectContaining({
+            client: "mastracode",
+            config_path: nativeProjectConfig,
+            scope: "project",
+            state: "stale",
+            remediation: expect.stringContaining("MASTRACODE_DISABLE_MCP"),
+          }),
+        ]),
+      },
+      providerInspections: expect.arrayContaining([
+        expect.objectContaining({
+          id: "ghidra",
+          checks: expect.not.arrayContaining([
+            expect.objectContaining({
+              code: "project_provider_settings_unapproved",
+            }),
+          ]),
+        }),
+      ]),
+    });
+
+    // The same file can be both the user source and the highest-priority
+    // project source when Mastra Code is started in the home directory.
+    await writeRegistration(join(home, ".mcp.json"), "home-project-server");
+    await expectRegistration(userConfig, "user-server", "user", home);
+
+    await rm(sharedProjectConfig);
+    await writeFile(nativeProjectConfig, JSON.stringify({ mcpServers: {} }));
+    await expectRegistration(userConfig, "user-server", "user");
+  },
+);
+
+cliTest(
+  "doctor automatically discovers Mastra Code from its native project file",
+  async ({ cli }) => {
+    const home = await createTestTempDirectory("rea-doctor-mastra-home-");
+    const project = await createTestTempDirectory("rea-doctor-mastra-project-");
+    const doctor = () =>
+      cli.run({
+        arguments: ["doctor", "--skill=false", "--json"],
+        cwd: project,
+        environment: {
+          HOME: home,
+          USERPROFILE: home,
+          XDG_CONFIG_HOME: join(home, ".config"),
+        },
+      });
+
+    await writeFile(
+      join(project, ".mcp.json"),
+      JSON.stringify({ mcpServers: { rea: { command: "shared-server" } } }),
+    );
+    expect((await doctor()).json).toMatchObject({
+      identity: {
+        registrations: expect.not.arrayContaining([
+          expect.objectContaining({ client: "mastracode" }),
+        ]),
+      },
+    });
+
+    const nativeConfig = join(project, ".mastracode", "mcp.json");
+    await mkdir(dirname(nativeConfig));
+    await writeFile(
+      nativeConfig,
+      JSON.stringify({ mcpServers: { rea: { command: "native-server" } } }),
+    );
+    expect((await doctor()).json).toMatchObject({
+      identity: {
+        registrations: expect.arrayContaining([
+          expect.objectContaining({
+            client: "mastracode",
+            config_path: nativeConfig,
+            command: ["native-server"],
+            scope: "project",
+          }),
+        ]),
+      },
     });
   },
 );

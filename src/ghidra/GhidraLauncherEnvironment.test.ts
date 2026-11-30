@@ -5,7 +5,7 @@ import {
   ghidraHeadlessCommand,
   ghidraHeadlessJavaOptions,
 } from "./GhidraLauncher.js";
-import { ghidraJavaEnvironment } from "./GhidraInstallation.js";
+import { ghidraJavaEnvironment } from "./GhidraJavaSelection.js";
 
 describe("Ghidra headless JVM environment", () => {
   it("passes Windows paths with spaces to Java's environment parser", () => {

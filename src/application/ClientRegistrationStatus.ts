@@ -17,7 +17,9 @@ import {
   contributingRegistrationSource,
   hasProjectRegistrationContribution,
   inlineRegistrationOrigins,
+  readConfigurationFile,
   readEffectiveClientRegistrationConfiguration,
+  resolveClientProjectConfiguration,
   type ClientRegistrationScope,
   type EffectiveClientRegistrationConfiguration,
 } from "./ClientConfigurationFiles.js";
@@ -66,6 +68,7 @@ import type { ArtifactResourceScope } from "../resources/index.js";
 
 import {
   clientRegistrationActivation,
+  clientRegistrationOwnership,
   hasPositiveCodexStartupTimeout,
   parseClientRegistrationPolicy,
   parseClientRegistrationLauncher,
@@ -91,6 +94,8 @@ interface ClientRegistrationStatusBase {
   readonly package_reference?: string;
   /** Non-blocking timeout guidance; caller-selected values remain aligned. */
   readonly advisory?: string;
+  /** Migration guidance for a former REA write target outside the live registration. */
+  readonly migration_advisory?: string;
   /** Provider settings this process selected that the registration's file does not carry. */
   readonly provider_settings?: RecordedProviderSettings;
   /**
@@ -130,6 +135,7 @@ export type ClientRegistrationStatus = ClientRegistrationStatusBase &
 interface ClientRegistrationReadOptions {
   readonly platform: NodeJS.Platform;
   readonly environment?: NodeJS.ProcessEnv;
+  readonly signal?: AbortSignal;
   readonly systemPaths?: ClientSystemPaths;
   readonly resources?: ArtifactResourceScope;
   readonly selectedClientIds?: readonly string[];
@@ -188,7 +194,7 @@ export const readClientRegistrationInspections = async (
   options: ClientRegistrationReadOptions,
 ): Promise<readonly ClientRegistrationInspection[]> => {
   const inspections: ClientRegistrationInspection[] = [];
-  const projectDirectory = options.scope === "user" ? undefined : process.cwd();
+  const cwd = options.scope === "user" ? undefined : process.cwd();
   const preferManaged =
     managedClientLauncher(
       currentCommandPath,
@@ -201,13 +207,23 @@ export const readClientRegistrationInspections = async (
     options.environment,
     options.systemPaths,
   )) {
+    // Maintenance refreshes the shared user registration through its owner.
+    if (
+      options.evidence === "ownership" &&
+      client.registrationOwner !== undefined
+    )
+      continue;
+    let migrationAdvisory: string | undefined;
     const record = (
       status: ClientRegistrationStatus,
       activation: ClientRegistrationInspection["activation"] = "unknown",
       readOnlyRegistration = false,
     ): void => {
       inspections.push({
-        status,
+        status:
+          migrationAdvisory === undefined
+            ? status
+            : { ...status, migration_advisory: migrationAdvisory },
         activation,
         client,
         ...(readOnlyRegistration ? { readOnlyRegistration: true } : {}),
@@ -227,10 +243,15 @@ export const readClientRegistrationInspections = async (
       });
       continue;
     }
+    const project = await resolveClientProjectConfiguration(client, cwd, {
+      environment: options.environment ?? process.env,
+      platform: options.platform,
+      ...(options.signal === undefined ? {} : { signal: options.signal }),
+    });
     const presence = await clientEvidencePresent(client, {
       selected,
       ownership: options.evidence === "ownership",
-      projectDirectory,
+      projectDirectory: project?.projectDirectory,
       platform: options.platform,
     });
     if (!presence.ok) {
@@ -262,6 +283,13 @@ export const readClientRegistrationInspections = async (
     let selectedConfigPath = client.configPath;
     let selectedScope: ClientRegistrationScope | undefined;
     try {
+      if (client.retiredConfigPaths !== undefined)
+        migrationAdvisory = await retiredRegistrationAdvisory(
+          client.retiredConfigPaths,
+          client,
+          currentCommandPath,
+          options.resources,
+        );
       const managed = await readClaudeCodeMcpPolicy(
         client.claudeCodeManaged,
         options.resources,
@@ -298,7 +326,7 @@ export const readClientRegistrationInspections = async (
         client,
         options.resources,
         options.platform,
-        projectDirectory === undefined ? undefined : { projectDirectory },
+        project,
       );
       if (!configuration.ok) {
         if (
@@ -334,7 +362,7 @@ export const readClientRegistrationInspections = async (
         const qwen = await readQwenMcpSettings(
           client.qwenMcpSettings,
           effective.document,
-          projectDirectory,
+          cwd,
           options.resources,
         );
         if (!qwen.ok) {
@@ -432,6 +460,8 @@ export const readClientRegistrationInspections = async (
         continue;
       }
       const policyBlock = policy.value;
+      const mastraDisabled =
+        client.name === "mastracode" && policyBlock !== undefined;
       if (raw === undefined) {
         const editabilityError =
           parsed.dialect === "dsh"
@@ -605,12 +635,16 @@ export const readClientRegistrationInspections = async (
         hasProjectRegistrationContribution(effective)
           ? undefined
           : options.observeProbeSetting;
+      const ampApprovalUnknown =
+        client.name === "amp" &&
+        scope === "project" &&
+        activation === "enabled";
       const status = configuredStatus({
         client: effectiveClient,
         command,
         commandIdentity: commandFacts.identity,
         state:
-          alignment === "unknown" || qwenApprovalUnknown
+          alignment === "unknown" || qwenApprovalUnknown || ampApprovalUnknown
             ? "unknown"
             : activation === "enabled" &&
                 !packageVersionDrift &&
@@ -622,6 +656,7 @@ export const readClientRegistrationInspections = async (
               ? "aligned"
               : "stale",
         policyRemediation:
+          (mastraDisabled ? policyBlock : undefined) ??
           qwenBlock ??
           (qwenApprovalUnknown
             ? "Run qwen mcp list in the workspace to check its server approval."
@@ -667,6 +702,9 @@ export const readClientRegistrationInspections = async (
           (commandFacts.installation === "other"
             ? `The saved launcher starts another installed ${PRODUCT_IDENTITY.packageName} package or runtime, not the installation running this check. ${remediation(effectiveClient, launcherPath, launcherRegistrationScope)}`
             : undefined),
+        approvalRemediation: ampApprovalUnknown
+          ? "Amp requires approval for workspace MCP servers. Run amp mcp doctor rea in the project to check its approval and connection."
+          : undefined,
         packageReference,
         advisory:
           registrationEnvironment?.ok === true
@@ -679,7 +717,7 @@ export const readClientRegistrationInspections = async (
         configuration: effective,
         alignmentStale: alignment === "stale",
         providerSettings:
-          options.providerSettings === undefined
+          options.providerSettings === undefined || mastraDisabled
             ? undefined
             : recordedProviderSettings(
                 parsed,
@@ -698,7 +736,11 @@ export const readClientRegistrationInspections = async (
         sharedDisabledConflict && status.state !== "aligned"
           ? { ...status, manual_conflict: "shared_disabled_activation" }
           : status,
-        qwenApprovalUnknown ? "unknown" : activation,
+        mastraDisabled
+          ? "disabled"
+          : qwenApprovalUnknown || ampApprovalUnknown
+            ? "unknown"
+            : activation,
         qwenReadOnly,
       );
     } catch (cause: unknown) {
@@ -720,6 +762,38 @@ export const readClientRegistrationInspections = async (
   return inspections.sort((left, right) =>
     compareUnicodeCodePoints(left.status.client, right.status.client),
   );
+};
+
+/** Former write targets can still serve older clients or explicit editor discovery. */
+const retiredRegistrationAdvisory = async (
+  paths: readonly string[],
+  client: SetupClient,
+  currentCommandPath: string | undefined,
+  resources: ArtifactResourceScope | undefined,
+): Promise<string | undefined> => {
+  const messages: string[] = [];
+  for (const path of paths) {
+    const source = await readConfigurationFile(path, client.format, resources);
+    if (!source.ok) {
+      if (resources === undefined && source.error.cleanupFailure !== undefined)
+        throw source.error.cleanupFailure;
+      messages.push(
+        `${source.error.detail} Review that former setup file for an older REA launcher.`,
+      );
+      continue;
+    }
+    if (source.value === undefined) continue;
+    const name = PRODUCT_IDENTITY.mcpServerKey;
+    const row = effectiveClientServer(source.value, name);
+    if (
+      clientRegistrationOwnership(row, client, currentCommandPath) !== "owned"
+    )
+      continue;
+    messages.push(
+      `An earlier REA registration remains in ${path}. Run rea setup --client ${client.name} to register at ${client.configPath}. If you still use the earlier file, update its ${name} launcher separately. Otherwise, remove that row from ${path} after verifying the new registration.`,
+    );
+  }
+  return messages.length === 0 ? undefined : messages.join(" ");
 };
 
 /** A disable that setup preserves is a manual conflict: its remediation
@@ -864,6 +938,7 @@ const configuredStatus = (input: {
   readonly commandIdentity: ClientRegistrationCommandIdentity;
   readonly state: "aligned" | "stale" | "unknown";
   readonly policyRemediation: string | undefined;
+  readonly approvalRemediation: string | undefined;
   readonly packageReference: string | undefined;
   readonly advisory: string | undefined;
   readonly configuration: EffectiveClientRegistrationConfiguration;
@@ -877,6 +952,7 @@ const configuredStatus = (input: {
     commandIdentity,
     state,
     policyRemediation,
+    approvalRemediation,
     packageReference,
     advisory,
     configuration,
@@ -937,7 +1013,7 @@ const configuredStatus = (input: {
       : undefined;
   const repairs = [
     ...new Set(
-      [launcherRepair, activationRepair].filter(
+      [launcherRepair, activationRepair, approvalRemediation].filter(
         (message): message is string => message !== undefined,
       ),
     ),
@@ -1068,6 +1144,7 @@ const clientEvidencePresent = async (
           client,
           evidence.projectDirectory,
           evidence.platform,
+          "discovery",
         );
   if (!projectPaths.ok) return projectPaths;
   const discoveryPaths = new Set(client.discoveryPaths ?? []);
