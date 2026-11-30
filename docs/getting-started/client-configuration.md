@@ -17,26 +17,18 @@ the client can launch it.
 For JavaScript installations, setup registers the selected runtime
 executable and REA script by absolute path. On POSIX, it prefers executable
 `node` or `bun` and REA aliases on setup's `PATH` only when they resolve to the
-same selected files. A same-file alias is kept only when its own spelling stays
-outside a versioned or cache directory, including when that alias is a symlink
-to a file inside one. Setup does not save a runtime or script path under an
-fnm session directory, `XDG_RUNTIME_DIR`, fnm's `node-versions/<version>/installation`
-directory, nvm (`nvm/versions/node`, `.nvm/versions/node`, or an nvm-windows
-`nvm\v<version>` directory), Volta's `tools/image/node` directory (including
-`%LOCALAPPDATA%\Volta`), a Homebrew `Cellar/node` keg, a numbered
-`mise/installs` directory, an Aube `node_modules/.mise/<package>` directory,
-`asdf/installs`, `nodenv/versions`, versioned `nvs/<remote>/<version>`,
-`/nix/store`, a numbered `/snap/<package>/<revision>` directory, `_npx`, pnpm
-`dlx` (including `%LOCALAPPDATA%\pnpm-cache\dlx`), or the bun install cache.
-Setup keeps mise's `installs/<tool>/latest` alias for its outer executable or
-bin shim (while still rejecting direct `node_modules/.mise` script paths inside
-it), `nvs/default`, Nix profile aliases outside `/nix/store`, and `/snap/bin`
-or `/snap/<package>/current`. When every candidate is inside a rejected
-directory, setup writes no registration command. Install Node and REA outside
-those directories, or put stable aliases for both on `PATH`, then rerun setup.
-Setup refreshes a registration of another installed `rea-agents` package; when
-that installation is gone, restore it before repairing the registration,
-because an unidentified registration remains untouched. See
+same selected files. Setup skips paths that pass through fnm multishell
+directories or `XDG_RUNTIME_DIR`, including through another symlink.
+This preserves durable manager aliases across
+version updates. When no eligible alias exists, setup uses the selected
+installation paths. This also applies when setup
+runs through a package runner: the registration uses the selected cache entry
+and runtime, and clearing either makes startup fail without resolving another
+package from the client's project. Setup refreshes a registration of another
+installed `rea-agents` package. If npm removes the `_npx` cache entry setup
+saved, doctor reports that launcher as owned but stale and
+`npx rea-agents@latest setup` repairs it; other missing or unidentified
+launchers remain untouched. See
 [installation and recovery](installation.md#package-runners-and-global-installation).
 
 For a supported Aube v2 package shim, setup saves a wrapper around the shim so
@@ -57,10 +49,7 @@ settings, backs up changed configuration and leaves an aligned registration
 unchanged. Restart the client after applying the update.
 
 If doctor reports a saved session path that still resolves, run setup to
-refresh that registration before the session directory is removed. A
-version-manager or package-cache path is not repaired by changing directories.
-Install Node and REA from a durable location, or add stable aliases on `PATH`,
-then run setup again.
+refresh that registration before the session directory is removed.
 
 If a runtime manager removes the registered executable and no surviving alias
 was available, doctor reports its identity as unknown and setup retains the
@@ -280,6 +269,14 @@ an empty list. New registrations default to `["*"]`. A restricted selection is
 aligned configuration; doctor does not widen it to expose every REA tool. See
 [Copilot's MCP configuration](https://docs.github.com/en/copilot/how-tos/copilot-cli/customize-copilot/add-mcp-servers)
 for tool-selection settings.
+
+Doctor reports the `rea` server Copilot CLI loads, and project uninstall removes
+it. Setup reports the project path and leaves that file unchanged. From the
+Git root down to the working directory, each directory contributes
+`.github/mcp.json` and then `.mcp.json`, so `.mcp.json` wins in that directory
+and a closer directory wins over the root. A project `rea` server replaces the
+user entry in `mcp-config.json`. Outside a Git repository, only the working
+directory is read.
 
 For GitHub Copilot CLI 1.0.95, `gpt-4.1` model metadata blocked ordinary
 chat with REA's former full input-schema profile before sending a model request
@@ -657,6 +654,12 @@ which constraint failed, and local schema checks do not prove live API acceptanc
 
 REA manages its launcher and selected provider settings in the client
 registration. Codex's server and per-tool approval policies are user choices.
+A project `.codex/config.toml` is the registration only when the user file
+marks that directory with `[projects."<absolute path>"]` and
+`trust_level = "trusted"`. REA walks those files from the Git root down to the
+working directory and uses the nearest trusted file. A directory without that
+trust decision stays on the user file. Setup reports a trusted project file
+and leaves it unchanged.
 Setup patches REA's connection fields in the selected file and retains other
 server settings, including `default_tools_approval_mode`, nested
 `[mcp_servers.rea.tools.<name>]` tables, tool allow/deny lists, and unrecognized
@@ -938,11 +941,11 @@ setup. In that shape, launch `env` and `cwd` belong inside `transport`;
 setup preserves those values and other nested metadata separately from outer
 registration policy.
 
-That refusal includes a hand-written `rea` entry: ownership is decided by
-comparing the entry's launcher with the running installation's entry point, so a
-registration that points at a different install path is reported as `foreign`
-and left unchanged. Rename or remove that entry, then rerun setup; doctor's
-remediation names the file and the entry to change.
+Ownership depends on launcher evidence, including for a hand-written `rea`
+entry. A launcher of another installed `rea-agents` package or runtime remains
+owned with a stale state, so setup can migrate it to the selected installation.
+Foreign or unresolved launchers remain unchanged. Verify the launcher before
+renaming or removing that entry; doctor's remediation names the file and entry.
 
 Cline discovers skills in the shared `~/.agents/skills` directory. Setup
 installs the bundled skill there,
@@ -981,8 +984,16 @@ it. `cline_vscode_insiders`, `cline_vscodium`, `cline_cursor` and
 setup offers each where that editor's Cline settings folder exists.
 `VSCODE_APPDATA` applies to all of them; `VSCODE_PORTABLE` only to VS Code.
 `rea mcp add --agent cline` keeps add-mcp's meaning, VS Code. A same-named server
-in a Kiro or Zed project file overrides the user registration; doctor
-reports the user file for those clients. For Mastra Code, doctor checks
+in a Zed project file overrides the user registration; doctor reports the user
+file for Zed. Kiro uses one `rea` server: a workspace agent file in
+`.kiro/agents`, otherwise a profile agent file in `~/.kiro/agents` or
+`$KIRO_HOME/agents`, otherwise `.kiro/settings/mcp.json` in the working
+directory, otherwise the user file. That entry replaces the whole lower
+server, including `disabled: true`. Setup rewrites a profile agent file when
+that file is the registration, and it reports a workspace file without
+rewriting it. When more than one agent file defines `rea`, doctor and setup
+name those files and leave the registration unchanged, because Kiro follows
+the selected agent. Uninstall removes `rea` from each file that defines it. For Mastra Code, doctor checks
 `.mastracode/mcp.json` and then `.mcp.json` at the Git worktree root, or in the
 working directory outside Git, before the user file. Each higher-priority file
 replaces the complete same-named server entry. Setup writes the user file.
@@ -1376,6 +1387,30 @@ select in the terminal. Plain `rea uninstall` removes user
 registrations. Use `rea uninstall --project DIR` to select a project; REA
 can remove an owned registration defined in that directory and checks whether
 removal would expose another launcher. Ancestors remain read-only.
+
+OpenCode's system `opencode.json` and `opencode.jsonc` override user and project
+files: `/etc/opencode` on Linux, `/Library/Application Support/opencode` on macOS
+and `%ProgramData%\opencode` on Windows. On macOS, managed preferences for
+`ai.opencode.managed` in `/Library/Managed Preferences` override them; the
+current user's profile replaces the machine-wide one. REA reads these files and
+never edits them. When they set `rea`, doctor reports that file, setup refuses a
+write they would override, and uninstall leaves the client unchanged. A file REA
+cannot read or parse leaves OpenCode unresolved. A user or project path that
+links to one of them is refused. On Windows, `%ProgramData%` lets any local user
+create files by default, so check who owns a system file there before trusting
+it. REA does not check the owner; its doctor, setup and uninstall messages about
+these files say so.
+
+An OpenCode V2 server replaces the same-named lower server. V1 can combine
+fields from both. When complete legacy registrations would produce different
+settings across versions, REA reports the ambiguity and leaves the files alone.
+Confirm the running version and inspect the system registration before making
+changes.
+
+An `mcp.use` policy that denies `rea` in a user, system or managed file makes
+doctor report the registration stale and stops setup and `rea mcp add`. The last
+matching statement wins, with user files evaluated before system and managed
+ones. Project and OpenCode Console policies are not read.
 
 Grok Build loads `[mcp_servers.rea]` from `$GROK_HOME/config.toml`, or from
 `~/.grok/config.toml` when `GROK_HOME` is unset or empty. Setup edits that server
