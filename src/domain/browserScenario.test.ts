@@ -76,7 +76,7 @@ it("refuses literal transport credentials and cookie seeds Evidence would record
     ],
     ...fields,
   });
-  const withHeader = (name: string, value: unknown) =>
+  const withHeader = (name: string, value: unknown, prefix?: string) =>
     scenarioWith({
       actions: [
         {
@@ -84,7 +84,7 @@ it("refuses literal transport credentials and cookie seeds Evidence would record
           action: "request",
           method: "GET",
           path: "/api",
-          headers: [{ name, value }],
+          headers: [{ name, value, prefix }],
         },
       ],
     });
@@ -117,6 +117,41 @@ it("refuses literal transport credentials and cookie seeds Evidence would record
   expect(
     browserScenarioSchema.safeParse(withHeader("X-Trace", literal("t")))
       .success,
+  ).toBe(true);
+  // The prefix is recorded as written, so it cannot carry the credential.
+  expect(
+    browserScenarioSchema.safeParse(
+      withHeader("Authorization", literal(""), "Bearer token"),
+    ),
+  ).toMatchObject({
+    success: false,
+    error: {
+      issues: expect.arrayContaining([
+        expect.objectContaining({
+          path: ["actions", 0, "headers", 0, "prefix"],
+          message: expect.stringContaining("scheme-only prefix"),
+        }),
+      ]),
+    },
+  });
+  expect(
+    browserScenarioSchema.safeParse(
+      withHeader(
+        "Authorization",
+        { source: "cookie", name: "sid" },
+        "Bearer token",
+      ),
+    ).success,
+  ).toBe(false);
+  expect(
+    browserScenarioSchema.safeParse(
+      withHeader("Authorization", { source: "cookie", name: "sid" }, "Bearer "),
+    ).success,
+  ).toBe(true);
+  expect(
+    browserScenarioSchema.safeParse(
+      withHeader("X-Trace", literal("t"), "Bearer token"),
+    ).success,
   ).toBe(true);
 
   const cookieSeed = (value: unknown) =>

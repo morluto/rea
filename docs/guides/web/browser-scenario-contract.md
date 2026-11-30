@@ -455,7 +455,8 @@ data you may change. This scenario creates one item:
   token can be sent too; the password is never a literal other than empty, since
   Evidence records literals as written. A transport credential header such as
   Authorization likewise takes its value from a declared secret, a saved
-  value, a cookie or local storage, never a non-empty literal. A username
+  value, a cookie or local storage, never a non-empty literal, and its
+  `prefix` can only name the scheme, such as `"Bearer "`. A username
   with a colon fails the
   step, since Basic authentication ends the username at its first colon. The
   encoded value is redacted however short, as

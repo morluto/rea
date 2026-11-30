@@ -147,6 +147,9 @@ const validateSavedValues = (
   });
 };
 
+/** An authentication scheme and its separating spaces, with no credential text. */
+const CREDENTIAL_HEADER_PREFIX = /^[!#$%&'*+.^_`\x7C~0-9A-Za-z\x2D]+ +$/u;
+
 /** Request steps stay on the start origin and send a body only with methods that carry one. */
 const validateRequestSteps = (
   scenario: ScenarioShape,
@@ -230,6 +233,18 @@ const validateRequestSteps = (
           context,
           ["actions", index, "headers", position, "value"],
           `${header.name} takes its value from a declared secret, a saved value, a cookie or local storage, not a literal`,
+        );
+      // The prefix is recorded as written too, so it can only name the scheme.
+      if (
+        isTransportCredentialHeader(header.name) &&
+        header.prefix !== undefined &&
+        header.prefix !== "" &&
+        !CREDENTIAL_HEADER_PREFIX.test(header.prefix)
+      )
+        addIssue(
+          context,
+          ["actions", index, "headers", position, "prefix"],
+          `${header.name} takes a scheme-only prefix, such as "Bearer "; the credential itself must come from the value reference`,
         );
     });
   });
