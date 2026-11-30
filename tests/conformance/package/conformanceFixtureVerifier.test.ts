@@ -5,7 +5,10 @@ import { fileURLToPath } from "node:url";
 
 import { expect, it, onTestFinished } from "vitest";
 
-import { splitNmSymbolRecords } from "../../../scripts/lib/conformance-fixtures.mjs";
+import {
+  parseConformanceFixtureManifest,
+  splitNmSymbolRecords,
+} from "../../../scripts/lib/conformance-fixtures.mjs";
 import { createVerifierCommands } from "../../../scripts/lib/verify-commands.mjs";
 import { awaitAcknowledgement } from "../../fixtures/lifecycleAcknowledgement.js";
 import { runningTestDeadline } from "../../support/runningTestDeadline.js";
@@ -27,12 +30,99 @@ const ownedFixture = async (prefix: string) => {
   return { commands, root };
 };
 
+for (const [prefix, count] of [
+  ["symbolPrefix", "symbolCount"],
+  ["stringPrefix", "stringCount"],
+] as const) {
+  it.each([
+    { name: "omitted", expectation: {}, valid: true },
+    {
+      name: "zero",
+      expectation: { [prefix]: "fixture_", [count]: 0 },
+      valid: true,
+    },
+    {
+      name: "positive",
+      expectation: { [prefix]: "fixture_", [count]: 3 },
+      valid: true,
+    },
+    {
+      name: "empty prefix",
+      expectation: { [prefix]: "", [count]: 0 },
+      valid: true,
+    },
+    {
+      name: "prefix only",
+      expectation: { [prefix]: "fixture_" },
+      valid: false,
+    },
+    { name: "count only", expectation: { [count]: 0 }, valid: false },
+    {
+      name: "null prefix",
+      expectation: { [prefix]: null, [count]: 0 },
+      valid: false,
+    },
+    {
+      name: "numeric prefix",
+      expectation: { [prefix]: 1, [count]: 0 },
+      valid: false,
+    },
+    {
+      name: "array prefix",
+      expectation: { [prefix]: [], [count]: 0 },
+      valid: false,
+    },
+    {
+      name: "null count",
+      expectation: { [prefix]: "fixture_", [count]: null },
+      valid: false,
+    },
+    {
+      name: "negative count",
+      expectation: { [prefix]: "fixture_", [count]: -1 },
+      valid: false,
+    },
+    {
+      name: "fractional count",
+      expectation: { [prefix]: "fixture_", [count]: 0.5 },
+      valid: false,
+    },
+    {
+      name: "string count",
+      expectation: { [prefix]: "fixture_", [count]: "0" },
+      valid: false,
+    },
+    {
+      name: "nonfinite count",
+      expectation: { [prefix]: "fixture_", [count]: Infinity },
+      valid: false,
+    },
+    {
+      name: "unsafe count",
+      expectation: {
+        [prefix]: "fixture_",
+        [count]: Number.MAX_SAFE_INTEGER + 1,
+      },
+      valid: false,
+    },
+  ])(`validates ${prefix}/${count}: $name`, ({ expectation, valid }) => {
+    const manifest = {
+      schemaVersion: 2,
+      platform: "linux",
+      fixtures: [{ expectations: expectation }],
+    };
+    if (valid) expect(parseConformanceFixtureManifest(manifest)).toBe(manifest);
+    else expect(() => parseConformanceFixtureManifest(manifest)).toThrow();
+  });
+}
+
 it.skipIf(process.platform !== "darwin" && process.platform !== "linux").each([
   { mode: "complete", marker: "REA_C_ENTRY" },
   { mode: "cancelled", marker: "REA_C_ENTRY" },
   { mode: "renamed", marker: "REA_C_ENTRY" },
   { mode: "wrong-prefix", marker: "REA_C_ENTRY" },
   { mode: "prefix-complete", marker: "REA_C_ENTRY" },
+  { mode: "half-count", marker: "REA_C_ENTRY" },
   { mode: "marker", marker: "REA_C_ENTRY" },
   { mode: "fragment", marker: "performAction:error:" },
 ])(
@@ -77,8 +167,14 @@ it.skipIf(process.platform !== "darwin" && process.platform !== "linux").each([
           ...(mode === "fragment"
             ? { stringFragments: [marker] }
             : { stringMarkers: [marker] }),
-          ...(mode === "wrong-prefix" || mode === "prefix-complete"
-            ? { symbolPrefix: `${prefix}rea_inventory_`, symbolCount: 1 }
+          ...(mode === "wrong-prefix" ||
+          mode === "prefix-complete" ||
+          mode === "half-count"
+            ? {
+                symbolPrefix: `${prefix}rea_inventory_`,
+                // A half-declared pair must be refused before verification.
+                ...(mode === "half-count" ? {} : { symbolCount: 1 }),
+              }
             : {}),
         },
       });
@@ -149,7 +245,9 @@ setTimeout(() => {}, 15_000);
                 ? `missing symbol ${prefix}rea_version_entry`
                 : mode === "wrong-prefix"
                   ? `expected 1 ${prefix}rea_inventory_ records, received 0`
-                  : `missing string marker ${marker}`,
+                  : mode === "half-count"
+                    ? "must carry symbolPrefix and symbolCount together"
+                    : `missing string marker ${marker}`,
             ),
           },
         },

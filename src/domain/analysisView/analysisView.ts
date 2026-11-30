@@ -1,3 +1,4 @@
+import { projectEvtxArchiveView } from "./evtxArchiveView.js";
 import { projectWebSourceLocationView } from "./webSourceLocationView.js";
 import { projectNativeProcedureReferencesView } from "./nativeProcedureReferencesView.js";
 import { projectPlaywrightTraceView } from "./playwrightTraceView.js";
@@ -18,6 +19,8 @@ import { projectNativeInstructionReferencesView } from "./nativeInstructionRefer
 import { projectNativeValueTraceView } from "./nativeValueTraceView.js";
 import { projectDevicetreeView } from "./devicetreeView.js";
 import { projectEspNvsView } from "./espNvsView.js";
+import { projectFirmwareVectorTableView } from "./firmwareVectorTableView.js";
+import { projectLabviewArtifactView } from "./labviewArtifactView.js";
 import { projectUefiExtractionView } from "./uefiExtractionView.js";
 import { projectUefiFirmwareView } from "./uefiFirmwareView.js";
 import { projectApkSignatureView } from "./apkSignatureView.js";
@@ -200,6 +203,7 @@ const retain = (
 ): readonly [string, RetainedViewProjector] => [operation, project];
 
 const retainedViewProjectors = new Map<string, RetainedViewProjector>([
+  retain("inspect_evtx_archive", projectEvtxArchiveView),
   retain("procedure_pseudo_code", projectProcedurePseudocodeView),
   retain("inspect_native_instruction", projectNativeInstructionReferencesView),
   retain("trace_feature", projectNativeFeatureTraceView),
@@ -211,6 +215,8 @@ const retainedViewProjectors = new Map<string, RetainedViewProjector>([
   retain("inspect_erlang_beam", projectErlangBeamView),
   retain("inspect_devicetree", projectDevicetreeView),
   retain("inspect_esp_nvs", projectEspNvsView),
+  retain("inspect_firmware_vector_table", projectFirmwareVectorTableView),
+  retain("inspect_labview_artifact", projectLabviewArtifactView),
   retain("inspect_uefi_firmware", projectUefiFirmwareView),
   retain("extract_uefi_firmware", projectUefiExtractionView),
   retain("inspect_native_exports", projectNativeExportsView),

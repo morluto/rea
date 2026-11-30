@@ -72,6 +72,16 @@ import {
   espNvsViewRequestSchema,
 } from "./espNvsView.js";
 import {
+  firmwareVectorTableSummarySchema,
+  firmwareVectorTableViewItemsSchema,
+  firmwareVectorTableViewRequestSchema,
+} from "./firmwareVectorTableView.js";
+import {
+  labviewArtifactPageContextSchema,
+  labviewArtifactViewItemsSchema,
+  labviewArtifactViewRequestSchema,
+} from "./labviewArtifactView.js";
+import {
   elfDependenciesSummarySchema,
   elfDependenciesViewItemsSchema,
   elfDependenciesViewRequestSchema,
@@ -228,7 +238,10 @@ import {
 import { dartAotSummaryViewResultSchema } from "./summarySchemas/dartAotSummarySchema.js";
 import { desktopApplicationSummaryViewResultSchema } from "./summarySchemas/desktopApplicationSummarySchema.js";
 import { devicetreeSummaryViewResultSchema } from "./summarySchemas/devicetreeSummarySchema.js";
+import { evtxArchiveSummaryViewResultSchema } from "./summarySchemas/evtxArchiveSummarySchema.js";
 import { espNvsSummaryViewResultSchema } from "./summarySchemas/espNvsSummarySchema.js";
+import { firmwareVectorTableSummaryViewResultSchema } from "./summarySchemas/firmwareVectorTableSummarySchema.js";
+import { labviewArtifactSummaryViewResultSchema } from "./summarySchemas/labviewArtifactSummarySchema.js";
 import {
   uefiExtractionPageViewResultSchema,
   uefiExtractionSummaryViewResultSchema,
@@ -358,12 +371,15 @@ export {
   desktopApplicationSummaryViewResultSchema,
   devicetreeSummaryViewResultSchema,
   espNvsSummaryViewResultSchema,
+  firmwareVectorTableSummaryViewResultSchema,
+  labviewArtifactSummaryViewResultSchema,
   elfDependenciesSummaryViewResultSchema,
   endpointComparisonPageViewResultSchema,
   endpointComparisonSummaryViewResultSchema,
   erlangBeamSummaryViewResultSchema,
   erlangBeamTableViewResultSchema,
   evmInterfaceSummaryViewResultSchema,
+  evtxArchiveSummaryViewResultSchema,
   featureTraceSummaryViewResultSchema,
   featureTraceViewResultSchema,
   fridaSessionStatusSummaryViewResultSchema,
@@ -437,6 +453,8 @@ const viewResultBase = {
     "inspect_erlang_beam",
     "inspect_devicetree",
     "inspect_esp_nvs",
+    "inspect_firmware_vector_table",
+    "inspect_labview_artifact",
     "inspect_byte_entropy",
     "inspect_native_exports",
     "inspect_elf_dependencies",
@@ -473,6 +491,7 @@ const viewResultBase = {
     "trace_native_values",
     "match_native_functions",
     "procedure_references",
+    "inspect_evtx_archive",
   ]),
 } as const;
 
@@ -798,7 +817,10 @@ export const analysisViewResultSchema = z.discriminatedUnion("kind", [
     nativeValueTraceSummaryViewResultSchema,
     erlangBeamSummaryViewResultSchema,
     devicetreeSummaryViewResultSchema,
+    evtxArchiveSummaryViewResultSchema,
     espNvsSummaryViewResultSchema,
+    firmwareVectorTableSummaryViewResultSchema,
+    labviewArtifactSummaryViewResultSchema,
     uefiFirmwareSummaryViewResultSchema,
     uefiExtractionSummaryViewResultSchema,
     pythonPycSummaryViewResultSchema,
@@ -870,6 +892,22 @@ export const analysisViewResultSchema = z.discriminatedUnion("kind", [
     view: espNvsViewRequestSchema,
     nvs: espNvsPageContextSchema,
     items: espNvsViewItemsSchema,
+  }),
+  z.strictObject({
+    ...viewResultBase,
+    kind: z.literal("firmware-vector-table"),
+    parent_operation: z.literal("inspect_firmware_vector_table"),
+    view: firmwareVectorTableViewRequestSchema,
+    vector_table: firmwareVectorTableSummarySchema,
+    items: firmwareVectorTableViewItemsSchema,
+  }),
+  z.strictObject({
+    ...viewResultBase,
+    kind: z.literal("labview-artifact"),
+    parent_operation: z.literal("inspect_labview_artifact"),
+    view: labviewArtifactViewRequestSchema,
+    labview: labviewArtifactPageContextSchema,
+    items: labviewArtifactViewItemsSchema,
   }),
   uefiFirmwarePageViewResultSchema,
   uefiExtractionPageViewResultSchema,

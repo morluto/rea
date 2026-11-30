@@ -214,6 +214,11 @@ export const documentationSections = [
         route: "/rust-binaries",
       },
       {
+        text: "LabVIEW RSRC containers",
+        source: "guides/native/labview-analysis.md",
+        route: "/labview-analysis",
+      },
+      {
         text: "Static CUDA and HIP code objects",
         source: "gpu-code-objects.md",
         route: "/gpu-code-objects",
@@ -434,6 +439,11 @@ export const documentationSections = [
         route: "/firmware-analysis",
       },
       {
+        text: "Firmware interrupt and trap vector tables",
+        source: "guides/firmware/firmware-vector-tables.md",
+        route: "/firmware-vector-tables",
+      },
+      {
         text: "Android OTA update payloads",
         source: "guides/firmware/android-ota-payload.md",
         route: "/android-ota-payload",
@@ -484,6 +494,11 @@ export const documentationSections = [
         route: "/qualcomm-mbn-images",
       },
       {
+        text: "Image4 containers",
+        source: "guides/apple/image4-containers.md",
+        route: "/image4-containers",
+      },
+      {
         text: "Intel HEX and S-record images",
         source: "hex-records.md",
         route: "/hex-records",
@@ -512,6 +527,16 @@ export const documentationSections = [
         text: "OCI image layouts",
         source: "guides/artifacts/oci-image-layout.md",
         route: "/oci-image-layout",
+      },
+    ],
+  },
+  {
+    text: "Audit logs",
+    items: [
+      {
+        text: "Kubernetes audit logs",
+        source: "guides/artifacts/kubernetes-audit-logs.md",
+        route: "/kubernetes-audit-logs",
       },
     ],
   },
@@ -594,9 +619,19 @@ export const documentationSections = [
         route: "/nds-roms",
       },
       {
+        text: "Sega Mega Drive ROMs",
+        source: "guides/firmware/mega-drive-roms.md",
+        route: "/mega-drive-roms",
+      },
+      {
         text: "Nintendo 64 ROMs",
         source: "guides/firmware/n64-roms.md",
         route: "/n64-roms",
+      },
+      {
+        text: "Unix ar archives",
+        source: "guides/artifacts/ar-archives.md",
+        route: "/ar-archives",
       },
       {
         text: "WeChat mini-program wxapkg archives",
@@ -672,6 +707,11 @@ export const documentationSections = [
         text: "Packet capture summaries",
         source: "guides/data/pcap-analysis.md",
         route: "/pcap-analysis",
+      },
+      {
+        text: "Offline Windows event logs",
+        source: "guides/data/evtx-archives.md",
+        route: "/evtx-archives",
       },
     ],
   },
