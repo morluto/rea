@@ -438,19 +438,25 @@ it("pages a retained localization inventory with thousands of tables through std
     items: [{ path: "fr.lproj/" + tableName(count - 1), status: "limit" }],
     coverage: { total: count, next_offset: null },
   });
-  expect(await page("bundles")).toMatchObject({
-    items: [{ path: ".", localization_count: 1 }],
+  const bundles = await page("bundles");
+  expect(bundles).toMatchObject({
+    coverage: { total: 1, next_offset: null },
   });
-  expect(await page("localizations")).toMatchObject({
-    items: [
-      {
-        bundle_path: ".",
-        directory: "fr.lproj",
-        localization: "fr",
-        file_count: count,
-      },
-    ],
-  });
+  expect(bundles).toHaveProperty("items", [
+    {
+      path: ".",
+      info_plist: { path: null, status: "absent" },
+      localization_count: 1,
+    },
+  ]);
+  expect(await page("localizations")).toHaveProperty("items", [
+    {
+      bundle_path: ".",
+      directory: "fr.lproj",
+      localization: "fr",
+      file_count: count,
+    },
+  ]);
   expect(await page("entries")).toMatchObject({
     items: [{ key: "name", value: "Bonjour" }],
   });

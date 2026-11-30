@@ -3,6 +3,10 @@ import { dirname, join } from "node:path";
 import { build, buildBinary } from "plist";
 import { expect, it, vi } from "vitest";
 
+import {
+  binaryPlistAscii,
+  binaryPlistFromObjects,
+} from "../../../tests/fixtures/binaryPlistObjectTable.js";
 import { createTestTempDirectory } from "../../../tests/fixtures/temporaryDirectory.js";
 import {
   appleLocalizationInputSchema,
@@ -258,36 +262,67 @@ it.skipIf(process.platform === "win32")(
   },
 );
 
-it("keeps exact Info.plist integers and reports ambiguous source numbers", async () => {
-  const root = await createTestTempDirectory("rea-localization-plist-numbers-");
-  await file(
-    root,
-    "Info.plist",
-    `<plist version="1.0"><dict>
-    <key>Exact</key><array><integer>9007199254740993</integer></array>
-    <key>Ambiguous</key><integer>18014398509481985</integer>
-    <key>Collision</key><real>18014398509481984</real>
-    </dict></plist>`,
-  );
-  await file(
-    root,
-    "fr.lproj/InfoPlist.strings",
-    '"Exact" = "Exact"; "Ambiguous" = "Ambigu";',
-  );
-  const report = await inspect(root);
-  expect(report.entries).toMatchObject([
-    {
-      key: "Exact",
-      base_info_plist_value: [
-        { $plist_type: "integer", decimal: "9007199254740993" },
-      ],
-    },
-    { key: "Ambiguous", base_info_plist_value: 18014398509481984 },
+const binaryPlistNumberFixture = () => {
+  const exact = Buffer.alloc(9);
+  exact[0] = 0x13;
+  exact.writeBigInt64BE(9007199254740993n, 1);
+  const ambiguous = Buffer.alloc(9);
+  ambiguous[0] = 0x13;
+  ambiguous.writeBigInt64BE(18014398509481985n, 1);
+  const collision = Buffer.alloc(9);
+  collision[0] = 0x23;
+  collision.writeDoubleBE(18014398509481984, 1);
+  return binaryPlistFromObjects([
+    Buffer.from([0xd3, 1, 2, 3, 4, 6, 7]),
+    binaryPlistAscii("Exact"),
+    binaryPlistAscii("Ambiguous"),
+    binaryPlistAscii("Collision"),
+    Buffer.from([0xa1, 5]),
+    exact,
+    ambiguous,
+    collision,
   ]);
-  expect(report.limitations).toContainEqual(
-    expect.stringMatching(/^Info\.plist:.*cannot be associated unambiguously/u),
-  );
-});
+};
+
+it.each([
+  {
+    format: "XML",
+    plist: `<plist version="1.0"><dict>
+      <key>Exact</key><array><integer>9007199254740993</integer></array>
+      <key>Ambiguous</key><integer>18014398509481985</integer>
+      <key>Collision</key><real>18014398509481984</real>
+      </dict></plist>`,
+  },
+  { format: "binary", plist: binaryPlistNumberFixture() },
+])(
+  "keeps exact $format Info.plist integers and reports ambiguous source numbers",
+  async ({ plist }) => {
+    const root = await createTestTempDirectory(
+      "rea-localization-plist-numbers-",
+    );
+    await file(root, "Info.plist", plist);
+    await file(
+      root,
+      "fr.lproj/InfoPlist.strings",
+      '"Exact" = "Exact"; "Ambiguous" = "Ambigu";',
+    );
+    const report = await inspect(root);
+    expect(report.entries).toMatchObject([
+      {
+        key: "Exact",
+        base_info_plist_value: [
+          { $plist_type: "integer", decimal: "9007199254740993" },
+        ],
+      },
+      { key: "Ambiguous", base_info_plist_value: 18014398509481984 },
+    ]);
+    expect(report.limitations).toContainEqual(
+      expect.stringMatching(
+        /^Info\.plist:.*cannot be associated unambiguously/u,
+      ),
+    );
+  },
+);
 
 it("fails closed on duplicates, malformed input, and conflicts while listing unsupported files", async () => {
   const root = await createTestTempDirectory("rea-localization-errors-");
