@@ -1,6 +1,4 @@
 {
-  "src/android/AndroidMappingFile.ts": 2,
-  "src/android/JadxAnalysis.ts": 1,
   "src/application/decompileDirectory/exportTree.ts": 1,
   "src/application/environment/environmentExport.ts": 1,
   "src/application/environment/environmentState.ts": 1,
