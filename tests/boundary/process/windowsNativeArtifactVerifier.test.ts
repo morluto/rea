@@ -148,11 +148,11 @@ for (const mode of ["preinstall source", "packed source-free"]) {
         delaySlots,
       } = delayImportFixture();
       const manifestPath = join(artifactRoot, "manifest.json");
-      const writeArtifact = async () => {
+      const writeArtifact = async (artifact = bytes) => {
         manifest.artifactSha256 = createHash("sha256")
-          .update(bytes)
+          .update(artifact)
           .digest("hex");
-        await writeFile(join(artifactRoot, manifest.artifact), bytes);
+        await writeFile(join(artifactRoot, manifest.artifact), artifact);
         await writeFile(manifestPath, JSON.stringify(manifest));
       };
       await writeArtifact();
@@ -203,13 +203,30 @@ for (const mode of ["preinstall source", "packed source-free"]) {
       bytes.writeUInt32LE(0, descriptors + 32);
       bytes.writeUInt32LE(64, directory + 4);
 
-      // Import names may be read-only while the dedicated IAT stays writable.
+      // A writable IAT cannot rescue a read-only module-handle slot.
       bytes.writeUInt32LE(0x4000_0040, section + 36);
       await writeArtifact();
       expect((await run()).stderr).toContain(
         "module handle outside writable PE data",
       );
       bytes.writeUInt32LE(0xc000_0040, section + 36);
+
+      // Read-only names are valid when both loader write locations stay writable.
+      const readOnlyNames = Buffer.alloc(bytes.length + 8);
+      bytes.copy(readOnlyNames);
+      readOnlyNames.writeUInt16LE(3, 70);
+      readOnlyNames.writeUInt32LE(0x4000_0040, section + 36);
+      const handleSection = section + 80;
+      readOnlyNames.write(".data", handleSection, "ascii");
+      readOnlyNames.writeUInt32LE(8, handleSection + 8);
+      readOnlyNames.writeUInt32LE(0x3000, handleSection + 12);
+      readOnlyNames.writeUInt32LE(8, handleSection + 16);
+      readOnlyNames.writeUInt32LE(bytes.length, handleSection + 20);
+      readOnlyNames.writeUInt32LE(0xc000_0040, handleSection + 36);
+      readOnlyNames.writeUInt32LE(0x3000, descriptors + 8);
+      await writeArtifact(readOnlyNames);
+      const validReadOnlyNames = await run();
+      expect(validReadOnlyNames.exitCode, validReadOnlyNames.stderr).toBe(0);
 
       bytes.writeUInt32LE(40, delaySection + 8);
       await writeArtifact();
