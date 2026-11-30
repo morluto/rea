@@ -949,7 +949,12 @@ export function* collectSemanticMemberMutationsSteps(
   ): void => {
     // This query owns its alias traversal; run it once per source rather than
     // repeating the same walk for every intermediate binding below.
-    for (const source of semanticAcquiredModuleSources(node, state, originAt)) {
+    for (const source of semanticAcquiredModuleSources(
+      node,
+      state,
+      originAt,
+      () => work.charge(),
+    )) {
       const shared = semanticMutableBuiltinOrigin(
         {
           specifier: source.specifier,

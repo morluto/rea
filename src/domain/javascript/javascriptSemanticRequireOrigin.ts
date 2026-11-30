@@ -1363,12 +1363,14 @@ const walkModuleSources = (
     path: SemanticAliasSelectionPath,
     awaited: boolean,
   ) => boolean,
+  onSchedule?: () => void,
 ): ModuleSourceMatch => {
   let incomplete = false;
   type Work = ModuleObjectSource & {
     /** Await occurs after this many requested outer property selections. */
     readonly awaitDepths: readonly number[];
   };
+  onSchedule?.();
   const pending: Work[] = [{ node, path: [], readAt, awaitDepths: [] }];
   // Keep depths separate and join finite key alternatives at each source read.
   const selections = new SemanticAliasSelections(() => {
@@ -1449,20 +1451,18 @@ const walkModuleSources = (
       depths: readonly number[],
       ...sources: ModuleObjectSource[]
     ) => {
-      pending.push(
-        ...inheritLoaderSourceContext(next, sources)
-          // These leaves cannot contribute a module source and the walker
-          // would discard them without expanding their selected paths.
-          .filter((source) => {
-            const value = unwrapJavaScriptExpression(source.node).node;
-            return (
-              !t.isNumericLiteral(value) &&
-              !t.isBooleanLiteral(value) &&
-              !t.isNullLiteral(value)
-            );
-          })
-          .map((source) => ({ ...source, awaitDepths: depths })),
-      );
+      for (const source of inheritLoaderSourceContext(next, sources)) {
+        // These leaves cannot contribute a module source.
+        const value = unwrapJavaScriptExpression(source.node).node;
+        if (
+          t.isNumericLiteral(value) ||
+          t.isBooleanLiteral(value) ||
+          t.isNullLiteral(value)
+        )
+          continue;
+        onSchedule?.();
+        pending.push({ ...source, awaitDepths: depths });
+      }
     };
     const enqueue = (...sources: ModuleObjectSource[]) => {
       enqueueAt(awaitDepths, ...sources);
@@ -1740,6 +1740,7 @@ export const semanticAcquiredModuleSources = (
   node: t.Node,
   state: JavaScriptSemanticAnalysisState,
   readAt?: t.Node,
+  onSchedule?: () => void,
 ): readonly SemanticAcquiredModuleSource[] => {
   if (!hasModuleAcquisitionSyntax(state)) return [];
   const sources = new Map<string, SemanticAcquiredModuleSource>();
@@ -1800,6 +1801,7 @@ export const semanticAcquiredModuleSources = (
       }
       return true;
     },
+    onSchedule,
   );
   return [...sources.values()];
 };
