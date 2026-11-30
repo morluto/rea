@@ -29,6 +29,7 @@ export const CLI_COMMAND_REGISTRATIONS = {
         context.logger,
         context.analysis.runDirectAnalysis,
         context.environment,
+        context.javascriptAnalysis,
       ),
   ),
   reverseEngineering: cliRegistrarWithEnvironment(
@@ -217,9 +218,15 @@ export const CLI_COMMAND_REGISTRATIONS = {
     () => import("./browserScenarioCommands.js"),
     "registerBrowserScenarioCommands",
   ),
-  electron: cliRegistrarWithEnvironment(
+  electron: plain(
     () => import("./electronCommands.js"),
-    "registerElectronCommands",
+    (module, context) =>
+      module.registerElectronCommands(
+        context.cli,
+        context.logger,
+        context.environment,
+        { javascriptAnalysis: context.javascriptAnalysis },
+      ),
   ),
   javaScriptRuntimeObservation: cliRegistrarWithEnvironment(
     () => import("./javascriptRuntimeCommands.js"),

@@ -4,11 +4,18 @@ import {
   DEFAULT_JAVASCRIPT_MEMBER_MUTATION_ALIAS_STATES,
   MAXIMUM_JAVASCRIPT_MEMBER_MUTATION_ALIAS_STATES,
 } from "../analysisResourceLimits.js";
-import { analyzeJavaScriptSemantics } from "./javascriptSemanticAnalysis.js";
+import {
+  analyzeJavaScriptSemantics,
+  indexJavaScriptBindingsWithReceiversSteps,
+} from "./javascriptSemanticAnalysis.js";
+import { semanticAcquiredModuleSources } from "./javascriptSemanticRequireOrigin.js";
+import { completeSemanticSteps } from "./javascriptSemanticTraversal.js";
+import { parseJavaScriptSource } from "./javascriptSourceParser.js";
 import {
   DEFAULT_JAVASCRIPT_MEMBER_MUTATION_ALLOWANCE,
   JAVASCRIPT_MEMBER_MUTATION_WORK_LIMIT,
   javaScriptMemberMutationRefusal,
+  JavaScriptSemanticWorkMeter,
 } from "./javascriptSemanticWorkAllowance.js";
 
 /**
@@ -36,6 +43,59 @@ const refusalOf = (run: () => unknown): AnalysisResourceConstraintError => {
   }
   throw new Error("Expected a work allowance refusal");
 };
+
+it("charges module-acquisition aliases to the selected phase allowance", () => {
+  const file = parseJavaScriptSource(
+    `
+    const pending = import("node:events");
+    const ns = await pending;
+    ns.EventEmitter;
+  `,
+    "fixture.mjs",
+  );
+  if (file === null) throw new Error("Module fixture did not parse");
+  const selected = file.program.body.at(-1);
+  if (selected?.type !== "ExpressionStatement")
+    throw new Error("Missing module selection");
+  const { bindings } = completeSemanticSteps(
+    indexJavaScriptBindingsWithReceiversSteps(file.program),
+  );
+  const small = new JavaScriptSemanticWorkMeter({
+    aliasStates: 1,
+    source: "runtime",
+  });
+  const refusal = refusalOf(() =>
+    semanticAcquiredModuleSources(
+      selected.expression,
+      bindings,
+      undefined,
+      () => small.charge(),
+    ),
+  );
+  expect(refusal.limit).toMatchObject({
+    setting: "javascript.member_mutation_alias_states",
+    effective_value: 1,
+    source: "runtime",
+  });
+  const raised = new JavaScriptSemanticWorkMeter({
+    aliasStates: 50,
+    source: "runtime",
+  });
+  expect(
+    semanticAcquiredModuleSources(
+      selected.expression,
+      bindings,
+      undefined,
+      () => raised.charge(),
+    ),
+  ).toEqual([
+    {
+      specifier: "node:events",
+      path: ["EventEmitter"],
+      resolutionMode: "import",
+    },
+  ]);
+});
 
 it.each([8, 32])(
   "answers %i self-selections conservatively instead of refusing the source",

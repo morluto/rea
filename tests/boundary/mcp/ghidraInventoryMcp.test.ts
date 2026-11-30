@@ -12,7 +12,7 @@ import {
   ghidraInstallationHost,
   sessionEvidence,
 } from "./ghidraMcpHarness.js";
-import { spawn } from "node:child_process";
+import { spawnOwnedProviderProcess } from "../../../src/process/ProviderProcess.js";
 import { fileURLToPath } from "node:url";
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { GhidraClient } from "../../../src/ghidra/GhidraClient.js";
@@ -24,7 +24,6 @@ import { silentLogger } from "../../../src/logger.js";
 import { composeBinarySession } from "../../../src/application/binary/BinarySessionComposition.js";
 import { AnalysisProviderRegistry } from "../../../src/application/binary/AnalysisProviderRegistry.js";
 import { createServer } from "../../../src/server/createServer.js";
-import { waitForExit } from "../../support/process/processFixture.js";
 import { GhidraSessionError } from "../../../src/ghidra/GhidraSessionError.js";
 import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
 
@@ -230,13 +229,16 @@ it("projects cancelled byte searches as typed failures without successful partia
 });
 
 it("searches bytes through MCP and the socket bridge with pagination and skipped coverage", async () => {
-  const config = parseConfig({ GHIDRA_INSTALL_DIR: "/fixture/ghidra" });
+  const config = parseConfig({
+    GHIDRA_INSTALL_DIR:
+      process.platform === "win32" ? "C:\\fixture\\ghidra" : "/fixture/ghidra",
+  });
   if (!config.ok) throw config.error;
   const provider = new GhidraProvider(
     config.value,
     silentLogger,
     {},
-    ghidraInstallationHost(),
+    ghidraInstallationHost(process.platform),
     (options) =>
       new GhidraClient({
         ...options,
@@ -246,43 +248,32 @@ it("searches bytes through MCP and the socket bridge with pagination and skipped
           launch: async (launch) => {
             const projectRoot = join(launch.runtimeRoot, "project");
             await mkdir(projectRoot);
-            const child = spawn(
-              process.execPath,
-              [
+            const child = await spawnOwnedProviderProcess({
+              command: process.execPath,
+              arguments: [
                 fileURLToPath(
                   new URL("../../fixtures/fakeGhidra.mjs", import.meta.url),
                 ),
               ],
-              {
-                stdio: ["ignore", "pipe", "pipe"],
-                env: {
-                  ...process.env,
-                  REA_GHIDRA_FIXTURE_CONFIG: JSON.stringify({
-                    endpointPath: launch.endpointPath,
-                    token: launch.token,
-                    runId: launch.runId,
-                    providerVersion: launch.providerVersion,
-                    profileDigest: launch.profileDigest,
-                    targetSha256: launch.targetSha256,
-                    transport: launch.transport,
-                  }),
-                },
+              runId: launch.runId,
+              env: {
+                REA_GHIDRA_FIXTURE_CONFIG: JSON.stringify({
+                  endpointPath: launch.endpointPath,
+                  token: launch.token,
+                  runId: launch.runId,
+                  providerVersion: launch.providerVersion,
+                  profileDigest: launch.profileDigest,
+                  targetSha256: launch.targetSha256,
+                  transport: launch.transport,
+                }),
               },
-            );
+            });
             return ok({
-              process: child,
+              ...child,
               ownsProcessLifetime: true as const,
               projectRoot,
               ghidraLogPath: join(launch.runtimeRoot, "ghidra.log"),
               scriptLogPath: join(launch.runtimeRoot, "script.log"),
-              cleanup: async () => {
-                const signaled =
-                  child.exitCode === null && child.signalCode === null;
-                if (signaled) child.kill("SIGTERM");
-                return (await waitForExit(child, 2000))
-                  ? { cleaned: true as const, signaled }
-                  : { cleaned: false as const, reason: "Fixture did not exit" };
-              },
             });
           },
         },

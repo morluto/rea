@@ -531,6 +531,16 @@ export const documentationSections = [
     ],
   },
   {
+    text: "Audit logs",
+    items: [
+      {
+        text: "Kubernetes audit logs",
+        source: "guides/artifacts/kubernetes-audit-logs.md",
+        route: "/kubernetes-audit-logs",
+      },
+    ],
+  },
+  {
     text: "HarmonyOS packages",
     items: [
       {
@@ -619,6 +629,16 @@ export const documentationSections = [
         route: "/n64-roms",
       },
       {
+        text: "Flash SWF files",
+        source: "guides/artifacts/swf-artifacts.md",
+        route: "/swf-artifacts",
+      },
+      {
+        text: "Unix ar archives",
+        source: "guides/artifacts/ar-archives.md",
+        route: "/ar-archives",
+      },
+      {
         text: "WeChat mini-program wxapkg archives",
         source: "wxapkg.md",
         route: "/wxapkg",
@@ -692,6 +712,11 @@ export const documentationSections = [
         text: "Packet capture summaries",
         source: "guides/data/pcap-analysis.md",
         route: "/pcap-analysis",
+      },
+      {
+        text: "Offline Windows event logs",
+        source: "guides/data/evtx-archives.md",
+        route: "/evtx-archives",
       },
     ],
   },

@@ -1,3 +1,4 @@
+import { contractFactAllowance } from "./contractFactAllowance.js";
 import { Budget } from "../budget.js";
 import { escapeJsonPointerToken } from "../jsonPointer.js";
 import {
@@ -74,11 +75,7 @@ class ContractInventory {
             "memory",
             "API contract declarations exceed the retained-facts representation allowance.",
             { representation_bytes: API_CONTRACT_FACT_BYTES },
-            {
-              retryable: false,
-              remediationAction:
-                "Select a smaller complete API document; paging the reply does not increase the parser's retained-facts allowance.",
-            },
+            contractFactAllowance,
           ),
         );
   }

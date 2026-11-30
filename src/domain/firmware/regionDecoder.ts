@@ -1,4 +1,6 @@
-import type { Result } from "../result.js";
+import type { ArtifactReaderLimitParameter } from "../artifactReaderLimits.js";
+import type { ArtifactLimitBoundary } from "../artifactOperationError.js";
+import { err, ok, type Result } from "../result.js";
 
 /** A whole-file refusal from a firmware decoder; no partial regions accompany it. */
 export interface RegionDecodeFailure {
@@ -13,7 +15,14 @@ export interface RegionDecodeFailure {
     readonly availableBytes: number;
     readonly requiredBytes: number;
   };
-  readonly boundary?: "file-size" | "capacity";
+  readonly boundary?: ArtifactLimitBoundary;
+  /** Exact per-call admission and measured requirement at the decoder boundary. */
+  readonly readerLimit?: {
+    readonly parameter: ArtifactReaderLimitParameter;
+    readonly effective: number;
+    readonly required: number;
+    readonly unit: "bytes" | "count";
+  };
   /**
    * Format-specific ceiling id. The owning reader maps it to a registered
    * fixed allowance. Absent, a limit refusal stays a generic fixed-limit failure.
@@ -26,3 +35,26 @@ export interface RegionDecoder<Image> {
   write(chunk: Uint8Array): Result<void, RegionDecodeFailure>;
   finish(): Result<Image, RegionDecodeFailure>;
 }
+
+/** Retain up to the admitted file size and decode the bytes received so far. */
+export const createBufferedRegionDecoder = <Image>(
+  fileBytes: number,
+  decode: (bytes: Uint8Array) => Result<Image, RegionDecodeFailure>,
+): RegionDecoder<Image> => {
+  const bytes = new Uint8Array(fileBytes);
+  let length = 0;
+  return {
+    write(chunk) {
+      if (length + chunk.length > bytes.length)
+        return err({
+          kind: "limit",
+          boundary: "file-size",
+          message: "file grew beyond its admitted size while being read",
+        });
+      bytes.set(chunk, length);
+      length += chunk.length;
+      return ok(undefined);
+    },
+    finish: () => decode(bytes.subarray(0, length)),
+  };
+};

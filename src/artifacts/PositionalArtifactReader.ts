@@ -1,3 +1,4 @@
+import { ArtifactTraversalLimitFailure } from "./ArtifactTraversalObservation.js";
 import { ArtifactPreparation } from "./ArtifactPreparation.js";
 import { Readable, Transform } from "node:stream";
 import { setImmediate } from "node:timers/promises";
@@ -68,6 +69,8 @@ export interface PositionalArtifactEntries<
   readonly omissions?: readonly ArtifactTraversalOmission[];
   readonly formatMetadata?: Metadata;
   readonly containerIntegrity?: ArtifactContainerIntegrityPair;
+  /** Report a stopped traversal after publishing its established prefix. */
+  readonly terminalFailure?: ArtifactReaderFailure;
 }
 
 /**
@@ -92,6 +95,7 @@ export abstract class PositionalArtifactReader<
         readonly entries: ReadonlyMap<string, Entry>;
         readonly coverage: ArtifactReaderTraversal;
         readonly omissions: readonly ArtifactTraversalOmission[];
+        readonly terminalFailure: ArtifactReaderFailure | undefined;
         readonly formatMetadata: Metadata | undefined;
         readonly containerIntegrity: ArtifactContainerIntegrityPair | undefined;
       }
@@ -183,6 +187,8 @@ export abstract class PositionalArtifactReader<
       yield copyArtifactEntry(entry);
     }
     this.assertOpen(signal);
+    if (prepared.terminalFailure !== undefined)
+      throw new ArtifactTraversalLimitFailure(prepared.terminalFailure);
   }
 
   async open(entry: ArtifactEntry, signal?: AbortSignal): Promise<Readable> {
@@ -296,6 +302,7 @@ export abstract class PositionalArtifactReader<
       entries,
       coverage: prepared.coverage,
       omissions: prepared.omissions ?? [],
+      terminalFailure: prepared.terminalFailure,
       formatMetadata: prepared.formatMetadata,
       containerIntegrity: prepared.containerIntegrity,
     };

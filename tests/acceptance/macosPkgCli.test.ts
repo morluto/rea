@@ -14,6 +14,8 @@ import {
 } from "../../src/domain/artifactGraph.js";
 import {
   buildProductArchive,
+  buildXar,
+  gzipCpio,
   truncatedPkgHeader,
 } from "../../src/artifacts/macosPkg/MacosPkg.fixture.js";
 
@@ -94,5 +96,58 @@ cliTest(
       kind: "macos-pkg",
       refusals: [expect.objectContaining({ code: "truncated-header" })],
     });
+  },
+);
+
+cliTest(
+  "extracts macOS package hard-link aliases without AppleDouble mix-ups",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-macos-pkg-hardlinks-");
+    const source = join(root, "hardlinks.pkg");
+    const linked = { mode: 0o100644, device: 7, inode: 12, links: 2 };
+    // AppleDouble v2, one resource-fork descriptor and one byte of metadata.
+    const metadata = Buffer.from(
+      "0005160700020000" + "00".repeat(16) + "00010000000200000026000000017a",
+      "hex",
+    );
+    await writeFile(
+      source,
+      buildXar({
+        files: [
+          {
+            path: "Payload",
+            bytes: gzipCpio([
+              { ...linked, uid: 1, name: "ordinary", data: Buffer.from("A") },
+              { ...linked, uid: 1, name: "._ordinary" },
+              { ...linked, name: "._base", data: metadata },
+              { ...linked, name: "./base" },
+              { ...linked, name: "alias", data: Buffer.from("C") },
+              { ...linked, name: "._alias" },
+            ]),
+          },
+        ],
+      }),
+    );
+    const extracted = await cli.run({
+      arguments: ["extract-artifact", source, "--json"],
+      environment: { TMPDIR: root, TMP: root, TEMP: root },
+    });
+    expect(extracted.exitCode, extracted.stdout + extracted.stderr).toBe(0);
+    const result = artifactExtractionResultSchema.parse(
+      parseEvidence(extracted.json).normalized_result,
+    );
+    for (const [path, expected] of Object.entries({
+      ordinary: Buffer.from("A"),
+      "._ordinary": Buffer.from("A"),
+      "._base": metadata,
+      base: Buffer.from("C"),
+      alias: Buffer.from("C"),
+      "._alias": Buffer.alloc(0),
+    })) {
+      const contents = await readFile(
+        join(result.output_root, "Payload", path),
+      );
+      expect(contents.equals(expected), path).toBe(true);
+    }
   },
 );
