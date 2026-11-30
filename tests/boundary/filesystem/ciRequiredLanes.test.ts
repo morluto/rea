@@ -653,8 +653,19 @@ it("binds provider build reuse to the current run while keeping standalone dispa
   expect(buildSteps[stage]?.run).toContain(
     "node scripts/ci/portable-build-cache.mjs snapshot .cache/ci-build-plan.json",
   );
+  const appleCondition = z.string().parse(jobs["apple-artifacts"]?.if);
+  expect(appleCondition).toBe(
+    "needs.changes.outputs.apple == 'true' && needs.build.outputs.apple_test_gate != 'false'",
+  );
+  expect(jobs.build?.outputs).toMatchObject({
+    apple_test_gate: "${{ steps.apple-tests.outputs.apple }}",
+  });
+  const appleCacheCondition = appleCondition.replace(
+    "needs.build.outputs.apple_test_gate",
+    "steps.apple-tests.outputs.apple",
+  );
   expect(buildSteps[stage]?.if).toBe(
-    "needs.changes.outputs.build_cache == 'true'",
+    `needs.changes.outputs.build_cache == 'true' || (${appleCacheCondition})`,
   );
   expect(buildSteps[stage]?.shell).toBe("bash");
   expect(buildSteps[stage]?.["continue-on-error"]).not.toBe(true);
@@ -706,17 +717,19 @@ it("binds provider build reuse to the current run while keeping standalone dispa
             step.with?.name === "rea-build-cache",
         ),
     );
-  const cacheConditions = cacheConsumers.map((job) =>
-    z.string().parse(job.if).replace("needs.changes.", "steps.plan."),
-  );
+  const cacheConditions = cacheConsumers.map((job) => z.string().parse(job.if));
+  expect(cacheConditions).toContain(appleCondition);
+  const earlyCacheConditions = cacheConditions
+    .filter((condition) => condition !== appleCondition)
+    .map((condition) => condition.replace("needs.changes.", "steps.plan."));
   expect(cacheOutput.startsWith("${{ ") && cacheOutput.endsWith(" }}")).toBe(
     true,
   );
   expect(new Set(cacheOutput.slice(4, -3).split(/\s*\|\|\s*/u))).toEqual(
-    new Set(cacheConditions),
+    new Set(earlyCacheConditions),
   );
   expect(jobs.build?.if).toBe(
-    "needs.changes.outputs.code == 'true' || needs.changes.outputs.build_cache == 'true'",
+    "needs.changes.outputs.code == 'true' || needs.changes.outputs.build_cache == 'true' || needs.changes.outputs.apple == 'true'",
   );
   for (const name of ["test-shard", "test-shard-broad"])
     expect(jobs[name]?.if).toBe(
@@ -1095,7 +1108,10 @@ it("runs a selected PR subset in planner-owned groups and still gates it", async
   const flags = await scopeFlags();
   const gate = (
     outputs: Record<string, unknown>,
-    results: Record<string, string>,
+    results: Record<
+      string,
+      string | { result: string; outputs: Record<string, string> }
+    >,
     event = "pull_request",
   ) =>
     executeWorkflowFixture(
@@ -1126,7 +1142,7 @@ it("runs a selected PR subset in planner-owned groups and still gates it", async
             ...Object.fromEntries(
               Object.entries(results).map(([name, result]) => [
                 name,
-                { result },
+                typeof result === "string" ? { result } : result,
               ]),
             ),
           }),
@@ -1134,6 +1150,30 @@ it("runs a selected PR subset in planner-owned groups and still gates it", async
       },
     );
   const ran = { build: "success", "test-shard": "success" };
+  const applePlan = { apple: "true", confirm_apple_tests: "true" };
+  const portableBuild = {
+    result: "success",
+    outputs: { apple_test_gate: "false" },
+  };
+  const skippedApple = { ...ran, "apple-artifacts": "skipped" };
+  await expect(
+    gate(applePlan, { ...skippedApple, build: portableBuild }),
+  ).resolves.toMatchObject({ stderr: "" });
+  for (const build of [
+    "success",
+    { result: "success", outputs: { apple_test_gate: "true" } },
+    { result: "success", outputs: { apple_test_gate: "invalid" } },
+  ])
+    await expect(
+      gate(applePlan, { ...skippedApple, build }),
+    ).rejects.toMatchObject({
+      stderr: expect.stringContaining("apple-artifacts"),
+    });
+  await expect(
+    gate({ apple: "true" }, { ...skippedApple, build: portableBuild }),
+  ).rejects.toMatchObject({
+    stderr: expect.stringContaining("apple-artifacts"),
+  });
   // A selected subset skips the separate source job.
   await expect(gate({}, ran)).resolves.toMatchObject({ stderr: "" });
   for (const name of ["test-shard", "build", "test"])
