@@ -260,14 +260,27 @@ explicit path or endpoint and do not need it.
     containers into a separate file with an external codec, then inspect the
     result ([kernel modules](https://github.com/morluto/rea/blob/main/docs/kernel-modules.md),
     [kernel build config](https://github.com/morluto/rea/blob/main/docs/guides/native/kernel-build-config.md)).
+  - Debian `.deb`: `inspect_deb_package` for control metadata and archive
+    inventory. See [Debian packages](references/native-and-artifacts.md#debian-packages).
   - CPython `.pyc`: `inspect_python_pyc`; Erlang `.beam`:
-    `inspect_erlang_beam`; NuGet `.nupkg`: `inspect_nuget_nupkg`
+    `inspect_erlang_beam`; NuGet `.nupkg`: `inspect_nuget_nupkg`; VS Code
+    `.vsix`: `inspect_vsix_package`
     ([pyc](https://github.com/morluto/rea/blob/main/docs/python-pyc.md),
     [BEAM](https://github.com/morluto/rea/blob/main/docs/erlang-beam.md),
-    [NuGet](https://github.com/morluto/rea/blob/main/docs/guides/managed/nuget-nupkg.md)).
+    [NuGet](https://github.com/morluto/rea/blob/main/docs/guides/managed/nuget-nupkg.md),
+    [VSIX](https://github.com/morluto/rea/blob/main/docs/guides/managed/vsix-package.md)).
+  - YARA rules the caller supplies against one local file:
+    `inspect_yara_matches` with the file and `rule_paths`, run by the installed
+    `yara` command ([YARA guide](https://github.com/morluto/rea/blob/main/docs/guides/native/yara-matches.md)).
   - SQLite snapshot: `inspect_sqlite_database`; read the schema first and
     supply a quiescent snapshot rather than a live database/WAL pair
     ([SQLite guide](https://github.com/morluto/rea/blob/main/docs/guides/data/sqlite-databases.md)).
+  - OCI image-layout directory (`oci-layout`, `index.json`, `blobs/`):
+    `inspect_oci_image_layout` with the directory path. It does not unpack a
+    tar, decompress layers, execute the image or contact a registry; missing
+    blobs and digest mismatches are findings. Env values are kept unless
+    `include_env_values` is false
+    ([OCI image layouts guide](https://github.com/morluto/rea/blob/main/docs/guides/artifacts/oci-image-layout.md)).
   - Linux ELF layout, symbols, relocations or static mitigations:
     `inspect_binary_layout` with caller-supplied pwntools
     ([offline binary guide](https://github.com/morluto/rea/blob/main/docs/guides/native/binary-diagnostics.md)).
@@ -423,38 +436,23 @@ observed client-policy rejection.
 
 ## Plan broader investigations
 
-For requests that span multiple features or subsystems, use a staged workflow:
+For requests that span multiple features or subsystems, inspect the current REA
+session, artifact identity, saved analysis database, bookmarks, and prior
+Evidence. Reuse only state that matches the target artifact and the request's
+constraints; do not open duplicate sessions or repeat identical analysis. Inspect packaged resources and configuration alongside code
+when they affect the question, with format-aware inventory and parsers rather
+than inferences from filenames, strings, or layout alone. Corroborate each
+conclusion with the evidence type it requires: use runtime observation only
+when static evidence cannot answer the question and the required host runtime
+and OS access are available, and probe JavaScript behavior against the actual
+app through the browser, Electron, or process capture workflow.
 
-1. Turn the request into a checklist of questions and the evidence each answer
-   needs. Resolve target identity and constraints from the conversation and
-   workspace before asking for information again.
-2. Inspect the current REA session, artifact identity, saved analysis database,
-   bookmarks, and prior evidence. Reuse matching state; do not open duplicate
-   sessions or repeat identical analysis.
-3. Start with the smallest useful overview or inventory. Follow each question
-   from its entry point through relevant data and state changes to its result.
-   Batch related operations around a specific hypothesis, then expand only when
-   the returned evidence leaves a concrete gap.
-4. Inspect relevant packaged resources and configuration alongside code when
-   they affect the question. Use format-aware inventory and parsers; do not
-   infer behavior from filenames, strings, or layout alone.
-5. Corroborate a conclusion with the evidence type it requires. Use runtime
-   observation only when static evidence cannot answer the question and the
-   required host runtime and OS access are available. For JavaScript behavior,
-   run probes against the actual app through the available browser, Electron,
-   or process capture workflow.
-6. Decompose work into independent questions. When parallel workers are
-   available and the questions do not depend on one another, assign distinct
-   scopes, point workers to existing evidence, and ask them to return sources,
-   conclusions, and unresolved gaps. Otherwise, work sequentially.
-7. Keep a concise finding ledger linking each conclusion to Evidence IDs,
-   confidence/evidence type, search boundary, and remaining unknowns. Update
-   the shared index or investigation report so later passes can reuse results.
-
-Before finishing, revisit the original checklist. Mark each question as
-answered, partially answered, or unresolved based on its evidence; keep
-bounded negative searches bounded, and do not describe a broad investigation
-as complete while required questions remain open.
+Keep a concise finding ledger linking each conclusion to Evidence IDs, confidence,
+evidence type, search boundary, and remaining unknowns, so later passes and parallel
+workers can reuse it. Before finishing, mark each question of the request as
+answered, partially answered, or unresolved; keep bounded negative searches
+bounded, and do not describe a broad investigation as complete while required
+questions remain open.
 
 ## Read only the relevant guide
 

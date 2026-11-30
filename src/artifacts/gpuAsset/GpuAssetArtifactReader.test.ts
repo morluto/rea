@@ -80,6 +80,35 @@ describe("GPU asset recognition", () => {
 });
 
 describe("DDS headers", () => {
+  it.each([
+    ["BC4S", 8],
+    ["BC5S", 16],
+  ] as const)(
+    "checks the payload extent for legacy %s blocks",
+    async (fourCc, blockBytes) => {
+      const header = ddsBc7Fixture(0).subarray(0, 128);
+      header.write(fourCc, 84, "latin1");
+      header.writeUInt32LE(4, 12);
+      header.writeUInt32LE(4, 16);
+      header.writeUInt32LE(blockBytes, 20);
+      for (const [difference, expectedExtent] of [
+        [0, "consistent"],
+        [-1, "truncated"],
+        [1, "trailing-bytes"],
+      ] as const) {
+        const payload = Buffer.alloc(blockBytes + difference, 0x55);
+        const result = await read("dds", Buffer.concat([header, payload]));
+        expect(result.metadata).toMatchObject({
+          four_cc: fourCc,
+          expected_payload_bytes: blockBytes,
+          payload_bytes: payload.length,
+          extent_check: expectedExtent,
+        });
+        expect(result.contents.get("payload.bin")?.equals(payload)).toBe(true);
+      }
+    },
+  );
+
   it("reports DX10 facts and a payload matching the derived size", async () => {
     const result = await read("dds", ddsBc7Fixture());
     expect(result.metadata).toMatchObject({
@@ -292,6 +321,75 @@ describe("declared-extent edge cases", () => {
       limitations: [
         "1 GLB image(s) name no URI and no bufferView that resolves inside the BIN chunk; they were not listed.",
       ],
+    });
+  });
+});
+
+describe("GLB JSON root and images shape", () => {
+  it("reports a non-object GLB JSON root as invalid with unknown coverage", async () => {
+    const json = Buffer.from("[]  ", "utf8");
+    const body = Buffer.concat([
+      Buffer.from([json.length, 0, 0, 0]),
+      Buffer.from("JSON", "latin1"),
+      json,
+    ]);
+    const header = Buffer.alloc(12);
+    header.write("glTF", 0, "latin1");
+    header.writeUInt32LE(2, 4);
+    header.writeUInt32LE(12 + body.length, 8);
+    const result = await read("glb", Buffer.concat([header, body]));
+    expect(result.metadata).toMatchObject({
+      kind: "glb",
+      json_status: "invalid",
+      counts: {},
+      extent_check: "consistent",
+    });
+    expect(result.entries.map((entry) => entry.path)).toEqual([
+      "chunks/0.json",
+    ]);
+    expect(result.coverage).toEqual([
+      {
+        status: "unknown",
+        limitations: [
+          "The GLB JSON chunk is not a readable JSON object; collection counts were not read.",
+        ],
+      },
+    ]);
+  });
+
+  it("reports a non-array GLB images member with unknown inventory coverage", async () => {
+    const raw = JSON.stringify({
+      asset: { version: "2.0" },
+      images: { invalid: true },
+    });
+    const padded = Buffer.from(
+      raw + " ".repeat((4 - (raw.length % 4)) % 4),
+      "utf8",
+    );
+    const chunkHeader = Buffer.alloc(8);
+    chunkHeader.writeUInt32LE(padded.length, 0);
+    chunkHeader.write("JSON", 4, "latin1");
+    const header = Buffer.alloc(12);
+    header.write("glTF", 0, "latin1");
+    header.writeUInt32LE(2, 4);
+    header.writeUInt32LE(12 + chunkHeader.length + padded.length, 8);
+    const graph = await inventoryArtifact(
+      await write(
+        "bad-images.glb",
+        Buffer.concat([header, chunkHeader, padded]),
+      ),
+    );
+    expect(graph.coverage.status).toBe("unknown");
+    expect(graph.limitations).toContain(
+      "The GLB images member is not a JSON array; embedded images were not listed.",
+    );
+    expect(
+      graph.occurrences.find((row) => row.logical_path === ".")
+        ?.format_metadata,
+    ).toMatchObject({
+      kind: "glb",
+      json_status: "parsed",
+      extent_check: "consistent",
     });
   });
 });

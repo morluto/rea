@@ -10,6 +10,16 @@ then [read the analysis](#read-the-analysis). Use [application workflows](javasc
 for tracing and comparisons, or [partial recovery](#recover-partial-analysis)
 when an operation is interrupted.
 
+If process-table inspection fails after analysis completes, the one-shot CLI returns
+`cleanup_incomplete` with completed Evidence in `details.partial_observation`.
+`details.diagnostics.inspection` identifies the inspector command, arguments,
+and observed system error (for example `EPERM`). REA selects `ps` from its fixed
+system locations, then the caller's PATH only when none is executable. Use a host
+context that permits the reported inspector to execute and read the process table,
+and review the reported retained resources. Analysis completion does not establish
+cleanup. REA keeps inspection mandatory and ownership unresolved until the owning
+runtime confirms resource release.
+
 ## Public workflow
 
 The tool reads the caller-selected local directory or ASAR path directly:
@@ -465,6 +475,11 @@ while locally shadowed receivers can still contribute network endpoint
 candidates. A template recovered with a parser error and no cooked value stays
 dynamic; its raw spelling is not treated as a valid JavaScript string.
 
+Bundled import calls such as `(0, module.fetch)("/api")` are named by their
+final callee when every discarded comma operand is a literal. The comma drops
+the receiver, so such a spelling never establishes a browser network API; it
+contributes at most an endpoint candidate.
+
 Method-first `request` calls, as in superagent, needle, and Angular
 `HttpClient`, pass a standard HTTP method, in any letter case, before the
 target. In both `analyze_javascript_application` and `analyze_web_bundle`,
@@ -647,6 +662,16 @@ Only explicitly present BrowserWindow values are observations. REA does not
 substitute version-dependent Electron defaults for omitted `webPreferences`.
 Unresolved option objects, bridge keys, API objects, and IPC channel expressions
 remain unknown and make coverage partial.
+
+A later spread can replace earlier options. A conditional spread whose
+branches are object literals, such as
+`...(process.platform === "darwin" && { titleBarStyle: "hidden" })` or
+`...(isMac ? { frame: false } : {})`, leaves unknown only the keys a branch
+can copy, so an earlier `webPreferences` stays explicit unless a branch also
+sets it. `&&` copies a falsy left operand itself, so that operand must also be
+bounded, such as a comparison or a `!` negation. A spread of an unresolved
+value, such as an identifier, `isMac && {...}` with an unresolved `isMac`, or
+an `||` or `??` fallback, leaves every earlier option unknown.
 
 BrowserWindow options and `webPreferences` can follow local `const` aliases
 whose initialization precedes the use. The shared lexical and mutation index

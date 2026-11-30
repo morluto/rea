@@ -1,8 +1,10 @@
-import { appendCallerPath } from "../filesystem/callerPath.js";
+import {
+  appendCallerPath,
+  hasParentTraversal,
+} from "../filesystem/callerPath.js";
 import { basename, dirname } from "node:path";
 import {
   defaultKunaCacheDirectory,
-  hasParentTraversal,
   sameLexicalDirectory,
   withinLexicalDirectory,
 } from "../filesystem/cacheDirectory.js";

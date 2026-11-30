@@ -92,6 +92,16 @@ describe("curated Windows test lane", () => {
     );
   });
 
+  it("keeps Ghidra transport defaults and MCP byte search in the Windows lane", async () => {
+    const paths = [
+      "tests/boundary/providers/ghidra/ghidraClientTransport.test.ts",
+      "tests/boundary/mcp/ghidraInventoryMcp.test.ts",
+    ];
+    expect(await explicitPaths("windows")).toEqual(
+      expect.arrayContaining(paths),
+    );
+  });
+
   it("keeps Windows environment identity and layered setup regressions in the lane", async () => {
     expect(await explicitPaths("windows")).toEqual(
       expect.arrayContaining([
@@ -116,6 +126,9 @@ describe("curated Windows test lane", () => {
         "src/contracts/sessionPathInputs.test.ts",
         "tests/boundary/filesystem/directAnalysisSnapshotReplay.test.ts",
         "tests/boundary/mcp/rawBinaryMcp.test.ts",
+        "tests/boundary/filesystem/windowsTargetSeparators.test.ts",
+        "tests/boundary/mcp/serverIdentity.test.ts",
+        "src/process/WindowsBatchCommand.test.ts",
       ]),
     );
   });
@@ -217,6 +230,7 @@ it("checks the complete source with the fallback compiler before Windows build r
   const built = steps.findIndex((step) => step.run === "npm run build:cached");
   expect(restored).toBeGreaterThan(-1);
   expect(checked).toBeGreaterThan(restored);
+  expect(steps[checked]?.if).toBe("matrix.suite == 'capabilities'");
   expect(built).toBeGreaterThan(checked);
   const vitestRuns = steps
     .map((step) => step.run)
