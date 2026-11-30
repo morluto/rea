@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 
-import { spawn, spawnSync } from "node:child_process";
+import { fork, spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
   accessSync,
@@ -29,6 +29,11 @@ import { setImmediate as nextMacrotask } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 
 import { npmInvocation } from "./lib/npm-invocation.mjs";
+import {
+  hostCacheIdentity,
+  INSTALL_CACHE_FORMAT,
+  npmRegistryPolicy,
+} from "./lib/plugin-cache-identity.mjs";
 
 // Marketplace and Codex checkouts keep source package.json at the plugin root.
 // Install the published artifact under an owner-private cache suitable for
@@ -273,47 +278,21 @@ const nativeRuntimeTarget = () =>
 const npmLibcSelector = (family = linuxLibcFamily()) =>
   family === "gnu" ? "glibc" : family;
 
-/**
- * Host identity so NFS-shared XDG/user caches do not share AF_UNIX-backed
- * install locks across machines. Prefer a short sanitized hostname; digest
- * when empty, unsafe for a path segment, or longer than the digest.
- */
-const hostInstallIdentity = () => {
-  let raw = "";
-  try {
-    raw = hostname().trim().toLowerCase();
-  } catch {
-    raw = "";
-  }
-  const safe = raw.replace(/[^a-z0-9._-]+/gu, "-").replace(/^-+|-+$/gu, "");
-  if (safe.length >= 1 && safe.length <= 48 && safe !== "." && safe !== "..")
-    return safe;
-  return createHash("sha256")
-    .update(raw === "" ? "unknown-host" : raw)
-    .digest("hex")
-    .slice(0, 12);
-};
-
-/**
- * Ready-prefix publication semantics. Bump when install env pins, markers, or
- * other result-affecting publication rules change so older ready trees are not
- * reused under a newer launcher policy.
- */
-const INSTALL_CACHE_FORMAT = "1";
-
 // Native bindings (for example Frida) are OS-, libc-, arch-, ABI-, host-, and
 // install-policy-specific. Shared POSIX cache parents (NFS XDG_CACHE_HOME /
 // ~/.cache) must not reuse another host's ready marker or AF_UNIX-backed
 // install lock.
-const installKey = [
-  version,
-  process.platform,
-  nativeRuntimeTarget(),
-  process.arch,
-  `abi${process.versions.modules}`,
-  `fmt${INSTALL_CACHE_FORMAT}`,
-  hostInstallIdentity(),
-].join("-");
+const installKeyFor = (registryIdentity, hostIdentity) =>
+  [
+    version,
+    process.platform,
+    nativeRuntimeTarget(),
+    process.arch,
+    `abi${process.versions.modules}`,
+    `fmt${INSTALL_CACHE_FORMAT}`,
+    registryIdentity,
+    hostIdentity,
+  ].join("-");
 
 /**
  * Tighten an already-admitted owner directory without following a replacement
@@ -1023,7 +1002,7 @@ const isStagingDirectoryName = (name) => {
  * marker. Scan across install keys so a marketplace pin or ABI change still
  * removes obsolete marked trees; skip markerless active staging.
  */
-const retryRetainedStagingCleanup = () => {
+const retryRetainedStagingCleanup = async (hostIdentity) => {
   let entries;
   try {
     entries = readdirSync(cacheRoot, { withFileTypes: true });
@@ -1039,7 +1018,16 @@ const retryRetainedStagingCleanup = () => {
       continue;
     }
     try {
-      accessSync(cleanupOwnerPath(staging));
+      const [, , kind, ownerHost] = readFileSync(
+        cleanupOwnerPath(staging),
+        "utf8",
+      ).split("\n", 4);
+      if (kind === "installer") {
+        // Unix socket leases can only be observed on the host that bound them.
+        if (ownerHost !== hostIdentity) continue;
+        const lock = `${staging.slice(0, staging.lastIndexOf(".staging-"))}.lock`;
+        if (await lockOwnerAlive(lock)) continue;
+      }
     } catch {
       continue;
     }
@@ -1073,6 +1061,13 @@ const publishInstalledPrefix = (staging, prefix) => {
   verifyOwnedCachePath(readyMarkerPath(staging), "ready");
   rmSync(prefix, { recursive: true, force: true });
   renameSync(staging, prefix);
+  try {
+    rmSync(cleanupOwnerPath(prefix), { force: true });
+  } catch {
+    process.stderr.write(
+      "REA plugin retained a staging ownership marker after publishing the ready cache.\n",
+    );
+  }
 };
 
 /**
@@ -1278,20 +1273,37 @@ const installerEnvironment = (environment) => {
  *   forceTimer: ReturnType<typeof setTimeout> | undefined,
  *   shutdown: { signal?: string, capacityExceeded?: boolean } | undefined,
  * }} installer Mutable installer supervision state shared with the cancel observer.
+ * @param {import("node:net").Server | undefined} lockServer
+ * @param {string} hostIdentity
  */
-const runOwnedInstaller = (invocation, installer) =>
+const runOwnedInstaller = (invocation, installer, lockServer, hostIdentity) =>
   new Promise((resolve, reject) => {
     try {
-      installer.child = spawn(invocation.command, invocation.arguments, {
+      const options = {
         cwd: invocation.cwd,
         env: invocation.env ?? process.env,
-        // Route installer chatter off the MCP JSON-RPC stdout stream.
-        stdio: ["ignore", process.stderr, "inherit"],
         windowsHide: true,
-        // Lead a new process group on POSIX so cancellation reaches the
-        // installer's lifecycle scripts, not just npm.
-        detached: process.platform !== "win32",
-      });
+      };
+      if (process.platform === "win32") {
+        installer.child = spawn(invocation.command, invocation.arguments, {
+          ...options,
+          stdio: ["ignore", process.stderr, "inherit"],
+        });
+      } else {
+        if (lockServer === undefined)
+          throw new Error("npm requires a live install lease");
+        installer.child = fork(
+          new URL("./plugin-installer-supervisor.mjs", import.meta.url),
+          [],
+          {
+            ...options,
+            detached: true,
+            execArgv: [],
+            // Keep protocol stdout with the launcher.
+            stdio: ["ignore", process.stderr, "inherit", "ipc"],
+          },
+        );
+      }
     } catch (cause) {
       reject(cause);
       return;
@@ -1314,6 +1326,7 @@ const runOwnedInstaller = (invocation, installer) =>
       installer.child = undefined;
       reject(cause);
     });
+    let transferError;
     child.once("exit", (status, signal) => {
       if (installer.forceTimer !== undefined)
         clearTimeout(installer.forceTimer);
@@ -1321,11 +1334,6 @@ const runOwnedInstaller = (invocation, installer) =>
       // cleanup so a late cancel cannot taskkill/kill a reused PID.
       installer.child = undefined;
       if (installer.shutdown !== undefined) {
-        // On Windows the cancel path already taskkilled the tree synchronously;
-        // do not taskkill the exited PID again (reuse risk; same policy as
-        // ElectronProcessCleanup). On POSIX, signal the process group so
-        // lifecycle children npm started cannot outlive staging cleanup.
-        if (process.platform !== "win32") signalInstaller(child, "SIGKILL");
         resolve({
           cancelled: true,
           signal: installer.shutdown.signal,
@@ -1335,12 +1343,33 @@ const runOwnedInstaller = (invocation, installer) =>
         });
         return;
       }
+      if (transferError !== undefined) {
+        reject(transferError);
+        return;
+      }
       resolve({
         cancelled: false,
         status,
         signal,
       });
     });
+    if (child.connected && lockServer !== undefined) {
+      child.send(
+        {
+          command: invocation.command,
+          arguments: invocation.arguments,
+          hostIdentity,
+        },
+        lockServer,
+        (error) => {
+          if (!error) return;
+          transferError = new Error(
+            "could not hand the install lease to npm's supervisor",
+          );
+          if (child.connected) child.disconnect();
+        },
+      );
+    }
   });
 
 const cancelExitCode = (signal) =>
@@ -1464,6 +1493,8 @@ if (process.exitCode === 1) {
   let lockPath;
   /** @type {string} */
   let staging;
+  let hostIdentity = "";
+  let installEnvironment = process.env;
 
   // Keep signal cancel owned through retained-staging cleanup retry so a
   // SIGTERM during rmSync cannot abandon an unmarked tree (marker may already
@@ -1472,12 +1503,21 @@ if (process.exitCode === 1) {
   const startupCancel = observeStartupCleanupCancel();
   try {
     ensurePrivateCacheRoot();
-    // Derive install paths from the admitted physical cache root so lease
-    // identity cannot diverge across symlink-equivalent TMPDIR spellings.
-    prefix = join(cacheRoot, installKey);
-    lockPath = join(cacheRoot, `${installKey}.lock`);
-    staging = join(cacheRoot, `${installKey}.staging-${String(process.pid)}`);
-    retryRetainedStagingCleanup();
+    try {
+      const registry = npmRegistryPolicy(process.env, cacheRoot);
+      hostIdentity = hostCacheIdentity(hostname());
+      const installKey = installKeyFor(registry.identity, hostIdentity);
+      installEnvironment = registry.environment;
+      prefix = join(cacheRoot, installKey);
+      lockPath = join(cacheRoot, `${installKey}.lock`);
+      staging = join(cacheRoot, `${installKey}.staging-${String(process.pid)}`);
+      await retryRetainedStagingCleanup(hostIdentity);
+    } catch (cause) {
+      process.stderr.write(
+        `REA plugin could not select an install cache: ${cause.message}.\n`,
+      );
+      process.exitCode = 1;
+    }
     // Yield so a SIGTERM that arrived during sync rmSync can run while this
     // observer is still installed (Node cannot deliver it until JavaScript yields).
     await allowPendingCancellation();
@@ -1651,7 +1691,7 @@ if (process.exitCode === 1) {
             ];
             if (process.platform === "linux")
               nativeTargetArguments.push(`--libc=${npmLibcSelector()}`);
-            const installEnv = installerEnvironment(process.env);
+            const installEnv = installerEnvironment(installEnvironment);
             invocation = {
               ...npmInvocation(
                 [
@@ -1681,7 +1721,12 @@ if (process.exitCode === 1) {
           }
 
           if (process.exitCode !== 1) {
-            const install = await runOwnedInstaller(invocation, installer);
+            const install = await runOwnedInstaller(
+              invocation,
+              installer,
+              lockServer,
+              hostIdentity,
+            );
             if (install.cancelled) {
               applyAcquisitionCancel(install);
             } else if (install.status !== 0) {

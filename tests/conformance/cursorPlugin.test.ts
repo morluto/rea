@@ -6,6 +6,7 @@ import { describe, expect, it } from "vitest";
 import {
   cursorMarketplaceInstallLinkIssues,
   cursorPluginBundleIssues,
+  hasPinnedCursorSkillFallback,
   inspectCursorPluginBundle,
   syncCursorPluginSkill,
 } from "../../scripts/lib/cursor-plugin-bundle.mjs";
@@ -49,8 +50,9 @@ describe("Cursor Marketplace plugin", () => {
     const { version } = JSON.parse(
       await readFile(join(repositoryRoot, "package.json"), "utf8"),
     );
-    expect(skill).not.toContain("npx -y rea-agents@latest");
-    expect(skill).toContain(`npx -y rea-agents@${version}`);
+    expect(hasPinnedCursorSkillFallback(skill, "rea-agents", version)).toBe(
+      true,
+    );
   });
 
   it("does not publish an MCP-only Cursor install link", async () => {
@@ -175,5 +177,21 @@ describe("Cursor Marketplace plugin", () => {
     );
     expect(generated).toContain("`npx rea-agents@latest setup`");
     expect(generated).toContain("`npx -y rea-agents@6.8.0`");
+    expect(hasPinnedCursorSkillFallback(generated, "rea-agents", "6.8.0")).toBe(
+      true,
+    );
+    expect(hasPinnedCursorSkillFallback(generated, "rea-agents", "6.8.1")).toBe(
+      false,
+    );
+    expect(hasPinnedCursorSkillFallback(generated, "rea-agents", "6.8")).toBe(
+      false,
+    );
+    expect(
+      hasPinnedCursorSkillFallback(
+        generated + "\n`npx -y rea-agents@latest`",
+        "rea-agents",
+        "6.8.0",
+      ),
+    ).toBe(false);
   });
 });

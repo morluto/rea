@@ -25,6 +25,17 @@ const failure = (code, detail) => {
 
 const cursorServerArgs = (version) => ["-y", `rea-agents@${version}`, "mcp"];
 
+const fallbackCommand = (packageName, version) =>
+  `npx -y ${packageName}@${version}`;
+
+export const hasPinnedCursorSkillFallback = (skill, packageName, version) => {
+  const pinned = fallbackCommand(packageName, version);
+  return (
+    !skill.includes(fallbackCommand(packageName, "latest")) &&
+    (skill.includes(pinned + "`") || skill.includes(pinned + " "))
+  );
+};
+
 /** Relative file inventory for one skill directory, in stable order. */
 const cursorPluginSkillPaths = async (directory, prefix = "") => {
   const paths = [];
@@ -148,8 +159,8 @@ export const syncCursorPluginSkill = async ({ root, check }) => {
       "cursor_plugin_skill_inventory",
       "package.json is missing a release version for the Cursor plugin skill pin",
     );
-  const fallbackCommand = "npx -y rea-agents@latest";
-  const pinnedFallbackCommand = `npx -y rea-agents@${packageVersion}`;
+  const latestFallbackCommand = fallbackCommand("rea-agents", "latest");
+  const pinnedFallbackCommand = fallbackCommand("rea-agents", packageVersion);
   if (!check) await rm(outputRoot, { recursive: true, force: true });
   for (const relativePath of sourcePaths) {
     const authored = (
@@ -157,7 +168,7 @@ export const syncCursorPluginSkill = async ({ root, check }) => {
     ).replaceAll("\r\n", "\n");
     const source =
       relativePath === "SKILL.md"
-        ? authored.replaceAll(fallbackCommand, pinnedFallbackCommand)
+        ? authored.replaceAll(latestFallbackCommand, pinnedFallbackCommand)
         : authored;
     if (!check)
       await mkdir(dirname(join(outputRoot, relativePath)), { recursive: true });

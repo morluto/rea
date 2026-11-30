@@ -22,6 +22,11 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { STDIO_DEFAULT_MAX_BUFFER_SIZE } from "@modelcontextprotocol/server";
 import { describe, expect, it, onTestFinished } from "vitest";
 
+import {
+  hostCacheIdentity,
+  INSTALL_CACHE_FORMAT as installCacheFormat,
+  registryCacheIdentity,
+} from "../../../scripts/lib/plugin-cache-identity.mjs";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { processHasStopped } from "../../support/process/observePosixProcess.js";
 import { removeTestWorkspace } from "../../support/workspace/workspaceFixture.js";
@@ -72,27 +77,10 @@ const linuxLibcFamilyFor = () => {
 const nativeRuntimeTargetFor = () =>
   process.platform === "linux" ? linuxLibcFamilyFor() : "native";
 
-/** Mirrors scripts/plugin-published-mcp-launcher.mjs hostInstallIdentity(). */
-const hostInstallIdentityFor = () => {
-  let raw = "";
-  try {
-    raw = hostname().trim().toLowerCase();
-  } catch {
-    raw = "";
-  }
-  const safe = raw.replace(/[^a-z0-9._-]+/gu, "-").replace(/^-+|-+$/gu, "");
-  if (safe.length >= 1 && safe.length <= 48 && safe !== "." && safe !== "..")
-    return safe;
-  return createHash("sha256")
-    .update(raw === "" ? "unknown-host" : raw)
-    .digest("hex")
-    .slice(0, 12);
-};
+const hostInstallIdentityFor = () => hostCacheIdentity(hostname());
+const defaultRegistry = "https://registry.npmjs.org/";
 
-/** Mirrors scripts/plugin-published-mcp-launcher.mjs INSTALL_CACHE_FORMAT. */
-const installCacheFormat = "1";
-
-const installKeyFor = (version: string) =>
+const installKeyFor = (version: string, registry = defaultRegistry) =>
   [
     version,
     process.platform,
@@ -100,11 +88,15 @@ const installKeyFor = (version: string) =>
     process.arch,
     `abi${nodeModuleAbi}`,
     `fmt${installCacheFormat}`,
+    registryCacheIdentity(registry),
     hostInstallIdentityFor(),
   ].join("-");
 
-const installPrefix = (version: string, temporaryRoot: string) =>
-  join(cacheRootFor(temporaryRoot), installKeyFor(version));
+const installPrefix = (
+  version: string,
+  temporaryRoot: string,
+  registry = defaultRegistry,
+) => join(cacheRootFor(temporaryRoot), installKeyFor(version, registry));
 
 const lockPathFor = (version: string, temporaryRoot: string) =>
   join(cacheRootFor(temporaryRoot), `${installKeyFor(version)}.lock`);
@@ -167,6 +159,7 @@ const createLauncherTemp = async () => {
     temporaryRoot,
     cacheRoot: cacheRootFor(temporaryRoot),
     env: {
+      npm_config_registry: defaultRegistry,
       XDG_CACHE_HOME: temporaryRoot,
       TMPDIR: temporaryRoot,
       TEMP: temporaryRoot,
@@ -180,8 +173,9 @@ const seedPublishedRuntime = async (
   version: string,
   runtime: string,
   temporaryRoot: string,
+  registry = defaultRegistry,
 ) => {
-  const prefix = installPrefix(version, temporaryRoot);
+  const prefix = installPrefix(version, temporaryRoot, registry);
   const entry = join(
     prefix,
     "node_modules",
@@ -259,7 +253,7 @@ const start = (
 ) => {
   const child = spawn(process.execPath, [launcher, ...args], {
     cwd,
-    env,
+    env: { npm_config_registry: defaultRegistry, ...env },
     stdio: "pipe",
   });
   let stdout = "";
@@ -455,6 +449,132 @@ process.exit(1);
   expect(installKeyFor(version)).toContain(hostInstallIdentityFor());
 });
 
+it("keeps distinct hostnames separate when their old sanitized names collided", () => {
+  expect(hostCacheIdentity("BUILD-A")).toBe("build-a");
+  expect(hostCacheIdentity("build+a")).not.toBe("build-a");
+  expect(hostCacheIdentity("build+a")).not.toBe(hostCacheIdentity("build?a"));
+});
+
+it("selects the ready prefix by npm's configured registry and honors an environment override", async () => {
+  const version = "6.8.0-published-registry";
+  const temp = await createLauncherTemp();
+  const first = "https://mirror.example.test/npm/";
+  const second = "https://mirror.example.test/other/";
+  const npmrc = join(temp.temporaryRoot, "npmrc");
+  await writeFile(npmrc, `registry=${first}\n`);
+  await seedPublishedRuntime(
+    version,
+    "process.stdout.write('from-npmrc');",
+    temp.temporaryRoot,
+    first,
+  );
+  await seedPublishedRuntime(
+    version,
+    "process.stdout.write('from-override');",
+    temp.temporaryRoot,
+    second,
+  );
+  const environment: NodeJS.ProcessEnv = { ...process.env, ...temp.env };
+  for (const name of Object.keys(environment)) {
+    if (name.toLowerCase() === "npm_config_registry") delete environment[name];
+  }
+  const configured = await start([version], {
+    ...environment,
+    npm_config_userconfig: npmrc,
+    npm_config_registry: undefined,
+  }).closed;
+  expect(configured.code, configured.stderr).toBe(0);
+  expect(configured.stdout).toBe("from-npmrc");
+  const overridden = await start([version], {
+    ...environment,
+    npm_config_userconfig: npmrc,
+    npm_config_registry:
+      "https://fixture:placeholder@mirror.example.test/other/?token=placeholder",
+  }).closed;
+  expect(overridden.code, overridden.stderr).toBe(0);
+  expect(overridden.stdout).toBe("from-override");
+  expect(await readdir(temp.cacheRoot)).toEqual(
+    expect.arrayContaining([
+      installKeyFor(version, first),
+      installKeyFor(version, second),
+    ]),
+  );
+  expect(
+    registryCacheIdentity(
+      "https://fixture:placeholder@mirror.example.test/other/?token=placeholder",
+    ),
+  ).toBe(registryCacheIdentity(second));
+});
+
+it.skipIf(process.platform === "win32")(
+  "stops npm and releases the install lease after the launcher is force-stopped",
+  async () => {
+    const version = "6.8.0-published-owner-exit";
+    const temp = await createLauncherTemp();
+    const npmEntry = join(temp.temporaryRoot, "npm-cli.cjs");
+    const started = join(temp.temporaryRoot, "npm-started");
+    await writeFile(
+      npmEntry,
+      `const { writeFileSync } = require("node:fs");
+process.on("SIGTERM", () => {});
+writeFileSync(${JSON.stringify(started)}, String(process.pid));
+setInterval(() => {}, 10_000);
+`,
+    );
+    const launch = start([version], {
+      ...process.env,
+      ...temp.env,
+      npm_execpath: npmEntry,
+    });
+    const npmPid = Number(await waitForFile(started));
+    onTestFinished(async () => {
+      if (!(await processHasStopped(npmPid))) process.kill(npmPid, "SIGKILL");
+    });
+    launch.child.kill("SIGKILL");
+    expect(await waitForClosed(launch.closed, 5_000)).toBe(true);
+    expect((await launch.closed).signal).toBe("SIGKILL");
+    await expect.poll(() => processHasStopped(npmPid)).toBe(true);
+    expect(await readdir(temp.cacheRoot)).toContainEqual(
+      expect.stringMatching(stagingNamePattern(version)),
+    );
+    await seedPublishedRuntime(
+      version,
+      "process.stdout.write('recovered');",
+      temp.temporaryRoot,
+    );
+    const restarted = await start([version], { ...process.env, ...temp.env })
+      .closed;
+    expect(restarted.code, restarted.stderr).toBe(0);
+    expect(restarted.stdout).toBe("recovered");
+    expect(await readdir(temp.cacheRoot)).not.toContainEqual(
+      expect.stringMatching(stagingNamePattern(version)),
+    );
+  },
+);
+
+it("leaves another host's supervised staging alone on a shared cache", async () => {
+  const version = "6.8.0-published-foreign-staging";
+  const temp = await createLauncherTemp();
+  await seedPublishedRuntime(
+    version,
+    "process.stdout.write('local');",
+    temp.temporaryRoot,
+  );
+  const staging = join(
+    temp.cacheRoot,
+    `${installKeyFor(version)}.staging-999999`,
+  );
+  await mkdir(staging, { mode: 0o700 });
+  const marker = join(staging, CLEANUP_OWNER);
+  await writeFile(marker, `999999\n${staging}\ninstaller\nother-host\n`, {
+    mode: 0o600,
+  });
+  const result = await start([version], { ...process.env, ...temp.env }).closed;
+  expect(result.code, result.stderr).toBe(0);
+  expect(result.stdout).toBe("local");
+  await access(marker);
+});
+
 it("does not reuse another host's ready install prefix from a shared cache", async () => {
   const version = "6.8.0-published-foreign-host-prefix";
   const temp = await createLauncherTemp();
@@ -465,6 +585,7 @@ it("does not reuse another host's ready install prefix from a shared cache", asy
     process.arch,
     `abi${nodeModuleAbi}`,
     `fmt${installCacheFormat}`,
+    registryCacheIdentity(defaultRegistry),
     "foreign-host",
   ].join("-");
   expect(foreignKey).not.toBe(installKeyFor(version));
@@ -845,6 +966,7 @@ it("does not reuse a ready cache keyed for a different CPU architecture", async 
     wrongArch,
     `abi${nodeModuleAbi}`,
     `fmt${installCacheFormat}`,
+    registryCacheIdentity(defaultRegistry),
     hostInstallIdentityFor(),
   ].join("-");
   expect(wrongKey).not.toBe(installKeyFor(version));
@@ -909,6 +1031,7 @@ it("does not reuse a ready cache keyed for a different Node module ABI", async (
     process.arch,
     `abi${wrongAbi}`,
     `fmt${installCacheFormat}`,
+    registryCacheIdentity(defaultRegistry),
     hostInstallIdentityFor(),
   ].join("-");
   expect(wrongKey).not.toBe(installKeyFor(version));

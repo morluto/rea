@@ -6,6 +6,7 @@ import { DEFAULT_CATALOG_IDENTITY } from "../dist/contracts/catalog/catalogIdent
 import { MCP_STARTUP_POLICY } from "../dist/config/mcpStartupPolicy.js";
 
 import { parseTarListing } from "./lib/verify-package-listing.mjs";
+import { hasPinnedCursorSkillFallback } from "./lib/cursor-plugin-bundle.mjs";
 import { runSettledConcurrent } from "./lib/verify-package-core.mjs";
 import { verifyPackedBridge } from "./verify-packed-bridge.mjs";
 import {
@@ -310,6 +311,14 @@ export async function verifyPackagePack({ root, workspace, commands }) {
     throw new Error(
       "Packaged published-package plugin launcher is missing its shell-free npm helper",
     );
+  if (!packedFiles.includes("package/scripts/lib/plugin-cache-identity.mjs"))
+    throw new Error(
+      "Packaged plugin launcher is missing its cache identity helper",
+    );
+  if (!packedFiles.includes("package/scripts/plugin-installer-supervisor.mjs"))
+    throw new Error(
+      "Packaged plugin launcher is missing its POSIX installer supervisor",
+    );
   if (
     skill.includes(`${packedManifest.name}@latest`) ||
     !skill.includes(`${packedManifest.name}@${packedManifest.version}`)
@@ -319,9 +328,10 @@ export async function verifyPackagePack({ root, workspace, commands }) {
     );
   const cursorSkillText = await readPackedText(cursorSkill);
   if (
-    cursorSkillText.includes(`${packedManifest.name}@latest`) ||
-    !cursorSkillText.includes(
-      `${packedManifest.name}@${packedManifest.version}`,
+    !hasPinnedCursorSkillFallback(
+      cursorSkillText,
+      packedManifest.name,
+      packedManifest.version,
     )
   )
     throw new Error(

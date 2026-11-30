@@ -2088,6 +2088,15 @@ stay intact. The client must have a supported standalone `node` and `npm` on
 its PATH. The existing release skill generator also pins CLI recovery commands
 to the same version.
 
+The launcher uses npm's configured registry and separates ready installs by
+registry origin and path, host, native target, and release. Cache names contain
+a digest of the registry origin and path. Failed installs leave staging data
+for a later launch to clean up. Completed installs stay available across
+upgrades because an open client can still use an older runtime. To reclaim that
+space, exit every REA plugin client that shares the cache before removing the
+owner-private `rea-plugin-mcp` cache directory (`rea-plugin-mcp-<uid>` on
+POSIX). The next launch creates a fresh cache.
+
 The repository's single-plugin marketplaces are declared in
 `.claude-plugin/marketplace.json` and `.agents/plugins/marketplace.json`.
 Both select the local repository checkout (`./`) so marketplace clients that
@@ -2105,6 +2114,12 @@ The qualified release archive contains a runtime-only manifest and
 `npm-shrinkwrap.json` plus bundled runtime dependencies, including PTY packages
 for each supported OS and CPU; development dependencies and development-only overrides
 stay in the source manifest and lockfile. Both clients receive this same archive.
+
+An unreleased marketplace checkout can contain skill changes ahead of its
+pinned npm runtime. Use a checkout from the matching release when you need the
+same documentation and runtime. When using an unreleased checkout, check the
+connected server's tool list before relying on a capability described by the
+skill.
 
 This distribution becomes installable after the first qualified npm release
 containing these plugin manifests. Earlier published packages are not changed
