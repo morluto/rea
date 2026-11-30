@@ -14,6 +14,7 @@ import type {
 import { ProviderCleanupError } from "../domain/providerCleanupError.js";
 import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
 import { ScreenJudgeProcess } from "./ScreenJudgeProcess.js";
+import { waitFor } from "../../tests/support/testWait.js";
 
 vi.mock("./AgentEnvComputerHelper.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./AgentEnvComputerHelper.js")>()),
@@ -174,7 +175,7 @@ it("starts a later judge once retained cleanup succeeds", async () => {
   expect(await judge.close()).toMatchObject({ verified: true });
 });
 
-it("reports a completed answer when process cleanup subsequently fails", async () => {
+it.each([0, 1])("requires complete stdout (%i lost)", async (missing) => {
   const text = JSON.stringify({
     id: "x",
     result: true,
@@ -185,7 +186,7 @@ it("reports a completed answer when process cleanup subsequently fails", async (
     stdout: {
       text,
       bytes: Buffer.byteLength(text),
-      observedBytes: Buffer.byteLength(text),
+      observedBytes: Buffer.byteLength(text) + missing,
     },
     stderr: { text: "", bytes: 0, observedBytes: 0 },
     signal: null,
@@ -217,17 +218,16 @@ it("reports a completed answer when process cleanup subsequently fails", async (
     )
     .catch((cause: unknown) => cause);
   expect(failure).toBeInstanceOf(ProviderCleanupError);
-  expect(projectAnalysisError(failure as ProviderCleanupError)).toMatchObject({
-    details: {
-      diagnostics: {
-        completed_judge_result: {
-          id: "x",
-          passed: true,
-          description: "observed",
-        },
-      },
-    },
-  });
+  const details = projectAnalysisError(failure as ProviderCleanupError).details;
+  if (missing === 0) {
+    expect(details).toHaveProperty("diagnostics.completed_judge_result", {
+      id: "x",
+      passed: true,
+      description: "observed",
+    });
+  } else {
+    expect(details).not.toHaveProperty("diagnostics.completed_judge_result");
+  }
   expect(await judge.close()).toMatchObject({ verified: true });
 });
 
@@ -261,7 +261,7 @@ it("waits for final process cleanup after cancellation and keeps its owner", asy
       settled = true;
     });
   // Wait for the mocked command to receive control, not just for the judge to start.
-  await vi.waitFor(() =>
+  await waitFor(() =>
     expect(vi.mocked(runOwnedCommand).mock.calls.at(-1)?.[2]?.signal).toBe(
       controller.signal,
     ),

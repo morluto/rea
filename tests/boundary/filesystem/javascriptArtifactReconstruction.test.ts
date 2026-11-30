@@ -16,7 +16,7 @@ import { scanArtifactInventory } from "../../fixtures/artifactInventory.js";
 import type {
   ArtifactEntry,
   ArtifactReader,
-} from "../../../src/artifacts/ArtifactReader.js";
+} from "../../../src/resources/ArtifactReader.js";
 import { writeJavaScriptArtifactFixture } from "../../fixtures/javascriptArtifactApplication.js";
 
 it("reads local source maps as part of static artifact analysis", async () => {
@@ -427,7 +427,7 @@ it("rejects traversal from a production reader seam and malformed ASAR container
     reconstructJavaScriptArtifact({ input_path: malformed }),
   ).rejects.toMatchObject({
     name: "ArtifactReaderFailure",
-    reason: "format",
+    reason: "unsupported",
   });
 });
 

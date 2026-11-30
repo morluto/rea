@@ -8,7 +8,28 @@
       name="description"
       content="Reverse engineer apps, binaries and browser behavior with your coding agent. Follow clear guides and try interactive examples with REA."
     />
+    <!-- website:theme:start -->
+    <meta name="theme-color" content="#ffffff" />
+    <script>
+      (() => {
+        let theme;
+        try {
+          theme = localStorage.getItem("rea-theme");
+        } catch {}
+        if (theme !== "light" && theme !== "dark")
+          theme = matchMedia("(prefers-color-scheme: dark)").matches
+            ? "dark"
+            : "light";
+        document.documentElement.dataset.theme = theme;
+        document.querySelector('meta[name="theme-color"]').content =
+          theme === "dark" ? "#1e1e2e" : "#ffffff";
+      })();
+    </script>
+    <script defer src="./assets/theme.js"></script>
+    <!-- website:theme:end -->
+    <link rel="stylesheet" href="assets/styles.css" />
     <!-- website:sharing:start -->
+    <meta name="robots" content="max-image-preview:large" />
     <!-- prettier-ignore -->
     <link rel="canonical" href="https://rea.tools/" />
     <!-- website:languages:start -->
@@ -63,9 +84,8 @@
     <!-- prettier-ignore -->
     <link rel="alternate" hreflang="x-default" href="https://rea.tools/" />
     <!-- website:languages:end -->
-    <!-- prettier-ignore -->
     <meta property="og:type" content="website" />
-    <!-- prettier-ignore -->
+    <link rel="apple-touch-icon" href="./assets/rea-icon.png" />
     <meta property="og:site_name" content="REA" />
     <!-- prettier-ignore -->
     <meta property="og:title" content="REA: Reverse Engineering for Your Coding Agent" />
@@ -84,9 +104,9 @@
     <!-- prettier-ignore -->
     <meta
       property="og:image:alt"
-      content="REA: Find out how software works. Reverse engineering with your coding agent."
+      content="Blue REA lettering beside disassembly, hex data and an agent workflow."
     />
-    <!-- prettier-ignore -->
+    <link rel="icon" sizes="192x192" href="./assets/rea-icon.png" />
     <meta name="twitter:card" content="summary_large_image" />
     <!-- prettier-ignore -->
     <meta name="twitter:title" content="REA: Reverse Engineering for Your Coding Agent" />
@@ -97,16 +117,10 @@
     <!-- prettier-ignore -->
     <meta
       name="twitter:image:alt"
-      content="REA: Find out how software works. Reverse engineering with your coding agent."
+      content="Blue REA lettering beside disassembly, hex data and an agent workflow."
     />
     <!-- website:sharing:end -->
-    <!-- website:theme:start -->
-    <meta name="theme-color" content="#ffffff" />
-    <!-- Apply the saved theme before styles load, to avoid a flash on navigation. -->
-    <script src="./assets/theme.js"></script>
-    <!-- website:theme:end -->
-    <link rel="icon" href="assets/favicon.svg" type="image/svg+xml" />
-    <link rel="stylesheet" href="assets/styles.css" />
+    <link rel="icon" href="assets/favicon.svg?v=2" type="image/svg+xml" />
     <script src="assets/main.js" defer></script>
     <script type="module" src="assets/home.js"></script>
     <script type="module" src="assets/dino-demo.js"></script>
@@ -218,6 +232,17 @@
           <div class="home-setup" id="install">
             <div class="home-setup-agent">
               <h2>Set up REA</h2>
+              <p>
+                Client setup needs Node.js and REA paths that remain available
+                after updates, plus a writable npm prefix. For system Node.js,
+                <code>nvm</code>, <code>fnm</code>, or another version manager,
+                follow the
+                <a
+                  href="https://github.com/morluto/rea/blob/main/docs/getting-started/installation.md#package-runners-and-global-installation"
+                  >installation guide</a
+                >
+                before these commands.
+              </p>
               <p>Copy this into your coding agent:</p>
               <div class="agent-terminal">
                 <div class="terminal-header">
@@ -238,26 +263,31 @@
                 <p class="terminal-prompt">
                   <span class="prompt-symbol" aria-hidden="true">›</span
                   ><span id="home-install-prompt"
-                    >Install REA and connect it to this coding agent using
-                    <span translate="no">npx rea-agents@latest setup</span>.
-                    Show me the setup plan for approval, then verify the
-                    installation.</span
+                    >Install REA globally and connect it to this coding agent
+                    with
+                    <span translate="no">npm install --global rea-agents</span>
+                    and <span translate="no">rea setup</span>. Show me the setup
+                    plan for approval, then verify the installation.</span
                   ><span class="terminal-cursor" aria-hidden="true"></span>
                 </p>
               </div>
             </div>
             <details class="home-setup-command" open>
               <summary>Or run this in your terminal:</summary>
-              <div class="code-block code-inline">
-                <code id="setup-command">npx rea-agents@latest setup</code>
-                <button
-                  class="copy-button"
-                  type="button"
-                  data-copy="setup-command"
-                  aria-label="Copy setup command"
-                >
-                  Copy
-                </button>
+              <div class="code-block">
+                <div class="code-header">
+                  <span>Terminal · install and setup</span
+                  ><button
+                    class="copy-button"
+                    type="button"
+                    data-copy="setup-command"
+                    aria-label="Copy setup command"
+                  >
+                    Copy
+                  </button>
+                </div>
+                <pre><code id="setup-command">npm install --global rea-agents
+rea setup</code></pre>
               </div>
               <p class="caption">
                 Approve the setup plan, then restart your agent.
@@ -309,7 +339,7 @@
         </div>
       </section>
 
-      <details class="home-page-nav" data-home-nav open>
+      <details class="home-page-nav" data-home-nav>
         <summary class="container">
           <span>On this page</span>
           <span
@@ -515,7 +545,9 @@
                     <img
                       class="expert-illustration"
                       src="assets/figures/analyst-thinking.svg"
-                      alt=""
+                      alt="An analyst thinking at a computer"
+                      title="Illustrative expert reasoning"
+                      loading="lazy"
                       width="160"
                       height="120"
                     />
@@ -1208,7 +1240,7 @@ SPEED: 6</code></pre>
           </div>
           <details class="home-evidence-details" id="project-prompts">
             <summary>Try a larger project</summary>
-            <div class="code-comparison home-project-prompts">
+            <div class="code-comparison">
               <div>
                 <div class="agent-terminal">
                   <div class="terminal-header">

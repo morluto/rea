@@ -6,7 +6,7 @@ import {
   symlink,
   writeFile,
 } from "node:fs/promises";
-import { delimiter, join, resolve } from "node:path";
+import { dirname, delimiter, join, resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/client";
 import {
   StdioClientTransport,
@@ -18,12 +18,42 @@ import { npmInvocation } from "../../../scripts/lib/npm-invocation.mjs";
 import { PRODUCT_IDENTITY } from "../../../src/identity.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
+import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
+import type { TestProcesses } from "../../support/process/processFixture.js";
 
 const registrationSchema = z.object({
   mcpServers: z.object({
     rea: z.object({ command: z.string(), args: z.array(z.string()) }),
   }),
 });
+
+const installGlobalPackageOffline = async (
+  processes: TestProcesses,
+  root: string,
+  cwd: string,
+  environment: NodeJS.ProcessEnv,
+): Promise<string> => {
+  const installEnvironment = {
+    ...environment,
+    PATH: [dirname(process.execPath), process.env.PATH ?? ""].join(delimiter),
+  };
+  const npm = npmInvocation(
+    [
+      "install",
+      "--offline",
+      "--global",
+      "--ignore-scripts",
+      `file:${resolve(".")}`,
+    ],
+    installEnvironment,
+  );
+  const install = await processes.run(npm.command, npm.arguments, {
+    cwd,
+    env: installEnvironment,
+  });
+  expect(install.exitCode, install.stderr).toBe(0);
+  return join(root, "prefix", "bin", "rea");
+};
 
 cliTest.skipIf(process.platform === "win32")(
   "real offline npm setup binds an installation across project starts and cache restoration",
@@ -49,15 +79,16 @@ cliTest.skipIf(process.platform === "win32")(
       npm_config_globalconfig: join(root, "global.npmrc"),
       npm_config_update_notifier: "false",
     };
-    const npm = npmInvocation(
+    const installedBin = await installGlobalPackageOffline(
+      processes,
+      root,
+      trusted,
+      environment,
+    );
+    const setup = await processes.run(
+      process.execPath,
       [
-        "exec",
-        "--offline",
-        "--ignore-scripts",
-        "--yes",
-        `--package=file:${resolve(".")}`,
-        "--",
-        "rea",
+        installedBin,
         "setup",
         "--client",
         "omp",
@@ -65,13 +96,8 @@ cliTest.skipIf(process.platform === "win32")(
         "--yes",
         "--json",
       ],
-      environment,
+      { cwd: trusted, env: environment },
     );
-    const setup = await processes.run(npm.command, npm.arguments, {
-      cwd: trusted,
-      env: environment,
-      timeoutMs: 30_000,
-    });
     expect(setup.exitCode, setup.stderr).toBe(0);
     const configPath = join(home, ".omp", "agent", "mcp.json");
     const original = await readFile(configPath, "utf8");
@@ -80,8 +106,8 @@ cliTest.skipIf(process.platform === "win32")(
     const alias = registration.args[0];
     expect(alias).toBeDefined();
     if (alias === undefined) throw new Error("Missing registered entrypoint");
-    // Only remove an alias in this test's owned cache, never the source installation.
-    expect(alias.startsWith(join(root, "cache") + "/")).toBe(true);
+    // Only remove an alias in this test's owned prefix, never the source installation.
+    expect(alias.startsWith(join(root, "prefix") + "/")).toBe(true);
     expect(registration.args.slice(1)).toEqual(["mcp"]);
     const marker = join(root, "project-candidate-called");
     const candidate = join(
@@ -132,10 +158,13 @@ cliTest.skipIf(process.platform === "win32")(
         env: clientEnvironment,
         stderr: "pipe",
       });
-      const client = new Client({
-        name: "real-npm-registration",
-        version: "1",
-      });
+      const client = new Client(
+        {
+          name: "real-npm-registration",
+          version: "1",
+        },
+        { jsonSchemaValidator: createMcpSchemaValidation() },
+      );
       try {
         await client.connect(transport);
         expect(client.getServerVersion()?.version).toBe(
@@ -160,7 +189,7 @@ cliTest.skipIf(process.platform === "win32")(
       const missing = await processes.run(
         registration.command,
         registration.args,
-        { cwd: project, env: clientEnvironment, timeoutMs: 10_000 },
+        { cwd: project, env: clientEnvironment },
       );
       expect(missing.exitCode).not.toBe(0);
       await expect(access(marker)).rejects.toMatchObject({ code: "ENOENT" });
@@ -192,7 +221,6 @@ cliTest.skipIf(process.platform === "win32")(
           USERPROFILE: home,
           PATH: [bin, process.env.PATH ?? ""].join(delimiter),
         },
-        timeoutMs: 20_000,
       },
     );
     expect(result.exitCode, result.stderr).toBe(0);
@@ -211,7 +239,7 @@ cliTest.skipIf(process.platform === "win32")(
     const start = await processes.run(
       settings["amp.mcpServers"].rea.command,
       [alias, "--version"],
-      { cwd: home, timeoutMs: 10_000 },
+      { cwd: home },
     );
     expect(start.exitCode, start.stderr).toBe(0);
     expect(start.stdout).toContain(PRODUCT_IDENTITY.packageVersion);

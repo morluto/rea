@@ -23,8 +23,17 @@ describe("Windows AppData client paths", () => {
     ["vscode", join(roaming, "Code", "User", "mcp.json")],
     ["trae", join(roaming, "Trae", "User", "mcp.json")],
     ["devin", join(roaming, "devin", "mcp_config.json")],
+    ["windsurf", join(roaming, "devin", "mcp_config.json")],
   ])("treats an empty APPDATA as unset for %s", (name, expected) => {
     expect(configPath(name, {})).toBe(expected);
     expect(configPath(name, { APPDATA: "" })).toBe(expected);
+  });
+
+  it("uses the same roaming override for Windsurf and Devin", () => {
+    const env = { APPDATA: "D:/Profiles/Roaming" };
+    expect(configPath("windsurf", env)).toBe(
+      join(env.APPDATA, "devin", "mcp_config.json"),
+    );
+    expect(configPath("devin", env)).toBe(configPath("windsurf", env));
   });
 });

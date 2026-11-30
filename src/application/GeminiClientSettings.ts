@@ -1,3 +1,11 @@
+import {
+  claudeCodeMcpBlock,
+  readClaudeCodeMcpPolicy,
+} from "./ClaudeCodeMcpPolicy.js";
+import {
+  qwenMcpRegistrationBlock,
+  readQwenMcpSettings,
+} from "./QwenMcpSettings.js";
 import { realpath, stat } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { stripComments } from "jsonc-parser";
@@ -5,21 +13,27 @@ import { z } from "zod";
 import { jsonRecordSchema } from "../domain/jsonRecord.js";
 import { err, ok, type Result } from "../domain/result.js";
 import { PRODUCT_IDENTITY } from "../identity.js";
-import type { ArtifactResourceScope } from "../artifacts/ArtifactResourceScope.js";
+import type { ArtifactResourceScope } from "../resources/index.js";
+import { isEnoentError } from "./ClientConfigPath.js";
 import { currentClientRegistrationCommand } from "./ClientRegistrationIdentity.js";
 import {
-  clientConfigurationValuesEqual,
   clientRegistrationEntry,
+  effectiveClientServer,
   geminiServerPolicyBlock,
   parseGeminiMcpPolicy,
   type ClientConfigurationDocument,
 } from "./ClientConfigurationDocument.js";
+import { clientConfigurationValuesEqual } from "./ClientConfigurationValues.js";
 import {
+  launchedRegistrationEntry,
   readConfigurationFile,
   readConfigurationText,
   type ClientConfigurationFileError,
 } from "./ClientConfigurationFiles.js";
 import type { SetupClient } from "./SupportedClients.js";
+import { readJunieLocationBlock } from "./JunieClientSettings.js";
+import { mastracodeMcpDisabledPolicy } from "./MastraCodeSettings.js";
+import { errorMessage } from "../kernel/errorMessage.js";
 
 type SettingsSource = { path: string; document: ClientConfigurationDocument };
 const folderTrustSchema = z
@@ -44,7 +58,7 @@ const sourceFailure = (
 ): ClientConfigurationFileError => ({
   kind: "malformed",
   path,
-  detail: `Gemini settings in ${path} are malformed: ${cause instanceof Error ? cause.message : String(cause)}`,
+  detail: `Gemini settings in ${path} are malformed: ${errorMessage(cause)}`,
 });
 
 // Gemini normalizes trust-file keys before replacement and rule precedence.
@@ -127,7 +141,42 @@ export const readClientPolicyBlock = async (
   userDocument: ClientConfigurationDocument | undefined,
   desiredRegistration?: unknown,
   resources?: ArtifactResourceScope,
+  launcherEnvironment: Readonly<NodeJS.ProcessEnv> = process.env,
 ): Promise<Result<string | undefined, ClientConfigurationFileError>> => {
+  if (client.claudeCodeManaged !== undefined) {
+    const policy = await readClaudeCodeMcpPolicy(
+      client.claudeCodeManaged,
+      resources,
+    );
+    if (!policy.ok) return policy;
+    return ok(
+      claudeCodeMcpBlock(
+        policy.value,
+        desiredRegistration ??
+          (userDocument === undefined
+            ? undefined
+            : effectiveClientServer(
+                userDocument,
+                PRODUCT_IDENTITY.mcpServerKey,
+              )),
+      )?.reason,
+    );
+  }
+  if (client.qwenMcpSettings !== undefined) {
+    const settings = await readQwenMcpSettings(
+      client.qwenMcpSettings,
+      userDocument,
+      process.cwd(),
+      resources,
+    );
+    return settings.ok
+      ? ok(qwenMcpRegistrationBlock(settings.value))
+      : settings;
+  }
+  if (client.junieSettings !== undefined)
+    return readJunieLocationBlock(client.junieSettings, resources);
+  if (client.name === "mastracode")
+    return ok(mastracodeMcpDisabledPolicy(launcherEnvironment));
   if (client.name !== "gemini_cli" || client.geminiSettings === undefined)
     return ok(undefined);
   const settings = client.geminiSettings;
@@ -164,12 +213,12 @@ export const readClientPolicyBlock = async (
     const present = await stat(path).then(
       () => ok(true),
       (cause: unknown) =>
-        cause instanceof Error && "code" in cause && cause.code === "ENOENT"
+        isEnoentError(cause)
           ? ok(false)
           : err({
               kind: "unreadable" as const,
               path,
-              detail: `Configuration ${path} could not be read: ${cause instanceof Error ? cause.message : String(cause)}`,
+              detail: `Configuration ${path} could not be read: ${errorMessage(cause)}`,
             }),
     );
     if (!present.ok) return present;
@@ -223,8 +272,16 @@ export const readClientPolicyBlock = async (
   if (
     override !== undefined &&
     !clientConfigurationValuesEqual(
-      override.document.servers[PRODUCT_IDENTITY.mcpServerKey],
-      desired,
+      launchedRegistrationEntry(
+        override.document.servers[PRODUCT_IDENTITY.mcpServerKey],
+        override.document.environmentKey,
+        settings.platform,
+      ),
+      launchedRegistrationEntry(
+        desired,
+        override.document.environmentKey,
+        settings.platform,
+      ),
     )
   )
     return ok(
