@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 
-import { analyzeJavaScriptSemantics } from "./javascriptSemanticAnalysis.js";
+import {
+  analyzeJavaScriptSemantics,
+  analyzeParsedJavaScriptSemantics,
+} from "./javascriptSemanticAnalysis.js";
+import { parseJavaScriptSource } from "./javascriptSourceParser.js";
 
 const operations = (source: string) =>
   analyzeJavaScriptSemantics(source).eventOperations.map(
@@ -8,6 +12,69 @@ const operations = (source: string) =>
   );
 
 const esm = 'import { EventEmitter } from "node:events";\n';
+
+it.each([
+  ["./custom", 1],
+  ["node:events", 0],
+])(
+  "requires the native module identity in CommonJS: %s",
+  (specifier, count) => {
+    const file = parseJavaScriptSource(
+      `
+    const {EventEmitter} = require("${specifier}");
+    const emitter = new EventEmitter();
+    emitter.on("ready");
+  `,
+      "fixture.cjs",
+    );
+    if (file === null) throw new Error("CommonJS fixture did not parse");
+    expect(analyzeParsedJavaScriptSemantics(file).eventOperations).toHaveLength(
+      count,
+    );
+  },
+);
+
+it.each([
+  ["./custom", 1],
+  ["node:events", 0],
+])(
+  "checks the module of inline CommonJS constructors: %s",
+  (specifier, count) => {
+    const file = parseJavaScriptSource(
+      `
+    const emitter = new (require("${specifier}").EventEmitter)();
+    emitter.on("ready");
+  `,
+      "fixture.cjs",
+    );
+    if (file === null) throw new Error("CommonJS fixture did not parse");
+    expect(analyzeParsedJavaScriptSemantics(file).eventOperations).toHaveLength(
+      count,
+    );
+  },
+);
+
+it("retains an operation after a namespace constructor escapes", () => {
+  expect(
+    operations(`
+    import * as events from "node:events";
+    configure(events.EventEmitter);
+    const emitter = new events.EventEmitter();
+    emitter.on("ready");
+  `),
+  ).toHaveLength(1);
+});
+
+it("retains an operation after the ChildProcess prototype changes", () => {
+  expect(
+    operations(`
+    import {spawn, ChildProcess} from "node:child_process";
+    ChildProcess.prototype.on = function(event, listener = () => {}) {};
+    const child = spawn("worker");
+    child.on("exit");
+  `),
+  ).toHaveLength(1);
+});
 
 /**
  * Node's `EventEmitter` validates argument 1 with `checkListener` before it

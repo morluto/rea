@@ -2177,6 +2177,7 @@ export const semanticMutableBuiltinOrigin = <Key = never>(
         path[0] === "FileReadStream" ||
         path[0] === "FileWriteStream")) ||
       (specifier === "buffer" && path[0] === "Buffer") ||
+      (specifier === "child_process" && path[0] === "ChildProcess") ||
       // `Stream` is the ancestor both fs stream classes extend, so a member installed
       // through a named `Stream` import reaches them. Measured on Node 24.22.1, the
       // named-import form constructs a handle from `{start:-1}` exactly like the

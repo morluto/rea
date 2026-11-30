@@ -33,7 +33,6 @@ import {
   opaqueCodeMayChangeGlobalRead,
   requiredModuleSurfaceTouched,
 } from "./javascriptSemanticEffectLog.js";
-import { semanticRequireOrigin } from "./javascriptSemanticRequireOrigin.js";
 import { createGlobalReferenceReader } from "./javascriptSemanticAmbientWrites.js";
 import { range } from "./javascriptStaticAnalysisHelpers.js";
 import {
@@ -238,13 +237,11 @@ const nodeEventEmitterConstruction = (
       : null;
   }
   if (!t.isNewExpression(value)) return null;
-  const path =
-    semanticRequireOrigin(value.callee, state)?.origin.importedPath ??
-    builtinDataEffectCallablePath(value.callee, state, [
-      "events",
-      "node:events",
-    ]);
-  if (path === undefined || path === null) return null;
+  const path = builtinDataEffectCallablePath(value.callee, state, [
+    "events",
+    "node:events",
+  ]);
+  if (path === null) return null;
   if (path.length === 0) return value;
   if (path.length !== 1) return null;
   const selected = path[0];
@@ -309,7 +306,15 @@ const provenNativeEventEmitterReceiver = (
   // The events module is shared by every receiver built from it, so a write to
   // any of its members, or an escape of its prototype object, replaces what the
   // method call selects.
-  if (requiredModuleSurfaceTouched(state, "events")) return false;
+  if (
+    requiredModuleSurfaceTouched(state, "events", ["EventEmitter", "default"])
+  )
+    return false;
+  if (
+    t.isCallExpression(construction) &&
+    requiredModuleSurfaceTouched(state, "child_process", ["ChildProcess"])
+  )
+    return false;
   // Passing the instance to another call lets that call replace the method
   // first. Writing the selected method or replacing the receiver's own prototype
   // selects a different contract the same way. A call that runs after this one
