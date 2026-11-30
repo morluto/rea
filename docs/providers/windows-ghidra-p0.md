@@ -248,8 +248,10 @@ object's private DACL. The random 256-bit bearer token stays in the private,
 immutable session descriptor and is redacted from diagnostic output.
 
 The batch launcher uses an absolute `cmd.exe`, fixed switches, delayed
-expansion disabled, and quoted tokens. Command-interpreter metacharacters in
-launch paths are unsupported. JVM home and temporary properties use quoted
+expansion disabled, and quoted tokens. Quotes, line breaks, and percent
+expansions in launch paths are unsupported. A percent span that appears only
+after the quoted tokens are joined is refused the same way. Quoted `&`, `^`,
+and `!` are passed through. JVM home and temporary properties use quoted
 `JDK_JAVA_OPTIONS`, preserving spaces. `APPDATA` and `LOCALAPPDATA` point into
 the private runtime, isolating Ghidra preferences, logs, and caches.
 
