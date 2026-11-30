@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { AnalysisInputError } from "../domain/analysisErrorCore.js";
+import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
 import { ArtifactReaderFailure } from "./ArtifactReader.js";
 import type { SafeOutputTree } from "./SafeOutputTree.js";
 import {
@@ -47,6 +48,12 @@ describe("output directory admission refusal", () => {
         },
       ],
     });
+    if (!(refused instanceof AnalysisInputError)) return;
+    const projected = projectAnalysisError(refused);
+    expect(projected.message).toBe(cause.message);
+    expect(projected.remediation.action).toContain("output_directory");
+    expect(projected.remediation.action).not.toContain("declared input schema");
+    expect(projected.recovery).toBeUndefined();
   });
 
   it.each([

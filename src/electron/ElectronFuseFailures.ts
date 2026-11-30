@@ -9,6 +9,7 @@ import {
   ArtifactFileCleanupFailure,
   artifactFileCompletion,
   artifactFileCancellationError,
+  unreadableSelectedPathRemediation,
 } from "../resources/index.js";
 import { analysisErrorWithCleanupDependencies } from "../domain/analysisErrorCleanup.js";
 import { regularFileCancellation } from "../filesystem/OwnedRegularFile.js";
@@ -122,14 +123,20 @@ export const electronFuseFailure = (
       ["ENOENT", "ENOTDIR", "ELOOP", "ENAMETOOLONG"].includes(
         String(cause.code),
       )
-    )
-      return new AnalysisInputError(operation, { cause }, [
+    ) {
+      const code = String(cause.code);
+      const message = `Selected artifact could not be read (${code}): ${path}.`;
+      return new AnalysisInputError(
+        operation,
         {
-          path: ["path"],
-          reason: "invalid_value",
-          message: `Selected artifact could not be read (${String(cause.code)}): ${path}.`,
+          cause,
+          conformsToInputContract: true,
+          userMessage: message,
+          remediationAction: unreadableSelectedPathRemediation(code, path),
         },
-      ]);
+        [{ path: ["path"], reason: "invalid_value", message }],
+      );
+    }
   }
   return new ProviderAdapterError(
     ELECTRON_FUSE_PROVIDER_IDENTITY.id,

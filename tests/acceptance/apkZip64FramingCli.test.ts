@@ -72,11 +72,22 @@ const expectRefusal = async (
   const { output, response } = await inspectBoth(cli, path);
   expect(output.exitCode, output.stderr).toBe(1);
   const cliError = analysisErrorProjectionSchema.parse(output.json);
-  expect(cliError).toMatchObject(expected);
+  const assertNoRecovery =
+    Object.hasOwn(expected, "recovery") && expected.recovery === undefined;
+  const match = assertNoRecovery
+    ? Object.fromEntries(
+        Object.entries(expected).filter(([key]) => key !== "recovery"),
+      )
+    : expected;
+  expect(cliError).toMatchObject(match);
   expect(output.json).not.toHaveProperty("normalized_result");
   expect(response).not.toHaveProperty("structuredContent.normalized_result");
   const mcpError = parseMcpToolError(response).error;
-  expect(mcpError).toMatchObject(expected);
+  expect(mcpError).toMatchObject(match);
+  if (assertNoRecovery) {
+    expect(cliError).not.toHaveProperty("recovery");
+    expect(mcpError).not.toHaveProperty("recovery");
+  }
   expect(mcpError.message).toBe(cliError.message);
   expect(Buffer.compare(await readFile(path), Buffer.from(bytes))).toBe(0);
 };
@@ -146,9 +157,10 @@ cliTest(
         code: "invalid_request",
         category: "invalid_input",
         retryable: false,
-        recovery: {
-          kind: "inspect_input_contract",
-          operation: "inspect_apk_signature",
+        recovery: undefined,
+        message: `Damaged ZIP/APK at byte ${String(scenario.diagnosticOffset)}: ${scenario.detail}.`,
+        remediation: {
+          action: `Damaged ZIP/APK at byte ${String(scenario.diagnosticOffset)}: ${scenario.detail}.`,
         },
         details: {
           issues: [

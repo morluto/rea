@@ -5,6 +5,12 @@ export const decompileInputError = (
   path: string,
   message: string,
 ): AnalysisInputError =>
-  new AnalysisInputError("decompile_all", { userMessage: message }, [
-    { path: [path], reason: "invalid_value", message },
-  ]);
+  new AnalysisInputError(
+    "decompile_all",
+    {
+      userMessage: message,
+      remediationAction: message,
+      conformsToInputContract: true,
+    },
+    [{ path: [path], reason: "invalid_value", message }],
+  );

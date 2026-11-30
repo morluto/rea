@@ -130,13 +130,21 @@ const selectionError = (
   input: SliceSelectionInput,
 ): AnalysisError => {
   if (failure.kind !== "target")
-    return new AnalysisInputError(operation, undefined, [
+    return new AnalysisInputError(
+      operation,
       {
-        path: [input.architectureField],
-        reason: "invalid_value",
-        message: failure.message,
+        conformsToInputContract: true,
+        userMessage: failure.message,
+        remediationAction: failure.message,
       },
-    ]);
+      [
+        {
+          path: [input.architectureField],
+          reason: "invalid_value",
+          message: failure.message,
+        },
+      ],
+    );
   return new AnalysisTargetFailureError(operation, path, failure.failure);
 };
 

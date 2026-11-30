@@ -37,6 +37,7 @@ import {
 } from "../../desktop/AgentEnvComputer.js";
 import { ComputerHelper } from "../../desktop/AgentEnvComputerHelper.js";
 import { AGENTENV_PROVIDER } from "../../desktop/AgentEnvProviderIdentity.js";
+import { unknownBuildComputer } from "./DesktopBuildCommands.js";
 import type { ComputerRelease } from "../../domain/desktop/computerRelease.js";
 import {
   resolveBuildComputerEnvironment,
@@ -133,13 +134,6 @@ export interface BuildComputerSteps {
   readonly witness: DesktopBuildWitness;
   readonly turns: DesktopBuildTurns;
 }
-
-const unknownComputer = (operation: string) =>
-  new AnalysisInputError(operation, {
-    userMessage:
-      "No build computer has this id in this REA server; start one with start_build_computer.",
-    conformsToInputContract: true,
-  });
 
 const failure = (
   operation: string,
@@ -610,7 +604,7 @@ export class DesktopBuildComputers {
     const held = this.#computers.get(id);
     const computer = held?.computer;
     if (held === undefined || computer === undefined || held.closing)
-      return err(unknownComputer(ACT));
+      return err(unknownBuildComputer(ACT));
     const call = driverCall(action, fields);
     if (!call.ok)
       return err(
@@ -732,7 +726,7 @@ export class DesktopBuildComputers {
     >
   > {
     const held = this.#computers.get(id);
-    if (held === undefined) return err(unknownComputer(CLOSE));
+    if (held === undefined) return err(unknownBuildComputer(CLOSE));
     held.closing = true;
     // Tear down only once the call it cancels has ended; the calls waiting are refused.
     const release = await held.turns.close(() => this.#retire(id));

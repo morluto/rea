@@ -243,9 +243,9 @@ it.each([
         },
       });
       if (recovery === undefined) {
-        expect(error.recovery).toMatchObject({
-          kind: "inspect_input_contract",
-        });
+        expect(error.recovery).toBeUndefined();
+        expect(error.message).toBe(message);
+        expect(error.remediation?.action).toBe(message);
       } else {
         expect(error.remediation.action).toMatch(recovery.action);
         // Recovery names contract operations only; each adapter renders its spelling.

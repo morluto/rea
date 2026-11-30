@@ -209,9 +209,17 @@ it("attributes source file admission and JSON failures to source.path", async ()
     const { error } = parseMcpToolError(result);
     expect(error).toMatchObject({
       code: "invalid_request",
-      recovery: { kind: "inspect_input_contract", operation: TOOL },
       details: { issues: [{ path: ["source", "path"], reason }] },
     });
+    if (reason === "invalid_format")
+      expect(error.recovery).toEqual({
+        kind: "inspect_input_contract",
+        operation: TOOL,
+      });
+    else {
+      expect(error.recovery).toBeUndefined();
+      expect(error.remediation?.action).not.toContain("declared input schema");
+    }
     expect(JSON.stringify(error)).not.toContain(
       "inline JSON cannot be exported",
     );

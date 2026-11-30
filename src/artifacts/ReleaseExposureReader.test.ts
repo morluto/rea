@@ -1071,10 +1071,13 @@ it("names audit_release_exposure in recovery for a missing artifact", async () =
       ignoreText,
     );
     if (result.ok) throw new Error("Expected a missing artifact refusal.");
-    expect(projectAnalysisError(result.error).recovery).toEqual({
-      kind: "inspect_input_contract",
+    const projected = projectAnalysisError(result.error);
+    expect(projected.details).toMatchObject({
       operation: "audit_release_exposure",
     });
+    expect(projected.message).toContain("ENOENT");
+    expect(projected.recovery).toBeUndefined();
+    expect(projected.remediation.action).not.toContain("declared input schema");
   } finally {
     await reader.close();
   }

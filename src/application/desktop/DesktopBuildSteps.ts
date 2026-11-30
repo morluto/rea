@@ -1,8 +1,6 @@
 import type { AnalysisError } from "../../domain/analysisErrorBase.js";
-import {
-  AnalysisInputError,
-  cancelledBy,
-} from "../../domain/analysisErrorCore.js";
+import { cancelledBy } from "../../domain/analysisErrorCore.js";
+import { unknownBuildComputer } from "./DesktopBuildCommands.js";
 import type { JsonValue } from "../../domain/jsonValue.js";
 import { err, ok, type Result } from "../../domain/result.js";
 import type { ProgressReporter } from "../../ports/ProgressReporter.js";
@@ -17,14 +15,6 @@ import type {
   CheckedTask,
   DesktopBuildWitness,
 } from "./DesktopBuildWitness.js";
-
-const unknownComputer = (operation: string) =>
-  new AnalysisInputError(operation, {
-    userMessage:
-      "No build computer has this id in this REA server; start one with start_build_computer.",
-    remediationAction: "Start one with start_build_computer.",
-    conformsToInputContract: true,
-  });
 
 type Identified<Value> = { readonly computer_id: string } & Value;
 
@@ -59,7 +49,8 @@ export class DesktopBuildSteps {
     >
   > {
     const steps = this.computers.steps(input.computer_id);
-    if (steps === undefined) return err(unknownComputer("start_build_capture"));
+    if (steps === undefined)
+      return err(unknownBuildComputer("start_build_capture"));
     // The screenshot of the opened app takes the same turn as the start.
     return steps.turns.run("start_build_capture", signal, async (turn) => {
       const { computer_id: _id, ...launch } = input;
@@ -160,7 +151,7 @@ export class DesktopBuildSteps {
     ) => Promise<Result<Value, AnalysisError>>,
   ): Promise<Result<Identified<Value>, AnalysisError>> {
     const steps = this.computers.steps(id);
-    if (steps === undefined) return err(unknownComputer(operation));
+    if (steps === undefined) return err(unknownBuildComputer(operation));
     const result = await steps.turns.run(operation, signal, (turn) =>
       run(steps, turn),
     );

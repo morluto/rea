@@ -2398,7 +2398,7 @@ describe("Ghidra ordinary input refusals", () => {
     ["procedure_pseudo_code", { procedure: "missing" }, "not_found"],
     ["search_bytes", { pattern: "00" }, "invalid_request"],
   ] as const)(
-    "keeps schema recovery for an ordinary %s refusal",
+    "reports an ordinary %s refusal through the bridge message",
     async (operation, parameters, remoteCode) => {
       const message = "Fixture bridge rejected the request";
       const client = await createElfClient(remoteFailure(remoteCode, message));
@@ -2407,14 +2407,20 @@ describe("Ghidra ordinary input refusals", () => {
       });
       const result = await client.execute(operation, parameters);
       if (result.ok) throw new Error("Expected an input refusal");
-      expect(projectAnalysisError(result.error)).toMatchObject({
+      const projected = projectAnalysisError(result.error);
+      expect(projected).toMatchObject({
         code: "invalid_request",
-        recovery: { kind: "inspect_input_contract", operation },
+        message,
+        remediation: { action: message },
         details: {
           diagnostics: { remote_code: remoteCode },
           issues: [{ path: [], message }],
         },
       });
+      expect(projected.recovery).toBeUndefined();
+      expect(projected.remediation.action).not.toContain(
+        "declared input schema",
+      );
     },
   );
 });

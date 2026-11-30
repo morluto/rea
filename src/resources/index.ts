@@ -107,6 +107,7 @@ export {
   projectOwnedArtifactIdentityFailure,
   projectOwnedArtifactInputFailure,
   projectSelectedArtifactFileFailure,
+  unreadableSelectedPathRemediation,
   projectStableArtifactFailure,
   readerIntegrityFailure,
   stableArtifactInputFailure,

@@ -681,8 +681,13 @@ it("attributes an existing output directory to output_directory", async () => {
     path: imagePath,
     output_directory: existing,
   });
-  expect(parseMcpToolError(refused).error).toMatchObject({
+  const error = parseMcpToolError(refused).error;
+  expect(error).toMatchObject({
     code: "invalid_request",
+    message: "Output root already exists",
+    remediation: {
+      action: expect.stringContaining("output_directory"),
+    },
     details: {
       issues: [
         {
@@ -692,4 +697,5 @@ it("attributes an existing output directory to output_directory", async () => {
       ],
     },
   });
+  expect(error).not.toHaveProperty("recovery");
 });

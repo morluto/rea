@@ -61,6 +61,39 @@ describe("input issue projection", () => {
     ]);
   });
 
+  it("keeps a custom schema check on the declared input contract", () => {
+    const schema = z.object({
+      endpoint: z.string().refine((value) => value.startsWith("http://"), {
+        message: "endpoint must be an http URL",
+      }),
+    });
+    const input = { endpoint: "not a url" };
+    const parsed = schema.safeParse(input);
+    if (parsed.success) throw new Error("expected invalid input");
+    const projected = projectAnalysisError(
+      analysisInputErrorFromIssues(
+        "list_browser_targets",
+        parsed.error.issues,
+        input,
+      ),
+    );
+
+    expect(projected.remediation.action).toContain("declared input schema");
+    expect(projected.recovery).toEqual({
+      kind: "inspect_input_contract",
+      operation: "list_browser_targets",
+    });
+    expect(projected.details).toMatchObject({
+      issues: [
+        {
+          path: ["endpoint"],
+          reason: "invalid_value",
+          message: "endpoint must be an http URL",
+        },
+      ],
+    });
+  });
+
   it("reports inclusive bounds and never names an excluded bound as allowed", () => {
     const schema = z.object({
       positive: z.number().int().positive(),

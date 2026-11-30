@@ -15,6 +15,7 @@ import {
   AnalysisInputError,
   AnalysisTargetFailureError,
 } from "../../domain/analysisErrorCore.js";
+import { projectAnalysisError } from "../../domain/analysisErrorProjection.js";
 
 const selectNativeImage = (
   bytes: Buffer,
@@ -399,6 +400,30 @@ describe.each(Object.entries(MAPPERS))(
         path: "/a.dylib",
         failure: { kind: "malformed", format: "macho" },
       });
+    });
+
+    it("names the slices a universal Mach-O still needs", async () => {
+      const { bytes } = fat([
+        [CPU_X86_64, 3],
+        [CPU_ARM64, 0],
+      ]);
+      const refused = await select(bytes, undefined as never).then(
+        () => {
+          throw new Error("expected a selection refusal");
+        },
+        (cause: unknown) => cause,
+      );
+      expect(refused).toBeInstanceOf(AnalysisInputError);
+      if (!(refused instanceof AnalysisInputError)) return;
+      const projected = projectAnalysisError(refused);
+      expect(projected.message).toContain("select one architecture");
+      expect(projected.message).toContain("x86_64");
+      expect(projected.message).toContain("arm64");
+      expect(projected.remediation.action).toBe(projected.message);
+      expect(projected.recovery).toBeUndefined();
+      expect(projected.remediation.action).not.toContain(
+        "declared input schema",
+      );
     });
 
     it("refuses an alignment outside coverage as an unsupported target", async () => {

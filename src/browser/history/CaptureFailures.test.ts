@@ -572,13 +572,13 @@ it.each(["ENOENT", "ENOTDIR", "ELOOP", "ENAMETOOLONG"])(
       new Error(`${code}: lstat '/selected/input.har'`),
       { code },
     );
-    expect(
-      projectAnalysisError(
-        historicalCaptureFailure(input, cause, "capture-read"),
-      ),
-    ).toMatchObject({
+    const projected = projectAnalysisError(
+      historicalCaptureFailure(input, cause, "capture-read"),
+    );
+    expect(projected).toMatchObject({
       code: "invalid_request",
       category: "invalid_input",
+      message: expect.stringContaining(code),
       details: {
         issues: [
           {
@@ -588,6 +588,10 @@ it.each(["ENOENT", "ENOTDIR", "ELOOP", "ENAMETOOLONG"])(
         ],
       },
     });
+    expect(projected.recovery).toBeUndefined();
+    expect(projected.remediation.action).not.toContain("declared input schema");
+    if (code === "ENOENT")
+      expect(projected.remediation.action).toContain("was not found");
   },
 );
 

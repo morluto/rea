@@ -189,9 +189,9 @@ cliTest(
       expect(response.json).toMatchObject({
         code: "invalid_request",
         category: "invalid_input",
-        recovery: {
-          kind: "inspect_input_contract",
-          operation: "export_web_scripts",
+        message: "Output root already exists",
+        remediation: {
+          action: expect.stringContaining("already exists"),
         },
         details: {
           operation: "export_web_scripts",
@@ -204,6 +204,7 @@ cliTest(
           ],
         },
       });
+      expect(response.json).not.toHaveProperty("recovery");
     }
     expect(await readdir(retained)).toEqual(["marker.txt"]);
   },

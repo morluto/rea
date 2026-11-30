@@ -306,7 +306,7 @@ const expectComparisonRejection = (
         code: "invalid_request",
         category: "invalid_input",
         message: parsed.error.message,
-        recovery: { kind: "inspect_input_contract", operation: tool },
+        remediation: { action: parsed.error.message },
         details: {
           operation: tool,
           issues: [
@@ -319,6 +319,7 @@ const expectComparisonRejection = (
         },
       },
     });
+    expect(parsed.error).not.toHaveProperty("recovery");
     return;
   }
   const reason =

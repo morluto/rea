@@ -51,13 +51,14 @@ const expectMissingInputFailureText = (text: string, path: string): void => {
     "invalid_request",
     "invalid_input",
     "trace-application-feature",
-    "tools/list",
-    "inspect_input_contract",
+    "could not be read",
     path,
     "read-failed",
     "ENOENT",
   ])
     expect(normalizedText).toContain(value);
+  expect(normalizedText).not.toContain("inspect_input_contract");
+  expect(normalizedText).not.toContain("tools/list");
 };
 
 it.each(["json", "toon", "yaml", "md"] as const)(
@@ -91,11 +92,7 @@ it.each(["json", "toon", "yaml", "md"] as const)(
             category: "invalid_input",
             retryable: false,
             remediation: {
-              action: expect.stringContaining("tools/list"),
-            },
-            recovery: {
-              kind: "inspect_input_contract",
-              operation: "trace-application-feature",
+              action: expect.stringContaining("could not be read"),
             },
             details: {
               input_path: missingPath,
@@ -107,6 +104,7 @@ it.each(["json", "toon", "yaml", "md"] as const)(
               ],
             },
           });
+          expect(document.recovery).toBeUndefined();
         }
       } finally {
         process.exitCode = previousExitCode;
@@ -136,11 +134,7 @@ it.each(["json", "toon", "yaml", "md"] as const)(
             category: "invalid_input",
             retryable: false,
             remediation: {
-              action: expect.stringContaining("tools/list"),
-            },
-            recovery: {
-              kind: "inspect_input_contract",
-              operation: "trace-application-feature",
+              action: expect.stringContaining("could not be read"),
             },
             details: {
               input_path: missingPath,
@@ -149,6 +143,7 @@ it.each(["json", "toon", "yaml", "md"] as const)(
           },
           meta: { command: "trace-application-feature" },
         });
+        expect(document.error.recovery).toBeUndefined();
       } else {
         if (format === "md") {
           expect(result.text).toContain("## ok\n\nfalse");

@@ -111,6 +111,14 @@ export const refused = (
     conformsToInputContract: true,
   });
 
+/** A computer id this server does not hold. */
+export const unknownBuildComputer = (operation: string): AnalysisInputError =>
+  refused(
+    operation,
+    "No build computer has this id in this REA server; start one with start_build_computer.",
+    "Start one with start_build_computer.",
+  );
+
 /** Run one `rea` command in the computer; the controller owns the reply's fields. */
 export const runRea = (
   computer: ControlledComputer,

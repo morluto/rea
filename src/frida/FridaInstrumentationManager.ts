@@ -43,6 +43,7 @@ import { AnalysisCleanupLease } from "../resources/index.js";
 import type { JsonValue } from "../domain/jsonValue.js";
 import { err, ok, type Result } from "../domain/result.js";
 import {
+  detachedFridaSession,
   unknownFridaScript,
   unknownFridaSession,
 } from "../domain/fridaInputErrors.js";
@@ -671,7 +672,8 @@ export class FridaInstrumentationManager implements FridaInstrumentationPort {
         }),
       );
     }
-    if (managed.detached) return err(unknownFridaSession(operation, sessionId));
+    if (managed.detached)
+      return err(detachedFridaSession(operation, sessionId));
     return ok(managed);
   }
 

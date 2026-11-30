@@ -149,16 +149,41 @@ export const projectSelectedArtifactFileFailure = (
       ...options,
       cause,
     });
-  if (isSelectedRegularFileError(cause))
-    return new AnalysisInputError(operation, { ...options, cause }, [
+  if (isSelectedRegularFileError(cause)) {
+    const code = String(cause.code);
+    const message = `Selected ${description} could not be read (${code}): ${path}.`;
+    return new AnalysisInputError(
+      operation,
       {
-        path: requestFieldPath(field),
-        reason: "invalid_value",
-        message: `Selected ${description} could not be read (${String(cause.code)}): ${path}.`,
+        ...options,
+        cause,
+        conformsToInputContract: true,
+        userMessage: message,
+        remediationAction: unreadableSelectedPathRemediation(code, path),
       },
-    ]);
+      [
+        {
+          path: requestFieldPath(field),
+          reason: "invalid_value",
+          message,
+        },
+      ],
+    );
+  }
   return undefined;
 };
+
+/**
+ * Next step when a schema-valid path does not name a readable file.
+ * A missing path is not an input-schema mistake.
+ */
+export const unreadableSelectedPathRemediation = (
+  code: string,
+  path: string,
+): string =>
+  code === "ENOENT" || code === "ENOTDIR"
+    ? `The selected target was not found (${code}). Check ${path} and retry.`
+    : `The selected path could not be read (${code}). Check ${path} and retry.`;
 
 /** Explain the selected image read budget and its fixed upper bound. */
 export const imageFileSizeRemediation = (

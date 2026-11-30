@@ -932,7 +932,7 @@ it("reports an unknown decoder ID as the rejected field of each MCP operation", 
       code: "invalid_request",
       category: "invalid_input",
       message: expect.stringContaining(message),
-      recovery: { kind: "inspect_input_contract", operation: name },
+      remediation: { action: expect.stringContaining(recovery) },
       details: {
         operation: name,
         issues: [
@@ -948,6 +948,7 @@ it("reports an unknown decoder ID as the rejected field of each MCP operation", 
         },
       },
     });
+    expect(error).not.toHaveProperty("recovery");
   }
   expect(
     (await readdir(f.directory)).filter((name) => name.startsWith("decoder-")),

@@ -190,6 +190,77 @@ describe("agent recovery metadata", () => {
     expect(analysisErrorProjectionSchema.parse(projected)).toEqual(projected);
   });
 
+  it("keeps schema remediation for a missing argument", () => {
+    const projected = projectAnalysisError(
+      new AnalysisInputError("load_frida_script", undefined, [
+        { path: ["session_id"], reason: "missing_argument" },
+      ]),
+    );
+
+    expect(projected.message).toBe(
+      "Analysis input is invalid. Check the arguments and try again.",
+    );
+    expect(projected.remediation.action).toContain("declared input schema");
+    expect(projected.recovery).toEqual({
+      kind: "inspect_input_contract",
+      operation: "load_frida_script",
+    });
+  });
+
+  it("presents a schema-valid refusal as the producer's next step", () => {
+    const message =
+      "No open Frida session 00000000-0000-4000-8000-000000000001; start one with start_frida_session.";
+    const projected = projectAnalysisError(
+      new AnalysisInputError("load_frida_script", undefined, [
+        { path: ["session_id"], reason: "invalid_value", message },
+      ]),
+    );
+
+    expect(projected.message).toBe(message);
+    expect(projected.remediation.action).toBe(message);
+    expect(projected.recovery).toBeUndefined();
+    expect(projected.remediation.action).not.toContain("declared input schema");
+    expect(analysisErrorProjectionSchema.parse(projected)).toEqual(projected);
+  });
+
+  it("uses the authored explanation when a conforming refusal has no issue text", () => {
+    const message =
+      "No build computer has this id in this REA server; start one with start_build_computer.";
+    const projected = projectAnalysisError(
+      new AnalysisInputError("act_on_build_computer", {
+        userMessage: message,
+        conformsToInputContract: true,
+      }),
+    );
+
+    expect(projected.message).toBe(message);
+    expect(projected.remediation.action).toBe(message);
+    expect(projected.recovery).toBeUndefined();
+    expect(projected.remediation.action).not.toContain("declared input schema");
+  });
+
+  it("keeps schema remediation when conformance is explicitly false", () => {
+    const projected = projectAnalysisError(
+      new AnalysisInputError(
+        "inspect_analysis_view",
+        { conformsToInputContract: false },
+        [
+          {
+            path: ["view"],
+            reason: "invalid_value",
+            message: "This value is refused as a contract violation.",
+          },
+        ],
+      ),
+    );
+
+    expect(projected.remediation.action).toContain("declared input schema");
+    expect(projected.recovery).toEqual({
+      kind: "inspect_input_contract",
+      operation: "inspect_analysis_view",
+    });
+  });
+
   it("separates timeout-state inspection from client deadline recovery", () => {
     const projected = projectAnalysisError(
       new AnalysisTimeoutError("inspect_binary_layout", 2_500),
