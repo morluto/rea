@@ -3,7 +3,7 @@ import { createVerifierCommands } from "../../../scripts/lib/verify-commands.mjs
 import { withVerifierCleanup } from "../../../scripts/lib/verifier-cleanup.mjs";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { describe, expect, it, onTestFinished } from "vitest";
@@ -176,6 +176,7 @@ registerHooks({
   resolve(specifier, context, next) {
     const resolved = next(specifier, context);
     const name = imports.find((item) => {
+      if (item.bundledSource) return false;
       if (resolved.url.includes(item.path)) return true;
       if (!item.path.startsWith("/dist/") || !item.path.endsWith(".js")) return false;
       const facade = "/dist/cli-runtime/" + item.path.slice(6, -3).split("/").join("__") + "-";
@@ -329,6 +330,48 @@ describe("CLI startup imports", () => {
         "--json",
       ]),
     ).resolves.toEqual(new Set(["javascript-application"]));
+  });
+
+  it("detects marked modules by source inside bundled chunks", async () => {
+    const directory = "dist/cli-runtime";
+    const names = (await readdir(directory)).filter((name) =>
+      name.endsWith(".js"),
+    );
+    const chunks = await Promise.all(
+      names.map(async (name) => {
+        const path = join(directory, name);
+        return { path, source: await readFile(path, "utf8") };
+      }),
+    );
+    const controls = [
+      {
+        name: "composed-workflow-evidence",
+        path: "/dist/application/WorkflowEvidence.js",
+        symbol: /export \{[^}]*\bcreateWorkflowEvidence\b/u,
+        bundledSource: true,
+      },
+      {
+        name: "one-shot-operation-catalog",
+        path: "/dist/application/oneShotOperationInput.js",
+        symbol: /export \{[^}]*\badmitOneShotOperation\b/u,
+        bundledSource: true,
+      },
+    ];
+    const entries = controls.map(({ symbol }) => {
+      const chunk = chunks.find(({ source }) => symbol.test(source));
+      if (chunk === undefined)
+        throw new Error("Missing bundled control export");
+      return "./" + chunk.path.replaceAll("\\", "/");
+    });
+    const imports = await resolvedPackages(
+      evaluate(
+        entries
+          .map((entry) => `await import(${JSON.stringify(entry)});`)
+          .join("\n"),
+      ),
+      controls,
+    );
+    expect(imports).toEqual(new Set(controls.map(({ name }) => name)));
   });
 
   it("inspects a ZIP without loading unrelated provider and workflow modules", async () => {
