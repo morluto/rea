@@ -27,6 +27,7 @@ import {
   type ArtifactResourceOwner,
   ArtifactResourceScope,
   ArtifactReaderFailure,
+  readMachoTargetEncryptionLimitations,
 } from "../resources/index.js";
 import { basename } from "node:path";
 import { regularFileCancellation } from "../filesystem/OwnedRegularFile.js";
@@ -197,6 +198,8 @@ export class KunaSessionClient implements AnalysisClient {
     | undefined;
   /** The target's section table, read once from the verified private input. */
   #layout: Promise<Result<KunaInventoryLayout, AnalysisError>> | undefined;
+  /** Read once from the admitted target; every later result carries it. */
+  #encryptionLimitations: readonly string[] | undefined;
   #project: Promise<Result<KunaProject, AnalysisError>> | undefined;
   /** The cache lookup that decides #project, shared by concurrent first requests. */
   #starting: Promise<void> | undefined;
@@ -356,6 +359,17 @@ export class KunaSessionClient implements AnalysisClient {
     if (!installed.ok) return installed;
     const installation = installed.value;
     try {
+      // Kuna analyzes a private copy of a thin image; a PE target has no
+      // Mach-O slice and reads no encryption state. Kuna reports addresses
+      // itself; REA classifies Mach-O ones against the declared sections but
+      // has not verified the base Kuna maps the copy at.
+      this.#encryptionLimitations ??=
+        await readMachoTargetEncryptionLimitations(
+          this.#target,
+          { kind: "rea-thin-image-unverified-base", engine: "Kuna" },
+          this.#resourceScope,
+          options.signal,
+        );
       if (operation === "health")
         return ok(
           this.#execution([], installation, {
@@ -407,7 +421,11 @@ export class KunaSessionClient implements AnalysisClient {
         ),
       );
     } catch (cause: unknown) {
-      if (isAborted(options.signal)) {
+      // A cancelled read whose descriptor close failed keeps that cleanup.
+      if (
+        isAborted(options.signal) &&
+        !(cause instanceof ArtifactReaderFailure && cause.cleanup !== undefined)
+      ) {
         const cancellation = regularFileCancellation(cause);
         return err(
           cancelledBy(
@@ -484,7 +502,7 @@ export class KunaSessionClient implements AnalysisClient {
     answer: Answer,
   ): AnalysisExecution {
     return buildKunaExecution(
-      operationLimitations,
+      [...(this.#encryptionLimitations ?? []), ...operationLimitations],
       installation,
       answer,
       this.#exportState(),

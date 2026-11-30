@@ -142,6 +142,12 @@ import {
   isGhidraMainSelector,
 } from "./GhidraMachoEntryHint.js";
 import {
+  machoEncryptionUnknownLimitation,
+  machoTargetEncryptionLimitations,
+  machoTargetSliceOffset,
+  type MachoProgramInput,
+} from "../domain/apple/machoEncryptionLimitations.js";
+import {
   isGhidraInputFailureCode,
   type GhidraSessionError,
 } from "./GhidraSessionError.js";
@@ -612,6 +618,9 @@ export const createGhidraProviderClient = (input: {
   ];
   // Replaced by the reported per-program outcome once the handshake is checked.
   const disabledAnalyzerLimitations: string[] = [];
+  // Read once from the imported bytes after the session starts.
+  const encryptionLimitations: string[] = [];
+  let encryptionRead = false;
   const rawLanguage =
     target.format === "raw-binary"
       ? ghidraRawBinaryLanguage(
@@ -853,6 +862,16 @@ export const createGhidraProviderClient = (input: {
     providerStarted ? client.operationHealthSnapshot?.() : undefined;
   // Only a thin image REA imported itself has Ghidra's import at the declared
   // vmaddrs; universal slices and caller projects are not established here.
+  const machoProgram: MachoProgramInput =
+    projection.source === "existing-project"
+      ? {
+          kind: "other-program",
+          reason:
+            "The selected Ghidra project may rebase, patch or decrypt this image",
+        }
+      : target.format === "mach-o"
+        ? { kind: "rea-thin-image" }
+        : { kind: "rea-universal-container", engine: "Ghidra" };
   const machoMainEntryHint = async (
     failure: GhidraSessionError,
     request: Readonly<Record<string, JsonValue>>,
@@ -863,7 +882,7 @@ export const createGhidraProviderClient = (input: {
   }> => {
     if (
       target.format !== "mach-o" ||
-      projection.source === "existing-project" ||
+      machoProgram.kind !== "rea-thin-image" ||
       failure.kind !== "remote" ||
       failure.remoteCode !== "procedure_not_found" ||
       !isGhidraMainSelector(request.procedure) ||
@@ -902,9 +921,42 @@ export const createGhidraProviderClient = (input: {
     };
   };
   let projectHistory: Evidence | undefined;
+  const sliceOffset = machoTargetSliceOffset(target);
+  const readEncryptionLimitations = async (
+    signal: AbortSignal | undefined,
+  ): Promise<AnalysisError | undefined> => {
+    if (
+      encryptionRead ||
+      sliceOffset === undefined ||
+      client.readTargetSnapshotRanges === undefined
+    )
+      return undefined;
+    const read = await client.readTargetSnapshotRanges(
+      (range, size) =>
+        machoTargetEncryptionLimitations(
+          range,
+          size,
+          sliceOffset,
+          machoProgram,
+        ),
+      signal,
+    );
+    if (!read.ok && read.error.cleanupFailure !== undefined)
+      return read.error.cleanupFailure;
+    encryptionLimitations.splice(
+      0,
+      encryptionLimitations.length,
+      ...(read.ok
+        ? read.value
+        : [machoEncryptionUnknownLimitation("its bytes could not be read")]),
+    );
+    encryptionRead = true;
+    return undefined;
+  };
   const checkSessionObservations = async (
     operation: AnalysisOperation,
     info: GhidraSessionInfo,
+    signal: AbortSignal | undefined,
   ): Promise<AnalysisError | undefined> => {
     if (target.format === "pe") {
       pdbLimitations.splice(
@@ -990,7 +1042,10 @@ export const createGhidraProviderClient = (input: {
           ...ghidraDisabledAnalyzerLimitations(info.disabled_analyzers),
         );
     }
-    if (extensionFailure === undefined) return undefined;
+    // A snapshot read whose cleanup failed reports that failure; the
+    // session stays open and the next start reads again.
+    if (extensionFailure === undefined)
+      return await readEncryptionLimitations(signal);
     const closed = await client.close();
     return closed.ok
       ? extensionFailure
@@ -1016,7 +1071,11 @@ export const createGhidraProviderClient = (input: {
       );
     if (operation === "health" || handshakeEstablishesProvider)
       providerStarted = true;
-    const failed = await checkSessionObservations(operation, started.value);
+    const failed = await checkSessionObservations(
+      operation,
+      started.value,
+      options?.signal,
+    );
     return failed === undefined ? started : err(failed);
   };
   const releaseLimitation = unverifiedGhidraBuildLimitation(
@@ -1043,6 +1102,7 @@ export const createGhidraProviderClient = (input: {
             ]),
       ...providerLimitations,
       ...targetLimitations,
+      ...encryptionLimitations,
       ...(psp ? GHIDRA_PSP_LIMITATIONS : []),
       ...softFloatLimitations,
       ...riscvPolicyLimitations,

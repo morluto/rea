@@ -106,6 +106,12 @@ import {
 } from "./GhidraSessionErrorProjection.js";
 import { GhidraLaunchError, GhidraHeadlessLauncher } from "./GhidraLauncher.js";
 import { strippedMachoWithMain } from "./GhidraMachoEntryHint.fixture.js";
+import { ghidraMachoMainEntryCandidate } from "./GhidraMachoEntryHint.js";
+import {
+  ENCRYPTED_UNIVERSAL_SLICE_OFFSET,
+  encryptedMacho,
+  encryptedUniversalMacho,
+} from "../domain/apple/machoEncryption.fixture.js";
 import {
   AnalysisArtifactChangedError,
   AnalysisCancelledError,
@@ -2111,9 +2117,13 @@ const missingMachoMain = async (options: {
           size: number,
         ) => Promise<T>,
       ) => {
-        snapshot.reads += 1;
-        if (options.snapshotFailure !== undefined)
-          return err(options.snapshotFailure);
+        // The session also reads the slice's encryption state; only the
+        // LC_MAIN advisory read is counted and made to fail.
+        if (read === ghidraMachoMainEntryCandidate) {
+          snapshot.reads += 1;
+          if (options.snapshotFailure !== undefined)
+            return err(options.snapshotFailure);
+        }
         return ok(
           await read(
             async (position, length) =>
@@ -2148,6 +2158,124 @@ const missingMachoMain = async (options: {
     await client.close();
   }
 };
+
+const machoAddressLimitations = async (
+  image: Buffer,
+  project?: {
+    readonly session: GhidraSessionInfo;
+    readonly environment: Readonly<Record<string, string>>;
+  },
+  target: BinaryTarget = executableTarget("mach-o", "arm64"),
+) => {
+  const ghidra = provider(
+    installationHost(),
+    () => ({
+      start: async () => ok(project?.session ?? sessionInfo()),
+      callTool: async () => ok("0x100000460"),
+      readTargetSnapshotRanges: async <T>(
+        read: (
+          range: (position: number, length: number) => Promise<Uint8Array>,
+          size: number,
+        ) => Promise<T>,
+      ) =>
+        ok(
+          await read(
+            async (position, length) =>
+              image.subarray(position, position + length),
+            image.byteLength,
+          ),
+        ),
+      close: async () => ok(null),
+    }),
+    project?.environment,
+  );
+  onTestFinished(async () => {
+    await ghidra.closeOwnedResources();
+  });
+  const resolved = await ghidra.resolveAnalysisProfile(target);
+  if (!resolved.ok) throw resolved.error;
+  if (resolved.value.profile === null)
+    throw new Error("Expected a bound Ghidra profile");
+  const client = ghidra.createClient(target, resolved.value.profile);
+  try {
+    const result = await client.execute("procedure_address", {
+      procedure: "0x100000460",
+    });
+    if (!result.ok) throw result.error;
+    return result.value.limitations;
+  } finally {
+    await client.close();
+  }
+};
+
+describe("Ghidra results on an encrypted Mach-O slice", () => {
+  it("states the ciphertext range on results from an encrypted slice", async () => {
+    const limitations = await machoAddressLimitations(encryptedMacho(1));
+    expect(
+      limitations.filter((line) =>
+        line.includes(
+          "are ciphertext (cryptid 1), at VM addresses 0x100004000-0x100008000",
+        ),
+      ),
+    ).toHaveLength(1);
+  });
+
+  it("leaves a selected project's ciphertext addresses unknown", async () => {
+    const root = await createTestTempDirectory("rea-encrypted-project-");
+    await mkdir(join(root, "selected.rep"));
+    await writeFile(join(root, "selected.gpr"), "marker");
+    const limitations = await machoAddressLimitations(encryptedMacho(1), {
+      session: {
+        ...sessionInfo(),
+        read_only: true,
+        existing_project: true as const,
+        analysis_complete: null,
+        capabilities: GHIDRA_SESSION_CAPABILITIES.filter(
+          (name) => !GHIDRA_MUTATING_OPERATIONS.has(name),
+        ),
+      },
+      environment: { REA_GHIDRA_PROJECT_PATH: join(root, "selected.gpr") },
+    });
+    const notes = limitations.join("\n");
+    expect(notes).toContain("are ciphertext (cryptid 1);");
+    expect(notes).not.toContain("0x100004000");
+    expect(notes).toContain(
+      "whether its program memory still holds this ciphertext, and at which addresses, is unknown",
+    );
+  });
+
+  it("leaves addresses unknown when Ghidra selects the slice from a universal file", async () => {
+    const limitations = await machoAddressLimitations(
+      encryptedUniversalMacho(1),
+      undefined,
+      {
+        path: "/tmp/fixture",
+        sha256: "a".repeat(64),
+        kind: "executable",
+        format: "mach-o-universal",
+        architecture: "arm64",
+        availableArchitectures: ["arm64"],
+        universalSlice: {
+          offset: ENCRYPTED_UNIVERSAL_SLICE_OFFSET,
+          size: 0x8000,
+        },
+      },
+    );
+    const notes = limitations.join("\n");
+    expect(notes).toContain(
+      "Bytes 32768-49152 (input file offsets, end exclusive) of the slice at offset 16384 are ciphertext (cryptid 1);",
+    );
+    expect(notes).not.toContain("0x100004000");
+    expect(notes).toContain(
+      "Ghidra loaded the universal container and selected this slice itself; whether its program memory still holds this ciphertext, and at which addresses, is unknown.",
+    );
+  });
+
+  it("adds no encryption limitation for an unencrypted slice", async () => {
+    const limitations = await machoAddressLimitations(encryptedMacho(0));
+    expect(limitations.join("\n")).not.toMatch(/ciphertext|Encryption status/u);
+  });
+});
 
 describe("Ghidra missing main on a Mach-O with LC_MAIN", () => {
   it.each(["main", "_main", "MAIN", " main "])(
