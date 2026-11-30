@@ -122,6 +122,21 @@ it("counts distinct retained IPC channels per operation and reads one group's ob
   ]);
   expect(groups.coverage).toMatchObject({ total: 4, exhausted: true });
 
+  const firstGroup = await view({
+    kind: "javascript-fact-groups",
+    where,
+    group_by: ["operation", "channel"],
+    limit: 1,
+  });
+  if (firstGroup.kind !== "javascript-fact-groups")
+    throw new Error("Expected first fact group");
+  expect(firstGroup.rows).toEqual(groups.rows.slice(0, 1));
+  expect(firstGroup.coverage).toMatchObject({
+    total: 4,
+    exhausted: false,
+    next_offset: 1,
+  });
+
   const byOperation = javascriptFactGroupsViewRequestSchema.parse({
     kind: "javascript-fact-groups",
     where: { ...where, paths: ["preload.js", "main.js"] },

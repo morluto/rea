@@ -5,6 +5,7 @@ import {
   readClientConfigurationFiles,
   inlineRegistrationEnvironment,
   inlineRegistrationOrigins,
+  inlineCaution,
   inlineRegistrationOverride,
   clientConfigurationForWrite,
   clientWriteDialect,
@@ -308,6 +309,7 @@ const configureClientDocument = async (
     policyEntry.value,
     undefined,
     launcherEnvironment,
+    platform,
   );
   if (!policy.ok) {
     throwCleanupFailure(policy.error);
@@ -349,6 +351,7 @@ const configureClientDocument = async (
     files.value,
     desired,
     platform,
+    parsed,
   );
   if (override !== undefined)
     return { status: "failed", reason: "read_only_override", detail: override };
@@ -715,6 +718,7 @@ const readClientRefresh = async (
     files.value,
     desired,
     platform,
+    parsed,
   );
   if (overrideOrigin !== undefined)
     return ok({
@@ -731,6 +735,7 @@ const readClientRefresh = async (
     desired,
     resources,
     launcherEnvironment,
+    platform,
   );
   if (!policy.ok) {
     throwCleanupFailure(policy.error);
@@ -824,7 +829,7 @@ export const clientRefreshRefusal = async (
 ): Promise<ClientRefreshRefusal | undefined> => {
   const refused = (remediation: string): ClientRefreshRefusal => ({
     alignment: "refused",
-    remediation,
+    remediation: cautioned(client, remediation),
   });
   if (client.configPathError !== undefined)
     return refused(client.configPathError);
@@ -903,7 +908,7 @@ const discoveredInlineSettings = async (
   // Setting names are matched by the platform's environment identity, so a
   // Windows layer's `Java_Home` is the discovered `JAVA_HOME`.
   const declared = snapshotEnvironment(
-    inlineRegistrationEnvironment(refresh.sources),
+    inlineRegistrationEnvironment(refresh.sources, platform),
     platform,
   );
   const selected = snapshotEnvironment(providerEnvironment, platform);
@@ -934,6 +939,7 @@ const discoveredInlineSettings = async (
       refresh.sources,
       desired.value,
       platform,
+      refresh.parsed,
     ) === undefined
       ? { origin, settings }
       : undefined,
@@ -962,7 +968,11 @@ export const inspectClientConfiguration = async (
     launcherEnvironment,
     resolveProviderRequestBudget,
   );
-  if (inspection.status === "invalid") return inspection;
+  if (inspection.status === "invalid")
+    return {
+      ...inspection,
+      remediation: cautioned(resolvedClient, inspection.remediation),
+    };
   const withTarget: ClientConfigurationInspection =
     resolvedClient === client
       ? inspection
@@ -974,6 +984,12 @@ export const inspectClientConfiguration = async (
   return blocker === undefined
     ? withTarget
     : { status: "invalid", remediation: blocker };
+};
+
+/** A refusal, with the read-only layers' caution unless it already says it. */
+const cautioned = (client: SetupClient, refusal: string): string => {
+  const caution = inlineCaution(client);
+  return refusal.includes(caution) ? refusal : `${refusal}${caution}`;
 };
 
 const inspectClientDocument = async (
@@ -1057,6 +1073,7 @@ const inspectClientDocument = async (
         desired.value,
         undefined,
         launcherEnvironment,
+        platform,
       );
       if (!policy.ok) {
         throwCleanupFailure(policy.error);
@@ -1129,6 +1146,7 @@ const inspectClientDocument = async (
       files.value,
       desired.value,
       platform,
+      parsed,
     );
     if (override !== undefined)
       return { status: "invalid", remediation: override };
@@ -1138,6 +1156,7 @@ const inspectClientDocument = async (
       desired.value,
       undefined,
       launcherEnvironment,
+      platform,
     );
     if (!policy.ok) {
       throwCleanupFailure(policy.error);
@@ -1194,8 +1213,15 @@ const inlineOverrideBlocker = (
   sources: readonly ClientConfigurationSource[],
   desired: unknown,
   platform: NodeJS.Platform,
+  target?: ClientConfigurationDocument,
 ): string | undefined => {
-  const origin = inlineRegistrationOverride(client, sources, desired, platform);
+  const origin = inlineRegistrationOverride(
+    client,
+    sources,
+    desired,
+    platform,
+    target,
+  );
   return origin === undefined
     ? undefined
     : inlineOverrideRemediation(client, origin);
