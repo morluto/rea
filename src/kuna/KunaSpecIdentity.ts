@@ -349,11 +349,12 @@ const listDirectory = async (
     };
     const message = `Could not close specification directory ${directory}: ${errorMessage(cause)}`;
     // An interrupted listing stays an interruption; the close failure is its
-    // cleanup, as on the regular-file path.
-    // Also an interruption that arrived while the close was pending.
+    // cleanup, as on the regular-file path. A close-time abort is an
+    // interruption only when the listing finished without a failure, so a
+    // later cancellation does not hide a physical read error.
     const interruption =
       regularFileCancellation(failure) ??
-      (options.signal?.aborted === true
+      (failure === undefined && options.signal?.aborted === true
         ? { reason: options.signal.reason }
         : undefined);
     throw interruption === undefined
