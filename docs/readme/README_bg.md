@@ -5,6 +5,8 @@
 
 # REA: Reverse Engineer Anything
 
+<img src="../assets/rea-logo.png" alt="REA: Reverse Engineer Anything" width="240">
+
 ### Един MCP сървър за обратно инженерство на бинарни файлове, приложения и поведение по време на изпълнение.
 
 **Харесва ви функция в някое приложение? Разберете как работи, чак до ниво бинарен код.**
@@ -49,6 +51,16 @@
     <strong>Присъединете се към общността за обратно инженерство</strong>
   </a><br />
   <sub>Discord · Въпроси и отговори · Покажете какво сте направили</sub>
+</td>
+<td align="center" width="360">
+  <a href="https://x.com/intent/follow?screen_name=reatools">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="../assets/x-dark.svg" />
+      <img src="../assets/x.svg" height="42" alt="X" />
+    </picture><br />
+    <strong>Последвайте REA в X</strong>
+  </a><br />
+  <sub>@reatools · Версии · Демонстрации</sub>
 </td>
 </tr>
 </table>

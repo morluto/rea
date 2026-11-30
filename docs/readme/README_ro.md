@@ -5,6 +5,8 @@
 
 # REA: Reverse Engineer Anything
 
+<img src="../assets/rea-logo.png" alt="REA: Reverse Engineer Anything" width="240">
+
 ### Un singur server MCP pentru inginerie inversă: fișiere binare, aplicații și comportament în timpul execuției.
 
 **Ai găsit o funcționalitate care îți place? Înțelege cum funcționează, până la nivel de cod binar.**
@@ -49,6 +51,16 @@
     <strong>Alătură-te comunității de inginerie inversă</strong>
   </a><br />
   <sub>Discord · Întrebări și răspunsuri · Prezentări și demonstrații</sub>
+</td>
+<td align="center" width="360">
+  <a href="https://x.com/intent/follow?screen_name=reatools">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="../assets/x-dark.svg" />
+      <img src="../assets/x.svg" height="42" alt="X" />
+    </picture><br />
+    <strong>Urmărește REA pe X</strong>
+  </a><br />
+  <sub>@reatools · Versiuni · Prezentări</sub>
 </td>
 </tr>
 </table>
