@@ -355,6 +355,14 @@ const compareOccurrences = (
   readonly hasUnknownAsarPacking: boolean;
   readonly hasUnknownFormatDeclaration: boolean;
 } => {
+  const leftEntriesCovered = hasCompleteInventoryCoverage(
+    left,
+    "container-entries",
+  );
+  const rightEntriesCovered = hasCompleteInventoryCoverage(
+    right,
+    "container-entries",
+  );
   const leftNodes = new Map(left.nodes.map((item) => [item.artifact_id, item]));
   const rightNodes = new Map(
     right.nodes.map((item) => [item.artifact_id, item]),
@@ -422,8 +430,12 @@ const compareOccurrences = (
       rootContentIdentityUnknown:
         path === "." &&
         (partialRootDigest || (!comparableRootDigest && !coverage.entries)),
-      rootCovered: coverage.root,
-      entriesCovered: coverage.entries,
+      absenceCovered:
+        path === "."
+          ? coverage.root
+          : leftOccurrence === undefined
+            ? leftEntriesCovered
+            : rightEntriesCovered,
       evidenceLinks,
     });
     if (change !== null) output.push(change);
@@ -456,8 +468,7 @@ interface ClassifyPathInput {
   readonly relations: FactComparison;
   readonly compareRootContentDigest: boolean;
   readonly rootContentIdentityUnknown: boolean;
-  readonly rootCovered: boolean;
-  readonly entriesCovered: boolean;
+  readonly absenceCovered: boolean;
   readonly evidenceLinks: readonly string[];
 }
 
@@ -474,7 +485,7 @@ const classifyPresence = (
   input: ClassifyPathInput,
   base: ReturnType<typeof buildArtifactChangeBase>,
 ): ArtifactChange | null => {
-  const covered = input.path === "." ? input.rootCovered : input.entriesCovered;
+  const covered = input.absenceCovered;
   if (input.leftOccurrence === undefined)
     return {
       ...base,
@@ -950,7 +961,10 @@ const relationsForOccurrence = (
       // directory. Preserve that identity in the relation comparison.
       mapped_artifact_id:
         edge.relation === "maps-source" ? edge.parent_artifact_id : null,
-      child_artifact_id: occurrence.artifact_id,
+      // Containment identifies the child by path. Its digest is compared
+      // separately as content, including derived directory digests.
+      child_artifact_id:
+        edge.relation === "contains" ? null : occurrence.artifact_id,
       relation: edge.relation,
       logical_path: occurrence.logical_path,
       producer: edge.producer,

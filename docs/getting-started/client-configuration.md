@@ -17,17 +17,26 @@ the client can launch it.
 For JavaScript installations, setup registers the selected runtime
 executable and REA script by absolute path. On POSIX, it prefers executable
 `node` or `bun` and REA aliases on setup's `PATH` only when they resolve to the
-same selected files. Setup skips paths that pass through fnm multishell
-directories or `XDG_RUNTIME_DIR`, including through another symlink.
-This preserves durable manager aliases across
-version updates. When no eligible alias exists, setup uses the selected
-installation paths. This also applies when setup
-runs through a package runner: retain the selected cache entry and runtime while
-the registration uses them. Clearing either makes startup fail without resolving
-another package from the client's project. Setup refreshes a registration of
-another installed `rea-agents` package; when that installation is gone, restore
-it before repairing the registration, because an unidentified registration
-remains untouched. See
+same selected files. A same-file alias is kept only when its own spelling stays
+outside a versioned or cache directory, including when that alias is a symlink
+to a file inside one. Setup does not save a runtime or script path under an
+fnm session directory, `XDG_RUNTIME_DIR`, fnm's `node-versions/<version>/installation`
+directory, nvm (`nvm/versions/node`, `.nvm/versions/node`, or an nvm-windows
+`nvm\v<version>` directory), Volta's `tools/image/node` directory (including
+`%LOCALAPPDATA%\Volta`), a Homebrew `Cellar/node` keg, a numbered
+`mise/installs` directory, an Aube `node_modules/.mise/<package>` directory,
+`asdf/installs`, `nodenv/versions`, versioned `nvs/<remote>/<version>`,
+`/nix/store`, a numbered `/snap/<package>/<revision>` directory, `_npx`, pnpm
+`dlx` (including `%LOCALAPPDATA%\pnpm-cache\dlx`), or the bun install cache.
+Setup keeps mise's `installs/<tool>/latest` alias for its outer executable or
+bin shim (while still rejecting direct `node_modules/.mise` script paths inside
+it), `nvs/default`, Nix profile aliases outside `/nix/store`, and `/snap/bin`
+or `/snap/<package>/current`. When every candidate is inside a rejected
+directory, setup writes no registration command. Install Node and REA outside
+those directories, or put stable aliases for both on `PATH`, then rerun setup.
+Setup refreshes a registration of another installed `rea-agents` package; when
+that installation is gone, restore it before repairing the registration,
+because an unidentified registration remains untouched. See
 [installation and recovery](installation.md#package-runners-and-global-installation).
 
 For a supported Aube v2 package shim, setup saves a wrapper around the shim so
@@ -48,7 +57,10 @@ settings, backs up changed configuration and leaves an aligned registration
 unchanged. Restart the client after applying the update.
 
 If doctor reports a saved session path that still resolves, run setup to
-refresh that registration before the session directory is removed.
+refresh that registration before the session directory is removed. A
+version-manager or package-cache path is not repaired by changing directories.
+Install Node and REA from a durable location, or add stable aliases on `PATH`,
+then run setup again.
 
 If a runtime manager removes the registered executable and no surviving alias
 was available, doctor reports its identity as unknown and setup retains the
@@ -244,14 +256,22 @@ preserving your REA client entry. See the
 
 ## VS Code
 
-`rea setup --client vscode` configures the default VS Code user profile's
-`mcp.json`. Setup honors `VSCODE_PORTABLE` and `VSCODE_APPDATA` when they are
-present in its environment. It cannot infer a running window's named profile
-or `--user-data-dir`; configure that profile separately when needed.
+Setup detects the native Copilot integration from VS Code's user directory.
+`rea setup --client github-copilot` and `rea setup --client copilot_cli`
+select it explicitly. Setup writes `mcpServers.rea` in
+`$COPILOT_HOME/mcp-config.json` or `~/.copilot/mcp-config.json` when
+`COPILOT_HOME` is unset. `rea doctor --client` accepts the same client names.
+Plain `rea uninstall` scans supported clients for REA registrations and takes
+no `--client` flag.
+Run these commands on the host where the Copilot harness runs. See the
+[VS Code MCP configuration reference](https://code.visualstudio.com/docs/agents/reference/mcp-configuration).
 
-`rea setup --client copilot_cli` instead configures Copilot's user
-`mcp-config.json`. VS Code can forward eligible profile servers to Copilot
-sessions; see the [VS Code MCP configuration reference](https://code.visualstudio.com/docs/agents/reference/mcp-configuration).
+Use `--client vscode_local` or `--client vscode` for the deprecated Local harness.
+Setup keeps `vscode` as the client ID so older updaters can refresh the existing
+registration. The target is the default VS Code user profile's `mcp.json`,
+with `VSCODE_PORTABLE` and `VSCODE_APPDATA` overrides. Configure named profiles
+and custom `--user-data-dir` paths separately. `rea mcp add --agent vscode`
+also targets the editor-managed configuration.
 
 ## GitHub Copilot CLI
 
@@ -706,6 +726,14 @@ These values are client-side deadlines, so increase them in `~/.codex/config.tom
 workload needs more time. Devin honors `XDG_CONFIG_HOME` for its
 `devin/mcp_config.json` on non-Windows systems.
 
+REA setup configures only Devin's user file. Devin also reads
+`.devin/mcp_config.json` and `.devin/mcp_config.local.json` from the working
+directory up to the project root (the nearest `.git` or `.jj`). A nested
+directory outranks its ancestors, and the local file wins within the same
+directory. The highest `rea` entry replaces lower ones. Doctor reports the
+file that supplies the entry. Use `rea uninstall --project DIR` to remove an
+owned entry from a project's `.devin` files.
+
 ### ChatGPT Work on macOS
 
 If Work shows tools outside the families you selected, check the REA entry in
@@ -938,13 +966,13 @@ removal are covered by `tests/acceptance/setup/clineClientSetup.test.ts`.
 Setup, doctor, update, uninstall and `rea mcp add` share one definition for each
 of these clients. Setup offers a client when its directory exists.
 
-| Client                  | `--client`     | User configuration                                                                                                              | Server table      |
-| ----------------------- | -------------- | ------------------------------------------------------------------------------------------------------------------------------- | ----------------- |
-| Cline VS Code extension | `cline_vscode` | `<VS Code user directory>/globalStorage/saoudrizwan.claude-dev/settings/cline_mcp_settings.json`                                | `mcpServers`      |
-| Kiro                    | `kiro`         | `~/.kiro/settings/mcp.json`, shared by the IDE and CLI                                                                          | `mcpServers`      |
-| Mastra Code             | `mastracode`   | `~/.mastracode/mcp.json`                                                                                                        | `mcpServers`      |
-| Zed                     | `zed`          | `~/.config/zed/settings.json` on macOS, `%APPDATA%\Zed\settings.json` on Windows, `$XDG_CONFIG_HOME/zed/settings.json` on Linux | `context_servers` |
-| Amp                     | `amp`          | `~/.config/amp/settings.json`, or `settings.jsonc` when that is the only one                                                    | `amp.mcpServers`  |
+| Client                  | `--client`     | User configuration                                                                                                                                                                      | Server table      |
+| ----------------------- | -------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------- |
+| Cline VS Code extension | `cline_vscode` | `<VS Code user directory>/globalStorage/saoudrizwan.claude-dev/settings/cline_mcp_settings.json`                                                                                        | `mcpServers`      |
+| Kiro                    | `kiro`         | `~/.kiro/settings/mcp.json`, or `$KIRO_HOME/settings/mcp.json` when `KIRO_HOME` is absolute and not a filesystem root, the home folder, or an ancestor of it; shared by the IDE and CLI | `mcpServers`      |
+| Mastra Code             | `mastracode`   | `~/.mastracode/mcp.json`                                                                                                                                                                | `mcpServers`      |
+| Zed                     | `zed`          | `~/.config/zed/settings.json` on macOS, `%APPDATA%\Zed\settings.json` on Windows, `$XDG_CONFIG_HOME/zed/settings.json` on Linux                                                         | `context_servers` |
+| Amp                     | `amp`          | `~/.config/amp/settings.json`, or `settings.jsonc` when that is the only one                                                                                                            | `amp.mcpServers`  |
 
 The Cline extension keeps a separate settings file in each editor that runs
 it. `cline_vscode_insiders`, `cline_vscodium`, `cline_cursor` and
@@ -953,7 +981,7 @@ it. `cline_vscode_insiders`, `cline_vscodium`, `cline_cursor` and
 setup offers each where that editor's Cline settings folder exists.
 `VSCODE_APPDATA` applies to all of them; `VSCODE_PORTABLE` only to VS Code.
 `rea mcp add --agent cline` keeps add-mcp's meaning, VS Code. A same-named server
-in a Kiro, Zed or Amp project file overrides the user registration; doctor
+in a Kiro or Zed project file overrides the user registration; doctor
 reports the user file for those clients. For Mastra Code, doctor checks
 `.mastracode/mcp.json` and then `.mcp.json` at the Git worktree root, or in the
 working directory outside Git, before the user file. Each higher-priority file
@@ -969,9 +997,17 @@ Mastra Code skips all MCP sources when `MASTRACODE_DISABLE_MCP` is `1`,
 or `rea mcp add` with the flag unset or false to prepare a registration the
 client will load.
 
-Amp's managed settings and `amp.mcpPermissions` can block a server. Doctor
-does not read those settings. When both Amp settings files exist, Amp does not
-document which it reads, so REA refuses to choose; merge them into one file.
+Amp reads the nearest `.amp/settings.json` or `.amp/settings.jsonc` from the
+working directory up to the Git root, or only the working directory outside a
+Git repository. A same-named server there overrides the user entry, and doctor
+reports the workspace file. Run `rea uninstall --project DIR` to remove REA's
+row from the workspace file in `DIR`.
+
+Amp's managed settings, `amp.mcpPermissions` and workspace-server approval can
+block a server. Doctor reports workspace approval as unknown. Run
+`amp mcp doctor rea` from the project to check approval and startup. When a
+workspace has both settings files, Amp uses `settings.json`. At user scope,
+REA asks you to consolidate the two files before editing either one.
 On Linux, `FLATPAK_XDG_CONFIG_HOME` selects Zed's folder as Zed itself does,
 and a Flathub Zed's `~/.var/app/dev.zed.Zed/config/zed` is used when only that
 folder exists; with both it and the native folder present, REA cannot tell which

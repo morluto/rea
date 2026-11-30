@@ -42,6 +42,7 @@ import {
   inspectClientRegistrationCommand,
   managedClientLauncher,
   transientClientLauncherPaths,
+  transientLauncherRemediation,
   type ClientRegistrationCommandFacts,
   type ClientRegistrationCommandIdentity,
 } from "./ClientRegistrationIdentity.js";
@@ -635,12 +636,16 @@ export const readClientRegistrationInspections = async (
         hasProjectRegistrationContribution(effective)
           ? undefined
           : options.observeProbeSetting;
+      const ampApprovalUnknown =
+        client.name === "amp" &&
+        scope === "project" &&
+        activation === "enabled";
       const status = configuredStatus({
         client: effectiveClient,
         command,
         commandIdentity: commandFacts.identity,
         state:
-          alignment === "unknown" || qwenApprovalUnknown
+          alignment === "unknown" || qwenApprovalUnknown || ampApprovalUnknown
             ? "unknown"
             : activation === "enabled" &&
                 !packageVersionDrift &&
@@ -662,6 +667,8 @@ export const readClientRegistrationInspections = async (
                 transientPaths,
                 commandFacts.identity,
                 effectiveClient,
+                options.platform,
+                options.environment ?? process.env,
               )
             : undefined) ??
           (parsed.dialect !== "dsh" && commandFacts.identity !== "owned"
@@ -693,11 +700,23 @@ export const readClientRegistrationInspections = async (
             ? sharedDisabledActivationRemediation()
             : undefined) ??
           (transientPaths.length > 0 && commandFacts.identity === "owned"
-            ? `The saved launcher uses a session path (${transientPaths.join(", ")}). ${remediation(effectiveClient, launcherPath, launcherRegistrationScope)}`
+            ? transientLauncherRemediation(
+                transientPaths,
+                options.platform,
+                remediation(
+                  effectiveClient,
+                  launcherPath,
+                  launcherRegistrationScope,
+                ),
+                options.environment ?? process.env,
+              )
             : undefined) ??
           (commandFacts.installation === "other"
             ? `The saved launcher starts another installed ${PRODUCT_IDENTITY.packageName} package or runtime, not the installation running this check. ${remediation(effectiveClient, launcherPath, launcherRegistrationScope)}`
             : undefined),
+        approvalRemediation: ampApprovalUnknown
+          ? "Amp requires approval for workspace MCP servers. Run amp mcp doctor rea in the project to check its approval and connection."
+          : undefined,
         packageReference,
         advisory:
           registrationEnvironment?.ok === true
@@ -731,7 +750,7 @@ export const readClientRegistrationInspections = async (
           : status,
         mastraDisabled
           ? "disabled"
-          : qwenApprovalUnknown
+          : qwenApprovalUnknown || ampApprovalUnknown
             ? "unknown"
             : activation,
         qwenReadOnly,
@@ -908,6 +927,8 @@ const missingTransientLauncherRemediation = async (
   paths: readonly string[],
   identity: ClientRegistrationCommandIdentity,
   client: SetupClient,
+  platform: NodeJS.Platform,
+  environment: Readonly<NodeJS.ProcessEnv>,
 ): Promise<string | undefined> => {
   if (identity !== "unknown") return undefined;
   for (const path of paths) {
@@ -915,7 +936,12 @@ const missingTransientLauncherRemediation = async (
       await stat(path);
     } catch (cause) {
       if (isEnoentError(cause)) {
-        const detail = `The saved session launcher path ${path} is missing.`;
+        const detail = transientLauncherRemediation(
+          [path],
+          platform,
+          `The saved launcher path ${path} is missing.`,
+          environment,
+        );
         return client.format === "dsh"
           ? `${detail} Run rea setup --client dsh to review and refresh the installed REA registration, then restart the client.`
           : `${detail} Launcher ownership is unknown. Back up the client configuration and replace that path with the verified installed interpreter or REA script, then rerun rea doctor and restart the client.`;
@@ -931,6 +957,7 @@ const configuredStatus = (input: {
   readonly commandIdentity: ClientRegistrationCommandIdentity;
   readonly state: "aligned" | "stale" | "unknown";
   readonly policyRemediation: string | undefined;
+  readonly approvalRemediation: string | undefined;
   readonly packageReference: string | undefined;
   readonly advisory: string | undefined;
   readonly configuration: EffectiveClientRegistrationConfiguration;
@@ -944,6 +971,7 @@ const configuredStatus = (input: {
     commandIdentity,
     state,
     policyRemediation,
+    approvalRemediation,
     packageReference,
     advisory,
     configuration,
@@ -1004,7 +1032,7 @@ const configuredStatus = (input: {
       : undefined;
   const repairs = [
     ...new Set(
-      [launcherRepair, activationRepair].filter(
+      [launcherRepair, activationRepair, approvalRemediation].filter(
         (message): message is string => message !== undefined,
       ),
     ),

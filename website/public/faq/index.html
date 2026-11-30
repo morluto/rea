@@ -243,6 +243,17 @@
                   run setup, choose your coding agent and review the proposed
                   changes.
                 </p>
+                <p>
+                  Client setup needs Node.js and REA paths that remain available
+                  after updates, plus a writable npm prefix. For system Node.js,
+                  <code>nvm</code>, <code>fnm</code>, or another version
+                  manager, follow the
+                  <a
+                    href="https://github.com/morluto/rea/blob/main/docs/getting-started/installation.md#package-runners-and-global-installation"
+                    >installation guide</a
+                  >
+                  before these commands.
+                </p>
                 <div class="code-block">
                   <div class="code-header">
                     <span>Terminal · agent setup</span
@@ -255,7 +266,8 @@
                       Copy
                     </button>
                   </div>
-                  <pre><code id="faq-setup">npx rea-agents@latest setup</code></pre>
+                  <pre><code id="faq-setup">npm install --global rea-agents
+rea setup</code></pre>
                 </div>
                 <p>
                   Setup registers REA's MCP connection and installs the matching
@@ -299,8 +311,9 @@
                   <pre><code id="faq-update-cli">rea update</code></pre>
                 </div>
                 <p>
-                  Follow the setup refresh command printed by the update. If you
-                  set up your agent through <code>npx</code>, run:
+                  Follow the setup refresh command printed by the update. Or
+                  reinstall the latest global package and refresh your agent
+                  setup:
                 </p>
                 <div class="code-block">
                   <div class="code-header">
@@ -314,7 +327,8 @@
                       Copy
                     </button>
                   </div>
-                  <pre><code id="faq-update-agent">npx rea-agents@latest setup</code></pre>
+                  <pre><code id="faq-update-agent">npm install --global rea-agents@latest
+rea setup</code></pre>
                 </div>
                 <p>
                   Review the changes and restart your agent. Its REA connection
@@ -505,7 +519,7 @@
                       Copy
                     </button>
                   </div>
-                  <pre><code id="faq-repair">npx rea-agents@latest setup --client codex</code></pre>
+                  <pre><code id="faq-repair">rea setup --client codex</code></pre>
                 </div>
                 <p>
                   Review its plan and restart the client. If registration is

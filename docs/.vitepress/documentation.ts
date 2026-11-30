@@ -526,6 +526,16 @@ export const documentationSections = [
     ],
   },
   {
+    text: "Audit logs",
+    items: [
+      {
+        text: "Kubernetes audit logs",
+        source: "guides/artifacts/kubernetes-audit-logs.md",
+        route: "/kubernetes-audit-logs",
+      },
+    ],
+  },
+  {
     text: "HarmonyOS packages",
     items: [
       {

@@ -57,7 +57,6 @@ const DETECTED_CLIENT_ORDER = [
   "commandcode",
   "qwen_code",
   "kimi",
-  "vscode",
   "trae",
   "workbuddy",
   "lm_studio",
@@ -102,6 +101,32 @@ describe("client configuration filesystem lifecycle", () => {
     expect(detected.find(({ name }) => name === "devin")?.format).toBe("json");
     const emptyHome = await createTestTempDirectory("rea-empty-");
     expect(await detectClients(emptyHome)).toEqual([]);
+  });
+
+  it("detects Copilot from VS Code without selecting the Local harness", async () => {
+    const home = await createTestTempDirectory("rea-vscode-copilot-");
+    const appData = join(home, "vscode-data");
+    const copilotHome = join(home, "copilot-data");
+    const profile = join(appData, "Code", "User");
+    await mkdir(profile, { recursive: true });
+    await writeFile(join(profile, "mcp.json"), '{"servers":{}}');
+    const detected = await detectClients(home, HOST_PLATFORM.platform, {
+      VSCODE_APPDATA: appData,
+      COPILOT_HOME: copilotHome,
+    });
+    expect(
+      detected.map(({ name, configPath, format }) => ({
+        name,
+        configPath,
+        format,
+      })),
+    ).toEqual([
+      {
+        name: "copilot_cli",
+        configPath: join(copilotHome, "mcp-config.json"),
+        format: "copilot_cli",
+      },
+    ]);
   });
 
   it("does not detect Gemini CLI from Antigravity's shared .gemini storage", async () => {

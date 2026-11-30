@@ -13,7 +13,7 @@ import {
 import { createCliShell } from "../../../src/cli/cliShell.js";
 import type { ContractCliDescription } from "../../../src/cli/contractCliDescriptionTypes.js";
 import { registeredContractDescriptions } from "../../support/cli/commandCli.js";
-import { createArtifactBinarySession } from "../../../src/composition/binary.js";
+import { createArtifactBinarySession } from "../../../src/composition/artifactSession.js";
 import { bindDirectAnalysis } from "../../../src/composition/directAnalysis.js";
 import { parseConfig } from "../../../src/config/parseConfig.js";
 import { ARTIFACT_TOOL_CONTRACTS } from "../../../src/contracts/artifactToolContracts.js";
