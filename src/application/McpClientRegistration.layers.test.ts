@@ -39,7 +39,7 @@ const clientFor = (
   configPath: string,
   configPaths: readonly string[],
   format: "kilo" | "opencode" = "kilo",
-): McpRegistrationClient => ({
+): Extract<McpRegistrationClient, { scope: "project" }> => ({
   id: format === "kilo" ? "kilo-code" : "opencode",
   registrationProfile: mcpClientRegistrationProfile(
     format === "kilo" ? "kilo-code" : "opencode",
@@ -49,6 +49,8 @@ const clientFor = (
   configPaths,
   format,
   scope: "project",
+  projectRoot: dirname(configPath),
+  readOnlyConfigPaths: [],
 });
 const effective = (
   texts: readonly string[],
@@ -123,14 +125,24 @@ it("refuses a higher Kilo file launcher before creating the lower selected targe
     },
   });
   const result = await registerMcpClientOnHost(
-    clientFor(target, [join(root, "absent", "config.json"), target, higher]),
+    {
+      ...clientFor(target, [
+        join(root, "absent", "config.json"),
+        target,
+        higher,
+      ]),
+      projectRoot: root,
+    },
     launcher,
     undefined,
     resources,
   );
   expect(result).toMatchObject({
     ok: false,
-    error: { _tag: "ConfigurationError" },
+    error: {
+      _tag: "ConfigurationError",
+      message: expect.stringContaining("overrides the selected stdio launcher"),
+    },
   });
   await expect(lstat(target)).rejects.toMatchObject({ code: "ENOENT" });
   await expect(lstat(dirname(target))).rejects.toMatchObject({
@@ -238,7 +250,11 @@ it("refuses a conflicting KILO_CONFIG_CONTENT launcher without mutating the inli
   } as const;
   const beforeInline = structuredClone(inline);
   const result = await registerMcpClientOnHost(
-    { ...clientFor(target, [target]), inlineConfiguration: inline },
+    {
+      ...clientFor(target, [target]),
+      projectRoot: root,
+      inlineConfiguration: inline,
+    },
     launcher,
     undefined,
     resources,

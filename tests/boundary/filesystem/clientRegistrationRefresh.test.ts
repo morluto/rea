@@ -1,9 +1,8 @@
-import { expectResultValue } from "../../support/expectResultValue.js";
+import { parse as parseToml } from "smol-toml";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, it } from "vitest";
 import { configureClientConfiguration } from "../../../src/application/SetupClientConfiguration.js";
-import { parseClientConfiguration } from "../../../src/application/ClientConfigurationDocument.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { supportedClientRegistrationProfile } from "../../fixtures/clientRegistrationProfile.js";
 
@@ -24,15 +23,16 @@ it.each([90, 120])(
       await configureClientConfiguration(client, {}, ["rea", "mcp"]),
     ).toMatchObject({ status: "configured" });
     const refreshed = await readFile(configPath, "utf8");
-    expect(
-      expectResultValue(parseClientConfiguration(refreshed, "grok")).servers
-        .rea,
-    ).toMatchObject({
-      command: "rea",
-      args: ["mcp"],
-      startup_timeout_sec: timeout,
-      custom_policy: "caller",
-      env: { PATH: "/caller/bin:/usr/bin", CUSTOM: "preserved" },
+    expect(parseToml(refreshed, { integersAsBigInt: true })).toMatchObject({
+      mcp_servers: {
+        rea: {
+          command: "rea",
+          args: ["mcp"],
+          startup_timeout_sec: BigInt(timeout),
+          custom_policy: "caller",
+          env: { PATH: "/caller/bin:/usr/bin", CUSTOM: "preserved" },
+        },
+      },
     });
     expect(await readFile(`${configPath}.rea.backup`, "utf8")).toBe(source);
     expect(

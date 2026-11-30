@@ -23,7 +23,7 @@
 
 [快速開始](#快速開始) · [案例](#案例) · [REA 的工作原理](#rea-的工作原理) · [可以分析什麼](#可以分析什麼) · [建立 RL 環境](#build-rl-environments) · [常見問題](#常見問題) · [文件](#文件)
 
-<code>npx rea-agents setup</code>
+<a href="../getting-started/installation.md#user-owned-npm-installation"><code>npm install --global rea-agents</code></a> · <code>rea setup</code>
 
 </div>
 
@@ -71,8 +71,11 @@ REA 將 AI 代理連接到分析工具，用於檢查原生二進位檔案、Jav
 
 安裝 [Node.js 和 npm](../reference/supported-targets.md) 後，在目標專案以外可信任的目錄中執行下列指令。
 
+用戶端設定需要更新後仍可使用的 Node.js 和 REA 路徑，以及可寫入的 npm 前綴。如果使用系統安裝的 Node.js、`nvm`、`fnm` 或其他版本管理工具，請在執行這些命令前依照[安裝指南](../getting-started/installation.md#package-runners-and-global-installation)操作。
+
 ```bash
-npx rea-agents setup
+npm install --global rea-agents
+rea setup
 ```
 
 選擇 AI 代理，檢查計劃中的變更並核准。設定流程會添加 REA 的 MCP 服務和對應的工作流程指引，並備份已有組態。完成後重新啟動 AI 代理。
@@ -97,7 +100,7 @@ npx -y rea-agents@latest analyze-javascript-application /absolute/path/to/app --
 
 結果包含模組、匯入、Electron 邊界及相關證據。將路徑替換為你的目標路徑，例如 Windows 上的 `"D:/apps/example"`。
 
-如果需要經常使用，可以安裝 `rea` 命令：
+[如果需要經常使用，可以安裝 `rea` 命令：](../getting-started/installation.md#user-owned-npm-installation)
 
 ```bash
 npm install --global rea-agents
@@ -116,10 +119,11 @@ rea --help
 rea update
 ```
 
-如果使用 `npx`，通過以下命令更新 AI 代理設定：
+要全域安裝最新版本並重新整理 AI 代理設定：
 
 ```bash
-npx rea-agents@latest setup
+npm install --global rea-agents@latest
+rea setup
 ```
 
 [更新與解除安裝](../getting-started/installation.md#diagnose-update-and-remove)
@@ -211,7 +215,7 @@ REA 會在操作需要時啟動 Hopper。在 macOS 上，首次執行時可能�
 <details>
 <summary><strong>從 skills.sh 安裝 skill 有什麼作用？</strong></summary>
 
-skill 為 AI 代理提供調查指引。使用 `npx rea-agents setup` 註冊 REA 的 MCP 服務並安裝對應的指引，然後重新啟動 AI 代理。見[僅安裝 skill](../getting-started/installation.md#skill-only-installation)。
+skill 為 AI 代理提供調查指引。使用 `npm install --global rea-agents` / `rea setup` 註冊 REA 的 MCP 服務並安裝對應的指引，然後重新啟動 AI 代理。見[僅安裝 skill](../getting-started/installation.md#skill-only-installation)。
 
 </details>
 
@@ -240,10 +244,11 @@ REA 在本機分析目標。AI 代理會接收工具結果，其模型提供商�
 rea update
 ```
 
-通過 `npx` 設定 AI 代理時使用：
+要更新到最新的全域版本：
 
 ```bash
-npx rea-agents@latest setup
+npm install --global rea-agents@latest
+rea setup
 ```
 
 如果正在使用 AI 代理，請完成[設定更新](#更新-rea)並重新啟動 AI 代理。重試同一任務。如果問題仍然存在，請[提交 issue](https://github.com/morluto/rea/issues)，附上 REA 版本、目標類型、復現步驟和錯誤輸出。
