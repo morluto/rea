@@ -94,8 +94,14 @@ export const loadCliRuntime = async (
           await import("./cli/javascriptApplicationAnalysis.js")
         ).CliJavaScriptAnalysisHost("invocation")
       : undefined;
+  const { createCliResourceCloser } = await import("./cli/cliResources.js");
+  const closeCliResources = createCliResourceCloser(
+    ...(javascriptAnalysis === undefined
+      ? []
+      : [() => javascriptAnalysis.close()]),
+  );
   if (ids === undefined) {
-    const { createCli, closeCliResources } = await import("./cli.js");
+    const { createCli } = await import("./cli.js");
     return {
       createCli: (resultOutput) =>
         createCli(
@@ -109,15 +115,13 @@ export const loadCliRuntime = async (
     };
   }
   const selected = ids.map((id) => CLI_COMMAND_REGISTRATIONS[id]);
-  const [modules, { createCliShell }, { closeCliResources }, analysis] =
-    await Promise.all([
-      Promise.all(selected.map((registration) => registration.load())),
-      import("./cli/cliShell.js"),
-      import("./cli/cliResources.js"),
-      selected.some((registration) => registration.analysis)
-        ? import("./composition/directAnalysis.js")
-        : undefined,
-    ]);
+  const [modules, { createCliShell }, analysis] = await Promise.all([
+    Promise.all(selected.map((registration) => registration.load())),
+    import("./cli/cliShell.js"),
+    selected.some((registration) => registration.analysis)
+      ? import("./composition/directAnalysis.js")
+      : undefined,
+  ]);
   return {
     createCli: (resultOutput) =>
       createCliShell({

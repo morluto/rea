@@ -57,12 +57,11 @@ cliTest.skipIf(process.platform === "win32").for([
           REA_INSPECTION_TRACE: trace,
           REA_INSPECTION_MODE: mode,
         },
-        timeoutMs: 30_000,
       },
     );
     expect(result.stderr).not.toMatch(/^\s+at /m);
-    expect(result.stderr).not.toContain("Failed to close CLI resources:");
     if (mode === "normal") {
+      expect(result.stderr).not.toContain("Failed to close CLI resources:");
       expect(result.exitCode, result.stderr).toBe(0);
       expect(parseEvidence(JSON.parse(result.stdout)).operation).toBe(
         "analyze_javascript_application",
@@ -78,6 +77,7 @@ cliTest.skipIf(process.platform === "win32").for([
       mode === "deny" ? "cleanup_incomplete" : "cancelled",
     );
     if (mode === "deny") {
+      expect(result.stderr).toContain("Failed to close CLI resources:");
       expect(await readFile(trace, "utf8")).toContain('"kind":"denied"');
       expect(failure.details).toMatchObject({
         cleanup: "incomplete",

@@ -47,12 +47,33 @@ export const registerCliScopeCleanup = (
  * A closer can throw before it returns a promise. Each call starts on its
  * own turn so that failure stays with its owner and the others still settle.
  */
-export const closeCliResources = async (): Promise<void> => {
+const settleCliResources = async (
+  owners: readonly (() => Promise<void>)[],
+): Promise<void> => {
   const results = await Promise.allSettled(
-    [...closers.values()].map((close) => Promise.resolve().then(close)),
+    owners.map((close) => Promise.resolve().then(close)),
   );
   const failures = results.flatMap((result) =>
     result.status === "rejected" ? [result.reason] : [],
   );
   throwCleanupFailures(failures, "CLI resource cleanup failed");
+};
+
+export const closeCliResources = (): Promise<void> =>
+  settleCliResources([...closers.values()]);
+
+/** Retain invocation owners alongside the process owners until they close. */
+export const createCliResourceCloser = (
+  ...invocationOwners: readonly (() => Promise<void>)[]
+): (() => Promise<void>) => {
+  let closing: Promise<void> | undefined;
+  return () => {
+    closing ??= settleCliResources([
+      ...closers.values(),
+      ...invocationOwners,
+    ]).finally(() => {
+      closing = undefined;
+    });
+    return closing;
+  };
 };
