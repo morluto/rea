@@ -95,6 +95,11 @@ describe("HopperRequestQueue deadlines", () => {
     if (result.ok) throw new Error("Expected cancellation");
     expect(result.error._tag).toBe("HopperCancelledError");
     expect(result.error.cause).toBe(reason);
+    // Hopper received the request and still runs it: the outcome is unknown.
+    expect(result.error.ownPresentation()).toMatchObject({
+      code: "cancelled",
+      details: { operation: "hopper", cleanup: "pending", outcome: "unknown" },
+    });
     expect(queue.activity()?.callerState).toBe("cancelled");
     expect(vi.getTimerCount()).toBe(0);
     expect(queue.accept(1, ok("late"))).toBe(true);
@@ -181,6 +186,11 @@ describe("HopperRequestQueue deadline admission and races", () => {
       if (result.ok) throw new Error("Expected cancellation");
       expect(result.error._tag).toBe("HopperCancelledError");
       expect(result.error.cause).toBe(reason);
+      // Never sent, so nothing reached Hopper and cleanup is complete.
+      expect(result.error.ownPresentation()?.details).toEqual({
+        operation: "hopper",
+        cleanup: "complete",
+      });
     }
     expect(queue.hasQueued(2)).toBe(false);
     expect(queue.hasQueued(3)).toBe(false);

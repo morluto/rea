@@ -350,7 +350,10 @@ export class HopperRequestQueue {
 
   #cancel(
     entry: QueuedRequest,
-    error: HopperError = hopperCancelledBySignal(entry.signal),
+    error: HopperError = hopperCancelledBySignal(
+      entry.signal,
+      entry.transmitted,
+    ),
   ): void {
     if (entry.callerSettled) return;
     if (this.#active === entry) {
