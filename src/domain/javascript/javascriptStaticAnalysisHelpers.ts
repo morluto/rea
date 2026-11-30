@@ -157,13 +157,14 @@ export interface ModuleTableEntry {
  */
 export const moduleTableEntries = (
   table: t.Node | null | undefined,
+  intrinsicArrayConcat?: (call: t.CallExpression) => boolean,
 ): readonly ModuleTableEntry[] | undefined => {
   if (t.isObjectExpression(table))
     return table.properties.map((property) => ({
       key: modulePropertyName(property),
       factory: moduleFactory(property),
     }));
-  const array = moduleTableArray(table);
+  const array = moduleTableArray(table, intrinsicArrayConcat);
   if (array === undefined) return undefined;
   return array.elements.flatMap((element, index) =>
     element === null
@@ -181,8 +182,12 @@ export const moduleTableEntries = (
   );
 };
 
+// ECMAScript Array lengths, including concat results, are uint32 values.
+const MAXIMUM_ARRAY_LENGTH = 0xffffffff;
+
 const moduleTableArray = (
   table: t.Node | null | undefined,
+  intrinsicArrayConcat: ((call: t.CallExpression) => boolean) | undefined,
 ):
   | {
       readonly elements: t.ArrayExpression["elements"];
@@ -203,14 +208,17 @@ const moduleTableArray = (
     table.callee.object.arguments.length === 1 &&
     t.isNumericLiteral(table.callee.object.arguments[0]) &&
     Number.isSafeInteger(table.callee.object.arguments[0].value) &&
-    table.callee.object.arguments[0].value >= 0
+    table.callee.object.arguments[0].value >= 0 &&
+    table.callee.object.arguments[0].value <= MAXIMUM_ARRAY_LENGTH &&
+    intrinsicArrayConcat?.(table) === true
   ) {
     offset = table.callee.object.arguments[0].value;
     elements = table.arguments[0];
   }
   if (
     !t.isArrayExpression(elements) ||
-    elements.elements.some((element) => t.isSpreadElement(element))
+    elements.elements.some((element) => t.isSpreadElement(element)) ||
+    offset + elements.elements.length > MAXIMUM_ARRAY_LENGTH
   )
     return undefined;
   return { elements: elements.elements, offset };

@@ -63,3 +63,42 @@ it("records array chunk keys without inventing factories from non-functions", ()
     ),
   ).toEqual([[]]);
 });
+
+it.each([
+  "const Array = () => [];",
+  "Array = () => [];",
+  "globalThis.Array = () => [];",
+  "Array.prototype.concat = () => [];",
+])("does not invent offset IDs after an intrinsic changes: %s", (setup) => {
+  expect(
+    moduleKeys(`${setup}
+self.webpackChunk.push([[1], Array(7).concat([function(module) { module.exports = 1; }])]);`),
+  ).toEqual([]);
+});
+
+it.each(["4294967296", "4294967295", "1.5"])(
+  "rejects invalid resulting array length from offset %s",
+  (offset) => {
+    expect(
+      moduleKeys(
+        `self.webpackChunk.push([[1], Array(${offset}).concat([function(module) { module.exports = 1; }])]);`,
+      ),
+    ).toEqual([]);
+  },
+);
+
+it("accepts the largest valid offset without allocating leading holes", () => {
+  expect(
+    moduleKeys(
+      "self.webpackChunk.push([[1], Array(4294967294).concat([function(module) { module.exports = 1; }])]);",
+    ),
+  ).toEqual([["4294967294"]]);
+});
+
+it("does not assign indices through spread elements", () => {
+  expect(
+    moduleKeys(
+      "self.webpackChunk.push([[1], Array(7).concat([...factories])]);",
+    ),
+  ).toEqual([]);
+});

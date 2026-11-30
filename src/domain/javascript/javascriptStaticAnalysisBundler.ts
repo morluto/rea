@@ -1,3 +1,5 @@
+import { isIntrinsicGlobalReference } from "./javascriptSemanticGlobalReference.js";
+import { intrinsicPrototypeMemberMayHaveChanged } from "./javascriptSemanticIntrinsicInstances.js";
 import * as t from "@babel/types";
 import { runtimeFunctionParameters } from "./javascriptAstValues.js";
 import { javascriptBootstrapAt } from "./javascriptBootstrap.js";
@@ -48,7 +50,25 @@ export const inspectBundlerRegistration = (
   if (runtime === undefined || !t.isArrayExpression(entry)) return;
   const chunkIds = entry.elements[0];
   const table = entry.elements[1];
-  const tableEntries = moduleTableEntries(table);
+  const tableEntries = moduleTableEntries(table, (expression) => {
+    const member = expression.callee;
+    return (
+      t.isMemberExpression(member) &&
+      t.isCallExpression(member.object) &&
+      isIntrinsicGlobalReference(
+        member.object.callee,
+        bindings,
+        "Array",
+        member.object,
+      ) &&
+      !intrinsicPrototypeMemberMayHaveChanged(
+        bindings,
+        "Array",
+        "concat",
+        member,
+      )
+    );
+  });
   if (!t.isArrayExpression(chunkIds) || tableEntries === undefined) return;
   const runtimeValue = runtimeMetadata(
     entry.elements[2],
