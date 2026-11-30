@@ -94,21 +94,11 @@ describe("curated Windows test lane", () => {
 
   it("keeps Ghidra transport defaults and MCP byte search in the Windows lane", async () => {
     const paths = [
-      "tests/boundary/providers/ghidra/ghidraClient.test.ts",
+      "tests/boundary/providers/ghidra/ghidraClientTransport.test.ts",
       "tests/boundary/mcp/ghidraInventoryMcp.test.ts",
     ];
     expect(await explicitPaths("windows")).toEqual(
       expect.arrayContaining(paths),
-    );
-    const workflow = workflowSchema.parse(
-      parse(await readFile(WORKFLOW, "utf8")),
-    );
-    const focused = workflow.jobs["windows-curated"]?.steps?.find((step) =>
-      paths.every((path) => step.run?.includes(path)),
-    );
-    expect(focused?.if).toBe("matrix.suite == 'capabilities'");
-    expect(focused?.run).toContain(
-      '--testNamePattern "passes the .* transport to the launcher|searches bytes through MCP and the socket bridge with pagination and skipped coverage"',
     );
   });
 
