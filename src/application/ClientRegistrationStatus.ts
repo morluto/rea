@@ -424,6 +424,27 @@ export const readClientRegistrationInspections = async (
       const reportsAbsence =
         selected || client.registrationApplicability !== true;
       if (parsed === undefined) {
+        if (client.name === "vibe") {
+          const envPolicy = await readClientPolicyBlock(
+            client,
+            undefined,
+            undefined,
+            options.resources,
+            options.environment ?? process.env,
+          );
+          if (envPolicy.ok && envPolicy.value !== undefined) {
+            record({
+              client: client.name,
+              config_path: configPath,
+              ...(selectedScope === undefined ? {} : { scope: selectedScope }),
+              command: [],
+              command_identity: "unknown",
+              state: "manual",
+              remediation: envPolicy.value,
+            });
+            continue;
+          }
+        }
         if (reportsAbsence)
           record(
             unavailableStatus(client, "missing", configPath, selectedScope),
@@ -461,9 +482,22 @@ export const readClientRegistrationInspections = async (
         continue;
       }
       const policyBlock = policy.value;
-      const mastraDisabled =
-        client.name === "mastracode" && policyBlock !== undefined;
+      const clientMcpDisabled =
+        (client.name === "mastracode" || client.name === "vibe") &&
+        policyBlock !== undefined;
       if (raw === undefined) {
+        if (client.name === "vibe" && policyBlock !== undefined) {
+          record({
+            client: client.name,
+            config_path: configPath,
+            ...(selectedScope === undefined ? {} : { scope: selectedScope }),
+            command: [],
+            command_identity: "unknown",
+            state: "manual",
+            remediation: policyBlock,
+          });
+          continue;
+        }
         const editabilityError =
           parsed.dialect === "dsh"
             ? dshDocument(parsed.document).editabilityError
@@ -657,7 +691,7 @@ export const readClientRegistrationInspections = async (
               ? "aligned"
               : "stale",
         policyRemediation:
-          (mastraDisabled ? policyBlock : undefined) ??
+          (clientMcpDisabled ? policyBlock : undefined) ??
           qwenBlock ??
           (qwenApprovalUnknown
             ? "Run qwen mcp list in the workspace to check its server approval."
@@ -729,7 +763,7 @@ export const readClientRegistrationInspections = async (
         configuration: effective,
         alignmentStale: alignment === "stale",
         providerSettings:
-          options.providerSettings === undefined || mastraDisabled
+          options.providerSettings === undefined || clientMcpDisabled
             ? undefined
             : recordedProviderSettings(
                 parsed,
@@ -748,7 +782,7 @@ export const readClientRegistrationInspections = async (
         sharedDisabledConflict && status.state !== "aligned"
           ? { ...status, manual_conflict: "shared_disabled_activation" }
           : status,
-        mastraDisabled
+        clientMcpDisabled
           ? "disabled"
           : qwenApprovalUnknown || ampApprovalUnknown
             ? "unknown"
