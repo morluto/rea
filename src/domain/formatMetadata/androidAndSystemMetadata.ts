@@ -351,7 +351,6 @@ export const arscMetadataSchema = z.strictObject({
   string_count: offset,
   declared_size: offset,
 });
-export type ArscMetadata = z.infer<typeof arscMetadataSchema>;
 
 /** The decoded resource-table XML region; counts describe the projection. */
 export const arscDocumentMetadataSchema = z.strictObject({
