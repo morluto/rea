@@ -64,6 +64,7 @@ export type BinaryOpenResult =
 /** Target lifecycle used by CLI and MCP without exposing a concrete provider. */
 export interface BinarySessionPort
   extends AnalysisOperationPort, InvestigationRecordPort {
+  retainedEvidenceCount(): number;
   /** Borrow the current immutable Evidence records without constructing a bundle. */
   recordsForAnalysis(): readonly Evidence[];
   evidenceInspectionRecords(): EvidenceInspectionRecords;
