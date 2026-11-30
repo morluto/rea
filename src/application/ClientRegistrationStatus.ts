@@ -722,7 +722,7 @@ const missingTransientLauncherRemediation = async (
         const detail = transientLauncherRemediation(
           [path],
           platform,
-          "The path is missing.",
+          `The saved launcher path ${path} is missing.`,
           environment,
         );
         return client.format === "dsh"
