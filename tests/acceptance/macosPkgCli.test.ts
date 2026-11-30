@@ -106,6 +106,12 @@ cliTest(
     const source = join(root, "hardlinks.pkg");
     const data = Buffer.from("hello from payload\n");
     const member = { inode: 12, links: 2, mode: 0o100644 };
+    const empty = { ...member, inode: 13 };
+    // AppleDouble v2, one resource-fork descriptor and one byte of metadata.
+    const metadata = Buffer.from(
+      "0005160700020000" + "00".repeat(16) + "00010000000200000026000000017a",
+      "hex",
+    );
     await writeFile(
       source,
       buildXar({
@@ -115,7 +121,13 @@ cliTest(
             bytes: gzipCpio([
               { ...member, name: "original.txt", data },
               { ...member, name: "alias.txt" },
-              { name: "empty.txt", mode: member.mode },
+              { ...empty, name: "empty.txt" },
+              { ...empty, name: "._empty.txt", data: metadata },
+              { ...empty, name: "empty-alias.txt" },
+              { ...empty, name: "._empty-alias.txt", data: metadata },
+              { ...member, inode: 14, name: "ordinary" },
+              { ...member, inode: 14, name: "._ordinary", data },
+              { name: "unlinked-empty.txt", mode: member.mode },
             ]),
           },
         ],
@@ -129,14 +141,21 @@ cliTest(
     const result = artifactExtractionResultSchema.parse(
       parseEvidence(extracted.json).normalized_result,
     );
-    for (const path of ["original.txt", "alias.txt"]) {
+    for (const [path, expected] of Object.entries({
+      "original.txt": data,
+      "alias.txt": data,
+      "empty.txt": Buffer.alloc(0),
+      "empty-alias.txt": Buffer.alloc(0),
+      "._empty.txt": metadata,
+      "._empty-alias.txt": metadata,
+      ordinary: data,
+      "._ordinary": data,
+      "unlinked-empty.txt": Buffer.alloc(0),
+    })) {
       const contents = await readFile(
         join(result.output_root, "Payload", path),
       );
-      expect(contents.equals(data), path).toBe(true);
+      expect(contents.equals(expected), path).toBe(true);
     }
-    expect(
-      await readFile(join(result.output_root, "Payload", "empty.txt")),
-    ).toHaveLength(0);
   },
 );

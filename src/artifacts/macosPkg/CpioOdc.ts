@@ -106,20 +106,75 @@ export const isInstallScriptName = (name: string): boolean => {
   return base === "preinstall" || base === "postinstall";
 };
 
-interface CpioHardLinkGroup {
-  contents: Buffer | undefined;
-  conflicting: boolean;
-  remaining: number;
-  readonly aliases: number[];
+interface LinkRecord {
+  readonly index: number;
+  readonly linkCount: number;
 }
+
+/** pkgbuild can give an AppleDouble header file the same inode as its data file. */
+const isPairedAppleDouble = (
+  { name, contents }: CpioMember,
+  names: ReadonlySet<string>,
+): boolean => {
+  const base = name.lastIndexOf("/") + 1;
+  if (
+    !name.startsWith("._", base) ||
+    !names.has(name.slice(0, base) + name.slice(base + 2)) ||
+    contents === null ||
+    contents.length < 26 ||
+    contents.readUInt32BE(0) !== 0x00051607 ||
+    contents.readUInt32BE(4) !== 0x00020000
+  )
+    return false;
+
+  // RFC 1740 Appendix B: descriptors are 12 bytes and omit the data fork.
+  const tableEnd = 26 + 12 * contents.readUInt16BE(24);
+  if (tableEnd > contents.length) return false;
+  for (let entry = 26; entry < tableEnd; entry += 12) {
+    const id = contents.readUInt32BE(entry);
+    const start = contents.readUInt32BE(entry + 4);
+    const length = contents.readUInt32BE(entry + 8);
+    if (id <= 1 || start < tableEnd || start + length > contents.length)
+      return false;
+  }
+  return true;
+};
+
+const resolveHardLinks = (
+  members: CpioMember[],
+  records: readonly LinkRecord[],
+): number => {
+  const names = new Set(records.map(({ index }) => members[index]!.name));
+  const dataRecords = records.filter(
+    ({ index }) => !isPairedAppleDouble(members[index]!, names),
+  );
+  let aliasBytes = 0;
+  // Writers can reuse the inode once a complete link group has been read.
+  for (let first = 0; first < dataRecords.length;) {
+    const end = first + dataRecords[first]!.linkCount;
+    const group = dataRecords.slice(first, end);
+    first = end;
+    const bodies = group.map(({ index }) => members[index]!.contents!);
+    const contents = bodies.find((body) => body.length > 0);
+    if (
+      !contents ||
+      bodies.some((body) => body.length > 0 && !body.equals(contents))
+    )
+      continue;
+    for (const { index } of group) {
+      const member = members[index]!;
+      if (member.size > 0) continue;
+      members[index] = { ...member, size: contents.length, contents };
+      aliasBytes += contents.length;
+    }
+  }
+  return aliasBytes;
+};
 
 const parseCpioOdcInto = (
   bytes: Buffer,
   members: CpioMember[],
-  hardLinks: {
-    active: Map<string, CpioHardLinkGroup>;
-    complete: CpioHardLinkGroup[];
-  },
+  hardLinks: Map<string, LinkRecord[]>,
   remainingMembers: number = MACOS_PKG_MAX_CPIO_MEMBERS,
   packageMaxMembers: number = Math.max(
     MACOS_PKG_MAX_CPIO_MEMBERS,
@@ -286,20 +341,9 @@ const parseCpioOdcInto = (
         const inode = octalField(header, 12, 6, "ino");
         if (!inode.ok) return inode;
         const key = `${device.value}:${inode.value}`;
-        const group = hardLinks.active.get(key) ?? {
-          contents: undefined,
-          conflicting: false,
-          remaining: links.value,
-          aliases: [],
-        };
-        if (contents.length === 0) group.aliases.push(members.length);
-        else if (group.contents === undefined) group.contents = contents;
-        else if (!group.contents.equals(contents)) group.conflicting = true;
-        group.remaining--;
-        if (group.remaining === 0) {
-          hardLinks.active.delete(key);
-          hardLinks.complete.push(group);
-        } else hardLinks.active.set(key, group);
+        const records = hardLinks.get(key) ?? [];
+        records.push({ index: members.length, linkCount: links.value });
+        hardLinks.set(key, records);
       }
     }
     members.push({
@@ -336,10 +380,7 @@ export const parseCpioOdcPrefix = (
   ),
 ): CpioOdcPrefix => {
   const members: CpioMember[] = [];
-  const hardLinks = {
-    active: new Map<string, CpioHardLinkGroup>(),
-    complete: new Array<CpioHardLinkGroup>(),
-  };
+  const hardLinks = new Map<string, LinkRecord[]>();
   const parsed = parseCpioOdcInto(
     bytes,
     members,
@@ -350,16 +391,8 @@ export const parseCpioOdcPrefix = (
   // Some writers store the body only once. Resolve aliases within this
   // archive regardless of member order, sharing the retained byte buffer.
   let aliasBytes = 0;
-  for (const { contents, conflicting, aliases } of [
-    ...hardLinks.complete,
-    ...hardLinks.active.values(),
-  ]) {
-    if (contents === undefined || conflicting) continue;
-    aliasBytes += contents.length * aliases.length;
-    for (const index of aliases) {
-      members[index] = { ...members[index]!, size: contents.length, contents };
-    }
-  }
+  for (const records of hardLinks.values())
+    aliasBytes += resolveHardLinks(members, records);
   return { members, aliasBytes, failure: parsed.ok ? null : parsed.error };
 };
 
