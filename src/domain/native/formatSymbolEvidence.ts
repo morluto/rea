@@ -399,7 +399,7 @@ export type FormatSymbolDisposition =
       readonly links: readonly string[];
     }
   | {
-      readonly status: "ambiguous-outside-inventory";
+      readonly status: "ambiguous-duplicate";
       readonly links: readonly string[];
     };
 
@@ -439,7 +439,7 @@ const MACHO_S_ATTR_PURE_INSTRUCTIONS = 0x80000000;
 interface MachoSectionInterval {
   readonly start: bigint;
   readonly end: bigint;
-  readonly isPureInstructionCode: boolean;
+  readonly classification: "pure-instruction" | "non-code" | "unknown";
 }
 
 const parseMachoHexFlags = (flags: readonly string[]): number | null => {
@@ -476,60 +476,137 @@ const extractMachoSectionIntervals = async (
       const secEnd = secStart + secSize;
       const rawFlags = parseMachoHexFlags(section.flags);
       const insideSegment = secStart >= segStart && secEnd <= segEnd;
-      const isPureInstructionCode =
-        executableSegment &&
-        insideSegment &&
-        rawFlags !== null &&
-        (rawFlags & MACHO_SECTION_TYPE_MASK) === MACHO_S_REGULAR &&
-        (rawFlags & MACHO_S_ATTR_PURE_INSTRUCTIONS) !== 0;
-      intervals.push({ start: secStart, end: secEnd, isPureInstructionCode });
+      const classification: MachoSectionInterval["classification"] =
+        !executableSegment
+          ? "non-code"
+          : !insideSegment || rawFlags === null
+            ? "unknown"
+            : (rawFlags & MACHO_SECTION_TYPE_MASK) === MACHO_S_REGULAR &&
+                (rawFlags & MACHO_S_ATTR_PURE_INSTRUCTIONS) !== 0
+              ? "pure-instruction"
+              : "non-code";
+      intervals.push({ start: secStart, end: secEnd, classification });
     }
   }
   return intervals;
 };
 
-interface MachoStartCorroboration {
-  readonly evidenceId: string;
-  readonly hasPresentStarts: boolean;
-  readonly anchorValid: boolean;
-  readonly validStarts: ReadonlySet<string>;
+interface CombinedMachoStarts {
+  readonly startAddressToEvidenceId: ReadonlyMap<string, string>;
   readonly dataInCodeRanges: readonly {
     readonly start: bigint;
     readonly end: bigint;
+    readonly evidenceId: string;
   }[];
+  /** True only when combined pages cover every `0..total_starts-1` index with complete decode coverage and valid anchor. */
+  readonly startsComplete: boolean;
+  readonly completeStartsEvidenceIds: readonly string[];
 }
 
-const buildMachoStartCorroboration = async (
-  observation: Extract<
+const combineMachoFunctionStarts = async (
+  observations: readonly Extract<
     AdmittedFormatSymbolObservation,
     { kind: "inspect_macho_function_starts" }
-  >,
+  >[],
   checkpoint: NativeMatchingCheckpoint,
-): Promise<MachoStartCorroboration> => {
-  const { report } = observation;
-  const anchorValid =
-    report.coverage.text_not_at_header === 0 &&
-    report.coverage.missing_text_anchor === 0;
-  const validStarts = new Set<string>();
-  for (const entry of report.starts) {
-    await checkpoint(96);
-    if (entry.issues.length > 0) continue;
-    const address = canonicalAddress(entry.vmaddr);
-    if (address !== null) validStarts.add(address);
+): Promise<CombinedMachoStarts> => {
+  const startAddressToEvidenceId = new Map<string, string>();
+  const dataInCodeRanges: {
+    readonly start: bigint;
+    readonly end: bigint;
+    readonly evidenceId: string;
+  }[] = [];
+  const observedStartIndices = new Map<number, string>();
+  const completeStartsIds = new Set<string>();
+  let expectedTotalStarts: number | null = null;
+  let sawPresentStartsPage = false;
+  let completeEligible = true;
+
+  for (const observation of observations) {
+    await checkpoint();
+    const { report, evidenceId } = observation;
+    for (const entry of report.data_in_code_entries) {
+      if (entry.vmaddr === null || entry.length <= 0) continue;
+      await checkpoint(128);
+      const start = BigInt(entry.vmaddr);
+      dataInCodeRanges.push({
+        start,
+        end: start + BigInt(entry.length),
+        evidenceId,
+      });
+    }
+    if (report.function_starts.status !== "present") continue;
+    const anchorValid =
+      report.coverage.text_not_at_header === 0 &&
+      report.coverage.missing_text_anchor === 0;
+    if (report.page.kind !== "data") {
+      sawPresentStartsPage = true;
+      if (!anchorValid || report.coverage.status !== "complete") {
+        completeEligible = false;
+      } else if (expectedTotalStarts === null) {
+        expectedTotalStarts = report.coverage.total_starts;
+      } else if (expectedTotalStarts !== report.coverage.total_starts) {
+        completeEligible = false;
+      }
+    }
+    if (!anchorValid) continue;
+    let contributedNewIndex = false;
+    for (const entry of report.starts) {
+      if (entry.issues.length > 0) {
+        completeEligible = false;
+        continue;
+      }
+      const address = canonicalAddress(entry.vmaddr);
+      if (address === null) {
+        completeEligible = false;
+        continue;
+      }
+      if (!startAddressToEvidenceId.has(address)) {
+        await checkpoint(160 + address.length * 4 + evidenceId.length * 4);
+        startAddressToEvidenceId.set(address, evidenceId);
+      }
+      if (
+        expectedTotalStarts !== null &&
+        entry.index >= 0 &&
+        entry.index < expectedTotalStarts
+      ) {
+        const existing = observedStartIndices.get(entry.index);
+        if (existing === undefined) {
+          await checkpoint(128 + address.length * 4);
+          observedStartIndices.set(entry.index, address);
+          contributedNewIndex = true;
+        } else if (existing !== address) {
+          completeEligible = false;
+        }
+      } else {
+        completeEligible = false;
+      }
+    }
+    if (
+      report.page.kind !== "data" &&
+      completeEligible &&
+      (contributedNewIndex ||
+        (expectedTotalStarts === 0 && completeStartsIds.size === 0)) &&
+      !completeStartsIds.has(evidenceId)
+    ) {
+      await checkpoint(128 + evidenceId.length * 4);
+      completeStartsIds.add(evidenceId);
+    }
   }
-  const dataInCodeRanges: { start: bigint; end: bigint }[] = [];
-  for (const entry of report.data_in_code_entries) {
-    await checkpoint(96);
-    if (entry.vmaddr === null || entry.length <= 0) continue;
-    const start = BigInt(entry.vmaddr);
-    dataInCodeRanges.push({ start, end: start + BigInt(entry.length) });
-  }
+
+  const startsComplete =
+    sawPresentStartsPage &&
+    completeEligible &&
+    expectedTotalStarts !== null &&
+    observedStartIndices.size === expectedTotalStarts;
+
   return {
-    evidenceId: observation.evidenceId,
-    hasPresentStarts: report.function_starts.status === "present",
-    anchorValid,
-    validStarts,
+    startAddressToEvidenceId,
     dataInCodeRanges,
+    startsComplete,
+    completeStartsEvidenceIds: startsComplete
+      ? [...completeStartsIds].sort()
+      : [],
   };
 };
 
@@ -568,6 +645,9 @@ interface SymbolEntryAccumulator {
 /**
  * Derive exact `(address, name)` function-symbol corroboration and explicit
  * non-function / conflict / uniqueness facts from admitted format observations.
+ *
+ * Retains per-row links only for rows present in `inventoryRows`, charging
+ * retained maps and link copies against `checkpoint` before allocation.
  */
 export const extractFormatSymbolFacts = async (
   observations: readonly AdmittedFormatSymbolObservation[],
@@ -576,21 +656,38 @@ export const extractFormatSymbolFacts = async (
     readonly value: string;
   }[],
   checkpoint: NativeMatchingCheckpoint,
+  isProviderGenerated?: (address: string, name: string) => boolean,
 ): Promise<FormatSymbolFacts> => {
-  if (observations.length === 0) return EMPTY_FORMAT_SYMBOL_FACTS;
+  if (observations.length === 0 || inventoryRows.length === 0)
+    return EMPTY_FORMAT_SYMBOL_FACTS;
+
+  const inventoryNames = new Set<string>();
+  const inventoryNamesByAddress = new Map<string, Set<string>>();
+  for (const row of inventoryRows) {
+    await checkpoint(96);
+    inventoryNames.add(row.value);
+    let names = inventoryNamesByAddress.get(row.address);
+    if (names === undefined) {
+      names = new Set();
+      inventoryNamesByAddress.set(row.address, names);
+    }
+    names.add(row.value);
+  }
 
   const entriesByAddress = new Map<
     string,
     Map<string, SymbolEntryAccumulator>
   >();
-  const functionAddressesByName = new Map<string, Set<string>>();
+  const inventoryFunctionAddressesByName = new Map<string, Set<string>>();
+  const outsideDuplicateNames = new Set<string>();
 
-  const recordAddress = async (
+  const recordInventoryEntry = async (
     address: string,
     name: string,
   ): Promise<SymbolEntryAccumulator> => {
     let byName = entriesByAddress.get(address);
     if (byName === undefined) {
+      await checkpoint(128 + address.length * 4);
       byName = new Map();
       entriesByAddress.set(address, byName);
     }
@@ -608,19 +705,42 @@ export const extractFormatSymbolFacts = async (
     return entry;
   };
 
+  const addLinks = async (
+    target: Set<string>,
+    evidenceIds: readonly string[],
+  ): Promise<void> => {
+    for (const id of evidenceIds) {
+      if (target.has(id)) continue;
+      await checkpoint(128 + id.length * 4);
+      target.add(id);
+    }
+  };
+
   const recordFunction = async (
     address: string,
     name: string,
     evidenceIds: readonly string[],
   ): Promise<void> => {
-    const entry = await recordAddress(address, name);
-    for (const id of evidenceIds) entry.functionLinks.add(id);
-    let addresses = functionAddressesByName.get(name);
-    if (addresses === undefined) {
-      addresses = new Set();
-      functionAddressesByName.set(name, addresses);
+    if (!inventoryNames.has(name)) return;
+    if (!inventoryNamesByAddress.get(address)?.has(name)) {
+      if (!outsideDuplicateNames.has(name)) {
+        await checkpoint(96 + name.length * 4);
+        outsideDuplicateNames.add(name);
+      }
+      return;
     }
-    addresses.add(address);
+    const entry = await recordInventoryEntry(address, name);
+    await addLinks(entry.functionLinks, evidenceIds);
+    let addresses = inventoryFunctionAddressesByName.get(name);
+    if (addresses === undefined) {
+      await checkpoint(128 + name.length * 4);
+      addresses = new Set();
+      inventoryFunctionAddressesByName.set(name, addresses);
+    }
+    if (!addresses.has(address)) {
+      await checkpoint(96 + address.length * 4);
+      addresses.add(address);
+    }
   };
 
   const recordNonFunction = async (
@@ -628,18 +748,23 @@ export const extractFormatSymbolFacts = async (
     name: string,
     evidenceIds: readonly string[],
   ): Promise<void> => {
-    const entry = await recordAddress(address, name);
-    for (const id of evidenceIds) entry.nonFunctionLinks.add(id);
+    if (!inventoryNamesByAddress.get(address)?.has(name)) return;
+    const entry = await recordInventoryEntry(address, name);
+    await addLinks(entry.nonFunctionLinks, evidenceIds);
   };
 
-  // Pre-build Mach-O function-start corroborators so inspect_macho exports can
-  // be verified against LC_FUNCTION_STARTS and LC_DATA_IN_CODE when supplied.
-  const machoStarts: MachoStartCorroboration[] = [];
-  for (const observation of observations)
-    if (observation.kind === "inspect_macho_function_starts")
-      machoStarts.push(
-        await buildMachoStartCorroboration(observation, checkpoint),
-      );
+  const machoStartObservations = observations.filter(
+    (
+      observation,
+    ): observation is Extract<
+      AdmittedFormatSymbolObservation,
+      { kind: "inspect_macho_function_starts" }
+    > => observation.kind === "inspect_macho_function_starts",
+  );
+  const combinedMachoStarts =
+    machoStartObservations.length === 0
+      ? undefined
+      : await combineMachoFunctionStarts(machoStartObservations, checkpoint);
 
   for (const observation of observations) {
     await checkpoint();
@@ -649,6 +774,9 @@ export const extractFormatSymbolFacts = async (
           observation.report,
           checkpoint,
         );
+        // Unavailable or non-exhaustive layouts leave applicability unknown
+        // rather than recording negative non-function facts.
+        if (intervals === null) break;
         for (const item of observation.report.exports.items) {
           await checkpoint(128 + item.name.length * 2);
           if (
@@ -662,47 +790,65 @@ export const extractFormatSymbolFacts = async (
           if (address === null) continue;
           const offset = BigInt(address);
           if (offset === 0n) continue;
-          if (intervals === null) {
-            await recordNonFunction(address, item.name, [
-              observation.evidenceId,
-            ]);
-            continue;
-          }
           const containing = intervals.filter(
             (interval) => offset >= interval.start && offset < interval.end,
           );
-          if (
-            containing.length !== 1 ||
-            !containing[0]!.isPureInstructionCode
-          ) {
+          if (containing.length === 0) {
             await recordNonFunction(address, item.name, [
               observation.evidenceId,
             ]);
             continue;
           }
-          // When inspect_macho_function_starts is also supplied on this side,
-          // check every supplied table: data_in_code refutes, and a present
-          // LC_FUNCTION_STARTS table must explicitly list the export address.
-          let rejectedByStarts = false;
-          const links = [observation.evidenceId];
-          for (const starts of machoStarts) {
-            const inDataInCode = starts.dataInCodeRanges.some(
-              (range) => offset >= range.start && offset < range.end,
-            );
-            if (inDataInCode) {
-              rejectedByStarts = true;
-              links.push(starts.evidenceId);
-              continue;
-            }
-            if (starts.hasPresentStarts) {
-              links.push(starts.evidenceId);
-              if (!starts.anchorValid || !starts.validStarts.has(address))
-                rejectedByStarts = true;
-            }
+          if (containing.length > 1) {
+            if (containing.every((s) => s.classification === "non-code"))
+              await recordNonFunction(address, item.name, [
+                observation.evidenceId,
+              ]);
+            continue;
           }
-          if (rejectedByStarts)
-            await recordNonFunction(address, item.name, links);
-          else await recordFunction(address, item.name, links);
+          const sectionClass = containing[0]!.classification;
+          if (sectionClass === "unknown") continue;
+          if (sectionClass === "non-code") {
+            await recordNonFunction(address, item.name, [
+              observation.evidenceId,
+            ]);
+            continue;
+          }
+          // Pure-instruction section export: refine with combined
+          // inspect_macho_function_starts when supplied.
+          if (combinedMachoStarts === undefined) {
+            await recordFunction(address, item.name, [observation.evidenceId]);
+            continue;
+          }
+          const dataInCodeHit = combinedMachoStarts.dataInCodeRanges.find(
+            (range) => offset >= range.start && offset < range.end,
+          );
+          if (dataInCodeHit !== undefined) {
+            await recordNonFunction(address, item.name, [
+              observation.evidenceId,
+              dataInCodeHit.evidenceId,
+            ]);
+            continue;
+          }
+          const startEvidenceId =
+            combinedMachoStarts.startAddressToEvidenceId.get(address);
+          if (startEvidenceId !== undefined) {
+            await recordFunction(address, item.name, [
+              observation.evidenceId,
+              startEvidenceId,
+            ]);
+            continue;
+          }
+          if (combinedMachoStarts.startsComplete) {
+            await recordNonFunction(address, item.name, [
+              observation.evidenceId,
+              ...combinedMachoStarts.completeStartsEvidenceIds,
+            ]);
+            continue;
+          }
+          // Partial, truncated, absent or anchor-disputed starts cannot refute
+          // a pure-instruction export; corroborate from inspect_macho alone.
+          await recordFunction(address, item.name, [observation.evidenceId]);
         }
         break;
       }
@@ -733,6 +879,7 @@ export const extractFormatSymbolFacts = async (
             typeof symbol.section_index === "number"
               ? sections[symbol.section_index]
               : undefined;
+          if (isFuncType && section === undefined) continue;
           const sectionSize = section === undefined ? 0n : BigInt(section.size);
           const sectionStart =
             section === undefined ? 0n : BigInt(section.address);
@@ -762,38 +909,36 @@ export const extractFormatSymbolFacts = async (
           await checkpoint(128 + item.name.length * 2);
           const address = canonicalAddress(item.value);
           if (address === null || BigInt(address) === 0n) continue;
-          if (item.type === "function" && item.name_utf8_decodable)
-            await recordFunction(address, item.name, [observation.evidenceId]);
-          else
-            await recordNonFunction(address, item.name, [
-              observation.evidenceId,
-            ]);
+          if (item.type === "function") {
+            if (item.name_utf8_decodable)
+              await recordFunction(address, item.name, [
+                observation.evidenceId,
+              ]);
+            continue;
+          }
+          await recordNonFunction(address, item.name, [observation.evidenceId]);
         }
         break;
       }
     }
   }
 
-  const inventoryNamesByAddress = new Map<string, Set<string>>();
-  for (const row of inventoryRows) {
-    let names = inventoryNamesByAddress.get(row.address);
-    if (names === undefined) {
-      names = new Set();
-      inventoryNamesByAddress.set(row.address, names);
-    }
-    names.add(row.value);
-  }
-
   const byAddress = new Map<string, Map<string, FormatSymbolDisposition>>();
   for (const [address, entries] of entriesByAddress) {
     const dispositions = new Map<string, FormatSymbolDisposition>();
     for (const [name, entry] of entries) {
-      await checkpoint(96);
+      await checkpoint(128);
       const hasFunc = entry.functionLinks.size > 0;
       const hasNonFunc = entry.nonFunctionLinks.size > 0;
-      const allLinks = [
-        ...new Set([...entry.functionLinks, ...entry.nonFunctionLinks]),
-      ].sort();
+      const merged = new Set<string>([
+        ...entry.functionLinks,
+        ...entry.nonFunctionLinks,
+      ]);
+      const allLinks: string[] = [];
+      for (const id of [...merged].sort()) {
+        await checkpoint(64 + id.length * 4);
+        allLinks.push(id);
+      }
       if (hasFunc && hasNonFunc) {
         dispositions.set(name, { status: "conflicting", links: allLinks });
         continue;
@@ -802,26 +947,36 @@ export const extractFormatSymbolFacts = async (
         dispositions.set(name, { status: "non-function", links: allLinks });
         continue;
       }
-      // If format evidence observes the same function symbol name at another
-      // address that is absent from the supplied provider inventory, withhold
-      // exact-name promotion so a binary-wide duplicate name cannot masquerade as unique.
-      const observedAddresses = functionAddressesByName.get(entry.name);
-      let duplicateOutsideInventory = false;
-      if (observedAddresses !== undefined && observedAddresses.size > 1) {
-        for (const otherAddress of observedAddresses) {
-          if (
-            otherAddress !== entry.address &&
-            !inventoryNamesByAddress.get(otherAddress)?.has(entry.name)
-          ) {
-            duplicateOutsideInventory = true;
-            break;
+      // Withhold exact-name promotion when format evidence observed this
+      // function name at another address outside the supplied inventory, OR at
+      // another inventory address that drops out due to a non-function or
+      // provider-generated conflict (so the remaining row cannot masquerade as unique).
+      let ambiguousDuplicate = outsideDuplicateNames.has(entry.name);
+      if (!ambiguousDuplicate) {
+        const siblingAddresses = inventoryFunctionAddressesByName.get(
+          entry.name,
+        );
+        if (siblingAddresses !== undefined && siblingAddresses.size > 1) {
+          for (const otherAddress of siblingAddresses) {
+            if (otherAddress === entry.address) continue;
+            const otherEntry = entriesByAddress
+              .get(otherAddress)
+              ?.get(entry.name);
+            if (
+              otherEntry === undefined ||
+              otherEntry.nonFunctionLinks.size > 0 ||
+              isProviderGenerated?.(otherAddress, entry.name) === true
+            ) {
+              ambiguousDuplicate = true;
+              break;
+            }
           }
         }
       }
       dispositions.set(
         name,
-        duplicateOutsideInventory
-          ? { status: "ambiguous-outside-inventory", links: allLinks }
+        ambiguousDuplicate
+          ? { status: "ambiguous-duplicate", links: allLinks }
           : { status: "corroborated", links: allLinks },
       );
     }

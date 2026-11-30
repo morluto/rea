@@ -717,6 +717,7 @@ it("admits ELF inspect_native_exports and inspect_binary_layout while refusing P
         { name: "adjust", type: 2, value: 0x401010n, size: 16n },
         { name: "global_count", type: 1, value: 0x404000n, size: 4n },
         { name: "resolver_ifunc", type: 10, value: 0x401050n, size: 8n },
+        { name: "unused_export", type: 2, value: 0x401090n, size: 8n },
       ],
     }),
     { path: target.path, sha256: sha, bytes: 4096 },
@@ -742,6 +743,7 @@ it("admits ELF inspect_native_exports and inspect_binary_layout while refusing P
     [
       { address: "0x401010", value: "adjust" },
       { address: "0x404000", value: "global_count" },
+      { address: "0x401050", value: "resolver_ifunc" },
     ],
     noopCheckpoint,
   );
@@ -750,6 +752,8 @@ it("admits ELF inspect_native_exports and inspect_binary_layout while refusing P
   expect(facts.lookup("0x401050", "resolver_ifunc")?.status).toBe(
     "non-function",
   );
+  // Exports absent from the supplied inventory are not retained.
+  expect(facts.lookup("0x401090", "unused_export")).toBeUndefined();
 
   // Mismatched ELF architecture (arm64 inventory vs amd64 inspect_native_exports)
   const arm64Inventory = inventoryFor(
@@ -897,4 +901,257 @@ it("reports internal contradictions in format payloads as integrity failures", (
       error: { kind: "integrity" },
     },
   );
+});
+
+it("combines multi-page inspect_macho_function_starts and never refutes from partial or truncated pages", async () => {
+  const sha = "1".repeat(64);
+  const target = machoTarget(sha);
+  const rows = [
+    { address: "0x100000410", value: "_first" },
+    { address: "0x100000420", value: "_second" },
+    { address: "0x100000430", value: "_mid_label" },
+  ];
+  const inventory = inventoryFor(target, rows);
+  const macho = createEvidence(target, provider, {
+    operation: "inspect_macho",
+    parameters: {},
+    result: makeInspectMachoReport({
+      exports: {
+        items: rows.map(({ address, value }) => ({
+          name: value,
+          runtime_name: value.slice(1),
+          address,
+          weak: null,
+          reexport: false,
+          source: null,
+        })),
+        total: null,
+        exhaustive: false,
+        limitations: [],
+      },
+    }),
+  });
+  const baseStarts = makeMachoFunctionStartsReport(sha);
+  const page0 = createEvidence(target, provider, {
+    operation: "inspect_macho_function_starts",
+    parameters: { path: target.path, offset: 0, limit: 1 },
+    result: {
+      ...baseStarts,
+      coverage: { ...baseStarts.coverage, total_starts: 2 },
+      page: {
+        ...baseStarts.page,
+        offset: 0,
+        limit: 1,
+        returned_starts: 1,
+        total_starts: 2,
+        next_starts_offset: 1,
+      },
+      starts: [
+        { index: 0, vmaddr: "0x100000410", section: "__text", issues: [] },
+      ],
+    },
+  });
+  const page1 = createEvidence(target, provider, {
+    operation: "inspect_macho_function_starts",
+    parameters: { path: target.path, offset: 1, limit: 1 },
+    result: {
+      ...baseStarts,
+      coverage: { ...baseStarts.coverage, total_starts: 2 },
+      page: {
+        ...baseStarts.page,
+        offset: 1,
+        limit: 1,
+        returned_starts: 1,
+        total_starts: 2,
+        next_starts_offset: null,
+      },
+      starts: [
+        { index: 1, vmaddr: "0x100000420", section: "__text", issues: [] },
+      ],
+    },
+  });
+  const truncated = createEvidence(target, provider, {
+    operation: "inspect_macho_function_starts",
+    parameters: { path: target.path, offset: 0, limit: 64 },
+    result: {
+      ...baseStarts,
+      coverage: {
+        ...baseStarts.coverage,
+        status: "partial",
+        total_starts: 1,
+        uleb_truncated: 1,
+      },
+      page: {
+        ...baseStarts.page,
+        returned_starts: 1,
+        total_starts: 1,
+        next_starts_offset: null,
+      },
+      starts: [
+        { index: 0, vmaddr: "0x100000410", section: "__text", issues: [] },
+      ],
+    },
+  });
+
+  const admit = (record: typeof macho) => {
+    const res = admitFormatSymbolObservation(record, inventory);
+    if (!res.ok) throw new Error("expected admission");
+    return res.value;
+  };
+
+  // Single partial page (page 0 of 2): _first links page0, _second is NOT refuted.
+  const partialFacts = await extractFormatSymbolFacts(
+    [admit(macho), admit(page0)],
+    rows,
+    noopCheckpoint,
+  );
+  expect(partialFacts.lookup("0x100000410", "_first")).toEqual({
+    status: "corroborated",
+    links: [macho.evidence_id, page0.evidence_id].sort(),
+  });
+  expect(partialFacts.lookup("0x100000420", "_second")).toEqual({
+    status: "corroborated",
+    links: [macho.evidence_id],
+  });
+
+  // Combined complete pages (page 0 + page 1): both functions corroborate without
+  // refuting each other, and absent _mid_label is refuted as non-function.
+  const combinedFacts = await extractFormatSymbolFacts(
+    [admit(macho), admit(page0), admit(page1)],
+    rows,
+    noopCheckpoint,
+  );
+  expect(combinedFacts.lookup("0x100000410", "_first")).toEqual({
+    status: "corroborated",
+    links: [macho.evidence_id, page0.evidence_id].sort(),
+  });
+  expect(combinedFacts.lookup("0x100000420", "_second")).toEqual({
+    status: "corroborated",
+    links: [macho.evidence_id, page1.evidence_id].sort(),
+  });
+  expect(combinedFacts.lookup("0x100000430", "_mid_label")).toEqual({
+    status: "non-function",
+    links: [macho.evidence_id, page0.evidence_id, page1.evidence_id].sort(),
+  });
+
+  // Truncated decode (coverage.status: "partial"): never refutes missing addresses.
+  const truncatedFacts = await extractFormatSymbolFacts(
+    [admit(macho), admit(truncated)],
+    rows,
+    noopCheckpoint,
+  );
+  expect(truncatedFacts.lookup("0x100000420", "_second")).toEqual({
+    status: "corroborated",
+    links: [macho.evidence_id],
+  });
+});
+
+it("leaves Mach-O applicability unknown when segment layout is non-exhaustive", async () => {
+  const sha = "2".repeat(64);
+  const target = machoTarget(sha);
+  const rows = [{ address: "0x100000410", value: "_adjust" }];
+  const inventory = inventoryFor(target, rows);
+  const base = makeInspectMachoReport();
+  const nonExhaustive = createEvidence(target, provider, {
+    operation: "inspect_macho",
+    parameters: {},
+    result: {
+      ...base,
+      segments: {
+        ...base.segments,
+        exhaustive: false,
+        limitations: ["Unrelated section name is not valid UTF-8."],
+      },
+    },
+  });
+  const admitted = admitFormatSymbolObservation(nonExhaustive, inventory);
+  expect(admitted.ok).toBe(true);
+  if (!admitted.ok) throw new Error("expected admission");
+  const facts = await extractFormatSymbolFacts(
+    [admitted.value],
+    rows,
+    noopCheckpoint,
+  );
+  expect(facts.lookup("0x100000410", "_adjust")).toBeUndefined();
+});
+
+it("charges retained link growth against checkpoint before allocation and ignores unused exports", async () => {
+  const sha = "3".repeat(64);
+  const target = machoTarget(sha);
+  const rows = [{ address: "0x100000410", value: "_adjust" }];
+  const inventory = inventoryFor(target, rows);
+  const macho = createEvidence(target, provider, {
+    operation: "inspect_macho",
+    parameters: {},
+    result: makeInspectMachoReport({
+      exports: {
+        items: [
+          {
+            name: "_adjust",
+            runtime_name: "adjust",
+            address: "0x100000410",
+            weak: null,
+            reexport: false,
+            source: null,
+          },
+          ...Array.from({ length: 100 }, (_, i) => ({
+            name: `_unused_${i}`,
+            runtime_name: `unused_${i}`,
+            address: `0x${(0x100000420 + i * 4).toString(16)}`,
+            weak: null,
+            reexport: false,
+            source: null,
+          })),
+        ],
+        total: null,
+        exhaustive: false,
+        limitations: [],
+      },
+    }),
+  });
+  const baseStarts = makeMachoFunctionStartsReport(sha);
+  const startsPages = Array.from({ length: 20 }, (_, i) =>
+    createEvidence(target, provider, {
+      operation: "inspect_macho_function_starts",
+      parameters: { path: target.path, offset: i, limit: 1 },
+      result: {
+        ...baseStarts,
+        coverage: { ...baseStarts.coverage, total_starts: 20 },
+        page: {
+          ...baseStarts.page,
+          offset: i,
+          limit: 1,
+          returned_starts: 1,
+          total_starts: 20,
+          next_starts_offset: i + 1 < 20 ? i + 1 : null,
+        },
+        starts: [
+          {
+            index: i,
+            vmaddr: `0x${(0x100000420 + i * 4).toString(16)}`,
+            section: "__text",
+            issues: [],
+          },
+        ],
+      },
+    }),
+  );
+  const admitted = [macho, ...startsPages].map((record) => {
+    const res = admitFormatSymbolObservation(record, inventory);
+    if (!res.ok) throw new Error("expected admission");
+    return res.value;
+  });
+  let charged = 0;
+  const facts = await extractFormatSymbolFacts(
+    admitted,
+    rows,
+    async (bytes = 0) => {
+      charged += bytes;
+    },
+  );
+  // _adjust is refuted by the complete 20-page starts table and links all 20 pages;
+  // unused exports are not retained at all.
+  expect(facts.lookup("0x100000410", "_adjust")?.status).toBe("non-function");
+  expect(facts.lookup("0x100000420", "_unused_0")).toBeUndefined();
+  expect(charged).toBeGreaterThan(20 * 128);
 });

@@ -38,8 +38,11 @@ exact binary (`sha256`, format, architecture and Mach-O universal slice):
   `__DATA,__data`), non-instruction sections (`__TEXT,__cstring`, `__TEXT,__const`,
   `__TEXT,__stubs`) and header symbols outside any section are excluded.
 - `inspect_macho_function_starts`, when supplied alongside `inspect_macho`,
-  further requires corroborated Mach-O export addresses to appear in
-  `LC_FUNCTION_STARTS` (when present) and excludes `LC_DATA_IN_CODE` ranges.
+  combines compatible pages for the same slice, corroborates observed
+  `LC_FUNCTION_STARTS` entries, excludes `LC_DATA_IN_CODE` ranges, and refutes
+  absent addresses only when combined pages cover every `0..total_starts-1`
+  entry with complete decode coverage and a valid `__TEXT` anchor. Partial or
+  truncated pages never refute addresses outside the examined page.
 - `inspect_binary_layout` corroborates linked ELF `.symtab` and `.dynsym`
   `STT_FUNC` symbols placed inside an allocated executable file-backed section;
   `STT_OBJECT`, `STT_NOTYPE`, `STT_TLS`, `STT_GNU_IFUNC`, undefined symbols and

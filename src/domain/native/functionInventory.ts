@@ -251,7 +251,7 @@ const reportedSymbol = (
       value: null,
       origin: providerNamed ? "conflicting-format" : "non-function",
     };
-  if (formatDisposition?.status === "ambiguous-outside-inventory")
+  if (formatDisposition?.status === "ambiguous-duplicate")
     return { value: null, origin: "ambiguous-format" };
   return {
     value: row.value.length === 0 || generated || !named ? null : row.value,
@@ -318,7 +318,7 @@ const functionFact = async (
     );
   if (symbol.origin === "ambiguous-format")
     limitations.push(
-      "Independent format symbol observations report this name at additional addresses outside the supplied inventory; exact-name matching is unavailable. Independent complete body bytes remain eligible.",
+      "Independent format symbol observations report this name at additional addresses outside the supplied inventory or with conflicting symbol facts; exact-name matching is unavailable. Independent complete body bytes remain eligible.",
     );
   if (detail?.dossier === null)
     limitations.push(
@@ -376,32 +376,56 @@ export const readFunctionInventory = async (
     for (const row of source as unknown[]) await checkpoint(rowBytes(row));
   await checkpoint(256 + 8 * inventory.evidence_id.length);
   const rows = matchingRows(listProceduresFact, source);
-  const formatSymbols = await extractFormatSymbolFacts(
-    formatObservations,
-    rows,
-    checkpoint,
-  );
-  const facts: Facts = {
-    details: new Map(),
-    symbols: new Map(),
-    bytes: new FunctionByteCoverage(checkpoint),
-    formatSymbols,
-  };
+  const details = new Map<string, Detail>();
+  const symbols = new Map<string, Symbols>();
+  const bytes = new FunctionByteCoverage(checkpoint);
   for (const observation of observations) {
     await checkpoint();
     switch (observation.operation) {
       case "list_names":
-        await addNames(observation, facts.symbols, checkpoint);
+        await addNames(observation, symbols, checkpoint);
         break;
       case "read_bytes":
-        await addBytes(observation, facts.bytes);
+        await addBytes(observation, bytes);
         break;
       case "procedure_info":
       case "analyze_function":
-        addBody(observation, facts.details, facts.symbols);
+        addBody(observation, details, symbols);
         break;
     }
   }
+  const providerGeneratedRows = new Map<string, Set<string>>();
+  for (const row of rows) {
+    if (nativeSymbolOrigin(row.symbol) !== "generated") continue;
+    let names = providerGeneratedRows.get(row.address);
+    if (names === undefined) {
+      names = new Set();
+      providerGeneratedRows.set(row.address, names);
+    }
+    names.add(row.value);
+  }
+  const isProviderGenerated = (address: string, name: string): boolean =>
+    providerGeneratedRows.get(address)?.has(name) === true ||
+    (symbols
+      .get(address)
+      ?.values.some(
+        (entry) =>
+          entry.value === name &&
+          nativeSymbolOrigin(entry.symbol) === "generated",
+      ) ??
+      false);
+  const formatSymbols = await extractFormatSymbolFacts(
+    formatObservations,
+    rows,
+    checkpoint,
+    isProviderGenerated,
+  );
+  const facts: Facts = {
+    details,
+    symbols,
+    bytes,
+    formatSymbols,
+  };
   const functions: MatchingFunction[] = [];
   for (let sourceIndex = 0; sourceIndex < rows.length; sourceIndex++) {
     const row = rows[sourceIndex]!;

@@ -2050,3 +2050,231 @@ it("preserves strict provider ownership for provider-scoped observations while a
     ],
   });
 });
+
+it("preserves provider-reported matches when Mach-O layout is non-exhaustive or function-starts pages are partial", async () => {
+  const named = (side: "1" | "2") =>
+    createEvidence(machoFixtureTarget(side), ghidraShapedProvider, {
+      operation: "list_procedures",
+      parameters: {},
+      result: [
+        {
+          address: "0x100000410",
+          value: "_first",
+          symbol: {
+            primary: true,
+            dynamic: false,
+            external: false,
+            type: "function",
+            source: "imported",
+          },
+        },
+        {
+          address: "0x100000420",
+          value: "_second",
+          symbol: {
+            primary: true,
+            dynamic: false,
+            external: false,
+            type: "function",
+            source: "imported",
+          },
+        },
+      ],
+    });
+  const baseMacho = machoReport([
+    {
+      name: "_first",
+      runtime_name: "first",
+      address: "0x100000410",
+      weak: null,
+      reexport: false,
+      source: null,
+    },
+    {
+      name: "_second",
+      runtime_name: "second",
+      address: "0x100000420",
+      weak: null,
+      reexport: false,
+      source: null,
+    },
+  ]);
+  // 1. Non-exhaustive segment layout leaves applicability unknown and does NOT
+  // suppress provider-reported names.
+  const nonExhaustiveMacho = createEvidence(
+    machoFixtureTarget("1"),
+    machoInspectorProvider,
+    {
+      operation: "inspect_macho",
+      parameters: {},
+      result: {
+        ...baseMacho,
+        segments: { ...baseMacho.segments, exhaustive: false },
+      },
+    },
+  );
+  const withUnknownLayout = await compare({
+    left: named("1"),
+    right: named("2"),
+    left_observations: [nonExhaustiveMacho],
+  });
+  expect(withUnknownLayout.report.summary).toEqual({
+    matched: 2,
+    only_left: 0,
+    only_right: 0,
+    unresolved: 0,
+  });
+
+  // 2. Partial function-starts page (1 of 2 starts returned) does NOT refute
+  // _second beyond the page or erase its provider-reported match.
+  const completeMacho = createEvidence(
+    machoFixtureTarget("1"),
+    machoInspectorProvider,
+    { operation: "inspect_macho", parameters: {}, result: baseMacho },
+  );
+  const partialStarts = createEvidence(
+    machoFixtureTarget("1"),
+    machoInspectorProvider,
+    {
+      operation: "inspect_macho_function_starts",
+      parameters: { path: machoFixtureTarget("1").path, offset: 0, limit: 1 },
+      result: {
+        ...machoFunctionStartsFixture("1", ["0x100000410"]),
+        coverage: {
+          ...machoFunctionStartsFixture("1", ["0x100000410"]).coverage,
+          total_starts: 2,
+        },
+        page: {
+          ...machoFunctionStartsFixture("1", ["0x100000410"]).page,
+          offset: 0,
+          limit: 1,
+          returned_starts: 1,
+          total_starts: 2,
+          next_starts_offset: 1,
+        },
+      },
+    },
+  );
+  const withPartialStarts = await compare({
+    left: named("1"),
+    right: named("2"),
+    left_observations: [completeMacho, partialStarts],
+  });
+  expect(withPartialStarts.report.summary).toEqual({
+    matched: 2,
+    only_left: 0,
+    only_right: 0,
+    unresolved: 0,
+  });
+});
+
+it("withholds exact-symbol matching for a duplicate function name when its sibling occurrence conflicts", async () => {
+  const elfExports = (
+    side: "1" | "2",
+    symbols: Parameters<typeof elfExportImage>[0]["symbols"],
+    tag: string,
+  ) =>
+    createEvidence(
+      {
+        path: nativeMatchingTarget(side).path,
+        format: "elf",
+        sha256: nativeMatchingTarget(side).sha256,
+      },
+      { id: "native-exports", name: "Native Exports", version: tag },
+      {
+        operation: "inspect_native_exports",
+        parameters: { path: nativeMatchingTarget(side).path },
+        result: parseNativeExports(elfExportImage({ symbols }), {
+          path: nativeMatchingTarget(side).path,
+          sha256: nativeMatchingTarget(side).sha256,
+          bytes: 4096,
+        }),
+      },
+    );
+
+  // Sub-case A: format observations report `dup` as a function at 0x1010 and
+  // 0x1020, while another format observation conflicts at 0x1020 (object).
+  // Neither 0x1010 nor 0x1020 may match uniquely against right's `dup`.
+  const formatConflict = await compare({
+    left: unqualifiedInventory("1", [
+      { address: "0x1010", value: "dup" },
+      { address: "0x1020", value: "dup" },
+    ]),
+    right: unqualifiedInventory("2", [{ address: "0x2010", value: "dup" }]),
+    left_observations: [
+      elfExports(
+        "1",
+        [
+          { name: "dup", type: 2, value: 0x1010n, size: 8n },
+          { name: "dup", type: 2, value: 0x1020n, size: 8n },
+        ],
+        "obs-a",
+      ),
+      elfExports(
+        "1",
+        [{ name: "dup", type: 1, value: 0x1020n, size: 8n }],
+        "obs-b",
+      ),
+    ],
+    right_observations: [
+      elfExports(
+        "2",
+        [{ name: "dup", type: 2, value: 0x2010n, size: 8n }],
+        "r",
+      ),
+    ],
+  });
+  expect(formatConflict.report.summary.matched).toBe(0);
+  expect(
+    formatConflict.report.matches
+      .flatMap((m) => m.left)
+      .find((m) => m.address === "0x1010")?.limitations,
+  ).toContainEqual(expect.stringMatching(/conflicting symbol facts/u));
+
+  // Sub-case B: format observation reports `dup` as a function at 0x1010 and
+  // 0x1020, while the provider marks 0x1020 as generated (default/dynamic).
+  const providerGeneratedSibling = createEvidence(
+    nativeMatchingTarget("1"),
+    nativeMatchingProvider,
+    {
+      operation: "list_procedures",
+      parameters: {},
+      result: [
+        { address: "0x1010", value: "dup" },
+        {
+          address: "0x1020",
+          value: "dup",
+          symbol: {
+            primary: true,
+            dynamic: true,
+            external: false,
+            type: "function",
+            source: "default",
+          },
+        },
+      ],
+    },
+  );
+  const generatedConflict = await compare({
+    left: providerGeneratedSibling,
+    right: unqualifiedInventory("2", [{ address: "0x2010", value: "dup" }]),
+    left_observations: [
+      elfExports(
+        "1",
+        [
+          { name: "dup", type: 2, value: 0x1010n, size: 8n },
+          { name: "dup", type: 2, value: 0x1020n, size: 8n },
+        ],
+        "obs-gen",
+      ),
+    ],
+    right_observations: [
+      elfExports(
+        "2",
+        [{ name: "dup", type: 2, value: 0x2010n, size: 8n }],
+        "r",
+      ),
+    ],
+  });
+  expect(generatedConflict.report.summary.matched).toBe(0);
+});
