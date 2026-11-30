@@ -473,6 +473,38 @@ describe("DS ROM layout", () => {
     );
   });
 
+  it("leaves FAT contents unnamed when two rows share a short FNT subtable", () => {
+    const rom = ndsRomFixture();
+    const tables = tablesOf(rom);
+    const fnt = Buffer.alloc(64);
+    // Root names two directories, each with a different FAT file ID.
+    Buffer.from([0x81, 0x61, 1, 0xf0, 0x81, 0x62, 2, 0xf0, 0]).copy(fnt, 24);
+    fnt.writeUInt32LE(24, 0);
+    fnt.writeUInt16LE(3, 6);
+    for (const [row, fileId] of [
+      [8, 1],
+      [16, 2],
+    ] as const) {
+      fnt.writeUInt32LE(33, row);
+      fnt.writeUInt16LE(fileId, row + 4);
+      fnt.writeUInt16LE(0xf000, row + 6);
+    }
+    Buffer.from([1, 0x78, 0]).copy(fnt, 33);
+    const layout = parseNdsLayout(
+      parseNdsHeader(rom),
+      { ...tables, fnt },
+      rom.length,
+    );
+    expect(layout.complete).toBe(false);
+    expect(layout.regions.map(({ path }) => path)).toEqual([
+      "arm9.bin",
+      "arm7.bin",
+      "overlays/arm9/overlay_0000.bin",
+      "fat/00001.bin",
+      "fat/00002.bin",
+    ]);
+  });
+
   it("stops walking when directories share one subtable", () => {
     const rom = ndsRomFixture();
     const directories = 64;
