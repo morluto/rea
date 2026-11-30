@@ -886,6 +886,14 @@ export const romfsEntryMetadataSchema = z.strictObject({
   header_checksum_valid: z.boolean(),
   source_name: z.string(),
   /**
+   * The stored name bytes in hex, present only when they are not strict UTF-8
+   * and source_name shows them as Latin-1.
+   */
+  source_name_bytes_hex: z
+    .string()
+    .regex(/^(?:[0-9a-f]{2})+$/u)
+    .exactOptional(),
+  /**
    * Hard links only: logical path of the listed entry whose header the link
    * names, or null when that header is not a listed entry.
    */

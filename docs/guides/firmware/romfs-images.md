@@ -65,7 +65,10 @@ coverage `unknown`.
 Unsafe filenames (empty, containing `/`, control characters, or non-canonical
 path syntax) are renamed to `entry-<index>`, and sibling collisions gain a
 numeric suffix. `source_path` and `format_metadata.source_name` keep the stored
-name.
+name. A filename that is not strict UTF-8 is shown as Latin-1 in `source_name`,
+and `format_metadata.source_name_bytes_hex` keeps its stored bytes. Artifact
+comparison compares `source_name_bytes_hex`, so a name stored as byte `e9` and
+one stored as UTF-8 `c3a9` differ even though both read as `é`.
 
 ## Bounded work
 

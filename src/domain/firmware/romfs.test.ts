@@ -394,6 +394,26 @@ describe("romfs domain parser", () => {
     expect(result.value.entries[0]?.sourceName).toBe("bad/name");
   });
 
+  it("keeps non-UTF-8 filename bytes as a structured fact", async () => {
+    const built = buildRomfsImage({
+      entries: [
+        { kind: "file", name: Uint8Array.from([0xe9]), content: "one" },
+        { kind: "file", name: "\u00e9", content: "one" },
+      ],
+    });
+    const result = await parseRomfsImage(
+      built.bytes.length,
+      bufferReader(built.bytes),
+    );
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    const [latin1, utf8] = result.value.entries;
+    expect(latin1?.sourceName).toBe("\u00e9");
+    expect(latin1?.metadata.source_name_bytes_hex).toBe("e9");
+    expect(utf8?.sourceName).toBe("\u00e9");
+    expect(utf8?.metadata).not.toHaveProperty("source_name_bytes_hex");
+  });
+
   it("records trailing bytes and truncated images with explicit limitations", async () => {
     const withTrail = buildRomfsImage({
       entries: [{ kind: "file", name: "ok.txt", content: "ok" }],

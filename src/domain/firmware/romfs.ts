@@ -139,6 +139,8 @@ interface RomfsHeader {
   readonly headerChecksumValid: boolean;
   readonly nameIsUtf8: boolean;
   readonly sourceName: string;
+  /** Stored name bytes in hex when they are not strict UTF-8, else null. */
+  readonly sourceNameBytesHex: string | null;
   readonly dataOffset: number;
   readonly prefetchedSymlinkTarget: Buffer | undefined;
 }
@@ -590,6 +592,7 @@ export async function parseRomfsImage(
     const sourceName = nameIsUtf8
       ? rawName.toString("utf8")
       : rawName.toString("latin1");
+    const sourceNameBytesHex = nameIsUtf8 ? null : rawName.toString("hex");
     const dataOffset = currentOffset + headerTotalBytes;
 
     return ok({
@@ -601,6 +604,7 @@ export async function parseRomfsImage(
       headerChecksumValid,
       nameIsUtf8,
       sourceName,
+      sourceNameBytesHex,
       dataOffset,
       prefetchedSymlinkTarget:
         rawType === 3 && headerTotalBytes + size <= headerBuf.length
@@ -682,10 +686,17 @@ export async function parseRomfsImage(
         headerChecksumValid,
         nameIsUtf8,
         sourceName,
+        sourceNameBytesHex,
         dataOffset,
         prefetchedSymlinkTarget,
       } = header.value;
       pointerField = "next_filehdr";
+      // The stored bytes keep a Latin-1 display spelling from equalling the
+      // same characters stored as UTF-8.
+      const sourceNameFacts =
+        sourceNameBytesHex === null
+          ? {}
+          : { source_name_bytes_hex: sourceNameBytesHex };
 
       // Skip directory self/parent entries so walking children cannot loop back.
       if (
@@ -743,7 +754,7 @@ export async function parseRomfsImage(
       }
       if (!nameIsUtf8) {
         entryLimitations.push(
-          "romfs filename contains non-UTF-8 bytes; source_name shows the raw bytes as Latin-1.",
+          "romfs filename contains non-UTF-8 bytes; source_name shows the raw bytes as Latin-1 and source_name_bytes_hex keeps the stored bytes.",
         );
       }
       if (renamed) {
@@ -776,6 +787,7 @@ export async function parseRomfsImage(
             executable,
             header_checksum_valid: headerChecksumValid,
             source_name: sourceName,
+            ...sourceNameFacts,
           },
         });
         if (specInfo !== 0) {
@@ -853,6 +865,7 @@ export async function parseRomfsImage(
             executable,
             header_checksum_valid: headerChecksumValid,
             source_name: sourceName,
+            ...sourceNameFacts,
           },
         });
       } else if (rawType === 3) {
@@ -913,6 +926,7 @@ export async function parseRomfsImage(
             executable,
             header_checksum_valid: headerChecksumValid,
             source_name: sourceName,
+            ...sourceNameFacts,
           },
         });
       } else {
@@ -943,6 +957,7 @@ export async function parseRomfsImage(
             executable,
             header_checksum_valid: headerChecksumValid,
             source_name: sourceName,
+            ...sourceNameFacts,
           },
         });
       }
