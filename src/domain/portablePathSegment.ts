@@ -26,7 +26,7 @@ const WINDOWS_RESERVED_DEVICE_NAME =
   /^(?:con|prn|aux|nul|com[0-9¹²³]|lpt[0-9¹²³])(?: *\.|$)/iu;
 
 /** Console input/output are also Windows device names. */
-const WINDOWS_RESERVED_CONSOLE_DEVICE_NAME = /^(?:conin|conout)\$/iu;
+const WINDOWS_RESERVED_CONSOLE_DEVICE_NAME = /^(?:conin|conout)\$$/iu;
 
 /**
  * Whether a single path segment is portable across POSIX and Windows
