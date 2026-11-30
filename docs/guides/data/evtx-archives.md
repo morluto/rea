@@ -12,7 +12,8 @@ names the format; the dedicated reader reports malformed or incomplete structure
 
 Records are reported in file order. For each record the inventory keeps the
 chunk it was found in, its byte offset inside that 64 KiB chunk, the
-`EventRecordID` its header states, the `SystemTime` its header states, and the
+`EventRecordID` its header states as a lossless decimal string, the `SystemTime`
+with all seven fractional digits, and the
 byte extent the record declares. Each chunk reports its position in the file
 as `chunk_number`, the event numbers and timestamps of its first and last
 record, and whether its header checksum matched. When the inventory stops
@@ -42,6 +43,12 @@ stored in the chunk. The first event record number at `0x08` and the first
 record identifier at `0x18` are distinct fields. A disagreement between the
 identifier and the first record's own identifier is reported as
 `first-record-id-mismatch`.
+
+The declared file chunk count and the physical chunk-slot count are reported
+separately. A disagreement is partial coverage; readable chunks are still
+inventoried. Both endpoint identifiers are checked after a complete chunk walk,
+and each record must carry a matching trailing size. Child identifiers include
+the source digest, so identical paths or positions do not conflate different logs.
 
 A wrapped log leaves stale bytes after its last record. Those bytes are not
 reported as a truncation, and they do not discard the events the chunk did

@@ -31,6 +31,8 @@ export type EvtxArchiveArtifact = z.output<typeof evtxArchiveArtifactSchema>;
  * and payload live in the embedded XML, which this step does not decode, so
  * they are absent rather than inferred from the record number.
  */
+const recordIdSchema = z.string().regex(/^(0|[1-9][0-9]{0,19})$/u);
+
 export const evtxEventSchema = z.strictObject({
   event_id: prefixedDigestSchema("evtx_event"),
   ordinal: z.int().nonnegative(),
@@ -38,9 +40,9 @@ export const evtxEventSchema = z.strictObject({
   chunk_number: z.int().nonnegative(),
   /** Byte offset of the record inside its 64 KiB chunk. */
   chunk_offset: z.int().nonnegative(),
-  /** Record number as the header states it; repeated across wrapped logs. */
-  event_record_id: z.int().nonnegative().nullable(),
-  /** `SystemTime` from the record header, verbatim. */
+  /** Unsigned 64-bit record identifier as decimal text; repeated across wrapped logs. */
+  event_record_id: recordIdSchema,
+  /** Header FILETIME as UTC with its full 100-nanosecond precision. */
   header_timestamp: z.string().nullable(),
   header_timestamp_ms: z.int().nullable(),
   /** Bytes the record occupies, as its header states. */
@@ -60,6 +62,8 @@ export const evtxDiagnosticSchema = z.strictObject({
     "invalid-chunk",
     "chunk-checksum-mismatch",
     "first-record-id-mismatch",
+    "last-record-id-mismatch",
+    "chunk-count-mismatch",
     "record-limit-reached",
     "diagnostic-limit-reached",
     "truncated-record",
@@ -75,7 +79,10 @@ export const evtxArchiveSchema = z.strictObject({
     major: z.int().nonnegative(),
     minor: z.int().nonnegative(),
     header_block_bytes: z.int().nonnegative(),
+    /** Count declared by the file header, not inferred from its length. */
     chunk_count: z.int().nonnegative(),
+    /** Complete chunk-sized slots physically present after the header. */
+    physical_chunk_count: z.int().nonnegative(),
   }),
   chunks: z.array(
     z.strictObject({
@@ -83,10 +90,10 @@ export const evtxArchiveSchema = z.strictObject({
       ordinal: z.int().nonnegative(),
       /** Bytes this chunk occupies in the file; a short final chunk stays short. */
       bytes: z.int().nonnegative(),
-      first_event_record_id: z.int().nonnegative().nullable(),
-      last_event_record_id: z.int().nonnegative().nullable(),
+      first_event_record_id: recordIdSchema.nullable(),
+      last_event_record_id: recordIdSchema.nullable(),
       // A log captured by a clock set before 1970 yields negative Unix
-      // milliseconds; `timestampMs` accepts those, so these fields must too.
+      // milliseconds, which these derived fields preserve.
       first_timestamp_ms: z.int().nullable(),
       last_timestamp_ms: z.int().nullable(),
       events: z.int().nonnegative(),

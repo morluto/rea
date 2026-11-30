@@ -1,4 +1,4 @@
-import { writeFile } from "node:fs/promises";
+import { open, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { expect, it, onTestFinished } from "vitest";
@@ -106,4 +106,26 @@ it("keeps budget fields the caller omitted out of Evidence parameters", async ()
   // A caller that selected only the path must not read back REA's resolved
   // budgets as their own selection.
   expect(result.value.evidence.parameters).toEqual({ path });
+});
+
+it("reports a fixed ceiling when a complete log cannot fit any valid file budget", async () => {
+  const root = await createTestTempDirectory("rea-evtx-ceiling-");
+  const path = join(root, "large.evtx");
+  const file = await open(path, "w");
+  try {
+    await file.truncate(EVTX_ARCHIVE_BUDGETS.max_file_bytes.maximum + 1);
+  } finally {
+    await file.close();
+  }
+  const resources = new ArtifactResourceScope();
+  onTestFinished(() => resources.close());
+  const result = await inspectEvtxArchiveEvidence({ path }, resources);
+  if (result.ok) throw new Error("Expected size refusal");
+  expect(analysisErrorRefusal(result.error)).toMatchObject({
+    kind: "fixed_ceiling",
+    ceiling: {
+      kind: "input",
+      limit: EVTX_ARCHIVE_BUDGETS.max_file_bytes.maximum,
+    },
+  });
 });

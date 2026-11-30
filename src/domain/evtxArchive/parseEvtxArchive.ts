@@ -16,6 +16,7 @@ const CHUNK_MAGIC = "ElfChnk\u0000";
 const FILE_HEADER_BYTES = 128;
 const CHUNK_HEADER_BYTES = 512;
 const RECORD_HEADER_BYTES = 24;
+const RECORD_MIN_BYTES = RECORD_HEADER_BYTES + 4;
 const RECORD_MAGIC = 0x00002a2a;
 /** `SystemTime` counts 100 ns ticks from 1601-01-01, as NTFS does. */
 const WINDOWS_EPOCH_OFFSET_MS = 11_644_473_600_000;
@@ -23,6 +24,7 @@ const WINDOWS_EPOCH_OFFSET_MS = 11_644_473_600_000;
 type Diagnostic = Omit<EvtxArchive["diagnostics"][number], "diagnostic_id">;
 
 interface DecodeState {
+  readonly artifactDigest: string;
   readonly events: EvtxEvent[];
   readonly diagnostics: Diagnostic[];
   readonly maxRecords: number;
@@ -44,15 +46,20 @@ const reader = (bytes: Buffer): BinaryReader => {
   return created;
 };
 
-const readCount = (reading: BinaryReader, offset: number): number | null => {
-  const value = reading.word(offset, 64);
-  return value > BigInt(Number.MAX_SAFE_INTEGER) ? null : Number(value);
-};
+const readRecordId = (reading: BinaryReader, offset: number): string =>
+  reading.word(offset, 64).toString();
 
-const timestampMs = (bytes: Buffer, offset: number): number | null => {
+const timestamp = (bytes: Buffer, offset: number) => {
   const ticks = reader(bytes).word(offset, 64);
-  if (ticks === 0n) return null;
-  return Number(ticks / 10_000n) - WINDOWS_EPOCH_OFFSET_MS;
+  if (ticks === 0n) return { milliseconds: null, iso: null };
+  const milliseconds = Number(ticks / 10_000n) - WINDOWS_EPOCH_OFFSET_MS;
+  const fraction = (ticks % 10_000_000n).toString().padStart(7, "0");
+  return {
+    milliseconds,
+    iso: new Date(milliseconds)
+      .toISOString()
+      .replace(/\.\d{3}Z$/u, `.${fraction}Z`),
+  };
 };
 
 /** CRC32 (IEEE 802.3), the checksum EVTX uses for chunk headers. */
@@ -100,8 +107,8 @@ interface ChunkInventory {
   readonly ordinal: number;
   readonly bytes: number;
   readonly events: number;
-  readonly first_event_record_id: number | null;
-  readonly last_event_record_id: number | null;
+  readonly first_event_record_id: string | null;
+  readonly last_event_record_id: string | null;
   readonly first_timestamp_ms: number | null;
   readonly last_timestamp_ms: number | null;
   readonly checksum: "matched" | "mismatched";
@@ -123,8 +130,8 @@ const readChunk = (
   state: DecodeState,
 ): ChunkInventory => {
   let cursor = CHUNK_HEADER_BYTES;
-  let first: number | null = null;
-  let last: number | null = null;
+  let first: string | null = null;
+  let last: string | null = null;
   let firstTs: number | null = null;
   let lastTs: number | null = null;
   let events = 0;
@@ -179,7 +186,7 @@ const readChunk = (
     }
     const size = reading.u32(cursor + 4);
     if (
-      size < RECORD_HEADER_BYTES ||
+      size < RECORD_MIN_BYTES ||
       cursor + size > recordLimit ||
       (cursor < lastRecordOffset && cursor + size > lastRecordOffset)
     ) {
@@ -189,6 +196,17 @@ const readChunk = (
         startOrdinal + events,
         "truncated-record",
         `Record at byte ${cursor} declares ${size} bytes, inconsistent with the declared last-record or free-space offset.`,
+      );
+      damaged = true;
+      break;
+    }
+    if (reading.u32(cursor + size - 4) !== size) {
+      diagnose(
+        state,
+        chunkNumber,
+        startOrdinal + events,
+        "truncated-record",
+        `Record at byte ${cursor} has a trailing size that disagrees with its ${size}-byte header extent.`,
       );
       damaged = true;
       break;
@@ -222,18 +240,18 @@ const readChunk = (
         damaged: false,
       };
     }
-    const recordId = readCount(reading, cursor + 8);
-    const writtenMs = timestampMs(chunk, cursor + 16);
+    const recordId = readRecordId(reading, cursor + 8);
+    const written = timestamp(chunk, cursor + 16);
+    const writtenMs = written.milliseconds;
     state.events.push({
-      event_id: digest("evtx_event", chunkNumber, cursor),
+      event_id: digest("evtx_event", state.artifactDigest, chunkNumber, cursor),
       ordinal: startOrdinal + events,
       chunk_number: chunkNumber,
       chunk_offset: cursor,
       event_record_id: recordId,
       /** Header time; the XML `SystemTime` is not decoded in this step. */
       header_timestamp_ms: writtenMs,
-      header_timestamp:
-        writtenMs === null ? null : new Date(writtenMs).toISOString(),
+      header_timestamp: written.iso,
       record_bytes: size,
     });
     // The endpoints describe the first and last RECORD, not the first and last
@@ -291,10 +309,11 @@ const emptyArchive = (
     minor: 0,
     header_block_bytes: 0,
     chunk_count: 0,
+    physical_chunk_count: 0,
   },
   chunks: [],
   events: [],
-  diagnostics: withIds(diagnostics),
+  diagnostics: withIds(diagnostics, artifact.sha256),
   summary: {
     chunks: 0,
     events: 0,
@@ -304,10 +323,10 @@ const emptyArchive = (
   limitations: LIMITATIONS,
 });
 
-const withIds = (diagnostics: readonly Diagnostic[]) =>
+const withIds = (diagnostics: readonly Diagnostic[], artifactDigest: string) =>
   diagnostics.map((entry, index) => ({
     ...entry,
-    diagnostic_id: digest("evtx_diagnostic", index, entry.code),
+    diagnostic_id: digest("evtx_diagnostic", artifactDigest, index, entry.code),
   }));
 
 export const parseEvtxArchive = (
@@ -316,19 +335,30 @@ export const parseEvtxArchive = (
   options: { readonly maxRecords: number },
 ): Result<EvtxArchive, never> => {
   const state: DecodeState = {
+    artifactDigest: artifact.sha256,
     events: [],
     diagnostics: [],
     maxRecords: options.maxRecords,
     recordLimitReported: false,
     diagnosticsSuppressed: false,
   };
-  if (bytes.length < FILE_HEADER_BYTES || !hasEvtxHeader(bytes)) {
+  if (!hasEvtxHeader(bytes)) {
     diagnose(
       state,
       null,
       null,
       "not-an-evtx-file",
       "The file does not start with the ElfFile signature.",
+    );
+    return ok(emptyArchive(artifact, state.diagnostics));
+  }
+  if (bytes.length < FILE_HEADER_BYTES) {
+    diagnose(
+      state,
+      null,
+      null,
+      "invalid-header",
+      "The EVTX file header is truncated before its 128-byte extent.",
     );
     return ok(emptyArchive(artifact, state.diagnostics));
   }
@@ -347,6 +377,15 @@ export const parseEvtxArchive = (
     0,
     Math.floor((bytes.length - headerBlockBytes) / EVTX_ARCHIVE_CHUNK_BYTES),
   );
+  const declaredChunkCount = reader(bytes).u32(0x2a);
+  if (declaredChunkCount !== chunkCount)
+    diagnose(
+      state,
+      null,
+      null,
+      "chunk-count-mismatch",
+      `The file header declares ${declaredChunkCount} chunks, but ${chunkCount} complete chunk-sized slots are present.`,
+    );
   if (headerBlockBytes > bytes.length)
     diagnose(
       state,
@@ -377,12 +416,12 @@ export const parseEvtxArchive = (
       );
       continue;
     }
-    // Record numbers and identifiers are distinct header fields; record
-    // headers carry identifiers, which can only be compared with offset 0x18.
-    const statedFirstRecordId = readCount(reader(chunk), 0x18);
+    // Record numbers and identifiers are distinct header fields; compare the
+    // record identifiers with the stated endpoints at 0x18 and 0x20.
+    const statedFirstRecordId = readRecordId(reader(chunk), 0x18);
+    const statedLastRecordId = readRecordId(reader(chunk), 0x20);
     const inventory = readChunk(chunk, index, index, state);
     if (
-      statedFirstRecordId !== null &&
       inventory.first_event_record_id !== null &&
       statedFirstRecordId !== inventory.first_event_record_id
     )
@@ -392,6 +431,19 @@ export const parseEvtxArchive = (
         null,
         "first-record-id-mismatch",
         `Chunk at position ${index} states its first record identifier is ${statedFirstRecordId}, but the first record reads ${inventory.first_event_record_id}.`,
+      );
+    if (
+      !inventory.stopped &&
+      !inventory.damaged &&
+      inventory.last_event_record_id !== null &&
+      statedLastRecordId !== inventory.last_event_record_id
+    )
+      diagnose(
+        state,
+        index,
+        null,
+        "last-record-id-mismatch",
+        `Chunk at position ${index} states its last record identifier is ${statedLastRecordId}, but the last record reads ${inventory.last_event_record_id}.`,
       );
     // A mismatched header checksum stays visible in `chunks[].checksum`, but
     // the summary view omits `chunks`, so an analyst reading only the summary
@@ -442,11 +494,12 @@ export const parseEvtxArchive = (
       major: reader(bytes).u16(0x26),
       minor: reader(bytes).u16(0x24),
       header_block_bytes: headerBlockBytes,
-      chunk_count: chunkCount,
+      chunk_count: declaredChunkCount,
+      physical_chunk_count: chunkCount,
     },
     chunks,
     events: state.events,
-    diagnostics: withIds(state.diagnostics),
+    diagnostics: withIds(state.diagnostics, artifact.sha256),
     summary: {
       chunks: chunks.length,
       events: state.events.length,

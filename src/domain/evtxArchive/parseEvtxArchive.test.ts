@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { evtxArchiveSchema } from "./evtxArchive.js";
 import { parseEvtxArchive } from "./parseEvtxArchive.js";
@@ -37,22 +38,22 @@ const fileHeader = (chunks: number): Buffer => {
   header.writeUInt16LE(3, 0x26);
   header.writeBigUInt64LE(7n, 0x18);
   header.writeUInt16LE(FILE_HEADER_BYTES, 0x28);
-  header.writeUInt16LE(chunks, 0x2a);
+  header.writeUInt32LE(chunks, 0x2a);
   return header;
 };
 
-/** One 24-byte record header followed by filler standing in for event XML. */
-const record = (recordId: number, xmlBytes = 32): Buffer => {
-  const bytes = Buffer.alloc(24 + xmlBytes);
+/** A record header, filler standing in for event XML, and its required size trailer. */
+const record = (recordId: number | bigint, xmlBytes = 32): Buffer => {
+  const bytes = Buffer.alloc(24 + xmlBytes + 4);
   bytes.writeUInt32LE(0x00002a2a, 0);
   bytes.writeUInt32LE(bytes.length, 4);
   bytes.writeBigUInt64LE(BigInt(recordId), 8);
   bytes.writeBigUInt64LE(0n, 16);
+  bytes.writeUInt32LE(bytes.length, bytes.length - 4);
   return bytes;
 };
 
-const readRecordId = (bytes: Buffer): number =>
-  Number(bytes.readBigUInt64LE(8));
+const readRecordId = (bytes: Buffer): bigint => bytes.readBigUInt64LE(8);
 
 const withTimestamp = (bytes: Buffer, ms: number): Buffer => {
   const ticks = BigInt(ms + 11_644_473_600_000) * 10_000n;
@@ -72,6 +73,10 @@ const chunk = (
   bytes.write("ElfChnk\u0000", 0, "latin1");
   bytes.writeBigUInt64LE(BigInt(number), 8);
   bytes.writeBigUInt64LE(BigInt(statedFirstRecordNumber), 0x18);
+  bytes.writeBigUInt64LE(
+    records.length === 0 ? 0n : readRecordId(records.at(-1)!),
+    0x20,
+  );
   let cursor = CHUNK_HEADER_BYTES;
   for (const entry of records) {
     bytes.writeUInt32LE(cursor, 0x2c);
@@ -103,7 +108,11 @@ const evtx = (chunks: readonly Buffer[]): Buffer =>
 const parse = (bytes: Buffer, options = {}) =>
   parseEvtxArchive(
     bytes,
-    { ...artifact, bytes: bytes.length },
+    {
+      ...artifact,
+      bytes: bytes.length,
+      sha256: createHash("sha256").update(bytes).digest("hex"),
+    },
     {
       maxRecords: 100,
       ...options,
@@ -126,7 +135,9 @@ describe("parseEvtxArchive", () => {
     expect(archive.file_version.chunk_count).toBe(2);
     expect(archive.chunks).toHaveLength(2);
     expect(archive.events.map((event) => event.event_record_id)).toEqual([
-      1, 2, 3,
+      "1",
+      "2",
+      "3",
     ]);
     expect(archive.events.map((event) => event.ordinal)).toEqual([0, 1, 2]);
     expect(archive.summary.events).toBe(3);
@@ -150,7 +161,8 @@ describe("parseEvtxArchive", () => {
       evtx([chunk(1, [record(1)]), chunk(1, [record(1)])]),
     );
     expect(archive.events.map((event) => event.event_record_id)).toEqual([
-      1, 1,
+      "1",
+      "1",
     ]);
     expect(archive.events[0]?.event_id).not.toBe(archive.events[1]?.event_id);
     // The chunk number is the physical position, never the record number the
@@ -178,7 +190,7 @@ describe("parseEvtxArchive", () => {
     );
     expect(archive.events[0]?.header_timestamp_ms).toBe(1_700_000_000_000);
     expect(archive.events[0]?.header_timestamp).toBe(
-      "2023-11-14T22:13:20.000Z",
+      "2023-11-14T22:13:20.0000000Z",
     );
   });
 
@@ -204,16 +216,31 @@ describe("parseEvtxArchive", () => {
     expect(head.chunks[0]?.last_timestamp_ms).toBe(1_700_000_000_000);
   });
 
-  it("preserves an unrepresentable first record identifier as unknown", () => {
-    const first = record(1);
-    first.writeBigUInt64LE(BigInt(Number.MAX_SAFE_INTEGER) + 1n, 8);
-    const archive = parsed(evtx([chunk(0, [first, record(2)], 0)]));
-    expect(archive.events.map((event) => event.event_record_id)).toEqual([
-      null,
-      2,
-    ]);
-    expect(archive.chunks[0]?.first_event_record_id).toBeNull();
-    expect(archive.chunks[0]?.last_event_record_id).toBe(2);
+  it("preserves full-width record identifiers and compares their exact values", () => {
+    const ids = [
+      BigInt(Number.MAX_SAFE_INTEGER),
+      BigInt(Number.MAX_SAFE_INTEGER) + 1n,
+      0xffffffffffffffffn,
+    ];
+    const archive = parsed(
+      evtx([
+        chunk(
+          0,
+          ids.map((id) => record(id)),
+        ),
+      ]),
+    );
+    expect(archive.events.map((event) => event.event_record_id)).toEqual(
+      ids.map(String),
+    );
+    expect(archive.chunks[0]?.first_event_record_id).toBe(ids[0]!.toString());
+    expect(archive.chunks[0]?.last_event_record_id).toBe(ids[2]!.toString());
+    expect(archive.source_coverage.status).toBe("complete-within-scope");
+    expect(evtxArchiveSchema.safeParse(archive).success).toBe(true);
+    const mismatch = chunk(0, [record(ids[2]!)], ids[1]!);
+    expect(parsed(evtx([mismatch])).diagnostics.map((d) => d.code)).toContain(
+      "first-record-id-mismatch",
+    );
   });
 
   it("accepts chunk timestamps from before 1970", () => {
@@ -276,7 +303,7 @@ describe("parseEvtxArchive damaged input", () => {
     const archive = parsed(
       Buffer.concat([evtx([chunk(0, [record(1)])]), Buffer.alloc(200)]),
     );
-    expect(archive.events.map((event) => event.event_record_id)).toEqual([1]);
+    expect(archive.events.map((event) => event.event_record_id)).toEqual(["1"]);
     expect(archive.diagnostics.map((entry) => entry.code)).toContain(
       "invalid-chunk",
     );
@@ -289,7 +316,7 @@ describe("parseEvtxArchive damaged input", () => {
     const overrun = record(2, 32);
     overrun.writeUInt32LE(CHUNK_BYTES, 4);
     const archive = parsed(evtx([chunk(0, [good, overrun])]));
-    expect(archive.events.map((event) => event.event_record_id)).toEqual([1]);
+    expect(archive.events.map((event) => event.event_record_id)).toEqual(["1"]);
     expect(archive.diagnostics.map((entry) => entry.code)).toContain(
       "truncated-record",
     );
@@ -319,8 +346,8 @@ describe("parseEvtxArchive chunk boundaries", () => {
       ]),
       { maxRecords: 1 },
     );
-    expect(archive.events.map((event) => event.event_record_id)).toEqual([1]);
-    expect(archive.chunks[0]?.first_event_record_id).toBe(1);
+    expect(archive.events.map((event) => event.event_record_id)).toEqual(["1"]);
+    expect(archive.chunks[0]?.first_event_record_id).toBe("1");
     expect(archive.chunks[0]?.first_timestamp_ms).toBe(1_700_000_000_000);
     expect(archive.chunks[0]?.last_event_record_id).toBeNull();
     expect(archive.chunks[0]?.last_timestamp_ms).toBeNull();
@@ -336,11 +363,11 @@ describe("parseEvtxArchive chunk boundaries", () => {
     const damaged = Buffer.from(intact);
     damaged.writeUInt32LE(0, CHUNK_HEADER_BYTES + record(1).length + 4);
     const archive = parsed(evtx([damaged]));
-    expect(archive.events.map((event) => event.event_record_id)).toEqual([1]);
+    expect(archive.events.map((event) => event.event_record_id)).toEqual(["1"]);
     expect(archive.diagnostics.map((entry) => entry.code)).toContain(
       "truncated-record",
     );
-    expect(archive.chunks[0]?.first_event_record_id).toBe(1);
+    expect(archive.chunks[0]?.first_event_record_id).toBe("1");
     expect(archive.chunks[0]?.last_event_record_id).toBeNull();
     expect(archive.chunks[0]?.last_timestamp_ms).toBeNull();
   });
@@ -394,7 +421,7 @@ describe("parseEvtxArchive chunk headers", () => {
     // invalidated; otherwise the chunk also reports a checksum mismatch.
     padded.writeUInt32LE(chunkCrc(padded), 0x7c);
     const archive = parsed(evtx([padded]));
-    expect(archive.events.map((event) => event.event_record_id)).toEqual([7]);
+    expect(archive.events.map((event) => event.event_record_id)).toEqual(["7"]);
     expect(archive.source_coverage.status).toBe("complete-within-scope");
   });
   it("reports invalid and unreachable last-record offsets", () => {
@@ -414,7 +441,7 @@ describe("parseEvtxArchive chunk headers", () => {
     const damaged = chunk(1, [record(7), record(8)]);
     damaged.writeUInt32LE(0, damaged.readUInt32LE(0x2c));
     const archive = parsed(evtx([damaged]));
-    expect(archive.events.map((event) => event.event_record_id)).toEqual([7]);
+    expect(archive.events.map((event) => event.event_record_id)).toEqual(["7"]);
     expect(archive.diagnostics.map((entry) => entry.code)).toContain(
       "truncated-record",
     );
@@ -442,7 +469,7 @@ describe("parseEvtxArchive chunk headers", () => {
     record(8).copy(wrapped, wrapped.readUInt32LE(0x30));
     const archive = parsed(evtx([wrapped]));
     expect(archive.chunks[0]?.events).toBe(1);
-    expect(archive.events.map((event) => event.event_record_id)).toEqual([7]);
+    expect(archive.events.map((event) => event.event_record_id)).toEqual(["7"]);
   });
 
   it("does not treat the tail of a wrapped chunk as an error", () => {
@@ -451,5 +478,125 @@ describe("parseEvtxArchive chunk headers", () => {
     const archive = parsed(evtx([chunk(0, [record(1)])]));
     expect(archive.diagnostics).toEqual([]);
     expect(archive.chunks[0]?.events).toBe(1);
+  });
+});
+
+describe("EVTX source fidelity", () => {
+  it.each([8, 127])(
+    "classifies a %i-byte signed header as truncated EVTX",
+    (length) => {
+      const bytes = Buffer.alloc(length);
+      bytes.write("ElfFile\0");
+      const archive = parsed(bytes);
+      expect(archive.diagnostics[0]?.code).toBe("invalid-header");
+      expect(archive.source_coverage.status).toBe("partial");
+    },
+  );
+
+  it("keeps source identity independent of path and distinct across artifacts", () => {
+    const first = evtx([chunk(0, [record(1)])]);
+    const other = evtx([chunk(0, [record(2)])]);
+    expect(parsed(first).events[0]?.event_id).not.toBe(
+      parsed(other).events[0]?.event_id,
+    );
+    const source = {
+      ...artifact,
+      bytes: first.length,
+      sha256: createHash("sha256").update(first).digest("hex"),
+    };
+    const alternate = parseEvtxArchive(
+      first,
+      { ...source, path: "/artifacts/copy.evtx" },
+      { maxRecords: 100 },
+    );
+    if (!alternate.ok) throw alternate.error;
+    expect(parsed(first).events[0]?.event_id).toBe(
+      alternate.value.events[0]?.event_id,
+    );
+    const badA = Buffer.from("broken-a"),
+      badB = Buffer.from("broken-b");
+    expect(parsed(badA).diagnostics[0]?.diagnostic_id).not.toBe(
+      parsed(badB).diagnostics[0]?.diagnostic_id,
+    );
+  });
+
+  it("retains all seven fractional digits of FILETIME", () => {
+    const item = record(1);
+    item.writeBigUInt64LE(133444736000001234n, 16);
+    const event = parsed(evtx([chunk(0, [item])])).events[0];
+    expect(event?.header_timestamp).toBe("2023-11-14T22:13:20.0001234Z");
+    expect(event?.header_timestamp_ms).toBe(1700000000000);
+  });
+
+  it.each([0, 2, 65536])(
+    "preserves declared chunk count %i without discarding readable chunks",
+    (declared) => {
+      const bytes = evtx([chunk(0, [record(1)])]);
+      bytes.writeUInt32LE(declared, 0x2a);
+      const archive = parsed(bytes);
+      expect(archive.file_version).toMatchObject({
+        chunk_count: declared,
+        physical_chunk_count: 1,
+      });
+      expect(archive.events).toHaveLength(1);
+      expect(archive.diagnostics.map((d) => d.code)).toContain(
+        "chunk-count-mismatch",
+      );
+      expect(archive.source_coverage.status).toBe("partial");
+    },
+  );
+
+  it("reports trailing empty storage without inventing records", () => {
+    const bytes = Buffer.concat([
+      evtx([chunk(0, [record(1)])]),
+      Buffer.alloc(CHUNK_BYTES),
+    ]);
+    const archive = parsed(bytes);
+    expect(archive.events).toHaveLength(1);
+    expect(archive.file_version).toMatchObject({
+      chunk_count: 1,
+      physical_chunk_count: 2,
+    });
+    expect(archive.source_coverage.status).toBe("partial");
+  });
+
+  it("checks the last header identifier only after a complete nonempty walk", () => {
+    const bytes = chunk(0, [record(1), record(2)]);
+    bytes.writeBigUInt64LE(3n, 0x20);
+    bytes.writeUInt32LE(chunkCrc(bytes), 0x7c);
+    const archive = parsed(evtx([bytes]));
+    expect(archive.diagnostics.map((d) => d.code)).toEqual([
+      "last-record-id-mismatch",
+    ]);
+    expect(archive.events).toHaveLength(2);
+    expect(archive.source_coverage.status).toBe("partial");
+    expect(
+      parsed(evtx([bytes]), { maxRecords: 1 }).diagnostics.map((d) => d.code),
+    ).not.toContain("last-record-id-mismatch");
+  });
+
+  it("accepts a minimum record envelope and stops at a mismatched size trailer", () => {
+    expect(
+      parsed(evtx([chunk(0, [record(1, 0)])])).source_coverage.status,
+    ).toBe("complete-within-scope");
+    const bad = record(2);
+    bad.writeUInt32LE(bad.length + 4, bad.length - 4);
+    const archive = parsed(evtx([chunk(0, [record(1), bad])]));
+    expect(archive.events.map((event) => event.event_record_id)).toEqual(["1"]);
+    expect(archive.diagnostics.map((d) => d.code)).toContain(
+      "truncated-record",
+    );
+    expect(archive.chunks[0]?.last_event_record_id).toBeNull();
+    expect(archive.source_coverage.status).toBe("partial");
+  });
+
+  it("rejects a header-only record without a trailing size", () => {
+    const bad = record(1).subarray(0, 24);
+    bad.writeUInt32LE(24, 4);
+    const archive = parsed(evtx([chunk(0, [bad])]));
+    expect(archive.events).toEqual([]);
+    expect(archive.diagnostics.map((d) => d.code)).toContain(
+      "truncated-record",
+    );
   });
 });

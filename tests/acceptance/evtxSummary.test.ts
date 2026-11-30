@@ -22,11 +22,12 @@ cliTest(
     const chunk = bytes.subarray(128);
     chunk.write("ElfChnk\0", 0, "latin1");
     chunk.writeBigUInt64LE(1n, 0x18);
-    chunk.writeUInt32LE(536, 0x2c);
-    chunk.writeUInt32LE(560, 0x30);
-    for (const [index, offset] of [512, 536].entries()) {
+    chunk.writeUInt32LE(540, 0x2c);
+    chunk.writeUInt32LE(568, 0x30);
+    for (const [index, offset] of [512, 540].entries()) {
       chunk.writeUInt32LE(0x2a2a, offset);
-      chunk.writeUInt32LE(24, offset + 4);
+      chunk.writeUInt32LE(28, offset + 4);
+      chunk.writeUInt32LE(28, offset + 24);
       chunk.writeBigUInt64LE(BigInt(index + 1), offset + 8);
     }
     const path = join(root, "input.evtx");

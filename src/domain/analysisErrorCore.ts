@@ -242,6 +242,19 @@ export const parameterFileSizeConstraint = (
   observedBytes: bigint | undefined,
   options?: AnalysisErrorOptions,
 ): AnalysisResourceConstraintError => {
+  if (observedBytes !== undefined && observedBytes > BigInt(limit.maximum))
+    return fixedCeilingConstraint(
+      operation,
+      "file-size",
+      reason,
+      {
+        name: `${limit.parameter} maximum`,
+        kind: "input",
+        limit: limit.maximum,
+        unit: limit.unit,
+      },
+      options,
+    );
   const { parameter, effective_value: effective } = limit;
   const required =
     observedBytes === undefined ||
