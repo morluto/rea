@@ -228,6 +228,20 @@ export const zipReaderLimitsSchema = z.strictObject({
   member_count: count,
 });
 
+export const DEFAULT_AR_READER_LIMITS = {
+  header_count: DEFAULT_ARTIFACT_MEMBER_COUNT,
+  name_bytes: 4096,
+  name_table_bytes: 4 * 1024 * 1024,
+  retained_name_bytes: 8 * 1024 * 1024,
+};
+export const arReaderLimitsSchema = z.strictObject({
+  header_count: count,
+  name_bytes: representedBytes,
+  name_table_bytes: representedBytes,
+  retained_name_bytes: bytes,
+});
+export type ArReaderLimits = z.output<typeof arReaderLimitsSchema>;
+
 export const DEFAULT_TAR_READER_LIMITS = {
   extended_header_bytes: 1024 * 1024,
   metadata_bytes: 64 * 1024 * 1024,
@@ -435,6 +449,19 @@ export const artifactReaderLimitsInputSchema = z.strictObject({
     .describe(
       `ZIP admission; omitted fields use ${JSON.stringify(DEFAULT_ZIP_READER_LIMITS)}. Member count bounds central-directory records retained for one archive, including zero-byte members.`,
     ),
+  ar: z
+    .strictObject({
+      header_count: arReaderLimitsSchema.shape.header_count.exactOptional(),
+      name_bytes: arReaderLimitsSchema.shape.name_bytes.exactOptional(),
+      name_table_bytes:
+        arReaderLimitsSchema.shape.name_table_bytes.exactOptional(),
+      retained_name_bytes:
+        arReaderLimitsSchema.shape.retained_name_bytes.exactOptional(),
+    })
+    .exactOptional()
+    .describe(
+      `ar admission; omitted fields use ${JSON.stringify(DEFAULT_AR_READER_LIMITS)}. Header count includes name and symbol tables. Name bytes apply before decoding; retained bytes count source and logical names, including repeated references.`,
+    ),
   tar: z
     .strictObject({
       extended_header_bytes:
@@ -478,6 +505,7 @@ const readerLimitGroups = {
   deno: denoReaderLimitsSchema,
   wxapkg: wxapkgReaderLimitsSchema,
   zip: zipReaderLimitsSchema,
+  ar: arReaderLimitsSchema,
   tar: tarReaderLimitsSchema,
   kubernetes_audit_log: kubernetesAuditLogReaderLimitsSchema,
 } as const;
@@ -498,6 +526,7 @@ export const artifactReaderLimitsSchema =
     android_super_image: androidSuperImageReaderLimitsSchema.exactOptional(),
     media_asset: mediaAssetReaderLimitsSchema.exactOptional(),
     android_dtbo: androidDtboReaderLimitsSchema.exactOptional(),
+    ar: arReaderLimitsSchema.exactOptional(),
     zip: zipReaderLimitsSchema.exactOptional(),
     kubernetes_audit_log: kubernetesAuditLogReaderLimitsSchema.exactOptional(),
   });
@@ -512,6 +541,7 @@ export const ARTIFACT_MEMBER_COUNT_PARAMETERS = [
   "artifact_limits.node_sea.asset_count",
   "artifact_limits.deno.vfs_entries",
   "artifact_limits.zip.member_count",
+  "artifact_limits.ar.header_count",
 ] as const satisfies readonly ArtifactReaderLimitParameter[];
 
 export const resolveArtifactReaderLimits = (
@@ -566,6 +596,11 @@ export const resolveArtifactReaderLimits = (
     member_count: memberCount,
     ...selected?.zip,
   },
+  ar: {
+    ...DEFAULT_AR_READER_LIMITS,
+    header_count: memberCount,
+    ...selected?.ar,
+  },
   tar: { ...DEFAULT_TAR_READER_LIMITS, ...selected?.tar },
   kubernetes_audit_log: {
     ...DEFAULT_KUBERNETES_AUDIT_LOG_READER_LIMITS,
@@ -593,6 +628,8 @@ export const artifactMemberCountSelected = (
       return selected?.node_sea?.asset_count !== undefined;
     case "artifact_limits.deno.vfs_entries":
       return selected?.deno?.vfs_entries !== undefined;
+    case "artifact_limits.ar.header_count":
+      return selected?.ar?.header_count !== undefined;
     case "artifact_limits.zip.member_count":
       return selected?.zip?.member_count !== undefined;
   }

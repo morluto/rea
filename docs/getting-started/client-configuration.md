@@ -17,26 +17,18 @@ the client can launch it.
 For JavaScript installations, setup registers the selected runtime
 executable and REA script by absolute path. On POSIX, it prefers executable
 `node` or `bun` and REA aliases on setup's `PATH` only when they resolve to the
-same selected files. A same-file alias is kept only when its own spelling stays
-outside a versioned or cache directory, including when that alias is a symlink
-to a file inside one. Setup does not save a runtime or script path under an
-fnm session directory, `XDG_RUNTIME_DIR`, fnm's `node-versions/<version>/installation`
-directory, nvm (`nvm/versions/node`, `.nvm/versions/node`, or an nvm-windows
-`nvm\v<version>` directory), Volta's `tools/image/node` directory (including
-`%LOCALAPPDATA%\Volta`), a Homebrew `Cellar/node` keg, a numbered
-`mise/installs` directory, an Aube `node_modules/.mise/<package>` directory,
-`asdf/installs`, `nodenv/versions`, versioned `nvs/<remote>/<version>`,
-`/nix/store`, a numbered `/snap/<package>/<revision>` directory, `_npx`, pnpm
-`dlx` (including `%LOCALAPPDATA%\pnpm-cache\dlx`), or the bun install cache.
-Setup keeps mise's `installs/<tool>/latest` alias for its outer executable or
-bin shim (while still rejecting direct `node_modules/.mise` script paths inside
-it), `nvs/default`, Nix profile aliases outside `/nix/store`, and `/snap/bin`
-or `/snap/<package>/current`. When every candidate is inside a rejected
-directory, setup writes no registration command. Install Node and REA outside
-those directories, or put stable aliases for both on `PATH`, then rerun setup.
-Setup refreshes a registration of another installed `rea-agents` package; when
-that installation is gone, restore it before repairing the registration,
-because an unidentified registration remains untouched. See
+same selected files. Setup skips paths that pass through fnm multishell
+directories or `XDG_RUNTIME_DIR`, including through another symlink.
+This preserves durable manager aliases across
+version updates. When no eligible alias exists, setup uses the selected
+installation paths. This also applies when setup
+runs through a package runner: the registration uses the selected cache entry
+and runtime, and clearing either makes startup fail without resolving another
+package from the client's project. Setup refreshes a registration of another
+installed `rea-agents` package. If npm removes the `_npx` cache entry setup
+saved, doctor reports that launcher as owned but stale and
+`npx rea-agents@latest setup` repairs it; other missing or unidentified
+launchers remain untouched. See
 [installation and recovery](installation.md#package-runners-and-global-installation).
 
 For a supported Aube v2 package shim, setup saves a wrapper around the shim so
@@ -57,10 +49,7 @@ settings, backs up changed configuration and leaves an aligned registration
 unchanged. Restart the client after applying the update.
 
 If doctor reports a saved session path that still resolves, run setup to
-refresh that registration before the session directory is removed. A
-version-manager or package-cache path is not repaired by changing directories.
-Install Node and REA from a durable location, or add stable aliases on `PATH`,
-then run setup again.
+refresh that registration before the session directory is removed.
 
 If a runtime manager removes the registered executable and no surviving alias
 was available, doctor reports its identity as unknown and setup retains the
@@ -938,15 +927,14 @@ setup. In that shape, launch `env` and `cwd` belong inside `transport`;
 setup preserves those values and other nested metadata separately from outer
 registration policy.
 
-That refusal includes a hand-written `rea` entry whose launcher cannot be
-proven to belong to an installed `rea-agents` package. A launcher that
-resolves to another installed package is owned but stale, and setup replaces
-it with the running installation's launcher after backing the file up. Entries
-with `foreign` or `unknown` ownership are left unchanged. For a missing
-launcher, follow the recovery guidance under
-[Launchers and PATH](#launchers-and-path). For a foreign entry, rename or
-remove it, then rerun setup; doctor's remediation names the file and the entry
-to change.
+Ownership depends on launcher evidence, including for a hand-written `rea`
+entry. A launcher that resolves to another installed `rea-agents` package or
+runtime is owned but stale, and setup replaces it with the running
+installation's launcher after backing the file up. Entries with `foreign` or
+unresolved ownership are left unchanged. For a missing launcher, follow the
+recovery guidance under [Launchers and PATH](#launchers-and-path). For a
+foreign entry, rename or remove it, then rerun setup; doctor's remediation
+names the file and the entry to change.
 
 Cline discovers skills in the shared `~/.agents/skills` directory. Setup
 installs the bundled skill there,

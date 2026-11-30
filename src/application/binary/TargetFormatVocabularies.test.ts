@@ -130,6 +130,7 @@ const TARGETS: TargetFixtures = {
   unityfs: { ...archive, format: "unityfs" },
   wxapkg: { ...archive, format: "wxapkg" },
   tar: { ...archive, format: "tar" },
+  ar: { ...archive, format: "ar" },
   dds: { ...archive, format: "dds" },
   glb: { ...archive, format: "glb" },
   ktx: { ...archive, format: "ktx" },

@@ -73,6 +73,7 @@ import { BfltArtifactReader } from "./BfltArtifactReader.js";
 import { SwitchExecutableArtifactReader } from "./SwitchExecutableArtifactReader.js";
 import { UnityFsArtifactReader } from "./UnityFsArtifactReader.js";
 import { WxapkgArtifactReader } from "./WxapkgArtifactReader.js";
+import { ArArtifactReader } from "./ArArtifactReader.js";
 import { TarArtifactReader } from "./tar/TarArtifactReader.js";
 import {
   GpuAssetArtifactReader,
@@ -470,6 +471,16 @@ const NON_ZIP_FORMATS = {
         options.readerLimits?.wxapkg,
         options.readerLimits?.expanded_bytes,
       ),
+  }),
+  ar: container("ar", {
+    roleContainer: true,
+    retainClassifiedSource: true,
+    extractable: true,
+    absentInventory: "unavailable",
+    readerLimitation:
+      "Unix ar inventory reports stored members and thin archive references. Archive symbol tables are counted and external members are never opened.",
+    createReader: (path, options) =>
+      new ArArtifactReader(path, sourceOf(options), options.readerLimits?.ar),
   }),
   tar: container("tar", {
     roleContainer: true,

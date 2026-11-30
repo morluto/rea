@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { arEntryMetadataSchema, arMetadataSchema } from "./arFormat.js";
 import {
   androidSuperImageMetadataSchema,
   androidSuperPartitionMetadataSchema,
@@ -99,6 +100,8 @@ export const artifactFormatMetadataSchema = z.discriminatedUnion("kind", [
   wxapkgEntryMetadataSchema,
   tarMetadataSchema,
   tarEntryMetadataSchema,
+  arMetadataSchema,
+  arEntryMetadataSchema,
   switchExecutableMetadataSchema,
   switchExecutableEntryMetadataSchema,
   pyInstallerMetadataSchema,
@@ -225,6 +228,26 @@ const declarationsByKind: {
   "wxapkg-entry": {
     notCompared:
       "index is layout. source_path keeps the declared name, including a producer root prefix the occurrence path strips.",
+  },
+  ar: {
+    notCompared:
+      "The archive kind and symbol table count are properties of the carrier bytes.",
+  },
+  "ar-entry": {
+    unreadable: (metadata) => (metadata.mode === null ? ["mode"] : []),
+    declaration: (metadata) => ({
+      mode: metadata.mode,
+      external: metadata.external,
+      ...(metadata.external
+        ? {
+            source_path: metadata.source_path,
+            member_bytes: metadata.member_bytes,
+            ...(metadata.nested_member_offset === undefined
+              ? {}
+              : { nested_member_offset: metadata.nested_member_offset }),
+          }
+        : {}),
+    }),
   },
   tar: {
     notCompared:
