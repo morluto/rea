@@ -101,6 +101,7 @@ jobs:
       runtime: ${{ steps.plan.outputs.runtime }}
       package: ${{ steps.plan.outputs.package }}
       apple: ${{ steps.plan.outputs.apple }}
+      confirm_apple_tests: ${{ steps.plan.outputs.confirm_apple_tests }}
       fixtures: ${{ steps.plan.outputs.fixtures }}
       readiness: ${{ steps.plan.outputs.readiness }}
       docs: ${{ steps.plan.outputs.docs }}
@@ -509,6 +510,8 @@ jobs:
   build:
     name: Build package
     needs: changes
+    outputs:
+      apple: ${{ needs.changes.outputs.apple == 'true' && steps.apple-tests.outputs.apple != 'false' }}
     # Reusable provider workflows consume this run's portable build artifact,
     # even when a workflow-only edit selects the lane without portable tests.
     if: needs.changes.outputs.code == 'true' || needs.changes.outputs.build_cache == 'true'
@@ -527,6 +530,12 @@ jobs:
         id: npm-cache
         uses: ./.github/actions/npm-cache
       - run: npm ci
+      - name: Confirm whether selected tests require macOS
+        id: apple-tests
+        if: needs.changes.outputs.confirm_apple_tests == 'true'
+        env:
+          CI_TEST_SELECTION: ${{ needs.changes.outputs.test_selection }}
+        run: node scripts/ci/darwin-gated-tests.mjs --confirm-selected >> "$GITHUB_OUTPUT"
       - name: Reuse portable build outputs across runs
         uses: ./.github/actions/portable-build-cache
         with:
@@ -663,7 +672,7 @@ jobs:
 
   test:
     name: Portable tests
-    needs: [changes, test-source, test-shard, test-shard-broad]
+    needs: [changes, build, test-source, test-shard, test-shard-broad]
     if: ${{ !cancelled() && (needs.changes.result != 'success' || (needs.changes.outputs.code == 'true' && needs.changes.outputs.tier != 'warm')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -753,7 +762,7 @@ jobs:
           CI_VERIFY_TEST_INVENTORY: "true"
           CI_COMPARE_TEST_SHADOW: ${{ steps.shadow-download.outcome == 'success' }}
           CI_TEST_SELECTION: ${{ needs.changes.outputs.test_selection }}
-          CI_APPLE_SELECTED: ${{ needs.changes.outputs.apple }}
+          CI_APPLE_SELECTED: ${{ needs.build.outputs.apple }}
           CI_PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: node scripts/ci/test-report.mjs
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -980,7 +989,7 @@ jobs:
   apple-artifacts:
     name: Real Apple artifact CLI/MCP E2E
     needs: [changes, static, build]
-    if: needs.changes.outputs.apple == 'true'
+    if: needs.build.outputs.apple == 'true'
     runs-on: macos-15
     # Passing runs took 10-15 minutes on macOS runners of varying speed before
     # the discovered macOS-gated tests added about 7.5 minutes; a 15-minute

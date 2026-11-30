@@ -449,7 +449,10 @@ it.for([
     const { directory, base } = await fixture();
     const test = "tests/boundary/filesystem/gated.test.ts";
     const head = await change(directory, [test], source);
-    expect(await classify(directory, base, head)).toMatchObject({ apple });
+    expect(await classify(directory, base, head)).toMatchObject({
+      apple,
+      confirmAppleTests: apple,
+    });
   },
 );
 
@@ -476,6 +479,19 @@ it.for([
     });
   },
 );
+
+it("keeps explicit Apple coverage when a changed test also looks gated", async () => {
+  const { directory, base } = await fixture();
+  const head = await change(
+    directory,
+    ["tests/boundary/filesystem/inesArtifact.test.ts"],
+    'it.skipIf(process.platform === "linux")("runs", () => {});\n',
+  );
+  expect(await classify(directory, base, head)).toMatchObject({
+    apple: true,
+    confirmAppleTests: false,
+  });
+});
 
 it("does not select the macOS lane for a deleted macOS-gated test", async () => {
   const { directory } = await fixture();
