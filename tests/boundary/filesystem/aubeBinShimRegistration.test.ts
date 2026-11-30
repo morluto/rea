@@ -8,6 +8,7 @@ import {
   classifyClientRegistrationCommand,
   currentClientRegistrationCommand,
   inspectClientRegistrationCommand,
+  managedClientLauncher,
 } from "../../../src/application/ClientRegistrationIdentity.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
@@ -176,6 +177,37 @@ it.skipIf(process.platform === "win32")(
     expect(registerCommand(after.entrypoint)).toEqual(command);
     expect(await claudeCodeState(home, after.entrypoint)).toBe("aligned");
     expect(launchFromClient(command)).toBe("6.8.0");
+  },
+);
+
+it.skipIf(process.platform === "win32")(
+  "keeps the mise shim when Node is versioned and a durable alias is on PATH",
+  async () => {
+    const home = await createTestTempDirectory("rea-aube-versioned-node-");
+    const installs = join(home, ".local", "share", "mise", "installs", "rea");
+    const { entrypoint, shim } = await installWithMise(installs, "6.7.0");
+    const versioned = join(home, "Cellar", "node", "22.1.0", "bin", "node");
+    await mkdir(dirname(versioned), { recursive: true });
+    await copyFile(process.execPath, versioned);
+    const sibling = join(dirname(shim), "node");
+    await rm(sibling);
+    await symlink(versioned, sibling);
+    const aliasDirectory = join(home, "opt", "bin");
+    const alias = join(aliasDirectory, "node");
+    await mkdir(aliasDirectory, { recursive: true });
+    await symlink(versioned, alias);
+
+    expect(
+      managedClientLauncher(
+        entrypoint,
+        { PATH: aliasDirectory },
+        "linux",
+        versioned,
+      ),
+    ).toEqual({ shim, fallbackRuntime: alias });
+    expect(
+      managedClientLauncher(entrypoint, { PATH: "" }, "linux", versioned),
+    ).toBeUndefined();
   },
 );
 

@@ -392,6 +392,22 @@ it("treats version-manager and package-cache launcher spellings as transient", (
     ),
   ).toBeUndefined();
   expect(
+    registrationRuntimePath(
+      "/home/alice/.local/share/fnm/node-versions/v22.1.0/installation/bin/node",
+      "node",
+      {},
+      "linux",
+    ),
+  ).toBeUndefined();
+  expect(
+    registrationRuntimePath(
+      "C:\\Users\\a\\AppData\\Roaming\\fnm\\node-versions\\v22.1.0\\installation\\node.exe",
+      "node",
+      {},
+      "win32",
+    ),
+  ).toBeUndefined();
+  expect(
     transientClientLauncherPaths(
       ["/tmp/cache/_npx/abc/node", "/tmp/pnpm/dlx/hash/node", "mcp"],
       {},
@@ -436,12 +452,20 @@ it.skipIf(process.platform === "win32")(
         environment: { PATH: unexecutablePath.PATH },
       }),
     ).toEqual([unexecutablePath.runtime, selected, "mcp"]);
+    const windowsRuntime = registrationRuntimePath(
+      process.execPath,
+      javaScriptRuntime(process.versions).id,
+      { PATH: "" },
+      "win32",
+    );
     expect(
       currentClientRegistrationCommand({
         platform: "win32",
         entrypointPath: entrypoint,
         environment: { PATH: foreign },
       }),
-    ).toEqual([process.execPath, entrypoint, "mcp"]);
+    ).toEqual(
+      windowsRuntime === undefined ? [] : [windowsRuntime, entrypoint, "mcp"],
+    );
   },
 );

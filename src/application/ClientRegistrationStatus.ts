@@ -28,6 +28,7 @@ import {
   inspectClientRegistrationCommand,
   managedClientLauncher,
   transientClientLauncherPaths,
+  transientLauncherRemediation,
   type ClientRegistrationCommandFacts,
   type ClientRegistrationCommandIdentity,
 } from "./ClientRegistrationIdentity.js";
@@ -520,7 +521,15 @@ export const readClientRegistrationInspections = async (
             ? sharedDisabledActivationRemediation()
             : undefined) ??
           (transientPaths.length > 0 && commandFacts.identity === "owned"
-            ? `The saved launcher uses a session path (${transientPaths.join(", ")}). ${remediation(effectiveClient, launcherPath, launcherRegistrationScope)}`
+            ? transientLauncherRemediation(
+                transientPaths,
+                options.platform,
+                remediation(
+                  effectiveClient,
+                  launcherPath,
+                  launcherRegistrationScope,
+                ),
+              )
             : undefined) ??
           (commandFacts.installation === "other"
             ? `The saved launcher starts another installed ${PRODUCT_IDENTITY.packageName} package or runtime, not the installation running this check. ${remediation(effectiveClient, launcherPath, launcherRegistrationScope)}`

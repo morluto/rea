@@ -89,6 +89,7 @@ export const managedClientLauncher = (
   entrypoint: string | undefined,
   environment: Readonly<NodeJS.ProcessEnv>,
   platform: NodeJS.Platform,
+  runtimePath: string = process.execPath,
 ): AubeShimLauncher | undefined => {
   if (
     platform === "win32" ||
@@ -97,23 +98,23 @@ export const managedClientLauncher = (
   )
     return undefined;
   const roots = transientLauncherRoots(environment);
+  // The running Node may itself be versioned. A durable alias is decided below,
+  // so rejecting that runtime here would skip a still-valid mise shim.
   if (
     usesTransientLauncherPath(entrypoint, roots) ||
-    usesTransientLauncherPath(process.execPath, roots) ||
-    versionedLauncherPath(entrypoint, platform) ||
-    versionedLauncherPath(process.execPath, platform)
+    versionedLauncherPath(entrypoint, platform)
   )
     return undefined;
   const launcher = aubeShimLauncher(
     entrypoint,
     PRODUCT_IDENTITY.cliBinary,
-    process.execPath,
+    runtimePath,
   );
   if (launcher === undefined || usesTransientLauncherPath(launcher.shim, roots))
     return undefined;
   // A fallback that walks through the sibling fails when the sibling disappears.
   const fallbackRuntime = registrationRuntimePath(
-    process.execPath,
+    runtimePath,
     "node",
     environment,
     platform,
@@ -132,7 +133,7 @@ export const defaultClientRegistrationBlocker = (
   environment: Readonly<NodeJS.ProcessEnv>,
 ): string | undefined => {
   if (command.length === 0)
-    return "REA could not determine persistent paths for the current runtime and REA entrypoint. Run the installed REA CLI from outside the session directory, then retry.";
+    return "REA could not determine persistent paths for the current runtime and REA entrypoint. Install Node and REA from a durable location, or add stable aliases on PATH, then retry. Leaving a version-manager session directory does not move a package cache or a versioned install.";
   if (platform === "win32")
     return packagePrivateLauncherBlocker(
       command,
@@ -473,6 +474,12 @@ const versionedLauncherPath = (
     const next = segments[index + 1] ?? "";
     const third = segments[index + 2] ?? "";
     if (same(segment, "_npx") || same(segment, "fnm_multishells")) return true;
+    // fnm's PATH entry is a session link. Node resolves it into this tree.
+    if (
+      same(segment, "node-versions") &&
+      same(segments[index + 2] ?? "", "installation")
+    )
+      return true;
     if (
       (same(segment, "pnpm") || same(segment, "pnpm-cache")) &&
       same(next, "dlx")
@@ -518,6 +525,31 @@ const nvmVersionDirectory = (segment: string): boolean => {
   return (
     version.startsWith("v") && digit !== undefined && digit >= 48 && digit <= 57
   );
+};
+
+/** Saved version-manager and package-cache paths need a different recovery than a session directory. */
+export const transientLauncherRemediation = (
+  paths: readonly string[],
+  platform: NodeJS.Platform,
+  followUp: string,
+): string => {
+  const versioned = paths.filter((path) =>
+    versionedLauncherPath(path, platform),
+  );
+  const session = paths.filter(
+    (path) => !versionedLauncherPath(path, platform),
+  );
+  const sentences = [
+    ...(session.length === 0
+      ? []
+      : [`The saved launcher uses a session path (${session.join(", ")}).`]),
+    ...(versioned.length === 0
+      ? []
+      : [
+          `The saved launcher uses a version-manager or package-cache path (${versioned.join(", ")}). Install Node and REA from a durable location, or add a stable alias on PATH.`,
+        ]),
+  ];
+  return `${sentences.join(" ")} ${followUp}`;
 };
 
 export const transientClientLauncherPaths = (

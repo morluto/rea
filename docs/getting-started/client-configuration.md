@@ -52,7 +52,10 @@ settings, backs up changed configuration and leaves an aligned registration
 unchanged. Restart the client after applying the update.
 
 If doctor reports a saved session path that still resolves, run setup to
-refresh that registration before the session directory is removed.
+refresh that registration before the session directory is removed. A
+version-manager or package-cache path is not repaired by changing directories.
+Install Node and REA from a durable location, or add stable aliases on `PATH`,
+then run setup again.
 
 If a runtime manager removes the registered executable and no surviving alias
 was available, doctor reports its identity as unknown and setup retains the
