@@ -63,6 +63,26 @@ export const readApplicationInventoryProjection = (
   }
 };
 
+export const invalidInventoryRootFormat = (
+  operation: string,
+  message: string,
+): Result<never, AnalysisInputError> =>
+  err(
+    new AnalysisInputError(operation, {}, [
+      {
+        path: [
+          "inventory_evidence",
+          0,
+          "normalized_result",
+          "manifest",
+          "root_format",
+        ],
+        reason: "invalid_value",
+        message,
+      },
+    ]),
+  );
+
 /** One authenticated inventory entry retained by application graph projections. */
 export const projectedComponentSchema = z.strictObject({
   path: projectionPathSchema,
