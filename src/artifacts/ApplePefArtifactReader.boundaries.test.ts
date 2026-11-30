@@ -1,6 +1,10 @@
 import { expect, it } from "vitest";
 
-import { PEF_MAX_LOADER_BYTES, PEF_MAX_SECTIONS } from "../domain/apple/pef.js";
+import {
+  PEF_MAX_LOADER_BYTES,
+  PEF_MAX_SECTIONS,
+  PEF_SECTION_HEADER_BYTES,
+} from "../domain/apple/pef.js";
 import { applePefContainer } from "../domain/apple/pef.fixture.js";
 import type {
   ArtifactEntry,
@@ -55,10 +59,13 @@ it("refuses a truncated section header table as truncated", async () => {
 });
 
 it("refuses section counts above the fixed section allowance", async () => {
-  const excessive = applePefContainer({
-    sections: [],
-    sectionCountOverride: PEF_MAX_SECTIONS + 1,
-  });
+  const excessive = Buffer.concat([
+    applePefContainer({
+      sections: [],
+      sectionCountOverride: PEF_MAX_SECTIONS + 1,
+    }),
+    Buffer.alloc((PEF_MAX_SECTIONS + 1) * PEF_SECTION_HEADER_BYTES),
+  ]);
   await expect(read(excessive)).rejects.toMatchObject({
     reason: "limit",
     boundary: "capacity",
@@ -76,8 +83,7 @@ it("refuses a loader section larger than the fixed loader read allowance", async
       {
         sectionKind: 4,
         shareKind: 4,
-        packedSizeOverride: PEF_MAX_LOADER_BYTES + 1,
-        data: Buffer.alloc(64),
+        data: Buffer.alloc(PEF_MAX_LOADER_BYTES + 1),
       },
     ],
   });

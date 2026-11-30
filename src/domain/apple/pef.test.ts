@@ -574,11 +574,14 @@ describe("apple PEF domain parser", () => {
     });
   });
 
-  it("refuses section counts and loader sizes past fixed ceilings", async () => {
-    const tooManySections = applePefContainer({
-      sections: [],
-      sectionCountOverride: PEF_MAX_SECTIONS + 1,
-    });
+  it("refuses in-bounds section counts and loader sizes past fixed ceilings", async () => {
+    const tooManySections = Buffer.concat([
+      applePefContainer({
+        sections: [],
+        sectionCountOverride: PEF_MAX_SECTIONS + 1,
+      }),
+      Buffer.alloc((PEF_MAX_SECTIONS + 1) * PEF_SECTION_HEADER_BYTES),
+    ]);
     await expect(
       inspectApplePef(fromBuffer(tooManySections)),
     ).rejects.toMatchObject({
@@ -593,8 +596,7 @@ describe("apple PEF domain parser", () => {
         {
           sectionKind: 4,
           shareKind: 4,
-          packedSizeOverride: PEF_MAX_LOADER_BYTES + 1,
-          data: Buffer.alloc(64),
+          data: Buffer.alloc(PEF_MAX_LOADER_BYTES + 1),
         },
       ],
     });
@@ -608,6 +610,45 @@ describe("apple PEF domain parser", () => {
           },
         },
       },
+    );
+  });
+
+  it("reports truncation before fixed ceilings for out-of-range extents", async () => {
+    const truncatedSectionTable = applePefContainer({
+      sections: [],
+      sectionCountOverride: PEF_MAX_SECTIONS + 1,
+    });
+    await expect(
+      inspectApplePef(fromBuffer(truncatedSectionTable)),
+    ).rejects.toMatchObject({ kind: "truncated" });
+
+    const outOfRangeLoader = applePefContainer({
+      sections: [
+        { name: "code", sectionKind: 0, shareKind: 4, data: SAMPLE_PPC_CODE },
+        {
+          sectionKind: 4,
+          shareKind: 4,
+          packedSizeOverride: PEF_MAX_LOADER_BYTES + 1,
+          data: Buffer.alloc(64),
+        },
+      ],
+    });
+    const result = await inspectApplePef(fromBuffer(outOfRangeLoader));
+    expect(result.kind).toBe("apple-pef");
+    if (result.kind !== "apple-pef") return;
+    expect(result.facts.loader).toBeNull();
+    expect(result.facts.sections).toHaveLength(2);
+    expect(result.facts.sections[0]?.in_bounds).toBe(true);
+    expect(result.facts.sections[1]?.in_bounds).toBe(false);
+    expect(
+      result.entries.filter((entry) => entry.role === "section"),
+    ).toHaveLength(2);
+    expect(result.limitations).toEqual(
+      expect.arrayContaining([
+        expect.stringContaining(
+          "extends past the end of the file and could not be parsed",
+        ),
+      ]),
     );
   });
 

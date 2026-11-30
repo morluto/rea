@@ -816,18 +816,6 @@ export const inspectApplePef = async (
   if (reservedA !== 0)
     notes.add("PEF container header has a non-zero reservedA field.");
 
-  if (sectionCount > PEF_MAX_SECTIONS)
-    throw decodeLimit(
-      FORMAT,
-      `PEF container declares ${sectionCount} sections, above the ${PEF_MAX_SECTIONS}-section allowance. This release has no runtime override.`,
-      {
-        name: PEF_SECTION_COUNT_LIMIT,
-        maximum: PEF_MAX_SECTIONS,
-        required: sectionCount,
-      },
-      { offset: 32, field: "sectionCount" },
-    );
-
   const sectionTableBytes = sectionCount * PEF_SECTION_HEADER_BYTES;
   const sectionTableEnd = PEF_CONTAINER_HEADER_BYTES + sectionTableBytes;
   if (sectionTableEnd > source.length)
@@ -845,6 +833,20 @@ export const inspectApplePef = async (
           requiredBytes: sectionTableBytes,
         },
       },
+    );
+
+  // The declared table is checked against the file first, so a truncated
+  // header table reports truncation rather than the section-count allowance.
+  if (sectionCount > PEF_MAX_SECTIONS)
+    throw decodeLimit(
+      FORMAT,
+      `PEF container declares ${sectionCount} sections, above the ${PEF_MAX_SECTIONS}-section allowance. This release has no runtime override.`,
+      {
+        name: PEF_SECTION_COUNT_LIMIT,
+        maximum: PEF_MAX_SECTIONS,
+        required: sectionCount,
+      },
+      { offset: 32, field: "sectionCount" },
     );
 
   const sectionTable = await readExact(
@@ -1035,7 +1037,11 @@ export const inspectApplePef = async (
     );
   const firstLoader = loaderSections[0];
   if (firstLoader !== undefined) {
-    if (firstLoader.packed_size > PEF_MAX_LOADER_BYTES)
+    if (!firstLoader.in_bounds) {
+      notes.add(
+        `PEF loader section ${firstLoader.index} extends past the end of the file and could not be parsed.`,
+      );
+    } else if (firstLoader.packed_size > PEF_MAX_LOADER_BYTES) {
       throw decodeLimit(
         FORMAT,
         `PEF loader section ${firstLoader.index} is ${firstLoader.packed_size} bytes, above the ${PEF_MAX_LOADER_BYTES}-byte read allowance. This release has no runtime override.`,
@@ -1045,10 +1051,6 @@ export const inspectApplePef = async (
           required: firstLoader.packed_size,
         },
         { offset: firstLoader.container_offset, field: "loader" },
-      );
-    if (!firstLoader.in_bounds) {
-      notes.add(
-        `PEF loader section ${firstLoader.index} extends past the end of the file and could not be parsed.`,
       );
     } else {
       const loaderBytes = await readExact(
