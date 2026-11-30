@@ -2,14 +2,11 @@ import { clientCatalogFixture } from "./verify/clients/catalog.mjs";
 import assert from "node:assert/strict";
 import { verifyClientSetupAndReadSkillBody } from "./verify/clients/setup.mjs";
 import { createHash } from "node:crypto";
-import { access, mkdir, readFile, realpath, writeFile } from "node:fs/promises";
+import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
 import Ajv2020 from "ajv/dist/2020.js";
 import { currentClientRegistrationCommand } from "../dist/application/ClientRegistrationIdentity.js";
-import { SELECTED_REGISTRATION_SETTINGS } from "../dist/application/SetupRegistrationEnvironment.js";
-import { clientProjectConfigurationPaths } from "../dist/application/SupportedClientLocations.js";
-import { AGENT_RESULT_BUDGET_ENVIRONMENT } from "../dist/domain/agentResultBudget.js";
 import { registeredAubeShim } from "../dist/process/AubeBinShim.js";
 import { isPathWithinRoot } from "../dist/domain/localPath.js";
 import { createVerifierCommands } from "./lib/verify-commands.mjs";
@@ -31,6 +28,11 @@ import {
   toolCallMessage,
 } from "./verify/clients/model-fixture.mjs";
 import { VerifierFixture } from "./lib/verifier-fixture.mjs";
+import { matchingClientRuntimeContracts } from "./verify/clients/runtime-contracts.mjs";
+import {
+  openCodeVerificationEnvironment,
+  assertNoAncestorOpenCodeProjectConfig,
+} from "./verify/clients/opencode-environment.mjs";
 
 const repo = fileURLToPath(new URL("..", import.meta.url));
 const runtimeRoot = process.env.REA_VERIFY_RUNTIME_ROOT ?? repo;
@@ -55,79 +57,14 @@ assert(
   "REA_VERIFY_OPENCODE_DIALECT must be v1 or v2",
 );
 
-/** Catalog and Evidence fixtures load this checkout's contracts; refuse drift. */
-async function assertMatchingVerifyRuntime(selectedRoot, checkoutRoot) {
-  const [selectedPath, checkoutPath] = await Promise.all([
-    realpath(selectedRoot),
-    realpath(checkoutRoot),
-  ]);
-  if (selectedPath === checkoutPath) return;
-  const [selectedPackage, checkoutPackage] = await Promise.all([
-    readFile(join(selectedRoot, "package.json"), "utf8").then(JSON.parse),
-    readFile(join(checkoutRoot, "package.json"), "utf8").then(JSON.parse),
-  ]);
-  assert.equal(
-    selectedPackage.name,
-    checkoutPackage.name,
-    `REA_VERIFY_RUNTIME_ROOT must be a ${checkoutPackage.name} package`,
-  );
-  assert.equal(
-    selectedPackage.version,
-    checkoutPackage.version,
-    `REA_VERIFY_RUNTIME_ROOT must match this checkout's package version (${checkoutPackage.version}); got ${selectedPackage.version}. Client catalog and Evidence fixtures load contracts from the checkout dist.`,
-  );
-  const [
-    { contractsForToolFamilies: selectedContracts },
-    { contractsForToolFamilies: checkoutContracts },
-  ] = await Promise.all([
-    import(
-      pathToFileURL(join(selectedRoot, "dist/contracts/toolFamilies.js")).href
-    ),
-    import(
-      pathToFileURL(join(checkoutRoot, "dist/contracts/toolFamilies.js")).href
-    ),
-  ]);
-  assert.deepEqual(
-    selectedContracts(undefined)
-      .map(({ name }) => name)
-      .sort(),
-    checkoutContracts(undefined)
-      .map(({ name }) => name)
-      .sort(),
-    "REA_VERIFY_RUNTIME_ROOT tool catalog must match this checkout; client fixtures assert the checkout contracts",
-  );
-}
-
-await assertMatchingVerifyRuntime(runtimeRoot, repo);
-const catalogFixture = clientCatalogFixture(mode);
-/** Refuse foreign OpenCode V2 project layers above the lab workspace. */
-async function assertNoAncestorOpenCodeProjectConfig(
-  workspaceDirectory,
-  selectedDialect,
-) {
-  if (selectedDialect !== "v2") return;
-  const projectConfigs = clientProjectConfigurationPaths(
-    { name: "opencode", format: "opencode" },
-    workspaceDirectory,
-    process.platform,
-  );
-  assert(
-    projectConfigs.ok,
-    "OpenCode V2 project configuration paths must resolve for the lab workspace",
-  );
-  for (const path of projectConfigs.value) {
-    await access(path).then(
-      () => {
-        assert.fail(
-          `OpenCode V2 would load ancestor project configuration at ${path}; remove it before claiming lab isolation`,
-        );
-      },
-      (cause) => {
-        if (cause?.code !== "ENOENT") throw cause;
-      },
-    );
-  }
-}
+const runtimeContracts = await matchingClientRuntimeContracts(
+  runtimeRoot,
+  repo,
+);
+const catalogFixture = clientCatalogFixture(
+  mode,
+  runtimeContracts.contractsForToolFamilies,
+);
 const verifier = createVerifierRun();
 const { path: lab } = await VerifierFixture.keepArtifacts({
   prefix: "rea-opencode-client-",
@@ -173,53 +110,14 @@ await withVerifierCleanup(async () => {
       timeout: 30_000,
       stdin: "pipe",
     });
-    const environment = {
-      // A closed environment without PATH cannot start a client on either
-      // platform, so the host environment is inherited and the client's own
-      // directories are redirected into the lab. Clear caller OpenCode
-      // configuration overrides so an inherited OPENCODE_CONFIG path or
-      // OPENCODE_CONFIG_CONTENT payload cannot join the lab's selected layers.
-      // Pin an unscoped, full REA catalog so inherited REA_MCP_TOOL_FAMILIES
-      // or REA_MCP_TOOL_CATALOG_PROFILE=hot-cold cannot hide analysis tools
-      // the fixture requires on the first model request. Clear every selected
-      // registration setting from SetupRegistrationEnvironment and the
-      // agent-result delivery budget so an inherited capacity, schema,
-      // analysis, or budget seed cannot reject or summarize away the
-      // fixture's tool calls. Delete those names case-insensitively: on
-      // Windows a mixed-case alias such as Opencode_Config survives a
-      // separate OPENCODE_CONFIG: undefined key, and WindowsOwnedProcess
-      // filters only undefined entries.
-      ...process.env,
-      HOME: account,
-      USERPROFILE: account,
-      XDG_CONFIG_HOME: join(lab, "config"),
-      XDG_CACHE_HOME: join(lab, "cache"),
-      XDG_DATA_HOME: join(lab, "data"),
-      XDG_STATE_HOME: join(lab, "state"),
-      APPDATA: join(lab, "appdata", "roaming"),
-      LOCALAPPDATA: join(lab, "appdata", "local"),
-      OPENCODE_DISABLE_AUTOUPDATE: "true",
-      OPENCODE_DISABLE_MODELS_FETCH: "true",
-      // OpenCode V1 isolates its native core from account plugins with this
-      // variable. OpenCode V2 dropped it, so V2 isolates external plugin
-      // packages through the `plugins` configuration and the redirected
-      // configuration directory instead.
-      ...(dialect === "v1" ? { OPENCODE_PURE: "true" } : {}),
-      REA_PROCESS_RUN_ID: verifier.run_id,
-    };
-    const clearedEnvironmentNames = new Set([
-      "opencode_config",
-      "opencode_config_content",
-      "opencode_config_dir",
-      AGENT_RESULT_BUDGET_ENVIRONMENT.toLowerCase(),
-      ...SELECTED_REGISTRATION_SETTINGS.map((name) => name.toLowerCase()),
-    ]);
-    for (const key of Object.keys(environment)) {
-      if (clearedEnvironmentNames.has(key.toLowerCase()))
-        delete environment[key];
-    }
-    environment.OPENCODE_CONFIG_DIR = profile;
-    environment.REA_MCP_TOOL_CATALOG_PROFILE = "full";
+    const environment = openCodeVerificationEnvironment({
+      inherited: process.env,
+      account,
+      profile,
+      lab,
+      dialect,
+      runId: verifier.run_id,
+    });
     try {
       clientVersion = await readClientVersion(commands, command, environment);
     } catch (cause) {
@@ -317,6 +215,7 @@ await withVerifierCleanup(async () => {
           const { evidence } = await assertClientJavaScriptFixtureEvidence(
             observed,
             target,
+            runtimeContracts.toolContract,
           );
           const bytes = JSON.stringify(evidence);
           artifactDigest = createHash("sha256").update(bytes).digest("hex");

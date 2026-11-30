@@ -244,9 +244,11 @@ result was for OpenCode V1); select it with
 preserved JSONC comments and idempotence, and activates the installed skill.
 When `call` runs against a matching packaged runtime, it validates all
 forwarded input schemas and verifies complete JavaScript Evidence for a
-Unicode path. Matching means the same package version and tool catalog as this
-checkout: catalog and Evidence fixtures load contracts from the checkout
-`dist`, so a divergent installed release is rejected before the client runs.
+Unicode path. The selected runtime must have the same package name, version
+and tool names as this checkout. Catalog and Evidence fixtures use the selected
+runtime's contracts, including its schema rules; matching names alone do not
+establish schema equality. An incompatible package is refused before the client
+runs.
 JSONC is the default fixture; set
 `REA_VERIFY_OPENCODE_CONFIG_FORMAT=json` for JSON. Use `-- chat` for ordinary
 chat with REA enabled, or `-- scoped-chat` to check a reduced registered catalog

@@ -36,6 +36,18 @@ it("checks native client fixture Evidence, provenance, and every result observat
   expect(evidence.evidence_id).toBe(result.value.evidence_id);
   expect(validated.shapes.length).toBeGreaterThan(0);
 
+  const selectedContracts: string[] = [];
+  await assertClientJavaScriptFixtureEvidence(result.value, target, (name) => {
+    selectedContracts.push(name);
+    return toolContract(name);
+  });
+  expect(selectedContracts).toEqual(["analyze_javascript_application"]);
+  await expect(
+    assertClientJavaScriptFixtureEvidence(result.value, target, () => {
+      throw new Error("selected runtime schema refused this Evidence");
+    }),
+  ).rejects.toThrow("selected runtime schema refused");
+
   await expect(
     assertClientJavaScriptFixtureEvidence({}, target),
   ).rejects.toThrow();
