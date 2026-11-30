@@ -1310,7 +1310,10 @@ Trace pages omit nested lists and give their counts. Stream pages preserve
 exact byte totals but omit contributions, ranges and final-size lists. For
 those lists select `contributions`, `ranges` or `final-sizes` with all three
 stream selectors. `loss-declarations` and `incomplete-records` need only
-`trace_index`. Offsets count rows in that retained facet; defaults are 0 and 64. Missing or ambiguous selectors fail rather than choosing a connection.
+`trace_index`. Offsets count rows in that retained facet; defaults are 0 and 64.
+A page can return fewer rows than `limit` to fit the 1 MiB analysis-view page
+budget; continue from `coverage.next_offset`. If one row cannot fit, that page
+is refused and the complete parent Evidence remains available. Missing or ambiguous selectors fail rather than choosing a connection.
 
 These views page already interpreted facts without decoding again or opening
 the source, and work after its deletion. Facts still cover all recorded events
