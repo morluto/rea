@@ -36,7 +36,10 @@ import {
   msixPackagesDirectory,
   packagePrivateLauncherBlocker,
 } from "./MsixPackageStorage.js";
-import { installedReaPackageEvidence } from "./InstalledReaPackage.js";
+import {
+  installedReaPackageEvidence,
+  removedNpxReaScript,
+} from "./InstalledReaPackage.js";
 
 /** Package runners recognized for invocation guidance and legacy registrations. */
 type PackageRunner = "npx" | "bunx";
@@ -544,6 +547,8 @@ export interface ClientRegistrationCommandFacts {
    * owned absolute launcher was resolved.
    */
   readonly installation?: "current" | "other";
+  /** The owned launcher is REA's script in an npx cache entry npm has removed. */
+  readonly removedNpxCache?: true;
   /** The fallback must reach the current interpreter without the shim's sibling. */
   readonly independentFallback?: boolean;
   readonly package:
@@ -634,6 +639,17 @@ const inspectDirectRegistrationCommand = (
         identity: "unknown",
         launch: "runtime_script",
         entrypoint: undefined,
+        package: undefined,
+      };
+    // Setup wrote this launcher from npx, and npm has removed that cache entry.
+    // Its runtime may be gone too, so neither path can be compared.
+    if (removedNpxReaScript(entrypoint, HOST_PLATFORM.platform))
+      return {
+        identity: "owned",
+        installation: "other",
+        removedNpxCache: true,
+        launch: "runtime_script",
+        entrypoint,
         package: undefined,
       };
     const interpreterIdentity = entrypointIdentity(
