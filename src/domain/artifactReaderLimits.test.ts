@@ -49,3 +49,17 @@ it("keeps Evidence recorded before Kubernetes audit-log admission", () => {
     DEFAULT_KUBERNETES_AUDIT_LOG_READER_LIMITS,
   );
 });
+
+it("resolves ar header counts from the shared setting and keeps historical Evidence", () => {
+  expect(resolveArtifactReaderLimits(undefined, 12).ar.header_count).toBe(12);
+  expect(
+    resolveArtifactReaderLimits({ ar: { header_count: 3 } }, 12).ar
+      .header_count,
+  ).toBe(3);
+  const { ar: _omitted, ...recorded } = resolveArtifactReaderLimits();
+  expect(artifactReaderLimitsSchema.parse(recorded)).toEqual(recorded);
+  expect(
+    artifactReaderLimitsInputSchema.safeParse({ ar: { name_bytes: 0 } })
+      .success,
+  ).toBe(false);
+});

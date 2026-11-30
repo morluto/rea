@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { arEntryMetadataSchema, arMetadataSchema } from "./arFormat.js";
 import {
   androidSuperImageMetadataSchema,
   androidSuperPartitionMetadataSchema,
@@ -88,6 +89,10 @@ import {
   riffXma2MetadataSchema,
   vulkanPipelineCacheMetadataSchema,
 } from "./formatMetadata/mediaAssetMetadata.js";
+import {
+  swfBinaryDataMetadataSchema,
+  swfMetadataSchema,
+} from "./formatMetadata/swfMetadata.js";
 import { ndsEntryMetadataSchema, ndsMetadataSchema } from "./ndsRom.js";
 
 export const artifactFormatMetadataSchema = z.discriminatedUnion("kind", [
@@ -99,6 +104,8 @@ export const artifactFormatMetadataSchema = z.discriminatedUnion("kind", [
   wxapkgEntryMetadataSchema,
   tarMetadataSchema,
   tarEntryMetadataSchema,
+  arMetadataSchema,
+  arEntryMetadataSchema,
   switchExecutableMetadataSchema,
   switchExecutableEntryMetadataSchema,
   pyInstallerMetadataSchema,
@@ -140,6 +147,8 @@ export const artifactFormatMetadataSchema = z.discriminatedUnion("kind", [
   espFlashPartitionMetadataSchema,
   fitMetadataSchema,
   fitImageMetadataSchema,
+  swfMetadataSchema,
+  swfBinaryDataMetadataSchema,
   image4EntryMetadataSchema,
   image4MetadataSchema,
   qualcommMbnMetadataSchema,
@@ -225,6 +234,26 @@ const declarationsByKind: {
   "wxapkg-entry": {
     notCompared:
       "index is layout. source_path keeps the declared name, including a producer root prefix the occurrence path strips.",
+  },
+  ar: {
+    notCompared:
+      "The archive kind and symbol table count are properties of the carrier bytes.",
+  },
+  "ar-entry": {
+    unreadable: (metadata) => (metadata.mode === null ? ["mode"] : []),
+    declaration: (metadata) => ({
+      mode: metadata.mode,
+      external: metadata.external,
+      ...(metadata.external
+        ? {
+            source_path: metadata.source_path,
+            member_bytes: metadata.member_bytes,
+            ...(metadata.nested_member_offset === undefined
+              ? {}
+              : { nested_member_offset: metadata.nested_member_offset }),
+          }
+        : {}),
+    }),
   },
   tar: {
     notCompared:
@@ -562,6 +591,13 @@ const declarationsByKind: {
   "mega-drive-rom-entry": {
     notCompared:
       "Its role is in its path and its image offset is layout; content comparison covers its bytes.",
+  },
+  swf: {
+    notCompared:
+      "The carrier and normalized digests identify the stored file and its decoded representation. Content comparison covers stored bytes.",
+  },
+  "swf-binary-data": {
+    declaration: (metadata) => ({ symbol_names: metadata.symbol_names }),
   },
   fit: {
     notCompared:

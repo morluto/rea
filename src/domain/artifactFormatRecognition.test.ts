@@ -705,15 +705,22 @@ it("recognizes a Mega Drive image and an SMD dump, and yields to ELF", () => {
   expect(recognize(mz)?.format).not.toBe("mega-drive-rom");
 });
 
-it("does not recognize a plain ar archive that is not a Debian package", () => {
+it("recognizes ordinary and thin ar without mistaking late Debian markers for packages", () => {
   const plainAr = minimalAr([{ name: "hello.o", data: "object" }]);
-  expect(recognize(plainAr)).toBeUndefined();
   const lateDebianBinary = minimalAr([
     { name: "hello.o", data: "object" },
     { name: "debian-binary", data: "2.0\n" },
   ]);
-  expect(recognize(lateDebianBinary)).toBeUndefined();
-  expect(recognize(Buffer.from("!<arch>\n", "ascii"))).toBeUndefined();
+  for (const bytes of [
+    plainAr,
+    lateDebianBinary,
+    Buffer.from("!<arch>\n"),
+    Buffer.from("!<thin>\n"),
+  ])
+    expect(recognize(bytes)).toMatchObject({
+      state: "recognized",
+      format: "ar",
+    });
 });
 
 it("recognizes a standalone ESP-IDF NVS partition and ignores erased or unaligned files", () => {
