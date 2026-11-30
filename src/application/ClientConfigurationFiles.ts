@@ -1,4 +1,7 @@
-import { clientProjectConfigurationPaths } from "./SupportedClientLocations.js";
+import {
+  clientProjectConfigurationPaths,
+  isKiroAgentConfigurationPath,
+} from "./SupportedClientLocations.js";
 import { err, ok, type Result } from "../domain/result.js";
 import { RegularFileCleanupFailure } from "../filesystem/OwnedRegularFile.js";
 import { readRegularFileText } from "../process/RegularFileRead.js";
@@ -28,6 +31,7 @@ import { posix, win32 } from "node:path";
 import { isQualifiedCallerPath } from "../filesystem/callerPath.js";
 import { canonicalCallerPath } from "../filesystem/canonicalCallerPath.js";
 import { isAbsentClientConfigPath, isEnoentError } from "./ClientConfigPath.js";
+import { gitWorktreeRootOrCwd } from "./McpRegistrationGit.js";
 
 export type ClientRegistrationScope = "user" | "project";
 
@@ -88,7 +92,7 @@ const invalidEnvironment = (
 
 /** A named source failure that setup can explain without losing the bad path. */
 export interface ClientConfigurationFileError {
-  readonly kind: "unreadable" | "malformed";
+  readonly kind: "unreadable" | "malformed" | "unknown_project_root";
   readonly path: string;
   readonly detail: string;
   readonly cleanupFailure?: RegularFileCleanupFailure;
@@ -205,12 +209,13 @@ export const readClientConfigurationFiles = async (
       validation: "fragment",
       overrides: path === client.configPath ? writeOverrides : undefined,
     });
-  const openCode = client.format === "opencode";
+  const deferFragmentValidation =
+    client.format === "opencode" || client.name === "kiro";
   const documents = await readUserConfigurationSources(
     client,
     resources,
     targetDocument,
-    openCode
+    deferFragmentValidation
       ? undefined
       : (path, document) =>
           // Goose can replace the environment of a read-only lower layer as a whole map.
@@ -222,11 +227,13 @@ export const readClientConfigurationFiles = async (
   const effective = mergeClientConfigurationDocuments(
     documents.value,
     platform,
+    client.name === "kiro",
   );
-  if (openCode) {
+  if (deferFragmentValidation) {
     // A native row replaces its peers. Only a write target needs separate
     // fragment validation in that dialect.
-    const replacesRows = clientServerRowsReplace(effective?.dialect);
+    const replacesRows =
+      client.name === "kiro" || clientServerRowsReplace(effective?.dialect);
     const writing =
       targetDocument !== undefined || writeOverrides !== undefined;
     for (const source of documents.value) {
@@ -520,12 +527,13 @@ export const launchedRegistrationEntry = (
 export const mergeClientConfigurationDocuments = (
   documents: readonly ClientConfigurationDocument[],
   platform: NodeJS.Platform,
+  replaceRows = false,
 ): ClientConfigurationDocument | undefined => {
   const last = documents.at(-1);
   if (last === undefined) return undefined;
   if (documents.length === 1) return last;
   const dialect = clientWriteDialect(last.dialect, documents);
-  if (clientServerRowsReplace(dialect))
+  if (replaceRows || clientServerRowsReplace(dialect))
     return replacedServerConfiguration(documents);
   const servers: Record<string, unknown> = Object.create(null);
   for (const document of documents) {
@@ -599,6 +607,7 @@ export const hasProjectRegistrationContribution = ({
   declarations.some(({ source }) => source.scope === "project");
 
 export interface ProjectConfigurationReadOptions {
+  /** Directory selected by the client's native project location rule. */
   readonly projectDirectory: string;
   /** The registration transaction must still select a native project source. */
   readonly writeTarget?: {
@@ -615,6 +624,35 @@ export interface ProjectConfigurationReadOptions {
   }[];
 }
 
+/** Apply the same native location rule to discovery, registration and provider reads. */
+export const resolveClientProjectConfiguration = async (
+  client: Pick<SetupClient, "format">,
+  cwd: string | undefined,
+  context: Parameters<typeof gitWorktreeRootOrCwd>[0],
+): Promise<ProjectConfigurationReadOptions | undefined> => {
+  if (cwd === undefined) return undefined;
+  const projectDirectory =
+    client.format === "mastracode" &&
+    isQualifiedCallerPath(cwd, context.platform)
+      ? await gitWorktreeRootOrCwd(context, cwd)
+      : cwd;
+  return { projectDirectory };
+};
+
+/** Clients whose effective registration includes native project layers. */
+const supportsProjectConfigurationWalk = (
+  client: Pick<SetupClient, "name" | "format">,
+): boolean =>
+  client.format === "opencode" ||
+  client.format === "pi" ||
+  client.format === "mastracode" ||
+  client.name === "antigravity" ||
+  client.format === "amp" ||
+  client.name === "devin" ||
+  client.name === "copilot_cli" ||
+  client.name === "codex" ||
+  client.name === "kiro";
+
 /** Read actual user layers, with a project view only when a directory is expressly supplied. */
 export const readEffectiveClientRegistrationConfiguration = async (
   client: SetupClient,
@@ -624,10 +662,7 @@ export const readEffectiveClientRegistrationConfiguration = async (
 ): Promise<
   Result<EffectiveClientRegistrationConfiguration, ClientConfigurationFileError>
 > => {
-  if (
-    project === undefined ||
-    (client.format !== "opencode" && client.format !== "pi")
-  )
+  if (project === undefined || !supportsProjectConfigurationWalk(client))
     return readEffectiveUserConfiguration(client, resources, platform);
   if (client.configPathError !== undefined)
     return readEffectiveUserConfiguration(client, resources, platform);
@@ -672,7 +707,15 @@ export const readEffectiveClientRegistrationConfiguration = async (
   >();
   const userOverrides = new Set(client.openCodeUserOverridePaths);
   const layers = paths.value.filter(
-    ({ userPath }) => userPath === undefined || userOverrides.has(userPath),
+    // These clients also load a user file at its native project position.
+    // Kiro profile agent files are user files and still outrank workspace
+    // settings, which appear earlier in the same walk.
+    ({ userPath }) =>
+      userPath === undefined ||
+      client.name === "devin" ||
+      client.name === "kiro" ||
+      client.format === "mastracode" ||
+      userOverrides.has(userPath),
   );
   const userAliasPaths = new Map(
     project.mode === "ownership"
@@ -747,6 +790,27 @@ export const readEffectiveClientRegistrationConfiguration = async (
 
   const user = await readUserConfigurationSources(client, resources);
   if (!user.ok) return user;
+  const selectedLayers = await codexTrustedProjectLayers(
+    client,
+    user.value,
+    layers,
+    platform,
+  );
+  if (!selectedLayers.ok) return selectedLayers;
+  if (client.name === "codex")
+    for (const path of candidates.keys())
+      if (!selectedLayers.value.some((layer) => layer.path === path)) {
+        const directory = codexProjectDirectory(path, platform);
+        return err({
+          kind: "unreadable",
+          path,
+          scope: "project",
+          detail:
+            directory === undefined
+              ? `Codex project configuration ${path} is not a .codex/config.toml file.`
+              : `Codex has not trusted ${directory}. Set trust_level = "trusted" for that directory in ${client.configPath} before changing its project registration.`,
+        });
+      }
   const userByPath = new Map(
     user.value.map((source) => [source.sourcePath, source]),
   );
@@ -759,12 +823,17 @@ export const readEffectiveClientRegistrationConfiguration = async (
     string,
     ProjectConfigurationSource | undefined
   >();
-  for (const { path, userPath } of layers) {
+  for (const { path, userPath } of selectedLayers.value) {
     if (userPath !== undefined) {
       // Preserve this occurrence in native order while retaining the user
       // file's parsed snapshot and ownership.
       const source = userByPath.get(userPath);
-      if (source !== undefined) sources.push(source);
+      if (source?.sourcePath !== undefined)
+        sources.push(
+          client.name === "devin"
+            ? { ...source, sourcePath: path, scope: "project" }
+            : source,
+        );
       continue;
     }
     let source = projectSources.get(path);
@@ -772,7 +841,11 @@ export const readEffectiveClientRegistrationConfiguration = async (
       const original = candidates.get(path)?.original;
       const configuration =
         original === undefined
-          ? await readConfigurationFile(path, client.format, resources)
+          ? await readConfigurationFile(
+              path,
+              projectDocumentFormat(client),
+              resources,
+            )
           : ok(original);
       if (!configuration.ok)
         return err({ ...configuration.error, scope: "project" });
@@ -791,7 +864,12 @@ export const readEffectiveClientRegistrationConfiguration = async (
     sources.push(source);
   }
 
-  const original = projectRegistration(sources, client.format, platform);
+  if (client.name === "kiro" && project.mode !== "ownership") {
+    const ambiguous = kiroAmbiguousAgentFailure(sources, client, platform);
+    if (ambiguous !== undefined) return err(ambiguous);
+  }
+
+  const original = projectRegistration(sources, client, platform);
   if (!original.ok) return original;
   const proposed =
     candidates.size === 0
@@ -805,7 +883,7 @@ export const readEffectiveClientRegistrationConfiguration = async (
               ? source
               : { ...source, ...candidate };
           }),
-          client.format,
+          client,
           platform,
         );
   if (!proposed.ok) return proposed;
@@ -890,7 +968,7 @@ export const readEffectiveClientRegistrationConfiguration = async (
 /** Resolve the native merge for a single set of parsed layers. */
 const projectRegistration = (
   sources: readonly ClientConfigurationSource[],
-  format: "opencode" | "pi",
+  client: Pick<SetupClient, "format">,
   platform: NodeJS.Platform,
 ): Result<
   {
@@ -902,7 +980,7 @@ const projectRegistration = (
   const declarations = serverDeclarations(sources);
   const winning = declarations.at(-1);
   if (
-    format === "pi" &&
+    client.format === "pi" &&
     winning?.source.scope === "project" &&
     isPiPartialServerOverride(winning.entry)
   ) {
@@ -912,14 +990,17 @@ const projectRegistration = (
       ? ok({ document: withPiOverride(sources, active), active })
       : override;
   }
+  // OpenCode can overlay fields across layers. The other clients select
+  // one whole server definition per name.
   const document =
-    format === "pi"
-      ? replacedServerConfiguration(sources)
-      : mergeClientConfigurationDocuments(sources, platform);
+    client.format === "opencode"
+      ? mergeClientConfigurationDocuments(sources, platform)
+      : replacedServerConfiguration(sources);
   return ok({
     active: activeDeclarations(
       declarations,
-      format === "pi" || clientServerRowsReplace(document?.dialect),
+      client.format !== "opencode" ||
+        clientServerRowsReplace(document?.dialect),
     ),
     document,
   });
@@ -948,6 +1029,35 @@ const projectViewOfUserRegistration = (
   };
 };
 
+const kiroAmbiguousAgentFailure = (
+  sources: readonly ClientConfigurationSource[],
+  client: Pick<SetupClient, "configPath">,
+  platform: NodeJS.Platform,
+): ClientConfigurationFileError | undefined => {
+  const distinctAgents = [
+    ...new Set(
+      sources.flatMap((source) => {
+        if (
+          source.sourcePath === undefined ||
+          !isKiroAgentConfigurationPath(source.sourcePath, platform)
+        )
+          return [];
+        return effectiveClientServer(source, PRODUCT_IDENTITY.mcpServerKey) ===
+          undefined
+          ? []
+          : [source.sourcePath];
+      }),
+    ),
+  ];
+  if (distinctAgents.length <= 1) return undefined;
+  return {
+    kind: "malformed",
+    path: distinctAgents[0] ?? client.configPath,
+    scope: "user",
+    detail: `Kiro defines ${PRODUCT_IDENTITY.mcpServerKey} in more than one agent file (${distinctAgents.join(", ")}). Kiro loads the selected agent, so the registration stays unchanged until one agent file defines it.`,
+  };
+};
+
 const readEffectiveUserConfiguration = async (
   client: SetupClient,
   resources: ArtifactResourceScope | undefined,
@@ -961,16 +1071,26 @@ const readEffectiveUserConfiguration = async (
     platform,
   );
   if (!nativeSources.ok) return nativeSources;
+  if (client.name === "kiro") {
+    const ambiguous = kiroAmbiguousAgentFailure(
+      nativeSources.value,
+      client,
+      platform,
+    );
+    if (ambiguous !== undefined) return err(ambiguous);
+  }
   const nativeDocument = mergeClientConfigurationDocuments(
     nativeSources.value,
     platform,
+    client.name === "kiro",
   );
   const native = {
     document: nativeDocument,
     configPath: client.configPath,
     declarations: activeDeclarations(
       serverDeclarations(nativeSources.value),
-      clientServerRowsReplace(nativeDocument?.dialect),
+      client.name === "kiro" ||
+        clientServerRowsReplace(nativeDocument?.dialect),
     ),
   };
   const fallbackPath =
@@ -1015,6 +1135,114 @@ const filesystemPathKey = (path: string, platform: NodeJS.Platform): string =>
   platform === "win32"
     ? win32.normalize(path).toLowerCase()
     : posix.normalize(path);
+
+export const projectDocumentFormat = (
+  client: Pick<SetupClient, "name" | "format">,
+): ClientConfigurationFormat | undefined =>
+  client.name === "copilot_cli" ? "copilot_cli_project" : client.format;
+
+const codexProjectDirectory = (
+  configPath: string,
+  platform: NodeJS.Platform,
+): string | undefined => {
+  const paths = platform === "win32" ? win32 : posix;
+  if (paths.basename(configPath) !== "config.toml") return undefined;
+  const folder = paths.dirname(configPath);
+  if (paths.basename(folder) !== ".codex") return undefined;
+  return paths.dirname(folder);
+};
+
+/** Directories the user Codex file marks trust_level = "trusted", in both spellings. */
+const codexTrustedDirectoryKeys = async (
+  sources: readonly ClientConfigurationSource[],
+  configPath: string,
+  candidateKeys: ReadonlySet<string>,
+  platform: NodeJS.Platform,
+): Promise<Result<ReadonlySet<string>, ClientConfigurationFileError>> => {
+  const projects = sources.find((source) => source.sourcePath === configPath)
+    ?.document.projects;
+  if (projects === undefined) return ok(new Set());
+  if (!isRecord(projects))
+    return err({
+      kind: "malformed",
+      path: configPath,
+      scope: "user",
+      detail: `Codex project trust in ${configPath} must be a [projects] table.`,
+    });
+  const trusted = new Set<string>();
+  for (const [directory, entry] of Object.entries(projects)) {
+    if (!isRecord(entry))
+      return err({
+        kind: "malformed",
+        path: configPath,
+        scope: "user",
+        detail: `Codex project trust for ${directory} in ${configPath} must be a table.`,
+      });
+    if (entry.trust_level !== "trusted") continue;
+    if (!isQualifiedCallerPath(directory, platform)) continue;
+    const lexicalKey = filesystemPathKey(directory, platform);
+    trusted.add(lexicalKey);
+    if (candidateKeys.size === 0 || candidateKeys.has(lexicalKey)) continue;
+    try {
+      trusted.add(filesystemPathKey(await realpath(directory), platform));
+    } catch {
+      // Unrelated or inaccessible old project directories must not block current inspection.
+    }
+  }
+  return ok(trusted);
+};
+
+/** Keep Codex project files only for directories the user configuration trusts. */
+const codexTrustedProjectLayers = async (
+  client: Pick<SetupClient, "name" | "configPath">,
+  sources: readonly ClientConfigurationSource[],
+  layers: readonly PresentProjectSource[],
+  platform: NodeJS.Platform,
+): Promise<
+  Result<readonly PresentProjectSource[], ClientConfigurationFileError>
+> => {
+  if (client.name !== "codex") return ok(layers);
+  const layerEntries: {
+    readonly layer: PresentProjectSource;
+    readonly keys?: readonly string[];
+  }[] = [];
+  const candidateKeys = new Set<string>();
+  for (const layer of layers) {
+    if (layer.userPath !== undefined) {
+      layerEntries.push({ layer });
+      continue;
+    }
+    const directory = codexProjectDirectory(layer.path, platform);
+    if (directory === undefined) continue;
+    const keys = [filesystemPathKey(directory, platform)];
+    try {
+      keys.push(filesystemPathKey(await realpath(directory), platform));
+    } catch (cause: unknown) {
+      if (!isEnoentError(cause))
+        return err({
+          kind: "unreadable",
+          path: directory,
+          scope: "project",
+          detail: `Codex project directory ${directory} could not be inspected: ${errorMessage(cause)}.`,
+        });
+    }
+    for (const key of keys) candidateKeys.add(key);
+    layerEntries.push({ layer, keys });
+  }
+  const trusted = await codexTrustedDirectoryKeys(
+    sources,
+    client.configPath,
+    candidateKeys,
+    platform,
+  );
+  if (!trusted.ok) return trusted;
+  const selected: PresentProjectSource[] = [];
+  for (const { layer, keys } of layerEntries) {
+    if (keys === undefined || keys.some((key) => trusted.value.has(key)))
+      selected.push(layer);
+  }
+  return ok(selected);
+};
 
 interface PresentProjectSource {
   readonly path: string;
@@ -1079,8 +1307,9 @@ const presentProjectSources = async (
     projectDirectory,
     platform,
   );
+  if (!nativePaths.ok) return nativePaths;
   const project = new Map<string, PresentProjectSource>();
-  for (const candidate of new Set(nativePaths)) {
+  for (const candidate of new Set(nativePaths.value)) {
     try {
       await lstat(candidate);
     } catch (cause: unknown) {
@@ -1103,7 +1332,7 @@ const presentProjectSources = async (
     });
   }
   return ok(
-    nativePaths.flatMap((path) => {
+    nativePaths.value.flatMap((path) => {
       const source = project.get(path);
       return source === undefined ? [] : [source];
     }),

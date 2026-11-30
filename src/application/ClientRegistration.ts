@@ -105,7 +105,7 @@ export const clientRegistrationActivation = (
     !ignoresDisabledKey.has(client.name) &&
     registration.disabled === true) ||
     (registration.enabled === false &&
-      !ignoresEnabledKey.has(client.name) &&
+      !ignoresEnabledKey.has(client.registrationProfile.nativeClient) &&
       !clientServerForcedEnabled(parsed, PRODUCT_IDENTITY.mcpServerKey)) ||
     sharedDisabled ||
     clientServerListedDisabled(parsed, PRODUCT_IDENTITY.mcpServerKey)

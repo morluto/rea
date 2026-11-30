@@ -94,6 +94,7 @@ const keyOf = (installation: KunaInstallation, target: Target) =>
     kunaExecutable: installation.executable,
     kunaVersion: installation.version,
     jobs: installation.configuration.jobs,
+    externalSpecs: installation.externalSpecIdentities,
   });
 
 const callsOf = async (kuna: string, subcommand: string) =>

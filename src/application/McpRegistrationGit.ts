@@ -5,6 +5,7 @@ import {
   AnalysisCancelledError,
   cancelledBy,
   carriedReason,
+  isAborted,
 } from "../domain/analysisErrorCore.js";
 import { analysisErrorWithCancellation } from "../domain/analysisErrorCancellation.js";
 import { ConfigurationError } from "../domain/configurationErrors.js";
@@ -29,6 +30,11 @@ export interface KiloRegistrationWorktree {
 
 export type KiloWorktreeFailure = ConfigurationError | AnalysisCancelledError;
 
+type GitQueryContext = Pick<
+  McpRegistrationLocationContext,
+  "environment" | "platform" | "signal"
+>;
+
 export const pathWithin = (root: string, path: string): boolean => {
   const part = relative(root, path);
   return part !== ".." && !part.startsWith(`..${sep}`) && !isAbsolute(part);
@@ -46,7 +52,7 @@ const gitFailure = (cause: unknown): KiloWorktreeFailure =>
       );
 
 /** Same bound as the metadata query. The lookup has to finish inside it. */
-const GIT_LOOKUP_MS = 10_000;
+const GIT_METADATA_TIMEOUT_MS = 10_000;
 
 /**
  * Windows searches the child directory before PATH. An absolute PATH/PATHEXT
@@ -54,9 +60,12 @@ const GIT_LOOKUP_MS = 10_000;
  * PATH entry such as `.` is skipped so it cannot resolve against that project.
  */
 const windowsGit = async (
-  context: McpRegistrationLocationContext,
+  context: GitQueryContext,
 ): Promise<Result<string, KiloWorktreeFailure>> => {
-  const deadline = new ProviderStartupDeadline(GIT_LOOKUP_MS, context.signal);
+  const deadline = new ProviderStartupDeadline(
+    GIT_METADATA_TIMEOUT_MS,
+    context.signal,
+  );
   try {
     const located = await findWindowsExecutable("git", context.environment, {
       signal: deadline.signal,
@@ -109,7 +118,7 @@ const windowsGit = async (
  * let the project directory win.
  */
 const gitOutput = async (
-  context: McpRegistrationLocationContext,
+  context: GitQueryContext,
   cwd: string,
   arguments_: readonly string[],
 ): Promise<Result<string, KiloWorktreeFailure>> => {
@@ -121,7 +130,7 @@ const gitOutput = async (
     observation = await execFileBytes(command.value, arguments_, {
       cwd,
       env: context.environment,
-      timeout: 10_000,
+      timeout: GIT_METADATA_TIMEOUT_MS,
       maxBuffer: GIT_METADATA_BYTES,
       stopSignal: "SIGTERM",
       windowsHide: true,
@@ -149,7 +158,7 @@ const gitOutput = async (
 
 /** Each rev-parse invocation returns one path, so embedded whitespace remains path data. */
 const gitPath = async (
-  context: McpRegistrationLocationContext,
+  context: GitQueryContext,
   cwd: string,
   field: string,
 ): Promise<Result<string, KiloWorktreeFailure>> => {
@@ -172,6 +181,19 @@ const gitPath = async (
       ),
     );
   return ok(absoluteCallerPath(value, { cwd, platform: context.platform }));
+};
+
+/** Mastra Code uses the active Git worktree root and falls back to its cwd. */
+export const gitWorktreeRootOrCwd = async (
+  context: GitQueryContext,
+  cwd: string,
+): Promise<string> => {
+  const operation = "Mastra Code project root discovery";
+  const root = await gitPath(context, cwd, "--show-toplevel");
+  if (!root.ok && root.error instanceof AnalysisCancelledError)
+    throw cancelledBy(operation, root.error);
+  if (isAborted(context.signal)) throw cancelledBy(operation, context.signal);
+  return root.ok ? root.value : cwd;
 };
 
 const nearestGitDirectory = async (

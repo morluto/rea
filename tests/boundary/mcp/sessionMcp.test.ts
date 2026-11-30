@@ -1,3 +1,4 @@
+import { text } from "../../support/mcp/toolResult.js";
 import type { RequestAnalysisPort } from "../../../src/ports/AnalysisProvider.js";
 import type { ApktoolRequest } from "../../../src/domain/apktool/apktoolResourceAnalysis.js";
 import type { AdbRequest } from "../../../src/domain/adb/adbDeviceAnalysis.js";
@@ -856,12 +857,6 @@ const provider = (closed: string[]): AnalysisProvider => {
     capabilities: () => [capability],
     createClient: (target) => client(target.path, closed),
   };
-};
-
-const text = (result: CallToolResult): string => {
-  const content = result.content.find((item) => item.type === "text");
-  if (content?.type !== "text") throw new Error("missing text result");
-  return content.text;
 };
 
 const structured = (result: CallToolResult): Record<string, unknown> => {

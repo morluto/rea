@@ -1,3 +1,4 @@
+import { artifactRangeLocation } from "./artifactRange.js";
 import { isAbsolute } from "node:path";
 import type { ExecutionOptions } from "../../ports/AnalysisProvider.js";
 import type { ElfDependenciesPort } from "../../ports/binaryDiagnostics/ElfDependenciesPort.js";
@@ -6,7 +7,8 @@ import {
   AnalysisInputError,
   AnalysisOutputError,
 } from "../../domain/analysisErrorCore.js";
-import { createEvidence, type Evidence } from "../../domain/evidence.js";
+import type { Evidence } from "../../domain/evidence.js";
+import { observedFileEvidence } from "../observedFileEvidence.js";
 import {
   elfDependenciesSchema,
   inspectElfDependenciesInputSchema,
@@ -79,28 +81,15 @@ export class ElfDependenciesService {
     const architecture = BINARY_ARCHITECTURES.find(
       (supported) => supported === mapped,
     );
-    const evidence = createEvidence(
-      {
-        path: value.artifact.path,
-        format: "elf",
-        sha256: value.artifact.sha256,
-        ...(architecture === undefined ? {} : { architecture }),
-      },
+    const evidence = observedFileEvidence(
+      value,
       this.provider.identity,
+      OPERATION,
+      parameters,
+      rangesOf(value).map(artifactRangeLocation),
       {
-        operation: OPERATION,
-        parameters,
-        result: value,
-        confidence: "observed",
-        limitations: value.limitations,
-        locations: [
-          { kind: "artifact-path", path: value.artifact.path },
-          ...rangesOf(value).map((range) => ({
-            kind: "file-offset-range" as const,
-            start: range.offset,
-            end: range.offset + range.bytes,
-          })),
-        ],
+        format: "elf",
+        ...(architecture === undefined ? {} : { architecture }),
       },
     );
     if (!result.ok) {
