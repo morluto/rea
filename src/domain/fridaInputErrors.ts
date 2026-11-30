@@ -36,8 +36,9 @@ export const unknownFridaSession = (
 export const detachedFridaSession = (
   operation: string,
   sessionId: string,
+  detachReason: string,
 ): AnalysisCapabilityUnavailableError => {
-  const reason = `The target of Frida session ${sessionId} detached; the session accepts no more scripts or resumes.`;
+  const reason = `The target of Frida session ${sessionId} detached (${detachReason}); the session accepts no more scripts or resumes.`;
   return new AnalysisCapabilityUnavailableError("frida", operation, reason, {
     userMessage: reason,
     remediationAction: `Call frida_session_status with session_id ${sessionId} to read its remaining messages, then close_frida_session to release it. Call start_frida_session to instrument the target again.`,

@@ -84,7 +84,10 @@ class FakeScript implements Script {
 }
 
 class FakeSession implements Session {
-  readonly detached = signal<() => void>();
+  readonly detached =
+    signal<
+      (reason: unknown, crash: { readonly summary?: unknown } | null) => void
+    >();
   readonly scripts: FakeScript[] = [];
   nextPayload: unknown = { event: "loaded" };
   nextDescription = "script loaded";
@@ -130,12 +133,16 @@ class FakeSession implements Session {
       throw new Error("session detach failed");
     }
     for (const script of this.scripts) script.isDestroyed = true;
-    this.markDetached();
+    this.markDetached("application-requested");
   }
 
-  markDetached(): void {
+  /** Emit Frida's detach signal with the arguments Frida passes. */
+  markDetached(
+    reason: unknown = "process-terminated",
+    crash: { readonly summary?: unknown } | null = null,
+  ): void {
     this.detachedState = true;
-    this.detached.emit();
+    this.detached.emit(reason, crash);
   }
 
   markDetachedWithoutSignal(): void {
@@ -368,6 +375,8 @@ describe("FridaInstrumentationManager", () => {
     expect(started.value.pid).toBe(512);
     expect(bindings.device.attachedTargets).toEqual([512]);
     expect(started.value.state).toBe("detached");
+    // The signal fired before REA subscribed, so no reason reached REA.
+    expect(started.value.detachment).toEqual({ reason: "unobserved" });
     expect(manager.status(started.value.sessionId)?.state).toBe("detached");
     await manager.closeSession(started.value.sessionId);
   });
@@ -1881,7 +1890,9 @@ it("refuses work on a detached session with status-then-close recovery, not a ne
   const { bindings, manager, started } = await startLocalAttachedSession();
   if (!started.ok) throw started.error;
   const { sessionId } = started.value;
-  bindings.device.session.markDetached();
+  bindings.device.session.markDetached("process-terminated", {
+    summary: "Process crashed: Bad access due to invalid address",
+  });
   const recovery = `Call frida_session_status with session_id ${sessionId} to read its remaining messages, then close_frida_session to release it. Call start_frida_session to instrument the target again.`;
   for (const result of [
     await manager.resumeSession(sessionId),
@@ -1892,10 +1903,17 @@ it("refuses work on a detached session with status-then-close recovery, not a ne
       error: {
         _tag: "AnalysisCapabilityUnavailableError",
         remediationAction: recovery,
+        message: expect.stringContaining("(process-terminated)"),
       },
     });
   // The detached session is still held, so status and close keep working.
-  expect(manager.status(sessionId)?.state).toBe("detached");
+  expect(manager.status(sessionId)).toMatchObject({
+    state: "detached",
+    detachment: {
+      reason: "process-terminated",
+      crashSummary: "Process crashed: Bad access due to invalid address",
+    },
+  });
   expect(await manager.closeSession(sessionId)).toMatchObject({ ok: true });
 });
 
