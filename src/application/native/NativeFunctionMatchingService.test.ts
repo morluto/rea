@@ -2194,28 +2194,28 @@ it("withholds exact-symbol matching for a duplicate function name when its sibli
 
   // Sub-case A: format observations report `dup` as a function at 0x1010 and
   // 0x1020, while another format observation conflicts at 0x1020 (object).
-  // Neither 0x1010 nor 0x1020 may match uniquely against right's `dup`.
+  // Neither 0x1010 nor 0x1020 may match uniquely against right's `dup`, and
+  // 0x1010 retains the conflicting observation ID in its evidence_links.
+  const leftFuncObs = elfExports(
+    "1",
+    [
+      { name: "dup", type: 2, value: 0x1010n, size: 8n },
+      { name: "dup", type: 2, value: 0x1020n, size: 8n },
+    ],
+    "obs-a",
+  );
+  const leftSiblingObjectObs = elfExports(
+    "1",
+    [{ name: "dup", type: 1, value: 0x1020n, size: 8n }],
+    "obs-b",
+  );
   const formatConflict = await compare({
     left: unqualifiedInventory("1", [
       { address: "0x1010", value: "dup" },
       { address: "0x1020", value: "dup" },
     ]),
     right: unqualifiedInventory("2", [{ address: "0x2010", value: "dup" }]),
-    left_observations: [
-      elfExports(
-        "1",
-        [
-          { name: "dup", type: 2, value: 0x1010n, size: 8n },
-          { name: "dup", type: 2, value: 0x1020n, size: 8n },
-        ],
-        "obs-a",
-      ),
-      elfExports(
-        "1",
-        [{ name: "dup", type: 1, value: 0x1020n, size: 8n }],
-        "obs-b",
-      ),
-    ],
+    left_observations: [leftFuncObs, leftSiblingObjectObs],
     right_observations: [
       elfExports(
         "2",
@@ -2225,22 +2225,29 @@ it("withholds exact-symbol matching for a duplicate function name when its sibli
     ],
   });
   expect(formatConflict.report.summary.matched).toBe(0);
-  expect(
-    formatConflict.report.matches
-      .flatMap((m) => m.left)
-      .find((m) => m.address === "0x1010")?.limitations,
-  ).toContainEqual(expect.stringMatching(/conflicting symbol facts/u));
+  const firstMember = formatConflict.report.matches
+    .flatMap((m) => m.left)
+    .find((m) => m.address === "0x1010");
+  expect(firstMember?.limitations).toContainEqual(
+    expect.stringMatching(/conflicting symbol facts/u),
+  );
+  expect(firstMember?.evidence_links).toEqual(
+    expect.arrayContaining([
+      leftFuncObs.evidence_id,
+      leftSiblingObjectObs.evidence_id,
+    ]),
+  );
 
   // Sub-case B: format observation reports `dup` as a function at 0x1010 and
-  // 0x1020, while the provider marks 0x1020 as generated (default/dynamic).
-  const providerGeneratedSibling = createEvidence(
+  // 0x1020, while the provider marks 0x1020 as generated via list_names;
+  // 0x1010 stays unmatched and retains the list_names Evidence ID.
+  const listNamesGenerated = createEvidence(
     nativeMatchingTarget("1"),
     nativeMatchingProvider,
     {
-      operation: "list_procedures",
+      operation: "list_names",
       parameters: {},
       result: [
-        { address: "0x1010", value: "dup" },
         {
           address: "0x1020",
           value: "dup",
@@ -2255,19 +2262,21 @@ it("withholds exact-symbol matching for a duplicate function name when its sibli
       ],
     },
   );
-  const generatedConflict = await compare({
-    left: providerGeneratedSibling,
-    right: unqualifiedInventory("2", [{ address: "0x2010", value: "dup" }]),
-    left_observations: [
-      elfExports(
-        "1",
-        [
-          { name: "dup", type: 2, value: 0x1010n, size: 8n },
-          { name: "dup", type: 2, value: 0x1020n, size: 8n },
-        ],
-        "obs-gen",
-      ),
+  const leftGenObs = elfExports(
+    "1",
+    [
+      { name: "dup", type: 2, value: 0x1010n, size: 8n },
+      { name: "dup", type: 2, value: 0x1020n, size: 8n },
     ],
+    "obs-gen",
+  );
+  const generatedConflict = await compare({
+    left: unqualifiedInventory("1", [
+      { address: "0x1010", value: "dup" },
+      { address: "0x1020", value: "dup" },
+    ]),
+    right: unqualifiedInventory("2", [{ address: "0x2010", value: "dup" }]),
+    left_observations: [leftGenObs, listNamesGenerated],
     right_observations: [
       elfExports(
         "2",
@@ -2277,4 +2286,48 @@ it("withholds exact-symbol matching for a duplicate function name when its sibli
     ],
   });
   expect(generatedConflict.report.summary.matched).toBe(0);
+  const firstGeneratedSibling = generatedConflict.report.matches
+    .flatMap((m) => m.left)
+    .find((m) => m.address === "0x1010");
+  expect(firstGeneratedSibling?.evidence_links).toEqual(
+    expect.arrayContaining([
+      leftGenObs.evidence_id,
+      listNamesGenerated.evidence_id,
+    ]),
+  );
+
+  // Sub-case C: a separate format observation reports an outside-inventory
+  // duplicate at 0x1090; 0x1010 stays unmatched and retains that observation ID.
+  const inInventoryObs = elfExports(
+    "1",
+    [{ name: "dup", type: 2, value: 0x1010n, size: 8n }],
+    "obs-in",
+  );
+  const outsideObs = elfExports(
+    "1",
+    [{ name: "dup", type: 2, value: 0x1090n, size: 8n }],
+    "obs-out",
+  );
+  const outsideConflict = await compare({
+    left: unqualifiedInventory("1", [{ address: "0x1010", value: "dup" }]),
+    right: unqualifiedInventory("2", [{ address: "0x2010", value: "dup" }]),
+    left_observations: [inInventoryObs, outsideObs],
+    right_observations: [
+      elfExports(
+        "2",
+        [{ name: "dup", type: 2, value: 0x2010n, size: 8n }],
+        "r",
+      ),
+    ],
+  });
+  expect(outsideConflict.report.summary.matched).toBe(0);
+  const outsideMember = outsideConflict.report.matches
+    .flatMap((m) => m.left)
+    .find((m) => m.address === "0x1010");
+  expect(outsideMember?.evidence_links).toEqual(
+    expect.arrayContaining([
+      inInventoryObs.evidence_id,
+      outsideObs.evidence_id,
+    ]),
+  );
 });

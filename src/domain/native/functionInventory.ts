@@ -104,6 +104,8 @@ interface Detail {
 interface Symbols {
   readonly values: AddressedValue[];
   readonly links: Set<string>;
+  /** Exact source Evidence IDs that marked each symbol name as generated at this address. */
+  readonly generatedLinksByName: Map<string, Set<string>>;
 }
 interface Facts {
   readonly details: Map<string, Detail>;
@@ -171,9 +173,24 @@ const addSymbol = (
   const address = symbol.address;
   let group = symbols.get(address);
   if (group === undefined)
-    symbols.set(address, (group = { values: [], links: new Set() }));
+    symbols.set(
+      address,
+      (group = {
+        values: [],
+        links: new Set(),
+        generatedLinksByName: new Map(),
+      }),
+    );
   group.values.push(symbol);
   group.links.add(evidenceId);
+  if (nativeSymbolOrigin(symbol.symbol) === "generated") {
+    let links = group.generatedLinksByName.get(symbol.value);
+    if (links === undefined) {
+      links = new Set();
+      group.generatedLinksByName.set(symbol.value, links);
+    }
+    links.add(evidenceId);
+  }
 };
 const addNames = async (
   observation: Evidence,
@@ -404,21 +421,25 @@ export const readFunctionInventory = async (
     }
     names.add(row.value);
   }
-  const isProviderGenerated = (address: string, name: string): boolean =>
-    providerGeneratedRows.get(address)?.has(name) === true ||
-    (symbols
+  const providerGeneratedLinks = (
+    address: string,
+    name: string,
+  ): ReadonlySet<string> | undefined => {
+    const fromInventory =
+      providerGeneratedRows.get(address)?.has(name) === true;
+    const fromObservations = symbols
       .get(address)
-      ?.values.some(
-        (entry) =>
-          entry.value === name &&
-          nativeSymbolOrigin(entry.symbol) === "generated",
-      ) ??
-      false);
+      ?.generatedLinksByName.get(name);
+    if (!fromInventory && fromObservations === undefined) return undefined;
+    if (!fromInventory) return fromObservations;
+    if (fromObservations === undefined) return new Set([inventory.evidence_id]);
+    return new Set([inventory.evidence_id, ...fromObservations]);
+  };
   const formatSymbols = await extractFormatSymbolFacts(
     formatObservations,
     rows,
     checkpoint,
-    isProviderGenerated,
+    providerGeneratedLinks,
   );
   const facts: Facts = {
     details,

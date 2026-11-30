@@ -1155,3 +1155,82 @@ it("charges retained link growth against checkpoint before allocation and ignore
   expect(facts.lookup("0x100000420", "_unused_0")).toBeUndefined();
   expect(charged).toBeGreaterThan(20 * 128);
 });
+
+it("retains and charges sibling conflict and outside-duplicate source links on ambiguous-duplicate entries", async () => {
+  const sha = "4".repeat(64);
+  const target = elfTarget(sha);
+  const rows = [
+    { address: "0x401010", value: "dup" },
+    { address: "0x401020", value: "dup" },
+    { address: "0x401030", value: "outside_dup" },
+  ];
+  const inventory = inventoryFor(target, rows);
+  const makeExports = (
+    symbols: Parameters<typeof elfExportImage>[0]["symbols"],
+    version: string,
+  ) =>
+    createEvidence(
+      { path: target.path, format: "elf", sha256: sha },
+      { ...provider, version },
+      {
+        operation: "inspect_native_exports",
+        parameters: { path: target.path },
+        result: parseNativeExports(elfExportImage({ symbols }), {
+          path: target.path,
+          sha256: sha,
+          bytes: 4096,
+        }),
+      },
+    );
+
+  const primaryObs = makeExports(
+    [
+      { name: "dup", type: 2, value: 0x401010n, size: 8n },
+      { name: "dup", type: 2, value: 0x401020n, size: 8n },
+      { name: "outside_dup", type: 2, value: 0x401030n, size: 8n },
+    ],
+    "1",
+  );
+  const siblingConflictObs = makeExports(
+    [{ name: "dup", type: 1, value: 0x401020n, size: 4n }],
+    "2",
+  );
+  const outsideDuplicateObs = makeExports(
+    [{ name: "outside_dup", type: 2, value: 0x401090n, size: 8n }],
+    "3",
+  );
+  const providerGeneratedObsId = `ev_${"9".repeat(64)}`;
+
+  const admitted = [primaryObs, siblingConflictObs, outsideDuplicateObs].map(
+    (record) => {
+      const res = admitFormatSymbolObservation(record, inventory);
+      if (!res.ok) throw new Error("expected admission");
+      return res.value;
+    },
+  );
+  let charged = 0;
+  const facts = await extractFormatSymbolFacts(
+    admitted,
+    rows,
+    async (bytes = 0) => {
+      charged += bytes;
+    },
+    (address, name) =>
+      address === "0x401020" && name === "dup"
+        ? new Set([providerGeneratedObsId])
+        : undefined,
+  );
+  expect(facts.lookup("0x401010", "dup")).toEqual({
+    status: "ambiguous-duplicate",
+    links: [
+      primaryObs.evidence_id,
+      siblingConflictObs.evidence_id,
+      providerGeneratedObsId,
+    ].sort(),
+  });
+  expect(facts.lookup("0x401030", "outside_dup")).toEqual({
+    status: "ambiguous-duplicate",
+    links: [primaryObs.evidence_id, outsideDuplicateObs.evidence_id].sort(),
+  });
+  expect(charged).toBeGreaterThan(256 * 3);
+});

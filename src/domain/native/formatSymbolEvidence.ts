@@ -656,7 +656,10 @@ export const extractFormatSymbolFacts = async (
     readonly value: string;
   }[],
   checkpoint: NativeMatchingCheckpoint,
-  isProviderGenerated?: (address: string, name: string) => boolean,
+  providerGeneratedLinks?: (
+    address: string,
+    name: string,
+  ) => ReadonlySet<string> | undefined,
 ): Promise<FormatSymbolFacts> => {
   if (observations.length === 0 || inventoryRows.length === 0)
     return EMPTY_FORMAT_SYMBOL_FACTS;
@@ -679,7 +682,7 @@ export const extractFormatSymbolFacts = async (
     Map<string, SymbolEntryAccumulator>
   >();
   const inventoryFunctionAddressesByName = new Map<string, Set<string>>();
-  const outsideDuplicateNames = new Set<string>();
+  const outsideDuplicateLinksByName = new Map<string, Set<string>>();
 
   const recordInventoryEntry = async (
     address: string,
@@ -723,10 +726,13 @@ export const extractFormatSymbolFacts = async (
   ): Promise<void> => {
     if (!inventoryNames.has(name)) return;
     if (!inventoryNamesByAddress.get(address)?.has(name)) {
-      if (!outsideDuplicateNames.has(name)) {
-        await checkpoint(96 + name.length * 4);
-        outsideDuplicateNames.add(name);
+      let links = outsideDuplicateLinksByName.get(name);
+      if (links === undefined) {
+        await checkpoint(128 + name.length * 4);
+        links = new Set();
+        outsideDuplicateLinksByName.set(name, links);
       }
+      await addLinks(links, evidenceIds);
       return;
     }
     const entry = await recordInventoryEntry(address, name);
@@ -923,6 +929,18 @@ export const extractFormatSymbolFacts = async (
     }
   }
 
+  const addChargedLinks = async (
+    target: Set<string>,
+    evidenceIds: Iterable<string> | undefined,
+  ): Promise<void> => {
+    if (evidenceIds === undefined) return;
+    for (const id of evidenceIds) {
+      if (target.has(id)) continue;
+      await checkpoint(256 + 8 * id.length);
+      target.add(id);
+    }
+  };
+
   const byAddress = new Map<string, Map<string, FormatSymbolDisposition>>();
   for (const [address, entries] of entriesByAddress) {
     const dispositions = new Map<string, FormatSymbolDisposition>();
@@ -934,44 +952,63 @@ export const extractFormatSymbolFacts = async (
         ...entry.functionLinks,
         ...entry.nonFunctionLinks,
       ]);
-      const allLinks: string[] = [];
-      for (const id of [...merged].sort()) {
-        await checkpoint(64 + id.length * 4);
-        allLinks.push(id);
-      }
       if (hasFunc && hasNonFunc) {
+        const allLinks: string[] = [];
+        for (const id of [...merged].sort()) {
+          await checkpoint(64 + id.length * 4);
+          allLinks.push(id);
+        }
         dispositions.set(name, { status: "conflicting", links: allLinks });
         continue;
       }
       if (!hasFunc) {
+        const allLinks: string[] = [];
+        for (const id of [...merged].sort()) {
+          await checkpoint(64 + id.length * 4);
+          allLinks.push(id);
+        }
         dispositions.set(name, { status: "non-function", links: allLinks });
         continue;
       }
       // Withhold exact-name promotion when format evidence observed this
       // function name at another address outside the supplied inventory, OR at
       // another inventory address that drops out due to a non-function or
-      // provider-generated conflict (so the remaining row cannot masquerade as unique).
-      let ambiguousDuplicate = outsideDuplicateNames.has(entry.name);
-      if (!ambiguousDuplicate) {
-        const siblingAddresses = inventoryFunctionAddressesByName.get(
-          entry.name,
-        );
-        if (siblingAddresses !== undefined && siblingAddresses.size > 1) {
-          for (const otherAddress of siblingAddresses) {
-            if (otherAddress === entry.address) continue;
-            const otherEntry = entriesByAddress
-              .get(otherAddress)
-              ?.get(entry.name);
-            if (
-              otherEntry === undefined ||
-              otherEntry.nonFunctionLinks.size > 0 ||
-              isProviderGenerated?.(otherAddress, entry.name) === true
-            ) {
-              ambiguousDuplicate = true;
-              break;
-            }
+      // provider-generated conflict, retaining every source behind the ambiguity.
+      let ambiguousDuplicate = false;
+      const outsideLinks = outsideDuplicateLinksByName.get(entry.name);
+      if (outsideLinks !== undefined && outsideLinks.size > 0) {
+        ambiguousDuplicate = true;
+        await addChargedLinks(merged, outsideLinks);
+      }
+      const siblingAddresses = inventoryFunctionAddressesByName.get(entry.name);
+      if (siblingAddresses !== undefined && siblingAddresses.size > 1) {
+        for (const otherAddress of siblingAddresses) {
+          if (otherAddress === entry.address) continue;
+          const otherEntry = entriesByAddress
+            .get(otherAddress)
+            ?.get(entry.name);
+          const generatedLinks = providerGeneratedLinks?.(
+            otherAddress,
+            entry.name,
+          );
+          const siblingHasGenerated =
+            generatedLinks !== undefined && generatedLinks.size > 0;
+          if (
+            otherEntry === undefined ||
+            otherEntry.nonFunctionLinks.size > 0 ||
+            siblingHasGenerated
+          ) {
+            ambiguousDuplicate = true;
+            await addChargedLinks(merged, otherEntry?.functionLinks);
+            await addChargedLinks(merged, otherEntry?.nonFunctionLinks);
+            await addChargedLinks(merged, generatedLinks);
           }
         }
+      }
+      const allLinks: string[] = [];
+      for (const id of [...merged].sort()) {
+        await checkpoint(64 + id.length * 4);
+        allLinks.push(id);
       }
       dispositions.set(
         name,
