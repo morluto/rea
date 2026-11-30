@@ -234,6 +234,31 @@ it("resolves a maximum-size cpio hard-link group in one bounded pass", () => {
   expect(parsed.members.at(-1)?.contents?.toString()).toBe("x");
 });
 
+it("resolves a large hard-link group with many trailing AppleDouble sidecars", () => {
+  const metadata = Buffer.from(
+    "0005160700020000" + "00".repeat(16) + "00010000000200000026000000017a",
+    "hex",
+  );
+  const linked = { mode: 0o100644, device: 7, inode: 12, links: 2048 };
+  const members = [
+    ...Array.from({ length: 2048 }, (_, index) => ({
+      ...linked,
+      name: `f${String(index)}`,
+      ...(index === 0 ? { data: Buffer.from("x") } : {}),
+    })),
+    ...Array.from({ length: 2048 }, (_, index) => ({
+      ...linked,
+      name: `._f${String(index)}`,
+      data: metadata,
+    })),
+  ];
+  const parsed = parseCpioOdcPrefix(buildCpioOdc(members));
+  expect(parsed.failure).toBeNull();
+  expect(parsed.aliasBytes).toBe(2047);
+  expect(parsed.members[2047]?.contents?.toString()).toBe("x");
+  expect(parsed.members.at(-1)?.contents?.equals(metadata)).toBe(true);
+});
+
 it("consumes a trailing AppleDouble sidecar so the next hard-link group resolves", () => {
   const linked = { mode: 0o100644, device: 7, inode: 12, links: 2 };
   const metadata = Buffer.from(

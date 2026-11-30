@@ -274,12 +274,37 @@ const scanLinkGroup = (
   };
 };
 
+interface TrailingSidecarState {
+  readonly siblingNames: Set<string>;
+  readonly pending: Set<string>;
+  readonly penalty: number;
+}
+
+/** Sidecar validity carried into the trailing run, or null if invalid. */
+const initialTrailingState = (scan: LinkScan): TrailingSidecarState | null => {
+  const siblingNames = new Set(scan.nonSidecarNames);
+  const pending = new Set<string>();
+  let penalty = 0;
+  for (const entry of scan.sidecars) {
+    if (entry.definite) {
+      if (!scan.dataNames.has(entry.base)) return null;
+    } else {
+      if (!siblingNames.has(entry.base)) pending.add(entry.base);
+      if (scan.firstDefinite === -1 || entry.position < scan.firstDefinite)
+        penalty += 1;
+    }
+  }
+  return { siblingNames, pending, penalty };
+};
+
 /**
  * A complete group owns the sidecars that trail it; leaving one at the
  * next boundary would strand it and block the following group. Every
  * valid trailing prefix is a candidate boundary, because a later
  * tentative record may be an ordinary `._` file of the next group
- * instead of this group's sidecar.
+ * instead of this group's sidecar. Candidates share the group's data
+ * list, and validity and penalty are tracked incrementally so each
+ * trailing record costs constant work.
  */
 const trailingLinkCandidates = (
   members: CpioMember[],
@@ -287,9 +312,11 @@ const trailingLinkCandidates = (
   scan: LinkScan,
   spend: () => boolean,
 ): LinkCandidate[] => {
+  const state = initialTrailingState(scan);
+  if (state === null) return [];
+  const { siblingNames, pending } = state;
+  let penalty = state.penalty;
   const candidates: LinkCandidate[] = [];
-  const trailing = [...scan.sidecars];
-  const trailingNames = new Set(scan.nonSidecarNames);
   let trailingFirst = scan.firstDefinite;
   for (let index = scan.end; index < records.length; index += 1) {
     if (!spend()) break;
@@ -300,20 +327,20 @@ const trailingLinkCandidates = (
     const definite = base !== null && hasAppleDoubleHeader(member.contents);
     const tentative = base !== null && member.size === 0;
     if (!definite && !tentative) break;
-    if (definite ? !scan.dataNames.has(base) : !trailingNames.has(base)) break;
-    trailing.push({ base, definite, position: index });
-    if (tentative) trailingNames.add(normalizedMemberName(member));
-    if (definite && trailingFirst === -1) trailingFirst = index;
-    if (
-      trailingFirst !== -1 &&
-      sidecarsValid(trailing, scan.dataNames, trailingNames)
-    )
+    if (definite) {
+      if (!scan.dataNames.has(base)) break;
+      if (trailingFirst === -1) trailingFirst = index;
+    } else {
+      if (trailingFirst === -1) penalty += 1;
+      if (!siblingNames.has(base)) pending.add(base);
+      const name = normalizedMemberName(member);
+      siblingNames.add(name);
+      pending.delete(name);
+    }
+    if (trailingFirst !== -1 && pending.size === 0)
       candidates.push({
         end: index + 1,
-        group: {
-          data: [...scan.data],
-          penalty: penaltyBefore(trailing, trailingFirst),
-        },
+        group: { data: scan.data, penalty },
       });
   }
   return candidates;
@@ -338,7 +365,7 @@ const linkCandidatesAt = (
     candidates.push({
       end: scan.end,
       group: {
-        data: [...scan.data],
+        data: scan.data,
         penalty: penaltyBefore(scan.sidecars, scan.firstDefinite),
       },
     });
