@@ -545,12 +545,15 @@ const parseSpan = (
   const rawAttributes: readonly Json[] = Array.isArray(record.attributes)
     ? record.attributes
     : [];
-  const bounded = boundedList(
-    rawAttributes.map((entry): Json | Attribute =>
+  // Apply the allowance before validating: an entry past the limit is proven
+  // omitted and must not validate, retain, or fail the import on its own.
+  const retainedSpan = boundedList(rawAttributes, budget.maxAttributes);
+  const bounded = {
+    items: retainedSpan.items.map((entry): Json | Attribute =>
       isOtlpAttribute(entry) ? entry : rejectedAttribute(entry, capture),
     ),
-    budget.maxAttributes,
-  );
+    omitted: retainedSpan.omitted,
+  };
   const attributes = spanAttributes(bounded.items, capture);
   if (capture.problem !== undefined)
     return { ok: false, problems: [], fatalProblem: capture.problem };
@@ -579,7 +582,7 @@ const parseSpan = (
     damagedField("links");
   if (attributeCollectionProblem(record.attributes) !== undefined)
     damagedField("attributes");
-  const rejected = rawAttributes.filter((entry) => !isOtlpAttribute(entry));
+  const rejected = bounded.items.filter((entry) => !isOtlpAttribute(entry));
   if (rejected.length > 0)
     problems.push({
       code: "invalid-record",
@@ -693,12 +696,15 @@ const resourceAttributes = (
   const candidates = resource.attributes.filter(
     (_, index) => index !== selectedIndex,
   );
-  const bounded = boundedList(
-    candidates.map((entry): Json | Attribute =>
+  // Apply the allowance before validating: an entry past the limit is proven
+  // omitted and must not validate, retain, or fail the import on its own.
+  const retainedResource = boundedList(candidates, maxAttributes);
+  const bounded = {
+    items: retainedResource.items.map((entry): Json | Attribute =>
       isOtlpAttribute(entry) ? entry : rejectedAttribute(entry, capture),
     ),
-    maxAttributes,
-  );
+    omitted: retainedResource.omitted,
+  };
   return {
     attributes: spanAttributes(bounded.items, capture),
     dropped: bounded.omitted,

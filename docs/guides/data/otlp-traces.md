@@ -89,7 +89,9 @@ representation allowance refuses exports with more than one million JSON values
 before parsing, bounding allocation even when individual fields are very small.
 
 `max_spans` defaults to 50,000 and accepts up to 100,000. `max_attributes` defaults
-to 128 and accepts up to 512 per span or resource. The inventory reports the
+to 128 and accepts up to 512 per span or resource. The allowance applies before an
+entry is validated, so an attribute past the limit is reported as omitted and never
+fails the import on its own. The inventory reports the
 effective controls, affected records report omitted attributes, and dropped spans
 are indicated by a diagnostic and limitation. When the span allowance stops the
 inventory, parent relationships are not evaluated: a parent may be present in the

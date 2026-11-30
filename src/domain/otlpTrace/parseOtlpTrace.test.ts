@@ -1320,6 +1320,56 @@ it("retains attribute entries whose key is not a string with their source", () =
   ]);
 });
 
+it("omits entries past the attribute allowance without validating them", () => {
+  const group = envelope([
+    span({
+      attributes: [
+        { key: "http.method", value: { stringValue: "GET" } },
+        { value: { stringValue: "orphan" } },
+        { value: { doubleValue: Number.POSITIVE_INFINITY } },
+      ],
+    }),
+  ]).resourceSpans[0]!;
+  const document = {
+    resourceSpans: [
+      {
+        ...group,
+        resource: {
+          attributes: [
+            { key: "service.name", value: { stringValue: "checkout" } },
+            { key: "host.name", value: { stringValue: "web-1" } },
+            { value: { doubleValue: Number.POSITIVE_INFINITY } },
+          ],
+        },
+      },
+    ],
+  };
+  const parsed = parseOtlpTrace(document, artifact, { maxAttributes: 1 });
+  // A rejected entry past the allowance is proven omitted: it cannot fail the
+  // import even though its source value cannot be represented in Evidence.
+  expect(parsed.ok).toBe(true);
+  if (!parsed.ok) return;
+  const report = otlpTraceSchema.parse(parsed.value);
+  expect(report.spans[0]!.attributes).toHaveLength(1);
+  expect(report.spans[0]!.attributes[0]).toMatchObject({
+    key: "http.method",
+  });
+  // The resource keeps only its first attributed entry; the overflowing entry
+  // is dropped, not validated, so no rejected-entry diagnostic is raised for
+  // either path.
+  expect(report.resources[0]!.attributes).toHaveLength(1);
+  expect(report.resources[0]!.attributes[0]).toMatchObject({
+    key: "host.name",
+  });
+  expect(
+    report.diagnostics.some(
+      (entry) =>
+        entry.code === "invalid-record" &&
+        entry.source_pointer.endsWith("/attributes"),
+    ),
+  ).toBe(false);
+});
+
 it("reports every cycle participant even when traces reuse span IDs", () => {
   const first = "1".repeat(16);
   const second = "2".repeat(16);
