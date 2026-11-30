@@ -5,9 +5,6 @@ import { XML_LINE_ENDING } from "../domain/xmlDocument.js";
 const ANDROID_NAMESPACE = "http://schemas.android.com/apk/res/android";
 export const childNodes = (element: Element): readonly Node[] =>
   Array.from(element.childNodes);
-/** Element nodes only; text, comment and processing-instruction nodes declare nothing. */
-export const isXmlElement = (node: Node): node is Element =>
-  node.nodeType === node.ELEMENT_NODE;
 /** Namespace identity, never the spelling of a bound prefix, selects a fact. */
 export const isAndroidAttribute = (attribute: Attr): boolean =>
   attribute.namespaceURI === ANDROID_NAMESPACE ||

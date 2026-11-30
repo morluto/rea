@@ -2,6 +2,7 @@ import { z } from "zod";
 
 import { evidenceInputSchema } from "../evidenceReference.js";
 import { compareUnicodeCodePoints } from "../unicodeCodePointOrder.js";
+import { coverageStatusSchema } from "../coverage.js";
 import {
   androidManifestComponentSchema,
   containsUnresolvedManifestToken,
@@ -173,7 +174,7 @@ export const androidAttackSurfaceInputSchema = z
       .describe(
         `At most ${String(ATTACK_SURFACE_COMPONENT_LIMIT)} components per call; pass a subset with component_coverage=partial to rank a larger inventory`,
       ),
-    component_coverage: z.enum(["complete", "partial", "unknown"]),
+    component_coverage: coverageStatusSchema,
     source_evidence: evidenceInputSchema
       .optional()
       .describe(
@@ -275,7 +276,7 @@ export const androidAttackSurfaceResultSchema = z.strictObject({
   ),
   foreground_service_types: z.array(z.string()),
   provider_authorities: z.array(z.string().nullable()),
-  coverage: z.enum(["complete", "partial", "unknown"]),
+  coverage: coverageStatusSchema,
   unknowns: z.array(z.string()),
 });
 
