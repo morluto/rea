@@ -33,7 +33,7 @@ const FLAG_ASSOCIATED = 0x04;
  * A section whose big-endian data length copy disagrees with its
  * little-endian half.
  */
-interface Iso9660DataLengthDisagreement {
+export interface Iso9660DataLengthDisagreement {
   /** Absolute image offset of the section's directory record. */
   readonly recordOffset: number;
   readonly littleEndian: number;
@@ -201,11 +201,17 @@ const memberOf = (
  * `undefined` for padding, the opening pair, and a section that continues a
  * multi-extent file. A long chain or padding run therefore never completes
  * inside a single `next()`.
+ * Disagreements in the opening pair are observed separately because those
+ * records describe directory links rather than listed members.
  */
 export function* groupIso9660Members(
   steps: Iterable<Iso9660DirectoryStep>,
   joliet: boolean,
   admitExtent?: (extent: Iso9660Extent) => void,
+  observeDirectoryDisagreement?: (
+    disagreement: Iso9660DataLengthDisagreement,
+    role: "." | "..",
+  ) => void,
 ): Generator<Iso9660Member | undefined> {
   let first: Iso9660DirectoryRecord | undefined;
   let extents: Iso9660Extent[] = [];
@@ -214,11 +220,28 @@ export function* groupIso9660Members(
   let layout: Iso9660ExtentLayout = "contiguous";
   let position = 0;
   for (const step of steps) {
-    if (step.kind === "padding" || position++ < ISO9660_MANDATORY_RECORDS) {
+    if (step.kind === "padding") {
       yield undefined;
       continue;
     }
     const { record } = step;
+    const disagreement =
+      record.dataLengthBigEndian === null
+        ? undefined
+        : {
+            recordOffset: record.offset,
+            littleEndian: record.dataLength,
+            bigEndian: record.dataLengthBigEndian,
+          };
+    if (position++ < ISO9660_MANDATORY_RECORDS) {
+      if (disagreement !== undefined)
+        observeDirectoryDisagreement?.(
+          disagreement,
+          position === 1 ? "." : "..",
+        );
+      yield undefined;
+      continue;
+    }
     if (first !== undefined && !record.identifier.equals(first.identifier))
       throw unterminatedMultiExtent(extents.at(-1)!.recordOffset);
     const continued = (record.flags & ISO9660_FLAG_MULTI_EXTENT) !== 0;
@@ -237,12 +260,7 @@ export function* groupIso9660Members(
     layout = extentLayout(layout, extents.at(-1), extent);
     extents.push(extent);
     dataLength += extent.dataLength;
-    if (record.dataLengthBigEndian !== null)
-      disagreements.push({
-        recordOffset: record.offset,
-        littleEndian: record.dataLength,
-        bigEndian: record.dataLengthBigEndian,
-      });
+    if (disagreement !== undefined) disagreements.push(disagreement);
     if (continued) {
       yield undefined;
       continue;

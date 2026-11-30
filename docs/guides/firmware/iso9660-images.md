@@ -33,6 +33,10 @@ Linux, libarchive, and pycdlib do, because mastering programs have written
 images whose big-endian copy is wrong. A file or directory entry whose
 record disagrees carries a limitation with both values; which one is
 correct is unknown.
+Disagreements in the opening `.` and `..` records are reported as container
+limitations with the directory, record offset, and both stored values. Those
+records do not become separate entries. These warnings do not change which
+records were examined.
 Only 2048-byte logical blocks and file structure version 1
 are decoded; other values return `unsupported_target`. A volume set size of
 0, a sequence number outside the set, or a volume space that ends before the

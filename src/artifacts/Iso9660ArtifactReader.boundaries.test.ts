@@ -447,6 +447,81 @@ it.each(["top.txt", "dir"])(
   },
 );
 
+it.each([false, true])(
+  "retains both mandatory-record disagreements in an empty tree (Joliet=%s)",
+  async (joliet) => {
+    const { bytes, layout } = buildIso9660Image({ joliet });
+    const start = layout.directoryBlocks.get("")! * SECTOR;
+    const expected: string[] = [];
+    for (const [role, record] of [
+      [".", start],
+      ["..", start + bytes[start]!],
+    ] as const) {
+      const length = bytes.readUInt32LE(record + 10);
+      bytes.writeUInt32BE(length + 1, record + 14);
+      expected.push(
+        `ISO 9660 directory record at byte ${String(record)} stores data_length ${String(length)} in its little-endian half and ${String(length + 1)} in its big-endian copy; the ${role} record in directory "/" uses the little-endian value, and which half is correct is unknown.`,
+      );
+    }
+    const snapshot = await scanCanonicalArtifactInventory(await fixture(bytes));
+    expect(snapshot.occurrences.map((row) => row.logical_path)).toEqual(["."]);
+    expect(snapshot.coverage.status).toBe(joliet ? "unknown" : "complete");
+    expect(
+      snapshot.limitations.filter((line) =>
+        line.startsWith("ISO 9660 directory record at byte"),
+      ),
+    ).toEqual(expected);
+  },
+);
+
+it.each([false, true])(
+  "keeps nested mandatory-record warnings separate from file entries (Joliet=%s)",
+  async (joliet) => {
+    const { bytes, layout } = buildIso9660Image({
+      joliet,
+      files: [
+        { path: "dir/file.txt", bytes: Buffer.from("inside") },
+        { path: "clean.txt", bytes: Buffer.from("clean") },
+      ],
+    });
+    const start = layout.directoryBlocks.get("dir")! * SECTOR;
+    const parent = start + bytes[start]!;
+    if (joliet) {
+      // xorriso's permitted Joliet parent record can describe this directory.
+      bothEndian32(bytes, parent + 2, bytes.readUInt32LE(start + 2));
+      bothEndian32(bytes, parent + 10, bytes.readUInt32LE(start + 10));
+    }
+    const expected: string[] = [];
+    for (const [role, record] of [
+      [".", start],
+      ["..", parent],
+    ] as const) {
+      const length = bytes.readUInt32LE(record + 10);
+      bytes.writeUInt32BE(length + 1, record + 14);
+      expected.push(
+        `ISO 9660 directory record at byte ${String(record)} stores data_length ${String(length)} in its little-endian half and ${String(length + 1)} in its big-endian copy; the ${role} record in directory "dir" uses the little-endian value, and which half is correct is unknown.`,
+      );
+    }
+    const snapshot = await scanCanonicalArtifactInventory(await fixture(bytes));
+    expect(
+      snapshot.limitations.filter((line) =>
+        line.startsWith("ISO 9660 directory record at byte"),
+      ),
+    ).toEqual(expected);
+    const rows = new Map(
+      snapshot.occurrences.map((row) => [row.logical_path, row]),
+    );
+    for (const path of ["dir/file.txt", "clean.txt"]) {
+      expect(rows.get(path)?.hash_status).toBe("verified");
+      expect(
+        rows
+          .get(path)
+          ?.limitations.filter((line) => line.includes("data_length")),
+      ).toEqual([]);
+    }
+  },
+);
+
 it("names each disagreeing section of a multi-extent file and none of the next file", async () => {
   const { bytes, layout } = buildIso9660Image({
     files: [
