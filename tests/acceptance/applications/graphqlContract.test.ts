@@ -3,10 +3,13 @@ import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { createHash } from "node:crypto";
 import { readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { expect } from "vitest";
+import { expect, it } from "vitest";
 import { cliTest, type TestCli } from "../../support/cli/cliFixture.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import { connectLocalToolsMcp } from "../../fixtures/localToolsMcp.js";
+import {
+  connectLocalToolsMcp,
+  lazyLocalToolsMcp,
+} from "../../fixtures/localToolsMcp.js";
 import { advertisedMcpToolSchemas } from "../../fixtures/advertisedMcpTool.js";
 import { parseEvidence, type Evidence } from "../../../src/domain/evidence.js";
 import { evidenceBundleSchema } from "../../../src/domain/evidenceBundle.js";
@@ -145,6 +148,72 @@ const checkAdvertisedSchema = async (
     );
 };
 
+/** One stdio MCP session for the file; each test passes its own schema path. */
+const graphqlMcp = lazyLocalToolsMcp({
+  REA_MCP_TOOL_FAMILIES: "application,session",
+});
+
+it("continues a byte-limited GraphQL field page without losing rows", async () => {
+  const root = await createTestTempDirectory("rea-graphql-page-bytes-");
+  const path = join(root, "schema.graphql");
+  const names = Array.from(
+    { length: 64 },
+    (_, index) => `field_${String(index)}_${"a".repeat(50_000)}`,
+  );
+  await writeFile(
+    path,
+    `type Query {
+${names.map((name) => `${name}: String`).join("\n")}
+}`,
+  );
+  const { call } = await graphqlMcp();
+  const selection = {
+    kind: "graphql-contract",
+    collection: "fields",
+    fields: ["name", "field_key"],
+    owner_type_names: ["Query"],
+    limit: 64,
+  } as const;
+  const reply = await call("inspect_api_contract", {
+    path,
+    format: "graphql-sdl",
+    view: selection,
+  });
+  expect(reply.isError, String(reply.content[0]?.type)).not.toBe(true);
+  let page = asView(reply.structuredContent);
+  if (page.kind !== "graphql-contract")
+    throw new Error("Expected a GraphQL page");
+  const evidenceId = page.parent_evidence_id;
+  expect(page.coverage.next_offset).toBeGreaterThan(0);
+  const observed: unknown[] = [];
+  for (;;) {
+    expect(Buffer.byteLength(JSON.stringify(page))).toBeLessThanOrEqual(
+      1024 * 1024,
+    );
+    expect(page.coverage.total).toBe(names.length);
+    for (const row of page.items) {
+      expect(row).toMatchObject({
+        field_key: `Query.${String(names[observed.length])}`,
+      });
+      observed.push("name" in row ? row.name : undefined);
+    }
+    const offset = page.coverage.next_offset;
+    if (offset === null) break;
+    expect(offset).toBe(observed.length);
+    expect(page.items.length).toBeGreaterThan(0);
+    const next = await call("inspect_analysis_view", {
+      source: { kind: "retained-evidence", evidence_id: evidenceId },
+      view: { ...selection, offset },
+    });
+    expect(next.isError).not.toBe(true);
+    const nextPage = asView(next.structuredContent);
+    if (nextPage.kind !== "graphql-contract")
+      throw new Error("Expected a GraphQL page");
+    page = nextPage;
+  }
+  expect(observed).toEqual(names);
+});
+
 cliTest(
   "imports unchanged SWAPI SDL through public CLI/MCP with exact bindings, selected replies and source-free retained pages",
   async ({ cli }) => {
@@ -157,9 +226,7 @@ cliTest(
     );
     await writeFile(path, bytes);
     await writeFile(operationsPath, operations);
-    const { client, call } = await connectLocalToolsMcp({
-      REA_MCP_TOOL_FAMILIES: "application,session",
-    });
+    const { client, call } = await graphqlMcp();
     const input = {
       path,
       format: "graphql-sdl",
@@ -293,9 +360,7 @@ cliTest(
       operations_path = join(root, "queries.graphql");
     await writeFile(path, "type Query { value: String value: Int }");
     await writeFile(operations_path, "query Q { value ...Missing }");
-    const { call } = await connectLocalToolsMcp({
-      REA_MCP_TOOL_FAMILIES: "application,session",
-    });
+    const { call } = await graphqlMcp();
     const result = await call("inspect_api_contract", {
       path,
       format: "graphql-sdl",
@@ -368,9 +433,7 @@ cliTest(
     const path = join(root, "malformed.graphql");
     const text = 'type Query { field: "https://u:p@host/path" }';
     await writeFile(path, text);
-    const { call } = await connectLocalToolsMcp({
-      REA_MCP_TOOL_FAMILIES: "application,session",
-    });
+    const { call } = await graphqlMcp();
     const response = await call("inspect_api_contract", {
       path,
       format: "graphql-sdl",
@@ -483,9 +546,7 @@ cliTest(
     });
     expect(cliAdmitted.exitCode, cliAdmitted.stderr).toBe(0);
 
-    const { call } = await connectLocalToolsMcp({
-      REA_MCP_TOOL_FAMILIES: "application,session",
-    });
+    const { call } = await graphqlMcp();
     const mcpRefused = await call("inspect_api_contract", {
       path,
       format: "graphql-sdl",

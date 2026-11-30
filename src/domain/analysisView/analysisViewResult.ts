@@ -72,7 +72,7 @@ import {
   espNvsViewRequestSchema,
 } from "./espNvsView.js";
 import {
-  firmwareVectorTablePageContextSchema,
+  firmwareVectorTableSummarySchema,
   firmwareVectorTableViewItemsSchema,
   firmwareVectorTableViewRequestSchema,
 } from "./firmwareVectorTableView.js";
@@ -240,6 +240,7 @@ import {
 import { dartAotSummaryViewResultSchema } from "./summarySchemas/dartAotSummarySchema.js";
 import { desktopApplicationSummaryViewResultSchema } from "./summarySchemas/desktopApplicationSummarySchema.js";
 import { devicetreeSummaryViewResultSchema } from "./summarySchemas/devicetreeSummarySchema.js";
+import { evtxArchiveSummaryViewResultSchema } from "./summarySchemas/evtxArchiveSummarySchema.js";
 import { espNvsSummaryViewResultSchema } from "./summarySchemas/espNvsSummarySchema.js";
 import { firmwareVectorTableSummaryViewResultSchema } from "./summarySchemas/firmwareVectorTableSummarySchema.js";
 import { labviewArtifactSummaryViewResultSchema } from "./summarySchemas/labviewArtifactSummarySchema.js";
@@ -380,6 +381,7 @@ export {
   erlangBeamSummaryViewResultSchema,
   erlangBeamTableViewResultSchema,
   evmInterfaceSummaryViewResultSchema,
+  evtxArchiveSummaryViewResultSchema,
   featureTraceSummaryViewResultSchema,
   featureTraceViewResultSchema,
   fridaSessionStatusSummaryViewResultSchema,
@@ -491,6 +493,7 @@ const viewResultBase = {
     "trace_native_values",
     "match_native_functions",
     "procedure_references",
+    "inspect_evtx_archive",
   ]),
 } as const;
 
@@ -831,6 +834,7 @@ export const analysisViewResultSchema = z.discriminatedUnion("kind", [
     nativeValueTraceSummaryViewResultSchema,
     erlangBeamSummaryViewResultSchema,
     devicetreeSummaryViewResultSchema,
+    evtxArchiveSummaryViewResultSchema,
     espNvsSummaryViewResultSchema,
     firmwareVectorTableSummaryViewResultSchema,
     labviewArtifactSummaryViewResultSchema,
@@ -911,7 +915,7 @@ export const analysisViewResultSchema = z.discriminatedUnion("kind", [
     kind: z.literal("firmware-vector-table"),
     parent_operation: z.literal("inspect_firmware_vector_table"),
     view: firmwareVectorTableViewRequestSchema,
-    vector_table: firmwareVectorTablePageContextSchema,
+    vector_table: firmwareVectorTableSummarySchema,
     items: firmwareVectorTableViewItemsSchema,
   }),
   z.strictObject({

@@ -541,7 +541,8 @@ export const projectJavaScriptFactGroups = (
     {
       readonly properties: FactGroupRow["properties"];
       observations: number;
-      readonly nodes: Set<string>;
+      nodeCount: number;
+      lastNodeId: string;
     }
   >();
   forEachMatchingFact(
@@ -568,11 +569,17 @@ export const projectJavaScriptFactGroups = (
         groups.set(identity, {
           properties,
           observations: 1,
-          nodes: new Set([node.node_id]),
+          nodeCount: 1,
+          lastNodeId: node.node_id,
         });
       else {
         existing.observations += 1;
-        existing.nodes.add(node.node_id);
+        // Matching facts follow graph order, where each node ID is unique and
+        // all observations for that node are contiguous.
+        if (existing.lastNodeId !== node.node_id) {
+          existing.nodeCount += 1;
+          existing.lastNodeId = node.node_id;
+        }
       }
     },
   );
@@ -582,7 +589,7 @@ export const projectJavaScriptFactGroups = (
     .map(([, group]) => ({
       properties: group.properties,
       observation_count: group.observations,
-      node_count: group.nodes.size,
+      node_count: group.nodeCount,
     }));
   return { rows, total: groups.size };
 };

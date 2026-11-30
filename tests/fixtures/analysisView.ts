@@ -314,6 +314,17 @@ export const environmentManifestCaptureFixture = (
   return capture;
 };
 
+/** The Grafana-shaped capture with every recorded URL moved to a loopback origin. */
+export const loopbackCapture = (): Evidence =>
+  analysisViewCaptureEvidence(
+    JSON.parse(
+      JSON.stringify(environmentManifestCaptureFixture()).replaceAll(
+        /https?:\/\/grafana\.example/gu,
+        "http://127.0.0.1:3000",
+      ),
+    ) as ReturnType<typeof environmentManifestCaptureFixture>,
+  );
+
 /** The same capture with distinct start times, as the environment-state view orders it. */
 export const environmentStateCaptureFixture = () =>
   environmentManifestCaptureFixture(environmentStateHar().log.entries);
