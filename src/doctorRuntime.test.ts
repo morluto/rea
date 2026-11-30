@@ -19,10 +19,14 @@ import * as pythonRuntime from "./application/LinuxHopperPython.js";
 import { err, ok } from "./domain/result.js";
 import { AnalysisError } from "./domain/analysisErrorBase.js";
 import { AnalysisCancelledError } from "./domain/analysisErrorCore.js";
-import { createDoctorHostFixture } from "./application/Doctor.fixture.js";
+import {
+  createDoctorHostFixture,
+  scopeChecksOf,
+} from "./application/Doctor.fixture.js";
 import { runDoctor, runDoctorOwned } from "./application/Doctor.js";
 import { MAC_HOPPER_SYSTEM_LAUNCHER } from "./hopperPaths/MacHopperPaths.js";
 import { waitForAbortable } from "./process/AbortablePromise.js";
+import * as commands from "./process/ExecFileOutput.js";
 import { AnalysisCleanupLease } from "./resources/AnalysisCleanupLease.js";
 import { CURRENT_ENTRYPOINT_PATH } from "./process/CurrentEntrypointPath.js";
 import * as configurationFiles from "./application/ClientConfigurationFiles.js";
@@ -374,6 +378,70 @@ test("joins display finalization before preserving a late cancellation", async (
     },
     () => inspected.mockRestore(),
     () => selected.mockRestore(),
+  ]);
+});
+
+test("cancels Mastra Code's Git lookup and waits for the command to settle", async () => {
+  const home = await createTestTempDirectory("rea-doctor-mastra-cancellation-");
+  const controller = new AbortController();
+  const reason = new Error("cancel client registration discovery");
+  let enter!: () => void;
+  const entered = new Promise<void>((resolve) => {
+    enter = resolve;
+  });
+  let stop!: () => void;
+  const stopping = new Promise<void>((resolve) => {
+    stop = resolve;
+  });
+  let release!: () => void;
+  const commandClosed = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const git = vi
+    .spyOn(commands, "execFileBytes")
+    .mockImplementation(async (_command, _args, options) => {
+      const signal = options?.signal;
+      enter();
+      await waitForAbortable(commandClosed, signal);
+      if (signal?.aborted) {
+        stop();
+        await commandClosed;
+        throw new commands.ExecFileOutputCancelledError(signal.reason);
+      }
+      return { stdout: Buffer.from(`${home}\n`), stderr: Buffer.alloc(0) };
+    });
+  const host = createSystemDoctorHost(
+    { HOME: home, USERPROFILE: home },
+    controller.signal,
+  );
+  let settled = false;
+  const pending = host.clientRegistrations!(["mastracode"])
+    .then(
+      () => undefined,
+      (error: unknown) => error,
+    )
+    .finally(() => {
+      settled = true;
+    });
+  await withVerifierCleanup(async () => {
+    await awaitAcknowledgement(entered, pending, "Mastra Code Git query");
+    controller.abort(reason);
+    expect(git.mock.calls[0]?.[2]?.signal?.reason).toBe(reason);
+    await awaitAcknowledgement(stopping, pending, "Mastra Code Git shutdown");
+    expect(settled).toBe(false);
+    release();
+    const cancellation = await pending;
+    expect(cancellation).toBeInstanceOf(AnalysisCancelledError);
+    expect(cancellation).toHaveProperty("cause", reason);
+  }, [
+    release,
+    async () => {
+      await pending;
+    },
+    async () => {
+      await host.close?.();
+    },
+    () => git.mockRestore(),
   ]);
 });
 
@@ -1182,7 +1250,7 @@ test.each([
       classification === "healthy" ? found : undefined,
     );
     expect(
-      report.scope_checks.filter(
+      scopeChecksOf(report).filter(
         ({ name }) => name === "hopper-startup-timeout",
       ),
     ).toEqual(

@@ -10,9 +10,14 @@ import {
 } from "../native/functionMatching.js";
 import { isImmutableJsonSnapshot } from "../immutableJson.js";
 import { createAnalysisViewResultReader } from "./analysisViewParent.js";
-import { analysisViewInputError } from "./analysisViewErrors.js";
+import { filterSet } from "./selectViewRows.js";
 import {
-  boundedViewMessages,
+  ANALYSIS_VIEW_PAGE_ALLOWANCE,
+  ANALYSIS_VIEW_REFUSAL_PARENT_NOTE,
+  invalidAnalysisView,
+} from "./analysisViewErrors.js";
+import {
+  boundedViewLimitations,
   completeWithinViewCoverage,
   pageViewCoverage,
 } from "./analysisViewCoverage.js";
@@ -27,6 +32,7 @@ import {
 import type { JsonValue } from "../jsonValue.js";
 import { jsonValueByteLength } from "../jsonValueByteLength.js";
 import { AnalysisResourceConstraintError } from "../analysisErrorCore.js";
+import { fixedAllowanceOptions } from "../fixedAllowanceRemediation.js";
 
 const matchRow = nativeFunctionMatchSchema.extend({
   left_count: z.number().int().nonnegative(),
@@ -149,18 +155,15 @@ const sharedContext = (
   parent_operation: "match_native_functions" as const,
   parent_digest: parent.evidenceId.slice(3),
   artifact: null,
-  limitations: boundedViewMessages(
-    [...parent.limitations, ...report.limitations],
-    parent.evidenceId,
-    "limitations",
+  limitations: boundedViewLimitations(
+    parent,
+    report.limitations,
     report.byte_sources_count ? [nativeFunctionByteSourceGuidance] : [],
   ),
   unknowns: [
     "Unpaired observations and page exhaustion do not establish binary-wide function absence or behavioral equivalence.",
   ],
 });
-const selected = (values: readonly string[] | undefined) =>
-  values === undefined ? undefined : new Set(values);
 const filterRows = (entry: Checked, view: MatchRequest): readonly number[] => {
   const key = JSON.stringify([
     view.collection,
@@ -171,11 +174,11 @@ const filterRows = (entry: Checked, view: MatchRequest): readonly number[] => {
     view.collection === "functions" ? view.names : null,
   ]);
   if (entry.recent?.key === key) return entry.recent.rows;
-  const states = selected(view.states),
-    ids = selected(view.match_ids),
-    functions = selected(view.function_ids),
-    sides = selected(view.collection === "functions" ? view.sides : undefined),
-    names = selected(view.collection === "functions" ? view.names : undefined);
+  const states = filterSet<string>(view.states),
+    ids = filterSet(view.match_ids),
+    functions = filterSet(view.function_ids),
+    sides = filterSet(view.collection === "functions" ? view.sides : undefined),
+    names = filterSet(view.collection === "functions" ? view.names : undefined);
   const matchesIdentity = (row: { state: string; match_id: string }): boolean =>
     (states === undefined || states.has(row.state)) &&
     (ids === undefined || ids.has(row.match_id));
@@ -293,15 +296,8 @@ export const projectNativeFunctionMatchingView = (
     | z.output<typeof nativeFunctionMatchingViewRequestSchema>
   >(admitted, "summary", "function-matches");
   if (view === undefined)
-    return err(
-      analysisViewInputError([
-        {
-          path: ["view"],
-          reason: "invalid_value",
-          message:
-            "Native matching supports summary and function-matches pages",
-        },
-      ]),
+    return invalidAnalysisView(
+      "Native matching supports summary and function-matches pages",
     );
   const parsed = checkedReport(parent);
   if (!parsed.ok) return parsed;
@@ -323,18 +319,11 @@ export const projectNativeFunctionMatchingView = (
     });
   if (view.collection === "byte-sources") {
     if (entry.report.byte_sources === undefined)
-      return err(
-        analysisViewInputError([
-          {
-            path: ["view"],
-            reason: "invalid_value",
-            message:
-              "This historical report did not record byte-source qualifications; inspect its linked Evidence.",
-          },
-        ]),
+      return invalidAnalysisView(
+        "This historical report did not record byte-source qualifications; inspect its linked Evidence.",
       );
-    const sides = selected(view.sides),
-      ids = selected(view.evidence_ids);
+    const sides = filterSet(view.sides),
+      ids = filterSet(view.evidence_ids);
     const items: z.output<typeof nativeFunctionByteSourceSchema>[] = [];
     const fixed = {
       kind: "function-matches" as const,
@@ -371,13 +360,14 @@ export const projectNativeFunctionMatchingView = (
                   next_offset: source.next_offset,
                 }),
           },
-          {
-            retryable: false,
-            remediationAction:
+          fixedAllowanceOptions(ANALYSIS_VIEW_PAGE_ALLOWANCE, "bytes", {
+            limit: BYTE_SOURCE_PAGE_BYTES,
+            unit: "bytes",
+            narrowing:
               source === undefined
-                ? "Narrow the selection or inspect the original matching Evidence."
-                : "Inspect the original matching Evidence, or export it if retained; use next_offset to continue after the oversized source.",
-          },
+                ? `${ANALYSIS_VIEW_REFUSAL_PARENT_NOTE} Narrow the selection or inspect the original matching Evidence.`
+                : `${ANALYSIS_VIEW_REFUSAL_PARENT_NOTE} Inspect the original matching Evidence, or export it if retained; use next_offset to continue after the oversized source.`,
+          }),
         ),
       );
     if (bytes > BYTE_SOURCE_PROJECTION_BYTES) return tooLarge();

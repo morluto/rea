@@ -13,11 +13,36 @@ import type { ZstandardFramePause } from "../compression/zstandardExactFrame.js"
 import type { CooperativeElfSectionNameDecoder } from "./elfSectionNameTable.js";
 import {
   readElfDirectoryFromBuffer,
-  readElfDirectoryFromBufferCooperative,
   readElfDirectoryFromReader,
   type ElfSectionDirectory,
-  type NativeByteSource,
 } from "./nativeSectionDirectory.js";
+import { bufferByteSource, type ByteSource } from "../byteSource.js";
+import type { NativeDirectoryBudgets } from "./nativeStructureBudget.js";
+
+type ElfSection = Extract<ImageSection, { format: "elf" }>;
+
+export const elfSectionFitsFile = (
+  section: ElfSection,
+  fileLength: number,
+): boolean => {
+  const { offset, size } = section.declared_range;
+  return (
+    offset >= 0n &&
+    size >= 0n &&
+    offset <= BigInt(fileLength) &&
+    size <= BigInt(fileLength) - offset
+  );
+};
+
+export const elfSectionLocation = (
+  section: ElfSection,
+): { offset: number; bytes: number } | null => {
+  if (!elfSectionFitsFile(section, Number.MAX_SAFE_INTEGER)) return null;
+  return {
+    offset: Number(section.declared_range.offset),
+    bytes: Number(section.declared_range.size),
+  };
+};
 
 const requireElfFileRange = (
   fileSize: number,
@@ -25,27 +50,26 @@ const requireElfFileRange = (
   size: bigint,
   label: string,
 ): void => {
-  if (
-    offset < 0n ||
-    size < 0n ||
-    offset > BigInt(Number.MAX_SAFE_INTEGER) ||
-    size > BigInt(Number.MAX_SAFE_INTEGER) ||
-    Number(offset) > fileSize
-  )
-    throw new BinaryFormatFailure(
-      "malformed",
-      `${label} range is truncated or outside the file`,
-      { format: "elf", field: label },
-    );
-  if (Number(size) > fileSize - Number(offset))
-    throw new BinaryFormatFailure(
-      "truncated",
-      `${label} range is truncated or outside the file`,
-      { format: "elf", offset: Number(offset), field: label },
-    );
+  const end = BigInt(fileSize);
+  const message = `${label} range is outside the file`;
+  if (offset < 0n || offset > end)
+    throw new BinaryFormatFailure("malformed", message, {
+      format: "elf",
+      field: label,
+      ...(offset >= BigInt(Number.MIN_SAFE_INTEGER) &&
+      offset <= BigInt(Number.MAX_SAFE_INTEGER)
+        ? { offset: Number(offset) }
+        : {}),
+    });
+  if (size > end - offset)
+    throw new BinaryFormatFailure("truncated", message, {
+      format: "elf",
+      field: label,
+      offset: Number(offset),
+    });
 };
 
-const readElfImageFromDirectorySize = (
+export const readElfImageFromDirectorySize = (
   fileSize: number,
   directory: ElfSectionDirectory,
 ): Extract<BinaryContainer, { format: "elf" }> => {
@@ -177,15 +201,11 @@ export const architectureForElfMachine = (machine: number): string => {
 export const readElfImage = (
   bytes: Buffer,
   operation: string,
-  maximumSourceAndDecodedNamesBytes?: number,
+  budgets?: NativeDirectoryBudgets,
 ): Extract<BinaryContainer, { format: "elf" }> =>
   readElfImageFromDirectory(
     bytes,
-    readElfDirectoryFromBuffer(
-      bytes,
-      operation,
-      maximumSourceAndDecodedNamesBytes,
-    ),
+    readElfDirectoryFromBuffer(bytes, operation, budgets),
   );
 
 /** Same image as {@link readElfImage}. Section names yield through `pause`. */
@@ -193,35 +213,26 @@ export const readElfImageCooperative = async (
   bytes: Buffer,
   operation: string,
   pause: ZstandardFramePause,
-  maximumSourceAndDecodedNamesBytes?: number,
+  budgets?: NativeDirectoryBudgets,
   decode?: CooperativeElfSectionNameDecoder,
 ): Promise<Extract<BinaryContainer, { format: "elf" }>> =>
-  readElfImageFromDirectorySize(
-    bytes.length,
-    await readElfDirectoryFromBufferCooperative(
-      bytes,
-      pause,
-      operation,
-      maximumSourceAndDecodedNamesBytes,
-      decode,
-    ),
+  readElfImageFromReader(
+    bufferByteSource(bytes),
+    operation,
+    pause,
+    budgets,
+    decode,
   );
 
 /** Read ELF sections and program mappings positionally without buffering the whole file. */
 export const readElfImageFromReader = async (
-  source: NativeByteSource,
+  source: ByteSource,
   operation: string,
   pause: ZstandardFramePause,
-  maximumSourceAndDecodedNamesBytes?: number,
+  budgets?: NativeDirectoryBudgets,
   decode?: CooperativeElfSectionNameDecoder,
 ): Promise<Extract<BinaryContainer, { format: "elf" }>> =>
   readElfImageFromDirectorySize(
     source.size,
-    await readElfDirectoryFromReader(
-      source,
-      pause,
-      operation,
-      maximumSourceAndDecodedNamesBytes,
-      decode,
-    ),
+    await readElfDirectoryFromReader(source, pause, operation, budgets, decode),
   );

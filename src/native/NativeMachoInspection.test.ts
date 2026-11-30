@@ -25,6 +25,7 @@ import {
 import {
   inspectionFatBytesContext,
   inspectionFatContext,
+  inspectionInvocation,
   inspectionImage,
   inspectionReader,
   unreadEncryption,
@@ -212,16 +213,7 @@ describe("Mach-O tool architecture selection", () => {
         readOffsets.push(offset);
         return context.readCommandNames(offset, size, selected);
       },
-      invocation: (capture) => ({
-        tool: capture.tool,
-        command: [capture.executable, ...capture.arguments],
-        tool_version: capture.toolVersion,
-        version_reason: capture.versionReason,
-        executable_sha256: capture.executableSha256,
-        exit: { code: capture.exitCode, signal: capture.signal },
-        stdout_bytes: capture.stdoutBytes,
-        stderr_bytes: capture.stderrBytes,
-      }),
+      invocation: inspectionInvocation,
     });
     if (!result.ok) throw result.error;
     expect(readOffsets).toEqual([8192]);
@@ -321,16 +313,7 @@ describe("Mach-O inspection container format", () => {
         : context.readCommandNames,
       target: nativeMachoTarget("/fixture/app"),
       run: (tool, args) => runner.run(tool, args),
-      invocation: (capture) => ({
-        tool: capture.tool,
-        command: [capture.executable, ...capture.arguments],
-        tool_version: capture.toolVersion,
-        version_reason: capture.versionReason,
-        executable_sha256: capture.executableSha256,
-        exit: { code: capture.exitCode, signal: capture.signal },
-        stdout_bytes: capture.stdoutBytes,
-        stderr_bytes: capture.stderrBytes,
-      }),
+      invocation: inspectionInvocation,
       readEncryption: unreadEncryption,
     });
   };
@@ -419,16 +402,7 @@ describe("Mach-O inspection container format", () => {
       target: nativeMachoTarget("/fixture/app"),
       run: (tool, args) => runner.run(tool, args),
       readEncryption: unreadEncryption,
-      invocation: (captured) => ({
-        tool: captured.tool,
-        command: [captured.executable, ...captured.arguments],
-        tool_version: captured.toolVersion,
-        version_reason: captured.versionReason,
-        executable_sha256: captured.executableSha256,
-        exit: { code: captured.exitCode, signal: captured.signal },
-        stdout_bytes: captured.stdoutBytes,
-        stderr_bytes: captured.stderrBytes,
-      }),
+      invocation: inspectionInvocation,
     });
     if (!result.ok) throw result.error;
     expect(result.value.result).toMatchObject({
@@ -476,16 +450,7 @@ describe("Mach-O chained-fixup import names", () => {
       target: nativeMachoTarget("/fixture/app"),
       run: (tool, args) => runner.run(tool, args),
       readEncryption: unreadEncryption,
-      invocation: (captured) => ({
-        tool: captured.tool,
-        command: [captured.executable, ...captured.arguments],
-        tool_version: captured.toolVersion,
-        version_reason: captured.versionReason,
-        executable_sha256: captured.executableSha256,
-        exit: { code: captured.exitCode, signal: captured.signal },
-        stdout_bytes: captured.stdoutBytes,
-        stderr_bytes: captured.stderrBytes,
-      }),
+      invocation: inspectionInvocation,
     });
     if (!result.ok) throw result.error;
     return { result: result.value, sliceReads };
@@ -527,16 +492,7 @@ describe("Mach-O UUID reconciliation", () => {
       target: nativeMachoTarget(targetPath),
       run: (tool, args) => runner.run(tool, args),
       readEncryption: unreadEncryption,
-      invocation: (capture) => ({
-        tool: capture.tool,
-        command: [capture.executable, ...capture.arguments],
-        tool_version: capture.toolVersion,
-        version_reason: capture.versionReason,
-        executable_sha256: capture.executableSha256,
-        exit: { code: capture.exitCode, signal: capture.signal },
-        stdout_bytes: capture.stdoutBytes,
-        stderr_bytes: capture.stderrBytes,
-      }),
+      invocation: inspectionInvocation,
     });
     return result;
   };
@@ -652,16 +608,7 @@ describe("Mach-O slice command scheduling", () => {
       target: nativeMachoTarget("/fixture/app"),
       run,
       readEncryption: unreadEncryption,
-      invocation: (capture) => ({
-        tool: capture.tool,
-        command: [capture.executable, ...capture.arguments],
-        tool_version: capture.toolVersion,
-        version_reason: capture.versionReason,
-        executable_sha256: capture.executableSha256,
-        exit: { code: capture.exitCode, signal: capture.signal },
-        stdout_bytes: capture.stdoutBytes,
-        stderr_bytes: capture.stderrBytes,
-      }),
+      invocation: inspectionInvocation,
     });
 
   it("runs independent slice commands together and keeps provenance in declared order", async () => {
@@ -731,16 +678,7 @@ describe("Mach-O encryption reporting", () => {
       target: nativeMachoTarget("/fixture/app"),
       run: (tool, args) => runner.run(tool, args),
       readEncryption: () => Promise.resolve(encryption),
-      invocation: (capture) => ({
-        tool: capture.tool,
-        command: [capture.executable, ...capture.arguments],
-        tool_version: capture.toolVersion,
-        version_reason: capture.versionReason,
-        executable_sha256: capture.executableSha256,
-        exit: { code: capture.exitCode, signal: capture.signal },
-        stdout_bytes: capture.stdoutBytes,
-        stderr_bytes: capture.stderrBytes,
-      }),
+      invocation: inspectionInvocation,
     });
     if (!result.ok) throw result.error;
     return {
@@ -825,58 +763,19 @@ describe("Mach-O encryption reporting", () => {
   });
 });
 
-it.each(["10", "DSYM", "2"])(
-  "classifies the unbacked-text dyld refusal using observed file type %s",
-  async (fileType) => {
-    const diagnostic =
-      "section '__TEXT/__text' has offset=0 but is not a zero-fill section type\n";
-    const runner = new NativeFixtureRunner();
-    const result = await inspectNativeMacho({
-      ...inspectionFatContext(
-        inspectionImage({ fileType: fileType === "2" ? 2 : 10 }),
-      ),
-      target: nativeMachoTarget("/fixture/debug-companion"),
-      run: async (tool, args, _signal, acceptNonZeroIf) => {
-        const captured = await runner.run(tool, args);
-        if (!captured.ok || tool !== "dyld_info") return captured;
-        const refused = {
-          ...captured.value,
-          stdout: diagnostic,
-          stdoutBytes: Buffer.byteLength(diagnostic),
-          exitCode: 1,
-        };
-        if (acceptNonZeroIf?.(refused)) return ok(refused);
-        return err(
-          new AnalysisOutputError("inspect_macho", "unaccepted native failure"),
-        );
-      },
-      readEncryption: unreadEncryption,
-      invocation: () => {
-        throw new Error(
-          "Refused target does not produce inspection provenance",
-        );
-      },
-    });
-    expect(result.ok).toBe(false);
-    if (result.ok) return;
-    expect(result.error._tag).toBe(
-      fileType === "2"
-        ? "AnalysisOutputError"
-        : "AnalysisUnsupportedTargetError",
-    );
-    expect(result.error.capturedOutput).toMatchObject({
-      stdout: diagnostic,
-      exit_code: 1,
-    });
-  },
-);
-
 describe("dSYM diagnostic admission", () => {
   const diagnostic =
     "section '__TEXT/__text' has offset=0 but is not a zero-fill section type";
 
   it.each([
     { name: "stdout refusal", stdout: diagnostic, stderr: "", accepted: true },
+    {
+      name: "the same refusal on a linked executable",
+      fileType: 2,
+      stdout: diagnostic,
+      stderr: "",
+      accepted: false,
+    },
     { name: "stderr refusal", stdout: "", stderr: diagnostic, accepted: true },
     {
       name: "echoed path and prefixed refusal",
@@ -915,12 +814,6 @@ describe("dSYM diagnostic admission", () => {
       accepted: false,
     },
     {
-      name: "missing UUID before dSYM refusal",
-      stdout: `missing LC_UUID load command\n${diagnostic}`,
-      stderr: "",
-      accepted: false,
-    },
-    {
       name: "missing UUID beside stderr dSYM refusal",
       stdout: "missing LC_UUID load command",
       stderr: diagnostic,
@@ -932,10 +825,10 @@ describe("dSYM diagnostic admission", () => {
       stderr: diagnostic,
       accepted: false,
     },
-  ])("preserves $name", async ({ stdout, stderr, accepted }) => {
+  ])("preserves $name", async ({ fileType = 10, stdout, stderr, accepted }) => {
     const runner = new NativeFixtureRunner();
     const result = await inspectNativeMacho({
-      ...inspectionFatContext(inspectionImage({ fileType: 10 })),
+      ...inspectionFatContext(inspectionImage({ fileType })),
       target: nativeMachoTarget("/fixture/debug-companion"),
       readEncryption: unreadEncryption,
       run: async (tool, args, _signal, acceptNonZeroIf) => {
@@ -972,12 +865,18 @@ describe("dSYM diagnostic admission", () => {
     expect(result.ok).toBe(false);
     if (result.ok) return;
     expect(result.error._tag).toBe(
-      accepted ? "AnalysisUnsupportedTargetError" : "AnalysisOutputError",
+      accepted ? "AnalysisTargetFailureError" : "AnalysisOutputError",
     );
     expect(result.error.capturedOutput).toMatchObject({
       stdout,
       stderr,
       exit_code: 1,
     });
+    if (fileType !== 10)
+      expect(result.error).toMatchObject({
+        reason: expect.stringContaining(
+          "did not produce a usable inspection result",
+        ),
+      });
   });
 });

@@ -45,6 +45,18 @@ interface ReleaseNotesSeed {
 let seed: ReleaseNotesSeed | undefined;
 let seedWorkspaceRoot: string | undefined;
 
+const githubActionsExample = "examples/github-actions/rea-analysis.yml";
+const exampleWorkflow = (version: string, runner = "ubuntu-24.04") =>
+  `on: workflow_dispatch
+jobs:
+  analyze:
+    runs-on: ${runner}
+    steps:
+      - name: Install pinned REA
+        run: |
+          npm install --ignore-scripts --save-exact rea-agents@${version} # x-release-please-version
+`;
+
 const pluginManifests = [
   ".claude-plugin/plugin.json",
   ".codex-plugin/plugin.json",
@@ -174,6 +186,13 @@ const writeBaselinePluginPins = async (directory: string, version: string) => {
   await writeFile(
     join(directory, versionOnlyCursorSkill),
     cursorSkillWithPins(version),
+  );
+  await mkdir(join(directory, dirname(githubActionsExample)), {
+    recursive: true,
+  });
+  await writeFile(
+    join(directory, githubActionsExample),
+    exampleWorkflow(version),
   );
 };
 
@@ -584,6 +603,54 @@ it.each(pluginManifests)(
   },
 );
 
+it("allows the example's release version pin and rejects a changed workflow", async () => {
+  const f = await fixture();
+  const path = join(f.directory, githubActionsExample);
+  await writeFile(path, exampleWorkflow("6.4.0"));
+  await git(f.directory, ["add", "CHANGELOG.md", githubActionsExample]);
+  await git(f.directory, ["commit", "-m", "chore: release metadata"]);
+  await f.invoke(["check", "--manifest", f.manifest, "--source", "HEAD"]);
+
+  await writeFile(path, exampleWorkflow("6.4.0", "ubuntu-22.04"));
+  await git(f.directory, ["add", githubActionsExample]);
+  await git(f.directory, ["commit", "--amend", "--no-edit"]);
+  await expect(
+    f.invoke(["check", "--manifest", f.manifest, "--source", "HEAD"]),
+  ).rejects.toMatchObject({
+    stderr: expect.stringContaining(
+      `Product changed after notes target; regenerate inventory: ${githubActionsExample}`,
+    ),
+  });
+});
+
+it("accepts a Cursor skill change limited to Release Please version pins", async () => {
+  const f = await fixture();
+  await writeFile(
+    join(f.directory, versionOnlyCursorSkill),
+    cursorSkillWithPins("6.4.0"),
+  );
+  await git(f.directory, ["add", "CHANGELOG.md", versionOnlyCursorSkill]);
+  await git(f.directory, ["commit", "-m", "chore: release skill pin"]);
+  await f.invoke(["check", "--manifest", f.manifest, "--source", "HEAD"]);
+});
+
+it("treats non-pin Cursor skill edits as a product change", async () => {
+  const f = await fixture();
+  await writeFile(
+    join(f.directory, versionOnlyCursorSkill),
+    cursorSkillWithPins("6.3.0", "changed skill guidance"),
+  );
+  await git(f.directory, ["add", "CHANGELOG.md", versionOnlyCursorSkill]);
+  await git(f.directory, ["commit", "-m", "chore: release skill body"]);
+  await expect(
+    f.invoke(["check", "--manifest", f.manifest, "--source", "HEAD"]),
+  ).rejects.toMatchObject({
+    stderr: expect.stringContaining(
+      `Product changed after notes target; regenerate inventory: ${versionOnlyCursorSkill}`,
+    ),
+  });
+});
+
 it("accepts Release Please lockfile refreshes without allowing product changes", async () => {
   const f = await fixture();
   await writeFile(
@@ -836,34 +903,6 @@ it.each(pluginMarketplaces)(
     });
   },
 );
-
-it("accepts a Cursor skill change limited to Release Please version pins", async () => {
-  const f = await fixture();
-  await writeFile(
-    join(f.directory, versionOnlyCursorSkill),
-    cursorSkillWithPins("6.4.0"),
-  );
-  await git(f.directory, ["add", "CHANGELOG.md", versionOnlyCursorSkill]);
-  await git(f.directory, ["commit", "-m", "chore: release skill pin"]);
-  await f.invoke(["check", "--manifest", f.manifest, "--source", "HEAD"]);
-});
-
-it("treats non-pin Cursor skill edits as a product change", async () => {
-  const f = await fixture();
-  await writeFile(
-    join(f.directory, versionOnlyCursorSkill),
-    cursorSkillWithPins("6.3.0", "changed skill guidance"),
-  );
-  await git(f.directory, ["add", "CHANGELOG.md", versionOnlyCursorSkill]);
-  await git(f.directory, ["commit", "-m", "chore: release skill body"]);
-  await expect(
-    f.invoke(["check", "--manifest", f.manifest, "--source", "HEAD"]),
-  ).rejects.toMatchObject({
-    stderr: expect.stringContaining(
-      `Product changed after notes target; regenerate inventory: ${versionOnlyCursorSkill}`,
-    ),
-  });
-});
 
 it.each([
   {

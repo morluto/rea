@@ -4,6 +4,7 @@ import { Generic } from "release-please/build/src/updaters/generic.js";
 import { GenericJson } from "release-please/build/src/updaters/generic-json.js";
 import { Version } from "release-please/build/src/version.js";
 import { describe, expect, it } from "vitest";
+import { parse } from "yaml";
 
 const nextReleaseVersion = (current: string): string => {
   const parsed = Version.parse(current);
@@ -42,6 +43,10 @@ const releaseExtraFiles = [
     type: "generic",
     path,
   })),
+  {
+    type: "generic",
+    path: "examples/github-actions/rea-analysis.yml",
+  },
   {
     type: "generic",
     path: "src/generatedPackageMetadata.ts",
@@ -362,6 +367,23 @@ describe("release extra-file advancement", () => {
     expect(updatedJsonFrom(updated, "server.json")).toMatchObject({
       version: nextVersion,
       packages: [{ identifier: "rea-agents", version: nextVersion }],
+    });
+    const actionsExample = updated.get(
+      "examples/github-actions/rea-analysis.yml",
+    );
+    expect(parse(actionsExample ?? "")).toMatchObject({
+      jobs: {
+        analyze: {
+          steps: expect.arrayContaining([
+            expect.objectContaining({
+              name: "Install pinned REA",
+              run: expect.stringContaining(
+                `--save-exact rea-agents@${nextVersion}`,
+              ),
+            }),
+          ]),
+        },
+      },
     });
   });
 

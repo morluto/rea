@@ -173,6 +173,23 @@ it("keeps accepted operations and their typed provider views stable across concu
   });
 });
 
+it("lists artifact.member_count for the ZIP consumers outside artifact inventory", () => {
+  const store = new AnalysisSettings({});
+  for (const scope of [
+    { provider: "flutter", operation: "identify_flutter_build" },
+    { provider: "flutter", operation: "inspect_dart_aot" },
+    { provider: "rea-playwright-trace", operation: "inspect_playwright_trace" },
+    {
+      provider: "web-network-capture",
+      operation: "inspect_web_network_capture",
+    },
+    { provider: "jadx", operation: "inspect_android_jni_bindings" },
+  ] as const)
+    expect(
+      store.inspect(scope).settings.map(({ setting }) => setting),
+    ).toContain("artifact.member_count");
+});
+
 it("lists zstd.max_frames for every operation that enforces the cap", () => {
   const store = new AnalysisSettings({});
   for (const operation of [
@@ -266,6 +283,7 @@ it("exposes shared provider controls and preserves the explicit unbounded decomp
       .inspect({ operation: "inventory_artifact" })
       .settings.map(({ setting }) => setting),
   ).toEqual([
+    "artifact.member_count",
     "asar.max_listing_bytes",
     "asar.max_header_bytes",
     "windows.change_time_drift_ms",
@@ -561,4 +579,13 @@ it("retains an invalid capture heap seed through override and reset", () => {
     "REA_CAPTURE_DECODER_OLD_GENERATION_MIB",
   );
   expect(() => heap.source).toThrow("REA_CAPTURE_DECODER_OLD_GENERATION_MIB");
+});
+
+it("includes producer.output_bytes when filtering inspect_analysis_settings by sigrok-recording", () => {
+  const store = new AnalysisSettings({});
+  expect(
+    store
+      .inspect({ provider: "sigrok-recording" })
+      .settings.map(({ setting }) => setting),
+  ).toContain("producer.output_bytes");
 });

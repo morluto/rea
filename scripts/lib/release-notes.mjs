@@ -381,6 +381,10 @@ export function verifyReleaseNotes(raw, text, body) {
   };
 }
 
+const GITHUB_ACTIONS_EXAMPLE = "examples/github-actions/rea-analysis.yml";
+const GITHUB_ACTIONS_EXAMPLE_PIN =
+  /(?<=--save-exact rea-agents@)\S+(?= # x-release-please-version$)/mu;
+
 const VERSION_ONLY_PLUGIN_METADATA = new Set([
   ".claude-plugin/plugin.json",
   ".codex-plugin/plugin.json",
@@ -443,23 +447,23 @@ function cursorSkillWithoutReleasePins(text) {
     .replace(/^.*x-release-please-version.*$/gmu, blankPins);
 }
 
-/**
- * Plugin metadata also carries behavior, so a release may change only
- * its version, pinned server launch, and Claude marketplace version/pin.
- * Any other difference, an unreadable side, or a manifest added by the
- * release counts as a product change.
- */
-async function changesOnlyPluginVersions(run, path, from, to) {
+/** Check the release-owned version fields in files that also specify behavior. */
+async function changesOnlyReleaseVersions(run, path, from, to, version) {
   try {
+    const before = await run("git", ["show", `${from}:${path}`]);
+    const after = await run("git", ["show", `${to}:${path}`]);
+    if (path === GITHUB_ACTIONS_EXAMPLE) {
+      const pin = GITHUB_ACTIONS_EXAMPLE_PIN.exec(before)?.[0];
+      return (
+        pin !== undefined &&
+        valid(pin) === pin &&
+        pin !== version &&
+        after === before.replace(GITHUB_ACTIONS_EXAMPLE_PIN, version)
+      );
+    }
     return (
-      pluginMetadataWithoutVersions(
-        path,
-        await run("git", ["show", `${from}:${path}`]),
-      ) ===
-      pluginMetadataWithoutVersions(
-        path,
-        await run("git", ["show", `${to}:${path}`]),
-      )
+      pluginMetadataWithoutVersions(path, before) ===
+      pluginMetadataWithoutVersions(path, after)
     );
   } catch {
     return false;
@@ -552,8 +556,15 @@ export async function verifyInventoryHistory(run, raw, source) {
     for (const path of paths) {
       if (allowed.has(path)) continue;
       if (
-        VERSION_ONLY_PLUGIN_METADATA.has(path) &&
-        (await changesOnlyPluginVersions(run, path, inventory.target, resolved))
+        (VERSION_ONLY_PLUGIN_METADATA.has(path) ||
+          path === GITHUB_ACTIONS_EXAMPLE) &&
+        (await changesOnlyReleaseVersions(
+          run,
+          path,
+          inventory.target,
+          resolved,
+          inventory.version,
+        ))
       )
         continue;
       if (
