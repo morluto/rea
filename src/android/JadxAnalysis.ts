@@ -511,8 +511,6 @@ export const analyzeJadxRequest = async (
           {
             limit: ANDROID_JNI_REPORT_BYTES,
             unit: "bytes",
-            narrowing:
-              "Select fewer ABI or library occurrences; raw declaration uniqueness remains global.",
           },
         ),
       );
