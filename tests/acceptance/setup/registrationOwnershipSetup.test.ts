@@ -196,7 +196,14 @@ for (const runtime of ["current", "other"] as const)
       const home = await createTestTempDirectory("rea-setup-other-install-");
       const config = join(home, ".claude.json");
       const script = await installPackage(
-        join(home, "other-install", "node_modules", "rea-agents"),
+        join(
+          home,
+          "npm-cache",
+          "_npx",
+          "af752b90",
+          "node_modules",
+          "rea-agents",
+        ),
         reaManifest,
       );
       let command = process.execPath;
