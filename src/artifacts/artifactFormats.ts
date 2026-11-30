@@ -475,6 +475,7 @@ const NON_ZIP_FORMATS = {
   ar: container("ar", {
     roleContainer: true,
     retainClassifiedSource: true,
+    extractable: true,
     absentInventory: "unavailable",
     readerLimitation:
       "Unix ar inventory reports stored members and thin archive references. Archive symbol tables are counted and external members are never opened.",
