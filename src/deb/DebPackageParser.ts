@@ -1,4 +1,4 @@
-import { decodeStrictUtf8 } from "../domain/strictUtf8.js";
+import { decodeUtf8PreservingBomOrNull } from "../domain/strictUtf8.js";
 import { ellipsisExcerpt } from "../domain/excerpt.js";
 import {
   AnalysisCancelledError,
@@ -145,28 +145,22 @@ const nonempty = (value: string | undefined): string | null => {
 
 const UTF8_LENIENT = new TextDecoder("utf-8", { ignoreBOM: true });
 
-/**
- * A NUL-terminated tar name field as UTF-8. Names keep surrounding spaces
- * and backslashes, which are legal in Unix paths; `undecodable` is set when
- * the bytes are not UTF-8 and the text carries U+FFFD replacements.
- */
+/** Decode all bytes of a tar text value, retaining undecodable-name reporting. */
+const tarValueText = (
+  bytes: Uint8Array,
+): { readonly text: string; readonly undecodable: boolean } => {
+  const strict = decodeUtf8PreservingBomOrNull(bytes);
+  return strict === null
+    ? { text: UTF8_LENIENT.decode(bytes), undecodable: true }
+    : { text: strict, undecodable: false };
+};
+
+/** Fixed header and GNU long-name fields end at NUL; PAX values do not. */
 const tarText = (
   bytes: Uint8Array,
 ): { readonly text: string; readonly undecodable: boolean } => {
   const end = bytes.indexOf(0);
-  const field = end === -1 ? bytes : bytes.subarray(0, end);
-  const strict = decodeUtf8(field);
-  return strict === null
-    ? { text: UTF8_LENIENT.decode(field), undecodable: true }
-    : { text: strict, undecodable: false };
-};
-
-const decodeUtf8 = (bytes: Uint8Array): string | null => {
-  try {
-    return decodeStrictUtf8(bytes, "preserve");
-  } catch {
-    return null;
-  }
+  return tarValueText(end === -1 ? bytes : bytes.subarray(0, end));
 };
 
 const looksLike = (bytes: Uint8Array, magic: Uint8Array): boolean => {
@@ -607,7 +601,7 @@ const parseTar = (
         const key = Buffer.from(keyBytes).toString("utf8");
         if (key.startsWith("GNU.sparse.")) sparse = true;
         if (!isPaxKey(key)) return;
-        const decoded = tarText(valueBytes);
+        const decoded = tarValueText(valueBytes);
         fields[key] = decoded.text;
         if (decoded.undecodable) undecodable.add(key);
         else undecodable.delete(key);
@@ -910,7 +904,7 @@ const listedFile = (
   // same basename is not one of them.
   const bytes = files.get(name);
   if (bytes === undefined) return { present: false, count: null, text: null };
-  const text = decodeUtf8(bytes);
+  const text = decodeUtf8PreservingBomOrNull(bytes);
   if (text === null) return { present: true, count: null, text: null };
   return { present: true, count: countNonEmptyLines(text), text };
 };
@@ -919,7 +913,7 @@ const interpreterLine = (bytes: Uint8Array): string | null => {
   if (bytes.length < 2 || bytes[0] !== 0x23 || bytes[1] !== 0x21) return null;
   // Decode only the `#!` line, so bytes later in the script cannot hide it.
   const newline = bytes.indexOf(0x0a);
-  const line = decodeUtf8(
+  const line = decodeUtf8PreservingBomOrNull(
     bytes.subarray(2, newline === -1 ? bytes.length : newline),
   );
   if (line === null) return null;
@@ -941,7 +935,8 @@ const parseControl = (
   // Only the first paragraph describes the package; stop there so a control
   // file of many small paragraphs never builds one map for each of them.
   const bytes = tar.files.get("control");
-  const text = bytes === undefined ? null : decodeUtf8(bytes);
+  const text =
+    bytes === undefined ? null : decodeUtf8PreservingBomOrNull(bytes);
   const fields = text === null ? undefined : deb822Paragraphs(text, 1)[0];
   const textField = (name: string): string | null =>
     nonempty(fields?.get(name));
@@ -1127,7 +1122,8 @@ const md5Paths = (
       // (backslash, newline or carriage return). The digest is separated from
       // the path by a space and a space or `*`; other spaces stay in the path.
       const escaped = line.startsWith("\\");
-      const match = /^[0-9a-f]{32} [ *](.*)$/iu.exec(
+      // Records are already split on LF. Unicode separators can occur in the name.
+      const match = /^[0-9a-f]{32} [ *](.*)$/isu.exec(
         escaped ? line.slice(1) : line,
       );
       const name =
@@ -1253,7 +1249,12 @@ export const parseDebPackage = async (
   const format_version =
     debianBinary === undefined
       ? null
-      : nonempty(decodeUtf8(debianBinary.bytes)?.replace(/\n$/u, "") ?? "");
+      : nonempty(
+          decodeUtf8PreservingBomOrNull(debianBinary.bytes)?.replace(
+            /\n$/u,
+            "",
+          ) ?? "",
+        );
   const issues: DebPackageIssue[] = [];
   let control: DebControl | null = null;
   let controlFilePresent = false;

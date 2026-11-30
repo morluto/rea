@@ -302,7 +302,7 @@ const firstProperties = (node: ApplicationNode) =>
 const firstLabel = (node: ApplicationNode): string | null =>
   node.observations.find(({ label }) => label !== null)?.label ?? null;
 
-const uniqueStringProperty = (
+export const uniqueStringProperty = (
   node: ApplicationNode,
   name: string,
 ): string | null => {

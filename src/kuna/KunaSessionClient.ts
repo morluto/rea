@@ -44,6 +44,7 @@ import {
   AnalysisCapabilityUnavailableError,
   AnalysisInputError,
   AnalysisResourceConstraintError,
+  AnalysisTimeoutError,
   cancelledBy,
   carriedReason,
   isAborted,
@@ -85,6 +86,10 @@ import {
   type KunaInstallation,
 } from "./KunaInstallation.js";
 import { kunaProjectKey, type KunaProject } from "./KunaCacheManifest.js";
+import {
+  kunaExternalSpecParameter,
+  sameKunaExternalSpecs,
+} from "./KunaSpecIdentity.js";
 import {
   KunaPublishedProjectCleanupError,
   type KunaProjectCache,
@@ -347,21 +352,19 @@ export class KunaSessionClient implements AnalysisClient {
         regex = admitted.value;
       }
     }
-    const installation = await this.#ensureInstallation(
-      operation,
-      options.signal,
-    );
-    if (!installation.ok) return installation;
+    const installed = await this.#ensureInstallation(operation, options.signal);
+    if (!installed.ok) return installed;
+    const installation = installed.value;
     try {
       if (operation === "health")
         return ok(
-          this.#execution([], installation.value, {
+          this.#execution([], installation, {
             result: {
               ready: true,
               kuna: {
-                version: installation.value.version,
-                verified: installation.value.verified,
-                sha256: installation.value.sha256,
+                version: installation.version,
+                verified: installation.verified,
+                sha256: installation.sha256,
               },
             },
             source: null,
@@ -376,13 +379,13 @@ export class KunaSessionClient implements AnalysisClient {
         operation === "procedure_assembly" ||
         operation === "analyze_function"
       ) {
-        const project = await this.#startProject(installation.value);
+        const project = await this.#startProject(installation);
         if (!project.ok) return project;
       }
       const answer = await this.#answer(
         operation,
         parameters,
-        installation.value,
+        installation,
         options,
         search,
         regex,
@@ -399,7 +402,7 @@ export class KunaSessionClient implements AnalysisClient {
       return ok(
         this.#execution(
           kunaLimitations(operation, this.#deadline, this.#heapRequest),
-          installation.value,
+          installation,
           answer.value,
         ),
       );
@@ -1645,12 +1648,17 @@ export class KunaSessionClient implements AnalysisClient {
       void owned.promise.then((result) => {
         // A proven cancellation has no reusable installation result. Its
         // complete cleanup precedes replacement; physical failures stay cached.
+        if (this.#installation !== owned) return;
+        const cleanTimeout =
+          !result.ok &&
+          result.error instanceof AnalysisTimeoutError &&
+          !result.error.cleanupIncomplete;
         if (
-          this.#installation === owned &&
-          owned.signal.aborted &&
-          (result.ok ||
-            (result.error instanceof AnalysisCancelledError &&
-              !result.error.cleanupIncomplete))
+          cleanTimeout ||
+          (owned.signal.aborted &&
+            (result.ok ||
+              (result.error instanceof AnalysisCancelledError &&
+                !result.error.cleanupIncomplete)))
         )
           this.#installation = undefined;
       });
@@ -1681,10 +1689,12 @@ export class KunaSessionClient implements AnalysisClient {
       this.#resourceScope.forCloseOwners(),
     );
     try {
+      const committedSpecs = this.#profile?.parameters["external_specs"];
       const inspected = await inspectKunaInstallation(this.#environment, {
         platform: this.#platform,
         resourceScope: kunaResources.owner,
         signal,
+        ...(committedSpecs === undefined ? {} : { committedSpecs }),
         ...(this.#launcher === undefined
           ? {}
           : { processLauncher: this.#launcher }),
@@ -1736,6 +1746,27 @@ export class KunaSessionClient implements AnalysisClient {
             },
           }),
         );
+      if (
+        this.#profile !== undefined &&
+        !sameKunaExternalSpecs(
+          committedSpecs,
+          inspected.value.externalSpecIdentities,
+        )
+      ) {
+        const observedSpecs = kunaExternalSpecParameter(
+          inspected.value.externalSpecIdentities,
+        );
+        return err(
+          new ProviderAdapterError(KUNA_PROVIDER_ID, "health", {
+            userMessage:
+              "The Kuna specification tree changed after this target was opened; reopen the target to analyze it with the current specifications.",
+            diagnostics: {
+              committed_external_specs: committedSpecs ?? [],
+              observed_external_specs: observedSpecs ?? [],
+            },
+          }),
+        );
+      }
       return ok(inspected.value);
     } catch (cause: unknown) {
       return err(
@@ -1793,6 +1824,7 @@ export class KunaSessionClient implements AnalysisClient {
       kunaExecutable: installation.executable,
       kunaVersion: installation.version,
       jobs: installation.configuration.jobs,
+      externalSpecs: installation.externalSpecIdentities,
     });
     this.#key = key;
     const cached = await this.#cache.lookup(key, this.#session.signal);

@@ -73,8 +73,10 @@ the file. Other problems become limitations beside the facts that still hold:
   pack a segment type beside an offset whose bit order and base segment
   depend on the target CPU; entries are listed as stored and not
   range-checked;
-- inconsistent `data_start` and `data_end`, or a data segment past the
-  image, in which case text and data are not served;
+- inconsistent `data_start` and `data_end`, which leaves both segments
+  unavailable;
+- a data segment past the image, which leaves coverage unknown. A complete
+  code segment is still available as `text.bin`;
 - an entry point outside text, or `bss_end` before `data_end`;
 - a relocation table past the image, in which case relocations are not
   listed;

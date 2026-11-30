@@ -40,7 +40,9 @@ Before publishing, npm lookup failures and malformed metadata stop the job.
 An existing version must match the qualified tarball's SHA-512 and intended
 `latest`/`next` dist-tag before it can be reused. Publication never overwrites
 an existing version or silently changes a dist-tag. After publication, confirmed
-registry absence is polled every 30 seconds for a 75-minute retry window. Lookup errors and content or tag mismatches fail immediately. If
+registry absence is polled every 30 seconds. A single 75-minute deadline covers
+both requests and polling delays, and each request keeps its 30-second cap.
+Lookup errors and content or tag mismatches fail immediately. If
 visibility takes longer, rerun the failed jobs in the original workflow once the
 package appears. A separate post-publication job with read-only
 repository/actions permissions verifies registry bytes and tags, then installs
@@ -253,9 +255,12 @@ checks an inventory when present, requires its target to equal the reviewed
 merge's first parent, and compares the freshly fetched PR body to the changelog.
 It rejects changes outside the release metadata paths and stale credit records
 before any tag or publication. Review the diffs within allowed metadata paths
-as well, especially package dependencies and scripts. Existing candidates without inventories retain their current
-checks. Merging still starts publication; a notes edit does not authorize a
-merge or release by itself.
+as well, especially package dependencies and scripts. For the GitHub Actions
+example, the checker accepts the new package version in the npm install command
+and requires the rest of the file to match the reviewed base.
+Existing candidates without inventories retain their current checks. Merging
+still starts publication; a notes edit does not authorize a merge or release
+by itself.
 
 The checker supports inline Release Please PR bodies up to GitHub's 65,536
 character limit, including the surrounding header/footer. Overflow-link PR
@@ -443,8 +448,9 @@ The synchronization must include `.release-please-manifest.json`,
 server declaration (`.codex-plugin/mcp.json`), the Cursor Marketplace manifest
 (`.cursor-plugin/plugin.json`) and server pin (`mcp.json`), both
 marketplaces (`.claude-plugin/marketplace.json` and
-`.agents/plugins/marketplace.json`), and the versioned documentation examples. Run
-`npm run docs:generate`, `npm run docs:check`, and the release configuration
+`.agents/plugins/marketplace.json`), the GitHub Actions example
+(`examples/github-actions/rea-analysis.yml`), and the versioned documentation
+examples. Run `npm run docs:generate`, `npm run docs:check`, and the release configuration
 tests against the combined tree. After the merge, verify that the released
 tag is an ancestor of main:
 
