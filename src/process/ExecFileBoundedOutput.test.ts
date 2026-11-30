@@ -624,8 +624,11 @@ describe("bounded command descendant stop", () => {
         expect(output.stopped).toBe("timeout");
         expect(Number.isInteger(grandchild)).toBe(true);
         if (linuxChildListAvailable()) {
-          expect(output.signalDelivered).toBe(true);
           expect(await processHasStopped(grandchild as number)).toBe(true);
+          // An early leader exit can leave some lineage unknown even after
+          // the observed descendant has stopped.
+          if (!output.signalDelivered)
+            expect(output.censusIncomplete).toBe(true);
         } else expect(output.signalDelivered).toBe(false);
       } finally {
         if (grandchild !== undefined && Number.isInteger(grandchild))
