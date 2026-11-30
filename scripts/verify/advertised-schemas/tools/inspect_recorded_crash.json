@@ -1,9 +1,9 @@
 {
   "schemas": {
-    "input compact": "ed896c6083b81754",
+    "input compact": "63b7111ba77d26aa",
     "output compact": "fc6c5d5a78a47254"
   },
   "patterns": {
-    "input": ["^[^\\x00]*$"]
+    "input": ["^(?:[\\x2f\\\\]|[A-Za-z]:[\\x2f\\\\])[^\\x00]*$"]
   }
 }

@@ -14,9 +14,11 @@ import { rejectUnpairedSurrogates } from "./stringPatterns.js";
  * one advertised pattern cannot compile. See `offsetDateTimeSchema` for the
  * same hex-escape convention.
  */
+export const nulFreeStringPattern = /^[^\x00]*$/u;
+
 export const nulFreeStringSchema = z
   .string()
-  .regex(/^[^\x00]*$/u, "Local filesystem paths cannot contain NUL");
+  .regex(nulFreeStringPattern, "Local filesystem paths cannot contain NUL");
 
 /**
  * A selected local filesystem path: nonempty, NUL-free, and representable

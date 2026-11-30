@@ -1,5 +1,9 @@
 import { isDeepStrictEqual } from "node:util";
 
+import {
+  nulFreeStringPattern,
+  windowsAbsolutePathPattern,
+} from "../domain/localPath.js";
 import { isRecord } from "../kernel/isRecord.js";
 import { setOwnSchemaProperty } from "./jsonSchemaKeywords.js";
 import {
@@ -74,9 +78,33 @@ const truncatedDescription = (text: string): string => {
 };
 
 /**
+ * The NUL exclusion and the absolute-path prefix are one constraint. A
+ * lookahead conjunction is outside the portable grammar, so fold the prefix
+ * and the rest of a NUL-free string into one anchored pattern, and keep it
+ * only when that projection is exact.
+ */
+const absolutePathEnvelope = (
+  current: string,
+  incoming: string,
+): string | undefined => {
+  const pair = new Set([current, incoming]);
+  if (
+    pair.size !== 2 ||
+    !pair.has(nulFreeStringPattern.source) ||
+    !pair.has(windowsAbsolutePathPattern.source)
+  )
+    return undefined;
+  const envelope = `${windowsAbsolutePathPattern.source}[^\\x00]*$`;
+  return projectPortablePattern(envelope).kind === "exact"
+    ? envelope
+    : undefined;
+};
+
+/**
  * Hoist `allOf` members into their parent. A keyword the parent already sets
  * differently is dropped, which only widens the advertisement; required names
- * are a conjunction, so their union is exact.
+ * are a conjunction, so their union is exact. The absolute-path patterns are
+ * a conjunction too, and stay one portable pattern instead of the first rule.
  */
 const mergeAllOf = (schema: Schema): Schema => {
   if (!Array.isArray(schema.allOf)) return schema;
@@ -94,6 +122,13 @@ const mergeAllOf = (schema: Schema): Schema => {
       } else if (key === "required" && isStringList(merged.required)) {
         if (isStringList(value))
           merged.required = [...new Set([...merged.required, ...value])];
+      } else if (
+        key === "pattern" &&
+        typeof merged.pattern === "string" &&
+        typeof value === "string"
+      ) {
+        const envelope = absolutePathEnvelope(merged.pattern, value);
+        if (envelope !== undefined) merged.pattern = envelope;
       }
     }
   }

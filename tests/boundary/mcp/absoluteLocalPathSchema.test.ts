@@ -1,10 +1,10 @@
-import { canonicalInputSchema } from "../../fixtures/canonicalOutputSchema.js";
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { Ajv2020 } from "ajv/dist/2020.js";
 import { resolve } from "node:path";
 import { expect, it } from "vitest";
 
 import { createTestBinarySession } from "../../fixtures/binarySession.js";
+import { canonicalInputSchema } from "../../fixtures/canonicalOutputSchema.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { createServer } from "../../../src/server/createServer.js";
 import { silentLogger } from "../../../src/logger.js";
@@ -17,6 +17,35 @@ interface PathInputCase {
   readonly invalid: Readonly<Record<string, unknown>>;
   readonly issuePath: readonly string[];
 }
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+/** Patterns advertised on the property at `path`, including union branches. */
+const advertisedPatterns = (
+  schema: unknown,
+  path: readonly string[],
+): readonly string[] => {
+  if (!isRecord(schema)) return [];
+  const here =
+    path.length === 0 && typeof schema.pattern === "string"
+      ? [schema.pattern]
+      : [];
+  const properties = schema.properties;
+  const child =
+    path.length > 0 && isRecord(properties)
+      ? properties[path[0] ?? ""]
+      : undefined;
+  const nested =
+    path.length === 0 ? [] : advertisedPatterns(child, path.slice(1));
+  const branches = ["allOf", "anyOf", "oneOf"].flatMap((key) => {
+    const value = schema[key];
+    return Array.isArray(value)
+      ? value.flatMap((branch) => advertisedPatterns(branch, path))
+      : [];
+  });
+  return [...here, ...nested, ...branches];
+};
 
 const createMcp = async (firmwareCalls: string[], profile?: "compact") => {
   const session = createTestBinarySession(() => {
@@ -286,20 +315,45 @@ it("advertises portable absolute-path constraints after SDK schema conversion", 
       },
     ];
     const checked: string[] = [];
+    const advertisedChecked: string[] = [];
     for (const { name, field, valid, invalid } of schemaCases) {
-      if (!listed.tools.some((tool) => tool.name === name))
-        throw new Error(`Missing advertised tool ${name}`);
-      // The canonical projection keeps portable constraints; handlers enforce
-      // the executing host's stricter path rules.
-      const validate = ajv.compile(canonicalInputSchema(name));
-      expect(validate(invalid), `${name}.${field}`).toBe(false);
+      const tool = listed.tools.find((candidate) => candidate.name === name);
+      if (tool?.inputSchema === undefined)
+        throw new Error(`Missing advertised input schema for ${name}`);
+      // The canonical projection keeps both path patterns. Handlers still
+      // enforce the executing host's stricter path rules.
+      const validateCanonical = ajv.compile(canonicalInputSchema(name));
+      expect(validateCanonical(invalid), `${name}.${field} canonical`).toBe(
+        false,
+      );
       expect(
-        validate(valid),
-        `${name}.${field}: ${JSON.stringify(validate.errors)}`,
+        validateCanonical(valid),
+        `${name}.${field} canonical: ${JSON.stringify(validateCanonical.errors)}`,
       ).toBe(true);
+      // Clients validate the listed schema. A reduced advertisement omits
+      // patterns under the compact profile; a field that still carries one
+      // must reject the value the pattern is there to reject.
+      const propertyPath = field.split(" ")[0]?.split(".") ?? [];
+      if (advertisedPatterns(tool.inputSchema, propertyPath).length > 0) {
+        const validate = ajv.compile(tool.inputSchema);
+        expect(validate(invalid), `${name}.${field}`).toBe(false);
+        expect(
+          validate(valid),
+          `${name}.${field}: ${JSON.stringify(validate.errors)}`,
+        ).toBe(true);
+        advertisedChecked.push(`${name}.${field}`);
+      }
       checked.push(`${name}.${field}`);
     }
     expect(checked).toEqual(
+      expect.arrayContaining([
+        "open_binary.path",
+        "extract_firmware.output_directory",
+        "inspect_go_binary.path NUL",
+        "compare_bundles.left_bundle_path empty",
+      ]),
+    );
+    expect(advertisedChecked).toEqual(
       expect.arrayContaining([
         "open_binary.path",
         "extract_firmware.output_directory",
