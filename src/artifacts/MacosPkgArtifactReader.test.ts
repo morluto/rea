@@ -2042,3 +2042,79 @@ it("raises cpio member-count and decoded-archive-byte allowances when artifact_l
     await raisedLarge.reader.close();
   }
 });
+
+test("resolves unambiguous cpio odc hard-link aliases while preserving empty files, AppleDouble records, and reused inodes", async () => {
+  const retained = Buffer.from("retained");
+  const appleDouble = Buffer.from("appledouble");
+  const groupOne = Buffer.from("group-one");
+  const groupTwo = Buffer.from("group-two");
+
+  const archive = buildCpioOdc([
+    // Forward order: body on first link, empty alias second.
+    { name: "original.txt", mode: 0o100644, dev: 1, ino: 12, nlink: 2, data: retained },
+    { name: "alias.txt", mode: 0o100644, dev: 1, ino: 12, nlink: 2 },
+    // Reverse order: empty alias first, body on last link.
+    { name: "reverse-alias.txt", mode: 0o100644, dev: 1, ino: 13, nlink: 2 },
+    { name: "reverse-original.txt", mode: 0o100644, dev: 1, ino: 13, nlink: 2, data: retained },
+    // Genuinely empty hard-linked files stay empty.
+    { name: "empty-a.txt", mode: 0o100644, dev: 1, ino: 14, nlink: 2 },
+    { name: "empty-b.txt", mode: 0o100644, dev: 1, ino: 14, nlink: 2 },
+    // AppleDouble metadata sharing dev/ino retains its own bytes.
+    { name: "._shared.txt", mode: 0o100644, dev: 1, ino: 15, nlink: 1, data: appleDouble },
+    { name: "shared.txt", mode: 0o100644, dev: 1, ino: 15, nlink: 2, data: retained },
+    { name: "shared-alias.txt", mode: 0o100644, dev: 1, ino: 15, nlink: 2 },
+    // Two complete groups reusing the same dev/ino resolve independently.
+    { name: "g1-a.txt", mode: 0o100644, dev: 1, ino: 20, nlink: 2, data: groupOne },
+    { name: "g1-b.txt", mode: 0o100644, dev: 1, ino: 20, nlink: 2 },
+    { name: "g2-a.txt", mode: 0o100644, dev: 1, ino: 20, nlink: 2, data: groupTwo },
+    { name: "g2-b.txt", mode: 0o100644, dev: 1, ino: 20, nlink: 2 },
+  ]);
+
+  const parsed = parseCpioOdc(archive);
+  expect(parsed.ok).toBe(true);
+  if (!parsed.ok) return;
+  const byName = new Map(parsed.value.map((member) => [member.name, member]));
+  expect(byName.get("original.txt")?.contents).toEqual(retained);
+  expect(byName.get("alias.txt")?.size).toBe(retained.length);
+  expect(byName.get("alias.txt")?.contents).toEqual(retained);
+  expect(byName.get("reverse-alias.txt")?.size).toBe(retained.length);
+  expect(byName.get("reverse-alias.txt")?.contents).toEqual(retained);
+  expect(byName.get("empty-a.txt")?.size).toBe(0);
+  expect(byName.get("empty-b.txt")?.size).toBe(0);
+  expect(byName.get("._shared.txt")?.contents).toEqual(appleDouble);
+  expect(byName.get("shared-alias.txt")?.contents).toEqual(retained);
+  expect(byName.get("g1-b.txt")?.contents).toEqual(groupOne);
+  expect(byName.get("g2-b.txt")?.contents).toEqual(groupTwo);
+
+  const pkg = buildXar({
+    files: [
+      {
+        path: "PackageInfo",
+        bytes: Buffer.from(`<pkg-info identifier="com.rea.hardlinks"/>`),
+      },
+      {
+        path: "Payload",
+        bytes: gzipSync(
+          buildCpioOdc([
+            { name: ".", mode: 0o040755 },
+            { name: "original.txt", mode: 0o100644, dev: 1, ino: 12, nlink: 2, data: retained },
+            { name: "alias.txt", mode: 0o100644, dev: 1, ino: 12, nlink: 2 },
+          ]),
+        ),
+      },
+    ],
+  });
+  const result = await entriesOf(pkg, "hardlinks.pkg");
+  try {
+    const aliasEntry = result.entries.find(
+      (entry) => entry.path === "Payload/alias.txt",
+    );
+    expect(aliasEntry).toMatchObject({
+      path: "Payload/alias.txt",
+      declaredSize: retained.length,
+      origin: { kind: "memory", bytes: retained },
+    });
+  } finally {
+    await result.reader.close();
+  }
+});

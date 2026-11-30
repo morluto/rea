@@ -44,9 +44,12 @@ export interface CpioFixtureMember {
   readonly name: string;
   /** Raw non-NUL-terminated name bytes; overrides `name` when provided. */
   readonly nameBytes?: Buffer;
+  readonly dev?: number;
+  readonly ino?: number;
   readonly mode: number;
   readonly uid?: number;
   readonly gid?: number;
+  readonly nlink?: number;
   readonly data?: Buffer;
 }
 
@@ -65,12 +68,12 @@ export const buildCpioOdc = (members: readonly CpioFixtureMember[]): Buffer => {
         : Buffer.from(`${member.name}\0`, "utf8");
     const header = Buffer.from(
       CPIO_ODC_MAGIC +
-        octal(0, 6) +
-        octal(0, 6) +
+        octal(member.dev ?? 0, 6) +
+        octal(member.ino ?? 0, 6) +
         octal(member.mode, 6) +
         octal(member.uid ?? 0, 6) +
         octal(member.gid ?? 0, 6) +
-        octal(1, 6) +
+        octal(member.nlink ?? 1, 6) +
         octal(0, 6) +
         octal(0, 11) +
         octal(name.length, 6) +

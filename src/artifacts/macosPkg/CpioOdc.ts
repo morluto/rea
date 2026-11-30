@@ -57,7 +57,7 @@ export const detectPayloadCompression = (bytes: Buffer): PayloadCompression => {
   if (
     bytes.length >= CPIO_ODC_MAGIC.length &&
     bytes.subarray(0, CPIO_ODC_MAGIC.length).toString("ascii") ===
-      CPIO_ODC_MAGIC
+    CPIO_ODC_MAGIC
   )
     return "cpio-odc";
   return "unsupported";
@@ -106,6 +106,31 @@ export const isInstallScriptName = (name: string): boolean => {
   return base === "preinstall" || base === "postinstall";
 };
 
+interface HardLinkGroup {
+  readonly nlink: number;
+  memberCount: number;
+  readonly zeroByteMemberIndices: number[];
+  readonly nonEmptyBodies: Buffer[];
+}
+
+const resolveHardLinkGroup = (
+  members: CpioMember[],
+  group: HardLinkGroup,
+): void => {
+  if (group.nonEmptyBodies.length !== 1) return;
+  const body = group.nonEmptyBodies[0];
+  if (body === undefined) return;
+  for (const index of group.zeroByteMemberIndices) {
+    const member = members[index];
+    if (member === undefined) continue;
+    members[index] = {
+      ...member,
+      size: body.length,
+      contents: body,
+    };
+  }
+};
+
 const parseCpioOdcInto = (
   bytes: Buffer,
   members: CpioMember[],
@@ -120,162 +145,200 @@ const parseCpioOdcInto = (
     0,
     Math.min(Math.floor(remainingMembers), effectiveMax),
   );
-  let cursor = 0;
-  for (;;) {
-    if (cursor + CPIO_ODC_HEADER_BYTES > bytes.length)
-      return err(
-        truncatedInput(MACOS_PKG_FORMAT, "cpio odc header is truncated", {
-          field: "cpio",
-          offset: cursor,
-        }),
-      );
-    const header = bytes.subarray(cursor, cursor + CPIO_ODC_HEADER_BYTES);
-    const magic = header.subarray(0, 6).toString("ascii");
-    if (magic !== CPIO_ODC_MAGIC)
-      return err(
-        malformedInput(
-          MACOS_PKG_FORMAT,
-          `cpio odc magic mismatch at offset ${String(cursor)}`,
-          { field: "cpio", offset: cursor },
-        ),
-      );
-    const mode = octalField(header, 18, 6, "mode");
-    if (!mode.ok) return mode;
-    const uid = octalField(header, 24, 6, "uid");
-    if (!uid.ok) return uid;
-    const gid = octalField(header, 30, 6, "gid");
-    if (!gid.ok) return gid;
-    const namesize = octalField(header, 59, 6, "namesize");
-    if (!namesize.ok) return namesize;
-    const filesize = octalField(header, 65, 11, "filesize");
-    if (!filesize.ok) return filesize;
-    if (namesize.value < 1 || namesize.value > MACOS_PKG_MAX_CPIO_NAME_BYTES)
-      return err(
-        macosPkgLimitFailure(
-          `cpio odc namesize ${String(namesize.value)} is outside the ${String(MACOS_PKG_MAX_CPIO_NAME_BYTES)}-byte allowance`,
-          {
-            name: "macos_pkg_cpio_name_bytes",
-            maximum: MACOS_PKG_MAX_CPIO_NAME_BYTES,
-            required: namesize.value,
-          },
-          "namesize",
-        ),
-      );
-    cursor += CPIO_ODC_HEADER_BYTES;
-    const nameOffset = cursor;
-    if (cursor + namesize.value > bytes.length)
-      return err(
-        truncatedInput(MACOS_PKG_FORMAT, "cpio odc name is truncated", {
-          field: "name",
-          offset: cursor,
-        }),
-      );
-    const nameBytes = bytes.subarray(cursor, cursor + namesize.value);
-    cursor += namesize.value;
-    const nul = nameBytes.indexOf(0);
-    const rawNameBytes = nameBytes.subarray(
-      0,
-      nul === -1 ? nameBytes.length : nul,
-    );
-    let name: string;
-    try {
-      name = decodeStrictUtf8(rawNameBytes, "preserve");
-    } catch (cause: unknown) {
-      return err(
-        malformedInput(
-          MACOS_PKG_FORMAT,
-          `cpio odc member name at offset ${String(nameOffset)} is not valid UTF-8`,
-          { field: "name", offset: nameOffset, cause },
-        ),
-      );
-    }
-    if (name === TRAILER) {
-      if (nul !== nameBytes.length - 1)
+  const activeHardLinkGroups = new Map<string, HardLinkGroup>();
+  try {
+    let cursor = 0;
+    for (; ;) {
+      if (cursor + CPIO_ODC_HEADER_BYTES > bytes.length)
+        return err(
+          truncatedInput(MACOS_PKG_FORMAT, "cpio odc header is truncated", {
+            field: "cpio",
+            offset: cursor,
+          }),
+        );
+      const header = bytes.subarray(cursor, cursor + CPIO_ODC_HEADER_BYTES);
+      const magic = header.subarray(0, 6).toString("ascii");
+      if (magic !== CPIO_ODC_MAGIC)
         return err(
           malformedInput(
             MACOS_PKG_FORMAT,
-            "cpio odc trailer name is not exactly NUL-terminated",
-            { field: "name", offset: nameOffset },
+            `cpio odc magic mismatch at offset ${String(cursor)}`,
+            { field: "cpio", offset: cursor },
           ),
         );
-      if (filesize.value !== 0)
-        return err(
-          malformedInput(
-            MACOS_PKG_FORMAT,
-            "cpio odc trailer declares a non-zero size",
-            {
-              field: "cpio",
-              offset: cursor,
-            },
-          ),
-        );
-      // Writers may pad the last output block with zeros. Other bytes are
-      // outside the archive we inventoried, even if they form another cpio.
-      let offset = cursor;
-      while (offset < bytes.length && bytes[offset] === 0) offset++;
-      if (offset < bytes.length)
-        return err(
-          malformedInput(
-            MACOS_PKG_FORMAT,
-            `cpio odc has non-zero data at offset ${String(offset)} after its trailer; remaining bytes were not inventoried`,
-            { field: "cpio", offset },
-          ),
-        );
-      return ok(members);
-    }
-    if (cursor + filesize.value > bytes.length)
-      return err(
-        truncatedInput(
-          MACOS_PKG_FORMAT,
-          `cpio odc member ${name} is truncated`,
-          { field: "filesize", offset: cursor },
-        ),
-      );
-    if (members.length >= memberLimit)
-      return err(
-        macosPkgLimitFailure(
-          memberLimit < effectiveMax
-            ? `cpio odc archives exceed the ${String(effectiveMax)}-member package allowance; raise artifact_limits.expanded_bytes to admit more cpio members`
-            : `cpio odc archive declares more than ${String(effectiveMax)} members; raise artifact_limits.expanded_bytes to admit more cpio members`,
-          {
-            name: "macos_pkg_cpio_members",
-            maximum: effectiveMax,
-            required: effectiveMax - memberLimit + members.length + 1,
-          },
-          "cpio",
-        ),
-      );
-    const kind = memberKind(mode.value);
-    const body = bytes.subarray(cursor, cursor + filesize.value);
-    cursor += filesize.value;
-    let symlinkTarget: string | null = null;
-    let contents: Buffer | null = null;
-    if (kind === "symlink") {
-      if (body.length > MACOS_PKG_MAX_SYMLINK_TARGET_BYTES)
+      const dev = octalField(header, 6, 6, "dev");
+      if (!dev.ok) return dev;
+      const ino = octalField(header, 12, 6, "ino");
+      if (!ino.ok) return ino;
+      const mode = octalField(header, 18, 6, "mode");
+      if (!mode.ok) return mode;
+      const uid = octalField(header, 24, 6, "uid");
+      if (!uid.ok) return uid;
+      const gid = octalField(header, 30, 6, "gid");
+      if (!gid.ok) return gid;
+      const nlink = octalField(header, 36, 6, "nlink");
+      if (!nlink.ok) return nlink;
+      const namesize = octalField(header, 59, 6, "namesize");
+      if (!namesize.ok) return namesize;
+      const filesize = octalField(header, 65, 11, "filesize");
+      if (!filesize.ok) return filesize;
+      if (namesize.value < 1 || namesize.value > MACOS_PKG_MAX_CPIO_NAME_BYTES)
         return err(
           macosPkgLimitFailure(
-            `cpio odc symlink target for ${name} exceeds ${String(MACOS_PKG_MAX_SYMLINK_TARGET_BYTES)} bytes`,
+            `cpio odc namesize ${String(namesize.value)} is outside the ${String(MACOS_PKG_MAX_CPIO_NAME_BYTES)}-byte allowance`,
             {
-              name: "macos_pkg_symlink_target_bytes",
-              maximum: MACOS_PKG_MAX_SYMLINK_TARGET_BYTES,
-              required: body.length,
+              name: "macos_pkg_cpio_name_bytes",
+              maximum: MACOS_PKG_MAX_CPIO_NAME_BYTES,
+              required: namesize.value,
             },
-            "link",
+            "namesize",
           ),
         );
-      contents = Buffer.from(body);
-      symlinkTarget = observedSymlinkTarget(contents).text;
-    } else if (kind === "file") contents = Buffer.from(body);
-    members.push({
-      name,
-      kind,
-      mode: mode.value,
-      uid: uid.value,
-      gid: gid.value,
-      size: filesize.value,
-      symlinkTarget,
-      contents,
-    });
+      cursor += CPIO_ODC_HEADER_BYTES;
+      const nameOffset = cursor;
+      if (cursor + namesize.value > bytes.length)
+        return err(
+          truncatedInput(MACOS_PKG_FORMAT, "cpio odc name is truncated", {
+            field: "name",
+            offset: cursor,
+          }),
+        );
+      const nameBytes = bytes.subarray(cursor, cursor + namesize.value);
+      cursor += namesize.value;
+      const nul = nameBytes.indexOf(0);
+      const rawNameBytes = nameBytes.subarray(
+        0,
+        nul === -1 ? nameBytes.length : nul,
+      );
+      let name: string;
+      try {
+        name = decodeStrictUtf8(rawNameBytes, "preserve");
+      } catch (cause: unknown) {
+        return err(
+          malformedInput(
+            MACOS_PKG_FORMAT,
+            `cpio odc member name at offset ${String(nameOffset)} is not valid UTF-8`,
+            { field: "name", offset: nameOffset, cause },
+          ),
+        );
+      }
+      if (name === TRAILER) {
+        if (nul !== nameBytes.length - 1)
+          return err(
+            malformedInput(
+              MACOS_PKG_FORMAT,
+              "cpio odc trailer name is not exactly NUL-terminated",
+              { field: "name", offset: nameOffset },
+            ),
+          );
+        if (filesize.value !== 0)
+          return err(
+            malformedInput(
+              MACOS_PKG_FORMAT,
+              "cpio odc trailer declares a non-zero size",
+              {
+                field: "cpio",
+                offset: cursor,
+              },
+            ),
+          );
+        // Writers may pad the last output block with zeros. Other bytes are
+        // outside the archive we inventoried, even if they form another cpio.
+        let offset = cursor;
+        while (offset < bytes.length && bytes[offset] === 0) offset++;
+        if (offset < bytes.length)
+          return err(
+            malformedInput(
+              MACOS_PKG_FORMAT,
+              `cpio odc has non-zero data at offset ${String(offset)} after its trailer; remaining bytes were not inventoried`,
+              { field: "cpio", offset },
+            ),
+          );
+        return ok(members);
+      }
+      if (cursor + filesize.value > bytes.length)
+        return err(
+          truncatedInput(
+            MACOS_PKG_FORMAT,
+            `cpio odc member ${name} is truncated`,
+            { field: "filesize", offset: cursor },
+          ),
+        );
+      if (members.length >= memberLimit)
+        return err(
+          macosPkgLimitFailure(
+            memberLimit < effectiveMax
+              ? `cpio odc archives exceed the ${String(effectiveMax)}-member package allowance; raise artifact_limits.expanded_bytes to admit more cpio members`
+              : `cpio odc archive declares more than ${String(effectiveMax)} members; raise artifact_limits.expanded_bytes to admit more cpio members`,
+            {
+              name: "macos_pkg_cpio_members",
+              maximum: effectiveMax,
+              required: effectiveMax - memberLimit + members.length + 1,
+            },
+            "cpio",
+          ),
+        );
+      const kind = memberKind(mode.value);
+      const body = bytes.subarray(cursor, cursor + filesize.value);
+      cursor += filesize.value;
+      let symlinkTarget: string | null = null;
+      let contents: Buffer | null = null;
+      if (kind === "symlink") {
+        if (body.length > MACOS_PKG_MAX_SYMLINK_TARGET_BYTES)
+          return err(
+            macosPkgLimitFailure(
+              `cpio odc symlink target for ${name} exceeds ${String(MACOS_PKG_MAX_SYMLINK_TARGET_BYTES)} bytes`,
+              {
+                name: "macos_pkg_symlink_target_bytes",
+                maximum: MACOS_PKG_MAX_SYMLINK_TARGET_BYTES,
+                required: body.length,
+              },
+              "link",
+            ),
+          );
+        contents = Buffer.from(body);
+        symlinkTarget = observedSymlinkTarget(contents).text;
+      } else if (kind === "file") contents = Buffer.from(body);
+      const memberIndex = members.length;
+      members.push({
+        name,
+        kind,
+        mode: mode.value,
+        uid: uid.value,
+        gid: gid.value,
+        size: filesize.value,
+        symlinkTarget,
+        contents,
+      });
+      if (kind === "file" && nlink.value >= 2 && contents !== null) {
+        const key = `${String(dev.value)}:${String(ino.value)}`;
+        let group = activeHardLinkGroups.get(key);
+        if (group !== undefined && group.nlink !== nlink.value) {
+          resolveHardLinkGroup(members, group);
+          activeHardLinkGroups.delete(key);
+          group = undefined;
+        }
+        if (group === undefined) {
+          group = {
+            nlink: nlink.value,
+            memberCount: 0,
+            zeroByteMemberIndices: [],
+            nonEmptyBodies: [],
+          };
+          activeHardLinkGroups.set(key, group);
+        }
+        group.memberCount += 1;
+        if (filesize.value === 0) group.zeroByteMemberIndices.push(memberIndex);
+        else group.nonEmptyBodies.push(contents);
+        if (group.memberCount >= group.nlink) {
+          resolveHardLinkGroup(members, group);
+          activeHardLinkGroups.delete(key);
+        }
+      }
+    }
+  } finally {
+    for (const group of activeHardLinkGroups.values())
+      resolveHardLinkGroup(members, group);
   }
 };
 
