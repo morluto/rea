@@ -4,6 +4,7 @@ import { expect, onTestFinished } from "vitest";
 import { cliTest } from "../../support/cli/cliFixture.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { analysisErrorProjectionSchema } from "../../../src/domain/analysisErrorProjectionSchema.js";
+import { analysisCliErrorEnvelopeSchema } from "../../../src/contracts/errorSchemas.js";
 import { parseEvidence } from "../../../src/domain/evidence.js";
 import { cleanupOwnedProcessGroup } from "../../../src/process/ProcessOwnership.js";
 import { z } from "zod";
@@ -69,9 +70,10 @@ cliTest.skipIf(process.platform === "win32").for([
       return;
     }
     expect(result.exitCode, result.stderr).toBe(mode === "deny" ? 1 : 130);
-    const failure = analysisErrorProjectionSchema.parse(
-      JSON.parse(result.stdout),
-    );
+    const { error: label, ...projection } =
+      analysisCliErrorEnvelopeSchema.parse(JSON.parse(result.stdout));
+    expect(label).toBe("JavaScript application analysis failed");
+    const failure = analysisErrorProjectionSchema.parse(projection);
     expect(failure.code).toBe(
       mode === "deny" ? "cleanup_incomplete" : "cancelled",
     );
