@@ -16,6 +16,7 @@ import { canonicalJson } from "./comparisonSemantics.js";
 import { digestCanonicalValue } from "./canonicalDigest.js";
 import { compareUnicodeCodePoints } from "./unicodeCodePointOrder.js";
 import { jsonValueSchema } from "./jsonValue.js";
+import { functionCfgDossier } from "../../tests/fixtures/functionCfgDossier.js";
 
 import { compareFunctions } from "./functionComparison.js";
 import type { RelationshipCoverage } from "./relationshipCoverage.js";
@@ -484,6 +485,7 @@ describe("function call relationship coverage", () => {
       coverage: {
         status: "partial",
         limitations: ["Call graph stopped at the read limit."],
+        limited_directions: ["callers", "callees"],
       },
       limitation: "Call graph stopped at the read limit.",
     },
@@ -737,6 +739,61 @@ describe("function comparison ordering controls", () => {
   });
 });
 
+it.each([
+  { entryOffset: 0n, status: "unchanged" },
+  { entryOffset: 0x10n, status: "changed" },
+])(
+  "retains the CFG entry after relocation: $status",
+  ({ entryOffset, status }) => {
+    const left = observe("a", functionCfgDossier());
+    const rightValue = functionCfgDossier(0x2000n, entryOffset);
+    rightValue.procedure.address = rightValue.procedure.address.replace(
+      "0x",
+      "0X00",
+    );
+    rightValue.basic_blocks.reverse();
+    const right = observe("b", rightValue);
+    const result = compareFunctions(
+      functionSnapshotFixture(left),
+      functionSnapshotFixture(right),
+    );
+    expect(result.status).toBe(status);
+    expect(
+      result.dimensions.find(({ dimension }) => dimension === "cfg"),
+    ).toMatchObject({ status, left_count: 3, right_count: 3 });
+    expect(
+      result.dimensions
+        .filter(({ dimension }) => dimension !== "cfg")
+        .every(({ status: value }) => value === "unchanged"),
+    ).toBe(true);
+  },
+);
+
+it.each(["0x1001", "0x1030", "ram:0x1000", "not-an-address"])(
+  "keeps CFG entry coordinates outside known block starts unknown: %s",
+  (entry) => {
+    const value = functionCfgDossier();
+    value.procedure.address = entry;
+    const source = functionSnapshotFixture(observe("a", value));
+    expect(
+      compareFunctions(source, source).dimensions.find(
+        ({ dimension }) => dimension === "cfg",
+      ),
+    ).toMatchObject({ status: "unknown", left_count: 3, right_count: 3 });
+  },
+);
+
+it("keeps a declared but empty CFG without an observed entry block unknown", () => {
+  const value = functionCfgDossier();
+  value.basic_blocks = [];
+  const source = functionSnapshotFixture(observe("a", value));
+  expect(
+    compareFunctions(source, source).dimensions.find(
+      ({ dimension }) => dimension === "cfg",
+    ),
+  ).toMatchObject({ status: "unknown", left_count: 0, right_count: 0 });
+});
+
 describe("function comparison CFG address normalization", () => {
   it.each([
     { start: "ram:0x1000", end: "rom:0x1004", successors: [] },
@@ -971,11 +1028,13 @@ describe("function comparison", () => {
     const left = observe("c", dossier("return 0;", "0x1000"), "rea-workflow", {
       status: "partial",
       limitations: ["Provider read limit reached."],
+      limited_directions: ["callers", "callees"],
       diagnostics: [diagnostic],
     });
     const right = observe("d", dossier("return 0;", "0x2000"), "rea-workflow", {
       status: "partial",
       limitations: ["Provider read limit reached."],
+      limited_directions: ["callers", "callees"],
       diagnostics: [diagnostic],
     });
     expect(
@@ -1128,6 +1187,81 @@ describe("function comparison normalization and provenance", () => {
       status: "unknown",
       limitations: [expect.stringContaining("did not expose reference kinds")],
     });
+  });
+});
+
+describe("function comparison raw-load coordinates", () => {
+  it("matches M-profile loads by base, however each chose its entry", () => {
+    const load = (
+      base: string,
+      entry: {
+        address: string;
+        role: "entry" | "reset";
+        basis: "caller" | "vector-table";
+      },
+    ): EvidenceSubjectTarget => ({
+      path: "/tmp/firmware.bin",
+      sha256: "9".repeat(64),
+      format: "raw-binary",
+      architecture: "arm",
+      selection: {
+        kind: "entry-point",
+        entry_point: entry.address,
+        raw_load: {
+          version: 1,
+          base_address: base,
+          architecture_variant: "armv7-m",
+          ...(entry.basis === "vector-table"
+            ? { vector_table_address: base }
+            : {}),
+          entries: [{ ...entry, isa_mode: "thumb" }],
+        },
+      },
+    });
+    const at = (target: EvidenceSubjectTarget, body: string) =>
+      functionSnapshotFixture(
+        observe(
+          "9",
+          dossier(body, "0x1000"),
+          "rea-workflow",
+          undefined,
+          target,
+        ),
+      );
+    const reset = load("0x8000000", {
+      address: "0x80001c4",
+      role: "reset",
+      basis: "vector-table",
+    });
+    const left = at(reset, "return 0;\n");
+    // Reset read from the vector table and an entry the caller named load the
+    // same bytes at the same base, so their addresses agree.
+    expect(
+      compareFunctions(
+        left,
+        at(
+          load("0x8000000", {
+            address: "0x8000200",
+            role: "entry",
+            basis: "caller",
+          }),
+          "return 1;\n",
+        ),
+      ).function_match,
+    ).toMatchObject({ status: "matched", method: "same-entry" });
+    expect(
+      compareFunctions(
+        left,
+        at(
+          load("0x8100000", {
+            address: "0x81001c4",
+            role: "reset",
+            basis: "vector-table",
+          }),
+          "return 1;\n",
+        ),
+      ).function_match.method,
+    ).not.toBe("same-entry");
   });
 });
 

@@ -61,7 +61,7 @@ export const registerUefiCommands = (
     contractNamed(UEFI_TOOL_CONTRACTS, "inspect_uefi_nvram"),
     {
       description:
-        "Map AMI NVRAM variable stores (for example StdDefaults) of a flash image",
+        "Map AMI NVAR and EDK2 / OVMF variable stores of a flash image",
       positionals: ["path"],
       callerPaths: ["path"],
       fields: { path: FLASH_PATH },
@@ -83,6 +83,11 @@ export const registerUefiCommands = (
         "Extract selected UEFI firmware bytes with provenance and decode gaps",
       positionals: ["path", "output_directory"],
       callerPaths: ["path", "output_directory"],
+      omit: {
+        detail:
+          "The one-shot command returns complete Evidence; summaries are retained by MCP sessions.",
+        view: "Views page Evidence retained by MCP sessions.",
+      },
       fields: {
         path: FLASH_PATH,
         output_directory: {

@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
   AnalysisCapabilityUnavailableError,
-  AnalysisUnsupportedTargetError,
   AnalysisInputError,
   AnalysisOutputError,
   AnalysisCancelledError,
@@ -9,6 +8,8 @@ import {
   AnalysisResourceConstraintError,
   AnalysisArtifactChangedError,
   type AnalysisInputIssue,
+  unsupportedTarget,
+  parameterFileSizeConstraint,
 } from "./analysisErrorCore.js";
 import { ArtifactOperationError } from "./artifactOperationError.js";
 import {
@@ -365,9 +366,10 @@ const retainedOutput = {
 
 it("distinguishes unsupported target formats from unavailable provider capabilities", () => {
   const projected = projectAnalysisError(
-    new AnalysisUnsupportedTargetError(
+    unsupportedTarget(
       "inspect_evm_interface",
       "/selected/runtime.hex",
+      "evm-bytecode",
       "EOF-style EF00 container is unsupported.",
       { capturedOutput: retainedOutput },
     ),
@@ -384,7 +386,7 @@ it("distinguishes unsupported target formats from unavailable provider capabilit
     },
   });
   expect(projected.message).toContain("EF00");
-  expect(projected.remediation.action).toContain("target format");
+  expect(projected.remediation.action).toContain("Choose another operation");
   expect(projected.remediation.action).not.toContain("doctor");
   expect(analysisErrorProjectionSchema.safeParse(projected).success).toBe(true);
 });
@@ -1437,4 +1439,40 @@ describe("analysis error projection: composite argument observations", () => {
       projectAnalysisError(composed).details?.argument_observations,
     ).toEqual(expected);
   });
+});
+
+it("distinguishes file budgets from a size beyond the parameter maximum", () => {
+  const limit = {
+    control_kind: "parameter",
+    parameter: "max_file_bytes",
+    effective_value: 4,
+    minimum: 1,
+    maximum: 8,
+    default_value: 8,
+    unit: "bytes",
+    applies_at: "next_call",
+  } as const;
+  const bounded = parameterFileSizeConstraint(
+    "inspect_evtx_archive",
+    "File is too large",
+    limit,
+    8n,
+  );
+  expect(bounded.limit).toMatchObject({ required_value: 8 });
+  expect(bounded.fixedAllowance).toBeUndefined();
+  const tooLarge = parameterFileSizeConstraint(
+    "inspect_evtx_archive",
+    "File is too large",
+    limit,
+    9n,
+  );
+  expect(tooLarge.limit).toBeUndefined();
+  expect(tooLarge.fixedAllowance).toMatchObject({
+    kind: "input",
+    limit: 8,
+    unit: "bytes",
+  });
+  expect(projectAnalysisError(tooLarge).remediation.action).toContain(
+    "complete artifact",
+  );
 });
