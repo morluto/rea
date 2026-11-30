@@ -1,3 +1,11 @@
+import {
+  fitRegions,
+  malformed,
+  type AssetExtent,
+  type AssetLayout,
+  type AssetRead,
+  type AssetRegion,
+} from "../AssetLayout.js";
 import type {
   Bink2Metadata,
   MediaAssetRegionMetadata,
@@ -10,11 +18,7 @@ import { decodeStrictUtf8 } from "../../domain/strictUtf8.js";
 import type { MediaAssetReaderLimits } from "../../domain/artifactReaderLimits.js";
 import { artifactReaderLimitFailure } from "../../resources/index.js";
 import { byteToHex } from "../../kernel/byteToHex.js";
-import {
-  malformedInput,
-  truncatedInput,
-  type ParseFailureError,
-} from "../../domain/parseFailure.js";
+import { truncatedInput } from "../../domain/parseFailure.js";
 import {
   OPUS_HEAD,
   VK_PIPELINE_CACHE_HEADER_SIZE,
@@ -22,29 +26,11 @@ import {
   WAVE_FORMAT_XMA2,
 } from "../../domain/mediaAssetFormats.js";
 
-/** One declared byte region a media asset header names. */
-export interface MediaAssetRegion {
-  readonly path: string;
-  readonly role: MediaAssetRegionMetadata["role"];
-  readonly index: number;
-  readonly offset: number;
-  readonly length: number;
-}
-
-export interface MediaAssetLayout<Metadata> {
-  readonly metadata: Metadata;
-  readonly regions: readonly MediaAssetRegion[];
-  readonly limitations: readonly string[];
-  readonly regionsExamined: "complete" | "unknown";
-}
-
-/** Bounded positional reads of the carrier. Short reads return fewer bytes. */
-export type MediaAssetRead = (
-  offset: number,
-  length: number,
-) => Promise<Buffer>;
-
-type Extent = "consistent" | "truncated" | "trailing-bytes";
+export type MediaAssetRegion = AssetRegion<MediaAssetRegionMetadata["role"]>;
+export type MediaAssetLayout<Metadata> = AssetLayout<
+  Metadata,
+  MediaAssetRegion
+>;
 
 /**
  * Admit one more listed region against `artifact_limits.media_asset.
@@ -79,52 +65,6 @@ const XMA2_FMT_READ_BYTES = 52;
 const XMA2WAVEFORMATEX_EXTRA_BYTES = 34;
 /** WAVEFORMATEX through cbSize. */
 const WAVEFORMATEX_BYTES = 18;
-
-/**
- * Keep regions that fit the file and name each one that does not. A region
- * past the end is dropped, never clipped, so a listed region always holds
- * exactly its declared bytes.
- */
-const fitRegions = (
-  format: string,
-  regions: readonly MediaAssetRegion[],
-  fileSize: number,
-  declaredEnd: number,
-): {
-  readonly regions: MediaAssetRegion[];
-  readonly limitations: string[];
-  readonly extent: Extent;
-} => {
-  const kept: MediaAssetRegion[] = [];
-  const limitations: string[] = [];
-  for (const region of regions)
-    if (region.offset + region.length <= fileSize) kept.push(region);
-    else
-      limitations.push(
-        `${format} ${region.role} ${String(region.index)} declares bytes ${String(region.offset)}..${String(region.offset + region.length)} but the file ends at ${String(fileSize)}; the file is truncated and the region was not listed.`,
-      );
-  if (limitations.length === 0 && declaredEnd > fileSize)
-    limitations.push(
-      `${format} declares ${String(declaredEnd)} bytes but the file holds ${String(fileSize)}; the file is truncated.`,
-    );
-  const extent: Extent =
-    limitations.length > 0
-      ? "truncated"
-      : declaredEnd < fileSize
-        ? "trailing-bytes"
-        : "consistent";
-  if (extent === "trailing-bytes")
-    limitations.push(
-      `${String(fileSize - declaredEnd)} byte(s) follow the last declared ${format} region at offset ${String(declaredEnd)}; they were not interpreted.`,
-    );
-  return { regions: kept, limitations, extent };
-};
-
-const malformed = (
-  format: string,
-  detail: string,
-  offset: number,
-): ParseFailureError<"malformed"> => malformedInput(format, detail, { offset });
 
 const OPUS_TAGS = Buffer.from("OpusTags", "latin1");
 const OPUS_HEAD_BYTES = 19;
@@ -247,7 +187,7 @@ const opusIndexedRouting = (
 export const oggOpusLayout = async (
   header: Buffer,
   fileSize: number,
-  read: MediaAssetRead,
+  read: AssetRead,
   limits: MediaAssetReaderLimits,
 ): Promise<MediaAssetLayout<OggOpusMetadata>> => {
   /** Read a bounded range by position without growing a prefix buffer across pages. */
@@ -566,7 +506,7 @@ const chunkLabel = (id: string): string =>
 export const riffXma2Layout = async (
   header: Buffer,
   fileSize: number,
-  read: MediaAssetRead,
+  read: AssetRead,
   limits: MediaAssetReaderLimits,
 ): Promise<MediaAssetLayout<RiffXma2Metadata>> => {
   let buffer = header;
@@ -754,7 +694,7 @@ export const riffXma2Layout = async (
   }));
   const fitted = fitRegions("riff-xma2", regions, fileSize, declaredEnd);
   const allLimitations = [...limitations, ...fitted.limitations];
-  const extent: Extent = incompleteFraming ? "truncated" : fitted.extent;
+  const extent: AssetExtent = incompleteFraming ? "truncated" : fitted.extent;
   let regionsExamined: "complete" | "unknown" = "complete";
   if (stopped || incompleteFraming) regionsExamined = "unknown";
 
