@@ -126,10 +126,11 @@ const uncheckedRefusal = (
     readonly unchecked: UncheckedSeed;
   }[],
   directory: string,
+  secrets: readonly KnownSecret[],
 ) =>
   refused(
     EXPORT,
-    uncheckedSeedText(holding, directory),
+    uncheckedSeedText(holding, directory, secrets),
     "Keep each such file out of the seed: delete it in the app before marking seed, or capture again on a new build computer without it, then export again.",
   );
 
@@ -210,7 +211,8 @@ const writeBundle = async (
           ? []
           : [{ path: held.path, unchecked: held.unchecked }],
       );
-      if (unchecked.length > 0) throw uncheckedRefusal(unchecked, directory);
+      if (unchecked.length > 0)
+        throw uncheckedRefusal(unchecked, directory, guard.secrets);
     },
     { operation: EXPORT, field: "directory" },
     signal,

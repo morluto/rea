@@ -244,6 +244,7 @@ it("keeps the oversized-gzip sentence and names a closed container beside it", (
     uncheckedSeedText(
       [{ path: "large.txt.gz", unchecked: { kind: "gzip-too-large" } }],
       directory,
+      [],
     ),
   ).toBe(
     "REA could not check inside large.txt.gz: each is a gzip file that expands past 64 MiB, the most REA decompresses to look for known secrets, so REA wrote none of the bundle to /tmp/bundle.",
@@ -261,8 +262,27 @@ it("keeps the oversized-gzip sentence and names a closed container beside it", (
         },
       ],
       directory,
+      [],
     ),
   ).toBe(
     "REA could not check inside profile.xz (the file is an xz file, which the secret scan does not open). REA wrote none of the bundle to /tmp/bundle.",
   );
+});
+
+it("redacts a declared secret quoted by an unchecked refusal", () => {
+  const text = uncheckedSeedText(
+    [
+      {
+        path: "profile.zip",
+        unchecked: {
+          kind: "closed",
+          reason: `the member name is ${VALUE}`,
+        },
+      },
+    ],
+    "/tmp/bundle",
+    [...SECRETS],
+  );
+  expect(text).not.toContain(VALUE);
+  expect(text).toContain("<secret:master>");
 });

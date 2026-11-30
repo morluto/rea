@@ -2,6 +2,7 @@ import { counted } from "../../domain/desktop/appExportUnowned.js";
 import {
   gzipInside,
   MAX_GUNZIPPED_BYTES,
+  redactSecrets,
   secretsIn,
   type KnownSecret,
 } from "../../domain/desktop/buildSecrets.js";
@@ -209,6 +210,7 @@ export const uncheckedSeedText = (
     readonly unchecked: UncheckedSeed;
   }[],
   directory: string,
+  secrets: readonly KnownSecret[],
 ): string => {
   const gzipPaths = holding.flatMap((held) =>
     held.unchecked.kind === "gzip-too-large" ? [held.path] : [],
@@ -226,5 +228,5 @@ export const uncheckedSeedText = (
       ? undefined
       : `REA could not check inside ${counted(closed)}. REA wrote none of the bundle to ${directory}.`,
   ].filter((sentence): sentence is string => sentence !== undefined);
-  return sentences.join(" ");
+  return redactSecrets(sentences.join(" "), secrets);
 };
