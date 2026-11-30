@@ -355,7 +355,11 @@ it("delivers partial UUID-less inspection Evidence through production MCP", asyn
   });
 });
 
-it.each(["unknown platform", "old arm64e bind opcodes not supported"])(
+it.each([
+  "unknown platform",
+  "old arm64e bind opcodes not supported",
+  "chained fixups, seg_count does not match number of segments",
+])(
   "keeps nm exports and the load table when dyld_info refuses the slice with %s",
   async (diagnostic) => {
     const target = await makeTarget("refused-slice", 2, true);
