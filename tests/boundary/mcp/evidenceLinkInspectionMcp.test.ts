@@ -229,6 +229,77 @@ it("follows retained links only when asked and leaves the rest unknown", async (
   });
 });
 
+it("pages reconvergent closures from overlapping roots without hiding a missing leaf", async () => {
+  const missing = record("find_strings");
+  const shared = record("get_project_health", [missing.evidence_id]);
+  const left = record("trace_feature", [shared.evidence_id]);
+  const right = record("procedure_address", [shared.evidence_id]);
+  const first = record("analyze_function_summary", [
+    left.evidence_id,
+    right.evidence_id,
+    shared.evidence_id,
+  ]);
+  const second = record("analyze_function_summary", [
+    first.evidence_id,
+    right.evidence_id,
+    shared.evidence_id,
+  ]);
+  const { links } = await connect({
+    records: [second, shared, unrelated, left, first, right],
+  });
+  const expected = [
+    [first, left],
+    [first, right],
+    [first, shared],
+    [second, first],
+    [second, right],
+    [second, shared],
+    [left, shared],
+    [right, shared],
+    [shared, missing],
+  ] as const;
+  const rows = expected
+    .map(([from, to]) => ({
+      evidence_id: from.evidence_id,
+      linked_evidence_id: to.evidence_id,
+      status: to === missing ? ("missing" as const) : ("retained" as const),
+    }))
+    .sort((a, b) => {
+      const leftKey = `${a.evidence_id}>${a.linked_evidence_id}`;
+      const rightKey = `${b.evidence_id}>${b.linked_evidence_id}`;
+      return leftKey < rightKey ? -1 : leftKey > rightKey ? 1 : 0;
+    });
+  const selection = {
+    filters: { operation: "analyze_function_summary" },
+    traversal: "retained-closure",
+    link_status: "all",
+  } as const;
+  for (const offset of [0, 2, 4, 6, 8]) {
+    expect(await links({ ...selection, offset, limit: 2 })).toMatchObject({
+      total_retained_records: 6,
+      matching_records: 2,
+      examined_records: 5,
+      links: { total: 9, retained: 8, missing: 1 },
+      retained_closure: "incomplete",
+      matching_links: 9,
+      next_offset: offset < 8 ? offset + 2 : null,
+      rows: rows.slice(offset, offset + 2),
+    });
+  }
+  expect(
+    await links({
+      ...selection,
+      linked_evidence_id: shared.evidence_id,
+      link_status: "retained",
+    }),
+  ).toMatchObject({
+    links: { total: 4, retained: 4, missing: 0 },
+    retained_closure: "incomplete",
+    matching_links: 4,
+    rows: rows.filter((row) => row.linked_evidence_id === shared.evidence_id),
+  });
+});
+
 it("counts a repeated link once in every delivery", async () => {
   const repeated = record("trace_feature", [
     source.evidence_id,

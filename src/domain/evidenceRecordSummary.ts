@@ -406,17 +406,20 @@ export const inspectEvidenceLinks = (
   );
   const examined = new Set<string>();
   const pending: Evidence[] = [];
-  for (const { evidence } of matchingEvidenceRecords(bundle, filters))
-    pending.push(evidence);
-  const matching = pending.length;
+  for (const { evidence } of matchingEvidenceRecords(bundle, filters)) {
+    examined.add(evidence.evidence_id);
+    if (traversal === "retained-closure") pending.push(evidence);
+  }
+  const matching = examined.size;
   while (pending.length > 0) {
     const record = pending.pop();
-    if (record === undefined || examined.has(record.evidence_id)) continue;
-    examined.add(record.evidence_id);
-    if (traversal === "direct") continue;
+    if (record === undefined) break;
     for (const link of record.evidence_links) {
+      if (examined.has(link)) continue;
       const linked = retained.get(link);
-      if (linked !== undefined && !examined.has(link)) pending.push(linked);
+      if (linked === undefined) continue;
+      examined.add(link);
+      pending.push(linked);
     }
   }
   const rows: EvidenceLinkInspection["rows"] = [];
