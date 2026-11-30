@@ -8,7 +8,6 @@ import { advertisedInputExamples } from "../../../src/contracts/advertisedInputE
 import { TOOL_CONTRACTS } from "../../../src/contracts/toolContracts.js";
 import { advertiseTool } from "../../../src/contracts/advertisedTool.js";
 import { emptyArraySchema } from "../../../src/domain/emptyArraySchema.js";
-import { processScenarioSchema } from "../../../src/domain/process/processScenario.js";
 import {
   arrayItemSchemaError,
   unsupportedInputLiteralSchemaError,
@@ -33,6 +32,7 @@ import {
 } from "../../fixtures/environmentStateWrites.js";
 import { advertisedToolPresentation } from "../../../src/contracts/mcpSchemaPresentation.js";
 import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
+import { servedToolCatalog } from "../../fixtures/servedToolCatalog.js";
 
 interface ToolSchemas {
   readonly name: string;
@@ -79,6 +79,29 @@ function expectStrictInputSchemaParity(
   }
 }
 
+let cachedContractSchemas:
+  | Promise<Awaited<ReturnType<Client["listTools"]>>["tools"]>
+  | undefined;
+
+/**
+ * Canonical contract schemas after SDK conversion, registered on a bare SDK
+ * server. This is not what `tools/list` serves: schema parity checks read
+ * `servedToolCatalog`, which includes the compact presentation.
+ */
+function listCanonicalContractSchemas() {
+  cachedContractSchemas ??= (async () => {
+    const server = new McpServer({ name: "schema-validation", version: "0" });
+    for (const contract of TOOL_CONTRACTS)
+      server.registerTool(
+        contract.name,
+        toolRegistrationOptions(contract),
+        async () => ({ content: [] }),
+      );
+    return listAdvertisedTools(server);
+  })();
+  return cachedContractSchemas;
+}
+
 async function listAdvertisedTools(server: McpServer) {
   const client = new Client(
     { name: "schema-validation", version: "0" },
@@ -93,24 +116,6 @@ async function listAdvertisedTools(server: McpServer) {
   } finally {
     await Promise.allSettled([client.close(), server.close()]);
   }
-}
-
-let cachedCanonicalTools:
-  | Promise<Awaited<ReturnType<Client["listTools"]>>["tools"]>
-  | undefined;
-
-function listCanonicalAdvertisedTools() {
-  cachedCanonicalTools ??= (async () => {
-    const server = new McpServer({ name: "schema-validation", version: "0" });
-    for (const contract of TOOL_CONTRACTS)
-      server.registerTool(
-        contract.name,
-        toolRegistrationOptions(contract),
-        async () => ({ content: [] }),
-      );
-    return listAdvertisedTools(server);
-  })();
-  return cachedCanonicalTools;
 }
 
 function expectKnownAuthorityHints(tools: readonly ToolSchemas[]): void {
@@ -367,72 +372,36 @@ const advertiseAndEnforceProcessEnvironmentKeyConstraint =
     const contract = TOOL_CONTRACTS.find(
       ({ name }) => name === "capture_process_scenario",
     );
-    if (contract === undefined)
-      throw new Error("Process capture contract was not registered");
-
-    let handlerCalled = false;
-    const server = new McpServer({ name: "process-schema", version: "0" });
-    server.registerTool(
-      contract.name,
-      {
-        title: contract.title,
-        description: contract.description,
-        inputSchema: processScenarioSchema.shape,
-      },
-      async () => {
-        handlerCalled = true;
-        return {
-          content: [{ type: "text" as const, text: "handler ran" }],
-          isError: true,
-        };
-      },
+    const advertised = (await servedToolCatalog()).find(
+      ({ name }) => name === "capture_process_scenario",
     );
-    const client = new Client(
-      { name: "process-schema", version: "0" },
-      { jsonSchemaValidator: createMcpSchemaValidation() },
-    );
-    const [clientTransport, serverTransport] =
-      InMemoryTransport.createLinkedPair();
-    try {
-      await server.connect(serverTransport);
-      await client.connect(clientTransport);
-      const advertised = (await client.listTools()).tools.find(
-        ({ name }) => name === contract.name,
-      );
-      if (advertised === undefined)
-        throw new Error("Process capture tool was not advertised");
+    if (contract === undefined || advertised === undefined)
+      throw new Error("Process capture tool was not advertised");
 
-      const validate = new Ajv2020({
-        strict: false,
-        validateFormats: false,
-      }).compile(advertised.inputSchema);
-      const valid = { executable: "node", environment: { APP_MODE: "test" } };
-      const reserved = {
-        executable: "node",
-        environment: { REA_PROCESS_RUN_ID: "caller-value" },
-      };
-      const reservedWithTrailingNewline = {
-        executable: "node",
-        environment: { "REA_PROCESS_RUN_ID\n": "caller-value" },
-      };
-      expect(validate(valid)).toBe(true);
-      expect(contract.inputSchema.safeParse(valid).success).toBe(true);
-      expect(validate(reserved)).toBe(false);
-      expect(contract.inputSchema.safeParse(reserved).success).toBe(false);
-      expect(validate(reservedWithTrailingNewline)).toBe(true);
-      expect(
-        contract.inputSchema.safeParse(reservedWithTrailingNewline).success,
-      ).toBe(true);
-
-      const result = await client.callTool({
-        name: contract.name,
-        arguments: reserved,
-      });
-      expect(result.isError).toBe(true);
-      expect(handlerCalled).toBe(false);
-    } finally {
-      await Promise.allSettled([client.close(), server.close()]);
-    }
+    const validate = new Ajv2020({
+      strict: false,
+      validateFormats: false,
+    }).compile(advertised.inputSchema);
+    const valid = { executable: "node", environment: { APP_MODE: "test" } };
+    const reserved = {
+      executable: "node",
+      environment: { REA_PROCESS_RUN_ID: "caller-value" },
+    };
+    const reservedWithTrailingNewline = {
+      executable: "node",
+      environment: { "REA_PROCESS_RUN_ID\n": "caller-value" },
+    };
+    expect(validate(valid)).toBe(true);
+    expect(contract.inputSchema.safeParse(valid).success).toBe(true);
+    // The portable dialect has no property-name rules, so the served
+    // description names the reserved key; runtime rejects it
+    // (compactInputSchemaMcp.test.ts calls the tool).
+    expect(contract.inputSchema.safeParse(reserved).success).toBe(false);
+    expect(advertised.description).toContain("REA_PROCESS_RUN_ID is reserved");
+    expect(validate(reservedWithTrailingNewline)).toBe(true);
+    expect(
+      contract.inputSchema.safeParse(reservedWithTrailingNewline).success,
+    ).toBe(true);
   };
 
 describe("served environment catalogs", () => {
@@ -523,10 +492,12 @@ describe("MCP JSON Schema validity", () => {
   });
 
   it("advertises valid input and output schemas for every canonical tool", async () => {
-    const tools = await listCanonicalAdvertisedTools();
-    expect(tools.map(({ name }) => name).sort()).toEqual(
+    const served = await servedToolCatalog();
+    expect(served.map(({ name }) => name).sort()).toEqual(
       TOOL_CONTRACTS.map(({ name }) => name).sort(),
     );
+    expect(advertisedSchemaErrors(served)).toEqual([]);
+    const tools = await listCanonicalContractSchemas();
     expect(advertisedSchemaErrors(tools)).toEqual([]);
     expect(localInputReferences(tools)).toEqual([]);
     expect(recursiveReferences(tools)).toEqual([]);
@@ -569,7 +540,7 @@ describe("MCP JSON Schema validity", () => {
 
 describe("MCP root input schemas", () => {
   it("advertises object roots while enforcing union requirements at runtime", async () => {
-    const tools = await listCanonicalAdvertisedTools();
+    const tools = await servedToolCatalog();
     const advertised = new Map(tools.map((tool) => [tool.name, tool]));
     const ajv = new Ajv2020({
       strict: false,
@@ -591,12 +562,11 @@ describe("MCP root input schemas", () => {
     expect(graphTool.inputSchema).toMatchObject({ type: "object" });
     const validateGraph = ajv.compile(graphTool.inputSchema);
     compiledValidators.set("project_managed_application_graph", validateGraph);
-    expect(validateGraph({})).toBe(false);
+    // Clients reject root combinators, so the served schema accepts `{}` and
+    // the served description names the input groups instead.
     expect(validateGraph({ unrelated: true })).toBe(false);
-    expect(graphTool.inputSchema.description).toContain(
-      "Provide a complete input group",
-    );
-    expect(graphTool.inputSchema.description).not.toContain("exactly one");
+    expect(graphTool.description).toContain("Provide a complete input group");
+    expect(graphTool.description).not.toContain("exactly one");
 
     for (const contract of TOOL_CONTRACTS) {
       const inputSchema = advertised.get(contract.name)!.inputSchema;
@@ -697,7 +667,7 @@ const advertiseAndEnforceItemSelectorCollectionConstraints =
     if (contract === undefined)
       throw new Error("inspect_analysis_view contract was not registered");
 
-    const advertised = (await listCanonicalAdvertisedTools()).find(
+    const advertised = (await servedToolCatalog()).find(
       ({ name }) => name === contract.name,
     );
     if (advertised === undefined)
@@ -718,9 +688,8 @@ const advertiseAndEnforceItemSelectorCollectionConstraints =
       view: { kind: "item", collection, selector },
     });
     const nodeId = `jag_node_${"b".repeat(64)}`;
-    // Collection-specific selector constraints must survive JSON Schema
-    // conversion: the advertised schema rejects exactly what runtime
-    // input validation rejects.
+    // Collection-specific selector constraints are enforced at runtime; the
+    // served schema must accept every valid selector.
     const invalid: ReadonlyArray<readonly [string, unknown]> = [
       ["modules", { index: 0 }],
       ["modules", { name: "entry" }],
@@ -739,7 +708,10 @@ const advertiseAndEnforceItemSelectorCollectionConstraints =
       const input = itemInput(collection, selector);
       const label = `${collection}/${Object.keys(selector as object)[0]}`;
       expect(contract.inputSchema.safeParse(input).success, label).toBe(false);
-      expect(validate(input), `advertised schema rejects ${label}`).toBe(false);
+      // Known gap (#15311): the served schema reduces `view` to its type, so
+      // it accepts these. servedSchemaParity.test.ts lists the gap as
+      // `inspect_analysis_view view.*`; remove this branch when it is fixed.
+      expect(validate(input), `served schema accepts ${label}`).toBe(true);
     }
     for (const [collection, selector] of valid) {
       const input = itemInput(collection, selector);
@@ -756,7 +728,7 @@ it(
 
 describe("MCP process input JSON Schema", () => {
   it("advertises process strings without weakening terminal input", async () => {
-    const tools = await listCanonicalAdvertisedTools();
+    const tools = await servedToolCatalog();
     const processContract = TOOL_CONTRACTS.find(
       ({ name }) => name === "capture_process_scenario",
     );
@@ -774,12 +746,19 @@ describe("MCP process input JSON Schema", () => {
       { ...base, executable: "/usr/bin/true\0" },
       { ...base, arguments: ["\0"] },
       { ...base, working_directory: "/tmp\0" },
-      { ...base, environment: { KEY: "value\0" } },
       { ...base, filesystem_observation_paths: ["/tmp\0"] },
     ]) {
       expect(processContract.inputSchema.safeParse(input).success).toBe(false);
       expect(validate(input)).toBe(false);
     }
+    // Known gap: the portable dialect advertises a record as an open object,
+    // so the served schema accepts a NUL environment value that runtime
+    // rejects. Remove this branch when the served schema carries the rule.
+    const nulEnvironmentValue = { ...base, environment: { KEY: "value\0" } };
+    expect(
+      processContract.inputSchema.safeParse(nulEnvironmentValue).success,
+    ).toBe(false);
+    expect(validate(nulEnvironmentValue)).toBe(true);
     const terminalInput = {
       ...base,
       events: [{ type: "input", at_ms: 0, data: "\0" }],
