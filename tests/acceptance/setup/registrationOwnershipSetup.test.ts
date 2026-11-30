@@ -2,6 +2,7 @@ import { mkdir, readFile, readdir, symlink, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { expect } from "vitest";
 
+import { ownedPackageCommand } from "../../fixtures/ownedPackageRegistration.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
 
@@ -483,7 +484,7 @@ for (const repeated of [false, true])
       const config = join(home, ".config", "opencode", "opencode.json");
       await mkdir(dirname(config), { recursive: true });
       const foreign = '"rea":{"type":"local","command":["other"]}';
-      const owned = '"rea":{"type":"local","command":["rea","mcp"]}';
+      const owned = `"rea":${JSON.stringify({ type: "local", command: ownedPackageCommand })}`;
       const original = `{"mcp":{${foreign},${repeated ? `${owned},` : ""}"servers":{${owned}}}}`;
       await writeFile(config, original);
       const result = await cli.run({
@@ -603,7 +604,7 @@ cliTest(
     const lower = join(directory, "config.json");
     const upper = join(directory, "opencode.json");
     const originalLower = JSON.stringify({
-      mcp: { rea: { type: "local", command: ["rea", "mcp"] } },
+      mcp: { rea: { type: "local", command: ownedPackageCommand } },
     });
     const originalUpper = JSON.stringify({
       mcp: { rea: { environment: { CUSTOM: "keep" } } },
