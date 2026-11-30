@@ -37,26 +37,28 @@ it.each([
       secrets.save("save", entry.name, value, entry.secret);
     expect(secrets.savedValue("token")).toBe(token);
     const scalar = new TextDecoder().decode(new TextEncoder().encode(token));
+    const marker = /^\[REDACTED:[^\]]+\]$/u;
     for (const value of [token, scalar]) {
-      expect(secrets.redact(value)).not.toBe(value);
-      expect(secrets.redact(JSON.stringify(value))).not.toBe(
-        JSON.stringify(value),
-      );
+      // The whole value becomes one marker; no fragment of it survives.
+      expect(secrets.redact(value)).toMatch(marker);
+      const escaped = JSON.stringify(value);
+      const redactedJson = secrets.redact(escaped);
+      expect(redactedJson).not.toContain(escaped.slice(1, -1));
+      expect(JSON.parse(redactedJson)).toMatch(marker);
       expect(secrets.fingerprint(value)).toEqual({
         value_state: "redacted-secret",
         value_sha256: null,
       });
     }
     const rawBytes = Buffer.from(token);
-    expect(secrets.redactBytes(rawBytes).equals(rawBytes)).toBe(false);
+    expect(secrets.redactBytes(rawBytes).includes(rawBytes)).toBe(false);
     const destination = new URL("https://example.test/");
     destination.searchParams.set("value", token);
     expect(secrets.sanitizeUrl(destination.href)).toMatchObject({
       redacted: true,
     });
-    expect(secrets.sanitizeUrl(destination.href).url).not.toBe(
-      destination.href,
-    );
+    const sanitized = secrets.sanitizeUrl(destination.href).url;
+    expect(new URL(sanitized).searchParams.get("value")).toMatch(marker);
     const request = {};
     secrets.responseProtector("save", action.save)!(request);
     const protectedBody = secrets.admitResponseSecrets(
@@ -67,7 +69,7 @@ it.each([
     expect(JSON.parse(protectedBody.toString())).toMatchObject({
       other: "visible",
     });
-    expect(JSON.parse(protectedBody.toString()).token).not.toBe(token);
+    expect(JSON.parse(protectedBody.toString()).token).toMatch(marker);
     expect(secrets.redact("unrelated value")).toBe("unrelated value");
   },
 );
