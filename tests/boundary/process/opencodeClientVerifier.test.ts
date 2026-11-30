@@ -1,5 +1,7 @@
 import { mkdir, unlink, writeFile } from "node:fs/promises";
+import { spawnSync } from "node:child_process";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 
 import { expect, it } from "vitest";
 
@@ -176,3 +178,33 @@ it.skipIf(process.platform !== "darwin")(
     ).rejects.toThrow(path);
   },
 );
+
+it("refuses discovered plugins before invoking the selected client", async () => {
+  const root = await createTestTempDirectory("rea-opencode-preflight-");
+  const pluginDirectory = join(root, ".opencode", "plugins");
+  await mkdir(pluginDirectory, { recursive: true });
+  await writeFile(join(pluginDirectory, "example.ts"), "export default {};\n");
+  const script = fileURLToPath(
+    new URL("../../../scripts/verify-opencode-client.mjs", import.meta.url),
+  );
+  const repo = fileURLToPath(new URL("../../../", import.meta.url));
+  const result = spawnSync(process.execPath, [script, "scoped-chat"], {
+    encoding: "utf8",
+    timeout: 15_000,
+    env: {
+      ...process.env,
+      TMPDIR: root,
+      TMP: root,
+      TEMP: root,
+      REA_VERIFY_RUNTIME_ROOT: repo,
+      REA_VERIFY_OPENCODE_DIALECT: "v2",
+      REA_VERIFY_OPENCODE_COMMAND: join(root, "client-must-not-start"),
+    },
+  });
+  expect(result.error).toBeUndefined();
+  expect(result.status).not.toBe(0);
+  expect(result.stderr).toContain(
+    "uncontrolled configuration or plugin source",
+  );
+  expect(result.stderr).not.toContain("OpenCode preflight failed");
+});

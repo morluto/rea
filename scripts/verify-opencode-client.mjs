@@ -118,6 +118,11 @@ await withVerifierCleanup(async () => {
       dialect,
       runId: verifier.run_id,
     });
+    await assertIsolatedOpenCodeSources(workspace, dialect, {
+      home: account,
+      env: environment,
+      platform: process.platform,
+    });
     try {
       clientVersion = await readClientVersion(commands, command, environment);
     } catch (cause) {
@@ -339,13 +344,6 @@ await withVerifierCleanup(async () => {
         if (configFormat === "jsonc")
           assert(configured.includes("// Keep caller configuration."));
       },
-    });
-    // Config-free plugin directories and system layers can also add code;
-    // a private server and empty plugins array do not disable their discovery.
-    await assertIsolatedOpenCodeSources(workspace, dialect, {
-      home: account,
-      env: environment,
-      platform: process.platform,
     });
     const response = await saveVerifierCommandOutput(
       () =>
