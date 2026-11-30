@@ -4,6 +4,7 @@ import type {
   DecodeIssue,
   FacetDecodeFacts,
 } from "../domain/apple/appleDispatchDecodeFacts.js";
+import type { ObjcClassListScan } from "./AppleObjcDispatchFacets.js";
 
 const describeFixups = (fixups: PointerFixups): string => {
   const descriptions: string[] = [];
@@ -34,6 +35,7 @@ export const pushDispatchCoverage = (input: {
   readonly truncated: boolean;
   readonly objcListScanTruncated: boolean;
   readonly objcClassListScanTruncated: boolean;
+  readonly classList: ObjcClassListScan;
   readonly fixups: PointerFixups;
   readonly declarations: FacetDecodeFacts;
   readonly vtables: FacetDecodeFacts;
@@ -48,11 +50,28 @@ export const pushDispatchCoverage = (input: {
     truncated,
     objcListScanTruncated,
     objcClassListScanTruncated,
+    classList,
     fixups,
     declarations,
     vtables,
     swift,
   } = input;
+  // Which classes the image lists, apart from how fully each one decoded.
+  const classListReasons = [
+    ...(classList.truncated ? ["max_records_reached"] : []),
+    ...(classList.unread > 0
+      ? [`class_objects_unreadable: ${String(classList.unread)}`]
+      : []),
+  ];
+  result.coverage.push({
+    facet: "objc_class_list",
+    status: classListReasons.length > 0 ? "partial" : "complete",
+    reason: classListReasons.join("; ") || null,
+    examined: classList.examined,
+    decoded: result.objc_classes.filter(
+      ({ is_meta_class }) => is_meta_class === false,
+    ).length,
+  });
   const classRecords: string[] = [];
   let decodedClasses = 0;
   for (const record of result.objc_classes) {

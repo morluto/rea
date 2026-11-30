@@ -21,6 +21,7 @@ import { err, type Result } from "../domain/result.js";
 import { ProviderAdapterError } from "../domain/providerAdapterError.js";
 import { ProviderCleanupError } from "../domain/providerCleanupError.js";
 import type { ProviderFailureDialect } from "../providers/classifyProviderFailure.js";
+import { sourceReadCleanupFailure } from "../providers/sourceReadCleanupError.js";
 import {
   ArtifactReaderFailure,
   bindArtifactFileCleanup,
@@ -83,6 +84,10 @@ export const kunaSessionDialect = (
 ): ProviderFailureDialect => ({
   providerId: KUNA_PROVIDER_ID,
   operation,
+  // A read that left its descriptor open reports its outcome, such as the
+  // caller's cancellation, with the cleanup this session still owns.
+  readCleanup: (read, primary) =>
+    sourceReadCleanupFailure(KUNA_PROVIDER_ID, read, primary, operation),
   unclassified: (cause, details) =>
     new ProviderAdapterError(KUNA_PROVIDER_ID, operation, {
       ...details,

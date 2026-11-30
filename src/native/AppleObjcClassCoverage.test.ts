@@ -180,3 +180,67 @@ describe("Objective-C class-object coverage units", () => {
     });
   });
 });
+
+describe("Objective-C class-list discovery coverage", () => {
+  const classList = (result: ReturnType<typeof decodeAppleDispatchMetadata>) =>
+    result.coverage.find(({ facet }) => facet === "objc_class_list");
+
+  it("is complete when every listed class is found, however fully it decodes", () => {
+    const bytes = classWithMetaclass();
+    bytes.writeUInt32LE(0, 0x300);
+    bytes.writeUInt32LE(0, 0xa40);
+    const result = decodeAppleDispatchMetadata(bytes, 100, provenance);
+
+    expect(classList(result)).toEqual({
+      facet: "objc_class_list",
+      status: "complete",
+      reason: null,
+      examined: 1,
+      decoded: 1,
+    });
+  });
+
+  it("counts list slots, not class identities", () => {
+    const result = decodeAppleDispatchMetadata(
+      classWithMetaclass({ duplicateRoot: true }),
+      100,
+      provenance,
+    );
+
+    expect(classList(result)).toMatchObject({
+      status: "complete",
+      examined: 2,
+      decoded: 1,
+    });
+  });
+
+  it("is partial when a listed class object cannot be read", () => {
+    const bytes = classWithMetaclass();
+    bytes.writeUInt8(0, 0x900);
+    const result = decodeAppleDispatchMetadata(bytes, 100, provenance);
+
+    expect(classList(result)).toEqual({
+      facet: "objc_class_list",
+      status: "partial",
+      reason: "class_objects_unreadable: 1",
+      examined: 1,
+      decoded: 0,
+    });
+  });
+
+  it("is partial when the record budget stops before the list ends", () => {
+    const result = decodeAppleDispatchMetadata(
+      classWithMetaclass({ duplicateRoot: true }),
+      1,
+      provenance,
+    );
+
+    expect(classList(result)).toEqual({
+      facet: "objc_class_list",
+      status: "partial",
+      reason: "max_records_reached",
+      examined: 1,
+      decoded: 1,
+    });
+  });
+});
