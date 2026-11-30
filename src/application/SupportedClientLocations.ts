@@ -11,6 +11,7 @@ import { err, ok, type Result } from "../domain/result.js";
 import {
   absoluteCallerPath,
   appendCallerPath,
+  hasParentTraversal,
   isQualifiedCallerPath,
 } from "../filesystem/callerPath.js";
 import {
@@ -719,44 +720,55 @@ export const kiroLocation = ({
   env,
 }: ClientPathContext): Result<ClientLocation, ClientPathFailure> => {
   const pathApi = platform === "win32" ? win32 : posix;
-  const fallback = pathApi.join(home, ".kiro");
   const at = (directory: string): ClientLocation => ({
-    configPath: pathApi.join(directory, "settings", "mcp.json"),
+    configPath: appendCallerPath(directory, "settings/mcp.json", platform),
     markerPath: directory,
   });
+  const fallback = at(appendCallerPath(home, ".kiro", platform));
   const value = env.KIRO_HOME;
   if (!value || clientPathDependence(value, platform) !== undefined)
-    return ok(at(fallback));
-  const normalized = pathApi.normalize(value);
+    return ok(fallback);
+  const normalized =
+    platform === "win32"
+      ? win32.normalize(value)
+      : absoluteCallerPath(value, { platform });
   const root = pathApi.parse(normalized).root;
   const selected =
-    normalized.length > root.length
-      ? normalized.replace(platform === "win32" ? /[\\/]+$/u : /\/+$/u, "")
+    normalized.length > root.length && normalized.endsWith(pathApi.sep)
+      ? normalized.slice(0, -1)
       : normalized;
-  const comparable = (path: string): string =>
-    platform === "win32" ? path.toLowerCase() : path;
-  const isRootOrAncestor = (directory: string, userHome: string): boolean => {
-    const relativeHome = pathApi.relative(
-      comparable(directory),
-      comparable(userHome),
-    );
+  const isRoot = (directory: string): boolean =>
+    directory === pathApi.parse(directory).root ||
+    // win32.parse stops at the verbatim UNC prefix, before the server and share.
+    (platform === "win32" &&
+      /^\\\\\?\\UNC\\[^\\]+\\[^\\]+\\?$/iu.test(directory));
+  const isHomeOrAncestor = (directory: string, userHome: string): boolean => {
+    const relativeHome = pathApi.relative(directory, userHome);
     return (
-      comparable(directory) === comparable(pathApi.parse(directory).root) ||
-      relativeHome === "" ||
-      (relativeHome !== ".." &&
-        !relativeHome.startsWith(`..${pathApi.sep}`) &&
-        !pathApi.isAbsolute(relativeHome))
+      relativeHome !== ".." &&
+      !relativeHome.startsWith(`..${pathApi.sep}`) &&
+      !pathApi.isAbsolute(relativeHome)
     );
   };
-  if (isRootOrAncestor(selected, home)) return ok(at(fallback));
+  // path.relative collapses `..` lexically. On POSIX the filesystem must
+  // follow the preceding component before deciding where `..` leads.
+  const canCompareLexically =
+    platform === "win32" ||
+    (!hasParentTraversal(selected) && !hasParentTraversal(home));
+  if (
+    isRoot(selected) ||
+    (canCompareLexically && isHomeOrAncestor(selected, home))
+  )
+    return ok(fallback);
   if (platform === HOST_PLATFORM.platform) {
     let inspecting = selected;
     try {
       const physicalDirectory = realpathSync.native(selected);
+      if (isRoot(physicalDirectory)) return ok(fallback);
       inspecting = home;
       const physicalHome = realpathSync.native(home);
-      if (isRootOrAncestor(physicalDirectory, physicalHome))
-        return ok(at(fallback));
+      if (isHomeOrAncestor(physicalDirectory, physicalHome))
+        return ok(fallback);
     } catch (cause: unknown) {
       if (!isEnoentError(cause))
         return err({

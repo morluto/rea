@@ -752,12 +752,6 @@ it.each([
     configPath: "/home/alice/.kiro/settings/mcp.json",
     markerPath: "/home/alice/.kiro",
   },
-  {
-    name: "home alias through ..",
-    env: { KIRO_HOME: "/home/alice/profile/.." },
-    configPath: "/home/alice/.kiro/settings/mcp.json",
-    markerPath: "/home/alice/.kiro",
-  },
 ])(
   "resolves the Kiro root Kiro reads ($name)",
   ({ env, configPath, markerPath }) => {
@@ -809,6 +803,24 @@ it.each([
     env: { KIRO_HOME: "\\\\server\\share\\kiro" },
     configPath: "\\\\server\\share\\kiro\\settings\\mcp.json",
     markerPath: "\\\\server\\share\\kiro",
+  },
+  {
+    name: "verbatim UNC share root",
+    env: { KIRO_HOME: "\\\\?\\UNC\\server\\share\\" },
+    configPath: "C:\\Users\\alice\\.kiro\\settings\\mcp.json",
+    markerPath: "C:\\Users\\alice\\.kiro",
+  },
+  {
+    name: "verbatim UNC share root without a trailing separator",
+    env: { KIRO_HOME: "\\\\?\\unc\\server\\share" },
+    configPath: "C:\\Users\\alice\\.kiro\\settings\\mcp.json",
+    markerPath: "C:\\Users\\alice\\.kiro",
+  },
+  {
+    name: "folder under a verbatim UNC share",
+    env: { KIRO_HOME: "\\\\?\\UNC\\server\\share\\kiro" },
+    configPath: "\\\\?\\UNC\\server\\share\\kiro\\settings\\mcp.json",
+    markerPath: "\\\\?\\UNC\\server\\share\\kiro",
   },
   {
     name: "home folder in another case",
@@ -980,3 +992,32 @@ it("selects the default Kiro configuration through aliases of home and its ances
     );
   }
 });
+
+it.skipIf(process.platform === "win32")(
+  "selects the default Kiro configuration when parent traversal leads to home",
+  async () => {
+    const root = await createTestTempDirectory("rea-kiro-parent-home-");
+    const home = join(root, "home");
+    const child = join(home, "child");
+    const profiles = join(home, "profiles");
+    await mkdir(child, { recursive: true });
+    await mkdir(profiles);
+    const link = join(profiles, "current");
+    await symlink(child, link);
+
+    for (const selected of [`${child}/..`, `${link}/..`]) {
+      const [client] = supportedClients(
+        home,
+        process.platform,
+        { KIRO_HOME: selected },
+        {},
+        "kiro",
+      );
+      expect(client).toMatchObject({
+        configPath: join(home, ".kiro", "settings", "mcp.json"),
+        markerPath: join(home, ".kiro"),
+      });
+      expect(client?.configPathError).toBeUndefined();
+    }
+  },
+);
