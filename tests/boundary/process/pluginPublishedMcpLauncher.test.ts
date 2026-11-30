@@ -39,6 +39,7 @@ const launcher = fileURLToPath(
 const uid = typeof process.getuid === "function" ? process.getuid() : undefined;
 const READY_MARKER = ".rea-plugin-ready";
 const CLEANUP_OWNER = ".rea-plugin-cleanup-owner";
+const nodeModuleAbi = process.versions.modules;
 
 const cacheRootFor = (temporaryRoot: string) =>
   join(
@@ -46,7 +47,8 @@ const cacheRootFor = (temporaryRoot: string) =>
     uid === undefined ? "rea-plugin-mcp" : `rea-plugin-mcp-${uid}`,
   );
 
-const installKeyFor = (version: string) => `${version}-${process.arch}`;
+const installKeyFor = (version: string) =>
+  `${version}-${process.arch}-abi${nodeModuleAbi}`;
 
 const installPrefix = (version: string, temporaryRoot: string) =>
   join(cacheRootFor(temporaryRoot), installKeyFor(version));
@@ -63,6 +65,7 @@ const posixLeaseSocketPathLimit = process.platform === "darwin" ? 103 : 107;
 /**
  * Own the launcher cache under a createTestTempDirectory scope so
  * verify:test-temp-hygiene never sees a leftover rea-plugin-mcp-* root.
+ * POSIX admits XDG_CACHE_HOME (preferred over TMPDIR for native mappings);
  * Windows admits LOCALAPPDATA (not shared TEMP) as the cache parent.
  */
 const createLauncherTemp = async () => {
@@ -73,6 +76,7 @@ const createLauncherTemp = async () => {
     temporaryRoot,
     cacheRoot: cacheRootFor(temporaryRoot),
     env: {
+      XDG_CACHE_HOME: temporaryRoot,
       TMPDIR: temporaryRoot,
       TEMP: temporaryRoot,
       TMP: temporaryRoot,
@@ -353,6 +357,7 @@ process.exit(1);
     ),
   );
   expect(installKeyFor(version)).toContain(process.arch);
+  expect(installKeyFor(version)).toContain(`abi${nodeModuleAbi}`);
 });
 
 it("does not import an install prefix that lacks the ready marker", async () => {
@@ -517,7 +522,7 @@ it("does not reuse a ready cache keyed for a different CPU architecture", async 
   const version = "6.8.0-published-arch-mismatch";
   const temp = await createLauncherTemp();
   const wrongArch = process.arch === "arm64" ? "x64" : "arm64";
-  const wrongKey = `${version}-${wrongArch}`;
+  const wrongKey = `${version}-${wrongArch}-abi${nodeModuleAbi}`;
   const wrongPrefix = join(temp.cacheRoot, wrongKey);
   const wrongEntry = join(
     wrongPrefix,
@@ -562,6 +567,58 @@ writeFileSync(entry, "process.stdout.write('current-arch'); process.exit(0);", {
   const currentPrefix = installPrefix(version, temp.temporaryRoot);
   await access(join(currentPrefix, READY_MARKER));
   expect(basename(currentPrefix)).toBe(installKeyFor(version));
+});
+
+it("does not reuse a ready cache keyed for a different Node module ABI", async () => {
+  const version = "6.8.0-published-abi-mismatch";
+  const temp = await createLauncherTemp();
+  const wrongAbi = nodeModuleAbi === "127" ? "115" : "127";
+  const wrongKey = `${version}-${process.arch}-abi${wrongAbi}`;
+  const wrongPrefix = join(temp.cacheRoot, wrongKey);
+  const wrongEntry = join(
+    wrongPrefix,
+    "node_modules",
+    "rea-agents",
+    "scripts",
+    "rea.mjs",
+  );
+  await mkdir(dirname(wrongEntry), { recursive: true, mode: 0o700 });
+  await mkdir(temp.cacheRoot, { recursive: true, mode: 0o700 });
+  if (uid !== undefined) {
+    await chmod(temp.cacheRoot, 0o700).catch(() => undefined);
+    await chmod(wrongPrefix, 0o700);
+  }
+  await writeFile(wrongEntry, `process.stdout.write("wrong-abi");`, {
+    mode: 0o600,
+  });
+  await writeFile(join(wrongPrefix, READY_MARKER), version, { mode: 0o600 });
+
+  const bin = await createTestTempDirectory("rea-published-abi-npm-");
+  const npmEntry = join(bin, "npm-cli.cjs");
+  await writeFile(
+    npmEntry,
+    `#!/usr/bin/env node
+const { mkdirSync, writeFileSync } = require("node:fs");
+const { dirname, join } = require("node:path");
+const prefix = process.argv[process.argv.indexOf("--prefix") + 1];
+const entry = join(prefix, "node_modules", "rea-agents", "scripts", "rea.mjs");
+mkdirSync(dirname(entry), { recursive: true, mode: 0o700 });
+writeFileSync(entry, "process.stdout.write('current-abi'); process.exit(0);", { mode: 0o600 });
+`,
+  );
+  const { closed } = start([version], {
+    ...process.env,
+    ...temp.env,
+    PATH: `${bin}${delimiter}${process.env.PATH ?? ""}`,
+    npm_execpath: npmEntry,
+  });
+  const result = await closed;
+  expect(result.code).toBe(0);
+  expect(result.stdout).toBe("current-abi");
+  const currentPrefix = installPrefix(version, temp.temporaryRoot);
+  await access(join(currentPrefix, READY_MARKER));
+  expect(basename(currentPrefix)).toBe(installKeyFor(version));
+  expect(basename(currentPrefix)).not.toBe(wrongKey);
 });
 
 it("recovers an install lock abandoned before its owner record and an abandoned recovery directory", async () => {
@@ -719,6 +776,316 @@ writeFileSync(
   await access(join(prefix, READY_MARKER));
 });
 
+it("keeps a live install lease while post-bind lock verification is still running", async () => {
+  // claimInstallLock binds before ACL/privacy verification so a concurrent
+  // recoverer that ages the lock past grace still sees the lease and waits.
+  const version = "6.8.0-published-bind-before-verify";
+  const temp = await createLauncherTemp();
+  const prefix = installPrefix(version, temp.temporaryRoot);
+  const lockPath = lockPathFor(version, temp.temporaryRoot);
+  await rm(prefix, { recursive: true, force: true });
+  await rm(lockPath, { recursive: true, force: true });
+  const workspace = await createTestTempDirectory(
+    "rea-published-bind-before-verify-",
+  );
+  const bin = join(workspace, "bin");
+  await mkdir(bin);
+  const npmEntry = join(bin, "npm-cli.cjs");
+  const counterPath = join(workspace, "install-count");
+  const releasePath = join(workspace, "release");
+  const startedPath = join(workspace, "started");
+  const leaseBoundPath = join(workspace, "lease-bound");
+  await writeFile(counterPath, "0", { mode: 0o600 });
+  await writeFile(
+    npmEntry,
+    `#!/usr/bin/env node
+const { mkdirSync, readFileSync, writeFileSync } = require("node:fs");
+const { dirname, join } = require("node:path");
+const counterPath = ${JSON.stringify(counterPath)};
+const startedPath = ${JSON.stringify(startedPath)};
+const releasePath = ${JSON.stringify(releasePath)};
+const sleep = (ms) =>
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+const count = Number(readFileSync(counterPath, "utf8")) + 1;
+writeFileSync(counterPath, String(count));
+const prefix = process.argv[process.argv.indexOf("--prefix") + 1];
+const entry = join(prefix, "node_modules", "rea-agents", "scripts", "rea.mjs");
+mkdirSync(dirname(entry), { recursive: true, mode: 0o700 });
+writeFileSync(entry, "process.stdout.write('imported-too-early');", { mode: 0o600 });
+writeFileSync(startedPath, prefix);
+for (;;) {
+  try {
+    readFileSync(releasePath);
+    break;
+  } catch {
+    sleep(20);
+  }
+}
+writeFileSync(
+  entry,
+  "process.stdout.write(JSON.stringify({ installs: " + count + " })); process.exit(0);",
+  { mode: 0o600 },
+);
+`,
+  );
+
+  const launcherSource = await readFile(launcher, "utf8");
+  const delayedVerify = launcherSource.replace(
+    "const server = await bindLockLease(lockPath);\n  try {\n    ensureVerifiedInstallLock(lockPath);",
+    `const server = await bindLockLease(lockPath);\n  try {\n    writeFileSync(${JSON.stringify(leaseBoundPath)}, "bound", { mode: 0o600 });\n    await new Promise((resolve) => setTimeout(resolve, 400));\n    ensureVerifiedInstallLock(lockPath);`,
+  );
+  expect(delayedVerify).not.toBe(launcherSource);
+  const fixtureLauncher = join(
+    dirname(launcher),
+    `.fixture-bind-before-verify-${String(process.pid)}.mjs`,
+  );
+  await writeFile(fixtureLauncher, delayedVerify, { mode: 0o600 });
+  onTestFinished(async () => {
+    await rm(fixtureLauncher, { force: true });
+  });
+
+  const launchEnv = {
+    ...process.env,
+    ...temp.env,
+    PATH: `${bin}${delimiter}${process.env.PATH ?? ""}`,
+    npm_execpath: npmEntry,
+  };
+  const first = spawn(process.execPath, [fixtureLauncher, version], {
+    cwd: temp.env.TMPDIR ?? tmpdir(),
+    env: launchEnv,
+    stdio: "pipe",
+  });
+  const firstClosed = new Promise<{
+    code: number | null;
+    signal: NodeJS.Signals | null;
+    stdout: string;
+    stderr: string;
+  }>((resolve, reject) => {
+    let stdout = "";
+    let stderr = "";
+    first.stdout?.on("data", (bytes: Buffer) => {
+      stdout += bytes.toString();
+    });
+    first.stderr?.on("data", (bytes: Buffer) => {
+      stderr += bytes.toString();
+    });
+    first.once("error", reject);
+    first.once("close", (code, signal) =>
+      resolve({ code, signal, stdout, stderr }),
+    );
+  });
+  onTestFinished(async () => {
+    if (first.exitCode === null && first.signalCode === null) {
+      try {
+        if (first.stdin !== null && !first.stdin.destroyed) first.stdin.end();
+      } catch {
+        // Already closed.
+      }
+      if (await waitForClosed(firstClosed, LAUNCHER_TEARDOWN_GRACE_MS)) return;
+      forceStopLauncherTree(first);
+    }
+    await firstClosed.catch(() => undefined);
+  });
+
+  await waitForFile(leaseBoundPath);
+  const aged = new Date(Date.now() - 60_000);
+  await utimes(lockPath, aged, aged);
+  const second = start([version], launchEnv);
+  await new Promise((resolve) => setTimeout(resolve, 200));
+  expect(second.child.exitCode).toBeNull();
+  expect(await readFile(counterPath, "utf8")).toBe("0");
+  await waitForFile(startedPath);
+  expect(await readFile(counterPath, "utf8")).toBe("1");
+  await writeFile(releasePath, "go", { mode: 0o600 });
+  const [firstResult, secondResult] = await Promise.all([
+    firstClosed,
+    second.closed,
+  ]);
+  expect(firstResult.code).toBe(0);
+  expect(secondResult.code).toBe(0);
+  expect(firstResult.stdout).toBe(JSON.stringify({ installs: 1 }));
+  expect(secondResult.stdout).toBe(JSON.stringify({ installs: 1 }));
+  expect(await readFile(counterPath, "utf8")).toBe("1");
+});
+
+it.skipIf(process.platform !== "win32")(
+  "reuses a verified Windows lock identity across waiter polls",
+  async () => {
+    const version = "6.8.0-published-windows-lock-acl-cache";
+    const temp = await createLauncherTemp();
+    const prefix = installPrefix(version, temp.temporaryRoot);
+    const lockPath = lockPathFor(version, temp.temporaryRoot);
+    await rm(prefix, { recursive: true, force: true });
+    await rm(lockPath, { recursive: true, force: true });
+    const workspace = await createTestTempDirectory(
+      "rea-published-windows-lock-acl-cache-",
+    );
+    const bin = join(workspace, "bin");
+    await mkdir(bin);
+    const npmEntry = join(bin, "npm-cli.cjs");
+    const counterPath = join(workspace, "install-count");
+    const releasePath = join(workspace, "release");
+    const startedPath = join(workspace, "started");
+    const verifyCountPath = join(workspace, "verify-count");
+    await writeFile(counterPath, "0", { mode: 0o600 });
+    await writeFile(verifyCountPath, "0", { mode: 0o600 });
+    await writeFile(
+      npmEntry,
+      `#!/usr/bin/env node
+const { mkdirSync, readFileSync, writeFileSync } = require("node:fs");
+const { dirname, join } = require("node:path");
+const counterPath = ${JSON.stringify(counterPath)};
+const startedPath = ${JSON.stringify(startedPath)};
+const releasePath = ${JSON.stringify(releasePath)};
+const sleep = (ms) =>
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+const count = Number(readFileSync(counterPath, "utf8")) + 1;
+writeFileSync(counterPath, String(count));
+const prefix = process.argv[process.argv.indexOf("--prefix") + 1];
+const entry = join(prefix, "node_modules", "rea-agents", "scripts", "rea.mjs");
+mkdirSync(dirname(entry), { recursive: true, mode: 0o700 });
+writeFileSync(entry, "process.stdout.write('imported-too-early');", { mode: 0o600 });
+writeFileSync(startedPath, prefix);
+for (;;) {
+  try {
+    readFileSync(releasePath);
+    break;
+  } catch {
+    sleep(20);
+  }
+}
+writeFileSync(
+  entry,
+  "process.stdout.write(JSON.stringify({ installs: " + count + " })); process.exit(0);",
+  { mode: 0o600 },
+);
+`,
+    );
+
+    const launcherSource = await readFile(launcher, "utf8");
+    const countedVerify = launcherSource.replace(
+      'const ensureVerifiedInstallLock = (lockPath) => {\n  if (process.platform === "win32") {',
+      `const ensureVerifiedInstallLock = (lockPath) => {\n  const countPath = ${JSON.stringify(verifyCountPath)};\n  writeFileSync(countPath, String(Number(readFileSync(countPath, "utf8")) + 1));\n  if (process.platform === "win32") {`,
+    );
+    expect(countedVerify).not.toBe(launcherSource);
+    const fixtureLauncher = join(
+      dirname(launcher),
+      `.fixture-windows-lock-acl-cache-${String(process.pid)}.mjs`,
+    );
+    await writeFile(fixtureLauncher, countedVerify, { mode: 0o600 });
+    onTestFinished(async () => {
+      await rm(fixtureLauncher, { force: true });
+    });
+
+    const launchEnv = {
+      ...process.env,
+      ...temp.env,
+      PATH: `${bin}${delimiter}${process.env.PATH ?? ""}`,
+      npm_execpath: npmEntry,
+    };
+    const first = spawn(process.execPath, [fixtureLauncher, version], {
+      cwd: temp.env.TMPDIR ?? tmpdir(),
+      env: launchEnv,
+      stdio: "pipe",
+    });
+    const firstClosed = new Promise<{
+      code: number | null;
+      signal: NodeJS.Signals | null;
+      stdout: string;
+      stderr: string;
+    }>((resolve, reject) => {
+      let stdout = "";
+      let stderr = "";
+      first.stdout?.on("data", (bytes: Buffer) => {
+        stdout += bytes.toString();
+      });
+      first.stderr?.on("data", (bytes: Buffer) => {
+        stderr += bytes.toString();
+      });
+      first.once("error", reject);
+      first.once("close", (code, signal) =>
+        resolve({ code, signal, stdout, stderr }),
+      );
+    });
+    onTestFinished(async () => {
+      if (first.exitCode === null && first.signalCode === null) {
+        try {
+          if (first.stdin !== null && !first.stdin.destroyed) first.stdin.end();
+        } catch {
+          // Already closed.
+        }
+        if (await waitForClosed(firstClosed, LAUNCHER_TEARDOWN_GRACE_MS))
+          return;
+        forceStopLauncherTree(first);
+      }
+      await firstClosed.catch(() => undefined);
+    });
+
+    await waitForFile(startedPath);
+    const verifyBeforeWaiter = Number.parseInt(
+      await readFile(verifyCountPath, "utf8"),
+      10,
+    );
+    const second = spawn(process.execPath, [fixtureLauncher, version], {
+      cwd: temp.env.TMPDIR ?? tmpdir(),
+      env: launchEnv,
+      stdio: "pipe",
+    });
+    const secondClosed = new Promise<{
+      code: number | null;
+      signal: NodeJS.Signals | null;
+      stdout: string;
+      stderr: string;
+    }>((resolve, reject) => {
+      let stdout = "";
+      let stderr = "";
+      second.stdout?.on("data", (bytes: Buffer) => {
+        stdout += bytes.toString();
+      });
+      second.stderr?.on("data", (bytes: Buffer) => {
+        stderr += bytes.toString();
+      });
+      second.once("error", reject);
+      second.once("close", (code, signal) =>
+        resolve({ code, signal, stdout, stderr }),
+      );
+    });
+    onTestFinished(async () => {
+      if (second.exitCode === null && second.signalCode === null) {
+        try {
+          if (second.stdin !== null && !second.stdin.destroyed)
+            second.stdin.end();
+        } catch {
+          // Already closed.
+        }
+        if (await waitForClosed(secondClosed, LAUNCHER_TEARDOWN_GRACE_MS))
+          return;
+        forceStopLauncherTree(second);
+      }
+      await secondClosed.catch(() => undefined);
+    });
+
+    // Many 50 ms polls while the installer is held; without identity reuse
+    // each poll would re-enter ensureVerifiedInstallLock and respawn PowerShell.
+    await new Promise((resolve) => setTimeout(resolve, 600));
+    expect(second.exitCode).toBeNull();
+    const verifyDuringWait = Number.parseInt(
+      await readFile(verifyCountPath, "utf8"),
+      10,
+    );
+    expect(verifyDuringWait - verifyBeforeWaiter).toBeLessThanOrEqual(2);
+    await writeFile(releasePath, "go", { mode: 0o600 });
+    const [firstResult, secondResult] = await Promise.all([
+      firstClosed,
+      secondClosed,
+    ]);
+    expect(firstResult.code).toBe(0);
+    expect(secondResult.code).toBe(0);
+    expect(firstResult.stdout).toBe(JSON.stringify({ installs: 1 }));
+    expect(secondResult.stdout).toBe(JSON.stringify({ installs: 1 }));
+  },
+);
+
 it.skipIf(process.platform === "win32")(
   "shares one install lease across symlink-equivalent TMPDIR spellings",
   async () => {
@@ -794,6 +1161,7 @@ writeFileSync(
     const sharedPath = `${bin}${delimiter}${process.env.PATH ?? ""}`;
     const physicalEnv = {
       ...process.env,
+      XDG_CACHE_HOME: physicalRoot,
       TMPDIR: physicalRoot,
       TEMP: physicalRoot,
       TMP: physicalRoot,
@@ -802,6 +1170,7 @@ writeFileSync(
     };
     const aliasEnv = {
       ...process.env,
+      XDG_CACHE_HOME: aliasRoot,
       TMPDIR: aliasRoot,
       TEMP: aliasRoot,
       TMP: aliasRoot,
@@ -827,6 +1196,91 @@ writeFileSync(
     expect(secondResult.stdout).toBe(JSON.stringify({ installs: 1 }));
     expect(await readFile(counterPath, "utf8")).toBe("1");
     await access(join(prefix, READY_MARKER));
+  },
+);
+
+it.skipIf(process.platform === "win32")(
+  "prefers XDG_CACHE_HOME over TMPDIR for the native runtime cache",
+  async () => {
+    const version = "6.8.0-published-xdg-cache";
+    const xdgRoot = await createTestTempDirectory("rea-published-xdg-cache-");
+    const tmpRoot = await createTestTempDirectory("rea-published-xdg-tmpdir-");
+    await seedPublishedRuntime(
+      version,
+      "process.stdout.write('xdg-cache'); process.exit(0);",
+      xdgRoot,
+    );
+    const bin = await createTestTempDirectory("rea-published-xdg-npm-");
+    const npmEntry = join(bin, "npm-cli.cjs");
+    await writeFile(
+      npmEntry,
+      `#!/usr/bin/env node
+process.stderr.write("controlled npm install failure\\n");
+process.exit(1);
+`,
+    );
+    const { child, closed } = start([version], {
+      ...process.env,
+      XDG_CACHE_HOME: xdgRoot,
+      TMPDIR: tmpRoot,
+      TEMP: tmpRoot,
+      TMP: tmpRoot,
+      PATH: `${bin}${delimiter}${process.env.PATH ?? ""}`,
+      npm_execpath: npmEntry,
+    });
+    child.stdin.end();
+    const result = await closed;
+    expect(result.code, result.stderr).toBe(0);
+    expect(result.stdout).toBe("xdg-cache");
+    await expect(access(cacheRootFor(tmpRoot))).rejects.toMatchObject({
+      code: "ENOENT",
+    });
+    await access(join(installPrefix(version, xdgRoot), READY_MARKER));
+  },
+);
+
+it.skipIf(process.platform === "win32")(
+  "falls back to TMPDIR when XDG_CACHE_HOME cannot host the cache",
+  async () => {
+    const version = "6.8.0-published-xdg-fallback";
+    const workspace = await createTestTempDirectory(
+      "rea-published-xdg-fallback-",
+    );
+    const unusableXdg = join(workspace, "xdg-is-a-file");
+    await writeFile(unusableXdg, "not-a-directory", { mode: 0o600 });
+    const tmpRoot = join(workspace, "tmp");
+    await mkdir(tmpRoot, { recursive: true, mode: 0o700 });
+    await seedPublishedRuntime(
+      version,
+      "process.stdout.write('tmpdir-fallback'); process.exit(0);",
+      tmpRoot,
+    );
+    const bin = join(workspace, "bin");
+    await mkdir(bin);
+    const npmEntry = join(bin, "npm-cli.cjs");
+    await writeFile(
+      npmEntry,
+      `#!/usr/bin/env node
+process.stderr.write("controlled npm install failure\\n");
+process.exit(1);
+`,
+    );
+    const { child, closed } = start([version], {
+      ...process.env,
+      XDG_CACHE_HOME: unusableXdg,
+      // Keep HOME away from a usable ~/.cache so the next candidate is TMPDIR.
+      HOME: join(workspace, "no-home-cache"),
+      TMPDIR: tmpRoot,
+      TEMP: tmpRoot,
+      TMP: tmpRoot,
+      PATH: `${bin}${delimiter}${process.env.PATH ?? ""}`,
+      npm_execpath: npmEntry,
+    });
+    child.stdin.end();
+    const result = await closed;
+    expect(result.code, result.stderr).toBe(0);
+    expect(result.stdout).toBe("tmpdir-fallback");
+    await access(join(installPrefix(version, tmpRoot), READY_MARKER));
   },
 );
 
@@ -876,6 +1330,7 @@ process.exit(1);
       [version],
       {
         ...process.env,
+        XDG_CACHE_HOME: selectedRoot,
         TMPDIR: selectedRoot,
         TEMP: selectedRoot,
         TMP: selectedRoot,
@@ -1006,6 +1461,7 @@ writeFileSync(
     const sharedPath = `${bin}${delimiter}${process.env.PATH ?? ""}`;
     const physicalEnv = {
       ...process.env,
+      XDG_CACHE_HOME: physicalRoot,
       TMPDIR: physicalRoot,
       TEMP: physicalRoot,
       TMP: physicalRoot,
@@ -1014,6 +1470,7 @@ writeFileSync(
     };
     const aliasEnv = {
       ...process.env,
+      XDG_CACHE_HOME: aliasRoot,
       TMPDIR: aliasRoot,
       TEMP: aliasRoot,
       TMP: aliasRoot,
@@ -1140,6 +1597,7 @@ writeFileSync(
 
     const { child, closed } = start([version], {
       ...process.env,
+      XDG_CACHE_HOME: physicalRoot,
       TMPDIR: physicalRoot,
       TEMP: physicalRoot,
       TMP: physicalRoot,
@@ -1799,6 +2257,7 @@ it("refuses a symlinked cache root without changing the target mode", async () =
   const { child, closed } = start([version], {
     ...process.env,
     PATH: missingBin,
+    XDG_CACHE_HOME: temporaryRoot,
     TEMP: temporaryRoot,
     TMP: temporaryRoot,
     TMPDIR: temporaryRoot,
@@ -1842,6 +2301,7 @@ writeFileSync(entry, "process.exit(0);", { mode: 0o600 });
   const { child, closed } = start([version], {
     ...process.env,
     PATH: `${bin}${delimiter}${process.env.PATH ?? ""}`,
+    XDG_CACHE_HOME: spacedTmp,
     TEMP: spacedTmp,
     TMP: spacedTmp,
     TMPDIR: spacedTmp,

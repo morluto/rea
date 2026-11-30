@@ -22,15 +22,16 @@ import {
   writeFileSync,
 } from "node:fs";
 import { createConnection, createServer } from "node:net";
-import { tmpdir } from "node:os";
-import { join, win32 } from "node:path";
+import { homedir, tmpdir } from "node:os";
+import { isAbsolute, join, win32 } from "node:path";
 import { setImmediate as nextMacrotask } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 
 import { npmInvocation } from "./lib/npm-invocation.mjs";
 
 // Marketplace and Codex checkouts keep source package.json at the plugin root.
-// Install the published artifact under an owner-private cache (POSIX tmpdir, or
+// Install the published artifact under an owner-private cache suitable for
+// native executable mappings (POSIX XDG/user cache with tmpdir fallback, or
 // Windows LOCALAPPDATA — never a shared TEMP) and run it in-process so the
 // plugin client owns the same process that registered shutdown handlers. An
 // npx/npm script-shell child can exit without delivering signals or awaiting
@@ -62,16 +63,90 @@ const cacheDirectoryName =
   uid === undefined ? "rea-plugin-mcp" : `rea-plugin-mcp-${uid}`;
 
 /**
- * Parent of the executable cache. POSIX uses the process temp root; Windows
+ * True when a directory admits executable mappings needed by native addons
+ * (dlopen / mmap PROT_EXEC). A shebang probe fails the same way on classic
+ * noexec mounts that later refuse @napi-rs/lzma, node-pty, or Frida.
+ */
+const directoryAllowsNativeExecutableCode = (directory) => {
+  const probeDirectory = join(
+    directory,
+    `.rea-plugin-exec-probe-${String(process.pid)}`,
+  );
+  const probePath = join(probeDirectory, "probe");
+  try {
+    mkdirSync(probeDirectory, { recursive: true, mode: 0o700 });
+    writeFileSync(probePath, "#!/bin/sh\nexit 0\n", { mode: 0o700 });
+    const result = spawnSync(probePath, [], {
+      encoding: "utf8",
+      timeout: 5_000,
+      windowsHide: true,
+      cwd: directory,
+    });
+    return result.error === undefined && result.status === 0;
+  } catch {
+    return false;
+  } finally {
+    try {
+      rmSync(probeDirectory, { recursive: true, force: true });
+    } catch {
+      // Retain a probe tree whose removal failed.
+    }
+  }
+};
+
+/**
+ * POSIX parents preferred for the native runtime cache. Prefer durable user
+ * cache locations over TMPDIR: /tmp is commonly mounted noexec.
+ */
+const posixCacheParentCandidates = () => {
+  /** @type {string[]} */
+  const candidates = [];
+  const seen = new Set();
+  const add = (candidate) => {
+    if (candidate === undefined) return;
+    const trimmed = candidate.trim();
+    if (trimmed === "" || !isAbsolute(trimmed) || seen.has(trimmed)) return;
+    seen.add(trimmed);
+    candidates.push(trimmed);
+  };
+  add(process.env.XDG_CACHE_HOME);
+  try {
+    add(join(homedir(), ".cache"));
+  } catch {
+    // homedir() throws when HOME/USERPROFILE cannot be resolved.
+  }
+  add(tmpdir());
+  return candidates;
+};
+
+/**
+ * Parent of the executable cache. POSIX selects an owner-private parent that
+ * admits native executable mappings (XDG/user cache, then tmpdir). Windows
  * uses per-user LOCALAPPDATA so a shared TEMP/TMP (for example C:\\Temp) cannot
  * host a foreign ready cache. Mirrors PrivateRuntimeRoot's Windows privacy
  * boundary at the script layer without the native addon.
  */
 const cacheParentRoot = () => {
-  if (process.platform !== "win32") return tmpdir();
-  const local = process.env.LOCALAPPDATA?.trim();
-  if (local) return local;
-  throw new Error("LOCALAPPDATA is required for the Windows executable cache");
+  if (process.platform === "win32") {
+    const local = process.env.LOCALAPPDATA?.trim();
+    if (local) return local;
+    throw new Error(
+      "LOCALAPPDATA is required for the Windows executable cache",
+    );
+  }
+  for (const candidate of posixCacheParentCandidates()) {
+    try {
+      // Admit the parent before probing so a missing/broken path fails closed
+      // to the next candidate rather than creating it under a foreign root.
+      statSync(candidate === "" ? candidate : `${candidate}/.`);
+      if (directoryAllowsNativeExecutableCode(candidate)) return candidate;
+    } catch {
+      // Try the next candidate.
+    }
+  }
+  throw new Error(
+    "no owner-private cache parent allows native executable mappings",
+  );
 };
 
 /**
@@ -82,13 +157,14 @@ const cacheParentRoot = () => {
 let cacheRoot = join(
   process.platform === "win32" && process.env.LOCALAPPDATA?.trim()
     ? process.env.LOCALAPPDATA.trim()
-    : tmpdir(),
+    : process.env.XDG_CACHE_HOME?.trim() || tmpdir(),
   cacheDirectoryName,
 );
 
-// Native bindings (for example Frida) are arch-specific. ARM64 and Rosetta x64
-// clients under the same user must not share one install prefix or lock.
-const installKey = `${version}-${process.arch}`;
+// Native bindings (for example Frida) are arch- and NODE_MODULE_VERSION-
+// specific. ARM64 and Rosetta x64 clients, or Node 22 then 24 under the same
+// user, must not share one install prefix or lock.
+const installKey = `${version}-${process.arch}-abi${process.versions.modules}`;
 
 /**
  * Tighten an already-admitted owner directory without following a replacement
@@ -555,10 +631,62 @@ const lockOwnerAlive = (lockPath) =>
     socket.once("timeout", () => done(false));
   });
 
+/**
+ * Remember a Windows lock whose private ACL this process already confirmed so
+ * waiters do not respawn powershell.exe on every 50 ms poll while another
+ * installer holds the cold-start lock.
+ * @type {string | undefined}
+ */
+let verifiedWindowsLockIdentity;
+
+const windowsLockIdentity = (lockPath) => {
+  const stats = lstatSync(lockPath);
+  return `${lockPath}\0${String(stats.ino)}\0${String(stats.birthtimeMs)}\0${String(stats.mtimeMs)}`;
+};
+
+/** Verify lock privacy; on Windows reuse a prior successful ACL observation. */
+const ensureVerifiedInstallLock = (lockPath) => {
+  if (process.platform === "win32") {
+    const identity = windowsLockIdentity(lockPath);
+    if (verifiedWindowsLockIdentity === identity) return;
+    verifyOwnedCachePath(lockPath, "lock");
+    // Re-read after ACL repair: icacls can advance mtime and would otherwise
+    // invalidate a pre-verify identity on the next waiter poll.
+    verifiedWindowsLockIdentity = windowsLockIdentity(lockPath);
+    return;
+  }
+  verifyOwnedCachePath(lockPath, "lock");
+};
+
+const clearVerifiedInstallLock = (lockPath) => {
+  if (
+    process.platform === "win32" &&
+    verifiedWindowsLockIdentity !== undefined &&
+    verifiedWindowsLockIdentity.startsWith(`${lockPath}\0`)
+  )
+    verifiedWindowsLockIdentity = undefined;
+};
+
 const claimInstallLock = async (lockPath) => {
   mkdirSync(lockPath, { mode: 0o700 });
-  verifyOwnedCachePath(lockPath, "lock");
-  return bindLockLease(lockPath);
+  // Bind the live lease before ACL inspection/repair. On Windows the PowerShell
+  // observer may take up to WINDOWS_PRIVATE_ACL_OBSERVER_TIMEOUT_MS, longer than
+  // ABANDONED_LOCK_GRACE_MS; publishing the pipe first keeps concurrent
+  // recoverers from deleting this claim mid-verify and racing the same pipe.
+  const server = await bindLockLease(lockPath);
+  try {
+    ensureVerifiedInstallLock(lockPath);
+  } catch (cause) {
+    releaseLockLease(server);
+    clearVerifiedInstallLock(lockPath);
+    try {
+      rmSync(lockPath, { recursive: true, force: true });
+    } catch {
+      // Retain a refused lock whose removal failed.
+    }
+    throw cause;
+  }
+  return server;
 };
 
 /**
@@ -575,7 +703,7 @@ const tryAcquireInstallLock = async (lockPath) => {
 
   let ownerAlive = false;
   try {
-    verifyOwnedCachePath(lockPath, "lock");
+    ensureVerifiedInstallLock(lockPath);
     ownerAlive = await lockOwnerAlive(lockPath);
   } catch (cause) {
     if (cause instanceof Error && cause.message.includes("executable cache"))
@@ -621,6 +749,7 @@ const tryAcquireInstallLock = async (lockPath) => {
     // is not readiness of the lease; treat that window as pending.
     if (!isOlderThanGrace(lockPath)) return { acquired: false };
 
+    clearVerifiedInstallLock(lockPath);
     rmSync(lockPath, { recursive: true, force: true });
     try {
       return { acquired: true, server: await claimInstallLock(lockPath) };
@@ -639,6 +768,7 @@ const tryAcquireInstallLock = async (lockPath) => {
 
 const releaseInstallLock = (lockPath, server) => {
   releaseLockLease(server);
+  clearVerifiedInstallLock(lockPath);
   rmSync(lockPath, { recursive: true, force: true });
 };
 
