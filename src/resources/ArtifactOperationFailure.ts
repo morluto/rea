@@ -32,10 +32,13 @@ export const translateArtifactFailure = (
     return projectZstandardFrameAllowance(operation, cause);
   if (cause instanceof ArtifactReaderFailure) {
     const target = artifactReaderTargetFailure(operation, path, cause);
-    if (target === undefined)
-      return translateArtifactOperationFailure(operation, cause);
-    bindArtifactFileCleanup(cause, target);
-    return target;
+    const error = target ?? translateArtifactOperationFailure(operation, cause);
+    if (target !== undefined) bindArtifactFileCleanup(cause, target);
+    for (const secondary of cause.secondaryFailures ?? [])
+      error.retainSecondaryFailure(
+        translateArtifactFailure(operation, path, secondary),
+      );
+    return error;
   }
   // Keep typed Evidence and other analysis failures instead of reducing them to I/O.
   if (cause instanceof AnalysisError) return cause;
