@@ -279,6 +279,45 @@ describe("romfs domain parser", () => {
     expect(byPath.get("etc/hostname.bak")?.limitations[0]).toContain(
       "hardlink",
     );
+    expect(byPath.get("etc/hostname.bak")?.metadata.hardlink_target).toBe(
+      "etc/hostname",
+    );
+    expect(byPath.get("etc/hostname")?.metadata).not.toHaveProperty(
+      "hardlink_target",
+    );
+  });
+
+  it("leaves a hardlink target null when its header is not a listed entry", async () => {
+    const fixtureFor = (targetOffset?: number) =>
+      buildRomfsImage({
+        entries: [
+          { kind: "fifo", name: "initctl" },
+          {
+            kind: "hardlink",
+            name: "alias",
+            ...(targetOffset === undefined
+              ? { targetPath: "initctl" }
+              : { targetOffset }),
+          },
+        ],
+      });
+    const special = fixtureFor();
+    const dotOffset = special.firstHeaderOffset;
+    for (const built of [special, fixtureFor(dotOffset)]) {
+      const result = await parseRomfsImage(
+        built.bytes.length,
+        bufferReader(built.bytes),
+      );
+      expect(result.ok).toBe(true);
+      if (!result.ok) return;
+      const alias = result.value.entries.find((e) => e.path === "alias");
+      expect(alias?.metadata.hardlink_target).toBeNull();
+      expect(alias?.limitations).toContainEqual(
+        expect.stringMatching(
+          /is not a listed entry; hardlink_target is unknown/u,
+        ),
+      );
+    }
   });
 
   it("records superblock checksum mismatch as a limitation and drops completeness", async () => {

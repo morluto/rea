@@ -372,12 +372,28 @@ const declarationsByKind: {
     notCompared:
       "Its superblock facts and walk counts come from the filesystem image's own bytes, which content comparison covers.",
   },
-  /** What a romfs entry header declares beyond its bytes: its type and executable bit. */
+  /**
+   * What a romfs entry header declares beyond its bytes: its type, executable
+   * bit, and for a hard link the logical path of its target. Header offsets are
+   * layout, so a hard link compares by target path, and an unresolved target
+   * stays unknown.
+   */
   "romfs-entry": {
-    declaration: (metadata) => ({
-      entry_type: metadata.entry_type,
-      executable: metadata.executable,
-    }),
+    declaration: (metadata) =>
+      metadata.entry_type === "hardlink"
+        ? {
+            entry_type: metadata.entry_type,
+            executable: metadata.executable,
+            hardlink_target: metadata.hardlink_target ?? null,
+          }
+        : {
+            entry_type: metadata.entry_type,
+            executable: metadata.executable,
+          },
+    unreadable: (metadata) =>
+      metadata.entry_type === "hardlink" && metadata.hardlink_target == null
+        ? ["hardlink_target"]
+        : [],
   },
   /**
    * How the volume table declares a volume, independent of PEB placement.

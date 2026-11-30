@@ -956,6 +956,26 @@ export async function parseRomfsImage(
     }
   }
 
+  // Resolve hard link targets once every listed header offset is known.
+  const pathsByHeaderOffset = new Map(
+    entries.map((entry) => [entry.headerOffset, entry.path]),
+  );
+  const resolvedEntries = entries.map((entry): RomfsEntry => {
+    if (entry.entryType !== "hardlink") return entry;
+    const hardlinkTarget = pathsByHeaderOffset.get(entry.specInfo) ?? null;
+    return {
+      ...entry,
+      limitations:
+        hardlinkTarget === null
+          ? [
+              ...entry.limitations,
+              `romfs hardlink target header ${formatHex32(entry.specInfo)} is not a listed entry; hardlink_target is unknown.`,
+            ]
+          : entry.limitations,
+      metadata: { ...entry.metadata, hardlink_target: hardlinkTarget },
+    };
+  });
+
   if (invalidHeaderChecksumCount > 0) {
     limitations.push(
       `romfs contains ${String(invalidHeaderChecksumCount)} file header${invalidHeaderChecksumCount === 1 ? "" : "s"} with an invalid 32-bit word-sum checksum.`,
@@ -994,7 +1014,7 @@ export async function parseRomfsImage(
       special_node_count: specialNodeCount,
       invalid_header_checksum_count: invalidHeaderChecksumCount,
     },
-    entries,
+    entries: resolvedEntries,
     omissions,
     complete,
     limitations,

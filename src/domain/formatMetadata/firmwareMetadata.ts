@@ -885,5 +885,10 @@ export const romfsEntryMetadataSchema = z.strictObject({
   executable: z.boolean(),
   header_checksum_valid: z.boolean(),
   source_name: z.string(),
+  /**
+   * Hard links only: logical path of the listed entry whose header the link
+   * names, or null when that header is not a listed entry.
+   */
+  hardlink_target: z.string().nullable().exactOptional(),
 });
 export type RomfsEntryMetadata = z.infer<typeof romfsEntryMetadataSchema>;

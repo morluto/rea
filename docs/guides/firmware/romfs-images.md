@@ -54,7 +54,10 @@ coverage `unknown`.
   followed.
 - **Hard links** (type `0`, excluding `.` and `..`): listed as `metadata`
   entries with their target header offset in `spec_info` and a limitation,
-  without dereferencing.
+  without dereferencing. `hardlink_target` names the logical path of the listed
+  entry at that offset, or is `null` when the header is not a listed entry.
+  Artifact comparison compares a hard link by `hardlink_target`, so a link
+  moved to another file is a change, and a `null` target is unknown.
 - **Block devices, character devices, sockets, and FIFOs** (types `4` through
   `7`): omitted via traversal omissions (`block-device`, `character-device`,
   `socket`, `fifo`) and counted in `special_node_count`.
