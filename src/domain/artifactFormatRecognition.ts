@@ -1,7 +1,9 @@
+import { LABVIEW_RSRC_MAGIC } from "./labview/labviewArtifact.js";
 import type { ArtifactFormatId } from "./artifactGraph.js";
 import { hasAndroidBootImageMagic } from "./androidBootImageFormat.js";
 import { hasAndroidDtboMagic } from "./firmware/androidDtboFormat.js";
 import { hasBinaryPlistSignature } from "./apple/appleArchiveFormat.js";
+import { hasImage4Prefix } from "./apple/image4.js";
 import { hasDfuSePrefix, isDfuSeFile } from "./firmware/dfuse.js";
 import { ESP8266_REFUSAL, recognizeEspImage } from "./firmware/espImage.js";
 import { hasFitImagesNode } from "./firmware/fitImage.js";
@@ -9,6 +11,7 @@ import { detectHexRecordEncoding } from "./firmware/hexRecords.js";
 import { hasUf2Block } from "./firmware/uf2.js";
 import { hasGodotPckHeader } from "./godotPckFormat.js";
 import { nesContainerFormat, parseInesLayout } from "./inesContainer.js";
+import { type MegaDriveLayout, recognizeMegaDriveRom } from "./megaDriveRom.js";
 import { n64RomRecognition } from "./n64Rom.js";
 import { hasNdsHeader } from "./ndsRom.js";
 import {
@@ -29,6 +32,10 @@ import { hasUnityFsHeader } from "./unityfsFormat.js";
 import { hasMftFileRecordHeader } from "./windows/ntfsMft.js";
 import { hasSystemdJournalHeader } from "./linux/systemdJournal.js";
 import { hasAuditdLogRecord } from "./linux/auditdLog.js";
+import {
+  hasKubernetesAuditEvent,
+  kubernetesAuditNeedsMore,
+} from "./linux/kubernetesAuditEventProbe.js";
 import { hasWindowsShortcutHeader } from "./windows/windowsShortcutHeader.js";
 import { BinaryFormatFailure } from "./binaryContainer.js";
 import {
@@ -60,6 +67,7 @@ export type RecognizedArtifactFormat = Extract<
   ArtifactFormatId,
   | "ines"
   | "nds"
+  | "mega-drive-rom"
   | "n64-rom"
   | "zip"
   | "godot-pck"
@@ -93,9 +101,11 @@ export type RecognizedArtifactFormat = Extract<
   | "esp-image"
   | "fit"
   | "qualcomm-mbn"
+  | "apple-img4"
   | "ntfs-mft"
   | "systemd-journal"
   | "auditd-log"
+  | "kubernetes-audit-log"
   | "plist"
   | StandaloneArtifactFormat
 >;
@@ -111,6 +121,7 @@ export const STANDALONE_ARTIFACT_FORMATS = [
   "devicetree",
   "esp-nvs",
   "deb",
+  "labview-rsrc",
 ] as const;
 
 export type StandaloneArtifactFormat =
@@ -135,6 +146,8 @@ export interface ArtifactRecognitionInput {
    * route has read them and the prefix does not reach them.
    */
   readonly iso9660Descriptor?: Uint8Array | undefined;
+  /** Result of the bounded continuation when the fixed prefix was insufficient. */
+  readonly kubernetesAuditEvent?: boolean | undefined;
 }
 
 /**
@@ -174,10 +187,27 @@ const when =
     claims(prefix) ? { state: "recognized", format } : undefined;
 
 /**
+ * The Mega Drive layout this prefix shows. It yields to ELF, Mach-O, DOS MZ
+ * and FAT, so a native header is not claimed because its bytes also match.
+ */
+const megaDriveLayout = (
+  prefix: Buffer,
+  fileSize: number,
+): MegaDriveLayout | undefined =>
+  claimsExecutableHeader(prefix, fileSize)
+    ? undefined
+    : recognizeMegaDriveRom(prefix, fileSize);
+/**
  * The one ordered recognizer table. Inventory classification and binary
  * target resolution both walk it, so the same bytes reach the same verdict;
  * each route decides only what a refusal or a missing input means for it.
  */
+/** A LabVIEW RSRC container starts with its own six-byte magic. */
+const hasLabviewRsrcHeader = (prefix: Buffer): boolean =>
+  prefix.length >= LABVIEW_RSRC_MAGIC.length &&
+  prefix.subarray(0, LABVIEW_RSRC_MAGIC.length).toString("latin1") ===
+    LABVIEW_RSRC_MAGIC;
+
 export const ARTIFACT_FORMAT_RECOGNIZERS: readonly ArtifactFormatRecognizer[] =
   [
     ({ prefix, fileSize }) => {
@@ -201,6 +231,7 @@ export const ARTIFACT_FORMAT_RECOGNIZERS: readonly ArtifactFormatRecognizer[] =
       "wxapkg",
       (prefix) => hasWxapkgEncryptedMagic(prefix) || hasWxapkgHeader(prefix),
     ),
+    when("apple-img4", hasImage4Prefix),
     // A ustar or GNU header, or a gzip member whose first block is one.
     ({ prefix }) => {
       if (recognizeTarPrefix(prefix) !== undefined)
@@ -283,6 +314,17 @@ export const ARTIFACT_FORMAT_RECOGNIZERS: readonly ArtifactFormatRecognizer[] =
         ? { state: "recognized", format: "iso9660" }
         : undefined;
     },
+    // An SMD copier dump stores its 16 KiB block count in byte 0, so 233 or
+    // 489 blocks put 0xE9 there, the ESP image magic. The ESP image has only
+    // that one-byte magic and plausibility checks; an SMD dump must also carry
+    // the AA BB copier mark at byte 8, the SEGA bytes its interleaving puts at
+    // 640 and 641, and a size of exactly 512 bytes plus whole blocks. The
+    // stronger SMD signature is therefore decided first. A plain image has
+    // only SEGA at 0x100 and is decided after the leading-magic formats below.
+    ({ prefix, fileSize }) =>
+      megaDriveLayout(prefix, fileSize) === "smd"
+        ? { state: "recognized", format: "mega-drive-rom" }
+        : undefined,
     // A C3 or S3 flash dump begins with its bootloader image, so the flash
     // layout is decided before the image header.
     ({ espFlashLayout }) =>
@@ -302,6 +344,16 @@ export const ARTIFACT_FORMAT_RECOGNIZERS: readonly ArtifactFormatRecognizer[] =
     when("ntfs-mft", hasMftFileRecordHeader),
     when("systemd-journal", hasSystemdJournalHeader),
     when("auditd-log", hasAuditdLogRecord),
+    ({ prefix, fileSize, kubernetesAuditEvent }) => {
+      if (
+        kubernetesAuditEvent === undefined &&
+        kubernetesAuditNeedsMore(prefix, fileSize)
+      )
+        return { state: "needs-input", format: "kubernetes-audit-log" };
+      return (kubernetesAuditEvent ?? hasKubernetesAuditEvent(prefix, fileSize))
+        ? { state: "recognized", format: "kubernetes-audit-log" }
+        : undefined;
+    },
     when("sqlite", hasSqliteHeader),
     when("windows-shortcut", hasWindowsShortcutHeader),
     when("deb", hasDebPackageHeader),
@@ -332,7 +384,14 @@ export const ARTIFACT_FORMAT_RECOGNIZERS: readonly ArtifactFormatRecognizer[] =
       return { state: "recognized", format: "devicetree" };
     },
     // Binary plists, including keyed archives, often use other extensions.
+    when("labview-rsrc", hasLabviewRsrcHeader),
     when("plist", hasBinaryPlistSignature),
+    // A plain image: SEGA at 0x100. The SMD layout was decided before the
+    // ESP image above.
+    ({ prefix, fileSize }) =>
+      megaDriveLayout(prefix, fileSize) === "plain"
+        ? { state: "recognized", format: "mega-drive-rom" }
+        : undefined,
     // No magic: the stored logo CRC and a matching checksum claim it, after
     // every format with a leading signature.
     when("nds", hasNdsHeader),

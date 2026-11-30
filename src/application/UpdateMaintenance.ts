@@ -154,12 +154,18 @@ export const existingMaintenanceScope = async (
     environment,
   });
   const settings = explicitSetupRegistrationEnvironment(environment);
-  for (const { status: registration, activation, client } of registrations) {
+  for (const {
+    status: registration,
+    activation,
+    client,
+    readOnlyRegistration,
+  } of registrations) {
     if (registration.state === "unknown" || registration.state === "invalid") {
       unresolved.push(registration);
       continue;
     }
     if (
+      readOnlyRegistration === true ||
       activation !== "enabled" ||
       (registration.state !== "aligned" && registration.state !== "stale") ||
       registration.command_identity !== "owned"
