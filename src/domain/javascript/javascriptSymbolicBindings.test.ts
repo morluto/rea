@@ -443,6 +443,20 @@ it("keeps rest-array membership in a snapshot before a length write", () => {
   );
 });
 
+it("invalidates added indices on length writes while retaining named members", () => {
+  inspectFixture(
+    `function f(...a) {
+    a.extra = 1; a[2] = 1; a.length = 0; return {...a};
+  } inspect(f(1, 2));`,
+    (bindings, node) => {
+      const value = bindings.evaluate(node.arguments[0]);
+      expect(bindings.members(value)).toEqual(["extra"]);
+      expect(bindings.unknownMembers(value)).toBeGreaterThan(0);
+      return value;
+    },
+  );
+});
+
 it("preserves value facts across enumeration-only changes", () => {
   expect(
     inspectOne(`function f(o) {

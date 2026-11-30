@@ -1313,7 +1313,12 @@ export class JavaScriptSymbolicBindings {
       const key = write.path[0]!;
       if (value.kind === "array" && key === "length") {
         unknownCount = Math.max(1, unknownCount);
-        for (const member of members) enumeration.set(member, "unknown");
+        for (const member of members)
+          if (semanticArrayIndex(member) !== null)
+            enumeration.set(member, "unknown");
+        for (const member of enumeration.keys())
+          if (semanticArrayIndex(member) !== null)
+            enumeration.set(member, "unknown");
         continue;
       }
       const current =
