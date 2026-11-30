@@ -6,7 +6,10 @@ import { join } from "node:path";
 import { expect } from "vitest";
 import { cliTest, type TestCli } from "../../support/cli/cliFixture.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import { connectLocalToolsMcp } from "../../fixtures/localToolsMcp.js";
+import {
+  connectLocalToolsMcp,
+  lazyLocalToolsMcp,
+} from "../../fixtures/localToolsMcp.js";
 import { advertisedMcpToolSchemas } from "../../fixtures/advertisedMcpTool.js";
 import { parseEvidence, type Evidence } from "../../../src/domain/evidence.js";
 import { evidenceBundleSchema } from "../../../src/domain/evidenceBundle.js";
@@ -145,6 +148,11 @@ const checkAdvertisedSchema = async (
     );
 };
 
+/** One stdio MCP session for the file; each test passes its own schema path. */
+const graphqlMcp = lazyLocalToolsMcp({
+  REA_MCP_TOOL_FAMILIES: "application,session",
+});
+
 cliTest(
   "imports unchanged SWAPI SDL through public CLI/MCP with exact bindings, selected replies and source-free retained pages",
   async ({ cli }) => {
@@ -157,9 +165,7 @@ cliTest(
     );
     await writeFile(path, bytes);
     await writeFile(operationsPath, operations);
-    const { client, call } = await connectLocalToolsMcp({
-      REA_MCP_TOOL_FAMILIES: "application,session",
-    });
+    const { client, call } = await graphqlMcp();
     const input = {
       path,
       format: "graphql-sdl",
@@ -293,9 +299,7 @@ cliTest(
       operations_path = join(root, "queries.graphql");
     await writeFile(path, "type Query { value: String value: Int }");
     await writeFile(operations_path, "query Q { value ...Missing }");
-    const { call } = await connectLocalToolsMcp({
-      REA_MCP_TOOL_FAMILIES: "application,session",
-    });
+    const { call } = await graphqlMcp();
     const result = await call("inspect_api_contract", {
       path,
       format: "graphql-sdl",
@@ -368,9 +372,7 @@ cliTest(
     const path = join(root, "malformed.graphql");
     const text = 'type Query { field: "https://u:p@host/path" }';
     await writeFile(path, text);
-    const { call } = await connectLocalToolsMcp({
-      REA_MCP_TOOL_FAMILIES: "application,session",
-    });
+    const { call } = await graphqlMcp();
     const response = await call("inspect_api_contract", {
       path,
       format: "graphql-sdl",
@@ -412,5 +414,116 @@ cliTest(
         },
       },
     });
+  },
+);
+
+cliTest(
+  "reports details.limit with required_value and adapter-spelled recovery for max_file_bytes through CLI and MCP",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-public-api-limit-");
+    const path = join(root, "schema.graphql");
+    const text = "type Query { ping: String }\n";
+    const bytes = Buffer.byteLength(text);
+    await writeFile(path, text);
+
+    const cliRefused = await cli.run({
+      arguments: [
+        "inspect-api-contract",
+        path,
+        "--contract-format",
+        "graphql-sdl",
+        "--max-file-bytes",
+        "8",
+        "--json",
+      ],
+    });
+    expect(cliRefused.exitCode, cliRefused.stderr).toBe(1);
+    expect(cliRefused.json).toMatchObject({
+      code: "resource_constraint",
+      retryable: false,
+      details: {
+        limit: {
+          control_kind: "parameter",
+          parameter: "max_file_bytes",
+          cli_flag: "--max-file-bytes",
+          effective_value: 8,
+          unit: "bytes",
+          minimum: 1,
+          maximum: 33_554_432,
+          default_value: 33_554_432,
+          applies_at: "next_call",
+          required_value: bytes,
+        },
+        refusal: {
+          kind: "adjustable_budget",
+          operation: "inspect_api_contract",
+          control: "max_file_bytes",
+          effective_value: 8,
+          unit: "bytes",
+          range: { minimum: 1, maximum: 33_554_432 },
+          default_value: 33_554_432,
+          required_value: bytes,
+        },
+      },
+    });
+    const cliRemediation = (
+      cliRefused.json as { remediation?: { action?: string } }
+    ).remediation?.action;
+    expect(cliRemediation).toContain("--max-file-bytes");
+    expect(cliRemediation).toContain("rea inspect-api-contract");
+
+    const cliAdmitted = await cli.run({
+      arguments: [
+        "inspect-api-contract",
+        path,
+        "--contract-format",
+        "graphql-sdl",
+        "--max-file-bytes",
+        String(bytes),
+        "--json",
+      ],
+    });
+    expect(cliAdmitted.exitCode, cliAdmitted.stderr).toBe(0);
+
+    const { call } = await graphqlMcp();
+    const mcpRefused = await call("inspect_api_contract", {
+      path,
+      format: "graphql-sdl",
+      max_file_bytes: 8,
+    });
+    expect(mcpRefused.isError).toBe(true);
+    const mcpError = parseMcpToolError(mcpRefused).error;
+    expect(mcpError).toMatchObject({
+      code: "resource_constraint",
+      retryable: false,
+      details: {
+        limit: {
+          control_kind: "parameter",
+          parameter: "max_file_bytes",
+          effective_value: 8,
+          unit: "bytes",
+          minimum: 1,
+          maximum: 33_554_432,
+          default_value: 33_554_432,
+          applies_at: "next_call",
+          required_value: bytes,
+        },
+        refusal: {
+          kind: "adjustable_budget",
+          operation: "inspect_api_contract",
+          control: "max_file_bytes",
+          effective_value: 8,
+          unit: "bytes",
+          range: { minimum: 1, maximum: 33_554_432 },
+          default_value: 33_554_432,
+          required_value: bytes,
+        },
+      },
+    });
+    expect(mcpError.details?.limit).not.toHaveProperty("cli_flag");
+    expect(mcpError.remediation?.action).toContain("max_file_bytes");
+    expect(mcpError.remediation?.action).toContain(
+      `at least ${String(bytes)} bytes`,
+    );
   },
 );

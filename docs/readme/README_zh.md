@@ -23,7 +23,7 @@
 
 [快速开始](#快速开始) · [案例](#案例) · [REA 的工作原理](#rea-的工作原理) · [可以分析什么](#可以分析什么) · [构建 RL 环境](#build-rl-environments) · [常见问题](#常见问题) · [文档](#文档)
 
-<code>npx rea-agents setup</code>
+<a href="../getting-started/installation.md#user-owned-npm-installation"><code>npm install --global rea-agents</code></a> · <code>rea setup</code>
 
 </div>
 
@@ -71,8 +71,11 @@ REA 将智能体连接到分析工具，用于检查原生二进制文件、Java
 
 安装 [Node.js 和 npm](../reference/supported-targets.md) 后，在目标项目之外的可信目录中运行以下命令。
 
+客户端设置需要更新后仍可用的 Node.js 和 REA 路径，以及可写的 npm 前缀。如果使用系统安装的 Node.js、`nvm`、`fnm` 或其他版本管理器，请在运行这些命令前按照[安装指南](../getting-started/installation.md#package-runners-and-global-installation)操作。
+
 ```bash
-npx rea-agents setup
+npm install --global rea-agents
+rea setup
 ```
 
 选择智能体，检查计划中的变更并批准。设置流程会添加 REA 的 MCP 服务和匹配的工作流指引，并备份已有配置。完成后重启智能体。
@@ -97,7 +100,7 @@ npx -y rea-agents@latest analyze-javascript-application /absolute/path/to/app --
 
 结果包含模块、导入、Electron 边界及相关证据。将路径替换为你的目标路径，例如 Windows 上的 `"D:/apps/example"`。
 
-如果需要经常使用，可以安装 `rea` 命令：
+[如果需要经常使用，可以安装 `rea` 命令：](../getting-started/installation.md#user-owned-npm-installation)
 
 ```bash
 npm install --global rea-agents
@@ -116,10 +119,11 @@ rea --help
 rea update
 ```
 
-如果使用 `npx`，通过以下命令更新智能体设置：
+要全局安装最新版本并刷新智能体设置：
 
 ```bash
-npx rea-agents@latest setup
+npm install --global rea-agents@latest
+rea setup
 ```
 
 [更新与卸载](../getting-started/installation.md#diagnose-update-and-remove)
@@ -211,7 +215,7 @@ REA 会在操作需要时启动 Hopper。在 macOS 上，首次运行时可能�
 <details>
 <summary><strong>从 skills.sh 安装 skill 有什么作用？</strong></summary>
 
-skill 为智能体提供调查指引。使用 `npx rea-agents setup` 注册 REA 的 MCP 服务并安装匹配的指引，然后重启智能体。见[仅安装 skill](../getting-started/installation.md#skill-only-installation)。
+skill 为智能体提供调查指引。使用 `npm install --global rea-agents` / `rea setup` 注册 REA 的 MCP 服务并安装匹配的指引，然后重启智能体。见[仅安装 skill](../getting-started/installation.md#skill-only-installation)。
 
 </details>
 
@@ -240,10 +244,11 @@ REA 在本机分析目标。智能体会接收工具结果，其模型提供商�
 rea update
 ```
 
-通过 `npx` 设置智能体时使用：
+要刷新到最新的全局版本：
 
 ```bash
-npx rea-agents@latest setup
+npm install --global rea-agents@latest
+rea setup
 ```
 
 如果正在使用智能体，请完成[设置更新](#更新-rea)并重启智能体。重试同一任务。如果问题仍然存在，请[提交 issue](https://github.com/morluto/rea/issues)，附上 REA 版本、目标类型、复现步骤和错误输出。

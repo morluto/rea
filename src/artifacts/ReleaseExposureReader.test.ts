@@ -33,7 +33,7 @@ import {
 } from "./pyinstaller/CArchive.fixture.js";
 import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
 import { asarHeaderBytes } from "../../tests/fixtures/asarHeader.js";
-import { binaryPlistObjectTable } from "../../tests/fixtures/binaryPlistObjectTable.js";
+import { binaryPlistFromObjects } from "../../tests/fixtures/binaryPlistObjectTable.js";
 import { javaClassFile } from "../../tests/fixtures/javaClassFile.js";
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
 import { universalMacho } from "../../tests/fixtures/universalMacho.js";
@@ -45,6 +45,7 @@ import {
   ArtifactReaderFailure,
   type ArtifactEntry,
   type ArtifactReader,
+  malformedArtifact,
 } from "../resources/ArtifactReader.js";
 import {
   assembleReleaseExposureReport,
@@ -2493,24 +2494,12 @@ const bundled = async (
 };
 
 /** One dictionary whose value objects are the given encoded objects. */
-const binaryPlist = (key: string, value: Buffer): Buffer => {
-  const objects = [
+const binaryPlist = (key: string, value: Buffer): Buffer =>
+  binaryPlistFromObjects([
     Buffer.from([0xd1, 1, 2]),
     Buffer.concat([Buffer.from([0x50 | key.length]), Buffer.from(key)]),
     value,
-  ];
-  const table =
-    8 + objects.reduce((length, object) => length + object.length, 0);
-  const bytes = Buffer.alloc(table + objects.length + 32);
-  let cursor = 8;
-  const offsets = objects.map((object) => {
-    const offset = cursor;
-    object.copy(bytes, cursor);
-    cursor += object.length;
-    return offset;
-  });
-  return binaryPlistObjectTable(bytes, offsets, table);
-};
+  ]);
 /** Length-prefixed object body; every test value here exceeds the short form. */
 const plistObject = (type: number, length: number, body: Buffer): Buffer =>
   Buffer.concat([Buffer.from([(type << 4) | 0x0f, 0x10, length]), body]);
@@ -4159,11 +4148,13 @@ describe("ReleaseExposureReader bounded listing and cleanup", () => {
 
 describe("ReleaseExposureReader cleanup-bearing read failures", () => {
   const cleanupFailure = (
-    reason: "limit" | "format",
+    reason: "limit" | "malformed",
     resource: string,
   ): ArtifactReaderFailure =>
     ArtifactReaderFailure.withCleanup(
-      new ArtifactReaderFailure(reason, `${reason} failure: ${resource}`),
+      reason === "malformed"
+        ? malformedArtifact("source-map", `${reason} failure: ${resource}`)
+        : new ArtifactReaderFailure(reason, `${reason} failure: ${resource}`),
       { reason: "close failed", resources: [resource] },
     );
 
@@ -4236,7 +4227,7 @@ describe("ReleaseExposureReader cleanup-bearing read failures", () => {
     const selected = join(root, "app");
     await writeFile(selected, "selected");
     inventoryRead.impl = () =>
-      Promise.reject(cleanupFailure("format", selected));
+      Promise.reject(cleanupFailure("malformed", selected));
     const reader = new ReleaseExposureReader();
     try {
       const result = await reader.inspect(
@@ -4974,6 +4965,39 @@ describe("ReleaseExposureReader Node shebang scripts", () => {
     expect(scanned.source_maps).toMatchObject({ embedded: 0, skipped: 0 });
   });
 });
+
+it.each([
+  ["#!/usr/bin/env -S -ia custom node", 1],
+  ["#!/usr/bin/env -S -iacustom node", 1],
+  ["#!/usr/bin/env -S -a custom node", 1],
+  ["#!/usr/bin/env -S --argv0 custom node", 1],
+  ["#!/usr/bin/env -S --argv0=custom node", 1],
+  ["#!/usr/bin/env -S -ia node deno", 0],
+  ["#!/usr/bin/env -S -iu NODE_OPTIONS node", 1],
+  ["#!/usr/bin/env -S -iuNODE_OPTIONS node", 1],
+  ["#!/usr/bin/env -S -iC /srv/app node", 1],
+  ["#!/usr/bin/env -S -iC/srv/app node", 1],
+  ["#!/usr/bin/env -S -u -v node", 1],
+  ["#!/usr/bin/env -S MODE=production -i node", 0],
+  ["#!/usr/bin/env -S MODE=production -u NODE_OPTIONS node", 0],
+  ["#!/usr/bin/env -S MODE=production -- node", 0],
+  ["#!/usr/bin/env -S -iu node deno", 0],
+] as const)(
+  "classifies env option ownership in %j",
+  async (shebang, embedded) => {
+    const root = await createTestTempDirectory("rea-release-env-operands-");
+    const map = embeddedSourceMap().toString("base64");
+    await writeFile(
+      join(root, "runner"),
+      `${shebang}\nrun();\n//# sourceMappingURL=data:application/json;base64,${map}\n`,
+    );
+    const scanned = await inspect(root);
+    expect(scanned.source_maps).toMatchObject({ embedded, skipped: 0 });
+    expect(sourceMapSourcesStatus(scanned)).toBe(
+      embedded === 1 ? "exposed" : "not_observed",
+    );
+  },
+);
 
 describe("ReleaseExposureReader env -S programs named by a variable", () => {
   const script = (shebang: string): string =>

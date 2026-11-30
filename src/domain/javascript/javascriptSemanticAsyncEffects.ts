@@ -1,4 +1,5 @@
 import * as t from "@babel/types";
+import { knownCoverage } from "../coverageAccumulator.js";
 
 import type {
   JavaScriptSemanticCallable,
@@ -7,6 +8,7 @@ import type {
   JavaScriptSemanticTimerOperation,
 } from "./javascriptSemanticIr.js";
 import { createSemanticCallableIdStack } from "./javascriptSemanticCallableStack.js";
+import { createSemanticThisReceiverKey } from "./javascriptSemanticThisReceivers.js";
 import {
   readExactJavaScriptLiteral,
   semanticStaticPropertyName,
@@ -134,13 +136,14 @@ export const collectJavaScriptSemanticAsyncEffects = (
   ]);
   const callableIds = new Set(callables.map(({ callableId }) => callableId));
   const callableStack = createSemanticCallableIdStack(callableIds);
+  const thisReceiverKey = createSemanticThisReceiverKey(state);
   const ancestors: t.Node[] = [];
   traverseJavaScriptValueAst(program, state.erasedSyntaxNodes, {
     enter: (node, parent) => {
       callableStack.enter(node, parent);
       if (t.isCallExpression(node) || t.isOptionalCallExpression(node)) {
         const ownerCallableId = callableStack.callables.at(-1) ?? null;
-        collectEvent(node, ownerCallableId, state, events);
+        collectEvent(node, ownerCallableId, state, events, thisReceiverKey);
         collectTimer({
           node,
           ownerCallableId,
@@ -201,6 +204,7 @@ const collectEvent = (
   ownerCallableId: string | null,
   state: JavaScriptSemanticAnalysisState,
   output: JavaScriptSemanticEventOperation[],
+  thisReceiverKey: (node: t.ThisExpression) => string,
 ): void => {
   const member = dataEffectMemberCallee(node);
   if (member === null) return;
@@ -224,7 +228,7 @@ const collectEvent = (
     rejectsSemanticEventListener(listenerArgument)
   )
     return;
-  const emitter = emitterIdentity(member.object, state);
+  const emitter = emitterIdentity(member.object, state, thisReceiverKey);
   const eventName = dataEffectLiteralString(eventArgument);
   output.push({
     eventId: `event:${kind}:${String(node.start ?? -1)}:${String(node.end ?? -1)}`,
@@ -242,9 +246,7 @@ const collectEvent = (
     resolution:
       eventName === null
         ? "unresolved"
-        : emitter.complete
-          ? "complete"
-          : "partial",
+        : knownCoverage(emitter.complete, "emitter binding resolution partial"),
   });
 };
 
@@ -261,6 +263,7 @@ const eventKind = (
 const emitterIdentity = (
   node: t.Expression | t.Super,
   state: JavaScriptSemanticAnalysisState,
+  thisReceiverKey: (node: t.ThisExpression) => string,
 ): {
   readonly key: string;
   readonly bindingId: string | null;
@@ -300,16 +303,9 @@ const emitterIdentity = (
     };
   }
   if (t.isThisExpression(node)) {
-    let owner = state.parentsByNode.get(node);
-    while (
-      owner !== undefined &&
-      !t.isClass(owner) &&
-      !(t.isFunction(owner) && !t.isArrowFunctionExpression(owner))
-    )
-      owner = state.parentsByNode.get(owner);
     // Lexical receiver ownership does not establish one runtime instance.
     return {
-      key: `this:${owner?.start ?? -1}:${owner?.end ?? -1}`,
+      key: thisReceiverKey(node),
       bindingId: null,
       complete: false,
     };
@@ -540,17 +536,18 @@ const resolveTimers = (
       delayMilliseconds: timerDelay(candidate),
       resolution:
         candidate.kind === "schedule"
-          ? "complete"
-          : linked.length === 1 &&
-              candidate.handleRead?.complete &&
-              !incompleteOrigins &&
-              !linked[0]?.projectedResultBindings.some(
-                ({ bindingId }) => bindingId === candidate.handleBindingId,
-              )
-            ? "complete"
-            : linked.length > 0
-              ? "partial"
-              : "unresolved",
+          ? knownCoverage(true)
+          : linked.length === 0
+            ? "unresolved"
+            : knownCoverage(
+                linked.length === 1 &&
+                  Boolean(candidate.handleRead?.complete) &&
+                  !incompleteOrigins &&
+                  !linked[0]?.projectedResultBindings.some(
+                    ({ bindingId }) => bindingId === candidate.handleBindingId,
+                  ),
+                "timer handle cancellation resolution partial",
+              ),
     };
   });
 };
