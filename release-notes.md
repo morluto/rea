@@ -657,6 +657,7 @@
 * **setup:** preserve unresolved registration settings ([#13573](https://github.com/morluto/rea/issues/13573)) ([df87857](https://github.com/morluto/rea/commit/df8785796fc868c452652f9ed912fc9fa84cffa6))
 * **setup:** prove the REA script under both path traversal semantics ([956074b](https://github.com/morluto/rea/commit/956074b20e56c45427fa06a4b100da2c540f9e36))
 * **setup:** read Amp workspace MCP settings ([#15102](https://github.com/morluto/rea/issues/15102)) ([993c693](https://github.com/morluto/rea/commit/993c693bc18018cf0260b8523577dbe86cf4c78c))
+* **setup:** read Devin project MCP configuration ([#15101](https://github.com/morluto/rea/issues/15101)) ([7e71400](https://github.com/morluto/rea/commit/7e71400a7c8af3e32107dbcc3b10e566e2a4345b))
 * **setup:** recognize DSH registrations nested in Cordis groups ([#13037](https://github.com/morluto/rea/issues/13037)) ([9fd8c8d](https://github.com/morluto/rea/commit/9fd8c8d90331a16164a9849d56bf84ed8682b139))
 * **setup:** refresh Aube launchers whose runtime changed ([b35c0c1](https://github.com/morluto/rea/commit/b35c0c168e5a2e6b9798a4927d5dd4c46762bb43))
 * **setup:** refresh registrations of another installed REA package ([263d03d](https://github.com/morluto/rea/commit/263d03d915dcfe1240b88df9647c1c7e3456e3ec)), refs [#15022](https://github.com/morluto/rea/issues/15022)
