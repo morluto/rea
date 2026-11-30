@@ -242,7 +242,13 @@ const configureClientDocument = async (
     resolveProviderRequestBudget,
   );
   if (!policyEntry.ok) return desiredReadbackFailure(policyEntry.error);
-  const policy = await readClientPolicyBlock(client, parsed, policyEntry.value);
+  const policy = await readClientPolicyBlock(
+    client,
+    parsed,
+    policyEntry.value,
+    undefined,
+    launcherEnvironment,
+  );
   if (!policy.ok) {
     throwCleanupFailure(policy.error);
     return { status: "failed", reason: "readback" };
@@ -664,6 +670,7 @@ const readClientRefresh = async (
     parsed,
     desired,
     resources,
+    launcherEnvironment,
   );
   if (!policy.ok) {
     throwCleanupFailure(policy.error);
@@ -979,6 +986,8 @@ const inspectClientDocument = async (
         client,
         undefined,
         desired.value,
+        undefined,
+        launcherEnvironment,
       );
       if (!policy.ok) {
         throwCleanupFailure(policy.error);
@@ -1054,7 +1063,13 @@ const inspectClientDocument = async (
     );
     if (override !== undefined)
       return { status: "invalid", remediation: override };
-    const policy = await readClientPolicyBlock(client, parsed, desired.value);
+    const policy = await readClientPolicyBlock(
+      client,
+      parsed,
+      desired.value,
+      undefined,
+      launcherEnvironment,
+    );
     if (!policy.ok) {
       throwCleanupFailure(policy.error);
       return {

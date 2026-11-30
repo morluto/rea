@@ -119,6 +119,27 @@ describe("client configuration filesystem lifecycle", () => {
     expect(await names()).toEqual(["gemini_cli", "antigravity"]);
   });
 
+  it("detects Windsurf Next from its own discovery folder", async () => {
+    const home = await createTestTempDirectory("rea-detect-windsurf-");
+    const [devin] = supportedClients(
+      home,
+      HOST_PLATFORM.platform,
+      {},
+      {},
+      "devin",
+    );
+    if (devin?.markerPath === undefined)
+      throw new Error("Devin marker is missing");
+    await mkdir(devin.markerPath, { recursive: true });
+    const names = async () =>
+      (await detectClients(home, HOST_PLATFORM.platform, {})).map(
+        ({ name }) => name,
+      );
+    expect(await names()).toEqual(["devin"]);
+    await mkdir(join(home, ".codeium", "windsurf-next"), { recursive: true });
+    expect(await names()).toEqual(["windsurf", "devin"]);
+  });
+
   it("preserves unrelated Codex TOML and supports an installed command", async () => {
     const home = await createTestTempDirectory("rea-toml-");
     const configPath = join(home, ".codex/config.toml");

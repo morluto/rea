@@ -361,6 +361,16 @@ app is unverified.
 
 ## Claude Code
 
+Claude Code's local `managed-mcp.json` controls which MCP servers it loads.
+An empty managed server map still supersedes the user registration. Doctor
+names that file when it applies, and setup leaves managed files alone. REA also
+checks the local `managed-settings.json` for a provided `rea` server and
+literal name or command denies. These files are in
+`/Library/Application Support/ClaudeCode` on macOS, `/etc/claude-code` on
+Linux and WSL, and `C:\Program Files\ClaudeCode` on Windows. Use the client's
+own status for cloud and device policy or rules that expand environment
+variables. [Claude Code managed MCP](https://code.claude.com/docs/en/managed-mcp)
+
 Claude Code normally defers MCP tool definitions through tool search. It
 [turns tool search off](https://code.claude.com/docs/en/mcp#configure-tool-search)
 when `ANTHROPIC_BASE_URL` points to a non-first-party host, such as DeepSeek's
@@ -518,6 +528,15 @@ Setup and doctor follow Qwen Code's tilde and working-directory-relative home
 overrides. Qwen Code also discovers personal skills in `~/.agents/skills`,
 where setup installs the bundled workflow.
 
+Doctor checks the effective MCP entry in Qwen Code's order: system defaults,
+user settings, trusted workspace settings in `.qwen/settings.json`, and system
+settings. It honors `QWEN_CODE_SYSTEM_DEFAULTS_PATH`,
+`QWEN_CODE_SYSTEM_SETTINGS_PATH`, and matching `mcp.excluded` patterns. If a
+workspace entry wins, run `qwen mcp list` in that workspace to check the server's
+separate approval. Setup writes user registrations. When the effective
+entry comes from system defaults, update the defaults or create a user
+override that retains the settings you need.
+
 If an existing direct-script registration fails with `env: node: No such file or
 directory`, refresh it through setup as described under [Launchers and PATH](#launchers-and-path).
 For an immediate Qwen-specific workaround, when Node is installed in
@@ -529,6 +548,15 @@ parent environment does not establish that Qwen removed Homebrew from it.
 
 ## Antigravity
 
+For Antigravity, setup writes `mcpServers.rea` into the user-level
+`~/.gemini/config/mcp_config.json` (`%USERPROFILE%\.gemini\config\mcp_config.json`
+on Windows). Antigravity also loads `<workspace>/.agents/mcp_config.json` from
+the working directory up to the repository root, or only the working directory
+outside a Git repository. A same-named server there overrides the user entry,
+and doctor reports that workspace file. Use
+`rea mcp add --no-global --agent antigravity` to write the working directory's
+`.agents/mcp_config.json`, and `rea uninstall --project DIR` to remove REA's row
+from `DIR/.agents/mcp_config.json`.
 Antigravity 2.0 discovers personal skills in `~/.gemini/config/skills`.
 Setup installs its selected skill copy there.
 
@@ -542,12 +570,23 @@ bundled skill under the shared `~/.agents/skills`.
 
 ## Windsurf
 
-For Windsurf, setup writes `mcpServers.rea` into the user-level
-`~/.codeium/windsurf/mcp_config.json` (`%USERPROFILE%\.codeium\windsurf\mcp_config.json`
-on Windows). Entries carry `command`, `args`, and `env`; stdio is the default
-transport. Setup manages only this user-scope file. Windsurf has no
-client-specific skill directory, so setup installs the bundled skill under the
-shared `~/.agents/skills`.
+Windsurf Cascade opens the same user MCP file as Devin. Setup and
+`rea mcp add --agent windsurf` write `mcpServers.rea` to
+`$XDG_CONFIG_HOME/devin/mcp_config.json` on macOS and Linux (default
+`~/.config/devin/mcp_config.json`) or `%APPDATA%\devin\mcp_config.json` on
+Windows. Selecting Windsurf and Devin together produces one setup action.
+See [Windsurf Cascade MCP configuration](https://docs.devin.ai/windsurf/plugins/cascade/mcp).
+
+The editor discovery folders are `~/.codeium/windsurf` for stable and
+`~/.codeium/windsurf-next` for Next. If an earlier REA setup registered only
+with editor discovery, rerun `rea setup --client windsurf` to register with
+Cascade. Setup leaves editor discovery settings in place, so review any custom
+options you want in Cascade separately. Doctor reports owned entries still in
+the former stable file, independently of the Cascade registration. If you
+still use editor discovery, update its `rea` launcher separately. Otherwise,
+remove that row after verifying Cascade. Uninstall can remove owned REA entries
+from both files. Windsurf uses the shared `~/.agents/skills` directory for the
+bundled skill.
 
 ## Command Code
 
@@ -921,11 +960,25 @@ it. `cline_vscode_insiders`, `cline_vscodium`, `cline_cursor` and
 (`Code - Insiders`, `VSCodium`, `Cursor` or `Windsurf` in place of `Code`), and
 setup offers each where that editor's Cline settings folder exists.
 `VSCODE_APPDATA` applies to all of them; `VSCODE_PORTABLE` only to VS Code.
-`rea mcp add --agent cline` keeps add-mcp's meaning, VS Code. A same-named server in a Kiro,
-Mastra Code, Zed or Amp project file overrides the user registration; doctor
-reports the user file. Mastra Code keeps enabled state outside `mcp.json`, and
-Amp's managed settings and `amp.mcpPermissions` can block a server; doctor
-cannot observe either. When both Amp settings files exist, Amp does not
+`rea mcp add --agent cline` keeps add-mcp's meaning, VS Code. A same-named server
+in a Kiro, Zed or Amp project file overrides the user registration; doctor
+reports the user file for those clients. For Mastra Code, doctor checks
+`.mastracode/mcp.json` and then `.mcp.json` at the Git worktree root, or in the
+working directory outside Git, before the user file. Each higher-priority file
+replaces the complete same-named server entry. Setup writes the user file.
+Run `rea mcp add --agent mastracode --no-global` from the project root to write
+its `.mastracode/mcp.json`.
+
+Mastra Code keeps per-server enabled state outside `mcp.json`. Doctor
+checks the environment-wide disable flag separately.
+
+Mastra Code skips all MCP sources when `MASTRACODE_DISABLE_MCP` is `1`,
+`true`, `yes`, or `on`, ignoring case and surrounding whitespace. Run setup
+or `rea mcp add` with the flag unset or false to prepare a registration the
+client will load.
+
+Amp's managed settings and `amp.mcpPermissions` can block a server. Doctor
+does not read those settings. When both Amp settings files exist, Amp does not
 document which it reads, so REA refuses to choose; merge them into one file.
 On Linux, `FLATPAK_XDG_CONFIG_HOME` selects Zed's folder as Zed itself does,
 and a Flathub Zed's `~/.var/app/dev.zed.Zed/config/zed` is used when only that

@@ -145,10 +145,10 @@ it("keeps the user Devin registration when project files define only other serve
   );
 });
 
-it("reports a Devin project registration in doctor status instead of the user file", async () => {
+it("reports Devin's project registration and Windsurf's shared user registration in doctor", async () => {
   const { client, home, projectDirectory, local } = await fixture();
   await writeConfiguration(client.configPath, {
-    mcpServers: { peer: server("peer") },
+    mcpServers: { rea: server("user") },
   });
   await writeConfiguration(local, { mcpServers: { rea: server("unrelated") } });
   const cwd = vi.spyOn(process, "cwd").mockReturnValue(projectDirectory);
@@ -156,11 +156,17 @@ it("reports a Devin project registration in doctor status instead of the user fi
     const statuses = await readClientRegistrationStatuses(home, undefined, {
       platform: process.platform,
       environment: {},
-      selectedClientIds: ["devin"],
+      selectedClientIds: ["devin", "windsurf"],
     });
     expect(statuses.find(({ client: name }) => name === "devin")).toMatchObject(
       { scope: "project", config_path: local },
     );
+    expect(
+      statuses.find(({ client: name }) => name === "windsurf"),
+    ).toMatchObject({
+      config_path: client.configPath,
+      command: ["user", "mcp"],
+    });
   } finally {
     cwd.mockRestore();
   }

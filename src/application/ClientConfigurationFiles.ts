@@ -28,6 +28,7 @@ import { posix, win32 } from "node:path";
 import { isQualifiedCallerPath } from "../filesystem/callerPath.js";
 import { canonicalCallerPath } from "../filesystem/canonicalCallerPath.js";
 import { isAbsentClientConfigPath, isEnoentError } from "./ClientConfigPath.js";
+import { gitWorktreeRootOrCwd } from "./McpRegistrationGit.js";
 
 export type ClientRegistrationScope = "user" | "project";
 
@@ -88,7 +89,7 @@ const invalidEnvironment = (
 
 /** A named source failure that setup can explain without losing the bad path. */
 export interface ClientConfigurationFileError {
-  readonly kind: "unreadable" | "malformed";
+  readonly kind: "unreadable" | "malformed" | "unknown_project_root";
   readonly path: string;
   readonly detail: string;
   readonly cleanupFailure?: RegularFileCleanupFailure;
@@ -599,6 +600,7 @@ export const hasProjectRegistrationContribution = ({
   declarations.some(({ source }) => source.scope === "project");
 
 export interface ProjectConfigurationReadOptions {
+  /** Directory selected by the client's native project location rule. */
   readonly projectDirectory: string;
   /** The registration transaction must still select a native project source. */
   readonly writeTarget?: {
@@ -615,6 +617,31 @@ export interface ProjectConfigurationReadOptions {
   }[];
 }
 
+/** Apply the same native location rule to discovery, registration and provider reads. */
+export const resolveClientProjectConfiguration = async (
+  client: Pick<SetupClient, "format">,
+  cwd: string | undefined,
+  context: Parameters<typeof gitWorktreeRootOrCwd>[0],
+): Promise<ProjectConfigurationReadOptions | undefined> => {
+  if (cwd === undefined) return undefined;
+  const projectDirectory =
+    client.format === "mastracode" &&
+    isQualifiedCallerPath(cwd, context.platform)
+      ? await gitWorktreeRootOrCwd(context, cwd)
+      : cwd;
+  return { projectDirectory };
+};
+
+/** Clients whose effective registration includes native project layers. */
+const supportsProjectConfigurationWalk = (
+  client: Pick<SetupClient, "name" | "format">,
+): boolean =>
+  client.format === "opencode" ||
+  client.format === "pi" ||
+  client.format === "mastracode" ||
+  client.name === "antigravity" ||
+  client.name === "devin";
+
 /** Read actual user layers, with a project view only when a directory is expressly supplied. */
 export const readEffectiveClientRegistrationConfiguration = async (
   client: SetupClient,
@@ -624,12 +651,7 @@ export const readEffectiveClientRegistrationConfiguration = async (
 ): Promise<
   Result<EffectiveClientRegistrationConfiguration, ClientConfigurationFileError>
 > => {
-  if (
-    project === undefined ||
-    (client.format !== "opencode" &&
-      client.format !== "pi" &&
-      client.name !== "devin")
-  )
+  if (project === undefined || !supportsProjectConfigurationWalk(client))
     return readEffectiveUserConfiguration(client, resources, platform);
   if (client.configPathError !== undefined)
     return readEffectiveUserConfiguration(client, resources, platform);
@@ -674,9 +696,12 @@ export const readEffectiveClientRegistrationConfiguration = async (
   >();
   const userOverrides = new Set(client.openCodeUserOverridePaths);
   const layers = paths.value.filter(
+    // Mastra Code and Devin also load a user file at project precedence
+    // when a project path resolves to the same file.
     ({ userPath }) =>
       userPath === undefined ||
       client.name === "devin" ||
+      client.format === "mastracode" ||
       userOverrides.has(userPath),
   );
   const userAliasPaths = new Map(
@@ -801,8 +826,7 @@ export const readEffectiveClientRegistrationConfiguration = async (
     sources.push(source);
   }
 
-  const merge = projectMerge(client);
-  const original = projectRegistration(sources, merge, platform);
+  const original = projectRegistration(sources, client, platform);
   if (!original.ok) return original;
   const proposed =
     candidates.size === 0
@@ -816,7 +840,7 @@ export const readEffectiveClientRegistrationConfiguration = async (
               ? source
               : { ...source, ...candidate };
           }),
-          merge,
+          client,
           platform,
         );
   if (!proposed.ok) return proposed;
@@ -898,22 +922,10 @@ export const readEffectiveClientRegistrationConfiguration = async (
   });
 };
 
-/**
- * How a client combines same-named servers across layers: OpenCode overlays
- * fields, Pi replaces or partially overrides, and Devin's higher file replaces
- * the whole definition.
- */
-type ProjectMerge = "opencode" | "pi" | "replace";
-
-const projectMerge = (client: SetupClient): ProjectMerge =>
-  client.format === "opencode" || client.format === "pi"
-    ? client.format
-    : "replace";
-
 /** Resolve the native merge for a single set of parsed layers. */
 const projectRegistration = (
   sources: readonly ClientConfigurationSource[],
-  format: ProjectMerge,
+  client: Pick<SetupClient, "format">,
   platform: NodeJS.Platform,
 ): Result<
   {
@@ -925,7 +937,7 @@ const projectRegistration = (
   const declarations = serverDeclarations(sources);
   const winning = declarations.at(-1);
   if (
-    format === "pi" &&
+    client.format === "pi" &&
     winning?.source.scope === "project" &&
     isPiPartialServerOverride(winning.entry)
   ) {
@@ -935,14 +947,17 @@ const projectRegistration = (
       ? ok({ document: withPiOverride(sources, active), active })
       : override;
   }
+  // OpenCode can overlay fields across layers. The other clients select
+  // one whole server definition per name.
   const document =
-    format === "opencode"
+    client.format === "opencode"
       ? mergeClientConfigurationDocuments(sources, platform)
       : replacedServerConfiguration(sources);
   return ok({
     active: activeDeclarations(
       declarations,
-      format !== "opencode" || clientServerRowsReplace(document?.dialect),
+      client.format !== "opencode" ||
+        clientServerRowsReplace(document?.dialect),
     ),
     document,
   });
@@ -1102,13 +1117,7 @@ const presentProjectSources = async (
     projectDirectory,
     platform,
   );
-  if (!nativePaths.ok)
-    return err({
-      kind: "unreadable",
-      scope: "project",
-      path: nativePaths.error.path,
-      detail: nativePaths.error.message,
-    });
+  if (!nativePaths.ok) return nativePaths;
   const project = new Map<string, PresentProjectSource>();
   for (const candidate of new Set(nativePaths.value)) {
     try {

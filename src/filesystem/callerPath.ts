@@ -73,3 +73,22 @@ export const absoluteCallerPath = (
   const directory = /\/\.?$/u.test(path) && segments.length > 0;
   return `/${segments.join("/")}${directory ? "/" : ""}`;
 };
+
+/**
+ * Absolute form of a caller-selected path, for a value saved into another
+ * process. An empty or already absolute path is unchanged. A relative path
+ * that cannot be resolved stays as the caller wrote it.
+ */
+export const absoluteCallerSelection = (
+  path: string,
+  platform: NodeJS.Platform = HOST_PLATFORM.platform,
+): string => {
+  // An empty selection stays empty; it never selects the working directory.
+  if (path === "" || isQualifiedCallerPath(path, platform)) return path;
+  try {
+    const resolved = absoluteCallerPath(path, { platform });
+    return isQualifiedCallerPath(resolved, platform) ? resolved : path;
+  } catch {
+    return path;
+  }
+};

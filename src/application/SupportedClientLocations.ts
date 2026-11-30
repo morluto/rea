@@ -118,18 +118,114 @@ export const piProjectSettings = (
   };
 };
 
+export const MASTRA_CODE_CONFIGURATION_PATH = [
+  ".mastracode",
+  "mcp.json",
+] as const;
+
+export interface ProjectRootLookupFailure {
+  readonly kind: "unknown_project_root";
+  readonly scope: "project";
+  readonly path: string;
+  readonly detail: string;
+}
+
+/** Directories from the nearest Git marker down to cwd, or cwd outside a repository. */
+const antigravityProjectDirectories = (
+  projectDirectory: string,
+  paths: Pick<typeof posix, "dirname" | "join">,
+): Result<readonly string[], ProjectRootLookupFailure> => {
+  const directories = [projectDirectory];
+  let current = projectDirectory;
+  for (;;) {
+    const marker = paths.join(current, ".git");
+    try {
+      lstatSync(marker);
+      return ok(directories.reverse());
+    } catch (cause: unknown) {
+      if (!isEnoentError(cause))
+        return err({
+          kind: "unknown_project_root",
+          scope: "project",
+          path: marker,
+          detail: `Antigravity's repository root could not be established because ${marker} could not be inspected: ${errorMessage(cause)}.`,
+        });
+    }
+    const parent = paths.dirname(current);
+    if (parent === current) return ok([projectDirectory]);
+    current = parent;
+    directories.push(current);
+  }
+};
+
+/**
+ * Devin loads shared and then local settings in each directory, from the
+ * nearest Git or Jujutsu root down to cwd. Outside a project it reads only cwd.
+ */
+const devinProjectConfigurationPaths = (
+  projectDirectory: string,
+  paths: typeof posix,
+): Result<readonly string[], ProjectRootLookupFailure> => {
+  const filesIn = (directory: string) =>
+    ["mcp_config.json", "mcp_config.local.json"].map((name) =>
+      paths.join(directory, ".devin", name),
+    );
+  const directories = [projectDirectory];
+  let current = projectDirectory;
+  for (;;) {
+    for (const marker of [".git", ".jj"]) {
+      const path = paths.join(current, marker);
+      try {
+        lstatSync(path);
+        return ok(directories.reverse().flatMap(filesIn));
+      } catch (cause: unknown) {
+        if (!isAbsentClientConfigPath(cause))
+          return err({
+            kind: "unknown_project_root",
+            scope: "project",
+            path,
+            detail: `Devin's project boundary at ${path} could not be inspected: ${errorMessage(cause)}.`,
+          });
+      }
+    }
+    const parent = paths.dirname(current);
+    if (parent === current) return ok(filesIn(projectDirectory));
+    current = parent;
+    directories.push(current);
+  }
+};
+
 /** Native cwd-relative candidates in load order. This provides no write authority. */
 export const clientProjectConfigurationPaths = (
-  client: Pick<SetupClient, "format" | "name">,
+  client: Pick<SetupClient, "name" | "format">,
   projectDirectory: string,
   platform: NodeJS.Platform,
-): Result<readonly string[], ClientPathFailure> => {
+  purpose: "registration" | "discovery" | "uninstall" = "registration",
+): Result<readonly string[], ProjectRootLookupFailure> => {
   if (!isQualifiedCallerPath(projectDirectory, platform)) return ok([]);
   const paths = platform === "win32" ? win32 : posix;
-  if (client.name === "devin")
-    return devinProjectConfigurationPaths(projectDirectory, paths);
   if (client.format === "pi")
     return ok([paths.join(projectDirectory, ".pi", "mcp.json")]);
+  if (client.name === "devin")
+    return devinProjectConfigurationPaths(projectDirectory, paths);
+  if (client.name === "antigravity") {
+    const directories = antigravityProjectDirectories(projectDirectory, paths);
+    return directories.ok
+      ? ok(
+          directories.value.map((directory) =>
+            paths.join(directory, ".agents", "mcp_config.json"),
+          ),
+        )
+      : directories;
+  }
+  if (client.format === "mastracode" && purpose !== "uninstall")
+    return ok([
+      // A shared .mcp.json alone does not establish Mastra Code applicability.
+      ...(purpose === "discovery"
+        ? []
+        : [paths.join(projectDirectory, ".mcp.json")]),
+      paths.join(projectDirectory, ...MASTRA_CODE_CONFIGURATION_PATH),
+    ]);
   if (client.format !== "opencode") return ok([]);
   const directories: string[] = [];
   let current = projectDirectory;
@@ -150,51 +246,6 @@ export const clientProjectConfigurationPaths = (
       names.map((name) => paths.join(directory, ".opencode", name)),
     ),
   ]);
-};
-
-/**
- * Devin loads `.devin/mcp_config.json` and then `.devin/mcp_config.local.json`
- * above the user file, walking from the working directory up to the project
- * root (the nearest `.git` or `.jj`). A nested directory outranks its ancestors.
- * Within a directory the local file outranks the shared one. Outside a
- * project only the working directory itself is read.
- */
-const devinProjectConfigurationPaths = (
-  projectDirectory: string,
-  paths: typeof posix,
-): Result<readonly string[], ClientPathFailure> => {
-  const directories = [projectDirectory];
-  let current = projectDirectory;
-  let rooted = false;
-  for (;;) {
-    for (const marker of [".git", ".jj"]) {
-      const path = paths.join(current, marker);
-      try {
-        lstatSync(path);
-        rooted = true;
-        break;
-      } catch (cause: unknown) {
-        if (!isAbsentClientConfigPath(cause))
-          return err({
-            path,
-            message: `Devin's project boundary at ${path} could not be inspected: ${errorMessage(cause)}`,
-          });
-      }
-    }
-    if (rooted) break;
-    const parent = paths.dirname(current);
-    if (parent === current) break;
-    current = parent;
-    directories.push(current);
-  }
-  const ordered = rooted ? directories.reverse() : [projectDirectory];
-  return ok(
-    ordered.flatMap((directory) =>
-      ["mcp_config.json", "mcp_config.local.json"].map((name) =>
-        paths.join(directory, ".devin", name),
-      ),
-    ),
-  );
 };
 
 export const copilotDirectory = ({ home, env }: ClientPathContext): string =>
