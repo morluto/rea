@@ -92,6 +92,16 @@ describe("curated Windows test lane", () => {
     );
   });
 
+  it("keeps Ghidra transport defaults and MCP byte search in the Windows lane", async () => {
+    const paths = [
+      "tests/boundary/providers/ghidra/ghidraClientTransport.test.ts",
+      "tests/boundary/mcp/ghidraInventoryMcp.test.ts",
+    ];
+    expect(await explicitPaths("windows")).toEqual(
+      expect.arrayContaining(paths),
+    );
+  });
+
   it("keeps Windows environment identity and layered setup regressions in the lane", async () => {
     expect(await explicitPaths("windows")).toEqual(
       expect.arrayContaining([
