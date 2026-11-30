@@ -587,6 +587,66 @@ describe("axml scope and malformed regressions", () => {
     });
   });
 
+  it("admits a prefixed attribute whose local name is xmlns", async () => {
+    const events: readonly AxmlEvent[] = [
+      { kind: "startNs", prefix: "p", uri: "urn:vendor" },
+      {
+        kind: "start",
+        name: "e",
+        attrs: [{ ns: "urn:vendor", name: "xmlns", value: "v" }],
+      },
+      { kind: "end", name: "e" },
+      { kind: "endNs", prefix: "p", uri: "urn:vendor" },
+    ];
+    await withReader(buildAxml(events), async (reader) => {
+      const xml = await text(await reader.open((await list(reader))[0]!));
+      expect(xml).toContain('p:xmlns="v"');
+    });
+  });
+
+  it("emits whitespace outside the root literally", async () => {
+    const events: readonly AxmlEvent[] = [
+      { kind: "cdata", text: "\r\n" },
+      { kind: "start", name: "root" },
+      { kind: "end", name: "root" },
+    ];
+    await withReader(buildAxml(events), async (reader) => {
+      const xml = await text(await reader.open((await list(reader))[0]!));
+      // Character references are not recognized outside the root element,
+      // so the carriage return must appear literally rather than as &#13;.
+      expect(xml.startsWith("\r\n")).toBe(true);
+      expect(xml).not.toContain("&#13;");
+    });
+  });
+
+  it("picks a collision-free prefix when android is already bound", async () => {
+    const events: readonly AxmlEvent[] = [
+      { kind: "startNs", prefix: "android", uri: "urn:custom" },
+      {
+        kind: "start",
+        name: "e",
+        ns: "urn:custom",
+        attrs: [{ name: "label", value: "x" }],
+      },
+      { kind: "end", name: "e", ns: "urn:custom" },
+      { kind: "endNs", prefix: "android", uri: "urn:custom" },
+    ];
+    await withReader(
+      buildAxml(events, { resourceIds: { label: 0x01010001 } }),
+      async (reader) => {
+        const xml = await text(await reader.open((await list(reader))[0]!));
+        // The element keeps its own android binding; the promoted attribute
+        // must not rebind it, so a synthesized prefix carries the canonical
+        // Android namespace instead.
+        expect(xml).toContain('xmlns:android="urn:custom"');
+        expect(xml).toContain(
+          'xmlns:android2="http://schemas.android.com/apk/res/android"',
+        );
+        expect(xml).toContain('android2:label="x"');
+      },
+    );
+  });
+
   it("reports unrecognized chunks as a limitation", async () => {
     const mystery = Buffer.alloc(16);
     mystery.writeUInt16LE(0x0204, 0);
