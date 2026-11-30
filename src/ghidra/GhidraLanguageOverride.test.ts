@@ -19,6 +19,7 @@ import { SUPPORTED_GHIDRA_VERSION } from "./GhidraReleasePolicy.js";
 import { readGhidraLanguageCatalog } from "./GhidraLanguageCatalog.js";
 import { GhidraProvider } from "./GhidraProvider.js";
 import { ArtifactResourceScope } from "../resources/ArtifactResourceScope.js";
+import { rawLoadAtEntry } from "../domain/rawBinary.fixture.js";
 
 // Abbreviated from Ghidra 12.1.4 Processors/x86/data/languages/x86.ldefs.
 const X86_LDEFS = `<?xml version="1.0" encoding="UTF-8"?>
@@ -75,8 +76,7 @@ const fixedImportTarget = (
     ? {
         ...executable,
         format,
-        entryPoint: "0x0",
-        entryPointSource: "0x0",
+        rawLoad: rawLoadAtEntry("0x0"),
       }
     : { ...executable, format };
 };
@@ -306,10 +306,19 @@ describe("Ghidra language catalog", () => {
       if (uncertain.ok) throw new Error("Expected a file size refusal");
       expect(projectAnalysisError(uncertain.error)).toMatchObject({
         code: "resource_constraint",
+        retryable: false,
         details: {
           operation: "resolve_analysis_profile",
           resource: "file-size",
           reported_limits: { boundary: "language_definition_bytes", maximum },
+          refusal: {
+            kind: "fixed_ceiling",
+            operation: "resolve_analysis_profile",
+            allowance: "The Ghidra language-definition read allowance",
+            allowance_kind: "input",
+            limit: maximum,
+            unit: "bytes",
+          },
           diagnostics: {
             path,
             setting: "REA_GHIDRA_LANGUAGE_ID",

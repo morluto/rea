@@ -23,7 +23,7 @@
 
 [Szybki start](#szybki-start) · [Przykłady zastosowań](#przykłady-zastosowań) · [Jak działa REA](#jak-działa-rea) · [Co możesz analizować](#co-możesz-analizować) · [Tworzenie środowisk RL](#build-rl-environments) · [FAQ](#faq) · [Dokumentacja](#dokumentacja)
 
-<code>npx rea-agents setup</code>
+<a href="../getting-started/installation.md#user-owned-npm-installation"><code>npm install --global rea-agents</code></a> · <code>rea setup</code>
 
 </div>
 
@@ -71,8 +71,11 @@ Konfigurator rejestruje REA w Twoim agencie i instaluje pasujące instrukcje pra
 
 Po zainstalowaniu [Node.js i npm](../reference/supported-targets.md) uruchom polecenie w zaufanym katalogu poza analizowanym projektem.
 
+Konfiguracja klienta wymaga ścieżek do Node.js i REA, które pozostaną dostępne po aktualizacjach, oraz prefiksu npm z prawem zapisu. Jeśli korzystasz z Node.js zainstalowanego systemowo, `nvm`, `fnm` lub innego menedżera wersji, przed wykonaniem tych poleceń postępuj zgodnie z [instrukcją instalacji](../getting-started/installation.md#package-runners-and-global-installation).
+
 ```bash
-npx rea-agents setup
+npm install --global rea-agents
+rea setup
 ```
 
 Wybierz swoich agentów, sprawdź proponowane zmiany i zatwierdź je. Konfigurator dodaje serwer MCP REA i pasujące instrukcje pracy, tworząc kopie zapasowe istniejącej konfiguracji. Następnie uruchom agenta ponownie.
@@ -97,7 +100,7 @@ npx -y rea-agents@latest analyze-javascript-application /absolute/path/to/app --
 
 Wynik obejmuje moduły, importy, granice komponentów Electron oraz dowody. Zastąp ścieżkę ścieżką do swojego celu, na przykład `"D:/apps/example"` w systemie Windows.
 
-Aby zainstalować polecenie `rea` do regularnego użytku:
+[Aby zainstalować polecenie `rea` do regularnego użytku:](../getting-started/installation.md#user-owned-npm-installation)
 
 ```bash
 npm install --global rea-agents
@@ -116,10 +119,11 @@ Dla CLI zainstalowanego przez `npm install --global` / `bun add --global`:
 rea update
 ```
 
-Jeśli używasz `npx`, zaktualizuj konfigurację agenta poleceniem:
+Aby zainstalować najnowsze wydanie globalnie i odświeżyć konfigurację agenta:
 
 ```bash
-npx rea-agents@latest setup
+npm install --global rea-agents@latest
+rea setup
 ```
 
 [Aktualizacja i odinstalowanie](../getting-started/installation.md#diagnose-update-and-remove)
@@ -209,7 +213,7 @@ REA uruchamia Hoppera, gdy wymaga tego operacja. W systemie macOS przy pierwszym
 <details>
 <summary><strong>Co daje zainstalowanie umiejętności z skills.sh?</strong></summary>
 
-Umiejętność dostarcza agentowi instrukcje prowadzenia analizy. Użyj `npx rea-agents setup`, aby zarejestrować serwer MCP REA i zainstalować pasujące instrukcje, a następnie uruchom agenta ponownie. Zobacz [instalację samej umiejętności](../getting-started/installation.md#skill-only-installation).
+Umiejętność dostarcza agentowi instrukcje prowadzenia analizy. Użyj `npm install --global rea-agents` / `rea setup`, aby zarejestrować serwer MCP REA i zainstalować pasujące instrukcje, a następnie uruchom agenta ponownie. Zobacz [instalację samej umiejętności](../getting-started/installation.md#skill-only-installation).
 
 </details>
 
@@ -238,10 +242,11 @@ Dla CLI zainstalowanego przez npm:
 rea update
 ```
 
-Dla konfiguracji agenta przez `npx`:
+Aby odświeżyć do najnowszego wydania globalnego:
 
 ```bash
-npx rea-agents@latest setup
+npm install --global rea-agents@latest
+rea setup
 ```
 
 Jeśli używasz agenta, wykonaj [odświeżenie konfiguracji](#zaktualizuj-rea) i uruchom go ponownie. Ponów tę samą operację. Jeśli problem pozostaje, [otwórz zgłoszenie](https://github.com/morluto/rea/issues), podając wersję REA, typ celu analizy, kroki odtworzenia problemu i komunikaty błędu.

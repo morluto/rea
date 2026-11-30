@@ -12,9 +12,13 @@ import {
 } from "./GhidraAdmission.js";
 import {
   inspectGhidraInstallation,
-  type GhidraInstallationCheck,
   type GhidraInstallationInspection,
 } from "./GhidraInstallation.js";
+import type { GhidraInstallationCheck } from "./GhidraInstallationChecks.js";
+import {
+  discoverCompatibleGhidraJavaCandidates,
+  type GhidraJavaCandidate,
+} from "./GhidraJavaCandidates.js";
 import {
   GHIDRA_RESTRICTED_TEMP_REMEDIATION,
   probeGhidraTemporaryDirectory,
@@ -34,6 +38,7 @@ export const projectGhidraDoctorInspection = (
   inspection: GhidraInstallationInspection,
   temporaryDirectory?: GhidraTemporaryDirectoryProbe,
   selection: { readonly existingProject: boolean } = { existingProject: false },
+  javaCandidates: readonly GhidraJavaCandidate[] = [],
 ): DoctorProviderInspection => {
   const admission = admitGhidraInstallation(inspection, selection);
   const existingProjectRefused =
@@ -42,7 +47,6 @@ export const projectGhidraDoctorInspection = (
   // Native authority is reported once the installation itself is usable.
   const readiness =
     inspection.status === "available" ? admission.windowsNative : undefined;
-  const windowsAuthorityUnavailable = readiness?.available === false;
   const temporaryDirectoryUnavailable = temporaryDirectory?.ok === false;
   return {
     id: "ghidra",
@@ -58,30 +62,33 @@ export const projectGhidraDoctorInspection = (
         : {},
     checks: [
       ...selectedChecks(inspection).map((check) =>
-        projectCheck(
-          check,
-          inspection.installDir !== null,
-          inspection.javaProbeFailure,
-          inspection.nativeDecompilerHeaderFailure,
-        ),
+        projectCheck(check, inspection, javaCandidates),
       ),
       ...(readiness !== undefined
         ? [
-            {
-              name: "native_authority",
-              ok: !windowsAuthorityUnavailable,
-              code: !readiness.available ? readiness.code : null,
-              detail: !readiness.available
-                ? readiness.reason
-                : "Verified Windows native Job Object, private DACL, and reparse-safe handle controls; local NTFS/ReFS only.",
-              remediation: !readiness.available ? readiness.remediation : null,
-              classification:
-                !readiness.available && readiness.code === "runtime_unavailable"
-                  ? ("runtime_failure" as const)
-                  : !readiness.available && readiness.code === "runtime_missing"
-                    ? ("missing_dependency" as const)
-                    : ("unsupported_host" as const),
-            },
+            readiness.available
+              ? {
+                  name: "native_authority",
+                  ok: true as const,
+                  code: null,
+                  detail:
+                    "Verified Windows native Job Object, private DACL, and reparse-safe handle controls; local NTFS/ReFS only.",
+                  remediation: null,
+                  classification: "healthy" as const,
+                }
+              : {
+                  name: "native_authority",
+                  ok: false as const,
+                  code: readiness.code,
+                  detail: readiness.reason,
+                  remediation: readiness.remediation,
+                  classification:
+                    readiness.code === "runtime_unavailable"
+                      ? ("runtime_failure" as const)
+                      : readiness.code === "runtime_missing"
+                        ? ("missing_dependency" as const)
+                        : ("unsupported_host" as const),
+                },
           ]
         : []),
       ...(temporaryDirectory === undefined
@@ -91,7 +98,7 @@ export const projectGhidraDoctorInspection = (
         ? [
             {
               name: "existing_project",
-              ok: false,
+              ok: false as const,
               code: "unsupported_host",
               detail: EXISTING_PROJECT_WINDOWS_UNAVAILABLE,
               remediation: EXISTING_PROJECT_WINDOWS_REMEDIATION,
@@ -114,7 +121,7 @@ const temporaryDirectoryCheck = (
         code: null,
         detail: `REA created and deleted a file under the Ghidra session root ${probe.directory}, where session runtimes are created. This does not test writes by Ghidra's child JVM.`,
         remediation: null,
-        classification: "runtime_failure",
+        classification: "healthy",
       }
     : {
         name: "temp_directory",
@@ -159,12 +166,40 @@ export const inspectSystemGhidraProvider = async (
       installation.status === "available" && installation.platform === "win32"
         ? await probeGhidraTemporaryDirectory(resourceOwner)
         : undefined;
-    return projectGhidraDoctorInspection(installation, temporaryDirectory, {
-      existingProject: environment.REA_GHIDRA_PROJECT_PATH !== undefined,
-    });
+    const javaCandidates = javaRemediationApplies(installation)
+      ? await discoverCompatibleGhidraJavaCandidates(installation, {
+          environment,
+          resourceOwner,
+          ...(signal === undefined ? {} : { signal }),
+        })
+      : [];
+    return projectGhidraDoctorInspection(
+      installation,
+      temporaryDirectory,
+      {
+        existingProject: environment.REA_GHIDRA_PROJECT_PATH !== undefined,
+      },
+      javaCandidates,
+    );
   } catch (cause: unknown) {
     throw analysisClientFailureForOperation(cause, "ghidra", "doctor");
   }
+};
+
+/**
+ * Search for other JDKs only when doctor reports the Java check from a probe
+ * that ran: configuration passed, so a JVM was launched, and Java failed.
+ */
+const javaRemediationApplies = (
+  inspection: GhidraInstallationInspection,
+): boolean => {
+  const status = (name: GhidraInstallationCheck["name"]) =>
+    inspection.checks.find((check) => check.name === name)?.status;
+  return (
+    status("configuration") === "passed" &&
+    status("java") === "failed" &&
+    inspection.javaRequirement.unresolved === null
+  );
 };
 
 const selectedChecks = (
@@ -195,45 +230,92 @@ const selectedChecks = (
   );
 };
 
+/**
+ * Name the verified JDKs when discovery found any; they replace the generic
+ * selection advice, which only describes how to find one.
+ */
+const formatJavaRemediation = (
+  base: string,
+  candidates: readonly GhidraJavaCandidate[],
+): string =>
+  candidates.length === 0
+    ? base
+    : `Set JAVA_HOME to a compatible installed JDK before starting REA: ${candidates
+        .map((candidate) => `${candidate.home} (JDK ${candidate.version})`)
+        .join(", ")}.`;
+
 const projectCheck = (
   check: GhidraInstallationCheck,
-  configured: boolean,
-  javaFailure: GhidraInstallationInspection["javaProbeFailure"],
-  headerFailure: GhidraInstallationInspection["nativeDecompilerHeaderFailure"],
-): DoctorProviderCheck => ({
+  inspection: GhidraInstallationInspection,
+  javaCandidates: readonly GhidraJavaCandidate[],
+): DoctorProviderCheck =>
+  check.status === "failed"
+    ? {
+        ...checkFacts(check, inspection, javaCandidates),
+        ok: false,
+        code: check.code,
+        remediation:
+          check.name === "java"
+            ? formatJavaRemediation(check.remediation, javaCandidates)
+            : check.remediation,
+        classification:
+          check.name === "platform" || check.name === "architecture"
+            ? "unsupported_host"
+            : check.name === "java" && check.code === "runtime_missing"
+              ? "missing_dependency"
+              : check.name === "java" && check.code === "runtime_unavailable"
+                ? "runtime_failure"
+                : inspection.installDir !== null
+                  ? "config_drift"
+                  : "missing_analysis_engine",
+      }
+    : {
+        ...checkFacts(check, inspection, []),
+        ok: true,
+        code: null,
+        remediation: null,
+        classification: "healthy",
+      };
+
+/** The observation and diagnostic details a check reports either way. */
+const checkFacts = (
+  check: GhidraInstallationCheck,
+  {
+    javaProbeFailure: javaFailure,
+    nativeDecompilerHeaderFailure: headerFailure,
+  }: GhidraInstallationInspection,
+  javaCandidates: readonly GhidraJavaCandidate[],
+) => ({
   name: check.name,
-  ok: check.status === "passed",
-  code: check.status === "failed" ? check.code : null,
   detail: check.detail,
-  ...(check.name === "java" && javaFailure?.output !== undefined
+  ...(check.name === "java" &&
+  (javaFailure?.output !== undefined || javaCandidates.length > 0)
     ? {
         details: {
-          output: { ...javaFailure.output },
-          ...(javaFailure.processErrorCode === undefined
+          ...(javaFailure?.output === undefined
             ? {}
-            : { process_error_code: javaFailure.processErrorCode }),
-          ...(javaFailure.properties === undefined
+            : {
+                output: { ...javaFailure.output },
+                ...(javaFailure.processErrorCode === undefined
+                  ? {}
+                  : { process_error_code: javaFailure.processErrorCode }),
+                ...(javaFailure.properties === undefined
+                  ? {}
+                  : { properties: { ...javaFailure.properties } }),
+              }),
+          ...(javaCandidates.length === 0
             ? {}
-            : { properties: { ...javaFailure.properties } }),
+            : {
+                compatible_jdks: javaCandidates.map((candidate) => ({
+                  home: candidate.home,
+                  version: candidate.version,
+                  major: candidate.major,
+                })),
+              }),
         },
       }
     : {}),
   ...(check.name === "native_decompiler" && headerFailure !== undefined
     ? { details: { header_failure: projectAnalysisError(headerFailure) } }
     : {}),
-  remediation: check.status === "failed" ? check.remediation : null,
-  classification:
-    check.name === "platform" || check.name === "architecture"
-      ? "unsupported_host"
-      : check.name === "java" &&
-          check.status === "failed" &&
-          check.code === "runtime_missing"
-        ? "missing_dependency"
-        : check.name === "java" &&
-            check.status === "failed" &&
-            check.code === "runtime_unavailable"
-          ? "runtime_failure"
-          : configured
-            ? "config_drift"
-            : "missing_analysis_engine",
 });

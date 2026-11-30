@@ -5,7 +5,11 @@ import { describe, expect, it, vi } from "vitest";
 import { defaultHopperLauncherPath } from "../hopperPaths/HopperLauncherDiscovery.js";
 import { SUPPORTED_NODE_VERSION_PROSE } from "../domain/runtimeVersion.js";
 import type { ClientRegistrationStatus } from "./ClientRegistrationStatus.js";
-import { createDoctorHostFixture as host } from "./Doctor.fixture.js";
+import {
+  createDoctorHostFixture as host,
+  scopeChecksOf,
+  ubuntu2404Distribution,
+} from "./Doctor.fixture.js";
 import { runDoctor, systemDoctorHost, type DoctorHost } from "./Doctor.js";
 import { err } from "../domain/result.js";
 import { HopperReleaseError } from "./HopperReleaseFeed.js";
@@ -120,11 +124,11 @@ describe("doctor Hopper startup timeout", () => {
             checks: [
               {
                 name: "configuration",
-                ok: true,
+                ok: true as const,
                 code: null,
                 detail: "/tools/ghidra",
                 remediation: null,
-                classification: "config_drift" as const,
+                classification: "healthy" as const,
               },
             ],
           },
@@ -134,7 +138,7 @@ describe("doctor Hopper startup timeout", () => {
       providers: ["ghidra"],
     });
     expect(blocked.healthy).toBe(false);
-    expect(blocked.scope_checks).toContainEqual(
+    expect(scopeChecksOf(blocked)).toContainEqual(
       expect.objectContaining({
         name: "hopper-startup-timeout",
         ok: false,
@@ -142,7 +146,7 @@ describe("doctor Hopper startup timeout", () => {
       }),
     );
     expect(
-      blocked.scope_checks.filter(
+      scopeChecksOf(blocked).filter(
         ({ name }) => name === "hopper-startup-timeout",
       ),
     ).toHaveLength(1);
@@ -169,6 +173,8 @@ describe("doctor native analysis configuration", () => {
     ["REA_MCP_FIRST_CATALOG_BUDGET_MS", "0"],
     ["REA_MCP_DOCTOR_DEADLINE_MS", "0"],
     ["REA_GHIDRA_STARTUP_TIMEOUT_MS", "abc"],
+    ["REA_GHIDRA_CANCEL_GRACE_MS", "99"],
+    ["REA_GHIDRA_CHECKPOINT_SAVE_WAIT_MS", "49"],
     ["REA_SWIFTC_COMPILE_TIMEOUT_MS", "0"],
     ["REA_LOG_LEVEL", "verbose"],
     ["REA_GHIDRA_COMPILER_SPEC_ID", "gcc"],
@@ -183,7 +189,7 @@ describe("doctor native analysis configuration", () => {
 
       expect(result.healthy).toBe(false);
       expect(result.environment_healthy).toBe(false);
-      expect(result.scope_checks).toContainEqual(
+      expect(scopeChecksOf(result)).toContainEqual(
         expect.objectContaining({
           name: `runtime-configuration:${setting}`,
           ok: false,
@@ -216,14 +222,14 @@ describe("doctor native analysis configuration", () => {
         { providers: ["hopper"] },
       );
       expect(result.healthy).toBe(false);
-      expect(result.scope_checks).toContainEqual(
+      expect(scopeChecksOf(result)).toContainEqual(
         expect.objectContaining({
           name: "hopper-startup-timeout",
           ok: true,
           detail: "REA_HOPPER_STARTUP_TIMEOUT_MS=120001",
         }),
       );
-      expect(result.scope_checks).toContainEqual(
+      expect(scopeChecksOf(result)).toContainEqual(
         expect.objectContaining({
           name: `runtime-configuration:${setting}`,
           ok: false,
@@ -242,7 +248,7 @@ describe("doctor native analysis configuration", () => {
       { providers: ["hopper"] },
     );
     expect(result.healthy).toBe(false);
-    expect(result.scope_checks).toContainEqual(
+    expect(scopeChecksOf(result)).toContainEqual(
       expect.objectContaining({
         name: "hopper-startup-timeout",
         ok: false,
@@ -251,7 +257,7 @@ describe("doctor native analysis configuration", () => {
         ),
       }),
     );
-    expect(result.scope_checks).toContainEqual(
+    expect(scopeChecksOf(result)).toContainEqual(
       expect.objectContaining({
         name: "runtime-configuration:CALLER_SETTING",
         ok: false,
@@ -259,7 +265,7 @@ describe("doctor native analysis configuration", () => {
       }),
     );
     expect(
-      result.scope_checks.filter(
+      scopeChecksOf(result).filter(
         ({ name }) => name === "hopper-startup-timeout",
       ),
     ).toHaveLength(1);
@@ -290,7 +296,7 @@ describe("doctor native analysis configuration", () => {
 
     expect(result.healthy).toBe(true);
     expect(result.environment_healthy).toBe(false);
-    expect(result.scope_checks.map(({ name }) => name)).not.toContain(
+    expect(scopeChecksOf(result).map(({ name }) => name)).not.toContain(
       "runtime-configuration:REA_GHIDRA_STARTUP_TIMEOUT_MS",
     );
     expect(result.informational_checks).toContainEqual(
@@ -391,10 +397,10 @@ describe("doctor MCP startup readiness", () => {
           .map(({ name }) => name);
 
       expect(result.healthy).toBe(required.length === 0);
-      expect(startupFailures(result.scope_checks)).toEqual(required);
+      expect(startupFailures(scopeChecksOf(result))).toEqual(required);
       expect(startupFailures(result.informational_checks)).toEqual(advisory);
       if (scope.clients !== undefined)
-        expect(result.scope_checks).toContainEqual(
+        expect(scopeChecksOf(result)).toContainEqual(
           expect.objectContaining({ name: "registration:codex", ok: true }),
         );
     },
@@ -819,7 +825,7 @@ describe("doctor scoped readiness", () => {
       skill: true,
     });
     expect(result.healthy).toBe(false);
-    expect(result.scope_checks.map(({ name }) => name)).toEqual([
+    expect(scopeChecksOf(result).map(({ name }) => name)).toEqual([
       "node",
       "skill:identity",
     ]);
@@ -905,7 +911,7 @@ it("reports project-scoped client registrations in doctor identity and check det
       ],
     },
   });
-  expect(report.scope_checks).toContainEqual(
+  expect(scopeChecksOf(report)).toContainEqual(
     expect.objectContaining({
       name: "registration:pi",
       ok: true,
@@ -937,7 +943,7 @@ it("keeps a caller-selected short timeout healthy and reports its advisory as in
   );
 
   expect(result.healthy).toBe(true);
-  expect(result.scope_checks).toContainEqual(
+  expect(scopeChecksOf(result)).toContainEqual(
     expect.objectContaining({ name: "registration:kimi", ok: true }),
   );
   expect(result.informational_checks).toContainEqual(
@@ -1031,7 +1037,7 @@ describe("doctor scoped readiness", () => {
       environment_healthy: false,
       scope: { mode: "explicit", clients: ["codex"], providers: [] },
     });
-    expect(result.scope_checks.map(({ name }) => name)).toEqual([
+    expect(scopeChecksOf(result).map(({ name }) => name)).toEqual([
       "node",
       "registration:codex",
     ]);
@@ -1075,11 +1081,11 @@ describe("doctor scoped readiness", () => {
       checks: [
         {
           name: "configuration",
-          ok: true,
+          ok: true as const,
           code: null,
           detail: "/tools/ghidra",
           remediation: null,
-          classification: "config_drift" as const,
+          classification: "healthy" as const,
         },
       ],
     };
@@ -1111,13 +1117,7 @@ describe("doctor Linux and Hopper discovery", () => {
       host({
         platform: "linux",
         macosVersion: () => Promise.resolve(undefined),
-        linuxDistribution: () =>
-          Promise.resolve({
-            id: "ubuntu",
-            versionId: "24.04",
-            packageFamily: "deb",
-            hopperSetupSupported: true,
-          }),
+        linuxDistribution: ubuntu2404Distribution,
         configuredHopperPath: path,
         executable: (candidate) => Promise.resolve(candidate === path),
       }),
@@ -1184,13 +1184,7 @@ describe("doctor Linux and Hopper discovery", () => {
       host({
         platform: "linux",
         macosVersion: () => Promise.resolve(undefined),
-        linuxDistribution: () =>
-          Promise.resolve({
-            id: "ubuntu",
-            versionId: "24.04",
-            packageFamily: "deb",
-            hopperSetupSupported: true,
-          }),
+        linuxDistribution: ubuntu2404Distribution,
         linuxDemoRuntimeCheck: () =>
           Promise.resolve({
             name: "hopper-demo-runtime",
@@ -1216,13 +1210,7 @@ describe("doctor Linux and Hopper discovery", () => {
       host({
         platform: "linux",
         configuredHopperPath: path,
-        linuxDistribution: () =>
-          Promise.resolve({
-            id: "ubuntu",
-            versionId: "24.04",
-            packageFamily: "deb",
-            hopperSetupSupported: true,
-          }),
+        linuxDistribution: ubuntu2404Distribution,
         executable: (candidate) => Promise.resolve(candidate === path),
         inspectLinuxHopper: () =>
           Promise.resolve(
@@ -1368,13 +1356,7 @@ describe("doctor standard Linux Hopper paths", () => {
         host({
           platform: "linux",
           macosVersion: () => Promise.resolve(undefined),
-          linuxDistribution: () =>
-            Promise.resolve({
-              id: "ubuntu",
-              versionId: "24.04",
-              packageFamily: "deb",
-              hopperSetupSupported: true,
-            }),
+          linuxDistribution: ubuntu2404Distribution,
           executable: (candidate) => Promise.resolve(candidate === path),
         }),
       );
@@ -1382,6 +1364,129 @@ describe("doctor standard Linux Hopper paths", () => {
     },
   );
 });
+
+const silentCommand = {
+  stdout: "",
+  stderr: "",
+  stdoutBytes: 0,
+  stderrBytes: 0,
+};
+
+const NPX_KEY = "af752b9a01234567";
+const PNPM_KEY_64 = "a".repeat(64);
+const PNPM_KEY_32 = "b".repeat(32);
+
+const POSIX_CACHE_SHIMS = [
+  `/__rea_doctor_fixture__/.npm/_npx/${NPX_KEY}/node_modules/.bin/rea`,
+  `/__rea_doctor_fixture__/custom-cache/dlx/${PNPM_KEY_64}/pkg/node_modules/.bin/rea`,
+  `/__rea_doctor_fixture__/pnpm-cache/dlx/${PNPM_KEY_64}/19a0bc1-1c/node_modules/.bin/rea`,
+  `/__rea_doctor_fixture__/custom-cache/dlx/${PNPM_KEY_32}/mip2flf3-5z/node_modules/.bin/rea`,
+  "/private/tmp/xfs-904b1c07/dlx-74/node_modules/.bin/rea",
+  "/private/tmp/xfs-100000000/dlx-74/node_modules/.bin/rea",
+  "/private/tmp/xfs-0a1b2c3d/rea",
+  "/private/tmp/xfs-100000000/rea",
+  "/__rea_doctor_fixture__/.bun/install/cache/.bunx-1000/rea@1.2.3/node_modules/.bin/rea",
+  "/__rea_doctor_fixture__/.bun/install/cache/.bunx-1000/@scope/rea@1.2.3/node_modules/.bin/rea",
+  "/tmp/bunx-0-rea@1.2.3/node_modules/.bin/rea",
+  "/tmp/bunx-1000-@scope/rea@1.2.3/node_modules/.bin/rea",
+] as const;
+
+const POSIX_INSTALLATIONS = [
+  "/__rea_doctor_fixture__/usr/local/bin/rea",
+  "/__rea_doctor_fixture__/opt/_npx/bin/rea",
+  "/__rea_doctor_fixture__/opt/pnpm/dlx/bin/rea",
+  "/__rea_doctor_fixture__/.bun/bin/rea",
+  "/__rea_doctor_fixture__/.yarn/bin/rea",
+  "/__rea_doctor_fixture__/src/rea/node_modules/.bin/rea",
+  `/__rea_doctor_fixture__/cache/_NPX/${NPX_KEY}/node_modules/.bin/rea`,
+  `/__rea_doctor_fixture__/cache/_npx/${NPX_KEY.toUpperCase()}/node_modules/.bin/rea`,
+  "/__rea_doctor_fixture__/cache/_npx/af752b9a0123456/node_modules/.bin/rea",
+  "/__rea_doctor_fixture__/cache/dlx/abcdef0123456789/pkg/node_modules/.bin/rea",
+  "/__rea_doctor_fixture__/opt/xfs-904b1c0/dlx-74/node_modules/.bin/rea",
+  "/__rea_doctor_fixture__/opt/tools/dlx-74/node_modules/.bin/rea",
+  "/__rea_doctor_fixture__/opt/xfs-904b1c0/rea",
+  "/__rea_doctor_fixture__/opt/xfs-904b1c0/bin/rea",
+  "/__rea_doctor_fixture__/opt/xfs-deadbeef/bin/rea",
+  "/__rea_doctor_fixture__/work/xfs-deadbeef/project/node_modules/.bin/rea",
+  "/__rea_doctor_fixture__/work/xfs-deadbeef/dlx-tools/node_modules/.bin/rea",
+  "/__rea_doctor_fixture__/work/xfs-deadbeef/node_modules/.bin/rea",
+  "/__rea_doctor_fixture__/cache\\_npx\\af752b9a01234567\\node_modules\\.bin\\rea",
+] as const;
+
+const WINDOWS_CACHE_SHIMS = [
+  `C:\\__rea_doctor_fixture__\\npm-cache\\_NPX\\${NPX_KEY.toUpperCase()}\\NODE_MODULES\\.BIN\\rea.cmd`,
+  `C:\\__rea_doctor_fixture__\\pnpm-cache\\DLX\\${PNPM_KEY_64.toUpperCase()}\\PKG\\NODE_MODULES\\.BIN\\rea.cmd`,
+  `C:\\__rea_doctor_fixture__\\custom\\DLX\\${PNPM_KEY_32.toUpperCase()}\\19A0BC1-1C\\NODE_MODULES\\.BIN\\rea.CMD`,
+  "C:\\Users\\a\\AppData\\Local\\Temp\\xfs-904B1C07\\dlx-18596\\node_modules\\.bin\\rea.cmd",
+  "C:\\Users\\a\\AppData\\Local\\Temp\\xfs-904B1C07\\rea.cmd",
+  "C:\\Users\\a\\AppData\\Local\\Temp\\BUNX-501-Rea@1.2.3\\NODE_MODULES\\.BIN\\rea.CMD",
+  "C:\\Users\\a\\AppData\\Local\\Temp\\bunx-501-@Scope\\rea@1.2.3\\node_modules\\.bin\\rea.exe",
+  "C:\\__rea_doctor_fixture__\\.bun\\install\\cache\\.BUNX-1000\\@scope\\rea@1.2.3\\node_modules\\.bin\\rea.exe",
+] as const;
+
+const WINDOWS_FORWARD_SLASH_SHIMS = [
+  `C:/__rea_doctor_fixture__/npm-cache/_NPX/${NPX_KEY.toUpperCase()}/NODE_MODULES/.BIN/rea.cmd`,
+  `C:/__rea_doctor_fixture__/custom-cache/dlx/${PNPM_KEY_32}/mip2flf3-5z/node_modules/.bin/rea.cmd`,
+  "C:/Users/a/AppData/Local/Temp/xfs-904B1C07/dlx-18596/node_modules/.bin/rea.cmd",
+  "C:/Users/a/AppData/Local/Temp/xfs-904B1C07/rea.cmd",
+  "C:/Users/a/AppData/Local/Temp/bunx-501-Rea@1.2.3/node_modules/.bin/rea.exe",
+  "C:/__rea_doctor_fixture__/.bun/install/cache/.BUNX-1000/@scope/rea@1.2.3/node_modules/.bin/rea.exe",
+] as const;
+
+const WINDOWS_INSTALLATIONS = [
+  "C:\\__rea_doctor_fixture__\\nodejs\\rea.cmd",
+  "C:\\__rea_doctor_fixture__\\_npx\\bin\\rea.cmd",
+  "C:\\__rea_doctor_fixture__\\pnpm\\dlx\\bin\\rea.cmd",
+  "C:\\__rea_doctor_fixture__\\.bun\\bin\\rea.exe",
+  "C:\\__rea_doctor_fixture__\\.yarn\\bin\\rea.cmd",
+  "D:\\__rea_doctor_fixture__\\src\\rea\\node_modules\\.bin\\rea.cmd",
+  "C:\\__rea_doctor_fixture__\\tools\\xfs-DEADBEEF\\bin\\rea.cmd",
+  "C:\\__rea_doctor_fixture__\\work\\xfs-DEADBEEF\\project\\node_modules\\.bin\\rea.cmd",
+  "C:\\__rea_doctor_fixture__\\work\\xfs-DEADBEEF\\dlx-tools\\node_modules\\.bin\\rea.cmd",
+  "C:\\__rea_doctor_fixture__\\work\\xfs-DEADBEEF\\node_modules\\.bin\\rea.cmd",
+] as const;
+
+const listedLaunchers = (
+  shims: readonly string[],
+  installations: readonly string[],
+): readonly string[] => {
+  const lines: string[] = [];
+  const count = Math.max(shims.length, installations.length);
+  for (let index = 0; index < count; index += 1) {
+    const shim = shims[index];
+    const installation = installations[index];
+    if (shim !== undefined) lines.push(shim);
+    if (installation !== undefined) lines.push(installation);
+  }
+  return lines;
+};
+
+const installationsFrom = (
+  platform: NodeJS.Platform,
+  lines: readonly string[],
+) =>
+  runDoctor(
+    undefined,
+    systemDoctorHost({
+      platform,
+      environment: {
+        PATH: "",
+        HOME: "/__rea_doctor_fixture__/home",
+        USERPROFILE: "C:\\__rea_doctor_fixture__\\home",
+      },
+      execFileOutput: (command, arguments_) => {
+        const listed =
+          platform === "win32"
+            ? command === "where" && arguments_.join(" ") === "rea"
+            : command === "which" && arguments_.join(" ") === "-a rea";
+        return Promise.resolve(
+          listed
+            ? { ...silentCommand, stdout: lines.join("\n") }
+            : silentCommand,
+        );
+      },
+    }),
+  );
 
 describe("doctor installation count", () => {
   it("reports one installation when several launchers resolve to it", async () => {
@@ -1402,4 +1507,41 @@ describe("doctor installation count", () => {
       state: "single",
     });
   });
+
+  it.each<[NodeJS.Platform, readonly string[], readonly string[]]>([
+    ["linux", POSIX_CACHE_SHIMS, POSIX_INSTALLATIONS],
+    ["win32", WINDOWS_CACHE_SHIMS, WINDOWS_INSTALLATIONS],
+  ])(
+    "on %s omits package-runner cache shims and keeps durable launchers",
+    async (platform, shims, installations) => {
+      const result = await installationsFrom(platform, [
+        ...listedLaunchers(shims, installations),
+      ]);
+      expect(result.identity?.installations).toEqual({
+        paths: [...installations],
+        state: "multiple",
+      });
+    },
+  );
+
+  it.each<[NodeJS.Platform, string, readonly string[]]>([
+    ["linux", POSIX_INSTALLATIONS[0], POSIX_CACHE_SHIMS],
+    [
+      "win32",
+      WINDOWS_INSTALLATIONS[0],
+      [...WINDOWS_CACHE_SHIMS, ...WINDOWS_FORWARD_SLASH_SHIMS],
+    ],
+  ])(
+    "on %s reports one installation when cache shims share PATH",
+    async (platform, installation, shims) => {
+      const result = await installationsFrom(platform, [
+        installation,
+        ...shims,
+      ]);
+      expect(result.identity?.installations).toEqual({
+        paths: [installation],
+        state: "single",
+      });
+    },
+  );
 });

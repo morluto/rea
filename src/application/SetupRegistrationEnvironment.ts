@@ -1,5 +1,14 @@
 import type { DoctorProviderInspection } from "../ports/DoctorProviderInspection.js";
 import { compareUnicodeCodePoints } from "../domain/unicodeCodePointOrder.js";
+import { absoluteCallerSelection } from "../filesystem/callerPath.js";
+
+const KUNA_SPEC_REGISTRATION_SETTINGS = ["KUNA_SPECS", "SLEIGHHOME"] as const;
+
+/** A saved spec root must not depend on the client's later working directory. */
+const registeredSettingValue = (key: string, value: string): string =>
+  KUNA_SPEC_REGISTRATION_SETTINGS.some((spec) => spec === key)
+    ? absoluteCallerSelection(value)
+    : value;
 
 const SELECTED_REGISTRATION_SETTINGS = [
   "GHIDRA_INSTALL_DIR",
@@ -15,6 +24,7 @@ const SELECTED_REGISTRATION_SETTINGS = [
   "REA_CAPINFOS_COMMAND",
   "REA_TSHARK_PRLIMIT_COMMAND",
   "REA_OBJDUMP_COMMAND",
+  "REA_YARA_COMMAND",
   "REA_GDB_COMMAND",
   "REA_RIZIN_COMMAND",
   "REA_CUTTER_BRIDGE_DIR",
@@ -32,6 +42,7 @@ const SELECTED_REGISTRATION_SETTINGS = [
   "REA_BROWSER_NO_SANDBOX",
   "REA_PWNTOOLS_PYTHON",
   "REA_PWNTOOLS_MAX_INPUT_BYTES",
+  "REA_PRODUCER_OUTPUT_BYTES",
   "REA_PWNDBG_GDB",
   "REA_PWNDBG_GDBINIT",
   "REA_PWNDBG_VENV_PATH",
@@ -52,6 +63,8 @@ const SELECTED_REGISTRATION_SETTINGS = [
   "REA_KUNA_PROJECT_TIMEOUT_MS",
   "REA_KUNA_TIMEOUT_MS",
   "REA_KUNA_JOBS",
+  "KUNA_SPECS",
+  "SLEIGHHOME",
   "REA_ANALYSIS_PROVIDER",
   "REA_ASAR_MAX_HEADER_BYTES",
   "REA_ASAR_MAX_LISTING_BYTES",
@@ -65,12 +78,14 @@ const SELECTED_REGISTRATION_SETTINGS = [
   "REA_CAPTURE_PACKET_JSON_EXPANSION_BYTES",
   "REA_GHIDRA_DECOMPILE_TIMEOUT_SECONDS",
   "REA_GHIDRA_STARTUP_TIMEOUT_MS",
+  "REA_GHIDRA_CANCEL_GRACE_MS",
   "REA_GHIDRA_LANGUAGE_ID",
   "REA_GHIDRA_COMPILER_SPEC_ID",
   "REA_GHIDRA_DISABLED_ANALYZERS",
   "REA_GHIDRA_SEED_FILE",
   "REA_GHIDRA_PROJECT_PATH",
   "REA_GHIDRA_CHECKPOINT_DIR",
+  "REA_GHIDRA_CHECKPOINT_SAVE_WAIT_MS",
   "REA_GHIDRA_PROGRAM_NAME",
   "REA_GHIDRA_NATIVEAOT_JAR",
   "REA_HOPPER_CALLER_SCAN_BUDGET_MS",
@@ -92,6 +107,7 @@ const SELECTED_REGISTRATION_SETTINGS = [
   "REA_WINDOWS_CHANGE_TIME_SETTLE_POLL_MS",
   "REA_MCP_INITIALIZE_BUDGET_MS",
   "REA_MCP_TOOLS_LIST_BUDGET_MS",
+  "REA_MCP_TOOLS_LIST_PAGE_BYTES",
   "REA_MCP_FIRST_CATALOG_BUDGET_MS",
   "REA_MCP_DOCTOR_DEADLINE_MS",
 ] as const;
@@ -118,7 +134,9 @@ export const explicitSetupRegistrationEnvironment = (
   Object.fromEntries(
     SELECTED_REGISTRATION_SETTINGS.flatMap((key) => {
       const value = environment[key];
-      return value === undefined ? [] : [[key, value]];
+      return value === undefined
+        ? []
+        : [[key, registeredSettingValue(key, value)]];
     }),
   );
 

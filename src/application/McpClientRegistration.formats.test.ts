@@ -29,7 +29,7 @@ const clientFor = (
   path: string,
   format: McpRegistrationClient["format"],
   id: McpRegistrationClient["id"],
-): McpRegistrationClient => ({
+): Extract<McpRegistrationClient, { scope: "global" }> => ({
   id,
   displayName: id,
   registrationProfile: mcpClientRegistrationProfile(id),
@@ -318,11 +318,17 @@ it.each([
       tools: ["fixture"],
     };
     const original = `{\n// retained settings need native strict JSON\n"mcpServers":{"rea":${JSON.stringify(entry)},},\n}\n`;
-    const { path } = await settingsFixture(original);
-    const client = {
-      ...clientFor(path, format, "github-copilot-cli"),
-      scope,
-    } as const;
+    const { path, directory } = await settingsFixture(original);
+    const registration = clientFor(path, format, "github-copilot-cli");
+    const client =
+      scope === "project"
+        ? {
+            ...registration,
+            scope,
+            projectRoot: directory,
+            readOnlyConfigPaths: [],
+          }
+        : { ...registration, scope };
     const first = await registerMcpClientOnHost(
       client,
       launcher,
