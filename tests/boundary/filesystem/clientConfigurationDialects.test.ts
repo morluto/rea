@@ -923,14 +923,28 @@ describe("client launcher traversal semantics", () => {
       ).toBe("owned");
       const missingNode = join(root, "removed-runtime", "node");
       expect(
-        classifyClientRegistrationCommand([missingNode, current, "mcp"], current),
-      ).toBe("owned");
-      expect(
         classifyClientRegistrationCommand(
-          [missingNode, foreign, "mcp"],
+          [missingNode, current, "mcp"],
           current,
         ),
-      ).toBe("foreign");
+      ).toBe("unknown");
+      const packageRoot = join(root, "node_modules", "rea-agents");
+      const packageScript = join(packageRoot, "scripts", "rea.mjs");
+      await mkdir(join(packageRoot, "scripts"), { recursive: true });
+      await writeFile(
+        join(packageRoot, "package.json"),
+        JSON.stringify({
+          name: "rea-agents",
+          bin: { rea: "scripts/rea.mjs" },
+        }),
+      );
+      await writeFile(packageScript, "// package dispatcher\n");
+      expect(
+        classifyClientRegistrationCommand(
+          [missingNode, packageScript, "mcp"],
+          current,
+        ),
+      ).toBe("owned");
     },
   );
 

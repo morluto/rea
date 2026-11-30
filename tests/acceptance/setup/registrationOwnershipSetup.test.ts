@@ -162,38 +162,70 @@ const installPackage = async (
 
 const reaManifest = { name: "rea-agents", bin: { rea: "scripts/rea.mjs" } };
 
-for (const runtimeKind of ["existing", "missing"] as const)
-  cliTest(
-    `setup refreshes this installation's script under a ${runtimeKind} other runtime`,
-    async ({ cli }) => {
-      const home = await createTestTempDirectory(
-        `rea-setup-other-runtime-${runtimeKind}-`,
-      );
-      const config = join(home, ".claude.json");
-      const runtime = join(home, "old-runtime", "node");
-      if (runtimeKind === "existing") {
-        await mkdir(dirname(runtime), { recursive: true });
-        await writeFile(runtime, "");
-      }
-      // The CLI fixture runs this checkout's script, outside any node_modules.
-      const original = JSON.stringify({
-        mcpServers: {
-          rea: { command: runtime, args: [resolve("scripts/rea.mjs"), "mcp"] },
+cliTest(
+  "setup refreshes this installation's script under another runtime",
+  async ({ cli }) => {
+    const home = await createTestTempDirectory("rea-setup-other-runtime-");
+    const config = join(home, ".claude.json");
+    const runtime = join(home, "old-runtime", "node");
+    await mkdir(dirname(runtime), { recursive: true });
+    await writeFile(runtime, "");
+    // The CLI fixture runs this checkout's script, outside any node_modules.
+    const original = JSON.stringify({
+      mcpServers: {
+        rea: { command: runtime, args: [resolve("scripts/rea.mjs"), "mcp"] },
+      },
+    });
+    await writeFile(config, original);
+    const result = await cli.run({
+      arguments: [...setup, "--yes"],
+      cwd: home,
+      environment: { HOME: home, USERPROFILE: home, CLAUDE_CONFIG_DIR: home },
+    });
+    expect(result.exitCode, result.stdout).toBe(0);
+    expect(JSON.parse(await readFile(config, "utf8"))).toMatchObject({
+      mcpServers: { rea: { command: process.execPath } },
+    });
+    expect(await readFile(`${config}.rea.backup`, "utf8")).toBe(original);
+  },
+);
+
+cliTest(
+  "setup refreshes a verified REA package script when its Node path is gone",
+  async ({ cli }) => {
+    const home = await createTestTempDirectory("rea-setup-missing-runtime-");
+    const config = join(home, ".claude.json");
+    const script = await installPackage(
+      join(home, "npm-cache", "_npx", "af752b90", "node_modules", "rea-agents"),
+      reaManifest,
+    );
+    const runtime = join(home, "old-runtime", "node");
+    const original = JSON.stringify({
+      mcpServers: {
+        rea: {
+          command: runtime,
+          args: [script, "mcp"],
+          env: { CUSTOM: "keep" },
         },
-      });
-      await writeFile(config, original);
-      const result = await cli.run({
-        arguments: [...setup, "--yes"],
-        cwd: home,
-        environment: { HOME: home, USERPROFILE: home, CLAUDE_CONFIG_DIR: home },
-      });
-      expect(result.exitCode, result.stdout).toBe(0);
-      expect(JSON.parse(await readFile(config, "utf8"))).toMatchObject({
-        mcpServers: { rea: { command: process.execPath } },
-      });
-      expect(await readFile(`${config}.rea.backup`, "utf8")).toBe(original);
-    },
-  );
+        peer: { command: "peer" },
+      },
+    });
+    await writeFile(config, original);
+    const result = await cli.run({
+      arguments: [...setup, "--yes"],
+      cwd: home,
+      environment: { HOME: home, USERPROFILE: home, CLAUDE_CONFIG_DIR: home },
+    });
+    expect(result.exitCode, result.stdout).toBe(0);
+    expect(JSON.parse(await readFile(config, "utf8"))).toMatchObject({
+      mcpServers: {
+        rea: { command: process.execPath, env: { CUSTOM: "keep" } },
+        peer: { command: "peer" },
+      },
+    });
+    expect(await readFile(`${config}.rea.backup`, "utf8")).toBe(original);
+  },
+);
 
 for (const runtime of ["current", "other"] as const)
   cliTest(
