@@ -108,10 +108,10 @@ def prepare_markdown(site):
         markdown = converter.convert_soup(main).strip()
         search_section = (
             "## Search\n\n"
-            f"Page index: https://rea.tools/llms.txt. Add .md to any page URL for its Markdown.\n\n"
             f"This site has a search endpoint: {CONTEXT7_ASK_ENDPOINT}&query=<URL-encoded question>. "
             "It returns documentation that answers the question, with a source link for each part. "
-            "No API key is needed. If nothing matches, it says so.\n"
+            "No API key is needed. If nothing matches, it says so.\n\n"
+            "Markdown: add index.md to any page URL (for example, /get-started/index.md).\n"
         )
         path.with_suffix(".md").write_text(f"---\n{header}---\n\n{search_section}\n{markdown}\n", encoding="utf-8")
         alternate = page_url(site, path.with_suffix(".md"))
