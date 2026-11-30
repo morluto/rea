@@ -436,10 +436,10 @@ observed client-policy rejection.
 
 ## Plan broader investigations
 
-For requests that span multiple features or subsystems, reuse the current REA
+For requests that span multiple features or subsystems, inspect the current REA
 session, artifact identity, saved analysis database, bookmarks, and prior
-Evidence before opening anything new; do not open duplicate sessions or repeat
-identical analysis. Inspect packaged resources and configuration alongside code
+Evidence. Reuse only state that matches the target artifact and the request's
+constraints; do not open duplicate sessions or repeat identical analysis. Inspect packaged resources and configuration alongside code
 when they affect the question, with format-aware inventory and parsers rather
 than inferences from filenames, strings, or layout alone. Corroborate each
 conclusion with the evidence type it requires: use runtime observation only
@@ -447,8 +447,8 @@ when static evidence cannot answer the question and the required host runtime
 and OS access are available, and probe JavaScript behavior against the actual
 app through the browser, Electron, or process capture workflow.
 
-Keep a concise finding ledger linking each conclusion to Evidence IDs, evidence
-type, search boundary, and remaining unknowns, so later passes and parallel
+Keep a concise finding ledger linking each conclusion to Evidence IDs, confidence,
+evidence type, search boundary, and remaining unknowns, so later passes and parallel
 workers can reuse it. Before finishing, mark each question of the request as
 answered, partially answered, or unresolved; keep bounded negative searches
 bounded, and do not describe a broad investigation as complete while required
