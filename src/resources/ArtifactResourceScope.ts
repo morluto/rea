@@ -87,7 +87,7 @@ export type ArtifactCleanupAttempt =
 /** Retry failure carrying the exact retained owners that did not release. */
 export class ArtifactResourceRetryFailure extends ArtifactReaderFailure {
   readonly failedOwners: readonly ArtifactResourceOwner[];
-  override readonly cleanupLeases: readonly AnalysisCleanupLease[] | undefined;
+  override readonly cleanupLeases: readonly AnalysisCleanupLease[];
   constructor(
     failures: readonly {
       readonly owner: ArtifactResourceOwner;
@@ -98,11 +98,7 @@ export class ArtifactResourceRetryFailure extends ArtifactReaderFailure {
   ) {
     super("unavailable", message, options);
     this.failedOwners = failures.map(({ owner }) => owner);
-    // Retained leases cannot confirm release of an independently rejected hook.
-    this.cleanupLeases =
-      options?.cleanupRejections === undefined
-        ? [...new Set(failures.map(({ lease }) => lease))]
-        : undefined;
+    this.cleanupLeases = [...new Set(failures.map(({ lease }) => lease))];
   }
 }
 
@@ -257,6 +253,11 @@ export class ArtifactResourceScope {
       inherited === undefined
         ? undefined
         : [...new Set([...inherited, ...failures.map(({ lease }) => lease)])],
+      failures.map(({ cause, lease }, index) => ({
+        cause,
+        cleanup: observations[index]!,
+        cleanupLeases: [lease],
+      })),
     );
   }
 
@@ -314,7 +315,13 @@ export class ArtifactResourceScope {
         "Close hooks remain incomplete",
         {
           cause: new AggregateError(failures),
-          cleanupRejections: failures,
+          cleanupRejections: failures.map((cause) => ({
+            cause,
+            cleanup: ArtifactReaderFailure.cleanupObservation(
+              cause,
+              "close hook",
+            ),
+          })),
           cleanup: failures
             .map((cause) =>
               ArtifactReaderFailure.cleanupObservation(cause, "close hook"),
@@ -362,18 +369,14 @@ export class ArtifactResourceScope {
         "Retained cleanup and a close hook both failed",
       ),
       cleanup: observation,
-      cleanupRejections: [cleanup, hookFailure],
+      cleanupRejections: [
+        { cause: cleanup, cleanup: retained },
+        { cause: hookFailure, cleanup: hook },
+      ],
     };
     const message = `Artifact cleanup remains incomplete: ${observation.resources.join(", ")}`;
-    if (cleanup instanceof ArtifactResourceRetryFailure)
-      return new ArtifactResourceRetryFailure(
-        cleanup.failedOwners.map((owner) => ({
-          owner,
-          lease: this.#lease(owner),
-        })),
-        message,
-        options,
-      );
+    // Retained leases cannot confirm release of an independently rejected hook.
+    // Keep the retry failure, with its exact owners, inside the composite.
     return new ArtifactReaderFailure("unavailable", message, options);
   }
 

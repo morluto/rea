@@ -133,6 +133,9 @@ export const runCliJavaScriptApplicationAnalysis = async (
     progress,
     ...(signal === undefined ? {} : { signal }),
   });
+  let completedBeforeCleanup:
+    | ReturnType<typeof completeProviderEvidence>
+    | undefined;
   try {
     // Retry failed owners without stopping a healthy parked worker.
     await resources.retryCleanup();
@@ -146,7 +149,10 @@ export const runCliJavaScriptApplicationAnalysis = async (
     const completed = result.ok
       ? completeProviderEvidence(result.value, signal)
       : result;
-    if (completed.ok) failure.retainPartialObservation(completed.value);
+    if (completed.ok) {
+      completedBeforeCleanup = completed;
+      failure.retainPartialObservation(completed.value);
+    }
     result = {
       ok: false,
       error: completed.ok
@@ -165,6 +171,11 @@ export const runCliJavaScriptApplicationAnalysis = async (
       JAVASCRIPT_APPLICATION_PROVIDER.id,
       OPERATION,
       signal ?? new AbortController().signal,
+      undefined,
+      {
+        recoverResolvedCleanup: () =>
+          completedBeforeCleanup?.ok ? completedBeforeCleanup.value : undefined,
+      },
     );
     return delivery === undefined
       ? projectCliAnalysisResult(finalized)

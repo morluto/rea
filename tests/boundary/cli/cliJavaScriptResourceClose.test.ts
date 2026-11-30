@@ -115,7 +115,7 @@ it("retains completed Evidence and inspector remediation when an artifact and th
       remediationAction: "Run from a host context that permits /bin/ps.",
     },
   );
-  host.scope().retain({
+  const owner = {
     kind: "lease",
     resource: "fixture-artifact",
     lease: {
@@ -123,7 +123,15 @@ it("retains completed Evidence and inspector remediation when an artifact and th
         if (denied) throw new Error("artifact busy");
       },
     },
-  });
+  } as const;
+  const scope = host.scope();
+  const retryCleanup = scope.retryCleanup.bind(scope);
+  const retry = vi
+    .spyOn(scope, "retryCleanup")
+    .mockImplementationOnce(async () => {
+      scope.retain(owner);
+      await retryCleanup();
+    });
   host.scope().addCloseHook(async () => {
     if (denied) throw hookFailure;
   });
@@ -160,9 +168,68 @@ it("retains completed Evidence and inspector remediation when an artifact and th
     });
   } finally {
     denied = false;
+    retry.mockRestore();
     await host.close();
   }
 });
+
+it.each([false, true])(
+  "recovers completed Evidence after a final cleanup retry (cancelled=%s)",
+  async (cancelled) => {
+    const root = await createTestTempDirectory("cli-js-recovered-cleanup-");
+    await writeFile(join(root, "index.js"), "export const answer = 42;\n");
+    const host = new CliJavaScriptAnalysisHost("invocation");
+    const controller = new AbortController();
+    let attempts = 0;
+    const scope = host.scope();
+    const retryCleanup = scope.retryCleanup.bind(scope);
+    const retry = vi
+      .spyOn(scope, "retryCleanup")
+      .mockImplementationOnce(async () => {
+        scope.retain({
+          kind: "lease",
+          resource: "fixture-artifact",
+          lease: {
+            async release() {
+              attempts += 1;
+              if (attempts === 1) throw new Error("transient close failure");
+              if (cancelled) controller.abort("stop during final cleanup");
+            },
+          },
+        });
+        await retryCleanup();
+      });
+    try {
+      const result = await runCliJavaScriptApplicationAnalysis(
+        { input_path: root },
+        {},
+        controller.signal,
+        undefined,
+        host,
+      );
+      expect(attempts).toBe(2);
+      expect(result).toMatchObject(
+        cancelled
+          ? {
+              code: "cancelled",
+              details: {
+                partial_observation: {
+                  operation: "analyze_javascript_application",
+                  normalized_result: { input_path: root },
+                },
+              },
+            }
+          : {
+              operation: "analyze_javascript_application",
+              normalized_result: { input_path: root },
+            },
+      );
+    } finally {
+      retry.mockRestore();
+      await host.close();
+    }
+  },
+);
 
 it("keeps the primary analysis error when one-shot finalization fails and retains its owner for retry", async () => {
   const host = new CliJavaScriptAnalysisHost("invocation");

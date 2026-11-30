@@ -37,6 +37,13 @@ import {
 } from "../domain/targetFailure.js";
 import { ParseFailureError } from "../domain/parseFailure.js";
 
+/** One rejected close, with facts and optional authority from its owner. */
+export interface ArtifactCleanupRejection {
+  readonly cause: unknown;
+  readonly cleanup: AnalysisCleanupObservation;
+  readonly cleanupLeases?: readonly AnalysisCleanupLease[] | undefined;
+}
+
 export interface ArtifactReaderFailureOptions extends ErrorOptions {
   /** Recovery guidance established by the producing adapter, separate from diagnostics. */
   readonly userMessage?: string | undefined;
@@ -47,7 +54,7 @@ export interface ArtifactReaderFailureOptions extends ErrorOptions {
   /** Exact authority for all reported cleanup; undefined leaves ownership unknown. */
   readonly cleanupLeases?: readonly AnalysisCleanupLease[] | undefined;
   /** Independently rejected closes; retain their typed facts and ownership. */
-  readonly cleanupRejections?: readonly unknown[] | undefined;
+  readonly cleanupRejections?: readonly ArtifactCleanupRejection[] | undefined;
   readonly partialObservation?: AnalysisPartialObservation | undefined;
   /** The constrained resource bound for a limit failure. */
   readonly boundary?: ArtifactLimitBoundary;
@@ -336,7 +343,7 @@ export class ArtifactReaderFailure extends Error {
   readonly cancellation: { readonly reason: unknown } | undefined;
   readonly cleanup: AnalysisCleanupObservation | undefined;
   readonly cleanupLeases: readonly AnalysisCleanupLease[] | undefined;
-  readonly cleanupRejections: readonly unknown[] | undefined;
+  readonly cleanupRejections: readonly ArtifactCleanupRejection[] | undefined;
   partialObservation: AnalysisPartialObservation | undefined;
   /** The constrained bound for a `limit` reason, when the reader knows it. */
   readonly boundary: ArtifactLimitBoundary | undefined;
@@ -475,6 +482,7 @@ export class ArtifactReaderFailure extends Error {
     cleanup: AnalysisCleanupObservation,
     partialObservation?: AnalysisPartialObservation,
     cleanupLeases?: readonly AnalysisCleanupLease[],
+    addedRejections?: readonly ArtifactCleanupRejection[],
   ): ArtifactReaderFailure {
     const primary =
       cause instanceof ArtifactReaderFailure
@@ -512,6 +520,18 @@ export class ArtifactReaderFailure extends Error {
           : appendCleanupObservation(previousCleanup, cleanup),
         cleanupLeases:
           cleanupLeases ?? (sameCleanup ? primary.cleanupLeases : undefined),
+        ...(primary.cleanupRejections === undefined
+          ? {}
+          : {
+              cleanupRejections: sameCleanup
+                ? primary.cleanupRejections
+                : [
+                    ...primary.cleanupRejections,
+                    ...(addedRejections ?? [
+                      { cause: undefined, cleanup, cleanupLeases },
+                    ]),
+                  ],
+            }),
         ...(mergedObservation === undefined
           ? {}
           : { partialObservation: mergedObservation }),

@@ -90,8 +90,9 @@ export const loadCliRuntime = async (
     (ids === undefined ||
       ids.includes("coreAnalysis") ||
       ids.includes("electron"))
-      ? new (await import("./cli/javascriptApplicationAnalysis.js"))
-          .CliJavaScriptAnalysisHost("invocation")
+      ? new (
+          await import("./cli/javascriptApplicationAnalysis.js")
+        ).CliJavaScriptAnalysisHost("invocation")
       : undefined;
   if (ids === undefined) {
     const { createCli, closeCliResources } = await import("./cli.js");

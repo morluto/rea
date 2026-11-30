@@ -12,6 +12,7 @@ import { providerCleanupErrorFromCloseRejections } from "../domain/analysisError
 import { childFailureDiagnostics } from "../domain/analysisErrorProjection.js";
 import { ProviderCleanupError } from "../domain/providerCleanupError.js";
 import { ArtifactReaderFailure } from "./ArtifactReader.js";
+import { AnalysisCleanupLeaseGroup } from "./AnalysisCleanupLease.js";
 import {
   artifactFileCancellationCause,
   bindArtifactFileCleanup,
@@ -22,7 +23,7 @@ export const translateArtifactCloseFailure = (
   providerId: string,
   operation: string,
   cause: unknown,
-  fallbackResource: string,
+  fallbackResource: string | readonly string[],
 ): AnalysisError => {
   if (cause instanceof AnalysisError) return cause;
   const observation = ArtifactReaderFailure.cleanupObservation(
@@ -33,15 +34,37 @@ export const translateArtifactCloseFailure = (
     cause instanceof ArtifactReaderFailure &&
     cause.cleanupRejections !== undefined
   ) {
-    const children = cause.cleanupRejections.map((rejection) => ({
-      cause: rejection,
-      error: translateArtifactCloseFailure(
+    const children = cause.cleanupRejections.map((rejection) => {
+      const child = translateArtifactCloseFailure(
         providerId,
         operation,
-        rejection,
-        fallbackResource,
-      ),
-    }));
+        rejection.cause,
+        rejection.cleanup.resources,
+      );
+      if (rejection.cleanupLeases === undefined)
+        return { cause: rejection.cause, error: child, leased: false };
+      const projection = childFailureDiagnostics(
+        { cleanup_error: { error: child } },
+        { reason: rejection.cleanup.reason },
+      );
+      const error = new ProviderCleanupError(
+        providerId,
+        rejection.cleanup.resources,
+        projection.diagnostics ?? {},
+        {
+          cause: rejection.cause,
+          operation,
+          ...(projection.invocationDiagnostics === undefined
+            ? {}
+            : { invocationDiagnostics: projection.invocationDiagnostics }),
+          ...(child.partialObservation === undefined
+            ? {}
+            : { partialObservation: child.partialObservation }),
+        },
+      );
+      new AnalysisCleanupLeaseGroup(error, rejection.cleanupLeases);
+      return { cause: rejection.cause, error, leased: true };
+    });
     const diagnostics = childFailureDiagnostics(
       Object.fromEntries(
         children.map(({ error }, index) => [
@@ -53,9 +76,10 @@ export const translateArtifactCloseFailure = (
     );
     const error = providerCleanupErrorFromCloseRejections(
       providerId,
-      children.map(({ cause: rejection, error: child }) => ({
+      children.map(({ cause: rejection, error: child, leased }) => ({
         cause: rejection,
         cleanupOwner:
+          leased ||
           (rejection instanceof AnalysisError && rejection.cleanupIncomplete) ||
           (rejection instanceof ArtifactReaderFailure &&
             ((rejection.cleanup !== undefined &&
