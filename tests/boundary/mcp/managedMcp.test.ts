@@ -136,8 +136,26 @@ it("runs every managed static inspection independently of an active native targe
     category: "unsupported_target",
     details: { operation: "inspect_managed_artifact", path: nativePath },
   });
+  // An earlier explicit path is not remembered: omitting it without an open
+  // managed target is refused with the two ways to supply one.
+  expect(
+    parseMcpToolError(
+      await client.callTool({ name: "inspect_managed_members", arguments: {} }),
+    ).error,
+  ).toMatchObject({
+    code: "invalid_request",
+    message:
+      "No managed PE/CLI target is open, and no path was given. Pass path with an absolute managed PE/CLI path, or open one with open_binary.",
+    remediation: {
+      action:
+        "Pass path with an absolute managed PE/CLI path, or open one with open_binary.",
+    },
+  });
   const members = structured(
-    await client.callTool({ name: "inspect_managed_members", arguments: {} }),
+    await client.callTool({
+      name: "inspect_managed_members",
+      arguments: { path },
+    }),
   );
   expect(members).toMatchObject({
     operation: "inspect_managed_members",
@@ -151,13 +169,6 @@ it("runs every managed static inspection independently of an active native targe
     }),
   );
   expect(otherArtifact).toMatchObject({
-    subject: { local_path: otherPath, identity: { format: "pe" } },
-  });
-  const reusedOtherTarget = structured(
-    await client.callTool({ name: "inspect_managed_members", arguments: {} }),
-  );
-  expect(reusedOtherTarget).toMatchObject({
-    operation: "inspect_managed_members",
     subject: { local_path: otherPath, identity: { format: "pe" } },
   });
   await verifyManagedTypeSelection(client, path, otherPath);
