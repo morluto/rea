@@ -1,5 +1,7 @@
 import { z } from "zod";
 import { constants as bufferConstants } from "node:buffer";
+import { DEFAULT_AXML_DECODE_LIMITS } from "./android/axmlDocument.js";
+import { DEFAULT_ARSC_DECODE_LIMITS } from "./android/arscDocument.js";
 
 const bytes = z.int().min(1).max(Number.MAX_SAFE_INTEGER);
 /** The largest count field any reader group accepts. */
@@ -238,6 +240,48 @@ export type KubernetesAuditLogReaderLimits = z.output<
 >;
 
 /** Input selections preserve omission; only the producing operation resolves defaults. */
+// The decoder owns the built-in admission; the contract derives its
+// resolved defaults from it so omission and an empty selection agree.
+export const DEFAULT_AXML_READER_LIMITS = {
+  file_bytes: DEFAULT_AXML_DECODE_LIMITS.fileBytes,
+  strings: DEFAULT_AXML_DECODE_LIMITS.strings,
+  string_bytes: DEFAULT_AXML_DECODE_LIMITS.stringBytes,
+  elements: DEFAULT_AXML_DECODE_LIMITS.elements,
+  attributes: DEFAULT_AXML_DECODE_LIMITS.attributes,
+  namespaces: DEFAULT_AXML_DECODE_LIMITS.namespaces,
+  depth: DEFAULT_AXML_DECODE_LIMITS.depth,
+  output_bytes: DEFAULT_AXML_DECODE_LIMITS.outputBytes,
+};
+export const axmlReaderLimitsSchema = z.strictObject({
+  file_bytes: bytes,
+  strings: count,
+  string_bytes: representedBytes,
+  elements: count,
+  attributes: count,
+  namespaces: count,
+  depth: count,
+  output_bytes: representedBytes,
+});
+export type AxmlReaderLimits = z.output<typeof axmlReaderLimitsSchema>;
+
+export const DEFAULT_ARSC_READER_LIMITS = {
+  file_bytes: DEFAULT_ARSC_DECODE_LIMITS.fileBytes,
+  packages: DEFAULT_ARSC_DECODE_LIMITS.packages,
+  strings: DEFAULT_ARSC_DECODE_LIMITS.strings,
+  string_bytes: DEFAULT_ARSC_DECODE_LIMITS.stringBytes,
+  entries: DEFAULT_ARSC_DECODE_LIMITS.entries,
+  output_bytes: DEFAULT_ARSC_DECODE_LIMITS.outputBytes,
+};
+export const arscReaderLimitsSchema = z.strictObject({
+  file_bytes: bytes,
+  packages: count,
+  strings: count,
+  string_bytes: representedBytes,
+  entries: count,
+  output_bytes: representedBytes,
+});
+export type ArscReaderLimits = z.output<typeof arscReaderLimitsSchema>;
+
 export const artifactReaderLimitsInputSchema = z.strictObject({
   bun: z
     .strictObject({
@@ -321,6 +365,34 @@ export const artifactReaderLimitsInputSchema = z.strictObject({
     .exactOptional()
     .describe(
       `Android vbmeta admission; omitted fields use ${JSON.stringify(DEFAULT_ANDROID_VBMETA_READER_LIMITS)}. Header-declared block and descriptor-table sizes are admitted before the image is read; the descriptor count bounds the descriptor walk.`,
+    ),
+  axml: z
+    .strictObject({
+      file_bytes: axmlReaderLimitsSchema.shape.file_bytes.exactOptional(),
+      strings: axmlReaderLimitsSchema.shape.strings.exactOptional(),
+      string_bytes: axmlReaderLimitsSchema.shape.string_bytes.exactOptional(),
+      elements: axmlReaderLimitsSchema.shape.elements.exactOptional(),
+      attributes: axmlReaderLimitsSchema.shape.attributes.exactOptional(),
+      namespaces: axmlReaderLimitsSchema.shape.namespaces.exactOptional(),
+      depth: axmlReaderLimitsSchema.shape.depth.exactOptional(),
+      output_bytes: axmlReaderLimitsSchema.shape.output_bytes.exactOptional(),
+    })
+    .exactOptional()
+    .describe(
+      `AXML admission; omitted fields use ${JSON.stringify(DEFAULT_AXML_READER_LIMITS)}. String bytes apply per pool; output bytes bound the decoded document text.`,
+    ),
+  arsc: z
+    .strictObject({
+      file_bytes: arscReaderLimitsSchema.shape.file_bytes.exactOptional(),
+      packages: arscReaderLimitsSchema.shape.packages.exactOptional(),
+      strings: arscReaderLimitsSchema.shape.strings.exactOptional(),
+      string_bytes: arscReaderLimitsSchema.shape.string_bytes.exactOptional(),
+      entries: arscReaderLimitsSchema.shape.entries.exactOptional(),
+      output_bytes: arscReaderLimitsSchema.shape.output_bytes.exactOptional(),
+    })
+    .exactOptional()
+    .describe(
+      `ARSC admission; omitted fields use ${JSON.stringify(DEFAULT_ARSC_READER_LIMITS)}. String bytes apply per pool; output bytes bound the projected XML.`,
     ),
   android_sparse_image: z
     .strictObject({
@@ -451,6 +523,8 @@ const readerLimitGroups = {
   wxapkg: wxapkgReaderLimitsSchema,
   zip: zipReaderLimitsSchema,
   tar: tarReaderLimitsSchema,
+  axml: axmlReaderLimitsSchema,
+  arsc: arscReaderLimitsSchema,
   kubernetes_audit_log: kubernetesAuditLogReaderLimitsSchema,
 } as const;
 
@@ -467,6 +541,8 @@ export const artifactReaderLimitsSchema =
   resolvedArtifactReaderLimitsSchema.extend({
     android_vbmeta: androidVbmetaReaderLimitsSchema.exactOptional(),
     android_sparse_image: androidSparseImageReaderLimitsSchema.exactOptional(),
+    axml: axmlReaderLimitsSchema.exactOptional(),
+    arsc: arscReaderLimitsSchema.exactOptional(),
     media_asset: mediaAssetReaderLimitsSchema.exactOptional(),
     android_dtbo: androidDtboReaderLimitsSchema.exactOptional(),
     zip: zipReaderLimitsSchema.exactOptional(),
@@ -513,6 +589,8 @@ export const resolveArtifactReaderLimits = (
     ...DEFAULT_ANDROID_SPARSE_IMAGE_READER_LIMITS,
     ...selected?.android_sparse_image,
   },
+  axml: { ...DEFAULT_AXML_READER_LIMITS, ...selected?.axml },
+  arsc: { ...DEFAULT_ARSC_READER_LIMITS, ...selected?.arsc },
   media_asset: {
     ...DEFAULT_MEDIA_ASSET_READER_LIMITS,
     ...selected?.media_asset,

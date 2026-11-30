@@ -329,6 +329,48 @@ export const androidBootImageEntryMetadataSchema = z.strictObject({
 export type AndroidBootImageEntryMetadata = z.infer<
   typeof androidBootImageEntryMetadataSchema
 >;
+/** Android binary XML document facts from the chunk stream, not decoded values. */
+export const axmlMetadataSchema = z.strictObject({
+  kind: z.literal("axml"),
+  string_count: offset,
+  style_count: offset,
+  utf8: z.boolean(),
+  resource_map_count: offset,
+  element_count: offset,
+  attribute_count: offset,
+  namespace_count: offset,
+  declared_size: offset,
+});
+
+/** Android compiled resource table facts from the chunk stream. */
+export const arscMetadataSchema = z.strictObject({
+  kind: z.literal("arsc"),
+  package_count: offset,
+  type_count: offset,
+  entry_count: offset,
+  string_count: offset,
+  declared_size: offset,
+});
+
+/** The decoded resource-table XML region; counts describe the projection. */
+export const arscDocumentMetadataSchema = z.strictObject({
+  kind: z.literal("arsc-document"),
+  package_count: offset,
+  type_count: offset,
+  entry_count: offset,
+  string_count: offset,
+  length: offset,
+});
+
+/** The decoded XML text region; counts describe the rendered document. */
+export const axmlDocumentMetadataSchema = z.strictObject({
+  kind: z.literal("axml-document"),
+  element_count: offset,
+  attribute_count: offset,
+  namespace_count: offset,
+  string_count: offset,
+  length: offset,
+});
 
 /** systemd journal header and object-table facts. */
 export const systemdJournalHeaderSchema = z.strictObject({
