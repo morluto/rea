@@ -39,8 +39,8 @@ stored `source_path` would mark every member changed between such exports.
 REA normalizes Unicode to NFC, so a member renamed only between Unicode forms
 compares unchanged, although Godot treats it as another path. Godot reads `\`
 as `/` and REA keeps it literal, so a member spelled with backslashes compares
-as removed and added. Directory order and offsets are layout. The encryption
-bit, the only member flag REA admits, is the occurrence's `encrypted` field. A
+as removed and added. Directory order and offsets are layout. For stored
+members, the encryption flag is the occurrence's `encrypted` field. A
 member whose encryption changes compares `unknown` in `metadata` and
 `availability`: the change is known, but REA does not read encrypted bytes,
 so whether the script changed is unknown. Godot's exporter
