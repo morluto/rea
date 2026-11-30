@@ -1,8 +1,13 @@
 import assert from "node:assert/strict";
 import { access } from "node:fs/promises";
-import { join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { SELECTED_REGISTRATION_SETTINGS } from "../../../dist/application/SetupRegistrationEnvironment.js";
-import { clientProjectConfigurationPaths } from "../../../dist/application/SupportedClientLocations.js";
+import {
+  clientProjectConfigurationPaths,
+  openCodeManagedPreferencePaths,
+  openCodeSystemConfigPaths,
+} from "../../../dist/application/SupportedClientLocations.js";
+import { currentUser } from "../../../dist/application/OpenCodeManagedPreferences.js";
 import { AGENT_RESULT_BUDGET_ENVIRONMENT } from "../../../dist/domain/agentResultBudget.js";
 
 /** Redirect client state and remove inherited configuration and REA test seeds. */
@@ -45,26 +50,44 @@ export function openCodeVerificationEnvironment({
   return environment;
 }
 
-/** Refuse project layers that could join the isolated OpenCode V2 server. */
-export async function assertNoAncestorOpenCodeProjectConfig(
+/** Refuse foreign configuration and config-free executable plugin sources. */
+export async function assertIsolatedOpenCodeSources(
   workspaceDirectory,
   dialect,
+  context,
 ) {
   if (dialect !== "v2") return;
   const projectConfigs = clientProjectConfigurationPaths(
     { name: "opencode", format: "opencode" },
     workspaceDirectory,
-    process.platform,
+    context.platform,
   );
   assert(
     projectConfigs.ok,
     "OpenCode V2 project configuration paths must resolve for the lab workspace",
   );
-  for (const path of projectConfigs.value) {
+  const systemConfigs = openCodeSystemConfigPaths(context);
+  const pluginRoots = new Set([
+    ...projectConfigs.value
+      .map(dirname)
+      .filter((path) => basename(path) === ".opencode"),
+    ...systemConfigs.map(dirname),
+  ]);
+  const sources = new Set([
+    ...projectConfigs.value,
+    ...systemConfigs,
+    ...openCodeManagedPreferencePaths(context, currentUser()),
+    // OpenCode discovers these directories without an entry in a config file.
+    ...[...pluginRoots].flatMap((root) => [
+      join(root, "plugin"),
+      join(root, "plugins"),
+    ]),
+  ]);
+  for (const path of sources) {
     await access(path).then(
       () => {
         assert.fail(
-          `OpenCode V2 would load ancestor project configuration at ${path}; remove it before claiming lab isolation`,
+          `OpenCode V2 has an uncontrolled configuration or plugin source at ${path}; use an isolated verification environment before claiming lab isolation`,
         );
       },
       (cause) => {

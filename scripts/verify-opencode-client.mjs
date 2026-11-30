@@ -31,7 +31,7 @@ import { VerifierFixture } from "./lib/verifier-fixture.mjs";
 import { matchingClientRuntimeContracts } from "./verify/clients/runtime-contracts.mjs";
 import {
   openCodeVerificationEnvironment,
-  assertNoAncestorOpenCodeProjectConfig,
+  assertIsolatedOpenCodeSources,
 } from "./verify/clients/opencode-environment.mjs";
 
 const repo = fileURLToPath(new URL("..", import.meta.url));
@@ -340,12 +340,13 @@ await withVerifierCleanup(async () => {
           assert(configured.includes("// Keep caller configuration."));
       },
     });
-    // OpenCode V2 loads every opencode.json(c) and .opencode/opencode.json(c)
-    // from the filesystem root to cwd, including ancestors beyond the Git
-    // root. A foreign file there can merge provider, plugin, or MCP settings
-    // into the private server and launch unrelated code while the receipt
-    // still claims external plugins were disabled.
-    await assertNoAncestorOpenCodeProjectConfig(workspace, dialect);
+    // Config-free plugin directories and system layers can also add code;
+    // a private server and empty plugins array do not disable their discovery.
+    await assertIsolatedOpenCodeSources(workspace, dialect, {
+      home: account,
+      env: environment,
+      platform: process.platform,
+    });
     const response = await saveVerifierCommandOutput(
       () =>
         commands.exec(
@@ -408,11 +409,11 @@ await withVerifierCleanup(async () => {
       modelFixture:
         "loopback custom OpenAI-compatible provider; one-million-token fixture capacity and synthetic usage; no live provider claim",
       skillDiscovery:
-        "caller-configured isolated shared directory; default OS home discovery unverified",
+        "caller-configured isolated shared directory; other discovered skills and default OS home discovery unverified",
       externalPlugins:
         dialect === "v1"
           ? "disabled through native OPENCODE_PURE"
-          : "disabled through the OpenCode V2 plugins configuration, a redirected configuration directory without a plugin directory, and confirmed absence of ancestor project configuration",
+          : "disabled through the OpenCode V2 plugins configuration, a redirected configuration directory without a plugin directory, and confirmed absence of foreign project/system configuration and auto-discovered plugin directories",
       mcpToolSurface:
         dialect === "v2"
           ? mode === "scoped-chat"

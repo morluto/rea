@@ -4,12 +4,22 @@ import { join } from "node:path";
 import { expect, it } from "vitest";
 
 import {
-  assertNoAncestorOpenCodeProjectConfig,
+  assertIsolatedOpenCodeSources,
   openCodeVerificationEnvironment,
 } from "../../../scripts/verify/clients/opencode-environment.mjs";
 import { SELECTED_REGISTRATION_SETTINGS } from "../../../src/application/SetupRegistrationEnvironment.js";
 import { AGENT_RESULT_BUDGET_ENVIRONMENT } from "../../../src/domain/agentResultBudget.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+
+const contextFor = (root: string) => ({
+  home: join(root, "account"),
+  env: {},
+  platform: process.platform,
+  systemPaths: {
+    openCodeSystemDirectory: join(root, "system"),
+    openCodeManagedPreferencesDirectory: join(root, "managed"),
+  },
+});
 
 it.each(["v1", "v2"])(
   "isolates %s without changing its inherited environment",
@@ -78,20 +88,20 @@ it.each([
   const workspace = join(root, "workspace");
   await mkdir(workspace);
   await expect(
-    assertNoAncestorOpenCodeProjectConfig(workspace, "v2"),
+    assertIsolatedOpenCodeSources(workspace, "v2", contextFor(root)),
   ).resolves.toBeUndefined();
   await mkdir(join(root, ".opencode"), { recursive: true });
   const path = join(root, name);
   await writeFile(path, "{}");
   await expect(
-    assertNoAncestorOpenCodeProjectConfig(workspace, "v2"),
+    assertIsolatedOpenCodeSources(workspace, "v2", contextFor(root)),
   ).rejects.toThrow(path);
   await expect(
-    assertNoAncestorOpenCodeProjectConfig(workspace, "v1"),
+    assertIsolatedOpenCodeSources(workspace, "v1", contextFor(root)),
   ).resolves.toBeUndefined();
   await unlink(path);
   await expect(
-    assertNoAncestorOpenCodeProjectConfig(workspace, "v2"),
+    assertIsolatedOpenCodeSources(workspace, "v2", contextFor(root)),
   ).resolves.toBeUndefined();
 });
 
@@ -100,6 +110,69 @@ it("preserves filesystem failures instead of treating them as missing layers", a
   const file = join(root, "file");
   await writeFile(file, "not a directory");
   await expect(
-    assertNoAncestorOpenCodeProjectConfig(join(file, "workspace"), "v2"),
+    assertIsolatedOpenCodeSources(
+      join(file, "workspace"),
+      "v2",
+      contextFor(root),
+    ),
   ).rejects.toHaveProperty("code", "ENOTDIR");
 });
+
+it.each(["plugin", "plugins"])(
+  "refuses an ancestor %s directory without a config file",
+  async (name) => {
+    const root = await createTestTempDirectory("rea-opencode-plugin-");
+    const workspace = join(root, "workspace");
+    await mkdir(workspace);
+    const pluginDirectory = join(root, ".opencode", name);
+    await mkdir(pluginDirectory, { recursive: true });
+    await writeFile(
+      join(pluginDirectory, "example.ts"),
+      "export default {};\n",
+    );
+    await expect(
+      assertIsolatedOpenCodeSources(workspace, "v2", contextFor(root)),
+    ).rejects.toThrow(pluginDirectory);
+  },
+);
+
+it.each(["opencode.json", "plugins/example.js"])(
+  "refuses a system source at %s",
+  async (name) => {
+    const root = await createTestTempDirectory("rea-opencode-system-");
+    const workspace = join(root, "workspace");
+    await mkdir(workspace);
+    const context = contextFor(root);
+    const path = join(context.systemPaths.openCodeSystemDirectory, name);
+    await mkdir(join(context.systemPaths.openCodeSystemDirectory, "plugins"), {
+      recursive: true,
+    });
+    await writeFile(path, name.endsWith(".js") ? "export default {};\n" : "{}");
+    await expect(
+      assertIsolatedOpenCodeSources(workspace, "v2", context),
+    ).rejects.toThrow(
+      name.endsWith(".js")
+        ? join(context.systemPaths.openCodeSystemDirectory, "plugins")
+        : path,
+    );
+  },
+);
+
+it.skipIf(process.platform !== "darwin")(
+  "refuses machine-managed OpenCode preferences",
+  async () => {
+    const root = await createTestTempDirectory("rea-opencode-managed-");
+    const workspace = join(root, "workspace");
+    await mkdir(workspace);
+    const context = contextFor(root);
+    const path = join(
+      context.systemPaths.openCodeManagedPreferencesDirectory,
+      "ai.opencode.managed.plist",
+    );
+    await mkdir(context.systemPaths.openCodeManagedPreferencesDirectory);
+    await writeFile(path, "managed preferences");
+    await expect(
+      assertIsolatedOpenCodeSources(workspace, "v2", context),
+    ).rejects.toThrow(path);
+  },
+);

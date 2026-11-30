@@ -267,7 +267,10 @@ the shared background service cannot supply the caller's own configuration.
 OpenCode V2 groups MCP tools behind its Code Mode tool by default. Call and
 chat set the documented `codemode: false` server option so the lane observes
 the forwarded catalog as direct function tools; setup preserves that
-client-owned option across its refresh. Scoped-chat leaves Code Mode enabled
+client-owned option across its refresh. The lane refuses foreign project and
+system configuration, managed preferences, and automatically discovered plugin
+directories before starting the client. Other discovered skills remain outside
+this isolation claim. Scoped-chat leaves Code Mode enabled
 and asserts the paginated `execute` search. Set
 `REA_VERIFY_OPENCODE_DIALECT=v1` for the OpenCode V1 dialect, which keeps the
 legacy `mcp` table, the `skills.paths` map, the `permission` map,
