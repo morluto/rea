@@ -1,5 +1,7 @@
 import { z } from "zod";
 import { constants as bufferConstants } from "node:buffer";
+import { DEFAULT_AXML_DECODE_LIMITS } from "./android/axmlDocument.js";
+import { DEFAULT_ARSC_DECODE_LIMITS } from "./android/arscDocument.js";
 
 const bytes = z.int().min(1).max(Number.MAX_SAFE_INTEGER);
 /** The largest count field any reader group accepts. */
@@ -238,15 +240,17 @@ export type KubernetesAuditLogReaderLimits = z.output<
 >;
 
 /** Input selections preserve omission; only the producing operation resolves defaults. */
+// The decoder owns the built-in admission; the contract derives its
+// resolved defaults from it so omission and an empty selection agree.
 export const DEFAULT_AXML_READER_LIMITS = {
-  file_bytes: 64 * 1024 * 1024,
-  strings: 0x40000,
-  string_bytes: 16 * 1024 * 1024,
-  elements: 0x40000,
-  attributes: 0x100000,
-  namespaces: 0x8000,
-  depth: 4096,
-  output_bytes: 32 * 1024 * 1024,
+  file_bytes: DEFAULT_AXML_DECODE_LIMITS.fileBytes,
+  strings: DEFAULT_AXML_DECODE_LIMITS.strings,
+  string_bytes: DEFAULT_AXML_DECODE_LIMITS.stringBytes,
+  elements: DEFAULT_AXML_DECODE_LIMITS.elements,
+  attributes: DEFAULT_AXML_DECODE_LIMITS.attributes,
+  namespaces: DEFAULT_AXML_DECODE_LIMITS.namespaces,
+  depth: DEFAULT_AXML_DECODE_LIMITS.depth,
+  output_bytes: DEFAULT_AXML_DECODE_LIMITS.outputBytes,
 };
 export const axmlReaderLimitsSchema = z.strictObject({
   file_bytes: bytes,
@@ -261,12 +265,12 @@ export const axmlReaderLimitsSchema = z.strictObject({
 export type AxmlReaderLimits = z.output<typeof axmlReaderLimitsSchema>;
 
 export const DEFAULT_ARSC_READER_LIMITS = {
-  file_bytes: 64 * 1024 * 1024,
-  packages: 4096,
-  strings: 0x100000,
-  string_bytes: 64 * 1024 * 1024,
-  entries: 0x100000,
-  output_bytes: 96 * 1024 * 1024,
+  file_bytes: DEFAULT_ARSC_DECODE_LIMITS.fileBytes,
+  packages: DEFAULT_ARSC_DECODE_LIMITS.packages,
+  strings: DEFAULT_ARSC_DECODE_LIMITS.strings,
+  string_bytes: DEFAULT_ARSC_DECODE_LIMITS.stringBytes,
+  entries: DEFAULT_ARSC_DECODE_LIMITS.entries,
+  output_bytes: DEFAULT_ARSC_DECODE_LIMITS.outputBytes,
 };
 export const arscReaderLimitsSchema = z.strictObject({
   file_bytes: bytes,

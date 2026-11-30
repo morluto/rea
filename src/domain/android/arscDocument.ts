@@ -259,6 +259,14 @@ const renderConfig = (
     if ((uiMode & 0x0f) !== 0) parts.push(lookup(UI_MODES, uiMode & 0x0f));
     if (smallestWidth !== 0) parts.push(`sw${smallestWidth}dp`);
   }
+  if (size >= 36) {
+    // Resource qualifiers such as `w720dp` land in the dp fields; the
+    // pixel fields above are the legacy runtime screen size.
+    const widthDp = reader.u16(base + 32);
+    const heightDp = reader.u16(base + 34);
+    if (widthDp !== 0) parts.push(`w${widthDp}dp`);
+    if (heightDp !== 0) parts.push(`h${heightDp}dp`);
+  }
   // Fields past the interpreted layout are reported instead of silently
   // folded into a default-looking label.
   if (size > 36) parts.push(`fields${size}`);
