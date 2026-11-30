@@ -125,3 +125,55 @@ describe("browser scenario cursor redaction", () => {
     expect(secrets.redact("prealpha-secretpost")).toBe("");
   });
 });
+
+describe("browser scenario literal credentials", () => {
+  const literalScenario = (retain: boolean) =>
+    browserScenarioSchema.parse({
+      browser: { mode: "launch", executable_path: "/fixture/chrome" },
+      start_url: { url: "https://example.test/" },
+      retain_literal_credentials: retain,
+      actions: [
+        {
+          step_id: "call",
+          action: "request",
+          method: "GET",
+          path: "/api",
+          headers: [
+            {
+              name: "Authorization",
+              value: { source: "literal", value: "fixture-bearer-token" },
+            },
+          ],
+        },
+      ],
+      storage: {
+        cookies: [
+          {
+            name: "session",
+            value: { source: "literal", value: "fixture-session-value" },
+            destination: { url: "https://example.test/" },
+            http_only: true,
+            secure: true,
+            same_site: "Lax",
+          },
+        ],
+      },
+    });
+
+  it("redacts inline credentials from captured text like declared secrets", () => {
+    const resolved = BrowserScenarioSecrets.resolve(literalScenario(false), {});
+    if (!resolved.ok) throw resolved.error;
+    const echoed = "echo fixture-bearer-token and fixture-session-value";
+    const redacted = resolved.value.redact(echoed);
+    expect(redacted).not.toContain("fixture-bearer-token");
+    expect(redacted).not.toContain("fixture-session-value");
+    expect(redacted).toContain("[REDACTED:literal:call.authorization]");
+  });
+
+  it("leaves inline credentials visible when the caller retains them", () => {
+    const resolved = BrowserScenarioSecrets.resolve(literalScenario(true), {});
+    if (!resolved.ok) throw resolved.error;
+    const echoed = "echo fixture-bearer-token";
+    expect(resolved.value.redact(echoed)).toBe(echoed);
+  });
+});

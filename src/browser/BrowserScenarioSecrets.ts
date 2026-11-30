@@ -14,7 +14,10 @@ import { err, ok, type Result } from "../domain/result.js";
 import { createHash } from "node:crypto";
 import { toUSVString } from "node:util";
 
-import type { BrowserScenario } from "../domain/browserScenario.js";
+import {
+  scenarioLiteralCredentials,
+  type BrowserScenario,
+} from "../domain/browserScenario.js";
 import type {
   BrowserScenarioUrl,
   BrowserScenarioRequestValue,
@@ -486,6 +489,9 @@ export class BrowserScenarioSecrets {
         );
       values.set(declaration.secret_id, value);
     }
+    // Inline credentials are redacted like declared secrets unless retained.
+    for (const { id, value } of scenarioLiteralCredentials(scenario))
+      values.set(id, value);
     const plansSensitiveValues = scenario.actions.some((action) =>
       action.action === "request"
         ? action.save.some((entry) => entry.secret) ||

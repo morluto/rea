@@ -18,6 +18,7 @@ import {
   savedPlaceholderNames,
   validBasicCredentialUsername,
 } from "./browserScenarioValues.js";
+import { isTransportCredentialHeader } from "./explicitSensitiveValues.js";
 import type { JsonValue } from "./jsonValue.js";
 
 export const browserScenarioInputSchema = z.strictObject({
@@ -38,6 +39,12 @@ export const browserScenarioInputSchema = z.strictObject({
     .default([])
     .describe(
       "Optional environment-variable references for values used in actions, URLs, storage, or replay, and for redacting matching observed text. Secret values are never supplied inline.",
+    ),
+  retain_literal_credentials: z
+    .boolean()
+    .default(false)
+    .describe(
+      "Keep literal Authorization header values and cookie seeds in Evidence. By default they are redacted like declared secrets; set true only when the recorded value is meant to be kept.",
     ),
   capture: browserScenarioCaptureSchema,
   command_timeout_ms: webRuntimeCommandTimeoutSchema,
@@ -297,3 +304,94 @@ export const browserScenarioSchema = browserScenarioInputSchema.superRefine(
   validateBrowserScenario,
 );
 export type BrowserScenario = z.infer<typeof browserScenarioSchema>;
+
+/** One literal transport credential a scenario supplies inline. */
+export interface ScenarioLiteralCredential {
+  /** Redaction identity, shared by captured content and Evidence parameters. */
+  readonly id: string;
+  readonly value: string;
+}
+
+const literalCredentialMarker = (id: string): string => `[REDACTED:${id}]`;
+const headerCredentialId = (stepId: string, name: string): string =>
+  `literal:${stepId}.${name.toLowerCase()}`;
+const cookieCredentialId = (index: number): string =>
+  `literal:storage.cookies.${String(index)}`;
+
+/**
+ * Literal Authorization values and cookie seeds, which are transport
+ * credentials by protocol definition, to redact like declared secrets.
+ * Empty when the caller chose to retain them or none are supplied.
+ */
+export const scenarioLiteralCredentials = (
+  scenario: BrowserScenario,
+): readonly ScenarioLiteralCredential[] => {
+  if (scenario.retain_literal_credentials) return [];
+  const credentials: ScenarioLiteralCredential[] = [];
+  for (const action of scenario.actions)
+    if (action.action === "request")
+      for (const header of action.headers)
+        if (
+          header.value.source === "literal" &&
+          header.value.value !== "" &&
+          isTransportCredentialHeader(header.name)
+        )
+          credentials.push({
+            id: headerCredentialId(action.step_id, header.name),
+            value: header.value.value,
+          });
+  scenario.storage.cookies.forEach(({ value }, index) => {
+    if (value.source === "literal" && value.value !== "")
+      credentials.push({
+        id: cookieCredentialId(index),
+        value: value.value,
+      });
+  });
+  return credentials;
+};
+
+/**
+ * The scenario as Evidence records it: literal credentials replaced by their
+ * redaction markers unless the caller chose to retain them.
+ */
+export const scenarioWithRedactedLiteralCredentials = (
+  scenario: BrowserScenario,
+): BrowserScenario => {
+  const ids = new Set(scenarioLiteralCredentials(scenario).map(({ id }) => id));
+  if (ids.size === 0) return scenario;
+  const marked = <Value extends BrowserScenarioValue>(
+    value: Value,
+    id: string,
+  ): Value =>
+    ids.has(id) && value.source === "literal"
+      ? { ...value, value: literalCredentialMarker(id) }
+      : value;
+  return {
+    ...scenario,
+    actions: scenario.actions.map((action) =>
+      action.action === "request"
+        ? {
+            ...action,
+            headers: action.headers.map((header) =>
+              header.value.source === "literal"
+                ? {
+                    ...header,
+                    value: marked(
+                      header.value,
+                      headerCredentialId(action.step_id, header.name),
+                    ),
+                  }
+                : header,
+            ),
+          }
+        : action,
+    ),
+    storage: {
+      ...scenario.storage,
+      cookies: scenario.storage.cookies.map((cookie, index) => ({
+        ...cookie,
+        value: marked(cookie.value, cookieCredentialId(index)),
+      })),
+    },
+  };
+};
