@@ -10,6 +10,7 @@ import {
   viewPageBytesWithDigest,
   WIDEST_VIEW_PAGE_COVERAGE,
 } from "./analysisViewPageBudget.js";
+import { orderedViewRowIndices } from "./selectViewRows.js";
 
 /** These row pages reserve only the page status and full-width counters. */
 export const PLACEHOLDER_COVERAGE = {
@@ -47,9 +48,11 @@ export const selectByteBoundedViewRows = <Source, Row>(
   {
     matches,
     project,
+    candidateIndices,
   }: {
     readonly matches: ((row: Source, index: number) => boolean) | undefined;
     readonly project: (row: Source, index: number) => Row;
+    readonly candidateIndices?: ReadonlySet<number> | undefined;
   },
   owner: ByteBoundedPageOwner,
 ): Result<ByteBoundedRows<Row>, AnalysisResourceConstraintError> => {
@@ -77,19 +80,27 @@ export const selectByteBoundedViewRows = <Source, Row>(
     selected.push(row);
     return true;
   };
+  const candidates =
+    candidateIndices === undefined
+      ? undefined
+      : orderedViewRowIndices(rows.length, candidateIndices);
+  const count = candidates?.length ?? rows.length;
   if (matches === undefined) {
-    const start = Math.min(view.offset, rows.length);
-    const end = Math.min(rows.length, start + view.limit);
-    for (let index = start; index < end && !byteLimited; index += 1)
+    const start = Math.min(view.offset, count);
+    const end = Math.min(count, start + view.limit);
+    for (let position = start; position < end && !byteLimited; position += 1) {
+      const index = candidates?.[position] ?? position;
       if (!admit(project(rows[index]!, index))) return tooLarge();
+    }
     return ok({
       rows: selected,
-      total: rows.length,
+      total: count,
       byte_limited: byteLimited,
     });
   }
   let total = 0;
-  for (let index = 0; index < rows.length; index += 1) {
+  for (let position = 0; position < count; position += 1) {
+    const index = candidates?.[position] ?? position;
     const row = rows[index]!;
     if (!matches(row, index)) continue;
     if (total >= view.offset && selected.length < view.limit && !byteLimited)

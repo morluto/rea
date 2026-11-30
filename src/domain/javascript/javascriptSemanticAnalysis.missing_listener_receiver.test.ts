@@ -111,6 +111,15 @@ it.each([
   'const proc = process; const get = proc.getBuiltinModule; get("events").EventEmitter.prototype.on = replacement;',
   'import {getBuiltinModule as get} from "node:process"; get("events").EventEmitter.prototype.on = replacement;',
   'const {pending} = {pending: import("node:events")}; const ns = await pending; ns.EventEmitter.prototype.on = replacement;',
+  'function acquire() { return process.getBuiltinModule("events"); } acquire().EventEmitter.prototype.on = replacement;',
+  'async function acquire() { return import("node:events"); } (await acquire()).EventEmitter.prototype.on = replacement;',
+  'const box = {ns: await import("node:events")}; box.ns.EventEmitter.prototype.on = replacement;',
+  'consume({ns: await import("node:events")});',
+  'const ns = process.getBuiltinModule("events"); ns.EventEmitter.prototype.on = replacement;',
+  'function acquire() { return process.getBuiltinModule("events"); } const ns = acquire(); ns.EventEmitter.prototype.on = replacement;',
+  'async function acquire() { return import("node:events"); } const ns = await acquire(); ns.EventEmitter.prototype.on = replacement;',
+  'const [ns] = [await import("node:events")]; ns.EventEmitter.prototype.on = replacement;',
+  'for (const ns of [await import("node:events")]) ns.EventEmitter.prototype.on = replacement;',
 ])(
   "retains operations after a shared-module acquisition writes the method: %s",
   (write) => {
@@ -125,8 +134,12 @@ it.each([
 );
 
 it.each([
-  'const pending = import("node:events"); pending.EventEmitter = replacement;',
-  'const box = await {pending: import("node:events")}; box.pending.EventEmitter = replacement;',
+  'const pending = import("node:events"); pending.EventEmitter.prototype.on = replacement;',
+  'const box = await {pending: import("node:events")}; box.pending.EventEmitter.prototype.on = replacement;',
+  'consume(await (flag ? {pending: import("node:events")} : {}));',
+  'consume(await (flag ? [import("node:events")] : []));',
+  'const [pending] = await [import("node:events")]; pending.EventEmitter.prototype.on = replacement;',
+  'for (const pending of await [import("node:events")]) pending.EventEmitter.prototype.on = replacement;',
   'const process = {getBuiltinModule() {return {};}}; process.getBuiltinModule("events").EventEmitter = replacement;',
   'process.getBuiltinModule("fs").EventEmitter = replacement;',
   'const process = {[`getBuiltinModule`]() {return {};}}; process[`getBuiltinModule`]("events").EventEmitter = replacement;',
