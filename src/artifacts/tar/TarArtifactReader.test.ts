@@ -612,7 +612,7 @@ describe("tar header edge cases", () => {
     ]);
   });
 
-  it("decodes a pax path under hdrcharset=BINARY as Latin-1 and keeps later members", async () => {
+  it("decodes a non-UTF-8 pax path as Latin-1 and keeps later members", async () => {
     // Python tarfile and libarchive write this for a name that is not UTF-8.
     const pax = Buffer.from(
       "21 hdrcharset=BINARY\n17 path=caf\xe9.txt\n",
@@ -640,8 +640,17 @@ describe("tar header edge cases", () => {
     ]);
     expect(result.metadata?.end_state).toBe("end-marker");
     expect(result.coverage[0]?.status).toBe("complete");
-    // Without hdrcharset=BINARY the value must still be UTF-8.
-    expect((await read(archive(strict))).metadata?.end_state).toBe("malformed");
+    // GNU tar writes the raw name without hdrcharset=BINARY when the name is
+    // not valid in its locale; the walk reads it the same way and says so.
+    const gnu = await read(archive(strict));
+    expect(gnu.entries.map((entry) => entry.path)).toEqual([
+      "café.txt",
+      "after.txt",
+    ]);
+    expect(gnu.entries[0]?.limitations).toEqual([
+      "tar pax path is not UTF-8 without hdrcharset=BINARY; decoded as Latin-1; raw hex: 636166e92e747874.",
+    ]);
+    expect(gnu.metadata?.end_state).toBe("end-marker");
   });
 
   it("raises cancellation from a gzip read that is waiting for output", async () => {
@@ -699,6 +708,92 @@ describe("tar header edge cases", () => {
     } finally {
       await reader.close();
     }
+  });
+
+  it("charges retained pax owner names across members", async () => {
+    const owner = "a".repeat(8_000);
+    const group = "b".repeat(8_000);
+    const archive = Buffer.concat([
+      ...[
+        ["uname", owner],
+        ["gname", group],
+      ].map(([key, value], index) => {
+        const pax = Buffer.from(`8012 ${key}=${value}\n`);
+        return Buffer.concat([
+          tarHeader({ name: "PaxHeader", type: "x" }, pax.length),
+          pax,
+          Buffer.alloc(512 - (pax.length % 512)),
+          tarHeader({ name: `file-${String(index)}` }, 0),
+        ]);
+      }),
+      end,
+    ]);
+    const reader = new TarArtifactReader(
+      await write("pax-owner-budget.tar", archive),
+      undefined,
+      undefined,
+      { ...DEFAULT_TAR_READER_LIMITS, metadata_bytes: 24 * 1024 },
+    );
+    try {
+      await expect(async () => {
+        for await (const entry of reader.entries()) void entry;
+      }).rejects.toMatchObject({
+        reason: "limit",
+        readerLimit: { parameter: "artifact_limits.tar.metadata_bytes" },
+      });
+    } finally {
+      await reader.close();
+    }
+    const accepted = await read(archive);
+    expect(accepted.entries[0]?.formatMetadata).toMatchObject({ uname: owner });
+    expect(accepted.entries[1]?.formatMetadata).toMatchObject({ gname: group });
+    expect(accepted.coverage[0]?.status).toBe("complete");
+  });
+
+  it("keeps inherited owner charges when a global name is replaced", async () => {
+    const owner = "a".repeat(3_000);
+    const replacement = "b".repeat(3_000);
+    const globalOwner = (value: string) => {
+      const pax = Buffer.from(`3012 uname=${value}\n`);
+      return Buffer.concat([
+        tarHeader({ name: "GlobalHead", type: "g" }, pax.length),
+        pax,
+        Buffer.alloc(512 - (pax.length % 512)),
+      ]);
+    };
+    const inventory = async (fourthMember: boolean) => {
+      const archive = Buffer.concat([
+        globalOwner(owner),
+        tarHeader({ name: "first" }, 0),
+        tarHeader({ name: "second" }, 0),
+        globalOwner(replacement),
+        tarHeader({ name: "third" }, 0),
+        ...(fourthMember ? [tarHeader({ name: "fourth" }, 0)] : []),
+        end,
+      ]);
+      const reader = new TarArtifactReader(
+        await write("pax-global-owner-budget.tar", archive),
+        undefined,
+        undefined,
+        { ...DEFAULT_TAR_READER_LIMITS, metadata_bytes: 24 * 1024 },
+      );
+      try {
+        const entries: ArtifactEntry[] = [];
+        for await (const entry of reader.entries()) entries.push(entry);
+        return entries;
+      } finally {
+        await reader.close();
+      }
+    };
+    expect(
+      (await inventory(false)).map(({ formatMetadata }) =>
+        formatMetadata?.kind === "tar-entry" ? formatMetadata.uname : undefined,
+      ),
+    ).toEqual([owner, owner, replacement]);
+    await expect(inventory(true)).rejects.toMatchObject({
+      reason: "limit",
+      readerLimit: { parameter: "artifact_limits.tar.metadata_bytes" },
+    });
   });
 
   it("charges hdrcharset=BINARY warnings to the retained metadata allowance", async () => {

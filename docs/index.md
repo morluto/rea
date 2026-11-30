@@ -27,13 +27,18 @@ features:
 
 ## Start with one command
 
+Use a durable Node.js installation and a
+[writable npm prefix](getting-started/installation.md#user-owned-npm-installation).
+
 ```bash
-npx rea-agents setup
+npm install --global rea-agents
+rea setup
 ```
 
-Choose your agent, review the planned changes, and approve setup. Native binary
-analysis can use an existing Hopper, Ghidra, or IDA installation; static
-JavaScript analysis needs no native analysis engine.
+Choose your agent, review the planned changes, and approve setup. Version-manager
+installations need stable aliases for Node.js and REA. Native binary analysis
+can use an existing Hopper, Ghidra, or IDA installation; static JavaScript analysis needs
+no native analysis engine.
 
 For a first result from an extracted JavaScript application or ASAR:
 

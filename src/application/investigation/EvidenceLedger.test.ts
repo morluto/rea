@@ -111,6 +111,7 @@ describe("evidence ledger recording", () => {
       ok: true,
       value: "duplicate",
     });
+    const cached = ledger.immutableBundle();
     expect(ledger.import(createEvidenceBundle([evidence]))).toEqual({
       ok: true,
       value: {
@@ -120,6 +121,7 @@ describe("evidence ledger recording", () => {
         replacements: [],
       },
     });
+    expect(ledger.immutableBundle()).toBe(cached);
     expect(ledger.export().records).toEqual([evidence]);
     const relocatedBundleRecord = createEvidence(
       { ...TARGET, path: "/relocated/fixture-renamed" },
@@ -144,6 +146,9 @@ describe("evidence ledger recording", () => {
       },
     });
     expect(ledger.get(evidence.evidence_id)).toEqual(relocatedBundleRecord);
+    const updated = ledger.immutableBundle();
+    expect(updated).not.toBe(cached);
+    expect(updated.records).toEqual([relocatedBundleRecord]);
     expect(ledger.export().records).toEqual([relocatedBundleRecord]);
     expect(
       ledger.import(createEvidenceBundle([relocatedBundleRecord])),

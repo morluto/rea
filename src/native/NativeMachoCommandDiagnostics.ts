@@ -37,6 +37,7 @@ const MISSING_UUID_DIAGNOSTIC = "missing LC_UUID load command";
 const UNSUPPORTED_SLICE_DIAGNOSTICS: ReadonlySet<string> = new Set([
   "unknown platform",
   "old arm64e bind opcodes not supported",
+  "chained fixups, seg_count does not match number of segments",
 ]);
 
 /** Xcode 16 and 26 use different exit codes for the same sole refusal. */

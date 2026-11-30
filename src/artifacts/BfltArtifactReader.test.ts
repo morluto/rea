@@ -65,3 +65,65 @@ it("extracts inflated GZIP segments", async () => {
     await resourceScope.close();
   }
 });
+
+it.each([
+  ["stored", bfltFile({ text: TEXT, data: DATA }).subarray(0, 84)],
+  ["GZDATA", bfltFile({ text: TEXT, data: DATA.subarray(0, 4), flags: 0x08 })],
+] as const)(
+  "retains complete text when %s data is short",
+  async (kind, bytes) => {
+    if (kind === "GZDATA") {
+      const declaredEnd = 64 + TEXT.length + DATA.length;
+      bytes.writeUInt32BE(declaredEnd, 16);
+      bytes.writeUInt32BE(declaredEnd + 16, 20);
+    }
+    const path = await createTestTempFile(
+      "rea-bflt-short-data-",
+      "app.flt",
+      bytes,
+    );
+    const snapshot = await scanCanonicalArtifactInventory(path);
+    expect(snapshot.coverage.status).toBe("unknown");
+    const members = snapshot.occurrences.filter(
+      (row) => row.logical_path !== ".",
+    );
+    expect(members).toMatchObject([
+      { logical_path: "text.bin", source_location: { offset: 0, length: 80 } },
+    ]);
+    expect(members).toHaveLength(1);
+  },
+);
+
+it.each(
+  [0, 79, 80, 87].flatMap((offset) =>
+    [0x01, 0x05, 0x09].map((flags) => ({ offset, flags })),
+  ),
+)(
+  "keeps bFLT segments when a relocation table overlaps header/text/data at $offset (flags=$flags)",
+  async ({ offset, flags }) => {
+    const bytes = bfltFile({ text: TEXT, data: DATA, relocations: [0], flags });
+    bytes.writeUInt32BE(offset, 28);
+    const path = await createTestTempFile(
+      "rea-bflt-reloc-start-",
+      "app.flt",
+      bytes,
+    );
+    const snapshot = await scanCanonicalArtifactInventory(path);
+    expect(snapshot.occurrences.map((row) => row.logical_path)).toEqual([
+      ".",
+      "data.bin",
+      "text.bin",
+    ]);
+    expect(snapshot.coverage.status).toBe("unknown");
+    expect(snapshot.limitations.join(" ")).toContain(
+      "starts before the end of the data segment",
+    );
+    expect(snapshot.occurrences[0]?.format_metadata).toMatchObject({
+      reloc_start: offset,
+      reloc_count: 1,
+      relocations: [],
+      relocations_truncated: false,
+      out_of_range_relocation_count: null,
+    });
+  },
+);

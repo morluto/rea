@@ -41,6 +41,7 @@ export interface PackageBundleRecord {
   readonly path: string | null;
   readonly cfBundleIdentifier: string | null;
   readonly cfBundleVersion: string | null;
+  readonly cfBundleShortVersion: string | null;
 }
 
 export interface PackageInfoFacts {
@@ -103,6 +104,8 @@ const parseUtf8Xml = (
   });
   if (!document.ok) {
     const failure = document.error;
+    if (failure instanceof ParseFailureError && failure.kind === "limit")
+      return err(failure);
     return err(
       failure instanceof ParseFailureError
         ? malformedInput(MACOS_PKG_FORMAT, failure.failure.detail, {
@@ -312,6 +315,7 @@ export const parsePackageInfoXml = (
       path: attributeOf(element, "path"),
       cfBundleIdentifier: attributeOf(element, "CFBundleIdentifier"),
       cfBundleVersion: attributeOf(element, "CFBundleVersion"),
+      cfBundleShortVersion: attributeOf(element, "CFBundleShortVersionString"),
     })),
     preinstall: scriptFile("preinstall"),
     postinstall: scriptFile("postinstall"),

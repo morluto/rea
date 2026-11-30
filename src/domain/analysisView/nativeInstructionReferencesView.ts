@@ -13,6 +13,10 @@ import {
   invalidAnalysisView,
 } from "./analysisViewErrors.js";
 import {
+  viewPageBytesWithDigest,
+  WIDEST_VIEW_PAGE_COVERAGE,
+} from "./analysisViewPageBudget.js";
+import {
   boundedViewLimitations,
   pageViewCoverage,
 } from "./analysisViewCoverage.js";
@@ -42,9 +46,6 @@ export const nativeInstructionReferenceContextSchema = z.strictObject({
   procedure: z.string().nullable(),
 });
 const read = createAnalysisViewResultReader(nativeInstructionSchema);
-// Reserve space for Evidence and MCP serialization expansion, as in other
-// bounded native pages. An oversized individual row stays in the parent.
-const DIGEST_BYTES = jsonValueByteLength({ view_digest: "0".repeat(64) }) - 1;
 
 export const projectNativeInstructionReferencesView = (
   parent: AnalysisViewParent,
@@ -70,8 +71,8 @@ export const projectNativeInstructionReferencesView = (
       parent.evidenceId,
       "The selected instruction-reference view cannot fit the analysis-view byte budget.",
       {
-        remediationAction:
-          "An individual row or page context exceeds the 1,048,576-byte projection allowance. Retrieve or export the complete parent Evidence by ID, or read its local bundle.",
+        narrowing:
+          "Retrieve or export the complete parent Evidence by ID, or read its local bundle.",
       },
     );
   // Parameters already belong to the authenticated parent; measure before
@@ -114,26 +115,17 @@ export const projectNativeInstructionReferencesView = (
       coverage: null,
       byte_limited: false,
     };
-    return jsonValueByteLength(result as JsonValue, PAGE_BYTES - DIGEST_BYTES) >
-      PAGE_BYTES - DIGEST_BYTES
+    return viewPageBytesWithDigest(result as JsonValue) > PAGE_BYTES
       ? tooLarge()
       : ok(result);
   }
   const header = {
     ...common,
     items: { state: "available", rows: [] },
-    coverage: {
-      status: "complete-within-view",
-      examined: Number.MAX_SAFE_INTEGER,
-      total: Number.MAX_SAFE_INTEGER,
-      next_offset: Number.MAX_SAFE_INTEGER,
-      exhausted: false,
-    },
+    coverage: WIDEST_VIEW_PAGE_COVERAGE,
     byte_limited: false,
   };
-  let bytes =
-    DIGEST_BYTES +
-    jsonValueByteLength(header as JsonValue, PAGE_BYTES - DIGEST_BYTES);
+  let bytes = viewPageBytesWithDigest(header as JsonValue);
   if (bytes > PAGE_BYTES) return tooLarge();
   const rows: z.infer<typeof rowSchema>[] = [];
   let byteLimited = false;
