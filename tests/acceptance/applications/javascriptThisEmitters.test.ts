@@ -10,16 +10,16 @@ import { cliTest } from "../../support/cli/cliFixture.js";
 
 const fixtureSource = `
       class Base {
-        run() { this.on('ready', () => {}); }
-        static run() { this.on('ready', () => {}); }
+        run() { this.on('ready', () => {}); } // base-instance
+        static run() { this.on('ready', () => {}); } // base-static
       }
       class Other {
-        run() { this.on('ready', () => {}); }
-        static run() { this.on('ready', () => {}); }
+        run() { this.on('ready', () => {}); } // other-instance
+        static run() { this.on('ready', () => {}); } // other-static
       }
       class Child extends (flag ? Base : Other) {
-        run() { this.emit('ready'); }
-        static run() { this.emit('ready'); }
+        run() { this.emit('ready'); } // child-instance
+        static run() { this.emit('ready'); } // child-static
       }
       class ExternalA extends external { field = this.on('ready', () => {}); }
       class ExternalB extends external { field = this.emit('ready'); }
@@ -36,6 +36,41 @@ const fixtureSource = `
         };
       }
       `;
+
+type SemanticGraph = ReturnType<
+  typeof javascriptApplicationAnalysisResultSchema.parse
+>["semantic_graph"];
+
+const eventAtMarker = (graph: SemanticGraph, marker: string): string => {
+  const line =
+    fixtureSource
+      .split("\n")
+      .findIndex((text) => text.trimEnd().endsWith(`// ${marker}`)) + 1;
+  if (line === 0) throw new Error(`Missing fixture marker ${marker}`);
+  const relations = graph.relations.filter((relation) => {
+    const location = relation.evidence.location;
+    return (
+      ["registers-listener", "dispatches-candidate"].includes(
+        relation.relation,
+      ) &&
+      location.available &&
+      location.value.kind === "source-range" &&
+      location.value.start.line === line
+    );
+  });
+  expect(relations).toHaveLength(1);
+  const relation = relations[0];
+  if (relation === undefined)
+    throw new Error(`Missing event relation at ${marker}`);
+  const event = graph.nodes.find(
+    (node) =>
+      node.kind === "event" &&
+      (node.node_id === relation.source_node_id ||
+        node.node_id === relation.target_node_id),
+  );
+  if (event === undefined) throw new Error(`Missing event node at ${marker}`);
+  return event.node_id;
+};
 
 cliTest(
   "preserves receiver sides, local bases and computed-key evaluation through CLI and stdio MCP",
@@ -74,6 +109,13 @@ cliTest(
       evidence.normalized_result,
     ).semantic_graph;
     expect(graph).toEqual(cliGraph);
+    const instance = eventAtMarker(graph, "base-instance");
+    const statics = eventAtMarker(graph, "base-static");
+    expect(instance).not.toBe(statics);
+    expect(eventAtMarker(graph, "other-instance")).toBe(instance);
+    expect(eventAtMarker(graph, "child-instance")).toBe(instance);
+    expect(eventAtMarker(graph, "other-static")).toBe(statics);
+    expect(eventAtMarker(graph, "child-static")).toBe(statics);
     const ready = graph.nodes.filter(
       (n) => n.kind === "event" && n.properties.event_name === "ready",
     );

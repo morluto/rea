@@ -39,23 +39,35 @@ it("shares each class receiver side across members without joining static and in
 });
 
 it("retains separate static and instance candidate families across local inheritance", () => {
-  expect(
-    emitters(`
-      class Base {
-        run() { this.on('ready', handler); }
-        static run() { this.on('ready', handler); }
-      }
-      class Child extends Base {
-        run() { this.emit('ready'); }
-        static run() { this.emit('ready'); }
-      }
-      class Other { run() { this.emit('ready'); } }
-    `),
-  ).toEqual([
-    ["on:partial", "emit:partial"],
-    ["on:partial", "emit:partial"],
-    ["emit:partial"],
-  ]);
+  const ir = analyzeJavaScriptSemantics(
+    [
+      "class Base {",
+      "  run() { this.on('ready', handler); }",
+      "  static run() { this.on('ready', handler); }",
+      "}",
+      "class Child extends Base {",
+      "  run() { this.emit('ready'); }",
+      "  static run() { this.emit('ready'); }",
+      "}",
+      "class Other { run() { this.emit('ready'); } }",
+    ].join("\n"),
+  );
+  expect(ir.coverage.status).toBe("complete");
+  const emitterAt = (line: number) => {
+    const operation = ir.eventOperations.find(
+      (entry) => entry.location.start.line === line,
+    );
+    if (operation === undefined)
+      throw new Error(`Missing event operation on line ${line}`);
+    expect(operation.resolution).toBe("partial");
+    return operation.emitterKey;
+  };
+  expect(ir.eventOperations).toHaveLength(5);
+  expect(emitterAt(2)).toBe(emitterAt(6));
+  expect(emitterAt(3)).toBe(emitterAt(7));
+  expect(emitterAt(2)).not.toBe(emitterAt(3));
+  expect(emitterAt(9)).not.toBe(emitterAt(2));
+  expect(emitterAt(9)).not.toBe(emitterAt(3));
 });
 
 it.each([
