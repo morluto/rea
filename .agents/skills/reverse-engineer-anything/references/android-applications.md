@@ -17,16 +17,17 @@ Two projection operations turn those observations into derived Evidence without
 reading the APK again. `project_android_jni_names` takes `class_name` and the
 `dex_method_name`/`dex_descriptor` pairs that `inspect_android_class` reports,
 and returns expected `Java_pkg_Class_method` and overload long names plus the
-JNA default-mapping name; pass that class Evidence's retained reference
-(`{kind: "retained-evidence", evidence_id}`, what the advertisement shows) as
-`source_evidence` so the selection is authenticated and the result keeps the
-APK subject and link.
+JNA default-mapping name; pass that class Evidence as `source_evidence` so the
+selection is authenticated and the result keeps the APK subject and link. A
+retaining MCP session also accepts the shorthand
+`{kind: "retained-evidence", evidence_id}`; a one-shot CLI call keeps no session
+ledger, so pass the complete record there.
 `project_android_attack_surface` takes the `components` and `components.status`
 from `inspect_android_package` and returns unguarded, guarded and guard-unknown
 findings, an intent-action index, foreground-service types and provider
 authorities; map an `unavailable` inventory status to `unknown`, and pass the
-package Evidence's retained reference as `source_evidence` for the same
-authentication and link.
+package Evidence as `source_evidence` for the same authentication and link,
+using the retained shorthand only inside a retaining MCP session.
 Both projections refuse a component, class or method their source Evidence does
 not report, and both stay static: protection levels, reachability and
 exploitability remain unknown.
@@ -40,7 +41,7 @@ Preserve slot/relocation provenance and source coverage: matched means observed
 candidate presence; partial scans do not establish uniqueness or absence.
 This reads DEX/ELF bytes without loading the APK into the decompiler or executing
 target code. Runtime registration and loading remain unknown. See the
-[JNI guide](https://github.com/morluto/rea/blob/main/docs/android-analysis.md#link-native-declarations-to-jni-candidates).
+[JNI guide](https://github.com/morluto/rea/blob/main/docs/guides/android/android-analysis.md#link-native-declarations-to-jni-candidates).
 
 For an R8/ProGuard release build with its `mapping.txt`, pass the absolute
 `mapping_path` to `inspect_android_class` or `inspect_android_method`. Prefer
@@ -52,7 +53,7 @@ selecting by observed names; the separate `mapping` block reports each symbol
 as `mapped`, `ambiguous` or `unmapped` after checking DEX types and prototypes.
 REA does not verify that the mapping belongs to the APK build.
 
-The provider requires a separately supplied headless JADX MCP JAR 0.7.1 and
+The provider requires a separately supplied headless JADX MCP JAR 0.8.0 and
 Java 17 or newer. `REA_JADX_MCP_JAR` selects the absolute JAR path; `JAVA_HOME`
 can select Java. Use `rea doctor --provider jadx --json` to check the JADX
 configuration and obtain remediation for missing prerequisites. Java and the

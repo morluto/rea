@@ -21,6 +21,16 @@ const component = {
   foreground_service_type: null,
   authorities: null,
   target_activity: null,
+  declaration_coverage: "complete",
+  declaration_index: 0,
+  location: null,
+  enabled: null,
+  enabled_declaration: null,
+  process: null,
+  grant_uri_permissions: null,
+  grant_uri_permissions_declaration: null,
+  intent_filters: [],
+  meta_data: [],
 } as const;
 
 const secondComponent = {
@@ -83,9 +93,11 @@ describe("projectAndroidAttackSurfaceEvidence", () => {
       component_coverage: "complete",
     });
     if (!result.ok) throw result.error;
-    expect(result.value.operation).toBe("project_android_attack_surface");
-    expect(result.value.confidence).toBe("derived");
-    expect(result.value.parameters).toMatchObject({
+    expect(result.value.evidence.operation).toBe(
+      "project_android_attack_surface",
+    );
+    expect(result.value.evidence.confidence).toBe("derived");
+    expect(result.value.evidence.parameters).toMatchObject({
       package_name: "io.example",
       component_coverage: "complete",
       component_count: 0,
@@ -114,10 +126,10 @@ describe("projectAndroidAttackSurfaceEvidence", () => {
       component_coverage: "partial",
     });
     if (!result.ok) throw result.error;
-    expect(result.value.normalized_result).toMatchObject({
+    expect(result.value.evidence.normalized_result).toMatchObject({
       exported_without_permission: [],
     });
-    expect(result.value.parameters).toMatchObject({
+    expect(result.value.evidence.parameters).toMatchObject({
       component_count: 1,
       components: [unexported],
     });
@@ -152,13 +164,13 @@ describe("projectAndroidAttackSurfaceEvidence", () => {
       (evidenceId) => (evidenceId === source.evidence_id ? source : undefined),
     );
     if (!result.ok) throw result.error;
-    expect(result.value.evidence_links).toEqual([source.evidence_id]);
-    expect(result.value.parameters).toMatchObject({
+    expect(result.value.evidence.evidence_links).toEqual([source.evidence_id]);
+    expect(result.value.evidence.parameters).toMatchObject({
       source_evidence_id: source.evidence_id,
     });
-    expect(result.value.subject).toMatchObject({
+    expect(result.value.evidence.subject).toMatchObject({
       local_path: "/tmp/Example.apk",
-      format: "apk",
+      identity: { format: "apk", sha256: "a".repeat(64) },
     });
   });
 
@@ -201,15 +213,17 @@ describe("projectAndroidAttackSurfaceEvidence with a linked source", () => {
       source_evidence: source,
     });
     if (!result.ok) throw result.error;
-    expect(result.value.evidence_links).toEqual([source.evidence_id]);
-    expect(result.value.parameters).toMatchObject({
+    expect(result.value.evidence.evidence_links).toEqual([source.evidence_id]);
+    expect(result.value.evidence.parameters).toMatchObject({
       source_evidence_id: source.evidence_id,
     });
-    expect(result.value.subject).toMatchObject({
+    expect(result.value.evidence.subject).toMatchObject({
       local_path: "/tmp/Example.apk",
-      format: "apk",
-      digest: { sha256: "a".repeat(64) },
+      identity: { format: "apk", sha256: "a".repeat(64) },
     });
+    expect(result.value.sources.map((item) => item.evidence_id)).toEqual([
+      source.evidence_id,
+    ]);
   });
 
   it("records that declarations without a linked source have no APK", () => {
@@ -219,11 +233,14 @@ describe("projectAndroidAttackSurfaceEvidence with a linked source", () => {
       component_coverage: "complete",
     });
     if (!result.ok) throw result.error;
-    expect(result.value.subject).toBeNull();
-    expect(result.value.evidence_links).toEqual([]);
-    expect(result.value.limitations.join(" ")).toContain(
+    expect(result.value.evidence.subject).toMatchObject({
+      identity: { kind: "unknown", reason: "not-observed" },
+    });
+    expect(result.value.evidence.evidence_links).toEqual([]);
+    expect(result.value.evidence.limitations.join(" ")).toContain(
       "No source Evidence was linked",
     );
+    expect(result.value.sources).toEqual([]);
   });
 
   it("refuses components the linked inventory does not report", () => {

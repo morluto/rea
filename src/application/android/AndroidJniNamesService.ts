@@ -12,6 +12,7 @@ import {
   resolveEvidenceInput,
   type EvidenceLookup,
 } from "../EvidenceInputResolver.js";
+import type { EvidenceWorkflowExecution } from "../investigation/EvidenceWorkflowExecution.js";
 import {
   authenticateClassSelection,
   projectionSourceTarget,
@@ -27,7 +28,7 @@ const OPERATION = "project_android_jni_names" as const;
 export const projectAndroidJniNamesEvidence = (
   rawInput: unknown,
   lookup?: EvidenceLookup,
-): Result<Evidence, AnalysisError> => {
+): Result<EvidenceWorkflowExecution, AnalysisError> => {
   const parsed = androidJniNamesInputSchema.safeParse(rawInput);
   if (!parsed.success)
     return err(
@@ -52,41 +53,43 @@ export const projectAndroidJniNamesEvidence = (
       class_name: parsed.data.class_name,
       methods: parsed.data.methods,
     });
-    return ok(
-      createEvidence(
-        source.value === undefined
-          ? undefined
-          : projectionSourceTarget(source.value),
-        ANDROID_APPLICATION_PROVIDER,
-        {
-          predicateType: "rea.android-jni-names",
-          operation: OPERATION,
-          parameters: {
-            class_name: parsed.data.class_name,
-            method_count: parsed.data.methods.length,
-            // Null records a projection over facts supplied without a source.
-            source_evidence_id: source.value?.evidence_id ?? null,
-          },
-          result,
-          rawResult: null,
-          confidence: "derived",
-          authority: "analyst-inference",
-          environment: null,
-          limitations: [
-            "Expected names are string projections from caller-selected declarations; they do not read an APK or native library.",
-            ...(source.value === undefined
-              ? [
-                  "No source Evidence was linked, so this projection records only the selected declarations, not the APK they came from.",
-                ]
-              : [
-                  "The selected members were authenticated against the linked inspect_android_class Evidence; the projection reads no APK itself.",
-                ]),
-          ],
-          evidenceLinks:
-            source.value === undefined ? [] : [source.value.evidence_id],
+    const evidence = createEvidence(
+      projectionSourceTarget(source.value),
+      ANDROID_APPLICATION_PROVIDER,
+      {
+        predicateType: "rea.android-jni-names",
+        operation: OPERATION,
+        parameters: {
+          class_name: parsed.data.class_name,
+          method_count: parsed.data.methods.length,
+          // Null records a projection over facts supplied without a source.
+          source_evidence_id: source.value?.evidence_id ?? null,
         },
-      ),
+        result,
+        rawResult: null,
+        confidence: "derived",
+        authority: "analyst-inference",
+        environment: null,
+        limitations: [
+          "Expected names are string projections from caller-selected declarations; they do not read an APK or native library.",
+          ...(source.value === undefined
+            ? [
+                "No source Evidence was linked, so this projection records only the selected declarations, not the APK they came from.",
+              ]
+            : [
+                "The selected members were authenticated against the linked inspect_android_class Evidence; the projection reads no APK itself.",
+              ]),
+        ],
+        evidenceLinks:
+          source.value === undefined ? [] : [source.value.evidence_id],
+      },
     );
+    // The authenticated source travels beside the derived record so the
+    // session retains it and a bundle can read the inspection behind the link.
+    return ok({
+      evidence,
+      sources: source.value === undefined ? [] : [source.value],
+    });
   } catch (cause: unknown) {
     // Input already parsed against the same schema; a failure here is the
     // projection's own invariant, never caller-supplied data.

@@ -3,14 +3,43 @@ import {
   mkdir,
   readFile,
   readdir,
+  rm,
   symlink,
   writeFile,
 } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { expect } from "vitest";
+import { afterAll, beforeAll, beforeEach, expect } from "vitest";
 
+import { isRecord } from "../../../src/kernel/isRecord.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
+import {
+  createTestWorkspace,
+  removeTestWorkspace,
+} from "../../support/workspace/workspaceFixture.js";
+
+let sharedDiagnosticHome = "";
+
+beforeAll(async () => {
+  sharedDiagnosticHome = (
+    await createTestWorkspace("rea-client-config-diagnostic-")
+  ).root;
+});
+
+beforeEach(async () => {
+  for (const entry of await readdir(sharedDiagnosticHome)) {
+    await rm(join(sharedDiagnosticHome, entry), {
+      recursive: true,
+      force: true,
+    });
+  }
+});
+
+afterAll(async () => {
+  if (sharedDiagnosticHome !== "") {
+    await removeTestWorkspace(sharedDiagnosticHome);
+  }
+});
 
 const cases = [
   {
@@ -82,8 +111,30 @@ const cases = [
     client: "cursor",
     path: ".cursor/mcp.json",
     text: "not-json",
-    diagnostic: "Configuration is not valid JSON",
+    diagnostic: "Configuration is not valid JSONC and was not changed",
+    syntax: "JSONC",
+  },
+  {
+    // Pi loads mcp.json with strict JSON.parse, so REA's reader admits JSON only.
+    client: "pi",
+    path: ".pi/agent/mcp.json",
+    text: '{"mcpServers":{},}',
+    diagnostic: "Configuration is not valid JSON and was not changed",
     syntax: "JSON",
+  },
+  {
+    client: "mastracode",
+    path: ".mastracode/mcp.json",
+    text: '{"mcpServers":{},}',
+    diagnostic: "Configuration is not valid JSON and was not changed",
+    syntax: "JSON",
+  },
+  {
+    client: "codex",
+    path: ".codex/config.toml",
+    text: "[mcp_servers\n",
+    diagnostic: "Configuration is not valid TOML and was not changed",
+    syntax: "TOML",
   },
   {
     client: "hermes",
@@ -105,9 +156,7 @@ for (const scenario of cases)
   cliTest(
     `setup and uninstall explain ${scenario.client} configuration ${scenario.text}`,
     async ({ cli }) => {
-      const home = await createTestTempDirectory(
-        "rea-client-config-diagnostic-",
-      );
+      const home = sharedDiagnosticHome;
       const config = join(home, scenario.path);
       await mkdir(dirname(config), { recursive: true });
       const original =
@@ -142,7 +191,7 @@ for (const scenario of cases)
         expect(setup.json).toMatchObject({
           remediation: expect.stringMatching(/\S/u),
         });
-        if (scenario.syntax === "JSON")
+        if (scenario.syntax === "JSONC")
           expect(setup.stdout).toContain("Invalid JSON/JSONC");
       } else {
         expect(setup.json).toMatchObject({
@@ -181,6 +230,9 @@ cliTest.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
     const home = await createTestTempDirectory(
       "rea-doctor-denied-registration-",
     );
+    const moduleCache = await createTestTempDirectory(
+      "rea-doctor-swift-cache-",
+    );
     const locked = join(home, "owned-denied");
     const target = join(locked, "client.json");
     await mkdir(locked);
@@ -204,6 +256,7 @@ cliTest.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
           HOME: home,
           USERPROFILE: home,
           XDG_CONFIG_HOME: join(home, ".config"),
+          REA_DARWIN_MODULE_CACHE_PATH: moduleCache,
         },
       });
       expect(result.exitCode).toBe(1);
@@ -224,6 +277,327 @@ cliTest.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
       await chmod(locked, 0o700);
     }
     expect(await readFile(target, "utf8")).toBe(original);
-    expect(await readdir(home)).toEqual([".claude.json", "owned-denied"]);
+    expect((await readdir(home)).sort()).toEqual([
+      ".claude.json",
+      "owned-denied",
+    ]);
+  },
+);
+
+cliTest(
+  "doctor reports unknown provider readiness for a malformed selected registration",
+  async ({ cli }) => {
+    const home = await createTestTempDirectory(
+      "rea-doctor-unknown-registration-",
+    );
+    const config = join(home, ".config/opencode/opencode.json");
+    await mkdir(dirname(config), { recursive: true });
+    await writeFile(config, "not JSON");
+    const result = await cli.run({
+      arguments: [
+        "doctor",
+        "--client",
+        "opencode",
+        "--provider",
+        "ghidra",
+        "--json",
+      ],
+      cwd: home,
+      environment: {
+        HOME: home,
+        USERPROFILE: home,
+        XDG_CONFIG_HOME: join(home, ".config"),
+        GHIDRA_INSTALL_DIR: join(home, "ghidra"),
+      },
+    });
+    expect(result.exitCode).toBe(1);
+    expect(result.json).toMatchObject({
+      providerInspections: expect.arrayContaining([
+        expect.objectContaining({
+          id: "ghidra",
+          configured: null,
+          available: null,
+        }),
+      ]),
+      scope_checks: expect.arrayContaining([
+        expect.objectContaining({
+          name: "ghidra",
+          classification: "unknown",
+          ok: false,
+        }),
+      ]),
+    });
+  },
+);
+
+cliTest(
+  "doctor attributes the Mastra Code registration to the winning project file",
+  async ({ cli, processes }) => {
+    const home = await createTestTempDirectory("rea-doctor-mastra-home-");
+    const project = await createTestTempDirectory("rea-doctor-mastra-project-");
+    const userConfig = join(home, ".mastracode", "mcp.json");
+    const sharedProjectConfig = join(project, ".mcp.json");
+    const nativeProjectConfig = join(project, ".mastracode", "mcp.json");
+    const writeRegistration = async (path: string, command: string) => {
+      await mkdir(dirname(path), { recursive: true });
+      await writeFile(
+        path,
+        JSON.stringify({ mcpServers: { rea: { command } } }),
+      );
+    };
+    const doctor = (
+      cwd = project,
+      options: readonly string[] = [],
+      environment: NodeJS.ProcessEnv = {},
+    ) =>
+      cli.run({
+        arguments: [
+          "doctor",
+          "--client",
+          "mastracode",
+          "--skill=false",
+          "--json",
+          ...options,
+        ],
+        cwd,
+        environment: {
+          HOME: home,
+          USERPROFILE: home,
+          XDG_CONFIG_HOME: join(home, ".config"),
+          ...environment,
+        },
+      });
+    const expectRegistration = async (
+      configPath: string,
+      command: string,
+      scope: "project" | "user",
+      cwd?: string,
+    ) => {
+      const result = await doctor(cwd);
+      expect(result.json).toMatchObject({
+        identity: {
+          registrations: [
+            expect.objectContaining({
+              client: "mastracode",
+              config_path: configPath,
+              command: [command],
+              scope,
+            }),
+          ],
+        },
+      });
+    };
+
+    // The entire server row is replaced, so a lower HTTP URL cannot turn the
+    // project's stdio registration into an ambiguous transport.
+    await mkdir(dirname(userConfig), { recursive: true });
+    await writeFile(
+      userConfig,
+      JSON.stringify({
+        mcpServers: { rea: { url: "https://example.invalid/mcp" } },
+      }),
+    );
+    await writeRegistration(sharedProjectConfig, "shared-project-server");
+    await expectRegistration(
+      sharedProjectConfig,
+      "shared-project-server",
+      "project",
+    );
+
+    await writeRegistration(nativeProjectConfig, "native-project-server");
+    await expectRegistration(
+      nativeProjectConfig,
+      "native-project-server",
+      "project",
+    );
+
+    const init = await processes.run("git", ["init", "--quiet"], {
+      cwd: project,
+    });
+    expect(init.exitCode, init.stderr).toBe(0);
+    const nested = join(project, "subdirectory");
+    await mkdir(nested);
+    await writeFile(
+      userConfig,
+      JSON.stringify({
+        mcpServers: {
+          rea: {
+            command: "user-server",
+            env: { GHIDRA_INSTALL_DIR: join(home, "missing-ghidra") },
+          },
+        },
+      }),
+    );
+    const { json: nestedReport } = await doctor(nested, [
+      "--provider",
+      "ghidra",
+    ]);
+    expect(nestedReport).toMatchObject({
+      identity: {
+        registrations: [
+          expect.objectContaining({
+            client: "mastracode",
+            config_path: nativeProjectConfig,
+            command: ["native-project-server"],
+            scope: "project",
+          }),
+        ],
+      },
+    });
+    if (
+      !isRecord(nestedReport) ||
+      !Array.isArray(nestedReport.providerInspections)
+    )
+      throw new Error("Doctor did not report provider inspections");
+    const ghidra = nestedReport.providerInspections.find(
+      (inspection: unknown) =>
+        isRecord(inspection) && inspection.id === "ghidra",
+    );
+    expect(ghidra).toHaveProperty("configured", null);
+    expect(ghidra).toHaveProperty("available", null);
+    expect(ghidra).toHaveProperty(
+      "checks.0.code",
+      "project_provider_settings_unapproved",
+    );
+
+    const { json: disabledReport } = await doctor(
+      nested,
+      ["--provider", "ghidra"],
+      {
+        MASTRACODE_DISABLE_MCP: "1",
+        GHIDRA_INSTALL_DIR: join(home, "missing-terminal-ghidra"),
+      },
+    );
+    expect(disabledReport).toMatchObject({
+      identity: {
+        registrations: expect.arrayContaining([
+          expect.objectContaining({
+            client: "mastracode",
+            config_path: nativeProjectConfig,
+            scope: "project",
+            state: "stale",
+            remediation: expect.stringContaining("MASTRACODE_DISABLE_MCP"),
+          }),
+        ]),
+      },
+      providerInspections: expect.arrayContaining([
+        expect.objectContaining({
+          id: "ghidra",
+          checks: expect.not.arrayContaining([
+            expect.objectContaining({
+              code: "project_provider_settings_unapproved",
+            }),
+          ]),
+        }),
+      ]),
+    });
+
+    // The same file can be both the user source and the highest-priority
+    // project source when Mastra Code is started in the home directory.
+    await writeRegistration(join(home, ".mcp.json"), "home-project-server");
+    await expectRegistration(userConfig, "user-server", "user", home);
+
+    await rm(sharedProjectConfig);
+    await writeFile(nativeProjectConfig, JSON.stringify({ mcpServers: {} }));
+    await expectRegistration(userConfig, "user-server", "user");
+  },
+);
+
+cliTest(
+  "doctor automatically discovers Mastra Code from its native project file",
+  async ({ cli }) => {
+    const home = await createTestTempDirectory("rea-doctor-mastra-home-");
+    const project = await createTestTempDirectory("rea-doctor-mastra-project-");
+    const doctor = () =>
+      cli.run({
+        arguments: ["doctor", "--skill=false", "--json"],
+        cwd: project,
+        environment: {
+          HOME: home,
+          USERPROFILE: home,
+          XDG_CONFIG_HOME: join(home, ".config"),
+        },
+      });
+
+    await writeFile(
+      join(project, ".mcp.json"),
+      JSON.stringify({ mcpServers: { rea: { command: "shared-server" } } }),
+    );
+    expect((await doctor()).json).toMatchObject({
+      identity: {
+        registrations: expect.not.arrayContaining([
+          expect.objectContaining({ client: "mastracode" }),
+        ]),
+      },
+    });
+
+    const nativeConfig = join(project, ".mastracode", "mcp.json");
+    await mkdir(dirname(nativeConfig));
+    await writeFile(
+      nativeConfig,
+      JSON.stringify({ mcpServers: { rea: { command: "native-server" } } }),
+    );
+    expect((await doctor()).json).toMatchObject({
+      identity: {
+        registrations: expect.arrayContaining([
+          expect.objectContaining({
+            client: "mastracode",
+            config_path: nativeConfig,
+            command: ["native-server"],
+            scope: "project",
+          }),
+        ]),
+      },
+    });
+  },
+);
+
+cliTest.for([
+  { scope: "system settings", filename: "system.json" },
+  { scope: "system defaults", filename: "defaults.json" },
+])(
+  "doctor discovers a Qwen registration present only in $scope",
+  async ({ filename }, { cli }) => {
+    const home = sharedDiagnosticHome;
+    const system = join(home, "system.json");
+    const defaults = join(home, "defaults.json");
+    const path = join(home, filename);
+    await writeFile(
+      path,
+      JSON.stringify({
+        mcpServers: {
+          rea: {
+            command: "npx",
+            args: ["-y", "rea-agents@1.0.0", "mcp"],
+            env: { REA_KUNA_JOBS: 42 },
+          },
+        },
+      }),
+    );
+    const result = await cli.run({
+      arguments: ["doctor", "--skill=false", "--json"],
+      cwd: home,
+      environment: {
+        HOME: home,
+        USERPROFILE: home,
+        XDG_CONFIG_HOME: join(home, ".config"),
+        QWEN_HOME: join(home, ".qwen"),
+        QWEN_CODE_SYSTEM_SETTINGS_PATH: system,
+        QWEN_CODE_SYSTEM_DEFAULTS_PATH: defaults,
+      },
+    });
+    expect(result.json).toMatchObject({
+      identity: {
+        registrations: expect.arrayContaining([
+          expect.objectContaining({
+            client: "qwen_code",
+            config_path: path,
+            state: "invalid",
+            command_identity: "owned",
+            remediation: expect.stringContaining("REA_KUNA_JOBS"),
+          }),
+        ]),
+      },
+    });
   },
 );

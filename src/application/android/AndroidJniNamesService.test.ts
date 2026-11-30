@@ -56,9 +56,9 @@ describe("projectAndroidJniNamesEvidence", () => {
       methods: [{ method_name: "nativeInit", dex_descriptor: "()V" }],
     });
     if (!result.ok) throw result.error;
-    expect(result.value.operation).toBe("project_android_jni_names");
-    expect(result.value.confidence).toBe("derived");
-    expect(result.value.normalized_result).toMatchObject({
+    expect(result.value.evidence.operation).toBe("project_android_jni_names");
+    expect(result.value.evidence.confidence).toBe("derived");
+    expect(result.value.evidence.normalized_result).toMatchObject({
       class_name: "pkg.Cls",
       coverage: "complete",
     });
@@ -72,15 +72,17 @@ describe("projectAndroidJniNamesEvidence", () => {
       source_evidence: source,
     });
     if (!result.ok) throw result.error;
-    expect(result.value.evidence_links).toEqual([source.evidence_id]);
-    expect(result.value.parameters).toMatchObject({
+    expect(result.value.evidence.evidence_links).toEqual([source.evidence_id]);
+    expect(result.value.evidence.parameters).toMatchObject({
       source_evidence_id: source.evidence_id,
     });
-    expect(result.value.subject).toMatchObject({
+    expect(result.value.evidence.subject).toMatchObject({
       local_path: "/tmp/Example.apk",
-      format: "apk",
-      digest: { sha256: "c".repeat(64) },
+      identity: { format: "apk", sha256: "c".repeat(64) },
     });
+    expect(result.value.sources.map((item) => item.evidence_id)).toEqual([
+      source.evidence_id,
+    ]);
   });
 
   it("refuses a decompiler display name where the raw DEX identity is required", () => {
@@ -109,13 +111,13 @@ describe("projectAndroidJniNamesEvidence", () => {
       (evidenceId) => (evidenceId === source.evidence_id ? source : undefined),
     );
     if (!result.ok) throw result.error;
-    expect(result.value.evidence_links).toEqual([source.evidence_id]);
-    expect(result.value.parameters).toMatchObject({
+    expect(result.value.evidence.evidence_links).toEqual([source.evidence_id]);
+    expect(result.value.evidence.parameters).toMatchObject({
       source_evidence_id: source.evidence_id,
     });
-    expect(result.value.subject).toMatchObject({
+    expect(result.value.evidence.subject).toMatchObject({
       local_path: "/tmp/Example.apk",
-      format: "apk",
+      identity: { format: "apk", sha256: "c".repeat(64) },
     });
   });
 

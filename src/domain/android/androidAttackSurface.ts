@@ -2,7 +2,10 @@ import { z } from "zod";
 
 import { evidenceInputSchema } from "../evidenceReference.js";
 import { compareUnicodeCodePoints } from "../unicodeCodePointOrder.js";
-import { androidManifestComponentSchema } from "./androidManifestComponents.js";
+import {
+  androidManifestComponentSchema,
+  containsUnresolvedManifestToken,
+} from "./androidManifestComponents.js";
 
 /** One request projects at most this many components. */
 const ATTACK_SURFACE_COMPONENT_LIMIT = 1000;
@@ -17,15 +20,19 @@ const ATTACK_SURFACE_ACTION_LIMIT = 128;
  */
 const ATTACK_SURFACE_AUTHORITY_LIMIT = 64;
 
-/** JVM constant-pool text limit for one class name, action or permission value. */
-const ATTACK_SURFACE_TEXT_LIMIT = 65_535;
-
 /**
  * Caller-selected declaration text allowed per call. Every string is repeated
  * in the findings, the action index and Evidence, so the aggregate is bounded
  * before the projection allocates any of it.
  */
 const ATTACK_SURFACE_INPUT_TEXT_LIMIT = 1_048_576;
+
+/**
+ * One selected name, action or permission value. The manifest producer bounds
+ * resolved names by bytes across the whole inventory rather than per value, so
+ * a single declaration is bounded only by the aggregate input budget above.
+ */
+const ATTACK_SURFACE_TEXT_LIMIT = ATTACK_SURFACE_INPUT_TEXT_LIMIT;
 
 /** Projected response text allowed per call, counted before any finding exists. */
 const ATTACK_SURFACE_OUTPUT_TEXT_LIMIT = 4_194_304;
@@ -128,10 +135,19 @@ const projectedTextLength = (input: AndroidAttackSurfaceInput): number => {
       0,
     );
     const nameLength = component.declared_name.length + component.name.length;
+    // A guarded finding's note repeats the permission value it establishes, so
+    // that value is emitted twice below and is charged twice here as well.
+    const permissionLength = component.permission?.length ?? 0;
+    const guardedPermissionLength =
+      component.permission_source === "component" ||
+      component.permission_source === "application"
+        ? permissionLength
+        : 0;
     // The finding repeats the names once, and each action once with its name.
     total +=
       nameLength +
-      (component.permission?.length ?? 0) +
+      permissionLength +
+      guardedPermissionLength +
       actionLength +
       ATTACK_SURFACE_FINDING_OVERHEAD;
     // The action index repeats every action with the component name.
@@ -179,6 +195,21 @@ export const androidAttackSurfaceInputSchema = z
           code: "custom",
           path: [...path],
           message: `permission_source "${component.permission_source}" requires the permission value it established; report an empty or unresolved value as source "unknown" with permission null, or "none" with permission null`,
+        });
+      // A resource, attribute or placeholder token names no permission. The
+      // producer renders those as an unresolved value, so the projection keeps
+      // the same outcome instead of claiming a definite guard.
+      if (
+        (component.permission_source === "component" ||
+          component.permission_source === "application") &&
+        component.permission !== null &&
+        component.permission.length > 0 &&
+        containsUnresolvedManifestToken(component.permission)
+      )
+        context.addIssue({
+          code: "custom",
+          path: [...path],
+          message: `permission "${component.permission}" contains a resource, attribute or placeholder token, which names no permission; report it as source "unknown" with permission null`,
         });
       if (
         component.permission_source !== "component" &&

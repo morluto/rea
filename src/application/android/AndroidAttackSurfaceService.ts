@@ -12,6 +12,7 @@ import {
   resolveEvidenceInput,
   type EvidenceLookup,
 } from "../EvidenceInputResolver.js";
+import type { EvidenceWorkflowExecution } from "../investigation/EvidenceWorkflowExecution.js";
 import {
   authenticateComponentSelection,
   projectionSourceTarget,
@@ -27,7 +28,7 @@ const OPERATION = "project_android_attack_surface" as const;
 export const projectAndroidAttackSurfaceEvidence = (
   rawInput: unknown,
   lookup?: EvidenceLookup,
-): Result<Evidence, AnalysisError> => {
+): Result<EvidenceWorkflowExecution, AnalysisError> => {
   const parsed = androidAttackSurfaceInputSchema.safeParse(rawInput);
   if (!parsed.success)
     return err(
@@ -54,44 +55,46 @@ export const projectAndroidAttackSurfaceEvidence = (
       components: parsed.data.components,
       component_coverage: parsed.data.component_coverage,
     });
-    return ok(
-      createEvidence(
-        source.value === undefined
-          ? undefined
-          : projectionSourceTarget(source.value),
-        ANDROID_APPLICATION_PROVIDER,
-        {
-          predicateType: "rea.android-attack-surface",
-          operation: OPERATION,
-          parameters: {
-            package_name: parsed.data.package_name,
-            component_coverage: parsed.data.component_coverage,
-            component_count: parsed.data.components.length,
-            source_evidence_id: source.value?.evidence_id ?? null,
-            // The selection stays readable even where the projection drops
-            // fields (permission_source) or whole non-exported components.
-            components: parsed.data.components,
-          },
-          result,
-          rawResult: null,
-          confidence: "derived",
-          authority: "analyst-inference",
-          environment: null,
-          limitations: [
-            "Findings rank static declarations from caller-selected facts; they do not read an APK or establish exploitability.",
-            ...(source.value === undefined
-              ? [
-                  "No source Evidence was linked, so this projection records only the selected declarations, not the APK they came from.",
-                ]
-              : [
-                  "The selected components were authenticated against the linked inspect_android_package Evidence; the projection reads no APK itself.",
-                ]),
-          ],
-          evidenceLinks:
-            source.value === undefined ? [] : [source.value.evidence_id],
+    const evidence = createEvidence(
+      projectionSourceTarget(source.value),
+      ANDROID_APPLICATION_PROVIDER,
+      {
+        predicateType: "rea.android-attack-surface",
+        operation: OPERATION,
+        parameters: {
+          package_name: parsed.data.package_name,
+          component_coverage: parsed.data.component_coverage,
+          component_count: parsed.data.components.length,
+          source_evidence_id: source.value?.evidence_id ?? null,
+          // The selection stays readable even where the projection drops
+          // fields (permission_source) or whole non-exported components.
+          components: parsed.data.components,
         },
-      ),
+        result,
+        rawResult: null,
+        confidence: "derived",
+        authority: "analyst-inference",
+        environment: null,
+        limitations: [
+          "Findings rank static declarations from caller-selected facts; they do not read an APK or establish exploitability.",
+          ...(source.value === undefined
+            ? [
+                "No source Evidence was linked, so this projection records only the selected declarations, not the APK they came from.",
+              ]
+            : [
+                "The selected components were authenticated against the linked inspect_android_package Evidence; the projection reads no APK itself.",
+              ]),
+        ],
+        evidenceLinks:
+          source.value === undefined ? [] : [source.value.evidence_id],
+      },
     );
+    // The authenticated source travels beside the derived record so the
+    // session retains it and a bundle can read the inventory behind the link.
+    return ok({
+      evidence,
+      sources: source.value === undefined ? [] : [source.value],
+    });
   } catch (cause: unknown) {
     // Input already parsed against the same schema; a failure here is the
     // projection's own invariant, never caller-supplied data.

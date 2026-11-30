@@ -2,7 +2,12 @@ import type { AnalysisError } from "../../domain/analysisErrorBase.js";
 import { AnalysisInputError } from "../../domain/analysisErrorCore.js";
 import { androidResultSchemas } from "../../domain/android/androidAnalysis.js";
 import type { AttackSurfaceComponent } from "../../domain/android/androidAttackSurface.js";
-import type { Evidence, EvidenceSubjectTarget } from "../../domain/evidence.js";
+import {
+  evidenceSubjectTarget,
+  type Evidence,
+  type EvidenceSubjectInput,
+} from "../../domain/evidence.js";
+import { unknownTarget } from "../../domain/targetIdentity.js";
 import { safeParseEvidence } from "../../domain/evidenceValidation.js";
 import { err, ok, type Result } from "../../domain/result.js";
 
@@ -22,18 +27,16 @@ const sourceInputError = (
 /**
  * Artifact identity reported by linked source Evidence. The projection copies
  * it so identical declarations read from different APKs stay distinguishable.
+ * A selection without a source has no observed target, and a linked record
+ * without a local file subject carries its own unknown identity.
  */
 export const projectionSourceTarget = (
-  source: Evidence,
-): EvidenceSubjectTarget | undefined => {
-  const { subject } = source;
-  if (subject === null) return undefined;
-  return {
-    path: subject.local_path,
-    sha256: subject.digest.sha256,
-    format: subject.format,
-  };
-};
+  source: Evidence | undefined,
+): EvidenceSubjectInput =>
+  source === undefined
+    ? unknownTarget("not-observed")
+    : (evidenceSubjectTarget(source.subject) ??
+      unknownTarget("derived-from-linked-evidence"));
 
 /**
  * Facts the attack-surface projection consumes, including the facts its
@@ -112,6 +115,16 @@ export const authenticateComponentSelection = (
       ),
     );
   const status = parsed.data.components.status;
+  // An inventory that could not be read establishes no component at all, so a
+  // selection drawn from it stays unknown rather than claiming partial coverage.
+  if (status === "unavailable" && selection.component_coverage !== "unknown")
+    return err(
+      sourceInputError(
+        operation,
+        "component_coverage",
+        'the linked inventory reports no component inventory (unavailable), so this selection cannot claim any coverage; pass component_coverage "unknown"',
+      ),
+    );
   if (selection.component_coverage === "complete" && status !== "complete")
     return err(
       sourceInputError(

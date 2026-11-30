@@ -1,6 +1,11 @@
 import { z } from "zod";
 
 import { evidenceInputSchema } from "../evidenceReference.js";
+import {
+  escapedJniTextLength,
+  escapeJniText,
+  jniEscapeRefused,
+} from "./androidJniBindings.js";
 import { dexDescriptorSchema } from "./dexTypes.js";
 
 /**
@@ -10,9 +15,6 @@ import { dexDescriptorSchema } from "./dexTypes.js";
  */
 const JNI_NAME_METHOD_LIMIT = 2000;
 
-/** JVM constant-pool text limit for one class name, method name or descriptor. */
-const JNI_SYMBOL_TEXT_LIMIT = 65_535;
-
 /**
  * Projected symbol text allowed per call. Every method repeats the mangled
  * class prefix in its short and long name, echoes its full descriptor, and
@@ -21,6 +23,13 @@ const JNI_SYMBOL_TEXT_LIMIT = 65_535;
  * before any name is built.
  */
 const JNI_SYMBOL_OUTPUT_TEXT_LIMIT = 4_194_304;
+
+/**
+ * One selected class name, method name or descriptor. The producer reports raw
+ * DEX strings, which carry no JVM constant-pool cap, so a single name is bounded
+ * only by the projected-symbol budget above, which bounds the whole call.
+ */
+const JNI_SYMBOL_TEXT_LIMIT = JNI_SYMBOL_OUTPUT_TEXT_LIMIT;
 
 /** `Java_` prefix of every projected symbol. */
 const JNI_SYMBOL_PREFIX_LENGTH = "Java_".length;
@@ -62,6 +71,28 @@ export const androidJniNamesInputSchema = z
       ),
   })
   .superRefine((input, context) => {
+    // `javac -h` refuses a name whose identifier segment starts with a digit,
+    // so projecting one would name a symbol no native library exports. The
+    // binding inspector keeps the same outcome for the same DEX identity.
+    if (jniEscapeRefused(input.class_name.replaceAll(".", "/")))
+      context.addIssue({
+        code: "custom",
+        path: ["class_name"],
+        message: `class_name "${input.class_name}" has a segment starting with a digit 0-3, which javac -h never mangles into a JNI symbol; pass the raw DEX identity whose segments are Java-source identifiers`,
+      });
+    for (const [index, method] of input.methods.entries()) {
+      const descriptor = method.dex_descriptor ?? "()V";
+      const argumentText = descriptor.slice(1, descriptor.indexOf(")"));
+      if (
+        jniEscapeRefused(method.method_name) ||
+        jniEscapeRefused(argumentText)
+      )
+        context.addIssue({
+          code: "custom",
+          path: ["methods", index, "method_name"],
+          message: `method_name "${method.method_name}" or its descriptor has an identifier segment starting with a digit 0-3, which javac -h never mangles into a JNI symbol; pass the raw DEX identity the inspector reported`,
+        });
+    }
     const projected = projectedSymbolLength(input);
     if (projected > JNI_SYMBOL_OUTPUT_TEXT_LIMIT)
       context.addIssue({
@@ -119,20 +150,8 @@ export const JNA_DEFAULT_MAPPING_NOTE =
 export const DISPLAY_NAME_NOTE =
   "Supply raw DEX identities: inspect_android_class reports each method's dex_method_name and the class's dex_class_name, because its display names can be decompiler aliases or dotted nested names that do not match a native export.";
 
-/** Length of `mangle(value)` without allocating the mangled string. */
-const mangledLength = (value: string): number => {
-  let length = 0;
-  for (let index = 0; index < value.length; index += 1) {
-    const char = value.charAt(index);
-    length +=
-      char === "/" || /^[A-Za-z0-9]$/u.test(char)
-        ? 1
-        : char === "_" || char === ";" || char === "["
-          ? 2
-          : 6;
-  }
-  return length;
-};
+/** Length of `mangle(value)`, counted by the owning mangler. */
+const mangledLength = escapedJniTextLength;
 
 /** Characters the projection would emit for one selection, counted cheaply. */
 const projectedSymbolLength = (input: AndroidJniNamesInput): number => {
@@ -158,31 +177,8 @@ const projectedSymbolLength = (input: AndroidJniNamesInput): number => {
   return total;
 };
 
-const hex4 = (code: number): string => code.toString(16).padStart(4, "0");
-
-/**
- * Escape one internal-form UTF-16 code unit per the JNI mangling rules:
- * ASCII alphanumerics pass through, `_` becomes `_1`, `;` becomes `_2`,
- * `[` becomes `_3`, and anything else becomes `_0xxxx`.
- */
-const escapeChar = (char: string): string => {
-  if (/^[A-Za-z0-9]$/u.test(char)) return char;
-  if (char === "_") return "_1";
-  if (char === ";") return "_2";
-  if (char === "[") return "_3";
-  const code = char.charCodeAt(0);
-  return `_0${hex4(code)}`;
-};
-
-/**
- * Walk UTF-16 code units, not code points: `javac -h` mangles each half of a
- * supplementary character separately (`𐐀` becomes `_0d801_0dc00`).
- */
-const mangle = (value: string): string =>
-  value
-    .split("")
-    .map((char) => (char === "/" ? "_" : escapeChar(char)))
-    .join("");
+/** The binding inspector's mangler, so both report one spelling per symbol. */
+const mangle = escapeJniText;
 
 /** `pkg.Cls` (binary name, `$` for nested classes) becomes the JNI class part. */
 const mangleClass = (className: string): string =>

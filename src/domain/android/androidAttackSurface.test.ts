@@ -35,7 +35,16 @@ const component = (
   foreground_service_type: null,
   authorities: null,
   target_activity: null,
-  declaration_coverage: "unknown",
+  declaration_coverage: "partial",
+  declaration_index: 0,
+  location: null,
+  enabled: null,
+  enabled_declaration: null,
+  process: null,
+  grant_uri_permissions: null,
+  grant_uri_permissions_declaration: null,
+  intent_filters: [],
+  meta_data: [],
   ...overrides,
 });
 
