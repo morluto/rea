@@ -33,6 +33,7 @@ export const registerArtifactCommands = (
       omit: {
         path: "The positional target is the selected directory or table",
       },
+      evidenceDelivery: true,
     },
     runOnSessionTarget(runProviderAnalysis, logger),
   );

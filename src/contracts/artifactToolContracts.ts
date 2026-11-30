@@ -181,9 +181,9 @@ export const ARTIFACT_TOOL_CONTRACTS = [
   artifact(
     "inspect_apple_localizations",
     evidenceEffects,
-    "Inventory Apple bundle localization directories and decode .strings, .stringsdict and .xcstrings into searchable, provenance-bearing Evidence. Provide an absolute app, directory or table path, or use an active app bundle. Reports per-file format, failures, limits and digests, with InfoPlist and Interface Builder key context. Reads local resources in-process.",
-    appleLocalizationInputSchema,
-    undefined,
+    "Inventory Apple bundle localization directories and decode .strings, .stringsdict and .xcstrings into searchable, provenance-bearing Evidence. Provide an absolute app, directory or table path, or use an active app bundle. Reports per-file format, failures, limits and digests, with InfoPlist and Interface Builder key context. If Evidence exceeds the agent result budget or detail is summary, use normalized_result.parent_evidence_id and inspect_analysis_view kind apple-localizations to page files, bundles, localizations, entries, or limitations. Reads local resources in-process.",
+    appleLocalizationInputSchema.extend({ detail: analysisDetailSchema }),
+    { evidenceParameters: "omit-detail" },
     false,
   ),
   artifact(

@@ -79,6 +79,24 @@ export const negativeZeroReal = (): Record<string, JsonValue> => ({
 export const negativeZeroRealLimitation = (count: number): string =>
   `${String(count)} negative-zero real value(s) are reported as { "$plist_type": "real", "value": "-0" } because a JSON number cannot carry the sign of zero.`;
 
+/** Describe scalar values that needed a loss-aware representation. */
+export const projectedScalarLimitations = (
+  projected: ProjectedPlistValue,
+): string[] => [
+  ...(projected.nonFiniteRealCount === 0
+    ? []
+    : [nonFiniteRealLimitation(projected.nonFiniteRealCount)]),
+  ...(projected.negativeZeroRealCount === 0
+    ? []
+    : [negativeZeroRealLimitation(projected.negativeZeroRealCount)]),
+  ...(projected.unknownDateCount === 0
+    ? []
+    : [unknownDateLimitation(projected.unknownDateCount)]),
+  ...(projected.unknownScalarCount === 0
+    ? []
+    : [unknownScalarLimitation(projected.unknownScalarCount)]),
+];
+
 /**
  * Project a decoded plist into JSON. Data, dates, retained big integers and
  * known non-finite reals become explicit `$plist_type` objects. Unresolved XML

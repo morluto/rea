@@ -1,6 +1,12 @@
 import { hasBinaryPlistSignature } from "./appleArchiveFormat.js";
 import { decodeBinaryPropertyList } from "./binaryPlistMaterializer.js";
-import { MAX_PLIST_DEPTH, projectPlistValue } from "./plistValue.js";
+import { createPlistNumberProjection } from "./plistNumbers.js";
+import {
+  MAX_PLIST_DEPTH,
+  binaryDatePrecisionOverlapLimitation,
+  projectPlistValue,
+  projectedScalarLimitations,
+} from "./plistValue.js";
 import { preflightPropertyListDecode } from "./propertyListDecodeBudget.js";
 import { parseJsonWithDuplicatePolicy } from "../jsonDuplicateMember.js";
 import { malformedInput, unsupportedInput } from "../parseFailure.js";
@@ -125,20 +131,41 @@ const uniquePlistDictionary = (
 const decodeBinaryPlist = (bytes: Buffer, budget: number): ParsedPropertyList =>
   decodeBinaryPropertyList(bytes, preflightPropertyListDecode(bytes, budget));
 
-/** Preserve declared plist values using REA's ordinary loss-aware scalar projection. */
-export const decodeLocalizationInfoPlist = (
-  bytes: Buffer,
-  budget: number,
-): Record<string, JsonValue> => {
-  const plist = hasBinaryPlistSignature(bytes)
-    ? decodeBinaryPlist(bytes, budget)
-    : parseXmlPropertyList(decodeXmlPlistText(bytes), MAX_PLIST_DEPTH, budget);
-  return Object.fromEntries(
-    Object.entries(uniquePlistDictionary(plist)).map(([key, value]) => [
-      key,
-      projectPlistValue(value).value,
-    ]),
+/** Preserve declared plist values and disclose unresolved source scalars. */
+export const decodeLocalizationInfoPlist = (bytes: Buffer, budget: number) => {
+  const preflight = hasBinaryPlistSignature(bytes)
+    ? preflightPropertyListDecode(bytes, budget, undefined, {
+        numberProjection: true,
+        uidProjection: true,
+      })
+    : undefined;
+  const plist =
+    preflight === undefined
+      ? parseXmlPropertyList(
+          decodeXmlPlistText(bytes),
+          MAX_PLIST_DEPTH,
+          budget,
+          {
+            numberProjection: true,
+          },
+        )
+      : decodeBinaryPropertyList(bytes, preflight);
+  const dictionary = uniquePlistDictionary(plist);
+  const numbers = createPlistNumberProjection(plist.numberLiterals);
+  const projected = projectPlistValue(dictionary);
+  const values = Object.fromEntries(
+    Object.entries(projected.value as Record<string, JsonValue>).map(
+      ([key, value]) => [key, numbers.project(value)],
+    ),
   );
+  const overlap = preflight?.datePrecisionOverlapCount ?? 0;
+  const limitations = [
+    ...projectedScalarLimitations(projected),
+    ...numbers.limitations(),
+  ];
+  if (overlap > 0)
+    limitations.push(binaryDatePrecisionOverlapLimitation(overlap));
+  return { values, limitations };
 };
 
 const plistTableEntries = function* (

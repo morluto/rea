@@ -1006,6 +1006,9 @@ complete observation.
   candidates. Compare the full key with `NSKey` from
   `decode_interface_builder` using the convention observed in compiled
   archives.
+  For large inventories, use the retained summary and its `apple-localizations`
+  views to page file and bundle metadata. On the CLI, `--evidence_output` saves
+  the complete Evidence for later inspection.
   For example, `rea inspect-apple-localizations ./Fixture.app --value-filter Bonjour --json`
   searches direct values and variation values. The report includes exact counts
   for decoded files, matching rows and returned rows. Use `next_offset` to

@@ -159,6 +159,110 @@ it("keeps bundle ownership, declaration values, and Interface Builder provenance
   );
 });
 
+it("distinguishes absent and unresolved bundle metadata and uses an observed current version", async () => {
+  const root = await createTestTempDirectory("rea-localization-framework-");
+  const framework = "Sample.framework/Versions";
+  const base = { CFBundleDisplayName: "First" };
+  await file(root, framework + "/A/Resources/Info.plist", build(base));
+  await file(
+    root,
+    framework + "/B/Resources/Info.plist",
+    build({
+      CFBundleDisplayName: "Second",
+      CFBundleDevelopmentRegion: "fr",
+    }),
+  );
+  await file(
+    root,
+    framework + "/B/Resources/fr.lproj/InfoPlist.strings",
+    '"CFBundleDisplayName" = "Deuxième";',
+  );
+  const unresolved = await inspect(root);
+  expect(unresolved.bundles).toMatchObject([
+    { path: ".", info_plist: { path: null, status: "absent" } },
+    {
+      path: "Sample.framework",
+      info_plist: { path: null, status: "unknown" },
+    },
+  ]);
+  expect(unresolved.limitations).toContainEqual(
+    expect.stringContaining("Several framework versions were observed"),
+  );
+  expect(unresolved.entries[0]).not.toHaveProperty("base_info_plist_value");
+
+  if (process.platform === "win32") return;
+  await symlink("B", join(root, framework, "Current"), "dir");
+  const selected = await inspect(root);
+  expect(selected.bundles[1]).toMatchObject({
+    info_plist: {
+      path: framework + "/B/Resources/Info.plist",
+      status: "decoded",
+    },
+    CFBundleDevelopmentRegion: "fr",
+  });
+  expect(selected.entries[0]).toMatchObject({
+    base_info_plist_value: "Second",
+  });
+});
+
+it.skipIf(process.platform === "win32")(
+  "reports a symlinked plist as unresolved even when a lower-priority plist exists",
+  async () => {
+    const root = await createTestTempDirectory("rea-localization-plist-link-");
+    await file(
+      root,
+      "Resources/Info.plist",
+      build({ CFBundleDisplayName: "Fallback" }),
+    );
+    await file(
+      root,
+      "Resources/fr.lproj/InfoPlist.strings",
+      '"CFBundleDisplayName" = "Nom";',
+    );
+    await symlink("Missing.plist", join(root, "Info.plist"));
+    const report = await inspect(root);
+    expect(report.coverage.inventory).toBe("complete");
+    expect(report.bundles[0]).toMatchObject({
+      info_plist: { path: "Info.plist", status: "unknown" },
+    });
+    expect(report.limitations).toContainEqual(
+      expect.stringMatching(/^Info\.plist:.*symlink was not followed/u),
+    );
+    expect(report.entries[0]).not.toHaveProperty("base_info_plist_value");
+  },
+);
+
+it("keeps exact Info.plist integers and reports ambiguous source numbers", async () => {
+  const root = await createTestTempDirectory("rea-localization-plist-numbers-");
+  await file(
+    root,
+    "Info.plist",
+    `<plist version="1.0"><dict>
+    <key>Exact</key><array><integer>9007199254740993</integer></array>
+    <key>Ambiguous</key><integer>18014398509481985</integer>
+    <key>Collision</key><real>18014398509481984</real>
+    </dict></plist>`,
+  );
+  await file(
+    root,
+    "fr.lproj/InfoPlist.strings",
+    '"Exact" = "Exact"; "Ambiguous" = "Ambigu";',
+  );
+  const report = await inspect(root);
+  expect(report.entries).toMatchObject([
+    {
+      key: "Exact",
+      base_info_plist_value: [
+        { $plist_type: "integer", decimal: "9007199254740993" },
+      ],
+    },
+    { key: "Ambiguous", base_info_plist_value: 18014398509481984 },
+  ]);
+  expect(report.limitations).toContainEqual(
+    expect.stringMatching(/^Info\.plist:.*cannot be associated unambiguously/u),
+  );
+});
+
 it("fails closed on duplicates, malformed input, and conflicts while listing unsupported files", async () => {
   const root = await createTestTempDirectory("rea-localization-errors-");
   const duplicate = Buffer.from(buildBinary({ first: "one", other: "two" }));

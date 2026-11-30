@@ -211,8 +211,9 @@ result, default 8 MiB, at most 256 MiB).
 source bytes read (`max_input_bytes`, default 16 MiB), and the estimated
 decoded representation of each plist (`max_plist_decode_bytes`, default
 64 MiB). The result identifies examined coverage and gives known omitted table
-paths and the limit that affected them. Narrow the directory or select a
-single file when the inventory is larger than needed.
+paths and the limit that affected them. For large results, use the retained
+`apple-localizations` view to page inventory without rereading the target.
+Narrow the directory or select a single file to reduce acquisition work.
 
 `max_entries` and `max_entry_bytes` size the page of matching rows
 (default 200 rows and 512 KiB). Continue at `next_offset` with the same

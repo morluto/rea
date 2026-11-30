@@ -1445,13 +1445,29 @@ resource readers remain read-only within the selected bundle.
 
 `inspect_apple_localizations` accepts an absolute `path` to an app, directory
 or single string table, independently of any open target. Omit `path` to
-inspect the active app or app-resource root. The operation reads local
-resources in-process and returns one Evidence record. A standalone table
+inspect the active app or admitted app-resource root. For a resource session
+opened through a symlink, `target_path` records the caller spelling and reads
+use the canonical root admitted when the session opened. A standalone table
 can supply a file identity. Directory coverage is scoped to the enumerated
 members and individual source digests, without a whole-tree hash. Filters
 are case-sensitive substrings and inspect both ordinary and variant values.
 Partial decoding, acquisition limits and page bounds each have coverage
-fields in the result.
+fields in the result. Bundle metadata distinguishes missing plists from
+unknown applicability, including unresolved framework versions and plist
+symlinks. Source values and any numeric projection limitations are retained.
+
+Omit `detail` to receive complete Evidence when it fits the agent result
+budget and a retained summary with counts and coverage otherwise. Use
+`detail: "summary"` to request the summary directly. Use its
+`normalized_result.parent_evidence_id` as the retained Evidence source for
+`inspect_analysis_view` with
+`{kind: "apple-localizations", collection: "files", offset: 0, limit: 64}`.
+Other collections are `bundles`, `localizations`, `entries`, and `limitations`.
+Bundle and localization rows include counts for their child inventories.
+The entries collection pages the rows selected by the original call.
+Use `coverage.next_offset` in the view for the next retained page. The complete
+nested inventory can be retrieved with `export_evidence_bundle` or the
+`evidence-json` view.
 
 `inspect_plist` requires an open binary or bundle-resource session. An explicit
 `path` selects a plist in that context and does not create a session;

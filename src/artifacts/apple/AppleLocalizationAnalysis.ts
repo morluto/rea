@@ -330,6 +330,7 @@ export const inspectAppleLocalizations = (
   input: AppleLocalizationInput,
   resources: ArtifactResourceScope,
   signal?: AbortSignal,
+  callerPath = path,
 ): Promise<AppleLocalizationResult> =>
   resources.run(async () => {
     assertArtifactReadActive(signal);
@@ -348,7 +349,7 @@ export const inspectAppleLocalizations = (
         extension,
       );
       const report = await buildReport(
-        { target_path: path, target_kind: "file" },
+        { target_path: callerPath, target_kind: "file" },
         {
           bundles: [],
           tables: [
@@ -380,7 +381,7 @@ export const inspectAppleLocalizations = (
     const outcome = await collectDirectory(reader, path, input, signal)
       .then((inventory) =>
         buildReport(
-          { target_path: path, target_kind: "directory" },
+          { target_path: callerPath, target_kind: "directory" },
           inventory,
           input,
           signal,

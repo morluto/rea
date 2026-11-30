@@ -154,21 +154,33 @@ const bundleMetadata = async (input: {
     includeBaseValues,
     baseValues,
   } = input;
-  const path = bundle.info_plist_path;
+  const { path, status } = bundle.infoPlist;
   const root: AppleLocalizationBundle = {
     path: bundle.path,
     info_plist: {
       path,
-      status: inventory.inventory === "complete" ? "absent" : "unknown",
+      status:
+        status === "absent" && inventory.inventory === "complete"
+          ? "absent"
+          : "unknown",
     },
     localizations: [],
   };
-  if (entry === undefined || path === null) return root;
+  if (status === "unknown") {
+    inventory.limitations.push(bundle.infoPlist.limitation);
+    return root;
+  }
+  if (status === "absent" || entry === undefined || path === null) return root;
   let sha256: string | undefined;
   try {
     const snapshot = await read(entry);
     sha256 = snapshot.sha256;
-    const values = decodeLocalizationInfoPlist(snapshot.bytes, budget);
+    const { values, limitations } = decodeLocalizationInfoPlist(
+      snapshot.bytes,
+      budget,
+    );
+    for (const limitation of limitations)
+      inventory.limitations.push(path + ": " + limitation);
     if (includeBaseValues) baseValues.set(bundle.path, values);
     const { CFBundleDevelopmentRegion, CFBundleLocalizations } = values;
     return {
@@ -221,7 +233,11 @@ const inventoryMembers = async (
         entry.kind === "directory" ||
         localizationExtension(name) !== undefined ||
         posix.extname(name).toLowerCase() === ".nib" ||
-        name.toLowerCase() === "info.plist"
+        name.toLowerCase() === "info.plist" ||
+        (entry.kind === "symlink" &&
+          ["contents", "resources", "versions", "current"].includes(
+            name.toLowerCase(),
+          ))
       )
         members.push(entry);
     }
@@ -339,13 +355,17 @@ export const collectDirectory = async (
     signal,
   );
   const bundles = projectAppleDirectoryBundles(
-    members.map(({ path, kind }) => ({ path, kind, component: undefined })),
+    members.map(({ path, kind, linkTarget }) => ({
+      path,
+      kind,
+      component: undefined,
+      ...(linkTarget === undefined ? {} : { linkTarget }),
+    })),
+    traversal.status === "complete",
   );
   const roots = new Set(bundles.map(({ path }) => path));
   const bundlePath = (path: string) => findWithinRoot(path, roots) ?? ".";
-  const infoPaths = new Set(
-    bundles.map(({ info_plist_path }) => info_plist_path),
-  );
+  const infoPaths = new Set(bundles.map(({ infoPlist }) => infoPlist.path));
   const infoFiles = new Map(
     members
       .filter(({ path }) => infoPaths.has(path))
@@ -391,7 +411,7 @@ export const collectDirectory = async (
   for (const bundle of bundles) {
     const metadata = await bundleMetadata({
       bundle,
-      entry: infoFiles.get(bundle.info_plist_path ?? ""),
+      entry: infoFiles.get(bundle.infoPlist.path ?? ""),
       inventory,
       baseValues,
       read,
