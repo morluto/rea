@@ -262,6 +262,12 @@
       "reason": "Reuses ANALYSIS_VIEW_PAGE_ALLOWANCE declared by analysisViewErrors.ts for recorded-array view pages."
     }
   },
+  "src/domain/apiContract/contractFactAllowance.ts": {
+    "\"The API contract retained-facts allowance\"": {
+      "class": "representation",
+      "reason": "Bounds expansion from compact contract input into retained facts, indexed identities and their Evidence representation. Reply paging occurs after this materialization."
+    }
+  },
   "src/domain/apiContract/GraphqlDocuments.ts": {
     "`The GraphQL AST nesting allowance of ${String(GRAPHQL_CONTRACT_LIMITS.astDepth)} levels`": {
       "class": "representation",
