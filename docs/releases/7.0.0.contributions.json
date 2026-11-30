@@ -3,7 +3,7 @@
   "repository": "morluto/rea",
   "version": "7.0.0",
   "base": "8bb01b514ac766c0c3ecc8f362bd38186eaec9c2",
-  "target": "23666ff3ca2ad267dbb6b791e4466d9e961a20d8",
+  "target": "cb7627efeaf3a30818762e6e77e5ad4e69bd91ff",
   "commits": [
     {
       "sha": "ad2b34ca9b30769ec8ff8ef26025a38a9a32c589",
@@ -37017,6 +37017,23 @@
         }
       ],
       "pullRequests": []
+    },
+    {
+      "sha": "cb7627efeaf3a30818762e6e77e5ad4e69bd91ff",
+      "subject": "fix(release): advance the GitHub Actions example pin with the package (#15144)",
+      "body": "fix(release): advance the GitHub Actions example pin with the package (#15144)",
+      "parents": ["23666ff3ca2ad267dbb6b791e4466d9e961a20d8"],
+      "authors": [
+        {
+          "name": "morluto",
+          "email": "76467478+morluto@users.noreply.github.com",
+          "user": {
+            "login": "morluto",
+            "__typename": "User"
+          }
+        }
+      ],
+      "pullRequests": [15144]
     }
   ],
   "pullRequests": [
@@ -63290,6 +63307,19 @@
       },
       "mergeCommit": {
         "oid": "5dd95a0c1ca7f79ea19d91de71c8f42dc5341d5e"
+      },
+      "issues": []
+    },
+    {
+      "number": 15144,
+      "title": "fix(release): advance the GitHub Actions example pin with the package",
+      "url": "https://github.com/morluto/rea/pull/15144",
+      "author": {
+        "login": "morluto",
+        "__typename": "User"
+      },
+      "mergeCommit": {
+        "oid": "cb7627efeaf3a30818762e6e77e5ad4e69bd91ff"
       },
       "issues": []
     }

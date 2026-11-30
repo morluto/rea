@@ -62,6 +62,7 @@
 - Keep completed browser scenario Evidence when cleanup is unconfirmed, retain peer observations if one page attachment fails, and reject partial HTTP source-map responses. [#6381](https://github.com/morluto/rea/pull/6381) [morluto/rea#6166](https://github.com/morluto/rea/issues/6166) [#13841](https://github.com/morluto/rea/pull/13841) [#13236](https://github.com/morluto/rea/pull/13236) [#14786](https://github.com/morluto/rea/pull/14786). Thanks @cyanseek, @debavelaerel, @sx4im, @vincentkoc.
 - Trace Electron IPC channels written as exact JavaScript templates and preserve CommonJS exports through TypeScript wrappers. Recognize minified receiverless calls by their final callee. [#9538](https://github.com/morluto/rea/pull/9538) [#4784](https://github.com/morluto/rea/pull/4784) [#9095](https://github.com/morluto/rea/pull/9095) [morluto/rea#14388](https://github.com/morluto/rea/issues/14388). Thanks @2SinceJuly, @aadheel, @Adolanium, @Afloat16, @Antruly, @Anurag-5ingh, @aoli0919, @ashp15205, @benjaminkincses, @BeqaKs, @Davmunrey, @deepujain, @DeryFerd, @Dev-next-gen, @devreddy1015, @gensokyo-dev, @iamcipherdev, @jeromeskiii, @kaoru0822-kitauji, @Lew1sWong, @liziye627-design, @musaraza004, @mvanhorn, @N0zoM1z0, @pedrocormann, @Plastic-time, @RealThanhNguyxn, @rodricksz4h5, @saariuslystoned, @ShuaixinHuang, @sueun-dev, @sx4im, @vincentkoc, @WoWHellgarve-HolyDeeW, @XiaoBinGan, @xu91102, @YunzhouLi-hub.
 - Keep desktop state reads bound to the admitted capture and recover an acknowledged checkpoint after screenshot cancellation. Retain ownership of scratch files through reader cleanup. [#13418](https://github.com/morluto/rea/pull/13418) [#13390](https://github.com/morluto/rea/pull/13390) [#9775](https://github.com/morluto/rea/pull/9775). Thanks @xu91102.
+- The GitHub Actions example now installs the exact package version for this release. [#15144](https://github.com/morluto/rea/pull/15144).
 
 ### ⚠ BREAKING CHANGES
 
@@ -90,7 +91,7 @@
 - Expect devicetree coverage to be `partial` when supported inspection leaves properties undecoded. Use the reported gaps before relying on the decoded tree as complete. [#14966](https://github.com/morluto/rea/pull/14966) [morluto/rea#14965](https://github.com/morluto/rea/issues/14965). Thanks @XiaoBinGan.
 - Use the documented kebab-case CLI options, such as `--max-rows` and `--dry-run`. CamelCase spellings now fail argument validation. [#14204](https://github.com/morluto/rea/pull/14204).
 
-Full contribution record: [1899 commits and 1696 merged PRs](https://github.com/morluto/rea/blob/rea-agents-7.0.0/docs/releases/7.0.0.contributions.json).
+Full contribution record: [1900 commits and 1697 merged PRs](https://github.com/morluto/rea/blob/rea-agents-7.0.0/docs/releases/7.0.0.contributions.json).
 
 ## [6.10.1](https://github.com/morluto/rea/compare/rea-agents-6.10.0...rea-agents-6.10.1) (2026-11-20)
 
