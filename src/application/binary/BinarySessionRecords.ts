@@ -165,6 +165,10 @@ export abstract class BinarySessionRecords {
     return this.#records.evidenceForAnalysis(evidenceId);
   }
 
+  recordsForAnalysis(): readonly Evidence[] {
+    return this.#records.recordsForAnalysis();
+  }
+
   exportEvidenceBundle(): EvidenceBundle {
     return this.#records.exportEvidenceBundle();
   }
