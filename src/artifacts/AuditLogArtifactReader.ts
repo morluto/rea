@@ -9,7 +9,6 @@ import type { Result } from "../domain/result.js";
 import type { StableRegularFileDescriptor } from "../filesystem/RegularFile.js";
 import { readFileHandleChunks } from "../filesystem/readFileHandleChunks.js";
 import {
-  artifactFixedLimitFailure,
   ArtifactReaderFailure,
   malformedArtifact,
   type ArtifactEntry,
@@ -31,7 +30,10 @@ interface AuditLogInventory<Format extends AuditLogFormat> {
 
 interface AuditLogDecoding<Format extends AuditLogFormat> {
   readonly label: string;
-  readonly maxFileBytes: number;
+  fileSizeFailure(
+    message: string,
+    boundary: NonNullable<RegionDecodeFailure["boundary"]>,
+  ): ArtifactReaderFailure;
   readonly schema: {
     parse(metadata: unknown): Extract<ArtifactFormatMetadata, { kind: Format }>;
   };
@@ -190,13 +192,7 @@ export abstract class AuditLogArtifactReader<
 
   #failure(failure: RegionDecodeFailure): ArtifactReaderFailure {
     if (failure.kind === "limit")
-      return artifactFixedLimitFailure(
-        {
-          name: `The ${this.#decoding.label} file-size ceiling`,
-          kind: "input",
-          limit: this.#decoding.maxFileBytes,
-          unit: "bytes",
-        },
+      return this.#decoding.fileSizeFailure(
         `${this.#decoding.label} exceeds a fixed limit: ${failure.message}`,
         failure.boundary ?? "capacity",
       );
