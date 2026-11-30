@@ -35,10 +35,16 @@ export interface SymbolicMetadata {
 export interface SymbolicMemberWrites {
   /**
    * Members the binding this value was read through visibly writes. Writes
-   * are not ordered against reads, so these members are enumerable but their
-   * values stay unresolved.
+   * invalidate values independently of whether the member is enumerable.
    */
   readonly overwrittenMembers?: ReadonlySet<string>;
+  /** Enumeration overrides proven or left uncertain at this read boundary. */
+  readonly memberEnumeration?: ReadonlyMap<
+    string,
+    "present" | "absent" | "unknown"
+  >;
+  /** Descriptor changes remove the ordinary literal-property guarantees. */
+  readonly memberDescriptorChanges?: ReadonlySet<string>;
 }
 
 export interface SymbolicFunction extends SymbolicMetadata {

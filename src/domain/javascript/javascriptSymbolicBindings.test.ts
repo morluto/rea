@@ -365,6 +365,127 @@ it("enumerates a member a parameter's function adds without resolving it", () =>
   expect(values).toHaveLength(1);
 });
 
+it.each([
+  { write: "delete o.missing", members: ["keep"], unknown: 0 },
+  { write: "delete o.keep", members: [], unknown: 0 },
+  { write: "if (flag) o.extra = 1", members: ["keep"], unknown: 1 },
+  {
+    write: 'Object.defineProperty(o, "hidden", { value: 1 })',
+    members: ["keep"],
+    unknown: 0,
+  },
+  {
+    write:
+      'Object.defineProperty(o, "hidden", { value: 1, enumerable: false })',
+    members: ["keep"],
+    unknown: 0,
+  },
+  {
+    write: 'Object.defineProperty(o, "extra", { value: 1, enumerable: true })',
+    members: ["extra", "keep"],
+    unknown: 0,
+  },
+])(
+  "keeps enumerable membership separate from $write",
+  ({ write, members, unknown }) => {
+    inspectFixture(
+      `function f(o) { ${write}; return o; } inspect(f({ keep: 1 }));`,
+      (bindings, node) => {
+        const value = bindings.evaluate(node.arguments[0]);
+        expect([...bindings.members(value)].sort()).toEqual(members);
+        expect(bindings.unknownMembers(value)).toBe(unknown);
+        return value;
+      },
+    );
+  },
+);
+
+it("keeps membership at the read where a parameter is spread", () => {
+  const { resolver, values } = inspectFixture(`
+    function f(o) {
+      const before = { ...o };
+      o.extra = 1;
+      return { before, after: { ...o } };
+    }
+    const result = f({ keep: 1 });
+    inspect(result.before);
+    inspect(result.after);
+  `);
+  expect(values.map((value) => [...resolver.members(value)].sort())).toEqual([
+    ["keep"],
+    ["extra", "keep"],
+  ]);
+});
+
+it("preserves value facts across enumeration-only changes", () => {
+  expect(
+    inspectOne(`function f(o) {
+    Object.defineProperty(o, "keep", { enumerable: false });
+    return o.keep;
+  } inspect(f({ keep: 1 }));`),
+  ).toMatchObject({ kind: "literal", value: 1 });
+});
+
+it.each([
+  'Object.defineProperty(o, key, { value: "real" })',
+  'o[key] = "real"',
+])("invalidates a parameter when its written key is unknown: %s", (write) => {
+  expect(
+    inspectOne(`function f(o, key) {
+    ${write}; return o.channel;
+  } inspect(f({ channel: "stale" }, "channel"));`).kind,
+  ).toBe("unknown");
+});
+
+it.each(["7", "`7`"])("reads the static defineProperty key %s", (key) => {
+  expect(
+    inspectOne(`function f(o) {
+    Object.defineProperty(o, ${key}, { value: 2 }); return o[7];
+  } inspect(f({ 7: 1 }));`).kind,
+  ).toBe("unknown");
+});
+
+it.each(["o.options", "o?.options"])(
+  "invalidates nested defineProperty target %s through its owning parameter",
+  (target) => {
+    expect(
+      inspectOne(`function f(o) {
+    Object.defineProperty(${target}, "channel", { value: "real" });
+    return o.options.channel;
+  } inspect(f({ options: { channel: "stale" } }));`).kind,
+    ).toBe("unknown");
+  },
+);
+
+it("invalidates a nested object whose descriptor changes", () => {
+  expect(
+    inspectOne(`function f(o) {
+    Object.defineProperty(o.options, "channel", { enumerable: false });
+    return o.options;
+  } inspect(f({ options: { channel: "value" } }));`).kind,
+  ).toBe("unknown");
+});
+
+it("retains definite member additions through forwarded arguments", () => {
+  inspectFixture(
+    `
+    function g(p) { p.second = 2; return p; }
+    function f(o) { o.first = 1; return g(o); }
+    inspect(f({ keep: 1 }));
+  `,
+    (bindings, node) => {
+      const value = bindings.evaluate(node.arguments[0]);
+      expect([...bindings.members(value)].sort()).toEqual([
+        "first",
+        "keep",
+        "second",
+      ]);
+      expect(bindings.unknownMembers(value)).toBe(0);
+      return value;
+    },
+  );
+});
+
 it("loads modules through a loader parameter whose members a module writes", () => {
   expect(
     inspectOne(`(() => {
@@ -516,7 +637,11 @@ it("builds a parameter's written members once for every read and call", () => {
       },
       [argument],
     );
-    return reads.map((read) => resolver.evaluate(read, env));
+    return reads.map((read) => {
+      const value = resolver.evaluate(read, env);
+      expect(resolver.evaluate(read, env)).toBe(value);
+      return value;
+    });
   };
   const record = (channel: string): SymbolicValue => ({
     kind: "record",
@@ -529,14 +654,14 @@ it("builds a parameter's written members once for every read and call", () => {
     overwrittenMembers: new Set(["outer"]),
   });
   expect(first?.overwrittenMembers).toEqual(new Set(["channel", "extra"]));
-  // Reads of one argument share its view; other calls share the member set.
-  expect(second).toBe(first);
+  // Read-specific enumeration shares the same value-invalidation facts.
+  expect(second?.overwrittenMembers).toBe(first?.overwrittenMembers);
   expect(other).not.toBe(first);
   expect(other?.overwrittenMembers).toBe(first?.overwrittenMembers);
   expect(merged?.overwrittenMembers).toEqual(
     new Set(["outer", "channel", "extra"]),
   );
-  expect(mergedAgain).toBe(merged);
+  expect(mergedAgain?.overwrittenMembers).toBe(merged?.overwrittenMembers);
   expect(resolver.truncated).toBe(false);
 });
 

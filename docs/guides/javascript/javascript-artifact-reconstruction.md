@@ -712,8 +712,10 @@ observation, because callers outside the traced paths may pass other values.
 A member that a function writes, deletes or redefines through a parameter
 stays unresolved in every value read through that parameter, including
 aliases, destructuring, spreads, returns and forwarded arguments, even when
-the read precedes the write. An exposed API still lists that member; the
-argument's other members keep their values. For a rest parameter, a written
+the read precedes the write. Enumerable membership is tracked separately at
+the read: definite additions remain visible, deleted or non-enumerable members
+are omitted, and conditional or unordered changes contribute unknown membership.
+The argument's other members keep their values. For a rest parameter, a written
 `length` leaves every element unresolved, and an index written past the end
 leaves the elements after the known ones unresolved. Arguments that follow a
 spread of unknown length stay unresolved, because their positions are unknown.
