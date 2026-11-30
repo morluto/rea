@@ -714,6 +714,14 @@ These values are client-side deadlines, so increase them in `~/.codex/config.tom
 workload needs more time. Devin honors `XDG_CONFIG_HOME` for its
 `devin/mcp_config.json` on non-Windows systems.
 
+REA setup configures only Devin's user file. Devin also reads
+`.devin/mcp_config.json` and `.devin/mcp_config.local.json` from the working
+directory up to the project root (the nearest `.git` or `.jj`). A nested
+directory outranks its ancestors, and the local file wins within the same
+directory. The highest `rea` entry replaces lower ones. Doctor reports the
+file that supplies the entry. Use `rea uninstall --project DIR` to remove an
+owned entry from a project's `.devin` files.
+
 ### ChatGPT Work on macOS
 
 If Work shows tools outside the families you selected, check the REA entry in

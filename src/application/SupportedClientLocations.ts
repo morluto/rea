@@ -204,6 +204,43 @@ const ampWorkspaceSettingsPath = (
   }
 };
 
+/**
+ * Devin loads shared and then local settings in each directory, from the
+ * nearest Git or Jujutsu root down to cwd. Outside a project it reads only cwd.
+ */
+const devinProjectConfigurationPaths = (
+  projectDirectory: string,
+  paths: typeof posix,
+): Result<readonly string[], ProjectRootLookupFailure> => {
+  const filesIn = (directory: string) =>
+    ["mcp_config.json", "mcp_config.local.json"].map((name) =>
+      paths.join(directory, ".devin", name),
+    );
+  const directories = [projectDirectory];
+  let current = projectDirectory;
+  for (;;) {
+    for (const marker of [".git", ".jj"]) {
+      const path = paths.join(current, marker);
+      try {
+        lstatSync(path);
+        return ok(directories.reverse().flatMap(filesIn));
+      } catch (cause: unknown) {
+        if (!isAbsentClientConfigPath(cause))
+          return err({
+            kind: "unknown_project_root",
+            scope: "project",
+            path,
+            detail: `Devin's project boundary at ${path} could not be inspected: ${errorMessage(cause)}.`,
+          });
+      }
+    }
+    const parent = paths.dirname(current);
+    if (parent === current) return ok(filesIn(projectDirectory));
+    current = parent;
+    directories.push(current);
+  }
+};
+
 /** Native cwd-relative candidates in load order. This provides no write authority. */
 export const clientProjectConfigurationPaths = (
   client: Pick<SetupClient, "name" | "format">,
@@ -217,6 +254,8 @@ export const clientProjectConfigurationPaths = (
     return ampWorkspaceSettingsPath(projectDirectory, paths);
   if (client.format === "pi")
     return ok([paths.join(projectDirectory, ".pi", "mcp.json")]);
+  if (client.name === "devin")
+    return devinProjectConfigurationPaths(projectDirectory, paths);
   if (client.name === "antigravity") {
     const directories = antigravityProjectDirectories(projectDirectory, paths);
     return directories.ok
