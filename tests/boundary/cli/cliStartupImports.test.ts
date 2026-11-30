@@ -1,3 +1,4 @@
+import { TextReader, Uint8ArrayWriter, ZipWriter } from "@zip.js/zip.js";
 import { createVerifierCommands } from "../../../scripts/lib/verify-commands.mjs";
 import { withVerifierCleanup } from "../../../scripts/lib/verifier-cleanup.mjs";
 import { Client } from "@modelcontextprotocol/client";
@@ -313,6 +314,28 @@ describe("CLI startup imports", () => {
         "--json",
       ]),
     ).resolves.toEqual(new Set(["javascript-application"]));
+  });
+
+  it("inspects a ZIP without loading deep provider composition", async () => {
+    const directory = await createTestTempDirectory(
+      "rea-cli-artifact-imports-",
+    );
+    const archive = join(directory, "fixture.zip");
+    const zip = new ZipWriter(new Uint8ArrayWriter());
+    await zip.add("hello.txt", new TextReader("hello"));
+    await writeFile(archive, await zip.close());
+
+    const imports = await resolvedPackages(
+      ["scripts/rea.mjs", "inspect-artifact", archive, "--json"],
+      [
+        {
+          name: "artifact-session",
+          path: "/dist/composition/artifactSession.js",
+        },
+        { name: "binary-composition", path: "/dist/composition/binary.js" },
+      ],
+    );
+    expect(imports).toEqual(new Set(["artifact-session"]));
   });
 
   it("loads native provider composition when a provider operation is called", async () => {
