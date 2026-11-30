@@ -19,6 +19,7 @@ import {
   renderTaskVerifier,
   taskVerifierArtifact,
 } from "../../../src/domain/desktop/appTaskPython.js";
+import { zipArchive } from "../../../src/domain/desktop/zipArchive.fixture.js";
 import {
   BUILD_REQUEST as REQUEST,
   BUILD_TASK as TASK,
@@ -40,6 +41,14 @@ import { DesktopBuildSecrets } from "../../../src/application/desktop/DesktopBui
 
 // Made-up values, never real credentials.
 const VALUE = "e-Plum7-Kite-Throwaway-42";
+
+/** A deflate member whose stored bytes hide the secret and stay within the zip ratio of 100. */
+const secretZip = (value: string): Buffer => {
+  const filler = "0123456789".repeat(200);
+  return zipArchive([
+    { name: "profile.txt", data: `${filler}${value}${filler}` },
+  ]);
+};
 
 /** An XDG config folder whose REA secrets folder holds `files` by handle, each with its mode. */
 const secretsConfig = async (
@@ -405,6 +414,57 @@ it("refuses a gzip file that expands past what REA checks for known secrets", as
   expect(error.code).toBe("invalid_request");
   expect(error.message).toContain("large.txt.gz");
   expect(error.message).toContain("64 MiB");
+  expect(await readdir(directory).catch(() => [])).toEqual([]);
+});
+
+const refusedSeed = async (
+  name: string,
+  bytes: Buffer,
+): Promise<{ message: string; directory: string }> => {
+  const config = await secretsConfig({ master: { text: VALUE } });
+  const { client, outputs } = await buildCaptureFakes({
+    serverEnv: { XDG_CONFIG_HOME: config },
+  });
+  const id = await startBuildComputer(client, REQUEST);
+  await callOk(client, "start_build_capture", { computer_id: id });
+  for (const checkpoint of ["seed", "end"])
+    await callOk(client, "mark_build_checkpoint", {
+      computer_id: id,
+      name: checkpoint,
+    });
+  await callOk(client, "stop_build_capture", { computer_id: id });
+  const seed = join(outputs.bundle, "envs/notes/seed/Documents");
+  await mkdir(seed, { recursive: true });
+  await writeFile(join(seed, name), bytes);
+  const directory = join(await createTestTempDirectory("build-out-"), "notes");
+  const refused = await client.callTool({
+    name: "export_build_environment",
+    arguments: { computer_id: id, tasks: [{ task: TASK }], directory },
+  });
+  const { error } = parseMcpToolError(refused as CallToolResult);
+  expect(error.code).toBe("invalid_request");
+  return { message: error.message, directory };
+};
+
+it("refuses a deflate zip that holds a declared secret", async () => {
+  const { message, directory } = await refusedSeed(
+    "profile.zip",
+    secretZip(VALUE),
+  );
+  expect(message).toContain("master");
+  expect(message).toContain("profile.zip");
+  expect(message).not.toContain(VALUE);
+  expect(await readdir(directory).catch(() => [])).toEqual([]);
+});
+
+it("refuses an xz seed file the secret scan does not open", async () => {
+  const { message, directory } = await refusedSeed(
+    "profile.xz",
+    Buffer.from([0xfd, 0x37, 0x7a, 0x58, 0x5a, 0x00, 0, 0]),
+  );
+  expect(message).toContain("profile.xz");
+  expect(message).toContain("xz");
+  expect(message).not.toContain(VALUE);
   expect(await readdir(directory).catch(() => [])).toEqual([]);
 });
 
