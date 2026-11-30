@@ -79,8 +79,9 @@ retaining session and does not reduce the work or memory of decompilation.
 ## Exact CLI selectors
 
 `function`, `instructions` and `decompile` accept `--procedure=<name-or-address>`;
-`xrefs` accepts `--address=<name-or-address>`. `search` accepts `--pattern=<text>`
-and `trace` accepts `--query=<text>`. These alternatives preserve names and text
+`xrefs` accepts `--address=<name-or-address>`. `search` accepts `--pattern=<text>`,
+`trace` accepts `--query=<text>`, and `trace-call-path` accepts
+`--start=<name-or-address>` and `--goal=<name-or-address>`. These alternatives preserve names and text
 that begin with a dash, including Objective-C names such as
 `rea function ./app '--procedure=-[REAWidget delegate]' --provider hopper --format json`.
 Use the equals form when the value resembles a CLI flag, for example
@@ -551,6 +552,16 @@ unknown even when every procedure was examined.
 Hopper observations are re-observed rather than replayed from snapshots because
 the provider has no document revision token. Safe observations may still be
 retained as Evidence.
+
+`trace_call_path` / `rea trace-call-path <target> <start> [goal]` resolves the
+starting procedure and optional destination symbol or address, then traces
+provider-observed direct callees (`--direction forward`, the default) or
+callers (`--direction backward`) within optional `--max-depth` and
+`--max-nodes` bounds. It returns `goal_status`, `search_scope`, observed nodes
+and edges, `traversal_path`, `relationship_coverage`, and `residual_unknowns`
+as one-shot workflow Evidence. A static path does not establish runtime
+reachability, and partial or unknown relationship discovery keeps an unreached
+goal `unknown` rather than `not_reached`.
 
 `trace_native_ui_action` / `rea trace-native-ui-action <target> <seed>` accepts
 one authored selector/object ID, native symbol or exact function address. It

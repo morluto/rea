@@ -11,6 +11,7 @@ const selectors = [
   ["xrefs", "address", "xrefs"],
   ["search", "pattern", "search_strings"],
   ["trace", "query", "trace_feature"],
+  ["trace-call-path", "start", "trace_call_path"],
 ] as const;
 
 describe("CLI analysis selector boundaries", () => {
@@ -242,6 +243,7 @@ for (const [command, option] of [
   ["decompile", "procedure"],
   ["inspect-native-api", "procedure"],
   ["procedure-references", "procedure"],
+  ["trace-call-path", "start"],
 ] as const) {
   cliTest(
     `admits equivalent native coordinates through ${command}`,
@@ -306,4 +308,74 @@ cliTest("keeps address-looking search text exact", async ({ cli }) => {
     arguments: ["search", "does-not-exist", "0x1a", "--pattern=0x1A", "--json"],
   });
   expect(result.json).toMatchObject({ code: "invalid_request" });
+});
+
+describe("trace-call-path goal selector boundaries", () => {
+  cliTest(
+    "accepts leading-dash Objective-C start and goal selectors through named options",
+    async ({ cli }) => {
+      for (const selection of [
+        ["--start=-[Widget init]", "--goal=-[Widget run]"],
+        ["main", "--goal=-[Widget run]"],
+        ["0x1000", "0x2a", "--goal=0x002A"],
+      ]) {
+        const result = await cli.run({
+          arguments: [
+            "trace-call-path",
+            "does-not-exist",
+            ...selection,
+            "--json",
+          ],
+          environment: { REA_LOG_LEVEL: "silent" },
+        });
+        expect(result.exitCode, selection.join(" ")).not.toBe(0);
+        expect(result.json, selection.join(" ")).toMatchObject({
+          code: "target_unavailable",
+        });
+      }
+    },
+  );
+
+  cliTest(
+    "rejects conflicting or empty trace-call-path goal selectors before opening a target",
+    async ({ cli }) => {
+      const conflict = await cli.run({
+        arguments: [
+          "trace-call-path",
+          "does-not-exist",
+          "0x1000",
+          "0x2000",
+          "--goal=0x3000",
+          "--json",
+        ],
+        environment: { REA_LOG_LEVEL: "silent" },
+      });
+      expect(conflict.exitCode).not.toBe(0);
+      expect(conflict.json).toMatchObject({
+        code: "invalid_request",
+        details: {
+          operation: "trace_call_path",
+          issues: [{ path: ["goal"], reason: "invalid_value" }],
+        },
+      });
+      for (const emptyGoal of [
+        ["0x1000", ""],
+        ["0x1000", "--goal="],
+      ]) {
+        const empty = await cli.run({
+          arguments: [
+            "trace-call-path",
+            "does-not-exist",
+            ...emptyGoal,
+            "--json",
+          ],
+          environment: { REA_LOG_LEVEL: "silent" },
+        });
+        expect(empty.exitCode, JSON.stringify(emptyGoal)).not.toBe(0);
+        expect(empty.json, JSON.stringify(emptyGoal)).toMatchObject({
+          code: "VALIDATION_ERROR",
+        });
+      }
+    },
+  );
 });

@@ -72,6 +72,7 @@ const commands: readonly (readonly string[])[] = [
   ["decompile", "main"],
   ["xrefs", "0x1000"],
   ["trace", "feature"],
+  ["trace-call-path", "main"],
   ["function", "0x1000"],
   ["instructions", "0x1000"],
   ["search", "name"],

@@ -22,6 +22,7 @@ import { FUNCTION_WORKFLOW_TOOL_CONTRACTS } from "./functionWorkflowToolContract
 const ENHANCED_CLI_CONTRACTS: ReadonlySet<string> = new Set([
   "inspect_native_dispatch_metadata",
   "decompile_all",
+  "trace_call_path",
   "trace_native_ui_action",
   "trace_native_values",
 ]);

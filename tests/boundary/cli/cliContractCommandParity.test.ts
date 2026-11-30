@@ -1784,9 +1784,19 @@ describe("Positional selectors with a named option", () => {
           !admits(description.fields[parameter.field]!, undefined),
       );
       const { required } = option;
+      const otherRequiredSelectors = Object.fromEntries(
+        description.parameters
+          .filter(
+            (other) =>
+              other.field !== parameter.field &&
+              other.selectorOption?.required === true,
+          )
+          .map((other) => [other.key, requiredValue(description, other)]),
+      );
       const admit = (values: Record<string, unknown>) =>
         admitOptions(description, {
           [description.sessionTarget?.key ?? "path"]: "rel/app",
+          ...otherRequiredSelectors,
           ...values,
         });
       const selected = (values: Record<string, unknown>) => {

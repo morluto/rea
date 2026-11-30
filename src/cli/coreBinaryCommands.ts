@@ -36,6 +36,9 @@ const namedAddressGuidance = requiredSelectorGuidance(
 const querySelectorGuidance = requiredSelectorGuidance(
   "the positional query or --query",
 );
+const startSelectorGuidance = requiredSelectorGuidance(
+  "the positional start or --start",
+);
 const patternSelectorGuidance = requiredSelectorGuidance(
   "the positional pattern or --pattern",
 );
@@ -157,6 +160,42 @@ const registerContractBinaryCommands = (
         },
         case_sensitive: {
           description: "Match the query with exact letter case",
+        },
+      },
+    },
+    run,
+  );
+  registerContractCommand(
+    cli,
+    logger,
+    contractNamed(ENHANCED_TOOL_CONTRACTS, "trace_call_path"),
+    {
+      description: `Trace a static direct call path from a starting procedure to an optional goal. ${startSelectorGuidance} ${equalSelectorGuidance}`,
+      sessionTarget: program,
+      positionals: ["start", "goal"],
+      selectorOptions: {
+        start: {
+          name: "start",
+          description: `Starting procedure symbol or address; use --start=<value> for leading dashes. ${startSelectorGuidance}`,
+          kind: "native",
+        },
+        goal: {
+          name: "goal",
+          description: `Optional destination procedure symbol or address; use --goal=<value> for leading dashes. ${equalSelectorGuidance}`,
+          kind: "native",
+        },
+      },
+      fields: {
+        start: {
+          description: `Starting procedure symbol or address. ${startSelectorGuidance}`,
+        },
+        goal: {
+          description:
+            "Optional destination procedure symbol or address. Supply the positional goal or --goal.",
+        },
+        direction: {
+          description:
+            "Traversal direction: forward (callees) or backward (callers)",
         },
       },
     },
