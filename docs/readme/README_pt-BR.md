@@ -5,6 +5,8 @@
 
 # REA: Faça engenharia reversa de qualquer coisa
 
+<img src="../assets/rea-logo.png" alt="REA: Faça engenharia reversa de qualquer coisa" width="240">
+
 ### Um único MCP para engenharia reversa de binários, aplicativos e comportamento em execução.
 
 **Viu uma funcionalidade de que gostou? Entenda como ela funciona, até o nível binário.**

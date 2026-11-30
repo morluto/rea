@@ -5,6 +5,8 @@
 
 # REA : rétro-ingénierie de tout
 
+<img src="../assets/rea-logo.png" alt="REA : rétro-ingénierie de tout" width="240">
+
 ### Un seul MCP pour la rétro-ingénierie des binaires, des applications et du comportement à l'exécution.
 
 **Repérez une fonctionnalité qui vous plaît. Comprenez son fonctionnement, jusqu'au niveau du binaire.**

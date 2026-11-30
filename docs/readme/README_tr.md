@@ -5,6 +5,8 @@
 
 # REA: Her şeyi tersine mühendislikle inceleyin
 
+<img src="../assets/rea-logo.png" alt="REA: Her şeyi tersine mühendislikle inceleyin" width="240">
+
 ### İkili dosyaların, uygulamaların ve çalışma zamanı davranışının tersine mühendisliği için tek bir MCP.
 
 **Beğendiğiniz bir özellik mi gördünüz? İkili kod düzeyine kadar nasıl çalıştığını anlayın.**

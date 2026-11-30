@@ -5,6 +5,8 @@
 
 # REA: Kỹ thuật dịch ngược cho mọi thứ
 
+<img src="../assets/rea-logo.png" alt="REA: Kỹ thuật dịch ngược cho mọi thứ" width="240">
+
 ### Một MCP để dịch ngược tệp nhị phân, ứng dụng và hành vi khi chạy.
 
 **Thấy một tính năng bạn thích? Hiểu cách nó hoạt động, đến tận mức mã nhị phân.**

@@ -5,6 +5,8 @@
 
 # REA: Alles reverse-engineeren
 
+<img src="../assets/rea-logo.png" alt="REA: Alles reverse-engineeren" width="240">
+
 ### Ein MCP für das Reverse Engineering von Binärdateien, Anwendungen und Laufzeitverhalten.
 
 **Eine Funktion gefällt dir? Verstehe, wie sie funktioniert – bis hinunter auf die Binärebene.**

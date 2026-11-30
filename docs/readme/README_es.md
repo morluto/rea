@@ -5,6 +5,8 @@
 
 # REA: Ingeniería inversa de cualquier cosa
 
+<img src="../assets/rea-logo.png" alt="REA: Ingeniería inversa de cualquier cosa" width="240">
+
 ### Un solo MCP para la ingeniería inversa de binarios, aplicaciones y comportamiento en ejecución.
 
 **¿Ves una función que te gusta? Entiende cómo funciona, hasta el nivel binario.**

@@ -5,6 +5,8 @@
 
 # REA: Rekayasa Balik Apa Pun
 
+<img src="../assets/rea-logo.png" alt="REA: Rekayasa Balik Apa Pun" width="240">
+
 ### Satu MCP untuk rekayasa balik pada berbagai biner, aplikasi, dan perilaku saat runtime.
 
 **Melihat fitur yang Anda sukai. Pahami cara kerjanya hingga ke tingkat biner.**
