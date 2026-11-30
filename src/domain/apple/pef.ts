@@ -676,7 +676,7 @@ const parseLoaderSection = (
           const classAndName = loaderReader.u32(recordBase);
           const symbolValue = loaderReader.u32(recordBase + 4);
           const sectionIndexWord = loaderReader.i16(recordBase + 8);
-          const symbolClassCode = (classAndName >>> 24) & 0x7f;
+          const symbolClassCode = (classAndName >>> 24) & 0xff;
           const symbolClass =
             SYMBOL_CLASS_BY_CODE[symbolClassCode] ?? "unknown";
           if (symbolClass === "unknown")

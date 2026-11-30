@@ -222,7 +222,7 @@ export const pefLoaderSection = (
 
     const recordBase = exportSymbolOffset + index * PEF_EXPORTED_SYMBOL_BYTES;
     const classAndName =
-      ((((sym.symbolClass ?? 0) & 0x7f) << 24) | (str.offset & 0x00ff_ffff)) >>>
+      ((((sym.symbolClass ?? 0) & 0xff) << 24) | (str.offset & 0x00ff_ffff)) >>>
       0;
     out.writeUInt32BE(classAndName, recordBase);
     out.writeUInt32BE(sym.symbolValue ?? 0, recordBase + 4);

@@ -237,6 +237,12 @@ describe("apple PEF domain parser", () => {
                 symbolValue: 0,
                 sectionIndex: -3,
               },
+              {
+                name: "HighBit",
+                symbolClass: 0x82,
+                symbolValue: 0,
+                sectionIndex: -2,
+              },
             ],
           }),
         },
@@ -275,6 +281,7 @@ describe("apple PEF domain parser", () => {
     expect(result.facts.loader?.exported_symbols).toMatchObject([
       { name: "AbsSym", section_index: -2, symbol_value: 0x1000 },
       { name: "ReExp", section_index: -3, symbol_class: "glue" },
+      { name: "HighBit", symbol_class: "unknown", symbol_class_code: 0x82 },
     ]);
     expect(result.limitations).toEqual(
       expect.arrayContaining([
@@ -286,6 +293,9 @@ describe("apple PEF domain parser", () => {
         expect.stringContaining("unknown share kind 99"),
         expect.stringContaining("unknown option bits 0x05"),
         expect.stringContaining("unknown symbol class 9"),
+        expect.stringContaining(
+          "PEF exported symbol 2 has unknown symbol class 130",
+        ),
       ]),
     );
   });
