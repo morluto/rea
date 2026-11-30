@@ -4,10 +4,7 @@ import type { AnalysisViewRequest } from "../domain/analysisView/analysisViewReq
 import { publishCliAnalysisEvidence } from "./analysisEvidenceDelivery.js";
 import { JAVASCRIPT_APPLICATION_PROVIDER } from "../domain/investigationProviders.js";
 import { createProgressReporter } from "../ports/ProgressReporter.js";
-import {
-  ArtifactResourceScope,
-  translateArtifactCloseFailure,
-} from "../resources/index.js";
+import { ArtifactResourceScope } from "../resources/index.js";
 import { analysisErrorWithCleanupDependencies } from "../domain/analysisErrorCleanup.js";
 import { completeProviderEvidence } from "../application/ProviderOperationExecution.js";
 import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
@@ -20,6 +17,8 @@ import { ownCliProcessResource } from "./cliResources.js";
 import type { AnalysisCallerLifetime } from "../domain/analysisErrorBase.js";
 import { finishAnalysisCommand } from "./finishAnalysisCommand.js";
 import { projectCliAnalysisResult } from "./projectCliAnalysisResult.js";
+import { classifyProviderFailure } from "../providers/classifyProviderFailure.js";
+import { artifactCloseFailureDialect } from "../providers/artifactCloseFailure.js";
 
 const OPERATION = "analyze_javascript_application";
 
@@ -140,11 +139,13 @@ export const runCliJavaScriptApplicationAnalysis = async (
     // Retry failed owners without stopping a healthy parked worker.
     await resources.retryCleanup();
   } catch (cause: unknown) {
-    const failure = translateArtifactCloseFailure(
-      JAVASCRIPT_APPLICATION_PROVIDER.id,
-      OPERATION,
+    const failure = classifyProviderFailure(
       cause,
-      "JavaScript application resources",
+      artifactCloseFailureDialect(
+        JAVASCRIPT_APPLICATION_PROVIDER.id,
+        OPERATION,
+        "JavaScript application resources",
+      ),
     );
     const completed = result.ok
       ? completeProviderEvidence(result.value, signal)

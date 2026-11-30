@@ -29,7 +29,6 @@ export {
   artifactOperationReason,
   artifactReaderTargetFailure,
   translateArtifactFailure,
-  translateArtifactCloseFailure,
   translateArtifactOperationFailure,
 } from "./ArtifactOperationFailure.js";
 export {

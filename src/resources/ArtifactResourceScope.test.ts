@@ -20,11 +20,21 @@ import {
   ArtifactReaderFailure,
   type ArtifactReader,
 } from "./ArtifactReader.js";
-import {
-  translateArtifactFailure,
-  translateArtifactCloseFailure,
-} from "./ArtifactOperationFailure.js";
+import { translateArtifactFailure } from "./ArtifactOperationFailure.js";
+import { classifyProviderFailure } from "../providers/classifyProviderFailure.js";
+import { artifactCloseFailureDialect } from "../providers/artifactCloseFailure.js";
 import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
+
+const translateArtifactCloseFailure = (
+  providerId: string,
+  operation: string,
+  cause: unknown,
+  resource: string,
+) =>
+  classifyProviderFailure(
+    cause,
+    artifactCloseFailureDialect(providerId, operation, resource),
+  );
 
 it("waits for admitted operations and shares concurrent close", async () => {
   const scope = new ArtifactResourceScope();
