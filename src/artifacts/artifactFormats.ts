@@ -39,6 +39,7 @@ import {
   type EspFlashAdmission,
 } from "./EspFlashImageArtifactReader.js";
 import { EspImageArtifactReader } from "./EspImageArtifactReader.js";
+import { SwfArtifactReader } from "./SwfArtifactReader.js";
 import { FitArtifactReader } from "./FitArtifactReader.js";
 import type { GodotPckAdmission } from "./GodotPckLocation.js";
 import { GodotPckArtifactReader } from "./GodotPckArtifactReader.js";
@@ -475,6 +476,7 @@ const NON_ZIP_FORMATS = {
   ar: container("ar", {
     roleContainer: true,
     retainClassifiedSource: true,
+    extractable: true,
     absentInventory: "unavailable",
     readerLimitation:
       "Unix ar inventory reports stored members and thin archive references. Archive symbol tables are counted and external members are never opened.",
@@ -794,6 +796,21 @@ const NON_ZIP_FORMATS = {
         path,
         admittedAs("esp-flash-image", options),
         options.espFlashSelection,
+      ),
+  }),
+  swf: container("swf", {
+    roleContainer: true,
+    retainClassifiedSource: true,
+    extractable: true,
+    absentInventory: "unavailable",
+    readerLimitation:
+      "SWF inventory covers top-level tags and DefineBinaryData payloads. Embedded SWF signatures are candidates that can be inspected after extraction. Script execution and nested sprite timelines are outside this inventory.",
+    createReader: (path, options) =>
+      new SwfArtifactReader(
+        path,
+        sourceOf(options),
+        options.readerLimits?.swf,
+        options.readerLimits?.expanded_bytes,
       ),
   }),
   fit: container("fit", {

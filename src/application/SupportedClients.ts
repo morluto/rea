@@ -1,3 +1,5 @@
+import type { ArtifactResourceScope } from "../resources/index.js";
+import { openCodeLayeredLocation } from "./OpenCodeSystemLocation.js";
 import type { ClaudeCodeManagedPaths } from "./ClaudeCodeMcpPolicy.js";
 import type { QwenMcpPaths } from "./QwenMcpSettings.js";
 import { isEnoentError } from "./ClientConfigPath.js";
@@ -57,6 +59,7 @@ import {
   MCPORTER_URL_FIELDS,
   ampLocation,
   fxLocation,
+  kiroAgentConfigurationFiles,
   kiroLocation,
   junieLocation,
   gooseLocation,
@@ -82,6 +85,14 @@ export interface SetupClient {
   readonly openCodeUserOverridePaths?: readonly string[];
   /** Read-only configuration the client merges over every file layer. */
   readonly inlineConfiguration?: ClientInlineConfiguration;
+  /** Reads file-backed upper layers again, since they can change after selection. */
+  readonly readUpperLayers?: (
+    resources?: ArtifactResourceScope,
+  ) => Promise<
+    Result<ClientInlineConfiguration | undefined, ClientPathFailure>
+  >;
+  /** Files no write target may reach, whether or not they exist yet. */
+  readonly readOnlyFiles?: readonly string[];
   /** The selected Pi profile's persisted project-trust inputs. */
   readonly piSettings?: PiProjectSettings;
   /** Read-only Gemini scopes and trust inputs; never setup write targets. */
@@ -184,6 +195,8 @@ export interface ClientPathContext {
   readonly platform: NodeJS.Platform;
   readonly env: Readonly<NodeJS.ProcessEnv>;
   readonly systemPaths?: ClientSystemPaths;
+  /** Retains the owner of a layer read whose cleanup fails. */
+  readonly resources?: ArtifactResourceScope;
 }
 
 /**
@@ -194,6 +207,9 @@ export interface ClientPathContext {
 export interface ClientSystemPaths {
   readonly claudeCodeManagedDirectory?: string;
   readonly gooseSystemConfig?: string;
+  readonly openCodeSystemDirectory?: string;
+  /** macOS only; replaces `/Library/Managed Preferences`. */
+  readonly openCodeManagedPreferencesDirectory?: string;
 }
 
 /**
@@ -205,6 +221,14 @@ export interface ClientLayeredLocation {
   /** Every file layer in load order, including `configPath`. */
   readonly configPaths: readonly string[];
   readonly inlineConfiguration?: ClientInlineConfiguration;
+  /** Reads file-backed upper layers again, since they can change after selection. */
+  readonly readUpperLayers?: (
+    resources?: ArtifactResourceScope,
+  ) => Promise<
+    Result<ClientInlineConfiguration | undefined, ClientPathFailure>
+  >;
+  /** Files no write target may reach, whether or not they exist yet. */
+  readonly readOnlyFiles?: readonly string[];
 }
 
 /** One resolved configuration location and its detection evidence. */
@@ -764,6 +788,7 @@ export const SUPPORTED_CLIENT_DEFINITIONS = [
     displayName: "OpenCode",
     configPath: existingOpenCodeConfigPath,
     configPaths: openCodeConfigurationPaths,
+    layeredLocation: openCodeLayeredLocation,
     markerPath: opencodeDirectory,
     format: "opencode",
   }),
@@ -1456,6 +1481,22 @@ export const supportedClients = (
             : { msixPackage: location.error.msixPackage }),
         };
       const { configPath, markerPath, msixPackage } = location.value;
+      const kiroAgents =
+        definition.name === "kiro"
+          ? kiroAgentConfigurationFiles(
+              appendCallerPath(markerPath, "agents", platform),
+              platform,
+            )
+          : undefined;
+      if (kiroAgents !== undefined && !kiroAgents.ok)
+        return {
+          name: definition.name,
+          registrationProfile: definition.registrationProfile,
+          displayName: definition.displayName,
+          format: definition.format,
+          configPath: kiroAgents.error.path,
+          configPathError: kiroAgents.error.detail,
+        };
       const userOverridePaths =
         definition.format === "opencode"
           ? openCodeUserOverridePaths(context)
@@ -1485,14 +1526,16 @@ export const supportedClients = (
           : {
               junieSettings: definition.junieSettings(context, location.value),
             }),
-        ...(definition.configPaths === undefined
-          ? {}
-          : {
-              configPaths: layerLoadOrder(
-                definition.configPaths(context),
-                configPath,
-              ),
-            }),
+        ...(kiroAgents?.ok === true && kiroAgents.value.length > 0
+          ? { configPaths: [configPath, ...kiroAgents.value] }
+          : definition.configPaths === undefined
+            ? {}
+            : {
+                configPaths: layerLoadOrder(
+                  definition.configPaths(context),
+                  configPath,
+                ),
+              }),
         ...(definition.zcodeFallbackPath === undefined
           ? {}
           : { zcodeFallbackPath: definition.zcodeFallbackPath(context) }),
@@ -1556,8 +1599,15 @@ export const resolveSupportedClients = async (
   platform: NodeJS.Platform,
   env: ClientPathContext["env"] = process.env,
   systemPaths: ClientSystemPaths = {},
+  resources?: ArtifactResourceScope,
 ): Promise<readonly SetupClient[]> => {
-  const context = { home, platform, env, systemPaths };
+  const context = {
+    home,
+    platform,
+    env,
+    systemPaths,
+    ...(resources === undefined ? {} : { resources }),
+  };
   const definitions: readonly ClientDefinition[] = SUPPORTED_CLIENT_DEFINITIONS;
   const rows = supportedClients(home, platform, env, systemPaths);
   return Promise.all(
