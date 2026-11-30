@@ -673,7 +673,7 @@ writeFileSync(entry, "process.exit(0);", { mode: 0o600 });
   expect(await readFile(join(prefix, READY_MARKER), "utf8")).toBe(version);
 });
 
-it("pins host cpu/os/libc on npm install over ambient npm_config overrides", async () => {
+it("pins host cpu/os/libc and optional deps on npm install over ambient overrides", async () => {
   const version = "6.8.0-published-native-target-pin";
   const temp = await createLauncherTemp();
   const prefix = installPrefix(version, temp.temporaryRoot);
@@ -694,7 +694,7 @@ mkdirSync(dirname(entry), { recursive: true, mode: 0o700 });
 writeFileSync(entry, "process.exit(0);", { mode: 0o600 });
 `,
   );
-  const { child, closed } = start([version], {
+  const { closed } = start([version], {
     ...process.env,
     ...temp.env,
     PATH: `${bin}${delimiter}${process.env.PATH ?? ""}`,
@@ -702,6 +702,9 @@ writeFileSync(entry, "process.exit(0);", { mode: 0o600 });
     npm_config_cpu: foreignArch,
     npm_config_os: "freebsd",
     npm_config_libc: "musl",
+    // Legacy optional=false would otherwise omit platform natives from the
+    // ready cache while npm still exits zero.
+    npm_config_optional: "false",
   });
   const result = await closed;
   expect(result.code, result.stderr).toBe(0);
@@ -710,6 +713,7 @@ writeFileSync(entry, "process.exit(0);", { mode: 0o600 });
   ) as { argv: string[] };
   expect(reported.argv).toContain(`--cpu=${process.arch}`);
   expect(reported.argv).toContain(`--os=${process.platform}`);
+  expect(reported.argv).toContain("--include=optional");
   expect(reported.argv).not.toContain(`--cpu=${foreignArch}`);
   expect(reported.argv).not.toContain("--os=freebsd");
   if (process.platform === "linux") {

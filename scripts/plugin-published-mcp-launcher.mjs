@@ -1168,8 +1168,11 @@ const runOwnedInstaller = (invocation, installer) =>
       // cleanup so a late cancel cannot taskkill/kill a reused PID.
       installer.child = undefined;
       if (installer.shutdown !== undefined) {
-        // npm is gone; make sure nothing it started outlives staging cleanup.
-        signalInstaller(child, "SIGKILL");
+        // On Windows the cancel path already taskkilled the tree synchronously;
+        // do not taskkill the exited PID again (reuse risk; same policy as
+        // ElectronProcessCleanup). On POSIX, signal the process group so
+        // lifecycle children npm started cannot outlive staging cleanup.
+        if (process.platform !== "win32") signalInstaller(child, "SIGKILL");
         resolve({
           cancelled: true,
           signal: installer.shutdown.signal,
@@ -1479,6 +1482,9 @@ if (process.exitCode === 1) {
             // --prefix alone does not override ambient global=true /
             // npm_config_global; Unix then writes {prefix}/lib/node_modules while
             // cacheEntry() requires {prefix}/node_modules.
+            // --include=optional wins over ambient optional=false /
+            // npm_config_optional so platform packages for node-pty and
+            // @napi-rs/lzma stay in the ready cache.
             // Pin host cpu/os/libc so ambient npm_config_cpu (and siblings)
             // cannot mark this install-key ready with foreign native packages.
             const nativeTargetArguments = [
@@ -1491,6 +1497,7 @@ if (process.exitCode === 1) {
               [
                 "install",
                 "--omit=dev",
+                "--include=optional",
                 "--no-fund",
                 "--no-audit",
                 "--no-update-notifier",
