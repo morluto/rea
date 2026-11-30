@@ -1139,14 +1139,14 @@ cliTest(
     const original = await setup(previous);
     expect(original.exitCode, original.stdout).toBe(0);
     expect(await readRegistration()).toMatchObject({
-      tool_timeout_sec: 1921,
+      tool_timeout_sec: 1921n,
       env: { REA_BINARY_NINJA_MCP_CONFIG: previous },
     });
 
     const updated = await setup(replacement);
     expect(updated.exitCode, updated.stdout).toBe(0);
     expect(await readRegistration()).toMatchObject({
-      tool_timeout_sec: 1921,
+      tool_timeout_sec: 1921n,
       env: { REA_BINARY_NINJA_MCP_CONFIG: replacement },
     });
     const doctor = await cli.run({
