@@ -285,9 +285,9 @@ export const projectAndroidJniView = (
         rows,
         view,
         {
-          matches: (row, index) =>
-            (indices === undefined || indices.has(index)) && matches(row),
+          matches,
           project,
+          candidateIndices: indices,
         },
         {
           parentEvidenceId: parent.evidenceId,
