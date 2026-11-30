@@ -144,6 +144,7 @@ it("names the retained parent when a complete capture record cannot fit alone", 
     projectAnalysisView(source, {
       kind: "capture",
       detail: "complete",
+      offset: 0,
       limit: 1,
     }),
   ).toMatchObject({
@@ -160,6 +161,7 @@ it("names the retained parent when a complete capture record cannot fit alone", 
     projectAnalysisView(source, {
       kind: "capture",
       detail: "preview",
+      offset: 0,
       limit: 1,
     }),
   ).toMatchObject({
