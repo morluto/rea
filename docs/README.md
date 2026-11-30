@@ -119,6 +119,7 @@ The [REA website](https://rea.tools/) has worked examples and product pages.
 - [ESP-IDF NVS partitions](guides/firmware/esp-nvs.md)
 - [ESP images](esp-image.md)
 - [U-Boot FIT images](fit-images.md)
+- [Flash SWF files](guides/artifacts/swf-artifacts.md)
 - [Qualcomm MBN images](guides/firmware/qualcomm-mbn-images.md)
 - [Image4 containers](guides/apple/image4-containers.md)
 - [Intel HEX and S-record images](hex-records.md)
