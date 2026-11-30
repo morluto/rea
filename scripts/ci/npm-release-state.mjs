@@ -3,10 +3,10 @@ import { verifyPublishedPackageIntegrity } from "./qualified-package-envelope.mj
 const registry = "https://registry.npmjs.org";
 const packageName = "rea-agents";
 
-function readRegistry(request, path, accept = "application/json") {
+function readRegistry(request, path, signal, accept = "application/json") {
   return request(`${registry}/${path}`, {
     headers: { Accept: accept, "Cache-Control": "no-cache" },
-    signal: AbortSignal.timeout(30_000),
+    signal,
   });
 }
 
@@ -14,9 +14,11 @@ function readRegistry(request, path, accept = "application/json") {
 export async function readQualifiedNpmRelease(version, tag, request = fetch) {
   if (!["latest", "next"].includes(tag))
     throw new Error("Invalid qualified npm channel");
+  const signal = AbortSignal.timeout(30_000);
   const response = await readRegistry(
     request,
     packageName,
+    signal,
     "application/vnd.npm.install-v1+json",
   );
   if (response.status !== 404) {
@@ -41,6 +43,7 @@ export async function readQualifiedNpmRelease(version, tag, request = fetch) {
   const exact = await readRegistry(
     request,
     `${packageName}/${encodeURIComponent(version)}`,
+    signal,
   );
   if (exact.status === 404) return { status: "absent" };
   if (!exact.ok)
@@ -49,6 +52,7 @@ export async function readQualifiedNpmRelease(version, tag, request = fetch) {
   const tags = await readRegistry(
     request,
     `-/package/${packageName}/dist-tags`,
+    signal,
   );
   if (!tags.ok)
     throw new Error(`npm dist-tag lookup failed: HTTP ${tags.status}`);

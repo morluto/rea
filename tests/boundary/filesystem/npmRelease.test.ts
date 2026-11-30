@@ -52,6 +52,44 @@ it("verifies a published version missing from the compact package index", async 
   expect(requests).toContain("https://registry.npmjs.org/rea-agents/6.10.1");
 });
 
+it.each(["index", "exact"] as const)(
+  "keeps the lookup deadline after the %s fallback stage",
+  async (stage) => {
+    const controllers: AbortController[] = [];
+    const timeout = vi.spyOn(AbortSignal, "timeout").mockImplementation(() => {
+      const controller = new AbortController();
+      controllers.push(controller);
+      return controller.signal;
+    });
+    try {
+      await expect(
+        readNpmRelease("6.10.1", async (url, options) => {
+          options?.signal?.throwIfAborted();
+          if (String(url).endsWith("/rea-agents")) {
+            if (stage === "index")
+              controllers[0]?.abort(new Error("lookup deadline reached"));
+            return Response.json(
+              metadata("6.9.0", "sha512-old", { latest: "6.9.0" }),
+            );
+          }
+          if (String(url).endsWith("/6.10.1")) {
+            if (stage === "exact")
+              controllers[0]?.abort(new Error("lookup deadline reached"));
+            return Response.json({
+              name: "rea-agents",
+              version: "6.10.1",
+              dist: { integrity: "sha512-qualified" },
+            });
+          }
+          return Response.json({ latest: "6.10.1" });
+        }),
+      ).rejects.toThrow("lookup deadline reached");
+    } finally {
+      timeout.mockRestore();
+    }
+  },
+);
+
 it.each([
   [
     () => new Response(null, { status: 503 }),
