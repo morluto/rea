@@ -2,7 +2,7 @@ import { z } from "zod";
 
 import { canonicalJson } from "../comparisonSemantics.js";
 import { digestCanonicalValue } from "../canonicalDigest.js";
-import { uniqueSorted } from "../canonicalOrdering.js";
+import { firstNonIncreasingIndex, uniqueSorted } from "../canonicalOrdering.js";
 import { compareUnicodeCodePoints } from "../unicodeCodePointOrder.js";
 import { canonicalJsonDigestSteps } from "../canonicalJsonDigestSteps.js";
 import {
@@ -793,18 +793,13 @@ const sortedUniqueIssue = (
   label: string,
   context: GraphIssueReporter,
 ): void => {
-  for (let index = 1; index < values.length; index += 1) {
-    if (
-      compareUnicodeCodePoints(values[index - 1] ?? "", values[index] ?? "") < 0
-    )
-      continue;
+  const index = firstNonIncreasingIndex(values);
+  if (index !== undefined)
     context.addIssue({
       code: "custom",
       path: [...path, index],
       message: `${label} must be sorted and unique`,
     });
-    return;
-  }
 };
 
 function* checkCoverageSteps(

@@ -5,9 +5,10 @@ import type {
 import { artifactExpansionBudgetBytes } from "./artifactExpansionBudget.js";
 import { gunzip } from "./desktop/gzipDocument.js";
 import { err, ok, type Result } from "./result.js";
-import type {
-  RegionDecodeFailure,
-  RegionDecoder,
+import {
+  createBufferedRegionDecoder,
+  type RegionDecodeFailure,
+  type RegionDecoder,
 } from "./firmware/regionDecoder.js";
 
 /**
@@ -91,51 +92,27 @@ const hex = (value: number): string => `0x${value.toString(16)}`;
 export const createBfltDecoder = (
   fileBytes: number,
   expandedBytes?: number,
-): Result<RegionDecoder<BfltExecutable>, RegionDecodeFailure> =>
-  Number.isSafeInteger(fileBytes) &&
-  fileBytes >= 0 &&
-  fileBytes <= BFLT_MAX_FILE_BYTES
-    ? ok(
-        new RetainingBfltDecoder(
-          fileBytes,
-          expandedBytes ?? artifactExpansionBudgetBytes(fileBytes),
-        ),
-      )
-    : err({
-        kind: "limit",
-        boundary: "file-size",
-        message: `file is ${String(fileBytes)} bytes, exceeding the fixed ${String(BFLT_MAX_FILE_BYTES)}-byte (128 MiB) ceiling`,
-      });
-
-class RetainingBfltDecoder implements RegionDecoder<BfltExecutable> {
-  readonly #bytes: Uint8Array;
-  readonly #expandedBytes: number;
-  #length = 0;
-
-  constructor(fileBytes: number, expandedBytes: number) {
-    this.#bytes = new Uint8Array(fileBytes);
-    this.#expandedBytes = expandedBytes;
-  }
-
-  write(chunk: Uint8Array): Result<void, RegionDecodeFailure> {
-    if (this.#length + chunk.length > this.#bytes.length)
-      return err({
-        kind: "limit",
-        boundary: "file-size",
-        message: "file grew beyond its admitted size while being read",
-      });
-    this.#bytes.set(chunk, this.#length);
-    this.#length += chunk.length;
-    return ok(undefined);
-  }
-
-  finish(): Result<BfltExecutable, RegionDecodeFailure> {
-    return parseBflt(
-      this.#bytes.subarray(0, this.#length),
-      this.#expandedBytes,
-    );
-  }
-}
+): Result<RegionDecoder<BfltExecutable>, RegionDecodeFailure> => {
+  if (
+    !(
+      Number.isSafeInteger(fileBytes) &&
+      fileBytes >= 0 &&
+      fileBytes <= BFLT_MAX_FILE_BYTES
+    )
+  )
+    return err({
+      kind: "limit",
+      boundary: "file-size",
+      message: `file is ${String(fileBytes)} bytes, exceeding the fixed ${String(BFLT_MAX_FILE_BYTES)}-byte (128 MiB) ceiling`,
+    });
+  const expansionBudget =
+    expandedBytes ?? artifactExpansionBudgetBytes(fileBytes);
+  return ok(
+    createBufferedRegionDecoder(fileBytes, (bytes) =>
+      parseBflt(bytes, expansionBudget),
+    ),
+  );
+};
 
 /** The loader's view of the file: stored bytes, then any inflated body. */
 interface LoaderImage {
@@ -341,14 +318,16 @@ export const parseBflt = (
   };
 
   if (image !== null && segmentsConsistent) {
-    if (dataEnd > image.length) {
+    if (dataStart <= image.length) addSegment("text", "text.bin", 0, dataStart);
+    if (dataEnd <= image.length) {
+      addSegment("data", "data.bin", dataStart, dataEnd);
+    } else {
+      const omitted =
+        dataStart <= image.length ? "data is" : "text and data are";
       limitations.push(
-        `The data segment ends at ${hex(dataEnd)}, past the ${String(image.length)}-byte ${compressedFrom === undefined ? "file" : "inflated image"}; text and data are not served.`,
+        `The data segment ends at ${hex(dataEnd)}, past the ${String(image.length)}-byte ${compressedFrom === undefined ? "file" : "inflated image"}; ${omitted} not served.`,
       );
       complete = false;
-    } else {
-      addSegment("text", "text.bin", 0, dataStart);
-      addSegment("data", "data.bin", dataStart, dataEnd);
     }
   }
   if (image === null && compressedFrom !== undefined) {
@@ -396,15 +375,23 @@ export const parseBflt = (
       : null;
   const relocations: number[] = [];
   let outOfRange: number | null = null;
+  let tableRead = false;
   const relocEnd = relocStart + relocCount * RELOCATION_BYTES;
   if (image !== null && relocCount > 0) {
-    if (relocEnd > image.length) {
+    // The producer places the relocation table after the initialized data.
+    if (relocStart < Math.max(BFLT_HEADER_SIZE, dataStart, dataEnd)) {
+      limitations.push(
+        `The relocation table starts before the end of the data segment at ${hex(relocStart)}; relocations are not listed.`,
+      );
+      complete = false;
+    } else if (relocEnd > image.length) {
       limitations.push(
         `The relocation table [${hex(relocStart)}, ${hex(relocEnd)}) runs past the ${String(image.length)}-byte ${compressedFrom === undefined ? "file" : "inflated image"}; relocations are not listed.`,
       );
       complete = false;
     } else {
       const table = image.range(relocStart, relocEnd);
+      tableRead = true;
       outOfRange = relocLimit === null ? null : 0;
       for (let index = 0; index < relocCount; index += 1) {
         const value = u32(table, index * RELOCATION_BYTES);
@@ -421,7 +408,6 @@ export const parseBflt = (
   } else if (relocCount === 0 && !oldFormat) {
     outOfRange = 0;
   }
-  const tableRead = image !== null && relocEnd <= image.length;
   const truncated = relocations.length < relocCount && tableRead;
   if (truncated)
     limitations.push(
