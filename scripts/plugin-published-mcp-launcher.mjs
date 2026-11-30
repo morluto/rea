@@ -1006,46 +1006,11 @@ const retryRetainedStagingCleanup = () => {
   }
 };
 
-/**
- * Remove complete ready prefixes left by older pins/ABIs/native targets on this
- * host. Shared NFS caches keep other hosts' trees (install keys include host
- * identity); lease directories, locks, and staging are left alone.
- */
-const retireObsoleteReadyPrefixes = () => {
-  let entries;
-  try {
-    entries = readdirSync(cacheRoot, { withFileTypes: true });
-  } catch {
-    return;
-  }
-  const hostSuffix = `-${hostInstallIdentity()}`;
-  const leaseName = leaseDirectoryName();
-  for (const entry of entries) {
-    if (!entry.isDirectory()) continue;
-    if (
-      entry.name === installKey ||
-      entry.name === leaseName ||
-      entry.name.endsWith(".lock") ||
-      isStagingDirectoryName(entry.name) ||
-      !entry.name.endsWith(hostSuffix)
-    )
-      continue;
-    const obsolete = join(cacheRoot, entry.name);
-    try {
-      verifyOwnedCachePath(obsolete, "prefix");
-      accessSync(readyMarkerPath(obsolete));
-    } catch {
-      continue;
-    }
-    try {
-      rmSync(obsolete, { recursive: true, force: true });
-    } catch (cause) {
-      process.stderr.write(
-        `REA plugin retained obsolete ready prefix at ${obsolete}: ${cause instanceof Error ? cause.message : String(cause)}.\n`,
-      );
-    }
-  }
-};
+// Ready prefixes for other install keys are retained. Warm clients import from
+// a ready tree without holding an install lock lease, so startup cannot prove a
+// different key is unused; hostname-suffix matching is also ambiguous across
+// shared caches. Retained staging cleanup still removes incomplete trees.
+// Growth is one directory per historical install key, not per launch.
 
 const publishInstalledPrefix = (staging, prefix) => {
   writeFileSync(readyMarkerPath(staging), version, { mode: 0o600 });
@@ -1429,7 +1394,6 @@ if (process.exitCode === 1) {
     lockPath = join(cacheRoot, `${installKey}.lock`);
     staging = join(cacheRoot, `${installKey}.staging-${String(process.pid)}`);
     retryRetainedStagingCleanup();
-    retireObsoleteReadyPrefixes();
     // Yield so a SIGTERM that arrived during sync rmSync can run while this
     // observer is still installed (Node cannot deliver it until JavaScript yields).
     await allowPendingCancellation();
