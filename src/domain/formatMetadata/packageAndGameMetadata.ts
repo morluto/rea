@@ -654,7 +654,7 @@ const pspPbpHexOrEmpty = z.string().regex(/^(?:[0-9a-f]{2})*$/u);
 const pspPbpParamSfoEntrySchema = z.strictObject({
   key: z.string(),
   data_format: uint16,
-  format_kind: z.enum(["utf8-non-terminated", "utf8", "uint32", "unknown"]),
+  format_kind: z.enum(["binary", "utf8", "uint32", "unknown"]),
   data_len: uint32,
   data_max_len: uint32,
   string_value: z.string().nullable(),

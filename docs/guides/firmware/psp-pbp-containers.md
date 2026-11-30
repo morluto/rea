@@ -46,10 +46,11 @@ When `PARAM.SFO` is non-empty and in bounds, the reader decodes its 20-byte
 `\x00PSF` header and 16-byte index entries:
 
 - `0x0204` (`utf8`): NUL-terminated UTF-8 string (trailing NUL padding trimmed).
-- `0x0004` (`utf8-non-terminated`): UTF-8 string without trailing NUL trimming.
+- `0x0004` (`binary`): binary data, kept as `raw_hex` without text decoding.
 - `0x0404` (`uint32`): 4-byte little-endian unsigned integer.
-- Any other format code (`unknown`), invalid UTF-8 bytes, or non-4-byte uint32
-  value retains `raw_hex` and records a limitation.
+- Any other format code (`unknown`), a `utf8` value with invalid UTF-8 bytes or
+  no NUL within its declared length, or a non-4-byte uint32 value retains
+  `raw_hex` and records a limitation.
 
 A malformed `PARAM.SFO` (missing `\x00PSF` magic, truncated header, out-of-bounds
 key or data table, or unterminated key) leaves `param_sfo` as `null` and adds a
@@ -112,7 +113,8 @@ runtime override in this release):
   repeat or overlap one key or data range count each time.
 
 Aggregate readable section bytes are also checked against
-`artifact_limits.expanded_bytes`.
+`artifact_limits.expanded_bytes`. An encrypted `~PSP` `DATA.PSP` is never
+opened, so its bytes do not count.
 
 ## CLI and PSP Allegrex hand-off
 

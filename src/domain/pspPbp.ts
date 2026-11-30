@@ -51,7 +51,7 @@ export const PSP_PBP_MAX_PARAM_SFO_DECODED_BYTES =
 export const PSP_PBP_PARAM_SFO_DECODED_BYTES_LIMIT =
   "psp_pbp.param_sfo_decoded_bytes";
 
-const SFO_FORMAT_UTF8_NON_TERMINATED = 0x0004;
+const SFO_FORMAT_BINARY = 0x0004;
 const SFO_FORMAT_UTF8 = 0x0204;
 const SFO_FORMAT_UINT32 = 0x0404;
 
@@ -404,6 +404,23 @@ export const parseParamSfo = (bytes: Uint8Array): DecodedParamSfo => {
 
     const rawSlice = bytes.subarray(dataStart, dataStart + dataLen);
     if (dataFormat === SFO_FORMAT_UTF8) {
+      if (!rawSlice.includes(0)) {
+        charge(2 * rawSlice.length);
+        limitations.push(
+          `PARAM.SFO UTF-8 entry "${key}" is not NUL-terminated within its ${String(dataLen)}-byte length; raw bytes were preserved as hex.`,
+        );
+        entries.push({
+          key,
+          data_format: dataFormat,
+          format_kind: "utf8",
+          data_len: dataLen,
+          data_max_len: dataMaxLen,
+          string_value: null,
+          uint32_value: null,
+          raw_hex: hexBytes(rawSlice),
+        });
+        continue;
+      }
       let trimmedEnd = rawSlice.length;
       while (trimmedEnd > 0 && rawSlice[trimmedEnd - 1] === 0) trimmedEnd -= 1;
       charge(trimmedEnd);
@@ -437,37 +454,19 @@ export const parseParamSfo = (bytes: Uint8Array): DecodedParamSfo => {
           raw_hex: null,
         });
       }
-    } else if (dataFormat === SFO_FORMAT_UTF8_NON_TERMINATED) {
-      charge(rawSlice.length);
-      const decoded = decodeStrictUtf8(rawSlice);
-      if (decoded === undefined) {
-        decodedBytes -= rawSlice.length;
-        charge(2 * rawSlice.length);
-        limitations.push(
-          `PARAM.SFO UTF-8 entry "${key}" contains invalid UTF-8 bytes; raw bytes were preserved as hex.`,
-        );
-        entries.push({
-          key,
-          data_format: dataFormat,
-          format_kind: "utf8-non-terminated",
-          data_len: dataLen,
-          data_max_len: dataMaxLen,
-          string_value: null,
-          uint32_value: null,
-          raw_hex: hexBytes(rawSlice),
-        });
-      } else {
-        entries.push({
-          key,
-          data_format: dataFormat,
-          format_kind: "utf8-non-terminated",
-          data_len: dataLen,
-          data_max_len: dataMaxLen,
-          string_value: decoded,
-          uint32_value: null,
-          raw_hex: null,
-        });
-      }
+    } else if (dataFormat === SFO_FORMAT_BINARY) {
+      // 0x0004 is binary data: keep the bytes as hex without text decoding.
+      charge(2 * rawSlice.length);
+      entries.push({
+        key,
+        data_format: dataFormat,
+        format_kind: "binary",
+        data_len: dataLen,
+        data_max_len: dataMaxLen,
+        string_value: null,
+        uint32_value: null,
+        raw_hex: hexBytes(rawSlice),
+      });
     } else if (dataFormat === SFO_FORMAT_UINT32) {
       if (dataLen === 4) {
         charge(4);

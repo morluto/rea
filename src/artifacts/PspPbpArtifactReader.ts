@@ -145,8 +145,9 @@ export class PspPbpArtifactReader extends PositionalArtifactReader<PspPbpMetadat
     const expansionBudget =
       this.expandedBytes ?? artifactExpansionBudgetBytes(initial.size);
     let declaredBytes = 0n;
+    // Encrypted regions are never opened, so they cost no plaintext work.
     for (const region of container.regions)
-      declaredBytes += BigInt(region.length);
+      if (!region.encrypted) declaredBytes += BigInt(region.length);
     if (declaredBytes > BigInt(expansionBudget))
       throw artifactReaderLimitFailure(
         "artifact_limits.expanded_bytes",

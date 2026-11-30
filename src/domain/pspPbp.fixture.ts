@@ -14,8 +14,8 @@ export type ParamSfoFixtureEntry =
     }
   | {
       readonly key: string;
-      readonly format: "utf8-non-terminated";
-      readonly value: string;
+      readonly format: "binary";
+      readonly bytes: Buffer;
       readonly maxLen?: number;
     }
   | {
@@ -75,9 +75,9 @@ export const buildParamSfoFixture = (
         Buffer.from([0]),
       ]);
       maxLen = entry.maxLen ?? align4(payload.length);
-    } else if (entry.format === "utf8-non-terminated") {
+    } else if (entry.format === "binary") {
       formatCode = 0x0004;
-      payload = Buffer.from(entry.value, "utf8");
+      payload = entry.bytes;
       maxLen = entry.maxLen ?? align4(Math.max(payload.length, 4));
     } else if (entry.format === "uint32") {
       formatCode = 0x0404;

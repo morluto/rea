@@ -13,6 +13,7 @@ import {
   buildParamSfoFixture,
   buildPspPbpFixture,
   defaultParamSfoFixture,
+  encryptedPrxStubFixture,
   minimalPspElfFixture,
   repeatedRangeParamSfoFixture,
 } from "../domain/pspPbp.fixture.js";
@@ -163,6 +164,30 @@ describe("Sony PSP PBP boundaries", () => {
       readerLimit: {
         parameter: "artifact_limits.expanded_bytes",
         effective_value: 16,
+      },
+    });
+  });
+
+  it("leaves encrypted DATA.PSP bytes out of artifact_limits.expanded_bytes", async () => {
+    const sfo = defaultParamSfoFixture();
+    const prx = encryptedPrxStubFixture(4096);
+    const pbp = buildPspPbpFixture({
+      sections: { "PARAM.SFO": sfo, "DATA.PSP": prx },
+    });
+    expect(sfo.length).toBeLessThan(1024);
+    const result = await read(pbp, 1024);
+    expect(result.entries.map((entry) => [entry.path, entry.encrypted])).toEqual(
+      [
+        ["PARAM.SFO", false],
+        ["DATA.PSP", true],
+      ],
+    );
+    expect(result.contents.get("PARAM.SFO")?.equals(sfo)).toBe(true);
+    await expect(read(pbp, sfo.length - 1)).rejects.toMatchObject({
+      reason: "limit",
+      readerLimit: {
+        parameter: "artifact_limits.expanded_bytes",
+        effective_value: sfo.length - 1,
       },
     });
   });

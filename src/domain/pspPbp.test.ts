@@ -128,10 +128,19 @@ describe("Sony PSP PBP domain parser", () => {
     ]);
   });
 
-  it("decodes UTF-8 non-null-terminated, UTF-8 null-terminated, uint32, and unknown SFO data formats", () => {
+  it("decodes binary, UTF-8 null-terminated, uint32, and unknown SFO data formats", () => {
     const sfo = buildParamSfoFixture([
       { key: "TITLE", format: "utf8", value: "Test Title" },
-      { key: "NONTERM", format: "utf8-non-terminated", value: "RAW-UTF8" },
+      {
+        key: "BINARY",
+        format: "binary",
+        bytes: Buffer.from([0xff, 0x00, 0x80, 0x01]),
+      },
+      {
+        key: "BINARY_TEXT",
+        format: "binary",
+        bytes: Buffer.from("ABCD", "utf8"),
+      },
       { key: "BOOTABLE", format: "uint32", value: 1 },
       {
         key: "CUSTOM_BIN",
@@ -152,12 +161,20 @@ describe("Sony PSP PBP domain parser", () => {
         raw_hex: null,
       }),
       expect.objectContaining({
-        key: "NONTERM",
+        key: "BINARY",
         data_format: 0x0004,
-        format_kind: "utf8-non-terminated",
-        string_value: "RAW-UTF8",
+        format_kind: "binary",
+        string_value: null,
         uint32_value: null,
-        raw_hex: null,
+        raw_hex: "ff008001",
+      }),
+      expect.objectContaining({
+        key: "BINARY_TEXT",
+        data_format: 0x0004,
+        format_kind: "binary",
+        string_value: null,
+        uint32_value: null,
+        raw_hex: "41424344",
       }),
       expect.objectContaining({
         key: "BOOTABLE",
@@ -448,22 +465,49 @@ describe("Sony PSP PBP domain parser", () => {
 
   it("charges only the retained hex when a UTF-8 PARAM.SFO value fails to decode", () => {
     const dataLen = 200 * 1024;
-    for (const dataFormat of [0x0204, 0x0004]) {
-      const sfo = repeatedRangeParamSfoFixture(1, dataLen, dataFormat);
-      const dataStart = sfo.length - dataLen;
-      sfo.fill(0xff, dataStart, sfo.length - 1);
-      sfo[sfo.length - 1] = dataFormat === 0x0204 ? 0 : 0xff;
-      // String attempt plus hex would exceed 512 KiB; the retained hex does not.
-      expect(dataLen + 2 * dataLen).toBeGreaterThan(
-        PSP_PBP_MAX_PARAM_SFO_DECODED_BYTES,
-      );
-      const decoded = parseParamSfo(sfo);
-      expect(decoded.paramSfo?.entries[0]?.string_value).toBeNull();
-      expect(decoded.paramSfo?.entries[0]?.raw_hex).toHaveLength(2 * dataLen);
-      expect(decoded.limitations).toEqual([
-        expect.stringContaining("invalid UTF-8"),
-      ]);
-    }
+    const sfo = repeatedRangeParamSfoFixture(1, dataLen, 0x0204);
+    const dataStart = sfo.length - dataLen;
+    sfo.fill(0xff, dataStart, sfo.length - 1);
+    sfo[sfo.length - 1] = 0;
+    // String attempt plus hex would exceed 512 KiB; the retained hex does not.
+    expect(dataLen + 2 * dataLen).toBeGreaterThan(
+      PSP_PBP_MAX_PARAM_SFO_DECODED_BYTES,
+    );
+    const decoded = parseParamSfo(sfo);
+    expect(decoded.paramSfo?.entries[0]?.string_value).toBeNull();
+    expect(decoded.paramSfo?.entries[0]?.raw_hex).toHaveLength(2 * dataLen);
+    expect(decoded.limitations).toEqual([
+      expect.stringContaining("invalid UTF-8"),
+    ]);
+  });
+
+  it("reports a 0x0204 SFO value without a NUL in its declared length as malformed", () => {
+    const sfo = buildParamSfoFixture([
+      {
+        key: "TITLE",
+        format: "raw",
+        dataFormat: 0x0204,
+        bytes: Buffer.from("TEST", "utf8"),
+        maxLen: 4,
+      },
+      { key: "DISC_ID", format: "utf8", value: "ULUS00000" },
+    ]);
+    const decoded = parseParamSfo(sfo);
+    expect(decoded.paramSfo?.title).toBeNull();
+    expect(decoded.paramSfo?.disc_id).toBe("ULUS00000");
+    expect(decoded.paramSfo?.entries[0]).toEqual(
+      expect.objectContaining({
+        key: "TITLE",
+        format_kind: "utf8",
+        data_len: 4,
+        data_max_len: 4,
+        string_value: null,
+        raw_hex: "54455354",
+      }),
+    );
+    expect(decoded.limitations).toEqual([
+      expect.stringContaining('"TITLE" is not NUL-terminated'),
+    ]);
   });
 
   it("still decodes repeated PARAM.SFO ranges that fit the decoded byte allowance", () => {
