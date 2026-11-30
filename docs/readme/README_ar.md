@@ -117,7 +117,7 @@ rea --help
 rea update
 ```
 
-إذا كنت تستخدم `npx`، فحدّث إعداد وكيلك بالأمر التالي:
+لتثبيت أحدث إصدار بشكل عام وتحديث إعداد الوكيل:
 
 ```bash
 npm install --global rea-agents@latest
@@ -242,7 +242,7 @@ rea setup
 rea update
 ```
 
-لإعداد الوكيل عبر `npx`:
+للتحديث إلى أحدث إصدار عام:
 
 ```bash
 npm install --global rea-agents@latest

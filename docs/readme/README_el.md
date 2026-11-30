@@ -119,7 +119,7 @@ rea --help
 rea update
 ```
 
-Αν χρησιμοποιείς `npx`, ενημέρωσε τη ρύθμιση του agent με:
+Για καθολική εγκατάσταση της τελευταίας έκδοσης και ανανέωση της ρύθμισης του agent:
 
 ```bash
 npm install --global rea-agents@latest
@@ -242,7 +242,7 @@ rea setup
 rea update
 ```
 
-Για ρύθμιση agent μέσω `npx`:
+Για ανανέωση στην τελευταία καθολική έκδοση:
 
 ```bash
 npm install --global rea-agents@latest

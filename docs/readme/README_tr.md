@@ -117,7 +117,7 @@ Yerel makine kodu analizi için önce bir sağlayıcı yapılandırın. Yerel an
 rea update
 ```
 
-`npx` kullanıyorsanız ajan kurulumunu şu komutla güncelleyin:
+En son sürümü genel olarak kurup ajan kurulumunu yenilemek için:
 
 ```bash
 npm install --global rea-agents@latest
@@ -240,7 +240,7 @@ npm ile yüklenen CLI için:
 rea update
 ```
 
-`npx` üzerinden ajan kurulumu için:
+En son genel sürüme yenilemek için:
 
 ```bash
 npm install --global rea-agents@latest

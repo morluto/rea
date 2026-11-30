@@ -72,8 +72,11 @@ instructions by operating system, agent, and analysis provider.
 
 ### Connect your agent (MCP)
 
-With [Node.js and npm](docs/reference/supported-targets.md) installed, run this from a trusted
-directory outside the project you plan to analyze.
+With [Node.js and npm](docs/reference/supported-targets.md) installed from a durable
+location, run this from a trusted directory outside the project you plan to
+analyze. A Node install that exists only inside nvm, fnm, or another version
+manager is not durable, and setup will not register a client from it. See
+[package runners and global installation](docs/getting-started/installation.md#package-runners-and-global-installation).
 
 ```bash
 npm install --global rea-agents

@@ -117,7 +117,7 @@ rea --help
 rea update
 ```
 
-如果使用 `npx`，通过以下命令更新智能体设置：
+要全局安装最新版本并刷新智能体设置：
 
 ```bash
 npm install --global rea-agents@latest
@@ -242,7 +242,7 @@ REA 在本机分析目标。智能体会接收工具结果，其模型提供商�
 rea update
 ```
 
-通过 `npx` 设置智能体时使用：
+要刷新到最新的全局版本：
 
 ```bash
 npm install --global rea-agents@latest

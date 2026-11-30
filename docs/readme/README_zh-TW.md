@@ -117,7 +117,7 @@ rea --help
 rea update
 ```
 
-如果使用 `npx`，通過以下命令更新 AI 代理設定：
+要全域安裝最新版本並重新整理 AI 代理設定：
 
 ```bash
 npm install --global rea-agents@latest
@@ -242,7 +242,7 @@ REA 在本機分析目標。AI 代理會接收工具結果，其模型提供商�
 rea update
 ```
 
-通過 `npx` 設定 AI 代理時使用：
+要更新到最新的全域版本：
 
 ```bash
 npm install --global rea-agents@latest

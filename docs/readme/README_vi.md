@@ -117,7 +117,7 @@ Với CLI được cài bằng `npm install --global` / `bun add --global`:
 rea update
 ```
 
-Nếu dùng `npx`, cập nhật thiết lập tác nhân bằng:
+Để cài bản phát hành mới nhất ở phạm vi toàn cục và làm mới thiết lập tác nhân:
 
 ```bash
 npm install --global rea-agents@latest
@@ -240,7 +240,7 @@ Với CLI được cài bằng npm:
 rea update
 ```
 
-Với thiết lập tác nhân qua `npx`:
+Để làm mới lên bản phát hành toàn cục mới nhất:
 
 ```bash
 npm install --global rea-agents@latest

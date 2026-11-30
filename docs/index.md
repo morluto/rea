@@ -32,9 +32,11 @@ npm install --global rea-agents
 rea setup
 ```
 
-Choose your agent, review the planned changes, and approve setup. Native binary
-analysis can use an existing Hopper, Ghidra, or IDA installation; static
-JavaScript analysis needs no native analysis engine.
+Choose your agent, review the planned changes, and approve setup. Node.js itself
+must be a durable installation. Setup registers no client when Node or REA
+exists only inside a version manager. Native binary analysis can use an
+existing Hopper, Ghidra, or IDA installation; static JavaScript analysis needs
+no native analysis engine.
 
 For a first result from an extracted JavaScript application or ASAR:
 

@@ -117,7 +117,7 @@ Para uma CLI instalada pelo `npm install --global` / `bun add --global`:
 rea update
 ```
 
-Se você usa `npx`, atualize a configuração do agente com:
+Para instalar a versão mais recente globalmente e atualizar a configuração do agente:
 
 ```bash
 npm install --global rea-agents@latest
@@ -240,7 +240,7 @@ Para uma CLI instalada pelo npm:
 rea update
 ```
 
-Para configurar o agente por `npx`:
+Para atualizar com a versão global mais recente:
 
 ```bash
 npm install --global rea-agents@latest

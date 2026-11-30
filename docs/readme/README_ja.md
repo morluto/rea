@@ -117,7 +117,7 @@ rea --help
 rea update
 ```
 
-`npx` を使っている場合は、次のコマンドでエージェントの設定を更新します。
+最新版をグローバルにインストールし、エージェントの設定を更新するには:
 
 ```bash
 npm install --global rea-agents@latest
@@ -242,7 +242,7 @@ npm でインストールした CLI の場合：
 rea update
 ```
 
-`npx` でエージェントを設定している場合：
+最新のグローバル版に更新するには：
 
 ```bash
 npm install --global rea-agents@latest

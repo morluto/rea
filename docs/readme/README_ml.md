@@ -119,7 +119,7 @@ Native analysis നടത്തുന്നതിന് മുമ്പ് ഒ�
 rea update
 ```
 
-`npx` ഉപയോഗിക്കുന്നുവെങ്കിൽ, agent setup പുതുക്കാൻ:
+ഏറ്റവും പുതിയ പതിപ്പ് ഗ്ലോബലായി ഇൻസ്റ്റാൾ ചെയ്ത് agent setup പുതുക്കാൻ:
 
 ```bash
 npm install --global rea-agents@latest
@@ -244,7 +244,7 @@ REA targets local ആയി വിശകലനം ചെയ്യുന്നു
 rea update
 ```
 
-`npx` വഴി agent setup നടത്തുന്നതിനായി:
+ഏറ്റവും പുതിയ ഗ്ലോബൽ പതിപ്പിലേക്ക് പുതുക്കാൻ:
 
 ```bash
 npm install --global rea-agents@latest

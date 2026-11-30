@@ -117,7 +117,7 @@ rea --help
 rea update
 ```
 
-`npx`를 사용한다면 다음 명령으로 에이전트 설정을 갱신하세요.
+최신 릴리스를 전역으로 설치하고 에이전트 설정을 새로 고치려면:
 
 ```bash
 npm install --global rea-agents@latest
@@ -242,7 +242,7 @@ REA는 대상을 로컬에서 분석합니다. 에이전트는 도구 결과를 
 rea update
 ```
 
-`npx`로 에이전트를 설정했다면 다음 명령을 사용합니다.
+최신 전역 릴리스로 새로 고치려면:
 
 ```bash
 npm install --global rea-agents@latest

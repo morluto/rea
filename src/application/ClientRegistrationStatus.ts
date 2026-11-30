@@ -490,6 +490,8 @@ export const readClientRegistrationInspections = async (
                 transientPaths,
                 commandFacts.identity,
                 effectiveClient,
+                options.platform,
+                options.environment ?? process.env,
               )
             : undefined) ??
           (parsed.dialect !== "dsh" && commandFacts.identity !== "owned"
@@ -708,6 +710,8 @@ const missingTransientLauncherRemediation = async (
   paths: readonly string[],
   identity: ClientRegistrationCommandIdentity,
   client: SetupClient,
+  platform: NodeJS.Platform,
+  environment: Readonly<NodeJS.ProcessEnv>,
 ): Promise<string | undefined> => {
   if (identity !== "unknown") return undefined;
   for (const path of paths) {
@@ -715,7 +719,12 @@ const missingTransientLauncherRemediation = async (
       await stat(path);
     } catch (cause) {
       if (isEnoentError(cause)) {
-        const detail = `The saved session launcher path ${path} is missing.`;
+        const detail = transientLauncherRemediation(
+          [path],
+          platform,
+          "The path is missing.",
+          environment,
+        );
         return client.format === "dsh"
           ? `${detail} Run rea setup --client dsh to review and refresh the installed REA registration, then restart the client.`
           : `${detail} Launcher ownership is unknown. Back up the client configuration and replace that path with the verified installed interpreter or REA script, then rerun rea doctor and restart the client.`;

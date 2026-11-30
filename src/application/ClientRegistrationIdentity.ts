@@ -632,6 +632,61 @@ const subpathUnderConfiguredRoot = (
     : undefined;
 };
 
+const windowsSessionLauncherPath = (
+  path: string,
+  environment: Readonly<NodeJS.ProcessEnv>,
+): boolean => {
+  const same = segmentEquals("win32");
+  const segments = normalizedPathSegments(path, "win32");
+  if (
+    segments.some(
+      (segment, index) =>
+        same(segment, "fnm_multishells") && (segments[index + 1] ?? "") !== "",
+    )
+  )
+    return true;
+  return (
+    subpathUnderConfiguredRoot(
+      path,
+      environmentValue(environment, "FNM_MULTISHELL_PATH", "win32"),
+      "win32",
+      same,
+    ) !== undefined
+  );
+};
+
+const windowsDurableLauncherPath = (
+  path: string,
+  environment: Readonly<NodeJS.ProcessEnv>,
+): string | undefined =>
+  versionedLauncherPath(path, "win32", environment) ||
+  windowsSessionLauncherPath(path, environment)
+    ? undefined
+    : path;
+
+/** Cache directories named by the runner, including a pnpm `cache-dir` with no `pnpm` segment. */
+const CONFIGURED_PACKAGE_CACHE_ROOTS = [
+  "npm_config_cache",
+  "npm_config_cache_dir",
+  "BUN_INSTALL_CACHE_DIR",
+] as const;
+
+const configuredPackageCachePath = (
+  path: string,
+  platform: NodeJS.Platform,
+  environment: Readonly<NodeJS.ProcessEnv>,
+  same: SegmentEquals,
+): boolean =>
+  CONFIGURED_PACKAGE_CACHE_ROOTS.some(
+    (name) =>
+      subpathUnderConfiguredRoot(
+        path,
+        environmentValue(environment, name, platform),
+        platform,
+        same,
+      ) !== undefined,
+  );
+
 const versionedConfiguredManagerSegment = (
   path: string,
   platform: NodeJS.Platform,
@@ -722,7 +777,9 @@ const versionedLauncherPath = (
         versionedPosixPackageSegment(segments, index, platform) ||
         versionedRuntimeManagerSegment(segments, index, same, platform) ||
         versionedPolyglotManagerSegment(segments, index, same),
-    ) || versionedConfiguredManagerSegment(path, platform, environment, same)
+    ) ||
+    versionedConfiguredManagerSegment(path, platform, environment, same) ||
+    configuredPackageCachePath(path, platform, environment, same)
   );
 };
 
@@ -780,7 +837,11 @@ export const transientClientLauncherPaths = (
   if (paths.length === 0) return [];
   const versioned = (path: string) =>
     versionedLauncherPath(path, platform, environment);
-  if (platform === "win32") return paths.filter(versioned);
+  if (platform === "win32")
+    return paths.filter(
+      (path) =>
+        versioned(path) || windowsSessionLauncherPath(path, environment),
+    );
   const roots = transientLauncherRoots(environment);
   return paths.filter(
     (path) => usesTransientLauncherPath(path, roots) || versioned(path),
@@ -794,11 +855,9 @@ const registrationEntrypointPath = (
   platform: NodeJS.Platform,
 ): string | undefined =>
   // A Windows command shim is a different program; file identity cannot prove
-  // its script target. A versioned spelling is still not durable.
+  // its script target. A versioned or session-path spelling is not durable.
   platform === "win32"
-    ? versionedLauncherPath(entrypoint, "win32", environment)
-      ? undefined
-      : entrypoint
+    ? windowsDurableLauncherPath(entrypoint, environment)
     : sameFileExecutableAlias(
         entrypoint,
         PRODUCT_IDENTITY.cliBinary,
@@ -815,9 +874,7 @@ export const registrationRuntimePath = (
   excludedPath?: string,
 ): string | undefined =>
   platform === "win32"
-    ? versionedLauncherPath(executable, "win32", environment)
-      ? undefined
-      : executable
+    ? windowsDurableLauncherPath(executable, environment)
     : sameFileExecutableAlias(
         executable,
         runtime,

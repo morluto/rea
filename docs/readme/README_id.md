@@ -117,7 +117,7 @@ Untuk CLI yang dipasang melalui `npm install --global` atau `bun add --global`:
 rea update
 ```
 
-Jika Anda menggunakan `npx`, perbarui penyiapan agen dengan:
+Untuk memasang rilis terbaru secara global dan menyegarkan penyiapan agen:
 
 ```bash
 npm install --global rea-agents@latest
@@ -248,7 +248,7 @@ Untuk CLI yang dipasang melalui `npm install --global` atau `bun add --global`:
 rea update
 ```
 
-Untuk penyiapan agen melalui `npx`:
+Untuk menyegarkan ke rilis global terbaru:
 
 ```bash
 npm install --global rea-agents@latest

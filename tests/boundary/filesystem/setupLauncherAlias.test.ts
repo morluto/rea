@@ -716,4 +716,74 @@ it("recognizes custom HOMEBREW_CELLAR roots and configured remediation paths", (
       { VOLTA_HOME: "/opt/js" },
     ),
   ).toContain("version-manager or package-cache path");
+  expect(
+    registrationRuntimePath(
+      "C:\\Users\\alice\\AppData\\Local\\fnm_multishells\\123_456\\node.exe",
+      "node",
+      {},
+      "win32",
+    ),
+  ).toBeUndefined();
+  expect(
+    registrationRuntimePath(
+      "C:\\custom\\multishell\\node.exe",
+      "node",
+      { FNM_MULTISHELL_PATH: "c:\\custom\\multishell" },
+      "win32",
+    ),
+  ).toBeUndefined();
+  expect(
+    currentClientRegistrationCommand({
+      platform: "win32",
+      entrypointPath:
+        "C:\\Users\\alice\\AppData\\Local\\fnm_multishells\\123_456\\rea.cmd",
+    }),
+  ).toEqual([]);
+  expect(
+    transientClientLauncherPaths(
+      [
+        "C:\\Users\\alice\\AppData\\Local\\fnm_multishells\\123_456\\node.exe",
+        "C:\\bin\\rea.cmd",
+        "mcp",
+      ],
+      {},
+      "win32",
+    ),
+  ).toEqual([
+    "C:\\Users\\alice\\AppData\\Local\\fnm_multishells\\123_456\\node.exe",
+  ]);
+  expect(
+    registrationRuntimePath(
+      "/tmp/pnpm-dlx-proof/dlx/hash/node",
+      "node",
+      { npm_config_cache: "/tmp/pnpm-dlx-proof" },
+      "linux",
+    ),
+  ).toBeUndefined();
+  expect(
+    registrationRuntimePath(
+      "/tmp/bun-cache/package/node",
+      "node",
+      { BUN_INSTALL_CACHE_DIR: "/tmp/bun-cache" },
+      "linux",
+    ),
+  ).toBeUndefined();
+  expect(
+    registrationRuntimePath(
+      "/usr/local/bin/node",
+      "node",
+      {
+        npm_config_cache: "/tmp/pnpm-dlx-proof",
+        BUN_INSTALL_CACHE_DIR: "/tmp/bun-cache",
+      },
+      "linux",
+    ),
+  ).toBe("/usr/local/bin/node");
+  expect(
+    transientLauncherRemediation(
+      ["C:\\Users\\alice\\AppData\\Local\\fnm_multishells\\123_456\\node.exe"],
+      "win32",
+      "Run rea setup again.",
+    ),
+  ).toContain("uses a session path");
 });
