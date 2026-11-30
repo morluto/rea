@@ -46,6 +46,7 @@ import {
 import { hasEspNvsHeader } from "./firmware/espNvsParser.js";
 import { hasDebPackageHeader } from "./deb/debPackage.js";
 import { observePythonBytecodePrefix } from "./python/pythonBytecodeIdentity.js";
+import { hasEvtxHeader } from "./evtxArchive/evtxArchiveFormat.js";
 import { hasSqliteHeader } from "./sqliteFormat.js";
 import { recognizeTarPrefix, tarHeaderRefusal } from "./tarFormat.js";
 import {
@@ -117,6 +118,7 @@ export type RecognizedArtifactFormat = Extract<
  * records only the file itself; the inspection routes it to that tool.
  */
 export const STANDALONE_ARTIFACT_FORMATS = [
+  "evtx",
   "sqlite",
   "windows-shortcut",
   "python-pyc",
@@ -356,6 +358,7 @@ export const ARTIFACT_FORMAT_RECOGNIZERS: readonly ArtifactFormatRecognizer[] =
         ? { state: "recognized", format: "kubernetes-audit-log" }
         : undefined;
     },
+    when("evtx", hasEvtxHeader),
     when("sqlite", hasSqliteHeader),
     when("windows-shortcut", hasWindowsShortcutHeader),
     when("deb", hasDebPackageHeader),

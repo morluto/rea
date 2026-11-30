@@ -105,6 +105,12 @@ const writeBytes =
 
 it.each([
   {
+    name: "an EVTX log under a misleading extension",
+    create: writeBytes("capture.data", () => Buffer.from("ElfFile\0")),
+    format: "evtx",
+    operation: "inspect_evtx_archive",
+  },
+  {
     name: "a Windows shortcut",
     create: writeBytes("target.lnk", () => windowsShortcutBytes()),
     format: "windows-shortcut",
