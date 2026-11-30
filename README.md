@@ -144,7 +144,8 @@ If you use `npx`, refresh your agent setup with:
 npx rea-agents@latest setup
 ```
 
-Review the setup changes and restart your agent. See
+Review the setup changes and restart your agent. You can also ask your agent
+to update REA for you. See
 [update and uninstall instructions](docs/getting-started/installation.md#diagnose-update-and-remove)
 for package runner options and troubleshooting.
 
