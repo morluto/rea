@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  PEF_CONTAINER_HEADER_BYTES,
   PEF_LOADER_BYTES_LIMIT,
   PEF_MAX_INLINE_EXPORTED_SYMBOLS,
   PEF_MAX_INLINE_IMPORTED_LIBRARIES,
@@ -8,6 +9,7 @@ import {
   PEF_MAX_LOADER_BYTES,
   PEF_MAX_SECTIONS,
   PEF_SECTION_COUNT_LIMIT,
+  PEF_SECTION_HEADER_BYTES,
   hasApplePefMagic,
   inspectApplePef,
   type PefByteSource,
@@ -427,6 +429,37 @@ describe("apple PEF domain parser", () => {
     expect(exportResult.limitations).toEqual([
       expect.stringContaining("PEF exported symbol 1 name"),
     ]);
+  });
+
+  it("keeps a non-UTF-8 section name inside the fallback header extent", async () => {
+    // No section stores a payload, so header.bin ends at the resolved
+    // name-table extent instead of the first section datum.
+    const nameBytes = Buffer.from([0xff, 0xfe, 0x41, 0x00]);
+    const container = applePefContainer({
+      sections: [{ name: "abc", sectionKind: 0, shareKind: 4 }],
+    });
+    const sectionTableEnd =
+      PEF_CONTAINER_HEADER_BYTES + PEF_SECTION_HEADER_BYTES;
+    // The fixture wrote the 4-byte name entry "abc\0" at the name table start;
+    // replace it with a NUL-terminated sequence that is not valid UTF-8.
+    nameBytes.copy(container, sectionTableEnd);
+
+    const result = await inspectApplePef(fromBuffer(container));
+    expect(result.kind).toBe("apple-pef");
+    if (result.kind !== "apple-pef") return;
+
+    expect(result.facts.sections[0]?.name).toBeNull();
+    expect(result.limitations).toEqual([
+      expect.stringContaining(
+        "PEF section 0 name at offset 0 could not be decoded.",
+      ),
+    ]);
+    // The 3 name bytes plus the NUL terminator must stay inside header.bin.
+    expect(result.entries).toHaveLength(1);
+    expect(result.entries[0]).toMatchObject({
+      path: "header.bin",
+      length: sectionTableEnd + nameBytes.length,
+    });
   });
 
   it("notes a loader string table that overlaps the imported tables", async () => {

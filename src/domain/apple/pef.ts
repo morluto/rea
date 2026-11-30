@@ -912,6 +912,10 @@ export const inspectApplePef = async (
         );
       } else {
         name = decoded.text;
+      }
+      // A located NUL terminator bounds the stored name even when its bytes are
+      // not valid UTF-8, so the fallback header extent still covers the name.
+      if (decoded !== undefined) {
         maxResolvedNameEnd = Math.max(
           maxResolvedNameEnd,
           raw.nameOffset + decoded.byteLength + 1,
