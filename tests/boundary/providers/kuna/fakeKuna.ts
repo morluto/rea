@@ -78,6 +78,7 @@ export interface FakeKunaBehavior {
     | "with-bodies"
     | "noisy";
   readonly graphIndirectCalls?: boolean;
+  readonly graphDiagnostic?: string;
   readonly graphDataFunction?: string;
   /** Bytes of an extra root member in the graph JSON. */
   readonly graphPadding?: number;
@@ -93,7 +94,7 @@ export interface FakeKunaBehavior {
     | "diagnostic-exit"
     | "hang";
   readonly xrefs?: "ok" | "hang" | "not-json";
-  readonly outgoingXrefs?: "ok" | "hang" | "not-json";
+  readonly outgoingXrefs?: "ok" | "hang" | "not-json" | "miscounted";
   /** Include stored pointers to the selected target and its forwarding alias. */
   readonly pointerAliasReferences?: boolean;
   /** Additional exact-target incoming call-site addresses. */
@@ -185,6 +186,7 @@ if (args[0] === "--version") {
     });
   }
 } else if (args[0] === "decompile-graph") {
+  if (behavior.graphDiagnostic) process.stderr.write(behavior.graphDiagnostic);
   if (behavior.graph === "hang") hang();
   else if (behavior.graph === "not-json") process.stdout.write("not graph JSON");
   else {
@@ -200,7 +202,10 @@ if (args[0] === "--version") {
 } else if (args[0] === "raw-pcode") {
   const mode = behavior.flow;
   if (mode === "hang") hang();
-  else if (mode === "malformed") process.stdout.write("not flow JSON");
+  else if (mode === "malformed") {
+    process.stdout.write("x".repeat(5000) + "not flow JSON");
+    process.stderr.write("malformed flow diagnostic");
+  }
   else if (mode === "noisy") process.stdout.write(Buffer.alloc(17 * 1024 * 1024, 0x78));
   else if (mode === "diagnostic-exit") {
     process.stdout.write("x".repeat(5000) + "flow tail");
@@ -223,6 +228,7 @@ if (args[0] === "--version") {
       : stopped || unresolved
         ? [{ reason: stopped ? "instruction_limit" : "indirect_branch", address: stopped ? start + 1 : start, address_hex: hex(stopped ? start + 1 : start), target: null, target_hex: null }]
         : [];
+    if (mode === "false-decode-failure") process.stderr.write("invalid exit-one flow");
     process.exitCode = mode === "unexpected-exit" ? 7 : mode === "decode-failure" || mode === "false-decode-failure" ? 1 : 0;
     process.stdout.write(JSON.stringify({ binary: args[1], kind: "flow", start, start_hex: hex(start), range_end: end, range_end_hex: hex(end), target: { name: null, address: start, address_hex: hex(start) }, complete: issues.length === 0, instruction_count: 1, notes: [], issues, blocks: [{ start, start_hex: hex(start), successors, instructions: [instruction] }] }));
   }
@@ -248,7 +254,7 @@ if (args[0] === "--version") {
     if (aliases.length) rows.push(row(4164, 12288, "call"));
     const pointer = (from, to) => ({ kind: "pointer", from_address: from, from_address_hex: "0x" + from.toString(16), from_name: null, to_address: to, to_address_hex: "0x" + to.toString(16), to_name: null, width: 8, source: "dynamic-relocations" });
     const pointers = !outgoing && behavior.pointerAliasReferences ? [pointer(4352, parseInt(target, 16)), ...aliases.map(({ address }) => pointer(4368, address))] : undefined;
-    setTimeout(() => process.stdout.write(JSON.stringify({ binary: args[1], direction: outgoing ? "from" : "to", count: rows.length, target: { ...identity(null, parseInt(target, 16)), aliases }, xrefs: rows, ...(pointers ? { data_refs: pointers, data_refs_count: pointers.length, data_refs_coverage: "dynamic-relocations" } : {}) })), behavior.referenceDelayMs ?? 0);
+    setTimeout(() => process.stdout.write(JSON.stringify({ binary: args[1], direction: outgoing ? "from" : "to", count: rows.length + (mode === "miscounted" ? 1 : 0), target: { ...identity(null, parseInt(target, 16)), aliases }, xrefs: rows, ...(pointers ? { data_refs: pointers, data_refs_count: pointers.length, data_refs_coverage: "dynamic-relocations" } : {}) })), behavior.referenceDelayMs ?? 0);
   }
 } else if (args[0] === "decompile-project") {
   const input = args[1];

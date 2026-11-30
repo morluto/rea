@@ -624,6 +624,125 @@ test("retains bounded enrichment failure output in complete Evidence", async ({
   });
 });
 
+test.for([
+  {
+    behavior: { flow: "malformed" },
+    facet: "cfg",
+    sibling: "incoming_references",
+    capture: {
+      stdout: "x".repeat(4083) + "not flow JSON",
+      stdout_bytes: 5013,
+      stderr: "malformed flow diagnostic",
+      stderr_bytes: 25,
+      truncated: true,
+      exit_code: 0,
+    },
+  },
+  {
+    behavior: { flow: "false-decode-failure" },
+    facet: "cfg",
+    sibling: "outgoing_references",
+    capture: {
+      stdout: expect.stringContaining('"complete":true'),
+      stderr: "invalid exit-one flow",
+      truncated: false,
+      exit_code: 1,
+    },
+  },
+  {
+    behavior: { xrefs: "not-json" },
+    facet: "incoming_references",
+    sibling: "outgoing_references",
+    capture: {
+      stdout: "not xref JSON",
+      stdout_bytes: 13,
+      stderr_bytes: 0,
+      truncated: false,
+      exit_code: 0,
+    },
+  },
+  {
+    behavior: { outgoingXrefs: "miscounted" },
+    facet: "outgoing_references",
+    sibling: "incoming_references",
+    capture: {
+      stdout: expect.stringContaining('"direction":"from","count":2'),
+      truncated: false,
+      exit_code: 0,
+    },
+  },
+] as const)(
+  "retains post-command diagnostics for $behavior",
+  async ({ behavior, facet, sibling, capture }, { mcp }) => {
+    const { observe } = await machoSession(
+      mcp,
+      "rea-kuna-structure-validation-diagnostic-",
+      machoInventoryImage(),
+      behavior,
+    );
+    const record = await observe("analyze_function", {
+      procedure: "main",
+      include_structure: true,
+      detail: "complete",
+    });
+    expect(record.normalized_result).toMatchObject({
+      scoped_coverage: {
+        [facet]: { status: "unknown" },
+        [sibling]: { status: "partial" },
+      },
+    });
+    expect(record.raw_result).toMatchObject({
+      structure_sources: {
+        failures: {
+          [facet]: {
+            details: { captured_output: { signal: null, ...capture } },
+          },
+        },
+      },
+    });
+  },
+);
+
+test("retains a streamed call-graph validation failure alongside acquired structure", async ({
+  mcp,
+}) => {
+  const { observe } = await machoSession(
+    mcp,
+    "rea-kuna-structure-graph-validation-",
+    machoInventoryImage(),
+    { graph: "miscounted", graphDiagnostic: "call graph diagnostic" },
+  );
+  const record = await observe("analyze_function", {
+    procedure: "main",
+    include_structure: true,
+    detail: "complete",
+  });
+  expect(record.normalized_result).toMatchObject({
+    scoped_coverage: {
+      cfg: { status: "complete-within-window" },
+      incoming_references: { status: "partial" },
+    },
+  });
+  expect(record.raw_result).toMatchObject({
+    structure_sources: {
+      failures: {
+        relationships: {
+          details: {
+            captured_output: {
+              stdout: "",
+              stdout_bytes: expect.any(Number),
+              stderr: "call graph diagnostic",
+              stderr_bytes: 21,
+              truncated: true,
+              exit_code: 0,
+            },
+          },
+        },
+      },
+    },
+  });
+});
+
 test("limits large enriched MCP reference pages by bytes and resumes at the next row", async ({
   mcp,
 }) => {

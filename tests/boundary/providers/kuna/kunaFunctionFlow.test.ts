@@ -1,8 +1,9 @@
 import { createHash } from "node:crypto";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { expect, it as test, onTestFinished } from "vitest";
+import { expect, it as test, onTestFinished, vi } from "vitest";
 
+import { Deadline } from "../../../../src/domain/deadline.js";
 import { parseKunaFunctionFlow } from "../../../../src/kuna/KunaFlowFiles.js";
 import { KunaQueryWork } from "../../../../src/kuna/KunaQueryWork.js";
 import { KunaRunSlots } from "../../../../src/kuna/KunaRunSlots.js";
@@ -353,6 +354,41 @@ it("keeps the function deadline typed when flow times out", async () => {
     ok: false,
     error: { _tag: "AnalysisTimeoutError" },
   });
+});
+
+it("keeps exit-one output when the flow deadline expires during finalization", async () => {
+  const timeout = 12_345;
+  const { acquire } = await fixture("decode-failure", timeout);
+  const budget = Deadline.after(timeout);
+  // Let the owned command finish, then expire the outer budget at exit-one admission.
+  vi.spyOn(budget, "remainingMs")
+    .mockReturnValueOnce(timeout)
+    .mockReturnValueOnce(timeout)
+    .mockReturnValueOnce(timeout)
+    .mockReturnValue(0);
+  const after = Deadline.after;
+  const clock = vi
+    .spyOn(Deadline, "after")
+    .mockImplementation((ms, options) =>
+      ms === timeout ? budget : after(ms, options),
+    );
+  try {
+    expect(await acquire()).toMatchObject({
+      ok: false,
+      error: {
+        _tag: "AnalysisTimeoutError",
+        timeoutMs: timeout,
+        capturedOutput: {
+          exit_code: 1,
+          signal: null,
+          stdout: expect.stringContaining('"reason":"decode_error"'),
+          truncated: false,
+        },
+      },
+    });
+  } finally {
+    clock.mockRestore();
+  }
 });
 
 it("cancels a running flow query through the existing command owner", async () => {

@@ -1,5 +1,8 @@
 import { readRuntimeSetting } from "../config/runtimeAnalysisSettings.js";
-import type { AnalysisError } from "../domain/analysisErrorBase.js";
+import type {
+  AnalysisCapturedOutput,
+  AnalysisError,
+} from "../domain/analysisErrorBase.js";
 import {
   AnalysisCancelledError,
   AnalysisResourceConstraintError,
@@ -23,6 +26,7 @@ import {
   KUNA_FUNCTION_TEXT_BYTES,
 } from "./KunaLimits.js";
 import { kunaFunctionDeadline } from "./KunaConfiguration.js";
+import { capturedKunaOutput } from "./KunaCommand.js";
 import {
   KUNA_FUNCTION_FLOW_OPERATION,
   kunaFlowWindowEnd,
@@ -111,14 +115,32 @@ export class KunaQueryWork {
       stdout: reader,
       signal: AbortSignal.any([signal, reader.rejected]),
     });
-    if (run.ok) return reader.finish(run.value.input);
+    const retainCapture = (
+      failure: AnalysisError,
+      capture: AnalysisCapturedOutput | undefined,
+    ) => {
+      if (capture !== undefined)
+        failure.retainCapturedOutput({
+          ...capture,
+          stdout_bytes: reader.consumedBytes,
+          truncated: capture.truncated || reader.consumedBytes > 0,
+        });
+      return err(failure);
+    };
+    if (run.ok) {
+      const parsed = reader.finish(run.value.input);
+      return parsed.ok
+        ? parsed
+        : retainCapture(parsed.error, capturedKunaOutput(run.value));
+    }
     const rejection = reader.rejection;
     if (
       rejection !== undefined &&
       run.error instanceof AnalysisCancelledError &&
+      !run.error.cleanupIncomplete &&
       !signal.aborted
     )
-      return err(rejection);
+      return retainCapture(rejection, run.error.capturedOutput);
     if (
       run.error instanceof AnalysisResourceConstraintError &&
       run.error.resource === "memory"
@@ -176,14 +198,16 @@ export class KunaQueryWork {
         String(entry.size),
       ],
     });
-    return run.ok
-      ? parseKunaFunctionFlow(
-          run.value.stdout.text,
-          run.value.input,
-          entry,
-          run.value.exitCode,
-        )
-      : run;
+    if (!run.ok) return run;
+    const parsed = parseKunaFunctionFlow(
+      run.value.stdout.text,
+      run.value.input,
+      entry,
+      run.value.exitCode,
+    );
+    return parsed.ok
+      ? parsed
+      : err(parsed.error.retainCapturedOutput(capturedKunaOutput(run.value)));
   }
 
   /** Bound inventory copies and regex workers; close cancels and drains both. */

@@ -63,6 +63,7 @@ import { createEvidence } from "../domain/evidence.js";
 import { combineFunctionRelationshipCoverage } from "../domain/functionCallCoverage.js";
 import {
   acquireKunaDossierStructure,
+  kunaStructureFailureReason,
   KUNA_STRUCTURE_LIMITATION,
 } from "./KunaDossierStructure.js";
 import { functionDossierSchema } from "../domain/native/functionDossier.js";
@@ -1469,15 +1470,11 @@ export class KunaSessionClient implements AnalysisClient {
       operation,
       signal,
     );
-    const earlierFailure =
-      !relationships.ok &&
-      (relationships.error.cleanupIncomplete || signal?.aborted === true)
-        ? relationships.error
-        : undefined;
     if (
       !includeStructure &&
       !relationships.ok &&
-      (earlierFailure !== undefined ||
+      (relationships.error.cleanupIncomplete ||
+        signal?.aborted === true ||
         relationships.error instanceof ConfigurationError)
     )
       return relationships;
@@ -1488,7 +1485,7 @@ export class KunaSessionClient implements AnalysisClient {
           installation,
           entry,
           signal,
-          earlierFailure,
+          relationships.ok ? undefined : relationships.error,
         )
       : undefined;
     const observed = (
@@ -1499,11 +1496,14 @@ export class KunaSessionClient implements AnalysisClient {
     };
     const structureLimitations =
       structure === undefined ? [] : [KUNA_STRUCTURE_LIMITATION];
+    const relationshipFailureReason = relationships.ok
+      ? ""
+      : includeStructure
+        ? kunaStructureFailureReason(relationships.error)
+        : (relationships.error.userMessage ?? relationships.error.message);
     const callAvailability = relationships.ok
       ? { available: true as const }
-      : unavailable(
-          relationships.error.userMessage ?? relationships.error.message,
-        );
+      : unavailable(relationshipFailureReason);
     const dossier = functionDossierSchema.parse({
       procedure: {
         address: entry.address,
@@ -1578,9 +1578,7 @@ export class KunaSessionClient implements AnalysisClient {
         ...pseudocode.value.limitations,
         KUNA_RELATIONSHIP_LIMITATION,
         ...structureLimitations,
-        ...(relationships.ok
-          ? []
-          : [relationships.error.userMessage ?? relationships.error.message]),
+        ...(relationships.ok ? [] : [relationshipFailureReason]),
         ...classification,
       ],
     });
@@ -1597,17 +1595,14 @@ export class KunaSessionClient implements AnalysisClient {
         ...pseudocode.value.limitations,
         KUNA_RELATIONSHIP_LIMITATION,
         ...structureLimitations,
-        ...(relationships.ok
-          ? []
-          : [relationships.error.userMessage ?? relationships.error.message]),
+        ...(relationships.ok ? [] : [relationshipFailureReason]),
         ...classification,
       ],
       referenceSource: relationships.ok
         ? relationships.value.source
         : {
             available: false,
-            reason:
-              relationships.error.userMessage ?? relationships.error.message,
+            reason: relationshipFailureReason,
           },
       relationshipCoverage: relationships.ok
         ? combineFunctionRelationshipCoverage(
@@ -1616,8 +1611,7 @@ export class KunaSessionClient implements AnalysisClient {
           )
         : {
             status: "unknown",
-            reason:
-              relationships.error.userMessage ?? relationships.error.message,
+            reason: relationshipFailureReason,
             limited_directions: ["callers", "callees"],
           },
     };

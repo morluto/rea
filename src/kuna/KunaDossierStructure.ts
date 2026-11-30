@@ -41,7 +41,7 @@ const terminalError = (
     ? error
     : undefined;
 
-const failureReason = (
+export const kunaStructureFailureReason = (
   error: AnalysisError,
   message = analysisErrorUserMessage(error),
 ): string =>
@@ -71,7 +71,7 @@ const coverage = (
         reason:
           result === undefined
             ? "Acquisition was not attempted."
-            : failureReason(result.error),
+            : kunaStructureFailureReason(result.error),
       };
 
 const procedureIdentity = (
@@ -179,11 +179,13 @@ export const acquireKunaDossierStructure = async (
   installation: KunaInstallation,
   entry: KunaFlowEntry,
   signal: AbortSignal | undefined,
-  earlierFailure: AnalysisError | undefined,
+  relationshipFailure: AnalysisError | undefined,
 ) => {
   const override = currentAnalysisSettingOverride(projectionSetting);
   const budget = override ?? DEFAULT_KUNA_REFERENCE_PROJECTION_BYTES;
-  let terminal = earlierFailure;
+  let terminal = signal?.aborted
+    ? relationshipFailure
+    : terminalError(relationshipFailure);
   const flow =
     terminal === undefined
       ? await work.functionFlow(installation, entry, signal)
@@ -255,22 +257,29 @@ export const acquireKunaDossierStructure = async (
   const failures = Object.fromEntries(
     (
       [
-        ["cfg", flow],
-        ["incoming_references", pair?.incoming],
-        ["outgoing_references", pair?.outgoing],
+        ["relationships", relationshipFailure],
+        ["cfg", flow?.ok === false ? flow.error : undefined],
+        [
+          "incoming_references",
+          pair?.incoming.ok === false ? pair.incoming.error : undefined,
+        ],
+        [
+          "outgoing_references",
+          pair?.outgoing?.ok === false ? pair.outgoing.error : undefined,
+        ],
       ] as const
-    ).flatMap(([facet, result]) => {
-      if (result?.ok !== false) return [];
+    ).flatMap(([facet, error]) => {
+      if (error === undefined) return [];
       // The enclosing error already retains the terminal command's capture.
       const projected =
-        result.error === terminal
-          ? projectAnalysisErrorWithoutCapturedOutput(result.error)
-          : projectAnalysisError(result.error);
+        error === terminal
+          ? projectAnalysisErrorWithoutCapturedOutput(error)
+          : projectAnalysisError(error);
       // Command-exit messages can repeat a long stderr line already in the capture.
       const message =
-        result.error instanceof ProviderAdapterError &&
-        (result.error.capturedOutput?.stderr.length ?? 0) > failureMessageBytes
-          ? failureReason(result.error, projected.message)
+        error instanceof ProviderAdapterError &&
+        (error.capturedOutput?.stderr.length ?? 0) > failureMessageBytes
+          ? kunaStructureFailureReason(error, projected.message)
           : projected.message;
       return [[facet, { ...projected, message }]];
     }),

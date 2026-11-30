@@ -10,6 +10,7 @@ import type { FunctionDossier } from "../domain/native/functionDossier.js";
 import type { RelationshipCoverage } from "../domain/relationshipCoverage.js";
 import { ProviderAdapterError } from "../domain/providerAdapterError.js";
 import { err, ok, type Result } from "../domain/result.js";
+import { capturedKunaOutput } from "./KunaCommand.js";
 import { kunaProjectDeadline } from "./KunaConfiguration.js";
 import type { KunaInstallation } from "./KunaInstallation.js";
 import {
@@ -333,6 +334,7 @@ export class KunaReferenceQueries {
               direction,
             ),
             direction === "to" ? "incoming references" : "outgoing references",
+            run.value,
           );
         },
         (value) => this.#cache(key, value),
@@ -378,11 +380,13 @@ export class KunaReferenceQueries {
       { readonly code: string; readonly field?: string | undefined }
     >,
     label: string,
+    snapshot: Parameters<typeof capturedKunaOutput>[0],
   ): Result<T, AnalysisError> {
     if (parsed.ok) return parsed;
     const { code, field } = parsed.error;
     return err(
       new ProviderAdapterError(KUNA_PROVIDER_ID, "kuna:references", {
+        capturedOutput: capturedKunaOutput(snapshot),
         diagnostics: {
           code,
           ...(field === undefined ? {} : { field }),
