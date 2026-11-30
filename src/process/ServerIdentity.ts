@@ -48,6 +48,8 @@ const compareServerPaths = (
     // Windows identity comes from the native realpath, matching registration
     // identity: case, separators, 8.3 names, and junctions to the same file
     // canonicalize to one path, while a different file stays a mismatch.
+    // Like the POSIX stat below, this inspects a caller-selected filesystem
+    // path and preserves the shared Windows path contract.
     if (platform === "win32")
       return realpathSync.native(script) === realpathSync.native(observed)
         ? "aligned"
