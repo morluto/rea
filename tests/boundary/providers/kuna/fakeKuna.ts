@@ -90,6 +90,7 @@ export interface FakeKunaBehavior {
     | "malformed"
     | "noisy"
     | "unexpected-exit"
+    | "diagnostic-exit"
     | "hang";
   readonly xrefs?: "ok" | "hang" | "not-json";
   readonly outgoingXrefs?: "ok" | "hang" | "not-json";
@@ -201,6 +202,11 @@ if (args[0] === "--version") {
   if (mode === "hang") hang();
   else if (mode === "malformed") process.stdout.write("not flow JSON");
   else if (mode === "noisy") process.stdout.write(Buffer.alloc(17 * 1024 * 1024, 0x78));
+  else if (mode === "diagnostic-exit") {
+    process.stdout.write("x".repeat(5000) + "flow tail");
+    process.stderr.write("flow diagnostic " + "y".repeat(40 * 1024));
+    process.exitCode = 7;
+  }
   else {
     if (!args.includes("--follow") || !args.includes("--json")) throw new Error("expected raw flow JSON");
     const start = Number(args[2]);

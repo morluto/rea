@@ -1629,7 +1629,8 @@ export class KunaSessionClient implements AnalysisClient {
     if (terminal !== undefined) {
       const execution = this.#execution([], installation, answer);
       return err(
-        terminal.retainPartialObservation(
+        // The graph producer can fail multiple waiters with one error.
+        kunaQueryFailureForCaller(terminal, operation).retainPartialObservation(
           createEvidence(
             this.#target,
             execution.provider,

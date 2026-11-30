@@ -557,6 +557,73 @@ test("retains typed CFG timeout recovery alongside successful references", async
   });
 });
 
+test("retains bounded enrichment failure output in complete Evidence", async ({
+  mcp,
+}) => {
+  const { client, observe } = await machoSession(
+    mcp,
+    "rea-kuna-structure-diagnostic-",
+    machoInventoryImage(),
+    { flow: "diagnostic-exit", pointerAliasReferences: true },
+  );
+  const summary = await observe("analyze_function", {
+    procedure: "main",
+    include_structure: true,
+  });
+  expect(summary.normalized_result).toMatchObject({
+    summary: {
+      scoped_coverage: {
+        cfg: { status: "unknown" },
+        incoming_references: { status: "partial" },
+        outgoing_references: { status: "partial" },
+      },
+    },
+  });
+  expect(JSON.stringify(summary)).not.toContain("flow tail");
+  expect(JSON.stringify(summary)).not.toContain("y".repeat(1024));
+  const { parent_evidence_id } = summary.normalized_result as {
+    parent_evidence_id: string;
+  };
+  const bundle = await client.callTool({
+    name: "get_evidence_bundle",
+    arguments: {
+      detail: "records",
+      filters: { evidence_id: parent_evidence_id },
+    },
+  });
+  expect(bundle.isError, JSON.stringify(bundle.content)).not.toBe(true);
+  expect(bundle.structuredContent).toMatchObject({
+    result: {
+      records: [
+        {
+          evidence_id: parent_evidence_id,
+          raw_result: {
+            structure_sources: {
+              failures: {
+                cfg: {
+                  code: "execution_failure",
+                  message: expect.stringContaining("See complete Evidence"),
+                  details: {
+                    captured_output: {
+                      stdout: "x".repeat(4087) + "flow tail",
+                      stderr: "flow diagnostic " + "y".repeat(40 * 1024),
+                      stdout_bytes: 5009,
+                      stderr_bytes: 16 + 40 * 1024,
+                      truncated: true,
+                      exit_code: 7,
+                      signal: null,
+                    },
+                  },
+                },
+              },
+            },
+          },
+        },
+      ],
+    },
+  });
+});
+
 test("limits large enriched MCP reference pages by bytes and resumes at the next row", async ({
   mcp,
 }) => {

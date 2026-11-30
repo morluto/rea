@@ -615,11 +615,83 @@ it("retains the bounded flow dossier as Evidence when reference cleanup is unpro
         outgoing_references: { status: "unknown" },
       },
     });
+    expect(result.error.capturedOutput?.stdout).toContain('"direction":"to"');
+    expect(partial.raw_result).not.toHaveProperty(
+      "structure_sources.failures.incoming_references.details.captured_output",
+    );
     expect(
       (await fakeKunaCalls(kuna))
         .filter(({ argv }) => argv[0] === "xrefs")
         .map(({ argv }) => argv[2]),
     ).toEqual(["--to"]);
+  } finally {
+    cleanup.release();
+    expect(await client.close()).toEqual({ ok: true, value: null });
+  }
+});
+
+it("keeps each concurrent dossier on its own error when graph cleanup is unproven", async () => {
+  const cleanup = unprovenCleanupLauncher("decompile-graph");
+  const { open, kuna } = await session(
+    "rea-kuna-shared-dossier-failure-",
+    { referenceDelayMs: 100 },
+    {},
+    cleanup.launcher,
+  );
+  const client = open();
+  const requests = FUNCTIONS.slice(0, 2).map(({ name, addr }) => ({
+    parameters: { procedure: name, include_structure: true },
+    procedure: { name, address: addr },
+  }));
+  try {
+    await run(client, "procedure_assembly", { procedure: "main" });
+    const responses = await Promise.all(
+      requests.map(({ parameters }) =>
+        client.execute("analyze_function", parameters, {
+          signal: AbortSignal.timeout(5000),
+        }),
+      ),
+    );
+    expect(
+      (await fakeKunaCalls(kuna)).filter(
+        ({ argv }) => argv[0] === "decompile-graph",
+      ),
+    ).toHaveLength(1);
+    const failures = responses.map((response) => {
+      if (response.ok)
+        throw new Error("Unconfirmed graph cleanup reported success");
+      expect(response.error).toMatchObject({
+        cleanupIncomplete: true,
+        diagnostics: { producer_operation: "kuna:call-graph" },
+      });
+      return response.error;
+    });
+    expect(failures[0]?.cause).toBe(failures[1]?.cause);
+    expect(failures[0]?.cause).toHaveProperty("partialObservation", undefined);
+    expect(failures[0]?.cleanupResources).toEqual(
+      failures[1]?.cleanupResources,
+    );
+    const evidence = failures.map(({ partialObservation }) =>
+      parseEvidence(partialObservation),
+    );
+    expect(
+      evidence.map(({ parameters, normalized_result }) => ({
+        parameters,
+        normalized_result,
+      })),
+    ).toMatchObject(
+      requests.map(({ parameters, procedure }) => ({
+        parameters,
+        normalized_result: { procedure, callers: [], callees: [] },
+      })),
+    );
+    expect(new Set(evidence.map(({ evidence_id }) => evidence_id)).size).toBe(
+      2,
+    );
+    cleanup.release();
+    expect(await client.close()).toEqual({ ok: true, value: null });
+    for (const failure of failures)
+      expect(failure.cleanupIncomplete).toBe(false);
   } finally {
     cleanup.release();
     expect(await client.close()).toEqual({ ok: true, value: null });

@@ -1,13 +1,18 @@
 import type { AnalysisError } from "../domain/analysisErrorBase.js";
 import { AnalysisCancelledError } from "../domain/analysisErrorCore.js";
 import { analysisErrorUserMessage } from "../domain/analysisErrorPresentation.js";
-import { projectAnalysisErrorWithoutCapturedOutput } from "../domain/analysisErrorProjection.js";
+import {
+  projectAnalysisError,
+  projectAnalysisErrorWithoutCapturedOutput,
+} from "../domain/analysisErrorProjection.js";
 import { currentAnalysisSettingOverride } from "../domain/analysisOperationSnapshot.js";
 import { DEFAULT_KUNA_REFERENCE_PROJECTION_BYTES } from "../domain/analysisResourceLimits.js";
 import { analysisSettingLimit } from "../domain/analysisSettingDefinitions.js";
 import type { FunctionDossier } from "../domain/native/functionDossier.js";
 import type { Result } from "../domain/result.js";
+import { ProviderAdapterError } from "../domain/providerAdapterError.js";
 import { jsonValueByteLength } from "../domain/jsonValueByteLength.js";
+import { jsonStringByteLength } from "../domain/jsonStringByteLength.js";
 import {
   KUNA_FUNCTION_FLOW_OPERATION,
   type KunaFlowEntry,
@@ -22,6 +27,7 @@ type Coverage = NonNullable<FunctionDossier["scoped_coverage"]>;
 type Facet = NonNullable<Coverage["cfg"]>;
 type Edges = FunctionDossier["incoming_references"];
 const projectionSetting = "kuna.reference_projection_bytes";
+const failureMessageBytes = 1024;
 const unavailableKind = {
   available: false as const,
   reason:
@@ -34,6 +40,14 @@ const terminalError = (
   error?.cleanupIncomplete || error instanceof AnalysisCancelledError
     ? error
     : undefined;
+
+const failureReason = (
+  error: AnalysisError,
+  message = analysisErrorUserMessage(error),
+): string =>
+  jsonStringByteLength(message, failureMessageBytes) <= failureMessageBytes
+    ? message
+    : `Kuna acquisition failed (${error._tag}). See complete Evidence for diagnostics.`;
 
 const coverage = (
   scope: Facet["scope"],
@@ -57,7 +71,7 @@ const coverage = (
         reason:
           result === undefined
             ? "Acquisition was not attempted."
-            : analysisErrorUserMessage(result.error, "continuing"),
+            : failureReason(result.error),
       };
 
 const procedureIdentity = (
@@ -245,11 +259,21 @@ export const acquireKunaDossierStructure = async (
         ["incoming_references", pair?.incoming],
         ["outgoing_references", pair?.outgoing],
       ] as const
-    ).flatMap(([facet, result]) =>
-      result?.ok === false
-        ? [[facet, projectAnalysisErrorWithoutCapturedOutput(result.error)]]
-        : [],
-    ),
+    ).flatMap(([facet, result]) => {
+      if (result?.ok !== false) return [];
+      // The enclosing error already retains the terminal command's capture.
+      const projected =
+        result.error === terminal
+          ? projectAnalysisErrorWithoutCapturedOutput(result.error)
+          : projectAnalysisError(result.error);
+      // Command-exit messages can repeat a long stderr line already in the capture.
+      const message =
+        result.error instanceof ProviderAdapterError &&
+        (result.error.capturedOutput?.stderr.length ?? 0) > failureMessageBytes
+          ? failureReason(result.error, projected.message)
+          : projected.message;
+      return [[facet, { ...projected, message }]];
+    }),
   );
   return {
     terminal,
