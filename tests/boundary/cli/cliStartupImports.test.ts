@@ -162,9 +162,13 @@ const HEAVY_SHARED_MODULES = [
 ] as const;
 
 // Report each resolved deferred package on stderr without changing resolution.
-const createResolutionHook = (
-  entries: readonly { readonly name: string; readonly path: string }[],
-): string =>
+interface ImportMarker {
+  readonly name: string;
+  readonly path: string;
+  readonly bundledSource?: boolean;
+}
+
+const createResolutionHook = (entries: readonly ImportMarker[]): string =>
   `data:text/javascript,${encodeURIComponent(`
 import { registerHooks } from "node:module";
 const imports = ${JSON.stringify(entries)};
@@ -182,6 +186,20 @@ registerHooks({
       process.stderr.write(${JSON.stringify(MARKER)} + name.name + "\\n");
     return resolved;
   },
+  load(url, context, next) {
+    const loaded = next(url, context);
+    if (!url.includes("/dist/cli-runtime/") || loaded.source == null) return loaded;
+    const bundled = imports.filter((item) => item.bundledSource);
+    if (bundled.length === 0) return loaded;
+    const source = typeof loaded.source === "string"
+      ? loaded.source
+      : Buffer.from(loaded.source).toString("utf8");
+    for (const item of bundled) {
+      if (source.includes("// " + item.path.slice(1) + "\\n"))
+        process.stderr.write(${JSON.stringify(MARKER)} + item.name + "\\n");
+    }
+    return loaded;
+  },
 });
 `)}`;
 
@@ -195,10 +213,7 @@ const resolvedMarkers = (stderr: string): ReadonlySet<string> =>
 
 const resolvedPackages = async (
   arguments_: readonly string[],
-  entries: readonly {
-    readonly name: string;
-    readonly path: string;
-  }[] = DEFERRED_IMPORTS,
+  entries: readonly ImportMarker[] = DEFERRED_IMPORTS,
 ): Promise<ReadonlySet<string>> => {
   const commands = await createVerifierCommands();
   onTestFinished(() => commands.close());
@@ -336,10 +351,12 @@ describe("CLI startup imports", () => {
         {
           name: "one-shot-operation-catalog",
           path: "/dist/application/oneShotOperationInput.js",
+          bundledSource: true,
         },
         {
           name: "composed-workflow-evidence",
           path: "/dist/application/WorkflowEvidence.js",
+          bundledSource: true,
         },
       ],
     );
