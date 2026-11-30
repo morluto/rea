@@ -46,10 +46,12 @@ can expose the namespace through its paginated Code Mode search. The receipt
 reports how many schemas the client actually sent inline.
 
 The **Native MCP registration** workflow runs pinned client versions on changes
-to the covered paths and on manual dispatch. Its weekly run checks the current
-npm releases. Each client installs and runs in a container with a copy of the
-tracked source and no GitHub credentials or runner mounts. The Codex job uploads
-its registration failure report when available.
+to the covered paths and on manual dispatch. Its weekly Linux jobs check the
+current npm releases. Linux client jobs run in containers with tracked source
+and no injected GitHub credentials or runner mounts. The OpenCode Windows job
+runs on a hosted Windows runner. It builds and installs the tested revision in
+temporary directories, then saves the call receipt and package provenance. The
+Codex job uploads its registration failure report when available.
 
 ### Check a desktop release
 
