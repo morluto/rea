@@ -244,14 +244,22 @@ preserving your REA client entry. See the
 
 ## VS Code
 
-`rea setup --client vscode` configures the default VS Code user profile's
-`mcp.json`. Setup honors `VSCODE_PORTABLE` and `VSCODE_APPDATA` when they are
-present in its environment. It cannot infer a running window's named profile
-or `--user-data-dir`; configure that profile separately when needed.
+Setup detects the native Copilot integration from VS Code's user directory.
+`rea setup --client github-copilot` and `rea setup --client copilot_cli`
+select it explicitly. Setup writes `mcpServers.rea` in
+`$COPILOT_HOME/mcp-config.json` or `~/.copilot/mcp-config.json` when
+`COPILOT_HOME` is unset. `rea doctor --client` accepts the same client names.
+Plain `rea uninstall` scans supported clients for REA registrations and takes
+no `--client` flag.
+Run these commands on the host where the Copilot harness runs. See the
+[VS Code MCP configuration reference](https://code.visualstudio.com/docs/agents/reference/mcp-configuration).
 
-`rea setup --client copilot_cli` instead configures Copilot's user
-`mcp-config.json`. VS Code can forward eligible profile servers to Copilot
-sessions; see the [VS Code MCP configuration reference](https://code.visualstudio.com/docs/agents/reference/mcp-configuration).
+Use `--client vscode_local` or `--client vscode` for the deprecated Local harness.
+Setup keeps `vscode` as the client ID so older updaters can refresh the existing
+registration. The target is the default VS Code user profile's `mcp.json`,
+with `VSCODE_PORTABLE` and `VSCODE_APPDATA` overrides. Configure named profiles
+and custom `--user-data-dir` paths separately. `rea mcp add --agent vscode`
+also targets the editor-managed configuration.
 
 ## GitHub Copilot CLI
 
@@ -360,6 +368,16 @@ log showed REA starting and answering `tools/list`. Uninstall against the real
 app is unverified.
 
 ## Claude Code
+
+Claude Code's local `managed-mcp.json` controls which MCP servers it loads.
+An empty managed server map still supersedes the user registration. Doctor
+names that file when it applies, and setup leaves managed files alone. REA also
+checks the local `managed-settings.json` for a provided `rea` server and
+literal name or command denies. These files are in
+`/Library/Application Support/ClaudeCode` on macOS, `/etc/claude-code` on
+Linux and WSL, and `C:\Program Files\ClaudeCode` on Windows. Use the client's
+own status for cloud and device policy or rules that expand environment
+variables. [Claude Code managed MCP](https://code.claude.com/docs/en/managed-mcp)
 
 Claude Code normally defers MCP tool definitions through tool search. It
 [turns tool search off](https://code.claude.com/docs/en/mcp#configure-tool-search)
@@ -518,6 +536,15 @@ Setup and doctor follow Qwen Code's tilde and working-directory-relative home
 overrides. Qwen Code also discovers personal skills in `~/.agents/skills`,
 where setup installs the bundled workflow.
 
+Doctor checks the effective MCP entry in Qwen Code's order: system defaults,
+user settings, trusted workspace settings in `.qwen/settings.json`, and system
+settings. It honors `QWEN_CODE_SYSTEM_DEFAULTS_PATH`,
+`QWEN_CODE_SYSTEM_SETTINGS_PATH`, and matching `mcp.excluded` patterns. If a
+workspace entry wins, run `qwen mcp list` in that workspace to check the server's
+separate approval. Setup writes user registrations. When the effective
+entry comes from system defaults, update the defaults or create a user
+override that retains the settings you need.
+
 If an existing direct-script registration fails with `env: node: No such file or
 directory`, refresh it through setup as described under [Launchers and PATH](#launchers-and-path).
 For an immediate Qwen-specific workaround, when Node is installed in
@@ -529,6 +556,15 @@ parent environment does not establish that Qwen removed Homebrew from it.
 
 ## Antigravity
 
+For Antigravity, setup writes `mcpServers.rea` into the user-level
+`~/.gemini/config/mcp_config.json` (`%USERPROFILE%\.gemini\config\mcp_config.json`
+on Windows). Antigravity also loads `<workspace>/.agents/mcp_config.json` from
+the working directory up to the repository root, or only the working directory
+outside a Git repository. A same-named server there overrides the user entry,
+and doctor reports that workspace file. Use
+`rea mcp add --no-global --agent antigravity` to write the working directory's
+`.agents/mcp_config.json`, and `rea uninstall --project DIR` to remove REA's row
+from `DIR/.agents/mcp_config.json`.
 Antigravity 2.0 discovers personal skills in `~/.gemini/config/skills`.
 Setup installs its selected skill copy there.
 
@@ -542,12 +578,23 @@ bundled skill under the shared `~/.agents/skills`.
 
 ## Windsurf
 
-For Windsurf, setup writes `mcpServers.rea` into the user-level
-`~/.codeium/windsurf/mcp_config.json` (`%USERPROFILE%\.codeium\windsurf\mcp_config.json`
-on Windows). Entries carry `command`, `args`, and `env`; stdio is the default
-transport. Setup manages only this user-scope file. Windsurf has no
-client-specific skill directory, so setup installs the bundled skill under the
-shared `~/.agents/skills`.
+Windsurf Cascade opens the same user MCP file as Devin. Setup and
+`rea mcp add --agent windsurf` write `mcpServers.rea` to
+`$XDG_CONFIG_HOME/devin/mcp_config.json` on macOS and Linux (default
+`~/.config/devin/mcp_config.json`) or `%APPDATA%\devin\mcp_config.json` on
+Windows. Selecting Windsurf and Devin together produces one setup action.
+See [Windsurf Cascade MCP configuration](https://docs.devin.ai/windsurf/plugins/cascade/mcp).
+
+The editor discovery folders are `~/.codeium/windsurf` for stable and
+`~/.codeium/windsurf-next` for Next. If an earlier REA setup registered only
+with editor discovery, rerun `rea setup --client windsurf` to register with
+Cascade. Setup leaves editor discovery settings in place, so review any custom
+options you want in Cascade separately. Doctor reports owned entries still in
+the former stable file, independently of the Cascade registration. If you
+still use editor discovery, update its `rea` launcher separately. Otherwise,
+remove that row after verifying Cascade. Uninstall can remove owned REA entries
+from both files. Windsurf uses the shared `~/.agents/skills` directory for the
+bundled skill.
 
 ## Command Code
 
@@ -601,7 +648,10 @@ registration. Codex's server and per-tool approval policies are user choices.
 Setup patches REA's connection fields in the selected file and retains other
 server settings, including `default_tools_approval_mode`, nested
 `[mcp_servers.rea.tools.<name>]` tables, tool allow/deny lists, and unrecognized
-client settings. Doctor accepts Codex's per-tool policy tables. Known malformed
+client settings. Doctor also checks the working directory type, the bootstrap flags `required` and
+`supports_parallel_tool_calls` and the `env_vars` list. Each list item can be a
+variable name or a table with `name` and optional `source` (`local` or
+`remote`). Setup retains these references without expanding them. Known malformed
 policy values block setup before it writes the configuration or a backup, and
 the diagnostic identifies the setting to repair. See the
 [Codex configuration reference](https://developers.openai.com/codex/config-reference/)
@@ -614,13 +664,13 @@ REA was invoked through another symlink. Setup also retains that spelling when
 another field, such as an invalid timeout, needs repair. Unresolved identity
 does not prove equivalence.
 
-| Settings                                    | Setup ownership                                                                         |
-| ------------------------------------------- | --------------------------------------------------------------------------------------- |
-| Launcher, transport and activation          | Refreshes the REA stdio connection and enables it.                                      |
-| Explicit server environment                 | Preserves configured overrides and merges selected provider settings.                   |
-| Codex timeouts                              | Retains positive values; repairs missing or invalid values to recommended REA defaults. |
-| Codex approval policies and tool selections | Retains caller choices; refuses known malformed values.                                 |
-| Unrelated or future server settings         | Retains their parsed values.                                                            |
+| Settings                                    | Setup ownership                                                                   |
+| ------------------------------------------- | --------------------------------------------------------------------------------- |
+| Launcher, transport and activation          | Refreshes the REA stdio connection and enables it.                                |
+| Explicit server environment                 | Preserves configured overrides and merges selected provider settings.             |
+| Codex timeouts                              | Keeps positive deadlines, defaults missing ones and flags malformed milliseconds. |
+| Codex approval policies and tool selections | Retains caller choices; refuses known malformed values.                           |
+| Unrelated or future server settings         | Retains their parsed values.                                                      |
 
 Dry-run applies the same policy validation and writes no files. A successful
 refresh keeps an exact recovery snapshot of the original configuration;
@@ -631,8 +681,10 @@ configuration alignment; it does not prove that a particular client or fork
 successfully exposes every REA tool.
 
 Codex treats an unset or empty `CODEX_HOME` as `~/.codex`. Its MCP server
-registration supports `startup_timeout_sec` for connection initialization and
-`tool_timeout_sec` for each tool call. New REA registrations use a 30-second
+registration accepts `startup_timeout_sec` or the integer `startup_timeout_ms`
+for connection initialization and `tool_timeout_sec` for each tool call.
+When both startup settings exist, Codex uses seconds. Setup preserves a
+positive milliseconds-only timeout in its original unit. New REA registrations use a 30-second
 startup timeout and a tool timeout derived from the known provider
 allowance plus 120 seconds of operation headroom. This yields 450 seconds for
 the default Ghidra allowance; an explicit Ghidra startup timeout of 2700
@@ -661,6 +713,53 @@ longer selected JADX deadline.
 These values are client-side deadlines, so increase them in `~/.codex/config.toml` if a
 workload needs more time. Devin honors `XDG_CONFIG_HOME` for its
 `devin/mcp_config.json` on non-Windows systems.
+
+REA setup configures only Devin's user file. Devin also reads
+`.devin/mcp_config.json` and `.devin/mcp_config.local.json` from the working
+directory up to the project root (the nearest `.git` or `.jj`). A nested
+directory outranks its ancestors, and the local file wins within the same
+directory. The highest `rea` entry replaces lower ones. Doctor reports the
+file that supplies the entry. Use `rea uninstall --project DIR` to remove an
+owned entry from a project's `.devin` files.
+
+### ChatGPT Work on macOS
+
+If Work shows tools outside the families you selected, check the REA entry in
+the trusted project's `.codex/config.toml`. On macOS build 30866, Work started
+REA without the literal `REA_MCP_TOOL_FAMILIES` value from
+`[mcp_servers.rea.env]`, so REA advertised its default catalog. The Codex CLI
+bundled with that app delivered the same setting correctly.
+
+For a non-sensitive family selector, replace the existing REA entry's
+`command` and `args` with the launcher below. Substitute the absolute Node and
+REA paths from your registration, then open a fresh Work window in that project.
+
+```toml
+[mcp_servers.rea]
+command = "/usr/bin/env"
+args = [
+  "REA_MCP_TOOL_FAMILIES=electron,javascript-runtime",
+  "/absolute/path/to/node",
+  "/absolute/path/to/rea.mjs",
+  "mcp",
+]
+```
+
+REA treats this wrapper as manually managed. Doctor reports foreign launcher
+ownership and setup leaves the entry alone. Command arguments are visible to
+local process inspection, so keep credentials out of the launcher.
+
+If the server is missing altogether, check its `env_vars` list. On the same
+build, a server with `env_vars = [{ name = "LANG", source = "local" }]` did
+not finish initialization. Using `env_vars = ["LANG"]` for that local variable
+allowed it to start. The bundled CLI accepted both spellings.
+[Literal environment report](https://github.com/openai/codex/issues/64622) ·
+[Structured environment report](https://github.com/openai/codex/issues/64625)
+
+Work returned a final answer in all three paired checks, including the runs
+with a missing server. If you're reporting an “Error in message stream,”
+include the desktop build and which configuration produced the error in a fresh
+window. [Desktop test results](https://github.com/morluto/rea/issues/15077#issuecomment-7259889703)
 
 ### Codex with Moonshot or Kimi models
 
@@ -855,13 +954,13 @@ removal are covered by `tests/acceptance/setup/clineClientSetup.test.ts`.
 Setup, doctor, update, uninstall and `rea mcp add` share one definition for each
 of these clients. Setup offers a client when its directory exists.
 
-| Client                  | `--client`     | User configuration                                                                                                              | Server table      |
-| ----------------------- | -------------- | ------------------------------------------------------------------------------------------------------------------------------- | ----------------- |
-| Cline VS Code extension | `cline_vscode` | `<VS Code user directory>/globalStorage/saoudrizwan.claude-dev/settings/cline_mcp_settings.json`                                | `mcpServers`      |
-| Kiro                    | `kiro`         | `~/.kiro/settings/mcp.json`, shared by the IDE and CLI                                                                          | `mcpServers`      |
-| Mastra Code             | `mastracode`   | `~/.mastracode/mcp.json`                                                                                                        | `mcpServers`      |
-| Zed                     | `zed`          | `~/.config/zed/settings.json` on macOS, `%APPDATA%\Zed\settings.json` on Windows, `$XDG_CONFIG_HOME/zed/settings.json` on Linux | `context_servers` |
-| Amp                     | `amp`          | `~/.config/amp/settings.json`, or `settings.jsonc` when that is the only one                                                    | `amp.mcpServers`  |
+| Client                  | `--client`     | User configuration                                                                                                                                                                      | Server table      |
+| ----------------------- | -------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------- |
+| Cline VS Code extension | `cline_vscode` | `<VS Code user directory>/globalStorage/saoudrizwan.claude-dev/settings/cline_mcp_settings.json`                                                                                        | `mcpServers`      |
+| Kiro                    | `kiro`         | `~/.kiro/settings/mcp.json`, or `$KIRO_HOME/settings/mcp.json` when `KIRO_HOME` is absolute and not a filesystem root, the home folder, or an ancestor of it; shared by the IDE and CLI | `mcpServers`      |
+| Mastra Code             | `mastracode`   | `~/.mastracode/mcp.json`                                                                                                                                                                | `mcpServers`      |
+| Zed                     | `zed`          | `~/.config/zed/settings.json` on macOS, `%APPDATA%\Zed\settings.json` on Windows, `$XDG_CONFIG_HOME/zed/settings.json` on Linux                                                         | `context_servers` |
+| Amp                     | `amp`          | `~/.config/amp/settings.json`, or `settings.jsonc` when that is the only one                                                                                                            | `amp.mcpServers`  |
 
 The Cline extension keeps a separate settings file in each editor that runs
 it. `cline_vscode_insiders`, `cline_vscodium`, `cline_cursor` and
@@ -869,12 +968,34 @@ it. `cline_vscode_insiders`, `cline_vscodium`, `cline_cursor` and
 (`Code - Insiders`, `VSCodium`, `Cursor` or `Windsurf` in place of `Code`), and
 setup offers each where that editor's Cline settings folder exists.
 `VSCODE_APPDATA` applies to all of them; `VSCODE_PORTABLE` only to VS Code.
-`rea mcp add --agent cline` keeps add-mcp's meaning, VS Code. A same-named server in a Kiro,
-Mastra Code, Zed or Amp project file overrides the user registration; doctor
-reports the user file. Mastra Code keeps enabled state outside `mcp.json`, and
-Amp's managed settings and `amp.mcpPermissions` can block a server; doctor
-cannot observe either. When both Amp settings files exist, Amp does not
-document which it reads, so REA refuses to choose; merge them into one file.
+`rea mcp add --agent cline` keeps add-mcp's meaning, VS Code. A same-named server
+in a Kiro or Zed project file overrides the user registration; doctor
+reports the user file for those clients. For Mastra Code, doctor checks
+`.mastracode/mcp.json` and then `.mcp.json` at the Git worktree root, or in the
+working directory outside Git, before the user file. Each higher-priority file
+replaces the complete same-named server entry. Setup writes the user file.
+Run `rea mcp add --agent mastracode --no-global` from the project root to write
+its `.mastracode/mcp.json`.
+
+Mastra Code keeps per-server enabled state outside `mcp.json`. Doctor
+checks the environment-wide disable flag separately.
+
+Mastra Code skips all MCP sources when `MASTRACODE_DISABLE_MCP` is `1`,
+`true`, `yes`, or `on`, ignoring case and surrounding whitespace. Run setup
+or `rea mcp add` with the flag unset or false to prepare a registration the
+client will load.
+
+Amp reads the nearest `.amp/settings.json` or `.amp/settings.jsonc` from the
+working directory up to the Git root, or only the working directory outside a
+Git repository. A same-named server there overrides the user entry, and doctor
+reports the workspace file. Run `rea uninstall --project DIR` to remove REA's
+row from the workspace file in `DIR`.
+
+Amp's managed settings, `amp.mcpPermissions` and workspace-server approval can
+block a server. Doctor reports workspace approval as unknown. Run
+`amp mcp doctor rea` from the project to check approval and startup. When a
+workspace has both settings files, Amp uses `settings.json`. At user scope,
+REA asks you to consolidate the two files before editing either one.
 On Linux, `FLATPAK_XDG_CONFIG_HOME` selects Zed's folder as Zed itself does,
 and a Flathub Zed's `~/.var/app/dev.zed.Zed/config/zed` is used when only that
 folder exists; with both it and the native folder present, REA cannot tell which

@@ -22,6 +22,10 @@ import {
   type MacosPkgParseError,
 } from "../domain/macosPkgFormat.js";
 import { observedSymlinkTarget } from "../domain/symlinkTarget.js";
+import {
+  isXmlElementDepthLimit,
+  XML_ELEMENT_DEPTH_ALLOWANCE,
+} from "../domain/xmlDocument.js";
 import type { StableRegularFileDescriptor } from "../filesystem/RegularFile.js";
 import { readFileHandleChunks } from "../filesystem/readFileHandleChunks.js";
 import { readArtifactFileBytes } from "./ArtifactFileRange.js";
@@ -223,6 +227,9 @@ const readerFailure = (error: MacosPkgParseError): ArtifactReaderFailure =>
     ? new ArtifactReaderFailure("limit", error.message, {
         boundary: "capacity",
         parserLimit: error.failure.limit,
+        ...(isXmlElementDepthLimit(error)
+          ? { fixedAllowance: XML_ELEMENT_DEPTH_ALLOWANCE }
+          : {}),
         cause: error,
       })
     : artifactFormatFailure(error.failure, { cause: error });
@@ -965,6 +972,9 @@ export class MacosPkgArtifactReader implements ArtifactReader {
           path: bundle.path,
           cf_bundle_identifier: bundle.cfBundleIdentifier,
           cf_bundle_version: bundle.cfBundleVersion,
+          ...(bundle.cfBundleShortVersion === null
+            ? {}
+            : { cf_bundle_short_version: bundle.cfBundleShortVersion }),
         })),
         preinstall: parsed.value.preinstall,
         postinstall: parsed.value.postinstall,
