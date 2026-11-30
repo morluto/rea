@@ -10,6 +10,7 @@ import {
   AnalysisResourceConstraintError,
 } from "../../../src/domain/analysisErrorCore.js";
 import { analysisErrorRefusal } from "../../../src/domain/analysisErrorRefusal.js";
+import { projectAnalysisError } from "../../../src/domain/analysisErrorProjection.js";
 import { EVTX_ARCHIVE_BUDGETS } from "../../../src/domain/evtxArchive/evtxArchiveQuery.js";
 import { inspectEvtxArchiveEvidence } from "../../../src/application/evtxArchive/EvtxArchiveService.js";
 
@@ -54,7 +55,12 @@ it("names max_file_bytes as adjustable when the log exceeds the caller budget", 
   expect(result.ok).toBe(false);
   if (result.ok || !(result.error instanceof AnalysisResourceConstraintError))
     throw new Error("Expected a resource-constraint refusal");
-  expect(result.error.remediationAction).toContain("max_file_bytes");
+  // Recovery is derived by the shared adjustable-budget formatter from the
+  // typed limit, so it names the per-call control rather than a bolt-on
+  // sentence, and the CLI adapter can spell it as --max-file-bytes.
+  expect(projectAnalysisError(result.error).remediation.action).toContain(
+    "max_file_bytes",
+  );
 });
 
 it("binds the refused max_file_bytes as an adjustable budget that names the needed size", async () => {

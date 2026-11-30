@@ -228,29 +228,26 @@ export const fixedCeilingConstraint = (
     fixedAllowance: ceiling,
   });
 
-/** Project an observed file size against the per-call parameter that refused it. */
+/**
+ * Project an observed file size against the per-call parameter that refused
+ * it. The typed `limit` carries the measured need, so the shared adjustable
+ * budget formatter derives recovery in the delivering adapter's spelling (the
+ * CLI names `--max-file-bytes` and the command). A hand-written sentence here
+ * would bypass that and drop the adapter's spelling.
+ */
 export const parameterFileSizeConstraint = (
   operation: string,
   reason: string,
   limit: AnalysisParameterLimit,
   observedBytes: bigint | undefined,
-  description: string,
   options?: AnalysisErrorOptions,
 ): AnalysisResourceConstraintError => {
-  const { parameter, effective_value: effective, maximum } = limit;
+  const { parameter, effective_value: effective } = limit;
   const required =
     observedBytes === undefined ||
     observedBytes > BigInt(Number.MAX_SAFE_INTEGER)
       ? undefined
       : Number(observedBytes);
-  const atCeiling = effective >= maximum;
-  const exceedsCeiling =
-    observedBytes !== undefined && observedBytes > BigInt(maximum);
-  const maximumText = String(maximum);
-  const remediationAction =
-    atCeiling || exceedsCeiling
-      ? `Select a ${description} no larger than the ${maximumText}-byte ${parameter} ceiling. Reply paging does not change file admission.`
-      : `${required === undefined ? `Raise ${parameter} above ${String(effective)}` : `Raise ${parameter} to at least ${String(required)}`} (up to ${maximumText}), or select a smaller ${description}. The change applies on the next call.`;
   return new AnalysisResourceConstraintError(
     operation,
     "file-size",
@@ -266,7 +263,6 @@ export const parameterFileSizeConstraint = (
         ...limit,
         ...(required === undefined ? {} : { required_value: required }),
       },
-      remediationAction,
     },
   );
 };

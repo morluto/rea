@@ -44,7 +44,6 @@ const readFailure = (failure: unknown, input: InspectEvtxArchiveInput) =>
           refusal.message,
           evtxArchiveBudgetLimit("max_file_bytes", input.max_file_bytes),
           refusal.observedBytes,
-          "log",
           details,
         ),
     },
