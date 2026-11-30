@@ -7,7 +7,8 @@ import {
   DESKTOP_BUILD_PROVIDER_ID,
   isDesktopBuildCheck,
 } from "../domain/doctorProviderIds.js";
-import type { DoctorScope, DoctorSkillState } from "./Doctor.js";
+import type { DoctorScope } from "./Doctor.js";
+import type { DoctorSkillState } from "./SkillIdentityState.js";
 import type {
   DoctorCheck,
   DoctorProviderInspection,

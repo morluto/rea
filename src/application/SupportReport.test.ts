@@ -7,7 +7,10 @@ import { describe, expect, it, vi } from "vitest";
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
 import { DEFAULT_CATALOG_IDENTITY } from "../contracts/catalog/catalogIdentity.js";
 import { AnalysisError } from "../domain/analysisErrorBase.js";
-import { AnalysisCancelledError } from "../domain/analysisErrorCore.js";
+import {
+  AnalysisCancelledError,
+  cancelledBy,
+} from "../domain/analysisErrorCore.js";
 import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
 import { ProviderCleanupError } from "../domain/providerCleanupError.js";
 import {
@@ -15,12 +18,15 @@ import {
   supportReportSchema,
 } from "../domain/supportReport.js";
 import { PRODUCT_IDENTITY } from "../identity.js";
+import type { DesktopBuildFacts } from "../ports/DesktopBuildHost.js";
 import {
   AnalysisCleanupLease,
   AnalysisCleanupLeaseGroup,
   ArtifactResourceScope,
 } from "../resources/index.js";
+import type { DoctorHost } from "./Doctor.js";
 import {
+  createSupportReportHostFromDoctorHost,
   generateSupportReport,
   type SupportReportHost,
 } from "./SupportReport.js";
@@ -481,6 +487,154 @@ describe("generateSupportReport", () => {
     const partial = supportReportSchema.parse(caught.partialObservation);
     expect(partial.requested_checks.host).toBe(true);
     expect(partial.readiness.healthy).toBe(true);
+  });
+
+  it("redacts desktop build archive and Docker data paths containing spaces", async () => {
+    const archivePath = "/opt/Customer Confidential/build.tar.gz";
+    const dockerRoot = "/var/lib/Customer Docker Data/root";
+    const desktopFacts: DesktopBuildFacts = {
+      ps: { found: true, detail: "/usr/bin/ps" },
+      docker: {
+        status: "found",
+        path: "/opt/Customer Tools/bin/docker",
+        source: "environment",
+      },
+      daemon: { status: "reachable", rootDirectory: dockerRoot },
+      disk: { path: dockerRoot, freeBytes: 50 * 1000 ** 3 },
+      agentEnv: {
+        status: "found",
+        path: "/opt/Customer Tools/bin/agent-env",
+        source: "environment",
+        version: "0.0.1",
+      },
+      archive: {
+        path: archivePath,
+        source: "environment",
+        status: "missing",
+      },
+      registrations: [],
+      environmentSettings: ["REA_BUILD_COMPUTER_REA_ARCHIVE"],
+      solveEndpoint: "/opt/Customer Confidential/.agentenv/config.toml",
+      leftoverContainers: [],
+    };
+    const doctorHost: DoctorHost = {
+      platform: "linux",
+      architecture: "x64",
+      runtime: { id: "node", version: "24.22.1" },
+      homeDirectory: "/home/alice_private",
+      macosVersion: async () => undefined,
+      linuxDistribution: async () => ({
+        id: "ubuntu",
+        versionId: "24.04",
+        idLike: ["debian"],
+        packageFamily: "deb" as const,
+        hopperSetupSupported: true as const,
+      }),
+      inspectTarget: async () => ({
+        name: "target",
+        ok: true,
+        classification: "healthy",
+      }),
+      executable: async () => false,
+      inspectLinuxHopper: async () => {
+        throw new Error("not used");
+      },
+      linuxDemoRuntimeCheck: async () => ({
+        name: "hopper-demo",
+        ok: true,
+        classification: "healthy",
+      }),
+      brewHopperPath: async () => undefined,
+      manualHopperPaths: async () => [],
+      desktopBuildFacts: vi.fn(async () => desktopFacts),
+      installedSkillIdentity: vi.fn(async () => ({
+        version: PRODUCT_IDENTITY.skillVersion,
+        toolCount: DEFAULT_CATALOG_IDENTITY.counts.mcp_tools,
+        canonical: true,
+      })),
+      close: vi.fn(async () => undefined),
+    };
+    const host = createSupportReportHostFromDoctorHost(doctorHost, {
+      environment: {
+        HOME: "/home/alice_private",
+        REA_BUILD_COMPUTER_REA_ARCHIVE: archivePath,
+      },
+      username: "alice_private",
+      hostname: "alice-linux.local",
+      now: () => new Date("2026-11-30T15:00:00.000Z"),
+    });
+
+    const result = await generateSupportReport(
+      { providers: ["desktop_build"], approveProviderProbes: true },
+      host,
+    );
+
+    expect(result.status).toBe("ready");
+    if (result.status !== "ready") return;
+    const serialized = serializeSupportReport(result.report);
+    for (const forbidden of [
+      "Customer",
+      "Confidential",
+      "build.tar.gz",
+      "Docker Data",
+      "Customer Tools",
+      ".agentenv/config.toml",
+    ]) {
+      expect(serialized).not.toContain(forbidden);
+    }
+    expect(serialized).toContain("[REDACTED_PATH]");
+  });
+
+  it("retains completed host and client checks as a redacted partial report when a concurrent provider probe cancels", async () => {
+    const controller = new AbortController();
+    const host = createSupportHostFixture({
+      signal: controller.signal,
+      inspectClientRegistrations: vi.fn(async () => [
+        {
+          client: "codex",
+          state: "aligned" as const,
+          scope: "user" as const,
+          command: ["/Users/alice_private/bin/rea", "mcp"] as const,
+          config_path: "/Users/alice_private/.codex/config.toml",
+          command_identity: "owned" as const,
+          remediation: null,
+        },
+      ]),
+      inspectProviders: vi.fn(async () => {
+        controller.abort(new Error("cancelled during IDA registration read"));
+        throw cancelledBy("support_report", controller.signal);
+      }),
+    });
+
+    let caught: unknown;
+    try {
+      await generateSupportReport(
+        {
+          host: true,
+          clients: ["codex"],
+          providers: ["ida"],
+          approveProviderProbes: true,
+        },
+        host,
+      );
+    } catch (error: unknown) {
+      caught = error;
+    }
+
+    expect(caught).toBeInstanceOf(AnalysisCancelledError);
+    if (!(caught instanceof AnalysisCancelledError)) return;
+    expect(caught.partialObservation).toBeDefined();
+    const partial = supportReportSchema.parse(caught.partialObservation);
+    expect(partial.readiness.healthy).toBeNull();
+    expect(partial.readiness.checks.map(({ name }) => name)).toEqual(
+      expect.arrayContaining(["node", "host", "registration:codex"]),
+    );
+    expect(partial.readiness.clients).toEqual([
+      expect.objectContaining({ client: "codex", state: "aligned" }),
+    ]);
+    expect(partial.readiness.providers).toEqual([]);
+    expect(serializeSupportReport(partial)).not.toContain("alice_private");
+    expect(host.close).toHaveBeenCalledTimes(1);
   });
 
   it("closes host resources even when an inspection throws", async () => {

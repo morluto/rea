@@ -4,12 +4,17 @@ import { PRODUCT_IDENTITY, SDK_IDENTITY } from "../identity.js";
 import { loadDefaultCatalogIdentity } from "../contracts/catalog/defaultCatalogIdentity.js";
 import { uniqueSorted } from "../domain/canonicalOrdering.js";
 import { AnalysisError } from "../domain/analysisErrorBase.js";
-import { cancelledBy } from "../domain/analysisErrorCore.js";
+import { analysisErrorWithCleanupDependencies } from "../domain/analysisErrorCleanup.js";
+import {
+  AnalysisCancelledError,
+  cancelledBy,
+} from "../domain/analysisErrorCore.js";
 import {
   DESKTOP_BUILD_PROVIDER_ID,
   isDesktopBuildCheck,
   type DoctorProviderId,
 } from "../domain/doctorProviderIds.js";
+import { ProviderAdapterError } from "../domain/providerAdapterError.js";
 import { ProviderCleanupError } from "../domain/providerCleanupError.js";
 import { ok } from "../domain/result.js";
 import type { JavaScriptRuntime } from "../domain/runtimeVersion.js";
@@ -28,6 +33,7 @@ import {
   type SupportReportSkill,
 } from "../domain/supportReport.js";
 import { versionReport } from "../domain/versionReport.js";
+import type { DesktopBuildFacts } from "../ports/DesktopBuildHost.js";
 import type {
   DoctorCheck,
   DoctorProviderInspection,
@@ -70,6 +76,7 @@ export interface SupportReportProviderProbeResult {
     | readonly DoctorProviderInspection[]
     | undefined;
   readonly providerEnvironment?: Readonly<NodeJS.ProcessEnv> | undefined;
+  readonly knownPaths?: readonly string[] | undefined;
   readonly desktopBuildChecks?: readonly DoctorCheck[] | undefined;
 }
 
@@ -206,28 +213,82 @@ const buildSupportReport = async (
 ): Promise<SupportReport> => {
   if (host.signal?.aborted) throw cancelledBy("support_report", host.signal);
 
-  const [osVersion, hostChecks, registrations, skillIdentity, providerResult] =
-    await settleConcurrent([
-      resolveOsVersion(host),
-      requested.host
-        ? Promise.resolve(host.inspectHostReadiness?.() ?? [])
-        : Promise.resolve(undefined),
-      requested.clients.length > 0
-        ? Promise.resolve(host.inspectClientRegistrations?.(requested.clients))
-        : Promise.resolve(undefined),
-      requested.skill
-        ? Promise.resolve(
-            host.inspectSkillIdentity?.(
-              requested.clients.length > 0 ? requested.clients : undefined,
-            ),
-          )
-        : Promise.resolve(undefined),
-      requested.providers.length > 0
-        ? Promise.resolve(
-            host.inspectProviders?.(requested.providers, requested.clients),
-          )
-        : Promise.resolve(undefined),
-    ]);
+  const [
+    osVersionOutcome,
+    hostChecksOutcome,
+    registrationsOutcome,
+    skillIdentityOutcome,
+    providerResultOutcome,
+  ] = await Promise.allSettled([
+    Promise.resolve().then(() => resolveOsVersion(host)),
+    requested.host
+      ? Promise.resolve().then(() => host.inspectHostReadiness?.() ?? [])
+      : Promise.resolve(undefined),
+    requested.clients.length > 0
+      ? Promise.resolve().then(() =>
+          host.inspectClientRegistrations?.(requested.clients),
+        )
+      : Promise.resolve(undefined),
+    requested.skill
+      ? Promise.resolve().then(() =>
+          host.inspectSkillIdentity?.(
+            requested.clients.length > 0 ? requested.clients : undefined,
+          ),
+        )
+      : Promise.resolve(undefined),
+    requested.providers.length > 0
+      ? Promise.resolve().then(() =>
+          host.inspectProviders?.(requested.providers, requested.clients),
+        )
+      : Promise.resolve(undefined),
+  ]);
+
+  const rejected: unknown[] = [
+    osVersionOutcome,
+    hostChecksOutcome,
+    registrationsOutcome,
+    skillIdentityOutcome,
+    providerResultOutcome,
+  ].flatMap((outcome) =>
+    outcome.status === "rejected" ? [outcome.reason] : [],
+  );
+
+  const osVersion =
+    osVersionOutcome.status === "fulfilled"
+      ? osVersionOutcome.value
+      : undefined;
+  const hostChecks =
+    requested.host && hostChecksOutcome.status === "fulfilled"
+      ? hostChecksOutcome.value
+      : undefined;
+  const registrationsCompleted =
+    requested.clients.length > 0 && registrationsOutcome.status === "fulfilled";
+  const registrations = registrationsCompleted
+    ? registrationsOutcome.value
+    : undefined;
+  let skillCompleted =
+    requested.skill && skillIdentityOutcome.status === "fulfilled";
+  const skillIdentity =
+    requested.skill && skillIdentityOutcome.status === "fulfilled"
+      ? skillIdentityOutcome.value
+      : undefined;
+  const providersCompleted =
+    requested.providers.length > 0 &&
+    providerResultOutcome.status === "fulfilled";
+  const providerResult = providersCompleted
+    ? providerResultOutcome.value
+    : undefined;
+
+  let expectedSkillToolCount: number | undefined;
+  if (skillCompleted) {
+    try {
+      expectedSkillToolCount = (await loadDefaultCatalogIdentity()).counts
+        .mcp_tools;
+    } catch (cause: unknown) {
+      skillCompleted = false;
+      rejected.push(cause);
+    }
+  }
 
   const redactor = createRedactorForHost(host, {
     registrations,
@@ -256,7 +317,7 @@ const buildSupportReport = async (
   }
 
   const clientReports: SupportReportClient[] = [];
-  if (requested.clients.length > 0) {
+  if (registrationsCompleted) {
     const detected = registrations ?? [];
     for (const clientId of requested.clients) {
       const status = detected.find(({ client }) => client === clientId);
@@ -267,11 +328,10 @@ const buildSupportReport = async (
   }
 
   let skillReport: SupportReportSkill | null = null;
-  if (requested.skill) {
-    const defaultCatalog = await loadDefaultCatalogIdentity();
+  if (skillCompleted && expectedSkillToolCount !== undefined) {
     const projected = projectSkillStatus(
       skillIdentity,
-      defaultCatalog.counts.mcp_tools,
+      expectedSkillToolCount,
       redactor,
     );
     skillReport = projected.skill;
@@ -279,7 +339,7 @@ const buildSupportReport = async (
   }
 
   const providerReports: SupportReportProvider[] = [];
-  if (requested.providers.length > 0) {
+  if (providersCompleted) {
     for (const providerId of requested.providers) {
       const projected = projectProviderStatus(
         providerId,
@@ -296,8 +356,16 @@ const buildSupportReport = async (
     requested.skill ||
     requested.clients.length > 0 ||
     requested.providers.length > 0;
+  const incomplete = rejected.length > 0;
+  const healthy = incomplete
+    ? checks.some(({ ok }) => !ok)
+      ? false
+      : null
+    : anyRequested
+      ? checks.every(({ ok }) => ok)
+      : null;
 
-  return supportReportSchema.parse({
+  const report = supportReportSchema.parse({
     schema_version: SUPPORT_REPORT_SCHEMA_VERSION,
     generated_at: (host.now?.() ?? new Date()).toISOString(),
     rea: {
@@ -321,7 +389,7 @@ const buildSupportReport = async (
       providers: [...requested.providers],
     },
     readiness: {
-      healthy: anyRequested ? checks.every(({ ok }) => ok) : null,
+      healthy,
       checks,
       providers: providerReports,
       clients: clientReports,
@@ -333,6 +401,65 @@ const buildSupportReport = async (
       limitations: SUPPORT_REPORT_REDACTION_LIMITATIONS,
     },
   });
+
+  if (incomplete) {
+    const hasCompletedChecks =
+      checks.length > 0 ||
+      clientReports.length > 0 ||
+      providerReports.length > 0 ||
+      skillReport !== null;
+    throw composeProbeFailure(rejected, report, hasCompletedChecks);
+  }
+
+  return report;
+};
+
+const composeProbeFailure = (
+  rejected: readonly unknown[],
+  partialReport: SupportReport,
+  hasCompletedChecks: boolean,
+): unknown => {
+  const physical = rejected.find(
+    (cause) => !(cause instanceof AnalysisCancelledError),
+  );
+  const withCleanup = rejected.find(
+    (cause) => cause instanceof AnalysisError && cause.cleanupIncomplete,
+  );
+  const primaryCause = physical ?? withCleanup ?? rejected[0];
+  const secondaryCauses = rejected.filter((cause) => cause !== primaryCause);
+
+  if (
+    !(primaryCause instanceof AnalysisError) &&
+    !hasCompletedChecks &&
+    !secondaryCauses.some(
+      (cause) => cause instanceof AnalysisError && cause.cleanupIncomplete,
+    )
+  ) {
+    return primaryCause;
+  }
+
+  let failure: AnalysisError =
+    primaryCause instanceof AnalysisError
+      ? primaryCause
+      : new ProviderAdapterError("rea", "support_report", {
+          cause: primaryCause,
+        });
+  failure.retainPartialObservation(partialReport);
+
+  for (const secondary of secondaryCauses) {
+    if (secondary instanceof AnalysisError) {
+      if (secondary.cleanupIncomplete) {
+        failure = analysisErrorWithCleanupDependencies(
+          failure,
+          secondary,
+          "support_report",
+        );
+      } else {
+        failure.retainSecondaryFailure(secondary);
+      }
+    }
+  }
+  return failure;
 };
 
 const createRedactorForHost = (
@@ -353,6 +480,15 @@ const createRedactorForHost = (
     additionalPaths.push(providerResult.hopperPath);
   if (providerResult?.configuredHopperPath !== undefined)
     additionalPaths.push(providerResult.configuredHopperPath);
+  for (const knownPath of providerResult?.knownPaths ?? [])
+    additionalPaths.push(knownPath);
+  for (const entry of [
+    ...(providerResult?.checks ?? []),
+    ...(providerResult?.desktopBuildChecks ?? []),
+  ]) {
+    if (typeof entry.details?.path === "string")
+      additionalPaths.push(entry.details.path);
+  }
 
   for (const inspection of providerResult?.providerInspections ?? []) {
     if (Object.keys(inspection.registrationEnvironment).length > 0)
@@ -782,12 +918,14 @@ export const createSupportReportHostFromDoctorHost = (
         },
       });
     }
+    const knownPaths = desktopBuildKnownPaths(desktopFacts);
     return {
       checks: diagnostics.checks,
       hopperPath: diagnostics.hopperPath,
       configuredHopperPath: diagnostics.configuredHopperPath,
       providerInspections: diagnostics.providerInspections,
       providerEnvironment: diagnostics.providerEnvironment,
+      ...(knownPaths.length === 0 ? {} : { knownPaths }),
       ...(desktopChecks === undefined
         ? {}
         : { desktopBuildChecks: desktopChecks }),
@@ -795,3 +933,26 @@ export const createSupportReportHostFromDoctorHost = (
   },
   ...(doctorHost.close === undefined ? {} : { close: doctorHost.close }),
 });
+
+const desktopBuildKnownPaths = (
+  facts: DesktopBuildFacts | undefined,
+): readonly string[] => {
+  if (facts === undefined) return [];
+  const paths: string[] = [];
+  const add = (candidate: string | null | undefined, requireSlash = false) => {
+    if (candidate === undefined || candidate === null || candidate.length < 2)
+      return;
+    if (requireSlash && !candidate.includes("/") && !candidate.includes("\\"))
+      return;
+    paths.push(candidate);
+  };
+  if (facts.docker.status === "found") add(facts.docker.path);
+  else if (facts.docker.status === "invalid") add(facts.docker.value, true);
+  if (facts.daemon.status === "reachable") add(facts.daemon.rootDirectory);
+  add(facts.disk.path);
+  if (facts.agentEnv.status === "found") add(facts.agentEnv.path);
+  else if (facts.agentEnv.status === "invalid") add(facts.agentEnv.value, true);
+  add(facts.archive.path);
+  add(facts.solveEndpoint, true);
+  return paths;
+};

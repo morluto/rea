@@ -223,8 +223,6 @@ export interface DoctorScope {
 }
 
 /** Installed-package, skill, client, and runtime identity observations. */
-export type { DoctorSkillState };
-
 interface DoctorIdentity {
   readonly cli_package_version: string;
   readonly expected_skill_version: string;
