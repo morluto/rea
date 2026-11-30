@@ -668,6 +668,7 @@
 * **setup:** support Antigravity workspace .agents/mcp_config.json ([#15125](https://github.com/morluto/rea/issues/15125)) ([43f7680](https://github.com/morluto/rea/commit/43f7680c1f5a9323484fe796cd17f82a333fb2fb))
 * **setup:** take an emptied JSONC object's trailing comma gap ([d41d103](https://github.com/morluto/rea/commit/d41d1032d959733c731b61020f16a3f9f2f6dbd0))
 * **setup:** unify OpenCode layer resolution and alias ownership ([#13226](https://github.com/morluto/rea/issues/13226)) ([d6c4776](https://github.com/morluto/rea/commit/d6c4776e651474728b17f984346bdf4481d1b55e))
+* **setup:** use native Copilot configuration for VS Code ([#15098](https://github.com/morluto/rea/issues/15098)) ([3474d40](https://github.com/morluto/rea/commit/3474d4048922c4f0e10848a37c6aa22e4e42b9d4))
 * **setup:** use Windows launch settings for registration deadlines ([#13512](https://github.com/morluto/rea/issues/13512)) ([411f8a4](https://github.com/morluto/rea/commit/411f8a434275228a5ba735211773a7587f3dbcd1))
 * **setup:** verify restored files before reporting rollback ([#13491](https://github.com/morluto/rea/issues/13491)) ([a329ce6](https://github.com/morluto/rea/commit/a329ce621af3b4d25a8205c0d014aa17b706f746))
 * **setup:** verify the effective OpenCode project launcher ([#13538](https://github.com/morluto/rea/issues/13538)) ([d185754](https://github.com/morluto/rea/commit/d1857543f3caecbc3db6734b7c54adb814898aa4))
