@@ -316,7 +316,7 @@ describe("CLI startup imports", () => {
     ).resolves.toEqual(new Set(["javascript-application"]));
   });
 
-  it("inspects a ZIP without loading deep provider composition", async () => {
+  it("inspects a ZIP without loading unrelated provider and workflow modules", async () => {
     const directory = await createTestTempDirectory(
       "rea-cli-artifact-imports-",
     );
@@ -333,6 +333,14 @@ describe("CLI startup imports", () => {
           path: "/dist/composition/artifactSession.js",
         },
         { name: "binary-composition", path: "/dist/composition/binary.js" },
+        {
+          name: "one-shot-operation-catalog",
+          path: "/dist/application/oneShotOperationInput.js",
+        },
+        {
+          name: "composed-workflow-evidence",
+          path: "/dist/application/WorkflowEvidence.js",
+        },
       ],
     );
     expect(imports).toEqual(new Set(["artifact-session"]));
