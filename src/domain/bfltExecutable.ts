@@ -341,14 +341,16 @@ export const parseBflt = (
   };
 
   if (image !== null && segmentsConsistent) {
-    if (dataEnd > image.length) {
+    if (dataStart <= image.length) addSegment("text", "text.bin", 0, dataStart);
+    if (dataEnd <= image.length) {
+      addSegment("data", "data.bin", dataStart, dataEnd);
+    } else {
+      const omitted =
+        dataStart <= image.length ? "data is" : "text and data are";
       limitations.push(
-        `The data segment ends at ${hex(dataEnd)}, past the ${String(image.length)}-byte ${compressedFrom === undefined ? "file" : "inflated image"}; text and data are not served.`,
+        `The data segment ends at ${hex(dataEnd)}, past the ${String(image.length)}-byte ${compressedFrom === undefined ? "file" : "inflated image"}; ${omitted} not served.`,
       );
       complete = false;
-    } else {
-      addSegment("text", "text.bin", 0, dataStart);
-      addSegment("data", "data.bin", dataStart, dataEnd);
     }
   }
   if (image === null && compressedFrom !== undefined) {

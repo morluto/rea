@@ -1,15 +1,17 @@
-import { isEnoentError } from "./ClientConfigPath.js";
+import { HOST_PLATFORM } from "../platform/HostPlatform.js";
+import { isAbsentClientConfigPath, isEnoentError } from "./ClientConfigPath.js";
 import type {
   ClientRegistrationConnectionProfile,
   NativeStdioIncompatibility,
 } from "./ClientRegistrationProfile.js";
 import { dirname, join, posix, resolve, win32 } from "node:path";
 import { fileURLToPath } from "node:url";
-import { lstatSync, statSync } from "node:fs";
+import { lstatSync, realpathSync, statSync } from "node:fs";
 import { err, ok, type Result } from "../domain/result.js";
 import {
   absoluteCallerPath,
   appendCallerPath,
+  hasParentTraversal,
   isQualifiedCallerPath,
 } from "../filesystem/callerPath.js";
 import {
@@ -118,17 +120,163 @@ export const piProjectSettings = (
   };
 };
 
+export const MASTRA_CODE_CONFIGURATION_PATH = [
+  ".mastracode",
+  "mcp.json",
+] as const;
+
+export interface ProjectRootLookupFailure {
+  readonly kind: "unknown_project_root";
+  readonly scope: "project";
+  readonly path: string;
+  readonly detail: string;
+}
+
+/** Directories from the nearest Git marker down to cwd, or cwd outside a repository. */
+const antigravityProjectDirectories = (
+  projectDirectory: string,
+  paths: Pick<typeof posix, "dirname" | "join">,
+): Result<readonly string[], ProjectRootLookupFailure> => {
+  const directories = [projectDirectory];
+  let current = projectDirectory;
+  for (;;) {
+    const marker = paths.join(current, ".git");
+    try {
+      lstatSync(marker);
+      return ok(directories.reverse());
+    } catch (cause: unknown) {
+      if (!isEnoentError(cause))
+        return err({
+          kind: "unknown_project_root",
+          scope: "project",
+          path: marker,
+          detail: `Antigravity's repository root could not be established because ${marker} could not be inspected: ${errorMessage(cause)}.`,
+        });
+    }
+    const parent = paths.dirname(current);
+    if (parent === current) return ok([projectDirectory]);
+    current = parent;
+    directories.push(current);
+  }
+};
+
+const AMP_SETTINGS_FILES = ["settings.json", "settings.jsonc"] as const;
+
+/** An inaccessible settings file can still be the selected source. */
+const mayHaveAmpSettings = (path: string): boolean => {
+  try {
+    lstatSync(path);
+    return true;
+  } catch (cause: unknown) {
+    return !isAbsentClientConfigPath(cause);
+  }
+};
+
+/** Amp reads the nearest workspace file up to the Git root, or only cwd outside Git. */
+const ampWorkspaceSettingsPath = (
+  projectDirectory: string,
+  paths: typeof posix,
+): Result<readonly string[], ProjectRootLookupFailure> => {
+  const settingsIn = (directory: string) =>
+    AMP_SETTINGS_FILES.map((name) => paths.join(directory, ".amp", name)).find(
+      mayHaveAmpSettings,
+    );
+  const workingSettings = settingsIn(projectDirectory);
+  const fallback = paths.join(projectDirectory, ".amp", AMP_SETTINGS_FILES[0]);
+  let nearest = workingSettings;
+  let current = projectDirectory;
+  for (;;) {
+    const marker = paths.join(current, ".git");
+    try {
+      lstatSync(marker);
+      return ok([nearest ?? fallback]);
+    } catch (cause: unknown) {
+      if (!isAbsentClientConfigPath(cause))
+        return err({
+          kind: "unknown_project_root",
+          scope: "project",
+          path: marker,
+          detail: `Amp's repository root could not be established because ${marker} could not be inspected: ${errorMessage(cause)}.`,
+        });
+    }
+    const parent = paths.dirname(current);
+    if (parent === current) return ok([workingSettings ?? fallback]);
+    current = parent;
+    nearest ??= settingsIn(current);
+  }
+};
+
+/**
+ * Devin loads shared and then local settings in each directory, from the
+ * nearest Git or Jujutsu root down to cwd. Outside a project it reads only cwd.
+ */
+const devinProjectConfigurationPaths = (
+  projectDirectory: string,
+  paths: typeof posix,
+): Result<readonly string[], ProjectRootLookupFailure> => {
+  const filesIn = (directory: string) =>
+    ["mcp_config.json", "mcp_config.local.json"].map((name) =>
+      paths.join(directory, ".devin", name),
+    );
+  const directories = [projectDirectory];
+  let current = projectDirectory;
+  for (;;) {
+    for (const marker of [".git", ".jj"]) {
+      const path = paths.join(current, marker);
+      try {
+        lstatSync(path);
+        return ok(directories.reverse().flatMap(filesIn));
+      } catch (cause: unknown) {
+        if (!isAbsentClientConfigPath(cause))
+          return err({
+            kind: "unknown_project_root",
+            scope: "project",
+            path,
+            detail: `Devin's project boundary at ${path} could not be inspected: ${errorMessage(cause)}.`,
+          });
+      }
+    }
+    const parent = paths.dirname(current);
+    if (parent === current) return ok(filesIn(projectDirectory));
+    current = parent;
+    directories.push(current);
+  }
+};
+
 /** Native cwd-relative candidates in load order. This provides no write authority. */
 export const clientProjectConfigurationPaths = (
-  client: Pick<SetupClient, "format">,
+  client: Pick<SetupClient, "name" | "format">,
   projectDirectory: string,
   platform: NodeJS.Platform,
-): readonly string[] => {
-  if (!isQualifiedCallerPath(projectDirectory, platform)) return [];
+  purpose: "registration" | "discovery" | "uninstall" = "registration",
+): Result<readonly string[], ProjectRootLookupFailure> => {
+  if (!isQualifiedCallerPath(projectDirectory, platform)) return ok([]);
   const paths = platform === "win32" ? win32 : posix;
+  if (client.format === "amp")
+    return ampWorkspaceSettingsPath(projectDirectory, paths);
   if (client.format === "pi")
-    return [paths.join(projectDirectory, ".pi", "mcp.json")];
-  if (client.format !== "opencode") return [];
+    return ok([paths.join(projectDirectory, ".pi", "mcp.json")]);
+  if (client.name === "devin")
+    return devinProjectConfigurationPaths(projectDirectory, paths);
+  if (client.name === "antigravity") {
+    const directories = antigravityProjectDirectories(projectDirectory, paths);
+    return directories.ok
+      ? ok(
+          directories.value.map((directory) =>
+            paths.join(directory, ".agents", "mcp_config.json"),
+          ),
+        )
+      : directories;
+  }
+  if (client.format === "mastracode" && purpose !== "uninstall")
+    return ok([
+      // A shared .mcp.json alone does not establish Mastra Code applicability.
+      ...(purpose === "discovery"
+        ? []
+        : [paths.join(projectDirectory, ".mcp.json")]),
+      paths.join(projectDirectory, ...MASTRA_CODE_CONFIGURATION_PATH),
+    ]);
+  if (client.format !== "opencode") return ok([]);
   const directories: string[] = [];
   let current = projectDirectory;
   for (;;) {
@@ -140,14 +288,14 @@ export const clientProjectConfigurationPaths = (
   directories.reverse();
   const names = ["opencode.json", "opencode.jsonc"];
   // OpenCode loads all direct files before visiting any nested .opencode directory.
-  return [
+  return ok([
     ...directories.flatMap((directory) =>
       names.map((name) => paths.join(directory, name)),
     ),
     ...directories.flatMap((directory) =>
       names.map((name) => paths.join(directory, ".opencode", name)),
     ),
-  ];
+  ]);
 };
 
 export const copilotDirectory = ({ home, env }: ClientPathContext): string =>
@@ -484,9 +632,7 @@ export const ampLocation = ({
   home,
 }: ClientPathContext): Result<ClientLocation, ClientPathFailure> => {
   const directory = join(home, ".config", "amp");
-  const candidates = ["settings.json", "settings.jsonc"].map((name) =>
-    join(directory, name),
-  );
+  const candidates = AMP_SETTINGS_FILES.map((name) => join(directory, name));
   const present: string[] = [];
   for (const candidate of candidates) {
     try {
@@ -559,6 +705,79 @@ export const fxLocation = ({
     configPath: pathApi.join(normalizedTarget, "mcp.json"),
     markerPath: normalizedTarget,
   });
+};
+
+/**
+ * Kiro's global root: an absolute `KIRO_HOME` moves it, including
+ * `settings/mcp.json`. Kiro ignores the variable and falls back to `~/.kiro`
+ * when it is relative (or drive-less on Windows), the filesystem root, the
+ * home folder, or an ancestor of home, so REA does the same instead of
+ * refusing the value.
+ */
+export const kiroLocation = ({
+  home,
+  platform,
+  env,
+}: ClientPathContext): Result<ClientLocation, ClientPathFailure> => {
+  const pathApi = platform === "win32" ? win32 : posix;
+  const at = (directory: string): ClientLocation => ({
+    configPath: appendCallerPath(directory, "settings/mcp.json", platform),
+    markerPath: directory,
+  });
+  const fallback = at(appendCallerPath(home, ".kiro", platform));
+  const value = env.KIRO_HOME;
+  if (!value || clientPathDependence(value, platform) !== undefined)
+    return ok(fallback);
+  const normalized =
+    platform === "win32"
+      ? win32.normalize(value)
+      : absoluteCallerPath(value, { platform });
+  const root = pathApi.parse(normalized).root;
+  const selected =
+    normalized.length > root.length && normalized.endsWith(pathApi.sep)
+      ? normalized.slice(0, -1)
+      : normalized;
+  const isRoot = (directory: string): boolean =>
+    directory === pathApi.parse(directory).root ||
+    // win32.parse stops at the verbatim UNC prefix, before the server and share.
+    (platform === "win32" &&
+      /^\\\\\?\\UNC\\[^\\]+\\[^\\]+\\?$/iu.test(directory));
+  const isHomeOrAncestor = (directory: string, userHome: string): boolean => {
+    const relativeHome = pathApi.relative(directory, userHome);
+    return (
+      relativeHome !== ".." &&
+      !relativeHome.startsWith(`..${pathApi.sep}`) &&
+      !pathApi.isAbsolute(relativeHome)
+    );
+  };
+  // path.relative collapses `..` lexically. On POSIX the filesystem must
+  // follow the preceding component before deciding where `..` leads.
+  const canCompareLexically =
+    platform === "win32" ||
+    (!hasParentTraversal(selected) && !hasParentTraversal(home));
+  if (
+    isRoot(selected) ||
+    (canCompareLexically && isHomeOrAncestor(selected, home))
+  )
+    return ok(fallback);
+  if (platform === HOST_PLATFORM.platform) {
+    let inspecting = selected;
+    try {
+      const physicalDirectory = realpathSync.native(selected);
+      if (isRoot(physicalDirectory)) return ok(fallback);
+      inspecting = home;
+      const physicalHome = realpathSync.native(home);
+      if (isHomeOrAncestor(physicalDirectory, physicalHome))
+        return ok(fallback);
+    } catch (cause: unknown) {
+      if (!isEnoentError(cause))
+        return err({
+          path: inspecting,
+          message: `Could not verify the Kiro profile path ${inspecting}: ${errorMessage(cause)}`,
+        });
+    }
+  }
+  return ok(at(selected));
 };
 
 /**
