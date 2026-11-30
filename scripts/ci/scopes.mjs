@@ -230,7 +230,7 @@ const PATH_SCOPES = {
     // Both host compilers must be exercised when their installation, options,
     // or entrypoints change; Linux's accelerated checker cannot stand in for Go.
     "scripts/run-typescript.*",
-    "scripts/run-turbo.mjs",
+    "scripts/run-turbo.*",
     "turbo.json",
     "tsconfig.json",
     "tsconfig.build.json",
