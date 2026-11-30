@@ -30,6 +30,11 @@ const installCliRuntime = async (
   await cp("dist/cli-runtime", workspace.path("dist/cli-runtime"), {
     recursive: true,
   });
+  // Metadata remains external to the bundle and belongs to the same runtime.
+  await cp(
+    "dist/generatedPackageMetadata.js",
+    workspace.path("dist/generatedPackageMetadata.js"),
+  );
   // Production chunks import their packages from the installation root.
   await symlink(
     resolve("node_modules"),
