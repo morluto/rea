@@ -330,6 +330,7 @@ export class EvidenceLedger {
 
   /** Read the facts used by partial Evidence inspection in canonical ID order. */
   evidenceInspectionRecords(): EvidenceInspectionRecords {
+    // Ingestion already deeply seals each record; only the ordered container is new.
     this.#cachedInspectionRecords ??= Object.freeze({
       records: Object.freeze(
         [...this.#records.values()].sort((left, right) =>
