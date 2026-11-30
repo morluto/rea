@@ -109,6 +109,7 @@ export const PE_OVERLAY_LEADING_FORMATS = [
   "riff-xma2",
   "bink2",
   "vulkan-pipeline-cache",
+  "evtx",
   "sqlite",
   "windows-shortcut",
   "python-pyc",

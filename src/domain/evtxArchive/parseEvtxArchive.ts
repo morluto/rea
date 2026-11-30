@@ -1,3 +1,4 @@
+import { hasEvtxHeader } from "./evtxArchiveFormat.js";
 import { BinaryReader } from "../binaryContainer.js";
 import { sha256Hex } from "../../kernel/sha256Hex.js";
 import { ok, type Result } from "../result.js";
@@ -10,7 +11,6 @@ import {
 } from "./evtxArchive.js";
 
 /** Every EVTX file and chunk starts with an 8-byte signature. */
-const FILE_MAGIC = "ElfFile\u0000";
 const CHUNK_MAGIC = "ElfChnk\u0000";
 
 const FILE_HEADER_BYTES = 128;
@@ -322,10 +322,7 @@ export const parseEvtxArchive = (
     recordLimitReported: false,
     diagnosticsSuppressed: false,
   };
-  if (
-    bytes.length < FILE_HEADER_BYTES ||
-    bytes.toString("latin1", 0, 8) !== FILE_MAGIC
-  ) {
+  if (bytes.length < FILE_HEADER_BYTES || !hasEvtxHeader(bytes)) {
     diagnose(
       state,
       null,

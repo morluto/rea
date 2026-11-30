@@ -4,6 +4,10 @@
 Event Log (`.evtx`) file and lists its records. It never contacts a live Event
 Log service, boots the source system, or executes event-provided content.
 
+`rea inspect-artifact ./capture.data` recognizes the complete `ElfFile` signature
+and recommends `inspect_evtx_archive`, regardless of the filename. Recognition
+names the format; the dedicated reader reports malformed or incomplete structure.
+
 ## What this version reads
 
 Records are reported in file order. For each record the inventory keeps the

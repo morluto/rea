@@ -78,6 +78,15 @@ describe("parsePeOverlay ranges", () => {
     expect(parse(peOverlayImage()).header_anomalies).toEqual([]);
   });
 
+  it("recognizes an EVTX header in an overlay without decoding its records", () => {
+    const trailing = Buffer.from("ElfFile\0");
+    expect(parse(peOverlayImage({ trailing })).ranges[0]).toMatchObject({
+      role: "other",
+      leading_format: "evtx",
+      size: trailing.length,
+    });
+  });
+
   it("reports one zip range after an unsigned image", () => {
     const bytes = peOverlayImage({ trailing: ZIP_LOCAL_HEADER });
     const report = parse(bytes);

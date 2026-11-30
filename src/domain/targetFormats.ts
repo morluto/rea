@@ -64,6 +64,7 @@ export const BINARY_TARGET_FORMAT_KINDS = {
   plist: "artifact",
   javascript: "artifact",
   uefi: "artifact",
+  evtx: "artifact",
   sqlite: "artifact",
   "windows-shortcut": "artifact",
   "python-pyc": "artifact",

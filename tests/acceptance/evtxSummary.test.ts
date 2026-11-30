@@ -2,6 +2,7 @@ import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect } from "vitest";
 import { readEvidenceBundle } from "../../src/application/EvidenceBundleFiles.js";
+import { artifactInspectionResultSchema } from "../../src/domain/artifactInspection.js";
 import { parseEvidence } from "../../src/domain/evidence.js";
 import { analysisViewResultSchema } from "../../src/domain/analysisView/analysisViewResult.js";
 import { evtxArchiveSchema } from "../../src/domain/evtxArchive/evtxArchive.js";
@@ -31,6 +32,20 @@ cliTest(
     const path = join(root, "input.evtx");
     const output = join(root, "evidence.json");
     await writeFile(path, bytes);
+    const initial = await cli.run({
+      arguments: ["inspect-artifact", path, "--json"],
+    });
+    expect(initial.exitCode, initial.stderr).toBe(0);
+    const inspection = artifactInspectionResultSchema.parse(
+      parseEvidence(initial.json).normalized_result,
+    );
+    expect(inspection.subject.root_format).toBe("evtx");
+    expect(inspection.next_probes).toContainEqual(
+      expect.objectContaining({
+        operation: "inspect_evtx_archive",
+        authority: "artifact-bytes",
+      }),
+    );
     const result = await cli.run({
       arguments: [
         "inspect-evtx-archive",

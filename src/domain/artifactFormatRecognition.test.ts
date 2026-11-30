@@ -735,3 +735,16 @@ it("recognizes a standalone ESP-IDF NVS partition and ignores erased or unaligne
     }),
   ).toBeUndefined();
 });
+
+it("recognizes EVTX by its complete signature, independently of structural validity", () => {
+  expect(recognize(Buffer.from("ElfFile\0"))).toMatchObject({
+    state: "recognized",
+    format: "evtx",
+  });
+  for (const bytes of [
+    Buffer.from("ElfFile"),
+    Buffer.from("ElfFileX"),
+    Buffer.from("ElfChnk\0"),
+  ])
+    expect(recognize(bytes)).toBeUndefined();
+});

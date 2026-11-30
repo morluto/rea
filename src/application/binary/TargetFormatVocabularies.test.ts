@@ -173,6 +173,7 @@ const TARGETS: TargetFixtures = {
   javascript: { ...artifact, format: "javascript" },
   "source-map": { ...artifact, format: "source-map" },
   uefi: { ...artifact, format: "uefi" },
+  evtx: { ...artifact, format: "evtx" },
   sqlite: { ...artifact, format: "sqlite" },
   "windows-shortcut": { ...artifact, format: "windows-shortcut" },
   "python-pyc": { ...artifact, format: "python-pyc" },
