@@ -292,6 +292,9 @@ cliTest(
       }),
     ).toString("base64");
     for (const [arguments_, status, exitCode] of [
+      ["-ia custom node", "exposed", 3],
+      ["--argv0 custom node", "exposed", 3],
+      ["-ia node deno", "not_observed", 0],
       ["-iu NODE_OPTIONS node", "exposed", 3],
       ["-i -u NODE_OPTIONS node", "exposed", 3],
       ["MODE=production -i node", "not_observed", 0],

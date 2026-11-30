@@ -28,6 +28,8 @@ interface EnvField {
 
 /** `env` options whose argument is the next field, as in `-u NODE_OPTIONS`. */
 const ENV_OPTION_WITH_ARGUMENT = new Set([
+  "-a",
+  "--argv0",
   "-u",
   "--unset",
   "-C",
@@ -65,7 +67,7 @@ const envProgram = (operands: string): EnvField | undefined => {
     }
     // Short options can be grouped, and an argument-taking option owns either
     // the rest of that field or the next one (for example `-iu NODE_OPTIONS`).
-    const shortArgument = /^-[0iv]*[uCP](.*)$/su.exec(field);
+    const shortArgument = /^-[0iv]*[auCP](.*)$/su.exec(field);
     if (ENV_OPTION_WITH_ARGUMENT.has(field) || shortArgument !== null) {
       if ((shortArgument?.[1] ?? "") === "") next();
       continue;

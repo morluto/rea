@@ -4967,6 +4967,12 @@ describe("ReleaseExposureReader Node shebang scripts", () => {
 });
 
 it.each([
+  ["#!/usr/bin/env -S -ia custom node", 1],
+  ["#!/usr/bin/env -S -iacustom node", 1],
+  ["#!/usr/bin/env -S -a custom node", 1],
+  ["#!/usr/bin/env -S --argv0 custom node", 1],
+  ["#!/usr/bin/env -S --argv0=custom node", 1],
+  ["#!/usr/bin/env -S -ia node deno", 0],
   ["#!/usr/bin/env -S -iu NODE_OPTIONS node", 1],
   ["#!/usr/bin/env -S -iuNODE_OPTIONS node", 1],
   ["#!/usr/bin/env -S -iC /srv/app node", 1],
