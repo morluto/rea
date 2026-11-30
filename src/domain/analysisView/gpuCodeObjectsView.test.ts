@@ -5,6 +5,7 @@ import { gpuCodeObjectsSchema } from "../gpu/gpuCodeObjects.js";
 import type { AnalysisViewParent } from "./analysisViewParent.js";
 import {
   gpuCodeObjectsItemsSchema,
+  gpuCodeObjectsViewRequestSchema,
   projectGpuCodeObjectsView,
 } from "./gpuCodeObjectsView.js";
 
@@ -148,10 +149,12 @@ it("pages GPU rows at the byte allowance in filtered order", () => {
     offset: 0,
     limit: 2,
   } as const;
-  const first = projectGpuCodeObjectsView(input, {
-    ...view,
-    ids: [...view.ids],
-  });
+  const page = (request: unknown) =>
+    projectGpuCodeObjectsView(
+      input,
+      gpuCodeObjectsViewRequestSchema.parse(request),
+    );
+  const first = page(view);
   expect(first).toMatchObject({
     ok: true,
     value: {
@@ -160,9 +163,8 @@ it("pages GPU rows at the byte allowance in filtered order", () => {
     },
   });
   if (!first.ok) throw first.error;
-  const second = projectGpuCodeObjectsView(input, {
+  const second = page({
     ...view,
-    ids: [...view.ids],
     offset: first.value.coverage.next_offset!,
   });
   expect(second).toMatchObject({
@@ -174,13 +176,11 @@ it("pages GPU rows at the byte allowance in filtered order", () => {
   });
 
   const oversized = { ...view, ids: ["oversized"] };
-  expect(projectGpuCodeObjectsView(input, oversized)).toMatchObject({
+  expect(page(oversized)).toMatchObject({
     ok: false,
     error: { _tag: "AnalysisResourceConstraintError" },
   });
-  expect(
-    projectGpuCodeObjectsView(input, { ...oversized, fields: ["id"] }),
-  ).toMatchObject({
+  expect(page({ ...oversized, fields: ["id"] })).toMatchObject({
     ok: true,
     value: {
       items: [{ id: "oversized" }],
