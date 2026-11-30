@@ -18,13 +18,13 @@ export const windowsDestinationPathIssue = (
  */
 const WINDOWS_RESERVED_FILENAME_CHARACTER = /[*?"<>|]/u;
 
-/**
- * Windows reserved device names, alone or before any extension (including
- * Win32 superscript digits and spaces immediately before the dot).
- */
-/** Common Windows device-name stems for filesystem and bundle admission. */
+/** Windows device-name stems shared by path and bundle-name validation. */
 export const WINDOWS_DEVICE_NAME_STEMS =
   "con|prn|aux|nul|com[0-9¹²³]|lpt[0-9¹²³]";
+/**
+ * Refuse reserved names alone or before an extension, including Win32
+ * superscript digits and spaces immediately before a dot.
+ */
 const WINDOWS_RESERVED_DEVICE_NAME = new RegExp(
   `^(?:${WINDOWS_DEVICE_NAME_STEMS})(?: *\\.|$)`,
   "iu",
