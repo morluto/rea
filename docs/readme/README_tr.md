@@ -5,6 +5,8 @@
 
 # REA: Her şeyi tersine mühendislikle inceleyin
 
+<img src="../assets/rea-logo.png" alt="REA: Her şeyi tersine mühendislikle inceleyin" width="240">
+
 ### İkili dosyaların, uygulamaların ve çalışma zamanı davranışının tersine mühendisliği için tek bir MCP.
 
 **Beğendiğiniz bir özellik mi gördünüz? İkili kod düzeyine kadar nasıl çalıştığını anlayın.**
@@ -23,7 +25,7 @@
 
 [Hızlı başlangıç](#hızlı-başlangıç) · [Örnek çalışmalar](#örnek-çalışmalar) · [REA nasıl çalışır](#rea-nasıl-çalışır) · [Neleri analiz edebilirsiniz](#neleri-analiz-edebilirsiniz) · [RL ortamları oluşturun](#build-rl-environments) · [Sık sorulan sorular](#sık-sorulan-sorular) · [Belgeler](#belgeler)
 
-<code>npx rea-agents setup</code>
+<a href="../getting-started/installation.md#user-owned-npm-installation"><code>npm install --global rea-agents</code></a> · <code>rea setup</code>
 
 </div>
 
@@ -48,6 +50,16 @@
   </a><br />
   <sub>Discord · Soru-cevap · Sonuç paylaşımı</sub>
 </td>
+<td align="center" width="360">
+  <a href="https://x.com/intent/follow?screen_name=reatools">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="../assets/x-dark.svg" />
+      <img src="../assets/x.svg" height="42" alt="X" />
+    </picture><br />
+    <strong>REA'yı X'te takip edin</strong>
+  </a><br />
+  <sub>@reatools · Sürümler · Örnek çalışmalar</sub>
+</td>
 </tr>
 </table>
 
@@ -71,8 +83,11 @@ Kurulum, REA'yı ajanınıza kaydeder ve uyumlu iş akışı talimatlarını yü
 
 [Node.js ve npm](../reference/supported-targets.md) kuruluysa bu komutu inceleyeceğiniz projenin dışında, güvendiğiniz bir dizinde çalıştırın.
 
+İstemci kurulumu, güncellemelerden sonra kullanılabilir kalan Node.js ve REA yollarının yanı sıra yazılabilir bir npm öneki gerektirir. Sisteme kurulu Node.js, `nvm`, `fnm` veya başka bir sürüm yöneticisi kullanıyorsanız bu komutlardan önce [kurulum kılavuzunu](../getting-started/installation.md#package-runners-and-global-installation) izleyin.
+
 ```bash
-npx rea-agents setup
+npm install --global rea-agents
+rea setup
 ```
 
 Ajanlarınızı seçin, önerilen değişiklikleri inceleyin ve onaylayın. Kurulum, mevcut yapılandırmaları yedekleyerek REA'nın MCP sunucusunu ve uyumlu iş akışı talimatlarını ekler. Ardından ajanınızı yeniden başlatın.
@@ -97,7 +112,7 @@ npx -y rea-agents@latest analyze-javascript-application /absolute/path/to/app --
 
 Sonuç; modülleri, içe aktarmaları, Electron sınırlarını ve bunlara ilişkin kanıtları içerir. Yolu hedefinizle değiştirin; Windows'ta örneğin `"D:/apps/example"` kullanabilirsiniz.
 
-Düzenli kullanım için `rea` komutunu yüklemek üzere:
+[Düzenli kullanım için `rea` komutunu yüklemek üzere:](../getting-started/installation.md#user-owned-npm-installation)
 
 ```bash
 npm install --global rea-agents
@@ -116,10 +131,11 @@ Yerel makine kodu analizi için önce bir sağlayıcı yapılandırın. Yerel an
 rea update
 ```
 
-`npx` kullanıyorsanız ajan kurulumunu şu komutla güncelleyin:
+En son sürümü genel olarak kurup ajan kurulumunu yenilemek için:
 
 ```bash
-npx rea-agents@latest setup
+npm install --global rea-agents@latest
+rea setup
 ```
 
 [Güncelleme ve kaldırma](../getting-started/installation.md#diagnose-update-and-remove)
@@ -209,7 +225,7 @@ REA, bir işlem gerektirdiğinde Hopper'ı başlatır. macOS'ta ilk çalıştır
 <details>
 <summary><strong>skills.sh üzerinden skill yüklemek ne yapar?</strong></summary>
 
-Skill, ajanınıza araştırma talimatları sağlar. REA'nın MCP sunucusunu kaydetmek ve uyumlu talimatları yüklemek için `npx rea-agents setup` kullanın, ardından ajanınızı yeniden başlatın. [Yalnızca skill yükleme](../getting-started/installation.md#skill-only-installation) belgesine bakın.
+Skill, ajanınıza araştırma talimatları sağlar. REA'nın MCP sunucusunu kaydetmek ve uyumlu talimatları yüklemek için `npm install --global rea-agents` / `rea setup` kullanın, ardından ajanınızı yeniden başlatın. [Yalnızca skill yükleme](../getting-started/installation.md#skill-only-installation) belgesine bakın.
 
 </details>
 
@@ -238,10 +254,11 @@ npm ile yüklenen CLI için:
 rea update
 ```
 
-`npx` üzerinden ajan kurulumu için:
+En son genel sürüme yenilemek için:
 
 ```bash
-npx rea-agents@latest setup
+npm install --global rea-agents@latest
+rea setup
 ```
 
 Ajan kullanıyorsanız [kurulum yenilemesini](#reayı-güncelleyin) tamamlayın ve ajanı yeniden başlatın. Aynı görevi tekrar deneyin. Sorun sürerse REA sürümünüzü, hedef türünü, yeniden üretme adımlarını ve hata çıktısını içeren bir [issue açın](https://github.com/morluto/rea/issues).

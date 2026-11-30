@@ -17,17 +17,26 @@ the client can launch it.
 For JavaScript installations, setup registers the selected runtime
 executable and REA script by absolute path. On POSIX, it prefers executable
 `node` or `bun` and REA aliases on setup's `PATH` only when they resolve to the
-same selected files. Setup skips paths that pass through fnm multishell
-directories or `XDG_RUNTIME_DIR`, including through another symlink.
-This preserves durable manager aliases across
-version updates. When no eligible alias exists, setup uses the selected
-installation paths. This also applies when setup
-runs through a package runner: retain the selected cache entry and runtime while
-the registration uses them. Clearing either makes startup fail without resolving
-another package from the client's project. Setup refreshes a registration of
-another installed `rea-agents` package; when that installation is gone, restore
-it before repairing the registration, because an unidentified registration
-remains untouched. See
+same selected files. A same-file alias is kept only when its own spelling stays
+outside a versioned or cache directory, including when that alias is a symlink
+to a file inside one. Setup does not save a runtime or script path under an
+fnm session directory, `XDG_RUNTIME_DIR`, fnm's `node-versions/<version>/installation`
+directory, nvm (`nvm/versions/node`, `.nvm/versions/node`, or an nvm-windows
+`nvm\v<version>` directory), Volta's `tools/image/node` directory (including
+`%LOCALAPPDATA%\Volta`), a Homebrew `Cellar/node` keg, a numbered
+`mise/installs` directory, an Aube `node_modules/.mise/<package>` directory,
+`asdf/installs`, `nodenv/versions`, versioned `nvs/<remote>/<version>`,
+`/nix/store`, a numbered `/snap/<package>/<revision>` directory, `_npx`, pnpm
+`dlx` (including `%LOCALAPPDATA%\pnpm-cache\dlx`), or the bun install cache.
+Setup keeps mise's `installs/<tool>/latest` alias for its outer executable or
+bin shim (while still rejecting direct `node_modules/.mise` script paths inside
+it), `nvs/default`, Nix profile aliases outside `/nix/store`, and `/snap/bin`
+or `/snap/<package>/current`. When every candidate is inside a rejected
+directory, setup writes no registration command. Install Node and REA outside
+those directories, or put stable aliases for both on `PATH`, then rerun setup.
+Setup refreshes a registration of another installed `rea-agents` package; when
+that installation is gone, restore it before repairing the registration,
+because an unidentified registration remains untouched. See
 [installation and recovery](installation.md#package-runners-and-global-installation).
 
 For a supported Aube v2 package shim, setup saves a wrapper around the shim so
@@ -48,7 +57,10 @@ settings, backs up changed configuration and leaves an aligned registration
 unchanged. Restart the client after applying the update.
 
 If doctor reports a saved session path that still resolves, run setup to
-refresh that registration before the session directory is removed.
+refresh that registration before the session directory is removed. A
+version-manager or package-cache path is not repaired by changing directories.
+Install Node and REA from a durable location, or add stable aliases on `PATH`,
+then run setup again.
 
 If a runtime manager removes the registered executable and no surviving alias
 was available, doctor reports its identity as unknown and setup retains the
@@ -1231,6 +1243,10 @@ request still omitted that tool. Verify that an active task can call a newly
 listed tool before opting into hot/cold on another Harness version. To restore
 upfront advertisement, run `rea setup --client dsh --tool-catalog-profile full`
 and restart Harness.
+
+REA also advertises [tool-family metadata](../reference/mcp-contracts.md#identity-and-discovery)
+that a compatible client or gateway can use to group definitions. Those labels
+do not establish support for loading tools during an active task.
 
 REA's optional [native client verification](../development/testing.md#end-to-end-integration-and-golden-evidence)
 checks headless chat, skill loading, all tool input schemas and actual analysis

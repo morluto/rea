@@ -5,6 +5,8 @@
 
 # REA: Reverse Engineer Anything
 
+<img src="../assets/rea-logo.png" alt="REA: Reverse Engineer Anything" width="240">
+
 ### Un unico MCP per l'ingegneria inversa su binari, applicazioni e comportamento a runtime.
 
 **Vedi una funzionalità che ti piace. Capisci come funziona, fino al livello binario.**
@@ -23,7 +25,7 @@
 
 [Avvio rapido](#avvio-rapido) · [Showcase](#showcase) · [Come funziona REA](#come-funziona-rea) · [Cosa puoi analizzare](#cosa-puoi-analizzare) · [Creare ambienti RL](#build-rl-environments) · [FAQ](#faq) · [Documentazione](#documentazione)
 
-<code>npx rea-agents setup</code>
+<a href="../getting-started/installation.md#user-owned-npm-installation"><code>npm install --global rea-agents</code></a> · <code>rea setup</code>
 
 </div>
 
@@ -48,6 +50,16 @@
   </a><br />
   <sub>Discord · Domande e risposte · Show and Tell</sub>
 </td>
+<td align="center" width="360">
+  <a href="https://x.com/intent/follow?screen_name=reatools">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="../assets/x-dark.svg" />
+      <img src="../assets/x.svg" height="42" alt="X" />
+    </picture><br />
+    <strong>Segui REA su X</strong>
+  </a><br />
+  <sub>@reatools · Release · Showcase</sub>
+</td>
 </tr>
 </table>
 
@@ -71,8 +83,11 @@ La configurazione registra REA con il tuo agente e installa le istruzioni di wor
 
 Dopo aver installato [Node.js e npm](../reference/supported-targets.md), esegui questo comando da una directory attendibile esterna al progetto da analizzare.
 
+La configurazione del client richiede percorsi di Node.js e REA che restino disponibili dopo gli aggiornamenti, oltre a un prefisso npm scrivibile. Se usi Node.js installato a livello di sistema, `nvm`, `fnm` o un altro gestore di versioni, segui la [guida all’installazione](../getting-started/installation.md#package-runners-and-global-installation) prima di eseguire questi comandi.
+
 ```bash
-npx rea-agents setup
+npm install --global rea-agents
+rea setup
 ```
 
 Scegli i tuoi agenti, rivedi le modifiche proposte e approvale. La configurazione aggiunge il server MCP di REA e le istruzioni di workflow corrispondenti, con backup della configurazione esistente. Riavvia quindi il tuo agente.
@@ -98,7 +113,7 @@ npx -y rea-agents@latest analyze-javascript-application /absolute/path/to/app --
 
 Il risultato include moduli, import, confini Electron e le relative prove. Sostituisci il percorso con il tuo bersaglio, ad esempio `"D:/apps/example"` su Windows.
 
-Per installare il comando `rea` per un uso regolare:
+[Per installare il comando `rea` per un uso regolare:](../getting-started/installation.md#user-owned-npm-installation)
 
 ```bash
 npm install --global rea-agents
@@ -117,10 +132,11 @@ Per una CLI installata con `npm install --global` o `bun add --global`:
 rea update
 ```
 
-Se usi `npx`, aggiorna la configurazione del tuo agente con:
+Per installare l'ultima versione a livello globale e aggiornare la configurazione dell'agente:
 
 ```bash
-npx rea-agents@latest setup
+npm install --global rea-agents@latest
+rea setup
 ```
 
 [Aggiornamento e disinstallazione](../getting-started/installation.md#diagnose-update-and-remove)
@@ -210,7 +226,7 @@ REA avvia Hopper quando un'operazione ne ha bisogno. Su macOS, una finestra di d
 <details>
 <summary><strong>Cosa fa l'installazione dello skill da skills.sh?</strong></summary>
 
-Lo skill fornisce istruzioni di indagine per il tuo agente. Usa `npx rea-agents setup` per registrare il server MCP di REA e installare le istruzioni corrispondenti, quindi riavvia il tuo agente. Vedi [installazione solo skill](../getting-started/installation.md#skill-only-installation).
+Lo skill fornisce istruzioni di indagine per il tuo agente. Usa `npm install --global rea-agents` / `rea setup` per registrare il server MCP di REA e installare le istruzioni corrispondenti, quindi riavvia il tuo agente. Vedi [installazione solo skill](../getting-started/installation.md#skill-only-installation).
 
 </details>
 
@@ -239,10 +255,11 @@ Per una CLI installata con `npm install --global` o `bun add --global`:
 rea update
 ```
 
-Per la configurazione dell'agente tramite `npx`:
+Per aggiornare all'ultima versione globale:
 
 ```bash
-npx rea-agents@latest setup
+npm install --global rea-agents@latest
+rea setup
 ```
 
 Se stai usando un agente, completa l'[aggiornamento della configurazione](#aggiorna-rea) e riavvialo. Riprova lo stesso task. Se il problema persiste, [apri un issue](https://github.com/morluto/rea/issues) con la tua versione di REA, il tipo di bersaglio, i passaggi per riprodurlo e l'output di errore.

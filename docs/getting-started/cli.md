@@ -1950,7 +1950,8 @@ the total token count and have no next offset.
 
 ### `inspect-devicetree`
 
-Inspect an explicit local FDT v16/v17 blob without execution or an external tool.
+Inspect an explicit local FDT blob without execution or an external tool. Supports
+v16, v17 and later versions backwards compatible with v17.
 Returns header, reservations, node/property tree, derived standard values and
 selected phandle references. See [devicetree inspection](../devicetree.md) for
 limits and retained-view pagination.

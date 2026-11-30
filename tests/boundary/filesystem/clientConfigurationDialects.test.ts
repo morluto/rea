@@ -3,6 +3,7 @@ import { HOST_PLATFORM } from "../../../src/platform/HostPlatform.js";
 import {
   currentClientRegistrationCommand,
   classifyClientRegistrationCommand,
+  inspectClientRegistrationCommand,
 } from "../../../src/application/ClientRegistrationIdentity.js";
 import { mkdir, readFile, symlink, writeFile } from "node:fs/promises";
 import { dirname, join, relative, resolve } from "node:path";
@@ -53,6 +54,26 @@ const hostRegistrationStatuses = (home: string) =>
   readClientRegistrationStatuses(home, undefined, {
     platform: HOST_PLATFORM.platform,
   });
+
+const npmCmdShim = (script: string) =>
+  [
+    "@ECHO off",
+    "GOTO start",
+    ":find_dp0",
+    "SET dp0=%~dp0",
+    "EXIT /b",
+    ":start",
+    "SETLOCAL",
+    "CALL :find_dp0",
+    'IF EXIST "%dp0%\\node.exe" (',
+    '  SET "_prog=%dp0%\\node.exe"',
+    ") ELSE (",
+    '  SET "_prog=node"',
+    "  SET PATHEXT=%PATHEXT:;.JS;=;%",
+    ")",
+    `endLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & "%_prog%"  "%dp0%\\${script}" %*`,
+    "",
+  ].join("\r\n");
 
 describe("additional client configuration dialects", () => {
   it("does not uninstall a Node registration whose relative script only matches this process cwd", async () => {
@@ -1011,30 +1032,15 @@ describe("client launcher traversal semantics", () => {
     const cmd = join(root, "rea.cmd");
     await writeFile(
       cmd,
-      [
-        "@ECHO off",
-        "GOTO start",
-        ":find_dp0",
-        "SET dp0=%~dp0",
-        "EXIT /b",
-        ":start",
-        "SETLOCAL",
-        "CALL :find_dp0",
-        'IF EXIST "%dp0%\\node.exe" (',
-        '  SET "_prog=%dp0%\\node.exe"',
-        ") ELSE (",
-        '  SET "_prog=node"',
-        "  SET PATHEXT=%PATHEXT:;.JS;=;%",
-        ")",
-        `endLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & "%_prog%"  "%dp0%\\node_modules\\${PRODUCT_IDENTITY.packageName}\\scripts\\rea.mjs" %*`,
-        "",
-      ].join("\r\n"),
+      npmCmdShim(
+        `node_modules\\${PRODUCT_IDENTITY.packageName}\\scripts\\rea.mjs`,
+      ),
     );
     expect(classifyClientRegistrationCommand([cmd, "mcp"], script)).toBe(
       "owned",
     );
     expect(classifyClientRegistrationCommand([cmd, "mcp"], undefined)).toBe(
-      "owned",
+      "unknown",
     );
     const foreign = join(root, "other.mjs");
     await writeFile(foreign, "// foreign\n");
@@ -1042,6 +1048,92 @@ describe("client launcher traversal semantics", () => {
       "foreign",
     );
   });
+
+  it.each([
+    { manifest: "verified", identity: "owned", installation: "other" },
+    { manifest: "foreign", identity: "foreign", installation: undefined },
+    { manifest: "missing", identity: "foreign", installation: undefined },
+    { manifest: "malformed", identity: "unknown", installation: undefined },
+    { manifest: "wrong-bin", identity: "foreign", installation: undefined },
+  ])(
+    "retains npm shim package evidence: $manifest",
+    async ({ manifest, identity, installation }) => {
+      const root = await createTestTempDirectory("rea-cmd-package-");
+      const packageRoot = join(
+        root,
+        "node_modules",
+        PRODUCT_IDENTITY.packageName,
+      );
+      const script = join(packageRoot, "scripts", "rea.mjs");
+      await mkdir(dirname(script), { recursive: true });
+      await writeFile(script, "// installed dispatcher\n");
+      if (manifest !== "missing")
+        await writeFile(
+          join(packageRoot, "package.json"),
+          manifest === "malformed"
+            ? "{"
+            : JSON.stringify({
+                name:
+                  manifest === "foreign"
+                    ? "another-package"
+                    : PRODUCT_IDENTITY.packageName,
+                bin: {
+                  [PRODUCT_IDENTITY.cliBinary]:
+                    manifest === "wrong-bin" ? "other.mjs" : "scripts/rea.mjs",
+                },
+              }),
+        );
+      const current = join(root, "selected.mjs");
+      await writeFile(current, "// selected dispatcher\n");
+      const cmd = join(root, "rea.cmd");
+      await writeFile(
+        cmd,
+        npmCmdShim(
+          `node_modules\\${PRODUCT_IDENTITY.packageName}\\scripts\\rea.mjs`,
+        ),
+      );
+      expect(
+        inspectClientRegistrationCommand([cmd, "mcp"], current),
+      ).toMatchObject({
+        identity,
+        ...(installation === undefined ? {} : { installation }),
+        entrypoint: script,
+      });
+      expect(
+        inspectClientRegistrationCommand(
+          [cmd, "mcp"],
+          join(root, "missing.mjs"),
+        ).identity,
+      ).toBe("unknown");
+    },
+  );
+
+  it.each(["&", "^", "%", "!"])(
+    "keeps unquoted npm shim directory expansion unknown for %s",
+    async (character) => {
+      const root = await createTestTempDirectory("rea-cmd-expansion-");
+      const directory = join(root, `part${character}name`);
+      const script = join(
+        directory,
+        "node_modules",
+        PRODUCT_IDENTITY.packageName,
+        "scripts",
+        "rea.mjs",
+      );
+      await mkdir(dirname(script), { recursive: true });
+      await writeFile(script, "// selected dispatcher\n");
+      const cmd = join(directory, "rea.cmd");
+      await writeFile(
+        cmd,
+        npmCmdShim(
+          `node_modules\\${PRODUCT_IDENTITY.packageName}\\scripts\\rea.mjs`,
+        ),
+      );
+      expect(classifyClientRegistrationCommand([cmd, "mcp"], script)).toBe(
+        "unknown",
+      );
+    },
+  );
 
   it.each(["rem", "@rem"] as const)(
     "ignores %s comments when reading an npm rea.cmd shim",

@@ -5,6 +5,8 @@
 
 # REA: Reverse Engineer Anything
 
+<img src="../assets/rea-logo.png" alt="REA: Reverse Engineer Anything" width="240">
+
 ### Un singur server MCP pentru inginerie inversă: fișiere binare, aplicații și comportament în timpul execuției.
 
 **Ai găsit o funcționalitate care îți place? Înțelege cum funcționează, până la nivel de cod binar.**
@@ -23,7 +25,7 @@
 
 [Pornire rapidă](#pornire-rapidă) · [Studii de caz](#studii-de-caz) · [Cum funcționează REA](#cum-funcționează-rea) · [Ce poți analiza](#ce-poți-analiza) · [Construiește medii RL](#build-rl-environments) · [Întrebări frecvente](#întrebări-frecvente) · [Documentație](#documentație)
 
-<code>npx rea-agents setup</code>
+<a href="../getting-started/installation.md#user-owned-npm-installation"><code>npm install --global rea-agents</code></a> · <code>rea setup</code>
 
 </div>
 
@@ -50,6 +52,16 @@
   </a><br />
   <sub>Discord · Întrebări și răspunsuri · Prezentări și demonstrații</sub>
 </td>
+<td align="center" width="360">
+  <a href="https://x.com/intent/follow?screen_name=reatools">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="../assets/x-dark.svg" />
+      <img src="../assets/x.svg" height="42" alt="X" />
+    </picture><br />
+    <strong>Urmărește REA pe X</strong>
+  </a><br />
+  <sub>@reatools · Versiuni · Prezentări</sub>
+</td>
 </tr>
 </table>
 
@@ -73,8 +85,11 @@ Programul de configurare înregistrează REA în agentul tău și instalează in
 
 După ce instalezi [Node.js și npm](../reference/supported-targets.md), rulează comanda dintr-un director de încredere aflat în afara proiectului de analizat.
 
+Configurarea clientului necesită căi către Node.js și REA care rămân disponibile după actualizări, precum și un prefix npm cu drept de scriere. Pentru Node.js instalat la nivel de sistem, `nvm`, `fnm` sau alt manager de versiuni, urmați [ghidul de instalare](../getting-started/installation.md#package-runners-and-global-installation) înainte de a executa aceste comenzi.
+
 ```bash
-npx rea-agents setup
+npm install --global rea-agents
+rea setup
 ```
 
 Alege agenții, verifică modificările propuse și aprobă-le. Configurarea adaugă
@@ -104,7 +119,7 @@ Rezultatul include modulele, importurile, delimitările dintre componentele Elec
 și dovezile aferente. Înlocuiește calea cu cea a aplicației vizate, de exemplu
 `"D:/apps/example"` pe Windows.
 
-Pentru a instala comanda `rea` și a o folosi în mod curent:
+[Pentru a instala comanda `rea` și a o folosi în mod curent:](../getting-started/installation.md#user-owned-npm-installation)
 
 ```bash
 npm install --global rea-agents
@@ -125,10 +140,11 @@ Pentru o interfață CLI instalată cu `npm install --global` sau `bun add --glo
 rea update
 ```
 
-Dacă folosești `npx`, actualizează configurarea agentului cu:
+Pentru a instala global cea mai recentă versiune și a reîmprospăta configurarea agentului:
 
 ```bash
-npx rea-agents@latest setup
+npm install --global rea-agents@latest
+rea setup
 ```
 
 [Actualizare și dezinstalare](../getting-started/installation.md#diagnose-update-and-remove)
@@ -241,7 +257,7 @@ Consultă [pornirea Hopper și depanarea](../getting-started/installation.md#lau
 <details>
 <summary><strong>Ce face instalarea skill-ului de pe skills.sh?</strong></summary>
 
-Skill-ul oferă agentului instrucțiuni de investigare. Folosește `npx rea-agents setup`
+Skill-ul oferă agentului instrucțiuni de investigare. Folosește `npm install --global rea-agents` / `rea setup`
 pentru a înregistra serverul MCP REA și a instala instrucțiunile corespunzătoare,
 apoi repornește agentul. Consultă [instalarea doar a skill-ului](../getting-started/installation.md#skill-only-installation).
 
@@ -276,10 +292,11 @@ Pentru o interfață CLI instalată cu `npm install --global` sau `bun add --glo
 rea update
 ```
 
-Pentru configurarea agentului prin `npx`:
+Pentru a actualiza la cea mai recentă versiune globală:
 
 ```bash
-npx rea-agents@latest setup
+npm install --global rea-agents@latest
+rea setup
 ```
 
 Dacă folosești un agent, finalizează [actualizarea configurării](#actualizează-rea)

@@ -247,6 +247,17 @@
               <a href="../get-started/">setup guide lists supported versions</a
               >.
             </p>
+            <p>
+              Client setup needs Node.js and REA paths that remain available
+              after updates, plus a writable npm prefix. For system Node.js,
+              <code>nvm</code>, <code>fnm</code>, or another version manager,
+              follow the
+              <a
+                href="https://github.com/morluto/rea/blob/main/docs/getting-started/installation.md#package-runners-and-global-installation"
+                >installation guide</a
+              >
+              before these commands.
+            </p>
             <div class="agent-terminal">
               <div class="terminal-header">
                 <span class="terminal-title"
@@ -266,24 +277,28 @@
               <p class="terminal-prompt">
                 <span class="prompt-symbol" aria-hidden="true">›</span
                 ><span id="first-install-prompt"
-                  >Install REA and connect it to this coding agent using
-                  <span translate="no">npx rea-agents@latest setup</span>. Show
-                  me the setup plan for approval, then verify the
-                  installation.</span
+                  >Install REA globally and connect it to this coding agent with
+                  <span translate="no">npm install --global rea-agents</span>
+                  and <span translate="no">rea setup</span>. Show me the setup
+                  plan for approval, then verify the installation.</span
                 ><span class="terminal-cursor" aria-hidden="true"></span>
               </p>
             </div>
             <p class="caption">Or run this command in your terminal:</p>
-            <div class="code-block code-inline">
-              <code id="first-setup-command">npx rea-agents@latest setup</code>
-              <button
-                class="copy-button"
-                type="button"
-                data-copy="first-setup-command"
-                aria-label="Copy setup command"
-              >
-                Copy
-              </button>
+            <div class="code-block">
+              <div class="code-header">
+                <span>Terminal · install and setup</span
+                ><button
+                  class="copy-button"
+                  type="button"
+                  data-copy="first-setup-command"
+                  aria-label="Copy setup command"
+                >
+                  Copy
+                </button>
+              </div>
+              <pre><code id="first-setup-command">npm install --global rea-agents
+rea setup</code></pre>
             </div>
             <p>
               Review the plan, approve the setup, then restart your agent.
