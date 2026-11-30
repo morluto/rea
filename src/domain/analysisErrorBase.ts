@@ -11,6 +11,7 @@ import type { KernelModule } from "./native/kernelModule.js";
 import type { EspNvsReport } from "./firmware/espNvs.js";
 import type { FirmwareVectorTable } from "./firmware/firmwareVectorTable.js";
 import type { V8CodeCache } from "./v8/v8CodeCache.js";
+import type { AppleLocalizationResult } from "./apple/appleLocalization.js";
 import type { InterfaceBuilderAnalysis } from "./apple/interfaceBuilderGraph.js";
 import type { PartialTaskMeasurement } from "./desktop/taskDifficulty.js";
 import type { AppleIpsPartialObservation } from "./native/appleIps.js";
@@ -745,6 +746,7 @@ export type AnalysisPartialObservation =
   | KernelModule
   | V8CodeCache
   | InterfaceBuilderAnalysis
+  | AppleLocalizationResult
   | PartialTaskMeasurement
   | {
       readonly kind: "omitted-observation";

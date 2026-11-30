@@ -1024,6 +1024,7 @@ jobs:
           node scripts/verify/apple/legacy-simulator.mjs
           node scripts/verify/apple/dispatch.mjs
           node scripts/verify/apple/interface-builder.mjs
+          node scripts/verify/apple/localizations.mjs
       # Tests gated to macOS run in the next step; these need macOS without a gate.
       - name: Run native Apple, iNES, and process boundary regressions
         run: >-

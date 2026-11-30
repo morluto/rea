@@ -3,7 +3,7 @@ import type { parseConfig } from "../config/parseConfig.js";
 import type { Logger } from "pino";
 import type { BinarySession } from "./binary/BinarySession.js";
 import type { ManagedBinarySessionPort } from "./binary/BinarySessionPort.js";
-import type { InspectArtifactDirectory } from "../ports/artifacts/ArtifactDirectoryInspectionPort.js";
+import type { InspectArtifactPath } from "../ports/artifacts/ArtifactPathInspectionPort.js";
 
 /** Configuration and one-shot session factories supplied by the production boundary. */
 export interface DirectAnalysisDependencies {
@@ -23,7 +23,9 @@ export interface DirectAnalysisDependencies {
     | BinarySession
     | Promise<BinarySession>;
   /** Inventory a selected directory for `inspect_artifact` without a session target; absent, directories are refused as targets. */
-  readonly inspectArtifactDirectory?: InspectArtifactDirectory;
+  readonly inspectArtifactDirectory?: InspectArtifactPath;
+  /** Inspect Apple localizations independently of a binary session's target. */
+  readonly inspectLocalizationPath?: InspectArtifactPath;
   /** Create a native utility session without selecting deep analysis engines. */
   readonly createNativeBinarySession: () =>
     | BinarySession

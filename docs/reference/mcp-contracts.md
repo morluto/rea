@@ -1443,6 +1443,16 @@ can discard ephemeral Ghidra edits or save a configured checkpoint, so their
 advertised effects include filesystem writes and possible data loss. The
 resource readers remain read-only within the selected bundle.
 
+`inspect_apple_localizations` accepts an absolute `path` to an app, directory
+or single string table, independently of any open target. Omit `path` to
+inspect the active app or app-resource root. The operation reads local
+resources in-process and returns one Evidence record. A standalone table
+can supply a file identity. Directory coverage is scoped to the enumerated
+members and individual source digests, without a whole-tree hash. Filters
+are case-sensitive substrings and inspect both ordinary and variant values.
+Partial decoding, acquisition limits and page bounds each have coverage
+fields in the result.
+
 `inspect_plist` requires an open binary or bundle-resource session. An explicit
 `path` selects a plist in that context and does not create a session;
 `binary_session` reports `target_required` while neither session is open.

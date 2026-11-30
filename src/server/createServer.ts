@@ -19,6 +19,7 @@ import {
 } from "./serviceToolBindings.js";
 import {
   artifactAnalysisForAdmission,
+  artifactCallerInputPath,
   artifactExecutionParameters,
   managedAnalysisForAdmission,
 } from "./providerOperationFamilies.js";
@@ -433,6 +434,7 @@ export const createServer = (
           contracts: ARTIFACT_TOOL_CONTRACTS,
           activeTarget,
           parametersForExecution: artifactExecutionParameters,
+          callerInputPath: artifactCallerInputPath,
           analysisForAdmission: artifactAnalysisForAdmission(
             capabilities.createArtifactPathInspection,
           ),

@@ -6,12 +6,14 @@ import { artifactExtractionInputSchema } from "../contracts/artifactToolContract
 import { createArtifactExtractionDestination } from "../application/artifacts/ArtifactExtractionDestination.js";
 import {
   executeArtifactPathInspection,
+  runInRetainedArtifactScope,
   type ArtifactPathInspectionDependencies,
 } from "../application/artifacts/ArtifactPathInspection.js";
 import { AnalysisInputError } from "../domain/analysisErrorCore.js";
 import type { BinaryTarget } from "../domain/binaryTargetTypes.js";
 import type { JsonValue } from "../domain/jsonValue.js";
 import { err } from "../domain/result.js";
+import { absoluteCallerPath } from "../filesystem/callerPath.js";
 import type { ProviderOperation } from "./providerOperationToolHandler.js";
 
 /**
@@ -78,6 +80,25 @@ export const artifactAnalysisForAdmission =
   (analysis) => ({
     execute: async (operation, parameters, executionOptions) => {
       const { path, ...inventoryParameters } = parameters;
+      if (
+        operation === "inspect_apple_localizations" &&
+        typeof path === "string"
+      ) {
+        const inspect = (await createPathInspection()).inspectLocalizationPath;
+        if (inspect !== undefined)
+          return runInRetainedArtifactScope(
+            analysis.resourceScope,
+            path,
+            () =>
+              inspect(
+                absoluteCallerPath(path),
+                inventoryParameters,
+                executionOptions,
+                analysis.resourceScope,
+              ),
+            operation,
+          );
+      }
       if (operation !== "inspect_artifact" || typeof path !== "string")
         return analysis.execute(operation, parameters, executionOptions);
       return executeArtifactPathInspection(
@@ -89,6 +110,16 @@ export const artifactAnalysisForAdmission =
       );
     },
   });
+
+/** The explicit localization path selects its own subject, even with an open target. */
+export const artifactCallerInputPath = (
+  operation: ProviderOperation,
+  parameters: Readonly<Record<string, JsonValue>>,
+): string | undefined =>
+  operation === "inspect_apple_localizations" &&
+  typeof parameters.path === "string"
+    ? parameters.path
+    : undefined;
 
 /** Extraction writes under a destination REA creates for the caller's root. */
 export const artifactExecutionParameters = (

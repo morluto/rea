@@ -134,6 +134,11 @@ export const projectAppleBundleAnatomy = (
   return { roots, bundles: detectBundles(tree, roots) };
 };
 
+/** Resolve nested bundle metadata beneath a selected directory, including its root. */
+export const projectAppleDirectoryBundles = (
+  entries: readonly Entry[],
+): readonly Bundle[] => detectBundles(indexTree(entries), ["."]);
+
 /**
  * Outermost iOS (`Payload/X.app`) and macOS (`X.app/Contents/…`) applications.
  * An inventoried `.app` directory is its own root, `.`.

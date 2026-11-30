@@ -21,6 +21,21 @@ export const registerArtifactCommands = (
   registerInventoryCommands(cli, logger, runProviderAnalysis);
   registerArtifactComparisonCommand(cli, logger, environment);
   registerAppleBundleCommands(cli, logger, runProviderAnalysis);
+  registerContractCommand(
+    cli,
+    logger,
+    contractNamed(ARTIFACT_TOOL_CONTRACTS, "inspect_apple_localizations"),
+    {
+      description: "Inventory and search Apple bundle string tables",
+      sessionTarget: {
+        description: "App bundle, directory, or Apple string table",
+      },
+      omit: {
+        path: "The positional target is the selected directory or table",
+      },
+    },
+    runOnSessionTarget(runProviderAnalysis, logger),
+  );
 };
 
 /**
