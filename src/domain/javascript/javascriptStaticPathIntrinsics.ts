@@ -77,23 +77,24 @@ export const createStaticPathIntrinsicQuery = (
     return false;
   };
   /** Follow constant aliases to the syntax whose identity is proven. */
-  const constantTarget = (input: t.Node): t.Node => {
+  const constantTarget = (
+    input: t.Node,
+    readConstant: JavaScriptStaticPathIntrinsicQuery["constantInitializer"],
+  ): t.Node => {
     let node = unwrapJavaScriptExpression(input).node;
-    const seen = new Set<t.Node>();
-    while (t.isIdentifier(node) && !seen.has(node)) {
-      seen.add(node);
-      const initializer = constantInitializer(node);
+    while (t.isIdentifier(node)) {
+      const initializer = readConstant?.(node);
       if (initializer === undefined) break;
-      // The interpreters' per-expression bound does not reach this proof, so it
-      // needs its own: otherwise every read walks a long chain again in full.
-      if (!admitConstantSubstitution(seen.size - 1)) break;
       node = unwrapJavaScriptExpression(initializer).node;
     }
     return node;
   };
-  const sourceFile = (node: t.Node | undefined): boolean => {
+  const sourceFile = (
+    node: t.Node | undefined,
+    readConstant: JavaScriptStaticPathIntrinsicQuery["constantInitializer"],
+  ): boolean => {
     if (node === undefined) return false;
-    node = constantTarget(node);
+    node = constantTarget(node, readConstant);
     if (t.isIdentifier(node, { name: "__filename" }))
       return isUnmodifiedGlobalReference(node, index.bindings, "__filename");
     return (
@@ -103,15 +104,19 @@ export const createStaticPathIntrinsicQuery = (
       isUnmodifiedImportMetaUrl(node.arguments[0], index.bindings)
     );
   };
-  const query: JavaScriptStaticPathIntrinsicQuery = (callee, fact) => {
+  const query: JavaScriptStaticPathIntrinsicQuery = (
+    callee,
+    fact,
+    readConstant,
+  ) => {
     if (fact === "source-directory") {
-      callee = constantTarget(callee);
+      callee = constantTarget(callee, readConstant);
       return t.isIdentifier(callee, { name: "__dirname" })
         ? isUnmodifiedGlobalReference(callee, index.bindings, "__dirname")
         : t.isCallExpression(callee) &&
             callee.arguments.length === 1 &&
             nativeMethod(callee.callee, "dirname", ["path", "path/posix"]) &&
-            sourceFile(callee.arguments[0]);
+            sourceFile(callee.arguments[0], readConstant);
     }
     const kind = fact ?? "resolve";
     const cached = facts.get(callee)?.get(kind);

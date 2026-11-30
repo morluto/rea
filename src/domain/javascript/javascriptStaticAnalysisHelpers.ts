@@ -179,7 +179,11 @@ type JavaScriptStaticPathIntrinsicFact =
 
 /** Classify whether inert path syntax is a module specifier or file expression. */
 export interface JavaScriptStaticPathIntrinsicQuery {
-  (node: t.Node, fact?: JavaScriptStaticPathIntrinsicFact): boolean;
+  (
+    node: t.Node,
+    fact?: JavaScriptStaticPathIntrinsicFact,
+    readConstant?: (read: t.Identifier) => t.Node | undefined,
+  ): boolean;
   /**
    * Return the initializer of a single `const` binding when it runs before
    * every evaluation of this read. Other reads remain unknown.
@@ -207,38 +211,36 @@ const substitutingConstantsOnce = (
   const constantInitializer = pathIntrinsics?.constantInitializer;
   if (pathIntrinsics === undefined || constantInitializer === undefined)
     return pathIntrinsics;
-  const substituted = new Set<t.Node>();
-  const substitute = (initializer: t.Node): boolean => {
-    if (substituted.has(initializer)) return false;
-    if (pathIntrinsics.admitConstantSubstitution?.(substituted.size) === false)
-      return false;
-    substituted.add(initializer);
-    return true;
-  };
-  // The source-directory proof follows aliases itself. Once it holds, spend
-  // those reads from the same bound, so `path.join(DIR, DIR, "x")` stays unknown.
-  const substituteDirectoryAliases = (node: t.Node): boolean => {
-    let read = unwrapJavaScriptExpression(node).node;
-    while (t.isIdentifier(read)) {
-      const initializer = constantInitializer(read);
-      // The proof ended at the ambient `__dirname`, which no constant holds.
-      if (initializer === undefined) return true;
-      if (!substitute(initializer)) return false;
-      read = unwrapJavaScriptExpression(initializer).node;
-    }
-    return true;
+  let substituted = new Set<t.Node>();
+  const readConstant = (
+    read: t.Identifier,
+    substitutions: Set<t.Node>,
+  ): t.Node | undefined => {
+    const initializer = constantInitializer(read);
+    if (initializer === undefined || substitutions.has(initializer))
+      return undefined;
+    if (
+      pathIntrinsics.admitConstantSubstitution?.(substitutions.size) === false
+    )
+      return undefined;
+    substitutions.add(initializer);
+    return initializer;
   };
   return Object.assign(
-    (node: t.Node, fact?: JavaScriptStaticPathIntrinsicFact) =>
-      pathIntrinsics(node, fact) &&
-      (fact !== "source-directory" || substituteDirectoryAliases(node)),
+    (node: t.Node, fact?: JavaScriptStaticPathIntrinsicFact) => {
+      if (fact !== "source-directory") return pathIntrinsics(node, fact);
+      // A failed directory probe must leave aliases for ordinary path parsing.
+      // Successful proofs charge nested filename aliases to the same budget.
+      const tentative = new Set(substituted);
+      const proven = pathIntrinsics(node, fact, (read) =>
+        readConstant(read, tentative),
+      );
+      if (proven) substituted = tentative;
+      return proven;
+    },
     {
-      constantInitializer: (read: t.Identifier) => {
-        const initializer = constantInitializer(read);
-        return initializer !== undefined && substitute(initializer)
-          ? initializer
-          : undefined;
-      },
+      constantInitializer: (read: t.Identifier) =>
+        readConstant(read, substituted),
     },
   );
 };

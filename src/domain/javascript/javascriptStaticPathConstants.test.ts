@@ -444,10 +444,10 @@ describe("constant resolution budget", () => {
 
   it.each([
     {
-      aliases: SEMANTIC_EXPRESSION_DEPTH_LIMIT - 1,
+      aliases: SEMANTIC_EXPRESSION_DEPTH_LIMIT - 2,
       expected: resolved("preload.js", "filesystem-expression"),
     },
-    { aliases: SEMANTIC_EXPRESSION_DEPTH_LIMIT, expected: UNKNOWN },
+    { aliases: SEMANTIC_EXPRESSION_DEPTH_LIMIT - 1, expected: UNKNOWN },
   ])(
     "follows at most the budget of aliases to prove a source file: $aliases",
     ({ aliases, expected }) => {
@@ -465,6 +465,44 @@ describe("constant resolution budget", () => {
         ].join("\n"),
       );
       expect(pathFacts(analysis)).toEqual(expected);
+    },
+  );
+
+  it.each([
+    {
+      extraNameAlias: 0,
+      expected: resolved("preload.js", "filesystem-expression"),
+    },
+    { extraNameAlias: 1, expected: UNKNOWN },
+  ])(
+    "shares the path budget with nested source-file aliases: $extraNameAlias",
+    ({ extraNameAlias, expected }) => {
+      const fileCount = Math.floor(SEMANTIC_EXPRESSION_DEPTH_LIMIT / 2);
+      const nameCount =
+        SEMANTIC_EXPRESSION_DEPTH_LIMIT - fileCount + extraNameAlias;
+      const aliases = (prefix: string, count: number, first: string) => [
+        `const ${prefix}0 = ${first};`,
+        ...Array.from(
+          { length: count - 1 },
+          (_, index) =>
+            `const ${prefix}${String(index + 1)} = ${prefix}${String(index)};`,
+        ),
+      ];
+      const analysis = analyze(
+        "main.cjs",
+        [
+          COMMONJS_HEADER,
+          ...aliases("file", fileCount, "__filename"),
+          ...aliases("name", nameCount, '"preload.js"'),
+          consumers(
+            `path.join(path.dirname(file${String(fileCount - 1)}), name${String(nameCount - 1)})`,
+          ),
+        ].join("\n"),
+      );
+      expect(pathFacts(analysis)).toEqual(expected);
+      expect(analysis.analysis_coverage?.examination).toEqual(
+        extraNameAlias === 0 ? COMPLETE : LIMITED,
+      );
     },
   );
 
