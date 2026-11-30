@@ -1,0 +1,68 @@
+import { expect, it } from "vitest";
+import { readArHeader, arInlineName, arGnuName } from "./arFormat.js";
+import { hasDebPackageHeader } from "./deb/debPackage.js";
+
+const header = (name: string) =>
+  Buffer.from(
+    `${name.padEnd(16)}${"".padEnd(12)}${"".padEnd(6)}${"".padEnd(6)}${"".padEnd(8)}${"4".padEnd(10)}\u0060\n`,
+  );
+
+it.each([
+  ["x.o/", { kind: "short", value: "x.o" }],
+  [" x.o/", { kind: "short", value: " x.o" }],
+  ["x.o /", { kind: "short", value: "x.o " }],
+  ["/", { kind: "short", value: "/" }],
+  ["/SYM64/", { kind: "short", value: "/SYM64/" }],
+  ["//", { kind: "gnu-table" }],
+  ["/12", { kind: "gnu-reference", offset: 12 }],
+  ["#1/4", { kind: "bsd-inline", length: 4 }],
+])(
+  "parses ar name %s without interpreting optional metadata",
+  (name, expected) => {
+    expect(readArHeader(header(name as string))).toEqual({
+      ok: true,
+      value: {
+        name: expected,
+        size: 4,
+        mtime: null,
+        uid: null,
+        gid: null,
+        mode: null,
+      },
+    });
+  },
+);
+
+it.each(["/12junk", "/-1", "#1/+1", "#1/2x"])(
+  "refuses malformed ar name descriptor %s",
+  (name) => {
+    expect(readArHeader(header(name))).toEqual({ ok: false, error: "name" });
+  },
+);
+
+it("shares precise Debian recognition for plain and BSD names", () => {
+  const prefix = (name: string, data = "2.0\n") =>
+    Buffer.concat([Buffer.from("!<arch>\n"), header(name), Buffer.from(data)]);
+  expect(hasDebPackageHeader(prefix("debian-binary/"))).toBe(true);
+  expect(hasDebPackageHeader(prefix(" debian-binary/"))).toBe(false);
+  const bsd = prefix("#1/13", "debian-binary\0");
+  bsd.write("13        ", 8 + 48, "ascii");
+  expect(hasDebPackageHeader(bsd)).toBe(true);
+  bsd[8 + 58] = 0;
+  expect(hasDebPackageHeader(bsd)).toBe(false);
+});
+
+it("preserves GNU whitespace and rejects missing delimiters and interior BSD NULs", () => {
+  expect(arGnuName(Buffer.from(" x.o /\n"), 0, 6)).toEqual({
+    ok: true,
+    value: Buffer.from(" x.o "),
+  });
+  expect(arGnuName(Buffer.from("x.o"), 0, 6)).toEqual({
+    ok: false,
+    error: "reference",
+  });
+  expect(
+    arInlineName(Buffer.from("x.o \0\0"))?.equals(Buffer.from("x.o ")),
+  ).toBe(true);
+  expect(arInlineName(Buffer.from("x\0.o"))).toBeNull();
+});

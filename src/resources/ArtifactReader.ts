@@ -84,7 +84,8 @@ export interface ArtifactEntry {
   readonly kind: "file" | "directory" | "symlink" | "slice" | "metadata";
   readonly declaredSize: number | null;
   readonly compressedSize: number | null;
-  readonly executable: boolean;
+  /** null means the source did not provide readable permission bits. */
+  readonly executable: boolean | null;
   readonly encrypted: boolean;
   readonly byteOffset: number | null;
   /** Stored source extent; expanded size may differ for compressed members. */

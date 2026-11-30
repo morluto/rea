@@ -261,7 +261,7 @@ export const artifactOccurrenceSchema = z.object({
   artifact_format: artifactFormatSchema,
   declared_size: z.int().min(0).max(Number.MAX_SAFE_INTEGER).nullable(),
   compressed_size: z.int().min(0).max(Number.MAX_SAFE_INTEGER).nullable(),
-  executable: z.boolean(),
+  executable: z.boolean().nullable(),
   encrypted: z.boolean(),
   /** Reader-observed ASAR storage; omission leaves historical storage unknown. */
   unpacked: z.boolean().exactOptional(),

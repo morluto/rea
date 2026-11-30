@@ -2,6 +2,10 @@ import { buffer } from "node:stream/consumers";
 import { expect, it } from "vitest";
 import { createTestTempFile } from "../../tests/fixtures/temporaryDirectory.js";
 import { parseBinaryTarget } from "../application/BinaryTargetResolver.js";
+import {
+  DEFAULT_AR_READER_LIMITS,
+  type ArReaderLimits,
+} from "../domain/artifactReaderLimits.js";
 import { AR_MAGIC } from "../domain/arFormat.js";
 import type {
   ArtifactEntry,
@@ -31,16 +35,21 @@ const member = (
   ]);
 };
 
-const inspect = async (bytes: Buffer) => {
+const inspect = async (bytes: Buffer, limits?: ArReaderLimits) => {
   const path = await createTestTempFile("rea-ar-", "archive.bin", bytes);
-  const reader = new ArArtifactReader(path);
+  const reader = new ArArtifactReader(path, undefined, limits);
   const entries: ArtifactEntry[] = [];
   const coverage: ArtifactReaderTraversal[] = [];
   try {
-    for await (const entry of reader.entries(undefined, {
-      onCoverage: (value) => coverage.push(value),
-    }))
-      entries.push(entry);
+    let failure: unknown;
+    try {
+      for await (const entry of reader.entries(undefined, {
+        onCoverage: (value) => coverage.push(value),
+      }))
+        entries.push(entry);
+    } catch (cause) {
+      failure = cause;
+    }
     const contents = new Map<string, string>();
     for (const entry of entries) {
       if (entry.kind === "file")
@@ -55,6 +64,7 @@ const inspect = async (bytes: Buffer) => {
     }
     return {
       entries,
+      failure,
       coverage,
       contents,
       metadata: reader.formatMetadata(),
@@ -153,3 +163,107 @@ it("preserves Debian package recognition ahead of generic ar", async () => {
     value: { format: "deb" },
   });
 });
+
+it("preserves filename spaces and treats interior NULs as unreadable", async () => {
+  const result = await inspect(
+    Buffer.concat([
+      AR_MAGIC,
+      member(" leading.o/", "a"),
+      member("space.o /", "b"),
+      member("//", " long-name.o /\n"),
+      member("/0", "c"),
+      member("#1/10", "bsd.o \0\0\0\0d"),
+      member("#1/3", "a\0be"),
+    ]),
+  );
+  expect([...result.contents]).toEqual([
+    [" leading.o", "a"],
+    ["space.o ", "b"],
+    [" long-name.o ", "c"],
+    ["bsd.o ", "d"],
+  ]);
+  expect(result.coverage[0]?.status).toBe("unknown");
+});
+
+it("does not classify a leading-space debian-binary as Debian", async () => {
+  const result = await inspect(
+    Buffer.concat([AR_MAGIC, member(" debian-binary/", "2.0\n")]),
+  );
+  expect(await parseBinaryTarget(result.path)).toMatchObject({
+    ok: true,
+    value: { format: "ar" },
+  });
+});
+
+it.each(["", "garbage"])(
+  "keeps unknown executable permission for mode %s",
+  async (mode) => {
+    const bytes = member("file.o/", "data");
+    bytes.write(mode.padEnd(8), 40, "ascii");
+    const result = await inspect(Buffer.concat([AR_MAGIC, bytes]));
+    expect(result.entries[0]).toMatchObject({
+      executable: null,
+      formatMetadata: { mode: null },
+    });
+  },
+);
+
+it.each([
+  {
+    field: "header_count",
+    exact: 2,
+    prefix: 1,
+    parts: [member("one/", "a"), member("two/", "b")],
+  },
+  {
+    field: "name_bytes",
+    exact: 6,
+    prefix: 1,
+    parts: [member("one/", "a"), member("#1/6", "long.ob")],
+  },
+  {
+    field: "name_bytes",
+    exact: 6,
+    prefix: 0,
+    parts: [member("//", "long.o/\n"), member("/0", "b")],
+  },
+  {
+    field: "name_table_bytes",
+    exact: 8,
+    prefix: 1,
+    parts: [member("one/", "a"), member("//", "long.o/\n"), member("/0", "b")],
+  },
+  {
+    field: "retained_name_bytes",
+    exact: 24,
+    prefix: 1,
+    parts: [member("//", "long.o/\n"), member("/0", "b"), member("/0", "c")],
+  },
+] as const)(
+  "reports and recovers the exact $field admission",
+  async ({ field, exact, prefix, parts }) => {
+    const bytes = Buffer.concat([AR_MAGIC, ...parts]);
+    for (const allowance of [exact, exact + 1]) {
+      const result = await inspect(bytes, {
+        ...DEFAULT_AR_READER_LIMITS,
+        [field]: allowance,
+      });
+      expect(result.failure).toBeUndefined();
+      expect(result.coverage[0]?.status).toBe("complete");
+    }
+    const refused = await inspect(bytes, {
+      ...DEFAULT_AR_READER_LIMITS,
+      [field]: exact - 1,
+    });
+    expect(refused.failure).toMatchObject({
+      reason: "limit",
+      readerLimit: {
+        parameter: `artifact_limits.ar.${field}`,
+        effective_value: exact - 1,
+        required_value: exact,
+      },
+    });
+    expect(refused.entries).toHaveLength(prefix);
+    expect(refused.coverage[0]?.status).toBe("unknown");
+  },
+);

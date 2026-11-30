@@ -479,7 +479,7 @@ const NON_ZIP_FORMATS = {
     readerLimitation:
       "Unix ar inventory reports stored members and thin archive references. Archive symbol tables are counted and external members are never opened.",
     createReader: (path, options) =>
-      new ArArtifactReader(path, sourceOf(options)),
+      new ArArtifactReader(path, sourceOf(options), options.readerLimits?.ar),
   }),
   tar: container("tar", {
     roleContainer: true,

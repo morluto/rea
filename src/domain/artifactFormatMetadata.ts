@@ -234,6 +234,7 @@ const declarationsByKind: {
       "The archive kind and symbol table count are properties of the carrier bytes.",
   },
   "ar-entry": {
+    unreadable: (metadata) => (metadata.mode === null ? ["mode"] : []),
     declaration: (metadata) => ({
       mode: metadata.mode,
       external: metadata.external,

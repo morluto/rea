@@ -1,14 +1,23 @@
 import {
+  DEFAULT_AR_READER_LIMITS,
+  type ArReaderLimits,
+} from "../domain/artifactReaderLimits.js";
+import { Budget } from "../domain/budget.js";
+import {
   AR_HEADER_BYTES,
   AR_MAGIC,
   arArchiveKind,
   readArHeader,
+  AR_SYMBOL_NAMES,
+  arInlineName,
+  arGnuName,
   type ArMetadata,
 } from "../domain/arFormat.js";
 import { decodeUtf8PreservingBomOrNull } from "../domain/strictUtf8.js";
 import type { StableRegularFileDescriptor } from "../filesystem/RegularFile.js";
 import {
   ArtifactReaderFailure,
+  artifactReaderLimitFailure,
   malformedArtifact,
   normalizeArtifactPath,
   withoutCurrentDirectoryPrefix,
@@ -22,40 +31,6 @@ import {
   PositionalArtifactReader,
   type PositionalArtifactEntries,
 } from "./PositionalArtifactReader.js";
-
-// The directory is retained for entry opens. Bound both its row count and
-// copied name bytes, including repeated references to the same long name.
-const MAX_HEADERS = 65_536;
-const MAX_NAME_BYTES = 4096;
-const MAX_NAME_TABLE_BYTES = 4 * 1024 * 1024;
-const MAX_RETAINED_NAME_BYTES = 8 * 1024 * 1024;
-const SYMBOL_NAMES = new Set([
-  "/",
-  "/SYM64/",
-  "__.SYMDEF",
-  "__.SYMDEF SORTED",
-  "__.SYMDEF_64",
-  "__.SYMDEF_64 SORTED",
-]);
-
-const cleanName = (bytes: Buffer): string | null =>
-  decodeUtf8PreservingBomOrNull(
-    bytes.subarray(0, bytes.indexOf(0) < 0 ? bytes.length : bytes.indexOf(0)),
-  );
-
-const gnuName = (table: Buffer | undefined, offset: number): string | null => {
-  if (
-    table === undefined ||
-    offset >= table.length ||
-    (offset > 0 && table[offset - 1] !== 0x0a)
-  )
-    return null;
-  const window = table.subarray(offset, offset + MAX_NAME_BYTES + 2);
-  const end = window.indexOf(0x0a);
-  if (end < 1 || end > MAX_NAME_BYTES + 1 || window[end - 1] !== 0x2f)
-    return null;
-  return cleanName(window.subarray(0, end - 1));
-};
 
 const logicalMemberPath = (name: string): string | null => {
   try {
@@ -73,7 +48,11 @@ export class ArArtifactReader extends PositionalArtifactReader<
 > {
   override readonly format = "ar" as const;
 
-  constructor(path: string, admitted?: StableRegularFileDescriptor) {
+  constructor(
+    path: string,
+    admitted?: StableRegularFileDescriptor,
+    private readonly limits: ArReaderLimits = DEFAULT_AR_READER_LIMITS,
+  ) {
     super(path, "Unix ar archive", admitted);
   }
 
@@ -110,7 +89,17 @@ export class ArArtifactReader extends PositionalArtifactReader<
     let offset = AR_MAGIC.length;
     let headers = 0;
     let symbolTables = 0;
-    let retainedNameBytes = 0;
+    const retainedNames = new Budget(this.limits.retained_name_bytes);
+    let terminalFailure: ArtifactReaderFailure | undefined;
+    const limit = (field: keyof ArReaderLimits, required: number) => {
+      terminalFailure = artifactReaderLimitFailure(
+        `artifact_limits.ar.${field}`,
+        this.limits[field],
+        field === "header_count" ? "count" : "bytes",
+        required,
+      );
+      limitations.push(terminalFailure.message);
+    };
     let unsafeNames = 0;
     let nameTable: Buffer | undefined;
     if (archiveKind === "thin")
@@ -120,15 +109,13 @@ export class ArArtifactReader extends PositionalArtifactReader<
 
     while (offset < initial.size) {
       this.assertOpen(signal);
-      if (headers === MAX_HEADERS) {
-        limitations.push(
-          "The ar header count exceeds the inventory allowance.",
-        );
+      if (headers === this.limits.header_count) {
+        limit("header_count", headers + 1);
         break;
       }
       const bytes = await readPrefix(offset, AR_HEADER_BYTES);
-      const header = readArHeader(bytes);
-      if (header === undefined) {
+      const parsed = readArHeader(bytes);
+      if (!parsed.ok) {
         limitations.push(
           `Invalid or truncated ar header at byte ${String(offset)}.`,
         );
@@ -136,38 +123,57 @@ export class ArArtifactReader extends PositionalArtifactReader<
       }
       headers += 1;
 
+      const header = parsed.value;
       const { name, size } = header;
-      const isNameTable = name === "//";
-      const inlineName = /^#1\/(\d+)$/u.exec(name);
-      const lookupName = /^\/(\d+)$/u.exec(name);
+      const isNameTable = name.kind === "gnu-table";
       let dataOffset = offset + AR_HEADER_BYTES;
       let memberBytes = size;
       let sourcePath: string | null;
-      if (inlineName !== null) {
-        const nameBytes = Number(inlineName[1]);
+      if (name.kind === "bsd-inline") {
+        const nameBytes = name.length;
         if (
           archiveKind === "thin" ||
-          nameBytes > Math.min(MAX_NAME_BYTES, size, initial.size - dataOffset)
+          nameBytes > Math.min(size, initial.size - dataOffset)
         ) {
           limitations.push(
             `Invalid or unsupported BSD ar name at byte ${String(offset)}.`,
           );
           break;
         }
-        sourcePath = cleanName(await read(dataOffset, nameBytes));
+        if (nameBytes > this.limits.name_bytes) {
+          limit("name_bytes", nameBytes);
+          break;
+        }
+        const raw = arInlineName(await read(dataOffset, nameBytes));
+        sourcePath = raw === null ? null : decodeUtf8PreservingBomOrNull(raw);
         dataOffset += nameBytes;
         memberBytes -= nameBytes;
-      } else if (lookupName !== null) {
-        sourcePath = gnuName(nameTable, Number(lookupName[1]));
+      } else if (name.kind === "gnu-reference") {
+        const resolved =
+          nameTable === undefined
+            ? undefined
+            : arGnuName(nameTable, name.offset, this.limits.name_bytes);
+        if (
+          resolved !== undefined &&
+          !resolved.ok &&
+          resolved.error === "limit"
+        ) {
+          limit("name_bytes", this.limits.name_bytes + 1);
+          break;
+        }
+        sourcePath = resolved?.ok
+          ? decodeUtf8PreservingBomOrNull(resolved.value)
+          : null;
       } else {
-        sourcePath = SYMBOL_NAMES.has(name)
-          ? name
-          : decodeUtf8PreservingBomOrNull(
-              Buffer.from(name.replace(/\/$/u, ""), "latin1"),
-            );
+        sourcePath =
+          name.kind === "gnu-table"
+            ? "//"
+            : decodeUtf8PreservingBomOrNull(Buffer.from(name.value, "latin1"));
       }
+      if (sourcePath?.includes("\0")) sourcePath = null;
 
-      const isSymbolTable = sourcePath !== null && SYMBOL_NAMES.has(sourcePath);
+      const isSymbolTable =
+        sourcePath !== null && AR_SYMBOL_NAMES.has(sourcePath);
       const external = archiveKind === "thin" && !isNameTable && !isSymbolTable;
       const storedBytes = external ? 0 : size;
       const next = offset + AR_HEADER_BYTES + storedBytes + (storedBytes % 2);
@@ -176,10 +182,8 @@ export class ArArtifactReader extends PositionalArtifactReader<
         break;
       }
       if (isNameTable) {
-        if (size > MAX_NAME_TABLE_BYTES) {
-          limitations.push(
-            "The GNU ar name table exceeds the inventory allowance.",
-          );
+        if (size > this.limits.name_table_bytes) {
+          limit("name_table_bytes", size);
           break;
         }
         nameTable = await read(dataOffset, size);
@@ -195,12 +199,10 @@ export class ArArtifactReader extends PositionalArtifactReader<
         if (sourcePath === null || path === null) {
           unsafeNames += 1;
         } else {
-          retainedNameBytes +=
+          const nameBytes =
             Buffer.byteLength(sourcePath) + Buffer.byteLength(path);
-          if (retainedNameBytes > MAX_RETAINED_NAME_BYTES) {
-            limitations.push(
-              "The ar member names exceed the retained inventory allowance.",
-            );
+          if (!retainedNames.tryCharge(nameBytes)) {
+            limit("retained_name_bytes", retainedNames.used + nameBytes);
             break;
           }
           entries.push({
@@ -208,7 +210,8 @@ export class ArArtifactReader extends PositionalArtifactReader<
             kind: external ? "metadata" : "file",
             declaredSize: external ? null : memberBytes,
             compressedSize: null,
-            executable: header.mode !== null && (header.mode & 0o111) !== 0,
+            executable:
+              header.mode === null ? null : (header.mode & 0o111) !== 0,
             encrypted: false,
             byteOffset: external ? null : dataOffset,
             declaredIntegrity: null,
@@ -238,6 +241,7 @@ export class ArArtifactReader extends PositionalArtifactReader<
 
     return {
       entries,
+      ...(terminalFailure === undefined ? {} : { terminalFailure }),
       coverage: {
         status:
           offset === initial.size && unsafeNames === 0 ? "complete" : "unknown",
