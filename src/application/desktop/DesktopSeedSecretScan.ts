@@ -1,6 +1,7 @@
 import { counted } from "../../domain/desktop/appExportUnowned.js";
 import {
   gzipInside,
+  isUncheckedGzip,
   MAX_GUNZIPPED_BYTES,
   redactSecrets,
   secretsIn,
@@ -92,7 +93,7 @@ const memberScan = (
     ...secretsIn(Buffer.from(member.name), secrets),
     ...secretsIn(member.bytes, secrets, inner),
   ];
-  if (inner?.ok === false && inner.error === "too_large")
+  if (isUncheckedGzip(member.bytes, inner))
     return withHandles([handles], {
       kind: "closed",
       reason: `${member.name} is a gzip file that expands past ${String(GZIP_LIMIT_MIB)} MiB`,
@@ -156,7 +157,7 @@ const scanGzip = async (
 ): Promise<SeedScan> => {
   const inner = gzipInside(bytes);
   const handles = secretsIn(bytes, secrets, inner);
-  if (inner?.ok === false && inner.error === "too_large")
+  if (isUncheckedGzip(bytes, inner))
     return withHandles([handles], { kind: "gzip-too-large" });
   if (inner?.ok !== true)
     return withHandles([handles], {
