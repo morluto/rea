@@ -482,6 +482,80 @@ test("pages opted-in Kuna structure and retains a successful sibling when outbou
   });
 });
 
+test("retains typed CFG timeout recovery alongside successful references", async ({
+  mcp,
+}) => {
+  const { client, observe } = await machoSession(
+    mcp,
+    "rea-kuna-structure-timeout-",
+    machoInventoryImage(),
+    { flow: "hang", pointerAliasReferences: true },
+  );
+  const timeout = 500;
+  const updated = await client.callTool({
+    name: "update_analysis_settings",
+    arguments: {
+      changes: [
+        { setting: "kuna.function_timeout_ms", action: "set", value: timeout },
+      ],
+    },
+  });
+  expect(updated.isError).not.toBe(true);
+  const result = await observe("analyze_function", {
+    procedure: "main",
+    include_structure: true,
+    detail: "complete",
+  });
+  expect(result.normalized_result).toMatchObject({
+    scoped_coverage: {
+      cfg: {
+        status: "unknown",
+        reason: expect.stringContaining(
+          `kuna.function_timeout_ms (${timeout} ms)`,
+        ),
+      },
+      incoming_references: {
+        status: "partial",
+        source: { producer: "kuna:xrefs-to" },
+      },
+      outgoing_references: {
+        status: "partial",
+        source: { producer: "kuna:xrefs-from" },
+      },
+    },
+    incoming_references: expect.arrayContaining([
+      expect.objectContaining({
+        classification: expect.objectContaining({ kind: "pointer" }),
+      }),
+    ]),
+  });
+  expect(result.raw_result).toMatchObject({
+    structure_sources: {
+      cfg: null,
+      incoming_references: { direction: "to" },
+      outgoing_references: { direction: "from" },
+      failures: {
+        cfg: {
+          code: "provider_timeout",
+          retryable: true,
+          details: {
+            limit: {
+              setting: "kuna.function_timeout_ms",
+              effective_value: timeout,
+              source: "runtime",
+              unit: "ms",
+            },
+          },
+          remediation: {
+            action: expect.stringContaining("update_analysis_settings"),
+          },
+          recovery: { kind: "inspect_timeout_state", timeout_ms: timeout },
+        },
+      },
+    },
+  });
+});
+
 test("limits large enriched MCP reference pages by bytes and resumes at the next row", async ({
   mcp,
 }) => {

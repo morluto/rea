@@ -21,6 +21,7 @@ import {
 import { createResidualUnknown } from "./residualUnknown.js";
 
 import { compareFunctions } from "./functionComparison.js";
+import { dimensionResult, summarize } from "./functionComparisonResults.js";
 import { functionSnapshotFixture } from "./functionDossierEvidence.fixture.js";
 import { verifyReconstruction } from "./reconstructionVerification.js";
 const dossier = jsonValueSchema.parse(
@@ -909,32 +910,39 @@ describe("function reconstruction evidence integrity", () => {
   });
 });
 
+const scopedFunctionSource = (hasCallCoverage = true) =>
+  source(
+    "a",
+    {
+      result: jsonValueSchema.parse({
+        ...functionDossierSchema.parse(dossier),
+        scoped_coverage: {
+          cfg: {
+            status: "complete-within-window",
+            scope: "bounded-reachability",
+            source: {
+              producer: "kuna:function-flow",
+              sha256: "a".repeat(64),
+              bytes: 80,
+            },
+          },
+          incoming_references: {
+            status: "partial",
+            scope: "exact-target",
+            source: {
+              producer: "kuna:xrefs-to",
+              sha256: "b".repeat(64),
+              bytes: 40,
+            },
+          },
+        },
+      }),
+    },
+    true,
+    hasCallCoverage,
+  );
 it("independently checks scoped CFG and references before accepting an imported equality claim", () => {
-  const scoped = source("a", {
-    result: jsonValueSchema.parse({
-      ...functionDossierSchema.parse(dossier),
-      scoped_coverage: {
-        cfg: {
-          status: "complete-within-window",
-          scope: "bounded-reachability",
-          source: {
-            producer: "kuna:function-flow",
-            sha256: "a".repeat(64),
-            bytes: 80,
-          },
-        },
-        incoming_references: {
-          status: "partial",
-          scope: "exact-target",
-          source: {
-            producer: "kuna:xrefs-to",
-            sha256: "b".repeat(64),
-            bytes: 40,
-          },
-        },
-      },
-    }),
-  });
+  const scoped = scopedFunctionSource();
   const imported = comparison(
     {
       left_evidence_id: scoped.evidence_id,
@@ -955,3 +963,54 @@ it("independently checks scoped CFG and references before accepting an imported 
     admittedVerification(imported, [scoped, right], "pseudocode")().status,
   ).toBe("pass");
 });
+
+it.each([
+  { changed: ["cfg"], expected: "unknown" },
+  { changed: ["references"], expected: "unknown" },
+  { changed: ["cfg", "references"], expected: "unknown" },
+  { changed: ["cfg", "references", "pseudocode"], expected: "fail" },
+  { changed: ["cfg", "calls"], expected: "fail" },
+  { changed: ["cfg", "calls"], expected: "unknown", hasCallCoverage: false },
+])(
+  "verifies imported overall changes in $changed as $expected",
+  ({ changed, expected, hasCallCoverage }) => {
+    const scoped = scopedFunctionSource(hasCallCoverage);
+    const sources = [scoped, right];
+    const links = sources.map(({ evidence_id }) => evidence_id);
+    const dimensions = baselineResult.dimensions.map((dimension) =>
+      changed.includes(dimension.dimension)
+        ? dimensionResult({
+            dimension: dimension.dimension,
+            status: "changed",
+            left: ["original"],
+            right: ["reconstruction"],
+            links,
+            providersDiffer: false,
+            leftCount: 1,
+            rightCount: 1,
+            textDelta: null,
+            limitations: [],
+          })
+        : dimension,
+    );
+    const imported = comparison(
+      {
+        left_evidence_id: scoped.evidence_id,
+        right_evidence_id: right.evidence_id,
+      },
+      {},
+      sources,
+      {},
+      {
+        ...baselineResult,
+        status: "changed",
+        dimensions,
+        summary: summarize(dimensions),
+      },
+    );
+    expect(admittedVerification(imported, sources, "overall")()).toMatchObject({
+      status: expected,
+      claims: { items: [{ observed_status: "changed", status: expected }] },
+    });
+  },
+);

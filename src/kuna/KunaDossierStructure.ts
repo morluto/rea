@@ -1,5 +1,7 @@
 import type { AnalysisError } from "../domain/analysisErrorBase.js";
 import { AnalysisCancelledError } from "../domain/analysisErrorCore.js";
+import { analysisErrorUserMessage } from "../domain/analysisErrorPresentation.js";
+import { projectAnalysisErrorWithoutCapturedOutput } from "../domain/analysisErrorProjection.js";
 import type { FunctionDossier } from "../domain/native/functionDossier.js";
 import type { Result } from "../domain/result.js";
 import { jsonValueByteLength } from "../domain/jsonValueByteLength.js";
@@ -52,7 +54,7 @@ const coverage = (
         reason:
           result === undefined
             ? "Acquisition was not attempted."
-            : `Kuna acquisition failed (${result.error._tag}).`,
+            : analysisErrorUserMessage(result.error, "continuing"),
       };
 
 const procedureIdentity = (
@@ -217,6 +219,19 @@ export const acquireKunaDossierStructure = async (
       outboundProjection.omitted,
     ),
   };
+  const failures = Object.fromEntries(
+    (
+      [
+        ["cfg", flow],
+        ["incoming_references", pair?.incoming],
+        ["outgoing_references", pair?.outgoing],
+      ] as const
+    ).flatMap(([facet, result]) =>
+      result?.ok === false
+        ? [[facet, projectAnalysisErrorWithoutCapturedOutput(result.error)]]
+        : [],
+    ),
+  );
   return {
     terminal,
     basic_blocks: blocks(graph),
@@ -236,6 +251,7 @@ export const acquireKunaDossierStructure = async (
             },
       incoming_references: referenceSource(incoming),
       outgoing_references: referenceSource(outgoing),
+      ...(Object.keys(failures).length === 0 ? {} : { failures }),
     },
   };
 };
