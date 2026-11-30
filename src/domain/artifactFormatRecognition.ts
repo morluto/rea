@@ -63,6 +63,7 @@ import {
   hasVulkanPipelineCacheHeader,
 } from "./mediaAssetFormats.js";
 import { hasWxapkgEncryptedMagic, hasWxapkgHeader } from "./wxapkgFormat.js";
+import { swfSignature } from "./swfSignature.js";
 import { hasZipSignature } from "./zipPackageFormat.js";
 
 /** Formats recognized from leading bytes before native executable headers. */
@@ -105,6 +106,7 @@ export type RecognizedArtifactFormat = Extract<
   | "esp-flash-image"
   | "esp-image"
   | "fit"
+  | "swf"
   | "qualcomm-mbn"
   | "apple-img4"
   | "ntfs-mft"
@@ -347,6 +349,7 @@ export const ARTIFACT_FORMAT_RECOGNIZERS: readonly ArtifactFormatRecognizer[] =
         : { state: "refused", format: "esp-image", reason: ESP8266_REFUSAL };
     },
     when("fit", hasFitImagesNode),
+    when("swf", (prefix) => swfSignature(prefix) !== undefined),
     when("ntfs-mft", hasMftFileRecordHeader),
     when("systemd-journal", hasSystemdJournalHeader),
     when("auditd-log", hasAuditdLogRecord),

@@ -262,6 +262,13 @@
       "reason": "Reuses ANALYSIS_VIEW_PAGE_ALLOWANCE declared by analysisViewErrors.ts for recorded-array view pages."
     }
   },
+  "src/domain/apiContract/contractFactAllowance.ts": {
+    "\"The API contract retained-facts allowance\"": {
+      "class": "pending",
+      "issue": 14237,
+      "reason": "The 32 MiB retained-facts budget is a producer resource policy for OpenAPI and GraphQL. It has no caller control yet; reply paging happens after the facts are materialized."
+    }
+  },
   "src/domain/apiContract/GraphqlDocuments.ts": {
     "`The GraphQL AST nesting allowance of ${String(GRAPHQL_CONTRACT_LIMITS.astDepth)} levels`": {
       "class": "representation",
