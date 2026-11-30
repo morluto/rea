@@ -171,7 +171,8 @@ export const projectDesktopApplicationView = (
   const unobserved =
     target?.kind === "unknown" && target.reason === "not-observed";
   const legacySnapshot =
-    target?.kind === "directory" &&
+    (target?.kind === "directory" ||
+      (target?.kind === "file" && target.format === "directory")) &&
     target.sha256 === report.root.snapshot_sha256;
   if (!unobserved && !legacySnapshot)
     return invalidAnalysisViewSubject(
