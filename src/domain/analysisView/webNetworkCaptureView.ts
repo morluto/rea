@@ -524,9 +524,8 @@ export const projectWebNetworkCaptureView = (
     ],
   };
   if (view.kind === "protobuf")
-    return ok({
+    return projectProtobufCapturePage(report, view, {
       ...shared,
-      ...projectProtobufCapturePage(report, view),
       unknowns: [
         ...shared.unknowns,
         "Decoding covers selected retained bodies only. Exhausting wire fields does not establish schema completeness or business meaning; compressed bodies and unsupported schema facets remain unknown.",
