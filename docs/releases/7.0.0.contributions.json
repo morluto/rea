@@ -3,7 +3,7 @@
   "repository": "morluto/rea",
   "version": "7.0.0",
   "base": "8bb01b514ac766c0c3ecc8f362bd38186eaec9c2",
-  "target": "8306fba96094653ebd617b58d455d79154979e6a",
+  "target": "23666ff3ca2ad267dbb6b791e4466d9e961a20d8",
   "commits": [
     {
       "sha": "ad2b34ca9b30769ec8ff8ef26025a38a9a32c589",
@@ -36975,6 +36975,48 @@
         }
       ],
       "pullRequests": [15099]
+    },
+    {
+      "sha": "2ce4471c9f9c9c5b968bb6cab366a693da97acfc",
+      "subject": "fix(setup): honor KIRO_HOME for the Kiro user configuration (#15056)",
+      "body": "fix(setup): honor KIRO_HOME for the Kiro user configuration (#15056)\n\n* fix(setup): honor KIRO_HOME for the Kiro user configuration\n\n* fix(setup): fall back when KIRO_HOME is any filesystem root\n\nThe ancestor check compared the selected root against home with\npath.relative, which returns an absolute path across drives, so a\nKIRO_HOME of D:\\ or a UNC share root was accepted while Kiro itself\nfalls back to ~/.kiro. Check the selected path against its own root\nseparately, and document the override in the client configuration\nguide.\n\n* test(setup): clear KIRO_HOME from lifecycle test environments\n\nThe client-location scrubber omitted KIRO_HOME, so lifecycle tests\ncalling supportedClients/detectClients and systemUninstallHost with\nthe default process.env could resolve a runner-exported KIRO_HOME\noutside their temporary home and touch the real Kiro registration.\n\n* fix(setup): resolve Kiro home aliases before selecting a profile\n\n* refactor(setup): use the captured host platform for Kiro path checks\n\n---------\n\nCo-authored-by: morluto <76467478+morluto@users.noreply.github.com>",
+      "parents": ["8306fba96094653ebd617b58d455d79154979e6a"],
+      "authors": [
+        {
+          "name": "Saim Shafique",
+          "email": "msaimshafique4664@gmail.com",
+          "user": {
+            "login": "sx4im",
+            "__typename": "User"
+          }
+        },
+        {
+          "name": "morluto",
+          "email": "76467478+morluto@users.noreply.github.com",
+          "user": {
+            "login": "morluto",
+            "__typename": "User"
+          }
+        }
+      ],
+      "pullRequests": [15056]
+    },
+    {
+      "sha": "23666ff3ca2ad267dbb6b791e4466d9e961a20d8",
+      "subject": "fix(setup): preserve Kiro home path identity",
+      "body": "fix(setup): preserve Kiro home path identity\n\nResolve POSIX symlink and parent traversal before comparing profile identity, and preserve the selected spelling when appending the config path. Recognize Windows verbatim UNC share roots before filesystem lookup.\n\nRefs #15056\n",
+      "parents": ["2ce4471c9f9c9c5b968bb6cab366a693da97acfc"],
+      "authors": [
+        {
+          "name": "morluto",
+          "email": "76467478+morluto@users.noreply.github.com",
+          "user": {
+            "login": "morluto",
+            "__typename": "User"
+          }
+        }
+      ],
+      "pullRequests": []
     }
   ],
   "pullRequests": [
@@ -62807,6 +62849,19 @@
       },
       "mergeCommit": {
         "oid": "fedff667580b9ba0d03798369a633826c48e9796"
+      },
+      "issues": []
+    },
+    {
+      "number": 15056,
+      "title": "fix(setup): honor KIRO_HOME for the Kiro user configuration",
+      "url": "https://github.com/morluto/rea/pull/15056",
+      "author": {
+        "login": "sx4im",
+        "__typename": "User"
+      },
+      "mergeCommit": {
+        "oid": "2ce4471c9f9c9c5b968bb6cab366a693da97acfc"
       },
       "issues": []
     },

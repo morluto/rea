@@ -1,3 +1,4 @@
+import { HOST_PLATFORM } from "../platform/HostPlatform.js";
 import { isAbsentClientConfigPath, isEnoentError } from "./ClientConfigPath.js";
 import type {
   ClientRegistrationConnectionProfile,
@@ -5,11 +6,12 @@ import type {
 } from "./ClientRegistrationProfile.js";
 import { dirname, join, posix, resolve, win32 } from "node:path";
 import { fileURLToPath } from "node:url";
-import { lstatSync, statSync } from "node:fs";
+import { lstatSync, realpathSync, statSync } from "node:fs";
 import { err, ok, type Result } from "../domain/result.js";
 import {
   absoluteCallerPath,
   appendCallerPath,
+  hasParentTraversal,
   isQualifiedCallerPath,
 } from "../filesystem/callerPath.js";
 import {
@@ -703,6 +705,79 @@ export const fxLocation = ({
     configPath: pathApi.join(normalizedTarget, "mcp.json"),
     markerPath: normalizedTarget,
   });
+};
+
+/**
+ * Kiro's global root: an absolute `KIRO_HOME` moves it, including
+ * `settings/mcp.json`. Kiro ignores the variable and falls back to `~/.kiro`
+ * when it is relative (or drive-less on Windows), the filesystem root, the
+ * home folder, or an ancestor of home, so REA does the same instead of
+ * refusing the value.
+ */
+export const kiroLocation = ({
+  home,
+  platform,
+  env,
+}: ClientPathContext): Result<ClientLocation, ClientPathFailure> => {
+  const pathApi = platform === "win32" ? win32 : posix;
+  const at = (directory: string): ClientLocation => ({
+    configPath: appendCallerPath(directory, "settings/mcp.json", platform),
+    markerPath: directory,
+  });
+  const fallback = at(appendCallerPath(home, ".kiro", platform));
+  const value = env.KIRO_HOME;
+  if (!value || clientPathDependence(value, platform) !== undefined)
+    return ok(fallback);
+  const normalized =
+    platform === "win32"
+      ? win32.normalize(value)
+      : absoluteCallerPath(value, { platform });
+  const root = pathApi.parse(normalized).root;
+  const selected =
+    normalized.length > root.length && normalized.endsWith(pathApi.sep)
+      ? normalized.slice(0, -1)
+      : normalized;
+  const isRoot = (directory: string): boolean =>
+    directory === pathApi.parse(directory).root ||
+    // win32.parse stops at the verbatim UNC prefix, before the server and share.
+    (platform === "win32" &&
+      /^\\\\\?\\UNC\\[^\\]+\\[^\\]+\\?$/iu.test(directory));
+  const isHomeOrAncestor = (directory: string, userHome: string): boolean => {
+    const relativeHome = pathApi.relative(directory, userHome);
+    return (
+      relativeHome !== ".." &&
+      !relativeHome.startsWith(`..${pathApi.sep}`) &&
+      !pathApi.isAbsolute(relativeHome)
+    );
+  };
+  // path.relative collapses `..` lexically. On POSIX the filesystem must
+  // follow the preceding component before deciding where `..` leads.
+  const canCompareLexically =
+    platform === "win32" ||
+    (!hasParentTraversal(selected) && !hasParentTraversal(home));
+  if (
+    isRoot(selected) ||
+    (canCompareLexically && isHomeOrAncestor(selected, home))
+  )
+    return ok(fallback);
+  if (platform === HOST_PLATFORM.platform) {
+    let inspecting = selected;
+    try {
+      const physicalDirectory = realpathSync.native(selected);
+      if (isRoot(physicalDirectory)) return ok(fallback);
+      inspecting = home;
+      const physicalHome = realpathSync.native(home);
+      if (isHomeOrAncestor(physicalDirectory, physicalHome))
+        return ok(fallback);
+    } catch (cause: unknown) {
+      if (!isEnoentError(cause))
+        return err({
+          path: inspecting,
+          message: `Could not verify the Kiro profile path ${inspecting}: ${errorMessage(cause)}`,
+        });
+    }
+  }
+  return ok(at(selected));
 };
 
 /**
