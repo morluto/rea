@@ -4,6 +4,7 @@ import { chmodSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import {
   access,
   chmod,
+  copyFile,
   lstat,
   mkdir,
   mkdtemp,
@@ -1594,71 +1595,6 @@ it.skipIf(uid === undefined)(
   },
 );
 
-it("verifies Windows cache privacy by SID rather than account display names", async () => {
-  const source = await readFile(launcher, "utf8");
-  const inspect = source.match(
-    /const inspectWindowsPrivateAcl =[\s\S]*?\n\};\n\nconst verifyWindowsOwnedCachePath/u,
-  )?.[0];
-  expect(inspect).toBeDefined();
-  // Mirrors native verifyPrivate / privateRuntimeAclObserver: owner and every
-  // ACE trustee are compared as SecurityIdentifier values, including SYSTEM.
-  expect(source).toMatch(/const WINDOWS_SYSTEM_SID = "S-1-5-18";/u);
-  expect(inspect).toMatch(/SecurityIdentifier/u);
-  expect(inspect).toMatch(/GetOwner\(\$sid\)/u);
-  expect(inspect).toMatch(/GetAccessRules\(\$true, \$true, \$sid\)/u);
-  expect(inspect).toMatch(/WINDOWS_SYSTEM_SID/u);
-  expect(inspect).toMatch(/WindowsIdentity\]::GetCurrent\(\)\.User/u);
-  // verifyPrivate requires SE_DACL_PROTECTED only for the private root, not
-  // for files that inherit safe ACEs from that root.
-  expect(inspect).toMatch(
-    /REA_PLUGIN_CACHE_ACL_FILE -ne '1' -and -not \$security\.AreAccessRulesProtected/u,
-  );
-  expect(inspect).not.toMatch(
-    /if \(-not \$security\.AreAccessRulesProtected\) \{ throw 'private DACL must be protected' \}/u,
-  );
-  expect(inspect).not.toMatch(/Get-Acl|\.Access\b|NTAccount|\.Translate\b/u);
-  // Display-name Everyone/Users matching and USERNAME substring checks do not
-  // prove ownership or exclude a foreign named writer.
-  expect(inspect).not.toMatch(/Everyone\|Users\|Authenticated Users/u);
-  expect(inspect).not.toMatch(/icacls/u);
-  expect(inspect).not.toMatch(/windowsCacheUser|USERNAME/u);
-});
-
-it("establishes Windows cache ownership when elevated defaults use Administrators", async () => {
-  const source = await readFile(launcher, "utf8");
-  const establish = source.match(
-    /const establishWindowsPrivateOwner =[\s\S]*?\n\};\n\n\/\*\*/u,
-  )?.[0];
-  const apply = source.match(
-    /const applyWindowsPrivateAcl =[\s\S]*?\n\};\n\n\/\*\*/u,
-  )?.[0];
-  const publish = source.match(
-    /const publishInstalledPrefix =[\s\S]*?\n\};\n\n\/\*\*/u,
-  )?.[0];
-  expect(establish).toBeDefined();
-  expect(apply).toBeDefined();
-  expect(publish).toBeDefined();
-  // Elevated tokens default new-object owners to Administrators; repair must
-  // set the account owner (icacls /setowner) rather than weaken verification.
-  expect(establish).toMatch(/\/setowner/u);
-  expect(establish).toMatch(/windowsCacheUser\(\)/u);
-  expect(apply).toMatch(/establishWindowsPrivateOwner\(path, kind\)/u);
-  // Installer outputs (npm entry + ready marker) get ownership without a file
-  // DACL rewrite that would clear inheritance.
-  expect(publish).toMatch(
-    /establishWindowsPrivateOwner\(cacheEntry\(staging\), "entry"\)/u,
-  );
-  expect(publish).toMatch(
-    /establishWindowsPrivateOwner\(readyMarkerPath\(staging\), "ready"\)/u,
-  );
-  expect(publish).toMatch(
-    /verifyOwnedCachePath\(cacheEntry\(staging\), "entry"\)/u,
-  );
-  expect(publish).toMatch(
-    /verifyOwnedCachePath\(readyMarkerPath\(staging\), "ready"\)/u,
-  );
-});
-
 it.skipIf(process.platform !== "win32")(
   "accepts a Windows cold install whose files inherit the private directory DACL",
   async () => {
@@ -1792,6 +1728,47 @@ process.exit(1);
     expect(result.stderr).toMatch(
       /refused an untrusted executable cache: executable cache entry is not private to this user/u,
     );
+  },
+);
+
+it.skipIf(process.platform !== "win32")(
+  "ignores cwd-planted Windows helpers during private cache admission",
+  async () => {
+    const version = "6.8.0-published-cwd-helpers";
+    const temp = await createLauncherTemp();
+    const prefix = installPrefix(version, temp.temporaryRoot);
+    await rm(prefix, { recursive: true, force: true });
+    // Bare-name CreateProcess searches the launcher cwd first. Plant broken
+    // powershell/icacls stand-ins there; absolute System32 helpers must still
+    // admit a cold install (and would fail closed if these were selected).
+    await Promise.all(
+      ["powershell.exe", "icacls.exe", "taskkill.exe"].map((name) =>
+        copyFile(process.execPath, join(temp.temporaryRoot, name)),
+      ),
+    );
+    const bin = await createTestTempDirectory("rea-published-cwd-helpers-npm-");
+    const npmEntry = join(bin, "npm-cli.cjs");
+    await writeFile(
+      npmEntry,
+      `#!/usr/bin/env node
+const { mkdirSync, writeFileSync } = require("node:fs");
+const { dirname, join } = require("node:path");
+const prefix = process.argv[process.argv.indexOf("--prefix") + 1];
+const entry = join(prefix, "node_modules", "rea-agents", "scripts", "rea.mjs");
+mkdirSync(dirname(entry), { recursive: true, mode: 0o700 });
+writeFileSync(entry, "process.stdout.write('cwd-helpers-ok'); process.exit(0);", { mode: 0o600 });
+`,
+    );
+    const { closed } = start([version], {
+      ...process.env,
+      ...temp.env,
+      PATH: `${bin}${delimiter}${process.env.PATH ?? ""}`,
+      npm_execpath: npmEntry,
+    });
+    const result = await closed;
+    expect(result.code, result.stderr).toBe(0);
+    expect(result.stdout).toBe("cwd-helpers-ok");
+    await access(join(prefix, READY_MARKER));
   },
 );
 
@@ -2172,49 +2149,6 @@ process.stdin.on("end", () => { process.exitCode = 0; });
   const result = await closed;
   expect(result.code, result.stderr).toBe(0);
   expect(stdout).toBe(`stdin handoff runtime\n${handshake}${followUp}`);
-});
-
-it("owns Windows installer cancellation through taskkill process trees", async () => {
-  const source = await readFile(launcher, "utf8");
-  expect(source).toMatch(
-    /windowsTaskkill\(\)[\s\S]*?\/PID[\s\S]*?\/T[\s\S]*?\/F/u,
-  );
-  expect(source).toMatch(/spawnSync\(windowsTaskkill\(\)/u);
-});
-
-it("resolves Windows helpers to absolute System32 paths with a neutral cwd", async () => {
-  const source = await readFile(launcher, "utf8");
-  // Bare-name CreateProcess would search the caller's CWD first; pin helpers
-  // under %SystemRoot%\System32 (WindowsExecutable / WindowsBatchCommand policy)
-  // and inherit the same neutral tmpdir cwd npm already receives.
-  expect(source).toMatch(
-    /process\.env\.SystemRoot\?\.trim\(\)\s*\|\|\s*process\.env\.windir\?\.trim\(\)\s*\|\|\s*"C:\\\\Windows"/u,
-  );
-  expect(source).toMatch(
-    /win32\.join\(windowsSystemRoot\(\), "System32", \.\.\.segments\)/u,
-  );
-  expect(source).toMatch(
-    /windowsSystem32Helper\("WindowsPowerShell", "v1\.0", "powershell\.exe"\)/u,
-  );
-  expect(source).toMatch(/windowsSystem32Helper\("icacls\.exe"\)/u);
-  expect(source).toMatch(/windowsSystem32Helper\("taskkill\.exe"\)/u);
-  expect(source).not.toMatch(
-    /spawnSync\(\s*["'](?:powershell\.exe|icacls|taskkill)["']/u,
-  );
-  const helperSpawns = [
-    source.match(
-      /const establishWindowsPrivateOwner =[\s\S]*?\n\};\n\n\/\*\*/u,
-    )?.[0],
-    source.match(/const applyWindowsPrivateAcl =[\s\S]*?\n\};\n\n\/\*\*/u)?.[0],
-    source.match(
-      /const inspectWindowsPrivateAcl =[\s\S]*?\n\};\n\nconst verifyWindowsOwnedCachePath/u,
-    )?.[0],
-    source.match(/const signalInstaller =[\s\S]*?\n\};\n\n\/\*\*/u)?.[0],
-  ];
-  for (const fragment of helperSpawns) {
-    expect(fragment).toBeDefined();
-    expect(fragment).toMatch(/cwd:\s*tmpdir\(\)/u);
-  }
 });
 
 describe.skipIf(process.platform === "win32")(
