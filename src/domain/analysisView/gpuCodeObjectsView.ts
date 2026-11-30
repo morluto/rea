@@ -1,3 +1,4 @@
+import { analysisTextPage } from "./analysisViewText.js";
 import { isImmutableJsonSnapshot } from "../immutableJson.js";
 import { digestSchema } from "../digests.js";
 import { z } from "zod";
@@ -258,17 +259,14 @@ export const projectGpuCodeObjectsView = (
         "No retained PTX artifact exists for this object; inspect a selected PTX payload with analysis kernels",
         "object_id",
       );
-    const end = Math.min(artifact.text.length, view.offset + view.limit);
-    const split = (offset: number): boolean =>
-      offset > 0 &&
-      offset < artifact.text.length &&
-      /[\uD800-\uDBFF]/u.test(artifact.text[offset - 1]!) &&
-      /[\uDC00-\uDFFF]/u.test(artifact.text[offset]!);
-    if (split(view.offset) || split(end))
-      return invalidAnalysisView(
-        "PTX text page must end and start on Unicode scalar boundaries; offsets use UTF-16 code units",
-      );
-    const text = artifact.text.slice(view.offset, end);
+    const page = analysisTextPage(
+      artifact.text,
+      view.offset,
+      view.limit,
+      "PTX",
+    );
+    if (!page.ok) return page;
+    const { text } = page.value.item;
     if (jsonValueByteLength(text, 1024 * 1024) > 1024 * 1024)
       return err(
         new AnalysisResourceConstraintError(
@@ -294,11 +292,7 @@ export const projectGpuCodeObjectsView = (
         offset: view.offset,
         offset_unit: "utf16-code-unit" as const,
       },
-      coverage: pageViewCoverage(
-        view.offset,
-        text.length,
-        artifact.text.length,
-      ),
+      coverage: page.value.coverage,
     });
   }
   const targets = filterSet(view.targets);
