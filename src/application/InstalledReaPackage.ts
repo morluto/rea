@@ -1,9 +1,10 @@
-import { readFileSync, realpathSync, statSync } from "node:fs";
+import { lstatSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { z } from "zod";
 
 import { PRODUCT_IDENTITY } from "../identity.js";
 import { isEnoentError } from "./ClientConfigPath.js";
+import { npxCache, packageRunnerSegments } from "./PackageRunnerCachePath.js";
 
 /** REA's manifest is tens of kilobytes; a larger file is not one REA published. */
 const MAX_PACKAGE_MANIFEST_BYTES = 1024 * 1024;
@@ -77,4 +78,35 @@ export const installedReaPackageEvidence = (
   );
   if (evidence.length === 1) return evidence[0] ?? "unknown";
   return evidence.every((value) => value === "absent") ? "absent" : "unknown";
+};
+
+/**
+ * Whether a saved launcher script is REA's CLI in an npx cache entry that npm
+ * has since removed. Setup writes this exact layout when it runs through
+ * `npx rea-agents setup`, and a cache prune deletes it. With the package gone
+ * there is no manifest to verify, so this deliberately accepts the lexical
+ * layout `_npx/<16 hex>/node_modules/rea-agents/scripts/rea.mjs` as REA's own:
+ * otherwise `npx rea-agents@latest setup` could not repair its own entry.
+ * A script that still exists, or that cannot be checked, is not removed.
+ */
+export const removedNpxReaScript = (
+  path: string,
+  platform: NodeJS.Platform,
+): boolean => {
+  const segments = packageRunnerSegments(path, platform);
+  const modules = segments.length - 4;
+  if (
+    segments[modules] !== "node_modules" ||
+    segments[modules + 1] !== PRODUCT_IDENTITY.packageName ||
+    segments[modules + 2] !== "scripts" ||
+    segments[modules + 3] !== "rea.mjs" ||
+    !npxCache(segments, modules)
+  )
+    return false;
+  try {
+    lstatSync(path);
+    return false;
+  } catch (cause) {
+    return isEnoentError(cause);
+  }
 };

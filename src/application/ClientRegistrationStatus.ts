@@ -699,6 +699,9 @@ export const readClientRegistrationInspections = async (
           (transientPaths.length > 0 && commandFacts.identity === "owned"
             ? `The saved launcher uses a session path (${transientPaths.join(", ")}). ${remediation(effectiveClient, launcherPath, launcherRegistrationScope)}`
             : undefined) ??
+          (commandFacts.removedNpxCache === true
+            ? `The saved launcher is in an npx cache entry that npm has removed. ${remediation(effectiveClient, launcherPath, launcherRegistrationScope, `npx ${PRODUCT_IDENTITY.packageSpecifier} setup`)}`
+            : undefined) ??
           (commandFacts.installation === "other"
             ? `The saved launcher starts another installed ${PRODUCT_IDENTITY.packageName} package or runtime, not the installation running this check. ${remediation(effectiveClient, launcherPath, launcherRegistrationScope)}`
             : undefined),
@@ -859,6 +862,7 @@ const remediation = (
   client: SetupClient,
   configPath?: string,
   scope?: ClientRegistrationScope,
+  setupCommand = `${PRODUCT_IDENTITY.cliBinary} setup`,
 ): string => {
   if (scope === "project") {
     const target = configPath ?? client.configPath;
@@ -866,9 +870,9 @@ const remediation = (
   }
   const inline = inlineRegistrationRemediation(client);
   if (client.quitBeforeSetup !== true)
-    return `Run rea setup to refresh this registration, then restart the client.${inline}`;
+    return `Run ${setupCommand} to refresh this registration, then restart the client.${inline}`;
   const name = client.displayName ?? client.name;
-  return `Quit ${name} fully, run rea setup to refresh this registration, then start ${name} again. A running ${name} can rewrite its configuration from memory and drop the registration.${inline}`;
+  return `Quit ${name} fully, run ${setupCommand} to refresh this registration, then start ${name} again. A running ${name} can rewrite its configuration from memory and drop the registration.${inline}`;
 };
 
 /** Setup cannot repair what a read-only inline layer sets for REA's entry. */
