@@ -660,14 +660,19 @@ const armBoundedStop = (
     clearTimeout(grace);
     clearTimeout(abandon);
     clearInterval(descendantWatch);
+    // process.kill returning success only queues the signal. A task in
+    // uninterruptible sleep stays alive with SIGKILL pending, so a delivered
+    // stop uses the same liveness record as a refused stop.
+    const retention =
+      stopped === "timeout"
+        ? undeliveredStop(child.pid, tracked, !leaderHasExited(child))
+        : retained;
     resolve({
       exitCode,
       stopped,
       signalDelivered,
       outputAbandoned,
-      ...(stopped === "timeout" && !signalDelivered
-        ? undeliveredStop(child.pid, tracked, !leaderHasExited(child))
-        : retained),
+      ...retention,
     });
   };
   const releasePipes = (): void => {

@@ -550,6 +550,57 @@ describe("bounded command descendant stop", () => {
   );
 
   it.skipIf(process.platform !== "linux")(
+    "keeps a live task after SIGKILL is accepted",
+    async () => {
+      const started = performance.now();
+      const originalProcessKill = process.kill.bind(process);
+      const groupKill = vi.spyOn(process, "kill").mockImplementation(((
+        pid: number,
+        signal?: NodeJS.Signals | number,
+      ) => {
+        if (signal === "SIGKILL") return true;
+        return originalProcessKill(pid, signal);
+      }) as typeof process.kill);
+      let leader: number | undefined;
+      try {
+        const output = await execFileBoundedOutput(
+          process.execPath,
+          [
+            "-e",
+            "process.on('SIGTERM',()=>{}); process.stderr.write(String(process.pid)+'\\n'); setInterval(()=>{},1e9);",
+          ],
+          { env: process.env, limit, timeoutMs: 200 },
+        );
+        leader = Number(output.stderr.trim());
+        expect(performance.now() - started).toBeGreaterThanOrEqual(4_500);
+        expect(performance.now() - started).toBeLessThan(12_000);
+        expect(output.stopped).toBe("timeout");
+        expect(Number.isInteger(leader)).toBe(true);
+        if (linuxChildListAvailable()) {
+          expect(output.signalDelivered).toBe(true);
+          expect(output.unfinishedTransaction).toEqual(
+            expect.objectContaining({ pid: leader }),
+          );
+        } else {
+          expect(output.signalDelivered).toBe(false);
+          expect(
+            output.unfinishedTransaction ?? output.censusIncomplete,
+          ).toBeTruthy();
+        }
+      } finally {
+        groupKill.mockRestore();
+        if (leader !== undefined && Number.isInteger(leader))
+          try {
+            process.kill(leader, "SIGKILL");
+          } catch {
+            // The leader already exited.
+          }
+      }
+    },
+    15_000,
+  );
+
+  it.skipIf(process.platform !== "linux")(
     "stops a detached descendant that does not hold the leader pipes",
     async () => {
       const started = performance.now();
