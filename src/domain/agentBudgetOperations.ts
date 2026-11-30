@@ -58,6 +58,7 @@ export const AGENT_BUDGET_OPERATIONS = [
   "search_procedures",
   "search_strings",
   "trace_android_references",
+  "trace_call_path",
   "trace_feature",
   "trace_web_source_location",
   "xrefs",
