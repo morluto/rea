@@ -84,3 +84,34 @@ export const objcAdoptedProtocolCountMacho = (count: bigint): Buffer => {
   bytes.writeBigUInt64LE(count, 0x6b8);
   return bytes;
 };
+
+/**
+ * The fixture class with three methods beside one Swift struct declared in
+ * `__swift5_types` of module `FamilyModule`, so Objective-C classes decode
+ * before a Swift family that a shared record budget would leave empty.
+ */
+export const objcAndSwiftRecordBudgetMacho = (): Buffer => {
+  const bytes = objcRecordBudgetMacho("class", [0x700, 0x700, 0x700]);
+  const u32 = (offset: number, value: number) =>
+    bytes.writeUInt32LE(value, offset);
+  const relative = (offset: number, target: number) =>
+    bytes.writeInt32LE(target - offset, offset);
+  u32(20, 232);
+  u32(36, 232);
+  u32(96, 2);
+  bytes.write("__swift5_types", 184);
+  bytes.write("__DATA", 200);
+  bytes.writeBigUInt64LE(base + 0xa00n, 216);
+  bytes.writeBigUInt64LE(4n, 224);
+  u32(232, 0xa00);
+  relative(0xa00, 0xa20);
+  // Struct descriptor: kind 17, parent module context and name.
+  u32(0xa20, 0x11);
+  relative(0xa24, 0xa60);
+  relative(0xa28, 0xaa0);
+  // Module descriptor: kind 0, no parent.
+  relative(0xa68, 0xac0);
+  bytes.write("FamilyStruct\0", 0xaa0);
+  bytes.write("FamilyModule\0", 0xac0);
+  return bytes;
+};

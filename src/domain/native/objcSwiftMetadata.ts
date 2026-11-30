@@ -1,6 +1,7 @@
 import { objcClassSymbol } from "../objcClassSymbol.js";
 import { z } from "zod";
 import { knownCoverageStatusSchema } from "../coverage.js";
+import { analysisErrorProjectionSchema } from "../analysisErrorProjectionSchema.js";
 import {
   BINARY_ARCHITECTURES,
   type BinaryTarget,
@@ -122,7 +123,7 @@ export const objcClassSchema = z.strictObject({
     )
     .optional(),
 });
-type ObjcClass = z.infer<typeof objcClassSchema>;
+export type ObjcClass = z.infer<typeof objcClassSchema>;
 
 /** Exact location of a decoded native metadata value when the provider knows it. */
 export const nativeMetadataLocationSchema = z.strictObject({
@@ -378,6 +379,21 @@ export type ObjcClassDiscoveryCoverage = z.infer<
   typeof objcClassDiscoveryCoverageSchema
 >;
 
+/**
+ * How much of the selected image's own Objective-C class list its reader
+ * examined, as that reader reported it. Counts are the producer's, present
+ * only when it read the list; `failure` is the refusal that left the list
+ * unread, with its recovery.
+ */
+export const objcClassListCoverageSchema = objcClassDiscoveryCoverageSchema
+  .extend({
+    examined: z.int().nonnegative().exactOptional(),
+    decoded: z.int().nonnegative().exactOptional(),
+    failure: analysisErrorProjectionSchema.exactOptional(),
+  })
+  .strict();
+export type ObjcClassListCoverage = z.infer<typeof objcClassListCoverageSchema>;
+
 /** Nominal Swift type kinds recorded by `__swift5_types` and `__swift5_types2` descriptors. */
 export const swiftDeclKindSchema = z.enum(["class", "struct", "enum", "actor"]);
 
@@ -454,8 +470,10 @@ export const DEFAULT_DISPATCH_METADATA_INPUT_BYTES = 64 * 1024 * 1024;
  */
 export const MAXIMUM_DISPATCH_METADATA_INPUT_BYTES = 1024 * 1024 * 1024;
 
-/** Shared metadata row allowance for provider reads and class-import discovery. */
+/** Largest class-import candidate list one request selects. */
 export const MAX_DISPATCH_METADATA_RECORDS = 20_000;
+/** Per-family allowance `get_objc_classes` requests when the caller names none. */
+export const DEFAULT_OBJC_CLASS_DISCOVERY_RECORDS = 20_000;
 export const DEFAULT_DISPATCH_METADATA_RECORDS = 5_000;
 
 /** Selected dispatch facts and retained-image budget, shared by providers and adapters. */
@@ -464,8 +482,10 @@ export const nativeDispatchMetadataInputSchema = z.strictObject({
     .number()
     .int()
     .min(1)
-    .max(MAX_DISPATCH_METADATA_RECORDS)
-    .default(DEFAULT_DISPATCH_METADATA_RECORDS),
+    .default(DEFAULT_DISPATCH_METADATA_RECORDS)
+    .describe(
+      "Records decoded per metadata family (Objective-C class objects; Objective-C protocols and class and protocol members; categories; relative pointers; Swift conformances, declarations, vtables). Omitted: 5000. A family that reaches it reports max_records_reached in its coverage.",
+    ),
   objc_class_import_addresses: z
     .array(z.string())
     .max(MAX_DISPATCH_METADATA_RECORDS)

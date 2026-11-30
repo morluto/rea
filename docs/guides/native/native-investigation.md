@@ -1149,6 +1149,28 @@ complete observation.
   (`default` or `caller`) and the bytes retained. A refusal names the observed
   file size, the effective budget and its source, and either the budget to
   select or, above 1 GiB, a deep analysis provider.
+  `max_records` (CLI `--max-records`, default 5000) applies to each metadata
+  family separately: Objective-C class and metaclass objects; Objective-C
+  protocols with the methods, ivars and properties of classes and protocols;
+  categories; relative pointers; Swift conformances; Swift declarations; and
+  Swift vtables. A large family cannot leave a later one empty, and member
+  records cannot leave listed classes undiscovered. A family that reaches the allowance keeps its decoded prefix and
+  reports `partial` coverage with `max_records_reached`, naming the effective
+  value; retry with a larger `max_records` for the rest. Families that depend
+  on it, such as relative pointers recorded by its records, are also partial.
+  Protocols adopted only by categories are found through the category lists,
+  so when the category allowance stops an adopted list or leaves categories
+  unexamined, `objc_class_method_ivar_metadata` is partial too. It is also
+  partial with `category_protocols_unread` and the reason when an adopted list
+  could not be read: the category list declares slots its file bytes do not
+  back, a category failed before its list was read, or the list itself is
+  unreadable. Other category method and property failures stay in
+  `objc_properties_categories` only.
+  Record lists (`__objc_classlist`, `__objc_protolist`, category lists,
+  `__swift5_proto`, `__swift5_types` and `__swift5_types2`) are scanned only
+  as far as file bytes back them. A section header that declares more records
+  leaves its facet partial with the declared and backed counts; the work
+  follows the admitted input, whatever `max_records` is.
   `swift_decls` lists each `__swift5_types` and `__swift5_types2` nominal type
   descriptor, which survives stripping: `kind` (`class`, `struct`, `enum`, or
   `actor` from the class actor flag), the descriptor's own `name`, `module`,
@@ -1186,6 +1208,13 @@ complete observation.
   `ivar_layout_assigned_at_load`. A field of a zero-size type, such as `Void`,
   has the same stored bytes as a placeholder, and the ivar list does not record
   the field's type, so its size is reported as unknown too.
+  The `objc_class_list` facet states which classes the image lists, apart from
+  how fully each one decodes: its counters count examined `__objc_classlist`
+  slots and the non-meta classes found, and it is partial with
+  `max_records_reached` when the class objects' `max_records` allowance may
+  have skipped a listed class, with `class_objects_unreadable`
+  when a listed class object could not be read, or with both counts when the
+  class list declares more slots than its file bytes back.
   Pointers are decoded through the image's fixups:
   - `LC_DYLD_CHAINED_FIXUPS` rebases and binds, including the authenticated
     arm64e formats;
@@ -1284,7 +1313,40 @@ complete observation.
   returns an invalid inventory, the error also keeps the direct operation's
   refusal under `details.diagnostics.binary_metadata_failure`.
 
-`get_objc_classes` keeps names from the provider inventory. It coalesces rows
+`get_objc_classes` keeps names from the provider inventory and, for a Mach-O
+target with proven matching identity, reads the non-meta classes that the
+selected image's own `__objc_classlist` decodes. Those rows carry the runtime
+class name, such as a Swift `@objc` class's `_TtC…` name, so a stripped image
+without class labels still lists its classes; the literal filter applies to
+that name.
+
+Decoded classes carry the virtual addresses the image file declares. They join
+`classes`, at addresses no class label names, only when the analysis provider
+states that its program keeps those declared addresses: Ghidra does for a thin
+Mach-O that REA imported itself or restored from its own checkpoint. A
+selected Ghidra project may be rebased, a universal slice also needs the
+provider's own slice selection, and Hopper, IDA and Kuna do not state it
+because REA has not verified the base they load the image at. In those cases `file_declared_classes` lists each decoded class
+as `name` and `file_declared_address`, apart from `classes` and without
+deduplication against labels, because the program address of that class is
+unknown.
+
+`class_list_coverage` reports how much of the class list the metadata reader
+examined, separately from `identity_coverage`: `complete`, `partial` with
+`max_records_reached` when the reader's allowance for class objects stopped the
+scan, naming the effective `max_records` (20000 unless the caller passes one;
+retry with a larger `max_records` for the rest), `class_objects_unreadable` when
+listed class objects could not be read, or the declared and file-backed slot
+counts when the class list declares slots its file bytes do not back;
+`unsupported` when no reader can decode the image, `unknown` when the list was
+not read for the analyzed image, and `not_applicable` for other formats.
+`examined` counts class-list slots and `decoded` the non-meta classes found. A
+filtered result with partial or unknown coverage does not establish that a
+class is absent. When the reader's input budget refuses a large image, the
+class labels are still returned, `class_list_coverage.failure` carries the
+refusal and its recovery, and `max_input_bytes` on `get_objc_classes` raises
+the budget as it does for `inspect_native_dispatch_metadata`. Cancellation,
+integrity and cleanup failures remain errors. It coalesces rows
 only when their exact selected-image pointer slots decode to the same class
 import, including its binding stream, library ordinal, resolved library, weak status, and addend. Weak streams use
 the implicit weak-lookup ordinal `-3` until an opcode supplies another ordinal. A literal filter is

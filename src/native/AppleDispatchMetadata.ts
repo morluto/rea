@@ -46,19 +46,32 @@ import { APPLE_DISPATCH_METADATA_ANALYSIS_PROFILE } from "./NativeMacOSProviderM
 import { NATIVE_MACOS_PROVIDER_IDENTITY as IDENTITY } from "./NativeMacosProviderIdentity.js";
 import { readBoundedFileBytes } from "../process/BoundedFileBytes.js";
 import { EvidenceIntegrityError } from "../domain/evidenceErrors.js";
-import { pushDispatchCoverage } from "./AppleDispatchCoverage.js";
+import {
+  pushDispatchCoverage,
+  type DispatchFamily,
+} from "./AppleDispatchCoverage.js";
 import { parsePointerFixupsSteps } from "../domain/apple/appleMachoFixups.js";
 import {
   BinaryFormatFailure,
   BinaryReader,
 } from "../domain/binaryContainer.js";
-import { parseMachoLayout } from "../domain/apple/appleMachoSelection.js";
+import {
+  parseMachoLayout,
+  sectionRecordSpan,
+} from "../domain/apple/appleMachoSelection.js";
+import {
+  issue,
+  type DecodeIssue,
+  type DispatchFacet,
+  type FacetDecodeFacts,
+} from "../domain/apple/appleDispatchDecodeFacts.js";
 import {
   selectMachoSlice,
   type AdmittedMachoSlice,
 } from "../domain/apple/machoSliceSelection.js";
 import { decodeObjcDispatchFacets } from "./AppleObjcDispatchFacets.js";
 import {
+  createDispatchRecordBudget,
   createSwiftRelativeReader,
   decodeSwiftDispatchFacets,
   type DispatchRecordBudget,
@@ -199,21 +212,17 @@ export function* decodeAppleDispatchMetadataSteps(
           },
         }),
   });
-  let records = 0;
-  const budget: DispatchRecordBudget = {
-    truncated: false,
-    isFull: () => records >= maxRecords,
-    markTruncated: () => {
-      budget.truncated = true;
-    },
-    admit: () => {
-      if (records >= maxRecords) {
-        budget.truncated = true;
-        return false;
-      }
-      records++;
-      return true;
-    },
+  // Each metadata family has its own max_records allowance, so a large
+  // family decoded first cannot leave a later one empty, and coverage names
+  // only the families that reached it.
+  const budgets: Readonly<Record<DispatchFamily, DispatchRecordBudget>> = {
+    objcClassObjects: createDispatchRecordBudget(maxRecords),
+    objcMembers: createDispatchRecordBudget(maxRecords),
+    objcCategories: createDispatchRecordBudget(maxRecords),
+    relativePointers: createDispatchRecordBudget(maxRecords),
+    swiftConformances: createDispatchRecordBudget(maxRecords),
+    swiftDeclarations: createDispatchRecordBudget(maxRecords),
+    swiftVtables: createDispatchRecordBudget(maxRecords),
   };
   const readers = {
     u32,
@@ -233,19 +242,24 @@ export function* decodeAppleDispatchMetadataSteps(
     categoryIssues,
     examined,
     categoriesExamined,
+    categoryProtocolDiscovery,
     objcListScanTruncated,
     objcClassListScanTruncated,
+    classList,
   } = decodeObjcDispatchFacets({
     sections,
     segments,
     readers,
-    budget,
+    classObjectBudget: budgets.objcClassObjects,
+    budget: budgets.objcMembers,
+    categoryBudget: budgets.objcCategories,
+    relativePointerBudget: budgets.relativePointers,
     maxListSlots: maxRecords,
     result,
   });
   const swiftRelative = createSwiftRelativeReader({
     readers,
-    budget,
+    budget: budgets.relativePointers,
     result,
   });
   const contextReader = createSwiftContextReader({
@@ -259,26 +273,42 @@ export function* decodeAppleDispatchMetadataSteps(
     segments,
     readers,
     relative: swiftRelative,
-    budget,
+    budget: budgets.swiftConformances,
     result,
   });
-  const typeEntries: SwiftTypeRecord[] = [];
-  for (const section of sections.filter(({ name }) =>
-    SWIFT_TYPE_RECORD_SECTIONS.has(name),
-  )) {
-    if (section.size % 4 !== 0)
-      throw new BinaryFormatFailure(
-        "malformed",
-        "Misaligned Swift type section",
-      );
-    for (let index = 0; index < section.size / 4 && index < maxRecords; index++)
-      typeEntries.push({
-        address: section.address + BigInt(index * 4),
-        section: section.name,
-      });
-    if (section.size / 4 > maxRecords) budget.truncated = true;
+  const typeSections = sections
+    .filter(({ name }) => SWIFT_TYPE_RECORD_SECTIONS.has(name))
+    .map((section) => {
+      if (section.size % 4 !== 0)
+        throw new BinaryFormatFailure(
+          "malformed",
+          "Misaligned Swift type section",
+        );
+      return { section, span: sectionRecordSpan(section, 4) };
+    });
+  // Unbacked type records hide declarations and the vtables they describe.
+  const unbackedTypeRecords = (facet: DispatchFacet): DecodeIssue[] =>
+    typeSections.flatMap(({ section, span }) =>
+      span.unbacked === null
+        ? []
+        : [
+            issue(
+              facet,
+              "section_unbacked",
+              span.unbacked,
+              `0x${section.address.toString(16)}`,
+            ),
+          ],
+    );
+  // Yield records as the decoder admits them; its allowance stops the scan.
+  function* typeEntries(): Generator<SwiftTypeRecord, void, void> {
+    for (const { section, span } of typeSections)
+      for (let index = 0; index < span.backed; index++)
+        yield {
+          address: section.address + BigInt(index * 4),
+          section: section.name,
+        };
   }
-  const admit = () => budget.admit();
   const executable = (address: bigint) =>
     segments.some(
       (segment) =>
@@ -293,13 +323,13 @@ export function* decodeAppleDispatchMetadataSteps(
       relative: swiftRelative,
       location,
       evidence,
-      admit,
+      admit: () => budgets.swiftVtables.admit(),
       executable,
     },
   });
   const declarations = decodeSwiftNominalTypes({
     contextReader,
-    entries: typeEntries,
+    entries: typeEntries(),
     result,
     visitor: vtables.visitor,
     readers: {
@@ -309,7 +339,7 @@ export function* decodeAppleDispatchMetadataSteps(
       location,
       evidence,
       executable,
-      admit,
+      admit: () => budgets.swiftDeclarations.admit(),
     },
   });
   pushDispatchCoverage({
@@ -318,16 +348,34 @@ export function* decodeAppleDispatchMetadataSteps(
     categoryIssues,
     examined,
     categoriesExamined,
+    categoryProtocolDiscovery,
     objcListScanTruncated,
     objcClassListScanTruncated,
-    truncated: budget.truncated,
+    classList,
+    maxRecords,
+    families: budgets,
     fixups,
-    declarations,
-    vtables: vtables.facts(),
+    declarations: withIssues(
+      declarations,
+      unbackedTypeRecords("swift_declarations"),
+    ),
+    vtables: withIssues(
+      vtables.facts(),
+      unbackedTypeRecords("swift_class_vtable_descriptors"),
+    ),
     swift,
   });
   return result;
 }
+
+/** Facts of one facet with issues found outside its record decoder. */
+const withIssues = (
+  facts: FacetDecodeFacts,
+  issues: readonly DecodeIssue[],
+): FacetDecodeFacts =>
+  issues.length === 0
+    ? facts
+    : { ...facts, exhaustive: false, issues: [...issues, ...facts.issues] };
 
 const OPERATION = "inspect_native_dispatch_metadata";
 const MEBIBYTE = 1024 * 1024;

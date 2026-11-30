@@ -1,5 +1,6 @@
 import { parseFailureFromCause } from "../domain/parseFailure.js";
 import { LC } from "../domain/apple/machoLoadCommandCodes.js";
+import { machoSliceEncryptionLimitations } from "../domain/apple/machoEncryptionLimitations.js";
 import type { BundleExecutableProvenance } from "../domain/apple/bundleExecutableProvenance.js";
 import type { BinaryTarget } from "../domain/binaryTargetTypes.js";
 import type { EvidenceLocation } from "../domain/evidence.js";
@@ -572,7 +573,9 @@ const normalizeMacho = (
         ]
       : []),
     ...encryption.limitations,
-    ...encryption.items.flatMap(encryptionLimitation),
+    ...encryption.items.flatMap((slice) =>
+      machoSliceEncryptionLimitations(slice),
+    ),
   ];
   return inspectMachoSchema.parse({
     format: containerFormat === "fat" ? "mach-o-universal" : "mach-o",
@@ -691,27 +694,6 @@ const lipoDescribesSlice = (
     : architecture.file_offset === slice.container_file_offset) &&
   (architecture.size === null || architecture.size === slice.size) &&
   lipoDescribesCpu(architecture, slice.cpu_type, slice.cpu_subtype);
-
-const encryptionLimitation = (slice: MachoSliceEncryption): string[] => {
-  const name =
-    slice.architecture === null
-      ? `slice at offset ${slice.container_file_offset}`
-      : `${slice.architecture} slice`;
-  if (slice.status === "malformed" || slice.status === "unknown")
-    return [
-      `Encryption status of the ${name} is ${slice.status}: ${slice.reason ?? "no reason recorded"}.`,
-    ];
-  const { range } = slice;
-  if (slice.status !== "encrypted" || range === null) return [];
-  const cryptid = slice.commands[0]?.cryptid ?? null;
-  return range.container_start === range.container_end
-    ? [
-        `The ${name} declares encryption (cryptid ${cryptid}) over an empty range; no bytes are marked as ciphertext.`,
-      ]
-    : [
-        `Bytes ${range.container_start}-${range.container_end} (input file offsets, end exclusive) of the ${name} are ciphertext (cryptid ${cryptid}); disassembly, decompilation, strings and references derived from them do not describe program code.`,
-      ];
-};
 
 /** Slice output without the echoed operand path, which can contain any text. */
 const sliceOutput = (capture: NativeCommandCapture): string =>

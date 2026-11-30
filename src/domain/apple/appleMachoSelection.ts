@@ -49,7 +49,37 @@ export interface Section {
   name: string;
   address: bigint;
   size: number;
+  /**
+   * Bytes from `address` that the file backs with one translation, at most
+   * `size`. A header may declare a section larger than its file bytes; record
+   * scans read only this prefix, so their work follows the admitted input.
+   */
+  fileBackedSize: number;
 }
+
+/**
+ * Records of `stride` bytes a section declares, how many its file bytes back,
+ * and why the rest cannot be read when they differ.
+ */
+export const sectionRecordSpan = (
+  section: Section,
+  stride: number,
+): {
+  readonly declared: number;
+  readonly backed: number;
+  readonly unbacked: string | null;
+} => {
+  const declared = Math.floor(section.size / stride);
+  const backed = Math.floor(section.fileBackedSize / stride);
+  return {
+    declared,
+    backed,
+    unbacked:
+      backed === declared
+        ? null
+        : `${section.name} at ${hex(section.address)} declares ${String(declared)} records, but file bytes back only ${String(backed)}`,
+  };
+};
 
 /** Parsed little-endian 64-bit Mach-O layout for the selected architecture slice. */
 export interface MachoLayout {
@@ -174,8 +204,33 @@ export const parseMachoLayout = (
   }
   const complete = framing.finish();
   if (!complete.ok) throw malformedInput("macho", complete.error);
-  const { segments, sections, chained, binds, rebases, dylibs } = state;
+  const { segments, chained, binds, rebases, dylibs } = state;
   const mappings = createFileMappingIndex(state.mappings, state.zeroFills);
+  const translates = (address: bigint, size: number): boolean => {
+    try {
+      mappings.offset(address, size);
+      return true;
+    } catch (cause) {
+      if (cause instanceof BinaryFormatFailure) return false;
+      throw cause;
+    }
+  };
+  /** Longest prefix of the section that one file translation backs. */
+  const fileBackedSize = ({ address, size }: DeclaredSection): number => {
+    if (size === 0 || translates(address, size)) return size;
+    let backed = 0;
+    let unbacked = size;
+    while (unbacked - backed > 1) {
+      const middle = backed + Math.floor((unbacked - backed) / 2);
+      if (translates(address, middle)) backed = middle;
+      else unbacked = middle;
+    }
+    return backed;
+  };
+  const sections = state.sections.map((section): Section => ({
+    ...section,
+    fileBackedSize: fileBackedSize(section),
+  }));
   const offset = (address: bigint, size = 1): number => {
     try {
       return mappings.offset(address, size);
@@ -208,6 +263,9 @@ export const parseMachoLayout = (
   };
 };
 
+/** A section as its header declares it, before file backing is known. */
+type DeclaredSection = Omit<Section, "fileBackedSize">;
+
 /** Load commands and fixup ranges collected while walking one slice. */
 interface LayoutState {
   readonly slice: number;
@@ -215,7 +273,7 @@ interface LayoutState {
   readonly segments: Segment[];
   readonly mappings: FileMapping[];
   readonly zeroFills: ZeroFillMapping[];
-  readonly sections: Section[];
+  readonly sections: DeclaredSection[];
   readonly dylibs: FixupCommands["dylibs"][number][];
   readonly binds: FixupCommands["binds"][number][];
   readonly rebases: FixupCommands["rebases"][number][];

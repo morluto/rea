@@ -69,6 +69,8 @@ export const createObjcProtocolReader = (input: {
   function* protocolEntries(
     field: bigint,
     onTruncated?: () => void,
+    /** Allowance of the list's owner; protocol records keep their own. */
+    admitEntry: () => boolean = read.admit,
   ): Generator<bigint, ObjcProtocolListResult, void> {
     const names: string[] = [];
     try {
@@ -82,7 +84,7 @@ export const createObjcProtocolReader = (input: {
           maximum: 20_000,
         });
       for (let index = 0n; index < count; index++) {
-        if (!read.admit()) {
+        if (!admitEntry()) {
           onTruncated?.();
           break;
         }
@@ -292,8 +294,9 @@ export const createObjcProtocolReader = (input: {
   const readList = (
     field: bigint,
     onTruncated?: () => void,
+    admitEntry?: () => boolean,
   ): ObjcProtocolListResult => {
-    const entries = protocolEntries(field, onTruncated);
+    const entries = protocolEntries(field, onTruncated, admitEntry);
     for (;;) {
       const next = entries.next();
       if (next.done) return next.value;

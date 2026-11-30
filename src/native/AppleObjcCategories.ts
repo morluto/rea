@@ -1,7 +1,10 @@
 import { malformedInput } from "../domain/parseFailure.js";
 import { expectedAppleMetadataReadFailure } from "./AppleMetadataReadFailure.js";
 import type { ObjcSwiftMetadata } from "../domain/native/objcSwiftMetadata.js";
-import type { Section } from "../domain/apple/appleMachoSelection.js";
+import {
+  sectionRecordSpan,
+  type Section,
+} from "../domain/apple/appleMachoSelection.js";
 import type { ObjcDispatchReaders } from "./AppleObjcDispatchFacets.js";
 import {
   inspectUndecodedClassPropertyList,
@@ -159,6 +162,23 @@ const categoryClassPropertyIssue = (
 };
 
 /**
+ * How far category lists let protocol discovery reach. A protocol adopted
+ * only by a category is found only through that category's adopted list.
+ */
+export interface CategoryProtocolDiscovery {
+  /** The category allowance cut an adopted list short or left categories unexamined. */
+  readonly allowanceStopped: boolean;
+  /** Why other adopted lists were not read: unbacked slots or failed categories. */
+  readonly unread: readonly string[];
+}
+
+/** Categories examined and how far they let protocol discovery reach. */
+export interface CategoryScan {
+  readonly examined: number;
+  readonly protocolDiscovery: CategoryProtocolDiscovery;
+}
+
+/**
  * Decode `__objc_catlist` and `__objc_catlist2` `category_t` records:
  * name, cls, instanceMethods, classMethods, protocols, instanceProperties.
  * A declared `_classProperties` list is reported, not decoded: the public
@@ -185,9 +205,13 @@ export const decodeObjcCategories = (input: {
   ) => ObjcProtocolListResult;
   /** Name of a class defined in this image, from its class_ro_t. */
   readonly localClassName: (address: bigint) => string;
-}): number => {
+}): CategoryScan => {
   const { read, result } = input;
   let examined = 0;
+  // Protocols adopted only by categories are discovered only through these
+  // lists, so protocol coverage needs to know which of them were not read.
+  let protocolsStopped = false;
+  const protocolsUnread: string[] = [];
   const classPropertyDeclaration = readClassPropertyDeclaration(
     read,
     input.sections.filter(({ name }) => name === "__objc_imageinfo"),
@@ -200,10 +224,26 @@ export const decodeObjcCategories = (input: {
         "malformed",
         "Misaligned Objective-C category list",
       );
-    for (let index = 0; index < section.size / 8; index++) {
-      if (!input.admit()) break;
+    const span = sectionRecordSpan(section, 8);
+    if (span.unbacked !== null) {
+      input.issues.push(
+        issue(
+          "objc_properties_categories",
+          "section_unbacked",
+          span.unbacked,
+          `0x${section.address.toString(16)}`,
+        ),
+      );
+      protocolsUnread.push(span.unbacked);
+    }
+    for (let index = 0; index < span.backed; index++) {
+      if (!input.admit()) {
+        protocolsStopped = true;
+        break;
+      }
       examined++;
       const field = section.address + BigInt(index * 8);
+      let protocolsRead = false;
       try {
         const category = read.pointer(field);
         const name = read.string(read.pointer(category));
@@ -268,7 +308,15 @@ export const decodeObjcCategories = (input: {
           name,
           onTruncated,
         );
-        const protocols = input.protocolList(category + 32n, onTruncated);
+        const protocols = input.protocolList(category + 32n, () => {
+          protocolsStopped = true;
+          onTruncated();
+        });
+        protocolsRead = true;
+        if (!protocols.ok)
+          protocolsUnread.push(
+            `Category ${name} adopted protocol list: ${protocols.error.reason}`,
+          );
         if (!protocols.ok)
           input.issues.push(
             issue(
@@ -320,6 +368,10 @@ export const decodeObjcCategories = (input: {
       } catch (cause: unknown) {
         if (expectedAppleMetadataReadFailure(cause) === null) throw cause;
         const message = errorMessage(cause);
+        // A category that failed before its adopted list was read hides any
+        // protocol adopted only there; later failures do not.
+        if (!protocolsRead)
+          protocolsUnread.push(`0x${field.toString(16)}: ${message}`);
         input.issues.push(
           issue(
             "objc_properties_categories",
@@ -331,5 +383,11 @@ export const decodeObjcCategories = (input: {
       }
     }
   }
-  return examined;
+  return {
+    examined,
+    protocolDiscovery: {
+      allowanceStopped: protocolsStopped,
+      unread: protocolsUnread,
+    },
+  };
 };

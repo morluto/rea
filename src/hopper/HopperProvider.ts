@@ -4,6 +4,7 @@ import {
   AnalysisCleanupLease,
   ArtifactReaderFailure,
   ArtifactResourceScope,
+  readMachoTargetEncryptionLimitations,
 } from "../resources/index.js";
 import { snapshotEnvironment } from "../process/snapshotEnvironment.js";
 import { absoluteCallerPath } from "../filesystem/callerPath.js";
@@ -33,7 +34,15 @@ import type { JsonValue } from "../domain/jsonValue.js";
 import type { Logger } from "pino";
 import { analysisErrorWithCleanupDependencies } from "../domain/analysisErrorCleanup.js";
 import type { AnalysisError } from "../domain/analysisErrorBase.js";
-import { AnalysisCapabilityUnavailableError } from "../domain/analysisErrorCore.js";
+import {
+  AnalysisCapabilityUnavailableError,
+  cancelledBy,
+  carriedReason,
+} from "../domain/analysisErrorCore.js";
+import {
+  machoTargetSliceOffset,
+  type MachoProgramInput,
+} from "../domain/apple/machoEncryptionLimitations.js";
 import { err, ok, type Result } from "../domain/result.js";
 import type { OwnedFileHandle } from "../filesystem/OwnedFileHandle.js";
 import { RegularFileCleanupFailure } from "../filesystem/OwnedRegularFile.js";
@@ -65,6 +74,11 @@ import {
   projectHopperAddressReferences,
 } from "./HopperCallerReconciliation.js";
 import { analysisClientFailureForOperation } from "../providers/AnalysisClientFailure.js";
+import {
+  providerSourceCleanupError,
+  sourceReadCleanupFailure,
+} from "../providers/sourceReadCleanupError.js";
+import { classifyProviderFailure } from "../providers/classifyProviderFailure.js";
 
 import { hopperCapabilities } from "./HopperProviderCapabilities.js";
 import { HOPPER_PROVIDER_IDENTITY } from "./HopperProviderMetadata.js";
@@ -392,6 +406,24 @@ export class HopperProvider implements AnalysisProviderCandidate {
         lease,
       });
     };
+    // Read once from the admitted source before the first Mach-O result;
+    // other targets have no slice encryption state to wait for. With
+    // derived loader arguments Hopper opens REA's thin image of the slice: a
+    // prepared image, or a private copy of a thin target. Without a prepared
+    // image a universal file reaches Hopper whole, through its FAT loader.
+    // REA does not verify the base Hopper loads the thin image at.
+    let encryptionLimitations: readonly string[] | undefined =
+      machoTargetSliceOffset(target) === undefined ? [] : undefined;
+    const machoProgram: MachoProgramInput =
+      this.config.hopperLoaderArgs.length > 0
+        ? {
+            kind: "other-program",
+            reason:
+              "Hopper loaded this image with configured loader arguments, which may rebase it",
+          }
+        : preparedImage !== undefined || target.format === "mach-o"
+          ? { kind: "rea-thin-image-unverified-base", engine: "Hopper" }
+          : { kind: "rea-universal-container", engine: "Hopper" };
     const projectExecution = (
       operation: AnalysisOperation,
       normalized: JsonValue,
@@ -435,6 +467,7 @@ export class HopperProvider implements AnalysisProviderCandidate {
                   ? "REA loaded a digest-verified private executable copy. Evidence identifies the selected original source; Hopper document names describe the private image. The owned image and its Hopper document close together."
                   : "REA loaded a verified thin Mach-O image prepared from the original source. Identity and file offsets refer to the original file. The owned temporary image and its Hopper document close together, including on MCP shutdown.",
               ]),
+          ...(encryptionLimitations ?? []),
           ...(this.capabilities().find(
             (descriptor) => descriptor.operation === operation,
           )?.limitations ?? []),
@@ -461,6 +494,13 @@ export class HopperProvider implements AnalysisProviderCandidate {
                   operation,
                   "Hopper does not serve this operation.",
                 ),
+              );
+            encryptionLimitations ??=
+              await readMachoTargetEncryptionLimitations(
+                target,
+                machoProgram,
+                sourceReads,
+                options?.signal,
               );
             const willReconcile =
               operation === "procedure_callers" ||
@@ -582,11 +622,50 @@ export class HopperProvider implements AnalysisProviderCandidate {
           });
         } catch (cause: unknown) {
           if (!(cause instanceof ArtifactReaderFailure)) throw cause;
-          return err(hopperSourceCleanupError(cause, operation));
+          // A read that left its descriptor open reports its own outcome,
+          // such as the caller's cancellation, with that cleanup.
+          if (cause.cleanup !== undefined)
+            return err(
+              classifyProviderFailure(cause, {
+                providerId: HOPPER_PROVIDER_IDENTITY.id,
+                operation,
+                readCleanup: (read, primary) =>
+                  sourceReadCleanupFailure(
+                    HOPPER_PROVIDER_IDENTITY.id,
+                    read,
+                    primary,
+                    operation,
+                  ),
+                unclassified: () =>
+                  providerSourceCleanupError(
+                    HOPPER_PROVIDER_IDENTITY.id,
+                    cause,
+                    operation,
+                  ),
+              }),
+            );
+          if (cause.reason === "cancelled")
+            return err(
+              cancelledBy(
+                operation,
+                carriedReason(cause.cancellation?.reason ?? cause),
+              ),
+            );
+          return err(
+            providerSourceCleanupError(
+              HOPPER_PROVIDER_IDENTITY.id,
+              cause,
+              operation,
+            ),
+          );
         }
       },
       executeIfReady: async (operation, parameters, options) => {
-        if (operation !== "list_documents" && operation !== "list_procedures")
+        // A result before the first execute would lack the encryption state.
+        if (
+          (operation !== "list_documents" && operation !== "list_procedures") ||
+          encryptionLimitations === undefined
+        )
           return undefined;
         const result = await client.callToolIfReady(
           operation,
@@ -628,7 +707,11 @@ export class HopperProvider implements AnalysisProviderCandidate {
           await sourceReads.retryCleanup();
         } catch (cause: unknown) {
           if (!(cause instanceof ArtifactReaderFailure)) throw cause;
-          descriptors = hopperSourceCleanupError(cause, "close_binary");
+          descriptors = providerSourceCleanupError(
+            HOPPER_PROVIDER_IDENTITY.id,
+            cause,
+            "close_binary",
+          );
         }
         const closed = await client.close(options);
         if (descriptors === undefined) return closed;
@@ -645,21 +728,3 @@ export class HopperProvider implements AnalysisProviderCandidate {
     };
   }
 }
-
-/** Report descriptor cleanup that is still owned by this Hopper client. */
-const hopperSourceCleanupError = (
-  cause: ArtifactReaderFailure,
-  operation: string,
-): AnalysisError => {
-  const leases = cause.cleanupLeases ?? [];
-  const failure = new ProviderCleanupError(
-    HOPPER_PROVIDER_IDENTITY.id,
-    cause.cleanup?.resources ?? [
-      ...new Set(leases.flatMap((lease) => lease.cleanupResources ?? [])),
-    ],
-    { reason: cause.cleanup?.reason ?? cause.message },
-    { operation, cause },
-  );
-  bindArtifactFileCleanup(cause, failure);
-  return failure;
-};

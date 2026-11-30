@@ -20,7 +20,10 @@ import {
   isAborted,
 } from "../domain/analysisErrorCore.js";
 import { AnalysisError } from "../domain/analysisErrorBase.js";
-import { withDelegatedCleanupOwner } from "../domain/analysisErrorCleanup.js";
+import {
+  withDelegatedCleanupOwner,
+  analysisErrorWithCleanupDependencies,
+} from "../domain/analysisErrorCleanup.js";
 import { ProviderAdapterError } from "../domain/providerAdapterError.js";
 import type { BinaryTarget } from "../domain/binaryTargetTypes.js";
 import type { AnalysisProfileCommitment } from "../domain/analysisProfile.js";
@@ -79,11 +82,15 @@ import { parseIdaInput } from "./IdaInput.js";
 import { createEvidence } from "../domain/evidence.js";
 import {
   ArtifactReaderFailure,
-  bindArtifactFileCleanup,
+  ArtifactResourceScope,
+  readMachoTargetEncryptionLimitations,
 } from "../resources/index.js";
+import type { MachoProgramInput } from "../domain/apple/machoEncryptionLimitations.js";
+import {
+  providerSourceCleanupError,
+  sourceReadCleanupFailure,
+} from "../providers/sourceReadCleanupError.js";
 import { classifyProviderFailure } from "../providers/classifyProviderFailure.js";
-import { ProviderCleanupError } from "../domain/providerCleanupError.js";
-import { analysisErrorWithCleanupDependencies } from "../domain/analysisErrorCleanup.js";
 import {
   analysisClientFailureContext,
   analysisClientFailureForOperation,
@@ -330,6 +337,10 @@ export class IdaSessionClient implements AnalysisClient {
   #lifecycle: JsonValue[] = [];
   /** Hex-Rays health reads of the current operation, kept whole beside the parsed metadata. */
   #healthObservations: IdaRawObservation[] = [];
+  /** Admitted-source reads; owners whose close failed are retried at close. */
+  readonly #sourceReads = new ArtifactResourceScope();
+  /** Read once after startup; every later result carries it. */
+  #encryptionLimitations: readonly string[] | undefined;
 
   constructor(
     private readonly config: IdaConfiguration,
@@ -451,6 +462,13 @@ export class IdaSessionClient implements AnalysisClient {
     };
     try {
       if (!readyOnly) await this.#start(operation);
+      this.#encryptionLimitations ??=
+        await readMachoTargetEncryptionLimitations(
+          this.target,
+          this.#machoProgram(),
+          this.#sourceReads,
+          options?.signal,
+        );
       const before = await this.#observe(options);
       failureContext.metadataBefore = before;
       if (isAborted(options?.signal))
@@ -532,9 +550,31 @@ export class IdaSessionClient implements AnalysisClient {
   }
 
   #limitations(): readonly string[] {
-    return this.target.kind === "database"
-      ? [...IDA_LIMITATIONS, IDA_DATABASE_TARGET_LIMITATION]
-      : IDA_LIMITATIONS;
+    return [
+      ...IDA_LIMITATIONS,
+      ...(this.target.kind === "database"
+        ? [IDA_DATABASE_TARGET_LIMITATION]
+        : []),
+      ...(this.#encryptionLimitations ?? []),
+    ];
+  }
+
+  /**
+   * A headless worker opens REA's private thin input, the selected slice
+   * extracted from a universal file; the database-open request does not fix
+   * an image base, so REA has not verified where IDA maps it. The attached
+   * GUI database is the user's;
+   * it may be rebased, patched or decrypted while the input digest it records
+   * stays the same.
+   */
+  #machoProgram(): MachoProgramInput {
+    return this.config.mode === "attached"
+      ? {
+          kind: "other-program",
+          reason:
+            "The attached IDA database may rebase, patch or decrypt this image",
+        }
+      : { kind: "rea-thin-image-unverified-base", engine: "IDA" };
   }
 
   #health(metadata: JsonValue) {
@@ -599,20 +639,13 @@ export class IdaSessionClient implements AnalysisClient {
             )
           : undefined,
       // The attributed primary is composed with the read's unresolved cleanup.
-      readCleanup: (read, primary) => {
-        const cleanup = new ProviderCleanupError(
+      readCleanup: (read, primary) =>
+        sourceReadCleanupFailure(
           "ida",
-          read.cleanup.resources,
-          { reason: read.cleanup.reason },
-          { operation, cause: read },
-        );
-        bindArtifactFileCleanup(read, cleanup);
-        return analysisErrorWithCleanupDependencies(
+          read,
           primary ?? adapterFailure(read),
-          cleanup,
           operation,
-        );
-      },
+        ),
       unclassified: adapterFailure,
     });
     // Only operation calls made after target identity/readiness validation can
@@ -1148,6 +1181,30 @@ export class IdaSessionClient implements AnalysisClient {
   }
 
   async #closeOnce(): Promise<Result<null, AnalysisError>> {
+    const closed = await this.#closeSession();
+    try {
+      await this.#sourceReads.retryCleanup();
+    } catch (cause: unknown) {
+      if (!(cause instanceof ArtifactReaderFailure)) throw cause;
+      const descriptors = providerSourceCleanupError(
+        "ida",
+        cause,
+        "close_binary",
+      );
+      return err(
+        closed.ok
+          ? descriptors
+          : analysisErrorWithCleanupDependencies(
+              closed.error,
+              descriptors,
+              "close_binary",
+            ),
+      );
+    }
+    return closed;
+  }
+
+  async #closeSession(): Promise<Result<null, AnalysisError>> {
     this.#closing = true;
     await this.#tail;
     if (this.#closed) return ok(null);

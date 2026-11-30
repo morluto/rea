@@ -6,8 +6,16 @@ import {
   type ObjcSwiftMetadata,
 } from "../domain/native/objcSwiftMetadata.js";
 import type { PointerResolution } from "../domain/apple/appleMachoFixups.js";
-import type { Segment, Section } from "../domain/apple/appleMachoSelection.js";
-import { boundClassName, decodeObjcCategories } from "./AppleObjcCategories.js";
+import {
+  sectionRecordSpan,
+  type Segment,
+  type Section,
+} from "../domain/apple/appleMachoSelection.js";
+import {
+  boundClassName,
+  decodeObjcCategories,
+  type CategoryScan,
+} from "./AppleObjcCategories.js";
 import { readObjcPropertiesOf } from "./AppleObjcProperties.js";
 import { BinaryFormatFailure } from "../domain/binaryContainer.js";
 import type { DecodeIssue } from "../domain/apple/appleDispatchDecodeFacts.js";
@@ -88,12 +96,34 @@ const resolveSuperclass = (
   }
 };
 
-/** Decode Objective-C protocol lists, classlists, methods, and ivars into `result`. */
+/** What the `__objc_classlist` scan examined, in class-list slots. */
+export interface ObjcClassListScan {
+  readonly examined: number;
+  /** Examined slots whose class object could not be read. */
+  readonly unread: number;
+  /** The class-object allowance may have skipped a listed class. */
+  readonly truncated: boolean;
+  /** Class-list sections that declare more slots than their file bytes back. */
+  readonly unbacked: readonly string[];
+}
+
+/**
+ * Decode Objective-C protocol lists, classlists, methods, ivars and categories
+ * into `result`. Class objects; protocols with the methods, ivars and
+ * properties of classes and protocols; categories; and the relative pointers
+ * their method lists record each spend their own family's allowance, so
+ * member records cannot leave listed classes undiscovered.
+ */
 export const decodeObjcDispatchFacets = (input: {
   sections: readonly Section[];
   segments: readonly Segment[];
   readers: ObjcDispatchReaders;
+  /** Class and metaclass objects reached from the class list. */
+  classObjectBudget: DispatchRecordBudget;
+  /** Protocols, and the members of classes and protocols. */
   budget: DispatchRecordBudget;
+  categoryBudget: DispatchRecordBudget;
+  relativePointerBudget: DispatchRecordBudget;
   maxListSlots: number;
   result: ObjcSwiftMetadata;
 }): {
@@ -101,14 +131,19 @@ export const decodeObjcDispatchFacets = (input: {
   categoryIssues: DecodeIssue[];
   examined: number;
   categoriesExamined: number;
+  categoryProtocolDiscovery: CategoryScan["protocolDiscovery"];
   objcListScanTruncated: boolean;
   objcClassListScanTruncated: boolean;
+  classList: ObjcClassListScan;
 } => {
   const {
     sections,
     segments,
     readers: read,
+    classObjectBudget,
     budget,
+    categoryBudget,
+    relativePointerBudget,
     maxListSlots,
     result,
   } = input;
@@ -136,6 +171,7 @@ export const decodeObjcDispatchFacets = (input: {
   ): string[] => {
     const selectors: string[] = [];
     if (list === 0n) return selectors;
+    const owner = category === undefined ? budget : categoryBudget;
     const flags = read.u32(list),
       count = read.u32(list + 4n),
       relative = (flags & 0x80000000) !== 0;
@@ -146,7 +182,7 @@ export const decodeObjcDispatchFacets = (input: {
         `Unsupported method stride/flags at ${hex(list)}`,
       );
     for (let index = 0; index < count; index++) {
-      if (!budget.admit()) {
+      if (!owner.admit()) {
         onTruncated?.();
         break;
       }
@@ -162,7 +198,7 @@ export const decodeObjcDispatchFacets = (input: {
           // best-effort cleanup: serialized target remains unresolved.
           void cause;
         }
-        if (budget.admit())
+        if (relativePointerBudget.admit())
           result.relative_pointers.push({
             field: read.location(field),
             target: { address: hex(target), file_offset: fileOffset },
@@ -269,7 +305,7 @@ export const decodeObjcDispatchFacets = (input: {
   // Record decoders retain their existing admission ownership.
   let objcListScanTruncated = false;
   let objcClassListScanTruncated = false;
-  const createListSlotReader = () => {
+  const createListSlotReader = (slotBudget: DispatchRecordBudget) => {
     let listSlotsExamined = 0;
     return (field: bigint): Result<bigint, "unmapped" | "exhausted"> => {
       if (listSlotsExamined >= maxListSlots) {
@@ -281,14 +317,14 @@ export const decodeObjcDispatchFacets = (input: {
         return ok(read.pointer(field));
       } catch (cause: unknown) {
         if (expectedAppleMetadataReadFailure(cause) === null) throw cause;
-        const admitted = budget.admit();
+        const admitted = slotBudget.admit();
         failures.push(`${hex(field)}: ${errorMessage(cause)}`);
         return err(admitted ? "unmapped" : "exhausted");
       }
     };
   };
-  const readProtocolListSlot = createListSlotReader();
-  const readClassListSlot = createListSlotReader();
+  const readProtocolListSlot = createListSlotReader(budget);
+  const readClassListSlot = createListSlotReader(classObjectBudget);
   for (const section of sections.filter(
     ({ name }) => name === "__objc_protolist",
   )) {
@@ -297,7 +333,9 @@ export const decodeObjcDispatchFacets = (input: {
         "malformed",
         "Misaligned Objective-C protocol list",
       );
-    for (let index = 0; index < section.size / 8; index++) {
+    const span = sectionRecordSpan(section, 8);
+    if (span.unbacked !== null) failures.push(span.unbacked);
+    for (let index = 0; index < span.backed; index++) {
       if (budget.isFull()) {
         budget.markTruncated();
         break;
@@ -320,7 +358,8 @@ export const decodeObjcDispatchFacets = (input: {
   }
   const visited = new Set<bigint>();
   const readClass = (address: bigint, meta = false) => {
-    if (address === 0n || visited.has(address) || !budget.admit()) return;
+    if (address === 0n || visited.has(address) || !classObjectBudget.admit())
+      return;
     // Coverage counts admitted class objects, including recursively visited
     // metaclasses, in the same units as the decoded objc_classes rows.
     classObjectsExamined++;
@@ -468,6 +507,11 @@ export const decodeObjcDispatchFacets = (input: {
       }
     }
   };
+  // Slots the file backs; declared slots past them are named, not scanned.
+  let classListSlots = 0;
+  const classListUnbacked: string[] = [];
+  let classListSlotsExamined = 0;
+  let classListEntriesUnread = 0;
   for (const section of sections.filter(
     ({ name }) => name === "__objc_classlist",
   )) {
@@ -476,9 +520,15 @@ export const decodeObjcDispatchFacets = (input: {
         "malformed",
         "Misaligned Objective-C class-list size",
       );
-    for (let index = 0; index < section.size / 8; index++) {
-      if (budget.isFull()) {
-        budget.markTruncated();
+    const span = sectionRecordSpan(section, 8);
+    if (span.unbacked !== null) {
+      failures.push(span.unbacked);
+      classListUnbacked.push(span.unbacked);
+    }
+    classListSlots += span.backed;
+    for (let index = 0; index < span.backed; index++) {
+      if (classObjectBudget.isFull()) {
+        classObjectBudget.markTruncated();
         break;
       }
       const field = section.address + BigInt(index * 8);
@@ -488,8 +538,11 @@ export const decodeObjcDispatchFacets = (input: {
           objcClassListScanTruncated = true;
           break;
         }
+        classListSlotsExamined++;
+        classListEntriesUnread++;
         continue;
       }
+      classListSlotsExamined++;
       try {
         readClass(pointer.value);
       } catch (cause) {
@@ -499,26 +552,41 @@ export const decodeObjcDispatchFacets = (input: {
         // admitting again here would count one class twice: at the budget
         // boundary it would break before appending the failure reason, and
         // with larger limits malformed classes would starve valid ones.
+        classListEntriesUnread++;
         failures.push(`${hex(field)}: ${errorMessage(cause)}`);
       }
     }
   }
-  const categoriesExamined = decodeObjcCategories({
+  // A class the class-object allowance refused inside readClass leaves no
+  // record, so its truncation by the end of the list may have skipped one.
+  const classList: ObjcClassListScan = {
+    examined: classListSlotsExamined,
+    unread: classListEntriesUnread,
+    unbacked: classListUnbacked,
+    truncated:
+      objcClassListScanTruncated ||
+      classListSlotsExamined < classListSlots ||
+      classObjectBudget.truncated,
+  };
+  const categories = decodeObjcCategories({
     sections,
     read,
     result,
     issues: categoryIssues,
-    admit: () => budget.admit(),
+    admit: () => categoryBudget.admit(),
     methods,
-    protocolList: protocolReader.readList,
+    protocolList: (field, onTruncated) =>
+      protocolReader.readList(field, onTruncated, () => categoryBudget.admit()),
     localClassName: (address) => readLocalClass(read, address).name,
   });
   return {
     failures,
     categoryIssues,
     examined: classObjectsExamined,
-    categoriesExamined,
+    categoriesExamined: categories.examined,
+    categoryProtocolDiscovery: categories.protocolDiscovery,
     objcListScanTruncated,
     objcClassListScanTruncated,
+    classList,
   };
 };
