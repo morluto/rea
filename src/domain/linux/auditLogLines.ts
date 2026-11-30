@@ -19,17 +19,20 @@ export abstract class AuditLogLines {
     return this.#trailingBytes;
   }
 
+  /** Consume the line synchronously; it can borrow bytes from the current chunk. */
   protected abstract acceptLine(line: Buffer): void;
   protected abstract skipOversizedLine(length: number): void;
 
   write(chunk: Uint8Array): Result<void, never> {
     const bytes = Buffer.from(chunk.buffer, chunk.byteOffset, chunk.byteLength);
     let start = 0;
-    for (let index = 0; index < bytes.length; index += 1) {
-      if (bytes[index] !== 0x0a) continue;
-      this.#append(bytes.subarray(start, index));
-      this.#finishLine();
-      start = index + 1;
+    for (
+      let end = bytes.indexOf(0x0a);
+      end !== -1;
+      end = bytes.indexOf(0x0a, start)
+    ) {
+      this.#finishLine(bytes.subarray(start, end));
+      start = end + 1;
     }
     if (start < bytes.length) this.#append(bytes.subarray(start));
     return ok(undefined);
@@ -48,14 +51,20 @@ export abstract class AuditLogLines {
     else if (segment.length > 0) this.#segments.push(Buffer.from(segment));
   }
 
-  #finishLine(): void {
+  #finishLine(lastSegment?: Buffer): void {
     this.#lineNumber += 1;
-    const length = this.#pendingBytes;
+    const length = this.#pendingBytes + (lastSegment?.length ?? 0);
     this.#pendingBytes = 0;
     if (length > this.maxLineBytes) {
+      this.#segments.length = 0;
       this.skipOversizedLine(length);
       return;
     }
+    if (this.#segments.length === 0 && lastSegment !== undefined) {
+      this.acceptLine(lastSegment);
+      return;
+    }
+    if (lastSegment !== undefined) this.#segments.push(lastSegment);
     const line = Buffer.concat(this.#segments, length);
     this.#segments.length = 0;
     this.acceptLine(line);

@@ -958,17 +958,27 @@ describe("Ghidra platform support", () => {
     ).toBe("read-only-relocation-limitations");
   });
 
-  it("keeps Windows annotation mutation unavailable independently of native controls", () => {
+  it.each([
+    "annotate_native_function",
+    "set_address_name",
+    "set_addresses_names",
+    "define_native_data_types",
+  ])("keeps Windows %s unavailable with actionable recovery", (operation) => {
     const ghidra = provider(installationHost("win32"));
-    expect(
-      ghidra
-        .capabilities()
-        .find(({ operation }) => operation === "annotate_native_function"),
-    ).toMatchObject({
+    const capability = ghidra
+      .capabilities()
+      .find((entry) => entry.operation === operation);
+    if (capability === undefined || capability.available)
+      throw new Error("Expected unavailable Windows mutation capability");
+    expect(capability).toMatchObject({
       available: false,
       reason: "Windows Ghidra P0 does not admit database mutation.",
       availabilityCode: "unsupported_host",
+      remediation: expect.stringContaining(
+        "No configuration flag enables database edits",
+      ),
     });
+    expect(capability?.remediation).toContain("WSL2/Linux");
   });
 });
 
@@ -7720,8 +7730,8 @@ describe("Windows Ghidra readiness repair", () => {
       if (!closed.ok) throw closed.error;
     });
 
-    // Complete binary_session output: readiness-gated groups keep the repair,
-    // the static mutation refusal declares none.
+    // Readiness-gated groups keep the native repair; the static mutation
+    // refusal keeps its separate guidance for a WSL2/Linux session.
     const status = z
       .object({
         analysis_provider_candidates: z.array(analysisProviderCandidate),
@@ -7733,11 +7743,14 @@ describe("Windows Ghidra readiness repair", () => {
     expect(
       groups.find(({ operations }) => operations.includes("list_procedures")),
     ).toMatchObject({ available: false, remediation: owner.remediation });
-    expect(
-      groups.find(({ operations }) =>
-        operations.includes("annotate_native_function"),
-      ),
-    ).not.toHaveProperty("remediation");
+    const mutation = groups.find(({ operations }) =>
+      operations.includes("annotate_native_function"),
+    );
+    expect(mutation).toMatchObject({
+      available: false,
+      remediation: expect.stringContaining("Windows Ghidra P0 is read-only."),
+    });
+    expect(mutation).not.toMatchObject({ remediation: owner.remediation });
 
     // An explicit selection returns the same owner repair as its recovery.
     const selected = await registry.select(peTarget("x86_64"), "ghidra");
