@@ -32,7 +32,6 @@ import {
 } from "./BinaryNinjaMcpConnection.js";
 import { drainBinaryNinjaPages } from "./BinaryNinjaPaging.js";
 import {
-  BINARY_NINJA_LIMITATIONS,
   BINARY_NINJA_XREF_LIMITATION,
   type BinaryNinjaOperation,
 } from "./BinaryNinjaProviderCapabilities.js";
@@ -907,7 +906,7 @@ export class BinaryNinjaOperationRunner {
         return functionInstructionWindowSchema.parse({
           procedure: identity(fn),
           instructions: (await this.assembly(fn)).instructions,
-          limitations: BINARY_NINJA_LIMITATIONS,
+          limitations: [],
         });
       case "analyze_function":
         return this.dossier(fn);
@@ -964,7 +963,6 @@ export class BinaryNinjaOperationRunner {
         },
       },
       limitations: [
-        ...BINARY_NINJA_LIMITATIONS,
         ...this.limitations,
         ...partial,
         "Rendered Pseudo C is Binary Ninja's decompiler view and does not establish complete source recovery.",

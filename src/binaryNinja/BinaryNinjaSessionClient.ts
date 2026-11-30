@@ -200,6 +200,7 @@ export class BinaryNinjaSessionClient implements AnalysisClient {
             observations: ownedJsonValueSchema.parse(runner.raw),
           },
           limitations: [...BINARY_NINJA_LIMITATIONS, ...runner.limitations],
+          sessionLimitations: BINARY_NINJA_LIMITATIONS,
           ...(runner.relationshipCoverage === undefined
             ? {}
             : { relationshipCoverage: runner.relationshipCoverage }),
@@ -282,6 +283,7 @@ export class BinaryNinjaSessionClient implements AnalysisClient {
       BINARY_NINJA_PROVIDER_IDENTITY,
       {
         limitations: BINARY_NINJA_LIMITATIONS,
+        sessionLimitations: BINARY_NINJA_LIMITATIONS,
         ...(this.profile === undefined
           ? {}
           : { analysisProfile: this.profile }),

@@ -2,11 +2,19 @@ import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { AnalysisProviderRegistry } from "../application/binary/AnalysisProviderRegistry.js";
+import { BinarySession } from "../application/binary/BinarySession.js";
+import { SessionProviderRouter } from "../application/binary/SessionProviderRouter.js";
 import { parseConfig } from "../config/parseConfig.js";
 import type { BinaryTarget } from "../domain/binaryTargetTypes.js";
+import { functionDossierSchema } from "../domain/native/functionDossier.js";
 import { rawLoadAtEntry } from "../domain/rawBinary.fixture.js";
 import { readBinaryNinjaConfiguration } from "./BinaryNinjaConfiguration.js";
 import { BinaryNinjaProvider } from "./BinaryNinjaProvider.js";
+import {
+  BINARY_NINJA_LIMITATIONS,
+  BINARY_NINJA_XREF_LIMITATION,
+} from "./BinaryNinjaProviderCapabilities.js";
 import { ProviderInspectionScope } from "../ports/ProviderInspectionScope.js";
 import {
   createBinaryNinjaTarget,
@@ -122,6 +130,106 @@ it("reports malformed headers as unavailable and observes a repaired registratio
 });
 
 describe("Binary Ninja provider", () => {
+  it.each(["inline", "reference"] as const)(
+    "delivers session limitations as %s while preserving operation caveats",
+    async (delivery) => {
+      const { target, bytes } = await createBinaryNinjaTarget();
+      const config = parseConfig({
+        REA_BINARY_NINJA_MCP_CONFIG: await registration({
+          url: "http://127.0.0.1:24642/mcp",
+        }),
+      });
+      if (!config.ok) throw config.error;
+      const candidate = new BinaryNinjaProvider(
+        config.value,
+        () => new RecordingBinaryNinjaMcp(target, bytes),
+      );
+      const session = new BinarySession(
+        SessionProviderRouter.selectable(
+          new AnalysisProviderRegistry([candidate]),
+          [],
+        ),
+        undefined,
+        undefined,
+        delivery,
+      );
+      try {
+        const opened = await session.open(target.path, {
+          providerId: "binary-ninja",
+        });
+        if (!opened.ok) throw opened.error;
+        const analyze = async (
+          operation:
+            | "read_function_instructions"
+            | "analyze_function"
+            | "xrefs",
+        ) => {
+          const result = await session.execute(
+            operation,
+            operation === "xrefs"
+              ? { address: "0x401100" }
+              : { procedure: "main" },
+          );
+          if (!result.ok) throw result.error;
+          return result.value;
+        };
+        const instructions = await analyze("read_function_instructions");
+        const dossier = await analyze("analyze_function");
+        const xrefs = await analyze("xrefs");
+        expect(instructions.result).toMatchObject({ limitations: [] });
+        const { limitations } = functionDossierSchema.parse(dossier.result);
+        expect(limitations).toEqual(
+          expect.arrayContaining([
+            expect.stringContaining(
+              "does not establish complete source recovery",
+            ),
+          ]),
+        );
+        expect(
+          BINARY_NINJA_LIMITATIONS.filter((shared) =>
+            limitations.includes(shared),
+          ),
+        ).toEqual([]);
+        const contexts = session
+          .exportEvidenceBundle()
+          .records.filter(
+            (record) =>
+              record.operation === "health" &&
+              record.parameters.facet === "session-limitations",
+          );
+        if (delivery === "inline") {
+          expect(contexts).toHaveLength(0);
+          expect(instructions.limitations).toEqual(BINARY_NINJA_LIMITATIONS);
+          expect(dossier.limitations).toEqual(BINARY_NINJA_LIMITATIONS);
+          expect(xrefs.limitations).toEqual([
+            ...BINARY_NINJA_LIMITATIONS,
+            BINARY_NINJA_XREF_LIMITATION,
+          ]);
+        } else {
+          expect(contexts).toHaveLength(1);
+          const [context] = contexts;
+          expect(context!.normalized_result).toEqual({
+            limitations: BINARY_NINJA_LIMITATIONS,
+          });
+          const reference = expect.stringContaining(context!.evidence_id);
+          expect(instructions.limitations).toEqual([reference]);
+          expect(dossier.limitations).toEqual([reference]);
+          expect(xrefs.limitations).toEqual([
+            BINARY_NINJA_XREF_LIMITATION,
+            reference,
+          ]);
+          for (const execution of [instructions, dossier, xrefs]) {
+            expect(
+              execution.sourceEvidence?.map(({ evidence_id }) => evidence_id),
+            ).toContain(context!.evidence_id);
+          }
+        }
+      } finally {
+        await session.dispose();
+      }
+    },
+  );
+
   it("preserves the reason when profile resolution is already cancelled", async () => {
     const controller = new AbortController();
     const reason = new Error("profile cancelled by caller");
