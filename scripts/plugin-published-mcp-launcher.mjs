@@ -1090,11 +1090,16 @@ const observeAcquisitionCancel = (onCancel) => {
   };
   const onSignal = (signal) => requestCancel(signal);
   const onInputEnd = () => requestCancel(undefined);
+  // Match ownStdioStartupInput: own stdin errors so a transport failure cancels
+  // acquisition instead of becoming an uncaughtException that skips installer
+  // and lock finalization.
+  const onInputError = () => requestCancel(undefined);
   const detachInput = () => {
     process.stdin.pause();
     process.stdin.off("data", onData);
     process.stdin.off("end", onInputEnd);
     process.stdin.off("close", onInputEnd);
+    process.stdin.off("error", onInputError);
   };
   const onData = (chunk) => {
     const incomingBytes = Buffer.isBuffer(chunk)
@@ -1136,6 +1141,7 @@ const observeAcquisitionCancel = (onCancel) => {
   process.stdin.on("data", onData);
   process.stdin.on("end", onInputEnd);
   process.stdin.on("close", onInputEnd);
+  process.stdin.on("error", onInputError);
   process.stdin.resume();
   if (process.stdin.readableEnded || process.stdin.destroyed)
     queueMicrotask(onInputEnd);

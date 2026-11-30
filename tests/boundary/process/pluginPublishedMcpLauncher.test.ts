@@ -18,7 +18,7 @@ import {
 } from "node:fs/promises";
 import { hostname, tmpdir } from "node:os";
 import { basename, delimiter, dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { STDIO_DEFAULT_MAX_BUFFER_SIZE } from "@modelcontextprotocol/server";
 import { describe, expect, it, onTestFinished } from "vitest";
 
@@ -3295,6 +3295,129 @@ for (;;) {
   holder.child.stdin.end();
   const holderResult = await holder.closed;
   expect(holderResult.code).toBe(0);
+});
+
+it("cancels a cold-start install when MCP stdin errors", async () => {
+  // Transport failures on stdin must cancel through observeAcquisitionCancel so
+  // a detached npm tree and install lock are finalized instead of escaping as
+  // an uncaughtException (same ownership as ownStdioStartupInput's error path).
+  const version = "6.8.0-published-stdin-error";
+  const temp = await createLauncherTemp();
+  const prefix = installPrefix(version, temp.temporaryRoot);
+  const lockPath = lockPathFor(version, temp.temporaryRoot);
+  await rm(prefix, { recursive: true, force: true });
+  await rm(lockPath, { recursive: true, force: true });
+  const workspace = await createTestTempDirectory("rea-published-stdin-error-");
+  const bin = join(workspace, "bin");
+  await mkdir(bin);
+  const npmEntry = join(bin, "npm-cli.cjs");
+  const pidPath = join(workspace, "npm.pid");
+  const childPidPath = join(workspace, "npm-child.pid");
+  const triggerPath = join(workspace, "emit-stdin-error");
+  await writeFile(
+    npmEntry,
+    `#!/usr/bin/env node
+const { writeFileSync } = require("node:fs");
+const { spawn } = require("node:child_process");
+const lifecycle = spawn(
+  process.execPath,
+  ["-e", "setInterval(() => {}, 1000);"],
+  { stdio: "ignore" },
+);
+writeFileSync(${JSON.stringify(childPidPath)}, String(lifecycle.pid));
+writeFileSync(${JSON.stringify(pidPath)}, String(process.pid));
+setInterval(() => {}, 1000);
+`,
+  );
+  const wrapper = join(workspace, "stdin-error-launcher.mjs");
+  await writeFile(
+    wrapper,
+    `#!/usr/bin/env node
+import { readFileSync } from "node:fs";
+import { PassThrough } from "node:stream";
+import { setInterval as every } from "node:timers";
+
+const triggerPath = ${JSON.stringify(triggerPath)};
+const fakeStdin = new PassThrough();
+Object.defineProperty(process, "stdin", {
+  configurable: true,
+  enumerable: true,
+  value: fakeStdin,
+});
+const poll = every(() => {
+  try {
+    readFileSync(triggerPath);
+    clearInterval(poll);
+    fakeStdin.emit(
+      "error",
+      Object.assign(new Error("read EIO"), { code: "EIO" }),
+    );
+  } catch {
+    // Wait until the test asks for the transport failure.
+  }
+});
+poll.unref?.();
+await import(${JSON.stringify(pathToFileURL(launcher).href)});
+`,
+    { mode: 0o700 },
+  );
+
+  const child = spawn(process.execPath, [wrapper, version], {
+    cwd: temp.env.TMPDIR ?? tmpdir(),
+    env: {
+      ...process.env,
+      ...temp.env,
+      PATH: `${bin}${delimiter}${process.env.PATH ?? ""}`,
+      npm_execpath: npmEntry,
+    },
+    stdio: "pipe",
+  });
+  const closed = new Promise<{
+    code: number | null;
+    signal: NodeJS.Signals | null;
+    stdout: string;
+    stderr: string;
+  }>((resolve, reject) => {
+    let stdout = "";
+    let stderr = "";
+    child.stdout?.setEncoding("utf8");
+    child.stderr?.setEncoding("utf8");
+    child.stdout?.on("data", (chunk: string) => {
+      stdout += chunk;
+    });
+    child.stderr?.on("data", (chunk: string) => {
+      stderr += chunk;
+    });
+    child.once("error", reject);
+    child.once("close", (code, signal) =>
+      resolve({ code, signal, stdout, stderr }),
+    );
+  });
+  onTestFinished(async () => {
+    if (child.exitCode === null && !child.killed) {
+      forceStopLauncherTree(child);
+      await closed.catch(() => undefined);
+    }
+  });
+
+  const npmPid = Number.parseInt((await waitForFile(pidPath)).trim(), 10);
+  const lifecyclePid = Number.parseInt(
+    (await waitForFile(childPidPath)).trim(),
+    10,
+  );
+  expect(npmPid).toBeGreaterThan(0);
+  expect(lifecyclePid).toBeGreaterThan(0);
+
+  await writeFile(triggerPath, "eio", { mode: 0o600 });
+  if (child.pid !== undefined)
+    await waitForProcessExit(child.pid, "stdin-error cancelled launcher");
+  const result = await closed;
+  expect(result.code).toBe(0);
+  expect(result.stdout).toBe("");
+  expect(result.stderr).not.toMatch(/uncaughtException|UnhandledError/iu);
+  await waitForProcessExit(npmPid, "npm installer");
+  await waitForProcessExit(lifecyclePid, "npm lifecycle child");
+  await expect(access(lockPath)).rejects.toMatchObject({ code: "ENOENT" });
 });
 
 it("cancels the first cold-start lock claim when MCP stdin closes during a slow claim", async () => {
