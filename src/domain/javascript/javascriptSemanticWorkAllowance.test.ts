@@ -4,18 +4,11 @@ import {
   DEFAULT_JAVASCRIPT_MEMBER_MUTATION_ALIAS_STATES,
   MAXIMUM_JAVASCRIPT_MEMBER_MUTATION_ALIAS_STATES,
 } from "../analysisResourceLimits.js";
-import {
-  analyzeJavaScriptSemantics,
-  indexJavaScriptBindingsWithReceiversSteps,
-} from "./javascriptSemanticAnalysis.js";
-import { semanticAcquiredModuleSources } from "./javascriptSemanticRequireOrigin.js";
-import { completeSemanticSteps } from "./javascriptSemanticTraversal.js";
-import { parseJavaScriptSource } from "./javascriptSourceParser.js";
+import { analyzeJavaScriptSemantics } from "./javascriptSemanticAnalysis.js";
 import {
   DEFAULT_JAVASCRIPT_MEMBER_MUTATION_ALLOWANCE,
   JAVASCRIPT_MEMBER_MUTATION_WORK_LIMIT,
   javaScriptMemberMutationRefusal,
-  JavaScriptSemanticWorkMeter,
 } from "./javascriptSemanticWorkAllowance.js";
 
 /**
@@ -45,56 +38,29 @@ const refusalOf = (run: () => unknown): AnalysisResourceConstraintError => {
 };
 
 it("charges module-acquisition aliases to the selected phase allowance", () => {
-  const file = parseJavaScriptSource(
-    `
+  const source = `import { EventEmitter } from "node:events";
     const pending = import("node:events");
     const ns = await pending;
-    ns.EventEmitter;
-  `,
-    "fixture.mjs",
-  );
-  if (file === null) throw new Error("Module fixture did not parse");
-  const selected = file.program.body.at(-1);
-  if (selected?.type !== "ExpressionStatement")
-    throw new Error("Missing module selection");
-  const { bindings } = completeSemanticSteps(
-    indexJavaScriptBindingsWithReceiversSteps(file.program),
-  );
-  const small = new JavaScriptSemanticWorkMeter({
-    aliasStates: 1,
-    source: "runtime",
-  });
+    ns.EventEmitter.prototype.on = replacement;
+    const emitter = new EventEmitter(); emitter.on("ready");`;
   const refusal = refusalOf(() =>
-    semanticAcquiredModuleSources(
-      selected.expression,
-      bindings,
-      undefined,
-      () => small.charge(),
-    ),
+    analyzeJavaScriptSemantics(source, undefined, {
+      aliasStates: 1,
+      source: "runtime",
+    }),
   );
   expect(refusal.limit).toMatchObject({
     setting: "javascript.member_mutation_alias_states",
     effective_value: 1,
     source: "runtime",
   });
-  const raised = new JavaScriptSemanticWorkMeter({
-    aliasStates: 50,
+  const raised = analyzeJavaScriptSemantics(source, undefined, {
+    aliasStates: 8192,
     source: "runtime",
   });
-  expect(
-    semanticAcquiredModuleSources(
-      selected.expression,
-      bindings,
-      undefined,
-      () => raised.charge(),
-    ),
-  ).toEqual([
-    {
-      specifier: "node:events",
-      path: ["EventEmitter"],
-      resolutionMode: "import",
-    },
-  ]);
+  expect(raised.eventOperations.map(({ eventName }) => eventName)).toContain(
+    "ready",
+  );
 });
 
 it.each([8, 32])(

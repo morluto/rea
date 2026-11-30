@@ -1388,6 +1388,30 @@ registrations. Use `rea uninstall --project DIR` to select a project; REA
 can remove an owned registration defined in that directory and checks whether
 removal would expose another launcher. Ancestors remain read-only.
 
+OpenCode's system `opencode.json` and `opencode.jsonc` override user and project
+files: `/etc/opencode` on Linux, `/Library/Application Support/opencode` on macOS
+and `%ProgramData%\opencode` on Windows. On macOS, managed preferences for
+`ai.opencode.managed` in `/Library/Managed Preferences` override them; the
+current user's profile replaces the machine-wide one. REA reads these files and
+never edits them. When they set `rea`, doctor reports that file, setup refuses a
+write they would override, and uninstall leaves the client unchanged. A file REA
+cannot read or parse leaves OpenCode unresolved. A user or project path that
+links to one of them is refused. On Windows, `%ProgramData%` lets any local user
+create files by default, so check who owns a system file there before trusting
+it. REA does not check the owner; its doctor, setup and uninstall messages about
+these files say so.
+
+An OpenCode V2 server replaces the same-named lower server. V1 can combine
+fields from both. When complete legacy registrations would produce different
+settings across versions, REA reports the ambiguity and leaves the files alone.
+Confirm the running version and inspect the system registration before making
+changes.
+
+An `mcp.use` policy that denies `rea` in a user, system or managed file makes
+doctor report the registration stale and stops setup and `rea mcp add`. The last
+matching statement wins, with user files evaluated before system and managed
+ones. Project and OpenCode Console policies are not read.
+
 Grok Build loads `[mcp_servers.rea]` from `$GROK_HOME/config.toml`, or from
 `~/.grok/config.toml` when `GROK_HOME` is unset or empty. Setup edits that server
 table, `[mcp_servers.rea.env]`, and a root `disabled_mcp_servers` entry that
