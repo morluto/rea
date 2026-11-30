@@ -14,6 +14,7 @@ export const PEF_IMPORTED_LIBRARY_BYTES = 24;
 export const PEF_IMPORTED_SYMBOL_BYTES = 4;
 export const PEF_EXPORTED_KEY_BYTES = 4;
 export const PEF_EXPORTED_SYMBOL_BYTES = 10;
+const PEF_RELOC_HEADER_BYTES = 12;
 
 /** Maximum section headers admitted for one PEF container. */
 export const PEF_MAX_SECTIONS = 256;
@@ -398,21 +399,54 @@ const parseLoaderSection = (
   const exportHashTablePower = loaderReader.u32(48);
   const exportedSymbolCount = loaderReader.u32(52);
 
+  const hasNames =
+    importedLibraryCount > 0 ||
+    totalImportedSymbolCount > 0 ||
+    exportedSymbolCount > 0;
   const stringTableValid =
     loaderStringsOffset >= PEF_LOADER_HEADER_BYTES &&
     loaderStringsOffset <= loaderBytes.length;
+  // Standard layout: imported libraries, imported symbols, relocation headers,
+  // relocation instructions, strings, then the export hash, key and symbol tables.
+  // The string table ends at the next table start so names cannot run into it.
+  const importedTablesEnd =
+    PEF_LOADER_HEADER_BYTES +
+    importedLibraryCount * PEF_IMPORTED_LIBRARY_BYTES +
+    totalImportedSymbolCount * PEF_IMPORTED_SYMBOL_BYTES +
+    relocSectionCount * PEF_RELOC_HEADER_BYTES;
+  const exportHashPowerSupported =
+    exportHashTablePower <= MAX_EXPORT_HASH_POWER;
+  const exportKeyOffset = exportHashPowerSupported
+    ? exportHashOffset + (1 << exportHashTablePower) * 4
+    : exportHashOffset;
+  const exportSymbolOffset =
+    exportKeyOffset + exportedSymbolCount * PEF_EXPORTED_KEY_BYTES;
+  const stringTableEnd = [
+    exportHashOffset,
+    exportKeyOffset,
+    exportSymbolOffset,
+    relocInstrOffset,
+  ].reduce(
+    (end, start) => (start > loaderStringsOffset && start < end ? start : end),
+    loaderBytes.length,
+  );
   const stringTable = stringTableValid
-    ? loaderBytes.subarray(loaderStringsOffset)
+    ? loaderBytes.subarray(loaderStringsOffset, stringTableEnd)
     : Buffer.alloc(0);
-  if (
-    !stringTableValid &&
-    (importedLibraryCount > 0 ||
-      totalImportedSymbolCount > 0 ||
-      exportedSymbolCount > 0)
-  )
+  if (!stringTableValid && hasNames)
     notes.add(
       `PEF loader string table offset ${loaderStringsOffset} is outside the ${loaderBytes.length}-byte loader section body.`,
     );
+  if (stringTableValid && hasNames) {
+    if (loaderStringsOffset < importedTablesEnd)
+      notes.add(
+        `PEF loader string table offset ${loaderStringsOffset} overlaps the imported library, imported symbol and relocation header tables ending at ${importedTablesEnd}.`,
+      );
+    if (exportedSymbolCount > 0 && exportHashOffset < loaderStringsOffset)
+      notes.add(
+        `PEF loader export hash table offset ${exportHashOffset} precedes the string table offset ${loaderStringsOffset}; the loader table layout is non-standard and names are bounded by the next table start or the loader end.`,
+      );
+  }
 
   // Imported libraries start immediately after the 56-byte loader header.
   const availableLibraries = Math.min(
@@ -535,15 +569,11 @@ const parseLoaderSection = (
   // Export hash table -> export key table (4B each) -> exported symbol table (10B each).
   const exportedSymbols: PefExportedSymbolFacts[] = [];
   if (exportedSymbolCount > 0) {
-    if (exportHashTablePower > MAX_EXPORT_HASH_POWER) {
+    if (!exportHashPowerSupported) {
       notes.add(
         `PEF loader export hash table power ${exportHashTablePower} exceeds the supported bound.`,
       );
     } else {
-      const hashTableBytes = (1 << exportHashTablePower) * 4;
-      const exportKeyOffset = exportHashOffset + hashTableBytes;
-      const exportSymbolOffset =
-        exportKeyOffset + exportedSymbolCount * PEF_EXPORTED_KEY_BYTES;
       if (
         exportHashOffset < PEF_LOADER_HEADER_BYTES ||
         exportHashOffset > loaderBytes.length ||

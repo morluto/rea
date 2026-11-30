@@ -383,6 +383,73 @@ describe("apple PEF domain parser", () => {
     );
   });
 
+  it("ends loader string names at the next loader table", async () => {
+    const loaderContainer = (loader: Buffer): Buffer =>
+      applePefContainer({
+        sections: [{ sectionKind: 4, shareKind: 4, data: loader }],
+      });
+
+    // An imported name whose NUL is missing must not end on a zero in the export hash table.
+    const unterminated = pefLoaderSection({
+      importedLibraries: [{ name: "InterfaceLib" }],
+      importedSymbols: [{ name: "Tail", symbolClass: 2 }],
+      exportedSymbols: [],
+    });
+    const exportHashOffset = unterminated.readUInt32BE(44);
+    unterminated[exportHashOffset - 1] = 0x58;
+    const importResult = await inspectApplePef(
+      fromBuffer(loaderContainer(unterminated)),
+    );
+    expect(importResult.kind).toBe("apple-pef");
+    if (importResult.kind !== "apple-pef") return;
+    expect(importResult.facts.loader?.imported_symbols[0]?.name).toBeNull();
+    expect(importResult.limitations).toEqual([
+      expect.stringContaining("PEF imported symbol 0 name"),
+    ]);
+
+    // A sized export name must not extend past the string table into export records.
+    const overlong = pefLoaderSection();
+    const hashOffset = overlong.readUInt32BE(44);
+    const hashPower = overlong.readUInt32BE(48);
+    const keyOffset = hashOffset + (1 << hashPower) * 4 + 4;
+    const key = overlong.readUInt32BE(keyOffset);
+    overlong.writeUInt32BE(
+      ((((key >>> 16) + 8) << 16) | (key & 0xffff)) >>> 0,
+      keyOffset,
+    );
+    const exportResult = await inspectApplePef(
+      fromBuffer(loaderContainer(overlong)),
+    );
+    expect(exportResult.kind).toBe("apple-pef");
+    if (exportResult.kind !== "apple-pef") return;
+    expect(exportResult.facts.loader?.exported_symbols[0]?.name).toBe("main");
+    expect(exportResult.facts.loader?.exported_symbols[1]?.name).toBeNull();
+    expect(exportResult.limitations).toEqual([
+      expect.stringContaining("PEF exported symbol 1 name"),
+    ]);
+  });
+
+  it("notes a loader string table that overlaps the imported tables", async () => {
+    const loader = pefLoaderSection();
+    loader.writeUInt32BE(56, 40);
+    const result = await inspectApplePef(
+      fromBuffer(
+        applePefContainer({
+          sections: [{ sectionKind: 4, shareKind: 4, data: loader }],
+        }),
+      ),
+    );
+    expect(result.kind).toBe("apple-pef");
+    if (result.kind !== "apple-pef") return;
+    expect(result.limitations).toEqual(
+      expect.arrayContaining([
+        expect.stringContaining(
+          "string table offset 56 overlaps the imported library",
+        ),
+      ]),
+    );
+  });
+
   it("refuses section counts and loader sizes past fixed ceilings", async () => {
     const tooManySections = applePefContainer({
       sections: [],
