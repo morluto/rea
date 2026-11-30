@@ -1,4 +1,4 @@
-import { isEnoentError } from "./ClientConfigPath.js";
+import { isAbsentClientConfigPath, isEnoentError } from "./ClientConfigPath.js";
 import type {
   ClientRegistrationConnectionProfile,
   NativeStdioIncompatibility,
@@ -118,65 +118,124 @@ export const piProjectSettings = (
   };
 };
 
-/** Amp's settings file names, in the user and workspace directories alike. */
+export const MASTRA_CODE_CONFIGURATION_PATH = [
+  ".mastracode",
+  "mcp.json",
+] as const;
+
+export interface ProjectRootLookupFailure {
+  readonly kind: "unknown_project_root";
+  readonly scope: "project";
+  readonly path: string;
+  readonly detail: string;
+}
+
+/** Directories from the nearest Git marker down to cwd, or cwd outside a repository. */
+const antigravityProjectDirectories = (
+  projectDirectory: string,
+  paths: Pick<typeof posix, "dirname" | "join">,
+): Result<readonly string[], ProjectRootLookupFailure> => {
+  const directories = [projectDirectory];
+  let current = projectDirectory;
+  for (;;) {
+    const marker = paths.join(current, ".git");
+    try {
+      lstatSync(marker);
+      return ok(directories.reverse());
+    } catch (cause: unknown) {
+      if (!isEnoentError(cause))
+        return err({
+          kind: "unknown_project_root",
+          scope: "project",
+          path: marker,
+          detail: `Antigravity's repository root could not be established because ${marker} could not be inspected: ${errorMessage(cause)}.`,
+        });
+    }
+    const parent = paths.dirname(current);
+    if (parent === current) return ok([projectDirectory]);
+    current = parent;
+    directories.push(current);
+  }
+};
+
 const AMP_SETTINGS_FILES = ["settings.json", "settings.jsonc"] as const;
 
-/** A path whose existence cannot be ruled out counts as present. */
-const mayExist = (path: string): boolean => {
+/** An inaccessible settings file can still be the selected source. */
+const mayHaveAmpSettings = (path: string): boolean => {
   try {
     lstatSync(path);
     return true;
   } catch (cause: unknown) {
-    return !isEnoentError(cause);
+    return !isAbsentClientConfigPath(cause);
   }
 };
 
-/**
- * Amp reads only the nearest `.amp/settings.json` or `.amp/settings.jsonc`,
- * searching from the working directory up to the repository root, or only the
- * working directory outside a Git repository. Without a workspace file, the
- * working directory's candidates are returned so a write can create one there.
- */
-const ampWorkspaceSettingsPaths = (
+/** Amp reads the nearest workspace file up to the Git root, or only cwd outside Git. */
+const ampWorkspaceSettingsPath = (
   projectDirectory: string,
   paths: typeof posix,
-): readonly string[] => {
-  const candidates = (directory: string) =>
-    AMP_SETTINGS_FILES.map((name) => paths.join(directory, ".amp", name)) as [
-      string,
-      string,
-    ];
-  const selected = (directory: string) => {
-    const candidatesForDirectory = candidates(directory);
-    return [candidatesForDirectory.find(mayExist) ?? candidatesForDirectory[0]];
-  };
-  // The nearest file counts only once the walk reaches a repository root.
-  let nearest: string | undefined;
+): Result<readonly string[], ProjectRootLookupFailure> => {
+  const settingsIn = (directory: string) =>
+    AMP_SETTINGS_FILES.map((name) => paths.join(directory, ".amp", name)).find(
+      mayHaveAmpSettings,
+    );
+  const workingSettings = settingsIn(projectDirectory);
+  const fallback = paths.join(projectDirectory, ".amp", AMP_SETTINGS_FILES[0]);
+  let nearest = workingSettings;
   let current = projectDirectory;
   for (;;) {
-    if (nearest === undefined && candidates(current).some(mayExist))
-      nearest = current;
-    if (mayExist(paths.join(current, ".git")))
-      return selected(nearest ?? projectDirectory);
+    const marker = paths.join(current, ".git");
+    try {
+      lstatSync(marker);
+      return ok([nearest ?? fallback]);
+    } catch (cause: unknown) {
+      if (!isAbsentClientConfigPath(cause))
+        return err({
+          kind: "unknown_project_root",
+          scope: "project",
+          path: marker,
+          detail: `Amp's repository root could not be established because ${marker} could not be inspected: ${errorMessage(cause)}.`,
+        });
+    }
     const parent = paths.dirname(current);
-    if (parent === current) return selected(projectDirectory);
+    if (parent === current) return ok([workingSettings ?? fallback]);
     current = parent;
+    nearest ??= settingsIn(current);
   }
 };
 
 /** Native cwd-relative candidates in load order. This provides no write authority. */
 export const clientProjectConfigurationPaths = (
-  client: Pick<SetupClient, "format">,
+  client: Pick<SetupClient, "name" | "format">,
   projectDirectory: string,
   platform: NodeJS.Platform,
-): readonly string[] => {
-  if (!isQualifiedCallerPath(projectDirectory, platform)) return [];
+  purpose: "registration" | "discovery" | "uninstall" = "registration",
+): Result<readonly string[], ProjectRootLookupFailure> => {
+  if (!isQualifiedCallerPath(projectDirectory, platform)) return ok([]);
   const paths = platform === "win32" ? win32 : posix;
-  if (client.format === "pi")
-    return [paths.join(projectDirectory, ".pi", "mcp.json")];
   if (client.format === "amp")
-    return ampWorkspaceSettingsPaths(projectDirectory, paths);
-  if (client.format !== "opencode") return [];
+    return ampWorkspaceSettingsPath(projectDirectory, paths);
+  if (client.format === "pi")
+    return ok([paths.join(projectDirectory, ".pi", "mcp.json")]);
+  if (client.name === "antigravity") {
+    const directories = antigravityProjectDirectories(projectDirectory, paths);
+    return directories.ok
+      ? ok(
+          directories.value.map((directory) =>
+            paths.join(directory, ".agents", "mcp_config.json"),
+          ),
+        )
+      : directories;
+  }
+  if (client.format === "mastracode" && purpose !== "uninstall")
+    return ok([
+      // A shared .mcp.json alone does not establish Mastra Code applicability.
+      ...(purpose === "discovery"
+        ? []
+        : [paths.join(projectDirectory, ".mcp.json")]),
+      paths.join(projectDirectory, ...MASTRA_CODE_CONFIGURATION_PATH),
+    ]);
+  if (client.format !== "opencode") return ok([]);
   const directories: string[] = [];
   let current = projectDirectory;
   for (;;) {
@@ -188,14 +247,14 @@ export const clientProjectConfigurationPaths = (
   directories.reverse();
   const names = ["opencode.json", "opencode.jsonc"];
   // OpenCode loads all direct files before visiting any nested .opencode directory.
-  return [
+  return ok([
     ...directories.flatMap((directory) =>
       names.map((name) => paths.join(directory, name)),
     ),
     ...directories.flatMap((directory) =>
       names.map((name) => paths.join(directory, ".opencode", name)),
     ),
-  ];
+  ]);
 };
 
 export const copilotDirectory = ({ home, env }: ClientPathContext): string =>
@@ -266,7 +325,14 @@ export const existingOpenCodeConfigPath = (
         ? [explicitPath]
         : openCodeDirectoryConfigPaths(opencodeDirectory(context));
   return (
-    [...candidates].reverse().find(mayExist) ??
+    [...candidates].reverse().find((path) => {
+      try {
+        lstatSync(path);
+        return true;
+      } catch (cause: unknown) {
+        return !isEnoentError(cause);
+      }
+    }) ??
     resolve(
       overrideDirectory !== undefined
         ? join(overrideDirectory, "opencode.json")

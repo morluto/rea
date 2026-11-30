@@ -124,9 +124,10 @@ it("prefers settings.json when one workspace has both settings.json and settings
   );
 });
 
-it("reports the selected Amp workspace registration with approval unknown and retains pinned launcher repair", async () => {
-  const { home, projectDirectory } = await fixture();
-  const workspace = join(projectDirectory, ".amp", "settings.json");
+it("reports an ancestor Amp workspace registration through a regular .amp file and retains approval and launcher diagnostics", async () => {
+  const { home, projectDirectory, workspace: repository } = await fixture();
+  await writeFile(join(projectDirectory, "..", ".amp"), "regular file");
+  const workspace = join(repository, ".amp", "settings.json");
   await writeSettings(workspace, {
     rea: { command: "npx", args: ["-y", "rea-agents@0.0.1", "mcp"] },
   });

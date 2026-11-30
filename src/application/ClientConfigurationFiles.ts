@@ -28,6 +28,7 @@ import { posix, win32 } from "node:path";
 import { isQualifiedCallerPath } from "../filesystem/callerPath.js";
 import { canonicalCallerPath } from "../filesystem/canonicalCallerPath.js";
 import { isAbsentClientConfigPath, isEnoentError } from "./ClientConfigPath.js";
+import { gitWorktreeRootOrCwd } from "./McpRegistrationGit.js";
 
 export type ClientRegistrationScope = "user" | "project";
 
@@ -88,7 +89,7 @@ const invalidEnvironment = (
 
 /** A named source failure that setup can explain without losing the bad path. */
 export interface ClientConfigurationFileError {
-  readonly kind: "unreadable" | "malformed";
+  readonly kind: "unreadable" | "malformed" | "unknown_project_root";
   readonly path: string;
   readonly detail: string;
   readonly cleanupFailure?: RegularFileCleanupFailure;
@@ -598,15 +599,8 @@ export const hasProjectRegistrationContribution = ({
 }: EffectiveClientRegistrationConfiguration): boolean =>
   declarations.some(({ source }) => source.scope === "project");
 
-/** Formats whose effective registration includes native project layers. */
-type ProjectConfigurationFormat = "opencode" | "pi" | "amp";
-
-const isProjectConfigurationFormat = (
-  format: SetupClient["format"],
-): format is ProjectConfigurationFormat =>
-  format === "opencode" || format === "pi" || format === "amp";
-
 export interface ProjectConfigurationReadOptions {
+  /** Directory selected by the client's native project location rule. */
   readonly projectDirectory: string;
   /** The registration transaction must still select a native project source. */
   readonly writeTarget?: {
@@ -623,6 +617,31 @@ export interface ProjectConfigurationReadOptions {
   }[];
 }
 
+/** Apply the same native location rule to discovery, registration and provider reads. */
+export const resolveClientProjectConfiguration = async (
+  client: Pick<SetupClient, "format">,
+  cwd: string | undefined,
+  context: Parameters<typeof gitWorktreeRootOrCwd>[0],
+): Promise<ProjectConfigurationReadOptions | undefined> => {
+  if (cwd === undefined) return undefined;
+  const projectDirectory =
+    client.format === "mastracode" &&
+    isQualifiedCallerPath(cwd, context.platform)
+      ? await gitWorktreeRootOrCwd(context, cwd)
+      : cwd;
+  return { projectDirectory };
+};
+
+/** Clients whose effective registration includes native project layers. */
+const supportsProjectConfigurationWalk = (
+  client: Pick<SetupClient, "name" | "format">,
+): boolean =>
+  client.format === "opencode" ||
+  client.format === "pi" ||
+  client.format === "mastracode" ||
+  client.name === "antigravity" ||
+  client.format === "amp";
+
 /** Read actual user layers, with a project view only when a directory is expressly supplied. */
 export const readEffectiveClientRegistrationConfiguration = async (
   client: SetupClient,
@@ -632,7 +651,7 @@ export const readEffectiveClientRegistrationConfiguration = async (
 ): Promise<
   Result<EffectiveClientRegistrationConfiguration, ClientConfigurationFileError>
 > => {
-  if (project === undefined || !isProjectConfigurationFormat(client.format))
+  if (project === undefined || !supportsProjectConfigurationWalk(client))
     return readEffectiveUserConfiguration(client, resources, platform);
   if (client.configPathError !== undefined)
     return readEffectiveUserConfiguration(client, resources, platform);
@@ -677,7 +696,12 @@ export const readEffectiveClientRegistrationConfiguration = async (
   >();
   const userOverrides = new Set(client.openCodeUserOverridePaths);
   const layers = paths.value.filter(
-    ({ userPath }) => userPath === undefined || userOverrides.has(userPath),
+    // Mastra Code also reuses a user file at its project precedence when
+    // the current directory is home or a project path resolves to that file.
+    ({ userPath }) =>
+      userPath === undefined ||
+      client.format === "mastracode" ||
+      userOverrides.has(userPath),
   );
   const userAliasPaths = new Map(
     project.mode === "ownership"
@@ -796,7 +820,7 @@ export const readEffectiveClientRegistrationConfiguration = async (
     sources.push(source);
   }
 
-  const original = projectRegistration(sources, client.format, platform);
+  const original = projectRegistration(sources, client, platform);
   if (!original.ok) return original;
   const proposed =
     candidates.size === 0
@@ -810,7 +834,7 @@ export const readEffectiveClientRegistrationConfiguration = async (
               ? source
               : { ...source, ...candidate };
           }),
-          client.format,
+          client,
           platform,
         );
   if (!proposed.ok) return proposed;
@@ -895,7 +919,7 @@ export const readEffectiveClientRegistrationConfiguration = async (
 /** Resolve the native merge for a single set of parsed layers. */
 const projectRegistration = (
   sources: readonly ClientConfigurationSource[],
-  format: ProjectConfigurationFormat,
+  client: Pick<SetupClient, "format">,
   platform: NodeJS.Platform,
 ): Result<
   {
@@ -907,7 +931,7 @@ const projectRegistration = (
   const declarations = serverDeclarations(sources);
   const winning = declarations.at(-1);
   if (
-    format === "pi" &&
+    client.format === "pi" &&
     winning?.source.scope === "project" &&
     isPiPartialServerOverride(winning.entry)
   ) {
@@ -917,16 +941,17 @@ const projectRegistration = (
       ? ok({ document: withPiOverride(sources, active), active })
       : override;
   }
-  // Pi and Amp select one whole server definition per name; only OpenCode
-  // overlays fields across layers.
+  // OpenCode can overlay fields across layers. The other clients select
+  // one whole server definition per name.
   const document =
-    format === "opencode"
+    client.format === "opencode"
       ? mergeClientConfigurationDocuments(sources, platform)
       : replacedServerConfiguration(sources);
   return ok({
     active: activeDeclarations(
       declarations,
-      format !== "opencode" || clientServerRowsReplace(document?.dialect),
+      client.format !== "opencode" ||
+        clientServerRowsReplace(document?.dialect),
     ),
     document,
   });
@@ -1086,8 +1111,9 @@ const presentProjectSources = async (
     projectDirectory,
     platform,
   );
+  if (!nativePaths.ok) return nativePaths;
   const project = new Map<string, PresentProjectSource>();
-  for (const candidate of new Set(nativePaths)) {
+  for (const candidate of new Set(nativePaths.value)) {
     try {
       await lstat(candidate);
     } catch (cause: unknown) {
@@ -1110,7 +1136,7 @@ const presentProjectSources = async (
     });
   }
   return ok(
-    nativePaths.flatMap((path) => {
+    nativePaths.value.flatMap((path) => {
       const source = project.get(path);
       return source === undefined ? [] : [source];
     }),
