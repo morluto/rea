@@ -1,7 +1,13 @@
 import { Ajv2020 } from "ajv/dist/2020.js";
 import { addFormats } from "@modelcontextprotocol/client/validators/ajv";
 import { describe, expect, it } from "vitest";
+import { z } from "zod";
 
+import {
+  absoluteLocalPathStringSchema,
+  nulFreeStringPattern,
+  windowsAbsolutePathPattern,
+} from "../domain/localPath.js";
 import { advertisedInputDialectViolations } from "./advertisedDialect.js";
 import { projectToAdvertisedDialect } from "./advertisedDialectProjection.js";
 
@@ -77,6 +83,49 @@ it("does not move a single union branch's closure onto the parent's properties",
     },
     [{ a: "x", b: "y" }],
   );
+});
+
+it("rejects a relative path against the advertised absolute-path envelope", () => {
+  const canonical = z.toJSONSchema(absoluteLocalPathStringSchema, {
+    io: "input",
+  });
+  const properties = expectWidening(canonical, [
+    "/absolute/prog",
+    "C:/absolute/prog",
+    String.raw`C:\absolute\prog`,
+    "/",
+  ]);
+  const advertised = properties.value;
+  if (typeof advertised !== "object" || advertised === null)
+    throw new Error("missing advertised absolute-path schema");
+  const validate = new Ajv2020({ strict: false }).compile(advertised);
+  for (const relative of ["relative/prog", "relative.bin", "out2"])
+    expect(validate(relative), relative).toBe(false);
+  expect(validate("/absolute/prog\0")).toBe(false);
+  expect(validate("")).toBe(false);
+
+  for (const allOf of [
+    [
+      { pattern: nulFreeStringPattern.source },
+      { pattern: windowsAbsolutePathPattern.source },
+    ],
+    [
+      { pattern: windowsAbsolutePathPattern.source },
+      { pattern: nulFreeStringPattern.source },
+    ],
+  ]) {
+    const projected = project({
+      path: { type: "string", minLength: 1, allOf },
+    }).schema.properties as Record<string, unknown>;
+    const validateOrder = new Ajv2020({ strict: false }).compile(
+      projected.path as Record<string, unknown>,
+    );
+    expect(validateOrder("relative/prog"), JSON.stringify(allOf)).toBe(false);
+    expect(validateOrder("/absolute/prog"), JSON.stringify(allOf)).toBe(true);
+    expect(validateOrder("/absolute/prog\0"), JSON.stringify(allOf)).toBe(
+      false,
+    );
+  }
 });
 
 it("leaves objects open when dropped pattern properties admit names", () => {
