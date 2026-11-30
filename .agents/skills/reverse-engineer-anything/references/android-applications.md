@@ -20,14 +20,16 @@ and returns expected `Java_pkg_Class_method` and overload long names plus the
 JNA default-mapping name; pass that class Evidence as `source_evidence` so the
 selection is authenticated and the result keeps the APK subject and link. A
 retaining MCP session also accepts the shorthand
-`{kind: "retained-evidence", evidence_id}`; a one-shot CLI call keeps no session
-ledger, so pass the complete record there.
+`{kind: "retained-evidence", evidence_id}`. A one-shot CLI call keeps no session
+ledger; pass `--evidence-bundle` with a saved Evidence bundle to resolve that
+shorthand there, or pass the complete record.
 `project_android_attack_surface` takes the `components` and `components.status`
 from `inspect_android_package` and returns unguarded, guarded and guard-unknown
 findings, an intent-action index, foreground-service types and provider
 authorities; map an `unavailable` inventory status to `unknown`, and pass the
 package Evidence as `source_evidence` for the same authentication and link,
-using the retained shorthand only inside a retaining MCP session.
+using the retained shorthand with a retaining MCP session or a CLI
+`--evidence-bundle`.
 Both projections refuse a component, class or method their source Evidence does
 not report, and both stay static: protection levels, reachability and
 exploitability remain unknown.

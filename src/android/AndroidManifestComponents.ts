@@ -1,10 +1,6 @@
 import { parseDecodedAndroidManifest } from "../domain/android/decodedAndroidManifest.js";
 import { isUnqualifiedXmlElement } from "../domain/xmlDocument.js";
-import {
-  androidAttribute,
-  childNodes,
-  isXmlElement,
-} from "./AndroidManifestXml.js";
+import { androidAttribute, childNodes } from "./AndroidManifestXml.js";
 import type { KnownCoverageStatus } from "../domain/coverage.js";
 import { createAndroidManifestDetailsReader } from "./AndroidManifestComponentDetails.js";
 import {
@@ -364,7 +360,7 @@ export const parseAndroidManifestComponents = (
         // provider declares them instead of, or beside, its own attributes.
         const declaredPathPermissions = componentChildren.some(
           (entry): boolean =>
-            isXmlElement(entry) &&
+            isUnqualifiedXmlElement(entry) &&
             entry.nodeName === "path-permission" &&
             (androidAttribute(entry, "permission") !== null ||
               androidAttribute(entry, "readPermission") !== null ||

@@ -340,6 +340,12 @@ it.each([
     ["activity"],
     ["REAL"],
   ],
+  [
+    "path-permission",
+    '<application><provider android:name=".Provider" android:exported="true" android:authorities="com.example.files"><path-permission xmlns="urn:vendor" android:permission="p.GUARD"/></provider></application>',
+    ["provider"],
+    [],
+  ],
 ] as const)(
   "ignores foreign namespace %s elements",
   (_kind, body, kinds, actions) => {
@@ -354,6 +360,8 @@ it.each([
     expect(inventory.items[0]?.categories ?? []).toEqual([]);
     if (_kind === "filter")
       expect(inventory.items[0]?.intent_filter_count).toBe(0);
+    if (_kind === "path-permission")
+      expect(inventory.items[0]?.path_permissions).toBe("none");
   },
 );
 

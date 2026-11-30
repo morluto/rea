@@ -4,12 +4,11 @@ import {
   androidJniNamesInputSchema,
   projectJniNames,
 } from "../../domain/android/androidJniNames.js";
-import { createEvidence, type Evidence } from "../../domain/evidence.js";
-import { analysisInputErrorFromIssues } from "../../domain/inputIssueProjection.js";
+import { createEvidence } from "../../domain/evidence.js";
 import { err, ok, type Result } from "../../domain/result.js";
 import { ANDROID_APPLICATION_PROVIDER } from "../../domain/investigationProviders.js";
 import {
-  resolveEvidenceInput,
+  resolveEvidenceRequest,
   type EvidenceLookup,
 } from "../EvidenceInputResolver.js";
 import type { EvidenceWorkflowExecution } from "../investigation/EvidenceWorkflowExecution.js";
@@ -29,29 +28,23 @@ export const projectAndroidJniNamesEvidence = (
   rawInput: unknown,
   lookup?: EvidenceLookup,
 ): Result<EvidenceWorkflowExecution, AnalysisError> => {
-  const parsed = androidJniNamesInputSchema.safeParse(rawInput);
-  if (!parsed.success)
-    return err(
-      analysisInputErrorFromIssues(OPERATION, parsed.error.issues, rawInput, {
-        cause: parsed.error,
-      }),
-    );
-  const selected = parsed.data.source_evidence;
-  let linked: Evidence | undefined;
-  if (selected !== undefined) {
-    const resolved = resolveEvidenceInput(selected, lookup);
-    if (!resolved.ok) return resolved;
-    linked = resolved.value;
-  }
-  const source = authenticateClassSelection(OPERATION, linked, {
-    class_name: parsed.data.class_name,
-    methods: parsed.data.methods,
+  const request = resolveEvidenceRequest(
+    OPERATION,
+    rawInput,
+    androidJniNamesInputSchema,
+    lookup,
+  );
+  if (!request.ok) return request;
+  const input = request.value.input;
+  const source = authenticateClassSelection(OPERATION, input.source_evidence, {
+    class_name: input.class_name,
+    methods: input.methods,
   });
   if (!source.ok) return source;
   try {
     const result = projectJniNames({
-      class_name: parsed.data.class_name,
-      methods: parsed.data.methods,
+      class_name: input.class_name,
+      methods: input.methods,
     });
     const evidence = createEvidence(
       projectionSourceTarget(source.value),
@@ -60,8 +53,8 @@ export const projectAndroidJniNamesEvidence = (
         predicateType: "rea.android-jni-names",
         operation: OPERATION,
         parameters: {
-          class_name: parsed.data.class_name,
-          method_count: parsed.data.methods.length,
+          class_name: input.class_name,
+          method_count: input.methods.length,
           // Null records a projection over facts supplied without a source.
           source_evidence_id: source.value?.evidence_id ?? null,
         },

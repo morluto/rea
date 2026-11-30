@@ -48,7 +48,8 @@ rea inspect-android-package /tmp/acq/com.example.app/base.apk
 ```
 
 `pm path` enumerates every installed split and each file is digested (see
-`docs/adb-device-analysis.md`). Split-manifest consistency checks ride
+[ADB device inspection and acquisition](adb-device-analysis.md)). Split-manifest
+consistency checks ride
 with the open bundletool lanes; until they land, analyze each APK separately
 and keep per-file digests in Evidence.
 
@@ -63,6 +64,6 @@ own status beside them instead of deriving either from the other.
 
 REA does document the instrumentation surface it does have, including Frida
 sessions with caller-authored scripts, in
-[frida-instrumentation.md](frida-instrumentation.md). Whether to attach to a
+[frida-instrumentation.md](../runtime/frida-instrumentation.md). Whether to attach to a
 target at all, and what to run, stays your decision and your authority: no REA
 playbook prescribes recovering protected code.

@@ -282,7 +282,8 @@ Both projections accept an optional `source_evidence`: pass the
 `inspect-android-package` Evidence for the attack surface, or the
 `inspect-android-class` Evidence for JNI names. A retaining MCP session also
 resolves the shorthand `{kind: "retained-evidence", evidence_id}` against its
-ledger; a one-shot CLI command keeps no session, so CLI callers must pass the
+ledger. A one-shot CLI command keeps no session; pass `--evidence-bundle` with
+a saved Evidence bundle to resolve the same shorthand there, or pass the
 complete inline record. The record is authenticated by
 its own identity first, so an edited copy with a stale `evidence_id` is refused.
 Every selected component, class and method is then checked against that record,

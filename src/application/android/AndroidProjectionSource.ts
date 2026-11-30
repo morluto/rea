@@ -70,7 +70,7 @@ const componentFactsKey = (component: ManifestComponent): string =>
  */
 export const authenticateComponentSelection = (
   operation: string,
-  source: Evidence | undefined,
+  source: unknown,
   selection: {
     readonly package_name: string | null;
     readonly component_coverage: string;
@@ -78,21 +78,21 @@ export const authenticateComponentSelection = (
   },
 ): Result<Evidence | undefined, AnalysisError> => {
   if (source === undefined) return ok(undefined);
-  if (source.operation !== "inspect_android_package")
-    return err(
-      sourceInputError(
-        operation,
-        "operation",
-        `source_evidence is a ${source.operation} result; select the inspect_android_package Evidence whose components you passed`,
-      ),
-    );
   const authenticated = safeParseEvidence(source);
   if (!authenticated.ok)
     return err(
       sourceInputError(
         operation,
         "evidence_id",
-        "source_evidence no longer matches its own identity; pass the retained record unchanged instead of editing its facts, digest or result",
+        "source_evidence is not a complete Evidence record that matches its own identity; pass the retained record unchanged instead of editing its facts, digest or result",
+      ),
+    );
+  if (authenticated.value.operation !== "inspect_android_package")
+    return err(
+      sourceInputError(
+        operation,
+        "operation",
+        `source_evidence is a ${authenticated.value.operation} result; select the inspect_android_package Evidence whose components you passed`,
       ),
     );
   const parsed = androidResultSchemas.inspect_android_package.safeParse(
@@ -176,28 +176,28 @@ interface SelectedMethod {
  */
 export const authenticateClassSelection = (
   operation: string,
-  source: Evidence | undefined,
+  source: unknown,
   selection: {
     readonly class_name: string;
     readonly methods: readonly SelectedMethod[];
   },
 ): Result<Evidence | undefined, AnalysisError> => {
   if (source === undefined) return ok(undefined);
-  if (source.operation !== "inspect_android_class")
-    return err(
-      sourceInputError(
-        operation,
-        "operation",
-        `source_evidence is a ${source.operation} result; select the inspect_android_class Evidence whose members you passed`,
-      ),
-    );
   const authenticated = safeParseEvidence(source);
   if (!authenticated.ok)
     return err(
       sourceInputError(
         operation,
         "evidence_id",
-        "source_evidence no longer matches its own identity; pass the retained record unchanged instead of editing its members, digest or result",
+        "source_evidence is not a complete Evidence record that matches its own identity; pass the retained record unchanged instead of editing its members, digest or result",
+      ),
+    );
+  if (authenticated.value.operation !== "inspect_android_class")
+    return err(
+      sourceInputError(
+        operation,
+        "operation",
+        `source_evidence is a ${authenticated.value.operation} result; select the inspect_android_class Evidence whose members you passed`,
       ),
     );
   const parsed = androidResultSchemas.inspect_android_class.safeParse(

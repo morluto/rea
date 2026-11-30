@@ -4,12 +4,11 @@ import {
   androidAttackSurfaceInputSchema,
   projectAttackSurface,
 } from "../../domain/android/androidAttackSurface.js";
-import { createEvidence, type Evidence } from "../../domain/evidence.js";
-import { analysisInputErrorFromIssues } from "../../domain/inputIssueProjection.js";
+import { createEvidence } from "../../domain/evidence.js";
 import { err, ok, type Result } from "../../domain/result.js";
 import { ANDROID_APPLICATION_PROVIDER } from "../../domain/investigationProviders.js";
 import {
-  resolveEvidenceInput,
+  resolveEvidenceRequest,
   type EvidenceLookup,
 } from "../EvidenceInputResolver.js";
 import type { EvidenceWorkflowExecution } from "../investigation/EvidenceWorkflowExecution.js";
@@ -29,31 +28,29 @@ export const projectAndroidAttackSurfaceEvidence = (
   rawInput: unknown,
   lookup?: EvidenceLookup,
 ): Result<EvidenceWorkflowExecution, AnalysisError> => {
-  const parsed = androidAttackSurfaceInputSchema.safeParse(rawInput);
-  if (!parsed.success)
-    return err(
-      analysisInputErrorFromIssues(OPERATION, parsed.error.issues, rawInput, {
-        cause: parsed.error,
-      }),
-    );
-  const selected = parsed.data.source_evidence;
-  let linked: Evidence | undefined;
-  if (selected !== undefined) {
-    const resolved = resolveEvidenceInput(selected, lookup);
-    if (!resolved.ok) return resolved;
-    linked = resolved.value;
-  }
-  const source = authenticateComponentSelection(OPERATION, linked, {
-    package_name: parsed.data.package_name,
-    component_coverage: parsed.data.component_coverage,
-    components: parsed.data.components,
-  });
+  const request = resolveEvidenceRequest(
+    OPERATION,
+    rawInput,
+    androidAttackSurfaceInputSchema,
+    lookup,
+  );
+  if (!request.ok) return request;
+  const input = request.value.input;
+  const source = authenticateComponentSelection(
+    OPERATION,
+    input.source_evidence,
+    {
+      package_name: input.package_name,
+      component_coverage: input.component_coverage,
+      components: input.components,
+    },
+  );
   if (!source.ok) return source;
   try {
     const result = projectAttackSurface({
-      package_name: parsed.data.package_name,
-      components: parsed.data.components,
-      component_coverage: parsed.data.component_coverage,
+      package_name: input.package_name,
+      components: input.components,
+      component_coverage: input.component_coverage,
     });
     const evidence = createEvidence(
       projectionSourceTarget(source.value),
@@ -62,13 +59,13 @@ export const projectAndroidAttackSurfaceEvidence = (
         predicateType: "rea.android-attack-surface",
         operation: OPERATION,
         parameters: {
-          package_name: parsed.data.package_name,
-          component_coverage: parsed.data.component_coverage,
-          component_count: parsed.data.components.length,
+          package_name: input.package_name,
+          component_coverage: input.component_coverage,
+          component_count: input.components.length,
           source_evidence_id: source.value?.evidence_id ?? null,
           // The selection stays readable even where the projection drops
           // fields (permission_source) or whole non-exported components.
-          components: parsed.data.components,
+          components: input.components,
         },
         result,
         rawResult: null,
