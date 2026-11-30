@@ -129,8 +129,9 @@ Setup refreshes an existing `rea` registration only when its launcher proves REA
 ownership. Foreign or unresolved launcher identity blocks setup before any
 backup or write, including an OpenCode legacy entry that migration would remove.
 Review the existing launcher and manually rename or remove that registration to
-approve replacing it. A different existing installation path is foreign to the
-current entrypoint; a path that cannot be resolved remains unknown. Cordis uses
+approve replacing it. A launcher of another installed `rea-agents` package or
+runtime remains owned with a stale state, and setup migrates it to the selected
+installation; a path that cannot be resolved remains unknown. Cordis uses
 its stable REA entry ID instead of launcher identity.
 Setup also retains valid environment overrides in REA's existing server entry,
 such as `REA_MCP_OUTPUT_SCHEMA_PROFILE`,
