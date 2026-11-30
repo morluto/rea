@@ -20,6 +20,7 @@ import {
   ISO9660_LIMITS,
   ISO9660_SECTOR_BYTES,
   iso9660DirectoryIsInterleaved,
+  iso9660FileRuns,
   iso9660LimitFailure,
   parseIso9660DirectoryExtent,
   type Iso9660DirectoryLink,
@@ -49,11 +50,9 @@ import {
 } from "../domain/parseFailure.js";
 import type { StableRegularFileDescriptor } from "../filesystem/RegularFile.js";
 import {
-  ArtifactEntryContentUnavailable,
   artifactReaderLimitFailure,
   artifactParseFailure,
   artifactReadCancelledBy,
-  type ArtifactReaderFailure,
 } from "../resources/index.js";
 import { readArtifactFileBytes } from "./ArtifactFileRange.js";
 import {
@@ -72,7 +71,7 @@ type IsoEntry = PositionalArtifactEntry & {
 };
 
 // Only the stored entry can address its read plan. Inventory copies never carry it.
-const separatedExtents = new WeakMap<IsoEntry, readonly Iso9660Extent[]>();
+const fileExtents = new WeakMap<IsoEntry, readonly Iso9660Extent[]>();
 
 interface PendingDirectory {
   readonly record: Pick<
@@ -95,7 +94,7 @@ const layoutLimitation = (
   layout: Exclude<Iso9660ExtentLayout, "contiguous">,
 ): string =>
   layout === "interleaved"
-    ? "ISO 9660 interleaved file units are listed but not read; the file's bytes were not established."
+    ? "ISO 9660 interleaved file units are read in directory record order, skipping the gaps; source_location covers only the first contiguous run."
     : "ISO 9660 file bytes are assembled from separated extents in directory record order; source_location covers only its first extent.";
 
 /**
@@ -123,28 +122,12 @@ export class Iso9660ArtifactReader extends PositionalArtifactReader<
     return metadata === undefined ? undefined : { ...metadata };
   }
 
-  /** Interleaved file units require a different walk from ordered extents. */
-  protected override contentRefusal(
-    entry: IsoEntry,
-  ): ArtifactReaderFailure | undefined {
-    const metadata = entry.formatMetadata;
-    if (
-      metadata?.kind !== "iso9660-entry" ||
-      metadata.extent_layout !== "interleaved"
-    )
-      return super.contentRefusal(entry);
-    return new ArtifactEntryContentUnavailable(
-      `ISO 9660 file ${entry.path} has ${metadata.extent_layout} extents that this reader does not read`,
-      layoutLimitation(metadata.extent_layout),
-    );
-  }
-
   protected override entrySource(
     entry: IsoEntry,
     carrier: StableRegularFileDescriptor,
     member: ArtifactMemberLifecycle,
   ): Readable | undefined {
-    const extents = separatedExtents.get(entry);
+    const extents = fileExtents.get(entry);
     if (extents === undefined) return undefined;
     return decodedArtifactMemberSource(member, (onStateChange) =>
       this.#readExtents(extents, carrier, member, onStateChange),
@@ -157,9 +140,9 @@ export class Iso9660ArtifactReader extends PositionalArtifactReader<
     { signal, cancellationFailure }: ArtifactMemberLifecycle,
     onStateChange: (state: DecodedMemberReadState) => void,
   ): AsyncIterable<Buffer> {
-    for (const extent of extents) {
-      const end = extent.dataOffset + extent.dataLength;
-      for (let offset = extent.dataOffset; offset < end;) {
+    for (const run of iso9660FileRuns(extents)) {
+      const end = run.offset + run.length;
+      for (let offset = run.offset; offset < end;) {
         const length = Math.min(64 * 1024, end - offset);
         onStateChange("pending");
         let chunk: Buffer;
@@ -327,10 +310,7 @@ class IsoTree {
   readonly #limits: Iso9660ReaderLimits;
   readonly #directoryBytes: Budget;
   readonly #pathBytes: Budget;
-  /**
-   * Extents may be shared; every readable file is hashed separately.
-   * Interleaved files are refused before any byte is read, so they are not charged.
-   */
+  /** Extents may be shared; each file is charged its full logical length. */
   readonly #declaredBytes: Budget;
 
   constructor(
@@ -420,7 +400,6 @@ class IsoTree {
     this.entries.push(entryFor(member, { index, path, sourcePath, renamed }));
     if (!member.directory) {
       this.fileCount += 1;
-      if (member.layout === "interleaved") return undefined;
       const budget = this.#declaredBytes;
       budget.charge(member.dataLength, () =>
         artifactReaderLimitFailure(
@@ -570,7 +549,7 @@ const entryFor = (
       interleave_gap_size: member.interleaveGapSize,
     },
   };
-  if (layout === "fragmented") separatedExtents.set(entry, member.extents);
+  if (layout !== "contiguous") fileExtents.set(entry, member.extents);
   return entry;
 };
 

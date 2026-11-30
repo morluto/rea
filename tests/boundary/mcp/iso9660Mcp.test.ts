@@ -10,7 +10,6 @@ import { parseEvidence } from "../../../src/domain/evidence.js";
 import { buildIso9660Image } from "../../../src/domain/iso9660/iso9660.fixture.js";
 import { connectLocalToolsMcp } from "../../fixtures/localToolsMcp.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 
 it("retains ISO 9660 volume and entry facts through compiled MCP", async () => {
   const root = await createTestTempDirectory("rea-iso9660-mcp-");
@@ -28,7 +27,7 @@ it("retains ISO 9660 volume and entry facts through compiled MCP", async () => {
   const { call } = await connectLocalToolsMcp({
     REA_MCP_INPUT_SCHEMA_PROFILE: "compact",
   });
-  let outputRoot: string | undefined;
+  const outputRoots: string[] = [];
   try {
     const opened = await call("open_binary", { path });
     expect(opened.isError, JSON.stringify(opened)).not.toBe(true);
@@ -60,7 +59,7 @@ it("retains ISO 9660 volume and entry facts through compiled MCP", async () => {
     expect(inventory.occurrences).toContainEqual(
       expect.objectContaining({
         logical_path: "units.bin",
-        hash_status: "unavailable",
+        hash_status: "verified",
         format_metadata: expect.objectContaining({
           extent_layout: "interleaved",
         }),
@@ -71,11 +70,15 @@ it("retains ISO 9660 volume and entry facts through compiled MCP", async () => {
         sha256: createHash("sha256").update(payload).digest("hex"),
       }),
     );
-    // A whole-image extraction cannot materialize the interleaved file.
-    const { error } = parseMcpToolError(await call("extract_artifact", {}));
-    expect(error).toMatchObject({
-      details: { operation: "extract_artifact", reason: "unavailable" },
-    });
+    const all = await call("extract_artifact", {});
+    expect(all.isError, JSON.stringify(all)).not.toBe(true);
+    const whole = artifactExtractionResultSchema.parse(
+      parseEvidence(all.structuredContent).normalized_result,
+    );
+    outputRoots.push(whole.output_root);
+    expect(whole.containment_verified).toBe(true);
+    const extractedUnits = await readFile(join(whole.output_root, "units.bin"));
+    expect(extractedUnits.equals(units)).toBe(true);
     const payloadOccurrence = inventory.occurrences.find(
       (row: { logical_path: string }) =>
         row.logical_path === "data/payload.bin",
@@ -87,15 +90,17 @@ it("retains ISO 9660 volume and entry facts through compiled MCP", async () => {
     const result = artifactExtractionResultSchema.parse(
       parseEvidence(extracted.structuredContent).normalized_result,
     );
-    outputRoot = result.output_root;
+    outputRoots.push(result.output_root);
     expect(result.containment_verified).toBe(true);
     expect(
-      (await readFile(join(outputRoot, "data/payload.bin"))).equals(payload),
+      (await readFile(join(result.output_root, "data/payload.bin"))).equals(
+        payload,
+      ),
     ).toBe(true);
     expect((await readFile(path)).equals(bytes)).toBe(true);
     await call("close_binary", {});
   } finally {
-    if (outputRoot !== undefined)
+    for (const outputRoot of outputRoots)
       await rm(outputRoot, { recursive: true, force: true });
   }
 });
