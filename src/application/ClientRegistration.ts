@@ -38,6 +38,7 @@ import {
 } from "./ClientRegistrationIdentity.js";
 import { CURRENT_ENTRYPOINT_PATH } from "../process/CurrentEntrypointPath.js";
 import { dshToolCallTimeout } from "./DshCordisPatch.js";
+import { clientRegistrationCommandLookup } from "./ClientRegistrationEnvironment.js";
 
 const tomlTimeoutSchema = z.union([
   z.number().positive(),
@@ -217,12 +218,12 @@ export const clientRegistrationOwnership = (
     dialect: client.format ?? "json",
     profile: client.registrationProfile,
   });
-  return parsed.ok
-    ? classifyClientRegistrationCommand(
-        [parsed.value.command, ...parsed.value.args],
-        currentCommandPath,
-      )
-    : "unknown";
+  if (!parsed.ok) return "unknown";
+  return classifyClientRegistrationCommand(
+    [parsed.value.command, ...parsed.value.args],
+    currentCommandPath,
+    clientRegistrationCommandLookup(value, client),
+  );
 };
 
 /** Explain the same ownership admission decision in setup and doctor. */

@@ -66,6 +66,19 @@ export type ClientRegistrationDialect =
   | ClientConfigurationFormat
   | "opencode_v2";
 
+/** The native server entry's environment member for this configuration dialect. */
+export const clientConfigurationEnvironmentKey = (
+  dialect: ClientRegistrationDialect,
+): ClientConfigurationDocument["environmentKey"] =>
+  dialect === "opencode" ||
+  dialect === "opencode_v2" ||
+  dialect === "fx" ||
+  dialect === "kilo"
+    ? "environment"
+    : dialect === "goose"
+      ? "envs"
+      : "env";
+
 /** In this dialect, a higher server row supplies all of its own fields. */
 export const clientServerRowsReplace = (
   dialect: ClientRegistrationDialect | undefined,
@@ -382,12 +395,7 @@ const readClientDocument = (
         legacyServers: {},
       };
   }
-  const environmentKey =
-    format === "opencode" || format === "fx" || format === "kilo"
-      ? "environment"
-      : format === "goose"
-        ? "envs"
-        : "env";
+  const environmentKey = clientConfigurationEnvironmentKey(format);
   const serversKey =
     format === "fx"
       ? fxConfigurationServersKey(document)
@@ -1209,13 +1217,7 @@ export const clientRegistrationEntry = (
           : ["opencode", "commandcode", "hermes", "fx", "kilo"].includes(format)
             ? { enabled: true }
             : {};
-  const environmentKey = ["opencode", "opencode_v2", "fx", "kilo"].includes(
-    format,
-  )
-    ? "environment"
-    : format === "goose"
-      ? "envs"
-      : "env";
+  const environmentKey = clientConfigurationEnvironmentKey(format);
   return {
     ...clientRegistrationLauncherEntry(format, command),
     ...defaults,
