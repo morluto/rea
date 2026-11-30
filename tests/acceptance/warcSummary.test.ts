@@ -1,12 +1,51 @@
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { gzipSync } from "node:zlib";
 import { expect } from "vitest";
+import { withGzipExtraField } from "../../src/artifacts/tar/tar.fixture.js";
+import { artifactInventoryResultSchema } from "../../src/domain/artifactGraph.js";
+import { artifactInspectionResultSchema } from "../../src/domain/artifactInspection.js";
 import { readEvidenceBundle } from "../../src/application/EvidenceBundleFiles.js";
 import { parseEvidence } from "../../src/domain/evidence.js";
 import { analysisViewResultSchema } from "../../src/domain/analysisView/analysisViewResult.js";
 import { warcArchiveSchema } from "../../src/domain/warcArchive/warcArchive.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 import { cliTest } from "../support/cli/cliFixture.js";
+
+cliTest(
+  "routes plain and gzip WARC files from first-contact inspection",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-warc-first-contact-");
+    const bytes = Buffer.from(
+      "WARC/1.1\r\nWARC-Type: resource\r\nContent-Length: 0\r\n\r\n",
+    );
+    for (const [name, content] of [
+      ["capture.data", bytes],
+      ["looks-like-tar.gz", gzipSync(bytes)],
+      ["large-extra.bin", withGzipExtraField(gzipSync(bytes), 65531)],
+    ] as const) {
+      const path = join(root, name);
+      await writeFile(path, content);
+      const result = await cli.run({
+        arguments: ["inspect-artifact", path, "--json"],
+      });
+      expect(result.exitCode, result.stderr).toBe(0);
+      const inspection = artifactInspectionResultSchema.parse(
+        parseEvidence(result.json).normalized_result,
+      );
+      const inventory = artifactInventoryResultSchema.parse(
+        inspection.substeps[0]?.evidence.normalized_result,
+      );
+      expect(inventory.manifest.root_format).toBe("warc");
+      expect(inspection.next_probes).toContainEqual(
+        expect.objectContaining({
+          operation: "inspect_warc_archive",
+          authority: "artifact-bytes",
+        }),
+      );
+    }
+  },
+);
 
 cliTest(
   "publishes a WARC summary while retaining partial source coverage and full parent Evidence",

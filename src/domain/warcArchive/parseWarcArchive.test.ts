@@ -824,6 +824,21 @@ describe("embedded HTTP message inventory", () => {
     ]);
   });
 
+  it("preserves ordinary email and caret characters in HTTP field values", () => {
+    const archive = parsed(
+      record(
+        "response",
+        [],
+        "HTTP/1.1 200 OK\r\nFrom: analyst@example.test\r\nX-Note: a^b\r\n\r\n",
+      ),
+    );
+    expect(archive.records[0]?.http?.headers).toEqual([
+      { name: "From", value: "analyst@example.test" },
+      { name: "X-Note", value: "a^b" },
+    ]);
+    expect(archive.records[0]?.http?.malformed_header_lines).toEqual([]);
+  });
+
   it("marks a field whose value carries a control byte as malformed", () => {
     const archive = parsed(
       record(

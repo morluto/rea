@@ -1,3 +1,4 @@
+import { WARC_VERSION_LINE } from "./warcArchiveFormat.js";
 import { createHash } from "node:crypto";
 import { gunzipSync } from "node:zlib";
 import { ok, type Result } from "../result.js";
@@ -248,16 +249,6 @@ class FoldedUrl {
     });
   }
 }
-
-/**
- * A version line is `WARC/` followed by a decimal `major.minor`. Accepting any
- * line that merely began with `WARC/` turned `WARC/not-a-version` into a record
- * with no diagnostic, and its declared Content-Length then swallowed later real
- * records. Deliberately not anchored with `$`: WARC 1.0 allows a trailing
- * comment after the version, which this parser does not interpret, and before
- * any such comment was tolerated this only rejected lines with no version.
- */
-const WARC_VERSION_LINE = /^WARC\/[0-9]+\.[0-9]+(?:[ \t]|$)/;
 
 const findLineEnd = (data: Buffer, from: number) => {
   const lf = data.indexOf(0x0a, from);

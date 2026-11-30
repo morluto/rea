@@ -1,4 +1,5 @@
 import { expect, it } from "vitest";
+import { gzipSync } from "node:zlib";
 
 import { im4p } from "./apple/image4.fixture.js";
 
@@ -56,6 +57,24 @@ const recognize = (bytes: Buffer, extra: { suffix?: Uint8Array } = {}) =>
     espFlashLayout: false,
     ...extra,
   });
+
+it.each([false, true])("recognizes WARC version lines with gzip=%s", (gzip) => {
+  const bytes = Buffer.from(
+    "WARC/1.1\r\nWARC-Type: resource\r\nContent-Length: 0\r\n\r\n",
+  );
+  expect(recognize(gzip ? gzipSync(bytes) : bytes)).toMatchObject({
+    state: "recognized",
+    format: "warc",
+  });
+});
+
+it.each(["WARC/1.", "WARC/not-a-version\r\n", "ordinary text\r\n"])(
+  "does not claim an incomplete or unrelated WARC prefix: %s",
+  (text) => {
+    for (const bytes of [Buffer.from(text), gzipSync(text)])
+      expect(recognize(bytes)?.format).not.toBe("warc");
+  },
+);
 
 // Binary target resolution refuses these files and inventory keeps them as
 // plain files; both now act on this one refusal instead of their own checks.

@@ -47,7 +47,9 @@ import { hasEspNvsHeader } from "./firmware/espNvsParser.js";
 import { hasDebPackageHeader } from "./deb/debPackage.js";
 import { observePythonBytecodePrefix } from "./python/pythonBytecodeIdentity.js";
 import { hasSqliteHeader } from "./sqliteFormat.js";
-import { recognizeTarPrefix, tarHeaderRefusal } from "./tarFormat.js";
+import { hasTarHeader, tarHeaderRefusal } from "./tarFormat.js";
+import { readGzipPrefix } from "./gzipPrefix.js";
+import { hasWarcHeader } from "./warcArchive/warcArchiveFormat.js";
 import {
   hasDdsHeader,
   hasGlbHeader,
@@ -124,6 +126,7 @@ export const STANDALONE_ARTIFACT_FORMATS = [
   "esp-nvs",
   "deb",
   "labview-rsrc",
+  "warc",
 ] as const;
 
 export type StandaloneArtifactFormat =
@@ -234,10 +237,17 @@ export const ARTIFACT_FORMAT_RECOGNIZERS: readonly ArtifactFormatRecognizer[] =
       (prefix) => hasWxapkgEncryptedMagic(prefix) || hasWxapkgHeader(prefix),
     ),
     when("apple-img4", hasImage4Prefix),
-    // A ustar or GNU header, or a gzip member whose first block is one.
+    // Interpret a compressed prefix once before checking its contained format.
     ({ prefix }) => {
-      if (recognizeTarPrefix(prefix) !== undefined)
-        return { state: "recognized", format: "tar" };
+      if (hasTarHeader(prefix)) return { state: "recognized", format: "tar" };
+      if (hasWarcHeader(prefix)) return { state: "recognized", format: "warc" };
+      const decoded = readGzipPrefix(prefix);
+      if (decoded !== undefined) {
+        if (hasTarHeader(decoded))
+          return { state: "recognized", format: "tar" };
+        if (hasWarcHeader(decoded))
+          return { state: "recognized", format: "warc" };
+      }
       const reason = tarHeaderRefusal(prefix);
       return reason === undefined
         ? undefined

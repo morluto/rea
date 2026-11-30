@@ -4,6 +4,11 @@
 WARC.gz file and lists its records. It never fetches a target URI, replays a
 request, executes archived content or reads a file outside the selection.
 
+For an unfamiliar file, start with `rea inspect-artifact PATH --json`.
+First-contact inspection recognizes plain and gzip WARC headers regardless of
+the filename and recommends `inspect_warc_archive`. Recognition identifies the
+format; the dedicated reader reports malformed records and incomplete coverage.
+
 ## What this version reads
 
 Records are reported in archive order. For each record the inventory keeps the

@@ -1005,6 +1005,25 @@ it("classifies stored and gzip-compressed tar archives as tar whatever their nam
   });
 });
 
+it("classifies plain and gzip WARC content independently of its filename", async () => {
+  const directory = await createTestTempDirectory("rea-warc-target-");
+  const bytes = Buffer.from(
+    "WARC/1.1\r\nWARC-Type: resource\r\nContent-Length: 0\r\n\r\n",
+  );
+  for (const [name, content] of [
+    ["plain.bin", bytes],
+    ["compressed.bin", gzipSync(bytes)],
+    ["extra.bin", withGzipExtraField(gzipSync(bytes), 65531)],
+  ] as const) {
+    const path = join(directory, name);
+    await writeFile(path, content);
+    expect(await parseBinaryTarget(path)).toMatchObject({
+      ok: true,
+      value: { kind: "artifact", format: "warc" },
+    });
+  }
+});
+
 it("classifies DDS, GLB, KTX and KTX2 files as archive targets by their headers", async () => {
   const directory = await createTestTempDirectory("rea-gpu-asset-target-");
   for (const [format, bytes] of [
