@@ -98,6 +98,11 @@ export class InvestigationRecords
     return this.#evidence.forAnalysis(evidenceId);
   }
 
+  /** Borrow the current immutable records without constructing a bundle. */
+  recordsForAnalysis(): readonly Evidence[] {
+    return this.#evidence.recordsForAnalysis();
+  }
+
   /** Export a detached deterministic bundle of Evidence and Unknown revisions. */
   exportEvidenceBundle(): EvidenceBundle {
     return this.#evidence.export();
