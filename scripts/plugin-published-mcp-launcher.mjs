@@ -23,7 +23,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { createConnection, createServer } from "node:net";
-import { homedir, tmpdir } from "node:os";
+import { homedir, hostname, tmpdir } from "node:os";
 import { isAbsolute, join, win32 } from "node:path";
 import { setImmediate as nextMacrotask } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
@@ -172,10 +172,63 @@ let cacheRoot = join(
   cacheDirectoryName,
 );
 
-// Native bindings (for example Frida) are arch- and NODE_MODULE_VERSION-
-// specific. ARM64 and Rosetta x64 clients, or Node 22 then 24 under the same
-// user, must not share one install prefix or lock.
-const installKey = `${version}-${process.arch}-abi${process.versions.modules}`;
+/**
+ * Linux libc family for host-native addon selection (gnu vs musl). Frida and
+ * similar optional natives are left outside the published bundle so their
+ * installers pick a host artifact; glibc and musl builds are not interchangeable.
+ */
+const linuxLibcFamily = () => {
+  try {
+    const report = process.report?.getReport?.();
+    if (typeof report?.header?.glibcVersionRuntime === "string") return "gnu";
+    const shared = report?.sharedObjects;
+    if (
+      Array.isArray(shared) &&
+      shared.some((path) => /musl/iu.test(String(path)))
+    )
+      return "musl";
+  } catch {
+    // Diagnostic report unavailable; keep the key distinct from known families.
+  }
+  return "unknown";
+};
+
+/** Native runtime target segment for install, marker, staging, and lock identity. */
+const nativeRuntimeTarget = () =>
+  process.platform === "linux" ? linuxLibcFamily() : "native";
+
+/**
+ * Host identity so NFS-shared XDG/user caches do not share AF_UNIX-backed
+ * install locks across machines. Prefer a short sanitized hostname; digest
+ * when empty, unsafe for a path segment, or longer than the digest.
+ */
+const hostInstallIdentity = () => {
+  let raw = "";
+  try {
+    raw = hostname().trim().toLowerCase();
+  } catch {
+    raw = "";
+  }
+  const safe = raw.replace(/[^a-z0-9._-]+/gu, "-").replace(/^-+|-+$/gu, "");
+  if (safe.length >= 1 && safe.length <= 48 && safe !== "." && safe !== "..")
+    return safe;
+  return createHash("sha256")
+    .update(raw === "" ? "unknown-host" : raw)
+    .digest("hex")
+    .slice(0, 12);
+};
+
+// Native bindings (for example Frida) are OS-, libc-, arch-, ABI-, and
+// host-specific. Shared POSIX cache parents (NFS XDG_CACHE_HOME / ~/.cache)
+// must not reuse another host's ready marker or AF_UNIX-backed install lock.
+const installKey = [
+  version,
+  process.platform,
+  nativeRuntimeTarget(),
+  process.arch,
+  `abi${process.versions.modules}`,
+  hostInstallIdentity(),
+].join("-");
 
 /**
  * Tighten an already-admitted owner directory without following a replacement
@@ -1122,60 +1175,58 @@ const observeStartupCleanupCancel = () => {
   };
 };
 
-const waitForReadyOrLock = async (prefix, lockPath) => {
-  /** @type {(() => void) | undefined} */
-  let wakeWait;
-  const cancel = observeAcquisitionCancel(() => {
-    wakeWait?.();
-  });
-  try {
-    for (;;) {
-      if (cancel.cancelled !== undefined)
+/**
+ * Wait for a ready cache or acquire the install lock. Caller owns `cancel`
+ * through this wait and any later install handoff so the first claim and the
+ * waiter share one stdin/signal observer.
+ *
+ * @param {string} prefix
+ * @param {string} lockPath
+ * @param {ReturnType<typeof observeAcquisitionCancel>} cancel
+ * @param {{ current: (() => void) | undefined }} wakeWait Mutable wake slot
+ *   shared with the acquisition cancel callback.
+ */
+const waitForReadyOrLock = async (prefix, lockPath, cancel, wakeWait) => {
+  for (;;) {
+    if (cancel.cancelled !== undefined)
+      return {
+        cancelled: true,
+        signal: cancel.cancelled.signal,
+        capacityExceeded: cancel.cancelled.capacityExceeded === true,
+      };
+    try {
+      return { cancelled: false, entry: inspectReadyCache(prefix) };
+    } catch (cause) {
+      if (cause instanceof Error && cause.message.includes("executable cache"))
+        throw cause;
+      if (!isIncompleteCache(cause)) throw cause;
+    }
+    const lock = await tryAcquireInstallLock(lockPath);
+    if (lock.acquired) {
+      // SIGTERM during the awaited acquisition is recorded on this observer;
+      // recheck before handing the lock to the installer. Yield first so a
+      // signal that arrived during sync lock work can run before release.
+      await allowPendingCancellation();
+      if (cancel.cancelled !== undefined) {
+        releaseInstallLock(lockPath, lock.server);
         return {
           cancelled: true,
           signal: cancel.cancelled.signal,
           capacityExceeded: cancel.cancelled.capacityExceeded === true,
         };
-      try {
-        return { cancelled: false, entry: inspectReadyCache(prefix) };
-      } catch (cause) {
-        if (
-          cause instanceof Error &&
-          cause.message.includes("executable cache")
-        )
-          throw cause;
-        if (!isIncompleteCache(cause)) throw cause;
       }
-      const lock = await tryAcquireInstallLock(lockPath);
-      if (lock.acquired) {
-        // SIGTERM during the awaited acquisition is recorded on this observer;
-        // recheck before handing the lock to the installer, which starts a new
-        // observer that cannot see an already-consumed signal. Yield first so a
-        // signal that arrived during sync lock work can run before release.
-        await allowPendingCancellation();
-        if (cancel.cancelled !== undefined) {
-          releaseInstallLock(lockPath, lock.server);
-          return {
-            cancelled: true,
-            signal: cancel.cancelled.signal,
-            capacityExceeded: cancel.cancelled.capacityExceeded === true,
-          };
-        }
-        return { cancelled: false, acquired: true, server: lock.server };
-      }
-      // Keep the timer referenced so a waiter cannot exit with an unsettled
-      // top-level await while another installer still holds the lock.
-      await new Promise((resolve) => {
-        const timer = setTimeout(resolve, 50);
-        wakeWait = () => {
-          clearTimeout(timer);
-          resolve();
-        };
-      });
-      wakeWait = undefined;
+      return { cancelled: false, acquired: true, server: lock.server };
     }
-  } finally {
-    cancel.release();
+    // Keep the timer referenced so a waiter cannot exit with an unsettled
+    // top-level await while another installer still holds the lock.
+    await new Promise((resolve) => {
+      const timer = setTimeout(resolve, 50);
+      wakeWait.current = () => {
+        clearTimeout(timer);
+        resolve();
+      };
+    });
+    wakeWait.current = undefined;
   }
 };
 
@@ -1253,181 +1304,226 @@ if (process.exitCode === 1) {
 
   if (process.exitCode !== 1 && entry === undefined) {
     let holdLock = false;
-    {
-      const lock = await tryAcquireInstallLock(lockPath);
-      holdLock = lock.acquired === true;
-      lockServer = lock.server;
-    }
-    if (!holdLock) {
-      try {
-        const waited = await waitForReadyOrLock(prefix, lockPath);
-        if (waited.cancelled) {
-          applyAcquisitionCancel(waited);
-        } else if (waited.entry !== undefined) {
-          entry = waited.entry;
-        } else {
-          holdLock = true;
-          lockServer = waited.server;
-        }
-      } catch (cause) {
-        if (
-          cause instanceof Error &&
-          cause.message.includes("executable cache")
-        ) {
-          refuseUntrustedCache(cause);
-        } else {
-          process.stderr.write(
-            `REA plugin failed while waiting for ${PACKAGE}@${version}: ${cause instanceof Error ? cause.message : String(cause)}.\n`,
-          );
-          process.exitCode = 1;
-        }
-      }
-    }
-
-    if (process.exitCode !== 1 && entry === undefined && holdLock) {
-      // Another client may have published the cache between our first miss and
-      // acquiring the lock. Reuse it: installing again would replace a prefix a
-      // running MCP process is already importing from.
-      try {
-        entry = inspectReadyCache(prefix);
-      } catch (cause) {
-        if (
-          cause instanceof Error &&
-          cause.message.includes("executable cache")
-        ) {
-          refuseUntrustedCache(cause);
-        } else if (!isIncompleteCache(cause)) {
-          process.stderr.write(
-            `REA plugin failed to read ${PACKAGE}@${version} cache: ${cause instanceof Error ? cause.message : String(cause)}.\n`,
-          );
-          process.exitCode = 1;
+    /** @type {{
+     *   child: import("node:child_process").ChildProcess | undefined,
+     *   forceTimer: ReturnType<typeof setTimeout> | undefined,
+     *   shutdown: { signal?: string, capacityExceeded?: boolean } | undefined,
+     * }} */
+    const installer = {
+      child: undefined,
+      forceTimer: undefined,
+      shutdown: undefined,
+    };
+    /** @type {{ current: (() => void) | undefined }} */
+    const wakeWait = { current: undefined };
+    // Observe stdin/signals before the first claim and retain through install
+    // handoff: Windows ACL inspection can run for tens of seconds after bind,
+    // and EOF/SIGTERM must still release a newly created lock.
+    const cancel = observeAcquisitionCancel((requested) => {
+      wakeWait.current?.();
+      installer.shutdown = requested;
+      if (installer.child === undefined) return;
+      const signal = requested.signal ?? "SIGTERM";
+      signalInstaller(installer.child, signal);
+      installer.forceTimer = setTimeout(() => {
+        if (installer.child !== undefined)
+          signalInstaller(installer.child, "SIGKILL");
+      }, 1_000);
+      installer.forceTimer.unref?.();
+    });
+    try {
+      // Honor a client that already closed stdin before the first claim starts.
+      await allowPendingCancellation();
+      if (cancel.cancelled !== undefined) {
+        applyAcquisitionCancel(cancel.cancelled);
+      } else {
+        const lock = await tryAcquireInstallLock(lockPath);
+        holdLock = lock.acquired === true;
+        lockServer = lock.server;
+        // Yield so EOF/SIGTERM that arrived during the claim can run while this
+        // observer is still installed, then drop a cancelled first claim.
+        await allowPendingCancellation();
+        if (cancel.cancelled !== undefined) {
+          if (holdLock) {
+            releaseInstallLock(lockPath, lockServer);
+            lockServer = undefined;
+            holdLock = false;
+          }
+          applyAcquisitionCancel(cancel.cancelled);
         }
       }
-      if (entry !== undefined || process.exitCode === 1) {
-        releaseInstallLock(lockPath, lockServer);
-        lockServer = undefined;
-        holdLock = false;
-      }
-    }
-
-    if (process.exitCode !== 1 && entry === undefined && holdLock) {
-      /** @type {{
-       *   child: import("node:child_process").ChildProcess | undefined,
-       *   forceTimer: ReturnType<typeof setTimeout> | undefined,
-       *   shutdown: { signal?: string, capacityExceeded?: boolean } | undefined,
-       * }} */
-      const installer = {
-        child: undefined,
-        forceTimer: undefined,
-        shutdown: undefined,
-      };
-      // Keep cancel owned through staging cleanup and lock release so a signal
-      // during finalization is deferred instead of abandoning an unmarked tree.
-      const cancel = observeAcquisitionCancel((requested) => {
-        installer.shutdown = requested;
-        if (installer.child === undefined) return;
-        const signal = requested.signal ?? "SIGTERM";
-        signalInstaller(installer.child, signal);
-        installer.forceTimer = setTimeout(() => {
-          if (installer.child !== undefined)
-            signalInstaller(installer.child, "SIGKILL");
-        }, 1_000);
-        installer.forceTimer.unref?.();
-      });
-      try {
-        removeStaging(staging);
-        mkdirSync(staging, { recursive: true, mode: 0o700 });
-        verifyOwnedCachePath(staging, "prefix");
-
-        let invocation;
+      if (
+        process.exitCode !== 1 &&
+        entry === undefined &&
+        !holdLock &&
+        cancel.cancelled === undefined
+      ) {
         try {
-          // --prefix alone does not override ambient global=true /
-          // npm_config_global; Unix then writes {prefix}/lib/node_modules while
-          // cacheEntry() requires {prefix}/node_modules.
-          invocation = npmInvocation(
-            [
-              "install",
-              "--omit=dev",
-              "--no-fund",
-              "--no-audit",
-              "--no-update-notifier",
-              "--global=false",
-              "--prefix",
-              staging,
-              `${PACKAGE}@${version}`,
-            ],
-            process.env,
+          const waited = await waitForReadyOrLock(
+            prefix,
+            lockPath,
+            cancel,
+            wakeWait,
           );
+          if (waited.cancelled) {
+            applyAcquisitionCancel(waited);
+          } else if (waited.entry !== undefined) {
+            entry = waited.entry;
+          } else {
+            holdLock = true;
+            lockServer = waited.server;
+          }
         } catch (cause) {
-          process.stderr.write(
-            `REA plugin failed to resolve npm for ${PACKAGE}@${version}: ${cause.message}.\n`,
-          );
-          process.exitCode = 1;
-        }
-
-        if (process.exitCode !== 1) {
-          const install = await runOwnedInstaller(invocation, installer);
-          if (install.cancelled) {
-            applyAcquisitionCancel(install);
-          } else if (install.status !== 0) {
+          if (
+            cause instanceof Error &&
+            cause.message.includes("executable cache")
+          ) {
+            refuseUntrustedCache(cause);
+          } else {
             process.stderr.write(
-              `REA plugin failed to install ${PACKAGE}@${version}.\n`,
+              `REA plugin failed while waiting for ${PACKAGE}@${version}: ${cause instanceof Error ? cause.message : String(cause)}.\n`,
             );
             process.exitCode = 1;
-          } else {
-            try {
-              publishInstalledPrefix(staging, prefix);
-              entry = inspectReadyCache(prefix);
-            } catch (cause) {
-              if (
-                cause instanceof Error &&
-                cause.message.includes("executable cache")
-              ) {
-                refuseUntrustedCache(cause);
-              } else {
-                process.stderr.write(
-                  `REA plugin installed ${PACKAGE}@${version} without a complete runtime.\n`,
-                );
-                process.exitCode = 1;
+          }
+        }
+      }
+
+      if (process.exitCode !== 1 && entry === undefined && holdLock) {
+        // Another client may have published the cache between our first miss and
+        // acquiring the lock. Reuse it: installing again would replace a prefix a
+        // running MCP process is already importing from.
+        try {
+          entry = inspectReadyCache(prefix);
+        } catch (cause) {
+          if (
+            cause instanceof Error &&
+            cause.message.includes("executable cache")
+          ) {
+            refuseUntrustedCache(cause);
+          } else if (!isIncompleteCache(cause)) {
+            process.stderr.write(
+              `REA plugin failed to read ${PACKAGE}@${version} cache: ${cause instanceof Error ? cause.message : String(cause)}.\n`,
+            );
+            process.exitCode = 1;
+          }
+        }
+        if (entry !== undefined || process.exitCode === 1) {
+          releaseInstallLock(lockPath, lockServer);
+          lockServer = undefined;
+          holdLock = false;
+        }
+      }
+
+      if (process.exitCode !== 1 && entry === undefined && holdLock) {
+        try {
+          removeStaging(staging);
+          mkdirSync(staging, { recursive: true, mode: 0o700 });
+          verifyOwnedCachePath(staging, "prefix");
+
+          let invocation;
+          try {
+            // --prefix alone does not override ambient global=true /
+            // npm_config_global; Unix then writes {prefix}/lib/node_modules while
+            // cacheEntry() requires {prefix}/node_modules.
+            invocation = npmInvocation(
+              [
+                "install",
+                "--omit=dev",
+                "--no-fund",
+                "--no-audit",
+                "--no-update-notifier",
+                "--global=false",
+                "--prefix",
+                staging,
+                `${PACKAGE}@${version}`,
+              ],
+              process.env,
+            );
+          } catch (cause) {
+            process.stderr.write(
+              `REA plugin failed to resolve npm for ${PACKAGE}@${version}: ${cause.message}.\n`,
+            );
+            process.exitCode = 1;
+          }
+
+          if (process.exitCode !== 1) {
+            const install = await runOwnedInstaller(invocation, installer);
+            if (install.cancelled) {
+              applyAcquisitionCancel(install);
+            } else if (install.status !== 0) {
+              process.stderr.write(
+                `REA plugin failed to install ${PACKAGE}@${version}.\n`,
+              );
+              process.exitCode = 1;
+            } else {
+              try {
+                publishInstalledPrefix(staging, prefix);
+                entry = inspectReadyCache(prefix);
+              } catch (cause) {
+                if (
+                  cause instanceof Error &&
+                  cause.message.includes("executable cache")
+                ) {
+                  refuseUntrustedCache(cause);
+                } else {
+                  process.stderr.write(
+                    `REA plugin installed ${PACKAGE}@${version} without a complete runtime.\n`,
+                  );
+                  process.exitCode = 1;
+                }
               }
             }
           }
-        }
-      } catch (cause) {
-        if (
-          cause instanceof Error &&
-          cause.message.includes("executable cache")
-        ) {
-          refuseUntrustedCache(cause);
-        } else {
-          process.stderr.write(
-            `REA plugin failed to install ${PACKAGE}@${version}: ${cause instanceof Error ? cause.message : String(cause)}.\n`,
-          );
-          process.exitCode = 1;
-        }
-      } finally {
-        try {
-          removeStaging(staging);
         } catch (cause) {
-          process.stderr.write(
-            `REA plugin retained staging cleanup ownership at ${staging}: ${cause instanceof Error ? cause.message : String(cause)}.\n`,
-          );
-        } finally {
-          releaseInstallLock(lockPath, lockServer);
-          lockServer = undefined;
-          // A signal during finalization was only recorded; apply it after
-          // cleanup and lock release so exit status matches the client request.
-          // Yield first so a SIGTERM that arrived during sync rmSync can run
-          // while this observer is still installed (Node cannot deliver it
-          // until JavaScript yields).
-          await allowPendingCancellation();
-          if (cancel.cancelled !== undefined) {
-            applyAcquisitionCancel(cancel.cancelled);
-            entry = undefined;
+          if (
+            cause instanceof Error &&
+            cause.message.includes("executable cache")
+          ) {
+            refuseUntrustedCache(cause);
+          } else {
+            process.stderr.write(
+              `REA plugin failed to install ${PACKAGE}@${version}: ${cause instanceof Error ? cause.message : String(cause)}.\n`,
+            );
+            process.exitCode = 1;
           }
-          cancel.release();
+        } finally {
+          try {
+            removeStaging(staging);
+          } catch (cause) {
+            process.stderr.write(
+              `REA plugin retained staging cleanup ownership at ${staging}: ${cause instanceof Error ? cause.message : String(cause)}.\n`,
+            );
+          } finally {
+            releaseInstallLock(lockPath, lockServer);
+            lockServer = undefined;
+            // A signal during finalization was only recorded; apply it after
+            // cleanup and lock release so exit status matches the client request.
+            // Yield first so a SIGTERM that arrived during sync rmSync can run
+            // while this observer is still installed (Node cannot deliver it
+            // until JavaScript yields).
+            await allowPendingCancellation();
+            if (cancel.cancelled !== undefined) {
+              applyAcquisitionCancel(cancel.cancelled);
+              entry = undefined;
+            }
+          }
         }
       }
+
+      // A signal or EOF after the first claim (for example during ready-cache
+      // reuse) must not fall through into the in-process runtime import.
+      await allowPendingCancellation();
+      if (cancel.cancelled !== undefined) {
+        if (holdLock) {
+          releaseInstallLock(lockPath, lockServer);
+          lockServer = undefined;
+          holdLock = false;
+        }
+        applyAcquisitionCancel(cancel.cancelled);
+        entry = undefined;
+      }
+    } finally {
+      cancel.release();
     }
   }
 

@@ -2078,9 +2078,11 @@ use the repository checkout: Claude Code reads the local marketplace entry,
 Codex reads `.codex-plugin/plugin.json` with the committed
 `.cursor-plugin/skills` tree, and both launch MCP through
 `scripts/plugin-published-mcp-launcher.mjs`, which installs
-`rea-agents@<version>` under an owner-private cache (POSIX temporary directory,
-or Windows `%LOCALAPPDATA%` with a verified user+SYSTEM DACL) and runs that
-published runtime in-process so the plugin client owns REA's shutdown handlers. Installer output is kept off the MCP stdout stream,
+`rea-agents@<version>` under an owner-private cache (POSIX prefers
+`$XDG_CACHE_HOME` or `~/.cache`, falling back to the process temporary directory
+when those parents cannot host native executable mappings; Windows uses
+`%LOCALAPPDATA%` with a verified user+SYSTEM DACL) and runs that published
+runtime in-process so the plugin client owns REA's shutdown handlers. Installer output is kept off the MCP stdout stream,
 and npm is invoked through Node without a shell so temporary paths with spaces
 stay intact. The client must have a supported standalone `node` and `npm` on
 its PATH. The existing release skill generator also pins CLI recovery commands

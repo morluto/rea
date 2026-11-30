@@ -16,7 +16,7 @@ import {
   utimes,
   writeFile,
 } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { hostname, tmpdir } from "node:os";
 import { basename, delimiter, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { STDIO_DEFAULT_MAX_BUFFER_SIZE } from "@modelcontextprotocol/server";
@@ -47,8 +47,57 @@ const cacheRootFor = (temporaryRoot: string) =>
     uid === undefined ? "rea-plugin-mcp" : `rea-plugin-mcp-${uid}`,
   );
 
+/** Mirrors scripts/plugin-published-mcp-launcher.mjs linuxLibcFamily(). */
+const linuxLibcFamilyFor = () => {
+  try {
+    const report = process.report?.getReport?.() as
+      | {
+          header?: { glibcVersionRuntime?: string };
+          sharedObjects?: unknown[];
+        }
+      | undefined;
+    if (typeof report?.header?.glibcVersionRuntime === "string") return "gnu";
+    const shared = report?.sharedObjects;
+    if (
+      Array.isArray(shared) &&
+      shared.some((path) => /musl/iu.test(String(path)))
+    )
+      return "musl";
+  } catch {
+    // Match the launcher's unknown fallback when the report is unavailable.
+  }
+  return "unknown";
+};
+
+const nativeRuntimeTargetFor = () =>
+  process.platform === "linux" ? linuxLibcFamilyFor() : "native";
+
+/** Mirrors scripts/plugin-published-mcp-launcher.mjs hostInstallIdentity(). */
+const hostInstallIdentityFor = () => {
+  let raw = "";
+  try {
+    raw = hostname().trim().toLowerCase();
+  } catch {
+    raw = "";
+  }
+  const safe = raw.replace(/[^a-z0-9._-]+/gu, "-").replace(/^-+|-+$/gu, "");
+  if (safe.length >= 1 && safe.length <= 48 && safe !== "." && safe !== "..")
+    return safe;
+  return createHash("sha256")
+    .update(raw === "" ? "unknown-host" : raw)
+    .digest("hex")
+    .slice(0, 12);
+};
+
 const installKeyFor = (version: string) =>
-  `${version}-${process.arch}-abi${nodeModuleAbi}`;
+  [
+    version,
+    process.platform,
+    nativeRuntimeTargetFor(),
+    process.arch,
+    `abi${nodeModuleAbi}`,
+    hostInstallIdentityFor(),
+  ].join("-");
 
 const installPrefix = (version: string, temporaryRoot: string) =>
   join(cacheRootFor(temporaryRoot), installKeyFor(version));
@@ -394,8 +443,76 @@ process.exit(1);
       "rea.mjs",
     ),
   );
+  expect(installKeyFor(version)).toContain(process.platform);
+  expect(installKeyFor(version)).toContain(nativeRuntimeTargetFor());
   expect(installKeyFor(version)).toContain(process.arch);
   expect(installKeyFor(version)).toContain(`abi${nodeModuleAbi}`);
+  expect(installKeyFor(version)).toContain(hostInstallIdentityFor());
+});
+
+it("does not reuse another host's ready install prefix from a shared cache", async () => {
+  const version = "6.8.0-published-foreign-host-prefix";
+  const temp = await createLauncherTemp();
+  const foreignKey = [
+    version,
+    process.platform,
+    nativeRuntimeTargetFor(),
+    process.arch,
+    `abi${nodeModuleAbi}`,
+    "foreign-host",
+  ].join("-");
+  expect(foreignKey).not.toBe(installKeyFor(version));
+  const foreignPrefix = join(temp.cacheRoot, foreignKey);
+  const foreignEntry = join(
+    foreignPrefix,
+    "node_modules",
+    "rea-agents",
+    "scripts",
+    "rea.mjs",
+  );
+  await mkdir(dirname(foreignEntry), { recursive: true, mode: 0o700 });
+  await mkdir(temp.cacheRoot, { recursive: true, mode: 0o700 });
+  if (uid !== undefined) {
+    await chmod(temp.cacheRoot, 0o700).catch(() => undefined);
+    await chmod(foreignPrefix, 0o700);
+  }
+  await writeFile(
+    foreignEntry,
+    `process.stdout.write("foreign-host-runtime");`,
+    { mode: 0o600 },
+  );
+  await writeFile(join(foreignPrefix, READY_MARKER), version, { mode: 0o600 });
+
+  const workspace = await createTestTempDirectory(
+    "rea-published-foreign-host-",
+  );
+  const bin = join(workspace, "bin");
+  await mkdir(bin);
+  const npmEntry = join(bin, "npm-cli.cjs");
+  await writeFile(
+    npmEntry,
+    `#!/usr/bin/env node
+const { mkdirSync, writeFileSync } = require("node:fs");
+const { dirname, join } = require("node:path");
+const prefix = process.argv[process.argv.indexOf("--prefix") + 1];
+const entry = join(prefix, "node_modules", "rea-agents", "scripts", "rea.mjs");
+mkdirSync(dirname(entry), { recursive: true, mode: 0o700 });
+writeFileSync(entry, "process.stdout.write('local-host-runtime'); process.exit(0);", { mode: 0o600 });
+`,
+  );
+  const { closed } = start([version], {
+    ...process.env,
+    ...temp.env,
+    PATH: `${bin}${delimiter}${process.env.PATH ?? ""}`,
+    npm_execpath: npmEntry,
+  });
+  const result = await closed;
+  expect(result.code).toBe(0);
+  expect(result.stdout).toBe("local-host-runtime");
+  await access(join(installPrefix(version, temp.temporaryRoot), READY_MARKER));
+  expect(await readFile(foreignEntry, "utf8")).toContain(
+    "foreign-host-runtime",
+  );
 });
 
 it("does not import an install prefix that lacks the ready marker", async () => {
@@ -2606,6 +2723,99 @@ for (;;) {
   holder.child.stdin.end();
   const holderResult = await holder.closed;
   expect(holderResult.code).toBe(0);
+});
+
+it("cancels the first cold-start lock claim when MCP stdin closes during a slow claim", async () => {
+  // Acquisition cancel must be installed before the first claimInstallLock so
+  // a delayed post-bind verify (Windows ACL can take tens of seconds) still
+  // releases the lock when the client disconnects mid-claim.
+  const version = "6.8.0-published-first-claim-cancel";
+  const temp = await createLauncherTemp();
+  const prefix = installPrefix(version, temp.temporaryRoot);
+  const lockPath = lockPathFor(version, temp.temporaryRoot);
+  await rm(prefix, { recursive: true, force: true });
+  await rm(lockPath, { recursive: true, force: true });
+  const workspace = await createTestTempDirectory(
+    "rea-published-first-claim-cancel-",
+  );
+  const claimStartedPath = join(workspace, "claim-started");
+  const bin = join(workspace, "bin");
+  await mkdir(bin);
+  const npmEntry = join(bin, "npm-cli.cjs");
+  await writeFile(
+    npmEntry,
+    `#!/usr/bin/env node
+process.stderr.write("npm should not run after first-claim cancel\\n");
+process.exit(1);
+`,
+  );
+
+  const claimDelayMs = 400;
+  const launcherSource = await readFile(launcher, "utf8");
+  const delayedClaim = launcherSource.replace(
+    "const server = await bindLockLease(lockPath);\n  try {\n    ensureVerifiedInstallLock(lockPath);",
+    `const server = await bindLockLease(lockPath);\n  try {\n    writeFileSync(${JSON.stringify(claimStartedPath)}, "bound", { mode: 0o600 });\n    await new Promise((resolve) => setTimeout(resolve, ${String(claimDelayMs)}));\n    ensureVerifiedInstallLock(lockPath);`,
+  );
+  expect(delayedClaim).not.toBe(launcherSource);
+  const fixtureLauncher = join(
+    dirname(launcher),
+    `.fixture-first-claim-cancel-${String(process.pid)}.mjs`,
+  );
+  await writeFile(fixtureLauncher, delayedClaim, { mode: 0o600 });
+  onTestFinished(async () => {
+    await rm(fixtureLauncher, { force: true });
+  });
+
+  const child = spawn(process.execPath, [fixtureLauncher, version], {
+    cwd: temp.env.TMPDIR ?? tmpdir(),
+    env: {
+      ...process.env,
+      ...temp.env,
+      PATH: `${bin}${delimiter}${process.env.PATH ?? ""}`,
+      npm_execpath: npmEntry,
+    },
+    stdio: "pipe",
+  });
+  const closed = new Promise<{
+    code: number | null;
+    signal: NodeJS.Signals | null;
+    stdout: string;
+    stderr: string;
+  }>((resolve, reject) => {
+    let stdout = "";
+    let stderr = "";
+    child.stdout?.setEncoding("utf8");
+    child.stderr?.setEncoding("utf8");
+    child.stdout?.on("data", (chunk: string) => {
+      stdout += chunk;
+    });
+    child.stderr?.on("data", (chunk: string) => {
+      stderr += chunk;
+    });
+    child.once("error", reject);
+    child.once("close", (code, signal) =>
+      resolve({ code, signal, stdout, stderr }),
+    );
+  });
+  onTestFinished(async () => {
+    if (child.exitCode === null && !child.killed) {
+      child.kill("SIGKILL");
+      await closed.catch(() => undefined);
+    }
+  });
+
+  await waitForFile(claimStartedPath);
+  // EOF during the delayed post-bind verify must be observed by the
+  // acquisition cancel installed before the first claim, then release the lock
+  // instead of proceeding to npm once the claim returns.
+  child.stdin?.end();
+  if (child.pid !== undefined)
+    await waitForProcessExit(child.pid, "first-claim cancelled launcher");
+  const result = await closed;
+  expect(result.code).toBe(0);
+  expect(result.stdout).toBe("");
+  expect(result.stderr).not.toContain("npm should not run");
+  await expect(access(lockPath)).rejects.toMatchObject({ code: "ENOENT" });
 });
 
 it("cancels a cold-start lock wait when MCP stdin exceeds the stdio buffer capacity", async () => {
