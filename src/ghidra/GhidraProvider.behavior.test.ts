@@ -968,6 +968,8 @@ describe("Ghidra platform support", () => {
     const capability = ghidra
       .capabilities()
       .find((entry) => entry.operation === operation);
+    if (capability === undefined || capability.available)
+      throw new Error("Expected unavailable Windows mutation capability");
     expect(capability).toMatchObject({
       available: false,
       reason: "Windows Ghidra P0 does not admit database mutation.",
