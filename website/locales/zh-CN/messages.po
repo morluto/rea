@@ -3234,6 +3234,8 @@ msgid ""
 "applications and DLLs on fixed local NTFS/ReFS drives. Use an existing "
 "Ghidra 12.2 installation and a 64-bit JDK 25 or newer:"
 msgstr ""
+"Windows x64 提供实验性的只读支持：分析固定本地 NTFS/ReFS 驱动器上的原生 x86、x64 PE 应用和 DLL。使用已有的"
+"Ghidra 12.2 和 64 位 JDK 25 或更新版本："
 
 #: website/public/get-started/index.html:1182
 msgctxt "page:get-started/index.html"
@@ -4639,6 +4641,8 @@ msgid ""
 "{ph0}Ghidra{ph1} (macOS or Linux; experimental on Windows): free, but needs "
 "an existing Ghidra 12.2 installation and a 64-bit JDK 25 or newer."
 msgstr ""
+"{ph0}Ghidra{ph1}（macOS 或 Linux；在 Windows 上为实验性支持）：免费，但需要已有的 Ghidra 12.2 和"
+"64 位 JDK 25 或更新版本。"
 
 #. {ph0}: <a href="../../get-started/#native">
 #. {ph1}: </a>
@@ -12544,7 +12548,7 @@ msgctxt "page:get-started/index.html"
 msgid ""
 "Install a 64-bit JDK 25 or newer, including the Java compiler. Choose the "
 "package matching your computer's architecture."
-msgstr ""
+msgstr "安装 64 位 JDK 25 或更新版本，其中需包含 Java 编译器。请选择与你的计算机架构匹配的安装包。"
 
 #. {ph0}: <code>ghidra_…_PUBLIC_….zip</code>
 #: website/public/get-started/index.html:1116
@@ -12553,7 +12557,7 @@ msgctxt "page:get-started/index.html"
 msgid ""
 "Download Ghidra 12.2 from the release's Assets list and extract the {ph0} "
 "archive. Choose the release archive, not “Source code”."
-msgstr ""
+msgstr "在发布版本的 Assets 列表中下载 Ghidra 12.2，并解压 {ph0} 归档文件。请选择发布归档包，而不是“Source code”。"
 
 #. {ph0}: <code>ghidraRun</code>
 #. {ph1}: <code>ghidraRun.bat</code>
@@ -12576,7 +12580,7 @@ msgstr "找到解压后包含 {ph0} 或 {ph1} 的文件夹，把该文件夹的�
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid "{ph0}Download a JDK{ph1} · {ph2}Download Ghidra 12.2{ph3}"
-msgstr ""
+msgstr "{ph0}下载 JDK{ph1} · {ph2}下载 Ghidra 12.2{ph3}"
 
 #. {ph0}: <code>java.home</code>
 #. {ph1}: <code>JAVA_HOME</code>
