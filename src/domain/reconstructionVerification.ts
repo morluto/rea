@@ -24,8 +24,12 @@ import {
 import { EvidenceIntegrityError } from "./evidenceErrors.js";
 import { analysisInputErrorFromIssues } from "./inputIssueProjection.js";
 import { readEvidencePayload } from "./evidenceValidation.js";
-import { functionDossierSchema } from "./native/functionDossier.js";
+import {
+  functionDossierSchema,
+  hasScopedFunctionReferences,
+} from "./native/functionDossier.js";
 import { assessFunctionCallCoverage } from "./functionCallCoverage.js";
+import type { DimensionName } from "./functionComparisonSchemas.js";
 import {
   processCaptureSchema,
   type UnverifiedProcessCapture,
@@ -66,6 +70,8 @@ const comparisonOperationsByClaimKind = {
 
 interface FunctionSourceFacts {
   readonly evidence_id: string;
+  readonly scopedCfg: boolean;
+  readonly scopedReferences: boolean;
   readonly callCoverageBlockers: readonly string[];
   readonly callCoverageDiagnostics: readonly string[];
 }
@@ -241,14 +247,33 @@ const evaluateClaim = (
       ? { functions: [], processes: [] }
       : readValidatedSourceFacts(claim, sources);
   const observed = observation.status;
+  const changedDimensions = observation.changedFunctionDimensions ?? [];
+  const independentFunctionChange =
+    observation.functionMismatch === true ||
+    changedDimensions.some(
+      (dimension) =>
+        dimension !== "calls" &&
+        !sourceFacts.functions.some((source) =>
+          hasScopedFunctionDimension(source, dimension),
+        ),
+    );
   const callCoverage = sourceCallCoverage(
     claim,
     sourceFacts.functions,
-    observation.hasIndependentFunctionChange === true,
+    independentFunctionChange,
   );
+  const supportedFunctionChange =
+    independentFunctionChange ||
+    (changedDimensions.includes("calls") && callCoverage.blockers.length === 0);
   const blockers = [
     ...authorityLimitations(claim, sources, sides),
     ...callCoverage.blockers,
+    ...sourceScopedFunctionBlockers(
+      claim,
+      sourceFacts.functions,
+      observed,
+      supportedFunctionChange ? [] : changedDimensions,
+    ),
     ...visualBlockers,
     ...sourceProcessCoverage(claim, sourceFacts.processes, observed),
     ...(claim.kind === "structural-artifact"
@@ -573,6 +598,8 @@ const readValidatedSourceFacts = (
       );
       functionSources.push({
         evidence_id: source.evidence_id,
+        scopedCfg: dossier.scoped_coverage?.cfg !== undefined,
+        scopedReferences: hasScopedFunctionReferences(dossier),
         callCoverageBlockers: [
           ...callCoverage.blockers,
           ...callCoverage.discoveryLimitations,
@@ -616,7 +643,8 @@ const validateComparisonIdentity = (
 interface ComparisonObservation {
   readonly status: ObservedStatus;
   readonly limitations: readonly string[];
-  readonly hasIndependentFunctionChange?: boolean;
+  readonly functionMismatch?: boolean;
+  readonly changedFunctionDimensions?: readonly DimensionName[];
   readonly selectedDimensions?: readonly string[];
 }
 
@@ -657,17 +685,13 @@ const comparisonObservation = (
         limitations: result.dimensions.flatMap(
           ({ limitations }) => limitations,
         ),
-        // Historical overall changes can be caused only by incomplete call
-        // sets. Ignore that aggregate change when independently checking the
-        // source call-coverage limitations.
-        hasIndependentFunctionChange:
-          result.function_match.status === "mismatched" ||
-          (result.function_match.status === "matched" &&
-            result.dimensions.some(
-              (dimension) =>
-                dimension.dimension !== "calls" &&
-                dimension.status === "changed",
-            )),
+        functionMismatch: result.function_match.status === "mismatched",
+        changedFunctionDimensions:
+          result.function_match.status === "matched"
+            ? result.dimensions
+                .filter(({ status }) => status === "changed")
+                .map(({ dimension }) => dimension)
+            : [],
       };
     const dimension = result.dimensions.find(
       (item) => item.dimension === claim.dimension,
@@ -787,6 +811,38 @@ const sourceProcessCoverage = (
         : [],
     ),
   );
+};
+
+const hasScopedFunctionDimension = (
+  source: FunctionSourceFacts,
+  dimension: DimensionName,
+): boolean =>
+  (dimension === "cfg" && source.scopedCfg) ||
+  (dimension === "references" && source.scopedReferences);
+
+const sourceScopedFunctionBlockers = (
+  claim: Claim,
+  sources: readonly FunctionSourceFacts[],
+  observed: ObservedStatus,
+  unsupportedChanges: readonly DimensionName[],
+): string[] => {
+  if (claim.kind !== "structural-function") return [];
+  const requiresCoverage = (dimension: "cfg" | "references") =>
+    claim.dimension === dimension ||
+    (claim.dimension === "overall" &&
+      (observed === "unchanged" || unsupportedChanges.includes(dimension)));
+  return sources.flatMap(({ evidence_id, scopedCfg, scopedReferences }) => [
+    ...(scopedCfg && requiresCoverage("cfg")
+      ? [
+          `Source ${evidence_id}: CFG coverage is scoped to the producer's observation.`,
+        ]
+      : []),
+    ...(scopedReferences && requiresCoverage("references")
+      ? [
+          `Source ${evidence_id}: Reference coverage is scoped to the producer's selection.`,
+        ]
+      : []),
+  ]);
 };
 
 const sourceCallCoverage = (

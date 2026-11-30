@@ -5,6 +5,7 @@ import { expect } from "vitest";
 
 import { AnalysisProviderRegistry } from "../../../../src/application/binary/AnalysisProviderRegistry.js";
 import { composeBinarySession } from "../../../../src/application/binary/BinarySessionComposition.js";
+import { analysisViewResultSchema } from "../../../../src/domain/analysisView/analysisViewResult.js";
 import {
   DECOMPILE_DIRECTORY_INDEX_NAME,
   decompileDirectoryIndexSchema,
@@ -391,3 +392,499 @@ test.for([
     });
   },
 );
+
+test("pages opted-in Kuna structure and retains a successful sibling when outbound references fail", async ({
+  mcp,
+}) => {
+  const { client, kuna, observe } = await machoSession(
+    mcp,
+    "rea-kuna-structure-mcp-",
+    machoInventoryImage(),
+    {
+      flow: "unresolved",
+      outgoingXrefs: "not-json",
+      pointerAliasReferences: true,
+    },
+  );
+  const legacy = await observe("analyze_function", {
+    procedure: "main",
+    detail: "complete",
+  });
+  expect(legacy.normalized_result).not.toHaveProperty("scoped_coverage");
+  expect(
+    (await fakeKunaCalls(kuna)).some(
+      ({ argv }) => argv[0] === "raw-pcode" || argv[0] === "xrefs",
+    ),
+  ).toBe(false);
+  const summary = await client.callTool({
+    name: "analyze_function",
+    arguments: { procedure: "main", include_structure: true },
+  });
+  expect(summary.isError, JSON.stringify(summary.content)).not.toBe(true);
+  const result = parseEvidence(summary.structuredContent).normalized_result;
+  expect(result).toMatchObject({
+    summary: {
+      scoped_coverage: {
+        cfg: {
+          status: "partial",
+          scope: "bounded-reachability",
+          source: { sha256: expect.stringMatching(/^[0-9a-f]{64}$/u) },
+        },
+        incoming_references: { status: "partial", scope: "exact-target" },
+        outgoing_references: { status: "unknown" },
+      },
+      counts: {
+        basic_blocks: 1,
+        incoming_references: 2,
+        outgoing_references: null,
+      },
+    },
+  });
+  if (result === null || typeof result !== "object" || Array.isArray(result))
+    throw new Error("Missing summary");
+  const source = {
+    kind: "retained-evidence",
+    evidence_id: result.parent_evidence_id,
+  };
+  const page = await observe("inspect_analysis_view", {
+    source,
+    view: {
+      kind: "native",
+      facet: "basic_blocks",
+      limit: 1,
+    },
+  });
+  expect(page.normalized_result).toMatchObject({
+    source_coverage: { status: "partial" },
+    item: [
+      { successors: [], successor_edges: [{ kind: "indirect", target: null }] },
+    ],
+  });
+  const pointers = await observe("inspect_analysis_view", {
+    source,
+    view: {
+      kind: "native",
+      facet: "incoming_references",
+      offset: 1,
+      limit: 1,
+    },
+  });
+  expect(pointers.normalized_result).toMatchObject({
+    source_coverage: { scope: "exact-target" },
+    item: [
+      {
+        classification: {
+          kind: "pointer",
+          width_bytes: 8,
+          provenance: "dynamic-relocations",
+        },
+      },
+    ],
+  });
+});
+
+test("retains typed CFG timeout recovery alongside successful references", async ({
+  mcp,
+}) => {
+  const { client, observe } = await machoSession(
+    mcp,
+    "rea-kuna-structure-timeout-",
+    machoInventoryImage(),
+    { flow: "hang", pointerAliasReferences: true },
+  );
+  const timeout = 500;
+  const updated = await client.callTool({
+    name: "update_analysis_settings",
+    arguments: {
+      changes: [
+        { setting: "kuna.function_timeout_ms", action: "set", value: timeout },
+      ],
+    },
+  });
+  expect(updated.isError).not.toBe(true);
+  const result = await observe("analyze_function", {
+    procedure: "main",
+    include_structure: true,
+    detail: "complete",
+  });
+  expect(result.normalized_result).toMatchObject({
+    scoped_coverage: {
+      cfg: {
+        status: "unknown",
+        reason: expect.stringContaining(
+          `kuna.function_timeout_ms (${timeout} ms)`,
+        ),
+      },
+      incoming_references: {
+        status: "partial",
+        source: { producer: "kuna:xrefs-to" },
+      },
+      outgoing_references: {
+        status: "partial",
+        source: { producer: "kuna:xrefs-from" },
+      },
+    },
+    incoming_references: expect.arrayContaining([
+      expect.objectContaining({
+        classification: expect.objectContaining({ kind: "pointer" }),
+      }),
+    ]),
+  });
+  expect(result.raw_result).toMatchObject({
+    structure_sources: {
+      cfg: null,
+      incoming_references: { direction: "to" },
+      outgoing_references: { direction: "from" },
+      failures: {
+        cfg: {
+          code: "provider_timeout",
+          retryable: true,
+          details: {
+            limit: {
+              setting: "kuna.function_timeout_ms",
+              effective_value: timeout,
+              source: "runtime",
+              unit: "ms",
+            },
+          },
+          remediation: {
+            action: expect.stringContaining("update_analysis_settings"),
+          },
+          recovery: { kind: "inspect_timeout_state", timeout_ms: timeout },
+        },
+      },
+    },
+  });
+});
+
+test("retains bounded enrichment failure output in complete Evidence", async ({
+  mcp,
+}) => {
+  const { client, observe } = await machoSession(
+    mcp,
+    "rea-kuna-structure-diagnostic-",
+    machoInventoryImage(),
+    { flow: "diagnostic-exit", pointerAliasReferences: true },
+  );
+  const summary = await observe("analyze_function", {
+    procedure: "main",
+    include_structure: true,
+  });
+  expect(summary.normalized_result).toMatchObject({
+    summary: {
+      scoped_coverage: {
+        cfg: { status: "unknown" },
+        incoming_references: { status: "partial" },
+        outgoing_references: { status: "partial" },
+      },
+    },
+  });
+  expect(JSON.stringify(summary)).not.toContain("flow tail");
+  expect(JSON.stringify(summary)).not.toContain("y".repeat(1024));
+  const { parent_evidence_id } = summary.normalized_result as {
+    parent_evidence_id: string;
+  };
+  const bundle = await client.callTool({
+    name: "get_evidence_bundle",
+    arguments: {
+      detail: "records",
+      filters: { evidence_id: parent_evidence_id },
+    },
+  });
+  expect(bundle.isError, JSON.stringify(bundle.content)).not.toBe(true);
+  expect(bundle.structuredContent).toMatchObject({
+    result: {
+      records: [
+        {
+          evidence_id: parent_evidence_id,
+          raw_result: {
+            structure_sources: {
+              failures: {
+                cfg: {
+                  code: "execution_failure",
+                  message: expect.stringContaining("See complete Evidence"),
+                  details: {
+                    captured_output: {
+                      stdout: "x".repeat(4087) + "flow tail",
+                      stderr: "flow diagnostic " + "y".repeat(40 * 1024),
+                      stdout_bytes: 5009,
+                      stderr_bytes: 16 + 40 * 1024,
+                      truncated: true,
+                      exit_code: 7,
+                      signal: null,
+                    },
+                  },
+                },
+              },
+            },
+          },
+        },
+      ],
+    },
+  });
+});
+
+test.for([
+  {
+    behavior: { flow: "malformed" },
+    facet: "cfg",
+    sibling: "incoming_references",
+    capture: {
+      stdout: "x".repeat(4083) + "not flow JSON",
+      stdout_bytes: 5013,
+      stderr: "malformed flow diagnostic",
+      stderr_bytes: 25,
+      truncated: true,
+      exit_code: 0,
+    },
+  },
+  {
+    behavior: { flow: "false-decode-failure" },
+    facet: "cfg",
+    sibling: "outgoing_references",
+    capture: {
+      stdout: expect.stringContaining('"complete":true'),
+      stderr: "invalid exit-one flow",
+      truncated: false,
+      exit_code: 1,
+    },
+  },
+  {
+    behavior: { xrefs: "not-json" },
+    facet: "incoming_references",
+    sibling: "outgoing_references",
+    capture: {
+      stdout: "not xref JSON",
+      stdout_bytes: 13,
+      stderr_bytes: 0,
+      truncated: false,
+      exit_code: 0,
+    },
+  },
+  {
+    behavior: { outgoingXrefs: "miscounted" },
+    facet: "outgoing_references",
+    sibling: "incoming_references",
+    capture: {
+      stdout: expect.stringContaining('"direction":"from","count":2'),
+      truncated: false,
+      exit_code: 0,
+    },
+  },
+] as const)(
+  "retains post-command diagnostics for $behavior",
+  async ({ behavior, facet, sibling, capture }, { mcp }) => {
+    const { observe } = await machoSession(
+      mcp,
+      "rea-kuna-structure-validation-diagnostic-",
+      machoInventoryImage(),
+      behavior,
+    );
+    const record = await observe("analyze_function", {
+      procedure: "main",
+      include_structure: true,
+      detail: "complete",
+    });
+    expect(record.normalized_result).toMatchObject({
+      scoped_coverage: {
+        [facet]: { status: "unknown" },
+        [sibling]: { status: "partial" },
+      },
+    });
+    expect(record.raw_result).toMatchObject({
+      structure_sources: {
+        failures: {
+          [facet]: {
+            details: { captured_output: { signal: null, ...capture } },
+          },
+        },
+      },
+    });
+  },
+);
+
+test("retains a streamed call-graph validation failure alongside acquired structure", async ({
+  mcp,
+}) => {
+  const { observe } = await machoSession(
+    mcp,
+    "rea-kuna-structure-graph-validation-",
+    machoInventoryImage(),
+    { graph: "miscounted", graphDiagnostic: "call graph diagnostic" },
+  );
+  const record = await observe("analyze_function", {
+    procedure: "main",
+    include_structure: true,
+    detail: "complete",
+  });
+  expect(record.normalized_result).toMatchObject({
+    scoped_coverage: {
+      cfg: { status: "complete-within-window" },
+      incoming_references: { status: "partial" },
+    },
+  });
+  expect(record.raw_result).toMatchObject({
+    structure_sources: {
+      failures: {
+        relationships: {
+          details: {
+            captured_output: {
+              stdout: "",
+              stdout_bytes: expect.any(Number),
+              stderr: "call graph diagnostic",
+              stderr_bytes: 21,
+              truncated: true,
+              exit_code: 0,
+            },
+          },
+        },
+      },
+    },
+  });
+});
+
+test("limits large enriched MCP reference pages by bytes and resumes at the next row", async ({
+  mcp,
+}) => {
+  const { observe } = await machoSession(
+    mcp,
+    "rea-kuna-structure-page-budget-",
+    machoInventoryImage(),
+    { extraXrefSources: Array.from({ length: 4000 }, (_, i) => 0x5000 + i) },
+  );
+  const result = (
+    await observe("analyze_function", {
+      procedure: "main",
+      include_structure: true,
+    })
+  ).normalized_result as { parent_evidence_id: string };
+  const source = {
+    kind: "retained-evidence",
+    evidence_id: result.parent_evidence_id,
+  };
+  const getPage = async (offset: number) =>
+    (
+      await observe("inspect_analysis_view", {
+        source,
+        view: {
+          kind: "native",
+          facet: "incoming_references",
+          offset,
+          limit: 5000,
+        },
+      })
+    ).normalized_result as {
+      coverage: { next_offset: number | null; total: number };
+      source_coverage: { status: string };
+      item: { source_address: string }[];
+    };
+  const first = await getPage(0);
+  expect(first.source_coverage.status).toBe("partial");
+  expect(first.coverage.total).toBe(4001);
+  expect(first.item.length).toBeGreaterThan(0);
+  expect(first.item.length).toBeLessThan(4001);
+  expect(first.coverage.next_offset).toBe(first.item.length);
+  const second = await getPage(first.item.length);
+  expect(second.item[0]?.source_address).toBe(
+    `0x${(0x5000 + first.item.length - 1).toString(16)}`,
+  );
+});
+
+test("recovers projected Kuna reference rows after raising the runtime budget", async ({
+  mcp,
+}) => {
+  const { client, kuna, observe } = await machoSession(
+    mcp,
+    "rea-kuna-structure-projection-budget-",
+    machoInventoryImage(),
+    {
+      extraXrefSources: Array.from(
+        { length: 12 },
+        (_, index) => 0x5000 + index,
+      ),
+      pointerAliasReferences: true,
+    },
+  );
+  const analyze = () =>
+    observe("analyze_function", { procedure: "main", include_structure: true });
+  const incoming = async ({
+    normalized_result,
+  }: Awaited<ReturnType<typeof analyze>>) => {
+    const summary = normalized_result as { parent_evidence_id: string };
+    const page = await observe("inspect_analysis_view", {
+      source: {
+        kind: "retained-evidence",
+        evidence_id: summary.parent_evidence_id,
+      },
+      view: { kind: "native", facet: "incoming_references", limit: 50 },
+    });
+    const result = analysisViewResultSchema.parse(page.normalized_result);
+    if (result.kind !== "native")
+      throw new Error("Expected a native reference page");
+    return result;
+  };
+  const baseline = await incoming(await analyze());
+  expect(baseline).toMatchObject({
+    coverage: { total: 14, next_offset: null },
+    source_coverage: { status: "partial" },
+  });
+  const setting = "kuna.reference_projection_bytes";
+  const inspected = await client.callTool({
+    name: "inspect_analysis_settings",
+    arguments: { settings: [setting] },
+  });
+  expect(inspected.structuredContent).toMatchObject({
+    settings: [
+      {
+        setting,
+        default_value: 16 * 1024 * 1024,
+        value: 16 * 1024 * 1024,
+        minimum: 1024,
+        maximum: 32 * 1024 * 1024,
+        source: "default",
+        applies_at: "next_operation",
+      },
+    ],
+  });
+  const set = async (value: number) => {
+    const result = await client.callTool({
+      name: "update_analysis_settings",
+      arguments: { changes: [{ setting, action: "set", value }] },
+    });
+    expect(result.isError, JSON.stringify(result.content)).not.toBe(true);
+  };
+  await set(1024);
+  const limited = await analyze();
+  const limitedPage = await incoming(limited);
+  const retained = limitedPage.coverage.total;
+  expect(retained).toBeGreaterThan(0);
+  expect(retained).toBeLessThan(baseline.coverage.total);
+  expect(
+    Buffer.byteLength(JSON.stringify(limitedPage.item)),
+  ).toBeLessThanOrEqual(1024);
+  const projection = {
+    omitted_rows: baseline.coverage.total - retained,
+    limit: { setting, effective_value: 1024, source: "runtime", unit: "bytes" },
+    remediation: {
+      action: expect.stringContaining("update_analysis_settings"),
+    },
+  };
+  expect(limited.normalized_result).toMatchObject({
+    summary: { scoped_coverage: { incoming_references: projection } },
+  });
+  expect(limitedPage).toMatchObject({
+    coverage: { next_offset: null },
+    source_coverage: { ...baseline.source_coverage, ...projection },
+  });
+  await set(16 * 1024);
+  const recovered = await incoming(await analyze());
+  expect(recovered).toMatchObject({
+    coverage: baseline.coverage,
+    item: baseline.item,
+    source_coverage: baseline.source_coverage,
+  });
+  expect(await incoming(limited)).toEqual(limitedPage);
+  expect(
+    (await fakeKunaCalls(kuna)).filter(({ argv }) => argv[0] === "xrefs"),
+  ).toHaveLength(2);
+});

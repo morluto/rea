@@ -78,10 +78,23 @@ export interface FakeKunaBehavior {
     | "with-bodies"
     | "noisy";
   readonly graphIndirectCalls?: boolean;
+  readonly graphDiagnostic?: string;
   readonly graphDataFunction?: string;
   /** Bytes of an extra root member in the graph JSON. */
   readonly graphPadding?: number;
+  readonly flow?:
+    | "full"
+    | "instruction-limit"
+    | "decode-failure"
+    | "false-decode-failure"
+    | "unresolved"
+    | "malformed"
+    | "noisy"
+    | "unexpected-exit"
+    | "diagnostic-exit"
+    | "hang";
   readonly xrefs?: "ok" | "hang" | "not-json";
+  readonly outgoingXrefs?: "ok" | "hang" | "not-json" | "miscounted";
   /** Include stored pointers to the selected target and its forwarding alias. */
   readonly pointerAliasReferences?: boolean;
   /** Additional exact-target incoming call-site addresses. */
@@ -173,6 +186,7 @@ if (args[0] === "--version") {
     });
   }
 } else if (args[0] === "decompile-graph") {
+  if (behavior.graphDiagnostic) process.stderr.write(behavior.graphDiagnostic);
   if (behavior.graph === "hang") hang();
   else if (behavior.graph === "not-json") process.stdout.write("not graph JSON");
   else {
@@ -185,15 +199,52 @@ if (args[0] === "--version") {
     if (functions[1]?.name === "parse" && nodes[1].kind !== "data") edges.push({ callerAddress: nodes[1].address, calleeAddress: 8192, kind: "call", calleeOrder: 0 });
     setTimeout(() => process.stdout.write(JSON.stringify({ schemaVersion: 4, binary: { sourcePath: args[1], functionCount: nodes.length + (behavior.graph === "miscounted" ? 1 : 0), edgeCount: edges.length }, functions: nodes, edges, padding: "x".repeat(behavior.graphPadding ?? 0) })), behavior.referenceDelayMs ?? 0);
   }
-} else if (args[0] === "xrefs") {
-  if (behavior.xrefs === "hang") hang();
-  else if (behavior.xrefs === "not-json") process.stdout.write("not xref JSON");
+} else if (args[0] === "raw-pcode") {
+  const mode = behavior.flow;
+  if (mode === "hang") hang();
+  else if (mode === "malformed") {
+    process.stdout.write("x".repeat(5000) + "not flow JSON");
+    process.stderr.write("malformed flow diagnostic");
+  }
+  else if (mode === "noisy") process.stdout.write(Buffer.alloc(17 * 1024 * 1024, 0x78));
+  else if (mode === "diagnostic-exit") {
+    process.stdout.write("x".repeat(5000) + "flow tail");
+    process.stderr.write("flow diagnostic " + "y".repeat(40 * 1024));
+    process.exitCode = 7;
+  }
   else {
-    const target = args[args.indexOf("--to") + 1];
+    if (!args.includes("--follow") || !args.includes("--json")) throw new Error("expected raw flow JSON");
+    const start = Number(args[2]);
+    const end = start + Number(args[args.indexOf("--bytes") + 1]);
+    const hex = (n) => "0x" + n.toString(16);
+    const instruction = { address: start, address_hex: hex(start), size: 1 };
+    const stopped = mode === "instruction-limit" || mode === "decode-failure";
+    const unresolved = mode === "unresolved";
+    const successors = stopped
+      ? [{ kind: "fallthrough", target: start + 1, target_hex: hex(start + 1) }]
+      : unresolved ? [{ kind: "indirect", target: null, target_hex: null }] : [];
+    const issues = mode === "decode-failure"
+      ? [{ reason: "decode_error", address: start + 1, address_hex: hex(start + 1), message: "could not lift" }]
+      : stopped || unresolved
+        ? [{ reason: stopped ? "instruction_limit" : "indirect_branch", address: stopped ? start + 1 : start, address_hex: hex(stopped ? start + 1 : start), target: null, target_hex: null }]
+        : [];
+    if (mode === "false-decode-failure") process.stderr.write("invalid exit-one flow");
+    process.exitCode = mode === "unexpected-exit" ? 7 : mode === "decode-failure" || mode === "false-decode-failure" ? 1 : 0;
+    process.stdout.write(JSON.stringify({ binary: args[1], kind: "flow", start, start_hex: hex(start), range_end: end, range_end_hex: hex(end), target: { name: null, address: start, address_hex: hex(start) }, complete: issues.length === 0, instruction_count: 1, notes: [], issues, blocks: [{ start, start_hex: hex(start), successors, instructions: [instruction] }] }));
+  }
+} else if (args[0] === "xrefs") {
+  const outgoing = args[2] === "--from";
+  const mode = outgoing ? behavior.outgoingXrefs : behavior.xrefs;
+  if (mode === "hang") hang();
+  else if (mode === "not-json") process.stdout.write("not xref JSON");
+  else {
+    const target = args[3];
     const identity = (name, value) => ({ name, address: value, address_hex: "0x" + value.toString(16) });
-    const aliases = target === "0x2000" ? [identity("puts.slot", 12288)] : [];
+    const aliases = !outgoing && target === "0x2000" ? [identity("puts.slot", 12288)] : [];
     const row = (from, to, kind) => ({ address: from, address_hex: "0x" + from.toString(16), from_address: from, from_address_hex: "0x" + from.toString(16), to_address: to, to_address_hex: "0x" + to.toString(16), kind, from_function: identity("main", 4096), to_function: null, instruction: "fixture reference" + "x".repeat(behavior.referencePadding ?? 0) });
-    const rows = behavior.incomingRows === undefined
+    const rows = outgoing
+      ? [{ ...row(Number(target), 8192, "call"), address: 8192, address_hex: "0x2000", from_function: identity("source", Number(target)) }]
+      : behavior.incomingRows === undefined
       ? [4100, ...(behavior.extraXrefSources ?? [])].map((source) => row(source, parseInt(target, 16), "call"))
       : (behavior.incomingRows[target] ?? []).map(({ from, caller, kind, instruction }) => ({
           ...row(from, parseInt(target, 16), kind),
@@ -202,8 +253,8 @@ if (args[0] === "--version") {
         }));
     if (aliases.length) rows.push(row(4164, 12288, "call"));
     const pointer = (from, to) => ({ kind: "pointer", from_address: from, from_address_hex: "0x" + from.toString(16), from_name: null, to_address: to, to_address_hex: "0x" + to.toString(16), to_name: null, width: 8, source: "dynamic-relocations" });
-    const pointers = behavior.pointerAliasReferences ? [pointer(4352, parseInt(target, 16)), pointer(4368, 12288)] : undefined;
-    setTimeout(() => process.stdout.write(JSON.stringify({ binary: args[1], direction: "to", count: rows.length, target: { ...identity(null, parseInt(target, 16)), aliases }, xrefs: rows, ...(pointers ? { data_refs: pointers, data_refs_count: pointers.length, data_refs_coverage: "dynamic-relocations" } : {}) })), behavior.referenceDelayMs ?? 0);
+    const pointers = !outgoing && behavior.pointerAliasReferences ? [pointer(4352, parseInt(target, 16)), ...aliases.map(({ address }) => pointer(4368, address))] : undefined;
+    setTimeout(() => process.stdout.write(JSON.stringify({ binary: args[1], direction: outgoing ? "from" : "to", count: rows.length + (mode === "miscounted" ? 1 : 0), target: { ...identity(null, parseInt(target, 16)), aliases }, xrefs: rows, ...(pointers ? { data_refs: pointers, data_refs_count: pointers.length, data_refs_coverage: "dynamic-relocations" } : {}) })), behavior.referenceDelayMs ?? 0);
   }
 } else if (args[0] === "decompile-project") {
   const input = args[1];

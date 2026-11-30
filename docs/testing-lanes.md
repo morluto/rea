@@ -495,8 +495,16 @@ references, timeout recovery, and cleanup. Linux, other hosts, and the larger
 Kuna 1.1000 passed the real-provider lane on macOS arm64 with the generated
 symbol-bearing and stripped Mach-O fixtures. It passed cold and warm reads,
 string and reference queries, project export reuse, timeout recovery, and
-cleanup. Linux, other hosts, and the larger 1.833 target matrix were outside
-this run.
+cleanup. A separate Kuna 1.1000 Linux x86-64 run passed the generated
+symbol-bearing and stripped ELF fixtures. It also ran the structure check
+on a source-owned ELF PIE. The verifier checks legacy dossier behavior,
+typed branch and fall-through successors within a byte window, all five
+outgoing instruction classifications, an incoming relocation-backed
+pointer with its slot and word width, source digests, retained pagination,
+CLI/MCP parity, target-byte preservation, and owned cleanup. The report
+records this in `function_structure`, or records an explicit skip on
+other hosts or releases. The larger 1.833 target matrix was outside
+these 1.1000 runs.
 
 ## DOS Ghidra analysis
 

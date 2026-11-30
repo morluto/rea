@@ -195,6 +195,11 @@ export abstract class KunaJsonDocumentReader<Parsed> extends Writable {
     return this.#rejection.signal.aborted ? this.#failure : undefined;
   }
 
+  /** Bytes fed to the document parser. Its stdout is streamed rather than buffered. */
+  get consumedBytes(): number {
+    return this.#bytes;
+  }
+
   /** An output error naming this document. */
   protected unusable(reason: string): AnalysisOutputError {
     return new AnalysisOutputError(this.producer, reason, {

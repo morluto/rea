@@ -41,6 +41,26 @@ export const referenceEdgeSchema = z
     source_procedure: procedureIdentitySchema.nullable(),
     target_procedure: procedureIdentitySchema.nullable(),
     kind: referenceKindSchema,
+    classification: z
+      .discriminatedUnion("kind", [
+        z.strictObject({
+          kind: z
+            .enum(["call", "jump", "data", "read", "write"])
+            .describe(
+              "Data is address materialization. Read and write carry no access width.",
+            ),
+          provenance: z.string().min(1),
+        }),
+        z.strictObject({
+          kind: z.literal("pointer"),
+          provenance: z.string().min(1),
+          width_bytes: z
+            .int()
+            .positive()
+            .describe("Width of the stored pointer word."),
+        }),
+      ])
+      .exactOptional(),
     call: nativeCallClassificationSchema.exactOptional(),
   })
   .strict();

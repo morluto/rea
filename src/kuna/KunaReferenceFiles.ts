@@ -358,7 +358,7 @@ const xrefWalkCoverage = z.object({
 });
 const xrefsDocument = z.object({
   binary: z.string(),
-  direction: z.literal("to"),
+  direction: z.enum(["to", "from"]),
   count,
   target: z.object({
     address,
@@ -369,6 +369,7 @@ const xrefsDocument = z.object({
   xrefs: z.array(z.unknown()),
   coverage: xrefWalkCoverage.optional(),
   data_refs_coverage: z.string().optional(),
+  data_refs_reason: z.string().nullable().optional(),
   data_refs_count: count.optional(),
   data_refs: z.array(xrefPointer).optional(),
 });
@@ -380,29 +381,55 @@ interface KunaArm64DirectCall {
   readonly instruction: string;
 }
 
-export interface KunaIncomingReferences {
+export type KunaReferenceDirection = z.infer<
+  typeof xrefsDocument.shape.direction
+>;
+
+type XrefIdentity = Omit<z.infer<typeof xrefFunction>, "address_hex">;
+type StoredPointer = Omit<
+  z.infer<typeof xrefPointer>,
+  "from_address_hex" | "to_address_hex"
+>;
+
+interface KunaInstructionReference {
+  /** "data" means address materialization, distinct from a load or a store. */
+  readonly kind: z.infer<typeof kind>;
+  readonly from_address: string;
+  readonly to_address: string;
+  readonly from_function: XrefIdentity | null;
+  readonly to_function: XrefIdentity | null;
+}
+
+export interface KunaReferences {
+  readonly direction: KunaReferenceDirection;
+  readonly target: string;
+  readonly instructionReferences: readonly KunaInstructionReference[];
+  /** Exact-target inbound pointers, or Kuna's outbound data selection. */
+  readonly storedPointers: readonly StoredPointer[] | null;
   readonly arm64DirectCalls: readonly KunaArm64DirectCall[];
   readonly addresses: readonly string[];
   readonly sha256: string;
   readonly bytes: number;
   readonly rows: number;
   readonly excludedAliasRows: number;
-  readonly targetAliases: readonly {
-    readonly name: string;
-    readonly address: string;
-  }[];
+  readonly targetAliases: readonly XrefIdentity[];
   readonly walkCoverage: z.infer<typeof xrefWalkCoverage> | null;
   readonly pointerCoverage: string | null;
-  readonly pointers: Array<
-    Omit<z.infer<typeof xrefPointer>, "from_address_hex" | "to_address_hex">
-  > | null;
+  readonly pointerCoverageReason: string | null;
+  /** The legacy recorded rows also retain incoming forwarding aliases. */
+  readonly pointers: StoredPointer[] | null;
 }
 
-/** Code from incoming-reference admission, plus the address field when one failed. */
-export interface KunaIncomingReferenceError {
+/** Code from reference admission, plus the address field when one failed. */
+interface KunaReferenceError {
   readonly code: string;
   readonly field?: string;
 }
+
+const xrefIdentity = (
+  fn: z.infer<typeof xrefFunction> | null,
+): XrefIdentity | null =>
+  fn === null ? null : { name: fn.name, address: fn.address };
 
 const isValidXrefFunction = (
   fn: unknown,
@@ -448,18 +475,20 @@ const parseXrefRowFast = (raw: unknown): z.infer<typeof xrefRow> => {
   return xrefRow.parse(raw);
 };
 
-/** Native --to unifies forwarding aliases; REA xrefs asks for the exact address. */
-export const parseKunaIncomingReferences = (
+/** Admit one Kuna selection. Incoming observations exclude forwarding aliases. */
+export const parseKunaReferences = (
   text: string,
   input: string,
   target: string,
-): Result<KunaIncomingReferences, KunaIncomingReferenceError> => {
+  direction: KunaReferenceDirection = "to",
+): Result<KunaReferences, KunaReferenceError> => {
   try {
     const document = xrefsDocument.parse(
       parseKunaJson(text, KUNA_XREF_OUTPUT_BYTES, addressKeys),
     );
     if (
       document.binary !== input ||
+      document.direction !== direction ||
       document.target.address !== target ||
       document.target.address_hex !== target
     )
@@ -488,35 +517,41 @@ export const parseKunaIncomingReferences = (
     const addresses = new Set<string>();
     let excludedAliasRows = 0;
     const arm64DirectCalls: KunaArm64DirectCall[] = [];
-    let pointers: Array<
-      Omit<z.infer<typeof xrefPointer>, "from_address_hex" | "to_address_hex">
-    > | null = null;
-    if (document.data_refs !== undefined) {
-      pointers = new Array(document.data_refs.length);
-      for (let i = 0; i < document.data_refs.length; i += 1) {
-        const pointer = document.data_refs[i]!;
-        if (
-          pointer.from_address !== pointer.from_address_hex ||
-          pointer.to_address !== pointer.to_address_hex
-        )
-          throw new KunaDocumentError("xref_endpoints");
-        if (!aliases.has(pointer.to_address))
-          throw new KunaDocumentError("xref_target");
-        if (pointer.to_address === target) addresses.add(pointer.from_address);
-        else excludedAliasRows += 1;
-        const {
-          from_address_hex: _from,
-          to_address_hex: _to,
-          ...kept
-        } = pointer;
-        pointers[i] = kept;
+    const instructionReferences: KunaInstructionReference[] = [];
+    const pointerRows: StoredPointer[] = [];
+    for (const pointer of document.data_refs ?? []) {
+      if (
+        pointer.from_address !== pointer.from_address_hex ||
+        pointer.to_address !== pointer.to_address_hex
+      )
+        throw new KunaDocumentError("xref_endpoints");
+      // --from can report several words in one selected data object. The
+      // document supplies the slots, but no independently stated upper bound.
+      if (
+        direction === "to"
+          ? !aliases.has(pointer.to_address)
+          : compareKunaAddresses(pointer.from_address, target) < 0
+      )
+        throw new KunaDocumentError("xref_target");
+      const { from_address_hex: _from, to_address_hex: _to, ...kept } = pointer;
+      pointerRows.push(kept);
+      if (direction === "to" && pointer.to_address !== target) {
+        excludedAliasRows += 1;
+        continue;
       }
+      if (direction === "to") addresses.add(pointer.from_address);
     }
+    const pointers = document.data_refs === undefined ? null : pointerRows;
+    const storedPointers =
+      pointers !== null && excludedAliasRows > 0
+        ? pointers.filter((pointer) => pointer.to_address === target)
+        : pointers;
     for (const raw of document.xrefs) {
       const row = parseXrefRowFast(raw);
       if (
         row.address !== row.address_hex ||
-        row.address !== row.from_address ||
+        row.address !==
+          (direction === "to" ? row.from_address : row.to_address) ||
         row.from_address !== row.from_address_hex ||
         row.to_address !== row.to_address_hex
       )
@@ -528,16 +563,34 @@ export const parseKunaIncomingReferences = (
           row.to_function.address !== row.to_function.address_hex)
       )
         throw new KunaDocumentError("xref_function_hex");
-      if (!aliases.has(row.to_address))
+      if (direction === "to") {
+        if (!aliases.has(row.to_address))
+          throw new KunaDocumentError("xref_target");
+        if (row.to_address !== target) {
+          excludedAliasRows += 1;
+          continue;
+        }
+        addresses.add(row.from_address);
+      } else if (
+        row.from_address !== target &&
+        row.from_function !== null &&
+        row.from_function.address !== target
+      ) {
+        // An exact instruction query can have a different containing entry.
+        // For other sites, preserve absent attribution but refuse a conflict.
         throw new KunaDocumentError("xref_target");
-      if (row.to_address !== target) {
-        excludedAliasRows += 1;
-        continue;
       }
-      addresses.add(row.from_address);
+      instructionReferences.push({
+        kind: row.kind,
+        from_address: row.from_address,
+        to_address: row.to_address,
+        from_function: xrefIdentity(row.from_function),
+        to_function: xrefIdentity(row.to_function),
+      });
       // An exact incoming call row alone does not distinguish indirect forms.
       // Accept only Kuna's arm64 BL with a literal matching the parsed target.
       if (
+        direction !== "to" ||
         row.kind !== "call" ||
         row.from_function === null ||
         row.instruction.length < 4 ||
@@ -562,6 +615,10 @@ export const parseKunaIncomingReferences = (
         });
     }
     return ok({
+      direction,
+      target,
+      instructionReferences,
+      storedPointers,
       addresses: [...addresses].sort(compareKunaAddresses),
       arm64DirectCalls,
       rows: document.xrefs.length + (document.data_refs?.length ?? 0),
@@ -572,6 +629,7 @@ export const parseKunaIncomingReferences = (
       })),
       walkCoverage: document.coverage ?? null,
       pointerCoverage: document.data_refs_coverage ?? null,
+      pointerCoverageReason: document.data_refs_reason ?? null,
       pointers,
       bytes: Buffer.byteLength(text),
       sha256: sha256Hex(text),

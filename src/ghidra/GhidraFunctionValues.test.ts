@@ -9,6 +9,7 @@ import {
   compactCallTargets,
 } from "../domain/native/nativeInstruction.fixture.js";
 import {
+  parseGhidraFunctionInput,
   parseGhidraFunctionResult,
   type GhidraFunctionOperation,
 } from "./GhidraFunctionValues.js";
@@ -1394,4 +1395,17 @@ it("accepts an address outside every function as an incoming-reference target, w
       observation({ ...ghidraFunctionIdentity(), classification: null }),
     ),
   ).toMatchObject({ ok: false, error: { _tag: "AnalysisOutputError" } });
+});
+
+it("keeps the Kuna opt-in out of Ghidra's bridge request", () => {
+  const legacy = parseGhidraFunctionInput("analyze_function", {
+    procedure: "main",
+  });
+  expect(
+    parseGhidraFunctionInput("analyze_function", {
+      procedure: "main",
+      include_structure: true,
+    }),
+  ).toEqual(legacy);
+  expect(legacy).toEqual({ ok: true, value: { procedure: "main" } });
 });

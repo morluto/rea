@@ -96,7 +96,9 @@ const inputSchemas = {
   resolve_native_call_targets: z
     .object({ document, address: ghidraInputAddressSchema })
     .strict(),
-  analyze_function: z.object({ procedure }).strict(),
+  analyze_function: z
+    .strictObject({ procedure, include_structure: z.boolean().exactOptional() })
+    .transform(({ procedure }) => ({ procedure })),
   procedure_assembly: z.object(directProcedure).strict(),
   procedure_callees: z.object(directProcedure).strict(),
   procedure_callers: z.object(directProcedure).strict(),

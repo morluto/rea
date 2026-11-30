@@ -60,6 +60,13 @@ and 12,000 edges. They accept positive Java integer counts and use the respectiv
 control. Completed Evidence remains accessible, but a new function dossier is
 observed with the accepted controls instead of replaying an earlier projection.
 
+Kuna's opt-in structure dossier uses `kuna.reference_projection_bytes` per
+reference direction. It defaults to 16 MiB and accepts 1,024 through 33,554,432
+bytes, with no launch seed. After a view reports `omitted_rows`, raise the
+setting and repeat `analyze_function` with `include_structure: true` to
+produce a new dossier. This budget is separate from engine-output, Evidence
+retention and page delivery limits. See [Kuna function structure](../kuna-provider.md#what-kuna-answers).
+
 The native decompiler payload control is separate from those projections and
 from decompile time. Its launch seed is
 `REA_GHIDRA_DECOMPILE_MAX_PAYLOAD_MIB`. Accepted explicit values are 1..2047 MiB:

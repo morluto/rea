@@ -474,8 +474,16 @@ export class HopperProvider implements AnalysisProviderCandidate {
               operation,
             };
             // The client validates each reply against its method contract.
+            const {
+              include_structure: _includeStructure,
+              ...functionParameters
+            } = parameters;
             const call = <M extends HopperReplyMethod>(method: M) =>
-              client.callTool(method, parameters, callOptions);
+              client.callTool(
+                method,
+                method === "analyze_function" ? functionParameters : parameters,
+                callOptions,
+              );
             if (operation === "list_names") {
               const names = await call("list_names");
               if (!names.ok) return names;

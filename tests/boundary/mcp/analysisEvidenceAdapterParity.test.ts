@@ -1,3 +1,14 @@
+import { AnalysisProviderRegistry } from "../../../src/application/binary/AnalysisProviderRegistry.js";
+import { composeBinarySession } from "../../../src/application/binary/BinarySessionComposition.js";
+import { KunaProvider } from "../../../src/kuna/KunaProvider.js";
+import { parseEvidence } from "../../../src/domain/evidence.js";
+import { functionDossierSchema } from "../../../src/domain/native/functionDossier.js";
+import { writeFakeKuna } from "../providers/kuna/fakeKuna.js";
+import {
+  machoInventoryImage,
+  MACHO_FUNCTIONS,
+  MACHO_INVENTORY_ENTRIES,
+} from "../providers/kuna/kunaMachoFixture.js";
 import { rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
@@ -467,5 +478,95 @@ mcpTest.for(
       mcpResult as unknown as JsonValue,
     );
     expect(found).toEqual(KNOWN_DIFFERENCES[name] ?? []);
+  },
+);
+
+mcpTest.skipIf(process.platform === "win32")(
+  "Kuna opts in to the same dossier structure through CLI and MCP",
+  async ({ mcp }) => {
+    const directory = await createTestTempDirectory(
+      "rea-kuna-structure-parity-",
+    );
+    const target = join(directory, "fixture");
+    await writeFile(target, machoInventoryImage());
+    const kuna = await writeFakeKuna(directory, {
+      functions: MACHO_FUNCTIONS,
+      inventoryEntries: MACHO_INVENTORY_ENTRIES,
+      inventoryImports: false,
+      flow: "unresolved",
+      pointerAliasReferences: true,
+    });
+    const createSession = () =>
+      composeBinarySession(
+        new AnalysisProviderRegistry(
+          [
+            new KunaProvider(
+              {
+                REA_KUNA_COMMAND: kuna,
+                REA_KUNA_CACHE_DIR: join(directory, "cache"),
+              },
+              { platform: process.platform },
+            ),
+          ],
+          "kuna",
+        ),
+      );
+    const cli = createCli({
+      ...dependencies,
+      createBinarySession: createSession,
+    });
+    const served = await serveInProcessCli(cli, [
+      "function",
+      target,
+      "main",
+      "--include-structure",
+      "--json",
+    ]);
+    expect(served.exitCode, served.stdout).toBe(0);
+    const cliEvidence = parseEvidence(JSON.parse(served.stdout));
+    const client = await mcp.connect(
+      createServer(
+        { kind: "session", session: createSession() },
+        {
+          environment: { ...process.env, ...INLINE_EVIDENCE_MCP_ENVIRONMENT },
+        },
+      ),
+    );
+    const opened = await client.callTool({
+      name: "open_binary",
+      arguments: { path: target },
+    });
+    expect(opened.isError, JSON.stringify(opened.content)).not.toBe(true);
+    const call = await client.callTool({
+      name: "analyze_function",
+      arguments: {
+        procedure: "main",
+        include_structure: true,
+        detail: "complete",
+      },
+    });
+    expect(call.isError, JSON.stringify(call.content)).not.toBe(true);
+    const mcpEvidence = parseEvidence(call.structuredContent);
+    const structure = (evidence: typeof cliEvidence) => {
+      const dossier = functionDossierSchema.parse(evidence.normalized_result);
+      expect(dossier.outgoing_references.length).toBeGreaterThan(0);
+      expect(
+        dossier.incoming_references.some(
+          ({ classification }) => classification?.kind === "pointer",
+        ),
+      ).toBe(true);
+      expect(dossier.basic_blocks[0]?.successor_edges).toEqual([
+        { kind: "indirect", target: null },
+      ]);
+      for (const facet of Object.values(dossier.scoped_coverage ?? {}))
+        expect(facet).toMatchObject({
+          source: { sha256: expect.stringMatching(/^[0-9a-f]{64}$/u) },
+        });
+      // Each adapter has its own staged input path in the producer JSON digest.
+      const { scoped_coverage: _coverage, ...facts } = dossier;
+      return facts;
+    };
+    expect(cliEvidence.parameters).toEqual(mcpEvidence.parameters);
+    expect(structure(cliEvidence)).toEqual(structure(mcpEvidence));
   },
 );

@@ -1,9 +1,24 @@
-import { expect, it as test } from "vitest";
+import { expect, it as test, onTestFinished } from "vitest";
 
 import { executeFunctionAnalysisEvidence } from "../../../../src/application/FunctionAnalysisEvidence.js";
+import { parseEvidence } from "../../../../src/domain/evidence.js";
 import { EnhancedTools } from "../../../../src/application/EnhancedTools.js";
-import { fakeKunaCalls, setFakeKunaBehavior } from "./fakeKuna.js";
-import { FUNCTIONS, run, session } from "./kunaSessionFixture.js";
+import { KunaQueryWork } from "../../../../src/kuna/KunaQueryWork.js";
+import { KunaReferenceQueries } from "../../../../src/kuna/KunaReferenceQueries.js";
+import { KunaRunSlots } from "../../../../src/kuna/KunaRunSlots.js";
+import { KunaTargetCommands } from "../../../../src/kuna/KunaTargetCommands.js";
+import {
+  fakeKunaCalls,
+  setFakeKunaBehavior,
+  type FakeKunaBehavior,
+} from "./fakeKuna.js";
+import { inspectKunaInstallationOwned } from "./kunaResourceScope.js";
+import {
+  FUNCTIONS,
+  run,
+  session,
+  unprovenCleanupLauncher,
+} from "./kunaSessionFixture.js";
 
 const it = test.skipIf(process.platform === "win32");
 
@@ -464,4 +479,221 @@ it("close cancels a running graph and queued xref before releasing their input",
   expect(
     (await fakeKunaCalls(kuna)).some(({ argv }) => argv[0] === "xrefs"),
   ).toBe(false);
+});
+
+const referenceQueryFixture = async (
+  behavior: FakeKunaBehavior,
+  cleanup?: ReturnType<typeof unprovenCleanupLauncher>,
+) => {
+  const { kuna, cacheRoot, target } = await session(
+    "rea-kuna-bidirectional-xrefs-",
+    behavior,
+  );
+  const installed = await inspectKunaInstallationOwned({
+    REA_KUNA_COMMAND: kuna,
+    REA_KUNA_CACHE_DIR: cacheRoot,
+  });
+  if (!installed.ok) throw new Error(installed.error.reason);
+  const owner = new AbortController();
+  const commands = new KunaTargetCommands(target, {
+    signal: owner.signal,
+    ...(cleanup === undefined ? {} : { launcher: cleanup.launcher }),
+  });
+  onTestFinished(async () => {
+    owner.abort();
+    cleanup?.release();
+    expect(await commands.close()).toEqual({ ok: true, value: null });
+  });
+  const queries = new KunaReferenceQueries(
+    new KunaQueryWork(commands, {
+      signal: owner.signal,
+      own: (promise) => promise,
+      runSlots: new KunaRunSlots(1),
+    }),
+  );
+  return {
+    query: (signal?: AbortSignal) =>
+      queries.functionReferences(installed.value, "0x2000", signal),
+    directions: async () =>
+      (await fakeKunaCalls(kuna))
+        .filter(({ argv }) => argv[0] === "xrefs")
+        .map(({ argv }) => argv[2]),
+    retry: () => setFakeKunaBehavior(kuna, { functions: FUNCTIONS }),
+    commands,
+  };
+};
+
+it.each(["to", "from"] as const)(
+  "keeps the successful direction when %s fails and retries only the failed direction",
+  async (failed) => {
+    const { query, directions, retry } = await referenceQueryFixture(
+      failed === "to" ? { xrefs: "not-json" } : { outgoingXrefs: "not-json" },
+    );
+    const first = await query();
+    const observed = {
+      ok: true,
+      value: { instructionReferences: [{ kind: "call" }] },
+    };
+    const refused = { ok: false, error: { _tag: "ProviderAdapterError" } };
+    expect(first).toMatchObject({
+      incoming: failed === "to" ? refused : observed,
+      outgoing: failed === "from" ? refused : observed,
+    });
+    await retry();
+    const retried = await query();
+    expect(retried).toMatchObject({ incoming: observed, outgoing: observed });
+    const successful = failed === "to" ? "outgoing" : "incoming";
+    expect(retried[successful]).toEqual(first[successful]);
+    expect(await directions()).toEqual(["--to", "--from", `--${failed}`]);
+  },
+);
+
+it("preserves inbound observations when the outbound query is cancelled", async () => {
+  const { query, directions, retry } = await referenceQueryFixture({
+    outgoingXrefs: "hang",
+  });
+  const controller = new AbortController();
+  const pending = query(controller.signal);
+  try {
+    await expect.poll(directions).toEqual(["--to", "--from"]);
+  } finally {
+    controller.abort();
+  }
+  const observed = await pending;
+  expect(observed).toMatchObject({
+    incoming: { ok: true, value: { direction: "to" } },
+    outgoing: { ok: false, error: { _tag: "AnalysisCancelledError" } },
+  });
+  await retry();
+  expect(await query()).toEqual(
+    expect.objectContaining({
+      incoming: observed.incoming,
+      outgoing: expect.objectContaining({ ok: true }),
+    }),
+  );
+  expect(await directions()).toEqual(["--to", "--from", "--from"]);
+});
+
+it("leaves outbound unattempted when inbound cleanup owns native admission", async () => {
+  const cleanup = unprovenCleanupLauncher("xrefs");
+  const { query, directions, commands } = await referenceQueryFixture(
+    {},
+    cleanup,
+  );
+  const result = await query(AbortSignal.timeout(3000));
+  expect(result).toMatchObject({
+    incoming: { ok: false, error: { cleanupIncomplete: true } },
+  });
+  expect(result).not.toHaveProperty("outgoing");
+  expect(await directions()).toEqual(["--to"]);
+  cleanup.release();
+  expect(await commands.close()).toEqual({ ok: true, value: null });
+});
+
+it("retains the bounded flow dossier as Evidence when reference cleanup is unproven", async () => {
+  const cleanup = unprovenCleanupLauncher("xrefs");
+  const { open, kuna } = await session(
+    "rea-kuna-structure-retained-cleanup-",
+    { flow: "unresolved" },
+    {},
+    cleanup.launcher,
+  );
+  const client = open();
+  try {
+    const result = await client.execute("analyze_function", {
+      procedure: "main",
+      include_structure: true,
+    });
+    if (result.ok) throw new Error("Unconfirmed cleanup reported success");
+    expect(result.error.cleanupIncomplete).toBe(true);
+    const partial = parseEvidence(result.error.partialObservation);
+    expect(partial.normalized_result).toMatchObject({
+      basic_blocks: [{ successor_edges: [{ kind: "indirect", target: null }] }],
+      scoped_coverage: {
+        cfg: { status: "partial" },
+        incoming_references: { status: "unknown" },
+        outgoing_references: { status: "unknown" },
+      },
+    });
+    expect(result.error.capturedOutput?.stdout).toContain('"direction":"to"');
+    expect(partial.raw_result).not.toHaveProperty(
+      "structure_sources.failures.incoming_references.details.captured_output",
+    );
+    expect(
+      (await fakeKunaCalls(kuna))
+        .filter(({ argv }) => argv[0] === "xrefs")
+        .map(({ argv }) => argv[2]),
+    ).toEqual(["--to"]);
+  } finally {
+    cleanup.release();
+    expect(await client.close()).toEqual({ ok: true, value: null });
+  }
+});
+
+it("keeps each concurrent dossier on its own error when graph cleanup is unproven", async () => {
+  const cleanup = unprovenCleanupLauncher("decompile-graph");
+  const { open, kuna } = await session(
+    "rea-kuna-shared-dossier-failure-",
+    { referenceDelayMs: 100 },
+    {},
+    cleanup.launcher,
+  );
+  const client = open();
+  const requests = FUNCTIONS.slice(0, 2).map(({ name, addr }) => ({
+    parameters: { procedure: name, include_structure: true },
+    procedure: { name, address: addr },
+  }));
+  try {
+    await run(client, "procedure_assembly", { procedure: "main" });
+    const responses = await Promise.all(
+      requests.map(({ parameters }) =>
+        client.execute("analyze_function", parameters, {
+          signal: AbortSignal.timeout(5000),
+        }),
+      ),
+    );
+    expect(
+      (await fakeKunaCalls(kuna)).filter(
+        ({ argv }) => argv[0] === "decompile-graph",
+      ),
+    ).toHaveLength(1);
+    const failures = responses.map((response) => {
+      if (response.ok)
+        throw new Error("Unconfirmed graph cleanup reported success");
+      expect(response.error).toMatchObject({
+        cleanupIncomplete: true,
+        diagnostics: { producer_operation: "kuna:call-graph" },
+      });
+      return response.error;
+    });
+    expect(failures[0]?.cause).toBe(failures[1]?.cause);
+    expect(failures[0]?.cause).toHaveProperty("partialObservation", undefined);
+    expect(failures[0]?.cleanupResources).toEqual(
+      failures[1]?.cleanupResources,
+    );
+    const evidence = failures.map(({ partialObservation }) =>
+      parseEvidence(partialObservation),
+    );
+    expect(
+      evidence.map(({ parameters, normalized_result }) => ({
+        parameters,
+        normalized_result,
+      })),
+    ).toMatchObject(
+      requests.map(({ parameters, procedure }) => ({
+        parameters,
+        normalized_result: { procedure, callers: [], callees: [] },
+      })),
+    );
+    expect(new Set(evidence.map(({ evidence_id }) => evidence_id)).size).toBe(
+      2,
+    );
+    cleanup.release();
+    expect(await client.close()).toEqual({ ok: true, value: null });
+    for (const failure of failures)
+      expect(failure.cleanupIncomplete).toBe(false);
+  } finally {
+    cleanup.release();
+    expect(await client.close()).toEqual({ ok: true, value: null });
+  }
 });

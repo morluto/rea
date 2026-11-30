@@ -3,6 +3,7 @@ import type {
   FunctionSnapshotCoordinateContext,
   FunctionSnapshot,
 } from "./functionDossierEvidence.js";
+import { hasScopedFunctionReferences } from "./native/functionDossier.js";
 import { sorted } from "./functionComparisonNormalization.js";
 import {
   hasStableNativeSymbol,
@@ -240,7 +241,21 @@ export const compareFunctionRelationships = (
       dimension,
       coordinateContext,
     );
-  return { calls: compare("calls"), references: compare("references") };
+  const references =
+    hasScopedFunctionReferences(left.dossier) ||
+    hasScopedFunctionReferences(right.dossier)
+      ? {
+          status: "unknown" as const,
+          leftCount:
+            left.dossier.incoming_references.length +
+            left.dossier.outgoing_references.length,
+          rightCount:
+            right.dossier.incoming_references.length +
+            right.dossier.outgoing_references.length,
+          limitations: [],
+        }
+      : compare("references");
+  return { calls: compare("calls"), references };
 };
 
 const compareRelationshipFacts = (

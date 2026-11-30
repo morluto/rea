@@ -1,30 +1,41 @@
 import { readRuntimeSetting } from "../config/runtimeAnalysisSettings.js";
 import type { AnalysisError } from "../domain/analysisErrorBase.js";
-import { AnalysisResourceConstraintError } from "../domain/analysisErrorCore.js";
+import {
+  AnalysisCancelledError,
+  AnalysisResourceConstraintError,
+  cancelledBy,
+} from "../domain/analysisErrorCore.js";
 import type { JsonValue } from "../domain/jsonValue.js";
 import type { FunctionDossier } from "../domain/native/functionDossier.js";
 import type { RelationshipCoverage } from "../domain/relationshipCoverage.js";
 import { ProviderAdapterError } from "../domain/providerAdapterError.js";
 import { err, ok, type Result } from "../domain/result.js";
+import { capturedKunaOutput } from "./KunaCommand.js";
 import { kunaProjectDeadline } from "./KunaConfiguration.js";
 import type { KunaInstallation } from "./KunaInstallation.js";
 import {
   KUNA_XREF_OUTPUT_BYTES,
   KunaCallGraphReader,
-  parseKunaIncomingReferences,
+  parseKunaReferences,
   type KunaCallGraph,
   type KunaGraphNode,
-  type KunaIncomingReferences,
+  type KunaReferenceDirection,
+  type KunaReferences,
 } from "./KunaReferenceFiles.js";
 import { KUNA_PROVIDER_ID } from "./KunaRelease.js";
 import type { KunaPendingQuery, KunaQueryWork } from "./KunaQueryWork.js";
 import { kunaUnavailable } from "./KunaUnavailable.js";
 
-/** Charge raw JSON bytes conservatively; retained projections are smaller. */
+/** Share one budget across both directions. Charge source bytes plus projection overhead. */
 const XREF_CACHE_BYTES = 16 * 1024 * 1024;
 /** Also bound metadata for empty results and queued native queries. */
 const XREF_CACHE_ENTRIES = 128;
 const PENDING_XREF_QUERIES = 8;
+const xrefCacheCharge = (value: KunaReferences): number =>
+  value.bytes +
+  256 +
+  value.instructionReferences.length * 192 +
+  (value.storedPointers?.length ?? 0) * 8;
 
 export interface KunaFunctionRelationships {
   readonly callers: readonly FunctionDossier["callers"][number][];
@@ -40,11 +51,8 @@ export class KunaReferenceQueries {
   /** Deterministic buffer failures belong to the same session as its graph. */
   #graphFailure: AnalysisError | undefined;
   #pendingGraph: KunaPendingQuery<KunaCallGraph> | undefined;
-  readonly #xrefs = new Map<string, KunaIncomingReferences>();
-  readonly #pendingXrefs = new Map<
-    string,
-    KunaPendingQuery<KunaIncomingReferences>
-  >();
+  readonly #xrefs = new Map<string, KunaReferences>();
+  readonly #pendingXrefs = new Map<string, KunaPendingQuery<KunaReferences>>();
   #xrefBytes = 0;
   constructor(private readonly work: KunaQueryWork) {}
 
@@ -228,28 +236,69 @@ export class KunaReferenceQueries {
     };
   }
 
-  async incoming(
+  incoming(
     installation: KunaInstallation,
     address: string,
     signal: AbortSignal | undefined,
-  ): Promise<Result<KunaIncomingReferences, AnalysisError>> {
-    const cached = this.#xrefs.get(address);
+  ): Promise<Result<KunaReferences, AnalysisError>> {
+    return this.#references(installation, address, "to", signal);
+  }
+
+  /** Run both directions with independently retained success or failure. */
+  async functionReferences(
+    installation: KunaInstallation,
+    address: string,
+    signal: AbortSignal | undefined,
+  ): Promise<{
+    readonly incoming: Result<KunaReferences, AnalysisError>;
+    readonly outgoing?: Result<KunaReferences, AnalysisError>;
+  }> {
+    const incoming = signal?.aborted
+      ? err(cancelledBy("xrefs", signal))
+      : await this.incoming(installation, address, signal);
+    // An unsettled child still owns native admission. Cancellation likewise
+    // stops acquisition before another command is requested.
+    if (
+      signal?.aborted ||
+      (!incoming.ok &&
+        (incoming.error.cleanupIncomplete ||
+          incoming.error instanceof AnalysisCancelledError))
+    )
+      return { incoming };
+    const outgoing = await this.#references(
+      installation,
+      address,
+      "from",
+      signal,
+    );
+    return { incoming, outgoing };
+  }
+
+  async #references(
+    installation: KunaInstallation,
+    address: string,
+    direction: KunaReferenceDirection,
+    signal: AbortSignal | undefined,
+  ): Promise<Result<KunaReferences, AnalysisError>> {
+    const key = `${direction}:${address}`;
+    const operation = direction === "to" ? "xrefs" : "kuna:outgoing-xrefs";
+    const cached = this.#xrefs.get(key);
     if (cached !== undefined) {
-      this.#xrefs.delete(address);
-      this.#xrefs.set(address, cached);
+      this.#xrefs.delete(key);
+      this.#xrefs.set(key, cached);
       return ok(cached);
     }
-    let pending = this.#pendingXrefs.get(address);
+    let pending = this.#pendingXrefs.get(key);
     if (pending?.signal.aborted === true) {
-      const retired = await this.work.retire(pending, signal, "xrefs");
+      const retired = await this.work.retire(pending, signal, operation);
       if (!retired.ok) return retired;
-      return this.incoming(installation, address, signal);
+      return this.#references(installation, address, direction, signal);
     }
     if (pending === undefined) {
       if (this.#pendingXrefs.size >= PENDING_XREF_QUERIES)
         return err(
           new AnalysisResourceConstraintError(
-            "xrefs",
+            operation,
             "capacity",
             "The session's native reference-query queue is full; await an existing query before starting another.",
             { limit_queries: PENDING_XREF_QUERIES },
@@ -260,42 +309,50 @@ export class KunaReferenceQueries {
         kunaProjectDeadline(installation.configuration),
       );
       if (!deadline.ok) return deadline;
-      pending = this.work.start<KunaIncomingReferences>(
+      pending = this.work.start<KunaReferences>(
         async (producerSignal) => {
           const run = await this.work.run({
             installation,
-            operation: "xrefs",
-            arguments: (input) => ["xrefs", input, "--to", address, "--json"],
+            operation,
+            arguments: (input) => [
+              "xrefs",
+              input,
+              `--${direction}`,
+              address,
+              "--json",
+            ],
             deadline: deadline.value,
             outputBytes: KUNA_XREF_OUTPUT_BYTES,
             signal: producerSignal,
           });
           if (!run.ok) return run;
           return this.#parsed(
-            parseKunaIncomingReferences(
+            parseKunaReferences(
               run.value.stdout.text,
               run.value.input,
               address,
+              direction,
             ),
-            "incoming references",
+            direction === "to" ? "incoming references" : "outgoing references",
+            run.value,
           );
         },
-        (value) => this.#cache(address, value),
+        (value) => this.#cache(key, value),
       );
-      this.#pendingXrefs.set(address, pending);
+      this.#pendingXrefs.set(key, pending);
       const current = pending;
       const release = () => {
-        if (this.#pendingXrefs.get(address) === current)
-          this.#pendingXrefs.delete(address);
+        if (this.#pendingXrefs.get(key) === current)
+          this.#pendingXrefs.delete(key);
       };
       void pending.promise.then(release, release);
     }
-    return this.work.wait(pending, signal, "xrefs");
+    return this.work.wait(pending, signal, operation);
   }
 
-  #cache(address: string, value: KunaIncomingReferences): void {
-    this.#xrefs.set(address, value);
-    this.#xrefBytes += value.bytes + 256;
+  #cache(key: string, value: KunaReferences): void {
+    this.#xrefs.set(key, value);
+    this.#xrefBytes += xrefCacheCharge(value);
     while (
       this.#xrefBytes > XREF_CACHE_BYTES ||
       this.#xrefs.size > XREF_CACHE_ENTRIES
@@ -303,7 +360,7 @@ export class KunaReferenceQueries {
       const oldest = this.#xrefs.entries().next().value;
       if (oldest === undefined) break;
       this.#xrefs.delete(oldest[0]);
-      this.#xrefBytes -= oldest[1].bytes + 256;
+      this.#xrefBytes -= xrefCacheCharge(oldest[1]);
     }
   }
 
@@ -323,11 +380,13 @@ export class KunaReferenceQueries {
       { readonly code: string; readonly field?: string | undefined }
     >,
     label: string,
+    snapshot: Parameters<typeof capturedKunaOutput>[0],
   ): Result<T, AnalysisError> {
     if (parsed.ok) return parsed;
     const { code, field } = parsed.error;
     return err(
       new ProviderAdapterError(KUNA_PROVIDER_ID, "kuna:references", {
+        capturedOutput: capturedKunaOutput(snapshot),
         diagnostics: {
           code,
           ...(field === undefined ? {} : { field }),

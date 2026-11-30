@@ -45,6 +45,7 @@ export interface KunaAnswer {
   readonly locations: readonly EvidenceLocation[];
   readonly limitations: readonly string[];
   readonly referenceSource?: JsonValue;
+  readonly structureSource?: JsonValue;
   readonly callDestinationEvidence?: Evidence;
   readonly requiresSourceEvidence?: true;
   readonly stringSource?: JsonValue;
@@ -268,6 +269,7 @@ export const buildKunaExecution = (
       ...(source === null &&
       answer.pseudocodeAbsence === undefined &&
       answer.referenceSource === undefined &&
+      answer.structureSource === undefined &&
       answer.stringSource === undefined
         ? {}
         : {
@@ -284,6 +286,9 @@ export const buildKunaExecution = (
               ...(answer.referenceSource === undefined
                 ? {}
                 : { references: answer.referenceSource }),
+              ...(answer.structureSource === undefined
+                ? {}
+                : { structure_sources: answer.structureSource }),
               ...(answer.stringSource === undefined
                 ? {}
                 : { strings: answer.stringSource }),

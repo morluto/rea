@@ -1,6 +1,6 @@
 # Kuna provider
 
-[Kuna](https://github.com/Noelo-Lab/kuna) is an Apache-2.0 decompiler distributed as one `kuna` executable. For a new installation, use Kuna 1.1000, REA's recommended verified release. REA uses a `kuna` you supply; it does not download, install, update or bundle Kuna. REA accepts other releases; `rea doctor` and analysis Evidence report them as unverified. Verification compares the reported version; it does not authenticate the executable. Analysis profiles retain the observed version and executable digest, independently of REA's current verified-release policy. The 1.1000 real-provider checks ran on macOS arm64; Linux and other hosts have not been verified with that release.
+[Kuna](https://github.com/Noelo-Lab/kuna) is an Apache-2.0 decompiler distributed as one `kuna` executable. For a new installation, use Kuna 1.1000, REA's recommended verified release. REA uses a `kuna` you supply; it does not download, install, update or bundle Kuna. REA accepts other releases; `rea doctor` and analysis Evidence report them as unverified. Verification compares the reported version; it does not authenticate the executable. Analysis profiles retain the observed version and executable digest, independently of REA's current verified-release policy. The verification policy compares against a baseline checked on macOS arm64. The [Kuna lane](testing-lanes.md#kuna-lane) also records a 1.1000 Linux x86-64 run and its target coverage.
 
 Kuna is static: it reads the selected image and never executes it. A source-built kuna needs its compiled specifications, which it finds through `KUNA_SPECS` or `SLEIGHHOME`. REA forwards each variable from the provider's selected environment when that environment sets it, and does not read the ambient process environment. The selected path and a content digest of that tree are part of the analysis profile and the export cache key. A relative path is resolved to an absolute path from REA's working directory when the configuration is read; the identity scan and the child both use that absolute path. A path that cannot be resolved is a configuration error. An unidentifiable tree gets one `reuse_fence` minted with the resolved profile and reused for later inspection and launch, so the export key matches the committed profile. Installation reads each selected tree under the function timeout (`REA_KUNA_TIMEOUT_MS`), or under the version-probe deadline when that timeout cannot be read. Each child spawn re-reads the tree under its own deadline, cancellation and cleanup owner, and is refused when the tree differs; a timed-out installation read is retried under the next accepted `kuna.function_timeout_ms`. A request that does not spawn a child does not read the tree. A release kuna carries its specifications and needs neither variable.
 
@@ -74,20 +74,61 @@ PE/COFF (x86-64) is admitted beside ELF and thin Mach-O executables for x86-64, 
 
 ## What Kuna answers
 
-| Tool                                                        | Source                                                                                                                           |
-| ----------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
-| `list_procedures`, `search_procedures`, `procedure_address` | Kuna's callable inventory (`kuna functions --json`), including import slots but not [Mach-O data](#mach-o-data-entries)          |
-| `address_name`                                              | Function entries, then the data labels Kuna's export assigns                                                                     |
-| `procedure_pseudo_code`, `batch_decompile`                  | The project export, or a single-function run while the export builds                                                             |
-| `procedure_assembly`                                        | The project export's labeled listing                                                                                             |
-| `procedure_callers`, `procedure_callees`                    | Call-kind edges from a lazy, body-free Kuna graph; synthetic import nodes are accepted by address                                |
-| `list_strings`, `search_strings`                            | Typed string candidates from one cached, reference-free scan; exact-address, literal and ECMAScript regex selection              |
-| `xrefs`                                                     | Exact-address incoming reference sites, with forwarding aliases filtered explicitly                                              |
-| `analyze_function`                                          | Pseudocode and assembly from the export, plus call relationships; typed references, comments, strings and CFG remain unavailable |
+| Tool                                                        | Source                                                                                                                  |
+| ----------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
+| `list_procedures`, `search_procedures`, `procedure_address` | Kuna's callable inventory (`kuna functions --json`), including import slots but not [Mach-O data](#mach-o-data-entries) |
+| `address_name`                                              | Function entries, then the data labels Kuna's export assigns                                                            |
+| `procedure_pseudo_code`, `batch_decompile`                  | The project export, or a single-function run while the export builds                                                    |
+| `procedure_assembly`                                        | The project export's labeled listing                                                                                    |
+| `procedure_callers`, `procedure_callees`                    | Call-kind edges from a lazy, body-free Kuna graph; synthetic import nodes are accepted by address                       |
+| `list_strings`, `search_strings`                            | Typed string candidates from one cached, reference-free scan; exact-address, literal and ECMAScript regex selection     |
+| `xrefs`                                                     | Exact-address incoming reference sites, with forwarding aliases filtered explicitly                                     |
+| `analyze_function`                                          | Pseudocode and assembly from the export, plus call relationships and optional bounded CFG and typed references          |
 
 Kuna's inventory gives some entries aliases, such as ELF versioned-symbol names and generated `sub_` names. Name selectors accept an alias that names one entry and list every entry a shared alias names. `search_procedures` matches aliases too: each entry appears once under its primary name, with the matching aliases in `matched_aliases`. `list_procedures` shows primary names only.
 
-Typed procedure references, basic blocks, raw-memory tools, annotations and type recovery are not available from this provider. Use another provider for those operations.
+Request optional structure with `include_structure: true` in MCP or
+`rea function IMAGE PROCEDURE --provider kuna --include-structure` in the CLI. The extra
+passes can scan the image twice for xrefs, so they run only on request. Use
+`inspect_analysis_view` to page `basic_blocks`, `incoming_references` or
+`outgoing_references`. Check `source_coverage` alongside page coverage.
+A complete CFG walk covers direct reachability within its byte window.
+Incoming references cover the exact selected address, and outgoing references
+cover Kuna's selected source. A stored pointer's width applies to its relocation
+word. Conditional edge polarity, memory access widths, global sizes and
+indirect-call slot attribution remain unknown. Scoped observations cannot
+establish full-function equality.
+
+CFG acquisition uses `kuna.function_timeout_ms`. Each reference direction
+uses `kuna.project_timeout_ms` and shares the existing session reference cache.
+Each enrichment producer uses a separate 16 MiB engine-output ceiling.
+`kuna.reference_projection_bytes` bounds compact UTF-8 JSON per normalized
+reference direction. The default is 16 MiB, with a range of 1 KiB to 32 MiB.
+When the limit omits rows, the dossier summary and retained reference view
+report `omitted_rows`, the effective `limit`, and recovery instructions. To
+recover more rows, raise the setting with MCP `update_analysis_settings`,
+repeat `analyze_function` with `include_structure: true`, and page the new
+Evidence. Existing pages cover the rows admitted to their original dossier.
+Successful sibling facets remain available after a producer fails.
+
+Measured with Kuna 1.1000 on Linux x86-64, on two source-owned ELF fixtures.
+Median dossier acquisition from three runs per mode is shown below. Cold runs
+used a fresh project cache, and warm runs repeated the request in the same
+session. These measurements include acquisition and Evidence construction.
+
+| ELF fixture           | Default cold / warm | Opt-in cold / warm |
+| --------------------- | ------------------: | -----------------: |
+| 17 KB branch fixture  |       1.02 s / 6 ms |    1.70 s / 211 ms |
+| 260 KB, 3,000 callers |      5.47 s / 37 ms |    7.33 s / 371 ms |
+
+The larger fixture's complete Evidence was 431,308 bytes with the default
+and 2,174,576 bytes with enrichment. Its MCP structured summary was 5,739
+bytes, approximately 1,900 tokens using REA's byte-based estimate. Median
+CPU for the cold/warm pair rose from 6.64 to 9.15 seconds and sampled
+process-family peak RSS from 225 to 303 MiB on that fixture. The timings
+are specific to these inputs and this host.
+
+Raw-memory tools, annotations and type recovery remain unavailable.
 
 ## How answers are produced
 

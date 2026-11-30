@@ -1,5 +1,8 @@
 import { z } from "zod";
-import { functionFacetAvailabilitySchema } from "../../native/functionDossier.js";
+import {
+  functionFacetAvailabilitySchema,
+  scopedFunctionCoverageSchema,
+} from "../../native/functionDossier.js";
 import { summaryViewResultBase } from "../analysisViewBase.js";
 
 /** Rows observed for one facet, or null when the provider declared that facet unavailable. */
@@ -66,6 +69,7 @@ const nativeFunctionSummarySchema = z.strictObject({
     .describe(
       "The provider's declared availability per facet, or null when it declared none. Unavailable facets name their reason here and in unknowns.",
     ),
+  scoped_coverage: scopedFunctionCoverageSchema.exactOptional(),
   counts: z.strictObject({
     assembly: declaredFacetCountSchema,
     basic_blocks: declaredFacetCountSchema,

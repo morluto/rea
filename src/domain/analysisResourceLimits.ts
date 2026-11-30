@@ -305,6 +305,11 @@ export const DEFAULT_KUNA_PROJECT_TIMEOUT_MS = 30 * 60 * 1000;
 /** One Kuna function decompile. */
 export const DEFAULT_KUNA_FUNCTION_TIMEOUT_MS = 120_000;
 
+/** Compact JSON bytes admitted per reference direction in an enriched dossier. */
+export const DEFAULT_KUNA_REFERENCE_PROJECTION_BYTES = 16 * 1024 * 1024;
+export const MINIMUM_KUNA_REFERENCE_PROJECTION_BYTES = 1024;
+export const MAXIMUM_KUNA_REFERENCE_PROJECTION_BYTES = 32 * 1024 * 1024;
+
 /** Pwntools artifact admission when producer_limits.input_bytes is omitted. */
 export const DEFAULT_PWNTOOLS_MAX_INPUT_BYTES = 32 * 1024 * 1024;
 export const MAXIMUM_PWNTOOLS_MAX_INPUT_BYTES = 1024 * 1024 * 1024;

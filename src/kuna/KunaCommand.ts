@@ -89,6 +89,8 @@ interface KunaCommandRequest {
   readonly outputBytes: number;
   /** Parses stdout as it arrives instead of buffering it; see `runOwnedCommand`. */
   readonly stdout?: Writable | undefined;
+  /** Deliver a settled exit 1 snapshot for function-flow document validation. */
+  readonly functionFlow?: true;
   readonly signal: AbortSignal;
   readonly retainFailedFileClose: (
     owner: KunaSpecCloseOwner,
@@ -438,6 +440,31 @@ export const runKunaCommand = async (
       };
     return { kind: "ok", snapshot };
   } catch (cause: unknown) {
+    // A decode gap can exit 1 with a complete flow document. Keep ordinary
+    // command failure authority until output and process cleanup have settled.
+    if (
+      request.functionFlow === true &&
+      cause instanceof OwnedCommandFailure &&
+      cause.reason === "process" &&
+      !cause.collectionFailure &&
+      cause.cleanupFailure === null &&
+      cause.cancellation === undefined &&
+      cause.snapshot?.exitCode === 1 &&
+      cause.snapshot.signal === null &&
+      cause.snapshot.outputIncomplete !== true &&
+      cause.snapshot.diagnosticTruncated !== true &&
+      cause.snapshot.stdout.invalidUtf8 !== true
+    ) {
+      if (budget.remainingMs() === 0)
+        return {
+          kind: "failed",
+          error: kunaOperationTimeout(request, {
+            cause,
+            capturedOutput: capturedKunaOutput(cause.snapshot),
+          }),
+        };
+      return { kind: "ok", snapshot: cause.snapshot };
+    }
     return commandFailure(cause, request);
   }
 };
@@ -580,11 +607,10 @@ export const copyAndHash = async (
   });
 
 /** Project a command's observed output without promoting diagnostic tails to complete text. */
-const capturedKunaOutput = (
-  snapshot: ProviderProcessSnapshot | null,
+export const capturedKunaOutput = (
+  snapshot: ProviderProcessSnapshot,
   failureReason?: OwnedCommandFailure["reason"],
-): AnalysisCapturedOutput | undefined => {
-  if (snapshot === null) return undefined;
+): AnalysisCapturedOutput => {
   const text = snapshot.stdout.text;
   let start = Math.max(0, text.length - 4096);
   // Drop the whole leading character when the cap falls inside its pair.
@@ -620,7 +646,10 @@ const commandFailure = (
         userMessage: `Cannot run ${request.installation.executable}: ${errorMessage(cause)}`,
       }),
     };
-  const capturedOutput = capturedKunaOutput(cause.snapshot, cause.reason);
+  const capturedOutput =
+    cause.snapshot === null
+      ? undefined
+      : capturedKunaOutput(cause.snapshot, cause.reason);
   const details = {
     cause,
     ...(capturedOutput === undefined ? {} : { capturedOutput }),

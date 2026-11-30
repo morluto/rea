@@ -8,7 +8,7 @@ import type {
   AnalysisOperationPort,
   ExecutionOptions,
 } from "../ports/AnalysisProvider.js";
-import { nativeProcedureInputSchema } from "../domain/native/nativeProcedureInput.js";
+import { functionAnalysisInputSchema } from "../domain/native/nativeProcedureInput.js";
 import type { BinaryTarget } from "../domain/binaryTargetTypes.js";
 import { parseFunctionDossier } from "../domain/native/functionDossier.js";
 import type { JsonValue } from "../domain/jsonValue.js";
@@ -39,7 +39,7 @@ export const executeFunctionAnalysisEvidence = async (
   const input = parseAnalysisInput(
     "analyze_function",
     parameters,
-    nativeProcedureInputSchema,
+    functionAnalysisInputSchema,
     options?.signal,
   );
   if (!input.ok) return input;
