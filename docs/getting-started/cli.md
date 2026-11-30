@@ -58,7 +58,9 @@ is supported by the command.
 Command options use the kebab-case spelling that `rea <command> --help`
 lists, such as `--max-rows`. The camelCase spelling of an option, such as
 `--maxRows`, fails with `PARSE_ERROR` and names the documented flag:
-`Unknown flag: --maxRows. Did you mean --max-rows?`
+`Unknown flag: --maxRows. Did you mean --max-rows?` Other unknown flags,
+missing flag values and surplus positional arguments also fail with
+`PARSE_ERROR` before the command runs.
 
 For a numeric option whose `--schema` also accepts decimal strings, the string
 branch carries the same numeric range as the integer branch, so a client that
@@ -1717,8 +1719,9 @@ backups identify the original bytes, and identical repeats create no new backup.
 Client IDs are case-insensitive for the helper-compatible catalog; documented
 aliases include `droid`/`factory`, `gemini`, `grok`, `kilo`/`kilocode`, `kimi`,
 `kiro`, `mastra`, `pi-agent`, `hermes-agent`, `cline-vscode`, and
-`codeium`/`cascade`. `github-copilot` selects VS Code; use
-`github-copilot-cli` for Copilot CLI. Amp uses `--agent amp`.
+`codeium`/`cascade`. `github-copilot` and `github-copilot-cli` select native
+Copilot configuration. Use `vscode` or `vscode_local` for VS Code's Local
+harness. Amp uses `--agent amp`.
 
 Kilo project registration follows its native configuration layers and requires a
 verified Git worktree. Selected `KILO_CONFIG`, `KILO_CONFIG_DIR` and

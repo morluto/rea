@@ -124,12 +124,14 @@ their per-call budgets (`max_file_bytes`, entry, depth and decoded-byte budgets,
 `inspect_elf_dependencies`, `inspect_elf_unwind_ranges`, `inspect_macho_function_starts`,
 `inspect_apple_ips`,
 `inspect_dwarf_units`, `inspect_native_initializers`, `inspect_pe_overlay`,
-`inspect_pe_resources` (`max_entries`), `inspect_api_contract` (`max_file_bytes`),
+`inspect_pe_resources` (`max_entries`), `inspect_kernel_module`, `inspect_api_contract` (`max_file_bytes`),
 `compare_wasm_interfaces` (`max_interface_bytes`),
 `trace_web_source_location` (`source_map_limits.*`),
 `inspect_v8_code_cache` (`max_file_bytes`, `max_strings`) and
 `inspect_erlang_beam` report it too. The per-page symbol-name text allowance of `inspect_elf_unwind_ranges` is a fixed allowance (`details.refusal.kind` `fixed_ceiling`); its `narrowing` asks for a smaller page `limit` or paging with `offset`. `inspect_erlang_beam` accepts `max_table_rows` (export,
 import and lambda rows combined; default 65,536, at most 1,048,576).
+
+`inspect_python_pyc` reports `details.limit` for each of its per-call budgets (`max_file_bytes`, `max_objects`, `max_depth` and `max_string_bytes`). When a pyc limit is the product of two budgets (`max_objects` and `max_depth`), the refusal lists them in `details.related_parameters` instead.
 
 ### Native table structure budget
 
@@ -586,6 +588,17 @@ JSON values stop at `MAX_JSON_DEPTH` (1000) in
 "JSON value exceeds maximum nesting depth of 1000. This release has no runtime
 override."
 
+XML syntax refuses element depth above 1024 (`xml-element-depth`) in
+[`xmlDocument.ts`](https://github.com/morluto/rea/blob/main/src/domain/xmlDocument.ts).
+saxes walks the open-element stack for every start tag, so an unbounded
+document is quadratic work before a later format guard runs. 1024 is above the
+desktop XML view cap of 494 and the plist nesting cap of 128, so those later
+guards still see a document they accept. This release has no runtime override.
+Callers see the fixed allowance "The XML element depth allowance" (1024
+levels). A provider that still holds the parse failure also reports
+`details.reported_limits.boundary` `xml-element-depth`. A deeper document
+fails at the syntax check and does not reach the plist nesting limit.
+
 Image4 DER parsing refuses four representation allowances. The Image4 DER depth
 allowance is 32 levels. The Image4 DER element allowance is 4096 elements. The
 Image4 property allowance is 256 properties. The Image4 string allowance is
@@ -784,8 +797,8 @@ editable setting or active worker telemetry.
 
 `inspect_artifact` and `extract_artifact` accept `bun`, `dotnet_bundle`,
 `node_sea`, `godot`, `iso9660`, `deno`, `wxapkg`, `tar` and
-`android_sparse_image`, `android_vbmeta`, `media_asset` and `android_dtbo`
-groups in `artifact_limits`. Their controls apply when
+`android_sparse_image`, `android_vbmeta`, `media_asset`, `android_dtbo` and
+`kubernetes_audit_log` groups in `artifact_limits`. Their controls apply when
 recognition or inventory encounters that format. Supplying a policy does not
 assert the format is present. Unsupported keys are rejected. Each group follows
 one domain-owned default policy. See [.NET bundles](../dotnet-bundles.md),
@@ -796,6 +809,13 @@ one domain-owned default policy. See [.NET bundles](../dotnet-bundles.md),
 [Android vbmeta](../guides/firmware/android-vbmeta.md),
 [media asset headers](../media-asset-headers.md) and
 [Android DTBO partition images](../android-dtbo.md) for format semantics.
+
+`artifact_limits.kubernetes_audit_log.line_bytes` sets the largest audit JSON
+record inspected from the log (default 4 MiB, range 1 byte to 16 MiB). The
+inventory reports the effective value and counts larger complete lines as
+capacity skips. Their contents are unexamined and their event, stage, and verb
+facts are unknown. To inspect them, raise the allowance on the next call or
+select a log with smaller records.
 
 `artifact_limits.expanded_bytes` selects aggregate plaintext work for ZIP, Bun,
 SEA, PCK, ISO 9660, Deno, wxapkg, tar, macOS flat `.pkg` (including
@@ -819,7 +839,7 @@ runtime override. See
 `artifact.member_count` (launch seed `REA_ARTIFACT_MEMBER_COUNT`, default
 100,000, range 1 to 2,147,483,647) is the session default for the per-call
 member counts `bun.module_count`, `dotnet_bundle.entry_count`,
-`node_sea.asset_count` and `deno.vfs_entries`. An explicit `artifact_limits`
+`node_sea.asset_count`, `deno.vfs_entries`, and `zip.member_count`. An explicit `artifact_limits`
 field wins for that call; otherwise the runtime override, then the launch
 seed, then the default applies (see [precedence](#precedence-and-lifetime)).
 A refusal at one of those fields also reports `details.limit` as that
@@ -828,7 +848,18 @@ recovery names both routes: the field for one large artifact, then
 `update_analysis_settings` (or the launch seed for a CLI invocation) for
 repeated work. When a non-default session value applies, inventory and
 extraction report the resolved `effective_limits` even if the call selected no
-`artifact_limits`. Other reader fields are per-call only.
+`artifact_limits`. Other reader fields are per-call only. Flutter APK
+inventory, Playwright trace import, and SAZ decoding have no `artifact_limits`
+field. They admit central-directory records at this session count. A refusal
+stays that count and reports `artifact.member_count` as the limit, with
+`parameter` unset. Raise the count with `update_analysis_settings`, or correct
+`REA_ARTIFACT_MEMBER_COUNT` for a CLI process. Android JNI library inventory
+uses the same session count. When that count stops the scan, the report stays
+partial and names that count, the unexamined remainder, and recovery through
+`update_analysis_settings` or `REA_ARTIFACT_MEMBER_COUNT`.
+`inspect_analysis_settings` includes this setting for `identify_flutter_build`,
+`inspect_dart_aot`, `inspect_playwright_trace`, `inspect_web_network_capture`,
+and `inspect_android_jni_bindings`.
 
 Failures preserve `details.reader_limit` with the exact parameter, effective
 value, units, supported range, required value when known, next-call scope and
