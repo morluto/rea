@@ -78,7 +78,7 @@ msgstr "Oleh N0zoM1z0 · 10 Oktober 2026"
 #: website/public/guides/javascript/index.html:536
 #: website/public/guides/native/index.html:537
 #: website/public/guides/rl-environments/index.html:544
-#: website/public/index.html:1345 website/public/showcase/aegis/index.html:840
+#: website/public/index.html:1346 website/public/showcase/aegis/index.html:840
 #: website/public/showcase/ctf/index.html:802
 #: website/public/showcase/dx-ball/index.html:810
 #: website/public/showcase/index.html:362
@@ -5505,20 +5505,20 @@ msgctxt "page:index.html"
 msgid "Skip to content"
 msgstr "Lewati ke konten"
 
-#: website/public/index.html:343 website/public/index.html:356
-#: website/public/index.html:354
+#: website/public/index.html:344 website/public/index.html:357
+#: website/public/index.html:355
 msgctxt "page:index.html"
 msgid "On this page"
 msgstr "Di halaman ini"
 
-#: website/public/index.html:234 website/public/index.html:344
+#: website/public/index.html:234 website/public/index.html:345
 msgctxt "page:index.html"
 msgid "Set up REA"
 msgstr "Siapkan REA"
 
 #. {ph0}: <a href="#setup" aria-current="location">
 #. {ph1}: </a>
-#: website/public/index.html:358
+#: website/public/index.html:359
 #, python-brace-format
 msgctxt "page:index.html"
 msgid "{ph0}Set up REA{ph1}"
@@ -5526,7 +5526,7 @@ msgstr "{ph0}Siapkan REA {ph1}"
 
 #. {ph0}: <a href="#dinosaur">
 #. {ph1}: </a>
-#: website/public/index.html:360
+#: website/public/index.html:361
 #, python-brace-format
 msgctxt "page:index.html"
 msgid "{ph0}Dinosaur game{ph1}"
@@ -5534,7 +5534,7 @@ msgstr "{ph0}Permainan dinosaurus{ph1}"
 
 #. {ph0}: <a href="#calculator">
 #. {ph1}: </a>
-#: website/public/index.html:361
+#: website/public/index.html:362
 #, python-brace-format
 msgctxt "page:index.html"
 msgid "{ph0}Calculator{ph1}"
@@ -5542,7 +5542,7 @@ msgstr "{ph0}Kalkulator{ph1}"
 
 #. {ph0}: <a href="#try-rea">
 #. {ph1}: </a>
-#: website/public/index.html:364
+#: website/public/index.html:365
 #, python-brace-format
 msgctxt "page:index.html"
 msgid "{ph0}Try REA{ph1}"
@@ -5550,7 +5550,7 @@ msgstr "{ph0}Coba REA {ph1}"
 
 #. {ph0}: <a href="#analyze">
 #. {ph1}: </a>
-#: website/public/index.html:365
+#: website/public/index.html:366
 #, python-brace-format
 msgctxt "page:index.html"
 msgid "{ph0}Go deeper{ph1}"
@@ -5568,7 +5568,7 @@ msgctxt "page:index.html"
 msgid "Find out how{ph0}software works."
 msgstr "Cari tahu bagaimana{ph0}perangkat lunak bekerja."
 
-#: website/public/index.html:245
+#: website/public/index.html:246
 msgctxt "page:index.html"
 msgid "Copy this into your coding agent:"
 msgstr "Tempel prompt ini ke agen pemrograman Anda:"
@@ -5581,33 +5581,33 @@ msgstr "Tempel prompt ini ke agen pemrograman Anda:"
 #. {ph5}: <i>
 #. {ph6}: </i>
 #. {ph7}: </span >
-#: website/public/index.html:248 website/public/index.html:1160
+#: website/public/index.html:249 website/public/index.html:1161
 #, python-brace-format
 msgctxt "page:index.html"
 msgid "{ph0}{ph1}{ph2}{ph3}{ph4}{ph5}{ph6}{ph7}Your coding agent"
 msgstr "{ph0}{ph1}{ph2}{ph3}{ph4}{ph5}{ph6}{ph7}Agen pengkodean Anda"
 
-#: website/public/index.html:253 website/public/index.html:279
-#: website/public/index.html:572 website/public/index.html:653
-#: website/public/index.html:877 website/public/index.html:1164
-#: website/public/index.html:1251 website/public/index.html:1279
+#: website/public/index.html:254 website/public/index.html:280
+#: website/public/index.html:573 website/public/index.html:654
+#: website/public/index.html:878 website/public/index.html:1165
+#: website/public/index.html:1252 website/public/index.html:1280
 msgctxt "page:index.html"
 msgid "Copy"
 msgstr "Salin"
 
-#: website/public/index.html:275
+#: website/public/index.html:276
 msgctxt "page:index.html"
 msgid "Or run this in your terminal:"
 msgstr "Atau jalankan perintah ini di terminal:"
 
-#: website/public/index.html:291
+#: website/public/index.html:292
 msgctxt "page:index.html"
 msgid "Approve the setup plan, then restart your agent."
 msgstr "Periksa dan setujui rencana perubahan, lalu mulai ulang agen Anda."
 
 #. {ph0}: <span>
 #. {ph1}: </span>
-#: website/public/index.html:419
+#: website/public/index.html:420
 #, python-brace-format
 msgctxt "page:index.html"
 msgid "{ph0}01{ph1} Decode branches"
@@ -5615,7 +5615,7 @@ msgstr "{ph0}01{ph1} Dekode cabang"
 
 #. {ph0}: <span>
 #. {ph1}: </span>
-#: website/public/index.html:427
+#: website/public/index.html:428
 #, python-brace-format
 msgctxt "page:index.html"
 msgid "{ph0}02{ph1} Trace calls"
@@ -5623,7 +5623,7 @@ msgstr "{ph0}02{ph1} Melacak panggilan"
 
 #. {ph0}: <span>
 #. {ph1}: </span>
-#: website/public/index.html:435
+#: website/public/index.html:436
 #, python-brace-format
 msgctxt "page:index.html"
 msgid "{ph0}03{ph1} Recover the rule"
@@ -5633,20 +5633,20 @@ msgstr "{ph0}03{ph1} Pulihkan aturan"
 #. {ph1}: </span>
 #. {ph2}: <span class="assembly-disclosure" aria-hidden="true" >
 #. {ph3}: </span>
-#: website/public/index.html:446
+#: website/public/index.html:447
 #, python-brace-format
 msgctxt "page:index.html"
 msgid "{ph0}Original x64 · selected instructions{ph1} {ph2}{ph3}"
 msgstr "{ph0}x64 asli * instruksi yang dipilih{ph1} {ph2}{ph3}"
 
-#: website/public/index.html:488
+#: website/public/index.html:489
 msgctxt "page:index.html"
 msgid "01 · Which branch?"
 msgstr "01 * Cabang mana?"
 
 #. {ph0}: <strong>
 #. {ph1}: </strong>
-#: website/public/index.html:489
+#: website/public/index.html:490
 #, python-brace-format
 msgctxt "page:index.html"
 msgid ""
@@ -5655,29 +5655,29 @@ msgid ""
 msgstr ""
 "“{ph0}0x5b? 0x5c?{ph1} Dua lompatan ke tempat yang sama. Operator mana ini?”"
 
-#: website/public/index.html:493
+#: website/public/index.html:494
 msgctxt "page:index.html"
 msgid "Look up the command IDs, then label the branch."
 msgstr "Cari ID perintah, lalu beri label pada cabang."
 
-#: website/public/index.html:499
+#: website/public/index.html:500
 msgctxt "page:index.html"
 msgid "Divide ÷"
 msgstr "Membagi ÷"
 
-#: website/public/index.html:503
+#: website/public/index.html:504
 msgctxt "page:index.html"
 msgid "Multiply ×"
 msgstr "Kalikan ×"
 
-#: website/public/index.html:508
+#: website/public/index.html:509
 msgctxt "page:index.html"
 msgid "02 · What do the calls do?"
 msgstr "02 · Apa yang dilakukan fungsi yang dipanggil?"
 
 #. {ph0}: <strong >
 #. {ph1}: </strong >
-#: website/public/index.html:509
+#: website/public/index.html:510
 #, python-brace-format
 msgctxt "page:index.html"
 msgid ""
@@ -5687,24 +5687,24 @@ msgstr ""
 "\"100 sudah jelas. Panggilan itu hanya alamat. {ph0}Yang mana yang membelah?"
 " Nilai mana yang masuk?{ph1}”"
 
-#: website/public/index.html:515
+#: website/public/index.html:516
 msgctxt "page:index.html"
 msgid "Inspect the helpers and trace the stored values."
 msgstr "Periksa fungsi pembantu dan lacak nilai yang disimpan."
 
-#: website/public/index.html:525
+#: website/public/index.html:526
 msgctxt "page:index.html"
 msgid "Divide"
 msgstr "Membagi"
 
-#: website/public/index.html:530
+#: website/public/index.html:531
 msgctxt "page:index.html"
 msgid "03 · What is the rule?"
 msgstr "03 · Apa aturannya?"
 
 #. {ph0}: <strong>
 #. {ph1}: </strong>
-#: website/public/index.html:531
+#: website/public/index.html:532
 #, python-brace-format
 msgctxt "page:index.html"
 msgid ""
@@ -5714,25 +5714,25 @@ msgstr ""
 "\"Jalur ini dikalikan dengan masukan lainnya. Jadi {ph0}10% berarti 10% dari"
 " 200{ph1} setelah +.”"
 
-#: website/public/index.html:535
+#: website/public/index.html:536
 msgctxt "page:index.html"
 msgid "Name the operands and check both operator paths."
 msgstr "Beri nama operan dan periksa kedua jalur operator."
 
-#: website/public/index.html:544
+#: website/public/index.html:545
 msgctxt "page:index.html"
 msgid "An analyst thinking at a computer"
 msgstr "Seorang analis berpikir di depan komputer"
 
-#: website/public/index.html:553 website/public/index.html:478
-#: website/public/index.html:544
+#: website/public/index.html:554 website/public/index.html:479
+#: website/public/index.html:545
 msgctxt "page:index.html"
 msgid "Illustrative expert reasoning"
 msgstr "Penalaran ahli ilustratif"
 
 #. {ph0}: <strong >
 #. {ph1}: </strong >
-#: website/public/index.html:556
+#: website/public/index.html:557
 #, python-brace-format
 msgctxt "page:index.html"
 msgid ""
@@ -5750,20 +5750,20 @@ msgstr ""
 #. {ph5}: <i>
 #. {ph6}: </i>
 #. {ph7}: </span >
-#: website/public/index.html:567
+#: website/public/index.html:568
 #, python-brace-format
 msgctxt "page:index.html"
 msgid "{ph0}{ph1}{ph2}{ph3}{ph4}{ph5}{ph6}{ph7}Example prompt · Calculator"
 msgstr "{ph0}{ph1}{ph2}{ph3}{ph4}{ph5}{ph6}{ph7}Contoh prompt * Kalkulator"
 
-#: website/public/index.html:589
+#: website/public/index.html:590
 msgctxt "page:index.html"
 msgid "Example answer · based on the findings"
 msgstr "Contoh jawaban * berdasarkan temuan"
 
 #. {ph0}: <strong>
 #. {ph1}: </strong>
-#: website/public/index.html:592
+#: website/public/index.html:593
 #, python-brace-format
 msgctxt "page:index.html"
 msgid ""
@@ -5771,69 +5771,69 @@ msgid ""
 msgstr ""
 "Setelah +, tombol % mengambil {ph0}persentase dari angka pertama.{ph1}"
 
-#: website/public/index.html:605
+#: website/public/index.html:606
 msgctxt "page:index.html"
 msgid "REA supplies"
 msgstr "REA menyediakan"
 
-#: website/public/index.html:606
+#: website/public/index.html:607
 msgctxt "page:index.html"
 msgid "The handler’s instructions, decompiled code and calls."
 msgstr "Instruksi pawang, kode yang didekompilasi, dan panggilan."
 
-#: website/public/index.html:611
+#: website/public/index.html:612
 msgctxt "page:index.html"
 msgid "Your agent explains"
 msgstr "Agen Anda menjelaskan"
 
-#: website/public/index.html:612
+#: website/public/index.html:613
 msgctxt "page:index.html"
 msgid "Which branch applies, what it calculates and how to rebuild it."
 msgstr ""
 "Cabang mana yang berlaku, apa yang menghitungnya, dan bagaimana membangunnya"
 " kembali."
 
-#: website/public/index.html:636
+#: website/public/index.html:637
 msgctxt "page:index.html"
 msgid "Example 01 · Chrome’s dinosaur game"
 msgstr "Contoh 01 * Game dinosaurus Chrome"
 
-#: website/public/index.html:637
+#: website/public/index.html:638
 msgctxt "page:index.html"
 msgid "Why does the dinosaur get faster?"
 msgstr "Mengapa dinosaurus semakin cepat?"
 
-#: website/public/index.html:716
+#: website/public/index.html:717
 msgctxt "page:index.html"
 msgid "Play"
 msgstr "Main"
 
-#: website/public/index.html:719
+#: website/public/index.html:720
 msgctxt "page:index.html"
 msgid "Jump ↑"
 msgstr "Lompat ↑"
 
-#: website/public/index.html:720
+#: website/public/index.html:721
 msgctxt "page:index.html"
 msgid "Restart"
 msgstr "Mulai ulang"
 
-#: website/public/index.html:723
+#: website/public/index.html:724
 msgctxt "page:index.html"
 msgid "Speed"
 msgstr "Kecepatan"
 
-#: website/public/index.html:733
+#: website/public/index.html:734
 msgctxt "page:index.html"
 msgid "Use the recovered acceleration rule"
 msgstr "Gunakan aturan akselerasi yang dipulihkan"
 
-#: website/public/index.html:737
+#: website/public/index.html:738
 msgctxt "page:index.html"
 msgid "Original rule: start at 6, then increase toward 13."
 msgstr "Aturan awal: mulai dari 6, lalu tingkatkan menjadi 13."
 
-#: website/public/index.html:740
+#: website/public/index.html:741
 msgctxt "page:index.html"
 msgid "Move the slider to set your own speed. Space or Jump clears a cactus."
 msgstr ""
@@ -5846,7 +5846,7 @@ msgstr ""
 #. {ph3}: </span >
 #. {ph4}: <span class="terminal-cursor" aria-hidden="true">
 #. {ph5}: </span>
-#: website/public/index.html:662
+#: website/public/index.html:663
 #, python-brace-format
 msgctxt "page:index.html"
 msgid ""
@@ -5860,19 +5860,19 @@ msgstr ""
 
 #. {ph0}: <a href="https://wayou.github.io/t-rex-runner/" >
 #. {ph1}: </a >
-#: website/public/index.html:760
+#: website/public/index.html:761
 #, python-brace-format
 msgctxt "page:index.html"
 msgid "Inspected target: {ph0}wayou’s Chromium-derived browser edition{ph1}."
 msgstr ""
 "Target yang diperiksa: {ph0}edisi peramban turunan Chromium wayou{ph1}."
 
-#: website/public/index.html:751
+#: website/public/index.html:752
 msgctxt "page:index.html"
 msgid "Open the speed lab →"
 msgstr "Buka lab kecepatan →"
 
-#: website/public/index.html:782
+#: website/public/index.html:783
 msgctxt "page:index.html"
 msgid "What each part does"
 msgstr "Apa yang dilakukan setiap bagian"
@@ -5883,7 +5883,7 @@ msgstr "Apa yang dilakukan setiap bagian"
 #. {ph3}: </span >
 #. {ph4}: <span class="flow-note" >
 #. {ph5}: </span >
-#: website/public/index.html:784
+#: website/public/index.html:785
 #, python-brace-format
 msgctxt "page:index.html"
 msgid ""
@@ -5900,7 +5900,7 @@ msgstr ""
 #. {ph3}: </span >
 #. {ph4}: <span class="flow-note" >
 #. {ph5}: </span >
-#: website/public/index.html:791
+#: website/public/index.html:792
 #, python-brace-format
 msgctxt "page:index.html"
 msgid ""
@@ -5917,7 +5917,7 @@ msgstr ""
 #. {ph3}: </span >
 #. {ph4}: <span class="flow-note" >
 #. {ph5}: </span >
-#: website/public/index.html:799
+#: website/public/index.html:800
 #, python-brace-format
 msgctxt "page:index.html"
 msgid ""
@@ -5927,13 +5927,13 @@ msgstr ""
 "{ph0}03 * Kamu{ph1}{ph2}Mengubah kecepatan dan bermain{ph3}{ph4}Coba "
 "akselerasi asli, lalu pilih kecepatan Anda sendiri.{ph5}"
 
-#: website/public/index.html:757
+#: website/public/index.html:758
 msgctxt "page:index.html"
 msgid "See the script, checks and how to try the analysis"
 msgstr "Lihat skrip, cek, dan cara mencoba analisisnya"
 
 #. {ph0}: <code>index.js</code>
-#: website/public/index.html:809
+#: website/public/index.html:810
 #, python-brace-format
 msgctxt "page:index.html"
 msgid ""
@@ -5943,7 +5943,7 @@ msgstr ""
 "REA memeriksa edisi browser HTTP melalui koneksi debugging lokal dan "
 "mengembalikan yang dimuat {ph0}, termasuk sumber dan intisarinya."
 
-#: website/public/index.html:822
+#: website/public/index.html:823
 msgctxt "page:index.html"
 msgid ""
 "We called the original game’s update function in a controlled browser check,"
@@ -5957,7 +5957,7 @@ msgstr ""
 
 #. {ph0}: <a href="examples/dino-lab/">
 #. {ph1}: </a>
-#: website/public/index.html:828
+#: website/public/index.html:829
 #, python-brace-format
 msgctxt "page:index.html"
 msgid ""
@@ -5974,7 +5974,7 @@ msgstr ""
 #. {ph1}: </a>
 #. {ph2}: <a href="https://wayou.github.io/t-rex-runner/" >
 #. {ph3}: </a >
-#: website/public/index.html:834
+#: website/public/index.html:835
 #, python-brace-format
 msgctxt "page:index.html"
 msgid ""
@@ -5992,7 +5992,7 @@ msgstr ""
 #. {ph1}: </a >
 #. {ph2}: <a href="assets/licenses/dinosaur.txt" >
 #. {ph3}: </a >
-#: website/public/index.html:843
+#: website/public/index.html:844
 #, python-brace-format
 msgctxt "page:index.html"
 msgid ""
@@ -6001,34 +6001,34 @@ msgstr ""
 "{ph0}Kode kecepatan yang diperiksa{ph1} · {ph2} Penulis Chromium * Lisensi "
 "BSD{ph3}"
 
-#: website/public/index.html:860
+#: website/public/index.html:861
 msgctxt "page:index.html"
 msgid "Example 02 · Windows Calculator"
 msgstr "Contoh 02 * Kalkulator Windows"
 
-#: website/public/index.html:861
+#: website/public/index.html:862
 msgctxt "page:index.html"
 msgid "Rebuild Calculator’s % button."
 msgstr "Buat ulang tombol % Kalkulator."
 
-#: website/public/index.html:966
+#: website/public/index.html:967
 msgctxt "page:index.html"
 msgid "Reset"
 msgstr "Reset"
 
-#: website/public/index.html:974
+#: website/public/index.html:975
 msgctxt "page:index.html"
 msgid "10% of 200 = 20. Then 200 + 20 = 220."
 msgstr "10% dari 200 = 20. Kemudian 200 + 20 = 220."
 
-#: website/public/index.html:977
+#: website/public/index.html:978
 msgctxt "page:index.html"
 msgid "Interactive illustration of the inspected percentage rule."
 msgstr "Ilustrasi interaktif dari aturan persentase yang diinspeksi."
 
 #. {ph0}: <code>previous = 200</code>
 #. {ph1}: <code>current = 10</code>
-#: website/public/index.html:985
+#: website/public/index.html:986
 #, python-brace-format
 msgctxt "page:index.html"
 msgid "For this example, {ph0} and {ph1}."
@@ -6040,7 +6040,7 @@ msgstr "Untuk contoh ini, {ph0} dan {ph1}."
 #. {ph3}: </span >
 #. {ph4}: <span class="terminal-cursor" aria-hidden="true">
 #. {ph5}: </span>
-#: website/public/index.html:886
+#: website/public/index.html:887
 #, python-brace-format
 msgctxt "page:index.html"
 msgid ""
@@ -6051,7 +6051,7 @@ msgstr ""
 "{ph0}›{ph1}{ph2}Gunakan REA untuk memeriksa tombol % Kalkulator Windows. "
 "Pulihkan aturan setelah + dan × {ph3}{ph4}{ph5}"
 
-#: website/public/index.html:902
+#: website/public/index.html:903
 msgctxt "page:index.html"
 msgid "With +"
 msgstr "Dengan +"
@@ -6059,13 +6059,13 @@ msgstr "Dengan +"
 #. {ph0}: <span>
 #. {ph1}: </span >
 #. {ph2}: <code>10% of 200 = 20 → 200 + 20 = 220</code>
-#: website/public/index.html:903
+#: website/public/index.html:904
 #, python-brace-format
 msgctxt "page:index.html"
 msgid "{ph0}Take 10% of the first number.{ph1}{ph2}"
 msgstr "{ph0}Ambil 10% dari angka pertama.{ph1}{ph2}"
 
-#: website/public/index.html:909
+#: website/public/index.html:910
 msgctxt "page:index.html"
 msgid "With ×"
 msgstr "Dengan ×"
@@ -6073,13 +6073,13 @@ msgstr "Dengan ×"
 #. {ph0}: <span>
 #. {ph1}: </span>
 #. {ph2}: <code>200 × 0.1 = 20</code>
-#: website/public/index.html:910
+#: website/public/index.html:911
 #, python-brace-format
 msgctxt "page:index.html"
 msgid "{ph0}Turn 10% into 0.1.{ph1}{ph2}"
 msgstr "{ph0}Ubah 10% menjadi 0,1.{ph1}{ph2}"
 
-#: website/public/index.html:1000
+#: website/public/index.html:1001
 msgctxt "page:index.html"
 msgid "From the installed app to a working % button"
 msgstr "Dari aplikasi yang diinstal ke tombol % yang berfungsi"
@@ -6091,7 +6091,7 @@ msgstr "Dari aplikasi yang diinstal ke tombol % yang berfungsi"
 #. {ph4}: <span class="flow-note" >
 #. {ph5}: <code>100</code>
 #. {ph6}: </span >
-#: website/public/index.html:1013
+#: website/public/index.html:1014
 #, python-brace-format
 msgctxt "page:index.html"
 msgid ""
@@ -6109,7 +6109,7 @@ msgstr ""
 #. {ph3}: </span >
 #. {ph4}: <span class="flow-note" >
 #. {ph5}: </span >
-#: website/public/index.html:1021
+#: website/public/index.html:1022
 #, python-brace-format
 msgctxt "page:index.html"
 msgid ""
@@ -6121,12 +6121,12 @@ msgstr ""
 "aturan{ph3}{ph4}Periksa silang cabang dengan sumber Microsoft, lalu coba + "
 "dan × {ph5}"
 
-#: website/public/index.html:984
+#: website/public/index.html:985
 msgctxt "page:index.html"
 msgid "See the real code and how the answer was checked"
 msgstr "Lihat kode sebenarnya dan bagaimana jawabannya diperiksa"
 
-#: website/public/index.html:1056
+#: website/public/index.html:1057
 msgctxt "page:index.html"
 msgid ""
 "Inspected with REA 4.1.0: Windows Calculator 11.2508.4.0, x64. The readable "
@@ -6147,7 +6147,7 @@ msgstr ""
 #. {ph3}: </a >
 #. {ph4}: <a href="guides/native/">
 #. {ph5}: </a>
-#: website/public/index.html:1061
+#: website/public/index.html:1062
 #, python-brace-format
 msgctxt "page:index.html"
 msgid ""
@@ -6157,17 +6157,17 @@ msgstr ""
 "{ph0}Implementasi persentase{ph1} · {ph2}Kasus uji Microsoft{ph3} · "
 "{ph4}Panduan penyiapan asli{ph5}"
 
-#: website/public/index.html:1195
+#: website/public/index.html:1196
 msgctxt "page:index.html"
 msgid "Your first investigation"
 msgstr "Investigasi pertamamu"
 
-#: website/public/index.html:1196
+#: website/public/index.html:1197
 msgctxt "page:index.html"
 msgid "Try REA on a small app."
 msgstr "Coba REA di aplikasi kecil."
 
-#: website/public/index.html:1197
+#: website/public/index.html:1198
 msgctxt "page:index.html"
 msgid ""
 "Download our Notes example, trace its CSV export, and check one changed "
@@ -6176,17 +6176,17 @@ msgstr ""
 "Unduh contoh Catatan kami, lacak ekspor CSV - nya, dan periksa satu input "
 "yang diubah."
 
-#: website/public/index.html:1202
+#: website/public/index.html:1203
 msgctxt "page:index.html"
 msgid "Try the guided example"
 msgstr "Coba contoh terpandu"
 
-#: website/public/index.html:1219
+#: website/public/index.html:1220
 msgctxt "page:index.html"
 msgid "Native binaries"
 msgstr "Program kode mesin"
 
-#: website/public/index.html:1220
+#: website/public/index.html:1221
 msgctxt "page:index.html"
 msgid ""
 "Inspect functions, strings, references and call relationships in executables"
@@ -6195,27 +6195,27 @@ msgstr ""
 "Periksa fungsi, string, referensi, dan hubungan pemanggilan fungsi di "
 "executable dan pustaka."
 
-#: website/public/index.html:1224
+#: website/public/index.html:1225
 msgctxt "page:index.html"
 msgid "Native analysis guide"
 msgstr "Analisis panduan program kode mesin"
 
-#: website/public/index.html:1227
+#: website/public/index.html:1228
 msgctxt "page:index.html"
 msgid "JavaScript & Electron"
 msgstr "JavaScript & Electron"
 
-#: website/public/index.html:1229
+#: website/public/index.html:1230
 msgctxt "page:index.html"
 msgid "Application workflows"
 msgstr "Alur kerja aplikasi"
 
-#: website/public/index.html:1232
+#: website/public/index.html:1233
 msgctxt "page:index.html"
 msgid "Browser & runtime activity"
 msgstr "Aktivitas browser & waktu proses"
 
-#: website/public/index.html:1233
+#: website/public/index.html:1234
 msgctxt "page:index.html"
 msgid ""
 "Capture selected browser or process activity, then compare the results "
@@ -6224,12 +6224,12 @@ msgstr ""
 "Tangkap browser atau aktivitas proses yang dipilih, lalu bandingkan hasilnya"
 " di seluruh proses."
 
-#: website/public/index.html:1237
+#: website/public/index.html:1238
 msgctxt "page:index.html"
 msgid "Browser observation guide"
 msgstr "Panduan pengamatan browser"
 
-#: website/public/index.html:1308
+#: website/public/index.html:1309
 msgctxt "page:index.html"
 msgid "Any questions?"
 msgstr "Ada pertanyaan?"
@@ -6244,27 +6244,27 @@ msgstr ""
 "pengkodean Anda. Ikuti panduan yang jelas dan coba contoh interaktif dengan "
 "REA ."
 
-#: website/public/index.html:253
+#: website/public/index.html:254
 msgctxt "page:index.html"
 msgid "Copy REA installation prompt"
 msgstr "Salin prompt instalasi REA"
 
-#: website/public/index.html:279
+#: website/public/index.html:280
 msgctxt "page:index.html"
 msgid "Copy setup command"
 msgstr "Salin perintah pengaturan"
 
-#: website/public/index.html:414
+#: website/public/index.html:415
 msgctxt "page:index.html"
 msgid "Follow the manual Calculator analysis"
 msgstr "Ikuti analisis Kalkulator manual"
 
-#: website/public/index.html:572
+#: website/public/index.html:573
 msgctxt "page:index.html"
 msgid "Copy Calculator percentage question"
 msgstr "Salin pertanyaan persentase Kalkulator"
 
-#: website/public/index.html:706
+#: website/public/index.html:707
 msgctxt "page:index.html"
 msgid ""
 "Dinosaur mini-game. Use the Jump button or press Space while the game is "
@@ -6273,22 +6273,22 @@ msgstr ""
 "Mini-game dinosaurus. Gunakan tombol Lompat atau tekan Spasi saat permainan "
 "difokuskan."
 
-#: website/public/index.html:653
+#: website/public/index.html:654
 msgctxt "page:index.html"
 msgid "Copy dinosaur analysis prompt"
 msgstr "Salin prompt analisis dinosaurus"
 
-#: website/public/index.html:923
+#: website/public/index.html:924
 msgctxt "page:index.html"
 msgid "Choose the calculation"
 msgstr "Pilih perhitungan"
 
-#: website/public/index.html:877
+#: website/public/index.html:878
 msgctxt "page:index.html"
 msgid "Copy Calculator analysis prompt"
 msgstr "Salin prompt analisis Kalkulator"
 
-#: website/public/index.html:1345
+#: website/public/index.html:1346
 msgctxt "page:index.html"
 msgid "Back to top"
 msgstr "Kembali ke atas"
@@ -10837,7 +10837,7 @@ msgstr "Panduan"
 #: website/public/guides/javascript/index.html:528
 #: website/public/guides/native/index.html:529
 #: website/public/guides/rl-environments/index.html:536
-#: website/public/index.html:1337 website/public/showcase/aegis/index.html:832
+#: website/public/index.html:1338 website/public/showcase/aegis/index.html:832
 #: website/public/showcase/ctf/index.html:794
 #: website/public/showcase/dx-ball/index.html:802
 #: website/public/showcase/index.html:354
@@ -10860,7 +10860,7 @@ msgstr "Kode sumber"
 #: website/public/guides/javascript/index.html:529
 #: website/public/guides/native/index.html:530
 #: website/public/guides/rl-environments/index.html:537
-#: website/public/index.html:1338 website/public/showcase/aegis/index.html:833
+#: website/public/index.html:1339 website/public/showcase/aegis/index.html:833
 #: website/public/showcase/ctf/index.html:795
 #: website/public/showcase/dx-ball/index.html:803
 #: website/public/showcase/index.html:355
@@ -10883,7 +10883,7 @@ msgstr "Lisensi MIT"
 #: website/public/guides/javascript/index.html:530
 #: website/public/guides/native/index.html:531
 #: website/public/guides/rl-environments/index.html:538
-#: website/public/index.html:1339 website/public/showcase/aegis/index.html:834
+#: website/public/index.html:1340 website/public/showcase/aegis/index.html:834
 #: website/public/showcase/ctf/index.html:796
 #: website/public/showcase/dx-ball/index.html:804
 #: website/public/showcase/index.html:356
@@ -10906,7 +10906,7 @@ msgstr "Gabung komunitas"
 #: website/public/guides/javascript/index.html:531
 #: website/public/guides/native/index.html:532
 #: website/public/guides/rl-environments/index.html:539
-#: website/public/index.html:1340 website/public/showcase/aegis/index.html:835
+#: website/public/index.html:1341 website/public/showcase/aegis/index.html:835
 #: website/public/showcase/ctf/index.html:797
 #: website/public/showcase/dx-ball/index.html:805
 #: website/public/showcase/index.html:357
@@ -11011,27 +11011,27 @@ msgctxt "page:guides/native/index.html"
 msgid "Recovered C · excerpt"
 msgstr "Kutipan C · yang dipulihkan"
 
-#: website/public/index.html:331 website/public/index.html:1087
+#: website/public/index.html:332 website/public/index.html:1088
 msgctxt "page:index.html"
 msgid "Showcases →"
 msgstr "Menampilkan →"
 
-#: website/public/index.html:816
+#: website/public/index.html:817
 msgctxt "page:index.html"
 msgid "Selected settings from the inspected script"
 msgstr "Pengaturan yang dipilih dari skrip yang diinspeksi"
 
-#: website/public/index.html:991
+#: website/public/index.html:992
 msgctxt "page:index.html"
 msgid "Readable summary of the % handler"
 msgstr "Ringkasan yang dapat dibaca dari % handler"
 
-#: website/public/index.html:1035
+#: website/public/index.html:1036
 msgctxt "page:index.html"
 msgid "REA · selected original instructions"
 msgstr "REA * instruksi asli yang dipilih"
 
-#: website/public/index.html:1046
+#: website/public/index.html:1047
 msgctxt "page:index.html"
 msgid "Operator IDs · Microsoft’s source"
 msgstr "ID Operator * Sumber Microsoft"
@@ -11596,7 +11596,7 @@ msgstr ""
 #. {ph0}: <span translate="no">Node.js</span>
 #. {ph1}: <a href="get-started/">
 #. {ph2}: </a>
-#: website/public/index.html:316
+#: website/public/index.html:317
 #, python-brace-format
 msgctxt "page:index.html"
 msgid ""
@@ -11613,7 +11613,7 @@ msgstr ""
 #. {ph4}: </span >
 #. {ph5}: <span class="terminal-cursor" aria-hidden="true">
 #. {ph6}: </span>
-#: website/public/index.html:581
+#: website/public/index.html:582
 #, python-brace-format
 msgctxt "page:index.html"
 msgid ""
@@ -11624,7 +11624,7 @@ msgstr ""
 "{ph3} menghasilkan 220?{ph4}{ph5}{ph6}"
 
 #. {ph0}: <span translate="no">index.js</span>
-#: website/public/index.html:768
+#: website/public/index.html:769
 #, python-brace-format
 msgctxt "page:index.html"
 msgid "REA · loaded {ph0} · selected lines"
@@ -11638,7 +11638,7 @@ msgstr "REA * dimuat {ph0} * baris yang dipilih"
 #. {ph5}: <span class="flow-note" >
 #. {ph6}: <code>ms-calculator:</code>
 #. {ph7}: </span >
-#: website/public/index.html:1004
+#: website/public/index.html:1005
 #, python-brace-format
 msgctxt "page:index.html"
 msgid ""
@@ -13109,63 +13109,63 @@ msgstr ""
 
 #. {ph0}: <a href="#showcases">
 #. {ph1}: </a>
-#: website/public/index.html:362
+#: website/public/index.html:363
 #, python-brace-format
 msgctxt "page:index.html"
 msgid "{ph0}Showcases{ph1}"
 msgstr "{ph0}Studi kasus{ph1}"
 
-#: website/public/index.html:1081
+#: website/public/index.html:1082
 msgctxt "page:index.html"
 msgid "REA case studies."
 msgstr "Studi kasus REA."
 
-#: website/public/index.html:1091
+#: website/public/index.html:1092
 msgctxt "page:index.html"
 msgid "Android · APK analysis"
 msgstr "Android * Analisis APK"
 
-#: website/public/index.html:1092
+#: website/public/index.html:1093
 msgctxt "page:index.html"
 msgid "How an authenticator generates a login code"
 msgstr "Cara autentikator membuat kode masuk"
 
-#: website/public/index.html:1097
+#: website/public/index.html:1098
 msgctxt "page:index.html"
 msgid "Read the Android case study"
 msgstr "Baca studi kasus Android"
 
-#: website/public/index.html:1102
+#: website/public/index.html:1103
 msgctxt "page:index.html"
 msgid "Electron · Feature tracing"
 msgstr "Electron * Penelusuran fitur"
 
-#: website/public/index.html:1103
+#: website/public/index.html:1104
 msgctxt "page:index.html"
 msgid "How Notion copies text and HTML"
 msgstr "Bagaimana Notion menyalin teks dan HTML"
 
-#: website/public/index.html:1108
+#: website/public/index.html:1109
 msgctxt "page:index.html"
 msgid "Read the Notion case study"
 msgstr "Baca studi kasus Notion"
 
-#: website/public/index.html:1113
+#: website/public/index.html:1114
 msgctxt "page:index.html"
 msgid "Native · Reconstruction"
 msgstr "Asli * Rekonstruksi"
 
-#: website/public/index.html:1114
+#: website/public/index.html:1115
 msgctxt "page:index.html"
 msgid "DX-Ball's sound-pan calculation"
 msgstr "Perhitungan posisi suara kiri/kanan DX-Ball"
 
-#: website/public/index.html:1119
+#: website/public/index.html:1120
 msgctxt "page:index.html"
 msgid "Read the DX-Ball case study"
 msgstr "Baca studi kasus DX-Ball"
 
-#: website/public/index.html:296 website/public/index.html:297
+#: website/public/index.html:297 website/public/index.html:298
 msgctxt "page:index.html"
 msgid "Setup options"
 msgstr "Opsi pengaturan"
@@ -14357,7 +14357,7 @@ msgid "Then check Ghidra and save its paths for your client:"
 msgstr "Lalu periksa Ghidra dan simpan jalurnya untuk aplikasimu:"
 
 #. {ph0}: <span translate="no">200 + 10%</span>
-#: website/public/index.html:402
+#: website/public/index.html:403
 #, python-brace-format
 msgctxt "page:index.html"
 msgid "Why does Calculator give 220 for {ph0}?"
@@ -14365,7 +14365,7 @@ msgstr "Mengapa {ph0} menghasilkan 220 di Kalkulator?"
 
 #. {ph0}: <a href="#what-is-re">
 #. {ph1}: </a>
-#: website/public/index.html:359
+#: website/public/index.html:360
 #, python-brace-format
 msgctxt "page:index.html"
 msgid "{ph0}How it works{ph1}"
@@ -14390,12 +14390,12 @@ msgctxt "page:index.html"
 msgid "See an example ↓"
 msgstr "Lihat contoh ↓"
 
-#: website/public/index.html:374
+#: website/public/index.html:375
 msgctxt "page:index.html"
 msgid "How it works"
 msgstr "Cara kerjanya"
 
-#: website/public/index.html:376
+#: website/public/index.html:377
 msgctxt "page:index.html"
 msgid ""
 "Reverse engineering means learning how software works by inspecting the "
@@ -14406,44 +14406,44 @@ msgstr ""
 "program itu sendiri. Dengan REA, agen Anda dapat menelusuri kode, "
 "menjelaskan fitur, dan membantu membuatnya kembali."
 
-#: website/public/index.html:383
+#: website/public/index.html:384
 msgctxt "page:index.html"
 msgid "Ask about one feature"
 msgstr "Tanyakan satu fitur"
 
-#: website/public/index.html:384
+#: website/public/index.html:385
 msgctxt "page:index.html"
 msgid "Give your agent a program or page and a question."
 msgstr "Berikan program atau halaman beserta pertanyaan kepada agen Anda."
 
-#: website/public/index.html:387
+#: website/public/index.html:388
 msgctxt "page:index.html"
 msgid "Inspect the program"
 msgstr "Periksa programnya"
 
-#: website/public/index.html:394
+#: website/public/index.html:395
 msgctxt "page:index.html"
 msgid "Explain it, then try a change"
 msgstr "Pahami, lalu coba perubahan"
 
-#: website/public/index.html:395
+#: website/public/index.html:396
 msgctxt "page:index.html"
 msgid "Your agent uses the findings to explain or rebuild the feature."
 msgstr ""
 "Agen Anda menggunakan temuan untuk menjelaskan atau membuat ulang fitur "
 "tersebut."
 
-#: website/public/index.html:411
+#: website/public/index.html:412
 msgctxt "page:index.html"
 msgid "Follow the instructions step by step"
 msgstr "Ikuti instruksi langkah demi langkah"
 
-#: website/public/index.html:564
+#: website/public/index.html:565
 msgctxt "page:index.html"
 msgid "Ask your agent the same question"
 msgstr "Ajukan pertanyaan yang sama kepada agen Anda"
 
-#: website/public/index.html:777
+#: website/public/index.html:778
 msgctxt "page:index.html"
 msgid ""
 "Start at 6. Add 0.001 each update without a collision, while speed is below "
@@ -14452,7 +14452,7 @@ msgstr ""
 "Mulai dari 6. Tambahkan 0.001 setiap pembaruan tanpa tabrakan, sementara "
 "kecepatan di bawah 13."
 
-#: website/public/index.html:1082
+#: website/public/index.html:1083
 msgctxt "page:index.html"
 msgid ""
 "Explore a feature in a released app or game, with code and checked results."
@@ -14460,7 +14460,7 @@ msgstr ""
 "Jelajahi fitur dalam aplikasi atau game yang telah dirilis, lengkap dengan "
 "kode dan hasil yang diperiksa."
 
-#: website/public/index.html:1093
+#: website/public/index.html:1094
 msgctxt "page:index.html"
 msgid ""
 "Trace Aegis's six-digit login code through its released APK, then move a "
@@ -14469,7 +14469,7 @@ msgstr ""
 "Telusuri kode login enam digit Aegis dalam APK yang dirilis, lalu gerakkan "
 "jam demo untuk melihat mengapa kodenya berubah setiap 30 detik."
 
-#: website/public/index.html:1104
+#: website/public/index.html:1105
 msgctxt "page:index.html"
 msgid ""
 "Follow Notion's packaged JavaScript to the system clipboard and see how a "
@@ -14478,7 +14478,7 @@ msgstr ""
 "Telusuri JavaScript dalam paket Notion hingga papan klip sistem dan lihat "
 "bagaimana penyalinan mempertahankan data blok yang kaya."
 
-#: website/public/index.html:1115
+#: website/public/index.html:1116
 msgctxt "page:index.html"
 msgid ""
 "Recover how a ball's position becomes left/right sound in a 1996 Windows "
@@ -14487,12 +14487,12 @@ msgstr ""
 "Temukan bagaimana posisi bola menjadi suara kiri atau kanan dalam game "
 "Windows tahun 1996."
 
-#: website/public/index.html:1211
+#: website/public/index.html:1212
 msgctxt "page:index.html"
 msgid "Choose your target."
 msgstr "Pilih target Anda."
 
-#: website/public/index.html:1212
+#: website/public/index.html:1213
 msgctxt "page:index.html"
 msgid ""
 "These guides cover setup and a first investigation for each kind of "
@@ -14503,7 +14503,7 @@ msgstr ""
 
 #. {ph0}: <a href="#calculator">
 #. {ph1}: </a>
-#: website/public/index.html:619
+#: website/public/index.html:620
 #, python-brace-format
 msgctxt "page:index.html"
 msgid ""
@@ -14522,13 +14522,13 @@ msgstr ""
 #. {ph5}: <i>
 #. {ph6}: </i>
 #. {ph7}: </span >
-#: website/public/index.html:1246
+#: website/public/index.html:1247
 #, python-brace-format
 msgctxt "page:index.html"
 msgid "{ph0}{ph1}{ph2}{ph3}{ph4}{ph5}{ph6}{ph7}Example prompt · Website"
 msgstr "{ph0}{ph1}{ph2}{ph3}{ph4}{ph5}{ph6}{ph7}Contoh prompt * Situs web"
 
-#: website/public/index.html:1269
+#: website/public/index.html:1270
 msgctxt "page:index.html"
 msgid "Yes, this one."
 msgstr "Ya, yang ini."
@@ -14541,7 +14541,7 @@ msgstr "Ya, yang ini."
 #. {ph5}: <i>
 #. {ph6}: </i>
 #. {ph7}: </span >
-#: website/public/index.html:1274
+#: website/public/index.html:1275
 #, python-brace-format
 msgctxt "page:index.html"
 msgid ""
@@ -14555,7 +14555,7 @@ msgstr ""
 #. {ph3}: </span >
 #. {ph4}: <span class="terminal-cursor" aria-hidden="true">
 #. {ph5}: </span>
-#: website/public/index.html:1288
+#: website/public/index.html:1289
 #, python-brace-format
 msgctxt "page:index.html"
 msgid ""
@@ -14569,18 +14569,18 @@ msgstr ""
 
 #. {ph0}: <a href="showcase/dx-ball/">
 #. {ph1}: </a>
-#: website/public/index.html:1297
+#: website/public/index.html:1298
 #, python-brace-format
 msgctxt "page:index.html"
 msgid "{ph0}See the DX-Ball case study →{ph1}"
 msgstr "{ph0}Lihat studi kasus DX-Ball →{ph1}"
 
-#: website/public/index.html:1251
+#: website/public/index.html:1252
 msgctxt "page:index.html"
 msgid "Copy website project prompt"
 msgstr "Salin prompt proyek situs web"
 
-#: website/public/index.html:1279
+#: website/public/index.html:1280
 msgctxt "page:index.html"
 msgid "Copy game reconstruction prompt"
 msgstr "Salin prompt rekonstruksi game"
@@ -14592,7 +14592,7 @@ msgstr "Salin prompt rekonstruksi game"
 #. {ph4}: </span >
 #. {ph5}: <span class="terminal-cursor" aria-hidden="true">
 #. {ph6}: </span>
-#: website/public/index.html:1260
+#: website/public/index.html:1261
 #, python-brace-format
 msgctxt "page:index.html"
 msgid ""
@@ -14602,12 +14602,12 @@ msgstr ""
 "{ph0}›{ph1}{ph2}Gunakan REA untuk memeriksa {ph3}. Mengkloning situs web ini"
 " untuk saya.{ph4}{ph5}{ph6}"
 
-#: website/public/index.html:1241
+#: website/public/index.html:1242
 msgctxt "page:index.html"
 msgid "Try a larger project"
 msgstr "Coba proyek yang lebih besar"
 
-#: website/public/index.html:631
+#: website/public/index.html:632
 msgctxt "page:index.html"
 msgid ""
 "Let’s try two examples: change a game’s speed, then rebuild Calculator’s % "
@@ -14616,7 +14616,7 @@ msgstr ""
 "Mari coba dua contoh: ubah kecepatan permainan, lalu buat ulang tombol % "
 "Kalkulator."
 
-#: website/public/index.html:639
+#: website/public/index.html:640
 msgctxt "page:index.html"
 msgid ""
 "The game gets faster as you run. To rebuild it with a speed control, we "
@@ -14625,7 +14625,7 @@ msgstr ""
 "Permainan makin cepat saat kamu terus berlari. Untuk membuatnya ulang dengan"
 " pengatur kecepatan, kita perlu tahu dulu bagaimana kecepatannya berubah."
 
-#: website/public/index.html:645
+#: website/public/index.html:646
 msgctxt "page:index.html"
 msgid "1. Ask about the speed"
 msgstr "1. Tanyakan tentang kecepatan"
@@ -14638,7 +14638,7 @@ msgstr "1. Tanyakan tentang kecepatan"
 #. {ph5}: <i>
 #. {ph6}: </i>
 #. {ph7}: </span >
-#: website/public/index.html:648
+#: website/public/index.html:649
 #, python-brace-format
 msgctxt "page:index.html"
 msgid ""
@@ -14647,12 +14647,12 @@ msgstr ""
 "{ph0}{ph1}{ph2}{ph3}{ph4}{ph5}{ph6}{ph7}Contoh pertanyaan · Permainan "
 "dinosaurus"
 
-#: website/public/index.html:671
+#: website/public/index.html:672
 msgctxt "page:index.html"
 msgid "2. Find the speed rule"
 msgstr "2. Temukan aturan kecepatannya"
 
-#: website/public/index.html:672
+#: website/public/index.html:673
 msgctxt "page:index.html"
 msgid ""
 "REA lets the agent read the game’s running code. The speed starts at 6 and "
@@ -14661,12 +14661,12 @@ msgstr ""
 "REA memungkinkan agen membaca kode permainan yang sedang berjalan. Kecepatan"
 " dimulai dari 6 dan naik sedikit setiap pembaruan selama masih di bawah 13."
 
-#: website/public/index.html:679
+#: website/public/index.html:680
 msgctxt "page:index.html"
 msgid "3. Play the result"
 msgstr "3. Mainkan hasilnya"
 
-#: website/public/index.html:680
+#: website/public/index.html:681
 msgctxt "page:index.html"
 msgid ""
 "We rebuilt that rule in the mini-game below and added a speed slider. Press "
@@ -14675,7 +14675,7 @@ msgstr ""
 "Kami membuat ulang aturan itu dalam permainan kecil di bawah dan menambahkan"
 " penggeser kecepatan. Mulai bermain, lalu pilih kecepatanmu."
 
-#: website/public/index.html:745
+#: website/public/index.html:746
 msgctxt "page:index.html"
 msgid ""
 "Enable JavaScript to play. You can still read the rule and open the source "
@@ -14684,7 +14684,7 @@ msgstr ""
 "Aktifkan JavaScript untuk bermain. Kamu tetap bisa membaca aturan dan "
 "membuka kode sumber di bawah."
 
-#: website/public/index.html:863
+#: website/public/index.html:864
 msgctxt "page:index.html"
 msgid ""
 "The % button does different things after + and ×. Let’s find both rules and "
@@ -14693,7 +14693,7 @@ msgstr ""
 "Tombol % bekerja berbeda setelah + dan ×. Mari temukan kedua aturan dan "
 "mencobanya dalam kalkulator kecil."
 
-#: website/public/index.html:869
+#: website/public/index.html:870
 msgctxt "page:index.html"
 msgid "1. Ask about the % button"
 msgstr "1. Tanyakan tentang tombol %"
@@ -14706,19 +14706,19 @@ msgstr "1. Tanyakan tentang tombol %"
 #. {ph5}: <i>
 #. {ph6}: </i>
 #. {ph7}: </span >
-#: website/public/index.html:872
+#: website/public/index.html:873
 #, python-brace-format
 msgctxt "page:index.html"
 msgid "{ph0}{ph1}{ph2}{ph3}{ph4}{ph5}{ph6}{ph7}Example question · Calculator"
 msgstr ""
 "{ph0}{ph1}{ph2}{ph3}{ph4}{ph5}{ph6}{ph7}Contoh pertanyaan · Kalkulator"
 
-#: website/public/index.html:895
+#: website/public/index.html:896
 msgctxt "page:index.html"
 msgid "2. Find both rules"
 msgstr "2. Temukan kedua aturan"
 
-#: website/public/index.html:896
+#: website/public/index.html:897
 msgctxt "page:index.html"
 msgid ""
 "REA helps the agent read the code behind the % button. It applies two "
@@ -14727,19 +14727,19 @@ msgstr ""
 "REA membantu agen membaca kode di balik tombol %. Kode ini menerapkan dua "
 "aturan berbeda:"
 
-#: website/public/index.html:917
+#: website/public/index.html:918
 msgctxt "page:index.html"
 msgid "3. Try the % button"
 msgstr "3. Coba tombol %"
 
-#: website/public/index.html:918
+#: website/public/index.html:919
 msgctxt "page:index.html"
 msgid "We recreated both rules below. Choose + or ×, press %, then press =."
 msgstr ""
 "Kami membuat ulang kedua aturan di bawah. Pilih + atau ×, tekan %, lalu "
 "tekan =."
 
-#: website/public/index.html:298
+#: website/public/index.html:299
 msgctxt "page:index.html"
 msgid "Setup for your platform:"
 msgstr "Penyiapan untuk platformmu:"
@@ -14747,7 +14747,7 @@ msgstr "Penyiapan untuk platformmu:"
 #. {ph0}: <a href="get-started/#curl-installation" >
 #. {ph1}: <span translate="no">curl</span>
 #. {ph2}: </a >
-#: website/public/index.html:309
+#: website/public/index.html:310
 #, python-brace-format
 msgctxt "page:index.html"
 msgid "Other install options: {ph0}{ph1} →{ph2}"
@@ -14832,7 +14832,7 @@ msgstr ""
 #: website/public/guides/javascript/index.html:527
 #: website/public/guides/native/index.html:528
 #: website/public/guides/rl-environments/index.html:535
-#: website/public/index.html:1336 website/public/showcase/aegis/index.html:831
+#: website/public/index.html:1337 website/public/showcase/aegis/index.html:831
 #: website/public/showcase/ctf/index.html:793
 #: website/public/showcase/dx-ball/index.html:801
 #: website/public/showcase/index.html:353
@@ -15430,18 +15430,18 @@ msgstr ""
 
 #. {ph0}: <a href="#rl-environments">
 #. {ph1}: </a>
-#: website/public/index.html:363
+#: website/public/index.html:364
 #, python-brace-format
 msgctxt "page:index.html"
 msgid "{ph0}RL environments{ph1}"
 msgstr "{ph0}Lingkungan RL{ph1}"
 
-#: website/public/index.html:1131
+#: website/public/index.html:1132
 msgctxt "page:index.html"
 msgid "Build RL environments."
 msgstr "Membangun lingkungan RL"
 
-#: website/public/index.html:1132
+#: website/public/index.html:1133
 msgctxt "page:index.html"
 msgid ""
 "Turn a recorded web app session into a runnable environment for training and"
@@ -15454,7 +15454,7 @@ msgstr ""
 #. {ph1}: </a >
 #. {ph2}: <a href="https://x.com/reatools/status/2112574822584918075?s=20" >
 #. {ph3}: </a >
-#: website/public/index.html:1146
+#: website/public/index.html:1147
 #, python-brace-format
 msgctxt "page:index.html"
 msgid "{ph0}Build an RL environment{ph1} · {ph2}Watch the demo on X{ph3}"
@@ -15547,7 +15547,7 @@ msgctxt "page:showcase/index.html"
 msgid "{ph0}Read the guide{ph1} · {ph2}Watch the video{ph3}"
 msgstr "{ph0}Panduan membangun lingkungan{ph1} · {ph2}Tonton demo di X{ph3}"
 
-#: website/public/index.html:1157
+#: website/public/index.html:1158
 msgctxt "page:index.html"
 msgid "With REA set up in your agent, give it a task like this:"
 msgstr ""
@@ -15562,7 +15562,7 @@ msgstr ""
 #. {ph5}: </span >
 #. {ph6}: <span class="terminal-cursor" aria-hidden="true">
 #. {ph7}: </span>
-#: website/public/index.html:1173
+#: website/public/index.html:1174
 #, python-brace-format
 msgctxt "page:index.html"
 msgid ""
@@ -15578,37 +15578,37 @@ msgstr ""
 "ubah data yang sudah ada. Simpan dalam folder bernama {ph4}, periksa operasi"
 " yang berfungsi, dan beri tahu cara menjalankannya.{ph5}{ph6}{ph7}"
 
-#: website/public/index.html:1185
+#: website/public/index.html:1186
 msgctxt "page:index.html"
 msgid "Example prompt. Replace the URL and folder tasks with your own."
 msgstr "Contoh prompt. Ganti URL dan tugas folder sesuai aplikasi Anda."
 
-#: website/public/index.html:1164
+#: website/public/index.html:1165
 msgctxt "page:index.html"
 msgid "Copy example prompt"
 msgstr "Salin prompt"
 
-#: website/public/index.html:325
+#: website/public/index.html:326
 msgctxt "page:index.html"
 msgid "Build RL environments →"
 msgstr "Membangun lingkungan RL →"
 
-#: website/public/index.html:328
+#: website/public/index.html:329
 msgctxt "page:index.html"
 msgid "Record a web app for training and testing agents."
 msgstr "Rekam aplikasi web untuk melatih dan menguji agen."
 
-#: website/public/index.html:332
+#: website/public/index.html:333
 msgctxt "page:index.html"
 msgid "Investigations and interactive demos."
 msgstr "Penyelidikan dan demo interaktif."
 
-#: website/public/index.html:335
+#: website/public/index.html:336
 msgctxt "page:index.html"
 msgid "Blog →"
 msgstr "Blog →"
 
-#: website/public/index.html:336
+#: website/public/index.html:337
 msgctxt "page:index.html"
 msgid "Methods and reconstruction notes."
 msgstr "Metode dan catatan rekonstruksi."
@@ -15632,7 +15632,7 @@ msgstr ""
 "Tulisan REA berwarna biru di samping kode hasil disasemblasi, data "
 "heksadesimal, dan alur kerja agen."
 
-#: website/public/index.html:388
+#: website/public/index.html:389
 msgctxt "page:index.html"
 msgid ""
 "REA helps your agent read the code and see what the program does while it "
@@ -15641,7 +15641,7 @@ msgstr ""
 "REA membantu agen Anda membaca kode dan melihat apa yang dilakukan program "
 "saat berjalan."
 
-#: website/public/index.html:1137
+#: website/public/index.html:1138
 msgctxt "page:index.html"
 msgid ""
 "Your agent records the browser's requests and the app's responses. REA uses "
@@ -15652,7 +15652,7 @@ msgstr ""
 "data tersebut untuk membuat lingkungan lokal tempat agen dapat berlatih "
 "mengerjakan tugas tanpa menjalankan aplikasi aslinya."
 
-#: website/public/index.html:1142
+#: website/public/index.html:1143
 msgctxt "page:index.html"
 msgid ""
 "To support folder deletion, the recording must show the folder before "
@@ -15661,14 +15661,14 @@ msgstr ""
 "Untuk mendukung penghapusan folder, rekaman harus menunjukkan folder sebelum"
 " dihapus dan memastikan folder tersebut sudah tidak ada setelahnya."
 
-#: website/public/index.html:1228
+#: website/public/index.html:1229
 msgctxt "page:index.html"
 msgid "Follow the code inside a JavaScript desktop app."
 msgstr "Telusuri kode di dalam aplikasi desktop JavaScript."
 
 #. {ph0}: <a href="faq/">
 #. {ph1}: </a>
-#: website/public/index.html:1310
+#: website/public/index.html:1311
 #, python-brace-format
 msgctxt "page:index.html"
 msgid "{ph0}Read the FAQ{ph1} for setup help and common questions."
@@ -15677,7 +15677,7 @@ msgstr ""
 
 #. {ph0}: <a href="https://discord.gg/GkcryMnJDM">
 #. {ph1}: </a>
-#: website/public/index.html:1314
+#: website/public/index.html:1315
 #, python-brace-format
 msgctxt "page:index.html"
 msgid "{ph0}Join Discord{ph1} to get help and discuss your investigations."
@@ -15687,7 +15687,7 @@ msgstr ""
 
 #. {ph0}: <a href="https://github.com/morluto/rea/issues/new/choose" >
 #. {ph1}: </a >
-#: website/public/index.html:1318
+#: website/public/index.html:1319
 #, python-brace-format
 msgctxt "page:index.html"
 msgid "Report a bug or request a feature in {ph0}GitHub issues{ph1}."
@@ -15698,7 +15698,7 @@ msgctxt "page:index.html"
 msgid "REA: Reverse Engineering for Your Coding Agent"
 msgstr "REA-Rekayasa Balik untuk Agen Pengkodean Anda"
 
-#: website/public/index.html:401
+#: website/public/index.html:402
 msgctxt "page:index.html"
 msgid "See the full Calculator investigation"
 msgstr "Lihat seluruh penyelidikan Kalkulator"
@@ -15898,7 +15898,7 @@ msgstr "Salin perintah pemasangan Node.js untuk Linux"
 #. {ph5}: </span >
 #. {ph6}: <span class="terminal-cursor" aria-hidden="true">
 #. {ph7}: </span>
-#: website/public/index.html:262
+#: website/public/index.html:263
 #, python-brace-format
 msgctxt "page:index.html"
 msgid ""
@@ -15911,7 +15911,7 @@ msgstr ""
 "persetujuan saya sebelum menjalankannya. Setelah itu, verifikasi "
 "pemasangan.{ph5}{ph6}{ph7}"
 
-#: website/public/index.html:278
+#: website/public/index.html:279
 msgctxt "page:index.html"
 msgid "Terminal · install and setup"
 msgstr "Terminal · pemasangan dan penyiapan"
