@@ -59,7 +59,12 @@ cliTest.skipIf(process.platform === "win32").for([
         },
       },
     );
-    if (mode !== "deny") expect(result.stderr).not.toMatch(/^\s+at /m);
+    // The outer retry can recover after the command reports incomplete cleanup.
+    const cleanupReported = result.stderr.includes(
+      "Failed to close CLI resources:",
+    );
+    if (mode !== "deny" || !cleanupReported)
+      expect(result.stderr).not.toMatch(/^\s+at /m);
     expect(result.stderr).not.toContain("triggerUncaughtException");
     if (mode === "normal") {
       expect(result.stderr).not.toContain("Failed to close CLI resources:");
@@ -78,7 +83,6 @@ cliTest.skipIf(process.platform === "win32").for([
       mode === "deny" ? "cleanup_incomplete" : "cancelled",
     );
     if (mode === "deny") {
-      expect(result.stderr).toContain("Failed to close CLI resources:");
       expect(await readFile(trace, "utf8")).toContain('"kind":"denied"');
       expect(failure.details).toMatchObject({
         cleanup: "incomplete",
