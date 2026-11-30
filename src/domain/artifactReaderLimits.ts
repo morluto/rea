@@ -152,6 +152,20 @@ export const mediaAssetReaderLimitsSchema = z.strictObject({
 export type MediaAssetReaderLimits = z.output<
   typeof mediaAssetReaderLimitsSchema
 >;
+
+export const DEFAULT_SWF_READER_LIMITS = {
+  movie_bytes: 64 * 1024 * 1024,
+  tag_count: 100_000,
+  binary_data_count: 8192,
+  symbol_bytes: 1024 * 1024,
+};
+export const swfReaderLimitsSchema = z.strictObject({
+  movie_bytes: bytes.max(128 * 1024 * 1024),
+  tag_count: count.max(200_000),
+  binary_data_count: count.max(16_384),
+  symbol_bytes: bytes.max(4 * 1024 * 1024),
+});
+export type SwfReaderLimits = z.output<typeof swfReaderLimitsSchema>;
 export const DEFAULT_ISO9660_READER_LIMITS = {
   descriptor_count: 64,
   directory_depth: 64,
@@ -372,6 +386,18 @@ export const artifactReaderLimitsInputSchema = z.strictObject({
     .describe(
       `Android super image admission; omitted fields use ${JSON.stringify(DEFAULT_ANDROID_SUPER_IMAGE_READER_LIMITS)}. Metadata bytes bound the declared reservation, including raw backup slots. Record count bounds total table records examined across copies.`,
     ),
+  swf: z
+    .strictObject({
+      movie_bytes: swfReaderLimitsSchema.shape.movie_bytes.exactOptional(),
+      tag_count: swfReaderLimitsSchema.shape.tag_count.exactOptional(),
+      binary_data_count:
+        swfReaderLimitsSchema.shape.binary_data_count.exactOptional(),
+      symbol_bytes: swfReaderLimitsSchema.shape.symbol_bytes.exactOptional(),
+    })
+    .exactOptional()
+    .describe(
+      `SWF admission; omitted fields use ${JSON.stringify(DEFAULT_SWF_READER_LIMITS)}. Movie bytes bound the source and normalized SWF individually. Tag count bounds top-level traversal, binary-data count bounds entry rows, and symbol bytes bound aggregate SymbolClass tag contents.`,
+    ),
   media_asset: z
     .strictObject({
       region_count:
@@ -500,6 +526,7 @@ const readerLimitGroups = {
   android_sparse_image: androidSparseImageReaderLimitsSchema,
   android_super_image: androidSuperImageReaderLimitsSchema,
   media_asset: mediaAssetReaderLimitsSchema,
+  swf: swfReaderLimitsSchema,
   iso9660: iso9660ReaderLimitsSchema,
   android_dtbo: androidDtboReaderLimitsSchema,
   deno: denoReaderLimitsSchema,
@@ -525,6 +552,7 @@ export const artifactReaderLimitsSchema =
     android_sparse_image: androidSparseImageReaderLimitsSchema.exactOptional(),
     android_super_image: androidSuperImageReaderLimitsSchema.exactOptional(),
     media_asset: mediaAssetReaderLimitsSchema.exactOptional(),
+    swf: swfReaderLimitsSchema.exactOptional(),
     android_dtbo: androidDtboReaderLimitsSchema.exactOptional(),
     ar: arReaderLimitsSchema.exactOptional(),
     zip: zipReaderLimitsSchema.exactOptional(),
@@ -580,6 +608,7 @@ export const resolveArtifactReaderLimits = (
     ...DEFAULT_MEDIA_ASSET_READER_LIMITS,
     ...selected?.media_asset,
   },
+  swf: { ...DEFAULT_SWF_READER_LIMITS, ...selected?.swf },
   iso9660: { ...DEFAULT_ISO9660_READER_LIMITS, ...selected?.iso9660 },
   android_dtbo: {
     ...DEFAULT_ANDROID_DTBO_READER_LIMITS,
