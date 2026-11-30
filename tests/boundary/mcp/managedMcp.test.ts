@@ -476,18 +476,23 @@ const verifyManagedComparisonAndReconstruction = async (
   rightPath: string,
   outputAssertion: ManagedOutputAssertion,
 ): Promise<void> => {
-  await client.callTool({
+  const opened = await client.callTool({
     name: "open_binary",
     arguments: { path: rightPath },
   });
-  const right = inlineEvidence(
-    structured(
-      await client.callTool({
-        name: "inspect_managed_members",
-        arguments: {},
-      }),
-    ),
+  expect(opened.isError).not.toBe(true);
+  // An omitted path reads the open target, not the file inspected earlier.
+  const rightMembers = structured(
+    await client.callTool({
+      name: "inspect_managed_members",
+      arguments: {},
+    }),
   );
+  expect(rightMembers).toMatchObject({
+    operation: "inspect_managed_members",
+    subject: { local_path: rightPath },
+  });
+  const right = inlineEvidence(rightMembers);
   const compared = inlineEvidence(
     structured(
       await client.callTool({
