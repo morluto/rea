@@ -258,11 +258,16 @@ export const binaryNinjaSetActiveSchema = z
   .object({ binaryView: binaryNinjaViewSchema, changed: z.boolean() })
   .passthrough();
 
+/** Binary Ninja emits complete hexadecimal byte pairs, including for previews. */
+export const binaryNinjaHexBytesSchema = z
+  .string()
+  .regex(/^(?:[0-9a-f]{2})*$/iu, "Expected complete hexadecimal byte pairs.");
+
 export const binaryNinjaMemoryReadSchema = z
   .object({
     address: binaryNinjaAddressSchema,
     bytesRead: z.number().int().nonnegative(),
-    hex: z.string().regex(/^(?:[0-9a-f]{2})*$/iu),
+    hex: binaryNinjaHexBytesSchema,
   })
   .passthrough()
   .refine((read) => read.hex.length === read.bytesRead * 2, {

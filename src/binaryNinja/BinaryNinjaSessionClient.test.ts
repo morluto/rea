@@ -638,6 +638,64 @@ describe("Binary Ninja relationships, strings and dossiers", () => {
     ).toEqual([{ address: "0x402010", value: "wide" }]);
   });
 
+  it.each([
+    { operation: "list_strings", args: {}, malformedHex: "41zz" },
+    {
+      operation: "search_strings",
+      args: { pattern: "A" },
+      malformedHex: "41f",
+    },
+  ] as const)(
+    "retains malformed string previews as partial Evidence in $operation",
+    async ({ operation, args, malformedHex }) => {
+      const { client, producer } = await fixture();
+      producer.strings = [
+        { address: "0x500000", type: "AsciiString", bytes: Buffer.from("A") },
+      ];
+      const original = producer.call.bind(producer);
+      producer.call = async (name, parameters) => {
+        const reply = await original(name, parameters);
+        return name === "bn_string_list"
+          ? {
+              ...reply,
+              text: reply.text!.replace(
+                "| 41 | false |",
+                `| ${malformedHex} | false |`,
+              ),
+            }
+          : reply;
+      };
+      try {
+        expect(await client.execute(operation, args)).toMatchObject({
+          ok: false,
+          error: {
+            _tag: "AnalysisOutputError",
+            partialObservation: {
+              normalized_result: {
+                status: "partial",
+                failed_operation: operation,
+              },
+              raw_result: {
+                observations: expect.arrayContaining([
+                  expect.objectContaining({
+                    tool: "bn_string_list",
+                    result: expect.objectContaining({
+                      text: expect.stringContaining(
+                        `| ${malformedHex} | false |`,
+                      ),
+                    }),
+                  }),
+                ]),
+              },
+            },
+          },
+        });
+      } finally {
+        expect((await client.close()).ok).toBe(true);
+      }
+    },
+  );
+
   it("omits multi-byte strings when the view's byte order is unknown", async () => {
     const { client, producer } = await fixture();
     const view = producer.views[0];

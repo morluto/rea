@@ -38,6 +38,7 @@ import {
 } from "./BinaryNinjaProviderCapabilities.js";
 import {
   binaryNinjaAddressSchema,
+  binaryNinjaHexBytesSchema,
   binaryNinjaMemoryReadSchema,
   parseBinaryNinjaCodeBlock,
   parseBinaryNinjaDocument,
@@ -425,13 +426,16 @@ export class BinaryNinjaOperationRunner {
     this.requireStringCapacity(entries);
     for (const { row, address, length: declaredLength } of entries) {
       const length = Number(declaredLength);
-      let bytes: Buffer = Buffer.from(row.previewHex ?? "", "hex");
-      if (row.previewTruncated === "true") {
-        bytes = await this.read(address, length);
-      } else if (row.previewTruncated !== "false")
+      const truncated = row.previewTruncated;
+      if (truncated !== "true" && truncated !== "false")
         throw new AnalysisProtocolError(
           "Binary Ninja bn_string_list returned an unrecognized previewTruncated value.",
         );
+      const previewHex = binaryNinjaHexBytesSchema.parse(row.previewHex);
+      const bytes =
+        truncated === "true"
+          ? await this.read(address, length)
+          : Buffer.from(previewHex, "hex");
       if (bytes.length !== length)
         throw new AnalysisProtocolError(
           `Binary Ninja string ${address} rendered ${String(bytes.length)} of ${String(length)} bytes.`,
