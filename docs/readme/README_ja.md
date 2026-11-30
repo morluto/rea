@@ -23,7 +23,7 @@
 
 [クイックスタート](#クイックスタート) · [事例](#事例) · [REA の仕組み](#rea-の仕組み) · [分析できる対象](#分析できる対象) · [RL 環境を構築する](#build-rl-environments) · [よくある質問](#よくある質問) · [ドキュメント](#ドキュメント)
 
-<code>npm install --global rea-agents</code> · <code>rea setup</code>
+<a href="../getting-started/installation.md#user-owned-npm-installation"><code>npm install --global rea-agents</code></a> · <code>rea setup</code>
 
 </div>
 
@@ -71,7 +71,7 @@ REA はエージェントを分析ツールにつなぎ、ネイティブバイ�
 
 [Node.js と npm](../reference/supported-targets.md) をインストールしてから、解析対象のプロジェクト外にある信頼できるディレクトリで次のコマンドを実行します。
 
-クライアントのセットアップには、更新後も利用できる Node.js と REA のパスが必要です。`nvm`、`fnm`、または別のバージョン管理ツールを使用している場合は、これらのコマンドを実行する前に[インストールガイド](../getting-started/installation.md#package-runners-and-global-installation)に従ってください。
+クライアントのセットアップには、更新後も利用できる Node.js と REA のパス、および書き込み可能な npm プレフィックスが必要です。システムにインストールされた Node.js、`nvm`、`fnm`、または別のバージョン管理ツールを使用する場合は、これらのコマンドを実行する前に[インストールガイド](../getting-started/installation.md#package-runners-and-global-installation)に従ってください。
 
 ```bash
 npm install --global rea-agents
@@ -100,7 +100,7 @@ npx -y rea-agents@latest analyze-javascript-application /absolute/path/to/app --
 
 結果にはモジュール、インポート、Electron の境界と、それらの根拠が含まれます。パスは対象に合わせて変更してください。Windows では、たとえば `"D:/apps/example"` を指定します。
 
-日常的に使う場合は、`rea` コマンドをインストールできます。
+[日常的に使う場合は、`rea` コマンドをインストールできます。](../getting-started/installation.md#user-owned-npm-installation)
 
 ```bash
 npm install --global rea-agents

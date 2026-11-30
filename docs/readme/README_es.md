@@ -23,7 +23,7 @@
 
 [Inicio rápido](#inicio-rápido) · [Casos prácticos](#casos-prácticos) · [Cómo funciona REA](#cómo-funciona-rea) · [Qué puedes analizar](#qué-puedes-analizar) · [Crear entornos de RL](#build-rl-environments) · [Preguntas frecuentes](#preguntas-frecuentes) · [Documentación](#documentación)
 
-<code>npm install --global rea-agents</code> · <code>rea setup</code>
+<a href="../getting-started/installation.md#user-owned-npm-installation"><code>npm install --global rea-agents</code></a> · <code>rea setup</code>
 
 </div>
 
@@ -71,7 +71,7 @@ La configuración registra REA con tu agente e instala las instrucciones de trab
 
 Con [Node.js y npm](../reference/supported-targets.md) instalados, ejecuta este comando desde un directorio de confianza fuera del proyecto que vas a analizar.
 
-La configuración del cliente necesita rutas de Node.js y REA que sigan disponibles después de las actualizaciones. Si usas `nvm`, `fnm` u otro gestor de versiones, sigue la [guía de instalación](../getting-started/installation.md#package-runners-and-global-installation) antes de ejecutar estos comandos.
+La configuración del cliente necesita rutas de Node.js y REA que sigan disponibles después de las actualizaciones, además de un prefijo de npm con permisos de escritura. Si usas Node.js instalado en el sistema, `nvm`, `fnm` u otro gestor de versiones, sigue la [guía de instalación](../getting-started/installation.md#package-runners-and-global-installation) antes de ejecutar estos comandos.
 
 ```bash
 npm install --global rea-agents
@@ -100,7 +100,7 @@ npx -y rea-agents@latest analyze-javascript-application /absolute/path/to/app --
 
 El resultado incluye módulos, importaciones, límites de Electron y sus pruebas. Sustituye la ruta por la de tu objetivo, por ejemplo `"D:/apps/example"` en Windows.
 
-Para instalar el comando `rea` y usarlo habitualmente:
+[Para instalar el comando `rea` y usarlo habitualmente:](../getting-started/installation.md#user-owned-npm-installation)
 
 ```bash
 npm install --global rea-agents

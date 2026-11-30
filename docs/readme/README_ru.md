@@ -23,7 +23,7 @@
 
 [Быстрый старт](#быстрый-старт) · [Примеры](#примеры) · [Как работает REA](#как-работает-rea) · [Что можно анализировать](#что-можно-анализировать) · [Создание RL-окружений](#build-rl-environments) · [Частые вопросы](#частые-вопросы) · [Документация](#документация)
 
-<code>npm install --global rea-agents</code> · <code>rea setup</code>
+<a href="../getting-started/installation.md#user-owned-npm-installation"><code>npm install --global rea-agents</code></a> · <code>rea setup</code>
 
 </div>
 
@@ -71,7 +71,7 @@ REA подключает вашего агента к инструментам �
 
 Установите [Node.js и npm](../reference/supported-targets.md) и выполните команду в доверенном каталоге за пределами исследуемого проекта.
 
-Для настройки клиента нужны пути к Node.js и REA, которые остаются доступными после обновлений. Если вы используете `nvm`, `fnm` или другой менеджер версий, следуйте [руководству по установке](../getting-started/installation.md#package-runners-and-global-installation), прежде чем выполнять эти команды.
+Для настройки клиента нужны пути к Node.js и REA, которые остаются доступными после обновлений, а также префикс npm с правом записи. Если вы используете Node.js, установленный на уровне системы, `nvm`, `fnm` или другой менеджер версий, перед выполнением этих команд следуйте [руководству по установке](../getting-started/installation.md#package-runners-and-global-installation).
 
 ```bash
 npm install --global rea-agents
@@ -100,7 +100,7 @@ npx -y rea-agents@latest analyze-javascript-application /absolute/path/to/app --
 
 Результат включает модули, импорты, границы Electron и подтверждающие данные. Замените путь своим, например `"D:/apps/example"` в Windows.
 
-Для регулярного использования установите команду `rea`:
+[Для регулярного использования установите команду `rea`:](../getting-started/installation.md#user-owned-npm-installation)
 
 ```bash
 npm install --global rea-agents

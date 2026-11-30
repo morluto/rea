@@ -23,7 +23,7 @@
 
 [Szybki start](#szybki-start) · [Przykłady zastosowań](#przykłady-zastosowań) · [Jak działa REA](#jak-działa-rea) · [Co możesz analizować](#co-możesz-analizować) · [Tworzenie środowisk RL](#build-rl-environments) · [FAQ](#faq) · [Dokumentacja](#dokumentacja)
 
-<code>npm install --global rea-agents</code> · <code>rea setup</code>
+<a href="../getting-started/installation.md#user-owned-npm-installation"><code>npm install --global rea-agents</code></a> · <code>rea setup</code>
 
 </div>
 
@@ -71,7 +71,7 @@ Konfigurator rejestruje REA w Twoim agencie i instaluje pasujące instrukcje pra
 
 Po zainstalowaniu [Node.js i npm](../reference/supported-targets.md) uruchom polecenie w zaufanym katalogu poza analizowanym projektem.
 
-Konfiguracja klienta wymaga ścieżek do Node.js i REA, które pozostają dostępne po aktualizacjach. Jeśli używasz `nvm`, `fnm` lub innego menedżera wersji, przed wykonaniem tych poleceń postępuj zgodnie z [instrukcją instalacji](../getting-started/installation.md#package-runners-and-global-installation).
+Konfiguracja klienta wymaga ścieżek do Node.js i REA, które pozostaną dostępne po aktualizacjach, oraz prefiksu npm z prawem zapisu. Jeśli korzystasz z Node.js zainstalowanego systemowo, `nvm`, `fnm` lub innego menedżera wersji, przed wykonaniem tych poleceń postępuj zgodnie z [instrukcją instalacji](../getting-started/installation.md#package-runners-and-global-installation).
 
 ```bash
 npm install --global rea-agents
@@ -100,7 +100,7 @@ npx -y rea-agents@latest analyze-javascript-application /absolute/path/to/app --
 
 Wynik obejmuje moduły, importy, granice komponentów Electron oraz dowody. Zastąp ścieżkę ścieżką do swojego celu, na przykład `"D:/apps/example"` w systemie Windows.
 
-Aby zainstalować polecenie `rea` do regularnego użytku:
+[Aby zainstalować polecenie `rea` do regularnego użytku:](../getting-started/installation.md#user-owned-npm-installation)
 
 ```bash
 npm install --global rea-agents

@@ -358,6 +358,33 @@ rea.cmd setup</code></pre>
                     >Node.js 24 LTS macOS installer (.pkg)</a
                   >, open it and follow the installer. Then reopen Terminal.
                 </p>
+                <p>
+                  If you use the macOS installer and do not already have a
+                  writable npm prefix, back up <code>~/.npmrc</code> if it
+                  exists, then choose a user-owned prefix for future global
+                  installations:
+                </p>
+                <div class="code-block">
+                  <div class="code-header">
+                    <span translate="no">macOS</span>
+                    <button
+                      class="copy-button"
+                      type="button"
+                      data-copy="node-macos-prefix"
+                      aria-label="Copy npm prefix commands"
+                    >
+                      Copy
+                    </button>
+                  </div>
+                  <pre><code id="node-macos-prefix">npm config set prefix "$HOME/.local" --location=user
+export PATH="$HOME/.local/bin:$PATH"</code></pre>
+                </div>
+                <p>
+                  Add the <code>PATH</code> export above once to
+                  <code>~/.zprofile</code> for new macOS Terminal sessions.
+                  For another shell, follow the
+                  <a href="https://github.com/morluto/rea/blob/main/docs/getting-started/installation.md#user-owned-npm-installation">installation guide</a>.
+                </p>
                 <details class="evidence-details">
                   <summary>Already use Homebrew?</summary>
                   <div class="code-block">
@@ -832,7 +859,7 @@ rea setup --client claude_desktop</code></pre>
             <h2>3. Connect REA</h2>
             <p>
               Client setup needs Node.js and REA paths that remain available
-              after updates. For <code>nvm</code>, <code>fnm</code>, or another
+              after updates, plus a writable npm prefix. For system Node.js, <code>nvm</code>, <code>fnm</code>, or another
               version manager, follow the
               <a
                 href="https://github.com/morluto/rea/blob/main/docs/getting-started/installation.md#package-runners-and-global-installation"
@@ -1695,8 +1722,8 @@ rea setup</code></pre>
                 are marked in the result.
               </p>
               <p>
-                If you'd like a permanent <code>rea</code> command in your
-                shell:
+                <a href="https://github.com/morluto/rea/blob/main/docs/getting-started/installation.md#user-owned-npm-installation">If you'd like a permanent <code>rea</code> command in your
+                shell</a>:
               </p>
               <div class="code-block">
                 <div class="code-header">

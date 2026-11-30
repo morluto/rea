@@ -17,7 +17,8 @@ Setup previews configuration changes and asks for approval before applying them.
 ## Start setup
 
 Install Node.js from a durable location (or put a stable `node` alias on
-`PATH`), install `rea-agents` globally, and run setup:
+`PATH`), use a [writable npm prefix](#user-owned-npm-installation), install
+`rea-agents` globally, and run setup:
 
 ```bash
 npm install --global rea-agents
@@ -2261,7 +2262,34 @@ CLI script named in an installed `node_modules/rea-agents/package.json`. A remov
 cache or versioned entry leaves ownership unknown: restore that installation or
 manually remove the confirmed REA registration before running setup again.
 
+## User-owned npm installation
+
+On Unix, global npm packages go under `{prefix}/lib/node_modules`, and their
+commands go under `{prefix}/bin`. The macOS Node.js installer and Linux system
+packages can select a prefix that your account cannot write.
+
+Check the current prefix with `npm config get prefix`. Keep an existing writable
+prefix. If you use system Node.js and need a user-owned prefix, back up
+`~/.npmrc` if it exists, then run:
+
+```sh
+npm config set prefix "$HOME/.local" --location=user
+export PATH="$HOME/.local/bin:$PATH"
+```
+
+This changes the destination of future global npm installations. It does not
+move existing packages. Version-manager users should keep their existing
+configuration and follow the durable-alias guidance below instead.
+
+Save the PATH export once in the startup file your shell reads. Default macOS
+Terminal sessions use zsh and read `~/.zprofile`. Bash login shells read the first
+existing file among `~/.bash_profile`, `~/.bash_login`, and `~/.profile`.
+Interactive non-login Bash shells read `~/.bashrc`. Open a new terminal and
+check `npm config get prefix` before installing REA globally.
+
 ## Package runners and global installation
+
+Global installs need a [writable npm prefix](#user-owned-npm-installation).
 
 Package runners can read project configuration. Acquire REA from a trusted
 working directory outside the target project and any REA source checkout, and
@@ -2282,8 +2310,9 @@ npm exec --yes --package=rea-agents@2.4.0 -- rea doctor --json
 ```
 
 For persistent MCP client registrations, install Node.js and REA from durable
-locations (`npm install --global rea-agents` then `rea setup`, or an Aube shim /
-stable same-file `PATH` aliases outside cache and versioned directories). Running
+locations with a writable npm prefix (`npm install --global rea-agents` then
+`rea setup`, or an Aube shim / stable same-file `PATH` aliases outside cache and
+versioned directories). Running
 setup from a package-runner cache (`_npx`, `pnpm dlx`, or a Bunx execution cache) or
 from an unaliased `nvm`, `fnm`, Volta, `Homebrew Cellar`, `asdf`, `nodenv`,
 versioned `nvs`, `/nix/store`, numbered `mise/installs`, or numbered `/snap`
@@ -2312,7 +2341,8 @@ on the shell `PATH`. Use the setup command above for the guided setup
 journey, `npx -y rea-agents@latest` for unattended one-off commands, or install globally
 with `npm install --global rea-agents` for a shell-visible `rea` command.
 
-For many concurrent agent sessions, run setup directly from a global installation
+For many concurrent agent sessions, use a writable npm prefix and run setup
+directly from a global installation
 to avoid keeping a separate npm launcher process for each MCP connection:
 
 ```bash

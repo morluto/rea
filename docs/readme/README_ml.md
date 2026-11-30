@@ -23,7 +23,7 @@
 
 [ദ്രുതാരംഭം](#ദ്രുതാരംഭം) · [ഉദാഹരണങ്ങൾ](#ഉദാഹരണങ്ങൾ) · [REA എങ്ങനെ പ്രവർത്തിക്കുന്നു](#rea-എങ്ങനെ-പ്രവർത്തിക്കുന്നു) · [എന്തൊക്കെ വിശകലനം ചെയ്യാം](#എന്തൊക്കെ-വിശകലനം-ചെയ്യാം) · [RL പരിതസ്ഥിതികൾ നിർമ്മിക്കുക](#build-rl-environments) · [പതിവുചോദ്യങ്ങൾ](#പതിവുചോദ്യങ്ങൾ) · [ഡോക്യുമെന്റേഷൻ](#ഡോക്യുമെന്റേഷൻ)
 
-<code>npm install --global rea-agents</code> · <code>rea setup</code>
+<a href="../getting-started/installation.md#user-owned-npm-installation"><code>npm install --global rea-agents</code></a> · <code>rea setup</code>
 
 </div>
 
@@ -73,7 +73,7 @@ Setup നിങ്ങളുടെ agent-ിൽ REA രജിസ്റ്റർ �
 
 [Node.js, npm](../reference/supported-targets.md) എന്നിവ ഇൻസ്റ്റാൾ ചെയ്ത ശേഷം പരിശോധിക്കേണ്ട പ്രോജക്റ്റിന് പുറത്തുള്ള വിശ്വസനീയമായ ഡയറക്ടറിയിൽ നിന്ന് ഈ കമാൻഡ് പ്രവർത്തിപ്പിക്കുക.
 
-ക്ലയന്റ് സജ്ജീകരണത്തിന് അപ്‌ഡേറ്റുകൾക്കു ശേഷവും ലഭ്യമായിരിക്കുന്ന Node.js, REA പാതകൾ ആവശ്യമാണ്. `nvm`, `fnm` അല്ലെങ്കിൽ മറ്റൊരു പതിപ്പ് മാനേജർ ഉപയോഗിക്കുന്നുവെങ്കിൽ, ഈ കമാൻഡുകൾ പ്രവർത്തിപ്പിക്കുന്നതിന് മുമ്പ് [ഇൻസ്റ്റലേഷൻ ഗൈഡ്](../getting-started/installation.md#package-runners-and-global-installation) പിന്തുടരുക.
+ക്ലയന്റ് സജ്ജീകരണത്തിന് അപ്‌ഡേറ്റുകൾക്കുശേഷവും ലഭ്യമായി തുടരുന്ന Node.js, REA പാതകളും എഴുതാൻ കഴിയുന്ന npm പ്രിഫിക്സും ആവശ്യമാണ്. സിസ്റ്റത്തിൽ ഇൻസ്റ്റാൾ ചെയ്ത Node.js, `nvm`, `fnm`, അല്ലെങ്കിൽ മറ്റൊരു പതിപ്പ് മാനേജർ ഉപയോഗിക്കുകയാണെങ്കിൽ, ഈ കമാൻഡുകൾ പ്രവർത്തിപ്പിക്കുന്നതിന് മുമ്പ് [ഇൻസ്റ്റലേഷൻ മാർഗ്ഗനിർദ്ദേശം](../getting-started/installation.md#package-runners-and-global-installation) പിന്തുടരുക.
 
 ```bash
 npm install --global rea-agents
@@ -102,7 +102,7 @@ npx -y rea-agents@latest analyze-javascript-application /absolute/path/to/app --
 
 ഫലത്തിൽ modules, imports, Electron boundaries, അവയ്ക്കുള്ള തെളിവുകൾ എന്നിവ ഉൾപ്പെടും. `/absolute/path/to/app` എന്നതിന് പകരം നിങ്ങളുടെ target-ന്റെ path നൽകുക; Windows-ൽ ഉദാഹരണത്തിന് `"D:/apps/example"` ഉപയോഗിക്കാം.
 
-സാധാരണ ഉപയോഗത്തിനായി `rea` command ഇൻസ്റ്റാൾ ചെയ്യാൻ:
+[സാധാരണ ഉപയോഗത്തിനായി `rea` command ഇൻസ്റ്റാൾ ചെയ്യാൻ:](../getting-started/installation.md#user-owned-npm-installation)
 
 ```bash
 npm install --global rea-agents

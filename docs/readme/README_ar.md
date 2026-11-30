@@ -23,7 +23,7 @@
 
 [البدء السريع](#البدء-السريع) · [دراسات الحالة](#دراسات-الحالة) · [كيف يعمل REA](#كيف-يعمل-rea) · [ما الذي يمكنك تحليله](#ما-الذي-يمكنك-تحليله) · [إنشاء بيئات التعلم المعزز](#build-rl-environments) · [الأسئلة الشائعة](#الأسئلة-الشائعة) · [التوثيق](#التوثيق)
 
-<code>npm install --global rea-agents</code> · <code>rea setup</code>
+<a href="../getting-started/installation.md#user-owned-npm-installation"><code>npm install --global rea-agents</code></a> · <code>rea setup</code>
 
 </div>
 
@@ -71,7 +71,7 @@
 
 بعد تثبيت [Node.js وnpm](../reference/supported-targets.md)، شغّل الأمر التالي من مجلد موثوق خارج المشروع الذي تريد تحليله.
 
-يتطلب إعداد العميل مسارات لـ Node.js وREA تظل متاحة بعد التحديثات. إذا كنت تستخدم `nvm` أو `fnm` أو مدير إصدارات آخر، فاتبع [دليل التثبيت](../getting-started/installation.md#package-runners-and-global-installation) قبل تنفيذ هذه الأوامر.
+يتطلب إعداد العميل مسارات إلى Node.js وREA تظل متاحة بعد التحديثات، بالإضافة إلى بادئة npm قابلة للكتابة. عند استخدام Node.js المثبت على مستوى النظام أو `nvm` أو `fnm` أو مدير إصدارات آخر، اتبع [دليل التثبيت](../getting-started/installation.md#package-runners-and-global-installation) قبل تنفيذ هذه الأوامر.
 
 ```bash
 npm install --global rea-agents
@@ -100,7 +100,7 @@ npx -y rea-agents@latest analyze-javascript-application /absolute/path/to/app --
 
 تتضمن النتيجة الوحدات وعمليات الاستيراد وحدود Electron والأدلة المتعلقة بها. استبدل المسار بمسار هدفك، مثل `"D:/apps/example"` على Windows.
 
-لتثبيت أمر `rea` للاستخدام المعتاد:
+[لتثبيت أمر `rea` للاستخدام المعتاد:](../getting-started/installation.md#user-owned-npm-installation)
 
 ```bash
 npm install --global rea-agents

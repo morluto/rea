@@ -23,7 +23,7 @@
 
 [شروع سریع](#شروع-سریع) · [نمونه‌های عملی](#نمونه‌های-عملی) · [REA چگونه کار می‌کند؟](#rea-چگونه-کار-می‌کند) · [چه چیزهایی را میتوان تحلیل کرد؟](#چه-چیزهایی-را-می‌توان-تحلیل-کرد) · [ساخت محیط‌های RL](#build-rl-environments) · [پرسش‌های متداول](#پرسش‌های-متداول) · [مستندات](#مستندات)
 
-<code>npm install --global rea-agents</code> · <code>rea setup</code>
+<a href="../getting-started/installation.md#user-owned-npm-installation"><code>npm install --global rea-agents</code></a> · <code>rea setup</code>
 
 </div>
 
@@ -63,7 +63,7 @@ REA ایجنت شما را به ابزارهایی برای بررسی باین�
 
 پس از نصب [Node.js و npm](../reference/supported-targets.md)، دستور زیر را از پوشه‌ای قابل اعتماد خارج از پروژه‌ای که می‌خواهید تحلیل کنید اجرا کنید.
 
-راه‌اندازی کلاینت به مسیرهای Node.js و REA نیاز دارد که پس از به‌روزرسانی‌ها نیز در دسترس بمانند. اگر از `nvm`، `fnm` یا مدیر نسخهٔ دیگری استفاده می‌کنید، پیش از اجرای این فرمان‌ها [راهنمای نصب](../getting-started/installation.md#package-runners-and-global-installation) را دنبال کنید.
+راه‌اندازی کارخواه به مسیرهایی برای Node.js و REA نیاز دارد که پس از به‌روزرسانی‌ها در دسترس بمانند، به‌علاوه یک پیشوند npm با امکان نوشتن. اگر از Node.js نصب‌شده در سطح سیستم، `nvm`، `fnm` یا مدیر نسخه دیگری استفاده می‌کنید، پیش از اجرای این فرمان‌ها [راهنمای نصب](../getting-started/installation.md#package-runners-and-global-installation) را دنبال کنید.
 
 ```bash
 npm install --global rea-agents
@@ -92,7 +92,7 @@ npx -y rea-agents@latest analyze-javascript-application /absolute/path/to/app --
 
 نتیجه شامل ماژول‌ها، importها، مرزهای Electron و شواهد مربوط به آن‌هاست. مسیر را با مسیر برنامهٔ هدف جایگزین کنید؛ مثلاً در ویندوز `"D:/apps/example"`.
 
-برای نصب دستور `rea` جهت استفادهٔ مداوم:
+[برای نصب دستور `rea` جهت استفادهٔ مداوم:](../getting-started/installation.md#user-owned-npm-installation)
 
 ```bash
 npm install --global rea-agents

@@ -23,7 +23,7 @@
 
 [เริ่มต้นอย่างรวดเร็ว](#เริ่มต้นอย่างรวดเร็ว) · [ตัวอย่างการใช้งาน](#ตัวอย่างการใช้งาน) · [REA ทำงานอย่างไร](#rea-ทำงานอย่างไร) · [สิ่งที่วิเคราะห์ได้](#สิ่งที่วิเคราะห์ได้) · [สร้างสภาพแวดล้อม RL](#build-rl-environments) · [คำถามที่พบบ่อย](#คำถามที่พบบ่อย) · [เอกสาร](#เอกสาร)
 
-<code>npm install --global rea-agents</code> · <code>rea setup</code>
+<a href="../getting-started/installation.md#user-owned-npm-installation"><code>npm install --global rea-agents</code></a> · <code>rea setup</code>
 
 </div>
 
@@ -71,7 +71,7 @@ REA เชื่อมเอเจนต์ของคุณกับเคร�
 
 เมื่อติดตั้ง [Node.js และ npm](../reference/supported-targets.md) แล้ว ให้รันคำสั่งนี้จากไดเรกทอรีที่เชื่อถือได้ภายนอกโครงการที่ต้องการวิเคราะห์
 
-การตั้งค่าไคลเอนต์ต้องใช้พาธของ Node.js และ REA ที่ยังคงเข้าถึงได้หลังการอัปเดต หากใช้ `nvm`, `fnm` หรือตัวจัดการเวอร์ชันอื่น ให้ทำตาม[คู่มือการติดตั้ง](../getting-started/installation.md#package-runners-and-global-installation)ก่อนเรียกใช้คำสั่งเหล่านี้
+การตั้งค่าไคลเอนต์ต้องใช้พาธของ Node.js และ REA ที่ยังคงใช้งานได้หลังการอัปเดต รวมถึงพรีฟิกซ์ npm ที่เขียนได้ หากใช้ Node.js ที่ติดตั้งในระดับระบบ, `nvm`, `fnm` หรือตัวจัดการเวอร์ชันอื่น ให้ทำตาม[คู่มือการติดตั้ง](../getting-started/installation.md#package-runners-and-global-installation)ก่อนเรียกใช้คำสั่งเหล่านี้
 
 ```bash
 npm install --global rea-agents
@@ -100,7 +100,7 @@ npx -y rea-agents@latest analyze-javascript-application /absolute/path/to/app --
 
 ผลลัพธ์ประกอบด้วยโมดูล การนำเข้า ขอบเขตของ Electron และหลักฐาน แทนที่พาธด้วยเป้าหมายของคุณ เช่น `"D:/apps/example"` บน Windows
 
-หากต้องการติดตั้งคำสั่ง `rea` สำหรับใช้งานเป็นประจำ:
+[หากต้องการติดตั้งคำสั่ง `rea` สำหรับใช้งานเป็นประจำ:](../getting-started/installation.md#user-owned-npm-installation)
 
 ```bash
 npm install --global rea-agents

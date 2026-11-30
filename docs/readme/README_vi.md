@@ -23,7 +23,7 @@
 
 [Bắt đầu nhanh](#bắt-đầu-nhanh) · [Các nghiên cứu điển hình](#các-nghiên-cứu-điển-hình) · [Cách REA hoạt động](#cách-rea-hoạt-động) · [Những gì bạn có thể phân tích](#những-gì-bạn-có-thể-phân-tích) · [Xây dựng môi trường RL](#build-rl-environments) · [Câu hỏi thường gặp](#câu-hỏi-thường-gặp) · [Tài liệu](#tài-liệu)
 
-<code>npm install --global rea-agents</code> · <code>rea setup</code>
+<a href="../getting-started/installation.md#user-owned-npm-installation"><code>npm install --global rea-agents</code></a> · <code>rea setup</code>
 
 </div>
 
@@ -71,7 +71,7 @@ Thiết lập đăng ký REA với tác nhân và cài hướng dẫn công vi�
 
 Sau khi cài [Node.js và npm](../reference/supported-targets.md), chạy lệnh sau từ một thư mục đáng tin cậy bên ngoài dự án cần phân tích.
 
-Việc thiết lập máy khách cần các đường dẫn tới Node.js và REA vẫn khả dụng sau khi cập nhật. Nếu dùng `nvm`, `fnm` hoặc trình quản lý phiên bản khác, hãy làm theo [hướng dẫn cài đặt](../getting-started/installation.md#package-runners-and-global-installation) trước khi chạy các lệnh này.
+Việc thiết lập ứng dụng khách cần các đường dẫn Node.js và REA vẫn khả dụng sau khi cập nhật, cùng với tiền tố npm có quyền ghi. Nếu dùng Node.js được cài ở cấp hệ thống, `nvm`, `fnm` hoặc trình quản lý phiên bản khác, hãy làm theo [hướng dẫn cài đặt](../getting-started/installation.md#package-runners-and-global-installation) trước khi chạy các lệnh này.
 
 ```bash
 npm install --global rea-agents
@@ -100,7 +100,7 @@ npx -y rea-agents@latest analyze-javascript-application /absolute/path/to/app --
 
 Kết quả bao gồm mô-đun, các khai báo import, ranh giới Electron và bằng chứng tương ứng. Thay đường dẫn bằng mục tiêu của bạn, chẳng hạn `"D:/apps/example"` trên Windows.
 
-Để cài lệnh `rea` cho việc sử dụng thường xuyên:
+[Để cài lệnh `rea` cho việc sử dụng thường xuyên:](../getting-started/installation.md#user-owned-npm-installation)
 
 ```bash
 npm install --global rea-agents

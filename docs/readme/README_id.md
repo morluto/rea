@@ -23,7 +23,7 @@
 
 [Mulai Cepat](#mulai-cepat) · [Contoh Penggunaan](#contoh-penggunaan) · [Cara Kerja REA](#cara-kerja-rea) · [Hal yang Dapat Anda Analisis](#hal-yang-dapat-anda-analisis) · [Membangun lingkungan RL](#build-rl-environments) · [FAQ](#faq) · [Dokumentasi](#dokumentasi)
 
-<code>npm install --global rea-agents</code> · <code>rea setup</code>
+<a href="../getting-started/installation.md#user-owned-npm-installation"><code>npm install --global rea-agents</code></a> · <code>rea setup</code>
 
 </div>
 
@@ -71,7 +71,7 @@ Proses penyiapan mendaftarkan REA ke agen Anda dan memasang instruksi alur kerja
 
 Setelah memasang [Node.js dan npm](../reference/supported-targets.md), jalankan perintah ini dari direktori tepercaya di luar proyek yang ingin Anda analisis.
 
-Penyiapan klien memerlukan jalur Node.js dan REA yang tetap tersedia setelah pembaruan. Jika menggunakan `nvm`, `fnm`, atau pengelola versi lainnya, ikuti [panduan instalasi](../getting-started/installation.md#package-runners-and-global-installation) sebelum menjalankan perintah berikut.
+Penyiapan klien memerlukan jalur Node.js dan REA yang tetap tersedia setelah pembaruan, serta prefiks npm yang dapat ditulisi. Jika menggunakan Node.js yang terpasang pada sistem, `nvm`, `fnm`, atau pengelola versi lain, ikuti [panduan instalasi](../getting-started/installation.md#package-runners-and-global-installation) sebelum menjalankan perintah ini.
 
 ```bash
 npm install --global rea-agents
@@ -100,7 +100,7 @@ npx -y rea-agents@latest analyze-javascript-application /absolute/path/to/app --
 
 Hasilnya mencakup modul, impor, batas antarkomponen Electron, dan bukti yang mendasarinya. Ganti jalur tersebut dengan lokasi target Anda, misalnya `"D:/apps/example"` di Windows.
 
-Untuk memasang perintah `rea` agar dapat digunakan secara rutin:
+[Untuk memasang perintah `rea` agar dapat digunakan secara rutin:](../getting-started/installation.md#user-owned-npm-installation)
 
 ```bash
 npm install --global rea-agents

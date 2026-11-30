@@ -23,7 +23,7 @@
 
 [快速開始](#快速開始) · [案例](#案例) · [REA 的工作原理](#rea-的工作原理) · [可以分析什麼](#可以分析什麼) · [建立 RL 環境](#build-rl-environments) · [常見問題](#常見問題) · [文件](#文件)
 
-<code>npm install --global rea-agents</code> · <code>rea setup</code>
+<a href="../getting-started/installation.md#user-owned-npm-installation"><code>npm install --global rea-agents</code></a> · <code>rea setup</code>
 
 </div>
 
@@ -71,7 +71,7 @@ REA 將 AI 代理連接到分析工具，用於檢查原生二進位檔案、Jav
 
 安裝 [Node.js 和 npm](../reference/supported-targets.md) 後，在目標專案以外可信任的目錄中執行下列指令。
 
-用戶端設定需要在更新後仍可使用的 Node.js 和 REA 路徑。如果使用 `nvm`、`fnm` 或其他版本管理工具，請先按照[安裝指南](../getting-started/installation.md#package-runners-and-global-installation)操作，再執行這些命令。
+用戶端設定需要更新後仍可使用的 Node.js 和 REA 路徑，以及可寫入的 npm 前綴。如果使用系統安裝的 Node.js、`nvm`、`fnm` 或其他版本管理工具，請在執行這些命令前依照[安裝指南](../getting-started/installation.md#package-runners-and-global-installation)操作。
 
 ```bash
 npm install --global rea-agents
@@ -100,7 +100,7 @@ npx -y rea-agents@latest analyze-javascript-application /absolute/path/to/app --
 
 結果包含模組、匯入、Electron 邊界及相關證據。將路徑替換為你的目標路徑，例如 Windows 上的 `"D:/apps/example"`。
 
-如果需要經常使用，可以安裝 `rea` 命令：
+[如果需要經常使用，可以安裝 `rea` 命令：](../getting-started/installation.md#user-owned-npm-installation)
 
 ```bash
 npm install --global rea-agents

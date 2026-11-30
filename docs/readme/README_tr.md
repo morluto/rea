@@ -23,7 +23,7 @@
 
 [Hızlı başlangıç](#hızlı-başlangıç) · [Örnek çalışmalar](#örnek-çalışmalar) · [REA nasıl çalışır](#rea-nasıl-çalışır) · [Neleri analiz edebilirsiniz](#neleri-analiz-edebilirsiniz) · [RL ortamları oluşturun](#build-rl-environments) · [Sık sorulan sorular](#sık-sorulan-sorular) · [Belgeler](#belgeler)
 
-<code>npm install --global rea-agents</code> · <code>rea setup</code>
+<a href="../getting-started/installation.md#user-owned-npm-installation"><code>npm install --global rea-agents</code></a> · <code>rea setup</code>
 
 </div>
 
@@ -71,7 +71,7 @@ Kurulum, REA'yı ajanınıza kaydeder ve uyumlu iş akışı talimatlarını yü
 
 [Node.js ve npm](../reference/supported-targets.md) kuruluysa bu komutu inceleyeceğiniz projenin dışında, güvendiğiniz bir dizinde çalıştırın.
 
-İstemci kurulumu, güncellemelerden sonra da kullanılabilir kalan Node.js ve REA yolları gerektirir. `nvm`, `fnm` veya başka bir sürüm yöneticisi kullanıyorsanız bu komutları çalıştırmadan önce [kurulum kılavuzunu](../getting-started/installation.md#package-runners-and-global-installation) izleyin.
+İstemci kurulumu, güncellemelerden sonra kullanılabilir kalan Node.js ve REA yollarının yanı sıra yazılabilir bir npm öneki gerektirir. Sisteme kurulu Node.js, `nvm`, `fnm` veya başka bir sürüm yöneticisi kullanıyorsanız bu komutlardan önce [kurulum kılavuzunu](../getting-started/installation.md#package-runners-and-global-installation) izleyin.
 
 ```bash
 npm install --global rea-agents
@@ -100,7 +100,7 @@ npx -y rea-agents@latest analyze-javascript-application /absolute/path/to/app --
 
 Sonuç; modülleri, içe aktarmaları, Electron sınırlarını ve bunlara ilişkin kanıtları içerir. Yolu hedefinizle değiştirin; Windows'ta örneğin `"D:/apps/example"` kullanabilirsiniz.
 
-Düzenli kullanım için `rea` komutunu yüklemek üzere:
+[Düzenli kullanım için `rea` komutunu yüklemek üzere:](../getting-started/installation.md#user-owned-npm-installation)
 
 ```bash
 npm install --global rea-agents

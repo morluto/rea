@@ -72,7 +72,7 @@ msgstr "Oleh N0zoM1z0 · 10 Oktober 2026"
 #: website/public/examples/dino-lab/index.html:500
 #: website/public/faq/index.html:611
 #: website/public/first-investigation/index.html:573
-#: website/public/get-started/index.html:1905
+#: website/public/get-started/index.html:1932
 #: website/public/guides/browser/index.html:532
 #: website/public/guides/index.html:326
 #: website/public/guides/javascript/index.html:536
@@ -3273,38 +3273,39 @@ msgstr "Terminal"
 #: website/public/get-started/index.html:287
 #: website/public/get-started/index.html:310
 #: website/public/get-started/index.html:340
-#: website/public/get-started/index.html:366
-#: website/public/get-started/index.html:389
-#: website/public/get-started/index.html:420
-#: website/public/get-started/index.html:454
-#: website/public/get-started/index.html:485
-#: website/public/get-started/index.html:499
-#: website/public/get-started/index.html:517
-#: website/public/get-started/index.html:569
-#: website/public/get-started/index.html:583
-#: website/public/get-started/index.html:615
-#: website/public/get-started/index.html:645
-#: website/public/get-started/index.html:811
-#: website/public/get-started/index.html:851
-#: website/public/get-started/index.html:876
-#: website/public/get-started/index.html:892
-#: website/public/get-started/index.html:939
-#: website/public/get-started/index.html:972
-#: website/public/get-started/index.html:1127
-#: website/public/get-started/index.html:1189
-#: website/public/get-started/index.html:1212
-#: website/public/get-started/index.html:1236
-#: website/public/get-started/index.html:1284
-#: website/public/get-started/index.html:1359
-#: website/public/get-started/index.html:1385
-#: website/public/get-started/index.html:1402
-#: website/public/get-started/index.html:1645
-#: website/public/get-started/index.html:1704
-#: website/public/get-started/index.html:1723
-#: website/public/get-started/index.html:1745
-#: website/public/get-started/index.html:1788
-#: website/public/get-started/index.html:1818
-#: website/public/get-started/index.html:1840
+#: website/public/get-started/index.html:370
+#: website/public/get-started/index.html:393
+#: website/public/get-started/index.html:416
+#: website/public/get-started/index.html:447
+#: website/public/get-started/index.html:481
+#: website/public/get-started/index.html:512
+#: website/public/get-started/index.html:526
+#: website/public/get-started/index.html:544
+#: website/public/get-started/index.html:596
+#: website/public/get-started/index.html:610
+#: website/public/get-started/index.html:642
+#: website/public/get-started/index.html:672
+#: website/public/get-started/index.html:838
+#: website/public/get-started/index.html:878
+#: website/public/get-started/index.html:903
+#: website/public/get-started/index.html:919
+#: website/public/get-started/index.html:966
+#: website/public/get-started/index.html:999
+#: website/public/get-started/index.html:1154
+#: website/public/get-started/index.html:1216
+#: website/public/get-started/index.html:1239
+#: website/public/get-started/index.html:1263
+#: website/public/get-started/index.html:1311
+#: website/public/get-started/index.html:1386
+#: website/public/get-started/index.html:1412
+#: website/public/get-started/index.html:1429
+#: website/public/get-started/index.html:1672
+#: website/public/get-started/index.html:1731
+#: website/public/get-started/index.html:1750
+#: website/public/get-started/index.html:1772
+#: website/public/get-started/index.html:1815
+#: website/public/get-started/index.html:1845
+#: website/public/get-started/index.html:1867
 msgctxt "page:get-started/index.html"
 msgid "Copy"
 msgstr "Salin"
@@ -3322,7 +3323,7 @@ msgstr ""
 
 #. {ph0}: <code>nodejs</code>
 #. {ph1}: <code>node -v</code>
-#: website/public/get-started/index.html:433
+#: website/public/get-started/index.html:460
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -3334,7 +3335,7 @@ msgstr ""
 
 #. {ph0}: <a href="https://nodejs.org/en/download">
 #. {ph1}: </a>
-#: website/public/get-started/index.html:439
+#: website/public/get-started/index.html:466
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -3367,13 +3368,13 @@ msgstr "{ph0}Mendapatkan bantuan{ph1}"
 #. {ph5}: <i>
 #. {ph6}: </i>
 #. {ph7}: </span >
-#: website/public/get-started/index.html:846
+#: website/public/get-started/index.html:873
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid "{ph0}{ph1}{ph2}{ph3}{ph4}{ph5}{ph6}{ph7}Your coding agent"
 msgstr "{ph0}{ph1}{ph2}{ph3}{ph4}{ph5}{ph6}{ph7}Agen pemrogramanmu"
 
-#: website/public/get-started/index.html:872
+#: website/public/get-started/index.html:899
 msgctxt "page:get-started/index.html"
 msgid "Or run setup yourself"
 msgstr "Atau jalankan pengaturan sendiri"
@@ -3442,7 +3443,7 @@ msgstr ""
 "Tempel perintah dengan {ph0} {ph1} (macOS : {ph2} {ph3}; Terminal Linux: "
 "{ph4} {ph5} {ph6}), lalu tekan Enter."
 
-#: website/public/get-started/index.html:908
+#: website/public/get-started/index.html:935
 msgctxt "page:get-started/index.html"
 msgid ""
 "Choose your client and review the setup plan. REA adds its MCP connection "
@@ -3453,7 +3454,7 @@ msgstr ""
 "dan keterampilan investigasi pencocokan, menyimpan cadangan konfigurasi yang"
 " ada. Itu bertanya sebelum menerapkan perubahan."
 
-#: website/public/get-started/index.html:922
+#: website/public/get-started/index.html:949
 msgctxt "page:get-started/index.html"
 msgid "How do I restart my client?"
 msgstr "Bagaimana cara memulai ulang klien saya?"
@@ -3462,7 +3463,7 @@ msgstr "Bagaimana cara memulai ulang klien saya?"
 #. {ph1}: </strong>
 #. {ph2}: <kbd>⌘</kbd>
 #. {ph3}: <kbd>Q</kbd>
-#: website/public/get-started/index.html:923
+#: website/public/get-started/index.html:950
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -3478,7 +3479,7 @@ msgstr ""
 
 #. {ph0}: <strong>
 #. {ph1}: </strong>
-#: website/public/get-started/index.html:930
+#: website/public/get-started/index.html:957
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -3488,7 +3489,7 @@ msgstr ""
 "{ph0}Agen terminal{ph1} ( Claude Code, Codex, Gemini CLI): keluar dari sesi "
 "dan mulai lagi."
 
-#: website/public/get-started/index.html:1034
+#: website/public/get-started/index.html:1061
 msgctxt "page:get-started/index.html"
 msgid "How do I get a folder's full path?"
 msgstr "Bagaimana cara mendapatkan jalur lengkap folder?"
@@ -3497,7 +3498,7 @@ msgstr "Bagaimana cara mendapatkan jalur lengkap folder?"
 #. {ph1}: </strong>
 #. {ph2}: <em>
 #. {ph3}: </em>
-#: website/public/get-started/index.html:1036
+#: website/public/get-started/index.html:1063
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -3512,7 +3513,7 @@ msgstr ""
 #. {ph1}: </strong>
 #. {ph2}: <em>
 #. {ph3}: </em>
-#: website/public/get-started/index.html:1041
+#: website/public/get-started/index.html:1068
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -3524,7 +3525,7 @@ msgstr ""
 
 #. {ph0}: <strong>
 #. {ph1}: </strong>
-#: website/public/get-started/index.html:1045
+#: website/public/get-started/index.html:1072
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -3534,13 +3535,13 @@ msgstr ""
 "{ph0}Sistem apa pun:{ph1} seret folder ke jendela terminal dan jalurnya "
 "muncul."
 
-#: website/public/get-started/index.html:1050
-#: website/public/get-started/index.html:1811
+#: website/public/get-started/index.html:1077
+#: website/public/get-started/index.html:1838
 msgctxt "page:get-started/index.html"
 msgid "In a terminal, put quotes around a path that contains spaces."
 msgstr "Di terminal, beri tanda kutip di sekitar jalur yang berisi spasi."
 
-#: website/public/get-started/index.html:1638
+#: website/public/get-started/index.html:1665
 msgctxt "page:get-started/index.html"
 msgid ""
 "Analyze a JavaScript or Electron application folder or ASAR archive without "
@@ -3549,14 +3550,14 @@ msgstr ""
 "Analisis folder aplikasi JavaScript atau Electron atau arsip ASAR tanpa "
 "menjalankan aplikasi:"
 
-#: website/public/get-started/index.html:1644
+#: website/public/get-started/index.html:1671
 msgctxt "page:get-started/index.html"
 msgid "Static application analysis"
 msgstr "Analisis aplikasi statis"
 
 #. {ph0}: <code>.asar</code>
 #. {ph1}: <code>"D:/apps/example"</code>
-#: website/public/get-started/index.html:1656
+#: website/public/get-started/index.html:1683
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -3566,13 +3567,13 @@ msgstr ""
 "Ganti jalur dengan direktori aplikasi yang Anda ekstrak atau {ph0} berkas. "
 "Pada Windows, jalur seperti {ph1} bekerja di sini."
 
-#: website/public/get-started/index.html:1662
+#: website/public/get-started/index.html:1689
 msgctxt "page:get-started/index.html"
 msgid "Where do I find an app's .asar file?"
 msgstr "Di mana berkas .asar suatu aplikasi?"
 
 #. {ph0}: <code>resources</code>
-#: website/public/get-started/index.html:1663
+#: website/public/get-started/index.html:1690
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid "Electron apps usually keep it in a {ph0} folder:"
@@ -3583,7 +3584,7 @@ msgstr "Aplikasi Electron biasanya menyimpannya dalam {ph0} folder:"
 #. {ph2}: <code
 #. >C:\Users\&lt;you&gt;\AppData\Local\Programs\&lt;App&gt;\resources\app.asar</code
 #. >
-#: website/public/get-started/index.html:1668
+#: website/public/get-started/index.html:1695
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid "{ph0}Windows:{ph1} {ph2}"
@@ -3595,7 +3596,7 @@ msgstr "{ph0} Windows :{ph1} {ph2}"
 #. >/Applications/&lt;App&gt;.app/Contents/Resources/app.asar</code >
 #. {ph3}: <em>
 #. {ph4}: </em>
-#: website/public/get-started/index.html:1674
+#: website/public/get-started/index.html:1701
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -3608,21 +3609,21 @@ msgstr ""
 #. {ph0}: <strong>
 #. {ph1}: </strong>
 #. {ph2}: <code>/opt/&lt;App&gt;/resources/app.asar</code>
-#: website/public/get-started/index.html:1682
+#: website/public/get-started/index.html:1709
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid "{ph0}Linux:{ph1} often {ph2}"
 msgstr "{ph0} Linux :{ph1} sering {ph2}"
 
 #. {ph0}: <code>app.asar</code>
-#: website/public/get-started/index.html:1687
+#: website/public/get-started/index.html:1714
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid "Some apps install elsewhere. Search the app's folder for {ph0}."
 msgstr ""
 "Beberapa aplikasi dipasang di tempat lain. Cari folder aplikasi untuk {ph0}."
 
-#: website/public/get-started/index.html:1692
+#: website/public/get-started/index.html:1719
 msgctxt "page:get-started/index.html"
 msgid ""
 "The result identifies the app, shows connections between modules and gives "
@@ -3633,37 +3634,30 @@ msgstr ""
 "memberikan lokasi sumbernya. Koneksi yang tidak dapat diselesaikan oleh REA "
 "ditandai dalam hasil."
 
-#. {ph0}: <code>rea</code>
-#: website/public/get-started/index.html:1697
-#, python-brace-format
-msgctxt "page:get-started/index.html"
-msgid "If you'd like a permanent {ph0} command in your shell:"
-msgstr "Jika Anda ingin permanen {ph0} perintah di shell Anda:"
-
-#: website/public/get-started/index.html:1703
+#: website/public/get-started/index.html:1730
 msgctxt "page:get-started/index.html"
 msgid "Install the CLI"
 msgstr "Instal CLI"
 
 #. {ph0}: <a href="../guides/javascript/" >
 #. {ph1}: </a >
-#: website/public/get-started/index.html:1715
+#: website/public/get-started/index.html:1742
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid "{ph0}Continue with the JavaScript application guide{ph1}"
 msgstr "{ph0}Lanjutkan dengan panduan aplikasi JavaScript{ph1}"
 
-#: website/public/get-started/index.html:1232
+#: website/public/get-started/index.html:1259
 msgctxt "page:get-started/index.html"
 msgid "Connect your Ghidra installation"
 msgstr "Hubungkan instalasi Ghidra Anda"
 
-#: website/public/get-started/index.html:1202
+#: website/public/get-started/index.html:1229
 msgctxt "page:get-started/index.html"
 msgid "Connect Ghidra on Windows"
 msgstr "Hubungkan Ghidra di Windows"
 
-#: website/public/get-started/index.html:1203
+#: website/public/get-started/index.html:1230
 msgctxt "page:get-started/index.html"
 msgid ""
 "Windows x64 has experimental, read-only support for native x86 and x64 PE "
@@ -3671,14 +3665,14 @@ msgid ""
 "Ghidra 12.2 installation and a 64-bit JDK 25 or newer:"
 msgstr ""
 
-#: website/public/get-started/index.html:1226
+#: website/public/get-started/index.html:1253
 msgctxt "page:get-started/index.html"
 msgid ""
 "Replace the two paths with your installations, then review setup's plan."
 msgstr ""
 "Ganti kedua jalur dengan penginstalan Anda, lalu tinjau paket penyiapan."
 
-#: website/public/get-started/index.html:1105
+#: website/public/get-started/index.html:1132
 msgctxt "page:get-started/index.html"
 msgid ""
 "Connect Hopper on macOS or Linux. Run the setup command above; it detects an"
@@ -3688,18 +3682,18 @@ msgstr ""
 " itu mendeteksi instalasi yang ada atau menawarkan rencana instalasi untuk "
 "persetujuan Anda."
 
-#: website/public/get-started/index.html:1769
+#: website/public/get-started/index.html:1796
 msgctxt "page:get-started/index.html"
 msgid "Getting help"
 msgstr "Mendapatkan bantuan"
 
-#: website/public/get-started/index.html:1771
+#: website/public/get-started/index.html:1798
 msgctxt "page:get-started/index.html"
 msgid "If your agent doesn't see REA"
 msgstr "Jika agen Anda tidak melihat REA"
 
 #. {ph0}: <code>doctor</code>
-#: website/public/get-started/index.html:1772
+#: website/public/get-started/index.html:1799
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -3709,22 +3703,22 @@ msgstr ""
 "Mulai ulang atau sambungkan kembali klien setelah pengaturan. Periksa "
 "koneksi REA-nya dengan {ph0}; untuk Codex :"
 
-#: website/public/get-started/index.html:1783
+#: website/public/get-started/index.html:1810
 msgctxt "page:get-started/index.html"
 msgid "If a provider needs attention"
 msgstr "Jika penyedia membutuhkan perhatian"
 
-#: website/public/get-started/index.html:1784
+#: website/public/get-started/index.html:1811
 msgctxt "page:get-started/index.html"
 msgid "Check the provider you're using. For Ghidra:"
 msgstr "Periksa penyedia yang Anda gunakan. Untuk Ghidra :"
 
-#: website/public/get-started/index.html:1787
+#: website/public/get-started/index.html:1814
 msgctxt "page:get-started/index.html"
 msgid "Check one provider"
 msgstr "Periksa satu penyedia"
 
-#: website/public/get-started/index.html:1799
+#: website/public/get-started/index.html:1826
 msgctxt "page:get-started/index.html"
 msgid "The report gives the failed check and a suggested next step."
 msgstr ""
@@ -3735,7 +3729,7 @@ msgstr ""
 #. {ph1}: </a >
 #. {ph2}: <span>
 #. {ph3}: </span>
-#: website/public/get-started/index.html:1865
+#: website/public/get-started/index.html:1892
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -3748,7 +3742,7 @@ msgstr ""
 #. {ph1}: </a >
 #. {ph2}: <span >
 #. {ph3}: </span >
-#: website/public/get-started/index.html:1869
+#: website/public/get-started/index.html:1896
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -3762,7 +3756,7 @@ msgstr ""
 #. {ph1}: </a >
 #. {ph2}: <span>
 #. {ph3}: </span>
-#: website/public/get-started/index.html:1876
+#: website/public/get-started/index.html:1903
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -3776,7 +3770,7 @@ msgstr ""
 #. {ph1}: </a >
 #. {ph2}: <span>
 #. {ph3}: </span>
-#: website/public/get-started/index.html:1880
+#: website/public/get-started/index.html:1907
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -3811,12 +3805,12 @@ msgctxt "page:get-started/index.html"
 msgid "Copy Node.js installation command for Windows"
 msgstr "Salin perintah instalasi Node.js untuk Windows"
 
-#: website/public/get-started/index.html:366
+#: website/public/get-started/index.html:393
 msgctxt "page:get-started/index.html"
 msgid "Copy Homebrew Node.js installation command"
 msgstr "Salin perintah instalasi Homebrew Node.js"
 
-#: website/public/get-started/index.html:420
+#: website/public/get-started/index.html:447
 msgctxt "page:get-started/index.html"
 msgid "Copy Node.js 24 commands for Linux"
 msgstr "Salin perintah Node.js 24 untuk Linux"
@@ -3832,27 +3826,27 @@ msgctxt "page:get-started/index.html"
 msgid "REA getting started guide"
 msgstr "Panduan memulai REA"
 
-#: website/public/get-started/index.html:851
+#: website/public/get-started/index.html:878
 msgctxt "page:get-started/index.html"
 msgid "Copy REA installation prompt"
 msgstr "Salin prompt instalasi REA"
 
-#: website/public/get-started/index.html:1645
+#: website/public/get-started/index.html:1672
 msgctxt "page:get-started/index.html"
 msgid "Copy JavaScript analysis command"
 msgstr "Salin perintah analisis JavaScript"
 
-#: website/public/get-started/index.html:1704
+#: website/public/get-started/index.html:1731
 msgctxt "page:get-started/index.html"
 msgid "Copy CLI installation command"
 msgstr "Salin perintah instalasi CLI"
 
-#: website/public/get-started/index.html:1788
+#: website/public/get-started/index.html:1815
 msgctxt "page:get-started/index.html"
 msgid "Copy provider diagnosis command"
 msgstr "Salin perintah diagnosis penyedia"
 
-#: website/public/get-started/index.html:1905
+#: website/public/get-started/index.html:1932
 msgctxt "page:get-started/index.html"
 msgid "Back to top"
 msgstr "Kembali ke atas"
@@ -10837,7 +10831,7 @@ msgstr "Panduan"
 #: website/public/examples/dino-lab/index.html:492
 #: website/public/faq/index.html:603
 #: website/public/first-investigation/index.html:565
-#: website/public/get-started/index.html:1897
+#: website/public/get-started/index.html:1924
 #: website/public/guides/browser/index.html:524
 #: website/public/guides/index.html:318
 #: website/public/guides/javascript/index.html:528
@@ -10860,7 +10854,7 @@ msgstr "Kode sumber"
 #: website/public/examples/dino-lab/index.html:493
 #: website/public/faq/index.html:604
 #: website/public/first-investigation/index.html:566
-#: website/public/get-started/index.html:1898
+#: website/public/get-started/index.html:1925
 #: website/public/guides/browser/index.html:525
 #: website/public/guides/index.html:319
 #: website/public/guides/javascript/index.html:529
@@ -10883,7 +10877,7 @@ msgstr "Lisensi MIT"
 #: website/public/examples/dino-lab/index.html:494
 #: website/public/faq/index.html:605
 #: website/public/first-investigation/index.html:567
-#: website/public/get-started/index.html:1899
+#: website/public/get-started/index.html:1926
 #: website/public/guides/browser/index.html:526
 #: website/public/guides/index.html:320
 #: website/public/guides/javascript/index.html:530
@@ -10906,7 +10900,7 @@ msgstr "Gabung komunitas"
 #: website/public/examples/dino-lab/index.html:495
 #: website/public/faq/index.html:606
 #: website/public/first-investigation/index.html:568
-#: website/public/get-started/index.html:1900
+#: website/public/get-started/index.html:1927
 #: website/public/guides/browser/index.html:527
 #: website/public/guides/index.html:321
 #: website/public/guides/javascript/index.html:531
@@ -13284,17 +13278,17 @@ msgstr ""
 " system\"{ph1} saat kamu menjalankan {ph2}, gunakan {ph3} sebagai gantinya. "
 "Untuk npm, gunakan {ph4}:"
 
-#: website/public/get-started/index.html:446
+#: website/public/get-started/index.html:473
 msgctxt "page:get-started/index.html"
 msgid "Make a working folder for your agent"
 msgstr "Buat folder kerja untuk agenmu"
 
-#: website/public/get-started/index.html:447
+#: website/public/get-started/index.html:474
 msgctxt "page:get-started/index.html"
 msgid "In your terminal, make a folder for the exercise, then move into it:"
 msgstr "Di terminal, buat folder untuk latihan ini lalu masuk ke dalamnya:"
 
-#: website/public/get-started/index.html:466
+#: website/public/get-started/index.html:493
 msgctxt "page:get-started/index.html"
 msgid ""
 "Keep this terminal open for the next step. If you already have a working "
@@ -13303,12 +13297,12 @@ msgstr ""
 "Biarkan terminal ini terbuka untuk langkah berikutnya. Jika sudah punya "
 "folder kerja, buka folder itu saja."
 
-#: website/public/get-started/index.html:473
+#: website/public/get-started/index.html:500
 msgctxt "page:get-started/index.html"
 msgid "2. Choose a coding agent"
 msgstr "2. Pilih agen pemrograman"
 
-#: website/public/get-started/index.html:474
+#: website/public/get-started/index.html:501
 msgctxt "page:get-started/index.html"
 msgid ""
 "Your agent is the AI you talk to. REA supplies the inspection tools it uses."
@@ -13318,12 +13312,12 @@ msgstr ""
 "yang digunakannya. Pilih satu aplikasi di bawah; buka petunjuknya jika belum"
 " pernah menggunakannya."
 
-#: website/public/get-started/index.html:480
+#: website/public/get-started/index.html:507
 msgctxt "page:get-started/index.html"
 msgid "Codex · use your ChatGPT account"
 msgstr "Codex · gunakan akun ChatGPT-mu"
 
-#: website/public/get-started/index.html:528
+#: website/public/get-started/index.html:555
 msgctxt "page:get-started/index.html"
 msgid ""
 "Choose “Sign in with ChatGPT”, complete the browser sign-in, then return to "
@@ -13334,39 +13328,39 @@ msgstr ""
 
 #. {ph0}: <a href="https://learn.chatgpt.com/docs/codex/cli" >
 #. {ph1}: </a >
-#: website/public/get-started/index.html:533
+#: website/public/get-started/index.html:560
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid "{ph0}Codex installation and sign-in{ph1}"
 msgstr "{ph0}Instalasi Codex dan masuk akun{ph1}"
 
-#: website/public/get-started/index.html:540
+#: website/public/get-started/index.html:567
 msgctxt "page:get-started/index.html"
 msgid "Cursor, Windsurf or VS Code · use an editor"
 msgstr "Cursor, Windsurf, atau VS Code · gunakan editor"
 
-#: website/public/get-started/index.html:542
+#: website/public/get-started/index.html:569
 msgctxt "page:get-started/index.html"
 msgid "Install the editor for your operating system and sign in."
 msgstr "Instal editor untuk sistem operasimu dan masuk ke akun."
 
-#: website/public/get-started/index.html:545
+#: website/public/get-started/index.html:572
 msgctxt "page:get-started/index.html"
 msgid "Open the rea-work folder you made in step 1."
 msgstr "Buka folder rea-work yang kamu buat pada langkah 1."
 
-#: website/public/get-started/index.html:564
+#: website/public/get-started/index.html:591
 msgctxt "page:get-started/index.html"
 msgid "Claude Code · use your Claude account"
 msgstr "Claude Code · gunakan akun Claude-mu"
 
-#: website/public/get-started/index.html:565
+#: website/public/get-started/index.html:592
 msgctxt "page:get-started/index.html"
 msgid "Install using the command for your operating system:"
 msgstr "Instal dengan perintah untuk sistem operasimu:"
 
 #. {ph0}: <code>claude</code>
-#: website/public/get-started/index.html:594
+#: website/public/get-started/index.html:621
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -13380,13 +13374,13 @@ msgstr ""
 
 #. {ph0}: <a href="https://code.claude.com/docs/en/setup" >
 #. {ph1}: </a >
-#: website/public/get-started/index.html:599
+#: website/public/get-started/index.html:626
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid "{ph0}Claude Code installation and account options{ph1}"
 msgstr "{ph0}Instalasi Claude Code dan pilihan akun{ph1}"
 
-#: website/public/get-started/index.html:606
+#: website/public/get-started/index.html:633
 msgctxt "page:get-started/index.html"
 msgid "Claude Desktop · use a desktop chat"
 msgstr "Claude Desktop · gunakan aplikasi percakapan desktop"
@@ -13396,7 +13390,7 @@ msgstr "Claude Desktop · gunakan aplikasi percakapan desktop"
 #. {ph2}: <a href="https://github.com/morluto/rea/blob/main/docs/getting-
 #. started/client-configuration.md#claude-desktop" >
 #. {ph3}: </a >
-#: website/public/get-started/index.html:631
+#: website/public/get-started/index.html:658
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -13407,7 +13401,7 @@ msgstr ""
 
 #. {ph0}: <code>opencode</code>
 #. {ph1}: <code>/connect</code>
-#: website/public/get-started/index.html:656
+#: website/public/get-started/index.html:683
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -13419,23 +13413,23 @@ msgstr ""
 
 #. {ph0}: <a href="https://opencode.ai/docs/" >
 #. {ph1}: </a >
-#: website/public/get-started/index.html:661
+#: website/public/get-started/index.html:688
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid "{ph0}OpenCode installation and model setup{ph1}"
 msgstr "{ph0}Instalasi OpenCode dan penyiapan model{ph1}"
 
-#: website/public/get-started/index.html:668
+#: website/public/get-started/index.html:695
 msgctxt "page:get-started/index.html"
 msgid "All supported clients and setup IDs"
 msgstr "Semua aplikasi yang didukung dan ID penyiapannya"
 
-#: website/public/get-started/index.html:677
+#: website/public/get-started/index.html:704
 msgctxt "page:get-started/index.html"
 msgid "Client"
 msgstr "Aplikasi"
 
-#: website/public/get-started/index.html:678
+#: website/public/get-started/index.html:705
 msgctxt "page:get-started/index.html"
 msgid "Setup ID"
 msgstr "ID penyiapan"
@@ -13446,7 +13440,7 @@ msgstr "ID penyiapan"
 #. {ph2}: <a href="https://github.com/morluto/rea/blob/main/docs/getting-
 #. started/installation.md#released-package-and-main" >
 #. {ph3}: </a >
-#: website/public/get-started/index.html:791
+#: website/public/get-started/index.html:818
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -13456,13 +13450,13 @@ msgstr ""
 "{ph0}Konfigurasi aplikasi dan pemecahan masalah{ph1} · {ph2}Ketersediaan "
 "dalam rilis{ph3}"
 
-#: website/public/get-started/index.html:803
+#: website/public/get-started/index.html:830
 msgctxt "page:get-started/index.html"
 msgid "Grok Bot · connect on its hosted computer"
 msgstr "Grok Bot · hubungkan di komputer tempat Bot dihosting"
 
 #. {ph0}: <code>rea</code>
-#: website/public/get-started/index.html:804
+#: website/public/get-started/index.html:831
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -13475,28 +13469,28 @@ msgstr ""
 #. {ph0}: <a href="https://github.com/morluto/rea/blob/main/docs/getting-
 #. started/client-configuration.md#other-client-settings" >
 #. {ph1}: </a >
-#: website/public/get-started/index.html:822
+#: website/public/get-started/index.html:849
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid "{ph0}Grok Bot connector instructions{ph1}"
 msgstr "{ph0}Petunjuk konektor Grok Bot{ph1}"
 
-#: website/public/get-started/index.html:832
+#: website/public/get-started/index.html:859
 msgctxt "page:get-started/index.html"
 msgid "3. Connect REA"
 msgstr "3. Hubungkan REA"
 
-#: website/public/get-started/index.html:843
+#: website/public/get-started/index.html:870
 msgctxt "page:get-started/index.html"
 msgid "Copy this into your coding agent:"
 msgstr "Tempel prompt ini ke agen pemrograman Anda:"
 
-#: website/public/get-started/index.html:888
+#: website/public/get-started/index.html:915
 msgctxt "page:get-started/index.html"
 msgid "For one specific client, add its setup ID:"
 msgstr "Untuk satu aplikasi tertentu, tambahkan ID penyiapannya:"
 
-#: website/public/get-started/index.html:913
+#: website/public/get-started/index.html:940
 msgctxt "page:get-started/index.html"
 msgid ""
 "MCP is the connection that lets your agent call REA. The skill gives it a "
@@ -13505,7 +13499,7 @@ msgstr ""
 "MCP adalah koneksi yang memungkinkan agen memanggil REA. Skill memberinya "
 "alur kerja untuk menyelidiki perangkat lunak."
 
-#: website/public/get-started/index.html:917
+#: website/public/get-started/index.html:944
 msgctxt "page:get-started/index.html"
 msgid ""
 "For the first exercise, you can skip the optional Hopper installation. "
@@ -13516,7 +13510,7 @@ msgstr ""
 
 #. {ph0}: <code>codex</code>
 #. {ph1}: <code>"healthy": true</code>
-#: website/public/get-started/index.html:950
+#: website/public/get-started/index.html:977
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -13526,21 +13520,21 @@ msgstr ""
 "Ganti {ph0} dengan ID penyiapan aplikasimu. Pemeriksaan yang berhasil "
 "melaporkan {ph1}. Lalu minta agenmu:"
 
-#: website/public/get-started/index.html:956
+#: website/public/get-started/index.html:983
 msgctxt "page:get-started/index.html"
 msgid "Check that REA is connected and show me which REA tools you can use."
 msgstr ""
 "Periksa bahwa REA sudah terhubung dan tunjukkan alat REA yang bisa kamu "
 "gunakan."
 
-#: website/public/get-started/index.html:963
+#: website/public/get-started/index.html:990
 msgctxt "page:get-started/index.html"
 msgid "4. Try your first investigation"
 msgstr "4. Coba penyelidikan pertamamu"
 
 #. {ph0}: <strong>
 #. {ph1}: </strong>
-#: website/public/get-started/index.html:964
+#: website/public/get-started/index.html:991
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -13552,7 +13546,7 @@ msgstr ""
 " tombol. Agen Anda dapat memeriksa kodenya tanpa menginstal atau meluncurkan"
 " Electron ."
 
-#: website/public/get-started/index.html:971
+#: website/public/get-started/index.html:998
 msgctxt "page:get-started/index.html"
 msgid "Your coding agent"
 msgstr "Agen pemrogramanmu"
@@ -13566,7 +13560,7 @@ msgstr "Agen pemrogramanmu"
 #. {ph5}: </span >
 #. {ph6}: <span class="terminal-cursor" aria-hidden="true">
 #. {ph7}: </span>
-#: website/public/get-started/index.html:981
+#: website/public/get-started/index.html:1008
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -13580,7 +13574,7 @@ msgstr ""
 "catatan. Tunjukkan dimana {ph4} ditulis, bidang mana yang dikandungnya, dan "
 "file serta baris yang relevan.{ph5}{ph6}{ph7}"
 
-#: website/public/get-started/index.html:995
+#: website/public/get-started/index.html:1022
 msgctxt "page:get-started/index.html"
 msgid "Look for a short explanation with file and line references:"
 msgstr "Cari penjelasan singkat dengan referensi file dan baris:"
@@ -13589,7 +13583,7 @@ msgstr "Cari penjelasan singkat dengan referensi file dan baris:"
 #. {ph1}: <code>notes.csv</code>
 #. {ph2}: <code>id</code>
 #. {ph3}: <code>title</code>
-#: website/public/get-started/index.html:997
+#: website/public/get-started/index.html:1024
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -13603,13 +13597,13 @@ msgstr ""
 
 #. {ph0}: <a href="../first-investigation/#check" >
 #. {ph1}: </a >
-#: website/public/get-started/index.html:1004
+#: website/public/get-started/index.html:1031
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid "{ph0}Check a prediction in the guided exercise →{ph1}"
 msgstr "{ph0}Uji sebuah prediksi dalam latihan terpandu →{ph1}"
 
-#: website/public/get-started/index.html:1010
+#: website/public/get-started/index.html:1037
 msgctxt "page:get-started/index.html"
 msgid "Download the example yourself, or use your own app"
 msgstr "Unduh sendiri contoh ini atau gunakan aplikasimu"
@@ -13617,14 +13611,14 @@ msgstr "Unduh sendiri contoh ini atau gunakan aplikasimu"
 #. {ph0}: <a class="button" href="../examples/notes-example.zip"
 #. download="notes-example.zip" >
 #. {ph1}: </a >
-#: website/public/get-started/index.html:1013
+#: website/public/get-started/index.html:1040
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid "{ph0}Download example ZIP{ph1}"
 msgstr "{ph0}Unduh contoh ZIP{ph1}"
 
 #. {ph0}: <code>notes-example</code>
-#: website/public/get-started/index.html:1021
+#: website/public/get-started/index.html:1048
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -13635,7 +13629,7 @@ msgstr ""
 "Berikan jalan ke {ph0} folder dan pertanyaan ekspor yang sama."
 
 #. {ph0}: <code>/absolute/path/to/app</code>
-#: website/public/get-started/index.html:1027
+#: website/public/get-started/index.html:1054
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -13645,12 +13639,12 @@ msgstr ""
 "Gunakan REA untuk memeriksa aplikasi di {ph0}. Cari tahu bagaimana aplikasi "
 "mengekspor data dan tunjukkan berkas serta baris yang terkait."
 
-#: website/public/get-started/index.html:1057
+#: website/public/get-started/index.html:1084
 msgctxt "page:get-started/index.html"
 msgid "Analyze another kind of software"
 msgstr "Analisis jenis perangkat lunak lain"
 
-#: website/public/get-started/index.html:1058
+#: website/public/get-started/index.html:1085
 msgctxt "page:get-started/index.html"
 msgid ""
 "Choose the section for your target. A provider is the local analysis tool "
@@ -13659,12 +13653,12 @@ msgstr ""
 "Pilih bagian untuk targetmu. Penyedia analisis adalah alat lokal yang "
 "digunakan REA untuk jenis perangkat lunak tersebut."
 
-#: website/public/get-started/index.html:1063
+#: website/public/get-started/index.html:1090
 msgctxt "page:get-started/index.html"
 msgid "Native executables and libraries · Hopper, Ghidra or IDA"
 msgstr "Program dan pustaka native · Hopper, Ghidra, atau IDA"
 
-#: website/public/get-started/index.html:1066
+#: website/public/get-started/index.html:1093
 msgctxt "page:get-started/index.html"
 msgid ""
 "Install one analysis tool on the computer running REA. The host is your "
@@ -13673,42 +13667,42 @@ msgstr ""
 "Instal satu alat analisis di komputer yang menjalankan REA. Host adalah "
 "sistem operasimu; target adalah program yang ingin kamu periksa."
 
-#: website/public/get-started/index.html:1075
+#: website/public/get-started/index.html:1102
 msgctxt "page:get-started/index.html"
 msgid "Provider"
 msgstr "Penyedia analisis"
 
-#: website/public/get-started/index.html:1084
+#: website/public/get-started/index.html:1111
 msgctxt "page:get-started/index.html"
 msgid "Unavailable"
 msgstr "Tidak tersedia"
 
-#: website/public/get-started/index.html:1090
+#: website/public/get-started/index.html:1117
 msgctxt "page:get-started/index.html"
 msgid "x64 · experimental"
 msgstr "x64 · eksperimental"
 
-#: website/public/get-started/index.html:1096
+#: website/public/get-started/index.html:1123
 msgctxt "page:get-started/index.html"
 msgid "Verified profiles"
 msgstr "Profil yang sudah diverifikasi"
 
-#: website/public/get-started/index.html:1097
+#: website/public/get-started/index.html:1124
 msgctxt "page:get-started/index.html"
 msgid "Verified headless profile"
 msgstr "Profil tanpa antarmuka grafis yang sudah diverifikasi"
 
-#: website/public/get-started/index.html:1098
+#: website/public/get-started/index.html:1125
 msgctxt "page:get-started/index.html"
 msgid "See provider guide"
 msgstr "Lihat panduan penyedia analisis"
 
-#: website/public/get-started/index.html:1104
+#: website/public/get-started/index.html:1131
 msgctxt "page:get-started/index.html"
 msgid "Hopper · let setup install or connect it"
 msgstr "Hopper · biarkan penyiapan menginstal atau menghubungkannya"
 
-#: website/public/get-started/index.html:1110
+#: website/public/get-started/index.html:1137
 msgctxt "page:get-started/index.html"
 msgid ""
 "Choose Hopper in setup and review its separate installation plan. On macOS, "
@@ -13720,7 +13714,7 @@ msgstr ""
 "dibuka. Di Linux, penyiapan menyiapkan demo yang didukung beserta tampilan "
 "privatnya."
 
-#: website/public/get-started/index.html:1138
+#: website/public/get-started/index.html:1165
 msgctxt "page:get-started/index.html"
 msgid ""
 "If macOS asks for Automation permission, allow the app that starts REA in "
@@ -13732,18 +13726,18 @@ msgstr ""
 #. {ph0}: <a href="https://github.com/morluto/rea/blob/main/docs/getting-
 #. started/installation.md#hopper" >
 #. {ph1}: </a >
-#: website/public/get-started/index.html:1143
+#: website/public/get-started/index.html:1170
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid "{ph0}Hopper setup and troubleshooting{ph1}"
 msgstr "{ph0}Penyiapan Hopper dan pemecahan masalah{ph1}"
 
-#: website/public/get-started/index.html:1151
+#: website/public/get-started/index.html:1178
 msgctxt "page:get-started/index.html"
 msgid "Ghidra · install the free analysis tool and Java"
 msgstr "Ghidra · instal alat analisis gratis dan Java"
 
-#: website/public/get-started/index.html:1155
+#: website/public/get-started/index.html:1182
 msgctxt "page:get-started/index.html"
 msgid ""
 "Install a 64-bit JDK 25 or newer, including the Java compiler. Choose the "
@@ -13751,7 +13745,7 @@ msgid ""
 msgstr ""
 
 #. {ph0}: <code>ghidra_…_PUBLIC_….zip</code>
-#: website/public/get-started/index.html:1160
+#: website/public/get-started/index.html:1187
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -13762,7 +13756,7 @@ msgstr ""
 #. {ph0}: <code>ghidraRun</code>
 #. {ph1}: <code>ghidraRun.bat</code>
 #. {ph2}: <code>GHIDRA_INSTALL_DIR</code>
-#: website/public/get-started/index.html:1165
+#: website/public/get-started/index.html:1192
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -13778,7 +13772,7 @@ msgstr ""
 #. href="https://github.com/NationalSecurityAgency/ghidra/releases/tag/Ghidra_12.2_build"
 #. >
 #. {ph3}: </a >
-#: website/public/get-started/index.html:1171
+#: website/public/get-started/index.html:1198
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid "{ph0}Download a JDK{ph1} · {ph2}Download Ghidra 12.2{ph3}"
@@ -13786,7 +13780,7 @@ msgstr ""
 
 #. {ph0}: <code>java.home</code>
 #. {ph1}: <code>JAVA_HOME</code>
-#: website/public/get-started/index.html:1181
+#: website/public/get-started/index.html:1208
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -13796,7 +13790,7 @@ msgstr ""
 "Periksa Java. Perintah pertama menampilkan {ph0}; gunakan folder itu untuk "
 "{ph1}. Perintah kedua memastikan kompiler sudah terinstal:"
 
-#: website/public/get-started/index.html:1297
+#: website/public/get-started/index.html:1324
 msgctxt "page:get-started/index.html"
 msgid ""
 "Keep these commands in the same terminal session. Rerun setup after setting "
@@ -13814,7 +13808,7 @@ msgstr ""
 #. href="https://github.com/morluto/rea/blob/main/docs/providers/windows-
 #. ghidra-p0.md" >
 #. {ph3}: </a >
-#: website/public/get-started/index.html:1302
+#: website/public/get-started/index.html:1329
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -13824,12 +13818,12 @@ msgstr ""
 "{ph0}Penyiapan Ghidra dan kebutuhan arsitektur{ph1} · {ph2}Panduan Ghidra "
 "untuk Windows{ph3}"
 
-#: website/public/get-started/index.html:1315
+#: website/public/get-started/index.html:1342
 msgctxt "page:get-started/index.html"
 msgid "IDA · connect an existing installation"
 msgstr "IDA · hubungkan instalasi yang sudah ada"
 
-#: website/public/get-started/index.html:1316
+#: website/public/get-started/index.html:1343
 msgctxt "page:get-started/index.html"
 msgid ""
 "Use the IDA provider guide to prepare an upstream MCP registration. Choose "
@@ -13840,7 +13834,7 @@ msgstr ""
 "upstream. Pilih GUI terhubung dengan berkas biner asli terbuka, atau "
 "supervisor tanpa antarmuka grafis yang membuka basis data privat."
 
-#: website/public/get-started/index.html:1321
+#: website/public/get-started/index.html:1348
 msgctxt "page:get-started/index.html"
 msgid ""
 "Verified profiles include the Windows legacy GUI and headless supervisor, "
@@ -13852,7 +13846,7 @@ msgstr ""
 "macOS arm64 dengan IDA Professional 9.1. Bridge GUI native yang opsional "
 "memiliki kebutuhan versi dan platform sendiri."
 
-#: website/public/get-started/index.html:1416
+#: website/public/get-started/index.html:1443
 msgctxt "page:get-started/index.html"
 msgid ""
 "Use the JSON registration file you prepared with the provider guide, then "
@@ -13865,7 +13859,7 @@ msgstr ""
 #. href="https://github.com/morluto/rea/blob/main/docs/providers/ida-
 #. provider.md" >
 #. {ph1}: </a >
-#: website/public/get-started/index.html:1420
+#: website/public/get-started/index.html:1447
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid "{ph0}IDA profiles, registration examples and verified platforms{ph1}"
@@ -13873,7 +13867,7 @@ msgstr ""
 "{ph0}Profil IDA, contoh registrasi, dan platform yang sudah "
 "diverifikasi{ph1}"
 
-#: website/public/get-started/index.html:1428
+#: website/public/get-started/index.html:1455
 msgctxt "page:get-started/index.html"
 msgid ""
 "Once connected, give your agent the original executable's full path and name"
@@ -13884,18 +13878,18 @@ msgstr ""
 
 #. {ph0}: <a href="../guides/native/">
 #. {ph1}: </a>
-#: website/public/get-started/index.html:1440
+#: website/public/get-started/index.html:1467
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid "{ph0}Follow a native analysis example{ph1}"
 msgstr "{ph0}Ikuti contoh analisis native{ph1}"
 
-#: website/public/get-started/index.html:1445
+#: website/public/get-started/index.html:1472
 msgctxt "page:get-started/index.html"
 msgid "Websites, Android, .NET, firmware and other targets"
 msgstr "Situs web, Android, .NET, firmware, dan target lain"
 
-#: website/public/get-started/index.html:1448
+#: website/public/get-started/index.html:1475
 msgctxt "page:get-started/index.html"
 msgid ""
 "Open the guide for the target you have. Each guide gives the additional "
@@ -13904,110 +13898,110 @@ msgstr ""
 "Buka panduan untuk targetmu. Setiap panduan menjelaskan alat tambahan, host "
 "yang didukung, dan perintah pertama."
 
-#: website/public/get-started/index.html:1456
+#: website/public/get-started/index.html:1483
 msgctxt "page:get-started/index.html"
 msgid "Target"
 msgstr "Target"
 
-#: website/public/get-started/index.html:1457
+#: website/public/get-started/index.html:1484
 msgctxt "page:get-started/index.html"
 msgid "Tools to prepare"
 msgstr "Alat yang perlu disiapkan"
 
-#: website/public/get-started/index.html:1458
+#: website/public/get-started/index.html:1485
 msgctxt "page:get-started/index.html"
 msgid "Guide"
 msgstr "Panduan"
 
-#: website/public/get-started/index.html:1463
+#: website/public/get-started/index.html:1490
 msgctxt "page:get-started/index.html"
 msgid "JavaScript / Electron"
 msgstr "JavaScript / Electron"
 
 #. {ph0}: <a href="../guides/javascript/">
 #. {ph1}: </a>
-#: website/public/get-started/index.html:1465
-#: website/public/get-started/index.html:1470
-#: website/public/get-started/index.html:1475
-#: website/public/get-started/index.html:1485
-#: website/public/get-started/index.html:1495
-#: website/public/get-started/index.html:1505
-#: website/public/get-started/index.html:1515
-#: website/public/get-started/index.html:1525
-#: website/public/get-started/index.html:1535
-#: website/public/get-started/index.html:1545
-#: website/public/get-started/index.html:1555
-#: website/public/get-started/index.html:1565
-#: website/public/get-started/index.html:1575
-#: website/public/get-started/index.html:1585
-#: website/public/get-started/index.html:1595
-#: website/public/get-started/index.html:1605
+#: website/public/get-started/index.html:1492
+#: website/public/get-started/index.html:1497
+#: website/public/get-started/index.html:1502
+#: website/public/get-started/index.html:1512
+#: website/public/get-started/index.html:1522
+#: website/public/get-started/index.html:1532
+#: website/public/get-started/index.html:1542
+#: website/public/get-started/index.html:1552
+#: website/public/get-started/index.html:1562
+#: website/public/get-started/index.html:1572
+#: website/public/get-started/index.html:1582
+#: website/public/get-started/index.html:1592
+#: website/public/get-started/index.html:1602
+#: website/public/get-started/index.html:1612
+#: website/public/get-started/index.html:1622
+#: website/public/get-started/index.html:1632
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid "{ph0}Open guide{ph1}"
 msgstr "{ph0}Buka panduan{ph1}"
 
-#: website/public/get-started/index.html:1468
+#: website/public/get-started/index.html:1495
 msgctxt "page:get-started/index.html"
 msgid "Website"
 msgstr "Situs web"
 
-#: website/public/get-started/index.html:1473
+#: website/public/get-started/index.html:1500
 msgctxt "page:get-started/index.html"
 msgid ".NET / Flutter / packages"
 msgstr ".NET / Flutter / paket"
 
-#: website/public/get-started/index.html:1483
+#: website/public/get-started/index.html:1510
 msgctxt "page:get-started/index.html"
 msgid "Android APK"
 msgstr "APK Android"
 
-#: website/public/get-started/index.html:1493
+#: website/public/get-started/index.html:1520
 msgctxt "page:get-started/index.html"
 msgid "Android device"
 msgstr "Perangkat Android"
 
-#: website/public/get-started/index.html:1503
+#: website/public/get-started/index.html:1530
 msgctxt "page:get-started/index.html"
 msgid "Android resources"
 msgstr "Sumber daya Android"
 
-#: website/public/get-started/index.html:1513
+#: website/public/get-started/index.html:1540
 msgctxt "page:get-started/index.html"
 msgid "JEB project"
 msgstr "Proyek JEB"
 
-#: website/public/get-started/index.html:1523
+#: website/public/get-started/index.html:1550
 msgctxt "page:get-started/index.html"
 msgid "Firmware"
 msgstr "Firmware"
 
-#: website/public/get-started/index.html:1533
+#: website/public/get-started/index.html:1560
 msgctxt "page:get-started/index.html"
 msgid "WASM"
 msgstr "WASM"
 
-#: website/public/get-started/index.html:1563
+#: website/public/get-started/index.html:1590
 msgctxt "page:get-started/index.html"
 msgid "ELF / Linux crash"
 msgstr "ELF / crash Linux"
 
-#: website/public/get-started/index.html:1573
+#: website/public/get-started/index.html:1600
 msgctxt "page:get-started/index.html"
 msgid "HAR / SAZ / mitmproxy"
 msgstr "HAR / SAZ / mitmproxy"
 
-#: website/public/get-started/index.html:1583
+#: website/public/get-started/index.html:1610
 msgctxt "page:get-started/index.html"
 msgid "PCAP / PCAPNG"
 msgstr "PCAP / PCAPNG"
 
-#: website/public/get-started/index.html:1593
+#: website/public/get-started/index.html:1620
 msgctxt "page:get-started/index.html"
 msgid "Logic signals"
 msgstr "Sinyal logika"
 
-#: website/public/get-started/index.html:1603
+#: website/public/get-started/index.html:1630
 msgctxt "page:get-started/index.html"
 msgid "Process behavior"
 msgstr "Perilaku proses"
@@ -14026,7 +14020,7 @@ msgstr "Perilaku proses"
 #. {ph5}: </a >
 #. {ph6}: <a href="../guides/">
 #. {ph7}: </a>
-#: website/public/get-started/index.html:1615
+#: website/public/get-started/index.html:1642
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -14036,18 +14030,18 @@ msgstr ""
 "{ph0}Panduan Flutter{ph1} · {ph2}Paket dan sumber daya{ph3} · {ph4}Bytecode "
 "EVM{ph5} · {ph6}Semua panduan penyelidikan{ph7}"
 
-#: website/public/get-started/index.html:1635
+#: website/public/get-started/index.html:1662
 msgctxt "page:get-started/index.html"
 msgid "Use REA from a terminal"
 msgstr "Gunakan REA dari terminal"
 
-#: website/public/get-started/index.html:1637
+#: website/public/get-started/index.html:1664
 msgctxt "page:get-started/index.html"
 msgid "CLI commands, global installation and curl"
 msgstr "Perintah CLI, instalasi global, dan curl"
 
 #. {ph0}: <code>main</code>
-#: website/public/get-started/index.html:1734
+#: website/public/get-started/index.html:1761
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -14057,7 +14051,7 @@ msgstr ""
 "Ganti {ph0} dengan nama atau alamat fungsi dari daftar fungsi target. Ghidra"
 " harus dikonfigurasi terlebih dahulu."
 
-#: website/public/get-started/index.html:1738
+#: website/public/get-started/index.html:1765
 msgctxt "page:get-started/index.html"
 msgid ""
 "On macOS or Linux, you can also use the curl installer after preparing "
@@ -14066,7 +14060,7 @@ msgstr ""
 "Di macOS atau Linux, kamu juga bisa menggunakan penginstal curl setelah "
 "menyiapkan Node.js:"
 
-#: website/public/get-started/index.html:1776
+#: website/public/get-started/index.html:1803
 msgctxt "page:get-started/index.html"
 msgid ""
 "Use the client check in step 3 with your setup ID. In editor clients, enable"
@@ -14076,12 +14070,12 @@ msgstr ""
 "editor, aktifkan REA di pengaturan MCP dan izinkan alatnya dalam percakapan "
 "agen."
 
-#: website/public/get-started/index.html:1804
+#: website/public/get-started/index.html:1831
 msgctxt "page:get-started/index.html"
 msgid "Windows, WSL and paths with spaces"
 msgstr "Windows, WSL, dan jalur yang mengandung spasi"
 
-#: website/public/get-started/index.html:1805
+#: website/public/get-started/index.html:1832
 msgctxt "page:get-started/index.html"
 msgid ""
 "Use Windows PowerShell for Windows clients and analysis tools. If your agent"
@@ -14093,19 +14087,19 @@ msgstr ""
 "gunakan jalur Linux di sana. Penyedia tanpa antarmuka grafis berjalan pada "
 "host yang sama dengan REA."
 
-#: website/public/get-started/index.html:1814
+#: website/public/get-started/index.html:1841
 msgctxt "page:get-started/index.html"
 msgid "Windows setup command:"
 msgstr "Perintah penyiapan Windows:"
 
-#: website/public/get-started/index.html:1832
+#: website/public/get-started/index.html:1859
 msgctxt "page:get-started/index.html"
 msgid "Update or remove REA"
 msgstr "Perbarui atau hapus REA"
 
 #. {ph0}: <code>rea update</code>
 #. {ph1}: <code>rea uninstall</code>
-#: website/public/get-started/index.html:1852
+#: website/public/get-started/index.html:1879
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -14118,7 +14112,7 @@ msgstr ""
 #. {ph0}: <a href="https://github.com/morluto/rea/blob/main/docs/getting-
 #. started/installation.md#diagnose-update-and-remove" >
 #. {ph1}: </a >
-#: website/public/get-started/index.html:1857
+#: website/public/get-started/index.html:1884
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid "{ph0}Update and uninstall details{ph1}"
@@ -14129,40 +14123,40 @@ msgctxt "page:get-started/index.html"
 msgid "Copy Windows REA setup command"
 msgstr "Salin perintah penyiapan REA untuk Windows"
 
-#: website/public/get-started/index.html:454
-#: website/public/get-started/index.html:485
-#: website/public/get-started/index.html:499
-#: website/public/get-started/index.html:517
-#: website/public/get-started/index.html:569
-#: website/public/get-started/index.html:583
-#: website/public/get-started/index.html:615
-#: website/public/get-started/index.html:645
-#: website/public/get-started/index.html:811
-#: website/public/get-started/index.html:876
-#: website/public/get-started/index.html:892
-#: website/public/get-started/index.html:939
-#: website/public/get-started/index.html:1127
-#: website/public/get-started/index.html:1189
-#: website/public/get-started/index.html:1212
-#: website/public/get-started/index.html:1236
-#: website/public/get-started/index.html:1284
-#: website/public/get-started/index.html:1359
-#: website/public/get-started/index.html:1385
-#: website/public/get-started/index.html:1402
-#: website/public/get-started/index.html:1723
-#: website/public/get-started/index.html:1745
-#: website/public/get-started/index.html:1818
-#: website/public/get-started/index.html:1840
+#: website/public/get-started/index.html:481
+#: website/public/get-started/index.html:512
+#: website/public/get-started/index.html:526
+#: website/public/get-started/index.html:544
+#: website/public/get-started/index.html:596
+#: website/public/get-started/index.html:610
+#: website/public/get-started/index.html:642
+#: website/public/get-started/index.html:672
+#: website/public/get-started/index.html:838
+#: website/public/get-started/index.html:903
+#: website/public/get-started/index.html:919
+#: website/public/get-started/index.html:966
+#: website/public/get-started/index.html:1154
+#: website/public/get-started/index.html:1216
+#: website/public/get-started/index.html:1239
+#: website/public/get-started/index.html:1263
+#: website/public/get-started/index.html:1311
+#: website/public/get-started/index.html:1386
+#: website/public/get-started/index.html:1412
+#: website/public/get-started/index.html:1429
+#: website/public/get-started/index.html:1750
+#: website/public/get-started/index.html:1772
+#: website/public/get-started/index.html:1845
+#: website/public/get-started/index.html:1867
 msgctxt "page:get-started/index.html"
 msgid "Copy command"
 msgstr "Salin perintah"
 
-#: website/public/get-started/index.html:972
+#: website/public/get-started/index.html:999
 msgctxt "page:get-started/index.html"
 msgid "Copy Notes investigation prompt"
 msgstr "Salin Catatan penyelidikan prompt"
 
-#: website/public/get-started/index.html:546
+#: website/public/get-started/index.html:573
 msgctxt "page:get-started/index.html"
 msgid ""
 "Open its AI chat and choose Agent mode. In Windsurf or Devin Desktop, open "
@@ -14177,7 +14171,7 @@ msgstr ""
 #. {ph3}: </a >
 #. {ph4}: <a href="https://code.visualstudio.com/docs/setup/copilot" >
 #. {ph5}: </a >
-#: website/public/get-started/index.html:552
+#: website/public/get-started/index.html:579
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -14187,19 +14181,19 @@ msgstr ""
 "{ph0}Penyiapan Cursor{ph1} · {ph2}Penyiapan Windsurf / Devin Desktop{ph3} · "
 "{ph4}Penyiapan VS Code dan Copilot{ph5}"
 
-#: website/public/get-started/index.html:641
+#: website/public/get-started/index.html:668
 msgctxt "page:get-started/index.html"
 msgid "OpenCode · choose an AI model"
 msgstr "OpenCode · pilih model AI"
 
-#: website/public/get-started/index.html:1343
+#: website/public/get-started/index.html:1370
 msgctxt "page:get-started/index.html"
 msgid "Prepare the IDA registration file"
 msgstr "Siapkan berkas registrasi IDA"
 
 #. {ph0}: <code>ida-mcp.json</code>
 #. {ph1}: <code>.txt</code>
-#: website/public/get-started/index.html:1344
+#: website/public/get-started/index.html:1371
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -14215,7 +14209,7 @@ msgstr ""
 #. {ph0}: <code>idb_open</code>
 #. {ph1}: <code>idb_list</code>
 #. {ph2}: <code>idb_close</code>
-#: website/public/get-started/index.html:1351
+#: website/public/get-started/index.html:1378
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -14228,7 +14222,7 @@ msgstr ""
 #. {ph0}: <code>command</code>
 #. {ph1}: <code>args</code>
 #. {ph2}: <code>env</code>
-#: website/public/get-started/index.html:1374
+#: website/public/get-started/index.html:1401
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -14241,22 +14235,22 @@ msgstr ""
 "biner asli di IDA dan mulai plugin upstream-nya sebelum meminta REA "
 "memeriksanya."
 
-#: website/public/get-started/index.html:1543
+#: website/public/get-started/index.html:1570
 msgctxt "page:get-started/index.html"
 msgid "SQLite database"
 msgstr "Basis data SQLite"
 
-#: website/public/get-started/index.html:1553
+#: website/public/get-started/index.html:1580
 msgctxt "page:get-started/index.html"
 msgid "EVM bytecode"
 msgstr "Bytecode EVM"
 
-#: website/public/get-started/index.html:481
+#: website/public/get-started/index.html:508
 msgctxt "page:get-started/index.html"
 msgid "Install Codex using the command for your operating system:"
 msgstr "Instal Codex dengan perintah untuk sistem operasimu:"
 
-#: website/public/get-started/index.html:510
+#: website/public/get-started/index.html:537
 msgctxt "page:get-started/index.html"
 msgid ""
 "After installation, reopen your terminal and return to the working folder. "
@@ -14277,12 +14271,12 @@ msgstr ""
 "Untuk instalasi pertama, unduh {ph0}penginstal Node.js 24 LTS untuk macOS "
 "(.pkg){ph1}, buka dan ikuti petunjuknya. Lalu buka kembali Terminal."
 
-#: website/public/get-started/index.html:362
+#: website/public/get-started/index.html:389
 msgctxt "page:get-started/index.html"
 msgid "Already use Homebrew?"
 msgstr "Sudah menggunakan Homebrew?"
 
-#: website/public/get-started/index.html:607
+#: website/public/get-started/index.html:634
 msgctxt "page:get-started/index.html"
 msgid ""
 "Install Claude Desktop on Windows or macOS and sign in. Quit it completely, "
@@ -14294,7 +14288,7 @@ msgstr ""
 
 #. {ph0}: <a href="#check-connection">
 #. {ph1}: </a>
-#: website/public/get-started/index.html:627
+#: website/public/get-started/index.html:654
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -14304,7 +14298,7 @@ msgstr ""
 "Tinjau dan setujui rencana, buka kembali Claude, lalu {ph0}periksa koneksi "
 "pada langkah 3{ph1}."
 
-#: website/public/get-started/index.html:1248
+#: website/public/get-started/index.html:1275
 msgctxt "page:get-started/index.html"
 msgid ""
 "Replace both paths with your existing installations. For a fresh macOS or "
@@ -14315,12 +14309,12 @@ msgstr ""
 "baru di macOS atau Linux arm64, build dekompiler native untuk komputermu "
 "sebelum melanjutkan."
 
-#: website/public/get-started/index.html:1254
+#: website/public/get-started/index.html:1281
 msgctxt "page:get-started/index.html"
 msgid "Build Ghidra's native decompiler"
 msgstr "Build dekompiler native Ghidra"
 
-#: website/public/get-started/index.html:1255
+#: website/public/get-started/index.html:1282
 msgctxt "page:get-started/index.html"
 msgid ""
 "On macOS, the build needs Xcode Command Line Tools, make and bison. Use the "
@@ -14332,7 +14326,7 @@ msgstr ""
 #. {ph0}: <a href="https://github.com/morluto/rea/blob/main/docs/getting-
 #. started/installation.md#missing-macos-native-decompiler" >
 #. {ph1}: </a >
-#: website/public/get-started/index.html:1260
+#: website/public/get-started/index.html:1287
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid "{ph0}macOS · Intel{ph1}"
@@ -14341,7 +14335,7 @@ msgstr "{ph0}macOS · Intel{ph1}"
 #. {ph0}: <a href="https://github.com/morluto/rea/blob/main/docs/getting-
 #. started/installation.md#macos-arm64-native-decompiler" >
 #. {ph1}: </a >
-#: website/public/get-started/index.html:1266
+#: website/public/get-started/index.html:1293
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid "{ph0}macOS · Apple Silicon{ph1}"
@@ -14351,13 +14345,13 @@ msgstr "{ph0}macOS · Apple Silicon{ph1}"
 #. href="https://github.com/NationalSecurityAgency/ghidra/blob/Ghidra_12.2_build/GhidraDocs/GettingStarted.md#building-
 #. native-components" >
 #. {ph1}: </a >
-#: website/public/get-started/index.html:1272
+#: website/public/get-started/index.html:1299
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid "{ph0}Linux arm64 · native build instructions{ph1}"
 msgstr "{ph0}Linux arm64 · petunjuk build native{ph1}"
 
-#: website/public/get-started/index.html:1280
+#: website/public/get-started/index.html:1307
 msgctxt "page:get-started/index.html"
 msgid "Then check Ghidra and save its paths for your client:"
 msgstr "Lalu periksa Ghidra dan simpan jalurnya untuk aplikasimu:"
@@ -14760,7 +14754,7 @@ msgid "Other install options: {ph0}{ph1} →{ph2}"
 msgstr "Pilihan instalasi lain: {ph0}{ph1} →{ph2}"
 
 #. {ph0}: <code>rea setup</code>
-#: website/public/get-started/index.html:1756
+#: website/public/get-started/index.html:1783
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -14775,7 +14769,7 @@ msgstr ""
 #. setup" >
 #. {ph1}: </a >
 #. {ph2}: <code>6.4.0</code>
-#: website/public/get-started/index.html:1327
+#: website/public/get-started/index.html:1354
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -14790,7 +14784,7 @@ msgstr ""
 #. {ph0}: <code>node scripts/rea.mjs doctor --provider ida --json</code>
 #. {ph1}: <code>node scripts/rea.mjs setup</code>
 #. {ph2}: <code>npx</code>
-#: website/public/get-started/index.html:1336
+#: website/public/get-started/index.html:1363
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -14802,7 +14796,7 @@ msgstr ""
 
 #. {ph0}: <code>rea</code>
 #. {ph1}: <code>"$HOME/.local/bin/rea" setup</code>
-#: website/public/get-started/index.html:1760
+#: website/public/get-started/index.html:1787
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -14813,7 +14807,7 @@ msgstr ""
 "ditampilkan installer. Di Linux, perintah penyiapan default adalah {ph1}."
 
 #. {ph0}: <code>/absolute/path/to/program</code>
-#: website/public/get-started/index.html:1433
+#: website/public/get-started/index.html:1460
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -14832,7 +14826,7 @@ msgstr ""
 #: website/public/examples/dino-lab/index.html:491
 #: website/public/faq/index.html:602
 #: website/public/first-investigation/index.html:564
-#: website/public/get-started/index.html:1896
+#: website/public/get-started/index.html:1923
 #: website/public/guides/browser/index.html:523
 #: website/public/guides/index.html:317
 #: website/public/guides/javascript/index.html:527
@@ -15718,7 +15712,7 @@ msgid ""
 msgstr ""
 
 #. {ph0}: <code>--client</code>
-#: website/public/get-started/index.html:669
+#: website/public/get-started/index.html:696
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -15734,7 +15728,7 @@ msgstr ""
 #. {ph5}: <code>workbuddy</code>
 #. {ph6}: <code>zcode</code>
 #. {ph7}: <code>freebuff</code>
-#: website/public/get-started/index.html:785
+#: website/public/get-started/index.html:812
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -15753,7 +15747,7 @@ msgid ""
 " or a release that includes it."
 msgstr ""
 
-#: website/public/get-started/index.html:1086
+#: website/public/get-started/index.html:1113
 msgctxt "page:get-started/index.html"
 msgid "x86_64 installer on supported distributions"
 msgstr ""
@@ -15775,7 +15769,7 @@ msgid ""
 "another option."
 msgstr ""
 
-#: website/public/get-started/index.html:1116
+#: website/public/get-started/index.html:1143
 msgctxt "page:get-started/index.html"
 msgid ""
 "Automated Linux setup requires an x86_64 host running Ubuntu 24.04+, Fedora "
@@ -15833,7 +15827,7 @@ msgid "Terminal · install and setup"
 msgstr "Terminal · pemasangan dan penyiapan"
 
 #. {ph0}: <code>sudo apt install curl xz-utils</code>
-#: website/public/get-started/index.html:381
+#: website/public/get-started/index.html:408
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -15843,7 +15837,7 @@ msgstr ""
 "Pasang curl dan alat xz terlebih dahulu jika belum ada. Di Debian atau "
 "Ubuntu, jalankan {ph0}; di distribusi lain, gunakan pengelola paketmu."
 
-#: website/public/get-started/index.html:413
+#: website/public/get-started/index.html:440
 msgctxt "page:get-started/index.html"
 msgid ""
 "Enable the path in this terminal (saved for new Bash, Zsh, and login shells)"
@@ -15860,7 +15854,7 @@ msgstr ""
 #. {ph5}: </span >
 #. {ph6}: <span class="terminal-cursor" aria-hidden="true">
 #. {ph7}: </span>
-#: website/public/get-started/index.html:860
+#: website/public/get-started/index.html:887
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -15873,7 +15867,7 @@ msgstr ""
 "persetujuan saya sebelum menjalankannya. Setelah itu, verifikasi "
 "pemasangan.{ph5}{ph6}{ph7}"
 
-#: website/public/get-started/index.html:903
+#: website/public/get-started/index.html:930
 msgctxt "page:get-started/index.html"
 msgid ""
 "In REA's client list, use the arrow keys to move, Space to select your "
@@ -15882,7 +15876,7 @@ msgstr ""
 "Dalam daftar aplikasi REA, gunakan tombol panah untuk berpindah, Space untuk"
 " memilih aplikasi, dan Enter untuk melanjutkan."
 
-#: website/public/get-started/index.html:1833
+#: website/public/get-started/index.html:1860
 msgctxt "page:get-started/index.html"
 msgid ""
 "To refresh your agent connection, run setup again, review its plan and "
@@ -15891,7 +15885,7 @@ msgstr ""
 "Untuk memperbarui koneksi agen, jalankan setup lagi, tinjau rencananya, lalu"
 " mulai ulang aplikasimu."
 
-#: website/public/get-started/index.html:389
+#: website/public/get-started/index.html:416
 msgctxt "page:get-started/index.html"
 msgid "Copy Node.js installation command for Linux"
 msgstr "Salin perintah pemasangan Node.js untuk Linux"
@@ -15922,40 +15916,6 @@ msgctxt "page:index.html"
 msgid "Terminal · install and setup"
 msgstr "Terminal · pemasangan dan penyiapan"
 
-#. {ph0}: <code>nvm</code>
-#. {ph1}: <code>fnm</code>
-#. {ph2}: <a href="https://github.com/morluto/rea/blob/main/docs/getting-
-#. started/installation.md#package-runners-and-global-installation" >
-#. {ph3}: </a >
-#: website/public/faq/index.html:246
-#, python-brace-format
-msgctxt "page:faq/index.html"
-msgid ""
-"Client setup needs Node.js and REA paths that remain available after "
-"updates. For {ph0}, {ph1}, or another version manager, follow the "
-"{ph2}installation guide{ph3} before these commands."
-msgstr ""
-"Penyiapan klien memerlukan jalur Node.js dan REA yang tetap tersedia setelah"
-" pembaruan. Jika menggunakan {ph0}, {ph1}, atau pengelola versi lainnya, "
-"ikuti {ph2}panduan instalasi{ph3} sebelum menjalankan perintah berikut."
-
-#. {ph0}: <code>nvm</code>
-#. {ph1}: <code>fnm</code>
-#. {ph2}: <a href="https://github.com/morluto/rea/blob/main/docs/getting-
-#. started/installation.md#package-runners-and-global-installation" >
-#. {ph3}: </a >
-#: website/public/first-investigation/index.html:250
-#, python-brace-format
-msgctxt "page:first-investigation/index.html"
-msgid ""
-"Client setup needs Node.js and REA paths that remain available after "
-"updates. For {ph0}, {ph1}, or another version manager, follow the "
-"{ph2}installation guide{ph3} before these commands."
-msgstr ""
-"Penyiapan klien memerlukan jalur Node.js dan REA yang tetap tersedia setelah"
-" pembaruan. Jika menggunakan {ph0}, {ph1}, atau pengelola versi lainnya, "
-"ikuti {ph2}panduan instalasi{ph3} sebelum menjalankan perintah berikut."
-
 #. {ph0}: <code>node -v</code>
 #. {ph1}: <span translate="no">Node.js</span>
 #: website/public/get-started/index.html:299
@@ -15975,17 +15935,101 @@ msgstr ""
 #. {ph2}: <a href="https://github.com/morluto/rea/blob/main/docs/getting-
 #. started/installation.md#package-runners-and-global-installation" >
 #. {ph3}: </a >
-#: website/public/get-started/index.html:833
+#: website/public/faq/index.html:246
+#, python-brace-format
+msgctxt "page:faq/index.html"
+msgid ""
+"Client setup needs Node.js and REA paths that remain available after "
+"updates, plus a writable npm prefix. For system Node.js, {ph0}, {ph1}, or "
+"another version manager, follow the {ph2}installation guide{ph3} before "
+"these commands."
+msgstr ""
+"Penyiapan klien memerlukan jalur Node.js dan REA yang tetap tersedia setelah"
+" pembaruan, serta prefiks npm yang dapat ditulisi. Jika menggunakan Node.js "
+"yang terpasang pada sistem, {ph0}, {ph1}, atau pengelola versi lain, ikuti "
+"{ph2}panduan instalasi{ph3} sebelum menjalankan perintah ini."
+
+#. {ph0}: <code>nvm</code>
+#. {ph1}: <code>fnm</code>
+#. {ph2}: <a href="https://github.com/morluto/rea/blob/main/docs/getting-
+#. started/installation.md#package-runners-and-global-installation" >
+#. {ph3}: </a >
+#: website/public/first-investigation/index.html:250
+#, python-brace-format
+msgctxt "page:first-investigation/index.html"
+msgid ""
+"Client setup needs Node.js and REA paths that remain available after "
+"updates, plus a writable npm prefix. For system Node.js, {ph0}, {ph1}, or "
+"another version manager, follow the {ph2}installation guide{ph3} before "
+"these commands."
+msgstr ""
+"Penyiapan klien memerlukan jalur Node.js dan REA yang tetap tersedia setelah"
+" pembaruan, serta prefiks npm yang dapat ditulisi. Jika menggunakan Node.js "
+"yang terpasang pada sistem, {ph0}, {ph1}, atau pengelola versi lain, ikuti "
+"{ph2}panduan instalasi{ph3} sebelum menjalankan perintah ini."
+
+#. {ph0}: <code>~/.npmrc</code>
+#: website/public/get-started/index.html:361
+#, python-brace-format
+msgctxt "page:get-started/index.html"
+msgid ""
+"If you use the macOS installer and do not already have a writable npm "
+"prefix, back up {ph0} if it exists, then choose a user-owned prefix for "
+"future global installations:"
+msgstr ""
+"Jika menggunakan penginstal macOS dan belum memiliki prefiks npm yang dapat "
+"ditulisi, cadangkan {ph0} jika ada, lalu pilih prefiks milik pengguna untuk "
+"instalasi global berikutnya:"
+
+#. {ph0}: <code>PATH</code>
+#. {ph1}: <code>~/.zprofile</code>
+#. {ph2}: <a href="https://github.com/morluto/rea/blob/main/docs/getting-
+#. started/installation.md#user-owned-npm-installation">
+#. {ph3}: </a>
+#: website/public/get-started/index.html:382
+#, python-brace-format
+msgctxt "page:get-started/index.html"
+msgid ""
+"Add the {ph0} export above once to {ph1} for new macOS Terminal sessions. "
+"For another shell, follow the {ph2}installation guide{ph3}."
+msgstr ""
+"Tambahkan perintah export untuk {ph0} di atas satu kali ke {ph1} untuk sesi "
+"Terminal baru di macOS. Untuk shell lain, ikuti {ph2}panduan instalasi{ph3}."
+
+#. {ph0}: <code>nvm</code>
+#. {ph1}: <code>fnm</code>
+#. {ph2}: <a href="https://github.com/morluto/rea/blob/main/docs/getting-
+#. started/installation.md#package-runners-and-global-installation" >
+#. {ph3}: </a >
+#: website/public/get-started/index.html:860
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
 "Client setup needs Node.js and REA paths that remain available after "
-"updates. For {ph0}, {ph1}, or another version manager, follow the "
-"{ph2}installation guide{ph3} before these commands."
+"updates, plus a writable npm prefix. For system Node.js, {ph0}, {ph1}, or "
+"another version manager, follow the {ph2}installation guide{ph3} before "
+"these commands."
 msgstr ""
 "Penyiapan klien memerlukan jalur Node.js dan REA yang tetap tersedia setelah"
-" pembaruan. Jika menggunakan {ph0}, {ph1}, atau pengelola versi lainnya, "
-"ikuti {ph2}panduan instalasi{ph3} sebelum menjalankan perintah berikut."
+" pembaruan, serta prefiks npm yang dapat ditulisi. Jika menggunakan Node.js "
+"yang terpasang pada sistem, {ph0}, {ph1}, atau pengelola versi lain, ikuti "
+"{ph2}panduan instalasi{ph3} sebelum menjalankan perintah ini."
+
+#. {ph0}: <a href="https://github.com/morluto/rea/blob/main/docs/getting-
+#. started/installation.md#user-owned-npm-installation">
+#. {ph1}: <code>rea</code>
+#. {ph2}: </a>
+#: website/public/get-started/index.html:1724
+#, python-brace-format
+msgctxt "page:get-started/index.html"
+msgid "{ph0}If you'd like a permanent {ph1} command in your shell{ph2}:"
+msgstr ""
+"{ph0}Untuk memasang perintah {ph1} agar dapat digunakan secara rutin:{ph2}"
+
+#: website/public/get-started/index.html:370
+msgctxt "page:get-started/index.html"
+msgid "Copy npm prefix commands"
+msgstr "Salin perintah prefiks npm"
 
 #. {ph0}: <code>nvm</code>
 #. {ph1}: <code>fnm</code>
@@ -15997,12 +16041,63 @@ msgstr ""
 msgctxt "page:index.html"
 msgid ""
 "Client setup needs Node.js and REA paths that remain available after "
-"updates. For {ph0}, {ph1}, or another version manager, follow the "
-"{ph2}installation guide{ph3} before these commands."
+"updates, plus a writable npm prefix. For system Node.js, {ph0}, {ph1}, or "
+"another version manager, follow the {ph2}installation guide{ph3} before "
+"these commands."
 msgstr ""
 "Penyiapan klien memerlukan jalur Node.js dan REA yang tetap tersedia setelah"
-" pembaruan. Jika menggunakan {ph0}, {ph1}, atau pengelola versi lainnya, "
-"ikuti {ph2}panduan instalasi{ph3} sebelum menjalankan perintah berikut."
+" pembaruan, serta prefiks npm yang dapat ditulisi. Jika menggunakan Node.js "
+"yang terpasang pada sistem, {ph0}, {ph1}, atau pengelola versi lain, ikuti "
+"{ph2}panduan instalasi{ph3} sebelum menjalankan perintah ini."
+
+#, python-brace-format
+#~ msgctxt "page:get-started/index.html"
+#~ msgid "If you'd like a permanent {ph0} command in your shell:"
+#~ msgstr "Jika Anda ingin permanen {ph0} perintah di shell Anda:"
+
+#, python-brace-format
+#~ msgctxt "page:faq/index.html"
+#~ msgid ""
+#~ "Client setup needs Node.js and REA paths that remain available after "
+#~ "updates. For {ph0}, {ph1}, or another version manager, follow the "
+#~ "{ph2}installation guide{ph3} before these commands."
+#~ msgstr ""
+#~ "Penyiapan klien memerlukan jalur Node.js dan REA yang tetap tersedia setelah"
+#~ " pembaruan. Jika menggunakan {ph0}, {ph1}, atau pengelola versi lainnya, "
+#~ "ikuti {ph2}panduan instalasi{ph3} sebelum menjalankan perintah berikut."
+
+#, python-brace-format
+#~ msgctxt "page:first-investigation/index.html"
+#~ msgid ""
+#~ "Client setup needs Node.js and REA paths that remain available after "
+#~ "updates. For {ph0}, {ph1}, or another version manager, follow the "
+#~ "{ph2}installation guide{ph3} before these commands."
+#~ msgstr ""
+#~ "Penyiapan klien memerlukan jalur Node.js dan REA yang tetap tersedia setelah"
+#~ " pembaruan. Jika menggunakan {ph0}, {ph1}, atau pengelola versi lainnya, "
+#~ "ikuti {ph2}panduan instalasi{ph3} sebelum menjalankan perintah berikut."
+
+#, python-brace-format
+#~ msgctxt "page:get-started/index.html"
+#~ msgid ""
+#~ "Client setup needs Node.js and REA paths that remain available after "
+#~ "updates. For {ph0}, {ph1}, or another version manager, follow the "
+#~ "{ph2}installation guide{ph3} before these commands."
+#~ msgstr ""
+#~ "Penyiapan klien memerlukan jalur Node.js dan REA yang tetap tersedia setelah"
+#~ " pembaruan. Jika menggunakan {ph0}, {ph1}, atau pengelola versi lainnya, "
+#~ "ikuti {ph2}panduan instalasi{ph3} sebelum menjalankan perintah berikut."
+
+#, python-brace-format
+#~ msgctxt "page:index.html"
+#~ msgid ""
+#~ "Client setup needs Node.js and REA paths that remain available after "
+#~ "updates. For {ph0}, {ph1}, or another version manager, follow the "
+#~ "{ph2}installation guide{ph3} before these commands."
+#~ msgstr ""
+#~ "Penyiapan klien memerlukan jalur Node.js dan REA yang tetap tersedia setelah"
+#~ " pembaruan. Jika menggunakan {ph0}, {ph1}, atau pengelola versi lainnya, "
+#~ "ikuti {ph2}panduan instalasi{ph3} sebelum menjalankan perintah berikut."
 
 #, python-brace-format
 #~ msgctxt "page:get-started/index.html"

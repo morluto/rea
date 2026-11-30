@@ -23,7 +23,7 @@
 
 [Démarrage rapide](#démarrage-rapide) · [Études de cas](#études-de-cas) · [Comment fonctionne REA](#comment-fonctionne-rea) · [Ce que vous pouvez analyser](#ce-que-vous-pouvez-analyser) · [Créer des environnements RL](#build-rl-environments) · [Questions fréquentes](#questions-fréquentes) · [Documentation](#documentation)
 
-<code>npm install --global rea-agents</code> · <code>rea setup</code>
+<a href="../getting-started/installation.md#user-owned-npm-installation"><code>npm install --global rea-agents</code></a> · <code>rea setup</code>
 
 </div>
 
@@ -71,7 +71,7 @@ Setup enregistre REA auprès de votre agent et installe les instructions de work
 
 Une fois [Node.js et npm](../reference/supported-targets.md) installés, lancez cette commande depuis un répertoire de confiance en dehors du projet à analyser.
 
-La configuration du client nécessite des chemins vers Node.js et REA qui restent disponibles après les mises à jour. Si vous utilisez `nvm`, `fnm` ou un autre gestionnaire de versions, suivez le [guide d’installation](../getting-started/installation.md#package-runners-and-global-installation) avant d’exécuter ces commandes.
+La configuration du client nécessite des chemins vers Node.js et REA qui restent disponibles après les mises à jour, ainsi qu’un préfixe npm accessible en écriture. Si vous utilisez Node.js installé au niveau du système, `nvm`, `fnm` ou un autre gestionnaire de versions, suivez le [guide d’installation](../getting-started/installation.md#package-runners-and-global-installation) avant d’exécuter ces commandes.
 
 ```bash
 npm install --global rea-agents
@@ -101,7 +101,7 @@ npx -y rea-agents@latest analyze-javascript-application /absolute/path/to/app --
 
 Le résultat comprend les modules, les imports, les frontières Electron et les preuves associées. Remplacez le chemin par votre cible, par exemple `"D:/apps/example"` sous Windows.
 
-Pour installer la commande `rea` pour un usage régulier :
+[Pour installer la commande `rea` pour un usage régulier :](../getting-started/installation.md#user-owned-npm-installation)
 
 ```bash
 npm install --global rea-agents

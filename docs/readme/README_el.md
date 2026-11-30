@@ -22,7 +22,7 @@
 
 [Γρήγορη εκκίνηση](#γρήγορη-εκκίνηση) · [Μελέτες περίπτωσης](#μελέτες-περίπτωσης) · [Πώς λειτουργεί το REA](#πώς-λειτουργεί-το-rea) · [Τι μπορείς να αναλύσεις](#τι-μπορείς-να-αναλύσεις) · [Δημιουργία περιβαλλόντων RL](#build-rl-environments) · [Συχνές ερωτήσεις](#συχνές-ερωτήσεις) · [Τεκμηρίωση](#τεκμηρίωση)
 
-<code>npm install --global rea-agents</code> · <code>rea setup</code>
+<a href="../getting-started/installation.md#user-owned-npm-installation"><code>npm install --global rea-agents</code></a> · <code>rea setup</code>
 
 </div>
 
@@ -73,7 +73,7 @@
 
 Αφού εγκαταστήσεις [Node.js και npm](../reference/supported-targets.md), εκτέλεσε την εντολή από έναν έμπιστο κατάλογο έξω από το έργο που θα αναλύσεις.
 
-Η ρύθμιση του client απαιτεί διαδρομές για τα Node.js και REA που παραμένουν διαθέσιμες μετά τις ενημερώσεις. Αν χρησιμοποιείτε `nvm`, `fnm` ή άλλον διαχειριστή εκδόσεων, ακολουθήστε τον [οδηγό εγκατάστασης](../getting-started/installation.md#package-runners-and-global-installation) πριν εκτελέσετε αυτές τις εντολές.
+Η ρύθμιση του πελάτη απαιτεί διαδρομές για το Node.js και το REA που παραμένουν διαθέσιμες μετά τις ενημερώσεις, καθώς και ένα εγγράψιμο πρόθεμα npm. Για εγκατάσταση Node.js σε επίπεδο συστήματος, `nvm`, `fnm` ή άλλο διαχειριστή εκδόσεων, ακολουθήστε τον [οδηγό εγκατάστασης](../getting-started/installation.md#package-runners-and-global-installation) πριν εκτελέσετε αυτές τις εντολές.
 
 ```bash
 npm install --global rea-agents
@@ -102,7 +102,7 @@ npx -y rea-agents@latest analyze-javascript-application /absolute/path/to/app --
 
 Το αποτέλεσμα περιλαμβάνει modules, εισαγωγές, τα όρια μεταξύ των μερών της εφαρμογής Electron και τα αντίστοιχα τεκμήρια. Αντικατάστησε τη διαδρομή με τη δική σου, για παράδειγμα `"D:/apps/example"` στα Windows.
 
-Για να εγκαταστήσεις την εντολή `rea` για τακτική χρήση:
+[Για να εγκαταστήσεις την εντολή `rea` για τακτική χρήση:](../getting-started/installation.md#user-owned-npm-installation)
 
 ```bash
 npm install --global rea-agents

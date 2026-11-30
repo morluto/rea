@@ -23,7 +23,7 @@
 
 [Quick start](#quick-start) · [Showcases](#showcases) · [How REA works](#how-rea-works) · [What you can analyze](#what-you-can-analyze) · [Build RL environments](#build-rl-environments) · [FAQ](#faq) · [Documentation](#documentation)
 
-<code>npm install --global rea-agents</code> · <code>rea setup</code>
+<a href="docs/getting-started/installation.md#user-owned-npm-installation"><code>npm install --global rea-agents</code></a> · <code>rea setup</code>
 
 </div>
 
@@ -75,8 +75,9 @@ instructions by operating system, agent, and analysis provider.
 With [Node.js and npm](docs/reference/supported-targets.md) installed, run these
 commands from a trusted directory outside the project you plan to analyze.
 
-Client setup needs Node.js and REA paths that remain available after updates.
-For `nvm`, `fnm`, or another version manager, follow the
+Client setup needs Node.js and REA paths that remain available after updates,
+plus a writable npm prefix. For system Node.js, `nvm`, `fnm`, or another version
+manager, follow the
 [installation guide](docs/getting-started/installation.md#package-runners-and-global-installation)
 before these commands.
 
@@ -111,7 +112,7 @@ npx -y rea-agents@latest analyze-javascript-application /absolute/path/to/app --
 The result includes modules, imports, Electron boundaries and their evidence.
 Replace the path with your target, such as `"D:/apps/example"` on Windows.
 
-To install the `rea` command for regular use:
+[To install the `rea` command for regular use](docs/getting-started/installation.md#user-owned-npm-installation):
 
 ```bash
 npm install --global rea-agents

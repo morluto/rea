@@ -23,7 +23,7 @@
 
 [Pornire rapidă](#pornire-rapidă) · [Studii de caz](#studii-de-caz) · [Cum funcționează REA](#cum-funcționează-rea) · [Ce poți analiza](#ce-poți-analiza) · [Construiește medii RL](#build-rl-environments) · [Întrebări frecvente](#întrebări-frecvente) · [Documentație](#documentație)
 
-<code>npm install --global rea-agents</code> · <code>rea setup</code>
+<a href="../getting-started/installation.md#user-owned-npm-installation"><code>npm install --global rea-agents</code></a> · <code>rea setup</code>
 
 </div>
 
@@ -73,7 +73,7 @@ Programul de configurare înregistrează REA în agentul tău și instalează in
 
 După ce instalezi [Node.js și npm](../reference/supported-targets.md), rulează comanda dintr-un director de încredere aflat în afara proiectului de analizat.
 
-Configurarea clientului necesită căi către Node.js și REA care rămân disponibile după actualizări. Dacă folosești `nvm`, `fnm` sau alt manager de versiuni, urmează [ghidul de instalare](../getting-started/installation.md#package-runners-and-global-installation) înainte de a executa aceste comenzi.
+Configurarea clientului necesită căi către Node.js și REA care rămân disponibile după actualizări, precum și un prefix npm cu drept de scriere. Pentru Node.js instalat la nivel de sistem, `nvm`, `fnm` sau alt manager de versiuni, urmați [ghidul de instalare](../getting-started/installation.md#package-runners-and-global-installation) înainte de a executa aceste comenzi.
 
 ```bash
 npm install --global rea-agents
@@ -107,7 +107,7 @@ Rezultatul include modulele, importurile, delimitările dintre componentele Elec
 și dovezile aferente. Înlocuiește calea cu cea a aplicației vizate, de exemplu
 `"D:/apps/example"` pe Windows.
 
-Pentru a instala comanda `rea` și a o folosi în mod curent:
+[Pentru a instala comanda `rea` și a o folosi în mod curent:](../getting-started/installation.md#user-owned-npm-installation)
 
 ```bash
 npm install --global rea-agents

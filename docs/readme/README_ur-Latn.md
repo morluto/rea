@@ -23,7 +23,7 @@
 
 [Jaldi shuru karein](#jaldi-shuru-karein) · [Amli misaalein](#amli-misaalein) · [REA kaise kaam karta hai](#rea-kaise-kaam-karta-hai) · [Kya kuch analyze kar sakte hain](#kya-kuch-analyze-kar-sakte-hain) · [RL environments banayein](#build-rl-environments) · [FAQ](#faq) · [Documentation](#documentation)
 
-<code>npm install --global rea-agents</code> · <code>rea setup</code>
+<a href="../getting-started/installation.md#user-owned-npm-installation"><code>npm install --global rea-agents</code></a> · <code>rea setup</code>
 
 </div>
 
@@ -73,7 +73,7 @@ Setup REA ko aapke agent ke saath register karta hai aur uske mutabiq workflow i
 
 [Node.js aur npm](../reference/supported-targets.md) install karne ke baad yeh command target project se bahar kisi bharosemand directory mein chalayein.
 
-Client setup ke liye Node.js aur REA ke aise paths chahiye jo updates ke baad bhi dastiyab rahen. Agar aap `nvm`, `fnm`, ya koi aur version manager istemal karte hain, to in commands ko chalane se pehle [installation guide](../getting-started/installation.md#package-runners-and-global-installation) par amal karein.
+Client setup ke liye Node.js aur REA ke aise paths chahiye jo updates ke baad bhi dastiyab rahen, saath hi likhne ke qabil npm prefix bhi. System par install kiye gaye Node.js, `nvm`, `fnm`, ya kisi aur version manager ke liye, in commands se pehle [installation guide](../getting-started/installation.md#package-runners-and-global-installation) par amal karein.
 
 ```bash
 npm install --global rea-agents
@@ -106,7 +106,7 @@ npx -y rea-agents@latest analyze-javascript-application /absolute/path/to/app --
 Natije mein modules, imports, Electron boundaries aur unke saboot milte hain.
 Path ko apne target se badlein, jaise Windows par `"D:/apps/example"`.
 
-Rozmarra use ke liye `rea` command install karne ke liye:
+[Rozmarra use ke liye `rea` command install karne ke liye:](../getting-started/installation.md#user-owned-npm-installation)
 
 ```bash
 npm install --global rea-agents
