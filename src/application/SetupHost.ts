@@ -316,7 +316,13 @@ export const systemSetupHost = (
       }),
     detectedClients: () => detectClients(homeDirectory, platform, environment),
     supportedClients: () =>
-      resolveSupportedClients(homeDirectory, platform, environment),
+      resolveSupportedClients(
+        homeDirectory,
+        platform,
+        environment,
+        undefined,
+        resources,
+      ),
     ...clientConfigurationOperations(
       resources,
       doctorHost.resolveProviderRequestBudget,

@@ -92,12 +92,21 @@ export interface ClientConfigurationDocument {
 }
 
 /**
- * Configuration a client reads from an environment variable instead of a file.
- * It is the client's highest-precedence layer, and REA never writes it.
+ * A client's highest-precedence layer, which REA never writes: configuration
+ * from an environment variable, or system files above the user's.
  */
 export interface ClientInlineConfiguration {
-  readonly origin: "KILO_CONFIG_CONTENT";
-  readonly parsed: ClientConfigurationDocument;
+  /** The environment variable or file that names this layer to the user. */
+  readonly origin: string;
+  /** The file supplying the layer; absent for an environment variable. */
+  readonly path?: string;
+  /** Why messages must not present these files as administrator-owned. */
+  readonly caution?: string;
+  /** In load order; several files stay separate until the whole merge. */
+  readonly documents: readonly (ClientConfigurationDocument & {
+    /** The file a document came from, when REA may only read it. */
+    readonly readOnlyPath?: string;
+  })[];
 }
 
 /** Return the top-level object used for MCP server registrations by a client. */

@@ -471,6 +471,41 @@ const openCodeDirectoryConfigPaths = (directory: string): readonly string[] => [
   resolve(directory, "opencode.jsonc"),
 ];
 
+/**
+ * OpenCode's system files in load order. They override user and project files.
+ */
+export const openCodeSystemConfigPaths = (
+  context: ClientPathContext,
+): readonly string[] => {
+  const directory =
+    context.systemPaths?.openCodeSystemDirectory ??
+    (context.platform === "win32"
+      ? win32.join(context.env.PROGRAMDATA || "C:\\ProgramData", "opencode")
+      : context.platform === "darwin"
+        ? "/Library/Application Support/opencode"
+        : "/etc/opencode");
+  return openCodeDirectoryConfigPaths(directory);
+};
+
+/**
+ * macOS managed preference candidates, which override the system files. The
+ * first present one applies: a user's profile replaces the machine-wide one.
+ */
+export const openCodeManagedPreferencePaths = (
+  context: ClientPathContext,
+  user: string | undefined,
+): readonly string[] => {
+  if (context.platform !== "darwin") return [];
+  const directory =
+    context.systemPaths?.openCodeManagedPreferencesDirectory ??
+    "/Library/Managed Preferences";
+  const file = "ai.opencode.managed.plist";
+  return [
+    ...(user === undefined ? [] : [posix.join(directory, user, file)]),
+    posix.join(directory, file),
+  ];
+};
+
 export const openCodeUserOverridePaths = (
   context: ClientPathContext,
 ): readonly string[] => {

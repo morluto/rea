@@ -186,6 +186,27 @@ export const readClientRegistrationStatuses = async (
     await readClientRegistrationInspections(home, currentCommandPath, options)
   ).map(({ status }) => status);
 
+/** Report the read-only file the client runs instead of a writable layer. */
+const runningRegistrationView = (
+  configuration: EffectiveClientRegistrationConfiguration,
+): EffectiveClientRegistrationConfiguration => {
+  const path = configuration.overridingConfigPath;
+  if (path === undefined) return configuration;
+  const { scope: _scope, ...facts } = configuration;
+  const view = { ...facts, configPath: path };
+  const activation = configuration.overridingActivationPath;
+  const launcher = configuration.overridingLauncherPath;
+  if (activation !== undefined) {
+    delete view.activationScope;
+    view.activationConfigPath = activation;
+  }
+  if (launcher !== undefined) {
+    delete view.launcherScope;
+    view.launcherConfigPath = launcher;
+  }
+  return view;
+};
+
 /** Parse effective registrations and their client-specific activation once.
  * A supplied scope retains failed cleanup; otherwise transfer its exact failure.
  */
@@ -210,6 +231,7 @@ export const readClientRegistrationInspections = async (
     options.platform,
     options.environment,
     options.systemPaths,
+    options.resources,
   )) {
     // Maintenance refreshes the shared user registration through its owner.
     if (
@@ -218,16 +240,32 @@ export const readClientRegistrationInspections = async (
     )
       continue;
     let migrationAdvisory: string | undefined;
+    let caution = client.inlineConfiguration?.caution;
     const record = (
       status: ClientRegistrationStatus,
       activation: ClientRegistrationInspection["activation"] = "unknown",
       readOnlyRegistration = false,
     ): void => {
+      const withMigration =
+        migrationAdvisory === undefined
+          ? status
+          : { ...status, migration_advisory: migrationAdvisory };
+      const withCaution =
+        caution === undefined || status.remediation?.includes(caution) === true
+          ? withMigration
+          : withMigration.state === "aligned"
+            ? {
+                ...withMigration,
+                advisory: [status.advisory, caution].filter(Boolean).join(" "),
+              }
+            : {
+                ...withMigration,
+                remediation: [status.remediation, caution]
+                  .filter(Boolean)
+                  .join(" "),
+              };
       inspections.push({
-        status:
-          migrationAdvisory === undefined
-            ? status
-            : { ...status, migration_advisory: migrationAdvisory },
+        status: withCaution,
         activation,
         client,
         ...(readOnlyRegistration ? { readOnlyRegistration: true } : {}),
@@ -347,6 +385,7 @@ export const readClientRegistrationInspections = async (
           command: [],
           command_identity: "unknown",
           state:
+            configuration.error.kind === "unresolved" ||
             configuration.error.kind === "unknown_project_root"
               ? "unknown"
               : "invalid",
@@ -358,7 +397,8 @@ export const readClientRegistrationInspections = async (
         });
         continue;
       }
-      let effective = configuration.value;
+      caution = configuration.value.upperLayerCaution;
+      let effective = runningRegistrationView(configuration.value);
       let qwenBlock: string | undefined;
       let qwenReadOnly = false;
       let qwenApprovalUnknown = false;
@@ -445,6 +485,7 @@ export const readClientRegistrationInspections = async (
                 undefined,
                 options.resources,
                 options.environment ?? process.env,
+                options.platform,
               );
       if (!policy.ok) {
         if (
@@ -674,8 +715,10 @@ export const readClientRegistrationInspections = async (
             : undefined) ??
           (parsed.dialect !== "dsh" && commandFacts.identity !== "owned"
             ? clientRegistrationOwnershipRemediation(commandFacts.identity, [
-                launcherPath,
-                ...inlineRegistrationOrigins(client),
+                ...new Set([
+                  launcherPath,
+                  ...inlineRegistrationOrigins(client),
+                ]),
               ])
             : undefined) ??
           (!nativeApplicability.ok
