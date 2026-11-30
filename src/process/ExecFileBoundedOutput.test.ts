@@ -497,20 +497,24 @@ describe("bounded command descendant stop", () => {
     15_000,
   );
 
-  it.skipIf(process.platform !== "linux")(
-    "records a descendant whose stop was refused",
-    async () => {
+  it
+    .skipIf(process.platform !== "linux")
+    .each(linuxChildListAvailable() ? [false, true] : [false])(
+    "records a descendant still running after stop delivery reports %s",
+    async (delivered) => {
       const started = performance.now();
       const originalProcessKill = process.kill.bind(process);
       const groupKill = vi.spyOn(process, "kill").mockImplementation(((
         pid: number,
         signal?: NodeJS.Signals | number,
       ) => {
-        if (typeof pid === "number" && pid > 0 && signal === "SIGKILL")
+        if (typeof pid === "number" && pid > 0 && signal === "SIGKILL") {
+          if (delivered) return true;
           throw Object.assign(new Error("EPERM"), {
             code: "EPERM",
             syscall: "kill",
           });
+        }
         return originalProcessKill(pid, signal);
       }) as typeof process.kill);
       let grandchild: number | undefined;
@@ -527,7 +531,7 @@ describe("bounded command descendant stop", () => {
         expect(performance.now() - started).toBeGreaterThanOrEqual(4_500);
         expect(performance.now() - started).toBeLessThan(12_000);
         expect(output.stopped).toBe("timeout");
-        expect(output.signalDelivered).toBe(false);
+        expect(output.signalDelivered).toBe(delivered);
         expect(Number.isInteger(grandchild)).toBe(true);
         if (linuxChildListAvailable())
           expect(output.unfinishedDescendants).toEqual(

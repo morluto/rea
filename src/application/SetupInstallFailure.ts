@@ -133,18 +133,22 @@ const packageTransactionStateText = (
   const recovery =
     "Inspect the package state and repair it before retrying so a second transaction does not overlap. ";
   const window = failure.completionWindow;
-  if (window === undefined)
-    return failure.censusIncomplete === true
-      ? `The package-manager transaction may still be running. ${recovery}`
+  const active =
+    failure.censusIncomplete === true ||
+    failure.unfinishedTransaction !== undefined ||
+    (failure.unfinishedDescendants?.length ?? 0) > 0 ||
+    window?.signalDelivered === false
+      ? "The package-manager transaction may still be running. "
       : "";
+  if (window === undefined) return active === "" ? "" : active + recovery;
   const minutes = window.timeoutMs / 60_000;
   const bound = Number.isInteger(minutes)
     ? `${minutes} minutes`
     : `${window.timeoutMs} ms`;
   const outcome = window.signalDelivered
-    ? `REA stopped the package-manager transaction after ${bound}.`
-    : `The completion window of ${bound} elapsed and the privileged process could not be signalled. It may still be running.`;
-  return `${outcome} ${recovery}`;
+    ? `A stop signal was sent when the completion window of ${bound} elapsed.`
+    : `The completion window of ${bound} elapsed. REA could not confirm delivery of a stop signal.`;
+  return `${outcome} ${active}${recovery}`;
 };
 
 /**

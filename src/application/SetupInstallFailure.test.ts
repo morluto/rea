@@ -143,7 +143,7 @@ describe("Linux package-manager setup failure projection", () => {
     });
     if (result.status !== "failed") throw new Error("expected failure");
     expect(result.remediation).toContain(
-      "REA stopped the package-manager transaction after 15 minutes.",
+      "A stop signal was sent when the completion window of 15 minutes elapsed.",
     );
     expect(result.remediation).toContain(
       "Inspect the package state and repair it before retrying",
@@ -165,9 +165,9 @@ describe("Linux package-manager setup failure projection", () => {
     });
     if (result.status !== "failed") throw new Error("expected failure");
     expect(result.remediation).toContain(
-      "The completion window of 15 minutes elapsed and the privileged process could not be signalled.",
+      "The completion window of 15 minutes elapsed. REA could not confirm delivery of a stop signal.",
     );
-    expect(result.remediation).toContain("It may still be running.");
+    expect(result.remediation).toContain("transaction may still be running");
   });
 
   it("keeps the completion window beside a caller cancellation", () => {
@@ -185,7 +185,7 @@ describe("Linux package-manager setup failure projection", () => {
     if (result.status !== "failed") throw new Error("expected failure");
     expect(result.code).toBe("setup_cancelled");
     expect(result.remediation).toContain(
-      "REA stopped the package-manager transaction after 15 minutes.",
+      "A stop signal was sent when the completion window of 15 minutes elapsed.",
     );
     expect(result.remediation).toContain(
       "pkexec /usr/bin/timeout --signal=TERM --kill-after=5s 900s apt-get install -y hopper",

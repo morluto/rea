@@ -1045,17 +1045,18 @@ const runPackageManagerCommand = async (
   // A transaction that exits 0 finished. A timeout that races that exit
   // does not replace the successful result. A descendant or an incomplete
   // census still keeps the staged archive.
-  // GNU timeout can report SIGKILL (or status 137) when either the wrapper
-  // or the wrapped command was killed. Without our own stop observation,
-  // exit status alone cannot establish whether the transaction is still using
-  // the staged archive.
-  const ambiguousWrappedStop =
+  // GNU timeout can report 124 when its immediate child exits with workers
+  // still running. SIGKILL or 137 can mean the wrapper itself was stopped.
+  // Without our own stop observation the archive may still be in use.
+  const unconfirmedWrappedStop =
     command.completionBounded &&
     output.stopped === undefined &&
-    (output.exitCode === "SIGKILL" || output.exitCode === 137);
+    (output.exitCode === 124 ||
+      output.exitCode === "SIGKILL" ||
+      output.exitCode === 137);
   const archiveHold: PackageArchiveHold = {
     ...holdSpread(output),
-    ...(ambiguousWrappedStop ? { censusIncomplete: true as const } : {}),
+    ...(unconfirmedWrappedStop ? { censusIncomplete: true as const } : {}),
   };
   if (output.exitCode === 0) return { status: "installed", ...archiveHold };
   const windowElapsed =

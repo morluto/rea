@@ -52,8 +52,8 @@ export interface BoundedCommandOutput {
    */
   readonly signalDelivered?: boolean;
   /**
-   * The leader that was still this process when an undelivered stop settled.
-   * Absent when that pid was already gone or had been reused.
+   * The leader whose exit could not yet be confirmed after a stop.
+   * Absent when that process had already exited or its PID was reused.
    */
   readonly unfinishedTransaction?: BoundedStopTransaction;
   /**
@@ -68,7 +68,7 @@ export interface BoundedCommandOutput {
   readonly censusIncomplete?: true;
 }
 
-/** Identity of a package transaction whose stop was not delivered. */
+/** Identity of a package transaction whose exit could not yet be confirmed. */
 export interface BoundedStopTransaction {
   readonly pid: number;
   readonly startTime?: string;
@@ -578,13 +578,15 @@ const descendantsOfExitedLeader = (
   };
 };
 
-const undeliveredStop = (
+const retainedStopProcesses = (
   pid: number | undefined,
   tracked: TrackedTree,
   leaderStillOwned: boolean,
 ): StopRetention => {
   const unfinishedTransaction =
-    pid === undefined ? undefined : unfinishedTransactionOf(pid, tracked);
+    pid === undefined || !leaderStillOwned
+      ? undefined
+      : unfinishedTransactionOf(pid, tracked);
   const unfinishedDescendants = tracked.members.flatMap((member) => {
     if (pid !== undefined && member.pid === pid) return [];
     if (processIdentity(member) === "gone") return [];
@@ -665,7 +667,7 @@ const armBoundedStop = (
     // stop uses the same liveness record as a refused stop.
     const retention =
       stopped === "timeout"
-        ? undeliveredStop(child.pid, tracked, !leaderHasExited(child))
+        ? retainedStopProcesses(child.pid, tracked, !leaderHasExited(child))
         : retained;
     resolve({
       exitCode,

@@ -672,6 +672,7 @@ describe("Linux Hopper package failure during drain", () => {
         timeoutMs: 15 * 60_000,
         signalDelivered: true,
       });
+      expect(result.failure.censusIncomplete).toBe(true);
       expect(command).toHaveBeenCalledTimes(1);
     } finally {
       command.mockRestore();
