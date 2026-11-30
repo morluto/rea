@@ -5,6 +5,8 @@
 
 # REA: Alles reverse-engineeren
 
+<img src="../assets/rea-logo.png" alt="REA: Alles reverse-engineeren" width="240">
+
 ### Ein MCP für das Reverse Engineering von Binärdateien, Anwendungen und Laufzeitverhalten.
 
 **Eine Funktion gefällt dir? Verstehe, wie sie funktioniert – bis hinunter auf die Binärebene.**
@@ -47,6 +49,16 @@
     <strong>Der Reverse-Engineering-Community beitreten</strong>
   </a><br />
   <sub>Discord · Fragen und Antworten · Ergebnisse teilen</sub>
+</td>
+<td align="center" width="360">
+  <a href="https://x.com/intent/follow?screen_name=reatools">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="../assets/x-dark.svg" />
+      <img src="../assets/x.svg" height="42" alt="X" />
+    </picture><br />
+    <strong>REA auf X folgen</strong>
+  </a><br />
+  <sub>@reatools · Releases · Showcases</sub>
 </td>
 </tr>
 </table>

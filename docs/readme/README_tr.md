@@ -5,6 +5,8 @@
 
 # REA: Her şeyi tersine mühendislikle inceleyin
 
+<img src="../assets/rea-logo.png" alt="REA: Her şeyi tersine mühendislikle inceleyin" width="240">
+
 ### İkili dosyaların, uygulamaların ve çalışma zamanı davranışının tersine mühendisliği için tek bir MCP.
 
 **Beğendiğiniz bir özellik mi gördünüz? İkili kod düzeyine kadar nasıl çalıştığını anlayın.**
@@ -47,6 +49,16 @@
     <strong>Tersine mühendislik topluluğuna katılın</strong>
   </a><br />
   <sub>Discord · Soru-cevap · Sonuç paylaşımı</sub>
+</td>
+<td align="center" width="360">
+  <a href="https://x.com/intent/follow?screen_name=reatools">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="../assets/x-dark.svg" />
+      <img src="../assets/x.svg" height="42" alt="X" />
+    </picture><br />
+    <strong>REA'yı X'te takip edin</strong>
+  </a><br />
+  <sub>@reatools · Sürümler · Örnek çalışmalar</sub>
 </td>
 </tr>
 </table>

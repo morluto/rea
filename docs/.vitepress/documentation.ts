@@ -624,6 +624,11 @@ export const documentationSections = [
         route: "/n64-roms",
       },
       {
+        text: "Unix ar archives",
+        source: "guides/artifacts/ar-archives.md",
+        route: "/ar-archives",
+      },
+      {
         text: "WeChat mini-program wxapkg archives",
         source: "wxapkg.md",
         route: "/wxapkg",
@@ -697,6 +702,11 @@ export const documentationSections = [
         text: "Packet capture summaries",
         source: "guides/data/pcap-analysis.md",
         route: "/pcap-analysis",
+      },
+      {
+        text: "Offline Windows event logs",
+        source: "guides/data/evtx-archives.md",
+        route: "/evtx-archives",
       },
     ],
   },

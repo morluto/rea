@@ -11,10 +11,11 @@ Hopper, Ghidra or IDA.
 Metadata versions 24, 27, 29, 31 and 39 are supported. For example, Unity 2019.4.41f2
 wrote version 24, 2020.3.49f1 version 27, 2022.3.30f1
 wrote version 29, 2022.3.62f3 wrote 31 and 6000.4.2f1 wrote 39; other Unity
-releases that write these numbers have not been checked. Unity 6000.6 writes
-version 108. For that version, REA fails with `unsupported-version` and returns
-a partial observation of header and section extents plus a bounded metadata
-string sample only. It does not decode type, method, literal or binary layouts,
+releases that write these numbers have not been checked. Metadata version 108
+starts with Unity 6000.6.0b1 in [Cpp2IL's version mapping](https://github.com/SamboyCoding/Cpp2IL/blob/01c17484266c56bec55d8cca7880b69e897354c8/LibCpp2IL/Metadata/Il2CppMetadata.cs#L197).
+For that version, REA fails with `unsupported-version`. When the assumed header
+and section extents validate, the failure includes partial header facts and a
+bounded metadata string sample. It does not decode type, method, literal or binary layouts,
 and the assumed layout has not been verified against a real producer file. Other
 versions are rejected as unsupported. Version 24 decoding covers the 264-byte header layout
 used by the cited Unity 2019.4 build; earlier 24.x layouts are not inferred from

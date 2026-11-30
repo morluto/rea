@@ -562,19 +562,13 @@ export const projectWebNetworkCaptureView = (
         "Qlog fact views require retained qlog Evidence.",
         "kind",
       );
-    const projected = projectQlogCapturePage(report.qlog, view);
-    return projected.ok
-      ? ok({
-          kind: "qlog" as const,
-          view,
-          ...shared,
-          ...projected.value,
-          limitations: [
-            ...shared.limitations,
-            "Qlog fact pages retain all-recorded-events-before-selection scope. Exhausting a page does not establish network completeness, body recovery, retransmission or actual loss.",
-          ],
-        })
-      : projected;
+    return projectQlogCapturePage(report.qlog, view, {
+      ...shared,
+      limitations: [
+        ...shared.limitations,
+        "Qlog fact pages retain all-recorded-events-before-selection scope. Exhausting a page does not establish network completeness, body recovery, retransmission or actual loss.",
+      ],
+    });
   }
   const records = report.records.slice(view.offset, view.offset + view.limit);
   return ok({

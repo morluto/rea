@@ -5,6 +5,8 @@
 
 # REA：逆向一切
 
+<img src="../assets/rea-logo.png" alt="REA：逆向一切" width="240">
+
 ### 通过一个 MCP 服务，逆向分析二进制文件、应用程序和运行时行为。
 
 **看到喜欢的功能，弄清它的工作原理，深入到二进制层面。**
@@ -47,6 +49,16 @@
     <strong>加入逆向工程社区</strong>
   </a><br />
   <sub>Discord · 问答 · 成果分享</sub>
+</td>
+<td align="center" width="360">
+  <a href="https://x.com/intent/follow?screen_name=reatools">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="../assets/x-dark.svg" />
+      <img src="../assets/x.svg" height="42" alt="X" />
+    </picture><br />
+    <strong>在 X 上关注 REA</strong>
+  </a><br />
+  <sub>@reatools · 版本发布 · 精选案例</sub>
 </td>
 </tr>
 </table>

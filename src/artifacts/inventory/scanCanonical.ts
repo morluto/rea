@@ -1,4 +1,8 @@
 import type { ArtifactInventorySnapshot } from "../../domain/artifactInventorySnapshot.js";
+import {
+  artifactInventorySubject,
+  createArtifactInventoryEvidence,
+} from "../../domain/artifactInventoryEvidence.js";
 import type { InesInventory } from "../../domain/inesContainer.js";
 import type { ArtifactEmbeddedFormatProbeFacts } from "../ArtifactEmbeddedFormatProbes.js";
 import { compareUnicodeCodePoints } from "../../domain/unicodeCodePointOrder.js";
@@ -167,6 +171,7 @@ const scanCanonical = async (
       traversal,
       rootContradiction,
       rootDigest: treeDigest,
+      terminalLimit,
     } = await scanReader(
       reader,
       ownedReaders,
@@ -175,9 +180,8 @@ const scanCanonical = async (
       options.asarHeaderAdmission,
       options.acquisitionLimits,
     );
-    outcome = {
-      kind: "completed",
-      snapshot: await buildInventorySnapshot({
+    const snapshot = await buildInventorySnapshot(
+      {
         path,
         metadata,
         rootFormat,
@@ -196,8 +200,32 @@ const scanCanonical = async (
         rootContradiction,
         recognitionLimitations,
         treeDigest,
-      }),
-    };
+      },
+      terminalLimit,
+    );
+    if (terminalLimit === undefined) outcome = { kind: "completed", snapshot };
+    else {
+      const inventory = artifactInventoryResultSchema.parse({
+        ...snapshot,
+        ...(options.readerLimits === undefined
+          ? {}
+          : { effective_limits: options.readerLimits }),
+      });
+      const evidence = createArtifactInventoryEvidence(
+        artifactInventorySubject(selectedPath, inventory),
+        {
+          integrity_policy: options.integrity ?? "fail",
+          ...(options.requestedReaderLimits === undefined
+            ? {}
+            : { artifact_limits: options.requestedReaderLimits }),
+        },
+        inventory,
+      );
+      outcome = {
+        kind: "failed",
+        cause: terminalLimit.retainPartialObservation(evidence),
+      };
+    }
   } catch (cause: unknown) {
     outcome = { kind: "failed", cause };
     // A mount refusal does not erase the independently classified, hashed
@@ -443,6 +471,7 @@ interface SnapshotBuildInput {
 
 const buildInventorySnapshot = async (
   input: SnapshotBuildInput,
+  terminalLimit?: ArtifactReaderFailure,
 ): Promise<ArtifactInventorySnapshot> => {
   const { path, metadata, rootFormat, rootDigest, rootSource, reader, signal } =
     input;
@@ -507,13 +536,22 @@ const buildInventorySnapshot = async (
     ordinal,
   }));
 
-  await verifyRootDigest(
-    path,
-    rootDigest,
-    rootSource,
-    input.resourceScope,
-    signal,
-  );
+  try {
+    await verifyRootDigest(
+      path,
+      rootDigest,
+      rootSource,
+      input.resourceScope,
+      signal,
+    );
+  } catch (cause: unknown) {
+    if (terminalLimit === undefined) throw cause;
+    const failure =
+      cause instanceof ArtifactReaderFailure
+        ? cause
+        : new ArtifactReaderFailure("io", errorMessage(cause), { cause });
+    throw failure.retainSecondaryFailure(terminalLimit);
+  }
 
   const graphSha256 = artifactGraphDigest({
     nodes: orderedNodes,

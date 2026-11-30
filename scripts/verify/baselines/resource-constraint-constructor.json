@@ -51,7 +51,7 @@
   "src/desktop/BuildComputerController.ts": 2,
   "src/domain/analysisView/WebNetworkProjectionAccumulator.ts": 1,
   "src/domain/analysisView/analysisViewErrors.ts": 1,
-  "src/domain/analysisView/gpuCodeObjectsView.ts": 2,
+  "src/domain/analysisView/gpuCodeObjectsView.ts": 1,
   "src/domain/analysisView/nativeFunctionMatchingView.ts": 1,
   "src/domain/analysisView/recordedArrayView.ts": 2,
   "src/domain/analysisView/webSourceLocationView.ts": 1,

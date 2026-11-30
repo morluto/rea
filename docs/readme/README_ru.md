@@ -5,6 +5,8 @@
 
 # REA: Реверс-инжиниринг чего угодно
 
+<img src="../assets/rea-logo.png" alt="REA: Реверс-инжиниринг чего угодно" width="240">
+
 ### Один MCP для реверс-инжиниринга бинарных файлов, приложений и поведения во время выполнения.
 
 **Нашли интересную функцию? Разберитесь, как она работает, вплоть до двоичного кода.**
@@ -47,6 +49,16 @@
     <strong>Присоединяйтесь к сообществу реверс-инжиниринга</strong>
   </a><br />
   <sub>Discord · Вопросы и ответы · Обмен результатами</sub>
+</td>
+<td align="center" width="360">
+  <a href="https://x.com/intent/follow?screen_name=reatools">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="../assets/x-dark.svg" />
+      <img src="../assets/x.svg" height="42" alt="X" />
+    </picture><br />
+    <strong>Подписывайтесь на REA в X</strong>
+  </a><br />
+  <sub>@reatools · Релизы · Примеры работ</sub>
 </td>
 </tr>
 </table>

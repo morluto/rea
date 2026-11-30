@@ -5,6 +5,8 @@
 
 # REA: Rekayasa Balik Apa Pun
 
+<img src="../assets/rea-logo.png" alt="REA: Rekayasa Balik Apa Pun" width="240">
+
 ### Satu MCP untuk rekayasa balik pada berbagai biner, aplikasi, dan perilaku saat runtime.
 
 **Melihat fitur yang Anda sukai. Pahami cara kerjanya hingga ke tingkat biner.**
@@ -47,6 +49,16 @@
     <strong>Bergabunglah dengan Komunitas Rekayasa Balik</strong>
   </a><br />
   <sub>Discord · Tanya Jawab · Berbagi Hasil</sub>
+</td>
+<td align="center" width="360">
+  <a href="https://x.com/intent/follow?screen_name=reatools">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="../assets/x-dark.svg" />
+      <img src="../assets/x.svg" height="42" alt="X" />
+    </picture><br />
+    <strong>Ikuti REA di X</strong>
+  </a><br />
+  <sub>@reatools · Rilis · Showcase</sub>
 </td>
 </tr>
 </table>

@@ -280,6 +280,13 @@
       "reason": "`fixedNativeAllowance` relays the allowance its caller names."
     }
   },
+  "src/domain/pngVisualDiff.ts": {
+    "\"The screenshot comparison working-memory allowance\"": {
+      "class": "pending",
+      "issue": 14234,
+      "reason": "The 256 MiB PNG comparison memory estimate is an REA policy without a per-call control; this refusal previously had only prose recovery."
+    }
+  },
   "src/domain/xmlDocument.ts": {
     "XML_ELEMENT_DEPTH_ALLOWANCE.name": {
       "class": "representation",

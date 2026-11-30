@@ -1,4 +1,9 @@
 import { z } from "zod";
+import { arEntryMetadataSchema, arMetadataSchema } from "./arFormat.js";
+import {
+  androidSuperImageMetadataSchema,
+  androidSuperPartitionMetadataSchema,
+} from "./formatMetadata/androidSuperImageMetadata.js";
 import {
   macosPkgEntryMetadataSchema,
   macosPkgMetadataSchema,
@@ -95,6 +100,8 @@ export const artifactFormatMetadataSchema = z.discriminatedUnion("kind", [
   wxapkgEntryMetadataSchema,
   tarMetadataSchema,
   tarEntryMetadataSchema,
+  arMetadataSchema,
+  arEntryMetadataSchema,
   switchExecutableMetadataSchema,
   switchExecutableEntryMetadataSchema,
   pyInstallerMetadataSchema,
@@ -115,6 +122,8 @@ export const artifactFormatMetadataSchema = z.discriminatedUnion("kind", [
   macosPkgMetadataSchema,
   macosPkgEntryMetadataSchema,
   androidSparseImageMetadataSchema,
+  androidSuperImageMetadataSchema,
+  androidSuperPartitionMetadataSchema,
   ubiImageMetadataSchema,
   ubiVolumeMetadataSchema,
   espImageMetadataSchema,
@@ -219,6 +228,26 @@ const declarationsByKind: {
   "wxapkg-entry": {
     notCompared:
       "index is layout. source_path keeps the declared name, including a producer root prefix the occurrence path strips.",
+  },
+  ar: {
+    notCompared:
+      "The archive kind and symbol table count are properties of the carrier bytes.",
+  },
+  "ar-entry": {
+    unreadable: (metadata) => (metadata.mode === null ? ["mode"] : []),
+    declaration: (metadata) => ({
+      mode: metadata.mode,
+      external: metadata.external,
+      ...(metadata.external
+        ? {
+            source_path: metadata.source_path,
+            member_bytes: metadata.member_bytes,
+            ...(metadata.nested_member_offset === undefined
+              ? {}
+              : { nested_member_offset: metadata.nested_member_offset }),
+          }
+        : {}),
+    }),
   },
   tar: {
     notCompared:
@@ -359,6 +388,14 @@ const declarationsByKind: {
   "android-sparse-image": {
     notCompared:
       "Its header and chunk facts come from the image's own bytes, which content comparison covers. Checksums are recorded, not verified.",
+  },
+  "android-super-image": {
+    notCompared:
+      "Its geometry and metadata copy facts come from the image's own bytes, which content comparison covers.",
+  },
+  "android-super-partition": {
+    notCompared:
+      "Partition and extent declarations come from the checksummed metadata. Partition payloads have no independent content comparison.",
   },
   "ubi-image": {
     notCompared:
