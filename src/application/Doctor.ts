@@ -714,7 +714,6 @@ const PNPM_DLX_PREPARE = /^[a-z0-9]+-[a-z0-9]+$/u;
  * range can yield the 9-digit value `100000000`.
  */
 const YARN_DLX_TEMP = /^xfs-[0-9a-f]{8,9}$/u;
-const YARN_DLX_DIR = /^dlx-[0-9]+$/u;
 /** POSIX bunx cache root. A scoped package adds one directory under it. */
 const BUNX_CACHE_DIR = /^\.bunx-[0-9]+$/u;
 /**
@@ -777,9 +776,19 @@ const pnpmDlxCache = (
   );
 };
 
+/**
+ * Yarn dlx reaches the launcher one of two ways. The temp tree lands at
+ * `xfs-<hex>/dlx-<pid>/node_modules/.bin/<bin>`, but Yarn Berry's default PnP
+ * linker writes a `<bin>` wrapper directly in a second `xfs-<hex>` directory
+ * and puts only that directory on `PATH`. Both wrappers are regenerated per
+ * run. `modules` is the root of the `node_modules/.bin` tail, or the listed
+ * path itself for the bare wrapper, so the temp directory is the first or
+ * second segment above it.
+ */
 const yarnDlxCache = (segments: readonly string[], modules: number): boolean =>
-  YARN_DLX_TEMP.test(segmentAt(segments, modules - 2) ?? "") &&
-  YARN_DLX_DIR.test(segmentAt(segments, modules - 1) ?? "");
+  [modules - 2, modules - 1].some((index) =>
+    YARN_DLX_TEMP.test(segmentAt(segments, index) ?? ""),
+  );
 
 const bunxCache = (segments: readonly string[], modules: number): boolean =>
   BUNX_TEMP_DIR.test(segmentAt(segments, modules - 1) ?? "") ||
@@ -796,8 +805,11 @@ const bunxCache = (segments: readonly string[], modules: number): boolean =>
  * The listed path ends at `node_modules/.bin/<bin>` under one of:
  * - npm exec: `_npx/<16 hex>`
  * - pnpm dlx: `dlx/<64 or 32 hex>/pkg` or `dlx/<64 or 32 hex>/<time>-<pid>`
- * - yarn dlx: `xfs-<8 or 9 hex>/dlx-<pid>`
+ * - yarn dlx: `xfs-<8 or 9 hex>` (an ancestor, below)
  * - bunx: `.bunx-<uid>/<package>` or `bunx-<uid>-<package>`
+ *
+ * Yarn also writes a `<bin>` wrapper directly in a bare `xfs-<8 or 9 hex>`
+ * directory, so its segment is matched on the listed path itself.
  *
  * A directory that is only named `_npx`, `dlx`, or `.bun` is not a cache.
  */
@@ -807,12 +819,14 @@ const packageRunnerCacheShim = (
 ): boolean => {
   const segments = packageRunnerSegments(path, platform);
   const modules = packageRunnerBinRoot(segments);
+  if (modules === undefined) {
+    return segments.length >= 2 && yarnDlxCache(segments, segments.length - 1);
+  }
   return (
-    modules !== undefined &&
-    (npxCache(segments, modules) ||
-      pnpmDlxCache(segments, modules) ||
-      yarnDlxCache(segments, modules) ||
-      bunxCache(segments, modules))
+    npxCache(segments, modules) ||
+    pnpmDlxCache(segments, modules) ||
+    yarnDlxCache(segments, modules) ||
+    bunxCache(segments, modules)
   );
 };
 

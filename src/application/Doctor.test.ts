@@ -1383,6 +1383,8 @@ const POSIX_CACHE_SHIMS = [
   `/__rea_doctor_fixture__/custom-cache/dlx/${PNPM_KEY_32}/mip2flf3-5z/node_modules/.bin/rea`,
   "/private/tmp/xfs-904b1c07/dlx-74/node_modules/.bin/rea",
   "/private/tmp/xfs-100000000/dlx-74/node_modules/.bin/rea",
+  "/private/tmp/xfs-0a1b2c3d/rea",
+  "/private/tmp/xfs-100000000/rea",
   "/__rea_doctor_fixture__/.bun/install/cache/.bunx-1000/rea@1.2.3/node_modules/.bin/rea",
   "/__rea_doctor_fixture__/.bun/install/cache/.bunx-1000/@scope/rea@1.2.3/node_modules/.bin/rea",
   "/tmp/bunx-0-rea@1.2.3/node_modules/.bin/rea",
@@ -1402,6 +1404,8 @@ const POSIX_INSTALLATIONS = [
   "/__rea_doctor_fixture__/cache/dlx/abcdef0123456789/pkg/node_modules/.bin/rea",
   "/__rea_doctor_fixture__/opt/xfs-904b1c0/dlx-74/node_modules/.bin/rea",
   "/__rea_doctor_fixture__/opt/tools/dlx-74/node_modules/.bin/rea",
+  "/__rea_doctor_fixture__/opt/xfs-904b1c0/rea",
+  "/__rea_doctor_fixture__/opt/xfs-904b1c0/bin/rea",
   "/__rea_doctor_fixture__/cache\\_npx\\af752b9a01234567\\node_modules\\.bin\\rea",
 ] as const;
 
@@ -1410,6 +1414,7 @@ const WINDOWS_CACHE_SHIMS = [
   `C:\\__rea_doctor_fixture__\\pnpm-cache\\DLX\\${PNPM_KEY_64.toUpperCase()}\\PKG\\NODE_MODULES\\.BIN\\rea.cmd`,
   `C:\\__rea_doctor_fixture__\\custom\\DLX\\${PNPM_KEY_32.toUpperCase()}\\19A0BC1-1C\\NODE_MODULES\\.BIN\\rea.CMD`,
   "C:\\Users\\a\\AppData\\Local\\Temp\\xfs-904B1C07\\dlx-18596\\node_modules\\.bin\\rea.cmd",
+  "C:\\Users\\a\\AppData\\Local\\Temp\\xfs-904B1C07\\rea.cmd",
   "C:\\Users\\a\\AppData\\Local\\Temp\\BUNX-501-Rea@1.2.3\\NODE_MODULES\\.BIN\\rea.CMD",
   "C:\\Users\\a\\AppData\\Local\\Temp\\bunx-501-@Scope\\rea@1.2.3\\node_modules\\.bin\\rea.exe",
   "C:\\__rea_doctor_fixture__\\.bun\\install\\cache\\.BUNX-1000\\@scope\\rea@1.2.3\\node_modules\\.bin\\rea.exe",
@@ -1419,6 +1424,7 @@ const WINDOWS_FORWARD_SLASH_SHIMS = [
   `C:/__rea_doctor_fixture__/npm-cache/_NPX/${NPX_KEY.toUpperCase()}/NODE_MODULES/.BIN/rea.cmd`,
   `C:/__rea_doctor_fixture__/custom-cache/dlx/${PNPM_KEY_32}/mip2flf3-5z/node_modules/.bin/rea.cmd`,
   "C:/Users/a/AppData/Local/Temp/xfs-904B1C07/dlx-18596/node_modules/.bin/rea.cmd",
+  "C:/Users/a/AppData/Local/Temp/xfs-904B1C07/rea.cmd",
   "C:/Users/a/AppData/Local/Temp/bunx-501-Rea@1.2.3/node_modules/.bin/rea.exe",
   "C:/__rea_doctor_fixture__/.bun/install/cache/.BUNX-1000/@scope/rea@1.2.3/node_modules/.bin/rea.exe",
 ] as const;
