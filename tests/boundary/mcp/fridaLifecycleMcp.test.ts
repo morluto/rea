@@ -338,6 +338,43 @@ it.each(["attached", "during-resume", "after-resume"] as const)(
   },
 );
 
+it("refuses scripts and resume on a detached session with status-then-close recovery", async () => {
+  const fixture = await connectedFixture();
+  const id = await fixture.start();
+  fixture.markDetached();
+  const recovery = `Call frida_session_status with session_id ${id} to read its remaining messages, then close_frida_session to release it. Call start_frida_session to instrument the target again.`;
+  for (const refused of [
+    await fixture.load(id, "send(1)"),
+    await fixture.client.callTool({
+      name: "resume_frida_session",
+      arguments: { session_id: id },
+    }),
+  ]) {
+    const { error } = parseMcpToolError(refused);
+    expect(error).toMatchObject({ remediation: { action: recovery } });
+    // A detached session is not a schema problem and not an unknown ID.
+    expect(error).not.toHaveProperty("recovery.kind", "inspect_input_contract");
+    expect(error.code).not.toBe("invalid_request");
+  }
+  const status = await fixture.client.callTool({
+    name: "frida_session_status",
+    arguments: { session_id: id },
+  });
+  expect(
+    fridaSessionStatusSchema.parse(
+      toolContract("frida_session_status").outputSchema.parse(
+        status.structuredContent,
+      ).normalized_result,
+    ).state,
+  ).toBe("detached");
+  const closed = await fixture.client.callTool({
+    name: "close_frida_session",
+    arguments: { session_id: id },
+  });
+  expect(closed.isError).not.toBe(true);
+  expect(fixture.manager.status(id)).toBeUndefined();
+});
+
 it("retains detached state and resume evidence when remote cleanup needs retry", async () => {
   const fixture = await connectedFixture();
   expect(
