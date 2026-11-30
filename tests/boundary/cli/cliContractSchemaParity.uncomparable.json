@@ -1,6 +1,7 @@
 [
   "setup: no contract setup",
   "doctor: no contract doctor",
+  "support-report: no contract support_report",
   "uninstall: no contract uninstall",
   "update: no contract update",
   "config: no contract config",
