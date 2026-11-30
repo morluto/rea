@@ -5,6 +5,8 @@
 
 # REA: Реверс-инжиниринг чего угодно
 
+<img src="../assets/rea-logo.png" alt="REA: Реверс-инжиниринг чего угодно" width="240">
+
 ### Один MCP для реверс-инжиниринга бинарных файлов, приложений и поведения во время выполнения.
 
 **Нашли интересную функцию? Разберитесь, как она работает, вплоть до двоичного кода.**
@@ -19,11 +21,11 @@
 
 **[Сайт](https://rea.tools/ru/) · [Руководства](https://rea.tools/ru/guides/) · [Примеры](https://rea.tools/ru/showcase/)**
 
-<a href="https://discord.com/invite/GkcryMnJDM"><img alt="Присоединяйтесь к сообществу REA в Discord" src="https://img.shields.io/badge/Join%20us%20on%20Discord-5865F2?style=for-the-badge&logo=discord&logoColor=white" height="40"></a>
+<a href="https://discord.com/invite/GkcryMnJDM"><img alt="Присоединяйтесь к сообществу REA в Discord" src="https://img.shields.io/badge/Join%20us%20on%20Discord-5865F2?style=for-the-badge&logo=discord&logoColor=white" height="40"></a> <a href="https://x.com/intent/follow?screen_name=reatools"><img alt="Подписывайтесь на REA в X" src="https://img.shields.io/badge/Follow%20us%20on%20X-000000?style=for-the-badge&logo=x&logoColor=white" height="40"></a>
 
 [Быстрый старт](#быстрый-старт) · [Примеры](#примеры) · [Как работает REA](#как-работает-rea) · [Что можно анализировать](#что-можно-анализировать) · [Создание RL-окружений](#build-rl-environments) · [Частые вопросы](#частые-вопросы) · [Документация](#документация)
 
-<a href="../getting-started/installation.md#user-owned-npm-installation"><code>npm install --global rea-agents</code></a> · <code>rea setup</code>
+<code>npx rea-agents setup</code>
 
 </div>
 
@@ -48,6 +50,16 @@
   </a><br />
   <sub>Discord · Вопросы и ответы · Обмен результатами</sub>
 </td>
+<td align="center" width="360">
+  <a href="https://x.com/intent/follow?screen_name=reatools">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="../assets/x-dark.svg" />
+      <img src="../assets/x.svg" height="42" alt="X" />
+    </picture><br />
+    <strong>Подписывайтесь на REA в X</strong>
+  </a><br />
+  <sub>@reatools · Релизы · Примеры работ</sub>
+</td>
 </tr>
 </table>
 
@@ -71,11 +83,8 @@ REA подключает вашего агента к инструментам �
 
 Установите [Node.js и npm](../reference/supported-targets.md) и выполните команду в доверенном каталоге за пределами исследуемого проекта.
 
-Для настройки клиента нужны пути к Node.js и REA, которые остаются доступными после обновлений, а также префикс npm с правом записи. Если вы используете Node.js, установленный на уровне системы, `nvm`, `fnm` или другой менеджер версий, перед выполнением этих команд следуйте [руководству по установке](../getting-started/installation.md#package-runners-and-global-installation).
-
 ```bash
-npm install --global rea-agents
-rea setup
+npx rea-agents setup
 ```
 
 Выберите агентов, проверьте предлагаемые изменения и подтвердите их. Настройка добавляет MCP-сервер REA и соответствующие рабочие инструкции, сохраняя резервные копии существующих настроек. После этого перезапустите агента.
@@ -100,7 +109,7 @@ npx -y rea-agents@latest analyze-javascript-application /absolute/path/to/app --
 
 Результат включает модули, импорты, границы Electron и подтверждающие данные. Замените путь своим, например `"D:/apps/example"` в Windows.
 
-[Для регулярного использования установите команду `rea`:](../getting-started/installation.md#user-owned-npm-installation)
+Для регулярного использования установите команду `rea`:
 
 ```bash
 npm install --global rea-agents
@@ -119,11 +128,10 @@ rea --help
 rea update
 ```
 
-Чтобы установить последний выпуск глобально и обновить настройку агента:
+Если используете `npx`, обновите настройку агента командой:
 
 ```bash
-npm install --global rea-agents@latest
-rea setup
+npx rea-agents@latest setup
 ```
 
 [Обновление и удаление](../getting-started/installation.md#diagnose-update-and-remove)
@@ -213,7 +221,7 @@ REA запускает Hopper, когда он нужен для операци�
 <details>
 <summary><strong>Что даёт установка skill с skills.sh?</strong></summary>
 
-Skill предоставляет агенту инструкции по исследованию. Используйте `npm install --global rea-agents` / `rea setup`, чтобы зарегистрировать MCP-сервер REA и установить соответствующие инструкции, затем перезапустите агента. См. [установку только skill](../getting-started/installation.md#skill-only-installation).
+Skill предоставляет агенту инструкции по исследованию. Используйте `npx rea-agents setup`, чтобы зарегистрировать MCP-сервер REA и установить соответствующие инструкции, затем перезапустите агента. См. [установку только skill](../getting-started/installation.md#skill-only-installation).
 
 </details>
 
@@ -242,11 +250,10 @@ REA анализирует цели локально. Ваш агент полу
 rea update
 ```
 
-Чтобы обновить до последнего глобального выпуска:
+Для настройки агента через `npx`:
 
 ```bash
-npm install --global rea-agents@latest
-rea setup
+npx rea-agents@latest setup
 ```
 
 Если используете агента, завершите [обновление настройки](#обновите-rea) и перезапустите его. Повторите ту же задачу. Если проблема сохраняется, [откройте issue](https://github.com/morluto/rea/issues), указав версию REA, тип цели, шаги воспроизведения и вывод ошибки.

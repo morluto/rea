@@ -202,6 +202,16 @@ export const materializeArtifactInventoryInScope = async (
     (row) => row.logical_path === ".",
   )?.format_metadata;
   if (
+    containerMetadata?.kind === "ar" &&
+    containerMetadata.archive_kind === "thin"
+  )
+    throw unsupportedTarget(
+      "extract_artifact",
+      input.selectedPath ?? input.inputPath,
+      "ar",
+      "Thin Unix ar archives reference external files; use inspect-artifact to list those declarations.",
+    );
+  if (
     containerMetadata?.kind === "godot-pck" &&
     containerMetadata.directory_status !== "available"
   )

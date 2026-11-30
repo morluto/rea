@@ -5,6 +5,7 @@ import {
   readClientConfigurationFiles,
   inlineRegistrationEnvironment,
   inlineRegistrationOrigins,
+  inlineCaution,
   inlineRegistrationOverride,
   clientConfigurationForWrite,
   clientWriteDialect,
@@ -15,6 +16,7 @@ import {
 } from "./ClientConfigurationFiles.js";
 import { err, ok, type Result } from "../domain/result.js";
 import type { ConfigurationError } from "../domain/configurationErrors.js";
+import { isKiroAgentConfigurationPath } from "./SupportedClientLocations.js";
 import {
   effectiveClientServer,
   clientServerListedDisabled,
@@ -112,6 +114,49 @@ export class ClientConfigurationCleanupRollbackFailure extends RegularFileCleanu
 }
 
 /** Configure one supported client's native stdio MCP registration shape. */
+/**
+ * A profile agent file that defines REA is the user registration Kiro loads.
+ * Setup writes that file. More than one such file is unresolved.
+ */
+const kiroRegistrationClient = async (
+  client: SetupClient,
+  platform: NodeJS.Platform,
+): Promise<Result<SetupClient, string>> => {
+  if (client.name !== "kiro") return ok(client);
+  const files = await readClientConfigurationFiles(client, undefined, platform);
+  if (!files.ok) {
+    throwCleanupFailure(files.error);
+    return err(files.error.detail);
+  }
+  const agents = [
+    ...new Set(
+      files.value.flatMap((source) => {
+        if (
+          source.sourcePath === undefined ||
+          !isKiroAgentConfigurationPath(source.sourcePath, platform)
+        )
+          return [];
+        return effectiveClientServer(source, PRODUCT_IDENTITY.mcpServerKey) ===
+          undefined
+          ? []
+          : [source.sourcePath];
+      }),
+    ),
+  ];
+  if (agents.length > 1)
+    return err(
+      `Kiro defines ${PRODUCT_IDENTITY.mcpServerKey} in more than one agent file (${agents.join(", ")}). Kiro loads the selected agent, so the registration stays unchanged until one agent file defines it.`,
+    );
+  const target = agents[0] ?? client.configPath;
+  return ok(
+    target === client.configPath &&
+      (client.configPaths === undefined ||
+        (client.configPaths.length === 1 && client.configPaths[0] === target))
+      ? client
+      : { ...client, configPath: target, configPaths: [target] },
+  );
+};
+
 export const configureClientConfiguration = async (
   client: SetupClient,
   environment: SetupProviderEnvironment = {},
@@ -121,6 +166,22 @@ export const configureClientConfiguration = async (
   platform: NodeJS.Platform = HOST_PLATFORM.platform,
   launcherEnvironment: Readonly<NodeJS.ProcessEnv> = process.env,
 ): Promise<ClientConfigurationResult> => {
+  const registrationClient = await kiroRegistrationClient(client, platform);
+  if (!registrationClient.ok)
+    return {
+      status: "failed",
+      reason: "invalid_configuration",
+      detail: registrationClient.error,
+    };
+  if (registrationClient.value !== client)
+    return configureClientConfiguration(
+      registrationClient.value,
+      environment,
+      command,
+      resolveProviderRequestBudget,
+      platform,
+      launcherEnvironment,
+    );
   if (command.length === 0)
     return {
       status: "failed",
@@ -254,6 +315,7 @@ const configureClientDocument = async (
     policyEntry.value,
     undefined,
     launcherEnvironment,
+    platform,
   );
   if (!policy.ok) {
     throwCleanupFailure(policy.error);
@@ -295,6 +357,7 @@ const configureClientDocument = async (
     files.value,
     desired,
     platform,
+    parsed,
   );
   if (override !== undefined)
     return { status: "failed", reason: "read_only_override", detail: override };
@@ -661,6 +724,7 @@ const readClientRefresh = async (
     files.value,
     desired,
     platform,
+    parsed,
   );
   if (overrideOrigin !== undefined)
     return ok({
@@ -677,6 +741,7 @@ const readClientRefresh = async (
     desired,
     resources,
     launcherEnvironment,
+    platform,
   );
   if (!policy.ok) {
     throwCleanupFailure(policy.error);
@@ -770,7 +835,7 @@ export const clientRefreshRefusal = async (
 ): Promise<ClientRefreshRefusal | undefined> => {
   const refused = (remediation: string): ClientRefreshRefusal => ({
     alignment: "refused",
-    remediation,
+    remediation: cautioned(client, remediation),
   });
   if (client.configPathError !== undefined)
     return refused(client.configPathError);
@@ -849,7 +914,7 @@ const discoveredInlineSettings = async (
   // Setting names are matched by the platform's environment identity, so a
   // Windows layer's `Java_Home` is the discovered `JAVA_HOME`.
   const declared = snapshotEnvironment(
-    inlineRegistrationEnvironment(refresh.sources),
+    inlineRegistrationEnvironment(refresh.sources, platform),
     platform,
   );
   const selected = snapshotEnvironment(providerEnvironment, platform);
@@ -880,6 +945,7 @@ const discoveredInlineSettings = async (
       refresh.sources,
       desired.value,
       platform,
+      refresh.parsed,
     ) === undefined
       ? { origin, settings }
       : undefined,
@@ -896,21 +962,40 @@ export const inspectClientConfiguration = async (
   platform: NodeJS.Platform = HOST_PLATFORM.platform,
   launcherEnvironment: Readonly<NodeJS.ProcessEnv> = process.env,
 ): Promise<ClientConfigurationInspection> => {
+  const registrationClient = await kiroRegistrationClient(client, platform);
+  if (!registrationClient.ok)
+    return { status: "invalid", remediation: registrationClient.error };
+  const resolvedClient = registrationClient.value;
   const inspection = await inspectClientDocument(
-    client,
+    resolvedClient,
     providerEnvironment,
     command,
     platform,
     launcherEnvironment,
     resolveProviderRequestBudget,
   );
+  if (inspection.status === "invalid")
+    return {
+      ...inspection,
+      remediation: cautioned(resolvedClient, inspection.remediation),
+    };
+  const withTarget: ClientConfigurationInspection =
+    resolvedClient === client
+      ? inspection
+      : { ...inspection, targetClient: resolvedClient };
   if (inspection.status !== "create" && inspection.status !== "update")
-    return inspection;
+    return withTarget;
   // A change the running client would overwrite is not a persisted registration.
-  const blocker = registrationWriteBlocker(client, "setup");
+  const blocker = registrationWriteBlocker(resolvedClient, "setup");
   return blocker === undefined
-    ? inspection
+    ? withTarget
     : { status: "invalid", remediation: blocker };
+};
+
+/** A refusal, with the read-only layers' caution unless it already says it. */
+const cautioned = (client: SetupClient, refusal: string): string => {
+  const caution = inlineCaution(client);
+  return refusal.includes(caution) ? refusal : `${refusal}${caution}`;
 };
 
 const inspectClientDocument = async (
@@ -994,6 +1079,7 @@ const inspectClientDocument = async (
         desired.value,
         undefined,
         launcherEnvironment,
+        platform,
       );
       if (!policy.ok) {
         throwCleanupFailure(policy.error);
@@ -1066,6 +1152,7 @@ const inspectClientDocument = async (
       files.value,
       desired.value,
       platform,
+      parsed,
     );
     if (override !== undefined)
       return { status: "invalid", remediation: override };
@@ -1075,6 +1162,7 @@ const inspectClientDocument = async (
       desired.value,
       undefined,
       launcherEnvironment,
+      platform,
     );
     if (!policy.ok) {
       throwCleanupFailure(policy.error);
@@ -1131,8 +1219,15 @@ const inlineOverrideBlocker = (
   sources: readonly ClientConfigurationSource[],
   desired: unknown,
   platform: NodeJS.Platform,
+  target?: ClientConfigurationDocument,
 ): string | undefined => {
-  const origin = inlineRegistrationOverride(client, sources, desired, platform);
+  const origin = inlineRegistrationOverride(
+    client,
+    sources,
+    desired,
+    platform,
+    target,
+  );
   return origin === undefined
     ? undefined
     : inlineOverrideRemediation(client, origin);
