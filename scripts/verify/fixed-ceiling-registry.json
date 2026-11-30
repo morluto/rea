@@ -264,8 +264,9 @@
   },
   "src/domain/apiContract/contractFactAllowance.ts": {
     "\"The API contract retained-facts allowance\"": {
-      "class": "representation",
-      "reason": "Bounds expansion from compact contract input into retained facts, indexed identities and their Evidence representation. Reply paging occurs after this materialization."
+      "class": "pending",
+      "issue": 14237,
+      "reason": "The 32 MiB retained-facts budget is a producer resource policy for OpenAPI and GraphQL. It has no caller control yet; reply paging happens after the facts are materialized."
     }
   },
   "src/domain/apiContract/GraphqlDocuments.ts": {
