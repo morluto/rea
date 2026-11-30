@@ -425,3 +425,70 @@ it("continues byte-limited protobuf pages across decoded bodies", async () => {
     ),
   );
 });
+
+it("names the parent for an oversized field and permits a narrower projection", async () => {
+  const { parent, report } = await capture();
+  const body = report.records[0]!.protobuf![0]!;
+  const payloadBytes = ANALYSIS_VIEW_PAGE_BYTES;
+  const fieldBytes = payloadBytes + 4;
+  const source = {
+    ...parent,
+    normalizedResult: {
+      ...report,
+      records: [
+        {
+          ...report.records[0]!,
+          protobuf: [
+            {
+              ...body,
+              decoded_bytes: fieldBytes + 5,
+              examined_bytes: fieldBytes + 5,
+              frames: [
+                {
+                  ...body.frames[0]!,
+                  bytes: fieldBytes,
+                  examined_bytes: fieldBytes,
+                },
+              ],
+              fields: [
+                {
+                  ...body.fields[0]!,
+                  bytes: fieldBytes,
+                  payload_offset: 9,
+                  payload_bytes: payloadBytes,
+                  text: "x".repeat(payloadBytes),
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    },
+  };
+  const view = {
+    kind: "protobuf",
+    collection: "fields",
+    offset: 0,
+    limit: 1,
+  } as const;
+  expect(
+    projectAnalysisView(source, { ...view, fields: ["text"] }),
+  ).toMatchObject({
+    ok: false,
+    error: {
+      _tag: "AnalysisResourceConstraintError",
+      reportedLimits: {
+        collection: "fields",
+        parent_evidence_id: parent.evidenceId,
+        limit_bytes: ANALYSIS_VIEW_PAGE_BYTES,
+      },
+    },
+  });
+  expect(projectAnalysisView(source, { ...view, fields: [] })).toMatchObject({
+    ok: true,
+    value: {
+      items: [{ field_id: "offset:5", record_ordinal: 0 }],
+      coverage: { total: 1, next_offset: null },
+    },
+  });
+});
