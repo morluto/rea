@@ -263,9 +263,7 @@ export const planSetupActions = async (input: {
   return {
     plannedActions,
     selectedClients,
-    clientsToConfigure: selectedClients.filter((client) =>
-      clientPlans.some(({ client: planned }) => planned.name === client.name),
-    ),
+    clientsToConfigure: clientPlans.map(({ client }) => client),
     ...(blocker === undefined ? {} : { blocker }),
   };
 };
@@ -330,11 +328,7 @@ const plannedClientWrites = (
       (installHopper && inspection.status === "already_current"))
       ? [
           {
-            client:
-              "targetClient" in inspection &&
-              inspection.targetClient !== undefined
-                ? inspection.targetClient
-                : client,
+            client: inspection.targetClient ?? client,
             operation:
               inspection.status === "already_current"
                 ? ("update" as const)
