@@ -505,6 +505,59 @@ describe("DS ROM layout", () => {
     ]);
   });
 
+  it.each([
+    {
+      name: "entry crosses the next start",
+      first: [2, 0x78],
+      fileId: 1,
+      diagnostic: "FNT entry in directory",
+    },
+    {
+      name: "terminator is missing",
+      first: [1, 0x78],
+      fileId: 0,
+      diagnostic: "FNT subtable for directory",
+    },
+  ])(
+    "keeps the next FNT sibling when $name",
+    ({ first, fileId, diagnostic }) => {
+      const rom = ndsRomFixture();
+      const fnt = Buffer.alloc(38);
+      fnt.writeUInt32LE(24, 0);
+      fnt.writeUInt16LE(3, 6);
+      fnt.writeUInt32LE(33, 8);
+      fnt.writeUInt16LE(fileId, 12);
+      fnt.writeUInt16LE(0xf000, 14);
+      fnt.writeUInt32LE(35, 16);
+      fnt.writeUInt16LE(2, 20);
+      fnt.writeUInt16LE(0xf000, 22);
+      Buffer.from([0x81, 0x61, 1, 0xf0, 0x81, 0x62, 2, 0xf0, 0]).copy(fnt, 24);
+      Buffer.from(first).copy(fnt, 33);
+      Buffer.from([1, 0x79, 0]).copy(fnt, 35);
+
+      const layout = parseNdsLayout(
+        parseNdsHeader(rom),
+        { ...tablesOf(rom), fnt },
+        rom.length,
+      );
+      expect(layout.complete).toBe(false);
+      expect(layout.limitations).toEqual(
+        expect.arrayContaining([
+          expect.stringContaining(
+            `${diagnostic} 61441 runs past its subtable bounds`,
+          ),
+        ]),
+      );
+      expect(layout.regions.map(({ path }) => path)).toEqual([
+        "arm9.bin",
+        "arm7.bin",
+        "overlays/arm9/overlay_0000.bin",
+        "data/b/y",
+        "fat/00001.bin",
+      ]);
+    },
+  );
+
   it("stops walking when directories share one subtable", () => {
     const rom = ndsRomFixture();
     const directories = 64;
