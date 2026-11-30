@@ -1,4 +1,4 @@
-import { spawn, spawnSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
   copyFile,
@@ -13,11 +13,15 @@ import { createRequire } from "node:module";
 import { dirname, join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { describe, expect, it, onTestFinished } from "vitest";
+import { describe, expect, it } from "vitest";
 import { z } from "zod";
 
 import { isTurboPlatformSupported } from "../../../scripts/run-turbo.mjs";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import {
+  processTest,
+  type TestProcesses,
+} from "../../support/process/processFixture.js";
 import { copyScriptsWithImports } from "../../support/scriptImportClosure.js";
 
 const repository = fileURLToPath(new URL("../../../", import.meta.url));
@@ -34,7 +38,6 @@ const packageJsonSchema = z.object({
   packageManager: z.string(),
   scripts: z.record(z.string(), z.string()),
 });
-const BUILD_TEST_TIMEOUT_MS = 300_000;
 const turboConfigSchema = z.object({
   tasks: z.record(
     z.string(),
@@ -171,9 +174,10 @@ describe("non-Turborepo direct source build", () => {
     );
   });
 
-  it(
+  processTest(
     "enforces dependency and metadata checks and builds without invoking turbo",
-    async () => {
+    { tags: ["long-running"] },
+    async ({ processes }) => {
       const directRoot = await createDirectBuildFixture({ poisonTurbo: true });
 
       // Stale installed dependency lockfile must fail before compiling.
@@ -211,7 +215,10 @@ describe("non-Turborepo direct source build", () => {
       staleEntry.version = "0.0.0";
       await writeFile(lockPath, JSON.stringify(brokenLock));
 
-      const staleDeps = await runNpm(directRoot, ["run", "build:direct"]);
+      const staleDeps = await runNpm(processes, directRoot, [
+        "run",
+        "build:direct",
+      ]);
       expect(staleDeps.status).toBe(1);
       expect(staleDeps.stderr).toContain(
         "Direct dependency installation is stale",
@@ -225,7 +232,10 @@ describe("non-Turborepo direct source build", () => {
         metadataPath,
         "export const PACKAGE_METADATA = {} as const;\n",
       );
-      const staleMetadata = await runNpm(directRoot, ["run", "build:direct"]);
+      const staleMetadata = await runNpm(processes, directRoot, [
+        "run",
+        "build:direct",
+      ]);
       expect(staleMetadata.status).toBe(1);
       expect(`${staleMetadata.stdout}${staleMetadata.stderr}`).toContain(
         "metadata:generate",
@@ -233,7 +243,10 @@ describe("non-Turborepo direct source build", () => {
       await writeFile(metadataPath, originalMetadata);
 
       // Direct build succeeds even with turbo poisoned, and passes skill verification.
-      const directResult = await runNpm(directRoot, ["run", "build:direct"]);
+      const directResult = await runNpm(processes, directRoot, [
+        "run",
+        "build:direct",
+      ]);
       expect(
         directResult.status,
         `${directResult.stdout}${directResult.stderr}`,
@@ -245,10 +258,9 @@ describe("non-Turborepo direct source build", () => {
       );
       expect(skillCheck.status, skillCheck.stderr).toBe(0);
     },
-    BUILD_TEST_TIMEOUT_MS,
   );
 
-  it.skipIf(
+  processTest.skipIf(
     !isTurboPlatformSupported(
       process.platform,
       process.arch,
@@ -256,16 +268,23 @@ describe("non-Turborepo direct source build", () => {
     ),
   )(
     "matches build:cached dist and skills outputs on hosts with a Turborepo binary",
-    async () => {
+    { tags: ["long-running"] },
+    async ({ processes }) => {
       const directRoot = await createDirectBuildFixture({ poisonTurbo: true });
-      const directResult = await runNpm(directRoot, ["run", "build:direct"]);
+      const directResult = await runNpm(processes, directRoot, [
+        "run",
+        "build:direct",
+      ]);
       expect(
         directResult.status,
         `${directResult.stdout}${directResult.stderr}`,
       ).toBe(0);
 
       const cachedRoot = await createDirectBuildFixture({ poisonTurbo: false });
-      const cachedResult = await runNpm(cachedRoot, ["run", "build:cached"]);
+      const cachedResult = await runNpm(processes, cachedRoot, [
+        "run",
+        "build:cached",
+      ]);
       expect(
         cachedResult.status,
         `${cachedResult.stdout}${cachedResult.stderr}`,
@@ -278,7 +297,6 @@ describe("non-Turborepo direct source build", () => {
         await treeDigests(join(cachedRoot, "skills")),
       );
     },
-    BUILD_TEST_TIMEOUT_MS,
   );
 });
 
@@ -419,55 +437,23 @@ const treeDigests = async (
   return Object.fromEntries(entries);
 };
 
-const runNpm = (
+const runNpm = async (
+  processes: TestProcesses,
   cwd: string,
   arguments_: readonly string[],
 ): Promise<{
   readonly status: number;
   readonly stdout: string;
   readonly stderr: string;
-}> =>
-  new Promise((resolveResult, reject) => {
-    const posix = process.platform !== "win32";
-    const child = spawn("npm", [...arguments_], {
-      cwd,
-      env: process.env,
-      shell: !posix,
-      detached: posix,
-      stdio: ["ignore", "pipe", "pipe"],
-    });
-    let stdout = "";
-    let stderr = "";
-    let closed = false;
-    const closedPromise = new Promise<void>((resolveClosed) =>
-      child.once("close", () => {
-        closed = true;
-        resolveClosed();
-      }),
-    );
-    const terminate = (): void => {
-      if (closed || child.pid === undefined) return;
-      try {
-        if (posix) process.kill(-child.pid, "SIGKILL");
-        else child.kill("SIGKILL");
-      } catch {
-        // The process family already exited.
-      }
-    };
-    // Registered after the fixture directory hook, so it settles first.
-    onTestFinished(async () => {
-      terminate();
-      await closedPromise;
-    });
-    const deadline = setTimeout(terminate, BUILD_TEST_TIMEOUT_MS - 10_000);
-    child.stdout.on("data", (chunk: Buffer) => (stdout += chunk.toString()));
-    child.stderr.on("data", (chunk: Buffer) => (stderr += chunk.toString()));
-    child.once("error", (error) => {
-      clearTimeout(deadline);
-      reject(error);
-    });
-    child.once("close", (status) => {
-      clearTimeout(deadline);
-      resolveResult({ status: status ?? 1, stdout, stderr });
-    });
+}> => {
+  const result = await processes.run("npm", arguments_, {
+    cwd,
+    env: process.env,
+    shell: process.platform === "win32",
   });
+  return {
+    status: result.exitCode ?? 1,
+    stdout: result.stdout,
+    stderr: result.stderr,
+  };
+};
