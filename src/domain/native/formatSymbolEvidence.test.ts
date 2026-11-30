@@ -1234,3 +1234,93 @@ it("retains and charges sibling conflict and outside-duplicate source links on a
   });
   expect(charged).toBeGreaterThan(256 * 3);
 });
+
+it("precomputes sibling conflict summaries once per duplicate name instead of rescanning per row", async () => {
+  const sha = "5".repeat(64);
+  const target = elfTarget(sha);
+  const count = 64;
+  const rows = [
+    ...Array.from({ length: count }, (_, i) => ({
+      address: `0x${(0x401000 + i * 0x10).toString(16)}`,
+      value: "local_helper",
+    })),
+    { address: "0x402000", value: "single_gen_dup" },
+    { address: "0x402010", value: "single_gen_dup" },
+  ];
+  const inventory = inventoryFor(target, rows);
+  const primaryObs = createEvidence(
+    { path: target.path, format: "elf", sha256: sha },
+    { ...provider, version: "1" },
+    {
+      operation: "inspect_native_exports",
+      parameters: { path: target.path },
+      result: parseNativeExports(
+        elfExportImage({
+          symbols: [
+            ...Array.from({ length: count }, (_, i) => ({
+              name: "local_helper",
+              type: 2,
+              value: BigInt(0x401000 + i * 0x10),
+              size: 8n,
+            })),
+            { name: "single_gen_dup", type: 2, value: 0x402000n, size: 8n },
+            { name: "single_gen_dup", type: 2, value: 0x402010n, size: 8n },
+          ],
+        }),
+        { path: target.path, sha256: sha, bytes: 4096 },
+      ),
+    },
+  );
+  const outsideObs = createEvidence(
+    { path: target.path, format: "elf", sha256: sha },
+    { ...provider, version: "2" },
+    {
+      operation: "inspect_native_exports",
+      parameters: { path: target.path },
+      result: parseNativeExports(
+        elfExportImage({
+          symbols: [
+            { name: "local_helper", type: 2, value: 0x409000n, size: 8n },
+          ],
+        }),
+        { path: target.path, sha256: sha, bytes: 4096 },
+      ),
+    },
+  );
+  const admitted = [primaryObs, outsideObs].map((record) => {
+    const res = admitFormatSymbolObservation(record, inventory);
+    if (!res.ok) throw new Error("expected admission");
+    return res.value;
+  });
+
+  const providerGenId = `ev_${"a".repeat(64)}`;
+  let providerLookupCalls = 0;
+  const facts = await extractFormatSymbolFacts(
+    admitted,
+    rows,
+    noopCheckpoint,
+    (address, name) => {
+      providerLookupCalls += 1;
+      return address === "0x402010" && name === "single_gen_dup"
+        ? new Set([providerGenId])
+        : undefined;
+    },
+  );
+
+  // Each duplicate inventory address is inspected once during precomputation
+  // (64 + 2 = 66) rather than N * (N - 1) times inside the per-row loop.
+  expect(providerLookupCalls).toBe(count + 2);
+  expect(facts.lookup("0x401000", "local_helper")).toEqual({
+    status: "ambiguous-duplicate",
+    links: [primaryObs.evidence_id, outsideObs.evidence_id].sort(),
+  });
+  expect(facts.lookup("0x402000", "single_gen_dup")).toEqual({
+    status: "ambiguous-duplicate",
+    links: [primaryObs.evidence_id, providerGenId].sort(),
+  });
+  // The sole provider-generated address does not treat itself as a conflicting sibling.
+  expect(facts.lookup("0x402010", "single_gen_dup")).toEqual({
+    status: "corroborated",
+    links: [primaryObs.evidence_id],
+  });
+});

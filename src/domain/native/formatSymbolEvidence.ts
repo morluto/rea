@@ -941,6 +941,44 @@ export const extractFormatSymbolFacts = async (
     }
   };
 
+  // Precompute sibling-conflict summaries once per duplicate symbol name so
+  // finalization does O(1) lookup per row instead of rescanning every same-name
+  // address for each occurrence.
+  type DuplicateConflictSummary = {
+    readonly count: number;
+    readonly singleAddress: string | null;
+    readonly links: ReadonlySet<string>;
+  };
+  const duplicateConflictByName = new Map<string, DuplicateConflictSummary>();
+  for (const [name, addresses] of inventoryFunctionAddressesByName) {
+    if (addresses.size <= 1) continue;
+    let count = 0;
+    let singleAddress: string | null = null;
+    const links = new Set<string>();
+    for (const address of addresses) {
+      await checkpoint(64);
+      const entry = entriesByAddress.get(address)?.get(name);
+      const generatedLinks = providerGeneratedLinks?.(address, name);
+      const hasGenerated =
+        generatedLinks !== undefined && generatedLinks.size > 0;
+      if (
+        entry === undefined ||
+        entry.nonFunctionLinks.size > 0 ||
+        hasGenerated
+      ) {
+        count += 1;
+        singleAddress = count === 1 ? address : null;
+        await addChargedLinks(links, entry?.functionLinks);
+        await addChargedLinks(links, entry?.nonFunctionLinks);
+        await addChargedLinks(links, generatedLinks);
+      }
+    }
+    if (count > 0) {
+      await checkpoint(256 + name.length * 4);
+      duplicateConflictByName.set(name, { count, singleAddress, links });
+    }
+  }
+
   const byAddress = new Map<string, Map<string, FormatSymbolDisposition>>();
   for (const [address, entries] of entriesByAddress) {
     const dispositions = new Map<string, FormatSymbolDisposition>();
@@ -980,30 +1018,14 @@ export const extractFormatSymbolFacts = async (
         ambiguousDuplicate = true;
         await addChargedLinks(merged, outsideLinks);
       }
-      const siblingAddresses = inventoryFunctionAddressesByName.get(entry.name);
-      if (siblingAddresses !== undefined && siblingAddresses.size > 1) {
-        for (const otherAddress of siblingAddresses) {
-          if (otherAddress === entry.address) continue;
-          const otherEntry = entriesByAddress
-            .get(otherAddress)
-            ?.get(entry.name);
-          const generatedLinks = providerGeneratedLinks?.(
-            otherAddress,
-            entry.name,
-          );
-          const siblingHasGenerated =
-            generatedLinks !== undefined && generatedLinks.size > 0;
-          if (
-            otherEntry === undefined ||
-            otherEntry.nonFunctionLinks.size > 0 ||
-            siblingHasGenerated
-          ) {
-            ambiguousDuplicate = true;
-            await addChargedLinks(merged, otherEntry?.functionLinks);
-            await addChargedLinks(merged, otherEntry?.nonFunctionLinks);
-            await addChargedLinks(merged, generatedLinks);
-          }
-        }
+      const siblingConflict = duplicateConflictByName.get(entry.name);
+      if (
+        siblingConflict !== undefined &&
+        (siblingConflict.count > 1 ||
+          siblingConflict.singleAddress !== entry.address)
+      ) {
+        ambiguousDuplicate = true;
+        await addChargedLinks(merged, siblingConflict.links);
       }
       const allLinks: string[] = [];
       for (const id of [...merged].sort()) {
