@@ -1,5 +1,4 @@
 import { realpath } from "node:fs/promises";
-import { join } from "node:path";
 
 import type { ArtifactResourceScope } from "../resources/index.js";
 import {
@@ -8,11 +7,12 @@ import {
   type LeaseFailure,
   type LeaseFailureFactory,
 } from "./OwnedLease.js";
+import { leaseDirectory } from "./leaseDirectory.js";
 
 /** Shared private parent of Hopper lease sockets; it outlives individual sessions. */
-export const HOPPER_TARGET_LEASE_DIRECTORY = join(
-  "/tmp",
-  `rea-hopper-${process.getuid?.() ?? 0}`,
+export const HOPPER_TARGET_LEASE_DIRECTORY = leaseDirectory(
+  "rea-hopper",
+  process.getuid?.() ?? 0,
 );
 
 /**

@@ -34,6 +34,7 @@ import {
   type LeaseAcquisition,
   type OwnedLease,
 } from "../process/OwnedLease.js";
+import { leaseDirectory } from "../process/leaseDirectory.js";
 import {
   DEFAULT_GHIDRA_CHECKPOINT_SAVE_WAIT,
   GHIDRA_CHECKPOINT_SAVE_POLL_MS,
@@ -475,9 +476,9 @@ export class GhidraCheckpoint {
             directory: admission.directory,
           },
           runId: admission.runId,
-          directory: join(
-            "/tmp",
-            `rea-ghidra-checkpoint-leases-${process.getuid?.() ?? "user"}`,
+          directory: leaseDirectory(
+            "rea-ghidra-checkpoint-leases",
+            process.getuid?.() ?? "user",
           ),
           resources: this.resources,
           probe: {

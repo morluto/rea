@@ -46,6 +46,7 @@ import {
   type LeaseFailure,
   type OwnedLease,
 } from "../../process/OwnedLease.js";
+import { leaseDirectory } from "../../process/leaseDirectory.js";
 import type { RetainedResourceScope } from "../../ports/AnalysisProvider.js";
 import { ExportResources, type StagedExportFile } from "./exportResources.js";
 import { decompileInputError } from "./inputError.js";
@@ -1039,9 +1040,9 @@ const sanitizeAddress = (address: string): string => {
 };
 
 /** Private per-user parent of export lease sockets; it outlives individual runs. */
-const DECOMPILE_EXPORT_LEASE_DIRECTORY = join(
-  "/tmp",
-  `rea-decompile-${(process.getuid?.() ?? 0).toString()}`,
+const DECOMPILE_EXPORT_LEASE_DIRECTORY = leaseDirectory(
+  "rea-decompile",
+  process.getuid?.() ?? 0,
 );
 
 /**
