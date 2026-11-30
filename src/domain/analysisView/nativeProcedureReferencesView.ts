@@ -23,6 +23,10 @@ import {
   analysisViewPageTooLarge,
   invalidAnalysisView,
 } from "./analysisViewErrors.js";
+import {
+  viewPageBytesWithDigest,
+  WIDEST_VIEW_PAGE_COVERAGE,
+} from "./analysisViewPageBudget.js";
 import type { JsonValue } from "../jsonValue.js";
 import { jsonValueByteLength } from "../jsonValueByteLength.js";
 import {
@@ -96,9 +100,6 @@ export const procedureReferenceSummarySchema = z.strictObject({
   unresolved_call_count: z.int().nonnegative(),
 });
 const readSource = createAnalysisViewResultReader(procedureReferencesSchema);
-// The analysis-view projection allowance leaves room for Evidence and MCP
-// encoding expansion. Count JSON without serializing the full page.
-const DIGEST_BYTES = jsonValueByteLength({ view_digest: "0".repeat(64) }) - 1;
 
 /** Page the retained result without re-querying the provider or changing source coverage. */
 export const projectNativeProcedureReferencesView = (
@@ -153,8 +154,7 @@ export const projectNativeProcedureReferencesView = (
       summary,
       coverage: completeWithinViewCoverage(1),
     };
-    return jsonValueByteLength(result as JsonValue, PAGE_BYTES - DIGEST_BYTES) >
-      PAGE_BYTES - DIGEST_BYTES
+    return viewPageBytesWithDigest(result as JsonValue) > PAGE_BYTES
       ? tooLarge()
       : ok(result);
   }
@@ -171,17 +171,9 @@ export const projectNativeProcedureReferencesView = (
         ? { collection: view.collection, endpoints: [], rows: [] }
         : { collection: view.collection, rows: [] },
     byte_limited: false,
-    coverage: {
-      status: "complete-within-view",
-      examined: Number.MAX_SAFE_INTEGER,
-      total: Number.MAX_SAFE_INTEGER,
-      next_offset: Number.MAX_SAFE_INTEGER,
-      exhausted: false,
-    },
+    coverage: WIDEST_VIEW_PAGE_COVERAGE,
   };
-  let bytes =
-    DIGEST_BYTES +
-    jsonValueByteLength(header as JsonValue, PAGE_BYTES - DIGEST_BYTES);
+  let bytes = viewPageBytesWithDigest(header as JsonValue);
   if (bytes > PAGE_BYTES) return tooLarge();
   const referenceRows: z.infer<typeof rowSchema>[] = [];
   const unresolvedRows: {

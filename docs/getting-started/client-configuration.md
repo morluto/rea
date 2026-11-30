@@ -22,12 +22,13 @@ directories or `XDG_RUNTIME_DIR`, including through another symlink.
 This preserves durable manager aliases across
 version updates. When no eligible alias exists, setup uses the selected
 installation paths. This also applies when setup
-runs through a package runner: retain the selected cache entry and runtime while
-the registration uses them. Clearing either makes startup fail without resolving
-another package from the client's project. Setup refreshes a registration of
-another installed `rea-agents` package; when that installation is gone, restore
-it before repairing the registration, because an unidentified registration
-remains untouched. See
+runs through a package runner: the registration uses the selected cache entry
+and runtime, and clearing either makes startup fail without resolving another
+package from the client's project. Setup refreshes a registration of another
+installed `rea-agents` package. If npm removes the `_npx` cache entry setup
+saved, doctor reports that launcher as owned but stale and
+`npx rea-agents@latest setup` repairs it; other missing or unidentified
+launchers remain untouched. See
 [installation and recovery](installation.md#package-runners-and-global-installation).
 
 For a supported Aube v2 package shim, setup saves a wrapper around the shim so
@@ -926,11 +927,11 @@ setup. In that shape, launch `env` and `cwd` belong inside `transport`;
 setup preserves those values and other nested metadata separately from outer
 registration policy.
 
-That refusal includes a hand-written `rea` entry: ownership is decided by
-comparing the entry's launcher with the running installation's entry point, so a
-registration that points at a different install path is reported as `foreign`
-and left unchanged. Rename or remove that entry, then rerun setup; doctor's
-remediation names the file and the entry to change.
+Ownership depends on launcher evidence, including for a hand-written `rea`
+entry. A launcher of another installed `rea-agents` package or runtime remains
+owned with a stale state, so setup can migrate it to the selected installation.
+Foreign or unresolved launchers remain unchanged. Verify the launcher before
+renaming or removing that entry; doctor's remediation names the file and entry.
 
 Cline discovers skills in the shared `~/.agents/skills` directory. Setup
 installs the bundled skill there,
@@ -1231,6 +1232,10 @@ request still omitted that tool. Verify that an active task can call a newly
 listed tool before opting into hot/cold on another Harness version. To restore
 upfront advertisement, run `rea setup --client dsh --tool-catalog-profile full`
 and restart Harness.
+
+REA also advertises [tool-family metadata](../reference/mcp-contracts.md#identity-and-discovery)
+that a compatible client or gateway can use to group definitions. Those labels
+do not establish support for loading tools during an active task.
 
 REA's optional [native client verification](../development/testing.md#end-to-end-integration-and-golden-evidence)
 checks headless chat, skill loading, all tool input schemas and actual analysis

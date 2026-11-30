@@ -41,7 +41,10 @@ import {
   msixPackagesDirectory,
   packagePrivateLauncherBlocker,
 } from "./MsixPackageStorage.js";
-import { installedReaPackageEvidence } from "./InstalledReaPackage.js";
+import {
+  installedReaPackageEvidence,
+  removedNpxReaScript,
+} from "./InstalledReaPackage.js";
 
 /** Package runners recognized for invocation guidance and legacy registrations. */
 type PackageRunner = "npx" | "bunx";
@@ -178,7 +181,7 @@ export const currentClientRegistrationCommand = (
     : [runtime, script, "mcp"];
 };
 
-/** Command spelling may be path-qualified; Windows and POSIX separators both appear. */
+/** Command spelling may be path-qualified; Windows and POSIX separators both appear in fixtures. */
 const commandFileName = (path: string): string =>
   (path.split(/[/\\]/u).at(-1) ?? path).toLowerCase();
 
@@ -235,12 +238,10 @@ const NPM_CMD_SHIM_PREAMBLE_LINES: readonly RegExp[] = [
   /^set "_prog=%dp0%[\\/]node\.exe"$/iu,
   /^\) else \($/iu,
   /^set "_prog=node"$/iu,
-  /^set pathext=%pathext:;\.js;=;%$/iu,
-  /^\)$/iu,
 ];
 
 const NPM_CMD_SHIM_LAUNCH =
-  /^endLocal & (?:goto #_undefined_# 2>NUL \|\| title %COMSPEC% & )?"%_prog%"\s+"%dp0%([\\/][^"%!]+)"\s+%\*$/iu;
+  /^endLocal & (?:goto #_undefined_# 2>NUL \|\| title %COMSPEC% & )?(set PATHEXT=%PATHEXT:;\.JS;=;% & )?"%_prog%"\s+"%dp0%([\\/][^"%!]+)"\s+%\*$/iu;
 
 /**
  * Recover the script an npm Windows `rea.cmd` shim launches. Ownership matches
@@ -250,22 +251,33 @@ const NPM_CMD_SHIM_LAUNCH =
 const windowsReaCmdScript = (cmdPath: string): string | undefined => {
   if (commandFileName(cmdPath) !== `${PRODUCT_IDENTITY.cliBinary}.cmd`)
     return undefined;
+  // cmd-shim expands this directory in an unquoted SET before launching Node.
+  // Operators and expansion characters can change that preamble's meaning.
+  if (/[\r\n"&|<>^%!]/u.test(cmdPath)) return undefined;
   const text = readBoundedRegularFile(cmdPath, NPM_CMD_SHIM_BYTES);
   if (text === undefined) return undefined;
   const lines = text
     .split(/\r?\n/u)
     .map((line) => line.trim())
     .filter((line) => line !== "");
-  if (lines.length !== NPM_CMD_SHIM_PREAMBLE_LINES.length + 1) return undefined;
+  // cmd-shim 9 moves PATHEXT from the ELSE block to the final launch line.
+  const legacy = lines.length === NPM_CMD_SHIM_PREAMBLE_LINES.length + 3;
+  if (!legacy && lines.length !== NPM_CMD_SHIM_PREAMBLE_LINES.length + 2)
+    return undefined;
   for (let index = 0; index < NPM_CMD_SHIM_PREAMBLE_LINES.length; index++) {
     if (!NPM_CMD_SHIM_PREAMBLE_LINES[index]!.test(lines[index]!))
       return undefined;
   }
+  if (lines.at(-2) !== ")") return undefined;
+  if (legacy && !/^set pathext=%pathext:;\.js;=;%$/iu.test(lines.at(-3)!))
+    return undefined;
   const match = NPM_CMD_SHIM_LAUNCH.exec(lines[lines.length - 1]!);
-  if (match === null) return undefined;
-  const relative = match[1]!.replace(/^[\\/]/u, "");
+  if (match === null || (match[1] === undefined) !== legacy) return undefined;
+  const relative = match[2]!.replace(/^[\\/]/u, "");
   const rawParts = relative.split(/[/\\]/u);
   if (rawParts.slice(1).includes("..")) return undefined;
+  // Host path rules: Windows keeps UNC `//server/share` roots; fixtures on
+  // POSIX keep their own separators.
   const joined =
     HOST_PLATFORM.platform === "win32"
       ? win32.join(win32.dirname(cmdPath), relative.replace(/\//gu, "\\"))
@@ -728,6 +740,8 @@ export interface ClientRegistrationCommandFacts {
    * owned absolute launcher was resolved.
    */
   readonly installation?: "current" | "other";
+  /** The owned launcher is REA's script in an npx cache entry npm has removed. */
+  readonly removedNpxCache?: true;
   /** The fallback must reach the current interpreter without the shim's sibling. */
   readonly independentFallback?: boolean;
   readonly package:
@@ -835,6 +849,17 @@ const inspectDirectRegistrationCommand = (
         entrypoint: undefined,
         package: undefined,
       };
+    // Setup wrote this launcher from npx, and npm has removed that cache entry.
+    // Its runtime may be gone too, so neither path can be compared.
+    if (removedNpxReaScript(entrypoint, HOST_PLATFORM.platform))
+      return {
+        identity: "owned",
+        installation: "other",
+        removedNpxCache: true,
+        launch: "runtime_script",
+        entrypoint,
+        package: undefined,
+      };
     const interpreterIdentity = entrypointIdentity(
       interpreter,
       process.execPath,
@@ -931,7 +956,28 @@ const inspectDirectRegistrationCommand = (
         entrypoint: shim?.target,
         package: undefined,
       };
-    if (isAbsolute(executable))
+    if (isAbsolute(executable)) {
+      if (commandFileName(executable) === `${PRODUCT_IDENTITY.cliBinary}.cmd`) {
+        const cmdScript = windowsReaCmdScript(executable);
+        if (cmdScript === undefined)
+          return {
+            identity: "unknown",
+            launch: "direct",
+            entrypoint: undefined,
+            package: undefined,
+          };
+        return {
+          launch: "direct",
+          ...(currentPathAvailable
+            ? entrypointOwnership(
+                entrypointIdentity(cmdScript, currentCommandPath),
+                cmdScript,
+              )
+            : { identity: "unknown" }),
+          entrypoint: cmdScript,
+          package: undefined,
+        };
+      }
       return {
         launch: "direct",
         ...(currentPathAvailable
@@ -943,6 +989,7 @@ const inspectDirectRegistrationCommand = (
         entrypoint: executable,
         package: undefined,
       };
+    }
     if (/[./\\]/u.test(executable))
       return {
         identity: "unknown",

@@ -10,6 +10,16 @@ then [read the analysis](#read-the-analysis). Use [application workflows](javasc
 for tracing and comparisons, or [partial recovery](#recover-partial-analysis)
 when an operation is interrupted.
 
+If process-table inspection fails after analysis completes, the one-shot CLI returns
+`cleanup_incomplete` with completed Evidence in `details.partial_observation`.
+`details.diagnostics.inspection` identifies the inspector command, arguments,
+and observed system error (for example `EPERM`). REA selects `ps` from its fixed
+system locations, then the caller's PATH only when none is executable. Use a host
+context that permits the reported inspector to execute and read the process table,
+and review the reported retained resources. Analysis completion does not establish
+cleanup. REA keeps inspection mandatory and ownership unresolved until the owning
+runtime confirms resource release.
+
 ## Public workflow
 
 The tool reads the caller-selected local directory or ASAR path directly:
@@ -428,8 +438,15 @@ Selected bounded text is then parsed as inert data to recover:
   files loaded through proven BrowserWindow instances;
 - local HTML script entrypoints;
 - Webpack and Rspack chunk registrations and module factories represented as
-  AST literals, plus esbuild `__commonJS` module tables; recovered esbuild
-  CommonJS exports use its factory's `exports`-then-`module` parameter order.
+  AST literals, including webpack 4 `webpackJsonp` chunks and chunk module
+  tables written as sparse arrays (an element's index, plus any
+  `Array(n).concat` offset, is its module id), plus esbuild `__commonJS` module
+  tables; standalone bootstrap tables are recovered only in object form.
+  Array offsets require unchanged native `Array` intrinsics and prototype
+  chains; unknown bindings, visible hook changes and invalid array lengths
+  remain unresolved.
+  Recovered esbuild CommonJS exports use its factory's `exports`-then-`module`
+  parameter order.
   Export receivers and loader helpers retain those calling-convention roles only
   while the binding at the read still holds its original parameter value;
   replacing a parameter does not give the replacement object that role;
@@ -624,6 +641,21 @@ configuration does not establish a script entrypoint. Renderer recovery currentl
 covers direct BrowserWindow instances, stable local aliases, and their
 `webContents`; other receiver-producing APIs remain unmodeled. Complete AST
 traversal does not imply complete API-model coverage.
+
+Path values and source-directory or source-file anchors held in a single
+`const`, such as `const preload = path.join(__dirname, "preload.js")` or
+`const __dirname = path.dirname(fileURLToPath(import.meta.url))`, stand for
+their initializers when the shared lexical index proves that the initializer
+runs before every evaluation of the read. The timing rules described below for
+constant options apply. Each constant is read at most once per path
+expression, so repeated reads such as `const twice = once + once` stay
+unknown, and so do repeated reads of a source-directory alias. One expression
+reads at most 256 constants, including aliases used to prove source-file and
+source-directory identity, under the semantic expression-depth bound. A longer
+chain of aliases stays unknown and the file's static coverage reports the
+`expression-depth` resource limit. `let` and `var` bindings, reassigned or
+destructured constants, reads that may run before initialization, and `URL`
+objects keep their expressions.
 
 Artifact bytes and AST syntax are observations. Entrypoint resolution, imports,
 loads, calls, and persistence relationships are static inferences and explicitly

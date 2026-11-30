@@ -7,7 +7,8 @@ import type {
 import type { StableRegularFileDescriptor } from "../../filesystem/RegularFile.js";
 import { artifactParseFailure } from "../../resources/index.js";
 import { ParseFailureError } from "../../domain/parseFailure.js";
-import { readArtifactFileBytes } from "../ArtifactFileRange.js";
+import { createBoundedArtifactRead } from "../ArtifactFileRange.js";
+import type { AssetRead } from "../AssetLayout.js";
 import {
   PositionalArtifactReader,
   positionalRegionEntry,
@@ -19,7 +20,6 @@ import {
   ktx2Layout,
   ktxLayout,
   type GpuAssetLayout,
-  type GpuAssetRead,
 } from "./GpuAssetLayouts.js";
 
 /** Header bytes read before a layout asks for more. */
@@ -32,7 +32,7 @@ const LAYOUTS: {
   readonly [Format in GpuAssetFormat]: (
     header: Buffer,
     fileSize: number,
-    read: GpuAssetRead,
+    read: AssetRead,
   ) =>
     | GpuAssetLayout<Extract<GpuAssetMetadata, { kind: Format }>>
     | Promise<GpuAssetLayout<Extract<GpuAssetMetadata, { kind: Format }>>>;
@@ -75,17 +75,12 @@ export class GpuAssetArtifactReader extends PositionalArtifactReader<GpuAssetMet
     signal?: AbortSignal,
   ): Promise<PositionalArtifactEntries<GpuAssetMetadata>> {
     const { handle, initial } = await this.verifyCarrier(signal);
-    const read: GpuAssetRead = (offset, length) =>
-      offset >= initial.size
-        ? Promise.resolve(Buffer.alloc(0))
-        : readArtifactFileBytes(
-            this.format,
-            handle,
-            offset,
-            Math.min(length, initial.size - offset),
-            initial.size,
-            signal,
-          );
+    const read = createBoundedArtifactRead(
+      this.format,
+      handle,
+      initial.size,
+      signal,
+    );
     const header = await read(0, HEADER_BYTES);
     let layout: GpuAssetLayout<GpuAssetMetadata>;
     try {
