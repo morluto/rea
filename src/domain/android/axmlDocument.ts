@@ -758,8 +758,19 @@ class BufferedAxmlDecoder implements RegionDecoder<AxmlDocumentImage> {
         needDecl(decls, name, ANDROID_NS_URI);
         return ok(binding);
       }
-      needDecl(decls, "android", ANDROID_NS_URI);
-      return ok("android:");
+      // The preferred `android` prefix may already be bound to another URI
+      // in scope; rebinding it here would silently change the expanded names
+      // of elements using it, so fall back to an actually unused prefix.
+      let prefix = "android";
+      let attempt = 1;
+      while (
+        nsByPrefix.has(prefix) ||
+        emittedNs.has(prefix) ||
+        decls.has(prefix)
+      )
+        prefix = `android${++attempt}`;
+      needDecl(decls, prefix, ANDROID_NS_URI);
+      return ok(`${prefix}:`);
     };
 
     const prefixFor = (
@@ -1072,13 +1083,18 @@ class BufferedAxmlDecoder implements RegionDecoder<AxmlDocumentImage> {
             resourceMap[aNameIndex]! >= ANDROID_ATTR_ID_MIN &&
             resourceMap[aNameIndex]! <= ANDROID_ATTR_ID_MAX;
           const expandedUri = inferredAndroid ? ANDROID_NS_URI : aUri;
-          // Attribute names that carry namespace-declaration meaning would
-          // either duplicate a decoder-written xmlns binding or silently
-          // rebind the subtree; the projection cannot represent them.
+          // Only an unprefixed emission can corrupt the document: bare
+          // `xmlns` would read as a namespace declaration. A qualified
+          // attribute whose local name happens to be `xmlns` (such as
+          // `p:xmlns`) is an ordinary attribute and stays admissible;
+          // local names cannot contain colons, so no prefixed emission can
+          // spell a declaration. The reserved xmlns namespace URI itself
+          // can never carry a projectable name.
+          const emittedUnprefixed = aNs === NO_INDEX && !inferredAndroid;
           if (
-            aName.value === "xmlns" ||
-            aName.value.startsWith("xmlns:") ||
-            expandedUri === XMLNS_NS_URI
+            expandedUri === XMLNS_NS_URI ||
+            (emittedUnprefixed &&
+              (aName.value === "xmlns" || aName.value.startsWith("xmlns:")))
           )
             return formatFailure(
               `attribute ${aNameIndex} collides with namespace declarations`,
@@ -1265,13 +1281,21 @@ class BufferedAxmlDecoder implements RegionDecoder<AxmlDocumentImage> {
         // An empty record emits nothing; its zero-byte buffer would still
         // grow the retained output list.
         if (text.length > 0) {
-          const nextBytes = escapedTextByteLength(text);
+          // Outside the root only whitespace may appear, and XML does not
+          // recognize character references there: emit it literally rather
+          // than spelling a carriage return as `&#13;`. Inside the root the
+          // escaped form preserves declared characters through reparsing.
+          const outsideRoot = stack.length === 0;
+          const projected = outsideRoot ? text : escapeXml(text);
+          const nextBytes = outsideRoot
+            ? encoder.encode(text).length
+            : escapedTextByteLength(text);
           if (!outputBudget.tryCharge(nextBytes))
             return limitFailure(
               `decoded XML exceeds the ${limits.outputBytes}-byte bound. ` +
                 axmlRecovery("output_bytes"),
             );
-          out.push(encoder.encode(escapeXml(text)));
+          out.push(encoder.encode(projected));
         }
         const top = stack.at(-1);
         if (top !== undefined) top.text = true;
