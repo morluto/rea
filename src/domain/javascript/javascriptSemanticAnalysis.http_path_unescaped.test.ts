@@ -2,19 +2,7 @@ import { expect, it } from "vitest";
 
 import { analyzeJavaScriptSemantics } from "./javascriptSemanticAnalysis.js";
 
-/**
- * `http.request` and `https.request` validate `options.path` before they build the
- * request, so a literal carrying a refused character throws `ERR_UNESCAPED_CHARACTERS` from
- * the call itself and no request exists.
- *
- * Measured on Node 24.22.1, the accepted range is exactly `U+0021`-`U+00FF`: every ASCII
- * code point was enumerated inside a literal path and `0x00`-`0x20` are refused, and probing
- * the upper bound refuses `U+0100` onward while `U+007f`, `U+00a0`, `U+00e9` and `U+00ff`
- * are accepted. So the rule is a closed **Latin-1** range, not ASCII and not a list of
- * known-bad characters. A space is refused — `"/a b"` throws while `"/a%20b"` connects — and
- * so is anything above Latin-1, which is why `"/aĀb"` throws. An empty path is accepted
- * because Node reads `""` as "not given" and falls back to `/`.
- */
+/** Known invalid Node request paths produce no request observation. */
 const requestsFor = (body: string) =>
   analyzeJavaScriptSemantics(
     `import http from "node:http";\nimport https from "node:https";\nfunction f() { ${body}; }`,
@@ -38,7 +26,7 @@ it.each([
   [`http.request({ host: "h", path: "" })`],
   // An escaped space is what the refused literal should have been.
   [`http.request({ host: "h", path: "/a%20b" })`],
-  // Non-ASCII is inside the accepted range.
+  // Latin-1 non-ASCII is inside the accepted range.
   [`http.request({ host: "h", path: "/aéb" })`],
   [`http.request({ host: "h" })`],
   // `fetch` reads a different member and validates no path.
@@ -101,7 +89,7 @@ it("keeps the request when a non-object first argument is the callback", () => {
 });
 
 it.each([
-  [`http.request("/x", { path: "/a b" })`],
+  [`http.request("http://h/x", { path: "/a b" })`],
   [`http.request(new URL("http://h/"), { path: "/a b" })`],
 ] as const)("still reads slot 1 for a proven url target: %s", (call) => {
   expect(requestsFor(call)).toEqual([]);
@@ -178,16 +166,6 @@ it("keeps the position a spread gave a redefined key", () => {
   ).toHaveLength(1);
 });
 
-it("keeps the getter when a setter for the same key follows", () => {
-  // An object literal merges `get x` and `set x` into one accessor descriptor, so the later
-  // `set` does not remove the getter. Measured on Node 24.22.1.
-  expect(
-    requestsFor(
-      `http.request({ get agent() { this.path = "/ok"; }, path: "/a b", set agent(_) {} })`,
-    ),
-  ).toHaveLength(1);
-});
-
 it.each([
   // A data entry replaces the descriptor, so the key is no longer a getter. Measured on Node
   // 24.22.1.
@@ -239,3 +217,24 @@ it("keeps the outer getter when a spread carries a prototype setter", () => {
   );
   expect(request).toBeDefined();
 });
+
+it.each([
+  `const __proto__ = null; http.request({ get __proto__() { this.path = "/ok"; }, path: "/a b", __proto__ })`,
+  `http.request({ get marker() { this.path = "/ok"; }, path: "/a b", marker() {} })`,
+  `http.request({ get marker() { this.path = "/ok"; }, path: "/a b", ...{ set marker(_) {} } })`,
+])(
+  "drops a request after data replaces a path-rewriting getter: %s",
+  (call) => {
+    expect(requestsFor(call)).toEqual([]);
+  },
+);
+
+it.each([
+  `http.request({ get __proto__() { this.path = "/ok"; }, path: "/a b", __proto__: null })`,
+  `http.request({ get marker() { this.path = "/ok"; }, path: "/a b", ...{ other: 1 } })`,
+])(
+  "keeps a request when the rewriting getter remains effective: %s",
+  (call) => {
+    expect(requestsFor(call)).toHaveLength(1);
+  },
+);

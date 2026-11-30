@@ -705,81 +705,36 @@ const requestFields = (
   });
 };
 
-/**
- * The characters Node refuses in an `http.request` path.
- *
- * `checkInvalidHeaderChar` is not what runs here; the path goes through
- * `validatePath`/`ERR_UNESCAPED_CHARACTERS`. Measured on Node 24.22.1, the accepted range is
- * exactly `U+0021`-`U+00FF`: every ASCII code point was enumerated inside a literal path and
- * `0x00`-`0x20` are refused, and probing the upper bound refuses `U+0100` onward while
- * `U+007f`, `U+00a0`, `U+00e9` and `U+00ff` are accepted. So this is a closed range rather
- * than a list of known-bad characters, and it is Latin-1 rather than ASCII. A space is
- * refused: `path: "/a b"` throws while `"/a%20b"` connects. `U+0100` and above are refused,
- * so `path: "/aĀb"` throws too.
- */
+/** Node's ClientRequest accepts only U+0021 through U+00FF in a path. */
 const UNESCAPED_PATH_CHARACTER = /[^\u0021-\u00ff]/u;
 
-/**
- * Whether a literal `options.path` makes `http.request` throw before any request exists.
- *
- * `http` and `https` validate the path before the request is built, so a literal carrying a
- * refused character throws `ERR_UNESCAPED_CHARACTERS` from the call itself. Measured on Node
- * 24.22.1, an empty path is accepted because Node treats `""` as "not given" and falls back
- * to `/`.
- */
-/**
- * Whether a getter is copied before the last write of `member`.
- *
- * `Object.assign` walks a source in enumeration order, which is not source order: an
- * ECMAScript array index comes first, ascending, and a redefined key keeps its first insertion
- * position while its descriptor comes from the last write. A getter that enumerates before the
- * member therefore runs before the value is copied, so the syntactic value is not the runtime
- * one.
- */
-/** Whether an object-literal entry is a getter accessor. */
 const isGetterEntry = (entry: t.ObjectProperty | t.ObjectMethod): boolean =>
   t.isObjectMethod(entry) && entry.kind === "get";
 
+/**
+ * Object.assign reads keys in enumeration order. Keep each key's first
+ * insertion position and current getter together: a setter merges with an
+ * accessor, while a data property (including a method) replaces it.
+ */
 const optionGetterPrecedesMember = (
   options: t.ObjectExpression,
   member: string,
 ): boolean => {
-  const firstIndex = new Map<string, number>();
-  const lastDescriptor = new Map<
-    string,
-    { readonly node: t.ObjectProperty | t.ObjectMethod }
-  >();
-  // An object literal merges `get x` and `set x` into one accessor descriptor, so a later
-  // `set` entry does not remove the getter. Measured on Node 24.22.1,
-  // `{get agent() { this.path = "/ok"; }, path: "/a b", set agent(_) {}}` constructs a request
-  // because the getter still runs before `path` is copied.
-  // A data entry replaces the descriptor, so the key is no longer a getter. A setter merges
-  // with an existing getter instead of replacing it. Measured on Node 24.22.1,
-  // `{get agent() {...}, path: "/a b", agent: null}` throws while the same literal with
-  // `set agent(_) {}` in place of `agent: null` constructs a request.
-  const recordAccessor = (
-    entry: t.ObjectProperty | t.ObjectMethod,
-    name: string,
-  ): void => {
-    if (isGetterEntry(entry)) getterKeys.add(name);
-    else if (t.isObjectProperty(entry)) getterKeys.delete(name);
-  };
-  const getterKeys = new Set<string>();
-  // Each key takes its own position, including the keys a spread contributes: giving every
-  // spread member the spread's outer index loses the order a later redefinition keeps.
-  // Measured on Node 24.22.1,
-  // `http.request({...{agent: null, path: "/a b"}, get agent() { this.path = "/ok"; return false; }})`
-  // constructs a request, because `agent` keeps the position the spread gave it.
+  const descriptors = new Map<string, { position: number; getter: boolean }>();
   let position = 0;
+  const record = (name: string, kind: "get" | "set" | "data"): void => {
+    const prior = descriptors.get(name);
+    descriptors.set(name, {
+      position: prior?.position ?? position,
+      getter: kind === "get" || (kind === "set" && prior?.getter === true),
+    });
+    position += 1;
+  };
   for (const property of options.properties) {
     if (t.isSpreadElement(property)) {
-      // An object-literal spread contributes its own keys at this position, so it is walked
-      // rather than treated as opaque. Measured on Node 24.22.1,
-      // `http.request({...{host: "h"}, path: "/a b"})` throws `ERR_UNESCAPED_CHARACTERS`
-      // because the spread materializes `host` as a data property and leaves no getter.
       const spread = unwrapJavaScriptExpression(property.argument).node;
       if (!t.isObjectExpression(spread)) return true;
-      // A getter anywhere inside the spread still runs during the copy.
+      // Do not prove a path through unmodeled getter effects during a spread.
       if (
         spread.properties.some(
           (entry) => !t.isSpreadElement(entry) && isGetterEntry(entry),
@@ -790,14 +745,10 @@ const optionGetterPrecedesMember = (
         if (t.isSpreadElement(entry)) return true;
         const name = semanticStaticPropertyKey(entry.key, entry.computed);
         if (name === null) return true;
-        // A `__proto__` entry in the spread source creates no own enumerable key, so it
-        // contributes no member and must not record an accessor that would erase the
-        // outer getter's fact. The outer loop applies the same owning predicate.
         if (isObjectPrototypeSetter(entry, name)) continue;
-        if (!firstIndex.has(name)) firstIndex.set(name, position);
-        lastDescriptor.set(name, { node: entry });
-        recordAccessor(entry, name);
-        position += 1;
+        // Spread copies values, including undefined from a getterless setter,
+        // into data properties. It does not merge accessor descriptors.
+        record(name, "data");
       }
       continue;
     }
@@ -809,34 +760,27 @@ const optionGetterPrecedesMember = (
       !t.isStringLiteral(property.key)
     )
       return true;
-    if (
-      t.isObjectProperty(property) &&
-      !property.computed &&
-      (t.isIdentifier(property.key, { name: "__proto__" }) ||
-        t.isStringLiteral(property.key, { value: "__proto__" }))
-    )
-      continue;
-    // An unknown computed key may occupy any of the positions a later getter needs,
-    // so the ordering is uncertain rather than the key absent: skipping it loses the
-    // getter's place. Measured on Node 24.22.1,
-    // `const key = "agent"; http.request({ [key]: null, path: "/a b", get agent() { this.path = "/ok"; return undefined; } })`
-    // constructs a request with `/ok`, because the getter runs where the computed key
-    // sits. The spread branch above already answers `true` for the same reason.
+    // An unknown key may change either a getter's position or its descriptor.
     if (name === null) return true;
-    if (!firstIndex.has(name)) firstIndex.set(name, position);
-    lastDescriptor.set(name, { node: property });
-    recordAccessor(property, name);
-    position += 1;
+    if (isObjectPrototypeSetter(property, name)) continue;
+    record(
+      name,
+      t.isObjectMethod(property) && property.kind !== "method"
+        ? property.kind
+        : "data",
+    );
   }
-  const orderOf = (name: string): readonly [number, number] => {
-    const position = firstIndex.get(name) ?? Number.MAX_SAFE_INTEGER;
+  const orderOf = (
+    name: string,
+    insertion: number,
+  ): readonly [number, number] => {
     const key = Number(name);
     return Number.isInteger(key) &&
       String(key) === name &&
       key >= 0 &&
       key < 2 ** 32 - 1
       ? [0, key]
-      : [1, position];
+      : [1, insertion];
   };
   const before = (
     left: readonly [number, number],
@@ -845,10 +789,10 @@ const optionGetterPrecedesMember = (
     left[0] !== right[0] ? left[0] < right[0] : left[1] < right[1];
   let memberOrder: readonly [number, number] | undefined;
   let getterOrder: readonly [number, number] | undefined;
-  for (const name of lastDescriptor.keys()) {
-    const order = orderOf(name);
+  for (const [name, descriptor] of descriptors) {
+    const order = orderOf(name, descriptor.position);
     if (
-      getterKeys.has(name) &&
+      descriptor.getter &&
       (getterOrder === undefined || before(order, getterOrder))
     )
       getterOrder = order;
@@ -860,6 +804,7 @@ const optionGetterPrecedesMember = (
   );
 };
 
+/** A known invalid path is refused before Node constructs a request. */
 const rejectsHttpPathLiteral = (
   node: t.CallExpression | t.OptionalCallExpression | t.NewExpression,
   method: JavaScriptSemanticRequestOperation["method"],
