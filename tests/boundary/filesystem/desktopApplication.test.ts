@@ -1,4 +1,3 @@
-import { fileIdentity } from "../../fixtures/evidenceSubject.js";
 import {
   mkdir,
   writeFile,
@@ -1809,9 +1808,12 @@ it("keeps snapshot identity stable across limits that preserve source observatio
   expect(first.report.root.snapshot_sha256).toBe(
     second.report.root.snapshot_sha256,
   );
-  expect(fileIdentity(first.evidence.subject).sha256).toBe(
-    fileIdentity(second.evidence.subject).sha256,
-  );
+  for (const { evidence } of [first, second]) {
+    expect(evidence.subject.identity).toEqual({
+      kind: "unknown",
+      reason: "not-observed",
+    });
+  }
   expect(first.evidence.evidence_id).not.toBe(second.evidence.evidence_id);
   expect(first.evidence.parameters).toMatchObject({
     max_entries: 10,
