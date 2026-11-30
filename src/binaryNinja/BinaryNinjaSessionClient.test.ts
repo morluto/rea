@@ -412,20 +412,88 @@ describe("Binary Ninja operations", () => {
     const missing = await client.execute("procedure_address", {
       procedure: "main+4",
     });
-    expect(missing.ok).toBe(false);
-    if (!missing.ok) {
-      expect(missing.error).toBeInstanceOf(AnalysisInputError);
-      expect(missing.error.partialObservation).toBeUndefined();
-    }
+    if (missing.ok) throw new Error("Expected an unresolved name");
+    expect(missing.error).toBeInstanceOf(AnalysisInputError);
+    expect(missing.error.partialObservation).toBeUndefined();
+    const projected = projectAnalysisError(missing.error);
+    expect(projected).toMatchObject({
+      code: "invalid_request",
+      message: expect.stringContaining(
+        "No Binary Ninja function has this exact name",
+      ),
+      remediation: { action: expect.stringContaining("search_procedures") },
+      details: {
+        issues: [
+          expect.objectContaining({ observed: { procedure: "main+4" } }),
+        ],
+      },
+    });
+    expect(projected.recovery).toBeUndefined();
   });
 
-  it("reports a non-entry address as invalid caller input", async () => {
+  it("reports a non-entry address with procedure lookup recovery", async () => {
     const { client } = await fixture();
     const result = await client.execute("procedure_pseudo_code", {
-      procedure: "0x401001",
+      procedure: "0x00401001",
     });
-    expect(result.ok).toBe(false);
-    if (!result.ok) expect(result.error).toBeInstanceOf(AnalysisInputError);
+    if (result.ok) throw new Error("Expected an unresolved entry address");
+    const projected = projectAnalysisError(result.error, "invocation");
+    expect(projected).toMatchObject({
+      code: "invalid_request",
+      message: expect.stringContaining("starts at this address"),
+      remediation: { action: expect.stringContaining("entry address") },
+      details: {
+        issues: [
+          expect.objectContaining({ observed: { procedure: "0x00401001" } }),
+        ],
+      },
+    });
+    expect(projected.recovery).toBeUndefined();
+  });
+
+  it("reports the entry addresses that resolve an ambiguous function name", async () => {
+    const { client, producer } = await fixture();
+    producer.functions = producer.functions.map((fn) => ({
+      ...fn,
+      name: "shared",
+    }));
+    const result = await client.execute("procedure_address", {
+      procedure: "shared",
+    });
+    if (result.ok) throw new Error("Expected an ambiguous function name");
+    const projected = projectAnalysisError(result.error);
+    expect(projected).toMatchObject({
+      code: "invalid_request",
+      remediation: {
+        action: expect.stringContaining("details.refusal.candidates"),
+      },
+      details: {
+        issues: [
+          expect.objectContaining({ observed: { procedure: "shared" } }),
+        ],
+        refusal: {
+          kind: "ambiguous_selector",
+          field: ["procedure"],
+          candidates: ["0x401000", "0x401100"],
+        },
+      },
+    });
+    expect(projected.recovery).toBeUndefined();
+    expect(
+      (await value(client, "procedure_address", { procedure: "0x401100" }))
+        .result,
+    ).toBe("0x401100");
+  });
+
+  it("keeps input-contract recovery for a missing procedure argument", async () => {
+    const { client, producer } = await fixture();
+    const result = await client.execute("procedure_address", {});
+    if (result.ok) throw new Error("Expected a missing argument error");
+    expect(projectAnalysisError(result.error).recovery).toEqual({
+      kind: "inspect_input_contract",
+      operation: "procedure_address",
+    });
+    expect(producer.calls).toHaveLength(0);
   });
 
   it("returns rendered pseudocode and normalized instruction lines", async () => {
@@ -537,14 +605,22 @@ describe("Binary Ninja relationships, strings and dossiers", () => {
         name: "puts",
         type: "ImportAddressSymbol",
       });
-      expect(
-        await client.execute("procedure_callers", {
-          procedure: "puts",
-        }),
-      ).toMatchObject({
-        ok: false,
-        error: { _tag: "AnalysisInputError" },
+      const result = await client.execute("procedure_callers", {
+        procedure: "puts",
       });
+      if (result.ok) throw new Error("Expected an ambiguous import name");
+      const projected = projectAnalysisError(result.error);
+      expect(projected).toMatchObject({
+        code: "invalid_request",
+        details: {
+          refusal: {
+            kind: "ambiguous_selector",
+            field: ["procedure"],
+            candidates: ["0x403000", "0x403020"],
+          },
+        },
+      });
+      expect(projected.recovery).toBeUndefined();
     } finally {
       expect((await client.close()).ok).toBe(true);
     }

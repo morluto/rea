@@ -298,20 +298,58 @@ export class BinaryNinjaOperationRunner {
     };
   }
 
-  private invalidSelector(
+  private procedureLookupFailure(
     query: string,
     requestedBy: string | undefined,
     reason: string,
+    candidates?: readonly string[],
   ) {
+    const message = `${reason} (${JSON.stringify(query)}).`;
     if (requestedBy === undefined)
-      return new AnalysisProtocolError(`${reason}: ${query}`);
-    return new AnalysisInputError(requestedBy, undefined, [
+      return new AnalysisProtocolError(message, {
+        diagnostics: {
+          procedure: query,
+          ...(candidates === undefined ? {} : { candidates: [...candidates] }),
+        },
+      });
+    const field = ["procedure"];
+    const discovery = ["search_procedures", "list_procedures"];
+    let lookupRecovery =
+      "Use search_procedures or list_procedures to find an exact function name or entry address in the current Binary Ninja analysis, then retry with it. On the CLI, use rea list-procedures.";
+    if (requestedBy === "procedure_callers") {
+      discovery.push("procedure_callees");
+      lookupRecovery +=
+        " For an import slot, use its address from procedure_callees or Binary Ninja.";
+    }
+    return new AnalysisInputError(
+      requestedBy,
       {
-        path: ["procedure"],
-        reason: "invalid_value",
-        message: `${reason}: ${query}`,
+        userMessage: message,
+        conformsToInputContract: true,
+        ...(candidates === undefined
+          ? {
+              related: { operations: discovery },
+              remediationAction: lookupRecovery,
+            }
+          : {
+              ambiguousSelector: { field, candidates },
+              ...(new Set(candidates).size === candidates.length
+                ? {}
+                : {
+                    remediationAction:
+                      "Use an entry address that appears only once in details.refusal.candidates. For functions that share an entry address, select the intended architecture in Binary Ninja.",
+                  }),
+            }),
       },
-    ]);
+      [
+        {
+          path: field,
+          reason: "invalid_value",
+          message,
+          observed: { procedure: query },
+        },
+      ],
+    );
   }
 
   /**
@@ -354,10 +392,11 @@ export class BinaryNinjaOperationRunner {
       ({ name }) => name === query,
     );
     if (matches.length > 1)
-      throw this.invalidSelector(
+      throw this.procedureLookupFailure(
         query,
         requestedBy,
-        "Several Binary Ninja functions share this name; supply the entry address",
+        "Several Binary Ninja functions share this name",
+        matches.map(({ address }) => address),
       );
     return matches[0];
   }
@@ -396,10 +435,11 @@ export class BinaryNinjaOperationRunner {
         .map(({ symbol }) => binaryNinjaAddressSchema.parse(symbol)),
     );
     if (matches.size > 1)
-      throw this.invalidSelector(
+      throw this.procedureLookupFailure(
         query,
         requestedBy,
-        "Several Binary Ninja symbols share this name; supply the symbol address",
+        "Several Binary Ninja symbols share this name",
+        [...matches],
       );
     return matches.values().next().value;
   }
@@ -843,7 +883,7 @@ export class BinaryNinjaOperationRunner {
       }
       const kind =
         operation === "procedure_callers" ? "function or symbol" : "function";
-      throw this.invalidSelector(
+      throw this.procedureLookupFailure(
         query,
         requestedBy,
         isHexAddress(query)
