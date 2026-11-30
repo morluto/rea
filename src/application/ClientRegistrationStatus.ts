@@ -12,6 +12,7 @@ import {
   type ProjectRootLookupFailure,
 } from "./SupportedClientLocations.js";
 import { RegularFileCleanupFailure } from "../filesystem/OwnedRegularFile.js";
+import { HOST_PLATFORM } from "../platform/HostPlatform.js";
 import { readClientPolicyBlock } from "./GeminiClientSettings.js";
 import {
   contributingRegistrationSource,
@@ -195,7 +196,10 @@ export const readClientRegistrationInspections = async (
   options: ClientRegistrationReadOptions,
 ): Promise<readonly ClientRegistrationInspection[]> => {
   const inspections: ClientRegistrationInspection[] = [];
-  const cwd = options.scope === "user" ? undefined : process.cwd();
+  const cwd =
+    options.scope === "user" || options.platform !== HOST_PLATFORM.platform
+      ? undefined
+      : process.cwd();
   const preferManaged =
     managedClientLauncher(
       currentCommandPath,

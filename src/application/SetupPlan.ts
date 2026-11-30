@@ -330,7 +330,11 @@ const plannedClientWrites = (
       (installHopper && inspection.status === "already_current"))
       ? [
           {
-            client,
+            client:
+              "targetClient" in inspection &&
+              inspection.targetClient !== undefined
+                ? inspection.targetClient
+                : client,
             operation:
               inspection.status === "already_current"
                 ? ("update" as const)

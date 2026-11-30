@@ -122,7 +122,10 @@ const kiroRegistrationClient = async (
 ): Promise<Result<SetupClient, string>> => {
   if (client.name !== "kiro") return ok(client);
   const files = await readClientConfigurationFiles(client, undefined, platform);
-  if (!files.ok) return err(files.error.detail);
+  if (!files.ok) {
+    throwCleanupFailure(files.error);
+    return err(files.error.detail);
+  }
   const agents = [
     ...new Set(
       files.value.flatMap((source) => {
@@ -142,11 +145,13 @@ const kiroRegistrationClient = async (
     return err(
       `Kiro defines ${PRODUCT_IDENTITY.mcpServerKey} in more than one agent file (${agents.join(", ")}). Kiro loads the selected agent, so the registration stays unchanged until one agent file defines it.`,
     );
-  const selected = agents[0];
+  const target = agents[0] ?? client.configPath;
   return ok(
-    selected === undefined || selected === client.configPath
+    target === client.configPath &&
+      (client.configPaths === undefined ||
+        (client.configPaths.length === 1 && client.configPaths[0] === target))
       ? client
-      : { ...client, configPath: selected },
+      : { ...client, configPath: target, configPaths: [target] },
   );
 };
 
@@ -948,20 +953,26 @@ export const inspectClientConfiguration = async (
   const registrationClient = await kiroRegistrationClient(client, platform);
   if (!registrationClient.ok)
     return { status: "invalid", remediation: registrationClient.error };
+  const resolvedClient = registrationClient.value;
   const inspection = await inspectClientDocument(
-    registrationClient.value,
+    resolvedClient,
     providerEnvironment,
     command,
     platform,
     launcherEnvironment,
     resolveProviderRequestBudget,
   );
+  if (inspection.status === "invalid") return inspection;
+  const withTarget: ClientConfigurationInspection =
+    resolvedClient === client
+      ? inspection
+      : { ...inspection, targetClient: resolvedClient };
   if (inspection.status !== "create" && inspection.status !== "update")
-    return inspection;
+    return withTarget;
   // A change the running client would overwrite is not a persisted registration.
-  const blocker = registrationWriteBlocker(client, "setup");
+  const blocker = registrationWriteBlocker(resolvedClient, "setup");
   return blocker === undefined
-    ? inspection
+    ? withTarget
     : { status: "invalid", remediation: blocker };
 };
 

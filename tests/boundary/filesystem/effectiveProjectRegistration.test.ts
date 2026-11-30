@@ -7,9 +7,13 @@ import {
   type ClientConfigurationDocument,
 } from "../../../src/application/ClientConfigurationDocument.js";
 import { readEffectiveClientRegistrationConfiguration } from "../../../src/application/ClientConfigurationFiles.js";
-import { configureClientConfiguration } from "../../../src/application/SetupClientConfiguration.js";
+import {
+  configureClientConfiguration,
+  inspectClientConfiguration,
+} from "../../../src/application/SetupClientConfiguration.js";
 import { clientProjectConfigurationPaths } from "../../../src/application/SupportedClientLocations.js";
 import { supportedClients } from "../../../src/application/SupportedClients.js";
+import { systemUninstallHost } from "../../../src/application/Uninstall.js";
 import { uninstallConfigPaths } from "../../../src/application/UninstallClientConfiguration.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
@@ -433,4 +437,99 @@ it("reads Kiro agents from KIRO_HOME and reports an unreadable agents directory"
   await writeText(join(profile, "agents"), "not a directory");
   const broken = clientFor("kiro", { KIRO_HOME: profile });
   expect(broken.configPathError).toContain("could not be inspected");
+});
+
+it("replaces overridden Kiro settings in user reads and inspects the winning agent target", async () => {
+  const { home, clientFor } = await layout();
+  const user = join(home, ".kiro", "settings", "mcp.json");
+  const agent = join(home, ".kiro", "agents", "review.json");
+  await writeJson(user, {
+    mcpServers: {
+      rea: {
+        command: "/user/node",
+        args: ["mcp"],
+        disabled: true,
+        env: { ANTHROPIC_API_KEY: "bad key" },
+      },
+    },
+  });
+  await writeJson(agent, {
+    mcpServers: {
+      rea: { command: "npx", args: ["-y", "rea-agents@5.0.0", "mcp"] },
+    },
+  });
+
+  const userOnly = await readEffectiveClientRegistrationConfiguration(
+    clientFor("kiro"),
+    undefined,
+    process.platform,
+  );
+  if (!userOnly.ok) throw new Error(userOnly.error.detail);
+  expect(reaServer(userOnly.value.document, "rea")).toEqual({
+    command: "npx",
+    args: ["-y", "rea-agents@5.0.0", "mcp"],
+  });
+
+  const inspection = await inspectClientConfiguration(clientFor("kiro"), {}, [
+    "/durable/node",
+    "/durable/rea",
+    "mcp",
+  ]);
+  expect(inspection).toMatchObject({
+    status: "update",
+    targetClient: expect.objectContaining({ configPath: agent }),
+  });
+});
+
+it("removes a bare Copilot project server map during project uninstall", async () => {
+  const { home, projectDirectory, clientFor } = await layout(false);
+  await writeJson(clientFor("copilot_cli").configPath, { mcpServers: {} });
+  const projectFile = join(projectDirectory, ".mcp.json");
+  await writeJson(projectFile, {
+    rea: copilotServer("npx", { args: ["-y", "rea-agents@5.0.0", "mcp"] }),
+    peer: copilotServer("keep"),
+  });
+
+  const host = systemUninstallHost(
+    home,
+    undefined,
+    {},
+    process.platform,
+    {},
+    projectDirectory,
+  );
+  const clients = await host.clients();
+  const copilotProject = clients.find(
+    (client) =>
+      client.name === "copilot_cli" && client.configPath === projectFile,
+  );
+  expect(copilotProject).toBeDefined();
+  if (copilotProject === undefined) return;
+  expect(await host.removeClient(copilotProject)).toMatchObject({
+    status: "removed",
+  });
+  const remaining: unknown = JSON.parse(await readFile(projectFile, "utf8"));
+  expect(remaining).toEqual({
+    peer: copilotServer("keep"),
+  });
+});
+
+it("ignores an unrelated Codex trusted project behind a non-directory parent", async () => {
+  const { root, clientFor, projectDirectory, read } = await layout();
+  const regularParent = join(root, "not-a-directory");
+  await writeText(regularParent, "file");
+  const client = clientFor("codex");
+  await writeText(
+    client.configPath,
+    `${codexServer("/user/node")}\n${trust(join(regularParent, "old-project"))}\n${trust(projectDirectory)}`,
+  );
+  await writeText(
+    join(projectDirectory, ".codex", "config.toml"),
+    codexServer("/project/node"),
+  );
+  const result = await read("codex");
+  if (!result.ok) throw new Error(result.error.detail);
+  expect(reaServer(result.value.document, "rea")).toMatchObject({
+    command: "/project/node",
+  });
 });
