@@ -367,17 +367,24 @@ const inspectDoctor = async (
 const registrationAdvisoryChecks = (
   registrations: readonly ClientRegistrationStatus[],
 ): readonly DoctorCheck[] =>
-  registrations.flatMap(({ client, advisory }) =>
-    advisory === undefined
-      ? []
-      : [
-          {
-            name: `registration_timeout:${client}`,
-            ok: true,
-            classification: "healthy" as const,
-            detail: advisory,
-          },
-        ],
+  registrations.flatMap(({ client, advisory, migration_advisory }) =>
+    (
+      [
+        ["timeout", advisory],
+        ["migration", migration_advisory],
+      ] as const
+    ).flatMap(([kind, detail]) =>
+      detail === undefined
+        ? []
+        : [
+            {
+              name: `registration_${kind}:${client}`,
+              ok: true,
+              classification: "healthy" as const,
+              detail,
+            },
+          ],
+    ),
   );
 
 /** Settings an available provider's checks in this report relied on. */
@@ -1112,6 +1119,7 @@ export const systemDoctorHost = (
         readClientRegistrationStatuses(homeDirectory, undefined, {
           platform,
           environment,
+          signal: inspectionSignal,
           resources: child,
           ...(options.registrationScope === undefined
             ? {}
