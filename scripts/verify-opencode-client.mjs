@@ -2,12 +2,14 @@ import { clientCatalogFixture } from "./verify/clients/catalog.mjs";
 import assert from "node:assert/strict";
 import { verifyClientSetupAndReadSkillBody } from "./verify/clients/setup.mjs";
 import { createHash } from "node:crypto";
-import { access, mkdir, writeFile } from "node:fs/promises";
+import { access, mkdir, readFile, realpath, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import Ajv2020 from "ajv/dist/2020.js";
 import { currentClientRegistrationCommand } from "../dist/application/ClientRegistrationIdentity.js";
+import { SELECTED_REGISTRATION_SETTINGS } from "../dist/application/SetupRegistrationEnvironment.js";
 import { clientProjectConfigurationPaths } from "../dist/application/SupportedClientLocations.js";
+import { AGENT_RESULT_BUDGET_ENVIRONMENT } from "../dist/domain/agentResultBudget.js";
 import { registeredAubeShim } from "../dist/process/AubeBinShim.js";
 import { isPathWithinRoot } from "../dist/domain/localPath.js";
 import { createVerifierCommands } from "./lib/verify-commands.mjs";
@@ -52,6 +54,51 @@ assert(
   ["v1", "v2"].includes(dialect),
   "REA_VERIFY_OPENCODE_DIALECT must be v1 or v2",
 );
+
+/** Catalog and Evidence fixtures load this checkout's contracts; refuse drift. */
+async function assertMatchingVerifyRuntime(selectedRoot, checkoutRoot) {
+  const [selectedPath, checkoutPath] = await Promise.all([
+    realpath(selectedRoot),
+    realpath(checkoutRoot),
+  ]);
+  if (selectedPath === checkoutPath) return;
+  const [selectedPackage, checkoutPackage] = await Promise.all([
+    readFile(join(selectedRoot, "package.json"), "utf8").then(JSON.parse),
+    readFile(join(checkoutRoot, "package.json"), "utf8").then(JSON.parse),
+  ]);
+  assert.equal(
+    selectedPackage.name,
+    checkoutPackage.name,
+    `REA_VERIFY_RUNTIME_ROOT must be a ${checkoutPackage.name} package`,
+  );
+  assert.equal(
+    selectedPackage.version,
+    checkoutPackage.version,
+    `REA_VERIFY_RUNTIME_ROOT must match this checkout's package version (${checkoutPackage.version}); got ${selectedPackage.version}. Client catalog and Evidence fixtures load contracts from the checkout dist.`,
+  );
+  const [
+    { contractsForToolFamilies: selectedContracts },
+    { contractsForToolFamilies: checkoutContracts },
+  ] = await Promise.all([
+    import(
+      pathToFileURL(join(selectedRoot, "dist/contracts/toolFamilies.js")).href
+    ),
+    import(
+      pathToFileURL(join(checkoutRoot, "dist/contracts/toolFamilies.js")).href
+    ),
+  ]);
+  assert.deepEqual(
+    selectedContracts(undefined)
+      .map(({ name }) => name)
+      .sort(),
+    checkoutContracts(undefined)
+      .map(({ name }) => name)
+      .sort(),
+    "REA_VERIFY_RUNTIME_ROOT tool catalog must match this checkout; client fixtures assert the checkout contracts",
+  );
+}
+
+await assertMatchingVerifyRuntime(runtimeRoot, repo);
 const catalogFixture = clientCatalogFixture(mode);
 /** Refuse foreign OpenCode V2 project layers above the lab workspace. */
 async function assertNoAncestorOpenCodeProjectConfig(
@@ -134,13 +181,14 @@ await withVerifierCleanup(async () => {
       // OPENCODE_CONFIG_CONTENT payload cannot join the lab's selected layers.
       // Pin an unscoped, full REA catalog so inherited REA_MCP_TOOL_FAMILIES
       // or REA_MCP_TOOL_CATALOG_PROFILE=hot-cold cannot hide analysis tools
-      // the fixture requires on the first model request. Clear the other
-      // result-affecting REA MCP registration settings and the agent-result
-      // delivery budget so an inherited capacity, schema, or budget seed
-      // cannot reject or summarize away the fixture's tool calls. Delete
-      // those names case-insensitively: on Windows a mixed-case alias such
-      // as Opencode_Config survives a separate OPENCODE_CONFIG: undefined
-      // key, and WindowsOwnedProcess filters only undefined entries.
+      // the fixture requires on the first model request. Clear every selected
+      // registration setting from SetupRegistrationEnvironment and the
+      // agent-result delivery budget so an inherited capacity, schema,
+      // analysis, or budget seed cannot reject or summarize away the
+      // fixture's tool calls. Delete those names case-insensitively: on
+      // Windows a mixed-case alias such as Opencode_Config survives a
+      // separate OPENCODE_CONFIG: undefined key, and WindowsOwnedProcess
+      // filters only undefined entries.
       ...process.env,
       HOME: account,
       USERPROFILE: account,
@@ -159,26 +207,15 @@ await withVerifierCleanup(async () => {
       ...(dialect === "v1" ? { OPENCODE_PURE: "true" } : {}),
       REA_PROCESS_RUN_ID: verifier.run_id,
     };
+    const clearedEnvironmentNames = new Set([
+      "opencode_config",
+      "opencode_config_content",
+      "opencode_config_dir",
+      AGENT_RESULT_BUDGET_ENVIRONMENT.toLowerCase(),
+      ...SELECTED_REGISTRATION_SETTINGS.map((name) => name.toLowerCase()),
+    ]);
     for (const key of Object.keys(environment)) {
-      if (
-        [
-          "opencode_config",
-          "opencode_config_content",
-          "opencode_config_dir",
-          "rea_mcp_tool_families",
-          "rea_mcp_tool_catalog_profile",
-          "rea_mcp_input_schema_profile",
-          "rea_mcp_output_schema_profile",
-          "rea_mcp_max_response_bytes",
-          "rea_mcp_max_input_elements",
-          "rea_mcp_initialize_budget_ms",
-          "rea_mcp_tools_list_budget_ms",
-          "rea_mcp_tools_list_page_bytes",
-          "rea_mcp_first_catalog_budget_ms",
-          "rea_mcp_doctor_deadline_ms",
-          "rea_agent_result_budget_bytes",
-        ].includes(key.toLowerCase())
-      )
+      if (clearedEnvironmentNames.has(key.toLowerCase()))
         delete environment[key];
     }
     environment.OPENCODE_CONFIG_DIR = profile;
