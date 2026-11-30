@@ -2,7 +2,7 @@
 ---
 
 
-## [6.11.0](https://github.com/morluto/rea/compare/rea-agents-6.10.1...rea-agents-6.11.0) (2026-11-29)
+## [6.11.0](https://github.com/morluto/rea/compare/rea-agents-6.10.1...rea-agents-6.11.0) (2026-11-30)
 
 
 ### ⚠ BREAKING CHANGES
@@ -533,6 +533,7 @@
 * **javascript:** validate literal options.port on net and tls connects ([#14760](https://github.com/morluto/rea/issues/14760)) ([352f608](https://github.com/morluto/rea/commit/352f6085e50325a31185affad68c4f8ec53d5a6f))
 * **javascript:** verify Expo context getter ownership ([#13803](https://github.com/morluto/rea/issues/13803)) ([8c16d7d](https://github.com/morluto/rea/commit/8c16d7d18f71c0057240db4122c5df9a8b907a95))
 * **keyed-archive:** preflight the XML decode budget ([#14999](https://github.com/morluto/rea/issues/14999)) ([2430ff7](https://github.com/morluto/rea/commit/2430ff7d503f638b1b189d1f118bc6f62d489748))
+* **kuna:** classify a spec-scan stop by the recorded interruption ([#15137](https://github.com/morluto/rea/issues/15137)) ([5dd95a0](https://github.com/morluto/rea/commit/5dd95a0c1ca7f79ea19d91de71c8f42dc5341d5e))
 * **labview:** read section names past the declared block-info extent ([#14970](https://github.com/morluto/rea/issues/14970)) ([8e057e0](https://github.com/morluto/rea/commit/8e057e08d6e1a9590e745af39ad0d63aa46ba431))
 * **limits:** apply producer.output_bytes within each producer's maximum ([#14668](https://github.com/morluto/rea/issues/14668)) ([05e5c91](https://github.com/morluto/rea/commit/05e5c915263b766dfcdc03319723f2ca40d9b420))
 * **limits:** budget Rust dependency parser ceilings per call ([#14666](https://github.com/morluto/rea/issues/14666)) ([1557159](https://github.com/morluto/rea/commit/155715942e6d8f549bb240529b887e0f86457d2b))
