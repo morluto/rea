@@ -371,10 +371,41 @@ describe("GodotPckArtifactReader", () => {
     });
   });
 
+  it.each([2, 3, 4] as const)(
+    "keeps stored files on both sides of a format %s patch removal record",
+    async (version) => {
+      const patch = buildGodotPck(version, [
+        { path: "first.gd", data: "one" },
+        { path: "gone.gd", data: "", flags: 2 },
+        { path: "last.gd", data: "two" },
+      ]);
+      await withReader(patch, async (reader) => {
+        const coverage: ArtifactReaderTraversal[] = [];
+        const entries = await list(reader, {
+          onCoverage: (facts) => coverage.push(facts),
+        });
+        expect(entries.map((entry) => entry.path)).toEqual([
+          "first.gd",
+          "last.gd",
+        ]);
+        expect(await text(await reader.open(entries[1]!))).toBe("two");
+        expect(coverage).toEqual([
+          {
+            status: "unknown",
+            limitations: [expect.stringContaining("1 Godot PCK patch removal")],
+          },
+        ]);
+        expect(reader.formatMetadata()).toMatchObject({
+          declared_file_count: 3,
+        });
+      });
+    },
+  );
+
   it.each([
     [
-      "a patch removal entry",
-      buildGodotPck(3, [{ path: "gone.gd", data: "", flags: 2 }]),
+      "unknown member flags",
+      buildGodotPck(3, [{ path: "gone.gd", data: "", flags: 8 }]),
       "unavailable",
     ],
     [

@@ -42,24 +42,33 @@ attachment and configuration restoration across clients.
 
 ## Start setup
 
+Install Node.js from a durable location (or put a stable `node` alias on
+`PATH`), use a [writable npm prefix](#user-owned-npm-installation), install
+`rea-agents` globally, and run setup:
+
 ```bash
-npx rea-agents setup
+npm install --global rea-agents
+rea setup
 ```
 
 Choose the agents to configure, review the proposed paths and changes, and
-approve the plan. npm's package-download approval and REA's setup approval are
+approve the plan. Global package installation and REA's setup approval are
 separate. Setup asks before changing agent configuration or installing Hopper.
 Restart the agents named in the completion message. Quit Claude Desktop fully
 before approving, because a running app can overwrite the registration; on
 Windows, see [where Claude Desktop reads its configuration](client-configuration.md#claude-desktop).
 
-During package resolution, npm may print a deprecation warning for `prebuild-install`
+During package installation, npm may print a deprecation warning for `prebuild-install`
 from transitive native dependencies (such as Frida). This warning originates from
-the upstream dependency tree and does not affect REA or indicate setup failure.
+the upstream dependency tree and does not affect REA or indicate installation failure.
 
-For the latest published release, use `npx rea-agents@latest setup`.
-[Package-runner and global-installation options](#package-runners-and-global-installation)
-cover explicit versions, Bun, runtime requirements, and the curl wrapper.
+For one-off CLI commands (`doctor`, `analyze`, `uninstall`) without a global
+install, you can use `npx -y rea-agents@latest …`, or pass a global update/pin via
+[package-runner and global-installation options](#package-runners-and-global-installation).
+Running `setup` directly from an `npx`/`bunx`/`pnpm dlx` package cache or an
+unaliased version-manager directory refuses to save transient MCP client
+registrations unless durable same-file aliases on `PATH` point to the runtime
+and REA entrypoint.
 
 ## Review setup changes
 
@@ -284,7 +293,8 @@ For REA setup, an empty `CLAUDE_CONFIG_DIR` is treated as unset: registration
 goes to `~/.claude.json` and the skill goes to `~/.claude/skills`.
 
 ```bash
-CLAUDE_CONFIG_DIR=~/.claude-rea npx rea-agents setup --client claude_code
+npm install --global rea-agents
+CLAUDE_CONFIG_DIR=~/.claude-rea rea setup --client claude_code
 CLAUDE_CONFIG_DIR=~/.claude-rea claude
 ```
 
@@ -300,8 +310,8 @@ environment and can otherwise inspect or recreate default-profile state:
 
 ```bash
 CLAUDE_CONFIG_DIR=~/.claude-rea claude mcp list
-CLAUDE_CONFIG_DIR=~/.claude-rea npx rea-agents doctor --client claude_code --skill --json
-CLAUDE_CONFIG_DIR=~/.claude-rea npx -y rea-agents@latest setup --client claude_code --dry-run
+CLAUDE_CONFIG_DIR=~/.claude-rea rea doctor --client claude_code --skill --json
+CLAUDE_CONFIG_DIR=~/.claude-rea rea setup --client claude_code --dry-run
 ```
 
 After reviewing an update plan, rerun that same prefixed setup command without
@@ -324,10 +334,10 @@ restore the previous selection afterward:
 $previousClaudeConfigDir = $env:CLAUDE_CONFIG_DIR
 try {
   $env:CLAUDE_CONFIG_DIR = Join-Path $HOME ".claude-rea"
-  npx rea-agents setup --client claude_code
+  rea setup --client claude_code
   claude mcp list
-  npx rea-agents doctor --client claude_code --skill --json
-  npx -y rea-agents@latest setup --client claude_code --dry-run
+  rea doctor --client claude_code --skill --json
+  rea setup --client claude_code --dry-run
   # After reviewing the plan, repeat setup without --dry-run and approve it.
   claude
   # Profile removal, when intended, also belongs inside this selected scope:
@@ -2271,49 +2281,76 @@ Run current setup to migrate recognized older `npx`/`bunx` registrations, with
 backups, then restart the client. Unrelated or unidentified registrations remain
 untouched. Setup does not prewarm a separate package-runner command.
 
-If setup itself runs from a package-runner cache, the registration depends on
-that cache entry and the selected runtime remaining installed. Removing either
-makes startup fail; it does not download or resolve another package. Changing
-package requests, cache roots, or runtimes selects a different installation. Doctor
-reports a registration of another installation as owned but stale, and setup
-refreshes it with a backup, when its script still resolves to the CLI script that
-an installed `node_modules/rea-agents/package.json` names. A removed cache entry
-leaves ownership unknown: restore the same installation first or manually remove
-the confirmed REA registration before running setup again. A global installation
-provides a more durable path.
+If setup itself runs from a package-runner cache (`_npx`, `pnpm dlx`, or the
+Bunx execution cache) or an unaliased version-manager directory without a durable
+same-file alias on `PATH`, setup refuses to save those transient paths and writes
+no client registration command. Install Node.js and `rea-agents` globally from
+durable paths (or provide stable same-file aliases on `PATH`), then run `rea setup`
+to write the registration and migrate any legacy `npx`/`bunx` registration.
+Doctor reports a saved registration of another durable installation as owned but
+stale, and setup refreshes it with a backup when its script still resolves to the
+CLI script named in an installed `node_modules/rea-agents/package.json`. A removed
+cache or versioned entry leaves ownership unknown: restore that installation or
+manually remove the confirmed REA registration before running setup again.
+
+## User-owned npm installation
+
+On Unix, global npm packages go under `{prefix}/lib/node_modules`, and their
+commands go under `{prefix}/bin`. The macOS Node.js installer and Linux system
+packages can select a prefix that your account cannot write.
+
+Check the current prefix with `npm config get prefix`. Keep an existing writable
+prefix. If you use system Node.js and need a user-owned prefix, back up
+`~/.npmrc` if it exists, then run:
+
+```sh
+npm config set prefix "$HOME/.local" --location=user
+export PATH="$HOME/.local/bin:$PATH"
+```
+
+This changes the destination of future global npm installations. It does not
+move existing packages. Version-manager users should keep their existing
+configuration and follow the durable-alias guidance below instead.
+
+Save the PATH export once in the startup file your shell reads. Default macOS
+Terminal sessions use zsh and read `~/.zprofile`. Bash login shells read the first
+existing file among `~/.bash_profile`, `~/.bash_login`, and `~/.profile`.
+Interactive non-login Bash shells read `~/.bashrc`. Open a new terminal and
+check `npm config get prefix` before installing REA globally.
 
 ## Package runners and global installation
+
+Global installs need a [writable npm prefix](#user-owned-npm-installation).
 
 Package runners can read project configuration. Acquire REA from a trusted
 working directory outside the target project and any REA source checkout, and
 pass absolute target paths to analysis commands. To run REA from its checkout,
 use the [source checkout instructions](#run-rea-from-a-checkout).
 REA cannot validate package acquisition that happens before its entrypoint starts.
-To request the latest release explicitly, use:
+Use `npx` or `bunx` for one-off CLI runs such as diagnostics or standalone analysis:
 
 ```bash
-npx rea-agents@latest setup
+npx -y rea-agents@latest doctor --json
 ```
 
-REA runs the version npm selects. To update older agent registrations, run the
-latest-version command and review its setup plan. For unattended package
-downloads, add `--yes` before the package name; this does not approve REA's
-setup changes.
-
-For an intentional rollback, make the package request explicit:
+For an intentional rollback check or one-off command on an earlier release, make
+the package request explicit:
 
 ```bash
-npm exec --yes --package=rea-agents@2.4.0 -- rea setup
+npm exec --yes --package=rea-agents@2.4.0 -- rea doctor --json
 ```
 
-Setup binds persistent MCP registrations to the installation that performed setup.
-Running current setup later migrates recognized legacy package-runner registrations
-through the normal reviewed setup transaction.
-
-With Bun, `bunx rea-agents setup` (or `bunx rea-agents@latest setup`) is the
-equivalent acquisition entry point. Managed registrations use the selected Bun
-executable and REA entry script directly. Windows registrations likewise use
-absolute runtime and script paths, without a package-runner command shim.
+For persistent MCP client registrations, install Node.js and REA from durable
+locations with a writable npm prefix (`npm install --global rea-agents` then
+`rea setup`, or an Aube shim / stable same-file `PATH` aliases outside cache and
+versioned directories). Running
+setup from a package-runner cache (`_npx`, `pnpm dlx`, or a Bunx execution cache) or
+from an unaliased `nvm`, `fnm`, Volta, `Homebrew Cellar`, `asdf`, `nodenv`,
+versioned `nvs`, `/nix/store`, numbered `mise/installs`, or numbered `/snap`
+location writes no client registration command. Setup with a durable global
+install also migrates recognized legacy `npx`/`bunx` registrations through the
+normal reviewed transaction. Windows registrations likewise require durable
+absolute runtime and script paths rather than cache or package-runner shims.
 
 REA supports Node.js 22.x (>=22.23.4), 24.x (>=24.22.1), and 26.12.1+. Node.js 23, 25, earlier 26.x releases, and prereleases are unsupported. It uses the npm already paired with that runtime and never upgrades Node.js, npm, or Homebrew.
 
@@ -2335,7 +2372,8 @@ on the shell `PATH`. Use the setup command above for the guided setup
 journey, `npx -y rea-agents@latest` for unattended one-off commands, or install globally
 with `npm install --global rea-agents` for a shell-visible `rea` command.
 
-For many concurrent agent sessions, run setup directly from a global installation
+For many concurrent agent sessions, use a writable npm prefix and run setup
+directly from a global installation
 to avoid keeping a separate npm launcher process for each MCP connection:
 
 ```bash
@@ -2347,9 +2385,9 @@ Review the plan, approve the selected client changes, then restart those clients
 This registers the installed entrypoint directly; installing the global package
 alone does not replace existing `npx` registrations. Each client still has its own
 REA process and analysis state. Direct registrations follow the installed CLI;
-use `rea update` to update it. Running setup through `npx` again selects the
-installation that executes setup, potentially in npm's temporary package cache;
-retain that cache entry for as long as the registration uses it.
+use `rea update` to update it. Package-runner launches (`npx` / `bunx`) are
+suitable for one-off CLI commands (`doctor`, `analyze`, `uninstall`); rerun
+`rea setup` from a durable installation when changing Node.js or REA paths.
 
 ### npm workspace errors before REA starts
 

@@ -797,8 +797,9 @@ editable setting or active worker telemetry.
 
 `inspect_artifact` and `extract_artifact` accept `bun`, `dotnet_bundle`,
 `node_sea`, `godot`, `iso9660`, `deno`, `wxapkg`, `tar` and
-`android_sparse_image`, `android_vbmeta`, `media_asset`, `android_dtbo` and
-`kubernetes_audit_log` groups in `artifact_limits`. Their controls apply when
+`android_sparse_image`, `android_super_image`, `android_vbmeta`,
+`media_asset`, `android_dtbo` and `kubernetes_audit_log` groups in
+`artifact_limits`. Their controls apply when
 recognition or inventory encounters that format. Supplying a policy does not
 assert the format is present. Unsupported keys are rejected. Each group follows
 one domain-owned default policy. See [.NET bundles](../dotnet-bundles.md),
@@ -807,8 +808,14 @@ one domain-owned default policy. See [.NET bundles](../dotnet-bundles.md),
 [wxapkg](../wxapkg.md), [tar](../tar-archives.md),
 [Android sparse images](../guides/firmware/android-sparse-image.md),
 [Android vbmeta](../guides/firmware/android-vbmeta.md),
-[media asset headers](../media-asset-headers.md) and
-[Android DTBO partition images](../android-dtbo.md) for format semantics.
+[media asset headers](../media-asset-headers.md),
+[Android DTBO partition images](../android-dtbo.md) and
+[Kubernetes audit logs](../guides/artifacts/kubernetes-audit-logs.md) for format semantics.
+
+For [Android dynamic partition images](../guides/firmware/firmware-analysis.md#inventory-android-dynamic-partitions),
+`artifact_limits.android_super_image` bounds the declared metadata slot
+count and byte reservation, and the total table records examined across
+copies. The defaults are four slots, 2 MiB, and 8,192 records.
 
 `artifact_limits.kubernetes_audit_log.line_bytes` sets the largest audit JSON
 record inspected from the log (default 4 MiB, range 1 byte to 16 MiB). The

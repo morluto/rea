@@ -8,6 +8,7 @@ import { traverseFast } from "@babel/types";
 
 import { projectForTest } from "../lib/test-projects.mjs";
 import { mayGateTestToDarwin } from "./darwin-gate-candidates.mjs";
+import { parseTestSelection } from "./test-selection.mjs";
 
 // Tests gated to macOS never run on the Linux lanes, so the macOS lane runs
 // every one of them. A gate is a Vitest `skipIf`/`runIf` condition, or a
@@ -208,6 +209,21 @@ export const darwinGatedTests = (root) => {
 };
 
 const main = () => {
+  if (process.argv[2] === "--confirm-selected") {
+    const selection = parseTestSelection(process.env.CI_TEST_SELECTION ?? "");
+    if (selection.mode !== "selected")
+      throw new Error("Expected a selected test inventory");
+    const gated = selection.files.find((path) =>
+      isDarwinGatedTestSource(readFileSync(path, "utf8")),
+    );
+    console.error(
+      gated
+        ? `macOS-gated test: ${gated}`
+        : "No selected test is gated to macOS",
+    );
+    console.log(`apple=${gated !== undefined}`);
+    return;
+  }
   const tests = darwinGatedTests(process.cwd());
   if (tests.length === 0)
     throw new Error("No darwin-gated test files were discovered.");

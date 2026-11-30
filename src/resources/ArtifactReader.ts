@@ -47,6 +47,7 @@ export interface ArtifactReaderFailureOptions extends ErrorOptions {
   /** Exact authority for all reported cleanup; undefined leaves ownership unknown. */
   readonly cleanupLeases?: readonly AnalysisCleanupLease[] | undefined;
   readonly partialObservation?: AnalysisPartialObservation | undefined;
+  readonly secondaryFailures?: readonly ArtifactReaderFailure[];
   /** The constrained resource bound for a limit failure. */
   readonly boundary?: ArtifactLimitBoundary;
   /** For a `file-size` limit, the observed size the refused read needs. */
@@ -276,6 +277,7 @@ export interface ArtifactReader {
     | "android-ota-payload"
     | "android-vbmeta"
     | "android-sparse-image"
+    | "android-super-image"
     | "ubi-image"
     | "iso9660"
     | "uefi"
@@ -335,6 +337,7 @@ export class ArtifactReaderFailure extends Error {
   readonly cleanup: AnalysisCleanupObservation | undefined;
   readonly cleanupLeases: readonly AnalysisCleanupLease[] | undefined;
   partialObservation: AnalysisPartialObservation | undefined;
+  secondaryFailures: readonly ArtifactReaderFailure[] | undefined;
   /** The constrained bound for a `limit` reason, when the reader knows it. */
   readonly boundary: ArtifactLimitBoundary | undefined;
   readonly observedBytes: bigint | undefined;
@@ -403,6 +406,7 @@ export class ArtifactReaderFailure extends Error {
     this.cleanupLeases =
       options?.cleanupLeases ?? (this.cleanup === undefined ? [] : undefined);
     this.partialObservation = options?.partialObservation;
+    this.secondaryFailures = options?.secondaryFailures;
     this.boundary = options?.boundary;
     this.observedBytes = options?.observedBytes;
     this.admission = options?.admission;
@@ -430,6 +434,7 @@ export class ArtifactReaderFailure extends Error {
     | "parserLimit"
     | "fixedAllowance"
     | "parseFailure"
+    | "secondaryFailures"
   > & { readonly integrityCheck: ArtifactIntegrityCheck | undefined } {
     return {
       ...(this.userMessage === undefined
@@ -455,6 +460,9 @@ export class ArtifactReaderFailure extends Error {
       ...(this.parseFailure === undefined
         ? {}
         : { parseFailure: this.parseFailure }),
+      ...(this.secondaryFailures === undefined
+        ? {}
+        : { secondaryFailures: this.secondaryFailures }),
       integrityCheck: this.integrityCheck,
     };
   }
@@ -462,6 +470,11 @@ export class ArtifactReaderFailure extends Error {
   /** Retain completed facts when a later artifact step fails. */
   retainPartialObservation(observation: AnalysisPartialObservation): this {
     this.partialObservation ??= observation;
+    return this;
+  }
+
+  retainSecondaryFailure(failure: ArtifactReaderFailure): this {
+    this.secondaryFailures = [...(this.secondaryFailures ?? []), failure];
     return this;
   }
 

@@ -449,7 +449,10 @@ it.for([
     const { directory, base } = await fixture();
     const test = "tests/boundary/filesystem/gated.test.ts";
     const head = await change(directory, [test], source);
-    expect(await classify(directory, base, head)).toMatchObject({ apple });
+    expect(await classify(directory, base, head)).toMatchObject({
+      apple,
+      confirmAppleTests: apple,
+    });
   },
 );
 
@@ -476,6 +479,19 @@ it.for([
     });
   },
 );
+
+it("keeps explicit Apple coverage when a changed test also looks gated", async () => {
+  const { directory, base } = await fixture();
+  const head = await change(
+    directory,
+    ["tests/boundary/filesystem/inesArtifact.test.ts"],
+    'it.skipIf(process.platform === "linux")("runs", () => {});\n',
+  );
+  expect(await classify(directory, base, head)).toMatchObject({
+    apple: true,
+    confirmAppleTests: false,
+  });
+});
 
 it("does not select the macOS lane for a deleted macOS-gated test", async () => {
   const { directory } = await fixture();
@@ -1927,6 +1943,27 @@ it.each(["test:sqlite", "test:sqlite:run"])(
     });
   },
 );
+
+it.each(
+  (
+    [
+      ["test:coverage:reverse-tools", "reverse_tools"],
+      ["test:mutation:reverse-tools", "reverse_tools"],
+      ["test:python", "python"],
+      ["test:sqlite", "sqlite"],
+      ["test:sqlite:run", "sqlite"],
+    ] as const
+  ).flatMap(([target, scope]) =>
+    ["pre", "post"].map((prefix) => [`${prefix}${target}`, scope] as const),
+  ),
+)("routes a change to %s to the %s lane", async (script, scope) => {
+  expect(
+    await classifyPackage(
+      JSON.stringify({ scripts: { [script]: "node before.mjs" } }),
+      JSON.stringify({ scripts: { [script]: "node after.mjs" } }),
+    ),
+  ).toMatchObject({ code: true, [scope]: true, runtime: false });
+});
 
 it("keeps unrelated test script changes off the SQLite runtime matrix", async () => {
   expect(
