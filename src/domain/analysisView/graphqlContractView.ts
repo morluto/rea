@@ -10,6 +10,7 @@ import {
   type GraphqlContract,
 } from "../apiContract/graphqlContract.js";
 import { graphqlContractViewRequestSchema } from "../apiContract/graphqlContractQuery.js";
+import type { JsonValue } from "../jsonValue.js";
 import { ok } from "../result.js";
 import type { AnalysisViewParent } from "./analysisViewParent.js";
 import {
@@ -23,7 +24,12 @@ import {
   selectedViewPage,
 } from "./analysisViewCoverage.js";
 import { invalidAnalysisView } from "./analysisViewErrors.js";
-import { pickFields, selectViewRows, filterSet } from "./selectViewRows.js";
+import {
+  PLACEHOLDER_COVERAGE,
+  selectByteBoundedViewRows,
+  type ByteBoundedPageOwner,
+} from "./byteBoundedViewRows.js";
+import { pickFields, filterSet } from "./selectViewRows.js";
 
 export const graphqlContractViewContextSchema = graphqlContractSchema.omit({
   types: true,
@@ -79,6 +85,7 @@ type View = z.output<typeof graphqlContractViewRequestSchema>;
 const select = <Row extends object, Key extends keyof Row>(
   rows: readonly Row[],
   view: View,
+  owner: ByteBoundedPageOwner,
   filters: Partial<Record<keyof Row, ReadonlySet<string> | undefined>>,
   columns: {
     readonly defaults: readonly string[];
@@ -106,13 +113,16 @@ const select = <Row extends object, Key extends keyof Row>(
           }
           return true;
         };
-  return selectViewRows(
+  return selectByteBoundedViewRows(
     rows,
     view,
-    matches,
-    (row) =>
-      pickFields(row as Record<string, unknown>, keys) as Partial<Row> &
-        Pick<Row, Key>,
+    {
+      matches,
+      project: (row) =>
+        pickFields(row as Record<string, unknown>, keys) as Partial<Row> &
+          Pick<Row, Key>,
+    },
+    owner,
   );
 };
 const referenceColumns = {
@@ -127,12 +137,17 @@ const referenceColumns = {
   required: ["reference_id", "definition_id", "source", "state", "reason"],
 } as const;
 
-const selectRows = (report: GraphqlContract, view: View) => {
+const selectRows = (
+  report: GraphqlContract,
+  view: View,
+  owner: ByteBoundedPageOwner,
+) => {
   switch (view.collection) {
     case "types":
       return select(
         report.types,
         view,
+        owner,
         {
           type_id: filterSet(view.type_ids),
           name: filterSet(view.names),
@@ -146,6 +161,7 @@ const selectRows = (report: GraphqlContract, view: View) => {
       return select(
         report.fields,
         view,
+        owner,
         {
           field_id: filterSet(view.field_ids),
           field_key: filterSet(view.field_keys),
@@ -160,6 +176,7 @@ const selectRows = (report: GraphqlContract, view: View) => {
       return select(
         report.definitions,
         view,
+        owner,
         {
           definition_id: filterSet(view.definition_ids),
           name: filterSet(view.names),
@@ -174,6 +191,7 @@ const selectRows = (report: GraphqlContract, view: View) => {
       return select(
         report.references,
         view,
+        owner,
         {
           reference_id: filterSet(view.reference_ids),
           definition_id: filterSet(view.definition_ids),
@@ -186,6 +204,7 @@ const selectRows = (report: GraphqlContract, view: View) => {
       return select(
         report.fragment_spreads,
         view,
+        owner,
         {
           definition_id: filterSet(view.definition_ids),
           name: filterSet(view.names),
@@ -205,6 +224,7 @@ const selectRows = (report: GraphqlContract, view: View) => {
       return select(
         report.diagnostics,
         view,
+        owner,
         {
           code: filterSet(view.codes),
         },
@@ -265,11 +285,19 @@ export const projectGraphqlContractView = (
       summary: context,
       coverage: completeWithinViewCoverage(1),
     });
-  const selected = selectRows(report, view);
+  const envelope = { ...shared, ...context, view };
+  const selected = selectRows(report, view, {
+    parentEvidenceId: parent.evidenceId,
+    envelope: {
+      ...envelope,
+      items: [],
+      coverage: PLACEHOLDER_COVERAGE,
+    } as JsonValue,
+    facet: `GraphQL ${view.collection}`,
+  });
+  if (!selected.ok) return selected;
   return ok({
-    ...shared,
-    ...context,
-    view,
-    ...selectedViewPage(view.offset, selected),
+    ...envelope,
+    ...selectedViewPage(view.offset, selected.value),
   });
 };

@@ -396,6 +396,8 @@ export const windowsP0Capabilities = (
           available: false,
           reason: "Windows Ghidra P0 does not admit database mutation.",
           availabilityCode: "unsupported_host",
+          remediation:
+            "Windows Ghidra P0 is read-only. No configuration flag enables database edits. Continue read-only analysis here, or run a separate REA session inside WSL2/Linux with Linux Ghidra and a supported Linux JDK, then reopen the target as a fresh import for annotations. Run the MCP server inside that runtime too; changing the Windows registration does not enable mutation.",
           limitations,
         });
       return readiness.available

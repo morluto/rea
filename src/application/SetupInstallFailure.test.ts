@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { HOPPER_PUBLISHER } from "../domain/hopperPublisher.js";
+import { unsupportedLinuxHopperSetupRemediation } from "./LinuxHopper.js";
 import { setupInstallFailure } from "./SetupInstallFailure.js";
 
 describe("macOS Hopper setup failure projection", () => {
@@ -38,6 +39,26 @@ describe("macOS Hopper setup failure projection", () => {
     const unsupported = setupInstallFailure("unsupported_host");
     expect(unsupported.code).toBe("unsupported_host");
     expect(incompatible.remediation).not.toBe(unsupported.remediation);
+  });
+
+  it("names the detected Linux host when automated Hopper setup does not apply", () => {
+    const distribution = {
+      id: "bazzite",
+      versionId: "43",
+      packageFamily: "rpm",
+      architecture: "x64",
+      hopperSetupSupported: false,
+    } as const;
+    const result = setupInstallFailure("unsupported_host", {
+      platform: "linux",
+      distribution,
+    });
+    expect(result.code).toBe("unsupported_host");
+    expect(result.remediation).toBe(
+      unsupportedLinuxHopperSetupRemediation(distribution),
+    );
+    for (const fact of ["bazzite", "43", "rpm", "x64", "Ubuntu 24.04+"])
+      expect(result.remediation).toContain(fact);
   });
 });
 
@@ -174,6 +195,23 @@ describe("Linux package-manager setup failure projection", () => {
     expect(result.remediation).toContain(
       "Setup was cancelled. Run rea doctor to inspect the current state before retrying.",
     );
+  });
+
+  it("reports a potentially running transaction when forced exit leaves archive use unknown", () => {
+    const result = setupInstallFailure("authorization_or_package_manager", {
+      packageFailure: {
+        command: "/usr/bin/timeout 900s dnf install hopper",
+        exitCode: "SIGKILL",
+        stdout: "",
+        stderr: "configuration in progress",
+        outputTruncated: false,
+        censusIncomplete: true,
+      },
+    });
+    if (result.status !== "failed") throw new Error("expected failure");
+    expect(result.remediation).toContain("transaction may still be running");
+    expect(result.remediation).toContain("exit SIGKILL");
+    expect(result.remediation).toContain("configuration in progress");
   });
 });
 

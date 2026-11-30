@@ -29,6 +29,7 @@ import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import pino from "pino";
 import { ConfigurationError } from "../../../../src/domain/configurationErrors.js";
 import { withVerifierCleanup } from "../../../../scripts/lib/verifier-cleanup.mjs";
+import { awaitAcknowledgement } from "../../../fixtures/lifecycleAcknowledgement.js";
 import { phaseArrival, phaseGate } from "../../../support/lifecycleHarness.js";
 import type { Logger } from "pino";
 import type { ProgressUpdate } from "../../../../src/ports/ProgressReporter.js";
@@ -1560,13 +1561,23 @@ it("applies one startup deadline and removes the private runtime", async () => {
 it("returns an elapsed startup again until its deadline changes or the client closes", async () => {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
   let deadlineMs = 30;
-  const launcher = new FixtureLauncher("silent");
-  const client = clientFor(launcher, {
-    startupTimeoutMs: 30,
-    readStartupTimeoutMs: () => deadlineMs,
-  });
+  const launch = vi.fn<GhidraLauncher["launch"]>();
+  const client = clientFor(
+    { launch },
+    {
+      startupTimeoutMs: 30,
+      readStartupTimeoutMs: () => deadlineMs,
+    },
+  );
   const elapse = async () => {
+    const fixture = new FixtureLauncher("silent");
+    launch.mockImplementationOnce((session) => fixture.launch(session));
     const pending = client.start();
+    await awaitAcknowledgement(
+      fixture.started,
+      pending,
+      "silent fixture spawn",
+    );
     await vi.advanceTimersByTimeAsync(deadlineMs);
     return waitFor(() => pending);
   };
@@ -1578,7 +1589,7 @@ it("returns an elapsed startup again until its deadline changes or the client cl
   });
   // The same target, profile and deadline would run it out again.
   const repeated = await client.start();
-  expect(launcher.runtimeRoots).toHaveLength(1);
+  expect(launch).toHaveBeenCalledTimes(1);
   expect(repeated).toEqual(first);
 
   deadlineMs = 40;
@@ -1586,7 +1597,7 @@ it("returns an elapsed startup again until its deadline changes or the client cl
     ok: false,
     error: { kind: "timeout", timeoutMs: 40 },
   });
-  expect(launcher.runtimeRoots).toHaveLength(2);
+  expect(launch).toHaveBeenCalledTimes(2);
 
   await client.close();
   await expect(elapse()).resolves.toMatchObject({
@@ -1594,7 +1605,7 @@ it("returns an elapsed startup again until its deadline changes or the client cl
     error: { kind: "timeout", timeoutMs: 40 },
   });
   vi.useRealTimers();
-  expect(launcher.runtimeRoots).toHaveLength(3);
+  expect(launch).toHaveBeenCalledTimes(3);
 });
 
 it("forgets an elapsed startup that a close interrupted during its cleanup", async () => {

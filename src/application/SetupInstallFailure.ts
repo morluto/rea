@@ -5,7 +5,11 @@ import {
   type HopperRequestFailure,
 } from "./HopperDownload.js";
 import { HOPPER_LINUX_PRIMARY_FINGERPRINT } from "./HopperReleaseFeed.js";
-import type { LinuxPackageInstallFailure } from "./LinuxHopper.js";
+import {
+  unsupportedLinuxHopperSetupRemediation,
+  type LinuxDistribution,
+  type LinuxPackageInstallFailure,
+} from "./LinuxHopper.js";
 
 export type SetupFailureCode =
   | "unsupported_host"
@@ -111,7 +115,7 @@ const packageManagerRemediation = (
   const excerpt = packageOutputExcerpt(failure);
   const observed =
     excerpt === "" ? "no output was captured." : `its output: ${excerpt}`;
-  return `${completionWindowText(failure)}The system package-manager command failed (${failure.command}; ${status}); ${observed} Resolve the reported problem, grant the authorization the command needs, or install the planned Hopper package and Linux runtime dependencies manually, then rerun rea setup.`;
+  return `${packageTransactionStateText(failure)}The system package-manager command failed (${failure.command}; ${status}); ${observed} Resolve the reported problem, grant the authorization the command needs, or install the planned Hopper package and Linux runtime dependencies manually, then rerun rea setup.`;
 };
 
 const cancelledPackageText = (failure: LinuxPackageInstallFailure): string => {
@@ -120,12 +124,19 @@ const cancelledPackageText = (failure: LinuxPackageInstallFailure): string => {
   const excerpt = packageOutputExcerpt(failure);
   const observed =
     excerpt === "" ? "no output was captured" : `its output: ${excerpt}`;
-  return `${completionWindowText(failure)}The package-manager command was ${failure.command} (${status}); ${observed}. `;
+  return `${packageTransactionStateText(failure)}The package-manager command was ${failure.command} (${status}); ${observed}. `;
 };
 
-const completionWindowText = (failure: LinuxPackageInstallFailure): string => {
+const packageTransactionStateText = (
+  failure: LinuxPackageInstallFailure,
+): string => {
+  const recovery =
+    "Inspect the package state and repair it before retrying so a second transaction does not overlap. ";
   const window = failure.completionWindow;
-  if (window === undefined) return "";
+  if (window === undefined)
+    return failure.censusIncomplete === true
+      ? `The package-manager transaction may still be running. ${recovery}`
+      : "";
   const minutes = window.timeoutMs / 60_000;
   const bound = Number.isInteger(minutes)
     ? `${minutes} minutes`
@@ -133,7 +144,7 @@ const completionWindowText = (failure: LinuxPackageInstallFailure): string => {
   const outcome = window.signalDelivered
     ? `REA stopped the package-manager transaction after ${bound}.`
     : `The completion window of ${bound} elapsed and the privileged process could not be signalled. It may still be running.`;
-  return `${outcome} Inspect the package state and repair it before retrying so a second transaction does not overlap. `;
+  return `${outcome} ${recovery}`;
 };
 
 /**
@@ -147,12 +158,14 @@ export const setupInstallFailure = (
     readonly packageFailure?: LinuxPackageInstallFailure | undefined;
     readonly platform?: NodeJS.Platform;
     readonly download?: HopperRequestFailure | undefined;
+    readonly distribution?: LinuxDistribution | undefined;
   } = {},
 ): SetupHopperInstallFailure => {
   const failure = stageFailure(
     reason,
     context.packageFailure,
     context.platform ?? "darwin",
+    context.distribution,
   );
   return context.download === undefined
     ? failure
@@ -167,13 +180,17 @@ const stageFailure = (
   reason: HopperInstallFailureReason,
   packageFailure: LinuxPackageInstallFailure | undefined,
   platform: NodeJS.Platform,
+  distribution: LinuxDistribution | undefined,
 ): SetupHopperInstallFailure => {
   switch (reason) {
     case "unsupported_host":
       return {
         status: "failed",
         code: "unsupported_host",
-        remediation: "Use a supported host, then rerun rea setup.",
+        remediation:
+          platform === "linux"
+            ? unsupportedLinuxHopperSetupRemediation(distribution)
+            : "Use a supported host, then rerun rea setup.",
       };
     case "incompatible_host_version":
       return {

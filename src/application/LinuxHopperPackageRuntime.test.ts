@@ -679,6 +679,39 @@ describe("Linux Hopper package failure during drain", () => {
     }
   });
 
+  it.each(["SIGKILL", 137] as const)(
+    "keeps archive use unknown after a wrapped package command reports %s",
+    async (exitCode) => {
+      const directory = await createTestTempDirectory("rea-package-killed-");
+      const host = systemLinuxHopperInstallHost(
+        { XDG_CACHE_HOME: directory },
+        async () => undefined,
+      );
+      const command = vi
+        .spyOn(boundedCommands, "execFileBoundedOutput")
+        .mockResolvedValue({
+          exitCode,
+          stdout: "",
+          stderr: "configuration in progress",
+          outputTruncated: false,
+        });
+      try {
+        const result = await host.installPackage(
+          "rpm",
+          "/tmp/verified-hopper.rpm",
+        );
+        expect(result).toMatchObject({
+          status: "failed",
+          failure: { exitCode, censusIncomplete: true },
+        });
+        expect(result).not.toHaveProperty("failure.completionWindow");
+      } finally {
+        command.mockRestore();
+        await host.close?.();
+      }
+    },
+  );
+
   it("keeps a descendant reported with GNU timeout status 124", async () => {
     const directory = await createTestTempDirectory(
       "rea-package-window-124-hold-",

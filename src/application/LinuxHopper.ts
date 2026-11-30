@@ -65,6 +65,30 @@ const SUPPORTED_RELEASE_ARCHITECTURE: NodeJS.Architecture = "x64";
 export const LINUX_HOPPER_SETUP_HOSTS =
   "an x86_64 host running Ubuntu 24.04+, Fedora 41+, Nobara 44+, Arch Linux, CachyOS, or Omarchy";
 
+/**
+ * Name the detected Linux host, then the hosts that can install Hopper.
+ * An unreadable distribution stays an explicit unknown rather than looking
+ * like a supported host that failed later.
+ */
+export const unsupportedLinuxHopperSetupRemediation = (
+  distribution: LinuxDistribution | undefined,
+): string => {
+  const requirement = `Automated Hopper setup requires ${LINUX_HOPPER_SETUP_HOSTS}; configure an existing supported provider instead.`;
+  if (distribution === undefined)
+    return `This Linux distribution could not be read. ${requirement}`;
+  const version =
+    distribution.versionId === undefined ? "" : ` ${distribution.versionId}`;
+  const family =
+    distribution.packageFamily === undefined
+      ? ""
+      : `, ${distribution.packageFamily} packages`;
+  const architecture =
+    distribution.architecture === undefined
+      ? ""
+      : ` on ${distribution.architecture}`;
+  return `This host reports ${distribution.id}${version}${family}${architecture}. ${requirement}`;
+};
+
 /** Package mutations disclosed before a Linux Hopper installation. */
 export interface LinuxHopperInstallDisclosure {
   readonly networkOrigins: readonly string[];
@@ -105,6 +129,8 @@ export const linuxHopperInstallDisclosure = (
 interface LinuxDistributionIdentity {
   readonly id: string;
   readonly versionId?: string;
+  /** Architecture used to decide whether the pinned Hopper package applies. */
+  readonly architecture?: NodeJS.Architecture;
 }
 
 /**
@@ -303,6 +329,11 @@ export type LinuxHopperInstallResult =
       readonly download?: HopperRequestFailure;
       /** Original caller cancellation, without flattening its value into text. */
       readonly cancellationReason?: unknown;
+      /**
+       * Host classification that refused automated setup. Absent when
+       * os-release could not be read.
+       */
+      readonly distribution?: LinuxDistribution;
     } & { readonly cleanupFailure?: LinuxHopperTemporaryCleanupFailure });
 
 /** Failed removal of an owned temporary install directory. */
@@ -430,6 +461,7 @@ export const parseLinuxDistribution = (
       (id === "nobara" && versionAtLeast(versionId, 44)));
   const identity = {
     id,
+    architecture,
     ...(versionId === undefined ? {} : { versionId }),
   };
   return hopperSetupSupported
@@ -525,7 +557,11 @@ export const installLinuxHopper = async (
     return cancelledInstall(options.signal?.reason);
   const distribution = await host.distribution();
   if (distribution?.hopperSetupSupported !== true)
-    return { status: "failed", reason: "unsupported_host" };
+    return {
+      status: "failed",
+      reason: "unsupported_host",
+      ...(distribution === undefined ? {} : { distribution }),
+    };
   let temporary: string | undefined;
   let installedHold: PackageArchiveHold | undefined;
   let result: LinuxHopperInstallResult;
@@ -1009,18 +1045,19 @@ const runPackageManagerCommand = async (
   // A transaction that exits 0 finished. A timeout that races that exit
   // does not replace the successful result. A descendant or an incomplete
   // census still keeps the staged archive.
-  const installedHold: PackageArchiveHold = {
-    ...(output.unfinishedTransaction === undefined
-      ? {}
-      : { unfinishedTransaction: output.unfinishedTransaction }),
-    ...(output.unfinishedDescendants === undefined
-      ? {}
-      : { unfinishedDescendants: output.unfinishedDescendants }),
-    ...(output.censusIncomplete === true
-      ? { censusIncomplete: true as const }
-      : {}),
+  // GNU timeout can report SIGKILL (or status 137) when either the wrapper
+  // or the wrapped command was killed. Without our own stop observation,
+  // exit status alone cannot establish whether the transaction is still using
+  // the staged archive.
+  const ambiguousWrappedStop =
+    command.completionBounded &&
+    output.stopped === undefined &&
+    (output.exitCode === "SIGKILL" || output.exitCode === 137);
+  const archiveHold: PackageArchiveHold = {
+    ...holdSpread(output),
+    ...(ambiguousWrappedStop ? { censusIncomplete: true as const } : {}),
   };
-  if (output.exitCode === 0) return { status: "installed", ...installedHold };
+  if (output.exitCode === 0) return { status: "installed", ...archiveHold };
   const windowElapsed =
     output.stopped === "timeout" ||
     (command.completionBounded && output.exitCode === 124);
@@ -1050,15 +1087,7 @@ const runPackageManagerCommand = async (
           },
         }
       : {}),
-    ...(output.unfinishedTransaction !== undefined
-      ? { unfinishedTransaction: output.unfinishedTransaction }
-      : {}),
-    ...(output.unfinishedDescendants !== undefined
-      ? { unfinishedDescendants: output.unfinishedDescendants }
-      : {}),
-    ...(output.censusIncomplete === true
-      ? { censusIncomplete: true as const }
-      : {}),
+    ...archiveHold,
   };
   if (windowElapsed && isAborted(signal) && !ownStatus && !stopUndelivered)
     return { status: "cancelled", cause: signal.reason, failure };

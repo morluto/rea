@@ -87,21 +87,22 @@ describe.each(["vscode", "copilot_cli", "opencode", "commandcode"])(
         expect(await inspectClientConfiguration(client, {}, command)).toEqual({
           status: "already_current",
         });
-        expect(
-          await readClientRegistrationStatuses(home, currentCommandPath, {
+        const statuses = await readClientRegistrationStatuses(
+          home,
+          currentCommandPath,
+          {
             platform: "linux",
             environment: {},
-          }),
-        ).toEqual([
-          {
-            client: name,
-            config_path: client.configPath,
-            state: "aligned",
-            command,
-            command_identity: "owned",
-            remediation: null,
           },
-        ]);
+        );
+        expect(statuses.find(({ client }) => client === name)).toEqual({
+          client: name,
+          config_path: client.configPath,
+          state: "aligned",
+          command,
+          command_identity: "owned",
+          remediation: null,
+        });
         expect(await configureClientConfiguration(client, {}, command)).toEqual(
           {
             status: "unchanged",
