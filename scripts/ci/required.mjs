@@ -71,7 +71,7 @@ if (!warm)
       testMode === "selected" &&
       outputs.confirm_apple_tests === "true" &&
       jobs.build?.result === "success" &&
-      jobs.build.outputs?.apple === "false"
+      jobs.build.outputs?.apple_test_gate === "false"
     )
       continue;
     required.push(

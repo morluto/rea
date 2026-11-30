@@ -1138,15 +1138,18 @@ it("runs a selected PR subset in planner-owned groups and still gates it", async
     );
   const ran = { build: "success", "test-shard": "success" };
   const applePlan = { apple: "true", confirm_apple_tests: "true" };
-  const portableBuild = { result: "success", outputs: { apple: "false" } };
+  const portableBuild = {
+    result: "success",
+    outputs: { apple_test_gate: "false" },
+  };
   const skippedApple = { ...ran, "apple-artifacts": "skipped" };
   await expect(
     gate(applePlan, { ...skippedApple, build: portableBuild }),
   ).resolves.toMatchObject({ stderr: "" });
   for (const build of [
     "success",
-    { result: "success", outputs: { apple: "true" } },
-    { result: "success", outputs: { apple: "invalid" } },
+    { result: "success", outputs: { apple_test_gate: "true" } },
+    { result: "success", outputs: { apple_test_gate: "invalid" } },
   ])
     await expect(
       gate(applePlan, { ...skippedApple, build }),

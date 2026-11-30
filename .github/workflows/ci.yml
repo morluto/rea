@@ -511,7 +511,7 @@ jobs:
     name: Build package
     needs: changes
     outputs:
-      apple: ${{ needs.changes.outputs.apple == 'true' && steps.apple-tests.outputs.apple != 'false' }}
+      apple_test_gate: ${{ steps.apple-tests.outputs.apple }}
     # Reusable provider workflows consume this run's portable build artifact,
     # even when a workflow-only edit selects the lane without portable tests.
     if: needs.changes.outputs.code == 'true' || needs.changes.outputs.build_cache == 'true'
@@ -762,7 +762,7 @@ jobs:
           CI_VERIFY_TEST_INVENTORY: "true"
           CI_COMPARE_TEST_SHADOW: ${{ steps.shadow-download.outcome == 'success' }}
           CI_TEST_SELECTION: ${{ needs.changes.outputs.test_selection }}
-          CI_APPLE_SELECTED: ${{ needs.build.outputs.apple }}
+          CI_APPLE_SELECTED: ${{ needs.changes.outputs.apple == 'true' && needs.build.outputs.apple_test_gate != 'false' }}
           CI_PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: node scripts/ci/test-report.mjs
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -989,7 +989,7 @@ jobs:
   apple-artifacts:
     name: Real Apple artifact CLI/MCP E2E
     needs: [changes, static, build]
-    if: needs.build.outputs.apple == 'true'
+    if: needs.changes.outputs.apple == 'true' && needs.build.outputs.apple_test_gate != 'false'
     runs-on: macos-15
     # Passing runs took 10-15 minutes on macOS runners of varying speed before
     # the discovered macOS-gated tests added about 7.5 minutes; a 15-minute
