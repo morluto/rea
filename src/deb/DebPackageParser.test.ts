@@ -1023,12 +1023,8 @@ it("resolves a GNU ar long name at the name limit", async () => {
 });
 
 it.for([
-  [
-    "past the end of the string table",
-    "/40",
-    /outside the 18-byte string table/u,
-  ],
-  ["at an empty string-table entry", "/17", /empty string-table entry/u],
+  ["past the end of the string table", "/40", /Invalid GNU ar name reference/u],
+  ["at an empty string-table entry", "/17", /Invalid GNU ar name reference/u],
 ] as const)(
   "refuses a GNU ar long name reference %s with the partial report",
   async ([, reference, message]) => {
@@ -1614,4 +1610,24 @@ it("counts large multi-million-line conffiles and blank-padded md5sums without l
     missing_from_inventory: 0,
     missing_from_md5sums: 0,
   });
+});
+
+it("preserves GNU ar filename whitespace and rejects unterminated name tables", async () => {
+  const named = (name: string) =>
+    gnuLongNameReferences(
+      debPackageFixture({
+        extraMembers: [
+          { name: "//", data: Buffer.from(name) },
+          { name: "/0", data: Buffer.alloc(0) },
+        ],
+      }),
+    );
+  expect(
+    (await parse(named(" leading.o /\n"))).ar.extra_member_names,
+  ).toContain(" leading.o ");
+  const error = await expectFailure(
+    () => parse(named("unterminated.o")),
+    DebPackageFormatFailure,
+  );
+  expect(error.message).toContain("Invalid GNU ar name reference");
 });

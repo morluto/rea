@@ -5,6 +5,8 @@
 
 # REA: مهندسی معکوس هر چیزی
 
+<img src="../assets/rea-logo.png" alt="REA: مهندسی معکوس هر چیزی" width="240">
+
 ### یک MCP برای مهندسی معکوس فایل‌های باینری، برنامه‌ها و رفتار زمان اجرا.
 
 **قابلیتی دیده‌اید که دوستش دارید؟ سازوکارش را تا سطح باینری درک کنید.**
@@ -19,11 +21,11 @@
 
 **[وب‌سایت](https://rea.tools/fa/) · [راهنماها](https://rea.tools/fa/guides/) · [نمونه‌های عملی](https://rea.tools/fa/showcase/)**
 
-<a href="https://discord.com/invite/GkcryMnJDM"><img alt="به انجمن REA در دیسکورد بپیوندید" src="https://img.shields.io/badge/Join%20us%20on%20Discord-5865F2?style=for-the-badge&logo=discord&logoColor=white" height="40"></a>
+<a href="https://discord.com/invite/GkcryMnJDM"><img alt="به انجمن REA در دیسکورد بپیوندید" src="https://img.shields.io/badge/Join%20us%20on%20Discord-5865F2?style=for-the-badge&logo=discord&logoColor=white" height="40"></a> <a href="https://x.com/intent/follow?screen_name=reatools"><img alt="REA را در X دنبال کنید" src="https://img.shields.io/badge/Follow%20us%20on%20X-000000?style=for-the-badge&logo=x&logoColor=white" height="40"></a>
 
 [شروع سریع](#شروع-سریع) · [نمونه‌های عملی](#نمونه‌های-عملی) · [REA چگونه کار می‌کند؟](#rea-چگونه-کار-می‌کند) · [چه چیزهایی را میتوان تحلیل کرد؟](#چه-چیزهایی-را-می‌توان-تحلیل-کرد) · [ساخت محیط‌های RL](#build-rl-environments) · [پرسش‌های متداول](#پرسش‌های-متداول) · [مستندات](#مستندات)
 
-<a href="../getting-started/installation.md#user-owned-npm-installation"><code>npm install --global rea-agents</code></a> · <code>rea setup</code>
+<code>npx rea-agents setup</code>
 
 </div>
 
@@ -39,7 +41,7 @@
 
 <br /><br />
 
-<table aria-label="انجمن REA"><tr><td align="center" width="360"><a href="https://discord.gg/GkcryMnJDM"><img    src="../assets/discord.svg" height="42" alt="Discord" /><br /><strong>به انجمن مهندسی معکوس بپیوندید</strong></a><br /><sub>دیسکورد · پرسش و پاسخ · نمایش دستاوردها</sub></td></tr></table>
+<table aria-label="انجمن REA"><tr><td align="center" width="360"><a href="https://discord.gg/GkcryMnJDM"><img    src="../assets/discord.svg" height="42" alt="Discord" /><br /><strong>به انجمن مهندسی معکوس بپیوندید</strong></a><br /><sub>دیسکورد · پرسش و پاسخ · نمایش دستاوردها</sub></td><td align="center" width="360"><a href="https://x.com/intent/follow?screen_name=reatools"><picture><source media="(prefers-color-scheme: dark)" srcset="../assets/x-dark.svg" /><img src="../assets/x.svg" height="42" alt="X" /></picture><br /><strong>REA را در X دنبال کنید</strong></a><br /><sub>@reatools · نسخه‌ها · نمونه‌کارها</sub></td></tr></table>
 
 <br />
 
@@ -63,11 +65,8 @@ REA ایجنت شما را به ابزارهایی برای بررسی باین�
 
 پس از نصب [Node.js و npm](../reference/supported-targets.md)، دستور زیر را از پوشه‌ای قابل اعتماد خارج از پروژه‌ای که می‌خواهید تحلیل کنید اجرا کنید.
 
-راه‌اندازی کارخواه به مسیرهایی برای Node.js و REA نیاز دارد که پس از به‌روزرسانی‌ها در دسترس بمانند، به‌علاوه یک پیشوند npm با امکان نوشتن. اگر از Node.js نصب‌شده در سطح سیستم، `nvm`، `fnm` یا مدیر نسخه دیگری استفاده می‌کنید، پیش از اجرای این فرمان‌ها [راهنمای نصب](../getting-started/installation.md#package-runners-and-global-installation) را دنبال کنید.
-
 ```bash
-npm install --global rea-agents
-rea setup
+npx rea-agents setup
 ```
 
 ایجنت‌های موردنظر را انتخاب کنید، تغییرات پیشنهادی را بررسی و تأیید کنید. فرایند راه‌اندازی، سرور MCP مربوط به REA و دستورالعمل‌های گردش‌کار متناظر را اضافه می‌کند و از پیکربندی موجود نسخهٔ پشتیبان می‌گیرد. پس از آن ایجنت خود را مجدداً راه‌اندازی کنید.
@@ -92,7 +91,7 @@ npx -y rea-agents@latest analyze-javascript-application /absolute/path/to/app --
 
 نتیجه شامل ماژول‌ها، importها، مرزهای Electron و شواهد مربوط به آن‌هاست. مسیر را با مسیر برنامهٔ هدف جایگزین کنید؛ مثلاً در ویندوز `"D:/apps/example"`.
 
-[برای نصب دستور `rea` جهت استفادهٔ مداوم:](../getting-started/installation.md#user-owned-npm-installation)
+برای نصب دستور `rea` جهت استفادهٔ مداوم:
 
 ```bash
 npm install --global rea-agents
@@ -111,11 +110,10 @@ rea --help
 rea update
 ```
 
-برای نصب سراسری آخرین نسخه و به‌روزرسانی راه‌اندازی ایجنت:
+اگر از `npx` استفاده می‌کنید، راه‌اندازی ایجنت را با دستور زیر به‌روز کنید:
 
 ```bash
-npm install --global rea-agents@latest
-rea setup
+npx rea-agents@latest setup
 ```
 
 [به‌روزرسانی و حذف نصب](../getting-started/installation.md#diagnose-update-and-remove)
@@ -201,7 +199,7 @@ REA زمانی که عملیاتی به Hopper نیاز داشته باشد آن
 
 <details><summary><strong>نصب skill از skills.sh چه کاری انجام می‌دهد؟</strong></summary>
 
-این skill دستورالعمل‌های بررسی را برای ایجنت فراهم می‌کند. برای ثبت سرور MCP مربوط به REA و نصب دستورالعمل‌های متناظر، `npm install --global rea-agents` / `rea setup` را اجرا کنید و سپس ایجنت را مجدداً راه‌اندازی کنید. [نصب مستقل skill](../getting-started/installation.md#skill-only-installation) را ببینید.
+این skill دستورالعمل‌های بررسی را برای ایجنت فراهم می‌کند. برای ثبت سرور MCP مربوط به REA و نصب دستورالعمل‌های متناظر، `npx rea-agents setup` را اجرا کنید و سپس ایجنت را مجدداً راه‌اندازی کنید. [نصب مستقل skill](../getting-started/installation.md#skill-only-installation) را ببینید.
 
 </details>
 
@@ -227,11 +225,10 @@ REA اهداف را به‌صورت محلی تحلیل می‌کند. ایجن�
 rea update
 ```
 
-برای به‌روزرسانی به آخرین نسخهٔ سراسری:
+برای راه‌اندازی ایجنت با `npx`:
 
 ```bash
-npm install --global rea-agents@latest
-rea setup
+npx rea-agents@latest setup
 ```
 
 اگر از ایجنت استفاده می‌کنید، [به‌روزرسانی راه‌اندازی](#به‌روزرسانی-rea) را تکمیل و ایجنت را مجدداً اجرا کنید. همان کار را دوباره امتحان کنید. اگر مشکل ادامه داشت، یک [issue ثبت کنید](https://github.com/morluto/rea/issues) و نسخهٔ REA، نوع هدف، مراحل بازتولید و خروجی خطا را ذکر کنید.

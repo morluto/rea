@@ -429,9 +429,9 @@ public final class ReaGhidraBridge extends HeadlessScript {
             JsonObject endpoint = new JsonObject();
             endpoint.addProperty("host", "127.0.0.1");
             endpoint.addProperty("port", address.getPort());
-            // The Windows native reader refuses a file while a writer still
-            // owns it. Closing CREATE_NEW publishes the complete record without
-            // requesting rename rights on the retained private directory guard.
+            // Windows publishes in place without requesting rename rights on
+            // the retained private directory guard. The final newline marks
+            // the complete record for a reader that can share the open writer.
             Files.writeString(
                 isWindowsHost() ? endpointPath : pendingPath,
                 GSON.toJson(endpoint) + "\n",

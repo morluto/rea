@@ -150,37 +150,40 @@ const selectedFilters = (
   return selected;
 };
 
-/** One owner for exact filter semantics, in canonical bundle (Evidence ID) order. */
+/** Apply the same filters to a scanned record or a point lookup. */
+const matchEvidence = (evidence: Evidence, filters: EvidenceRecordFilters) => {
+  if (
+    (filters.evidence_id !== undefined &&
+      filters.evidence_id !== evidence.evidence_id) ||
+    (filters.operation !== undefined &&
+      filters.operation !== evidence.operation) ||
+    (filters.target_sha256 !== undefined &&
+      filters.target_sha256 !== evidenceLocalTarget(evidence)?.sha256) ||
+    (filters.analysis_profile_digest !== undefined &&
+      filters.analysis_profile_digest !== evidence.analysis_profile?.digest)
+  )
+    return undefined;
+  const native =
+    filters.procedure_address === undefined
+      ? undefined
+      : nativeSummary(evidence);
+  if (
+    filters.procedure_address !== undefined &&
+    (native?.available !== true ||
+      filters.procedure_address !== native.procedure_address)
+  )
+    return undefined;
+  return { evidence, native };
+};
+
+/** Scan in canonical bundle (Evidence ID) order. */
 function* matchingEvidenceRecords(
   bundle: Pick<EvidenceInspectionRecords, "records">,
   filters: EvidenceRecordFilters,
-): Generator<{
-  readonly evidence: Evidence;
-  readonly native: z.infer<typeof nativeSummarySchema> | undefined;
-}> {
+) {
   for (const evidence of bundle.records) {
-    if (
-      (filters.evidence_id !== undefined &&
-        filters.evidence_id !== evidence.evidence_id) ||
-      (filters.operation !== undefined &&
-        filters.operation !== evidence.operation) ||
-      (filters.target_sha256 !== undefined &&
-        filters.target_sha256 !== evidenceLocalTarget(evidence)?.sha256) ||
-      (filters.analysis_profile_digest !== undefined &&
-        filters.analysis_profile_digest !== evidence.analysis_profile?.digest)
-    )
-      continue;
-    const native =
-      filters.procedure_address === undefined
-        ? undefined
-        : nativeSummary(evidence);
-    if (
-      filters.procedure_address !== undefined &&
-      (native?.available !== true ||
-        filters.procedure_address !== native.procedure_address)
-    )
-      continue;
-    yield { evidence, native };
+    const matched = matchEvidence(evidence, filters);
+    if (matched !== undefined) yield matched;
   }
 }
 
@@ -306,14 +309,67 @@ export const selectEvidenceRecords = (
     matching += 1;
   }
   const retained = new Set(bundle.records.map(({ evidence_id: id }) => id));
+  return recordSelection(
+    filters,
+    offset,
+    limit,
+    records,
+    matching,
+    bundle.records.length,
+    (id) => retained.has(id),
+  );
+};
+
+export interface EvidenceRecordLookup {
+  evidenceForAnalysis(id: string): Evidence | undefined;
+  hasEvidence(id: string): boolean;
+  retainedEvidenceCount(): number;
+}
+
+/** Select at most one record with ledger membership for its direct links. */
+export const selectExactEvidenceRecord = (
+  lookup: EvidenceRecordLookup,
+  filters: EvidenceRecordFilters & { readonly evidence_id: string },
+  page: {
+    readonly offset?: number | undefined;
+    readonly limit?: number | undefined;
+  },
+): EvidenceRecordSelection => {
+  // optional-fact-default: a request default for paging, not an observed fact.
+  const offset = page.offset ?? 0;
+  const limit = page.limit ?? EVIDENCE_RECORD_SELECTION_LIMIT;
+  const evidence = lookup.evidenceForAnalysis(filters.evidence_id);
+  const matched =
+    evidence !== undefined && matchEvidence(evidence, filters) !== undefined;
+  const records = matched && offset === 0 && limit > 0 ? [evidence] : [];
+  return recordSelection(
+    filters,
+    offset,
+    limit,
+    records,
+    Number(matched),
+    lookup.retainedEvidenceCount(),
+    (id) => lookup.hasEvidence(id),
+  );
+};
+
+const recordSelection = (
+  filters: EvidenceRecordFilters,
+  offset: number,
+  limit: number,
+  records: Evidence[],
+  matching: number,
+  total: number,
+  hasEvidence: (id: string) => boolean,
+): EvidenceRecordSelection => {
   const missing = records.flatMap(({ evidence_links: links }) =>
-    links.filter((link) => !retained.has(link)),
+    links.filter((link) => !hasEvidence(link)),
   );
   const end = offset + records.length;
   return {
     kind: "evidence-record-selection",
     filters: selectedFilters(filters),
-    total_retained_records: bundle.records.length,
+    total_retained_records: total,
     matching_records: matching,
     offset,
     limit,

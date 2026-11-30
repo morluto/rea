@@ -1,3 +1,5 @@
+import { HOST_PLATFORM } from "../platform/HostPlatform.js";
+import { readOpenCodePolicyBlock } from "./OpenCodePolicy.js";
 import {
   claudeCodeMcpBlock,
   readClaudeCodeMcpPolicy,
@@ -142,6 +144,7 @@ export const readClientPolicyBlock = async (
   desiredRegistration?: unknown,
   resources?: ArtifactResourceScope,
   launcherEnvironment: Readonly<NodeJS.ProcessEnv> = process.env,
+  platform: NodeJS.Platform = HOST_PLATFORM.platform,
 ): Promise<Result<string | undefined, ClientConfigurationFileError>> => {
   if (client.claudeCodeManaged !== undefined) {
     const policy = await readClaudeCodeMcpPolicy(
@@ -175,6 +178,8 @@ export const readClientPolicyBlock = async (
   }
   if (client.junieSettings !== undefined)
     return readJunieLocationBlock(client.junieSettings, resources);
+  if (client.name === "opencode")
+    return readOpenCodePolicyBlock(client, platform, resources);
   if (client.name === "mastracode")
     return ok(mastracodeMcpDisabledPolicy(launcherEnvironment));
   if (client.name !== "gemini_cli" || client.geminiSettings === undefined)
