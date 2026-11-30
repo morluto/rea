@@ -73,3 +73,23 @@ export const readArtifactFileBytes = async (
   }
   return buffer;
 };
+
+/** Clip layout reads to the admitted extent, retaining exact-read integrity checks within it. */
+export const createBoundedArtifactRead =
+  (
+    format: string,
+    handle: Pick<FileHandle, "read">,
+    end: number,
+    signal?: AbortSignal,
+  ) =>
+  (offset: number, length: number): Promise<Buffer> =>
+    offset >= end
+      ? Promise.resolve(Buffer.alloc(0))
+      : readArtifactFileBytes(
+          format,
+          handle,
+          offset,
+          Math.min(length, end - offset),
+          end,
+          signal,
+        );
