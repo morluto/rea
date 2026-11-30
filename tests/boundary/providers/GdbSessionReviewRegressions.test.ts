@@ -202,7 +202,7 @@ process.stdin.on("data", (chunk) => {
       stopProcess: async (session) => {
         detachChecked = true;
         await session.detachInferior?.();
-        return { status: "stopped" };
+        return { status: "stopped", inferior: { state: "none_observed" } };
       },
     });
     managers.push(manager);

@@ -399,7 +399,7 @@ it("keeps a consumed startup failure primary when caller abort arrives during cl
   const manager = managerWithFakeSpawner(fake.spawnProcess, {
     stopProcess: async () => {
       controller.abort(reason);
-      return { status: "stopped" };
+      return { status: "stopped", inferior: { state: "none_observed" } };
     },
   });
 
@@ -643,7 +643,7 @@ it("rejects GDB commands queued before closeAll when their turn arrives", async 
   const manager = managerWithFakeSpawner(fake.spawnProcess, {
     stopProcess: async () => {
       fake.children[0]?.exit(null, "SIGTERM");
-      return { status: "stopped" };
+      return { status: "stopped", inferior: { state: "none_observed" } };
     },
   });
   const started = await expectGdbSessionStarted(manager);
@@ -680,7 +680,10 @@ it("rejects GDB commands queued behind a session close", async () => {
   });
   const manager = managerWithFakeSpawner(fake.spawnProcess, {
     // The child exit event can arrive after stop reports success.
-    stopProcess: async () => ({ status: "stopped" }),
+    stopProcess: async () => ({
+      status: "stopped",
+      inferior: { state: "none_observed" },
+    }),
   });
   const started = await expectGdbSessionStarted(manager);
   const active = manager.execute(started.value.session_id, "held command");
@@ -732,7 +735,7 @@ it.each(["close", "retryCleanupFailures"] as const)(
             reason: "simulated cleanup uncertainty",
           };
         }
-        return { status: "stopped" };
+        return { status: "stopped", inferior: { state: "none_observed" } };
       },
     });
     const started = await expectGdbSessionStarted(manager);
@@ -826,7 +829,7 @@ it.each([
       stopProcess: async () => {
         stopCalls += 1;
         return remainingInferiors.size === 0
-          ? { status: "stopped" }
+          ? { status: "stopped", inferior: { state: "none_observed" } }
           : {
               status: "incomplete",
               code: "stop-failed",
@@ -890,7 +893,7 @@ it("rejects a duplicate GDB close queued behind a session close", async () => {
   const manager = managerWithFakeSpawner(fake.spawnProcess, {
     stopProcess: async () => {
       stopCalls += 1;
-      return { status: "stopped" };
+      return { status: "stopped", inferior: { state: "none_observed" } };
     },
   });
   const started = await expectGdbSessionStarted(manager);
@@ -1010,7 +1013,7 @@ it("reports process exit rather than protocol failure when stdin closes afterwar
   const manager = managerWithFakeSpawner(fake.spawnProcess, {
     stopProcess: async () => {
       stopCalls += 1;
-      return { status: "stopped" };
+      return { status: "stopped", inferior: { state: "none_observed" } };
     },
   });
   const started = await expectGdbSessionStarted(manager);
@@ -2134,7 +2137,10 @@ it("keeps the stop code on a startup stream failure whose cleanup is incomplete"
 it("preserves the protocol failure when owned-process stop is confirmed", async () => {
   const fake = createFakeSpawner();
   const manager = managerWithFakeSpawner(fake.spawnProcess, {
-    stopProcess: async () => ({ status: "stopped" }),
+    stopProcess: async () => ({
+      status: "stopped",
+      inferior: { state: "none_observed" },
+    }),
   });
   const started = await expectGdbSessionStarted(manager);
   const stdin = fake.children[0]?.stdin;
@@ -2163,7 +2169,10 @@ it("converts a closed stdin guard failure without partial MI records", async () 
       Object.defineProperty(child.stdin, "destroyed", { value: true });
   });
   const manager = managerWithFakeSpawner(fake.spawnProcess, {
-    stopProcess: async () => ({ status: "stopped" }),
+    stopProcess: async () => ({
+      status: "stopped",
+      inferior: { state: "none_observed" },
+    }),
   });
   const started = await expectGdbSessionStarted(manager);
   expect(fake.children[0]?.stdin?.destroyed).toBe(true);
@@ -2463,7 +2472,10 @@ it("retains unknown completion and partial Evidence when the completion query fa
     else child.stdout.write(`${token}^done\n`);
   });
   const manager = managerWithFakeSpawner(fake.spawnProcess, {
-    stopProcess: async () => ({ status: "stopped" }),
+    stopProcess: async () => ({
+      status: "stopped",
+      inferior: { state: "none_observed" },
+    }),
   });
   const started = await expectGdbSessionStarted(manager);
   const result = await manager.execute(
@@ -2624,7 +2636,7 @@ it.each([false, true])(
 
     expect(closed).toMatchObject({
       ok: true,
-      value: { target_state: "unknown" },
+      value: { target_state: "detached" },
     });
     expect(
       commands.filter((command) => command.includes("list-thread-groups")),
@@ -2808,7 +2820,7 @@ it.each([
       manager.close(started.value.session_id),
     ).resolves.toMatchObject({
       ok: true,
-      value: { target_state: "unknown" },
+      value: { target_state: "exited" },
     });
     expect(manager.status(started.value.session_id)).toBeUndefined();
   } finally {
@@ -2877,7 +2889,7 @@ it("keeps the verified sink across the read-only show inferior-tty inspection", 
 
   expect(closed).toMatchObject({
     ok: true,
-    value: { target_state: "unknown" },
+    value: { target_state: "detached" },
   });
   expect(commands).toContain("-target-detach");
   expect(fake.children[0]?.killSignals).toEqual(["SIGTERM"]);
@@ -3438,7 +3450,10 @@ it.each(["tagged", "unexpected"] as const)(
       stopProcess: () => {
         if (recovered) {
           fake.children[0]?.exit(0, null);
-          return Promise.resolve({ status: "stopped" });
+          return Promise.resolve({
+            status: "stopped",
+            inferior: { state: "none_observed" },
+          });
         }
         // Include synchronous throws at this injected provider boundary.
         throw failureKind === "tagged"
@@ -3479,7 +3494,10 @@ it("returns partial command evidence when the active MI request times out after 
   });
   const manager = managerWithFakeSpawner(fake.spawnProcess, {
     environment: { REA_DEBUGGER_COMMAND_DEADLINE_MS: "20" },
-    stopProcess: async () => ({ status: "stopped" }),
+    stopProcess: async () => ({
+      status: "stopped",
+      inferior: { state: "none_observed" },
+    }),
   });
   const started = await expectGdbSessionStarted(manager);
 
@@ -3508,7 +3526,10 @@ it("preserves cancellation without cleanup details when stop is confirmed", asyn
     else _child.stdout.write(`${token}^done\n`);
   });
   const manager = managerWithFakeSpawner(fake.spawnProcess, {
-    stopProcess: async () => ({ status: "stopped" }),
+    stopProcess: async () => ({
+      status: "stopped",
+      inferior: { state: "none_observed" },
+    }),
   });
   const started = await expectGdbSessionStarted(manager);
 
@@ -3553,7 +3574,10 @@ it("rechecks cancellation after registering the active MI request listener", asy
     child.stdout.write(`${token}^done\n`);
   });
   const manager = managerWithFakeSpawner(fake.spawnProcess, {
-    stopProcess: async () => ({ status: "stopped" }),
+    stopProcess: async () => ({
+      status: "stopped",
+      inferior: { state: "none_observed" },
+    }),
   });
   const started = await expectGdbSessionStarted(manager);
 
@@ -3751,7 +3775,7 @@ it.each([false, true])(
     const manager = managerWithFakeSpawner(fake.spawnProcess, {
       stopProcess: async () => {
         for (const child of fake.children) child.exit(0, null);
-        return { status: "stopped" };
+        return { status: "stopped", inferior: { state: "none_observed" } };
       },
     });
     const started = await expectGdbSessionStarted(manager);
@@ -3809,7 +3833,7 @@ it.each(["literal", "octal", "invalid-result", "invalid-stream"] as const)(
     const manager = managerWithFakeSpawner(fake.spawnProcess, {
       stopProcess: async () => {
         for (const child of fake.children) child.exit(0, null);
-        return { status: "stopped" };
+        return { status: "stopped", inferior: { state: "none_observed" } };
       },
     });
     const started = await manager.start(undefined, { inferiorTty: tty });
@@ -4078,10 +4102,14 @@ it.each(["incomplete", "rejected"] as const)(
         if (stopCalls === 3) {
           // Simulate later owner verification after recovery completed.
           fake.children[0]?.exit(0, null);
-          return { status: "stopped" };
+          return { status: "stopped", inferior: { state: "none_observed" } };
         }
         // That simulated verification stands for later stops of the session.
-        if (stopCalls > 3) return { status: "already_exited" };
+        if (stopCalls > 3)
+          return {
+            status: "already_exited",
+            inferior: { state: "none_observed" },
+          };
         return stopOwnedDebuggerProcess(session, name);
       },
     });
