@@ -777,7 +777,7 @@ describe("buildEnvironment dry-run package tarball", () => {
       "rea-environment-build-tgz-stop-",
     );
     const tarball = join(root, "rea-agents.tgz");
-    await writeFile(tarball, "packed");
+    await writeFile(tarball, Buffer.alloc(256 * 1024, 0x41));
     const controller = new AbortController();
     const input = await buildInput(root, undefined, {
       dryRun: true,
@@ -785,25 +785,26 @@ describe("buildEnvironment dry-run package tarball", () => {
       signal: controller.signal,
     });
     const prototype = await fileHandlePrototype(tarball);
-    const original = prototype.stat;
-    const stat = vi.spyOn(prototype, "stat").mockImplementation(function (
+    const original = prototype.read;
+    const read = vi.spyOn(prototype, "read").mockImplementation(function (
       this: FileHandle,
       ...args: unknown[]
     ) {
       controller.abort();
       return Reflect.apply(original, this, args) as ReturnType<
-        FileHandle["stat"]
+        FileHandle["read"]
       >;
-    } as FileHandle["stat"]);
+    } as FileHandle["read"]);
     try {
       const planned = await buildEnvironment(input);
+      expect(read).toHaveBeenCalledTimes(1);
       if (planned.ok) throw new Error("Expected a cancellation");
       expect(projectAnalysisError(planned.error)).toMatchObject({
         code: "cancelled",
         details: { operation: "environment-build" },
       });
     } finally {
-      stat.mockRestore();
+      read.mockRestore();
     }
   });
 });

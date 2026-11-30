@@ -9,6 +9,7 @@ import {
   AnalysisInputError,
   AnalysisOutputError,
   AnalysisResourceConstraintError,
+  cancelledBy,
   type AnalysisInputIssue,
 } from "../../domain/analysisErrorCore.js";
 import type { JsonValue } from "../../domain/jsonValue.js";
@@ -422,15 +423,23 @@ const readerFailureError = (
 /** The package tarball's size after the same complete read and integrity check export uses. */
 export const packageTarballBytes = async (
   path: string,
+  operation: string,
+  signal?: AbortSignal,
 ): Promise<Result<number, AnalysisError>> => {
   try {
     return ok(
-      await withBundleTarball(path, async (tarball) => {
-        await bundleTarballDigest(tarball);
-        return tarball.size;
-      }),
+      await withBundleTarball(
+        path,
+        async (tarball) => {
+          await bundleTarballDigest(tarball, signal);
+          return tarball.size;
+        },
+        signal,
+      ),
     );
   } catch (cause: unknown) {
+    if (signal?.aborted === true && cause === signal.reason)
+      return err(cancelledBy(operation, signal));
     if (cause instanceof AnalysisError) return err(cause);
     if (cause instanceof RegularFileChangedError)
       return err(changedArtifact(cause));
