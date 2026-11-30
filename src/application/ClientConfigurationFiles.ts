@@ -640,6 +640,7 @@ const supportsProjectConfigurationWalk = (
   client.format === "pi" ||
   client.format === "mastracode" ||
   client.name === "antigravity" ||
+  client.format === "amp" ||
   client.name === "devin";
 
 /** Read actual user layers, with a project view only when a directory is expressly supplied. */

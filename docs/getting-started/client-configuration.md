@@ -961,7 +961,7 @@ it. `cline_vscode_insiders`, `cline_vscodium`, `cline_cursor` and
 setup offers each where that editor's Cline settings folder exists.
 `VSCODE_APPDATA` applies to all of them; `VSCODE_PORTABLE` only to VS Code.
 `rea mcp add --agent cline` keeps add-mcp's meaning, VS Code. A same-named server
-in a Kiro, Zed or Amp project file overrides the user registration; doctor
+in a Kiro or Zed project file overrides the user registration; doctor
 reports the user file for those clients. For Mastra Code, doctor checks
 `.mastracode/mcp.json` and then `.mcp.json` at the Git worktree root, or in the
 working directory outside Git, before the user file. Each higher-priority file
@@ -977,9 +977,17 @@ Mastra Code skips all MCP sources when `MASTRACODE_DISABLE_MCP` is `1`,
 or `rea mcp add` with the flag unset or false to prepare a registration the
 client will load.
 
-Amp's managed settings and `amp.mcpPermissions` can block a server. Doctor
-does not read those settings. When both Amp settings files exist, Amp does not
-document which it reads, so REA refuses to choose; merge them into one file.
+Amp reads the nearest `.amp/settings.json` or `.amp/settings.jsonc` from the
+working directory up to the Git root, or only the working directory outside a
+Git repository. A same-named server there overrides the user entry, and doctor
+reports the workspace file. Run `rea uninstall --project DIR` to remove REA's
+row from the workspace file in `DIR`.
+
+Amp's managed settings, `amp.mcpPermissions` and workspace-server approval can
+block a server. Doctor reports workspace approval as unknown. Run
+`amp mcp doctor rea` from the project to check approval and startup. When a
+workspace has both settings files, Amp uses `settings.json`. At user scope,
+REA asks you to consolidate the two files before editing either one.
 On Linux, `FLATPAK_XDG_CONFIG_HOME` selects Zed's folder as Zed itself does,
 and a Flathub Zed's `~/.var/app/dev.zed.Zed/config/zed` is used when only that
 folder exists; with both it and the native folder present, REA cannot tell which

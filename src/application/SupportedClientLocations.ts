@@ -158,6 +158,52 @@ const antigravityProjectDirectories = (
   }
 };
 
+const AMP_SETTINGS_FILES = ["settings.json", "settings.jsonc"] as const;
+
+/** An inaccessible settings file can still be the selected source. */
+const mayHaveAmpSettings = (path: string): boolean => {
+  try {
+    lstatSync(path);
+    return true;
+  } catch (cause: unknown) {
+    return !isAbsentClientConfigPath(cause);
+  }
+};
+
+/** Amp reads the nearest workspace file up to the Git root, or only cwd outside Git. */
+const ampWorkspaceSettingsPath = (
+  projectDirectory: string,
+  paths: typeof posix,
+): Result<readonly string[], ProjectRootLookupFailure> => {
+  const settingsIn = (directory: string) =>
+    AMP_SETTINGS_FILES.map((name) => paths.join(directory, ".amp", name)).find(
+      mayHaveAmpSettings,
+    );
+  const workingSettings = settingsIn(projectDirectory);
+  const fallback = paths.join(projectDirectory, ".amp", AMP_SETTINGS_FILES[0]);
+  let nearest = workingSettings;
+  let current = projectDirectory;
+  for (;;) {
+    const marker = paths.join(current, ".git");
+    try {
+      lstatSync(marker);
+      return ok([nearest ?? fallback]);
+    } catch (cause: unknown) {
+      if (!isAbsentClientConfigPath(cause))
+        return err({
+          kind: "unknown_project_root",
+          scope: "project",
+          path: marker,
+          detail: `Amp's repository root could not be established because ${marker} could not be inspected: ${errorMessage(cause)}.`,
+        });
+    }
+    const parent = paths.dirname(current);
+    if (parent === current) return ok([workingSettings ?? fallback]);
+    current = parent;
+    nearest ??= settingsIn(current);
+  }
+};
+
 /**
  * Devin loads shared and then local settings in each directory, from the
  * nearest Git or Jujutsu root down to cwd. Outside a project it reads only cwd.
@@ -204,6 +250,8 @@ export const clientProjectConfigurationPaths = (
 ): Result<readonly string[], ProjectRootLookupFailure> => {
   if (!isQualifiedCallerPath(projectDirectory, platform)) return ok([]);
   const paths = platform === "win32" ? win32 : posix;
+  if (client.format === "amp")
+    return ampWorkspaceSettingsPath(projectDirectory, paths);
   if (client.format === "pi")
     return ok([paths.join(projectDirectory, ".pi", "mcp.json")]);
   if (client.name === "devin")
@@ -582,9 +630,7 @@ export const ampLocation = ({
   home,
 }: ClientPathContext): Result<ClientLocation, ClientPathFailure> => {
   const directory = join(home, ".config", "amp");
-  const candidates = ["settings.json", "settings.jsonc"].map((name) =>
-    join(directory, name),
-  );
+  const candidates = AMP_SETTINGS_FILES.map((name) => join(directory, name));
   const present: string[] = [];
   for (const candidate of candidates) {
     try {
