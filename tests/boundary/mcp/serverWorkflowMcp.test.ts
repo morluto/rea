@@ -14,6 +14,10 @@ import type {
 } from "../../../src/ports/AnalysisProvider.js";
 import { observed as ok } from "../../fixtures/analysisExecution.js";
 import { createServer } from "../../../src/server/createServer.js";
+import {
+  contractRequiresActiveTarget,
+  withActiveTargetPrerequisite,
+} from "../../../src/contracts/activeTargetPrerequisite.js";
 import { advertiseTool } from "../../../src/contracts/advertisedTool.js";
 import { advertisedInputJsonSchema } from "../../../src/contracts/toolSchemaMetadata.js";
 import {
@@ -162,7 +166,10 @@ it("advertises the complete currently available inventory with a session", async
     expect(tool.description, tool.name).toBe(
       advertiseTool(
         {
-          description: contract.description,
+          description: withActiveTargetPrerequisite(
+            contract.description,
+            contractRequiresActiveTarget(contract),
+          ),
           inputSchema: advertisedInputJsonSchema(contract),
         },
         advertisedToolPresentation("off"),

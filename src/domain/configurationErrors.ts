@@ -23,6 +23,10 @@ export interface ConfigurationErrorOptions extends AnalysisErrorOptions {
   readonly userMessage?: string;
 }
 
+/** What to do when a session tool is called and no target is open. */
+export const NO_OPEN_TARGET_RECOVERY =
+  "No app is open. Ask the user which app to investigate, then call open_binary with its local path.";
+
 /** Runtime configuration could not be parsed safely. */
 export class ConfigurationError extends AnalysisError {
   readonly _tag = "ConfigurationError";
@@ -50,9 +54,7 @@ export class ConfigurationError extends AnalysisError {
 export class NoBinaryOpenError extends AnalysisError {
   readonly _tag = "NoBinaryOpenError";
   constructor() {
-    super(
-      "No app is open. Ask the user which app to investigate, then call open_binary with its local path.",
-    );
+    super(NO_OPEN_TARGET_RECOVERY);
   }
 }
 

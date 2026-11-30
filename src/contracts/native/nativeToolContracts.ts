@@ -55,6 +55,7 @@ const native = <
   description: string,
   inputSchema: Schema,
   retainedSummary?: ToolContract["retainedSummary"],
+  requiresActiveTarget = true,
 ) => {
   const outputSchema = requireOutputSchema(nativeOutputSchemas, name);
   const strictInputSchema = inputSchema.strict();
@@ -64,7 +65,7 @@ const native = <
     description,
     kind: "native-provider",
     cli: true,
-    requiresActiveTarget: true,
+    ...(requiresActiveTarget ? { requiresActiveTarget: true as const } : {}),
     ...(retainedSummary === undefined ? {} : { retainedSummary }),
     inputSchema: strictInputSchema,
     outputSchema,
@@ -183,6 +184,10 @@ export const NATIVE_TOOL_CONTRACTS = [
       symbols: swiftSymbolsSchema,
       native_command_timeout_ms: nativeCommandTimeoutField,
     }),
+    // The symbols are the input. swift-demangle does not read the open
+    // target; a session path is only command provenance.
+    undefined,
+    false,
   ),
 ] as const satisfies readonly ToolContract[];
 

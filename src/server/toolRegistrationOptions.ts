@@ -15,6 +15,10 @@ import {
   toolOutputSchemaWithMetadata,
 } from "../contracts/toolSchemaMetadata.js";
 import {
+  contractRequiresActiveTarget,
+  withActiveTargetPrerequisite,
+} from "../contracts/activeTargetPrerequisite.js";
+import {
   canReferenceInlineEvidence,
   markEvidenceInput,
 } from "./evidenceInputRegistration.js";
@@ -52,7 +56,10 @@ export const toolRegistrationOptions = <Contract extends ToolContract>(
   };
   return {
     title: contract.title,
-    description: contract.description,
+    description: withActiveTargetPrerequisite(
+      contract.description,
+      contractRequiresActiveTarget(contract),
+    ),
     inputSchema: evidenceInputs.hasEvidenceReferenceAlternative
       ? markEvidenceInput(inputSchema)
       : inputSchema,

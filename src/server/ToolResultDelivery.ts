@@ -16,7 +16,11 @@ import {
   type AnalysisErrorProjection,
 } from "../domain/analysisErrorProjection.js";
 import type { AnalysisError } from "../domain/analysisErrorBase.js";
-import { NoBinaryOpenError } from "../domain/configurationErrors.js";
+import {
+  NO_OPEN_TARGET_RECOVERY,
+  NoBinaryOpenError,
+} from "../domain/configurationErrors.js";
+import { operationRequiresActiveTarget } from "../contracts/activeTargetPrerequisite.js";
 import type { JsonValue } from "../domain/jsonValue.js";
 import type { Result } from "../domain/result.js";
 import { AnalysisResourceConstraintError } from "../domain/analysisErrorCore.js";
@@ -200,6 +204,12 @@ export type ProjectedErrorEncoding =
 
 const projectedErrorEncodings = new WeakMap<object, ProjectedErrorEncoding>();
 
+const operationName = (error: AnalysisError): string | undefined => {
+  if (!("operation" in error)) return undefined;
+  const { operation } = error;
+  return typeof operation === "string" ? operation : undefined;
+};
+
 /** Return the `ToolResultDelivery` encoding stamped on this exact error result, if any. */
 export const projectedErrorEncoding = (
   result: object,
@@ -218,6 +228,8 @@ export class ToolResultDelivery {
     private readonly noTargetRecovery?: string,
     /** REA_AGENT_RESULT_BUDGET_BYTES from the environment this server captured. */
     private readonly agentBudgetSeed?: string,
+    /** True while the session that owns this delivery has no executable target. */
+    private readonly activeTargetClosed?: () => boolean,
   ) {
     this.maximumResponseBytes = maximumResponseBytes;
     this.resultBudgetBytes = maximumResponseBytes - 1024;
@@ -231,6 +243,20 @@ export class ToolResultDelivery {
       this.nativeContinuation,
       recovery,
       this.agentBudgetSeed,
+      this.activeTargetClosed,
+    );
+  }
+
+  /** Ask active-target tools to name `open_binary` until a target is open. */
+  withActiveTargetClosed(
+    activeTargetClosed: () => boolean,
+  ): ToolResultDelivery {
+    return new ToolResultDelivery(
+      this.maximumResponseBytes,
+      this.nativeContinuation,
+      this.noTargetRecovery,
+      this.agentBudgetSeed,
+      activeTargetClosed,
     );
   }
 
@@ -425,7 +451,10 @@ export class ToolResultDelivery {
         },
         targetContent,
       );
-    return this.projectedErrorResult(projected, targetContent);
+    return this.projectedErrorResult(
+      this.recoverClosedTarget(error, projected),
+      targetContent,
+    );
   }
 
   /**
@@ -439,7 +468,10 @@ export class ToolResultDelivery {
   ): CallToolResult {
     const projected = projectAnalysisError(error);
     return this.projectedErrorResult(
-      { ...projected, details: { ...projected.details, ...details } },
+      this.recoverClosedTarget(error, {
+        ...projected,
+        details: { ...projected.details, ...details },
+      }),
       targetContent,
     );
   }
@@ -458,7 +490,7 @@ export class ToolResultDelivery {
     const projected = projectAnalysisError(error);
     if (!recorded.ok)
       return this.projectedErrorResult(
-        {
+        this.recoverClosedTarget(error, {
           ...projected,
           details: {
             ...projected.details,
@@ -476,7 +508,7 @@ export class ToolResultDelivery {
               recorded.error,
             ),
           },
-        },
+        }),
         targetContent,
       );
     // A retained partial that fits is referenced by ID, as before; one over
@@ -488,19 +520,52 @@ export class ToolResultDelivery {
       retained: true,
     });
     return this.projectedErrorResult(
-      budgeted?.projected ?? {
-        ...projected,
-        details: {
-          ...projected.details,
-          partial_observation: {
-            kind: "retained-evidence",
-            evidence_id: partial.value.evidence_id,
+      this.recoverClosedTarget(
+        error,
+        budgeted?.projected ?? {
+          ...projected,
+          details: {
+            ...projected.details,
+            partial_observation: {
+              kind: "retained-evidence",
+              evidence_id: partial.value.evidence_id,
+            },
           },
         },
-      },
+      ),
       targetContent,
       budgeted,
     );
+  }
+
+  /**
+   * A schema or handler failure of a session tool still has to name
+   * `open_binary` when nothing is open. The SDK rejects arguments before the
+   * handler can return `target_unavailable`. Field issues stay in details.
+   * A connection that does not advertise the session family keeps its own
+   * recovery. CLI delivery never sets this callback.
+   */
+  private recoverClosedTarget(
+    error: AnalysisError,
+    projected: AnalysisErrorProjection,
+  ): AnalysisErrorProjection {
+    if (this.activeTargetClosed?.() !== true) return projected;
+    const operation = operationName(error);
+    if (operation === undefined || !operationRequiresActiveTarget(operation))
+      return projected;
+    const recovery = this.noTargetRecovery ?? NO_OPEN_TARGET_RECOVERY;
+    const message = projected.message.includes("open_binary")
+      ? projected.message
+      : `${recovery} ${projected.message}`;
+    const action = projected.remediation.action.includes("open_binary")
+      ? projected.remediation.action
+      : recovery;
+    if (
+      message === projected.message &&
+      action === projected.remediation.action
+    )
+      return projected;
+    return { ...projected, message, remediation: { action } };
   }
 
   private projectedErrorResult(
