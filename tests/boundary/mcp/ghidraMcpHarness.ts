@@ -138,7 +138,17 @@ export const ghidraInstallationHost = (
   readText: () => verifiedGhidraApplicationProperties,
   executable: () => true,
   probeJava: () =>
-    javaProbeOk(verifiedGhidraJavaObservation("/usr/lib/jvm/jdk-25")),
+    javaProbeOk({
+      ...verifiedGhidraJavaObservation(
+        platform === "win32" ? "C:\\fixture\\jdk-25" : "/usr/lib/jvm/jdk-25",
+      ),
+      osName:
+        platform === "win32"
+          ? "Windows 11"
+          : platform === "darwin"
+            ? "Mac OS X"
+            : "Linux",
+    }),
 });
 
 const sessionInfo = (profileDigest: string, targetSha256: string) => ({

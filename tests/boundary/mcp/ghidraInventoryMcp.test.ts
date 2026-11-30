@@ -230,7 +230,10 @@ it("projects cancelled byte searches as typed failures without successful partia
 });
 
 it("searches bytes through MCP and the socket bridge with pagination and skipped coverage", async () => {
-  const config = parseConfig({ GHIDRA_INSTALL_DIR: "/fixture/ghidra" });
+  const config = parseConfig({
+    GHIDRA_INSTALL_DIR:
+      process.platform === "win32" ? "C:\\fixture\\ghidra" : "/fixture/ghidra",
+  });
   if (!config.ok) throw config.error;
   const provider = new GhidraProvider(
     config.value,
