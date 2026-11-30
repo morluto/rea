@@ -116,7 +116,7 @@ class StreamingHexRecordDecoder implements RegionDecoder<HexRecordImage> {
   #dataRecordCount = 0;
   #termination: DeclaredValue<string> | undefined;
   #base = 0;
-  #baseFromSegment = false;
+  #baseRecord: "02" | "04" | undefined;
   #segmentRecords = false;
   #linearRecords = false;
   #start: (DeclaredValue<number> & { readonly record: string }) | undefined;
@@ -219,7 +219,7 @@ class StreamingHexRecordDecoder implements RegionDecoder<HexRecordImage> {
         const value = readBigEndian(record.data);
         this.#segmentRecords ||= record.type === "02";
         this.#linearRecords ||= record.type === "04";
-        this.#baseFromSegment = record.type === "02";
+        this.#baseRecord = record.type;
         this.#base = record.type === "02" ? value * 16 : value * 0x1_0000;
         return ok(undefined);
       }
@@ -238,16 +238,24 @@ class StreamingHexRecordDecoder implements RegionDecoder<HexRecordImage> {
 
   #intelData({ address, data }: HexRecord): Result<void, RegionDecodeFailure> {
     this.#dataRecordCount += 1;
-    // The specification wraps within 64 KiB, but some producers continue
-    // linearly, so the address of the wrapped bytes is ambiguous.
+    const start = this.#base + address;
+    if (this.#baseRecord === "04") {
+      // Extended linear addresses wrap modulo 4 GiB. Only split a run
+      // when the record crosses the end of that address space.
+      const beforeWrap = 0x1_0000_0000 - start;
+      if (data.length <= beforeWrap) return this.#addData(start, data);
+      const first = this.#addData(start, data.subarray(0, beforeWrap));
+      return first.ok ? this.#addData(0, data.subarray(beforeWrap)) : first;
+    }
+    // Without an extended linear base, keep rejecting records whose
+    // interpretation differs between segmented and linear consumers.
     if (address + data.length > 0x1_0000)
       return err(
         this.#failure(
           `data at offset 0x${hex(address, 4)} with ${String(data.length)} bytes wraps past 0xffff; producers disagree on the wrapped address`,
         ),
       );
-    const start = this.#base + address;
-    if (this.#baseFromSegment && start + data.length - 1 > 0xf_ffff)
+    if (this.#baseRecord === "02" && start + data.length - 1 > 0xf_ffff)
       return err(
         this.#failure(
           `I16HEX data at 0x${hex(start, 8)} with ${String(data.length)} bytes exceeds the 20-bit address 0xfffff`,

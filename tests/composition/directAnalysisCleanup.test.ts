@@ -11,7 +11,7 @@ import {
 import { basename, dirname, join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { createPackageWithOptions } from "@electron/asar";
-import { createArtifactBinarySession } from "../../src/composition/binary.js";
+import { createArtifactBinarySession } from "../../src/composition/artifactSession.js";
 import {
   runDirectAnalysis,
   runManagedProviderExecution,

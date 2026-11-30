@@ -3,6 +3,7 @@ import type { ArtifactFormatId } from "./artifactGraph.js";
 import { hasAndroidBootImageMagic } from "./androidBootImageFormat.js";
 import { hasAndroidDtboMagic } from "./firmware/androidDtboFormat.js";
 import { hasBinaryPlistSignature } from "./apple/appleArchiveFormat.js";
+import { hasImage4Prefix } from "./apple/image4.js";
 import { hasDfuSePrefix, isDfuSeFile } from "./firmware/dfuse.js";
 import { ESP8266_REFUSAL, recognizeEspImage } from "./firmware/espImage.js";
 import { hasFitImagesNode } from "./firmware/fitImage.js";
@@ -31,6 +32,10 @@ import { hasUnityFsHeader } from "./unityfsFormat.js";
 import { hasMftFileRecordHeader } from "./windows/ntfsMft.js";
 import { hasSystemdJournalHeader } from "./linux/systemdJournal.js";
 import { hasAuditdLogRecord } from "./linux/auditdLog.js";
+import {
+  hasKubernetesAuditEvent,
+  kubernetesAuditNeedsMore,
+} from "./linux/kubernetesAuditEventProbe.js";
 import { hasWindowsShortcutHeader } from "./windows/windowsShortcutHeader.js";
 import { BinaryFormatFailure } from "./binaryContainer.js";
 import {
@@ -96,9 +101,11 @@ export type RecognizedArtifactFormat = Extract<
   | "esp-image"
   | "fit"
   | "qualcomm-mbn"
+  | "apple-img4"
   | "ntfs-mft"
   | "systemd-journal"
   | "auditd-log"
+  | "kubernetes-audit-log"
   | "plist"
   | StandaloneArtifactFormat
 >;
@@ -139,6 +146,8 @@ export interface ArtifactRecognitionInput {
    * route has read them and the prefix does not reach them.
    */
   readonly iso9660Descriptor?: Uint8Array | undefined;
+  /** Result of the bounded continuation when the fixed prefix was insufficient. */
+  readonly kubernetesAuditEvent?: boolean | undefined;
 }
 
 /**
@@ -222,6 +231,7 @@ export const ARTIFACT_FORMAT_RECOGNIZERS: readonly ArtifactFormatRecognizer[] =
       "wxapkg",
       (prefix) => hasWxapkgEncryptedMagic(prefix) || hasWxapkgHeader(prefix),
     ),
+    when("apple-img4", hasImage4Prefix),
     // A ustar or GNU header, or a gzip member whose first block is one.
     ({ prefix }) => {
       if (recognizeTarPrefix(prefix) !== undefined)
@@ -334,6 +344,16 @@ export const ARTIFACT_FORMAT_RECOGNIZERS: readonly ArtifactFormatRecognizer[] =
     when("ntfs-mft", hasMftFileRecordHeader),
     when("systemd-journal", hasSystemdJournalHeader),
     when("auditd-log", hasAuditdLogRecord),
+    ({ prefix, fileSize, kubernetesAuditEvent }) => {
+      if (
+        kubernetesAuditEvent === undefined &&
+        kubernetesAuditNeedsMore(prefix, fileSize)
+      )
+        return { state: "needs-input", format: "kubernetes-audit-log" };
+      return (kubernetesAuditEvent ?? hasKubernetesAuditEvent(prefix, fileSize))
+        ? { state: "recognized", format: "kubernetes-audit-log" }
+        : undefined;
+    },
     when("sqlite", hasSqliteHeader),
     when("windows-shortcut", hasWindowsShortcutHeader),
     when("deb", hasDebPackageHeader),

@@ -1,6 +1,6 @@
 import { bridgeCandidateCoverageSchema } from "../bridgeCandidateProjection.js";
 import { z } from "zod";
-import { AnalysisInputError } from "../analysisErrorCore.js";
+import type { AnalysisInputError } from "../analysisErrorCore.js";
 
 import type { ParsedInventorySet } from "../artifactInventoryEvidence.js";
 import { digestSchema, prefixedDigestSchema } from "../digests.js";
@@ -8,6 +8,7 @@ import { digestCanonicalValue } from "../canonicalDigest.js";
 import { nativeRuntimeConvention } from "../nativeConvention.js";
 import {
   projectedBridgeCandidateSchema,
+  invalidInventoryRootFormat,
   projectedComponentSchema,
   projectedInventoryEntries,
   projectedFileComponents,
@@ -18,7 +19,7 @@ import {
   unavailableComponentSchema,
 } from "../mobileApplicationGraphProjection.js";
 import { compareUnicodeCodePoints } from "../unicodeCodePointOrder.js";
-import { err, ok, type Result } from "../result.js";
+import { ok, type Result } from "../result.js";
 import { isV1SignatureMetadataName } from "../apkSignature/apkV1MetadataName.js";
 
 /** Deterministic, execution-free Android application inventory projection. */
@@ -73,20 +74,9 @@ export const projectAndroidInventory = (
 ): Result<AndroidApplicationProjectionResult, AnalysisInputError> => {
   const { evidence, inventory } = source;
   if (inventory.manifest.root_format !== "apk")
-    return err(
-      new AnalysisInputError("project_android_application_graph", {}, [
-        {
-          path: [
-            "inventory_evidence",
-            0,
-            "normalized_result",
-            "manifest",
-            "root_format",
-          ],
-          reason: "invalid_value",
-          message: `Android application projection requires APK inventory Evidence; the inventory root format is ${inventory.manifest.root_format}. APK is chosen for a ZIP archive whose name ends in .apk.`,
-        },
-      ]),
+    return invalidInventoryRootFormat(
+      "project_android_application_graph",
+      `Android application projection requires APK inventory Evidence; the inventory root format is ${inventory.manifest.root_format}. APK is chosen for a ZIP archive whose name ends in .apk.`,
     );
   const { entries, limitations: unresolved } =
     projectedInventoryEntries(inventory);

@@ -18,12 +18,20 @@ export const windowsDestinationPathIssue = (
  */
 const WINDOWS_RESERVED_FILENAME_CHARACTER = /[*?"<>|]/u;
 
+/** Windows device-name stems shared by path and bundle-name validation. */
+export const WINDOWS_DEVICE_NAME_STEMS =
+  "con|prn|aux|nul|com[0-9¹²³]|lpt[0-9¹²³]";
 /**
- * Windows reserved device names, alone or before any extension (including
- * Win32 superscript digits and spaces immediately before the dot).
+ * Refuse reserved names alone or before an extension, including Win32
+ * superscript digits and spaces immediately before a dot.
  */
-const WINDOWS_RESERVED_DEVICE_NAME =
-  /^(?:con|prn|aux|nul|com[0-9¹²³]|lpt[0-9¹²³])(?: *\.|$)/iu;
+const WINDOWS_RESERVED_DEVICE_NAME = new RegExp(
+  `^(?:${WINDOWS_DEVICE_NAME_STEMS})(?: *\\.|$)`,
+  "iu",
+);
+
+/** Console input/output are also Windows device names. */
+const WINDOWS_RESERVED_CONSOLE_DEVICE_NAME = /^(?:conin|conout)\$$/iu;
 
 /**
  * Whether a single path segment is portable across POSIX and Windows
@@ -41,4 +49,5 @@ export const isPortablePathSegment = (segment: string): boolean =>
   windowsDestinationPathIssue(segment) === undefined &&
   !WINDOWS_RESERVED_FILENAME_CHARACTER.test(segment) &&
   !WINDOWS_RESERVED_DEVICE_NAME.test(segment) &&
+  !WINDOWS_RESERVED_CONSOLE_DEVICE_NAME.test(segment) &&
   !/[. ]$/u.test(segment);

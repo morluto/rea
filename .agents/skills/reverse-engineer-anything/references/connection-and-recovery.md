@@ -160,6 +160,8 @@ Use the current supported client's ID: `claude_code`, `claude_desktop`, `codex`,
 `cline_cursor`, `cline_windsurf`, `kiro`, `mastracode`, `zed`, `amp`, `mcporter`, `fx`, `junie`, `goose`,
 `kilo`, or `grok_bot`. If unknown, inspect `doctor --json` before choosing a
 scope. `grok_bot` uses a chat registration step rather than local `mcp.json`.
+For VS Code's current Copilot harness, select `copilot_cli` or `github-copilot`.
+The `vscode` and `vscode_local` spellings select the deprecated Local harness.
 For unsupported clients, use manual stdio registration with the selected
 installation’s absolute runtime and entry script, or continue through the CLI.
 Acquire packages from a trusted directory outside the target project. Keep a

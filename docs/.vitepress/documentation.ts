@@ -434,6 +434,11 @@ export const documentationSections = [
         route: "/firmware-analysis",
       },
       {
+        text: "Firmware interrupt and trap vector tables",
+        source: "guides/firmware/firmware-vector-tables.md",
+        route: "/firmware-vector-tables",
+      },
+      {
         text: "Android OTA update payloads",
         source: "guides/firmware/android-ota-payload.md",
         route: "/android-ota-payload",
@@ -484,6 +489,11 @@ export const documentationSections = [
         route: "/qualcomm-mbn-images",
       },
       {
+        text: "Image4 containers",
+        source: "guides/apple/image4-containers.md",
+        route: "/image4-containers",
+      },
+      {
         text: "Intel HEX and S-record images",
         source: "hex-records.md",
         route: "/hex-records",
@@ -512,6 +522,16 @@ export const documentationSections = [
         text: "OCI image layouts",
         source: "guides/artifacts/oci-image-layout.md",
         route: "/oci-image-layout",
+      },
+    ],
+  },
+  {
+    text: "Audit logs",
+    items: [
+      {
+        text: "Kubernetes audit logs",
+        source: "guides/artifacts/kubernetes-audit-logs.md",
+        route: "/kubernetes-audit-logs",
       },
     ],
   },

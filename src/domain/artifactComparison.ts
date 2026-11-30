@@ -355,6 +355,14 @@ const compareOccurrences = (
   readonly hasUnknownAsarPacking: boolean;
   readonly hasUnknownFormatDeclaration: boolean;
 } => {
+  const leftEntriesCovered = hasCompleteInventoryCoverage(
+    left,
+    "container-entries",
+  );
+  const rightEntriesCovered = hasCompleteInventoryCoverage(
+    right,
+    "container-entries",
+  );
   const leftNodes = new Map(left.nodes.map((item) => [item.artifact_id, item]));
   const rightNodes = new Map(
     right.nodes.map((item) => [item.artifact_id, item]),
@@ -422,8 +430,12 @@ const compareOccurrences = (
       rootContentIdentityUnknown:
         path === "." &&
         (partialRootDigest || (!comparableRootDigest && !coverage.entries)),
-      rootCovered: coverage.root,
-      entriesCovered: coverage.entries,
+      absenceCovered:
+        path === "."
+          ? coverage.root
+          : leftOccurrence === undefined
+            ? leftEntriesCovered
+            : rightEntriesCovered,
       evidenceLinks,
     });
     if (change !== null) output.push(change);
@@ -456,8 +468,7 @@ interface ClassifyPathInput {
   readonly relations: FactComparison;
   readonly compareRootContentDigest: boolean;
   readonly rootContentIdentityUnknown: boolean;
-  readonly rootCovered: boolean;
-  readonly entriesCovered: boolean;
+  readonly absenceCovered: boolean;
   readonly evidenceLinks: readonly string[];
 }
 
@@ -474,7 +485,7 @@ const classifyPresence = (
   input: ClassifyPathInput,
   base: ReturnType<typeof buildArtifactChangeBase>,
 ): ArtifactChange | null => {
-  const covered = input.path === "." ? input.rootCovered : input.entriesCovered;
+  const covered = input.absenceCovered;
   if (input.leftOccurrence === undefined)
     return {
       ...base,
@@ -742,6 +753,23 @@ const occurrenceMetadata = (
 ): OccurrenceMetadata => {
   const left = input.leftOccurrence;
   const right = input.rightOccurrence;
+  const bothTarLinkTargets =
+    left?.entry_kind === "symlink" &&
+    right?.entry_kind === "symlink" &&
+    left.link_target !== undefined &&
+    right.link_target !== undefined &&
+    left.format_metadata?.kind === "tar-entry" &&
+    right.format_metadata?.kind === "tar-entry";
+  // When both byte observations exist, compare the link through that owner.
+  // Historical TAR evidence still contributes its decoded link declaration.
+  const leftFormat =
+    bothTarLinkTargets && left.format_metadata?.kind === "tar-entry"
+      ? { ...left.format_metadata, link_name: null }
+      : left?.format_metadata;
+  const rightFormat =
+    bothTarLinkTargets && right.format_metadata?.kind === "tar-entry"
+      ? { ...right.format_metadata, link_name: null }
+      : right?.format_metadata;
   return {
     asarPacking: compareAsarPacking(left?.unpacked, right?.unpacked),
     encryption: left?.encrypted === right?.encrypted ? "unchanged" : "changed",
@@ -751,8 +779,8 @@ const occurrenceMetadata = (
       options.compareDirectorySourceNames,
     ),
     ...compareFormatDeclarations(
-      formatMetadataDeclaration(left?.format_metadata),
-      formatMetadataDeclaration(right?.format_metadata),
+      formatMetadataDeclaration(leftFormat),
+      formatMetadataDeclaration(rightFormat),
     ),
   };
 };
@@ -818,14 +846,19 @@ const classifyLinkTargets = (
   if (left.link_target.hex !== right.link_target.hex)
     dimensions.push("content");
   if (left.executable !== right.executable) dimensions.push("executable");
-  if (input.metadata.directorySourcePath === "changed")
-    dimensions.push("metadata");
+  if (declaredFactChanged(input.metadata)) dimensions.push("metadata");
+  const unknown = declarationUnknown(input.metadata);
+  if (dimensions.length === 0)
+    return {
+      handled: true,
+      change: unknown
+        ? { ...base, classification: "unknown", dimensions: ["availability"] }
+        : null,
+    };
+  if (unknown) dimensions.push("availability");
   return {
     handled: true,
-    change:
-      dimensions.length === 0
-        ? null
-        : { ...base, classification: "changed", dimensions },
+    change: { ...base, classification: "changed", dimensions },
   };
 };
 
@@ -928,7 +961,10 @@ const relationsForOccurrence = (
       // directory. Preserve that identity in the relation comparison.
       mapped_artifact_id:
         edge.relation === "maps-source" ? edge.parent_artifact_id : null,
-      child_artifact_id: occurrence.artifact_id,
+      // Containment identifies the child by path. Its digest is compared
+      // separately as content, including derived directory digests.
+      child_artifact_id:
+        edge.relation === "contains" ? null : occurrence.artifact_id,
       relation: edge.relation,
       logical_path: occurrence.logical_path,
       producer: edge.producer,
