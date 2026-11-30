@@ -604,6 +604,13 @@ Image4 property allowance is 256 properties. The Image4 string allowance is
 string counts as one element and is not loaded to measure it. See
 [Image4 containers](../guides/apple/image4-containers.md).
 
+Classic Mac OS PEF (`Joy!peff`) parsing refuses two representation allowances.
+The PEF section count allowance is 256 sections. The PEF loader section read
+allowance is 8388608 bytes (8 MiB). This release has no runtime override for
+them. Inline loader arrays retain at most 256 imported libraries, 1024 imported
+symbols, and 1024 exported symbols, recording omitted counts in metadata and
+limitations. See [Classic Mac OS PEF containers](../guides/apple/pef-containers.md).
+
 ## Typed refusals
 
 A producer that refuses a request types the refusal instead of leaving

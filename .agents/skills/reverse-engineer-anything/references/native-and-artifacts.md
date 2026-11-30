@@ -1199,6 +1199,16 @@ checked. LZFSE (`bvx2`, `bvx1`, `bvxn`, `bvx-`) and `complzss` payloads stay com
 such as `BNCN` are listed and their values stay redacted. See
 [Image4 containers](https://github.com/morluto/rea/blob/main/docs/guides/apple/image4-containers.md).
 
+Classic Mac OS PEF (`Joy!peff`) containers use the same inspection and
+extraction workflows. Recognition is the leading 8-byte `Joy!peff` signature,
+not the filename. Root metadata reports the big-endian container header
+(including HFS-epoch timestamp), 28-byte section headers, section names, and
+CFM loader entry points, imported libraries, imported symbols, and exported
+symbols within bounded inline ceilings. `header.bin` and
+`sections/<index>-<kind>*.bin` expose stored byte ranges; pattern-initialized
+data (`pidata`) is not expanded and relocations are not applied. See
+[Classic Mac OS PEF containers](https://github.com/morluto/rea/blob/main/docs/guides/apple/pef-containers.md).
+
 Android A/B OTA `payload.bin` files (CrAU v2) use the same
 inspection/extraction workflows. Prefer a retained summary for header,
 partition table, dynamic groups and signature counts. Signatures are not

@@ -1,0 +1,178 @@
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
+import { buffer } from "node:stream/consumers";
+
+import { expect, it } from "vitest";
+
+import { extractArtifact } from "./extraction/ArtifactExtraction.js";
+import { ApplePefArtifactReader } from "./ApplePefArtifactReader.js";
+import { ArtifactResourceScope } from "../resources/ArtifactResourceScope.js";
+import {
+  SAMPLE_CONST_DATA,
+  SAMPLE_PIDATA,
+  SAMPLE_PPC_CODE,
+  applePefContainer,
+} from "../domain/apple/pef.fixture.js";
+import {
+  createTestTempDirectory,
+  createTestTempFile,
+} from "../../tests/fixtures/temporaryDirectory.js";
+import { scanCanonicalArtifactInventory } from "../../tests/fixtures/artifactInventory.js";
+
+const writePef = (name: string, bytes: Buffer): Promise<string> =>
+  createTestTempFile("rea-pef-", name, bytes);
+
+const readAll = async (reader: ApplePefArtifactReader) => {
+  const coverage: unknown[] = [];
+  const entries = [];
+  for await (const entry of reader.entries(undefined, {
+    onCoverage: (value) => coverage.push(value),
+  }))
+    entries.push(entry);
+  return { entries, coverage, metadata: reader.formatMetadata() };
+};
+
+it("inventories a PowerPC PEF container and extracts stored sections byte-identically", async () => {
+  const bytes = applePefContainer();
+  const path = await writePef("ClassicApp.pef", bytes);
+  const snapshot = await scanCanonicalArtifactInventory(path);
+  expect(snapshot.manifest.root_format).toBe("apple-pef");
+  expect(snapshot.coverage).toMatchObject({
+    scope: "container-entries",
+    status: "complete",
+  });
+
+  const root = snapshot.occurrences.find((row) => row.logical_path === ".");
+  expect(root).toMatchObject({
+    format_metadata: {
+      kind: "apple-pef",
+      tag1: "Joy!",
+      tag2: "peff",
+      architecture: "pwpc",
+      format_version: 1,
+      loader: {
+        imported_library_count: 2,
+        total_imported_symbol_count: 3,
+        exported_symbol_count: 2,
+      },
+    },
+  });
+
+  const codeOccurrence = snapshot.occurrences.find(
+    (row) => row.logical_path === "sections/0-code-text.bin",
+  );
+  expect(codeOccurrence).toMatchObject({
+    executable: true,
+    format_metadata: {
+      kind: "apple-pef-entry",
+      role: "section",
+      section_index: 0,
+      section_kind: "code",
+      packed_size: SAMPLE_PPC_CODE.length,
+    },
+  });
+
+  const directory = await createTestTempDirectory("rea-pef-extract-");
+  const resourceScope = new ArtifactResourceScope();
+  try {
+    const extracted = await extractArtifact({
+      inputPath: path,
+      inputFormat: "apple-pef",
+      outputRoot: join(directory, "out"),
+      environment: process.env,
+      integrityPolicy: "fail",
+      resourceScope,
+    });
+    expect(
+      (
+        await readFile(join(extracted.output_root, "sections/0-code-text.bin"))
+      ).equals(SAMPLE_PPC_CODE),
+    ).toBe(true);
+    expect(
+      (
+        await readFile(
+          join(extracted.output_root, "sections/1-constant-const.bin"),
+        )
+      ).equals(SAMPLE_CONST_DATA),
+    ).toBe(true);
+    const headerBytes = await readFile(
+      join(extracted.output_root, "header.bin"),
+    );
+    expect(headerBytes.subarray(0, 8).toString("ascii")).toBe("Joy!peff");
+  } finally {
+    await resourceScope.close();
+  }
+});
+
+it("serves pidata as stored opcodes with a limitation and does not expand it", async () => {
+  const bytes = applePefContainer({
+    architecture: "m68k",
+    sections: [
+      { sectionKind: 0, shareKind: 4, data: Buffer.from([0x4e, 0x75]) },
+      {
+        sectionKind: 2,
+        shareKind: 1,
+        totalSize: 256,
+        unpackedSize: 128,
+        data: SAMPLE_PIDATA,
+      },
+    ],
+  });
+  const path = await writePef("LegacyFragment", bytes);
+  const reader = new ApplePefArtifactReader(path);
+  try {
+    const { entries, coverage } = await readAll(reader);
+    expect(entries.map((entry) => entry.path)).toEqual([
+      "header.bin",
+      "sections/0-code.bin",
+      "sections/1-pattern-initialized-data.bin",
+    ]);
+    expect(coverage).toEqual([
+      {
+        status: "unknown",
+        limitations: [expect.stringContaining("pidata")],
+      },
+    ]);
+    const stored = await buffer(await reader.open(entries[2]!));
+    expect(stored.equals(SAMPLE_PIDATA)).toBe(true);
+  } finally {
+    await reader.close();
+  }
+});
+
+it("lists an out-of-range section with a truncation limitation and refuses open()", async () => {
+  const bytes = applePefContainer({
+    sections: [
+      {
+        name: "truncated",
+        sectionKind: 0,
+        shareKind: 4,
+        packedSizeOverride: 1024,
+        data: SAMPLE_PPC_CODE,
+      },
+    ],
+  });
+  const path = await writePef("truncated-section.pef", bytes);
+  const reader = new ApplePefArtifactReader(path);
+  try {
+    const { entries, coverage } = await readAll(reader);
+    const badSection = entries.find(
+      (entry) => entry.path === "sections/0-code-truncated.bin",
+    );
+    expect(badSection).toBeDefined();
+    expect(badSection?.limitations).toEqual([
+      expect.stringContaining("extends past"),
+    ]);
+    expect(coverage).toEqual([
+      {
+        status: "unknown",
+        limitations: [expect.stringContaining("extends past")],
+      },
+    ]);
+    await expect(reader.open(badSection!)).rejects.toMatchObject({
+      reason: "unavailable",
+    });
+  } finally {
+    await reader.close();
+  }
+});

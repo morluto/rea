@@ -48,6 +48,7 @@ import { N64RomArtifactReader } from "./N64RomArtifactReader.js";
 import { NdsRomArtifactReader } from "./NdsRomArtifactReader.js";
 import { Iso9660ArtifactReader } from "./Iso9660ArtifactReader.js";
 import { Image4ArtifactReader } from "./Image4ArtifactReader.js";
+import { ApplePefArtifactReader } from "./ApplePefArtifactReader.js";
 import { QualcommMbnArtifactReader } from "./QualcommMbnArtifactReader.js";
 import { HexRecordArtifactReader } from "./HexRecordArtifactReader.js";
 import { MachOSliceArtifactReader } from "./MachOSliceArtifactReader.js";
@@ -790,6 +791,16 @@ const NON_ZIP_FORMATS = {
       "Image4 inventory reports IM4P, IM4M and IMG4 structure. Payload bytes are ranged as stored. Keybags are reported and not decrypted. Signatures and certificates are not checked. Compressed payloads are not expanded.",
     createReader: (path, options) =>
       new Image4ArtifactReader(path, sourceOf(options)),
+  }),
+  "apple-pef": container("apple-pef", {
+    roleContainer: true,
+    retainClassifiedSource: true,
+    extractable: true,
+    absentInventory: "unavailable",
+    readerLimitation:
+      "PEF inventory reports Joy!peff container headers, section headers and CFM loader import/export tables and serves stored section bytes. Pattern-initialized data (pidata) is not expanded, relocations are not applied, and code is not executed.",
+    createReader: (path, options) =>
+      new ApplePefArtifactReader(path, sourceOf(options)),
   }),
   "qualcomm-mbn": container("qualcomm-mbn", {
     roleContainer: true,

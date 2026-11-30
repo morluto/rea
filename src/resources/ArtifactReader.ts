@@ -294,6 +294,7 @@ export interface ArtifactReader {
     | "fit"
     | "qualcomm-mbn"
     | "apple-img4"
+    | "apple-pef"
     | "ntfs-mft"
     | "systemd-journal"
     | "auditd-log"

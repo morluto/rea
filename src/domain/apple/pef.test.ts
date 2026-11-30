@@ -1,0 +1,431 @@
+import { describe, expect, it } from "vitest";
+
+import {
+  PEF_LOADER_BYTES_LIMIT,
+  PEF_MAX_INLINE_EXPORTED_SYMBOLS,
+  PEF_MAX_INLINE_IMPORTED_LIBRARIES,
+  PEF_MAX_INLINE_IMPORTED_SYMBOLS,
+  PEF_MAX_LOADER_BYTES,
+  PEF_MAX_SECTIONS,
+  PEF_SECTION_COUNT_LIMIT,
+  hasApplePefMagic,
+  inspectApplePef,
+  type PefByteSource,
+} from "./pef.js";
+import {
+  SAMPLE_CONST_DATA,
+  SAMPLE_HFS_TIMESTAMP,
+  SAMPLE_PIDATA,
+  SAMPLE_PPC_CODE,
+  applePefContainer,
+  pefLoaderSection,
+} from "./pef.fixture.js";
+
+const fromBuffer = (bytes: Buffer): PefByteSource => ({
+  length: bytes.length,
+  read: (offset, length) =>
+    Promise.resolve(bytes.subarray(offset, offset + length)),
+});
+
+describe("apple PEF domain parser", () => {
+  it("recognizes Joy!peff magic independent of architecture", () => {
+    expect(hasApplePefMagic(applePefContainer({ architecture: "pwpc" }))).toBe(
+      true,
+    );
+    expect(hasApplePefMagic(applePefContainer({ architecture: "m68k" }))).toBe(
+      true,
+    );
+    expect(
+      hasApplePefMagic(
+        applePefContainer({
+          architecture: Buffer.from([0x00, 0x01, 0x02, 0x03]),
+        }),
+      ),
+    ).toBe(true);
+    expect(hasApplePefMagic(Buffer.from("Joy!pef"))).toBe(false);
+    expect(hasApplePefMagic(Buffer.from("not-peff"))).toBe(false);
+  });
+
+  it("parses container header, section headers, section names, and CFM loader tables", async () => {
+    const container = applePefContainer({
+      architecture: "pwpc",
+      dateTimeStamp: SAMPLE_HFS_TIMESTAMP,
+      oldDefVersion: 0x0100_0000,
+      oldImpVersion: 0x0101_0000,
+      currentVersion: 0x0102_0000,
+      loader: {
+        mainSection: 0,
+        mainOffset: 0x04,
+        initSection: 0,
+        initOffset: 0x00,
+        termSection: -1,
+        termOffset: 0,
+      },
+    });
+
+    const result = await inspectApplePef(fromBuffer(container));
+    expect(result.kind).toBe("apple-pef");
+    if (result.kind !== "apple-pef") return;
+
+    expect(result.limitations).toEqual([]);
+    expect(result.facts).toMatchObject({
+      kind: "apple-pef",
+      tag1: "Joy!",
+      tag2: "peff",
+      architecture: "pwpc",
+      architecture_hex: null,
+      format_version: 1,
+      date_time_stamp: SAMPLE_HFS_TIMESTAMP,
+      date_time_stamp_iso: "2001-03-24T00:00:00.000Z",
+      old_def_version: 0x0100_0000,
+      old_imp_version: 0x0101_0000,
+      current_version: 0x0102_0000,
+      section_count: 3,
+      inst_section_count: 2,
+      reserved_a: 0,
+    });
+
+    expect(result.facts.sections).toMatchObject([
+      {
+        index: 0,
+        name: "__text",
+        section_kind: "code",
+        section_kind_code: 0,
+        share_kind: "global",
+        share_kind_code: 4,
+        alignment_power: 4,
+        alignment_bytes: 16,
+        packed_size: SAMPLE_PPC_CODE.length,
+        in_bounds: true,
+      },
+      {
+        index: 1,
+        name: "__const",
+        section_kind: "constant",
+        section_kind_code: 3,
+        share_kind: "global",
+        alignment_power: 2,
+        alignment_bytes: 4,
+        packed_size: SAMPLE_CONST_DATA.length,
+        in_bounds: true,
+      },
+      {
+        index: 2,
+        name: null,
+        name_offset: -1,
+        section_kind: "loader",
+        section_kind_code: 4,
+        in_bounds: true,
+      },
+    ]);
+
+    expect(result.facts.loader).toMatchObject({
+      section_index: 2,
+      main_section: 0,
+      main_offset: 4,
+      init_section: 0,
+      init_offset: 0,
+      term_section: -1,
+      term_offset: 0,
+      imported_library_count: 2,
+      total_imported_symbol_count: 3,
+      exported_symbol_count: 2,
+      omitted_imported_libraries: 0,
+      omitted_imported_symbols: 0,
+      omitted_exported_symbols: 0,
+      imported_libraries: [
+        {
+          name: "InterfaceLib",
+          options: 0x80,
+          option_names: ["init-before"],
+          unknown_options: 0,
+          imported_symbol_count: 2,
+          first_imported_symbol: 0,
+        },
+        {
+          name: "StdCLib",
+          options: 0x40,
+          option_names: ["weak"],
+          unknown_options: 0,
+          imported_symbol_count: 1,
+          first_imported_symbol: 2,
+        },
+      ],
+      imported_symbols: [
+        { name: "NewWindow", symbol_class: "tvector", weak: false },
+        { name: "DisposeWindow", symbol_class: "tvector", weak: false },
+        { name: "malloc", symbol_class: "tvector", weak: true },
+      ],
+      exported_symbols: [
+        {
+          name: "main",
+          name_length: 4,
+          symbol_class: "tvector",
+          symbol_value: 0,
+          section_index: 0,
+        },
+        {
+          name: "kAppVersion",
+          name_length: 11,
+          symbol_class: "data",
+          symbol_value: 4,
+          section_index: 1,
+        },
+      ],
+    });
+
+    expect(result.entries.map((entry) => entry.path)).toEqual([
+      "header.bin",
+      "sections/0-code-text.bin",
+      "sections/1-constant-const.bin",
+      "sections/2-loader.bin",
+    ]);
+    expect(result.entries[1]?.executable).toBe(true);
+    expect(result.entries[2]?.executable).toBe(false);
+  });
+
+  it("handles m68k, zero timestamp, absolute/re-exported symbols, and unknown codes", async () => {
+    const container = applePefContainer({
+      architecture: "m68k",
+      formatVersion: 2,
+      dateTimeStamp: 0,
+      reservedA: 7,
+      sections: [
+        {
+          sectionKind: 6, // executable-data
+          shareKind: 1, // process
+          alignment: 3,
+          data: Buffer.from([0x4e, 0x75]),
+        },
+        {
+          sectionKind: 2, // pattern-initialized-data
+          shareKind: 5, // protected
+          data: SAMPLE_PIDATA,
+        },
+        {
+          sectionKind: 99, // unknown
+          shareKind: 99, // unknown
+          reservedA: 1,
+          data: Buffer.from([0xaa]),
+        },
+        {
+          sectionKind: 4,
+          shareKind: 4,
+          data: pefLoaderSection({
+            relocSectionCount: 1,
+            importedLibraries: [
+              {
+                name: "CustomLib",
+                options: 0xc5,
+                importedSymbolCount: 1,
+                firstImportedSymbol: 0,
+              },
+            ],
+            importedSymbols: [{ name: "OddSym", symbolClass: 9, weak: true }],
+            exportedSymbols: [
+              {
+                name: "AbsSym",
+                symbolClass: 0,
+                symbolValue: 0x1000,
+                sectionIndex: -2,
+              },
+              {
+                name: "ReExp",
+                symbolClass: 4,
+                symbolValue: 0,
+                sectionIndex: -3,
+              },
+            ],
+          }),
+        },
+      ],
+    });
+
+    const result = await inspectApplePef(fromBuffer(container));
+    expect(result.kind).toBe("apple-pef");
+    if (result.kind !== "apple-pef") return;
+
+    expect(result.facts.architecture).toBe("m68k");
+    expect(result.facts.architecture_hex).toBeNull();
+    expect(result.facts.date_time_stamp_iso).toBeNull();
+    expect(result.facts.sections[0]).toMatchObject({
+      section_kind: "executable-data",
+      share_kind: "process",
+    });
+    expect(result.entries.find((e) => e.section_index === 0)?.executable).toBe(
+      true,
+    );
+    expect(result.facts.sections[2]).toMatchObject({
+      section_kind: "unknown",
+      section_kind_code: 99,
+      share_kind: "unknown",
+      share_kind_code: 99,
+    });
+    expect(result.facts.loader?.imported_libraries[0]).toMatchObject({
+      option_names: ["weak", "init-before"],
+      unknown_options: 0x05,
+    });
+    expect(result.facts.loader?.imported_symbols[0]).toMatchObject({
+      symbol_class: "unknown",
+      symbol_class_code: 9,
+      weak: true,
+    });
+    expect(result.facts.loader?.exported_symbols).toMatchObject([
+      { name: "AbsSym", section_index: -2, symbol_value: 0x1000 },
+      { name: "ReExp", section_index: -3, symbol_class: "glue" },
+    ]);
+    expect(result.limitations).toEqual(
+      expect.arrayContaining([
+        expect.stringContaining("format version 2"),
+        expect.stringContaining("non-zero reservedA"),
+        expect.stringContaining("pidata"),
+        expect.stringContaining("relocations are not applied"),
+        expect.stringContaining("unknown section kind 99"),
+        expect.stringContaining("unknown share kind 99"),
+        expect.stringContaining("unknown option bits 0x05"),
+        expect.stringContaining("unknown symbol class 9"),
+      ]),
+    );
+  });
+
+  it("preserves non-standard and non-printable 4-byte architectures with hex", async () => {
+    const printable = await inspectApplePef(
+      fromBuffer(applePefContainer({ architecture: "x86 " })),
+    );
+    expect(printable.kind).toBe("apple-pef");
+    if (printable.kind === "apple-pef") {
+      expect(printable.facts.architecture).toBe("x86 ");
+      expect(printable.facts.architecture_hex).toBe("78383620");
+    }
+
+    const binary = await inspectApplePef(
+      fromBuffer(
+        applePefContainer({
+          architecture: Buffer.from([0x00, 0x01, 0xfe, 0xff]),
+        }),
+      ),
+    );
+    expect(binary.kind).toBe("apple-pef");
+    if (binary.kind === "apple-pef") {
+      expect(binary.facts.architecture).toBeNull();
+      expect(binary.facts.architecture_hex).toBe("0001feff");
+    }
+  });
+
+  it("caps inline loader libraries, imports, and exports with explicit omission counts", async () => {
+    const importedLibraries = Array.from(
+      { length: PEF_MAX_INLINE_IMPORTED_LIBRARIES + 3 },
+      (_, index) => ({ name: `Lib${index}` }),
+    );
+    const importedSymbols = Array.from(
+      { length: PEF_MAX_INLINE_IMPORTED_SYMBOLS + 5 },
+      (_, index) => ({ name: `imp_${index}` }),
+    );
+    const exportedSymbols = Array.from(
+      { length: PEF_MAX_INLINE_EXPORTED_SYMBOLS + 4 },
+      (_, index) => ({ name: `exp_${index}`, sectionIndex: 0 }),
+    );
+    const container = applePefContainer({
+      loader: { importedLibraries, importedSymbols, exportedSymbols },
+    });
+
+    const result = await inspectApplePef(fromBuffer(container));
+    expect(result.kind).toBe("apple-pef");
+    if (result.kind !== "apple-pef") return;
+
+    expect(result.facts.loader).toMatchObject({
+      imported_library_count: PEF_MAX_INLINE_IMPORTED_LIBRARIES + 3,
+      omitted_imported_libraries: 3,
+      total_imported_symbol_count: PEF_MAX_INLINE_IMPORTED_SYMBOLS + 5,
+      omitted_imported_symbols: 5,
+      exported_symbol_count: PEF_MAX_INLINE_EXPORTED_SYMBOLS + 4,
+      omitted_exported_symbols: 4,
+    });
+    expect(result.facts.loader?.imported_libraries).toHaveLength(
+      PEF_MAX_INLINE_IMPORTED_LIBRARIES,
+    );
+    expect(result.facts.loader?.imported_symbols).toHaveLength(
+      PEF_MAX_INLINE_IMPORTED_SYMBOLS,
+    );
+    expect(result.facts.loader?.exported_symbols).toHaveLength(
+      PEF_MAX_INLINE_EXPORTED_SYMBOLS,
+    );
+  });
+
+  it("marks out-of-range sections and truncated loader tables as limitations", async () => {
+    const container = applePefContainer({
+      sections: [
+        {
+          name: "trunc_code",
+          sectionKind: 0,
+          shareKind: 4,
+          packedSizeOverride: 4096,
+          data: SAMPLE_PPC_CODE,
+        },
+        {
+          sectionKind: 4,
+          shareKind: 4,
+          data: Buffer.alloc(20), // truncated loader header
+        },
+      ],
+    });
+    const result = await inspectApplePef(fromBuffer(container));
+    expect(result.kind).toBe("apple-pef");
+    if (result.kind !== "apple-pef") return;
+
+    expect(result.facts.sections[0]?.in_bounds).toBe(false);
+    expect(result.facts.loader).toBeNull();
+    expect(result.limitations).toEqual(
+      expect.arrayContaining([
+        expect.stringContaining("declared range extends past"),
+        expect.stringContaining("truncated before the 56-byte loader header"),
+      ]),
+    );
+  });
+
+  it("refuses section counts and loader sizes past fixed ceilings", async () => {
+    const tooManySections = applePefContainer({
+      sections: [],
+      sectionCountOverride: PEF_MAX_SECTIONS + 1,
+    });
+    await expect(
+      inspectApplePef(fromBuffer(tooManySections)),
+    ).rejects.toMatchObject({
+      kind: "limit",
+      failure: {
+        limit: { name: PEF_SECTION_COUNT_LIMIT, maximum: PEF_MAX_SECTIONS },
+      },
+    });
+
+    const hugeLoader = applePefContainer({
+      sections: [
+        {
+          sectionKind: 4,
+          shareKind: 4,
+          packedSizeOverride: PEF_MAX_LOADER_BYTES + 1,
+          data: Buffer.alloc(64),
+        },
+      ],
+    });
+    await expect(inspectApplePef(fromBuffer(hugeLoader))).rejects.toMatchObject(
+      {
+        kind: "limit",
+        failure: {
+          limit: {
+            name: PEF_LOADER_BYTES_LIMIT,
+            maximum: PEF_MAX_LOADER_BYTES,
+          },
+        },
+      },
+    );
+  });
+
+  it("returns unrecognized for non-PEF bytes and throws truncated for short headers", async () => {
+    expect(await inspectApplePef(fromBuffer(Buffer.from("ELF")))).toMatchObject(
+      { kind: "unrecognized" },
+    );
+    await expect(
+      inspectApplePef(fromBuffer(Buffer.from("Joy!peffpwpc"))),
+    ).rejects.toMatchObject({ kind: "truncated" });
+  });
+});

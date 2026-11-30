@@ -574,6 +574,17 @@ rea extract-artifact ./kernelcache.im4p --json
 See [Image4 containers](../guides/apple/image4-containers.md) for IM4P, IM4M
 and IMG4 facts, keybag reporting, and what is not decrypted.
 
+Inventory and extract a Classic Mac OS PEF (`Joy!peff`) container:
+
+```sh
+rea inspect-artifact ./ClassicApp.pef --json
+rea extract-artifact ./ClassicApp.pef --json
+```
+
+See [Classic Mac OS PEF containers](../guides/apple/pef-containers.md) for
+container header fields, section tables, CFM imports and exports, and stored
+section extraction.
+
 Inspect local model declarations without loading weights:
 
 ```bash

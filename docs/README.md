@@ -97,6 +97,7 @@ The [REA website](https://rea.tools/) has worked examples and product pages.
 
 - [Apple Application Inventory Projection](guides/apple/apple-application-analysis.md)
 - [Apple IPS crash reports](apple-ips.md)
+- [Classic Mac OS PEF containers](guides/apple/pef-containers.md)
 
 ## .NET assemblies
 

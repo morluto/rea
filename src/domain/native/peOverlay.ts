@@ -97,6 +97,7 @@ export const PE_OVERLAY_LEADING_FORMATS = [
   "fit",
   "qualcomm-mbn",
   "apple-img4",
+  "apple-pef",
   "ntfs-mft",
   "plist",
   "tar",

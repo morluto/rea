@@ -393,6 +393,11 @@ export const documentationSections = [
         source: "apple-ips.md",
         route: "/apple-ips",
       },
+      {
+        text: "Classic Mac OS PEF containers",
+        source: "guides/apple/pef-containers.md",
+        route: "/pef-containers",
+      },
     ],
   },
   {
