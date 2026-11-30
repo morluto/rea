@@ -824,15 +824,21 @@ capacity skips. Their contents are unexamined and their event, stage, and verb
 facts are unknown. To inspect them, raise the allowance on the next call or
 select a log with smaller records.
 
+[`artifact_limits.swf`](../guides/artifacts/swf-artifacts.md#limits) bounds
+the source and normalized movie sizes, top-level tag count, binary-data
+occurrence count, and total SymbolClass payload bytes.
+
 `artifact_limits.expanded_bytes` selects aggregate plaintext work for ZIP, Bun,
 SEA, PCK, ISO 9660, Deno, wxapkg, tar, macOS flat `.pkg` (including
 `Scripts`/`Payload` cpio archive decoding and scaled cpio member and path-byte
 allowances, plus `Distribution`/`PackageInfo` metadata decoding and scaled
 metadata record and XML-node allowances), Android sparse image and Android DTBO
 readers (every DTBO row is charged, including rows that share one payload), NSO
-segment decompression, and bFLT gzip decompression (which is also capped at a
-fixed 128 MiB in-memory inflation ceiling), including repeated readable logical
-occurrences. Omission retains each archive's encoded-size-derived default. The
+segment decompression, bFLT gzip decompression (which is also capped at a
+fixed 128 MiB in-memory inflation ceiling), and the zlib body of
+[Flash SWF files](../guides/artifacts/swf-artifacts.md), including repeated
+readable logical occurrences. Omission retains each archive's
+encoded-size-derived default. The
 .NET bundle group's own `expanded_bytes` controls its independently enforced
 bundle expansion.
 
