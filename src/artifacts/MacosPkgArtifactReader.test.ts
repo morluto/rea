@@ -63,7 +63,11 @@ import {
   buildCpioOdc,
   buildXar,
 } from "./macosPkg/MacosPkg.fixture.js";
-import { CPIO_ODC_HEADER_BYTES, parseCpioOdc } from "./macosPkg/CpioOdc.js";
+import {
+  CPIO_ODC_HEADER_BYTES,
+  parseCpioOdc,
+  parseCpioOdcPrefix,
+} from "./macosPkg/CpioOdc.js";
 
 const writePkg = (name: string, bytes: Buffer): Promise<string> =>
   createTestTempFile("rea-macos-pkg-", name, bytes);
@@ -109,6 +113,110 @@ it("round-trips odc cpio members including a symlink", () => {
       symlinkTarget: "hello.txt",
     },
   ]);
+});
+
+it("resolves single-body cpio hard-link aliases and retires completed groups", () => {
+  const linked = { mode: 0o100644, device: 7, inode: 12, links: 2 };
+  const parsed = parseCpioOdcPrefix(
+    buildCpioOdc([
+      { ...linked, name: "alias.txt" },
+      { ...linked, name: "original.txt", data: Buffer.from("retained") },
+      { ...linked, name: "empty.txt" },
+      { ...linked, name: "empty-alias.txt" },
+      { ...linked, device: 8, name: "other-device.txt" },
+    ]),
+  );
+  expect(parsed.failure).toBeNull();
+  expect(parsed.aliasBytes).toBe(8);
+  expect(parsed.members.map((member) => member.contents?.toString())).toEqual([
+    "retained",
+    "retained",
+    "",
+    "",
+    "",
+  ]);
+
+  const disagreeing = parseCpioOdc(
+    buildCpioOdc([
+      { ...linked, links: 3, name: "first.txt", data: Buffer.from("first") },
+      { ...linked, links: 3, name: "second.txt", data: Buffer.from("second") },
+      { ...linked, links: 3, name: "unresolved.txt" },
+    ]),
+  );
+  if (!disagreeing.ok) throw disagreeing.error;
+  expect(
+    disagreeing.value.map((member) => member.contents?.toString()),
+  ).toEqual(["first", "second", ""]);
+});
+
+it("keeps AppleDouble bytes out of cpio data bodies when an inode is reused", () => {
+  const linked = { mode: 0o100644, device: 7, inode: 12, links: 2 };
+  // AppleDouble v2, one resource-fork descriptor and one byte of metadata.
+  const metadata = Buffer.from(
+    "0005160700020000" + "00".repeat(16) + "00010000000200000026000000017a",
+    "hex",
+  );
+  const contentsOf = (members: Parameters<typeof buildCpioOdc>[0]) => {
+    const parsed = parseCpioOdc(buildCpioOdc(members));
+    if (!parsed.ok) throw parsed.error;
+    return new Map(
+      parsed.value.map((member) => [member.name, member.contents]),
+    );
+  };
+
+  const combined = contentsOf([
+    { ...linked, name: "ordinary", data: Buffer.from("A") },
+    { ...linked, name: "._ordinary" },
+    { ...linked, name: "._base", data: metadata },
+    { ...linked, name: "./base" },
+    { ...linked, name: "alias", data: Buffer.from("C") },
+    { ...linked, name: "._alias" },
+  ]);
+  expect(combined.get("._ordinary")?.toString()).toBe("A");
+  expect(combined.get("./base")?.toString()).toBe("C");
+  expect(combined.get("._alias")?.length).toBe(0);
+  expect(combined.get("._base")?.equals(metadata)).toBe(true);
+
+  const aliasFirst = contentsOf([
+    { ...linked, name: "alias", data: Buffer.from("C") },
+    { ...linked, name: "._alias" },
+    { ...linked, name: "._base", data: metadata },
+    { ...linked, name: "base" },
+  ]);
+  expect(aliasFirst.get("base")?.toString()).toBe("C");
+  expect(aliasFirst.get("._alias")?.length).toBe(0);
+
+  const empty = contentsOf([
+    { ...linked, name: "empty.txt" },
+    { ...linked, name: "._empty.txt", data: metadata },
+    { ...linked, name: "empty-alias.txt" },
+    { ...linked, name: "._empty-alias.txt", data: metadata },
+  ]);
+  expect(empty.get("empty.txt")?.length).toBe(0);
+  expect(empty.get("empty-alias.txt")?.length).toBe(0);
+  expect(empty.get("._empty.txt")?.equals(metadata)).toBe(true);
+  expect(empty.get("._empty-alias.txt")?.equals(metadata)).toBe(true);
+});
+
+it("preserves an unresolved AppleDouble sidecar at a partial cpio boundary", () => {
+  const linked = { mode: 0o100644, device: 7, inode: 12, links: 2 };
+  const metadata = Buffer.from(
+    "0005160700020000" + "00".repeat(16) + "00010000000200000026000000017a",
+    "hex",
+  );
+  const archive = buildCpioOdc([
+    { ...linked, name: "._original", data: metadata },
+    { ...linked, name: "original", data: Buffer.from("hello") },
+    { ...linked, name: "._alias" },
+  ]);
+  // Drop the trailer record: the alias record itself is complete, but its
+  // data sibling was never read.
+  const parsed = parseCpioOdcPrefix(
+    archive.subarray(0, archive.length - CPIO_ODC_HEADER_BYTES - 11),
+  );
+  expect(parsed.failure).not.toBeNull();
+  expect(parsed.members.at(-1)?.name).toBe("._alias");
+  expect(parsed.members.at(-1)?.contents?.length).toBe(0);
 });
 
 it("inventories a product archive's Distribution, scripts and payload", async () => {
