@@ -11,8 +11,12 @@ Hopper, Ghidra or IDA.
 Metadata versions 24, 27, 29, 31 and 39 are supported. For example, Unity 2019.4.41f2
 wrote version 24, 2020.3.49f1 version 27, 2022.3.30f1
 wrote version 29, 2022.3.62f3 wrote 31 and 6000.4.2f1 wrote 39; other Unity
-releases that write these numbers have not been checked. Other versions are
-rejected as unsupported. Version 24 decoding covers the 264-byte header layout
+releases that write these numbers have not been checked. Unity 6000.6 writes
+version 108. For that version, REA fails with `unsupported-version` and returns
+a partial observation of header and section extents plus a bounded metadata
+string sample only. It does not decode type, method, literal or binary layouts,
+and the assumed layout has not been verified against a real producer file. Other
+versions are rejected as unsupported. Version 24 decoding covers the 264-byte header layout
 used by the cited Unity 2019.4 build; earlier 24.x layouts are not inferred from
 the version number and are refused when their header or records differ. The path
 must name a regular file; directories and symbolic links are rejected.
@@ -560,7 +564,9 @@ target. The file is atomically published with exclusive creation; an existing de
 A file whose magic is not `0xFAB11BAF` fails as an unsupported target with
 `unrecognized-magic`. The file may be encrypted or may not be IL2CPP metadata.
 A version other than 24, 27, 29, 31 or 39 fails as an unsupported target with
-`unsupported-version`.
+`unsupported-version`. Version 108 fails the same way; when its assumed header
+and sections validate, the failure carries the partial header and bounded string
+observation described above. Other unsupported versions are plain rejections.
 
 Damaged metadata is refused as a malformed target: an `unsupported_target`
 refusal whose `details.path` is the metadata file, `details.format` is
@@ -623,7 +629,9 @@ report limit can still require the summary and paging path.
 - Running Ghidra or another disassembler. `--ghidra-seeds` only writes a seed
   file for [`REA_GHIDRA_SEED_FILE`](getting-started/installation.md); use the
   [native workflow](guides/native/native-investigation.md) for native code.
-- Metadata versions other than 24, 27, 29, 31 and 39.
+- Metadata versions other than 24, 27, 29, 31 and 39. Version 108 is limited
+  to the partial header and bounded string observation above; its type, method,
+  literal and binary layouts are not decoded.
 
 Names come from the metadata file only. They do not establish which methods
 were compiled into the native binary or how they behave at runtime.
