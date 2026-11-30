@@ -440,6 +440,18 @@ export const packageTarballBytes = async (
   } catch (cause: unknown) {
     if (signal?.aborted === true && cause === signal.reason)
       return err(cancelledBy(operation, signal));
+    if (
+      signal?.aborted === true &&
+      cause instanceof ArtifactFileCleanupFailure &&
+      cause.cancellation !== undefined &&
+      Object.is(cause.cancellation.reason, signal.reason)
+    ) {
+      const cancellation = cancelledBy(operation, signal, {
+        cleanup: cause.cleanup,
+      }).retainSecondaryFailure(readerFailureError(cause, undefined));
+      bindArtifactFileCleanup(cause, cancellation);
+      return err(cancellation);
+    }
     if (cause instanceof AnalysisError) return err(cause);
     if (cause instanceof RegularFileChangedError)
       return err(changedArtifact(cause));

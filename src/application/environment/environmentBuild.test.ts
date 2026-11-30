@@ -772,41 +772,75 @@ describe("buildEnvironment dry-run package tarball", () => {
     },
   );
 
-  it("is cancelled by an interrupt that arrives while it reads the tarball", async () => {
-    const root = await createTestTempDirectory(
-      "rea-environment-build-tgz-stop-",
-    );
-    const tarball = join(root, "rea-agents.tgz");
-    await writeFile(tarball, Buffer.alloc(256 * 1024, 0x41));
-    const controller = new AbortController();
-    const input = await buildInput(root, undefined, {
-      dryRun: true,
-      packageTarball: tarball,
-      signal: controller.signal,
-    });
-    const prototype = await fileHandlePrototype(tarball);
-    const original = prototype.read;
-    const read = vi.spyOn(prototype, "read").mockImplementation(function (
-      this: FileHandle,
-      ...args: unknown[]
-    ) {
-      controller.abort();
-      return Reflect.apply(original, this, args) as ReturnType<
-        FileHandle["read"]
-      >;
-    } as FileHandle["read"]);
-    try {
-      const planned = await buildEnvironment(input);
-      expect(read).toHaveBeenCalledTimes(1);
-      if (planned.ok) throw new Error("Expected a cancellation");
-      expect(projectAnalysisError(planned.error)).toMatchObject({
-        code: "cancelled",
-        details: { operation: "environment-build" },
+  it.each([false, true])(
+    "preserves tarball read cancellation with failed close: %s",
+    async (failClose) => {
+      const root = await createTestTempDirectory(
+        "rea-environment-build-tgz-stop-",
+      );
+      const tarball = join(root, "rea-agents.tgz");
+      await writeFile(tarball, Buffer.alloc(256 * 1024, 0x41));
+      const controller = new AbortController();
+      const reason = new Error("stop reading package");
+      let owner: FileHandle | undefined;
+      let close: (() => Promise<void>) | undefined;
+      let attempts = 0;
+      const input = await buildInput(root, undefined, {
+        dryRun: true,
+        packageTarball: tarball,
+        signal: controller.signal,
       });
-    } finally {
-      read.mockRestore();
-    }
-  });
+      const prototype = await fileHandlePrototype(tarball);
+      const original = prototype.read;
+      const read = vi.spyOn(prototype, "read").mockImplementation(function (
+        this: FileHandle,
+        ...args: unknown[]
+      ) {
+        if (failClose) {
+          owner = this;
+          close = this.close.bind(this);
+          this.close = async () => {
+            attempts++;
+            throw new Error("controlled close failure");
+          };
+        }
+        controller.abort(reason);
+        return Reflect.apply(original, this, args) as ReturnType<
+          FileHandle["read"]
+        >;
+      } as FileHandle["read"]);
+      try {
+        const planned = await buildEnvironment(input);
+        expect(read).toHaveBeenCalledTimes(1);
+        if (planned.ok) throw new Error("Expected a cancellation");
+        expect(planned.error).toMatchObject({
+          _tag: "AnalysisCancelledError",
+          operation: "environment-build",
+          cause: reason,
+          cleanupIncomplete: failClose,
+        });
+        if (failClose) {
+          expect(attempts).toBe(2);
+          const failure = planned.error.secondaryFailures[0]?.cause;
+          if (!(failure instanceof ArtifactFileCleanupFailure))
+            throw new Error("Missing exact cleanup owner");
+          if (owner === undefined || close === undefined)
+            throw new Error("Missing controlled descriptor");
+          owner.close = close;
+          await failure.cleanupLease.release();
+          expect(owner.fd).toBe(-1);
+          expect(planned.error.cleanupIncomplete).toBe(false);
+        }
+        expect(projectAnalysisError(planned.error)).toMatchObject({
+          code: "cancelled",
+          details: { operation: "environment-build" },
+        });
+      } finally {
+        read.mockRestore();
+        if (owner !== undefined && owner.fd >= 0) await close?.();
+      }
+    },
+  );
 });
 describe("evidenceFileBytes", () => {
   it("writes the bytes --format json writes, into one buffer", async () => {
