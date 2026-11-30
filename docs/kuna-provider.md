@@ -2,7 +2,7 @@
 
 [Kuna](https://github.com/Noelo-Lab/kuna) is an Apache-2.0 decompiler distributed as one `kuna` executable. For a new installation, use Kuna 1.1000, REA's recommended verified release. REA uses a `kuna` you supply; it does not download, install, update or bundle Kuna. REA accepts other releases; `rea doctor` and analysis Evidence report them as unverified. Verification compares the reported version; it does not authenticate the executable. Analysis profiles retain the observed version and executable digest, independently of REA's current verified-release policy. The 1.1000 real-provider checks ran on macOS arm64; Linux and other hosts have not been verified with that release.
 
-Kuna is static: it reads the selected image and never executes it.
+Kuna is static: it reads the selected image and never executes it. A source-built kuna needs its compiled specifications, which it finds through `KUNA_SPECS` or `SLEIGHHOME`. REA forwards each variable from the provider's selected environment when that environment sets it, and does not read the ambient process environment. The selected path and a content digest of that tree are part of the analysis profile and the export cache key. A relative path is resolved to an absolute path from REA's working directory when the configuration is read; the identity scan and the child both use that absolute path. A path that cannot be resolved is a configuration error. An unidentifiable tree gets one `reuse_fence` minted with the resolved profile and reused for later inspection and launch, so the export key matches the committed profile. Installation reads each selected tree under the function timeout (`REA_KUNA_TIMEOUT_MS`), or under the version-probe deadline when that timeout cannot be read. Each child spawn re-reads the tree under its own deadline, cancellation and cleanup owner, and is refused when the tree differs; a timed-out installation read is retried under the next accepted `kuna.function_timeout_ms`. A request that does not spawn a child does not read the tree. A release kuna carries its specifications and needs neither variable.
 
 This profile change makes earlier Kuna analysis snapshots and resumable directory
 exports incompatible, even with the same Kuna executable. Keep the old files:
@@ -43,7 +43,7 @@ reports two health checks beside it that do not decide availability: `version`
 runs `kuna --version` and fingerprints the executable, and `cache` inspects the
 cache root without creating it. Runtime does not run these probes when it
 reports availability; opening a target runs the version probe. `rea setup`
-lists Kuna as a ready provider only when every Kuna check passes.
+lists Kuna as a ready provider only when every Kuna check passes. Setup copies an explicit `KUNA_SPECS` or `SLEIGHHOME` into that client's registration with the other Kuna settings.
 
 Select it explicitly with `--provider kuna`, MCP's `open_binary.provider_id: "kuna"`, or `REA_ANALYSIS_PROVIDER=kuna`. With Kuna and another provider configured for the same target, `auto` reports `ambiguous` instead of choosing one.
 
@@ -70,7 +70,7 @@ workflows. Early single-function results have their own source limitation.
 
 A single-function decompile, inventory, string, graph or xref run that exceeds its deadline fails as `provider_timeout`, naming the setting that owns the deadline. Change the reported budget for newly accepted operations with `update_analysis_settings` using `kuna.function_timeout_ms` or `kuna.project_timeout_ms`. A project export that exceeds `REA_KUNA_PROJECT_TIMEOUT_MS` is an export failure instead: requests that need the export report `capability_unavailable` with the export's own retry guidance.
 
-Windows is not supported yet. Supported targets are ELF and thin Mach-O executables for x86-64, AArch64 and ARM; PE and universal Mach-O are rejected with a typed reason.
+PE/COFF (x86-64) is admitted beside ELF and thin Mach-O executables for x86-64, AArch64 and ARM; universal Mach-O is still rejected with a typed reason. A PE opens at its own header image base and `.pdata` bounds are kuna's, not REA's. Kuna still runs only on Linux and macOS: a Windows host is refused before any target is opened.
 
 ## What Kuna answers
 
@@ -91,7 +91,7 @@ Typed procedure references, basic blocks, raw-memory tools, annotations and type
 
 ## How answers are produced
 
-The first text or assembly request in a session looks for this target's export in the cache. `list_documents` reads the selected path without initializing analysis. Inventory, function lookup, string queries, call relationships and xrefs do not start a C export. A data-name lookup starts it only when the address is absent from the function inventory. The export is keyed by the target's SHA-256, the Kuna executable's SHA-256, its version and `--jobs`.
+The first text or assembly request in a session looks for this target's export in the cache. `list_documents` reads the selected path without initializing analysis. Inventory, function lookup, string queries, call relationships and xrefs do not start a C export. A data-name lookup starts it only when the address is absent from the function inventory. The export is keyed by the target's SHA-256, the Kuna executable's SHA-256, its version, `--jobs`, and any selected `KUNA_SPECS` or `SLEIGHHOME` path together with the content digest committed in the analysis profile. No selected specification keeps the key used when those variables are unset.
 
 - **Warm cache:** analysis reads reuse the verified export. A fresh server verifies its file digests once, even for concurrent first requests; that cost scales with export size.
 - **Cold cache:**
