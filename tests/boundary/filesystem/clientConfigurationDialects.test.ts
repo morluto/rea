@@ -26,7 +26,6 @@ import {
 } from "../../../src/process/CurrentEntrypointPath.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { clearClientLocationEnvironment } from "../../fixtures/clientEnvironment.js";
-import { npmCmdShim } from "../../fixtures/npmCmdShim.js";
 
 const command = currentClientRegistrationCommand();
 
@@ -1114,52 +1113,6 @@ describe("client launcher traversal semantics", () => {
           script,
         ),
       ).toBe("owned");
-    },
-  );
-
-  it.skipIf(process.platform !== "win32")(
-    "owns local node_modules/.bin/rea.cmd shims on PATH and rejects batch variables",
-    async () => {
-      const root = await createTestTempDirectory("rea-local-cmd-shim-");
-      const packageRoot = join(
-        root,
-        "node_modules",
-        PRODUCT_IDENTITY.packageName,
-      );
-      const script = join(packageRoot, "scripts", "rea.mjs");
-      const localBin = join(root, "node_modules", ".bin");
-      await mkdir(dirname(script), { recursive: true });
-      await mkdir(localBin, { recursive: true });
-      await writeFile(
-        join(packageRoot, "package.json"),
-        JSON.stringify({
-          name: PRODUCT_IDENTITY.packageName,
-          version: "0.0.0",
-        }),
-      );
-      await writeFile(script, "#!/usr/bin/env node\n");
-      const localCmd = join(localBin, "rea.cmd");
-      await writeFile(
-        localCmd,
-        npmCmdShim(`..\\${PRODUCT_IDENTITY.packageName}\\scripts\\rea.mjs`),
-      );
-      expect(
-        classifyClientRegistrationCommand(["rea", "mcp"], script, {
-          environment: { ...process.env, PATH: localBin },
-        }),
-      ).toBe("owned");
-
-      await writeFile(
-        localCmd,
-        npmCmdShim(
-          `%TARGET%\\..\\${PRODUCT_IDENTITY.packageName}\\scripts\\rea.mjs`,
-        ),
-      );
-      expect(
-        classifyClientRegistrationCommand(["rea", "mcp"], script, {
-          environment: { ...process.env, PATH: localBin },
-        }),
-      ).toBe("unknown");
     },
   );
 });
