@@ -337,3 +337,25 @@ it("reports the complete GNU name length so one suggested increase recovers", as
   expect(admitted.failure).toBeUndefined();
   expect([...admitted.contents.keys()]).toEqual([name]);
 });
+
+it("retains malformed-name coverage and replaces cached table facts with each new table", async () => {
+  const result = await inspect(
+    Buffer.concat([
+      AR_MAGIC,
+      member("//", "unterminated"),
+      ...Array.from({ length: 512 }, () => member("/0", "")),
+      member("//", "first-name.o/\n"),
+      member("/0", "one"),
+      member("//", "other-name.o/\n"),
+      member("/0", "two"),
+    ]),
+  );
+  expect([...result.contents]).toEqual([
+    ["first-name.o", "one"],
+    ["other-name.o", "two"],
+  ]);
+  expect(result.coverage[0]?.status).toBe("unknown");
+  expect(result.coverage[0]?.limitations).toContain(
+    "512 ar member name(s) could not be decoded or represented as safe paths.",
+  );
+});

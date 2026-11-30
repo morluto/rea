@@ -1,4 +1,4 @@
-import { readArHeader, arInlineName, arGnuName } from "../domain/arFormat.js";
+import { readArHeader, arInlineName, ArNameTable } from "../domain/arFormat.js";
 import { decodeUtf8PreservingBomOrNull } from "../domain/strictUtf8.js";
 import { ellipsisExcerpt } from "../domain/excerpt.js";
 import {
@@ -255,7 +255,7 @@ const parseArMembers = (bytes: Uint8Array, maxMembers: number): ArParse => {
     );
   const members: ParsedArMember[] = [];
   let offset = AR_MAGIC.length;
-  let stringTable: Buffer | undefined;
+  let stringTable: ArNameTable | undefined;
   while (offset < bytes.length) {
     if (offset + AR_HEADER > bytes.length) {
       if (isZeroBlock(bytes.subarray(offset))) break;
@@ -325,7 +325,9 @@ const parseArMembers = (bytes: Uint8Array, maxMembers: number): ArParse => {
             "GNU ar string table extends past the end of the file.",
           ),
         };
-      stringTable = Buffer.from(bytes.subarray(dataStart, dataStart + size));
+      stringTable = new ArNameTable(
+        Buffer.from(bytes.subarray(dataStart, dataStart + size)),
+      );
       name = "//";
     } else if (descriptor.kind === "gnu-reference") {
       if (stringTable === undefined)
@@ -336,8 +338,7 @@ const parseArMembers = (bytes: Uint8Array, maxMembers: number): ArParse => {
             "GNU ar long name refers to a missing string table.",
           ),
         };
-      const resolved = arGnuName(
-        stringTable,
+      const resolved = stringTable.resolve(
         descriptor.offset,
         MAX_AR_MEMBER_NAME_BYTES,
       );

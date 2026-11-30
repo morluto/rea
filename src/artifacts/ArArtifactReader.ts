@@ -10,7 +10,7 @@ import {
   readArHeader,
   AR_SYMBOL_NAMES,
   arInlineName,
-  arGnuName,
+  ArNameTable,
   type ArMetadata,
 } from "../domain/arFormat.js";
 import { decodeUtf8PreservingBomOrNull } from "../domain/strictUtf8.js";
@@ -101,7 +101,7 @@ export class ArArtifactReader extends PositionalArtifactReader<
       limitations.push(terminalFailure.message);
     };
     let unsafeNames = 0;
-    let nameTable: Buffer | undefined;
+    let nameTable: ArNameTable | undefined;
     if (archiveKind === "thin")
       limitations.push(
         "Thin ar members are external references. Their contents were not opened.",
@@ -152,7 +152,7 @@ export class ArArtifactReader extends PositionalArtifactReader<
         const resolved =
           nameTable === undefined
             ? undefined
-            : arGnuName(nameTable, name.offset, this.limits.name_bytes);
+            : nameTable.resolve(name.offset, this.limits.name_bytes);
         if (
           resolved !== undefined &&
           !resolved.ok &&
@@ -189,7 +189,7 @@ export class ArArtifactReader extends PositionalArtifactReader<
           limit("name_table_bytes", size);
           break;
         }
-        nameTable = await read(dataOffset, size);
+        nameTable = new ArNameTable(await read(dataOffset, size));
       } else if (isSymbolTable) {
         symbolTables += 1;
       } else {

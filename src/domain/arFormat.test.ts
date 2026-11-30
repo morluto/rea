@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { readArHeader, arInlineName, arGnuName } from "./arFormat.js";
+import { readArHeader, arInlineName, ArNameTable } from "./arFormat.js";
 import { hasDebPackageHeader } from "./deb/debPackage.js";
 
 const header = (name: string) =>
@@ -53,11 +53,11 @@ it("shares precise Debian recognition for plain and BSD names", () => {
 });
 
 it("preserves GNU whitespace and rejects missing delimiters and interior BSD NULs", () => {
-  expect(arGnuName(Buffer.from(" x.o /\n"), 0, 6)).toEqual({
+  expect(new ArNameTable(Buffer.from(" x.o /\n")).resolve(0, 6)).toEqual({
     ok: true,
     value: Buffer.from(" x.o "),
   });
-  expect(arGnuName(Buffer.from("x.o"), 0, 6)).toEqual({
+  expect(new ArNameTable(Buffer.from("x.o")).resolve(0, 6)).toEqual({
     ok: false,
     error: { kind: "reference" },
   });
@@ -78,4 +78,17 @@ it("accepts nested-member offsets only in thin archive headers", () => {
       ok: false,
       error: "name",
     });
+});
+
+it("keeps per-call name admission independent of cached table facts", () => {
+  const names = new ArNameTable(Buffer.from("long-name.o/\n"));
+  expect(names.resolve(0, 2)).toEqual({
+    ok: false,
+    error: { kind: "limit", required: 11 },
+  });
+  expect(names.resolve(0, 11).ok).toBe(true);
+  expect(names.resolve(1, 11)).toEqual({
+    ok: false,
+    error: { kind: "reference" },
+  });
 });

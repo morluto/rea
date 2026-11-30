@@ -111,25 +111,42 @@ export const arInlineName = (bytes: Buffer): Buffer | null => {
   return name.includes(0) ? null : name;
 };
 
-/** The table is already admitted; measure its complete entry before decoding. */
-export const arGnuName = (
-  table: Buffer,
-  offset: number,
-  maximum: number,
-): Result<
-  Buffer,
-  | { readonly kind: "reference" }
-  | { readonly kind: "limit"; readonly required: number }
-> => {
-  if (offset >= table.length || (offset > 0 && table[offset - 1] !== 0x0a))
-    return err({ kind: "reference" });
-  const end = table.indexOf(0x0a, offset);
-  if (end <= offset || table[end - 1] !== 0x2f)
-    return err({ kind: "reference" });
-  const required = end - offset - 1;
-  if (required > maximum) return err({ kind: "limit", required });
-  return ok(table.subarray(offset, end - 1));
-};
+type ArNameLookup = Result<Buffer, { readonly kind: "reference" }>;
+
+/** Each admitted table owns its parsed entries, including malformed ones. */
+export class ArNameTable {
+  readonly #entries = new Map<number, ArNameLookup>();
+
+  constructor(private readonly table: Buffer) {}
+
+  resolve(
+    offset: number,
+    maximum: number,
+  ): Result<
+    Buffer,
+    | { readonly kind: "reference" }
+    | { readonly kind: "limit"; readonly required: number }
+  > {
+    if (
+      offset >= this.table.length ||
+      (offset > 0 && this.table[offset - 1] !== 0x0a)
+    )
+      return err({ kind: "reference" });
+    let entry = this.#entries.get(offset);
+    if (entry === undefined) {
+      const end = this.table.indexOf(0x0a, offset);
+      entry =
+        end <= offset || this.table[end - 1] !== 0x2f
+          ? err({ kind: "reference" })
+          : ok(this.table.subarray(offset, end - 1));
+      this.#entries.set(offset, entry);
+    }
+    if (!entry.ok) return entry;
+    if (entry.value.length > maximum)
+      return err({ kind: "limit", required: entry.value.length });
+    return entry;
+  }
+}
 
 export const arMetadataSchema = z.strictObject({
   kind: z.literal("ar"),
