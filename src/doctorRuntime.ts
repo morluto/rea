@@ -48,7 +48,10 @@ import { RegularFileCleanupFailure } from "./filesystem/OwnedRegularFile.js";
 import {
   hasProjectRegistrationContribution,
   readEffectiveClientRegistrationConfiguration,
+  resolveClientProjectConfiguration,
+  type ProjectConfigurationReadOptions,
 } from "./application/ClientConfigurationFiles.js";
+import { mastracodeMcpDisabled } from "./application/MastraCodeSettings.js";
 import { clientRegistrationEnvironmentDetails } from "./application/ClientRegistrationEnvironment.js";
 import {
   mergeEnvironmentOverrides,
@@ -111,13 +114,26 @@ const selectedRegistrationEnvironment = async (
       unresolved: new Set(),
       unavailable: "unreadable",
     };
-  // Manual connectors have no local overlay, but host diagnostics still apply.
-  if (client.format === "unsupported") return undefined;
+  // Host diagnostics use the terminal when the client supplies no active overlay.
+  if (
+    client.format === "unsupported" ||
+    (client.name === "mastracode" && mastracodeMcpDisabled(processEnvironment))
+  )
+    return undefined;
+  const project = await resolveClientProjectConfiguration(
+    client,
+    projectDirectory,
+    {
+      environment: processEnvironment,
+      platform,
+      signal,
+    },
+  );
   const registered = await readSelectedRegistration(
     client,
     resourceScope,
     platform,
-    projectDirectory,
+    project,
   );
   if (registered === undefined) return undefined;
   if ("unavailable" in registered)
@@ -185,7 +201,7 @@ const readSelectedRegistration = async (
   client: Parameters<typeof readEffectiveClientRegistrationConfiguration>[0],
   resourceScope: RetainedResourceScope,
   platform: NodeJS.Platform,
-  projectDirectory: string | undefined,
+  project: ProjectConfigurationReadOptions | undefined,
 ): Promise<
   | SelectedRegistration
   | { readonly unavailable: RegistrationProbeRefusal }
@@ -199,7 +215,7 @@ const readSelectedRegistration = async (
         client,
         undefined,
         platform,
-        projectDirectory === undefined ? undefined : { projectDirectory },
+        project,
       ),
     )
     .catch((cause: unknown) => {

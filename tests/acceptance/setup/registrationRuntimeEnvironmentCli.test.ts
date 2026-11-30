@@ -712,7 +712,7 @@ cliTest(
         "codex",
         join(codexHome, "config.toml"),
         "toml",
-        { tool_timeout_sec: 3021 },
+        { tool_timeout_sec: 3021n },
       ],
       [
         "kimi",
@@ -937,7 +937,7 @@ XDG_CONFIG_HOME = ${JSON.stringify(clientRoot)}
       "rea",
     );
     expect(registration).toMatchObject({
-      tool_timeout_sec: 1920,
+      tool_timeout_sec: 1920n,
       env: { XDG_CONFIG_HOME: clientRoot },
     });
     expect((await run(["doctor"])).json).toMatchObject({
@@ -1008,7 +1008,7 @@ cliTest(
       "rea",
     );
     expect.soft(registration).toMatchObject({
-      tool_timeout_sec: 1020,
+      tool_timeout_sec: 1020n,
       env: { XDG_CONFIG_HOME: configHome },
     });
     const launcher = z
@@ -1241,7 +1241,7 @@ for (const [client, provider, engine] of [
         ),
       ).toMatchObject({
         ...(client === "codex"
-          ? { tool_timeout_sec: 1921 }
+          ? { tool_timeout_sec: 1921n }
           : { toolTimeoutMs: 1_920_001 }),
         env: { REA_ANALYSIS_PROVIDER: provider, [setting]: registrationConfig },
       });
