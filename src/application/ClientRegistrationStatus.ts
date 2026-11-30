@@ -55,6 +55,7 @@ import type { ClientSystemPaths, SetupClient } from "./SupportedClients.js";
 import { compareUnicodeCodePoints } from "../domain/unicodeCodePointOrder.js";
 import { dshDocument } from "./DshCordisPatch.js";
 import {
+  clientRegistrationCommandLookup,
   clientRegistrationEnvironment,
   clientRegistrationEnvironmentDetailsWithBudget,
   recordedProviderSettings,
@@ -508,6 +509,12 @@ export const readClientRegistrationInspections = async (
           ? inspectClientRegistrationCommand(
               [launcher.value.command, ...launcher.value.args],
               currentCommandPath,
+              clientRegistrationCommandLookup(
+                raw,
+                client,
+                options.environment ?? process.env,
+                parsed.environmentKey,
+              ),
             ).identity
           : "unknown";
         record(
@@ -528,6 +535,12 @@ export const readClientRegistrationInspections = async (
       const commandFacts = inspectClientRegistrationCommand(
         command,
         currentCommandPath,
+        clientRegistrationCommandLookup(
+          raw,
+          client,
+          options.environment ?? process.env,
+          parsed.environmentKey,
+        ),
       );
       const transientPaths = transientClientLauncherPaths(
         command,
