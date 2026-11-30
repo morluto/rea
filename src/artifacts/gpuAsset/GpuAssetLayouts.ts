@@ -594,6 +594,43 @@ export const ktxLayout = async (
 
 const KTX2_SUPERCOMPRESSION = ["none", "BasisLZ", "Zstandard", "ZLIB"];
 
+/** KTX2's first descriptor must be a Khronos basic format block. Only its
+ * fixed prefix is needed; the 16-byte sample records and texels stay opaque. */
+const ktx2BasicDescriptor = async (
+  dfd: Ktx2Metadata["dfd"],
+  indexEnd: number,
+  fileSize: number,
+  read: AssetRead,
+): Promise<Ktx2Metadata["basic_descriptor"]> => {
+  const blockHeaderBytes = 24;
+  const prefixBytes = 4 + blockHeaderBytes;
+  if (
+    dfd.offset !== indexEnd ||
+    dfd.length < prefixBytes ||
+    dfd.offset + dfd.length > fileSize
+  )
+    return undefined;
+  const prefix = await read(dfd.offset, prefixBytes);
+  if (prefix.length !== prefixBytes) return undefined;
+  const fields = new BinaryReader(prefix, true, "ktx2");
+  const blockSize = fields.u16(10);
+  if (
+    fields.u32(0) !== dfd.length ||
+    fields.u32(4) !== 0 || // packed Khronos vendor ID and basic descriptor type
+    fields.u16(8) !== 2 ||
+    blockSize < blockHeaderBytes ||
+    blockSize > dfd.length - 4 ||
+    (blockSize - blockHeaderBytes) % 16 !== 0
+  )
+    return undefined;
+  return {
+    color_model: fields.u8(12),
+    color_primaries: fields.u8(13),
+    transfer_function: fields.u8(14),
+    flags: fields.u8(15),
+  };
+};
+
 /** KTX 2.0: header, index, level index and the regions they declare. */
 export const ktx2Layout = async (
   header: Buffer,
@@ -668,6 +705,12 @@ export const ktx2Layout = async (
   );
   const fit = fitRegions("KTX2", regions, fileSize, declaredEnd);
   const scheme = u32(44);
+  const descriptor = await ktx2BasicDescriptor(
+    dfd,
+    indexOffset + levels * 24,
+    fileSize,
+    read,
+  );
   return {
     metadata: {
       kind: "ktx2",
@@ -682,6 +725,7 @@ export const ktx2Layout = async (
       supercompression_scheme: scheme,
       supercompression_name: KTX2_SUPERCOMPRESSION[scheme] ?? null,
       dfd,
+      ...(descriptor === undefined ? {} : { basic_descriptor: descriptor }),
       kvd,
       sgd,
       levels: levelRows,

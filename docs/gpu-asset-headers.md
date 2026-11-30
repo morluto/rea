@@ -47,8 +47,13 @@ Detection reads the bytes, so the file name does not matter:
 - **KTX2**: `vkFormat`, type size, dimensions, layer, face and level counts,
   and the supercompression scheme (`none`, `BasisLZ`, `Zstandard`, `ZLIB`).
   The root also reports the DFD, KVD and SGD extents and the level index
-  (offset, length and uncompressed length per level). Each non-empty extent
-  and each level is a region.
+  (offset, length and uncompressed length per level). In a recognized Khronos
+  basic data format descriptor, `basic_descriptor` reports the stored color
+  model, primaries, transfer function and flags. This distinguishes ETC1S
+  (model 163) from UASTC (166) even when `vk_format` is 0. Transfer function
+  2 denotes sRGB, and bit 0 of the flags denotes premultiplied alpha.
+  Unrecognized or incomplete descriptor headers omit these fields. Each
+  non-empty in-file extent and each level remains available as a raw region.
 
 ## Declared extents that disagree
 
