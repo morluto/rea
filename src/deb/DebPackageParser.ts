@@ -345,8 +345,8 @@ const parseArMembers = (bytes: Uint8Array, maxMembers: number): ArParse => {
         return {
           members,
           error:
-            resolved.error === "limit"
-              ? memberNameTooLong(MAX_AR_MEMBER_NAME_BYTES + 1)
+            resolved.error.kind === "limit"
+              ? memberNameTooLong(resolved.error.required)
               : new DebPackageFormatFailure(
                   "malformed",
                   "Invalid GNU ar name reference.",

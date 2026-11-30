@@ -267,3 +267,73 @@ it.each([
     expect(refused.coverage[0]?.status).toBe("unknown");
   },
 );
+
+it("preserves distinct nested thin-archive declarations without opening either archive", async () => {
+  const result = await inspect(
+    Buffer.concat([
+      Buffer.from("!<thin>\n"),
+      member("//", "missing-archive.a/\n"),
+      member("/0:84", "", 123),
+      member("/0:208", "", 456),
+    ]),
+  );
+  expect(result.entries.map((entry) => entry.formatMetadata)).toMatchObject([
+    {
+      source_path: "missing-archive.a",
+      nested_member_offset: 84,
+      member_bytes: 123,
+      external: true,
+    },
+    {
+      source_path: "missing-archive.a",
+      nested_member_offset: 208,
+      member_bytes: 456,
+      external: true,
+    },
+  ]);
+  expect(result.contents.size).toBe(0);
+  expect(result.coverage[0]?.status).toBe("complete");
+});
+
+it.each([false, true])(
+  "keeps a table-referenced reserved filename as a member (thin=%s)",
+  async (thin) => {
+    const result = await inspect(
+      Buffer.concat([
+        thin ? Buffer.from("!<thin>\n") : AR_MAGIC,
+        member("//", "__.SYMDEF/\n"),
+        member("/0", thin ? "" : "data", 4),
+        member("next.o/", thin ? "" : "next", 4),
+      ]),
+    );
+    expect(result.entries).toHaveLength(2);
+    expect(result.entries[0]?.formatMetadata).toMatchObject({
+      source_path: "__.SYMDEF",
+      external: thin,
+    });
+    expect(result.metadata?.symbol_tables).toBe(0);
+    expect(result.coverage[0]?.status).toBe("complete");
+  },
+);
+
+it("reports the complete GNU name length so one suggested increase recovers", async () => {
+  const name = "long-name".repeat(20);
+  const archive = Buffer.concat([
+    AR_MAGIC,
+    member("//", `${name}/\n`),
+    member("/0", "data"),
+  ]);
+  const refused = await inspect(archive, {
+    ...DEFAULT_AR_READER_LIMITS,
+    name_bytes: 8,
+  });
+  expect(refused.failure).toMatchObject({
+    readerLimit: { required_value: Buffer.byteLength(name) },
+  });
+  const admitted = await inspect(archive, {
+    ...DEFAULT_AR_READER_LIMITS,
+    name_bytes: Buffer.byteLength(name),
+  });
+  expect(admitted.failure).toBeUndefined();
+  expect([...admitted.contents.keys()]).toEqual([name]);
+});

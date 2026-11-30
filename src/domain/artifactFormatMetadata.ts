@@ -242,6 +242,9 @@ const declarationsByKind: {
         ? {
             source_path: metadata.source_path,
             member_bytes: metadata.member_bytes,
+            ...(metadata.nested_member_offset === undefined
+              ? {}
+              : { nested_member_offset: metadata.nested_member_offset }),
           }
         : {}),
     }),

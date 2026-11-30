@@ -1375,3 +1375,19 @@ it.each([false, true])(
     );
   },
 );
+
+it("distinguishes nested members of the same external thin archive", () => {
+  const metadata = arDeclaration(0o644, true);
+  const result = compareArtifacts(
+    recordObservation({ ...metadata, nested_member_offset: 84 }),
+    recordObservation({ ...metadata, nested_member_offset: 208 }),
+  );
+  expect(result.changes).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        classification: "changed",
+        dimensions: ["metadata"],
+      }),
+    ]),
+  );
+});

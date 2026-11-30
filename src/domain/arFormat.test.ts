@@ -11,8 +11,8 @@ it.each([
   ["x.o/", { kind: "short", value: "x.o" }],
   [" x.o/", { kind: "short", value: " x.o" }],
   ["x.o /", { kind: "short", value: "x.o " }],
-  ["/", { kind: "short", value: "/" }],
-  ["/SYM64/", { kind: "short", value: "/SYM64/" }],
+  ["/", { kind: "symbol-table", value: "/" }],
+  ["/SYM64/", { kind: "symbol-table", value: "/SYM64/" }],
   ["//", { kind: "gnu-table" }],
   ["/12", { kind: "gnu-reference", offset: 12 }],
   ["#1/4", { kind: "bsd-inline", length: 4 }],
@@ -59,10 +59,23 @@ it("preserves GNU whitespace and rejects missing delimiters and interior BSD NUL
   });
   expect(arGnuName(Buffer.from("x.o"), 0, 6)).toEqual({
     ok: false,
-    error: "reference",
+    error: { kind: "reference" },
   });
   expect(
     arInlineName(Buffer.from("x.o \0\0"))?.equals(Buffer.from("x.o ")),
   ).toBe(true);
   expect(arInlineName(Buffer.from("x\0.o"))).toBeNull();
+});
+
+it("accepts nested-member offsets only in thin archive headers", () => {
+  expect(readArHeader(header("/0:123"))).toEqual({ ok: false, error: "name" });
+  expect(readArHeader(header("/0:123"), "thin")).toMatchObject({
+    ok: true,
+    value: { name: { kind: "gnu-reference", offset: 0, nestedOffset: 123 } },
+  });
+  for (const name of ["/0:", "/0:-1", "/0:1:2"])
+    expect(readArHeader(header(name), "thin")).toEqual({
+      ok: false,
+      error: "name",
+    });
 });

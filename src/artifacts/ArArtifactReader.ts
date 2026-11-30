@@ -114,7 +114,7 @@ export class ArArtifactReader extends PositionalArtifactReader<
         break;
       }
       const bytes = await readPrefix(offset, AR_HEADER_BYTES);
-      const parsed = readArHeader(bytes);
+      const parsed = readArHeader(bytes, archiveKind);
       if (!parsed.ok) {
         limitations.push(
           `Invalid or truncated ar header at byte ${String(offset)}.`,
@@ -156,9 +156,9 @@ export class ArArtifactReader extends PositionalArtifactReader<
         if (
           resolved !== undefined &&
           !resolved.ok &&
-          resolved.error === "limit"
+          resolved.error.kind === "limit"
         ) {
-          limit("name_bytes", this.limits.name_bytes + 1);
+          limit("name_bytes", resolved.error.required);
           break;
         }
         sourcePath = resolved?.ok
@@ -173,7 +173,10 @@ export class ArArtifactReader extends PositionalArtifactReader<
       if (sourcePath?.includes("\0")) sourcePath = null;
 
       const isSymbolTable =
-        sourcePath !== null && AR_SYMBOL_NAMES.has(sourcePath);
+        name.kind === "symbol-table" ||
+        (name.kind === "bsd-inline" &&
+          sourcePath !== null &&
+          AR_SYMBOL_NAMES.has(sourcePath));
       const external = archiveKind === "thin" && !isNameTable && !isSymbolTable;
       const storedBytes = external ? 0 : size;
       const next = offset + AR_HEADER_BYTES + storedBytes + (storedBytes % 2);
@@ -228,6 +231,10 @@ export class ArArtifactReader extends PositionalArtifactReader<
               gid: header.gid,
               mtime: header.mtime,
               external,
+              ...(name.kind === "gnu-reference" &&
+              name.nestedOffset !== undefined
+                ? { nested_member_offset: name.nestedOffset }
+                : {}),
             },
           });
         }

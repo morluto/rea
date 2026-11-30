@@ -22,8 +22,13 @@ const numberField = (text: string, radix: 8 | 10): number | null => {
 
 export type ArName =
   | { readonly kind: "short"; readonly value: string }
+  | { readonly kind: "symbol-table"; readonly value: string }
   | { readonly kind: "gnu-table" }
-  | { readonly kind: "gnu-reference"; readonly offset: number }
+  | {
+      readonly kind: "gnu-reference";
+      readonly offset: number;
+      readonly nestedOffset?: number;
+    }
   | { readonly kind: "bsd-inline"; readonly length: number };
 
 export interface ArHeader {
@@ -47,6 +52,7 @@ export const AR_SYMBOL_NAMES: ReadonlySet<string> = new Set([
 /** Only the fixed header's trailing ASCII spaces are padding. */
 export const readArHeader = (
   bytes: Uint8Array,
+  archiveKind: "regular" | "thin" = "regular",
 ): Result<ArHeader, "header" | "size" | "name"> => {
   const header = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   if (
@@ -62,20 +68,30 @@ export const readArHeader = (
   const rawName = header.toString("latin1", 0, 16).replace(/ +$/u, "");
   let name: ArName;
   if (rawName === "//") name = { kind: "gnu-table" };
+  else if (AR_SYMBOL_NAMES.has(rawName))
+    name = { kind: "symbol-table", value: rawName };
   else if (rawName.startsWith("#1/")) {
     const length = numberField(rawName.slice(3), 10);
     if (length === null) return err("name");
     name = { kind: "bsd-inline", length };
-  } else if (rawName.startsWith("/") && !AR_SYMBOL_NAMES.has(rawName)) {
-    const offset = numberField(rawName.slice(1), 10);
+  } else if (rawName.startsWith("/")) {
+    const parts = rawName.slice(1).split(":");
+    if (parts.length > 2 || (parts.length === 2 && archiveKind !== "thin"))
+      return err("name");
+    const offset = numberField(parts[0] ?? "", 10);
     if (offset === null) return err("name");
-    name = { kind: "gnu-reference", offset };
+    const nestedOffset =
+      parts.length === 2 ? numberField(parts[1] ?? "", 10) : undefined;
+    if (nestedOffset === null) return err("name");
+    name = {
+      kind: "gnu-reference",
+      offset,
+      ...(nestedOffset === undefined ? {} : { nestedOffset }),
+    };
   } else
     name = {
       kind: "short",
-      value: AR_SYMBOL_NAMES.has(rawName)
-        ? rawName
-        : rawName.replace(/\/$/u, ""),
+      value: rawName.replace(/\/$/u, ""),
     };
   return ok({
     name,
@@ -95,21 +111,24 @@ export const arInlineName = (bytes: Buffer): Buffer | null => {
   return name.includes(0) ? null : name;
 };
 
-/** Resolve a complete GNU table entry without scanning beyond the caller's budget. */
+/** The table is already admitted; measure its complete entry before decoding. */
 export const arGnuName = (
   table: Buffer,
   offset: number,
   maximum: number,
-): Result<Buffer, "reference" | "limit"> => {
+): Result<
+  Buffer,
+  | { readonly kind: "reference" }
+  | { readonly kind: "limit"; readonly required: number }
+> => {
   if (offset >= table.length || (offset > 0 && table[offset - 1] !== 0x0a))
-    return err("reference");
-  const window = table.subarray(offset, offset + maximum + 2);
-  const end = window.indexOf(0x0a);
-  if (end === -1)
-    return err(window.length === maximum + 2 ? "limit" : "reference");
-  if (end < 1 || window[end - 1] !== 0x2f) return err("reference");
-  if (end - 1 > maximum) return err("limit");
-  return ok(window.subarray(0, end - 1));
+    return err({ kind: "reference" });
+  const end = table.indexOf(0x0a, offset);
+  if (end <= offset || table[end - 1] !== 0x2f)
+    return err({ kind: "reference" });
+  const required = end - offset - 1;
+  if (required > maximum) return err({ kind: "limit", required });
+  return ok(table.subarray(offset, end - 1));
 };
 
 export const arMetadataSchema = z.strictObject({
@@ -128,6 +147,7 @@ export const arEntryMetadataSchema = z.strictObject({
   gid: z.int().nonnegative().nullable(),
   mtime: z.int().nonnegative().nullable(),
   external: z.boolean(),
+  nested_member_offset: z.int().nonnegative().exactOptional(),
 });
 
 export type ArMetadata = z.infer<typeof arMetadataSchema>;

@@ -8,7 +8,9 @@ The inventory records member names, byte ranges and the mode, owner IDs and
 modification time recorded in the header. GNU name-table references and BSD
 inline names are supported. Symbol tables are counted separately. For GNU thin
 archives, the original path and recorded size appear as declaration metadata.
-REA does not open referenced files.
+REA does not open referenced files. Flattened GNU thin archives also retain
+the nested member offset in `nested_member_offset`, without opening the nested
+archive.
 
 A malformed or truncated member leaves earlier observations available with
 unknown coverage. Blank or malformed permissions remain unknown, including
@@ -28,3 +30,5 @@ and required increase. Retry the same complete archive with the named
 ```sh
 rea inspect-artifact libexample.a --artifact-limits '{"ar":{"header_count":200000}}' --json
 ```
+
+GNU thin nested-member references follow the [Binutils archive reader](https://gnu.googlesource.com/binutils-gdb/+/afbe444945daaf102c438da2e513109e6a6a5907/bfd/archive.c).
