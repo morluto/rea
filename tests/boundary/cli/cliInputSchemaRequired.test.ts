@@ -1079,6 +1079,39 @@ const selectorDiscovery: readonly SelectorDiscovery[] = [
     ],
   },
   {
+    command: "trace-call-path",
+    guidance: atLeastOneSelector("the positional start or --start"),
+    choice: "at least one",
+    fields: [
+      { group: "args", name: "start" },
+      {
+        group: "options",
+        name: "start",
+        preserved: ["use --start=<value> for leading dashes"],
+      },
+    ],
+    representable: [
+      { args: { path: TARGET, start: "main" }, options: {} },
+      { args: { path: TARGET, start: "main", goal: "helper" }, options: {} },
+      { args: { path: TARGET }, options: { start: "--help" } },
+      {
+        args: { path: TARGET },
+        options: { start: "-[A init]", goal: "-[B run]" },
+      },
+      {
+        args: { path: TARGET, start: "main" },
+        options: { start: "main" },
+      },
+    ],
+    omitted: { args: { path: TARGET }, options: {} },
+    rejected: [
+      { args: { path: TARGET, start: "" } },
+      { args: { path: TARGET, start: "main", goal: "" } },
+      { options: { start: "" } },
+      { options: { goal: "" } },
+    ],
+  },
+  {
     command: "search",
     guidance: PATTERN_SELECTOR,
     choice: "at least one",

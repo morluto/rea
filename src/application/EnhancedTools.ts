@@ -162,6 +162,12 @@ export class EnhancedTools {
           ? this.executeValidated({ name, input: parsed.data }, signal)
           : invalidEnhancedInput(name, parsed.error, input);
       }
+      case "trace_call_path": {
+        const parsed = enhancedInputSchemas.trace_call_path.safeParse(input);
+        return parsed.success
+          ? this.executeValidated({ name, input: parsed.data }, signal)
+          : invalidEnhancedInput(name, parsed.error, input);
+      }
       case "trace_native_values": {
         const parsed =
           enhancedInputSchemas.trace_native_values.safeParse(input);

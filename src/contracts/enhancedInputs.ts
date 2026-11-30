@@ -92,9 +92,10 @@ export const enhancedInputSchemas = {
   inspect_native_api: nativeProcedureInputSchema,
   trace_feature: traceLiteralInputSchema,
   trace_call_path: z.strictObject({
-    start: z.string().describe("A starting procedure symbol or address"),
+    start: z.string().min(1).describe("A starting procedure symbol or address"),
     goal: z
       .string()
+      .min(1)
       .describe("An optional destination procedure symbol or address")
       .optional(),
     direction: callRelationshipDirectionSchema,

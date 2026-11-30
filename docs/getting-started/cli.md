@@ -898,11 +898,22 @@ rea function /absolute/path/to/program main --provider ghidra --json
 rea decompile /absolute/path/to/program 0x1000 --provider ghidra --json
 rea xrefs /absolute/path/to/program 0x1000 --provider ghidra --json
 rea trace /absolute/path/to/program "search" --provider ghidra --json
+rea trace-call-path /absolute/path/to/program main helper --provider ghidra --json
 ```
 
 `analyze` and `inspect` share the native overview workflow. `function` returns
 a function dossier; `decompile` returns pseudocode. For assembly instructions
-alone, use `rea instructions`. A macOS `.app` bundle can be supplied directly.
+alone, use `rea instructions`. `trace` searches analyzed procedure and string
+names for a literal query and reads their references; `trace-call-path` reuses
+the shared static `trace_call_path` workflow to search direct callers or
+callees from a starting procedure to an optional goal (`--direction
+forward|backward`, `--max-depth`, `--max-nodes`, `--detail summary`,
+`--evidence_output`, and `--start`/`--goal` for
+leading-dash names). A static path does not establish runtime execution,
+incomplete discovery or unresolved indirect calls keep a missing goal
+`unknown`, and each CLI invocation is one-shot without retained in-memory
+session state (use `--snapshot` to reuse cacheable observations). A macOS
+`.app` bundle can be supplied directly.
 
 A complete dossier can reach several megabytes of value-flow and references.
 `rea function ... --detail summary --evidence_output /absolute/path/dossier.json` returns the

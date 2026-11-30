@@ -1,14 +1,22 @@
+import { writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import { Ajv2020 } from "ajv/dist/2020.js";
 import { canonicalInputSchema } from "../../fixtures/canonicalOutputSchema.js";
 import { afterEach, describe, expect, it } from "vitest";
 
-import type { AnalysisOperationPort } from "../../../src/ports/AnalysisProvider.js";
+import type {
+  AnalysisOperationPort,
+  AnalysisProvider,
+} from "../../../src/ports/AnalysisProvider.js";
 import { createAnalysisExecution } from "../../../src/ports/AnalysisProvider.js";
 import {
   AnalysisCapabilityUnavailableError,
   AnalysisCancelledError,
   AnalysisOutputError,
 } from "../../../src/domain/analysisErrorCore.js";
+import { createAnalysisProfile } from "../../../src/domain/analysisProfile.js";
+import { AGENT_RESULT_BUDGET_ENVIRONMENT } from "../../../src/domain/agentResultBudget.js";
+import { MINIMUM_AGENT_RESULT_BUDGET_BYTES } from "../../../src/domain/analysisResourceLimits.js";
 import { parseEvidence } from "../../../src/domain/evidence.js";
 import { batchDecompileResultSchema } from "../../../src/domain/native/batchDecompile.js";
 import { ENHANCED_TOOL_CONTRACTS } from "../../../src/contracts/enhancedToolContracts.js";
@@ -18,12 +26,19 @@ import {
   enhancedInputSchemas,
   MAX_ENHANCED_RECORDS,
 } from "../../../src/contracts/enhancedInputs.js";
+import { createServer } from "../../../src/server/createServer.js";
+import { AGENT_BUDGET_DELIVERY_META } from "../../../src/server/ToolResultDelivery.js";
 
+import { createTestBinarySession } from "../../fixtures/binarySession.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
+import { minimalMachoImage } from "../../fixtures/nativeHeaders.js";
+import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import { connectFixtureClient } from "../../support/mcp/mcpFixture.js";
 import {
   closeEnhancedToolResources,
   connect,
   jsonResult,
+  resources,
 } from "./enhancedToolsHarness.js";
 import {
   createFixtureProviderIdentity,
@@ -397,6 +412,183 @@ describe("trace_call_path MCP outcome semantics", () => {
       "procedure_address",
       "procedure_callees",
     ]);
+  });
+});
+
+describe("trace_call_path MCP agent result budget", () => {
+  it("automatically summarizes an oversized trace_call_path result when detail is omitted and retains complete Evidence", async () => {
+    const directory = await createTestTempDirectory("rea-call-path-budget-");
+    const targetPath = join(directory, "fixture.macho");
+    await writeFile(targetPath, minimalMachoImage(64));
+
+    const providerIdentity = createFixtureProviderIdentity();
+    const leafAddresses = Array.from(
+      { length: 60 },
+      (_, index) => `0x${(0x2000 + index * 0x10).toString(16)}`,
+    );
+    const completeCoverage: RelationshipCoverage = {
+      status: "complete",
+      discovery: {
+        callers: { status: "complete" },
+        callees: { status: "complete" },
+      },
+    };
+    const effects = {
+      mutatesArtifact: false,
+      launchesProcess: false,
+      mayShowUi: false,
+      mayAccessNetwork: false,
+      mayWriteFilesystem: false,
+      changesPermissions: false,
+      requiresRoot: false,
+    };
+    const provider: AnalysisProvider = {
+      identity: () => providerIdentity,
+      capabilities: () =>
+        (
+          [
+            "procedure_address",
+            "procedure_callees",
+            "procedure_callers",
+          ] as const
+        ).map((operation) => ({
+          provider: providerIdentity,
+          operation,
+          available: true,
+          reason: null,
+          cachePolicy: "live",
+          limitations: [],
+          effects,
+        })),
+      resolveAnalysisProfile: async () =>
+        resultOk({
+          profile: createAnalysisProfile(providerIdentity, { fixture: true }),
+        }),
+      createClient: () => ({
+        execute: async (operation, parameters) => {
+          if (operation === "health")
+            return resultOk(createAnalysisExecution(null, providerIdentity));
+          if (operation === "procedure_address")
+            return relationshipExecution(String(parameters.procedure));
+          if (operation === "procedure_callees") {
+            const related =
+              parameters.procedure === "0x1000" ? leafAddresses : [];
+            return relationshipExecution(related, [], completeCoverage);
+          }
+          return err(
+            new AnalysisCapabilityUnavailableError(
+              providerIdentity.id,
+              operation,
+              `Unexpected operation: ${operation}`,
+            ),
+          );
+        },
+        close: async () => resultOk(null),
+      }),
+    };
+
+    const session = createTestBinarySession(provider);
+    resources.push({
+      close: async () => {
+        await session.close();
+      },
+    });
+    const { [AGENT_RESULT_BUDGET_ENVIRONMENT]: _seed, ...defaults } =
+      process.env;
+    const server = createServer(
+      { kind: "session", session },
+      {
+        environment: {
+          ...defaults,
+          [AGENT_RESULT_BUDGET_ENVIRONMENT]: String(
+            MINIMUM_AGENT_RESULT_BUDGET_BYTES,
+          ),
+        },
+      },
+    );
+    const client = await connectFixtureClient(
+      server,
+      { name: "trace-call-path-budget", version: "1.0.0" },
+      resources,
+    );
+
+    const opened = await client.callTool({
+      name: "open_binary",
+      arguments: { path: targetPath },
+    });
+    expect(opened.isError, JSON.stringify(opened.content)).not.toBe(true);
+
+    const summarized = await client.callTool({
+      name: "trace_call_path",
+      arguments: { start: "0x1000", max_nodes: 64 },
+    });
+    expect(summarized.isError, JSON.stringify(summarized.content)).not.toBe(
+      true,
+    );
+    const delivery = summarized._meta?.[AGENT_BUDGET_DELIVERY_META] as {
+      readonly budget_bytes: number;
+      readonly complete_bytes: number;
+      readonly evidence_id: string;
+      readonly retained: string;
+    };
+    expect(delivery).toMatchObject({
+      budget_bytes: MINIMUM_AGENT_RESULT_BUDGET_BYTES,
+      retained: "session",
+    });
+    expect(delivery.complete_bytes).toBeGreaterThan(
+      MINIMUM_AGENT_RESULT_BUDGET_BYTES,
+    );
+    expect(summarized.structuredContent).toMatchObject({
+      operation: "inspect_analysis_view",
+      normalized_result: {
+        kind: "summary",
+        parent_operation: "trace_call_path",
+        parent_evidence_id: delivery.evidence_id,
+        summary: {
+          start: "0x1000",
+          goal: null,
+          direction: "forward",
+          goal_status: "not_requested",
+          nodes: 61,
+          edges: 60,
+          traversal_path_length: 0,
+          failures: 0,
+          nodes_visited: 61,
+          unknowns: 0,
+          truncated: false,
+        },
+      },
+    });
+    expect(session.evidenceById(delivery.evidence_id)).toMatchObject({
+      operation: "trace_call_path",
+      normalized_result: {
+        start: "0x1000",
+        nodes: expect.arrayContaining([
+          expect.objectContaining({ address: "0x1000" }),
+          expect.objectContaining({ address: leafAddresses.at(-1) }),
+        ]),
+      },
+    });
+
+    const complete = await client.callTool({
+      name: "trace_call_path",
+      arguments: { start: "0x1000", max_nodes: 64, detail: "complete" },
+    });
+    expect(complete.isError, JSON.stringify(complete.content)).not.toBe(true);
+    expect(complete._meta?.[AGENT_BUDGET_DELIVERY_META]).toBeUndefined();
+    expect(complete.structuredContent).toMatchObject({
+      operation: "trace_call_path",
+      normalized_result: {
+        start: "0x1000",
+        goal_status: "not_requested",
+        edges: expect.arrayContaining([
+          expect.objectContaining({
+            source_address: "0x1000",
+            target_address: leafAddresses[0],
+          }),
+        ]),
+      },
+    });
   });
 });
 

@@ -528,6 +528,7 @@ export const bindEnhancedWorkflowTools = ({
   },
   trace_call_path: {
     admission: "sdk",
+    detail: "delivery",
     analyze: (input, analysis, request) =>
       executeSessionWorkflowEvidence(
         { name: "trace_call_path", input },
