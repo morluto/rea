@@ -639,7 +639,9 @@ const supportsProjectConfigurationWalk = (
   client.format === "opencode" ||
   client.format === "pi" ||
   client.format === "mastracode" ||
-  client.name === "antigravity";
+  client.name === "antigravity" ||
+  client.format === "amp" ||
+  client.name === "devin";
 
 /** Read actual user layers, with a project view only when a directory is expressly supplied. */
 export const readEffectiveClientRegistrationConfiguration = async (
@@ -695,10 +697,11 @@ export const readEffectiveClientRegistrationConfiguration = async (
   >();
   const userOverrides = new Set(client.openCodeUserOverridePaths);
   const layers = paths.value.filter(
-    // Mastra Code also reuses a user file at its project precedence when
-    // the current directory is home or a project path resolves to that file.
+    // Mastra Code and Devin also load a user file at project precedence
+    // when a project path resolves to the same file.
     ({ userPath }) =>
       userPath === undefined ||
+      client.name === "devin" ||
       client.format === "mastracode" ||
       userOverrides.has(userPath),
   );
@@ -792,7 +795,12 @@ export const readEffectiveClientRegistrationConfiguration = async (
       // Preserve this occurrence in native order while retaining the user
       // file's parsed snapshot and ownership.
       const source = userByPath.get(userPath);
-      if (source !== undefined) sources.push(source);
+      if (source?.sourcePath !== undefined)
+        sources.push(
+          client.name === "devin"
+            ? { ...source, sourcePath: path, scope: "project" }
+            : source,
+        );
       continue;
     }
     let source = projectSources.get(path);
