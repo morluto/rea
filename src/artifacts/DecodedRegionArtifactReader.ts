@@ -217,6 +217,10 @@ export class DecodedRegionArtifactReader<Image> implements ArtifactReader {
       this.#assertOpen(signal);
       yield Buffer.from(bytes.subarray(offset, offset + 64 * 1024));
     }
+    // A decoded snapshot was admitted before opening, but successful stream
+    // completion still attests to the same carrier after asynchronous delivery.
+    await this.#source.read(signal);
+    this.#assertOpen(signal);
   }
 
   async close(): Promise<void> {
