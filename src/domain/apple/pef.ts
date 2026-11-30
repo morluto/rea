@@ -317,7 +317,9 @@ const readNullTerminatedString = (
   );
   let end = startOffset;
   while (end < maxEnd && buffer[end] !== 0) end += 1;
-  if (end >= buffer.length || buffer[end] !== 0) return undefined;
+  // The terminator must sit inside the bounded scan, so a name never runs
+  // past PEF_MAX_STRING_BYTES.
+  if (end >= maxEnd || buffer[end] !== 0) return undefined;
   const slice = buffer.subarray(startOffset, end);
   return {
     text: decodeUtf8PreservingBomOrNull(slice),
@@ -1053,12 +1055,17 @@ export const inspectApplePef = async (
         { offset: firstLoader.container_offset, field: "loader" },
       );
     } else {
-      const loaderBytes = await readExact(
-        source,
-        firstLoader.container_offset,
-        firstLoader.packed_size,
-        "loader",
-      );
+      // An empty loader stores nothing, so its offset is never read and an
+      // unused offset past EOF cannot drop the other section facts.
+      const loaderBytes =
+        firstLoader.packed_size === 0
+          ? Buffer.alloc(0)
+          : await readExact(
+              source,
+              firstLoader.container_offset,
+              firstLoader.packed_size,
+              "loader",
+            );
       loader = parseLoaderSection(
         firstLoader.index,
         sectionCount,

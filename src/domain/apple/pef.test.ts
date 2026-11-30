@@ -8,6 +8,7 @@ import {
   PEF_MAX_INLINE_IMPORTED_SYMBOLS,
   PEF_MAX_LOADER_BYTES,
   PEF_MAX_SECTIONS,
+  PEF_MAX_STRING_BYTES,
   PEF_SECTION_COUNT_LIMIT,
   PEF_SECTION_HEADER_BYTES,
   hasApplePefMagic,
@@ -472,6 +473,87 @@ describe("apple PEF domain parser", () => {
       path: "header.bin",
       length: sectionTableEnd + nameBytes.length,
     });
+  });
+
+  it("keeps section names within the string ceiling", async () => {
+    const atCeiling = await inspectApplePef(
+      fromBuffer(
+        applePefContainer({
+          sections: [
+            {
+              name: "a".repeat(PEF_MAX_STRING_BYTES),
+              sectionKind: 0,
+              shareKind: 4,
+              data: SAMPLE_PPC_CODE,
+            },
+          ],
+        }),
+      ),
+    );
+    expect(atCeiling.kind).toBe("apple-pef");
+    if (atCeiling.kind !== "apple-pef") return;
+    expect(atCeiling.facts.sections[0]?.name).toHaveLength(
+      PEF_MAX_STRING_BYTES,
+    );
+
+    // A name one byte past the ceiling, with its NUL right after, must not be
+    // accepted: it stays null with a limitation and the section is kept.
+    const overCeiling = await inspectApplePef(
+      fromBuffer(
+        applePefContainer({
+          sections: [
+            {
+              name: "a".repeat(PEF_MAX_STRING_BYTES + 1),
+              sectionKind: 0,
+              shareKind: 4,
+              data: SAMPLE_PPC_CODE,
+            },
+          ],
+        }),
+      ),
+    );
+    expect(overCeiling.kind).toBe("apple-pef");
+    if (overCeiling.kind !== "apple-pef") return;
+    expect(overCeiling.facts.sections[0]?.name).toBeNull();
+    expect(overCeiling.limitations).toEqual(
+      expect.arrayContaining([
+        expect.stringContaining(
+          "PEF section 0 name at offset 0 could not be decoded.",
+        ),
+      ]),
+    );
+    expect(
+      overCeiling.entries.filter((entry) => entry.role === "section"),
+    ).toHaveLength(1);
+  });
+
+  it("keeps section facts for an empty loader whose offset is past EOF", async () => {
+    const container = applePefContainer({
+      sections: [
+        { name: "code", sectionKind: 0, shareKind: 4, data: SAMPLE_PPC_CODE },
+        {
+          sectionKind: 4,
+          shareKind: 4,
+          packedSizeOverride: 0,
+          containerOffsetOverride: 0x10000,
+          data: Buffer.alloc(0),
+        },
+      ],
+    });
+    const result = await inspectApplePef(fromBuffer(container));
+    expect(result.kind).toBe("apple-pef");
+    if (result.kind !== "apple-pef") return;
+    expect(result.facts.loader).toBeNull();
+    expect(result.facts.sections).toHaveLength(2);
+    expect(result.facts.sections[1]?.in_bounds).toBe(true);
+    expect(
+      result.entries.filter((entry) => entry.role === "section"),
+    ).toHaveLength(1);
+    expect(result.limitations).toEqual(
+      expect.arrayContaining([
+        expect.stringContaining("truncated before the 56-byte loader header"),
+      ]),
+    );
   });
 
   it("notes a loader string table that overlaps the imported tables", async () => {
