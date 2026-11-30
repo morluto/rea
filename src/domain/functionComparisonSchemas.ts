@@ -118,6 +118,16 @@ const maskingCountsSchema = z.strictObject({
   corroborated_addresses: z.int().min(0),
   visible_addresses: z.int().min(0),
 });
+
+/** Whether both sides masked, and left visible, as many of each kind of use. */
+export const sameMaskingCounts = (
+  left: MaskingCounts,
+  right: MaskingCounts,
+): boolean =>
+  maskingCountsSchema
+    .keyof()
+    .options.every((count) => left[count] === right[count]);
+
 const maskingRuleSchema = z.strictObject({
   rule: z.string().min(1),
   description: z.string().min(1),
@@ -215,7 +225,8 @@ export const functionNormalizedViewsSchema = z
         view.left_count === view.right_count &&
         view.text_delta.hunks === 0 &&
         view.text_delta.added_lines === 0 &&
-        view.text_delta.removed_lines === 0;
+        view.text_delta.removed_lines === 0 &&
+        sameMaskingCounts(view.masking.left, view.masking.right);
       const different =
         view.left_digest !== view.right_digest && view.text_delta.hunks > 0;
       if (view.status === "unchanged" ? !equal : !different)
@@ -352,14 +363,6 @@ export type NormalizedViewDimension = z.infer<
 export type NormalizedTextView = z.infer<typeof normalizedTextViewSchema>;
 export type MaskingCounts = z.infer<typeof maskingCountsSchema>;
 
-/** Whether both sides masked, and left visible, as many of each kind of use. */
-export const sameMaskingCounts = (
-  left: MaskingCounts,
-  right: MaskingCounts,
-): boolean =>
-  maskingCountsSchema
-    .keyof()
-    .options.every((count) => left[count] === right[count]);
 export type FunctionNormalizedViews = z.infer<
   typeof functionNormalizedViewsSchema
 >;

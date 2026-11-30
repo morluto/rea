@@ -265,6 +265,15 @@ describe("normalized view projected facts and symbol names", () => {
       { right_digest: "0".repeat(64) },
       { right_count: (unchanged!.right_count ?? 0) + 1 },
       { status: "changed" },
+      {
+        masking: {
+          ...unchanged!.masking!,
+          right: {
+            ...unchanged!.masking!.right,
+            visible_addresses: unchanged!.masking!.right.visible_addresses + 1,
+          },
+        },
+      },
     ])
       expect(
         functionComparisonResultSchema.safeParse(
@@ -592,6 +601,7 @@ describe("normalized view edge cases", () => {
         "address_derived_identifier",
         "function_relative_address",
         "corroborated_external_address",
+        "delimited_replacement",
       ]);
     }
   });
@@ -753,11 +763,12 @@ describe("normalized view references at one site", () => {
 });
 
 describe("normalized view placeholder collisions", () => {
-  // The left operand is a referenced address; the right spells its placeholder.
+  // Each side's lines, with references only to the addresses listed for it.
   const compare = (
-    leftOperand: string,
-    rightOperand: string,
-    masked: boolean,
+    leftLines: readonly string[],
+    leftTargets: readonly (readonly [string, string])[],
+    rightLines: readonly string[],
+    rightTargets: readonly (readonly [string, string])[],
   ) =>
     view(
       compareFunctions(
@@ -766,19 +777,23 @@ describe("normalized view placeholder collisions", () => {
             base: "0x401000",
             name: "FUN_00401000",
             pseudocode: "void f(void) {}",
-            assembly: [`0x401000: MOV EAX, ${leftOperand}`],
-            outgoingReferences: [
-              { source: "0x401000", target: leftOperand, operandIndex: 1 },
-            ],
+            assembly: leftLines,
+            outgoingReferences: leftTargets.map(([source, target]) => ({
+              source,
+              target,
+              operandIndex: 1,
+            })),
           }),
           syntheticDossier({
             base: "0x501000",
             name: "FUN_00501000",
             pseudocode: "void f(void) {}",
-            assembly: [`0x501000: MOV EAX, ${rightOperand}`],
-            outgoingReferences: masked
-              ? [{ source: "0x501000", target: rightOperand, operandIndex: 1 }]
-              : [],
+            assembly: rightLines,
+            outgoingReferences: rightTargets.map(([source, target]) => ({
+              source,
+              target,
+              operandIndex: 1,
+            })),
           }),
         ),
         { includeNormalizedViews: true },
@@ -789,18 +804,52 @@ describe("normalized view placeholder collisions", () => {
   it.each([
     ["an entry-relative offset", "0x401010", "+0x10"],
     ["an external ordinal", "0x9000", "<addr:1>"],
-  ])("keeps %s that matches literal text unknown", (_name, left, right) => {
-    const result = compare(left, right, false);
-    expect(result).toMatchObject({ status: "unknown", text_delta: null });
-    expect(result?.left_digest).toBe(result?.right_digest);
-    expect(result?.left_digest).not.toBeNull();
-    expect(result?.masking?.left).not.toStrictEqual(result?.masking?.right);
+  ])(
+    "keeps %s apart from literal text that spells it",
+    (_name, left, right) => {
+      expect(
+        compare(
+          [`0x401000: MOV EAX, ${left}`],
+          [["0x401000", left]],
+          [`0x501000: MOV EAX, ${right}`],
+          [],
+        ),
+      ).toMatchObject({ status: "changed" });
+    },
+  );
+
+  it("keeps swapped references and literals apart when their counts balance", () => {
+    expect(
+      compare(
+        ["0x401000: MOV EAX, 0x401010", "0x401006: ADD EAX, +0x20"],
+        [["0x401000", "0x401010"]],
+        ["0x501000: MOV EAX, +0x10", "0x501006: ADD EAX, 0x501020"],
+        [["0x501006", "0x501020"]],
+      ),
+    ).toMatchObject({ status: "changed" });
+  });
+
+  it.each([
+    ["code", "0x401000: MOV EAX, \u0000+0x10\u0000"],
+    ["a comment", "0x401000: MOV EAX, 0x10 ; \u0000+0x10\u0000"],
+    ["a string", '0x401000: MOV EAX, "\u0000+0x10\u0000"'],
+  ])("does not normalize text with the delimiter in %s", (_name, line) => {
+    expect(compare([line], [], ["0x501000: MOV EAX, 0x10"], [])).toMatchObject({
+      status: "unknown",
+      left_digest: null,
+      masking: null,
+    });
   });
 
   it("still reports equal masking of corresponding references as unchanged", () => {
-    expect(compare("0x401010", "0x501010", true)).toMatchObject({
-      status: "unchanged",
-    });
+    expect(
+      compare(
+        ["0x401000: MOV EAX, 0x401010"],
+        [["0x401000", "0x401010"]],
+        ["0x501000: MOV EAX, 0x501010"],
+        [["0x501000", "0x501010"]],
+      ),
+    ).toMatchObject({ status: "unchanged" });
   });
 });
 

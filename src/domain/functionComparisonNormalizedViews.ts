@@ -57,12 +57,31 @@ const RULES = [
     description:
       "External numeric operands are masked only when a call target is corroborated by the callee dossier or a unique operand matches an observed source-to-target reference at that instruction. Other numeric constants stay visible.",
   },
+  {
+    rule: "delimited_replacement",
+    description:
+      "Every replacement is delimited by U+0000 in the projected text, and provider text that already contains U+0000 is not normalized, so literal text never matches a replacement. Equal projections have equal literal text and equal replacements at the same places.",
+  },
 ] as const;
 
 const SHARED_LIMITATIONS = [
   "Normalized views compare provider text after declared address masking. Equal normalized views do not establish that both sides reference the same procedure, data, label, or layout; the exact pseudocode, assembly, calls, references, and CFG dimensions keep their own meanings and statuses.",
   "Ordinal placeholders are assigned independently by first appearance on each side. A normalized unchanged status means only that projected text is equal; it does not prove stable target identity or call order.",
 ] as const;
+
+/**
+ * Delimits every replacement. Provider text that contains it is not normalized,
+ * so equal projections have equal literal text and equal replacements at the
+ * same places, whatever the literal text spells.
+ */
+const REPLACEMENT_DELIMITER = "\u0000";
+
+const replacement = (value: string): string =>
+  `${REPLACEMENT_DELIMITER}${value}${REPLACEMENT_DELIMITER}`;
+
+/** Code points of a projection as read, without the replacement delimiters. */
+const projectedLength = (text: string): number =>
+  [...text.replaceAll(REPLACEMENT_DELIMITER, "")].length;
 
 /**
  * Project one side's provider text into the address-normalized comparison space.
@@ -100,6 +119,8 @@ const normalizeText = (
     text,
     dimension === "assembly_normalized",
   );
+  // Literal text never holds the delimiter, so it cannot spell a replacement.
+  if (text.includes(REPLACEMENT_DELIMITER)) return null;
   const normalized = transformProviderText(
     text,
     dimension === "assembly_normalized",
@@ -134,17 +155,19 @@ const normalizeText = (
         } else if (isIdentifier) {
           noteMaskedCallee(address);
           maskedIdentifiers += 1;
-          output +=
+          output += replacement(
             mask.kind === "relative"
               ? `${groups.label}${mask.value}`
-              : `${groups.label}<sym:${ordinal(identifiers, mask.value)}>`;
+              : `${groups.label}<sym:${ordinal(identifiers, mask.value)}>`,
+          );
         } else {
           noteMaskedCallee(address);
           maskedAddresses += 1;
-          output +=
+          output += replacement(
             mask.kind === "relative"
               ? mask.value
-              : `<addr:${ordinal(addresses, mask.value)}>`;
+              : `<addr:${ordinal(addresses, mask.value)}>`,
+          );
         }
         cursor = index + match.length;
       }
@@ -284,8 +307,8 @@ export const normalizedViews = (
         dimension,
         left_digest: digest(leftText.text),
         right_digest: digest(rightText.text),
-        left_count: [...leftText.text].length,
-        right_count: [...rightText.text].length,
+        left_count: projectedLength(leftText.text),
+        right_count: projectedLength(rightText.text),
         evidence_links: [...links],
         masking,
       };
@@ -314,14 +337,14 @@ export const normalizedViews = (
         }),
         { added_lines: 0, removed_lines: 0, hunks: 0 },
       );
-      // Equal texts from unequal masking mean a placeholder is spelled like
-      // literal text on the other side, so the projection cannot tell them apart.
+      // Delimited replacements make equal texts carry equal counts; an
+      // unchanged view must, so the producer keeps to that rule regardless.
       if (
         delta.hunks === 0 &&
         !sameMaskingCounts(leftText.counts, rightText.counts)
       )
         return unresolved(
-          "Projected texts are equal, but the two sides masked or left visible different numbers of address uses, so a placeholder matches literal text on the other side; normalized equality cannot be established.",
+          "Projected texts are equal but their masking counts differ, so normalized equality cannot be established.",
         );
       // One Evidence record on both sides cannot hide an endpoint difference.
       const endpointUncertain = delta.hunks === 0 && !options.sameEvidence;
@@ -390,7 +413,7 @@ const projectTexts = (
   if (leftText === null || rightText === null)
     return {
       projected: false,
-      reason: `${sides(leftText === null, rightText === null)} provider text contains an unsupported raw string or an unterminated string, character literal, or block comment, so normalization was skipped.`,
+      reason: `${sides(leftText === null, rightText === null)} provider text contains an unsupported raw string, an unterminated string, character literal, or block comment, or the U+0000 character that delimits replacements, so normalization was skipped.`,
     };
   const exhausted = sides(
     leftProjection.namedSymbolWalkExhausted(),

@@ -2547,15 +2547,15 @@ pseudocode and assembly views. These views preserve literals and comments,
 replace recognized address-derived identifiers and evidence-supported address
 operands, and retain exact function-relative offsets. Constants, ambiguous
 operands, and names that the dossier reports with a named symbol origin stay
-visible. An `unchanged` result means the masked text matches; it
-does not establish callee identity or call order. A view is `unknown` when the
-exact calls dimension is unknown and its text masks a listed caller or callee,
-when its text masks an incoming call source, or a call, tail-jump or thunk
-target, that the calls dimension does not compare, when the texts are equal
-but the two sides masked or left visible different numbers of address uses (a
-placeholder then matches literal text on the other side), or when the bounded
-line diff gives up; it then keeps both digests and its masking record, without
-a text delta. The thunk target of a listed caller or callee, or of a referenced
+visible. Every replacement is delimited by U+0000, so literal provider text
+never matches a replacement; text that already contains U+0000 is not
+normalized, and its views are `unknown`. An `unchanged` result means the masked
+text matches, with the same masking counts on both sides; it does not establish
+callee identity or call order. A view is `unknown` when the exact calls
+dimension is unknown and its text masks a listed caller or callee, when its
+text masks an incoming call source, or a call, tail-jump or thunk target, that
+the calls dimension does not compare, or when the bounded line diff gives up;
+it then keeps both digests and its masking record, without a text delta. The thunk target of a listed caller or callee, or of a referenced
 procedure, counts as uncompared even when it is also a listed endpoint, and a
 comparison of one Evidence record with itself skips both endpoint conditions
 because its two projections are identical. Recognizing named symbols written
