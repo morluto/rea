@@ -624,6 +624,11 @@ export const documentationSections = [
         route: "/n64-roms",
       },
       {
+        text: "Unix ar archives",
+        source: "guides/artifacts/ar-archives.md",
+        route: "/ar-archives",
+      },
+      {
         text: "WeChat mini-program wxapkg archives",
         source: "wxapkg.md",
         route: "/wxapkg",
