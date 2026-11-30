@@ -8,6 +8,7 @@ import {
   type EvidenceRecordLookup,
   summarizeEvidenceBundle,
   type EvidenceBundleSummary,
+  type EvidenceInspectionRecords,
   type EvidenceLinkInspection,
   type EvidenceRecordFilters,
   type EvidenceRecordSelection,
@@ -28,7 +29,10 @@ const DELIVERY_FIELDS = [
 export const inspectEvidenceBundle = (
   source:
     | EvidenceBundle
-    | (EvidenceRecordLookup & { immutableEvidenceBundle(): EvidenceBundle }),
+    | (EvidenceRecordLookup & {
+        immutableEvidenceBundle(): EvidenceBundle;
+        evidenceInspectionRecords(): EvidenceInspectionRecords;
+      }),
   options: {
     readonly detail: InspectionDetail;
     readonly filters?: EvidenceRecordFilters | undefined;
@@ -92,9 +96,15 @@ export const inspectEvidenceBundle = (
         { offset: options.offset, limit: options.limit },
       ),
     );
+  if (options.detail === "complete")
+    return ok(
+      "immutableEvidenceBundle" in source
+        ? source.immutableEvidenceBundle()
+        : source,
+    );
   const bundle =
-    "immutableEvidenceBundle" in source
-      ? source.immutableEvidenceBundle()
+    "evidenceInspectionRecords" in source
+      ? source.evidenceInspectionRecords()
       : source;
   if (options.detail === "records")
     return ok(
@@ -114,11 +124,9 @@ export const inspectEvidenceBundle = (
       }),
     );
   return ok(
-    options.detail === "summary"
-      ? summarizeEvidenceBundle(bundle, options.filters, {
-          offset: options.offset,
-          limit: options.limit,
-        })
-      : bundle,
+    summarizeEvidenceBundle(bundle, options.filters, {
+      offset: options.offset,
+      limit: options.limit,
+    }),
   );
 };

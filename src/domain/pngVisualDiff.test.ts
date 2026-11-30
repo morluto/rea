@@ -8,6 +8,7 @@ import {
   AnalysisResourceConstraintError,
   AnalysisTargetFailureError,
 } from "./analysisErrorCore.js";
+import { projectAnalysisError } from "./analysisErrorProjection.js";
 import {
   compareWebScreenshotsInputSchema,
   createWebScreenshotArtifact,
@@ -222,6 +223,15 @@ describe("isOneColourPng", () => {
 });
 
 describe("PNG comparison memory budget", () => {
+  it("admits compacted scanlines while still validating the inflated length", () => {
+    const image = createWebScreenshotArtifact(headerOnlyPng(4480, 4000));
+    expect(() =>
+      comparePngScreenshots(
+        compareWebScreenshotsInputSchema.parse({ before: image, after: image }),
+      ),
+    ).toThrow("Unexpected PNG size");
+  });
+
   it("classifies legal huge dimensions as a memory constraint before inflate", () => {
     const image = createWebScreenshotArtifact(headerOnlyPng(0x7fffffff, 1));
     const input = compareWebScreenshotsInputSchema.parse({
@@ -238,11 +248,28 @@ describe("PNG comparison memory budget", () => {
         resource: "memory",
         reportedLimits: {
           maximum_working_memory_bytes: 256 * 1024 * 1024,
-          estimated_working_memory_bytes: "34359738499",
+          estimated_working_memory_bytes: "25769803911",
           before_dimensions: { width: 0x7fffffff, height: 1 },
           after_dimensions: { width: 0x7fffffff, height: 1 },
         },
       });
+      if (!(cause instanceof AnalysisResourceConstraintError)) throw cause;
+      const projected = projectAnalysisError(cause);
+      expect(projected.retryable).toBe(false);
+      expect(projected.details?.refusal).toEqual({
+        kind: "fixed_ceiling",
+        operation: "compare_web_screenshots",
+        allowance: "The screenshot comparison working-memory allowance",
+        allowance_kind: "bytes",
+        limit: 256 * 1024 * 1024,
+        unit: "bytes",
+        narrowing:
+          "Capture smaller screenshots or reduce their viewport dimensions.",
+      });
+      expect(projected.remediation.action).toContain("fixed byte allowance");
+      expect(projected.remediation.action).toContain(
+        "Capture smaller screenshots",
+      );
     }
   });
 });
@@ -622,21 +649,23 @@ describe("PNG scanline reconstruction", () => {
         Buffer.from(encoded, "base64"),
       );
       const reference = artifact(4, 3, expected[channels as 3 | 4]);
-      expect(
-        comparePngScreenshots(
-          compareWebScreenshotsInputSchema.parse({
-            before: decoded,
-            after: reference,
-          }),
-        ),
-      ).toMatchObject({
-        status: "identical",
-        compared_pixels: 12,
-        changed_pixels: 0,
-        changed_ratio: 0,
-        maximum_channel_delta: 0,
-        mean_absolute_channel_delta: 0,
-      });
+      for (const [before, after] of [
+        [decoded, reference],
+        [reference, decoded],
+      ] as const) {
+        expect(
+          comparePngScreenshots(
+            compareWebScreenshotsInputSchema.parse({ before, after }),
+          ),
+        ).toMatchObject({
+          status: "identical",
+          compared_pixels: 12,
+          changed_pixels: 0,
+          changed_ratio: 0,
+          maximum_channel_delta: 0,
+          mean_absolute_channel_delta: 0,
+        });
+      }
     },
   );
 });

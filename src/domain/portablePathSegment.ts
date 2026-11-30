@@ -20,18 +20,15 @@ const WINDOWS_RESERVED_FILENAME_CHARACTER = /[*?"<>|]/u;
 
 /** Windows device-name stems shared by path and bundle-name validation. */
 export const WINDOWS_DEVICE_NAME_STEMS =
-  "con|prn|aux|nul|com[0-9¹²³]|lpt[0-9¹²³]";
+  "con|conin\\$|conout\\$|prn|aux|nul|com[0-9¹²³]|lpt[0-9¹²³]";
 /**
- * Refuse reserved names alone or before an extension, including Win32
- * superscript digits and spaces immediately before a dot.
+ * Older Windows versions also reserve these stems before an extension.
+ * A portable segment must satisfy that rule, including spaces before the dot.
  */
 const WINDOWS_RESERVED_DEVICE_NAME = new RegExp(
   `^(?:${WINDOWS_DEVICE_NAME_STEMS})(?: *\\.|$)`,
   "iu",
 );
-
-/** Console input/output are also Windows device names. */
-const WINDOWS_RESERVED_CONSOLE_DEVICE_NAME = /^(?:conin|conout)\$$/iu;
 
 /**
  * Whether a single path segment is portable across POSIX and Windows
@@ -49,5 +46,4 @@ export const isPortablePathSegment = (segment: string): boolean =>
   windowsDestinationPathIssue(segment) === undefined &&
   !WINDOWS_RESERVED_FILENAME_CHARACTER.test(segment) &&
   !WINDOWS_RESERVED_DEVICE_NAME.test(segment) &&
-  !WINDOWS_RESERVED_CONSOLE_DEVICE_NAME.test(segment) &&
   !/[. ]$/u.test(segment);

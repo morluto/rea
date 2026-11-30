@@ -63,6 +63,8 @@ import { NtfsMftArtifactReader } from "./NtfsMftArtifactReader.js";
 import { AuditdLogArtifactReader } from "./AuditdLogArtifactReader.js";
 import { KubernetesAuditLogArtifactReader } from "./KubernetesAuditLogArtifactReader.js";
 import { AndroidOtaPayloadArtifactReader } from "./AndroidOtaPayloadArtifactReader.js";
+import { AndroidSuperImageArtifactReader } from "./AndroidSuperImageArtifactReader.js";
+import { ANDROID_SUPER_INVENTORY_SCOPE } from "../domain/firmware/androidSuperImage.js";
 import { SystemdJournalArtifactReader } from "./SystemdJournalArtifactReader.js";
 import { AndroidSparseImageArtifactReader } from "./AndroidSparseImageArtifactReader.js";
 import { UbiImageArtifactReader } from "./UbiImageArtifactReader.js";
@@ -604,6 +606,18 @@ const NON_ZIP_FORMATS = {
         options.readerLimits?.expanded_bytes,
       ),
   }),
+  "android-super-image": container("android-super-image", {
+    roleContainer: true,
+    retainClassifiedSource: true,
+    absentInventory: "unavailable",
+    readerLimitation: ANDROID_SUPER_INVENTORY_SCOPE,
+    createReader: (path, options) =>
+      new AndroidSuperImageArtifactReader(
+        path,
+        sourceOf(options),
+        options.readerLimits?.android_super_image,
+      ),
+  }),
   "ubi-image": container("ubi-image", {
     roleContainer: true,
     retainClassifiedSource: true,
@@ -662,6 +676,7 @@ const NON_ZIP_FORMATS = {
       new UefiArtifactReader(path, sourceOf(options)),
   }),
   plist: described("plist", plain),
+  evtx: described("evtx", plain),
   sqlite: described("sqlite", plain),
   "windows-shortcut": described("windows-shortcut", plain),
   "python-pyc": described("python-pyc", plain),
