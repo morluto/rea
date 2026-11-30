@@ -963,9 +963,11 @@ writeFileSync(
     );
 
     const launcherSource = await readFile(launcher, "utf8");
+    // Count only post-miss permission checks, not cached-identity returns that
+    // every 50 ms waiter poll still enters.
     const countedVerify = launcherSource.replace(
-      'const ensureVerifiedInstallLock = (lockPath) => {\n  if (process.platform === "win32") {',
-      `const ensureVerifiedInstallLock = (lockPath) => {\n  const countPath = ${JSON.stringify(verifyCountPath)};\n  writeFileSync(countPath, String(Number(readFileSync(countPath, "utf8")) + 1));\n  if (process.platform === "win32") {`,
+      'if (verifiedWindowsLockIdentity === identity) return;\n    verifyOwnedCachePath(lockPath, "lock");',
+      `if (verifiedWindowsLockIdentity === identity) return;\n    writeFileSync(${JSON.stringify(verifyCountPath)}, String(Number(readFileSync(${JSON.stringify(verifyCountPath)}, "utf8")) + 1));\n    verifyOwnedCachePath(lockPath, "lock");`,
     );
     expect(countedVerify).not.toBe(launcherSource);
     const fixtureLauncher = join(
@@ -1065,15 +1067,27 @@ writeFileSync(
       await secondClosed.catch(() => undefined);
     });
 
-    // Many 50 ms polls while the installer is held; without identity reuse
-    // each poll would re-enter ensureVerifiedInstallLock and respawn PowerShell.
+    // Wait until the waiter finishes its first post-miss permission check
+    // before measuring; later polls must reuse the cached identity.
+    for (;;) {
+      const current = Number.parseInt(
+        await readFile(verifyCountPath, "utf8"),
+        10,
+      );
+      if (current > verifyBeforeWaiter) break;
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+    const verifyAfterFirstCheck = Number.parseInt(
+      await readFile(verifyCountPath, "utf8"),
+      10,
+    );
     await new Promise((resolve) => setTimeout(resolve, 600));
     expect(second.exitCode).toBeNull();
     const verifyDuringWait = Number.parseInt(
       await readFile(verifyCountPath, "utf8"),
       10,
     );
-    expect(verifyDuringWait - verifyBeforeWaiter).toBeLessThanOrEqual(2);
+    expect(verifyDuringWait).toBe(verifyAfterFirstCheck);
     await writeFile(releasePath, "go", { mode: 0o600 });
     const [firstResult, secondResult] = await Promise.all([
       firstClosed,
@@ -1240,6 +1254,114 @@ process.exit(1);
 );
 
 it.skipIf(process.platform === "win32")(
+  "shares one install lease across distinct TMPDIR values for one cache",
+  async () => {
+    // Cache identity comes from XDG_CACHE_HOME; TMPDIR must not split the live
+    // lease. Past ABANDONED_LOCK_GRACE_MS a waiter that cannot see the owner's
+    // socket would otherwise delete the shared lock and start a second install.
+    const version = "6.8.0-published-shared-cache-distinct-tmpdir";
+    const xdgRoot = await createTestTempDirectory(
+      "rea-published-shared-cache-xdg-",
+    );
+    const tmpA = await createTestTempDirectory(
+      "rea-published-shared-cache-tmp-a-",
+    );
+    const tmpB = await createTestTempDirectory(
+      "rea-published-shared-cache-tmp-b-",
+    );
+    expect(tmpA).not.toBe(tmpB);
+
+    const prefix = installPrefix(version, xdgRoot);
+    const lockPath = lockPathFor(version, xdgRoot);
+    await rm(prefix, { recursive: true, force: true });
+    await rm(lockPath, { recursive: true, force: true }).catch(() => undefined);
+
+    const workspace = await createTestTempDirectory(
+      "rea-published-shared-cache-distinct-tmpdir-",
+    );
+    const bin = join(workspace, "bin");
+    await mkdir(bin);
+    const npmEntry = join(bin, "npm-cli.cjs");
+    const counterPath = join(workspace, "install-count");
+    const releasePath = join(workspace, "release");
+    const startedPath = join(workspace, "started");
+    await writeFile(counterPath, "0", { mode: 0o600 });
+    await writeFile(
+      npmEntry,
+      `#!/usr/bin/env node
+const { mkdirSync, readFileSync, writeFileSync } = require("node:fs");
+const { dirname, join } = require("node:path");
+const counterPath = ${JSON.stringify(counterPath)};
+const startedPath = ${JSON.stringify(startedPath)};
+const releasePath = ${JSON.stringify(releasePath)};
+const sleep = (ms) =>
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+const count = Number(readFileSync(counterPath, "utf8")) + 1;
+writeFileSync(counterPath, String(count));
+const prefix = process.argv[process.argv.indexOf("--prefix") + 1];
+const entry = join(prefix, "node_modules", "rea-agents", "scripts", "rea.mjs");
+mkdirSync(dirname(entry), { recursive: true, mode: 0o700 });
+writeFileSync(entry, "process.stdout.write('imported-too-early');", { mode: 0o600 });
+writeFileSync(startedPath, prefix);
+for (;;) {
+  try {
+    readFileSync(releasePath);
+    break;
+  } catch {
+    sleep(20);
+  }
+}
+writeFileSync(
+  entry,
+  "process.stdout.write(JSON.stringify({ installs: " + count + " })); process.exit(0);",
+  { mode: 0o600 },
+);
+`,
+    );
+
+    const sharedPath = `${bin}${delimiter}${process.env.PATH ?? ""}`;
+    const firstEnv = {
+      ...process.env,
+      XDG_CACHE_HOME: xdgRoot,
+      TMPDIR: tmpA,
+      TEMP: tmpA,
+      TMP: tmpA,
+      PATH: sharedPath,
+      npm_execpath: npmEntry,
+    };
+    const secondEnv = {
+      ...process.env,
+      XDG_CACHE_HOME: xdgRoot,
+      TMPDIR: tmpB,
+      TEMP: tmpB,
+      TMP: tmpB,
+      PATH: sharedPath,
+      npm_execpath: npmEntry,
+    };
+
+    const first = start([version], firstEnv);
+    const stagingPrefix = (await waitForFile(startedPath)).trim();
+    expect(dirname(stagingPrefix)).toBe(cacheRootFor(xdgRoot));
+    const second = start([version], secondEnv);
+    // Hold past abandoned-lock grace so a split lease would reclaim the lock.
+    await new Promise((resolve) => setTimeout(resolve, 5_500));
+    expect(second.child.exitCode).toBeNull();
+    expect(await readFile(counterPath, "utf8")).toBe("1");
+    await writeFile(releasePath, "go", { mode: 0o600 });
+    const [firstResult, secondResult] = await Promise.all([
+      first.closed,
+      second.closed,
+    ]);
+    expect(firstResult.code).toBe(0);
+    expect(secondResult.code).toBe(0);
+    expect(firstResult.stdout).toBe(JSON.stringify({ installs: 1 }));
+    expect(secondResult.stdout).toBe(JSON.stringify({ installs: 1 }));
+    expect(await readFile(counterPath, "utf8")).toBe("1");
+    await access(join(prefix, READY_MARKER));
+  },
+);
+
+it.skipIf(process.platform === "win32")(
   "falls back to TMPDIR when XDG_CACHE_HOME cannot host the cache",
   async () => {
     const version = "6.8.0-published-xdg-fallback";
@@ -1366,15 +1488,16 @@ it.skipIf(process.platform === "win32")(
     const leaseDirectoryName =
       uid === undefined ? "rea-mcp-l" : `rea-mcp-l-${uid}`;
     const sampleSocketName = `${"0".repeat(32)}.sock`;
-    const leaseSocketFits = (root: string) =>
+    const leaseSocketFits = (cacheParent: string) =>
       Buffer.byteLength(
-        join(root, leaseDirectoryName, sampleSocketName),
+        join(cacheRootFor(cacheParent), leaseDirectoryName, sampleSocketName),
         "utf8",
       ) <= posixLeaseSocketPathLimit;
 
-    // Short physical root under /tmp so the preferred lease socket fits; a long
-    // symlink spelling of the same directory sits past the sun_path budget and
-    // would fall back to /tmp if length were checked before realpath.
+    // Short physical cache parent under /tmp so the preferred lease socket
+    // under the admitted cache root fits; a long symlink spelling of the same
+    // parent sits past the sun_path budget and would fall back to /tmp if
+    // length were checked before realpath.
     const physicalRoot = await realpath(
       await mkdtemp(join(await realpath("/tmp"), "rea-pub-sock-")),
     );
@@ -1395,7 +1518,10 @@ it.skipIf(process.platform === "win32")(
     expect(await realpath(aliasRoot)).toBe(physicalRoot);
     expect(leaseSocketFits(aliasRoot)).toBe(false);
 
-    const expectedSocketRoot = join(physicalRoot, leaseDirectoryName);
+    const expectedSocketRoot = join(
+      cacheRootFor(physicalRoot),
+      leaseDirectoryName,
+    );
     const rawAliasSocketRoot = join("/tmp", leaseDirectoryName);
     expect(expectedSocketRoot).not.toBe(rawAliasSocketRoot);
 
@@ -1514,9 +1640,9 @@ it.skipIf(process.platform === "win32")(
     const leaseDirectoryName =
       uid === undefined ? "rea-mcp-l" : `rea-mcp-l-${uid}`;
     const sampleSocketName = `${"0".repeat(32)}.sock`;
-    const socketBytes = (root: string) =>
+    const socketBytes = (cacheParent: string) =>
       Buffer.byteLength(
-        join(root, leaseDirectoryName, sampleSocketName),
+        join(cacheRootFor(cacheParent), leaseDirectoryName, sampleSocketName),
         "utf8",
       );
 
@@ -1538,7 +1664,10 @@ it.skipIf(process.platform === "win32")(
     await mkdir(physicalRoot, { recursive: true, mode: 0o700 });
     expect(socketBytes(physicalRoot)).toBe(targetBytes);
 
-    const preferredSocketRoot = join(physicalRoot, leaseDirectoryName);
+    const preferredSocketRoot = join(
+      cacheRootFor(physicalRoot),
+      leaseDirectoryName,
+    );
     const fallbackSocketRoot = join("/tmp", leaseDirectoryName);
     const expectsPreferred = targetBytes <= posixLeaseSocketPathLimit;
     expect(expectsPreferred).toBe(process.platform !== "darwin");
@@ -2812,10 +2941,10 @@ ${holdOpen}
     );
     expect(npmPid).toBeGreaterThan(0);
     expect(lifecyclePid).toBeGreaterThan(0);
-    // Lease sockets use a length-checked owner-private root so long TMPDIR
-    // lock directories still fit the host sun_path budget (Darwin 103 / Linux
-    // 107). The same digest keys Windows pipe names so long TEMP prefixes
-    // cannot collide.
+    // Lease sockets use a length-checked owner-private root under the admitted
+    // cache so long cache parents still fit the host sun_path budget (Darwin
+    // 103 / Linux 107). The same digest keys Windows pipe names so long TEMP
+    // prefixes cannot collide.
     const lockKey = createHash("sha256")
       .update(lockPath)
       .digest("hex")
@@ -2832,7 +2961,7 @@ ${holdOpen}
     const leaseDirectoryName =
       uid === undefined ? "rea-mcp-l" : `rea-mcp-l-${uid}`;
     const preferredLeaseSocket = join(
-      temp.temporaryRoot,
+      temp.cacheRoot,
       leaseDirectoryName,
       `${lockKey}.sock`,
     );

@@ -11,6 +11,7 @@ import {
   fstatSync,
   lstatSync,
   mkdirSync,
+  mkdtempSync,
   openSync,
   readdirSync,
   readFileSync,
@@ -68,14 +69,21 @@ const cacheDirectoryName =
  * noexec mounts that later refuse @napi-rs/lzma, node-pty, or Frida.
  */
 const directoryAllowsNativeExecutableCode = (directory) => {
-  const probeDirectory = join(
-    directory,
-    `.rea-plugin-exec-probe-${String(process.pid)}`,
-  );
-  const probePath = join(probeDirectory, "probe");
+  // Exclusive mkdtemp under the candidate — never a PID-predictable path that
+  // another local user could pre-create with a probe symlink into a victim file.
+  // Append with `/` rather than path.join so a symlink-then-`..` spelling is
+  // not collapsed lexically before the filesystem resolves it (same boundary
+  // as `${parent}/.` in cacheParentRoot).
+  /** @type {string | undefined} */
+  let probeDirectory;
   try {
-    mkdirSync(probeDirectory, { recursive: true, mode: 0o700 });
-    writeFileSync(probePath, "#!/bin/sh\nexit 0\n", { mode: 0o700 });
+    probeDirectory = mkdtempSync(`${directory}/.rea-plugin-exec-probe-`);
+    const probePath = `${probeDirectory}/probe`;
+    // wx: refuse a planted symlink inside the fresh directory.
+    writeFileSync(probePath, "#!/bin/sh\nexit 0\n", {
+      mode: 0o700,
+      flag: "wx",
+    });
     const result = spawnSync(probePath, [], {
       encoding: "utf8",
       timeout: 5_000,
@@ -86,10 +94,13 @@ const directoryAllowsNativeExecutableCode = (directory) => {
   } catch {
     return false;
   } finally {
-    try {
-      rmSync(probeDirectory, { recursive: true, force: true });
-    } catch {
-      // Retain a probe tree whose removal failed.
+    if (probeDirectory !== undefined) {
+      try {
+        // Remove only the directory this launch created.
+        rmSync(probeDirectory, { recursive: true, force: true });
+      } catch {
+        // Retain a probe tree whose removal failed.
+      }
     }
   }
 };
@@ -423,9 +434,9 @@ const verifyOwnedCachePath = (path, kind) => {
 };
 
 /**
- * Physical spelling of a temporary root. Symlink-equivalent TMPDIR values must
- * share cache lock and lease-socket identity; keep the selected spelling when
- * the host cannot resolve it. Use native realpath so a symlink-then-`..`
+ * Physical spelling of a cache/temporary parent. Symlink-equivalent parents
+ * must share cache lock and lease-socket identity; keep the selected spelling
+ * when the host cannot resolve it. Use native realpath so a symlink-then-`..`
  * spelling is not collapsed lexically before the filesystem resolves it.
  */
 const resolvedTemporaryRoot = (temporaryRoot = tmpdir()) => {
@@ -522,16 +533,17 @@ const leaseDirectoryName = () =>
 
 /**
  * Owner-private lease directory whose complete socket pathname fits sun_path.
- * Prefer the resolved process temp root so short and long symlink spellings of
- * the same directory share one socket; when that root is already long (nested
- * TMPDIR hygiene layouts), fall back to `/tmp` so hashing the filename alone
- * cannot still exceed the Unix-socket pathname limit.
+ * Prefer the admitted cache root so clients that share one cache identity
+ * (same XDG_CACHE_HOME / ~/.cache / LOCALAPPDATA parent) also share the lease
+ * even when their TMPDIR values differ. When that root is already long, fall
+ * back to `/tmp` so hashing the filename alone cannot still exceed the
+ * Unix-socket pathname limit.
  */
 const leaseSocketRootPath = () => {
   const name = leaseDirectoryName();
   const sampleName = `${"0".repeat(32)}.sock`;
   for (const root of [
-    join(resolvedTemporaryRoot(), name),
+    join(resolvedTemporaryRoot(cacheRoot), name),
     join("/tmp", name),
   ]) {
     if (
