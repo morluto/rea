@@ -1,3 +1,4 @@
+import type { EvidenceInspectionRecords } from "../../domain/evidenceRecordSummary.js";
 import { InvalidResidualUnknownGraphError } from "../../domain/residualUnknownGraphError.js";
 import { z } from "zod";
 import { Budget } from "../../domain/budget.js";
@@ -324,6 +325,16 @@ export class EvidenceLedger {
   /** Borrow immutable source records without constructing or hashing a bundle. */
   recordsForAnalysis(): readonly Evidence[] {
     return [...this.#records.values()];
+  }
+
+  /** Read the facts used by partial Evidence inspection in canonical ID order. */
+  evidenceInspectionRecords(): EvidenceInspectionRecords {
+    return {
+      records: [...this.#records.values()].sort((left, right) =>
+        compareUnicodeCodePoints(left.evidence_id, right.evidence_id),
+      ),
+      unknownRevisions: this.#unknownRevisions.size,
+    };
   }
 
   /** Check whether one immutable Evidence ID is present in this ledger. */

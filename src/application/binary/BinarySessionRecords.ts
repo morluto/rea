@@ -1,3 +1,4 @@
+import type { EvidenceInspectionRecords } from "../../domain/evidenceRecordSummary.js";
 import { bindSnapshotReplayExecution } from "./SessionEvidenceReuse.js";
 import type { AnalysisProfileCommitment } from "../../domain/analysisProfile.js";
 import { analysisProfilesEqual } from "../../domain/analysisProfile.js";
@@ -166,6 +167,10 @@ export abstract class BinarySessionRecords {
 
   exportEvidenceBundle(): EvidenceBundle {
     return this.#records.exportEvidenceBundle();
+  }
+
+  evidenceInspectionRecords(): EvidenceInspectionRecords {
+    return this.#records.evidenceInspectionRecords();
   }
 
   /** Borrow the record owner's immutable bundle for read-only workflows. */
