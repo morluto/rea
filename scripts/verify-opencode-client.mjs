@@ -188,9 +188,10 @@ await withVerifierCleanup(async () => {
     } catch (cause) {
       // npm installs put only an opencode.cmd shim on PATH; cross-spawn runs
       // that shim, and a desktop installation ships a real executable.
+      const windowsPackage = dialect === "v1" ? "opencode-ai" : "@opencode/cli";
       const windowsHint =
         process.platform === "win32"
-          ? " On Windows, select the opencode executable, for example the npm package's node_modules/opencode-ai/bin/opencode.exe."
+          ? ` On Windows, select the opencode executable, for example the npm package's node_modules/${windowsPackage}/bin/opencode.exe.`
           : "";
       throw new Error(
         `OpenCode preflight failed for ${command}; install OpenCode or set REA_VERIFY_OPENCODE_COMMAND.${windowsHint} ${String(cause)}`,

@@ -236,19 +236,23 @@ Google API compatibility remains unverified. The lane disables
 the client's memory-based relaunch to preserve the caller's Node heap budget.
 
 `verify:opencode-client` requires an installed OpenCode (verified with
-`@opencode/cli@2.2.7` / `opencode v2.2.7` on native Windows and POSIX; the
-prior `opencode-ai@1.18.35` POSIX result was for OpenCode V1); select it with
+`@opencode/cli@2.2.7` / `opencode v2.2.7` on native Windows packaged-runtime
+`call` and on POSIX `scoped-chat`; the prior `opencode-ai@1.18.35` POSIX
+result was for OpenCode V1); select it with
 `REA_VERIFY_OPENCODE_COMMAND`. The lane configures isolated XDG roots,
 `OPENCODE_CONFIG_DIR` and a redirected home, checks setup plans, backups,
-preserved JSONC comments and idempotence, activates the installed skill,
-validates all forwarded input schemas and verifies complete JavaScript Evidence
-for a Unicode path. JSONC is the default fixture; set
+preserved JSONC comments and idempotence, and activates the installed skill.
+When `call` runs against a matching packaged runtime, it validates all
+forwarded input schemas and verifies complete JavaScript Evidence for a
+Unicode path. JSONC is the default fixture; set
 `REA_VERIFY_OPENCODE_CONFIG_FORMAT=json` for JSON. Use `-- chat` for ordinary
 chat with REA enabled, or `-- scoped-chat` to check a reduced registered catalog
 through OpenCode V2's paginated Code Mode search. On Windows, `call` requires
 `REA_VERIFY_RUNTIME_ROOT` pointing at a matching packaged runtime or build:
 this checkout's native artifact cannot complete the JavaScript Evidence step,
 so Windows source-checkout call coverage remains unverified. On POSIX,
+checked-in V2 coverage is `scoped-chat` Code Mode catalog search only; POSIX V2
+`call` and JavaScript Evidence remain unverified.
 `REA_VERIFY_RUNTIME_ROOT` still selects an optional production-only installed
 package.
 The default lane targets OpenCode V2: it registers REA in the native
