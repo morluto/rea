@@ -11,7 +11,7 @@ from bs4 import BeautifulSoup
 from markdownify import MarkdownConverter
 import yaml
 
-from website import NOTES_FIXTURES, PageMetadata, SITE_ORIGIN, page_url
+from website import NOTES_FIXTURES, PageMetadata, SITE_ORIGIN, CONTEXT7_ASK_ENDPOINT, page_url
 
 
 def write_json(path, value):
@@ -106,7 +106,14 @@ def prepare_markdown(site):
         title = metadata.titles[0] if metadata.titles else "REA"
         header = yaml.safe_dump({"title": title, "url": canonical}, allow_unicode=True, sort_keys=False)
         markdown = converter.convert_soup(main).strip()
-        path.with_suffix(".md").write_text(f"---\n{header}---\n\n{markdown}\n", encoding="utf-8")
+        search_section = (
+            "## Search\n\n"
+            f"Page index: https://rea.tools/llms.txt. Add .md to any page URL for its Markdown.\n\n"
+            f"This site has a search endpoint: {CONTEXT7_ASK_ENDPOINT}&query=<URL-encoded question>. "
+            "It returns documentation that answers the question, with a source link for each part. "
+            "No API key is needed. If nothing matches, it says so.\n"
+        )
+        path.with_suffix(".md").write_text(f"---\n{header}---\n\n{search_section}\n{markdown}\n", encoding="utf-8")
         alternate = page_url(site, path.with_suffix(".md"))
         links = (
             f'<link rel="alternate" type="text/markdown" href="{alternate}" />\n'

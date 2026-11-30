@@ -19,6 +19,7 @@ from urllib.parse import quote, urlsplit
 
 
 SITE_ORIGIN = "https://rea.tools"
+CONTEXT7_ASK_ENDPOINT = "https://context7.com/api/v2/ask?siteKey=ask_e42c4b2aa814a6ff4d8ecf9e"
 NOTES_FIXTURES = {"examples/notes-electron/index.html", "examples/notes-web/index.html"}
 # Inspection fixtures stay minimal; a fixture declares only the regions it shares.
 FIXTURE_REGIONS = {"examples/notes-web/index.html": ("theme",)}
@@ -291,6 +292,7 @@ def shared_blocks(root, path, source):
         "og_type": "article" if route.startswith("blog/") and route != "blog/" else "website",
         "title": escape(metadata.titles[0].strip(), quote=True),
         "description": escape(metadata.descriptions[0].strip(), quote=True),
+        "context7_ask_endpoint": CONTEXT7_ASK_ENDPOINT,
     }
     from website_i18n import language_markup
     selector, alternates = language_markup(root, path.relative_to(site).as_posix())

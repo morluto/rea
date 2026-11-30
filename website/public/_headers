@@ -1,5 +1,5 @@
 /*
-  Link: <https://rea.tools/.well-known/ard.json>; rel="ard", <https://rea.tools/.well-known/ai-catalog.json>; rel="ai-catalog", <https://rea.tools/.well-known/agent-skills/index.json>; rel="related"; type="application/json"; title="Agent skills index"
+  Link: <https://rea.tools/.well-known/ard.json>; rel="ard", <https://rea.tools/.well-known/ai-catalog.json>; rel="ai-catalog", <https://rea.tools/.well-known/agent-skills/index.json>; rel="related"; type="application/json"; title="Agent skills index", <https://context7.com/api/v2/ask?siteKey=ask_e42c4b2aa814a6ff4d8ecf9e>; rel="search"; type="text/plain"; title="Search rea.tools"
 
 /.well-known/*
   Access-Control-Allow-Origin: *
