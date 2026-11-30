@@ -706,11 +706,11 @@ hosted connector; see [its configuration](client-configuration.md#other-client-s
 | Devin                     | `devin`                 |
 | OpenCode                  | `opencode`              |
 | Antigravity               | `antigravity`           |
-| GitHub Copilot CLI        | `copilot_cli`           |
+| GitHub Copilot            | `copilot_cli`           |
 | Command Code              | `commandcode`           |
 | Qwen Code                 | `qwen_code`             |
 | Kimi Code                 | `kimi`                  |
-| VS Code                   | `vscode`                |
+| VS Code (Local harness)   | `vscode`                |
 | Grok Build                | `grok_build`            |
 | OMP                       | `omp`                   |
 | Pi                        | `pi`                    |
@@ -1326,7 +1326,12 @@ bounds; the selected executable still undergoes the normal Java probe and
 admission checks. REA does not invoke Homebrew or install a JDK. Failed
 discovery probes remain available in installation diagnostics. Doctor distinguishes an absent Java
 command from a command that runs and fails, and retains bounded probe output
-and any parsed properties when the selected runtime cannot be admitted.
+and any parsed properties when the selected runtime cannot be admitted. When
+the Java check fails after configuration passes, doctor probes other installed
+JDKs (PATH launchers, plus `/Library/Java/JavaVirtualMachines`,
+`~/Library/Java/JavaVirtualMachines` and Homebrew on macOS, or `/usr/lib/jvm` on
+Linux). It names those that pass every Java admission check in the remediation
+and in the check's `details.compatible_jdks`. It does not change `JAVA_HOME`.
 
 On Windows, configure the existing installation in PowerShell:
 
@@ -2136,7 +2141,7 @@ terminal, use the package runner at the version the plugin pins:
 <!-- x-release-please-start-version -->
 
 ```bash
-npx -y rea-agents@6.10.1 doctor --provider ghidra --json
+npx -y rea-agents@7.0.0 doctor --provider ghidra --json
 ```
 
 <!-- x-release-please-end -->
@@ -2169,7 +2174,7 @@ therefore runs the published package instead of a local build:
   "mcpServers": {
     "rea": {
       "command": "npx",
-      "args": ["-y", "rea-agents@6.10.1", "mcp"]
+      "args": ["-y", "rea-agents@7.0.0", "mcp"]
     }
   }
 }

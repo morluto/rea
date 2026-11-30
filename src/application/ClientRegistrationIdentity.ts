@@ -21,6 +21,7 @@ import { posixPathCandidates } from "../process/executableSearch.js";
 import {
   absoluteCallerPath,
   appendCallerPath,
+  hasParentTraversal,
 } from "../filesystem/callerPath.js";
 import { PRODUCT_IDENTITY } from "../identity.js";
 import {
@@ -218,7 +219,7 @@ const entrypointIdentity = (
   if (
     HOST_PLATFORM.platform !== "win32" &&
     javaScriptRuntime(process.versions).id === "bun" &&
-    [candidate, current].some((path) => path.split("/").includes(".."))
+    [candidate, current].some(hasParentTraversal)
   )
     return "unknown";
   try {
