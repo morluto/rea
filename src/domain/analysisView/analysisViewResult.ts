@@ -285,6 +285,7 @@ import {
   modelArtifactSummaryViewResultSchema,
 } from "./summarySchemas/modelArtifactSummarySchemas.js";
 import { nativeExportsSummaryViewResultSchema } from "./summarySchemas/nativeExportsSummarySchema.js";
+import { nativeCallPathTraceSummaryViewResultSchema } from "./summarySchemas/nativeCallPathTraceSummarySchema.js";
 import { nativeFeatureTraceSummaryViewResultSchema } from "./summarySchemas/nativeFeatureTraceSummarySchema.js";
 import { nativeFunctionMatchingSummaryViewResultSchema } from "./summarySchemas/nativeFunctionMatchingSummarySchema.js";
 import { nativeFunctionSummaryViewResultSchema } from "./summarySchemas/nativeFunctionSummarySchema.js";
@@ -397,6 +398,7 @@ export {
   managedMemberSummaryViewResultSchema,
   modelArtifactPageViewResultSchema,
   modelArtifactSummaryViewResultSchema,
+  nativeCallPathTraceSummaryViewResultSchema,
   nativeExportsSummaryViewResultSchema,
   nativeFeatureTraceSummaryViewResultSchema,
   nativeFunctionMatchingSummaryViewResultSchema,
@@ -857,6 +859,7 @@ export const analysisViewResultSchema = z.discriminatedUnion("kind", [
     gpuCodeObjectsSummaryViewResultSchema,
     nativeInventorySummaryViewResultSchema,
     nativeFeatureTraceSummaryViewResultSchema,
+    nativeCallPathTraceSummaryViewResultSchema,
     nativeProcedureReferencesSummaryViewResultSchema,
     nativeLoadImageSummaryViewResultSchema,
     nativeFunctionMatchingSummaryViewResultSchema,

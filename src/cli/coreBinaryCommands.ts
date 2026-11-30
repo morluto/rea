@@ -172,6 +172,7 @@ const registerContractBinaryCommands = (
     {
       description: `Trace a static direct call path from a starting procedure to an optional goal. ${startSelectorGuidance} ${equalSelectorGuidance}`,
       sessionTarget: program,
+      evidenceDelivery: true,
       positionals: ["start", "goal"],
       selectorOptions: {
         start: {

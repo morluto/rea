@@ -133,8 +133,10 @@ export const ENHANCED_TOOL_CONTRACTS = [
       toolEffects({ mutatesSession: true, idempotent: false }),
       providerRemoteEffects,
     ),
-    "Resolve start and optional goal symbols or addresses, then trace direct callers or callees. Returns observed edges and a shortest path within the provider-observed graph. search_scope distinguishes the observed-graph result from whether discovery is established; a missing goal is unknown when relationship reads or discovery are incomplete. Unresolved indirect calls remain unknown.",
-    enhancedInputSchemas.trace_call_path,
+    "Resolve start and optional goal symbols or addresses, then trace direct callers or callees. Returns observed edges and a shortest path within the provider-observed graph. search_scope distinguishes the observed-graph result from whether discovery is established; a missing goal is unknown when relationship reads or discovery are incomplete. Unresolved indirect calls remain unknown. Select detail summary to retain complete Evidence and return counts and goal status; omitted detail is complete within the agent result budget, else the retained summary.",
+    enhancedInputSchemas.trace_call_path.extend({
+      detail: analysisDetailSchema,
+    }),
   ),
   enhanced(
     "trace_native_ui_action",

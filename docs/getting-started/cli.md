@@ -907,7 +907,8 @@ alone, use `rea instructions`. `trace` searches analyzed procedure and string
 names for a literal query and reads their references; `trace-call-path` reuses
 the shared static `trace_call_path` workflow to search direct callers or
 callees from a starting procedure to an optional goal (`--direction
-forward|backward`, `--max-depth`, `--max-nodes`, and `--start`/`--goal` for
+forward|backward`, `--max-depth`, `--max-nodes`, `--detail summary`,
+`--evidence-output`, and `--start`/`--goal` for
 leading-dash names). A static path does not establish runtime execution,
 incomplete discovery or unresolved indirect calls keep a missing goal
 `unknown`, and each CLI invocation is one-shot without retained in-memory

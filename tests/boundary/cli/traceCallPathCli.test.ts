@@ -1,4 +1,4 @@
-import { writeFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import pino from "pino";
@@ -547,5 +547,61 @@ describe("rea trace-call-path CLI workflow", () => {
       });
     }
     expect(fixture.reads).toEqual([]);
+  });
+
+  it("delivers a bounded summary with --detail summary and writes the complete Evidence bundle with --evidence-output", async () => {
+    const fixture = await createCallPathCli({
+      symbols: { _start: "0x1000", _goal: "0x3000" },
+      callees: {
+        "0x1000": { related: ["0x2000"], coverage: COMPLETE_COVERAGE },
+        "0x2000": { related: ["0x3000"], coverage: COMPLETE_COVERAGE },
+      },
+    });
+    const evidencePath = join(fixture.directory, "call-path-evidence.json");
+    const { exitCode, output } = await fixture.run([
+      "_start",
+      "_goal",
+      "--detail",
+      "summary",
+      "--evidence-output",
+      evidencePath,
+    ]);
+    expect(exitCode).toBe(0);
+    expect(output).toMatchObject({
+      operation: "trace_call_path",
+      normalized_result: {
+        kind: "summary",
+        parent_operation: "trace_call_path",
+        summary: {
+          start: "0x1000",
+          goal: "0x3000",
+          direction: "forward",
+          goal_status: "reached",
+          nodes: 3,
+          edges: 2,
+          traversal_path_length: 3,
+          failures: 0,
+          nodes_visited: 3,
+          unknowns: 0,
+          truncated: false,
+        },
+      },
+    });
+    const saved = JSON.parse(await readFile(evidencePath, "utf8")) as {
+      readonly records?: readonly {
+        readonly operation?: string;
+        readonly normalized_result?: {
+          readonly traversal_path?: readonly string[];
+        };
+      }[];
+    };
+    const record = saved.records?.find(
+      ({ operation }) => operation === "trace_call_path",
+    );
+    expect(record?.normalized_result?.traversal_path).toEqual([
+      "0x1000",
+      "0x2000",
+      "0x3000",
+    ]);
   });
 });
