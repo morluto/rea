@@ -8,7 +8,28 @@
       name="description"
       content="Answers to common REA questions: installation, updates, analysis tools, coding agents, troubleshooting and sharing examples."
     />
+    <!-- website:theme:start -->
+    <meta name="theme-color" content="#ffffff" />
+    <script>
+      (() => {
+        let theme;
+        try {
+          theme = localStorage.getItem("rea-theme");
+        } catch {}
+        if (theme !== "light" && theme !== "dark")
+          theme = matchMedia("(prefers-color-scheme: dark)").matches
+            ? "dark"
+            : "light";
+        document.documentElement.dataset.theme = theme;
+        document.querySelector('meta[name="theme-color"]').content =
+          theme === "dark" ? "#1e1e2e" : "#ffffff";
+      })();
+    </script>
+    <script defer src="../assets/theme.js"></script>
+    <!-- website:theme:end -->
+    <link rel="stylesheet" href="../assets/styles.css" />
     <!-- website:sharing:start -->
+    <meta name="robots" content="max-image-preview:large" />
     <!-- prettier-ignore -->
     <link rel="canonical" href="https://rea.tools/faq/" />
     <!-- website:languages:start -->
@@ -63,9 +84,8 @@
     <!-- prettier-ignore -->
     <link rel="alternate" hreflang="x-default" href="https://rea.tools/faq/" />
     <!-- website:languages:end -->
-    <!-- prettier-ignore -->
     <meta property="og:type" content="website" />
-    <!-- prettier-ignore -->
+    <link rel="apple-touch-icon" href="../assets/rea-icon.png" />
     <meta property="og:site_name" content="REA" />
     <!-- prettier-ignore -->
     <meta property="og:title" content="REA FAQ: Setup, Updates and Troubleshooting" />
@@ -84,9 +104,9 @@
     <!-- prettier-ignore -->
     <meta
       property="og:image:alt"
-      content="REA: Find out how software works. Reverse engineering with your coding agent."
+      content="Blue REA lettering beside disassembly, hex data and an agent workflow."
     />
-    <!-- prettier-ignore -->
+    <link rel="icon" sizes="192x192" href="../assets/rea-icon.png" />
     <meta name="twitter:card" content="summary_large_image" />
     <!-- prettier-ignore -->
     <meta name="twitter:title" content="REA FAQ: Setup, Updates and Troubleshooting" />
@@ -97,16 +117,10 @@
     <!-- prettier-ignore -->
     <meta
       name="twitter:image:alt"
-      content="REA: Find out how software works. Reverse engineering with your coding agent."
+      content="Blue REA lettering beside disassembly, hex data and an agent workflow."
     />
     <!-- website:sharing:end -->
-    <!-- website:theme:start -->
-    <meta name="theme-color" content="#ffffff" />
-    <!-- Apply the saved theme before styles load, to avoid a flash on navigation. -->
-    <script src="../assets/theme.js"></script>
-    <!-- website:theme:end -->
-    <link rel="icon" href="../assets/favicon.svg" type="image/svg+xml" />
-    <link rel="stylesheet" href="../assets/styles.css" />
+    <link rel="icon" href="../assets/favicon.svg?v=2" type="image/svg+xml" />
     <script src="../assets/main.js" defer></script>
   </head>
   <body id="top">
@@ -229,6 +243,17 @@
                   run setup, choose your coding agent and review the proposed
                   changes.
                 </p>
+                <p>
+                  Client setup needs Node.js and REA paths that remain available
+                  after updates, plus a writable npm prefix. For system Node.js,
+                  <code>nvm</code>, <code>fnm</code>, or another version
+                  manager, follow the
+                  <a
+                    href="https://github.com/morluto/rea/blob/main/docs/getting-started/installation.md#package-runners-and-global-installation"
+                    >installation guide</a
+                  >
+                  before these commands.
+                </p>
                 <div class="code-block">
                   <div class="code-header">
                     <span>Terminal · agent setup</span
@@ -241,7 +266,8 @@
                       Copy
                     </button>
                   </div>
-                  <pre><code id="faq-setup">npx rea-agents@latest setup</code></pre>
+                  <pre><code id="faq-setup">npm install --global rea-agents
+rea setup</code></pre>
                 </div>
                 <p>
                   Setup registers REA's MCP connection and installs the matching
@@ -285,8 +311,9 @@
                   <pre><code id="faq-update-cli">rea update</code></pre>
                 </div>
                 <p>
-                  Follow the setup refresh command printed by the update. If you
-                  set up your agent through <code>npx</code>, run:
+                  Follow the setup refresh command printed by the update. Or
+                  reinstall the latest global package and refresh your agent
+                  setup:
                 </p>
                 <div class="code-block">
                   <div class="code-header">
@@ -300,7 +327,8 @@
                       Copy
                     </button>
                   </div>
-                  <pre><code id="faq-update-agent">npx rea-agents@latest setup</code></pre>
+                  <pre><code id="faq-update-agent">npm install --global rea-agents@latest
+rea setup</code></pre>
                 </div>
                 <p>
                   Review the changes and restart your agent. Its REA connection
@@ -491,7 +519,7 @@
                       Copy
                     </button>
                   </div>
-                  <pre><code id="faq-repair">npx rea-agents@latest setup --client codex</code></pre>
+                  <pre><code id="faq-repair">rea setup --client codex</code></pre>
                 </div>
                 <p>
                   Review its plan and restart the client. If registration is

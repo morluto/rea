@@ -1,12 +1,13 @@
 /**
  * The effect log: one owner of the questions readers ask about recorded
- * effects (docs/adr/javascript/pushed-effect-invalidation.md). Readers ask
+ * effects. Readers ask
  * whether a read may observe an effect; the timing, capture and path proofs
  * stay here. Recorded opaque sites live in javascriptSemanticEffectRecord.ts.
  */
 import * as t from "@babel/types";
 import { javaScriptProgramStrictness } from "./javascriptSourceParser.js";
 import {
+  primitiveOwnKeys,
   semanticStaticPropertyKey,
   unwrapJavaScriptExpression,
 } from "./javascriptAstValues.js";
@@ -45,6 +46,7 @@ import {
   type JavaScriptSemanticMemberEffect,
   type JavaScriptSemanticReferenceEffectsAtSite,
 } from "./javascriptSemanticState.js";
+import { semanticConsumerMemo } from "./javascriptSemanticConsumer.js";
 
 export const indexSemanticOpaqueEffects = (
   candidates: readonly {
@@ -414,17 +416,14 @@ type MemberWrite = JavaScriptSemanticBindingState["memberWrites"][number];
 
 /** Matching effects per queried path; the effect lists only grow, so their
  * lengths tell when a retained selection is stale. */
-const ambientPathSelections = new WeakMap<
-  JavaScriptSemanticAnalysisState,
-  {
-    writes: number;
-    escapes: number;
-    readonly byPath: Map<
-      string,
-      { readonly writes: AmbientEffect[]; readonly escapes: AmbientEffect[] }
-    >;
-  }
->();
+const ambientPathSelections = semanticConsumerMemo<{
+  writes: number;
+  escapes: number;
+  readonly byPath: Map<
+    string,
+    { readonly writes: AmbientEffect[]; readonly escapes: AmbientEffect[] }
+  >;
+}>();
 
 const ambientPathEffects = (
   state: JavaScriptSemanticAnalysisState,
@@ -828,6 +827,89 @@ export function* semanticMemberWriteSources(
     yield* effect.assignedSources ?? [];
 }
 
+/** Whether a recorded member write may have stored an object reference. */
+const storesReference = (effect: MemberWrite): boolean =>
+  effect.assignedSources?.some(
+    (source) =>
+      primitiveOwnKeys(unwrapJavaScriptExpression(source.node).node) === null ||
+      source.iterationSources !== undefined ||
+      source.fallbackSources !== undefined ||
+      source.requiredSources !== undefined,
+  ) === true;
+
+// Member writes are only appended, so each one is classified once.
+const referenceStores = new WeakMap<
+  readonly MemberWrite[],
+  { readonly stores: MemberWrite[]; classified: number }
+>();
+
+/** The recorded member writes that may store a reference, in record order. */
+const bindingReferenceStores = (
+  binding: JavaScriptSemanticBindingState,
+): readonly MemberWrite[] => {
+  const writes = binding.memberWrites;
+  let index = referenceStores.get(writes);
+  if (index === undefined) {
+    index = { stores: [], classified: 0 };
+    referenceStores.set(writes, index);
+  }
+  for (; index.classified < writes.length; index.classified += 1) {
+    const effect = writes[index.classified]!;
+    if (storesReference(effect)) index.stores.push(effect);
+  }
+  return index.stores;
+};
+
+/**
+ * The receiver paths whose stored values an escape of `binding`'s object at
+ * `path` exposes: `path` itself when a reference store targets it or a
+ * prefix, and each longer path a reference store targets below it.
+ */
+export const semanticEscapedStorePaths = (
+  binding: JavaScriptSemanticBindingState,
+  path: JavaScriptSemanticPropertyPath,
+): readonly JavaScriptSemanticPropertyPath[] => {
+  const paths = new Map<string, JavaScriptSemanticPropertyPath>();
+  for (const effect of bindingReferenceStores(binding))
+    if (effect.path.length <= path.length) {
+      if (semanticEffectPathMatches(effect.path, path))
+        paths.set(JSON.stringify(path), path);
+    } else if (
+      path.length === 0 ||
+      semanticEffectPathMatches(path, effect.path)
+    )
+      paths.set(JSON.stringify(effect.path), effect.path);
+  return [...paths.values()];
+};
+
+/** Whether a reference store targets `path` of `binding`'s object or below it. */
+export const semanticBindingStoresAtOrBelow = (
+  binding: JavaScriptSemanticBindingState,
+  path: JavaScriptSemanticPropertyPath,
+): boolean =>
+  bindingReferenceStores(binding).some(
+    (effect) =>
+      effect.path.length >= path.length &&
+      (path.length === 0 || semanticEffectPathMatches(path, effect.path)),
+  );
+
+/**
+ * The sources reference stores assigned at `path` of `binding`'s object, at a
+ * prefix of it or below it, whenever they ran.
+ */
+export function* semanticStoredSourcesReaching(
+  binding: JavaScriptSemanticBindingState,
+  path: JavaScriptSemanticPropertyPath,
+): Generator<NonNullable<AmbientEffect["assignedSources"]>[number]> {
+  for (const effect of bindingReferenceStores(binding))
+    if (
+      path.length === 0 ||
+      semanticEffectPathMatches(effect.path, path) ||
+      semanticEffectPathMatches(path, effect.path)
+    )
+      yield* effect.assignedSources ?? [];
+}
+
 const sameLiteralPrefix = (
   prefix: JavaScriptSemanticPropertyPath,
   path: SemanticAliasSelectionPath,
@@ -1029,6 +1111,28 @@ const opaqueCodeMayReachBindingReference = (
   capturePoint: t.Node | undefined,
 ): boolean =>
   semanticBindingMayHaveOpaqueEffect(binding, state, capturePoint, "reference");
+
+/** Whether a binding can acquire members outside its retained assignment sources. */
+export const bindingHasUnmodeledMemberValues = (
+  binding: JavaScriptSemanticBindingState,
+  write: t.Node,
+  state: JavaScriptSemanticAnalysisState,
+): boolean => {
+  if (opaqueCodeMayReachBindingReference(binding, state, undefined))
+    return true;
+  if (
+    binding.memberWrites.some((effect) => effect.assignedSources === undefined)
+  )
+    return true;
+  // The queried store itself can mark its selected slot escaped. Its retained
+  // RHS still participates in the source proof.
+  const storeIsModeled = binding.memberWrites.some(
+    (effect) => effect.node === write,
+  );
+  return binding.escapedPaths.some(
+    (effect) => effect.node !== write || !storeIsModeled,
+  );
+};
 
 const inactiveMemberWriteNodes = new WeakMap<
   JavaScriptSemanticAnalysisState,

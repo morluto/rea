@@ -57,11 +57,11 @@ fail_node_version() {
   local observed="$1"
   node_host_labels
   printf 'REA installation failed: Node.js %s is unsupported.\n\n' "$observed" >&2
-  printf 'REA requires Node.js 22.x (>=22.23.4), 24.x (>=24.22.1), or 26.12.1+. Install one via:\n' >&2
-  printf '  nvm:  nvm install 24 && nvm use 24      (https://github.com/nvm-sh/nvm)\n' >&2
-  printf '  fnm:  fnm install 24 && fnm use 24      (https://github.com/Schniz/fnm)\n' >&2
+  printf 'REA requires Node.js 22.x (>=22.23.4), 24.x (>=24.22.1), or 26.12.1+. Install a durable Node.js on PATH:\n' >&2
   printf '  Direct download for %s/%s:\n' "$node_os_label" "$node_arch_label" >&2
-  printf '    https://nodejs.org/dist/latest-v24.x/  (grab the %s-%s tarball)\n' "$node_os_label" "$node_arch_label" >&2
+  printf '    https://nodejs.org/dist/latest-v24.x/  (grab the %s-%s tarball into a durable prefix like ~/.local or /usr/local)\n' "$node_os_label" "$node_arch_label" >&2
+  printf '  macOS installer / Homebrew: https://nodejs.org/en/download or `brew install node`\n' >&2
+  printf '  Note: version managers (nvm, fnm) need a durable `node` alias on PATH outside versioned/multishell directories for client MCP setup.\n' >&2
   printf 'Then rerun this installer.\n' >&2
   exit 1
 }

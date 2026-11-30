@@ -1,7 +1,6 @@
 import { z } from "zod";
 import { boundedList } from "../boundedList.js";
 import type { AnalysisError } from "../analysisErrorBase.js";
-import { AnalysisResourceConstraintError } from "../analysisErrorCore.js";
 import { jsonValueByteLength } from "../jsonValueByteLength.js";
 import type { JsonValue } from "../jsonValue.js";
 import { err, ok, type Result } from "../result.js";
@@ -10,6 +9,7 @@ import {
   type WebBundleAnalysis,
 } from "../webBundleAnalysis.js";
 import { recordedBrowserOriginSchema } from "../browserObservation.js";
+import { filterSet } from "./selectViewRows.js";
 import type { AnalysisViewParent } from "./analysisViewParent.js";
 import {
   assertOwnedView,
@@ -22,14 +22,16 @@ import {
   pageViewCoverage,
 } from "./analysisViewCoverage.js";
 import {
-  ANALYSIS_VIEW_PAGE_BUDGET_RECOVERY,
+  ANALYSIS_VIEW_PAGE_BYTES as PAGE_BYTES,
+  analysisViewPageTooLarge,
   analysisViewInputError,
+  invalidAnalysisView,
 } from "./analysisViewErrors.js";
+import {
+  viewPageBytesWithDigest,
+  WIDEST_VIEW_PAGE_COVERAGE,
+} from "./analysisViewPageBudget.js";
 import { createAnalysisViewResultReader } from "./analysisViewParent.js";
-
-const PAGE_BYTES = 1024 * 1024;
-const DIGEST_BYTES = jsonValueByteLength({ view_digest: "0".repeat(64) }) - 1;
-const PROJECTION_BYTES = PAGE_BYTES - DIGEST_BYTES;
 
 const endpointSchema =
   webBundleAnalysisSchema.shape.observations.shape.endpoints.element;
@@ -89,6 +91,8 @@ export const webBundleEndpointRowSchema = z.strictObject({
   value: endpointSchema.shape.value.optional(),
   mechanism: endpointSchema.shape.mechanism.optional(),
   location: sourceLocationSchema.optional(),
+  occurrences: endpointSchema.shape.occurrences.optional(),
+  script_keys: endpointSchema.shape.script_keys.optional(),
 });
 
 export const webBundleInferenceRowSchema = z.strictObject({
@@ -152,15 +156,7 @@ export const projectWebBundleView = (
   selected: AdmittedView,
 ) => {
   if (selected.kind !== "web-bundle" && selected.kind !== "summary")
-    return err(
-      analysisViewInputError([
-        {
-          path: ["view", "kind"],
-          reason: "invalid_value",
-          message: "Select a web-bundle or summary view.",
-        },
-      ]),
-    );
+    return invalidAnalysisView("Select a web-bundle or summary view.", "kind");
 
   assertOwnedView<
     SummaryAnalysisView | z.output<typeof webBundleViewRequestSchema>
@@ -209,18 +205,10 @@ export const projectWebBundleView = (
   };
 
   const tooLarge = (collection: string): Result<never, AnalysisError> =>
-    err(
-      new AnalysisResourceConstraintError(
-        "inspect_analysis_view",
-        "transport",
-        "The requested web-bundle page cannot fit the analysis-view byte budget; select fewer fields or a smaller selection. The complete parent is retained.",
-        {
-          parent_evidence_id: parent.evidenceId,
-          limit_bytes: PAGE_BYTES,
-          collection,
-        },
-        ANALYSIS_VIEW_PAGE_BUDGET_RECOVERY,
-      ),
+    analysisViewPageTooLarge(
+      parent.evidenceId,
+      "The requested web-bundle page cannot fit the analysis-view byte budget; select fewer fields or a smaller selection. The complete parent is retained.",
+      { collection },
     );
 
   const buildSummary = (): z.output<typeof webBundleSummarySchema> => ({
@@ -252,10 +240,7 @@ export const projectWebBundleView = (
       summary,
       coverage: completeWithinViewCoverage(1),
     };
-    return jsonValueByteLength(
-      result as unknown as JsonValue,
-      PROJECTION_BYTES,
-    ) > PROJECTION_BYTES
+    return viewPageBytesWithDigest(result as unknown as JsonValue) > PAGE_BYTES
       ? tooLarge("summary")
       : ok(result);
   }
@@ -273,10 +258,7 @@ export const projectWebBundleView = (
       byte_limited: false,
       coverage: completeWithinViewCoverage(1),
     };
-    return jsonValueByteLength(
-      result as unknown as JsonValue,
-      PROJECTION_BYTES,
-    ) > PROJECTION_BYTES
+    return viewPageBytesWithDigest(result as unknown as JsonValue) > PAGE_BYTES
       ? tooLarge("summary")
       : ok(result);
   }
@@ -284,8 +266,7 @@ export const projectWebBundleView = (
   type Item =
     | z.output<typeof webBundleEndpointRowSchema>
     | z.output<typeof webBundleInferenceRowSchema>;
-  const fields =
-    view.fields === undefined ? undefined : new Set<string>(view.fields);
+  const fields = filterSet<string>(view.fields);
   const deliverRows = <T>(
     rows: readonly T[],
     matches: ((row: T, source_index: number) => boolean) | undefined,
@@ -299,21 +280,10 @@ export const projectWebBundleView = (
       items: [],
       summary: null,
       byte_limited: false,
-      coverage: {
-        status: "complete-within-view" as const,
-        examined: Number.MAX_SAFE_INTEGER,
-        total: Number.MAX_SAFE_INTEGER,
-        next_offset: Number.MAX_SAFE_INTEGER,
-        exhausted: false,
-      },
+      coverage: WIDEST_VIEW_PAGE_COVERAGE,
     };
 
-    let bytes =
-      DIGEST_BYTES +
-      jsonValueByteLength(
-        baseEnvelope as unknown as JsonValue,
-        PROJECTION_BYTES,
-      );
+    let bytes = viewPageBytesWithDigest(baseEnvelope as unknown as JsonValue);
 
     if (bytes > PAGE_BYTES) return tooLarge(view.collection);
 
@@ -363,22 +333,16 @@ export const projectWebBundleView = (
       coverage,
     };
 
-    return jsonValueByteLength(
-      result as unknown as JsonValue,
-      PROJECTION_BYTES,
-    ) > PROJECTION_BYTES
+    return viewPageBytesWithDigest(result as unknown as JsonValue) > PAGE_BYTES
       ? tooLarge(view.collection)
       : ok(result);
   };
 
   if (view.collection === "endpoints") {
-    const indices =
-      view.indices !== undefined ? new Set(view.indices) : undefined;
-    const values = view.values !== undefined ? new Set(view.values) : undefined;
-    const scriptKeys =
-      view.script_keys !== undefined ? new Set(view.script_keys) : undefined;
-    const mechanisms =
-      view.mechanisms !== undefined ? new Set(view.mechanisms) : undefined;
+    const indices = filterSet(view.indices);
+    const values = filterSet(view.values);
+    const scriptKeys = filterSet(view.script_keys);
+    const mechanisms = filterSet(view.mechanisms);
 
     const filters = [indices, values, scriptKeys, mechanisms];
     return deliverRows(
@@ -391,7 +355,9 @@ export const projectWebBundleView = (
             (indices === undefined || indices.has(index)) &&
             (values === undefined || values.has(row.value)) &&
             (scriptKeys === undefined ||
-              scriptKeys.has(row.location.script_key)) &&
+              (row.script_keys !== undefined
+                ? row.script_keys.some((key) => scriptKeys.has(key))
+                : scriptKeys.has(row.location.script_key))) &&
             (mechanisms === undefined || mechanisms.has(row.mechanism)),
       (row, source_index) => ({
         source_index,
@@ -400,12 +366,10 @@ export const projectWebBundleView = (
     );
   }
 
-  const indices =
-    view.indices !== undefined ? new Set(view.indices) : undefined;
-  const kinds = view.kinds !== undefined ? new Set(view.kinds) : undefined;
-  const values = view.values !== undefined ? new Set(view.values) : undefined;
-  const scriptKeys =
-    view.script_keys !== undefined ? new Set(view.script_keys) : undefined;
+  const indices = filterSet(view.indices);
+  const kinds = filterSet(view.kinds);
+  const values = filterSet(view.values);
+  const scriptKeys = filterSet(view.script_keys);
 
   const filters = [indices, kinds, values, scriptKeys];
   return deliverRows(
