@@ -178,6 +178,7 @@ const PATH_ENV_NAMES: ReadonlySet<string> = new Set([
   "REA_KUNA_CACHE_DIR",
   "REA_ILSPY_CMD_PATH",
   "REA_GHIDRA_PROJECT_PATH",
+  "REA_GHIDRA_NATIVEAOT_JAR",
   "KUNA_SPECS",
   "SLEIGHHOME",
 ]);
@@ -350,8 +351,17 @@ export const collectSupportReportRedactionContext = (input: {
   readonly username?: string | undefined;
   readonly hostname?: string | undefined;
   readonly environment?: Readonly<NodeJS.ProcessEnv> | undefined;
+  readonly additionalEnvironments?:
+    | readonly (Readonly<NodeJS.ProcessEnv> | undefined)[]
+    | undefined;
+  readonly additionalPaths?: readonly (string | undefined)[] | undefined;
 }): SupportReportRedactionContext => {
-  const env = input.environment ?? {};
+  const environments: readonly Readonly<NodeJS.ProcessEnv>[] = [
+    ...(input.environment === undefined ? [] : [input.environment]),
+    ...(input.additionalEnvironments ?? []).filter(
+      (env): env is Readonly<NodeJS.ProcessEnv> => env !== undefined,
+    ),
+  ];
   const configuredPaths: string[] = [];
   const sensitiveValues: string[] = [];
   const usernames: string[] = [];
@@ -361,23 +371,30 @@ export const collectSupportReportRedactionContext = (input: {
   if (input.hostname !== undefined) hostnames.push(input.hostname);
   usernames.push(...extractHomeUsernames(input.homeDirectory));
 
-  for (const name of USERNAME_ENV_NAMES) {
-    const value = env[name];
-    if (value !== undefined) usernames.push(value);
+  for (const path of input.additionalPaths ?? []) {
+    if (path === undefined || path.trim().length < 2) continue;
+    configuredPaths.push(path);
+    usernames.push(...extractHomeUsernames(path));
   }
-  for (const name of HOSTNAME_ENV_NAMES) {
-    const value = env[name];
-    if (value !== undefined) hostnames.push(value);
-  }
-  for (const [name, value] of Object.entries(env)) {
-    if (value === undefined || value.trim().length === 0) continue;
-    if (PATH_ENV_NAMES.has(name.toUpperCase())) {
-      configuredPaths.push(value);
-      if (name.toUpperCase() === "HOME" || name.toUpperCase() === "USERPROFILE")
-        usernames.push(...extractHomeUsernames(value));
+
+  for (const env of environments) {
+    for (const name of USERNAME_ENV_NAMES) {
+      const value = env[name];
+      if (value !== undefined) usernames.push(value);
     }
-    if (SENSITIVE_ENV_NAME.test(name) && value.trim().length >= 4) {
-      sensitiveValues.push(value.trim());
+    for (const name of HOSTNAME_ENV_NAMES) {
+      const value = env[name];
+      if (value !== undefined) hostnames.push(value);
+    }
+    for (const [name, value] of Object.entries(env)) {
+      if (value === undefined || value.trim().length === 0) continue;
+      if (PATH_ENV_NAMES.has(name.toUpperCase())) {
+        configuredPaths.push(value);
+        usernames.push(...extractHomeUsernames(value));
+      }
+      if (SENSITIVE_ENV_NAME.test(name) && value.trim().length >= 4) {
+        sensitiveValues.push(value.trim());
+      }
     }
   }
 

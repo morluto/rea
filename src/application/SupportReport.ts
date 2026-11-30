@@ -4,7 +4,6 @@ import { PRODUCT_IDENTITY, SDK_IDENTITY } from "../identity.js";
 import { loadDefaultCatalogIdentity } from "../contracts/catalog/defaultCatalogIdentity.js";
 import { uniqueSorted } from "../domain/canonicalOrdering.js";
 import { AnalysisError } from "../domain/analysisErrorBase.js";
-import { analysisErrorWithCleanupDependencies } from "../domain/analysisErrorCleanup.js";
 import { cancelledBy } from "../domain/analysisErrorCore.js";
 import {
   DESKTOP_BUILD_PROVIDER_ID,
@@ -12,6 +11,7 @@ import {
   type DoctorProviderId,
 } from "../domain/doctorProviderIds.js";
 import { ProviderCleanupError } from "../domain/providerCleanupError.js";
+import { ok } from "../domain/result.js";
 import type { JavaScriptRuntime } from "../domain/runtimeVersion.js";
 import {
   SUPPORT_REPORT_EXCLUDED_BY_DEFAULT,
@@ -28,17 +28,17 @@ import {
   type SupportReportSkill,
 } from "../domain/supportReport.js";
 import { versionReport } from "../domain/versionReport.js";
-import { errorMessage } from "../kernel/errorMessage.js";
 import type {
   DoctorCheck,
   DoctorProviderInspection,
 } from "../ports/DoctorProviderInspection.js";
+import { finalizedResult, runOwned } from "../providers/runOwned.js";
 import type { ClientRegistrationStatus } from "./ClientRegistrationStatus.js";
 import {
   desktopBuildChecks,
   isDesktopBuildInformationalCheck,
 } from "./DesktopBuildDoctor.js";
-import type { DoctorHost, DoctorSkillState } from "./Doctor.js";
+import type { DoctorHost } from "./Doctor.js";
 import {
   collectRequestedProviderDiagnostics,
   hostCheck,
@@ -47,6 +47,7 @@ import {
 } from "./DoctorDiagnostics.js";
 import type { LinuxDistribution } from "./LinuxHopper.js";
 import type { InstalledSkillIdentity } from "./SetupSkill.js";
+import { classifyInstalledSkillState } from "./SkillIdentityState.js";
 import { manualRegistrationRemediation } from "./SupportedClients.js";
 import { settleConcurrent } from "./settleConcurrent.js";
 
@@ -68,6 +69,7 @@ export interface SupportReportProviderProbeResult {
   readonly providerInspections?:
     | readonly DoctorProviderInspection[]
     | undefined;
+  readonly providerEnvironment?: Readonly<NodeJS.ProcessEnv> | undefined;
   readonly desktopBuildChecks?: readonly DoctorCheck[] | undefined;
 }
 
@@ -129,82 +131,68 @@ export const generateSupportReport = async (
   const includeHost = request.host === true;
   const includeSkill = request.skill === true;
 
+  const close = closeSupportHostForRunOwned(host);
+
   if (providers.length > 0 && request.approveProviderProbes !== true) {
-    await closeOwnedSupportHost(host);
-    return {
-      status: "needs_confirmation",
+    const confirmation = {
+      status: "needs_confirmation" as const,
       pending_approvals: providers.map((id) => `provider_probe:${id}`),
-      providers,
+      providers: [...providers],
       remediation:
         "Provider readiness probes require explicit approval before running. Confirm interactively or explicitly approve provider probes to include them.",
     };
-  }
-
-  let report: SupportReport;
-  try {
-    report = await buildSupportReport(
-      {
-        host: includeHost,
-        skill: includeSkill,
-        clients,
-        providers,
-      },
-      host,
-    );
-  } catch (cause: unknown) {
-    const cleanup = await closeSupportHost(host);
-    if (cleanup !== undefined && cause instanceof AnalysisError) {
-      const cleanupError =
-        typeof cleanup === "string"
-          ? new ProviderCleanupError(
-              "rea",
-              [],
-              { reason: cleanup },
-              { operation: "support_report" },
-            )
-          : cleanup;
-      throw analysisErrorWithCleanupDependencies(
-        cause,
-        cleanupError,
-        "support_report",
-      );
-    }
-    if (cleanup !== undefined)
-      throw new AggregateError(
-        [cause, typeof cleanup === "string" ? new Error(cleanup) : cleanup],
-        "Support report failed and its resource cleanup remains incomplete.",
-        { cause },
-      );
-    throw cause;
-  }
-
-  const cleanup = await closeSupportHost(host);
-  if (cleanup === undefined && host.signal?.aborted)
-    throw cancelledBy("support_report", host.signal);
-  if (cleanup !== undefined) {
-    const redactor = createRedactorForHost(host);
-    const cleanupCheck: SupportReportCheck = {
-      name: "support-report-resource-cleanup",
-      ok: false,
-      classification: "config_drift",
-      detail: redactor.redactText(
-        typeof cleanup === "string"
-          ? cleanup
-          : `${cleanup.message} ${cleanup.cleanupResources.join(", ")}`,
-      ),
-      remediation: "Resolve the reported cleanup failure, then retry.",
-    };
-    const checks = [...report.readiness.checks, cleanupCheck];
-    report = supportReportSchema.parse({
-      ...report,
-      readiness: {
-        ...report.readiness,
-        healthy: false,
-        checks,
-      },
+    const finalized = await runOwned(async () => ok(confirmation), {
+      providerId: "rea",
+      operation: "support_report",
+      signal: host.signal,
+      fallbackResource: "support report host resources",
+      ...(close === undefined ? {} : { close }),
+      diagnostics: (value) => ({ support_report_outcome: value }),
     });
+    const result = finalizedResult(finalized);
+    if (!result.ok) throw result.error;
+    return result.value;
   }
-  return { status: "ready", report };
+
+  let defect: { readonly cause: unknown } | undefined;
+  const finalized = await runOwned<SupportReport>(
+    async () => {
+      try {
+        return ok(
+          await buildSupportReport(
+            {
+              host: includeHost,
+              skill: includeSkill,
+              clients,
+              providers,
+            },
+            host,
+          ),
+        );
+      } catch (cause: unknown) {
+        if (!(cause instanceof AnalysisError)) defect = { cause };
+        throw cause;
+      }
+    },
+    {
+      providerId: "rea",
+      operation: "support_report",
+      signal: host.signal,
+      fallbackResource: "support report host resources",
+      ...(close === undefined ? {} : { close }),
+      partial: (report) => report,
+    },
+  );
+  if (
+    defect !== undefined &&
+    finalized.kind === "failed" &&
+    finalized.cleanup.kind === "released" &&
+    finalized.error.secondaryFailures.length === 0
+  )
+    throw defect.cause;
+  const result = finalizedResult(finalized);
+  if (!result.ok) throw result.error;
+  return { status: "ready", report: result.value };
 };
 
 const buildSupportReport = async (
@@ -218,7 +206,6 @@ const buildSupportReport = async (
 ): Promise<SupportReport> => {
   if (host.signal?.aborted) throw cancelledBy("support_report", host.signal);
 
-  const redactor = createRedactorForHost(host);
   const [osVersion, hostChecks, registrations, skillIdentity, providerResult] =
     await settleConcurrent([
       resolveOsVersion(host),
@@ -241,6 +228,12 @@ const buildSupportReport = async (
           )
         : Promise.resolve(undefined),
     ]);
+
+  const redactor = createRedactorForHost(host, {
+    registrations,
+    skillIdentity,
+    providerResult,
+  });
 
   const versions =
     host.runtime.id === "node"
@@ -344,8 +337,52 @@ const buildSupportReport = async (
 
 const createRedactorForHost = (
   host: SupportReportHost,
-): SupportReportRedactor =>
-  createSupportReportRedactor(
+  observations?: {
+    readonly registrations?: readonly ClientRegistrationStatus[] | undefined;
+    readonly skillIdentity?: InstalledSkillIdentity | undefined;
+    readonly providerResult?: SupportReportProviderProbeResult | undefined;
+  },
+): SupportReportRedactor => {
+  const additionalEnvironments: Readonly<NodeJS.ProcessEnv>[] = [];
+  const additionalPaths: string[] = [];
+
+  const providerResult = observations?.providerResult;
+  if (providerResult?.providerEnvironment !== undefined)
+    additionalEnvironments.push(providerResult.providerEnvironment);
+  if (providerResult?.hopperPath !== undefined)
+    additionalPaths.push(providerResult.hopperPath);
+  if (providerResult?.configuredHopperPath !== undefined)
+    additionalPaths.push(providerResult.configuredHopperPath);
+
+  for (const inspection of providerResult?.providerInspections ?? []) {
+    if (Object.keys(inspection.registrationEnvironment).length > 0)
+      additionalEnvironments.push(inspection.registrationEnvironment);
+    if (inspection.providerSettings !== undefined) {
+      const settingsEnv: Record<string, string> = {};
+      for (const [key, setting] of Object.entries(
+        inspection.providerSettings,
+      )) {
+        if (setting !== undefined) settingsEnv[key] = setting.value;
+      }
+      if (Object.keys(settingsEnv).length > 0)
+        additionalEnvironments.push(settingsEnv);
+    }
+  }
+
+  for (const registration of observations?.registrations ?? []) {
+    if (registration.config_path !== undefined)
+      additionalPaths.push(registration.config_path);
+    for (const token of registration.command ?? []) {
+      if (token.includes("/") || token.includes("\\"))
+        additionalPaths.push(token);
+    }
+  }
+
+  for (const issue of observations?.skillIdentity?.issues ?? []) {
+    additionalPaths.push(issue.path);
+  }
+
+  return createSupportReportRedactor(
     collectSupportReportRedactionContext({
       homeDirectory: host.homeDirectory,
       currentWorkingDirectory: host.currentWorkingDirectory,
@@ -353,8 +390,11 @@ const createRedactorForHost = (
       username: host.username,
       hostname: host.hostname,
       environment: host.environment,
+      additionalEnvironments,
+      additionalPaths,
     }),
   );
+};
 
 const resolveOsVersion = async (
   host: SupportReportHost,
@@ -453,33 +493,6 @@ const projectClientStatus = (
   };
 };
 
-const skillStateOf = (
-  identity: InstalledSkillIdentity | undefined,
-  expectedToolCount: number,
-): DoctorSkillState => {
-  if (
-    identity?.issues?.some(
-      ({ kind }) => kind === "unreadable" || kind === "unresolved",
-    )
-  )
-    return "unknown";
-  if (
-    identity?.issues?.some(
-      ({ kind }) => kind === "symbolic_link" || kind === "not_directory",
-    )
-  )
-    return "unmanaged";
-  if (identity?.issues?.some(({ kind }) => kind === "stale")) return "stale";
-  if (identity?.issues?.some(({ kind }) => kind === "missing"))
-    return "missing";
-  if (identity === undefined) return "missing";
-  return identity.version === PRODUCT_IDENTITY.skillVersion &&
-    identity.toolCount === expectedToolCount &&
-    identity.canonical
-    ? "aligned"
-    : "stale";
-};
-
 const projectSkillStatus = (
   identity: InstalledSkillIdentity | undefined,
   expectedToolCount: number,
@@ -488,7 +501,7 @@ const projectSkillStatus = (
   readonly skill: SupportReportSkill;
   readonly check: SupportReportCheck;
 } => {
-  const state = skillStateOf(identity, expectedToolCount);
+  const state = classifyInstalledSkillState(identity, expectedToolCount);
   const aligned = state === "aligned";
   const issueKinds =
     identity?.issues === undefined || identity.issues.length === 0
@@ -506,7 +519,10 @@ const projectSkillStatus = (
   return {
     skill: {
       state,
-      installed_version: identity?.version ?? null,
+      installed_version:
+        identity?.version == null
+          ? null
+          : redactor.redactText(identity.version),
       installed_tool_count: identity?.toolCount ?? null,
       ...(issueKinds === undefined ? {} : { issue_kinds: [...issueKinds] }),
       remediation,
@@ -523,6 +539,19 @@ const projectSkillStatus = (
       ...(remediation === null ? {} : { remediation }),
     },
   };
+};
+
+const checksAvailability = (
+  checks: readonly SupportReportCheck[],
+  extraReady = true,
+): boolean | null => {
+  if (checks.length === 0) return null;
+  if (checks.every(({ ok }) => ok)) return extraReady;
+  return checks.some(
+    ({ ok, classification }) => !ok && classification !== "unknown",
+  )
+    ? false
+    : null;
 };
 
 const projectProviderStatus = (
@@ -548,10 +577,17 @@ const projectProviderStatus = (
       ({ name }) => name === "hopper-version",
     );
     const reportedVersion = versionEntry?.details?.reported_release_version;
+    const hopperCheckUnknown = hopperChecks.some(
+      ({ name, ok, classification }) =>
+        name === "hopper" && !ok && classification === "unknown",
+    );
     const available =
-      probeResult?.hopperPath !== undefined &&
-      hopperChecks.length > 0 &&
-      hopperChecks.every(({ ok }) => ok);
+      hopperChecks.length === 0
+        ? false
+        : checksAvailability(
+            hopperChecks,
+            probeResult?.hopperPath !== undefined,
+          );
     const checks =
       hopperChecks.length > 0
         ? hopperChecks
@@ -567,7 +603,9 @@ const projectProviderStatus = (
     return {
       provider: {
         id: "hopper",
-        configured: probeResult?.configuredHopperPath !== undefined,
+        configured: hopperCheckUnknown
+          ? null
+          : probeResult?.configuredHopperPath !== undefined,
         available,
         version: typeof reportedVersion === "string" ? reportedVersion : null,
         checks,
@@ -598,7 +636,7 @@ const projectProviderStatus = (
       provider: {
         id: DESKTOP_BUILD_PROVIDER_ID,
         configured: null,
-        available: required.length > 0 && required.every(({ ok }) => ok),
+        available: checksAvailability(required),
         version: null,
         checks,
       },
@@ -628,7 +666,7 @@ const projectProviderStatus = (
     provider: {
       id: providerId,
       configured: inspection?.configured ?? null,
-      available: inspection?.available ?? false,
+      available: inspection?.available ?? null,
       version:
         inspection?.providerVersion === undefined ||
         inspection.providerVersion === null
@@ -640,30 +678,22 @@ const projectProviderStatus = (
   };
 };
 
-const closeSupportHost = async (
+const closeSupportHostForRunOwned = (
   host: SupportReportHost,
-): Promise<string | AnalysisError | undefined> => {
-  try {
-    return await host.close?.();
-  } catch (cause: unknown) {
-    if (cause instanceof AnalysisError) return cause;
-    return `Support report host cleanup failed: ${errorMessage(cause)}`;
-  }
-};
-
-const closeOwnedSupportHost = async (
-  host: SupportReportHost,
-): Promise<void> => {
-  const cleanup = await closeSupportHost(host);
-  if (cleanup instanceof AnalysisError) throw cleanup;
-  if (typeof cleanup === "string")
-    throw new ProviderCleanupError(
-      "rea",
-      [],
-      { reason: cleanup },
-      { operation: "support_report" },
-    );
-};
+): (() => Promise<void>) | undefined =>
+  host.close === undefined
+    ? undefined
+    : async () => {
+        const cleanup = await host.close!();
+        if (cleanup instanceof AnalysisError) throw cleanup;
+        if (typeof cleanup === "string")
+          throw new ProviderCleanupError(
+            "rea",
+            ["support report host resources"],
+            { reason: cleanup },
+            { operation: "support_report" },
+          );
+      };
 
 const safeCurrentUsername = (): string | undefined => {
   try {
@@ -736,7 +766,10 @@ export const createSupportReportHostFromDoctorHost = (
     let desktopChecks: readonly DoctorCheck[] | undefined;
     if (wantsDesktop && desktopFacts !== undefined) {
       const catalog = await loadDefaultCatalogIdentity();
-      const skillState = skillStateOf(desktopSkill, catalog.counts.mcp_tools);
+      const skillState = classifyInstalledSkillState(
+        desktopSkill,
+        catalog.counts.mcp_tools,
+      );
       desktopChecks = desktopBuildChecks(desktopFacts, {
         host: doctorHost,
         clients: clientIds,
@@ -754,6 +787,7 @@ export const createSupportReportHostFromDoctorHost = (
       hopperPath: diagnostics.hopperPath,
       configuredHopperPath: diagnostics.configuredHopperPath,
       providerInspections: diagnostics.providerInspections,
+      providerEnvironment: diagnostics.providerEnvironment,
       ...(desktopChecks === undefined
         ? {}
         : { desktopBuildChecks: desktopChecks }),

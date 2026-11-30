@@ -34,6 +34,7 @@ export interface DoctorDiagnostics {
   readonly configuredHopperPath?: string;
   readonly staticProviderSettings?: StaticDoctorProviderSettings;
   readonly providerInspections?: readonly DoctorProviderInspection[];
+  readonly providerEnvironment?: Readonly<NodeJS.ProcessEnv>;
 }
 
 /** Collect host, provider, and optional-target diagnostics without mutation. */
@@ -208,6 +209,9 @@ export const collectRequestedProviderDiagnostics = async (
     ...(filteredInspections === undefined
       ? {}
       : { providerInspections: filteredInspections }),
+    ...(configuration === undefined
+      ? {}
+      : { providerEnvironment: configuration.environment }),
   };
 };
 

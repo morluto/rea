@@ -333,10 +333,16 @@ const runSupportReportCommand = async (
     { createSupportReportHostFromDoctorHost, generateSupportReport },
     { serializeSupportReport, writeSupportReportFile },
     { createSystemDoctorHost },
+    { ok },
+    { finalizedResult, runOwned },
+    { ArtifactResourceScope },
   ] = await Promise.all([
     import("../application/SupportReport.js"),
     import("../application/SupportReportFile.js"),
     import("../doctorRuntime.js"),
+    import("../domain/result.js"),
+    import("../providers/runOwned.js"),
+    import("../resources/index.js"),
   ]);
 
   const selectedProviders = new Set<string>(requestedProviders);
@@ -401,11 +407,44 @@ const runSupportReportCommand = async (
     renderSupportReportPreview(serialized, options.output);
   }
 
-  const written = await writeSupportReportFile(options.output, serialized);
+  const writeResources = new ArtifactResourceScope();
+  let writeFailed = false;
+  const finalizedWrite = await runOwned(
+    async () =>
+      ok(
+        await writeSupportReportFile(options.output!, serialized, {
+          resources: writeResources,
+          cwd: process.cwd(),
+          signal,
+        }),
+      ),
+    {
+      providerId: "rea",
+      operation: "support_report",
+      signal,
+      fallbackResource: "support report output file",
+      inspectPrimary: (primary) => {
+        writeFailed = !primary.ok;
+      },
+      close: async () => {
+        try {
+          await writeResources.close();
+        } catch (cause: unknown) {
+          if (!writeFailed) throw cause;
+        }
+      },
+      diagnostics: (written) => ({
+        written_path: written.path,
+        written_bytes: written.bytes,
+      }),
+    },
+  );
+  const writeResult = finalizedResult(finalizedWrite);
+  if (!writeResult.ok) throw writeResult.error;
   return {
     status: "written" as const,
     written: true,
-    output: written,
+    output: writeResult.value,
     report,
   };
 };

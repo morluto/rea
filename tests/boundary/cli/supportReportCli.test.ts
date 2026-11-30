@@ -242,3 +242,52 @@ cliTest(
     expect(invalid.exitCode).toBe(1);
   },
 );
+
+cliTest(
+  "redacts provider paths with spaces configured in a selected client registration",
+  async ({ cli }) => {
+    const marker = `sr-${randomUUID().slice(0, 12)}`;
+    const cwd = await createTestTempDirectory(`rea-${marker}-cwd-`);
+    const home = join(cwd, `${marker}-home`);
+    const codexDir = join(home, ".codex");
+    await mkdir(codexDir, { recursive: true });
+    const clientGhidraDir = `/opt/Customer Secret ${marker}/ghidra`;
+    await writeFile(
+      join(codexDir, "config.toml"),
+      [
+        "[mcp_servers.rea]",
+        'command = "rea"',
+        'args = ["mcp"]',
+        "",
+        "[mcp_servers.rea.env]",
+        `GHIDRA_INSTALL_DIR = "${clientGhidraDir}"`,
+        "",
+      ].join("\n"),
+      "utf8",
+    );
+    const environment = isolatedSupportEnvironment(home, marker);
+
+    const result = await cli.run({
+      arguments: [
+        "support-report",
+        "--client",
+        "codex",
+        "--provider",
+        "ghidra",
+        "--yes",
+        "--json",
+      ],
+      cwd,
+      environment,
+    });
+
+    expect(result.exitCode, result.stderr).toBe(0);
+    const report = supportReportSchema.parse(result.json);
+    expect(report.requested_checks.clients).toEqual(["codex"]);
+    expect(report.requested_checks.providers).toEqual(["ghidra"]);
+    expect(result.stdout).not.toContain("Customer");
+    expect(result.stdout).not.toContain("Secret");
+    expect(result.stdout).not.toContain(marker);
+    expect(result.stdout).not.toContain(home);
+  },
+);

@@ -1,3 +1,4 @@
+import type { FileHandle } from "node:fs/promises";
 import { lstat, readFile, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
@@ -5,11 +6,20 @@ import { describe, expect, it, vi } from "vitest";
 
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
 import { DEFAULT_CATALOG_IDENTITY } from "../contracts/catalog/catalogIdentity.js";
-import { PRODUCT_IDENTITY } from "../identity.js";
+import { AnalysisError } from "../domain/analysisErrorBase.js";
+import { AnalysisCancelledError } from "../domain/analysisErrorCore.js";
+import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
+import { ProviderCleanupError } from "../domain/providerCleanupError.js";
 import {
   SUPPORT_REPORT_SCHEMA_VERSION,
   supportReportSchema,
 } from "../domain/supportReport.js";
+import { PRODUCT_IDENTITY } from "../identity.js";
+import {
+  AnalysisCleanupLease,
+  AnalysisCleanupLeaseGroup,
+  ArtifactResourceScope,
+} from "../resources/index.js";
 import {
   generateSupportReport,
   type SupportReportHost,
@@ -253,6 +263,226 @@ describe("generateSupportReport", () => {
     expect(host.close).toHaveBeenCalledTimes(1);
   });
 
+  it("redacts selected client provider paths containing spaces even when absent from terminal env", async () => {
+    const clientGhidraDir = "/opt/Customer Secret/ghidra";
+    const host = createSupportHostFixture({
+      environment: {
+        HOME: "/Users/alice_private",
+        USER: "alice_private",
+      },
+      inspectProviders: vi.fn(async () => ({
+        providerEnvironment: {
+          GHIDRA_INSTALL_DIR: clientGhidraDir,
+        },
+        checks: [
+          {
+            name: "ghidra",
+            ok: false,
+            classification: "config_drift" as const,
+            detail: `Ghidra install directory ${clientGhidraDir}/support/analyzeHeadless was not found.`,
+            remediation: `Check ${clientGhidraDir} in the selected client registration.`,
+          },
+        ],
+        providerInspections: [
+          {
+            id: "ghidra",
+            configured: true,
+            available: false,
+            providerVersion: null,
+            registrationEnvironment: {},
+            providerSettings: {
+              GHIDRA_INSTALL_DIR: {
+                value: clientGhidraDir,
+                source: "env" as const,
+              },
+            },
+            checks: [],
+          },
+        ],
+      })),
+    });
+
+    const result = await generateSupportReport(
+      {
+        clients: ["codex"],
+        providers: ["ghidra"],
+        approveProviderProbes: true,
+      },
+      host,
+    );
+
+    expect(result.status).toBe("ready");
+    if (result.status !== "ready") return;
+    const serialized = serializeSupportReport(result.report);
+    for (const forbidden of [
+      "Customer",
+      "Secret",
+      "Secret/ghidra",
+      "analyzeHeadless",
+    ]) {
+      expect(serialized).not.toContain(forbidden);
+    }
+    expect(serialized).toContain("[REDACTED_PATH]");
+  });
+
+  it("redacts locally read installed skill version strings before emitting the report", async () => {
+    const host = createSupportHostFixture({
+      inspectSkillIdentity: vi.fn(async () => ({
+        version: "1.2.3-alice_private",
+        toolCount: DEFAULT_CATALOG_IDENTITY.counts.mcp_tools,
+        canonical: false,
+      })),
+    });
+
+    const result = await generateSupportReport({ skill: true }, host);
+
+    expect(result.status).toBe("ready");
+    if (result.status !== "ready") return;
+    expect(result.report.readiness.skill?.installed_version).toBe(
+      "1.2.3-[REDACTED_USER]",
+    );
+    expect(serializeSupportReport(result.report)).not.toContain(
+      "alice_private",
+    );
+  });
+
+  it("preserves unknown provider readiness as null instead of converting it to false", async () => {
+    const host = createSupportHostFixture({
+      inspectProviders: vi.fn(async () => ({
+        checks: [
+          {
+            name: "ghidra",
+            ok: false,
+            classification: "unknown" as const,
+            detail:
+              "The selected client's registration has unresolved settings: GHIDRA_INSTALL_DIR.",
+          },
+          {
+            name: "hopper",
+            ok: false,
+            classification: "unknown" as const,
+            detail:
+              "The selected client's registration has an unresolved HOPPER_LAUNCHER_PATH.",
+          },
+        ],
+        providerInspections: [
+          {
+            id: "ghidra",
+            configured: null,
+            available: null,
+            providerVersion: null,
+            registrationEnvironment: {},
+            checks: [],
+          },
+        ],
+      })),
+    });
+
+    const result = await generateSupportReport(
+      {
+        clients: ["codex"],
+        providers: ["ghidra", "hopper"],
+        approveProviderProbes: true,
+      },
+      host,
+    );
+
+    expect(result.status).toBe("ready");
+    if (result.status !== "ready") return;
+    const ghidra = result.report.readiness.providers.find(
+      ({ id }) => id === "ghidra",
+    );
+    const hopper = result.report.readiness.providers.find(
+      ({ id }) => id === "hopper",
+    );
+    expect(ghidra).toMatchObject({
+      id: "ghidra",
+      configured: null,
+      available: null,
+    });
+    expect(hopper).toMatchObject({
+      id: "hopper",
+      configured: null,
+      available: null,
+    });
+  });
+
+  it("retains the typed cleanup owner, retry leases, and completed report when host.close() fails", async () => {
+    let attempts = 0;
+    const lease = new AnalysisCleanupLease(async () => {
+      attempts += 1;
+      if (attempts === 1) throw new Error("descriptor still busy");
+    }, ["doctor-registration-handle"]);
+    const cleanupError = new ProviderCleanupError(
+      "rea",
+      ["doctor-registration-handle"],
+      { reason: "descriptor still busy" },
+      { operation: "doctor" },
+    );
+    new AnalysisCleanupLeaseGroup(cleanupError, [lease]);
+
+    const host = createSupportHostFixture({
+      close: vi.fn(async () => {
+        try {
+          await lease.release();
+        } catch {
+          throw cleanupError;
+        }
+        return undefined;
+      }),
+    });
+
+    let caught: unknown;
+    try {
+      await generateSupportReport({ host: true }, host);
+    } catch (error: unknown) {
+      caught = error;
+    }
+
+    expect(caught).toBe(cleanupError);
+    expect(caught).toBeInstanceOf(ProviderCleanupError);
+    if (!(caught instanceof ProviderCleanupError)) return;
+    expect(caught.cleanupIncomplete).toBe(true);
+    expect(caught.cleanupResources).toEqual(["doctor-registration-handle"]);
+    expect(caught.partialObservation).toBeDefined();
+    const partial = supportReportSchema.parse(caught.partialObservation);
+    expect(partial.requested_checks.host).toBe(true);
+
+    const projected = projectAnalysisError(caught);
+    expect(projected.code).toBe("cleanup_incomplete");
+    expect(projected.details?.partial_observation).toBeDefined();
+
+    // Retrying the retained lease clears cleanupIncomplete on the originating error.
+    await lease.release();
+    expect(caught.cleanupIncomplete).toBe(false);
+    expect(caught.cleanupResources).toEqual([]);
+  });
+
+  it("retains the completed redacted report as a partial observation when cancellation arrives during close", async () => {
+    const controller = new AbortController();
+    const host = createSupportHostFixture({
+      signal: controller.signal,
+      close: vi.fn(async () => {
+        controller.abort(new Error("user pressed ctrl-c during close"));
+        return undefined;
+      }),
+    });
+
+    let caught: unknown;
+    try {
+      await generateSupportReport({ host: true }, host);
+    } catch (error: unknown) {
+      caught = error;
+    }
+
+    expect(caught).toBeInstanceOf(AnalysisCancelledError);
+    if (!(caught instanceof AnalysisCancelledError)) return;
+    expect(caught.partialObservation).toBeDefined();
+    const partial = supportReportSchema.parse(caught.partialObservation);
+    expect(partial.requested_checks.host).toBe(true);
+    expect(partial.readiness.healthy).toBe(true);
+  });
+
   it("closes host resources even when an inspection throws", async () => {
     const close = vi.fn(async () => undefined);
     const host = createSupportHostFixture({
@@ -272,6 +502,7 @@ describe("generateSupportReport", () => {
 describe("writeSupportReportFile", () => {
   it("writes a new JSON file and refuses to overwrite existing files or symlinks", async () => {
     const dir = await createTestTempDirectory("rea-support-report-file-");
+    const resources = new ArtifactResourceScope();
     const host = createSupportHostFixture();
     const generated = await generateSupportReport({}, host);
     expect(generated.status).toBe("ready");
@@ -279,15 +510,22 @@ describe("writeSupportReportFile", () => {
 
     const serialized = serializeSupportReport(generated.report);
     const destination = join(dir, "report.json");
-    const written = await writeSupportReportFile(destination, serialized, dir);
+    const written = await writeSupportReportFile(destination, serialized, {
+      cwd: dir,
+      resources,
+    });
 
     expect(written.path).toBe(destination);
     expect(written.bytes).toBe(Buffer.byteLength(serialized, "utf8"));
     expect(await readFile(destination, "utf8")).toBe(serialized);
+    expect(resources.hasPending).toBe(false);
 
     // Refuses to overwrite an existing file and preserves its bytes.
     await expect(
-      writeSupportReportFile(destination, '{"mutated":true}\n', dir),
+      writeSupportReportFile(destination, '{"mutated":true}\n', {
+        cwd: dir,
+        resources,
+      }),
     ).rejects.toThrow("already exists");
     expect(await readFile(destination, "utf8")).toBe(serialized);
 
@@ -297,9 +535,96 @@ describe("writeSupportReportFile", () => {
     const linkPath = join(dir, "link.json");
     await symlink(linkTarget, linkPath);
     await expect(
-      writeSupportReportFile(linkPath, serialized, dir),
+      writeSupportReportFile(linkPath, serialized, { cwd: dir, resources }),
     ).rejects.toThrow(/already exists|symbolic link/u);
     expect((await lstat(linkPath)).isSymbolicLink()).toBe(true);
     expect(await readFile(linkTarget, "utf8")).toBe("keep\n");
+  });
+
+  it("retains the open handle in the cleanup owner and preserves both failures when write and close both fail", async () => {
+    const dir = await createTestTempDirectory("rea-support-report-cleanup-");
+    const destination = join(dir, "failed-write.json");
+    const resources = new ArtifactResourceScope();
+    let closeAttempts = 0;
+    const fakeHandle = {
+      fd: 42,
+      writeFile: vi.fn(async () => {
+        throw Object.assign(new Error("disk full"), { code: "ENOSPC" });
+      }),
+      sync: vi.fn(async () => undefined),
+      close: vi.fn(async () => {
+        closeAttempts += 1;
+        if (closeAttempts === 1) throw new Error("close EIO");
+      }),
+    } as unknown as FileHandle;
+
+    let caught: unknown;
+    try {
+      await writeSupportReportFile(destination, "{}\n", {
+        cwd: dir,
+        resources,
+        openFile: vi.fn(async () => fakeHandle),
+      });
+    } catch (error: unknown) {
+      caught = error;
+    }
+
+    expect(caught).toBeInstanceOf(AnalysisError);
+    if (!(caught instanceof AnalysisError)) return;
+    expect(caught.cleanupIncomplete).toBe(true);
+    expect(caught.cleanupResources).toEqual([destination]);
+    expect(caught.cleanupPrimary?.message).toContain("disk full");
+    expect(resources.hasPending).toBe(true);
+    expect(resources.cleanupResources).toEqual([destination]);
+
+    // Retrying cleanup on the retained scope closes the same handle and resolves the error.
+    await resources.close();
+    expect(closeAttempts).toBe(2);
+    expect(resources.hasPending).toBe(false);
+    expect(caught.cleanupIncomplete).toBe(false);
+  });
+
+  it("retains the open handle in the cleanup owner when close fails after a successful write and sync", async () => {
+    const dir = await createTestTempDirectory(
+      "rea-support-report-close-retry-",
+    );
+    const destination = join(dir, "failed-close.json");
+    const resources = new ArtifactResourceScope();
+    let closeAttempts = 0;
+    const fakeHandle = {
+      fd: 43,
+      writeFile: vi.fn(async () => undefined),
+      sync: vi.fn(async () => undefined),
+      close: vi.fn(async () => {
+        closeAttempts += 1;
+        if (closeAttempts === 1) throw new Error("close interrupted");
+      }),
+    } as unknown as FileHandle;
+
+    let caught: unknown;
+    try {
+      await writeSupportReportFile(destination, "{}\n", {
+        cwd: dir,
+        resources,
+        openFile: vi.fn(async () => fakeHandle),
+      });
+    } catch (error: unknown) {
+      caught = error;
+    }
+
+    expect(caught).toBeInstanceOf(ProviderCleanupError);
+    if (!(caught instanceof ProviderCleanupError)) return;
+    expect(caught.cleanupIncomplete).toBe(true);
+    expect(caught.cleanupResources).toEqual([destination]);
+    expect(caught.diagnostics).toMatchObject({
+      written_path: destination,
+      written_bytes: 3,
+    });
+    expect(resources.hasPending).toBe(true);
+
+    await resources.close();
+    expect(closeAttempts).toBe(2);
+    expect(resources.hasPending).toBe(false);
+    expect(caught.cleanupIncomplete).toBe(false);
   });
 });
