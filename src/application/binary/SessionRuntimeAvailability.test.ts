@@ -40,46 +40,58 @@ it("records the repair a runtime refusal publishes", () => {
   });
 });
 
-it("keeps an active failure's own repair when a sibling report arrives", () => {
-  const availability = new SessionRuntimeAvailability();
-  availability.observe(
-    availability.dispatch(),
-    inspect,
-    [inspect, decode],
-    err(
-      new AnalysisCapabilityUnavailableError(
-        "kuna",
-        "list_strings",
-        "first refusal",
-        {
-          remediationAction: "repair one",
-        },
+it.each([
+  { activeRepair: "repair one", incomingRepair: "repair two" },
+  { activeRepair: undefined, incomingRepair: "repair two" },
+  { activeRepair: "repair one", incomingRepair: undefined },
+  { activeRepair: undefined, incomingRepair: undefined },
+])(
+  "keeps the active failure's repair $activeRepair when a sibling reports $incomingRepair",
+  ({ activeRepair, incomingRepair }) => {
+    const availability = new SessionRuntimeAvailability();
+    availability.observe(
+      availability.dispatch(),
+      inspect,
+      [inspect, decode],
+      err(
+        new AnalysisCapabilityUnavailableError(
+          "kuna",
+          "list_strings",
+          "first refusal",
+          {
+            ...(activeRepair === undefined
+              ? {}
+              : { remediationAction: activeRepair }),
+          },
+        ),
       ),
-    ),
-  );
-  availability.observe(
-    availability.dispatch(),
-    decode,
-    [inspect, decode],
-    err(
-      new AnalysisCapabilityUnavailableError(
-        "kuna",
-        "search_strings",
-        "second refusal",
-        {
-          remediationAction: "repair two",
-          siblingOperations: ["list_strings"],
-        },
+    );
+    availability.observe(
+      availability.dispatch(),
+      decode,
+      [inspect, decode],
+      err(
+        new AnalysisCapabilityUnavailableError(
+          "kuna",
+          "search_strings",
+          "second refusal",
+          {
+            ...(incomingRepair === undefined
+              ? {}
+              : { remediationAction: incomingRepair }),
+            siblingOperations: ["list_strings"],
+          },
+        ),
       ),
-    ),
-  );
-  // The reason stays the one the active failure published, so its repair must
-  // stay with it instead of being replaced by the incoming sibling report.
-  expect(availability.entries.get("list_strings")).toEqual({
-    reason: "Provider kuna cannot execute list_strings: first refusal",
-    remediation: "repair one",
-  });
-});
+    );
+    // The reason stays the one the active failure published, so its repair must
+    // stay with it instead of being replaced by the incoming sibling report.
+    expect(availability.entries.get("list_strings")).toEqual({
+      reason: "Provider kuna cannot execute list_strings: first refusal",
+      ...(activeRepair === undefined ? {} : { remediation: activeRepair }),
+    });
+  },
+);
 
 it("keeps the repair out of the recorded reason", () => {
   const availability = new SessionRuntimeAvailability();

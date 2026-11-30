@@ -170,19 +170,18 @@ export class SessionRuntimeAvailability {
           siblingOutcomes.failure.dispatch > siblingOutcomes.succeeded
             ? siblingOutcomes.failure
             : undefined;
-        const reason =
-          activeFailure?.reason ??
-          error.siblingReasons?.[sibling] ??
-          `Provider ${error.providerId} cannot execute ${sibling}: ${error.reason}`;
-        // The repair is a separate published fact: keep the active failure's own
-        // repair instead of replacing it with the incoming report's, and never
-        // fold either one back into the reason.
-        const remediation =
-          activeFailure?.remediation ?? error.remediationAction;
+        // Keep one owner's facts together, including an absent repair.
+        const failure = activeFailure ?? {
+          reason:
+            error.siblingReasons?.[sibling] ??
+            `Provider ${error.providerId} cannot execute ${sibling}: ${error.reason}`,
+          ...(error.remediationAction === undefined
+            ? {}
+            : { remediation: error.remediationAction }),
+        };
         siblingOutcomes.failure = newer(siblingOutcomes.failure, {
+          ...failure,
           dispatch,
-          reason,
-          ...(remediation === undefined ? {} : { remediation }),
         });
       }
     }
