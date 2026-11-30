@@ -75,6 +75,7 @@ interface Candidate {
 export interface SemanticReturnedReferenceResult {
   readonly references: readonly SemanticReturnedReference[];
   readonly callables: ReadonlySet<t.Function>;
+  readonly classes?: ReadonlySet<t.Class>;
   readonly unresolvedInvocation?: boolean;
   readonly precision: "exact" | "widened";
 }
@@ -92,7 +93,8 @@ export const createSemanticReturnedReferences = (
   consumption:
     | "potential-reference"
     | "direct-call"
-    | "awaited-call" = "potential-reference",
+    | "awaited-call"
+    | "callable-target" = "potential-reference",
 ): SemanticReturnedReferenceReader => {
   const results = new WeakMap<
     t.Node,
@@ -130,6 +132,8 @@ export const createSemanticReturnedReferences = (
     let readsAmbientEffects = invocation !== undefined;
     const dependencies = new Map<JavaScriptSemanticBindingState, number>();
     const functions = new Set<t.Function>();
+    const classes =
+      consumption === "callable-target" ? new Set<t.Class>() : undefined;
     const work: Candidate[] = [];
     const projectionDepths = new WeakMap<
       t.Node,
@@ -141,9 +145,15 @@ export const createSemanticReturnedReferences = (
     const result: {
       references: readonly SemanticReturnedReference[];
       callables: ReadonlySet<t.Function>;
+      classes?: ReadonlySet<t.Class>;
       precision: SemanticReturnedReferenceResult["precision"];
       unresolvedInvocation?: boolean;
-    } = { references: [], callables: functions, precision: "exact" };
+    } = {
+      references: [],
+      callables: functions,
+      precision: "exact",
+      ...(classes === undefined ? {} : { classes }),
+    };
     const nativeArrayIteration = (array: t.ArrayExpression) =>
       semanticKnownArrayIterationAt(array, state);
     const sourceInvocation =
@@ -302,7 +312,7 @@ export const createSemanticReturnedReferences = (
       if (current === undefined) break;
       const { node } = current;
       if (
-        current.invocation !== undefined &&
+        (current.invocation !== undefined || classes !== undefined) &&
         current.path?.length === 0 &&
         (t.isObjectExpression(node) || t.isArrayExpression(node))
       )
@@ -438,6 +448,7 @@ export const createSemanticReturnedReferences = (
           );
           receiver = unwrapJavaScriptExpression(receiver.object).node;
         }
+        if (classes !== undefined && path.includes(null)) continue;
         pending.push({
           ...current,
           node: receiver,
@@ -625,9 +636,15 @@ export const createSemanticReturnedReferences = (
                 ) ?? [],
             });
         });
-      } else if (t.isNewExpression(node))
-        pending.push({ ...current, node: node.callee, classKind: "instance" });
-      else if (t.isClass(node)) {
+      } else if (t.isNewExpression(node)) {
+        if (classes === undefined)
+          pending.push({
+            ...current,
+            node: node.callee,
+            classKind: "instance",
+          });
+      } else if (t.isClass(node)) {
+        if (current.path?.length === 0) classes?.add(node);
         readsAmbientEffects = true;
         const [key, ...path] = current.path ?? [];
         if (current.path !== undefined && key !== undefined) {
@@ -708,23 +725,26 @@ export const createSemanticReturnedReferences = (
       }
       enqueueChildren(pending, current);
     }
-    const output = [...functions].flatMap((callable) => {
-      const resultKind = semanticCallableResultKind(callable);
-      if (
-        consumption !== "potential-reference" &&
-        (resultKind === "iterator" ||
-          resultKind === "async-iterator" ||
-          (consumption === "direct-call" && resultKind === "promise"))
-      )
-        return [];
-      return semanticCallableResultExpressions(callable).flatMap(
-        ({ node, delegated, kind }) =>
-          node === null ||
-          (consumption !== "potential-reference" && kind !== "return")
-            ? []
-            : [{ node, projection: delegated ? [null] : [] }],
-      );
-    });
+    const output =
+      classes === undefined
+        ? [...functions].flatMap((callable) => {
+            const resultKind = semanticCallableResultKind(callable);
+            if (
+              consumption !== "potential-reference" &&
+              (resultKind === "iterator" ||
+                resultKind === "async-iterator" ||
+                (consumption === "direct-call" && resultKind === "promise"))
+            )
+              return [];
+            return semanticCallableResultExpressions(callable).flatMap(
+              ({ node, delegated, kind }) =>
+                node === null ||
+                (consumption !== "potential-reference" && kind !== "return")
+                  ? []
+                  : [{ node, projection: delegated ? [null] : [] }],
+            );
+          })
+        : [];
     result.references = output;
     results.set(callee, {
       result,
@@ -739,7 +759,7 @@ export const createSemanticReturnedReferences = (
         generation,
       })),
     });
-    if (result.precision === "widened")
+    if (classes === undefined && result.precision === "widened")
       state.observations.returnedReferenceWidenings.add(callee);
     return result;
   };

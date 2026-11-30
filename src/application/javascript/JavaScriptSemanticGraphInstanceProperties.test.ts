@@ -18,6 +18,11 @@ const PROTOTYPE_LITERAL = `
   const Game = function () { this["speed"] = 6; };
   Game.prototype = { update() { return (() => this.speed)(); } };
 `;
+const NAMED_PROTOTYPE_METHOD = `
+  function Game() { this.speed = 6; }
+  function update() { return this.speed; }
+  Game.prototype.update = update;
+`;
 
 const propertyFlow = (source: string) => {
   const graph = graphForJavaScript(source);
@@ -38,6 +43,11 @@ it.each([
   ["class", CLASS],
   ["direct prototype assignment", PROTOTYPE],
   ["prototype literal and lexical arrow", PROTOTYPE_LITERAL],
+  ["named prototype method", `${NAMED_PROTOTYPE_METHOD} new Game().update();`],
+  [
+    "another method extracted from the prototype",
+    `${CLASS} const { prototype: { other } } = Game; new Game().update();`,
+  ],
   [
     "receiver-preserving call",
     `${CLASS} const game = new Game(); game.update();`,
@@ -91,6 +101,29 @@ it.each([
   ],
   ["detachment", `${CLASS} const read = new Game().update; read();`],
   ["destructuring", `${CLASS} const { update } = new Game(); update();`],
+  [
+    "prototype destructuring",
+    `${CLASS} const { prototype: { update } } = Game; update.call({ speed: 99 });`,
+  ],
+  [
+    "prototype destructuring assignment",
+    `${PROTOTYPE} let read; ({ prototype: { update: read } } = Game); read();`,
+  ],
+  [
+    "detached named method",
+    `${NAMED_PROTOTYPE_METHOD} const read = update; read();`,
+  ],
+  [
+    "rebound named method",
+    `${NAMED_PROTOTYPE_METHOD} update.call({ speed: 99 });`,
+  ],
+  [
+    "ambiguous named method definition",
+    `function Game() { this.speed = 6; }
+     function update() { return this.speed; }
+     Game.prototype.update = flag ? update : other;
+     new Game().update();`,
+  ],
   ["prototype receiver", `${PROTOTYPE} Game.prototype.update();`],
 ])("retains candidate method reads for %s", (_label, source) => {
   const { graph, slots, relations } = propertyFlow(source);
@@ -126,6 +159,26 @@ it.each([
     `${CLASS} class Child extends Game { update() { return this.speed; } }`,
   ],
   ["constructor rebinding", `${PROTOTYPE} Game.call(other);`],
+  [
+    "constructor member rebinding",
+    `${PROTOTYPE} const holder = { Game }; holder.Game.call(other);`,
+  ],
+  [
+    "constructor member call",
+    `${PROTOTYPE} const holder = { Game }; holder.Game();`,
+  ],
+  [
+    "multiple allocations through a constructor member",
+    `${CLASS} const holder = { Game }; new Game().update(); new holder.Game().update();`,
+  ],
+  [
+    "a subclass through a constructor member alias",
+    `${CLASS} const holder = { Game }; class Child extends holder.Game {}`,
+  ],
+  [
+    "a subclass through a binding for a constructor member",
+    `${CLASS} const holder = { Game }; const Base = holder["Game"]; class Child extends Base {}`,
+  ],
   ["detached constructor", `${PROTOTYPE} (0, Game)();`],
   [
     "an allocation in a factory",
