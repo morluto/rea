@@ -468,6 +468,9 @@ it.runIf(hasNativeBound)(
 it("reports a missing binary as a capability gap", async () => {
   const provider = new PcapProvider({
     environment: { REA_TSHARK_COMMAND: "/nonexistent/tshark" },
+    // Tool admission runs only on hosts with a native bound; unsupported
+    // hosts refuse first, which the refusal test below covers.
+    ...(hasNativeBound ? {} : { platform: "linux" as const }),
   });
   expect(await provider.inspectAvailability()).toMatchObject({
     status: "unavailable",
@@ -661,6 +664,9 @@ it.each(["availability", "execution"] as const)(
         REA_TSHARK_COMMAND: missing,
         REA_CAPINFOS_COMMAND: capinfosStub,
       },
+      // Availability admits tools only on hosts with a native bound;
+      // unsupported hosts refuse before any tool read begins.
+      ...(hasNativeBound ? {} : { platform: "linux" as const }),
       artifactReader: async (path, _maximumBytes, _signal, _kind, scope) => {
         expect(path).toBe(capinfosPath);
         const lease = new AnalysisCleanupLease(release, [path]);
