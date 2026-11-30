@@ -462,6 +462,7 @@
 * **ghidra:** forget an elapsed startup only after close settles ([ae2bbe0](https://github.com/morluto/rea/commit/ae2bbe056158eac51aaf0d6ff12d1c2eddc1e5f5))
 * **ghidra:** let sessions share a checkpointed target ([#14856](https://github.com/morluto/rea/issues/14856)) ([dc12e57](https://github.com/morluto/rea/commit/dc12e5768b57ae8b78dec5c3eb453929b255cf7f))
 * **ghidra:** link the published installation guide from decompiler remediation ([62ec695](https://github.com/morluto/rea/commit/62ec69530319a17552f52dbfb7bdf3c4575ac85b)), refs [#7018](https://github.com/morluto/rea/issues/7018)
+* **ghidra:** list compatible installed JDKs in doctor remediation ([#15099](https://github.com/morluto/rea/issues/15099)) ([8306fba](https://github.com/morluto/rea/commit/8306fba96094653ebd617b58d455d79154979e6a))
 * **ghidra:** load ESP-IDF flash code in Ghidra's default address space ([#8464](https://github.com/morluto/rea/issues/8464)) ([5e56bd0](https://github.com/morluto/rea/commit/5e56bd0a2311d92afe7ab8be1cb143f5b467c369))
 * **ghidra:** name contract operations and fields in selector and type-edit recovery ([b6163bf](https://github.com/morluto/rea/commit/b6163bfbc0a2074548afafd48c1c2eaed254502c))
 * **ghidra:** name invalid installed language definition files ([#13401](https://github.com/morluto/rea/issues/13401)) ([1d85f68](https://github.com/morluto/rea/commit/1d85f680f9aeee634ff3da8cd20c9209c6275b9e))
