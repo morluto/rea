@@ -13,6 +13,143 @@ import { expect } from "vitest";
 import { PRODUCT_IDENTITY } from "../../../src/identity.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
+import { registrationEnvironment } from "../../support/cli/registrationEnvironment.js";
+
+cliTest(
+  "Windsurf and Devin share the Cascade user registration",
+  async ({ cli }) => {
+    const home = await createTestTempDirectory("rea-cascade-config-");
+    const environment = {
+      ...(await registrationEnvironment(home)),
+      XDG_CONFIG_HOME: join(home, "selected-config"),
+    };
+    const config = join(
+      home,
+      process.platform === "win32" ? "appdata" : "selected-config",
+      "devin",
+      "mcp_config.json",
+    );
+    const discovery = join(home, ".codeium", "windsurf", "mcp_config.json");
+    const legacy = {
+      mcpServers: {
+        rea: {
+          command: "npx",
+          args: ["-y", `${PRODUCT_IDENTITY.packageName}@1.0.0`, "mcp"],
+        },
+        other: { command: "other" },
+      },
+    };
+    const original = `${JSON.stringify(legacy)}\n`;
+    await mkdir(join(home, ".codeium", "windsurf"), { recursive: true });
+    await writeFile(discovery, original);
+    const run = (arguments_: readonly string[]) =>
+      cli.run({ arguments: [...arguments_, "--json"], cwd: home, environment });
+    const migration = expect.arrayContaining([
+      expect.objectContaining({
+        name: "registration_migration:windsurf",
+        detail: expect.stringContaining(discovery),
+      }),
+    ]);
+
+    const before = await run(["doctor", "--client", "windsurf"]);
+    expect(before.json).toMatchObject({
+      checks: migration,
+      identity: {
+        registrations: expect.arrayContaining([
+          expect.objectContaining({
+            client: "windsurf",
+            config_path: config,
+            state: "missing",
+          }),
+        ]),
+      },
+    });
+
+    const setup = [
+      "setup",
+      "--client",
+      "cascade",
+      "--client",
+      "devin",
+      "--skill=false",
+    ];
+    const planned = await run([...setup, "--dry-run"]);
+    expect(planned.exitCode, planned.stderr).toBe(0);
+    expect(planned.json).toMatchObject({
+      status: "planned",
+      plannedActions: [
+        { kind: "configure_client", target: config, operation: "create" },
+      ],
+    });
+    await expect(access(config)).rejects.toMatchObject({ code: "ENOENT" });
+
+    const applied = await run([...setup, "--yes"]);
+    expect(applied.exitCode, applied.stderr).toBe(0);
+    expect(applied.json).toMatchObject({
+      status: "ready",
+      appliedActions: ["configured_windsurf"],
+    });
+    const native = await readFile(config, "utf8");
+    expect(JSON.parse(native)).toMatchObject({
+      mcpServers: { rea: { command: expect.any(String) } },
+    });
+    expect(await readFile(discovery, "utf8")).toBe(original);
+    const doctor = await run([
+      "doctor",
+      "--client",
+      "windsurf",
+      "--client",
+      "devin",
+    ]);
+    expect(doctor.exitCode, doctor.stderr).toBe(0);
+    expect(doctor.json).toMatchObject({
+      checks: migration,
+      healthy: true,
+      identity: {
+        registrations: expect.arrayContaining(
+          ["windsurf", "devin"].map((client) =>
+            expect.objectContaining({
+              client,
+              config_path: config,
+              state: "aligned",
+            }),
+          ),
+        ),
+      },
+    });
+    const repeated = await run([...setup, "--yes"]);
+    expect(repeated.exitCode, repeated.stderr).toBe(0);
+    expect(repeated.json).toMatchObject({
+      status: "ready",
+      appliedActions: [],
+    });
+    expect(await readFile(config, "utf8")).toBe(native);
+
+    const uninstall = await run(["uninstall"]);
+    expect(uninstall.exitCode, uninstall.stderr).toBe(0);
+    expect(uninstall.json).toMatchObject({
+      status: "complete",
+      items: expect.arrayContaining(
+        ["windsurf", "devin"].map((name) =>
+          expect.objectContaining({ name, status: "removed" }),
+        ),
+      ),
+    });
+    expect(JSON.parse(await readFile(config, "utf8"))).toEqual({
+      mcpServers: {},
+    });
+    expect(JSON.parse(await readFile(discovery, "utf8"))).toEqual({
+      mcpServers: { other: legacy.mcpServers.other },
+    });
+    expect(await readFile(`${discovery}.rea.backup`, "utf8")).toBe(original);
+    expect(await readFile(`${config}.rea.backup`, "utf8")).toBe(native);
+    expect((await run(["doctor", "--client", "windsurf"])).json).toMatchObject({
+      checks: expect.not.arrayContaining([
+        expect.objectContaining({ name: "registration_migration:windsurf" }),
+      ]),
+    });
+  },
+);
 
 cliTest(
   "uninstall refuses a foreign OpenCode fallback across configuration layers",

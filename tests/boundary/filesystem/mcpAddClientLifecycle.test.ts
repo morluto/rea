@@ -1,3 +1,4 @@
+import { expectResultValue } from "../../support/expectResultValue.js";
 import { registerMcpClientsOnHost } from "../../fixtures/mcpRegistration.js";
 import { HOST_PLATFORM } from "../../../src/platform/HostPlatform.js";
 import {
@@ -69,7 +70,17 @@ it.each([
   "inspects, refreshes and removes the $agent registration that mcp add wrote as $client",
   async ({ agent, client }) => {
     const home = await createTestTempDirectory(`rea-mcp-add-${client}-`);
-    const environment = {};
+    const environment: NodeJS.ProcessEnv = {};
+    let kiroConfigPath: string | undefined;
+    if (client === "kiro" && platform !== "win32") {
+      const profile = join(home, "profile");
+      const child = join(profile, "child");
+      const link = join(home, "current");
+      await mkdir(child, { recursive: true });
+      await symlink(child, link);
+      environment.KIRO_HOME = `${link}/..`;
+      kiroConfigPath = join(profile, "settings", "mcp.json");
+    }
     // Goose's system layer stays inside the temporary home.
     const systemPaths = { gooseSystemConfig: join(home, "goose-system.yaml") };
     const resources = new ArtifactResourceScope();
@@ -149,9 +160,11 @@ it.each([
     expect(uninstall.items).toContainEqual(
       expect.objectContaining({ name: client, status: "removed" }),
     );
-    const remaining = parseClientConfiguration(
-      await readFile(row.configPath, "utf8"),
-      row.format,
+    const remaining = expectResultValue(
+      parseClientConfiguration(
+        await readFile(kiroConfigPath ?? row.configPath, "utf8"),
+        row.format,
+      ),
     );
     expect(remaining.servers).not.toHaveProperty("rea");
     if (row.privateProfile !== undefined && platform !== "win32")
@@ -187,7 +200,9 @@ it("registers Amp in settings.jsonc when that is Amp's only settings file", asyn
   );
   const text = await readFile(jsonc, "utf8");
   expect(text).toContain("// keep");
-  expect(parseClientConfiguration(text, "amp").servers).toHaveProperty("rea");
+  expect(
+    expectResultValue(parseClientConfiguration(text, "amp")).servers,
+  ).toHaveProperty("rea");
 
   // With both files present, which one Amp reads is unknown.
   await writeFile(join(directory, "settings.json"), "{}\n");
