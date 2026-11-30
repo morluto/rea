@@ -31,6 +31,7 @@ import {
   iso9660MemberIsAssociated,
   iso9660MemberIsHidden,
   iso9660PathSegment,
+  type Iso9660DataLengthDisagreement,
   type Iso9660Member,
 } from "../domain/iso9660/iso9660Members.js";
 import {
@@ -156,7 +157,7 @@ export class Iso9660ArtifactReader extends PositionalArtifactReader<Iso9660Metad
       formatMetadata: toMetadata(volume, tree),
       coverage: {
         status: volume.treeCoverage,
-        limitations: [...volume.limitations],
+        limitations: [...volume.limitations, ...tree.limitations],
       },
     };
   }
@@ -226,6 +227,13 @@ export class Iso9660ArtifactReader extends PositionalArtifactReader<Iso9660Metad
         ),
         joliet,
         (section) => tree.admitExtent(section),
+        (disagreement, role) =>
+          tree.limitations.push(
+            dataLengthLimitation(
+              disagreement,
+              `${role} record in directory ${JSON.stringify(directory.path || "/")}`,
+            ),
+          ),
       );
       const used = new Set<string>();
       const children: PendingDirectory[] = [];
@@ -249,6 +257,7 @@ export class Iso9660ArtifactReader extends PositionalArtifactReader<Iso9660Metad
 /** Entries and the bounds one traversal has spent. */
 class IsoTree {
   readonly entries: IsoEntry[] = [];
+  readonly limitations: string[] = [];
   directoryCount = 0;
   fileCount = 0;
   readonly #visited: Set<number>;
@@ -426,6 +435,12 @@ const parseFailure = <Kind extends ParseFailureKind>(
   return mapped instanceof Error ? mapped : failure;
 };
 
+const dataLengthLimitation = (
+  { recordOffset, littleEndian, bigEndian }: Iso9660DataLengthDisagreement,
+  subject = "entry",
+): string =>
+  `ISO 9660 directory record at byte ${String(recordOffset)} stores data_length ${String(littleEndian)} in its little-endian half and ${String(bigEndian)} in its big-endian copy; the ${subject} uses the little-endian value, and which half is correct is unknown.`;
+
 const entryFor = (
   member: Iso9660Member,
   {
@@ -464,6 +479,9 @@ const entryFor = (
             "ISO 9660 empty file records the unallocated extent sentinel; source_location repeats the declared block and names no stored bytes.",
           ]
         : []),
+      ...member.dataLengthDisagreements.map((disagreement) =>
+        dataLengthLimitation(disagreement),
+      ),
       ...(member.identifierCharset === "undeclared"
         ? [
             "ISO 9660 primary identifier has bytes above 0x7F, which ECMA-119 does not assign; they are shown as Latin-1 and the intended characters are unknown.",

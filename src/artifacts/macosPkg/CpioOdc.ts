@@ -138,6 +138,7 @@ interface LinkMember {
   readonly index: number;
   readonly name: string;
   readonly base: string | null;
+  readonly metadataHeader: boolean;
   readonly linkCount: number;
 }
 
@@ -182,14 +183,19 @@ const resolveLinkRun = (
   metadataFor: ReadonlySet<string>,
 ): number => {
   const count = run[0]!.linkCount;
-  let data = run;
-  if (run.some(({ name }) => metadataFor.has(name))) {
-    const possibleMetadata = run.filter(
+  // A header whose sibling is absent makes the subsequent group boundaries
+  // uncertain, but cannot move a boundary already completed before it.
+  const orphan = run.findIndex((record) => record.metadataHeader);
+  const prefix = orphan < 0 ? run : run.slice(0, orphan);
+  if (orphan >= 0) withholdEmptyLinks(members, run.slice(orphan + 1));
+  let data = prefix;
+  if (prefix.some(({ name }) => metadataFor.has(name))) {
+    const possibleMetadata = prefix.filter(
       ({ index, base }) => base !== null && members[index]!.size === 0,
     );
     if (possibleMetadata.length > 0) {
       const sidecars = new Set(possibleMetadata);
-      data = run.filter((record) => !sidecars.has(record));
+      data = prefix.filter((record) => !sidecars.has(record));
       const names = new Set(data.map(({ name }) => name));
       // Empty ._ files can also be ordinary hard links. With inode reuse,
       // the same headers can encode two different assignments of file bytes.
@@ -204,14 +210,19 @@ const resolveLinkRun = (
       ) {
         // Groups completed before the first possible sidecar have the same
         // boundary under either interpretation.
-        const firstOptional = run.indexOf(possibleMetadata[0]!);
+        const firstOptional = prefix.indexOf(possibleMetadata[0]!);
         const boundary = firstOptional - (firstOptional % count);
         if (data.some(({ index }) => members[index]!.size > 0))
-          withholdEmptyLinks(members, run.slice(boundary));
-        data = run.slice(0, boundary);
+          withholdEmptyLinks(members, prefix.slice(boundary));
+        data = prefix.slice(0, boundary);
       }
     }
   }
+  if (orphan >= 0 && data.length % count !== 0)
+    withholdEmptyLinks(
+      members,
+      data.slice(data.length - (data.length % count)),
+    );
   let aliasBytes = 0;
   for (let start = 0; start + count <= data.length; start += count)
     aliasBytes += resolveLinkGroup(members, data.slice(start, start + count));
@@ -222,26 +233,31 @@ const resolveHardLinks = (
   members: CpioMember[],
   records: readonly LinkRecord[],
 ): number => {
-  const metadataFor = new Set<string>();
-  const regular: LinkMember[] = [];
-  for (const { index, linkCount } of records) {
+  const links = records.map(({ index, linkCount }) => {
     const member = members[index]!;
     const name = withoutCurrentDirectoryPrefix(member.name);
     const leaf = name.lastIndexOf("/") + 1;
     const base = name.startsWith("._", leaf)
       ? name.slice(0, leaf) + name.slice(leaf + 2)
       : null;
-    if (base !== null && hasAppleDoubleHeader(member.contents))
-      metadataFor.add(base);
-    else regular.push({ index, linkCount, name, base });
-  }
-  const names = new Set(regular.map(({ name }) => name));
-  // An unpaired metadata header cannot establish whether its record counts
-  // toward this inode's links. Removing it could shift a later group's body.
-  if ([...metadataFor].some((base) => !names.has(base))) {
-    withholdEmptyLinks(members, regular);
-    return 0;
-  }
+    const metadataHeader =
+      base !== null && hasAppleDoubleHeader(member.contents);
+    return { index, linkCount, name, base, metadataHeader };
+  });
+  const names = new Set(
+    links.filter((record) => !record.metadataHeader).map(({ name }) => name),
+  );
+  const metadataFor = new Set<string>();
+  const regular = links.filter((record) => {
+    if (
+      !record.metadataHeader ||
+      record.base === null ||
+      !names.has(record.base)
+    )
+      return true;
+    metadataFor.add(record.base);
+    return false;
+  });
   let aliasBytes = 0;
   for (let first = 0; first < regular.length;) {
     const record = regular[first]!;

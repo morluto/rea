@@ -11,6 +11,7 @@ import { scanCanonicalArtifactInventory } from "../../tests/fixtures/artifactInv
 import { ARTIFACT_COMPARISON_EXAMPLE } from "../contracts/artifactComparisonExample.js";
 import { compareArtifacts } from "../domain/artifactComparison.js";
 import { createEvidence } from "../domain/evidence.js";
+import { macosPkgMetadataSchema } from "../domain/formatMetadata/macosPkgMetadata.js";
 import {
   MACOS_PKG_MAX_CPIO_MEMBERS,
   MACOS_PKG_MAX_METADATA_RECORDS,
@@ -405,18 +406,65 @@ it("withholds ambiguous contents for duplicate and orphan AppleDouble records", 
   ]);
   const orphan = parseCpioOdcPrefix(
     buildCpioOdc([
+      { ...link, name: "a", data: Buffer.from("A") },
+      { ...link, name: "a-link" },
+      { ...link, name: "partial" },
       { ...link, name: "._missing", data: meta },
       { ...link, name: "empty" },
       { ...link, name: "later", data: Buffer.from("B") },
       { ...link, name: "later-link" },
+      { ...link, uid: 1, name: "independent", data: Buffer.from("C") },
+      { ...link, uid: 1, name: "independent-link" },
     ]),
   );
   expect(orphan.members.map((member) => member.contents)).toEqual([
+    Buffer.from("A"),
+    Buffer.from("A"),
+    null,
     meta,
     null,
     Buffer.from("B"),
     null,
+    Buffer.from("C"),
+    Buffer.from("C"),
   ]);
+  expect(orphan.aliasBytes).toBe(2);
+});
+
+it("reports an Apple bundle's release version separately from its build version", async () => {
+  const { reader } = await entriesOf(
+    buildXar({
+      files: [
+        {
+          path: "PackageInfo",
+          bytes: Buffer.from(`<pkg-info identifier="org.example.installer">
+  <bundle id="org.example.app" path="./App.app" CFBundleShortVersionString="1.2.3" CFBundleVersion="7"/>
+  <bundle id="org.example.helper" path="./Helper.app" CFBundleVersion="14"/>
+</pkg-info>`),
+        },
+      ],
+    }),
+  );
+  try {
+    const metadata = macosPkgMetadataSchema.parse(reader.formatMetadata());
+    expect(metadata.packages[0]?.bundles).toEqual([
+      {
+        id: "org.example.app",
+        path: "./App.app",
+        cf_bundle_identifier: null,
+        cf_bundle_version: "7",
+        cf_bundle_short_version: "1.2.3",
+      },
+      {
+        id: "org.example.helper",
+        path: "./Helper.app",
+        cf_bundle_identifier: null,
+        cf_bundle_version: "14",
+      },
+    ]);
+  } finally {
+    await reader.close();
+  }
 });
 
 it("inventories a product archive's Distribution, scripts and payload", async () => {
