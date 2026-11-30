@@ -364,13 +364,18 @@ public final class ReaGhidraBridge extends HeadlessScript {
                                      descriptor.targetSha256)) {
             identityAdmissionFailure = "import_identity_mismatch";
         }
+        // For an imported container, the FileBytes that hold the target are its slice.
+        admittedTargetSha256 = descriptor.targetSourceSha256;
+        if (identityAdmissionFailure == null &&
+            !admittedTargetSha256.equals(descriptor.targetSha256) &&
+            !holdsTargetSource()) {
+            identityAdmissionFailure = "import_identity_mismatch";
+        }
         if (identityAdmissionFailure != null) {
             end(false);
             serve(descriptor);
             return;
         }
-        // For an imported container, the FileBytes that hold the target are its slice.
-        admittedTargetSha256 = descriptor.targetSourceSha256;
         targetFileOffsetBase = descriptor.targetFileOffsetBase;
         // GhidraScript wraps run() in a transaction. End it before serving so
         // each edit owns a real outer transaction and can roll back immediately.
@@ -1661,6 +1666,13 @@ public final class ReaGhidraBridge extends HeadlessScript {
             selection.get("undefined_function_entry").getAsString() +
             ", an entry inferred by following control flow back from the requested address. " +
             "The entry and extent are not an analyzed function boundary, and the Program is unchanged.";
+    }
+
+    private boolean holdsTargetSource() throws Exception {
+        for (FileBytes source : currentProgram.getMemory().getAllFileBytes()) {
+            if (isTargetSource(source)) return true;
+        }
+        return false;
     }
 
     private boolean isTargetSource(FileBytes source) throws Exception {

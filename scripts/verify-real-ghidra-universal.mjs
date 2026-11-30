@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { mkdir, readFile, readdir } from "node:fs/promises";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
@@ -51,7 +51,7 @@ const fixture = await VerifierFixture.open({ prefix: "rea-universal-" });
 const closeCommands = fixture.releaseAfter(
   onceConfirmed(() => commands.close()),
 );
-await withVerifierFixture(fixture, async () => {
+const verifyUniversal = async () => {
   const workspace = fixture.path;
   const runtime = join(workspace, "runtime");
   await mkdir(runtime);
@@ -176,6 +176,59 @@ await withVerifierFixture(fixture, async () => {
     );
     assertContainerSubject(cli);
     assert.equal(cli.normalized_result.file_offset, expected);
+    if (sliceCount === 2) {
+      // A saved Program records the container digest whichever slice it holds.
+      const projects = join(workspace, "projects");
+      await mkdir(projects);
+      const processors = {
+        arm64: "AARCH64:LE:64:AppleSilicon",
+        x86_64: "x86:LE:64:default",
+      };
+      const other = host === "arm64" ? "x86_64" : "arm64";
+      for (const architecture of [host, other])
+        await run(
+          join(process.env.GHIDRA_INSTALL_DIR, "support", "analyzeHeadless"),
+          [
+            projects,
+            architecture,
+            "-import",
+            targetPath,
+            "-processor",
+            processors[architecture],
+            "-noanalysis",
+          ],
+          { timeout: 180000 },
+        );
+      const openSaved = (architecture) =>
+        run(
+          process.execPath,
+          [
+            entrypoint,
+            "address-to-file-offset",
+            targetPath,
+            address,
+            "--provider",
+            "ghidra",
+            "--json",
+          ],
+          {
+            env: {
+              ...environment,
+              REA_GHIDRA_PROJECT_PATH: join(projects, `${architecture}.gpr`),
+              REA_GHIDRA_PROGRAM_NAME: basename(targetPath),
+            },
+            timeout: requestOptions.timeout,
+          },
+        );
+      const saved = parseEvidence(JSON.parse((await openSaved(host)).stdout));
+      assertContainerSubject(saved);
+      assert.equal(saved.normalized_result.file_offset, expected);
+      await assert.rejects(openSaved(other), (cause) =>
+        String(cause?.snapshot?.stdout?.text).includes(
+          "import_identity_mismatch",
+        ),
+      );
+    }
     assert.deepEqual(await readFile(targetPath), original);
     reports.push({
       slices: sliceCount,
@@ -185,15 +238,9 @@ await withVerifierFixture(fixture, async () => {
   }
   await closeClient();
   await closeCommands();
-  const lineage = (await completeVerifierRun(verifierRun)).process_lineage;
-  try {
-    assertVerifierCleanupComplete(lineage);
-  } catch (cause) {
-    throw fixture.retainedError(
-      `Cleanup unverified; retained diagnostic workspace: ${fixture.path}`,
-      { cause },
-    );
-  }
+  assertVerifierCleanupComplete(
+    (await completeVerifierRun(verifierRun)).process_lineage,
+  );
   assert.deepEqual(await readdir(runtime), []);
   process.stdout.write(
     `${JSON.stringify({
@@ -202,8 +249,18 @@ await withVerifierFixture(fixture, async () => {
       container_evidence_identity: true,
       cli_mcp_parity: true,
       slice_local_selector_rejected: true,
+      saved_program_slice_identity: true,
       source_unchanged: true,
       cleanup: "complete",
     })}\n`,
   );
-});
+};
+// Only a run whose cleanup and lineage were verified removes the workspace.
+await withVerifierFixture(fixture, () =>
+  verifyUniversal().catch((cause) => {
+    throw fixture.retainedError(
+      `Universal verification failed; retained diagnostic workspace: ${fixture.path}`,
+      { cause },
+    );
+  }),
+);
