@@ -4,20 +4,27 @@ import { Budget } from "../../domain/budget.js";
 import { malformedInput } from "../../domain/parseFailure.js";
 import { isStrictUtf8 } from "../../domain/strictUtf8.js";
 import {
+  isTarDirectoryHeader,
   parsePaxRecords,
   parseTarHeaderBlock,
   TAR_BLOCK_BYTES,
   TAR_TYPEFLAGS,
   tarPaddedSize,
+  tarStoredDataBytes,
   type TarHeaderDialect,
   type TarPaxRecords,
 } from "../../domain/tarFormat.js";
-import type { ArtifactTraversalOmissionKind } from "../../domain/artifactGraph.js";
+import type {
+  ArtifactLinkTarget,
+  ArtifactTraversalOmissionKind,
+} from "../../domain/artifactGraph.js";
 import type { TarReaderLimits } from "../../domain/artifactReaderLimits.js";
 import {
   artifactReaderLimitFailure,
   artifactParseFailure,
   assertArtifactReadActive,
+  currentDirectoryPrefixLimitation,
+  withoutCurrentDirectoryPrefix,
 } from "../../resources/index.js";
 import { TarStreamEnded, type TarByteStream } from "./TarByteStream.js";
 
@@ -51,6 +58,7 @@ export interface TarMember {
   readonly uname: string | null;
   readonly gname: string | null;
   readonly linkName: string | null;
+  readonly linkTarget?: ArtifactLinkTarget;
   readonly limitations: readonly string[];
 }
 
@@ -245,6 +253,7 @@ export const walkTar = async (
   const members: TarMember[] = [];
   const omissions: { path: string; kind: ArtifactTraversalOmissionKind }[] = [];
   const limitations: string[] = [];
+  let prefixedMembers = 0;
   const dialects = new Set<TarHeaderDialect>();
   let paxHeaders = 0;
   const retained = new Budget(limits.metadata_bytes);
@@ -252,6 +261,10 @@ export const walkTar = async (
   const global = new Map<string, string>();
   let chargedGlobalPax = 0;
   let local: TarPaxRecords | undefined;
+  let globalLinkIsLatin1 = false;
+  let localLinkIsLatin1 = false;
+  let localLimitations: string[] = [];
+  let chargedLocalLimitations = 0;
   let longName: Uint8Array | undefined;
   let longLink: Uint8Array | undefined;
   let endState: TarEndState | undefined;
@@ -295,9 +308,28 @@ export const walkTar = async (
       }
       const parsed = parseTarHeaderBlock(block);
       if (parsed.state === "zero") {
-        endOffset = headerOffset;
-        endState = "end-marker";
-        const tarTrailing = await countTrailingNonZero(stream, signal);
+        const secondBlock = await stream.read(TAR_BLOCK_BYTES, signal);
+        const secondBlockNonZero = secondBlock.reduce(
+          (count, byte) => count + Number(byte !== 0),
+          0,
+        );
+        if (secondBlock.length < TAR_BLOCK_BYTES) {
+          stop(
+            "truncated",
+            headerOffset,
+            `Tar end-of-archive marker at offset ${String(headerOffset)} has only ${String(secondBlock.length)} byte(s) in its second zero block.`,
+          );
+        } else if (secondBlockNonZero > 0) {
+          stop(
+            "malformed",
+            headerOffset,
+            `Tar end-of-archive marker at offset ${String(headerOffset)} has a non-zero second block.`,
+          );
+        } else {
+          stop("end-marker", headerOffset);
+        }
+        const tarTrailing =
+          secondBlockNonZero + (await countTrailingNonZero(stream, signal));
         if (tarTrailing > 0) {
           trailingNonZeroBytes += tarTrailing;
           limitations.push(
@@ -386,6 +418,20 @@ export const walkTar = async (
             );
             break;
           }
+          // Charge each warning before its hex doubles the raw value; the
+          // global map charge does not see a same-sized replacement.
+          let latin1Bytes = 0;
+          const latin1 = pax.latin1.map((key) => {
+            const raw = Buffer.from(pax.records.get(key)!, "latin1");
+            const charset = pax.binary
+              ? "under hdrcharset=BINARY"
+              : "without hdrcharset=BINARY";
+            const prefix = `tar pax ${key} is not UTF-8 ${charset}; decoded as Latin-1; raw hex: `;
+            const bytes = prefix.length + 2 * raw.length + 1;
+            retained.charge(bytes, metadataLimit);
+            latin1Bytes += bytes;
+            return `${prefix}${raw.toString("hex")}.`;
+          });
           if (typeflag === TAR_TYPEFLAGS.paxGlobal) {
             // Charge the map that withPax is about to copy. Repeated global
             // headers otherwise accumulate without reaching this budget.
@@ -399,7 +445,17 @@ export const walkTar = async (
               retained.refund(chargedGlobalPax - nextBytes);
             chargedGlobalPax = nextBytes;
             applyPaxInPlace(global, pax.records);
-          } else local = pax.records;
+            if (pax.records.has("linkpath"))
+              globalLinkIsLatin1 = pax.latin1.includes("linkpath");
+            limitations.push(...latin1);
+          } else {
+            // A later local header discards the warnings of this one.
+            retained.refund(chargedLocalLimitations);
+            chargedLocalLimitations = latin1Bytes;
+            local = pax.records;
+            localLinkIsLatin1 = pax.latin1.includes("linkpath");
+            localLimitations = latin1;
+          }
         } else {
           const end = data.indexOf(0);
           const value = data.subarray(0, end === -1 ? data.length : end);
@@ -408,17 +464,25 @@ export const walkTar = async (
         }
         continue;
       }
-      const memberLimitations: string[] = [];
+      const memberLimitations = localLimitations;
+      const chargedMemberLimitations = chargedLocalLimitations;
       const name =
         records.get("path") ??
         decodeName(longName ?? header.name, "name", memberLimitations);
       const linkBytes = longLink ?? header.linkname;
-      const linkTarget =
-        records.get("linkpath") ??
+      const paxLink = records.get("linkpath");
+      const paxLinkIsLatin1 =
+        local?.has("linkpath") === true
+          ? localLinkIsLatin1
+          : globalLinkIsLatin1;
+      const linkName =
+        paxLink ??
         (linkBytes.length === 0
           ? null
           : decodeName(linkBytes, "link name", memberLimitations));
       local = undefined;
+      localLimitations = [];
+      chargedLocalLimitations = 0;
       longName = undefined;
       longLink = undefined;
       // An old GNU sparse header continues its sparse map in extension
@@ -434,39 +498,48 @@ export const walkTar = async (
           break;
         }
       }
-      const skipped = await stream.skip(size, signal);
-      if (skipped < size) {
+      const stored = tarStoredDataBytes(typeflag, name, size);
+      const skipped = await stream.skip(stored, signal);
+      if (skipped < stored) {
         stop(
           "truncated",
           headerOffset,
-          `Tar member ${JSON.stringify(name)} at offset ${String(headerOffset)} declares ${String(size)} byte(s) but the stream ends after ${String(skipped)}; the archive is truncated and the member was not inventoried.`,
+          `Tar member ${JSON.stringify(name)} at offset ${String(headerOffset)} declares ${String(stored)} byte(s) but the stream ends after ${String(skipped)}; the archive is truncated and the member was not inventoried.`,
         );
         break;
       }
       const sourcePath = name;
-      const path = name.replace(/^(?:\.\/)+/u, "");
+      const path = withoutCurrentDirectoryPrefix(name);
       const role = memberRole(typeflag, name, records);
+      const symlinkBytes =
+        "member" in role && role.member === "symlink"
+          ? paxLink === undefined
+            ? Buffer.from(linkBytes)
+            : Buffer.from(paxLink, paxLinkIsLatin1 ? "latin1" : "utf8")
+          : undefined;
+      // Only an inventoried member keeps its pax warnings.
+      if ("omit" in role || role.member === "root")
+        retained.refund(chargedMemberLimitations);
       // Omissions are retained too, so they share the metadata allowance.
       if ("omit" in role || role.member !== "root")
         retained.charge(
           MEMBER_OVERHEAD_BYTES +
-            2 * (Buffer.byteLength(path) + Buffer.byteLength(linkTarget ?? "")),
+            2 * (Buffer.byteLength(path) + Buffer.byteLength(linkName ?? "")) +
+            // Each target byte becomes two retained UTF-16 hex digits.
+            4 * (symlinkBytes?.length ?? 0),
           metadataLimit,
         );
       if ("omit" in role)
         omissions.push({ path: path.replace(/\/+$/u, ""), kind: role.omit });
       else if (role.member !== "root") {
-        if (path !== sourcePath)
-          memberLimitations.push(
-            `tar member name ${JSON.stringify(sourcePath)} has a leading current-directory prefix omitted from its logical path.`,
-          );
+        if (path !== sourcePath) prefixedMembers += 1;
         members.push({
           kind: role.member,
           path,
           sourcePath,
           headerOffset,
           dataOffset,
-          size: role.member === "file" ? size : 0,
+          size: role.member === "file" ? stored : 0,
           typeflag: typeflagText(typeflag),
           mode: header.mode,
           uid: safeNumber(decimal(records.get("uid")) ?? header.uid),
@@ -482,11 +555,19 @@ export const walkTar = async (
             (header.gname.length === 0
               ? null
               : decodeName(header.gname, "group name", memberLimitations)),
-          linkName: linkTarget,
+          linkName,
+          ...(symlinkBytes === undefined
+            ? {}
+            : {
+                linkTarget: {
+                  text: isStrictUtf8(symlinkBytes) ? (linkName ?? "") : null,
+                  hex: symlinkBytes.toString("hex"),
+                },
+              }),
           limitations: memberLimitations,
         });
       }
-      const padding = tarPaddedSize(size) - size;
+      const padding = tarPaddedSize(stored) - stored;
       if ((await stream.skip(padding, signal)) < padding) {
         // The member's bytes are complete; only its block padding is missing.
         stop(
@@ -513,6 +594,8 @@ export const walkTar = async (
     )
       members.pop();
   }
+  if (prefixedMembers > 0)
+    limitations.push(currentDirectoryPrefixLimitation("tar", prefixedMembers));
   return {
     members,
     omissions,
@@ -537,8 +620,7 @@ const memberRole = (
 ):
   | { readonly member: TarMember["kind"] | "root" }
   | { readonly omit: ArtifactTraversalOmissionKind } => {
-  const directory =
-    flag === TAR_TYPEFLAGS.directory || (flag === 0 && name.endsWith("/"));
+  const directory = isTarDirectoryHeader(flag, name);
   if (flag === TAR_TYPEFLAGS.gnuVolumeLabel) return { member: "root" };
   if (directory && /^(?:\.\/?)?$/u.test(name)) return { member: "root" };
   if ([...records.keys()].some((key) => key.startsWith("GNU.sparse.")))

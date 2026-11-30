@@ -26,7 +26,7 @@ import {
 import type { JsonValue } from "../jsonValue.js";
 import { jsonValueByteLength } from "../jsonValueByteLength.js";
 import {
-  boundedViewMessages,
+  boundedViewLimitations,
   completeWithinViewCoverage,
   pageViewCoverage,
 } from "./analysisViewCoverage.js";
@@ -131,11 +131,7 @@ export const projectNativeProcedureReferencesView = (
     source_provider: parent.provider ?? null,
     source_analysis_profile_digest: parent.analysisProfile?.digest ?? null,
     source_parameters: jsonValueSchema.parse(parent.parameters ?? null),
-    limitations: boundedViewMessages(
-      parent.limitations,
-      parent.evidenceId,
-      "limitations",
-    ),
+    limitations: boundedViewLimitations(parent),
     unknowns: [
       "Page coverage describes retained references, not provider discovery completeness or runtime execution.",
     ],
@@ -145,8 +141,8 @@ export const projectNativeProcedureReferencesView = (
       parent.evidenceId,
       "The selected procedure-reference view cannot fit the analysis-view byte budget.",
       {
-        remediationAction:
-          "An individual row or the page context exceeds the fixed 1,048,576-byte projection allowance. Use the complete input Evidence or its local bundle, or retrieve or export the retained parent by the reported ID. If a CLI failure includes a partial observation, that observation is the completed parent.",
+        narrowing:
+          "Use the complete input Evidence or its local bundle, or retrieve or export the retained parent by the reported ID; if a CLI failure includes a partial observation, that observation is the completed parent.",
       },
     );
   if (view.kind === "summary") {

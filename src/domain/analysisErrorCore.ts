@@ -227,6 +227,29 @@ export const fixedCeilingConstraint = (
     fixedAllowance: ceiling,
   });
 
+/**
+ * Refuse at a session setting the caller can change. The structured limit is
+ * that setting. A parser limit still goes through `parseLimitConstraint`.
+ */
+export const sessionSettingConstraint = (
+  operation: string,
+  resource: (typeof ANALYSIS_RESOURCE_KINDS)[number],
+  reason: string,
+  reportedLimits: Readonly<Record<string, JsonValue>> | null,
+  options: Omit<AnalysisErrorOptions, "limit"> &
+    ResourceConstraintRecovery & {
+      readonly limit: NonNullable<AnalysisErrorOptions["limit"]>;
+      readonly requestSent?: boolean;
+    },
+): AnalysisResourceConstraintError =>
+  new AnalysisResourceConstraintError(
+    operation,
+    resource,
+    reason,
+    reportedLimits,
+    { ...options, retryable: false },
+  );
+
 /** Carry one refusal's recovery to an error re-attributed or redacted elsewhere. */
 export const resourceConstraintRecovery = (
   error: AnalysisResourceConstraintError,
@@ -373,13 +396,20 @@ export class AnalysisCapabilityUnavailableError extends AnalysisError {
   readonly fallbackRemediationAction: string | undefined;
   readonly siblingOperations: readonly string[] | undefined;
   readonly siblingReasons: Readonly<Record<string, string>> | undefined;
-  /** Incomplete cleanup must settle before the operation can be retried. */
-  readonly retryable: boolean;
+  /**
+   * Incomplete cleanup must settle before the operation can be retried, so this
+   * follows the live cleanup state: an error built while cleanup was pending
+   * reports retryable once that owner releases.
+   */
+  get retryable(): boolean {
+    return this.#requestedRetryable && !this.cleanupIncomplete;
+  }
   /**
    * Operations the caller can run now that observe part of what this one
    * would answer; the remediation states what they do not establish.
    */
   readonly alternatives: readonly string[];
+  readonly #requestedRetryable: boolean;
 
   constructor(
     readonly providerId: string,
@@ -404,7 +434,7 @@ export class AnalysisCapabilityUnavailableError extends AnalysisError {
     this.fallbackRemediationAction = options?.fallbackRemediationAction;
     this.siblingOperations = options?.siblingOperations;
     this.siblingReasons = options?.siblingReasons;
-    this.retryable = options?.retryable === true && !this.cleanupIncomplete;
+    this.#requestedRetryable = options?.retryable === true;
     this.alternatives = Object.freeze([...(options?.alternatives ?? [])]);
   }
 }
