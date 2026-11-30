@@ -76,6 +76,7 @@ export interface SemanticReturnedReferenceResult {
   readonly references: readonly SemanticReturnedReference[];
   readonly callables: ReadonlySet<t.Function>;
   readonly classes?: ReadonlySet<t.Class>;
+  readonly receiverSources?: ReadonlySet<t.NewExpression | t.ThisExpression>;
   readonly unresolvedInvocation?: boolean;
   readonly precision: "exact" | "widened";
 }
@@ -134,6 +135,10 @@ export const createSemanticReturnedReferences = (
     const functions = new Set<t.Function>();
     const classes =
       consumption === "callable-target" ? new Set<t.Class>() : undefined;
+    const receiverSources =
+      classes === undefined
+        ? undefined
+        : new Set<t.NewExpression | t.ThisExpression>();
     const work: Candidate[] = [];
     const projectionDepths = new WeakMap<
       t.Node,
@@ -153,6 +158,7 @@ export const createSemanticReturnedReferences = (
       callables: functions,
       precision: "exact",
       ...(classes === undefined ? {} : { classes }),
+      ...(receiverSources === undefined ? {} : { receiverSources }),
     };
     const nativeArrayIteration = (array: t.ArrayExpression) =>
       semanticKnownArrayIterationAt(array, state);
@@ -636,13 +642,18 @@ export const createSemanticReturnedReferences = (
                 ) ?? [],
             });
         });
+      } else if (
+        receiverSources !== undefined &&
+        (t.isNewExpression(node) || t.isThisExpression(node))
+      ) {
+        if (current.path === undefined || current.path.length === 0)
+          receiverSources.add(node);
       } else if (t.isNewExpression(node)) {
-        if (classes === undefined)
-          pending.push({
-            ...current,
-            node: node.callee,
-            classKind: "instance",
-          });
+        pending.push({
+          ...current,
+          node: node.callee,
+          classKind: "instance",
+        });
       } else if (t.isClass(node)) {
         if (current.path?.length === 0) classes?.add(node);
         readsAmbientEffects = true;
