@@ -18,6 +18,7 @@ import { createEvidenceBundle } from "../../../src/domain/evidenceBundle.js";
 import { jsonObjectSchema } from "../../../src/domain/jsonValue.js";
 import { batchDecompileResultSchema } from "../../../src/domain/native/batchDecompile.js";
 import { err, ok } from "../../../src/domain/result.js";
+import { GhidraRemoteError } from "../../../src/ghidra/protocol.js";
 import { GhidraSessionError } from "../../../src/ghidra/GhidraSessionError.js";
 import { createServer } from "../../../src/server/createServer.js";
 import { createToolResultDelivery } from "../../../src/server/toolResult.js";
@@ -945,4 +946,330 @@ it("binds views to their parent and each page to its own collection", async () =
     }),
   ])
     expect(parseMcpToolError(rejected).error.code).toBe("invalid_request");
+});
+
+it("projects compact batch failure diagnostics through MCP without losing observations or parent fidelity", async () => {
+  const sharedDiagnostics = {
+    diagnostic_scope: "request",
+    target_path: "/fixtures/program",
+    runtime_root: "/tmp/ghidra-runtime",
+    socket_root: "/tmp/ghidra-sockets",
+    endpoint_path: "/tmp/ghidra-sockets/bridge.sock",
+    padding: "d".repeat(1200),
+  };
+  const ambiguous = (
+    selector: string,
+    candidates: readonly string[],
+    diagnostics: Record<string, string>,
+  ) =>
+    new GhidraSessionError(
+      "remote",
+      `Ghidra procedure name is ambiguous: ${selector}`,
+      diagnostics,
+      {
+        remoteCode: "procedure_ambiguous",
+        cause: new GhidraRemoteError(
+          "procedure_ambiguous",
+          `Ghidra procedure name is ambiguous: ${selector}`,
+          candidates,
+        ),
+      },
+    );
+
+  const harness = await connect("compact", {
+    execute: (operation, input) => {
+      if (operation === "procedure_address") {
+        const selector = String(input.procedure);
+        if (selector === "main") return Promise.resolve(ok("0x401000"));
+        if (selector === "dup")
+          return Promise.resolve(
+            err(ambiguous("dup", ["0x401000", "0x402000"], sharedDiagnostics)),
+          );
+        if (selector === "lookup_only_fail")
+          return Promise.resolve(
+            err(
+              new GhidraSessionError(
+                "remote",
+                "no function: lookup_only_fail",
+                sharedDiagnostics,
+                { remoteCode: "procedure_not_found" },
+              ),
+            ),
+          );
+        if (selector === "same_text_distinct")
+          return Promise.resolve(
+            err(
+              ambiguous(
+                "same_text_distinct",
+                ["0x403000", "0x404000"],
+                sharedDiagnostics,
+              ),
+            ),
+          );
+      }
+      if (operation === "address_name")
+        return Promise.resolve(ok(LABELS[String(input.address)] ?? null));
+      if (operation === "procedure_pseudo_code") {
+        const selector = String(input.procedure);
+        if (selector === "0x401000")
+          return Promise.resolve(ok({ value: MAIN_BODY, limitations: [] }));
+        if (selector === "lookup_only_fail")
+          return Promise.resolve(
+            ok({
+              value: "int lookup_only_fail(void) { return 7; }",
+              limitations: [],
+            }),
+          );
+        if (selector === "dup")
+          return Promise.resolve(
+            err(ambiguous("dup", ["0x401000", "0x402000"], sharedDiagnostics)),
+          );
+        if (selector === "same_text_distinct")
+          return Promise.resolve(
+            err(
+              ambiguous("same_text_distinct", ["0x403000", "0x405000"], {
+                ...sharedDiagnostics,
+                failure_output: "extra decompile log",
+              }),
+            ),
+          );
+      }
+      return Promise.resolve(ok(ghidraFixtureResult(operation, input)));
+    },
+  });
+
+  const selectors = [
+    "dup",
+    "lookup_only_fail",
+    "same_text_distinct",
+    "main",
+    "dup",
+  ];
+  const summary = viewOf(
+    (
+      await harness.call("batch_decompile", {
+        addresses: selectors,
+        detail: "summary",
+      })
+    ).evidence,
+  );
+  const parentId = z.string().parse(summary.parent_evidence_id);
+  const parentBefore = structuredClone(harness.session.evidenceById(parentId));
+
+  const complete = await view(harness, parentId, { collection: "items" });
+  const compact = await view(harness, parentId, {
+    collection: "items",
+    error_detail: "compact",
+  });
+  const explicitComplete = await view(harness, parentId, {
+    collection: "items",
+    where: { indices: [0] },
+    error_detail: "complete",
+  });
+
+  expect(Buffer.byteLength(JSON.stringify(compact.items))).toBeLessThan(
+    Buffer.byteLength(JSON.stringify(complete.items)),
+  );
+  expect(compact.items).toMatchObject([
+    {
+      index: 0,
+      address: "dup",
+      procedure: {
+        status: "unknown",
+        error: {
+          projection: "matches-item-error-except-operation",
+          code: "invalid_request",
+          category: "invalid_input",
+          operation: "procedure_address",
+          complete_error_in_parent: true,
+        },
+      },
+      status: "error",
+      error: {
+        projection: "compact",
+        code: "invalid_request",
+        details: {
+          operation: "procedure_pseudo_code",
+          refusal: {
+            kind: "ambiguous_selector",
+            candidates: ["0x401000", "0x402000"],
+          },
+        },
+        omitted_detail_keys: ["diagnostics"],
+        complete_error_in_parent: true,
+      },
+    },
+    {
+      index: 1,
+      address: "lookup_only_fail",
+      procedure: {
+        status: "unknown",
+        error: {
+          projection: "compact",
+          details: { operation: "procedure_address" },
+          omitted_detail_keys: ["diagnostics"],
+        },
+      },
+      status: "ok",
+    },
+    {
+      index: 2,
+      address: "same_text_distinct",
+      procedure: {
+        status: "unknown",
+        error: {
+          projection: "compact",
+          details: {
+            operation: "procedure_address",
+            refusal: { candidates: ["0x403000", "0x404000"] },
+          },
+          omitted_detail_keys: ["diagnostics"],
+        },
+      },
+      status: "error",
+      error: {
+        projection: "compact",
+        details: {
+          operation: "procedure_pseudo_code",
+          refusal: { candidates: ["0x403000", "0x405000"] },
+        },
+        omitted_detail_keys: ["diagnostics"],
+      },
+    },
+    {
+      index: 3,
+      address: "main",
+      procedure: { status: "resolved", address: "0x401000", name: "main" },
+      status: "ok",
+    },
+    {
+      index: 4,
+      address: "dup",
+      procedure: {
+        status: "unknown",
+        error: {
+          projection: "matches-item-error-except-operation",
+          operation: "procedure_address",
+        },
+      },
+      status: "error",
+      error: { projection: "compact" },
+    },
+  ]);
+
+  // Complete retained diagnostics remain retrievable without repeating analysis.
+  expect(explicitComplete.items).toMatchObject([
+    {
+      index: 0,
+      address: "dup",
+      procedure: {
+        status: "unknown",
+        error: {
+          details: {
+            operation: "procedure_address",
+            diagnostics: expect.objectContaining({ padding: "d".repeat(1200) }),
+          },
+        },
+      },
+      status: "error",
+      error: {
+        details: {
+          operation: "procedure_pseudo_code",
+          diagnostics: expect.objectContaining({ padding: "d".repeat(1200) }),
+        },
+      },
+    },
+  ]);
+  expect(harness.session.evidenceById(parentId)).toEqual(parentBefore);
+});
+
+it("recovers an oversized single failed batch row by offering compact error_detail", async () => {
+  const budget = 64 * 1024;
+  const hugeDiagnostics = {
+    diagnostic_scope: "request",
+    padding: "d".repeat(budget),
+  };
+  const harness = await connect("compact", {
+    budget,
+    execute: (operation, input) => {
+      if (
+        operation === "procedure_address" ||
+        operation === "procedure_pseudo_code"
+      )
+        return Promise.resolve(
+          err(
+            new GhidraSessionError(
+              "remote",
+              "Ghidra procedure name is ambiguous: dup",
+              hugeDiagnostics,
+              {
+                remoteCode: "procedure_ambiguous",
+                cause: new GhidraRemoteError(
+                  "procedure_ambiguous",
+                  "Ghidra procedure name is ambiguous: dup",
+                  ["0x401000", "0x402000"],
+                ),
+              },
+            ),
+          ),
+        );
+      return Promise.resolve(ok(ghidraFixtureResult(operation, input)));
+    },
+  });
+  const summary = viewOf(
+    (
+      await harness.call("batch_decompile", {
+        addresses: ["dup"],
+        detail: "summary",
+      })
+    ).evidence,
+  );
+  const parentId = z.string().parse(summary.parent_evidence_id);
+  const overflow = parseMcpToolError(
+    await harness.reply("inspect_analysis_view", {
+      source: retained(parentId),
+      view: { kind: "batch-decompile", collection: "items", limit: 1 },
+    }),
+  ).error;
+  expect(overflow.code).toBe("resource_constraint");
+  const continuation = z
+    .object({
+      details: z.object({
+        reported_limits: z.object({
+          continuation: z.object({
+            name: z.literal("inspect_analysis_view"),
+            arguments: inspectAnalysisViewContract.inputSchema,
+          }),
+        }),
+      }),
+    })
+    .parse(overflow).details.reported_limits.continuation;
+  expect(continuation.arguments.view).toMatchObject({
+    kind: "batch-decompile",
+    collection: "items",
+    limit: 1,
+    error_detail: "compact",
+  });
+  const recovered = await harness.call(
+    continuation.name,
+    continuation.arguments,
+  );
+  expect(viewOf(recovered.evidence).items).toMatchObject([
+    {
+      index: 0,
+      address: "dup",
+      procedure: {
+        status: "unknown",
+        error: {
+          projection: "matches-item-error-except-operation",
+          operation: "procedure_address",
+        },
+      },
+      status: "error",
+      error: {
+        projection: "compact",
+        omitted_detail_keys: ["diagnostics"],
+      },
+    },
+  ]);
 });

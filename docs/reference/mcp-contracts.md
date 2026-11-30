@@ -976,7 +976,19 @@ and provider identities:
   and `where.statuses` filter exactly and combine; an item with unknown identity
   never matches `procedure_addresses`. Omitted filters select all, and empty
   arrays select none. `offset` and `limit` default to 0 and 64.
-  `include_pseudocode: true` adds each selected body.
+  `include_pseudocode: true` adds each selected body. `error_detail` defaults to
+  `"complete"` (exact retained error objects); `error_detail: "compact"` keeps
+  actionable error fields (`code`, `category`, `message`, `retryable`, `retry`,
+  `remediation`, `recovery`, and non-diagnostic `details` such as `operation`,
+  `provider_id`, `issues`, `refusal` candidates, and `related_operations`),
+  omits verbose diagnostic detail keys (listing them in `omitted_detail_keys`
+  with `complete_error_in_parent: true`), and replaces `procedure.error` on an
+  `error` row with a `matches-item-error-except-operation` summary (preserving
+  its own `code`, `category`, `operation`, and `provider_id`) only when every
+  structured field of the retained lookup and decompile errors matches
+  canonically except `details.operation` (and a matching
+  `details.refusal.operation`). Complete retained error objects remain
+  in `parent_evidence_id` and in `items` with `error_detail: "complete"`.
 - `pseudocode`: one `index`'s text in UTF-16 code-unit pages. `offset` and `limit`
   default to 0 and 16,384, and `coverage` measures that body. An offset inside a
   surrogate pair is refused, and a limit ending inside one stops before it. An
@@ -987,8 +999,9 @@ about functions outside the batch. Evidence `limitations` aggregate every item's
 provider observations; every item, successful or not, also keeps its own
 observation's limitations, and an unavailable item keeps the provider's
 `pseudocode_absence` reason when one was reported. A page over the response budget offers a smaller selection
-from the same `source`: fewer rows, or one body's `pseudocode` pages when a single
-row does not fit. An inline source offers none, because the record cannot be
+from the same `source`: fewer rows, one body's `pseudocode` pages when a single
+row with inline pseudocode does not fit, or `error_detail: "compact"` when a
+single error-bearing row in complete error mode does not fit. An inline source offers none, because the record cannot be
 repeated in that reply; resend it with a smaller selection.
 `export_evidence_bundle` remains the complete alternative. The CLI has no batch command; save the Evidence and use
 `inspect-analysis-view` with an `evidence-file` source or `--evidence-bundle`.

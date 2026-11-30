@@ -5,7 +5,32 @@ import { signedAfterPackingExplanationSchema } from "./artifactIntegrity.js";
 import { jsonValueSchema } from "./jsonValue.js";
 import type { AnalysisErrorProjection } from "./analysisErrorProjection.js";
 
-const categorySchema = z.enum([
+export const analysisErrorCodeSchema = z.enum([
+  "invalid_request",
+  "access_denied",
+  "artifact_changed",
+  "unreadable_output",
+  "capability_unavailable",
+  "unsupported_target",
+  "provider_unavailable",
+  "provider_timeout",
+  "resource_constraint",
+  "cancelled",
+  "artifact_integrity_mismatch",
+  "artifact_operation_failed",
+  "evidence_integrity_mismatch",
+  "partial",
+  "target_integrity_mismatch",
+  "input_conflict",
+  "host_io_failed",
+  "process_capture_failed",
+  "cleanup_incomplete",
+  "revision_conflict",
+  "configuration_invalid",
+  "target_unavailable",
+  "execution_failure",
+] satisfies readonly AnalysisErrorProjection["code"][]);
+export const analysisErrorCategorySchema = z.enum([
   "invalid_input",
   "unsupported_provider",
   "unsupported_target",
@@ -16,22 +41,31 @@ const categorySchema = z.enum([
   "resource_constraint",
   "unavailable",
   "execution_failure",
+] satisfies readonly AnalysisErrorProjection["category"][]);
+export const analysisErrorRetrySchema = z.enum([
+  "none",
+  "backoff",
+  "after_change",
 ]);
-const remediationSchema = z
+export const analysisErrorRetryClassSchema = z.enum([
+  "same_call",
+  "change_first",
+  "never",
+  "unknown_outcome",
+]);
+export const analysisErrorRemediationSchema = z
   .object({
     action: z.string().min(1),
   })
   .strict();
 const common = {
-  category: categorySchema,
+  category: analysisErrorCategorySchema,
   message: z.string().min(1),
   retryable: z.boolean(),
   // Always produced; optional when reading errors retained by earlier releases.
-  retry_class: z
-    .enum(["same_call", "change_first", "never", "unknown_outcome"])
-    .optional(),
-  retry: z.enum(["none", "backoff", "after_change"]).optional(),
-  remediation: remediationSchema,
+  retry_class: analysisErrorRetryClassSchema.optional(),
+  retry: analysisErrorRetrySchema.optional(),
+  remediation: analysisErrorRemediationSchema,
   recovery: analysisErrorRecoverySchema.optional(),
 };
 const genericDetails = z.record(z.string(), jsonValueSchema).optional();
