@@ -401,9 +401,10 @@ export const parseBflt = (
   let tableRead = false;
   const relocEnd = relocStart + relocCount * RELOCATION_BYTES;
   if (image !== null && relocCount > 0) {
-    if (relocStart < Math.max(BFLT_HEADER_SIZE, dataStart)) {
+    // The producer places the relocation table after the initialized data.
+    if (relocStart < Math.max(BFLT_HEADER_SIZE, dataStart, dataEnd)) {
       limitations.push(
-        `The relocation table starts before the data segment at ${hex(relocStart)}; relocations are not listed.`,
+        `The relocation table starts before the end of the data segment at ${hex(relocStart)}; relocations are not listed.`,
       );
       complete = false;
     } else if (relocEnd > image.length) {
