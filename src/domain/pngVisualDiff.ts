@@ -16,6 +16,7 @@ import {
   readPngIhdrFacts,
 } from "./pngHeader.js";
 import { BinaryReader } from "./binaryContainer.js";
+import { fixedAllowanceOptions } from "./fixedAllowanceRemediation.js";
 
 interface DecodedPng {
   readonly width: number;
@@ -340,10 +341,16 @@ const pngWorkingMemoryError = (
       after_dimensions:
         after === null ? null : { width: after.width, height: after.height },
     },
-    {
-      remediationAction:
-        "Compare smaller screenshots or reduce their viewport dimensions before capture.",
-    },
+    fixedAllowanceOptions(
+      "The screenshot comparison working-memory allowance",
+      "bytes",
+      {
+        limit: PNG_COMPARISON_WORKING_MEMORY_BYTES,
+        unit: "bytes",
+        narrowing:
+          "Capture smaller screenshots or reduce their viewport dimensions.",
+      },
+    ),
   );
 
 const inflatePng = (compressed: Buffer, maxOutputLength: number): Buffer => {

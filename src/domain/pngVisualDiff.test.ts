@@ -8,6 +8,7 @@ import {
   AnalysisResourceConstraintError,
   AnalysisTargetFailureError,
 } from "./analysisErrorCore.js";
+import { projectAnalysisError } from "./analysisErrorProjection.js";
 import {
   compareWebScreenshotsInputSchema,
   createWebScreenshotArtifact,
@@ -243,6 +244,23 @@ describe("PNG comparison memory budget", () => {
           after_dimensions: { width: 0x7fffffff, height: 1 },
         },
       });
+      if (!(cause instanceof AnalysisResourceConstraintError)) throw cause;
+      const projected = projectAnalysisError(cause);
+      expect(projected.retryable).toBe(false);
+      expect(projected.details?.refusal).toEqual({
+        kind: "fixed_ceiling",
+        operation: "compare_web_screenshots",
+        allowance: "The screenshot comparison working-memory allowance",
+        allowance_kind: "bytes",
+        limit: 256 * 1024 * 1024,
+        unit: "bytes",
+        narrowing:
+          "Capture smaller screenshots or reduce their viewport dimensions.",
+      });
+      expect(projected.remediation.action).toContain("fixed byte allowance");
+      expect(projected.remediation.action).toContain(
+        "Capture smaller screenshots",
+      );
     }
   });
 });
