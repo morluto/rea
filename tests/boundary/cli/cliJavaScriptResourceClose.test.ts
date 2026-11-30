@@ -262,6 +262,7 @@ it("keeps the primary analysis error when one-shot finalization fails and retain
     );
     expect(attempts).toBe(1);
     expect(result).toMatchObject({
+      error: "JavaScript application analysis failed",
       code: "cleanup_incomplete",
       details: {
         execution_failure: "invalid_request",

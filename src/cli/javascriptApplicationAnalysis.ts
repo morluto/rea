@@ -21,6 +21,7 @@ import { classifyProviderFailure } from "../providers/classifyProviderFailure.js
 import { artifactCloseFailureDialect } from "../providers/artifactCloseFailure.js";
 
 const OPERATION = "analyze_javascript_application";
+const CLI_ERROR = "JavaScript application analysis failed";
 
 /**
  * Combine repeated `--source-path` values with `--source-paths-json`, an inline
@@ -178,9 +179,12 @@ export const runCliJavaScriptApplicationAnalysis = async (
           completedBeforeCleanup?.ok ? completedBeforeCleanup.value : undefined,
       },
     );
+    const output = finalized.ok
+      ? finalized
+      : { ok: false as const, error: { error: CLI_ERROR, ...finalized.error } };
     return delivery === undefined
-      ? projectCliAnalysisResult(finalized)
-      : publishCliAnalysisEvidence(finalized, {
+      ? projectCliAnalysisResult(output)
+      : publishCliAnalysisEvidence(output, {
           ...delivery,
           operation: OPERATION,
           signal: signal ?? new AbortController().signal,
@@ -206,7 +210,7 @@ export const runCliJavaScriptApplicationAnalysis = async (
 const cliError = (
   error: Parameters<typeof projectAnalysisError>[0],
 ): JsonValue => ({
-  error: "JavaScript application analysis failed",
+  error: CLI_ERROR,
   ...projectAnalysisError(error),
 });
 
