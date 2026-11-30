@@ -193,26 +193,28 @@ new Worker(new URL("./worker.js", import.meta.url));`;
   expect(worker?.specifier).toBe(specifier);
 });
 
-it("retains getter-derived ambient escapes once per invoked read site", () => {
-  const source = `const box={loader:require,get trigger(){this.loader.resolve=this.loader;return 0}};
+it("retains projected ambient writes and escapes at their getter read sites", () => {
+  const source = `const box={loader:require,get trigger(){this.loader.resolve=this.loader},get expose(){observe(this.loader)}};
 box.trigger;
-box.trigger;`;
+box.trigger;
+box.expose;`;
   const parsed = parseJavaScriptSource(source);
   if (parsed === null) throw new Error("Expected getter fixture");
   const index = completeSemanticSteps(
     indexJavaScriptBindingsWithReceiversSteps(parsed.program),
   );
   completeSemanticSteps(index.indexMemberMutationFactsSteps());
-  const effects = index.bindings.ambientEscapeEffects.filter(
-    ({ path }) =>
-      JSON.stringify(path) === JSON.stringify(["global", "require", null]),
-  );
-  expect(
-    effects.map(({ node }) =>
-      node === undefined ? null : source.slice(node.start ?? 0, node.end ?? 0),
-    ),
-  ).toEqual(["box.trigger", "box.trigger"]);
-  expect(effects[0]?.node).not.toBe(effects[1]?.node);
+  const loaderEffects = (effects: typeof index.bindings.ambientWriteEffects) =>
+    effects
+      .filter(({ path }) => path[0] === "global" && path[1] === "require")
+      .map(({ path, node }) => [path.slice(2), node?.start]);
+  expect(loaderEffects(index.bindings.ambientWriteEffects)).toEqual([
+    [["resolve"], source.indexOf("box.trigger")],
+    [["resolve"], source.lastIndexOf("box.trigger")],
+  ]);
+  expect(loaderEffects(index.bindings.ambientEscapeEffects)).toEqual([
+    [[null], source.indexOf("box.expose")],
+  ]);
 });
 
 const globalFetchWriteSites = (body: string): string[] => {

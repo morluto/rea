@@ -480,18 +480,19 @@ export const ambientPathMayObserveAt = (
   );
 };
 
-/** Projected getter operands escape at the member read that invoked the getter. */
-export const ambientMemberReadMayExposeAt = (
+/** Writes and escapes projected through a getter occur at the read that invoked it. */
+export const ambientMemberReadMayChangeAt = (
   state: JavaScriptSemanticAnalysisState,
   read: t.Node,
   path: readonly string[],
-): boolean =>
-  ambientPathEffects(state, path).escapes.some(
-    ({ node }) =>
-      node !== undefined &&
-      state.projectedPropertyReadSites.has(node) &&
-      semanticEffectMayPrecede(state, read, node),
-  );
+): boolean => {
+  const { writes, escapes } = ambientPathEffects(state, path);
+  const projectedBeforeRead = ({ node }: AmbientEffect): boolean =>
+    node !== undefined &&
+    state.projectedPropertyReadSites.has(node) &&
+    semanticEffectMayPrecede(state, read, node);
+  return writes.some(projectedBeforeRead) || escapes.some(projectedBeforeRead);
+};
 
 /**
  * `mayObserve` for an unbound name: whether a recorded assignment to the

@@ -212,7 +212,8 @@ cliTest(
     );
     await writeFile(
       join(root, "getter.cjs"),
-      `const box={owner:module,get value(){observe(this.owner);return 0}};
+      `const box={owner:module,get reset(){delete this.owner.exports},get value(){observe(this.owner);return 0}};
+     void box.reset;
      require('fs').readFileSync('before-getter.json');
      const fs = require('fs');
      const {value} = box;

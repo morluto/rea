@@ -136,6 +136,10 @@ interface MutationSelectionContext {
 }
 
 type ValueEffect = "write" | "escape";
+type MemberOperation = ValueEffect | "delete";
+
+const propertyWriteOperation = (site: t.Node): "write" | "delete" =>
+  t.isUnaryExpression(site, { operator: "delete" }) ? "delete" : "write";
 
 /** Preserve uncertainty from property writes and references exposed to calls, yielding during traversal and fixpoint iteration. */
 
@@ -393,6 +397,11 @@ const localPropertyMethods = (
 type AccessorEffectOperand =
   | { readonly kind: "escape"; readonly node: t.Node }
   | {
+      readonly kind: "write" | "delete";
+      readonly node: t.Node;
+      readonly key: PropertyPath[number];
+    }
+  | {
       readonly kind: "read";
       readonly node: t.Node;
       readonly path: PropertyPath;
@@ -426,10 +435,15 @@ const accessorEffectOperands = (
     const { node } = execution;
     switch (execution.kind) {
       case "property-write":
-        if (!execution.readsFirst)
-          for (const target of semanticWriteTargets(execution.target))
-            writeOnly.add(target);
-        escape(execution.operands);
+        for (const target of semanticWriteTargets(execution.target)) {
+          if (!execution.readsFirst) writeOnly.add(target);
+          if (!t.isIdentifier(target))
+            operands.push({
+              kind: propertyWriteOperation(node),
+              node: target.object,
+              key: semanticStaticPropertyKey(target.property, target.computed),
+            });
+        }
         return;
       case "property-read":
         if (
@@ -564,16 +578,21 @@ export function* collectSemanticMemberMutationsSteps(
     );
   };
   const returnedReferences = createSemanticReturnedReferences(state);
-  const propertyReadEffects = (
+  const markPropertyReadEffects = (
+    site: t.Node,
     root: t.Node,
     path: PropertyPath,
     lookup: "prototype" | "own" = "prototype",
     invoke = false,
-  ): readonly JavaScriptSemanticObjectReference[] => {
-    if (!invoke && !accessorKeyMayExist(path.at(-1), "get")) return [];
+  ): void => {
+    if (!invoke && !accessorKeyMayExist(path.at(-1), "get")) return;
     const pending = [{ node: root, path, lookup, invoke }];
     const examined = new Set<string>();
-    const effects: JavaScriptSemanticObjectReference[] = [];
+    const effects: {
+      kind: MemberOperation;
+      node: t.Node;
+      path: PropertyPath;
+    }[] = [];
     for (let cursor = 0; cursor < pending.length; cursor++) {
       const {
         node: selectedRoot,
@@ -592,7 +611,9 @@ export function* collectSemanticMemberMutationsSteps(
       examined.add(identity);
       if (examined.size > state.precision.alias_selections) {
         state.observations.valueResourceLimits.add("alias-selections");
-        return [{ node: root, path: [] }];
+        effects.length = 0;
+        effects.push({ kind: "escape", node: root, path: [] });
+        break;
       }
       const receiver = selected.slice(0, -1);
       if (
@@ -606,7 +627,7 @@ export function* collectSemanticMemberMutationsSteps(
           selectedLookup,
         )?.length ?? 1) > 0
       )
-        effects.push({ node: selectedRoot, path: receiver });
+        effects.push({ kind: "escape", node: selectedRoot, path: receiver });
       const methods = localPropertyMethods(
         selectedRoot,
         selected,
@@ -616,7 +637,7 @@ export function* collectSemanticMemberMutationsSteps(
         selectedLookup,
       );
       if (methods === undefined) {
-        effects.push({ node: selectedRoot, path: receiver });
+        effects.push({ kind: "escape", node: selectedRoot, path: receiver });
         continue;
       }
       for (const method of methods) {
@@ -656,21 +677,37 @@ export function* collectSemanticMemberMutationsSteps(
               const target = receiverReference
                 ? [...receiver, ...reference.path]
                 : reference.path;
-              if (operand.kind === "escape" || t.isSuper(operand.node))
-                effects.push({ node: targetRoot, path: target });
-              else
+              if (
+                operand.kind === "escape" ||
+                reference.escapes ||
+                t.isSuper(operand.node)
+              )
+                effects.push({
+                  kind: "escape",
+                  node: targetRoot,
+                  path: target,
+                });
+              else if (operand.kind === "read")
                 pending.push({
                   node: targetRoot,
                   path: [...target, ...operand.path],
                   lookup: operand.lookup,
                   invoke: operand.invoke === true,
                 });
+              else
+                effects.push({
+                  kind: operand.kind,
+                  node: targetRoot,
+                  path: [...target, operand.key],
+                });
             }
           }
         }
       }
     }
-    return effects;
+    if (effects.length > 0) state.projectedPropertyReadSites.add(site);
+    for (const effect of effects)
+      markValue(effect.node, effect.path, new Set(), effect.kind, site);
   };
   const parents = state.parentsByNode;
   const observablePaths = observableMutationPaths(state);
@@ -937,7 +974,7 @@ export function* collectSemanticMemberMutationsSteps(
     node: t.Node,
     path: PropertyPath,
     bindings: ReadonlySet<string>,
-    effect: ValueEffect = "write",
+    operation: MemberOperation = "write",
     mutation?: t.Node,
     originAt: t.Node | undefined = mutation,
     ownerInitializer?: t.Node,
@@ -946,6 +983,7 @@ export function* collectSemanticMemberMutationsSteps(
     definiteReceiver = true,
     selection?: MutationSelectionContext,
   ): void => {
+    const effect: ValueEffect = operation === "delete" ? "write" : operation;
     type JoinedProjection = {
       readonly path: PropertyPath;
       readonly definiteReceiver: boolean;
@@ -1490,9 +1528,8 @@ export function* collectSemanticMemberMutationsSteps(
         // Invoking a setter exposes the receiver, including shared children.
         // Preserve the explicit target write separately; deleting never invokes it.
         if (
-          effect === "write" &&
-          (mutation === undefined || !propertyDefinitions.has(mutation)) &&
-          !t.isUnaryExpression(mutation, { operator: "delete" })
+          operation === "write" &&
+          (mutation === undefined || !propertyDefinitions.has(mutation))
         ) {
           const selectedPath = path;
           if (
@@ -2072,7 +2109,7 @@ export function* collectSemanticMemberMutationsSteps(
           target.object,
           [semanticStaticPropertyKey(target.property, target.computed)],
           new Set(),
-          "write",
+          propertyWriteOperation(mutation),
           mutation,
           mutation,
           undefined,
@@ -2270,15 +2307,13 @@ export function* collectSemanticMemberMutationsSteps(
       }
       for (const source of semanticPropertyReadSources(node, parent, state)) {
         if (semanticReferenceSourcesInactive(source, state)) continue;
-        for (const effect of propertyReadEffects(
+        markPropertyReadEffects(
+          source.mutation,
           source.node,
           source.projection,
           source.lookup,
           source.invoke === true,
-        )) {
-          state.projectedPropertyReadSites.add(source.mutation);
-          markEscaped(effect.node, source.mutation, effect.path);
-        }
+        );
       }
       for (const execution of executions)
         switch (execution.kind) {
@@ -2297,12 +2332,9 @@ export function* collectSemanticMemberMutationsSteps(
                 t.isOptionalMemberExpression(node)) &&
               !writeOnlyMembers.has(node)
             )
-              for (const effect of propertyReadEffects(node.object, [
+              markPropertyReadEffects(node, node.object, [
                 semanticStaticPropertyKey(node.property, node.computed),
-              ])) {
-                state.projectedPropertyReadSites.add(node);
-                markEscaped(effect.node, node, effect.path);
-              }
+              ]);
             break;
           case "property-write":
             markTarget(execution.target, node);

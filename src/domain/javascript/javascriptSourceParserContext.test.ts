@@ -530,6 +530,23 @@ it.each([
   expect(semanticRequireLoaderAt(required, state, new Set())).toBe(loader);
 });
 
+it.each([
+  ["this.owner.exports={}", "const copy={...box}", "commonjs-loader"],
+  ["this.owner.require=custom", "const {value}=box", "unknown"],
+  ["delete this.relay", "void box.value", "commonjs-loader"],
+  ["this.relay=0", "void box.value", "unknown"],
+])(
+  "projects a getter write to its selected member: %s",
+  (write, use, loader) => {
+    const { required, state } = unboundRequireCall(
+      `const box={owner:module,set relay(v){observe(this.owner)},get value(){${write}}}; ${use}; require('fs')`,
+      "fixture.cjs",
+      "commonjs",
+    );
+    expect(semanticRequireLoaderAt(required, state, new Set())).toBe(loader);
+  },
+);
+
 it.each(unboundRequireCases)(
   "agrees on loader and origin for a CommonJS require in $source ($why)",
   ({ source, precedes }) => {

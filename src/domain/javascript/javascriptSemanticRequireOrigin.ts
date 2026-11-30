@@ -56,7 +56,7 @@ import {
 import {
   ambientBindingMayObserveWriteAt,
   ambientPathMayObserveAt,
-  ambientMemberReadMayExposeAt,
+  ambientMemberReadMayChangeAt,
   ambientPathOrMemberMayHaveChanged,
   bindingHasUnmodeledMemberValues,
   opaqueCodeMayRebindBinding,
@@ -145,7 +145,7 @@ const commonJsDelegateChangedAt = (
   use: "read" | "effect" = "read",
 ): boolean =>
   (use === "read" &&
-    ambientMemberReadMayExposeAt(state, node, [
+    ambientMemberReadMayChangeAt(state, node, [
       "commonjs-module",
       "require",
     ])) ||
