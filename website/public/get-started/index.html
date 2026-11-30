@@ -399,7 +399,14 @@ rea.cmd setup</code></pre>
 arch=$(uname -m | sed 's/x86_64/x64/;s/aarch64/arm64/')
 file=$(curl -fsSL https://nodejs.org/dist/latest-v24.x/SHASUMS256.txt | awk "/linux-${arch}\\.tar\\.xz$/ {print \$2; exit}")
 curl -fsSL "https://nodejs.org/dist/latest-v24.x/${file}" | tar -xJ -C "$HOME/.local" --strip-components=1
-for rc in "$HOME/.profile" "$HOME/.bashrc" "$HOME/.zshrc"; do
+bash_profile="$HOME/.profile"
+for candidate in "$HOME/.bash_profile" "$HOME/.bash_login"; do
+  if [ -f "$candidate" ]; then
+    bash_profile="$candidate"
+    break
+  fi
+done
+for rc in "$HOME/.profile" "$bash_profile" "$HOME/.bashrc" "$HOME/.zshrc"; do
   grep -Fq '$HOME/.local/bin' "$rc" 2&gt;/dev/null || echo 'export PATH="$HOME/.local/bin:$PATH"' &gt;&gt; "$rc"
 done</code></pre>
                 </div>
