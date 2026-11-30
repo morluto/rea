@@ -781,14 +781,12 @@ const pnpmDlxCache = (
  * `xfs-<hex>/dlx-<pid>/node_modules/.bin/<bin>`, but Yarn Berry's default PnP
  * linker writes a `<bin>` wrapper directly in a second `xfs-<hex>` directory
  * and puts only that directory on `PATH`. Both wrappers are regenerated per
- * run. `modules` is the root of the `node_modules/.bin` tail, or the listed
- * path itself for the bare wrapper, so the temp directory is the first or
- * second segment above it.
+ * run. This matcher handles the project tree; the bare wrapper must have
+ * the temporary directory as its immediate parent.
  */
 const yarnDlxCache = (segments: readonly string[], modules: number): boolean =>
-  [modules - 2, modules - 1].some((index) =>
-    YARN_DLX_TEMP.test(segmentAt(segments, index) ?? ""),
-  );
+  YARN_DLX_TEMP.test(segmentAt(segments, modules - 2) ?? "") &&
+  /^dlx-[0-9]+$/u.test(segmentAt(segments, modules - 1) ?? "");
 
 const bunxCache = (segments: readonly string[], modules: number): boolean =>
   BUNX_TEMP_DIR.test(segmentAt(segments, modules - 1) ?? "") ||
@@ -805,7 +803,7 @@ const bunxCache = (segments: readonly string[], modules: number): boolean =>
  * The listed path ends at `node_modules/.bin/<bin>` under one of:
  * - npm exec: `_npx/<16 hex>`
  * - pnpm dlx: `dlx/<64 or 32 hex>/pkg` or `dlx/<64 or 32 hex>/<time>-<pid>`
- * - yarn dlx: `xfs-<8 or 9 hex>` (an ancestor, below)
+ * - yarn dlx: `xfs-<8 or 9 hex>/dlx-<pid>`
  * - bunx: `.bunx-<uid>/<package>` or `bunx-<uid>-<package>`
  *
  * Yarn also writes a `<bin>` wrapper directly in a bare `xfs-<8 or 9 hex>`
@@ -820,7 +818,7 @@ const packageRunnerCacheShim = (
   const segments = packageRunnerSegments(path, platform);
   const modules = packageRunnerBinRoot(segments);
   if (modules === undefined) {
-    return segments.length >= 2 && yarnDlxCache(segments, segments.length - 1);
+    return YARN_DLX_TEMP.test(segmentAt(segments, segments.length - 2) ?? "");
   }
   return (
     npxCache(segments, modules) ||

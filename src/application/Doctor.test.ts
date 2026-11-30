@@ -1406,6 +1406,10 @@ const POSIX_INSTALLATIONS = [
   "/__rea_doctor_fixture__/opt/tools/dlx-74/node_modules/.bin/rea",
   "/__rea_doctor_fixture__/opt/xfs-904b1c0/rea",
   "/__rea_doctor_fixture__/opt/xfs-904b1c0/bin/rea",
+  "/__rea_doctor_fixture__/opt/xfs-deadbeef/bin/rea",
+  "/__rea_doctor_fixture__/work/xfs-deadbeef/project/node_modules/.bin/rea",
+  "/__rea_doctor_fixture__/work/xfs-deadbeef/dlx-tools/node_modules/.bin/rea",
+  "/__rea_doctor_fixture__/work/xfs-deadbeef/node_modules/.bin/rea",
   "/__rea_doctor_fixture__/cache\\_npx\\af752b9a01234567\\node_modules\\.bin\\rea",
 ] as const;
 
@@ -1436,6 +1440,10 @@ const WINDOWS_INSTALLATIONS = [
   "C:\\__rea_doctor_fixture__\\.bun\\bin\\rea.exe",
   "C:\\__rea_doctor_fixture__\\.yarn\\bin\\rea.cmd",
   "D:\\__rea_doctor_fixture__\\src\\rea\\node_modules\\.bin\\rea.cmd",
+  "C:\\__rea_doctor_fixture__\\tools\\xfs-DEADBEEF\\bin\\rea.cmd",
+  "C:\\__rea_doctor_fixture__\\work\\xfs-DEADBEEF\\project\\node_modules\\.bin\\rea.cmd",
+  "C:\\__rea_doctor_fixture__\\work\\xfs-DEADBEEF\\dlx-tools\\node_modules\\.bin\\rea.cmd",
+  "C:\\__rea_doctor_fixture__\\work\\xfs-DEADBEEF\\node_modules\\.bin\\rea.cmd",
 ] as const;
 
 const listedLaunchers = (
