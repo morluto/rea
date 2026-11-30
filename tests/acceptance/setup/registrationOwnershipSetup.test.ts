@@ -190,6 +190,43 @@ cliTest(
   },
 );
 
+cliTest(
+  "setup refreshes a verified REA package script when its Node path is gone",
+  async ({ cli }) => {
+    const home = await createTestTempDirectory("rea-setup-missing-runtime-");
+    const config = join(home, ".claude.json");
+    const script = await installPackage(
+      join(home, "npm-cache", "_npx", "af752b90", "node_modules", "rea-agents"),
+      reaManifest,
+    );
+    const runtime = join(home, "old-runtime", "node");
+    const original = JSON.stringify({
+      mcpServers: {
+        rea: {
+          command: runtime,
+          args: [script, "mcp"],
+          env: { CUSTOM: "keep" },
+        },
+        peer: { command: "peer" },
+      },
+    });
+    await writeFile(config, original);
+    const result = await cli.run({
+      arguments: [...setup, "--yes"],
+      cwd: home,
+      environment: { HOME: home, USERPROFILE: home, CLAUDE_CONFIG_DIR: home },
+    });
+    expect(result.exitCode, result.stdout).toBe(0);
+    expect(JSON.parse(await readFile(config, "utf8"))).toMatchObject({
+      mcpServers: {
+        rea: { command: process.execPath, env: { CUSTOM: "keep" } },
+        peer: { command: "peer" },
+      },
+    });
+    expect(await readFile(`${config}.rea.backup`, "utf8")).toBe(original);
+  },
+);
+
 for (const runtime of ["current", "other"] as const)
   cliTest(
     `setup refreshes a launcher of another installed REA package (${runtime} runtime)`,
