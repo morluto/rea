@@ -94,14 +94,17 @@ export const loadCliRuntime = async (
           await import("./cli/javascriptApplicationAnalysis.js")
         ).CliJavaScriptAnalysisHost("invocation")
       : undefined;
-  const { createCliResourceCloser } = await import("./cli/cliResources.js");
-  const closeCliResources = createCliResourceCloser(
-    ...(javascriptAnalysis === undefined
-      ? []
-      : [() => javascriptAnalysis.close()]),
-  );
+  const { createCliResourceCloser, closeCliResources: closeProcessResources } =
+    await import("./cli/cliResources.js");
+  const retainInvocationOwner = (close: () => Promise<void>) =>
+    createCliResourceCloser(
+      close,
+      ...(javascriptAnalysis === undefined
+        ? []
+        : [() => javascriptAnalysis.close()]),
+    );
   if (ids === undefined) {
-    const { createCli } = await import("./cli.js");
+    const { createCli, closeCliResources } = await import("./cli.js");
     return {
       createCli: (resultOutput) =>
         createCli(
@@ -111,7 +114,7 @@ export const loadCliRuntime = async (
           savedDefaults,
           javascriptAnalysis,
         ),
-      closeCliResources,
+      closeCliResources: retainInvocationOwner(closeCliResources),
     };
   }
   const selected = ids.map((id) => CLI_COMMAND_REGISTRATIONS[id]);
@@ -137,6 +140,6 @@ export const loadCliRuntime = async (
           ? {}
           : { createAnalysis: analysis.createDirectAnalysis }),
       }),
-    closeCliResources,
+    closeCliResources: retainInvocationOwner(closeProcessResources),
   };
 };

@@ -62,16 +62,13 @@ const settleCliResources = async (
 export const closeCliResources = (): Promise<void> =>
   settleCliResources([...closers.values()]);
 
-/** Retain invocation owners alongside the process owners until they close. */
+/** Retain all runtime owners and share each attempt until every owner settles. */
 export const createCliResourceCloser = (
-  ...invocationOwners: readonly (() => Promise<void>)[]
+  ...owners: readonly (() => Promise<void>)[]
 ): (() => Promise<void>) => {
   let closing: Promise<void> | undefined;
   return () => {
-    closing ??= settleCliResources([
-      ...closers.values(),
-      ...invocationOwners,
-    ]).finally(() => {
+    closing ??= settleCliResources(owners).finally(() => {
       closing = undefined;
     });
     return closing;
