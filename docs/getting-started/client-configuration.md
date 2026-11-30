@@ -938,11 +938,12 @@ setup. In that shape, launch `env` and `cwd` belong inside `transport`;
 setup preserves those values and other nested metadata separately from outer
 registration policy.
 
-That refusal includes a hand-written `rea` entry: ownership is decided by
-comparing the entry's launcher with the running installation's entry point, so a
-registration that points at a different install path is reported as `foreign`
-and left unchanged. Rename or remove that entry, then rerun setup; doctor's
-remediation names the file and the entry to change.
+That refusal includes a hand-written `rea` entry whose launcher cannot be
+proven to belong to an installed `rea-agents` package. A launcher that
+resolves to another installed package is owned but stale, and setup replaces
+it with the running installation's launcher after backing the file up. Only an
+entry with `foreign` ownership is left unchanged; rename or remove it, then
+rerun setup, and doctor's remediation names the file and the entry to change.
 
 Cline discovers skills in the shared `~/.agents/skills` directory. Setup
 installs the bundled skill there,
