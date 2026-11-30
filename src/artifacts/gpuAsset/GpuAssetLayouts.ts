@@ -395,6 +395,10 @@ export const glbLayout = async (
   let unresolvedImages = 0;
   let externalImages = 0;
   const buffers = arrayOf(json["buffers"]);
+  const bufferLength = indexOf(asRecord(buffers[0])?.["byteLength"]);
+  // The BIN chunk can include alignment padding past the embedded buffer.
+  const embeddedByteLimit =
+    bufferLength === undefined ? undefined : Math.min(bufferLength, binLength);
   if (images.omitted > 0)
     limitations.push(
       `The GLB declares ${String(images.omitted)} image(s) past the ${String(MAX_GLB_IMAGES)}-image listing allowance; their bytes stay inside the BIN chunk region.`,
@@ -434,11 +438,10 @@ export const glbLayout = async (
     if (
       binOffset === undefined ||
       bufferIndex !== 0 ||
-      buffer === undefined ||
+      embeddedByteLimit === undefined ||
       start === undefined ||
       length === undefined ||
-      start > binLength ||
-      length > binLength - start
+      length > embeddedByteLimit - start
     ) {
       unresolvedImages++;
       return;
