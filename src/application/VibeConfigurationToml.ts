@@ -195,6 +195,8 @@ const editInlineVibeServerArray = (
   const comments: string[] = [];
   let index = 1;
   let trailing = "";
+  const insertion = entry === undefined ? undefined : tomlInlineValue(entry);
+  let replaced = false;
   while (index < end - 1) {
     const trivia = readTrivia(arrayText, index, end - 1);
     if (trivia.next >= end - 1) {
@@ -204,17 +206,29 @@ const editInlineVibeServerArray = (
     const valueEnd = endOfTomlValue(arrayText, trivia.next);
     if (valueEnd > end - 1) return undefined;
     const itemText = arrayText.slice(trivia.next, valueEnd);
-    const drop = vibeInlineEntryName(itemText) === serverKey;
-    if (drop)
+    const matches = vibeInlineEntryName(itemText) === serverKey;
+    if (matches) {
       for (const comment of tomlCommentLines(itemText)) comments.push(comment);
-    pairs.push({ leading: trivia.text, text: itemText, drop });
+      if (insertion !== undefined && !replaced) {
+        pairs.push({ leading: trivia.text, text: insertion, drop: false });
+        replaced = true;
+      } else {
+        pairs.push({ leading: trivia.text, text: itemText, drop: true });
+      }
+    } else {
+      pairs.push({ leading: trivia.text, text: itemText, drop: false });
+    }
     index = valueEnd;
   }
-  const insertion = entry === undefined ? undefined : tomlInlineValue(entry);
-  if (insertion === undefined && pairs.every((pair) => !pair.drop))
+  const trailingInsertion = replaced ? undefined : insertion;
+  if (
+    trailingInsertion === undefined &&
+    !replaced &&
+    pairs.every((pair) => !pair.drop)
+  )
     return { text: arrayText, comments };
   return {
-    text: rebuildDelimitedEntries(pairs, trailing, insertion, "[", "]"),
+    text: rebuildDelimitedEntries(pairs, trailing, trailingInsertion, "[", "]"),
     comments,
   };
 };

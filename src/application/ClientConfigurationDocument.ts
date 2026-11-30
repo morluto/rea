@@ -544,6 +544,13 @@ export const clientServerForEdit = (
 const parseVibeConfigurationDocument = (
   document: Record<string, unknown>,
 ): ClientConfigurationDocument => {
+  if (
+    document.enable_mcp !== undefined &&
+    typeof document.enable_mcp !== "boolean"
+  )
+    throw new ClientConfigurationShapeError(
+      'Mistral Vibe CLI setting "enable_mcp" must be a boolean',
+    );
   const raw = document.mcp_servers;
   const servers: Record<string, unknown> = Object.create(null);
   if (raw !== undefined) {

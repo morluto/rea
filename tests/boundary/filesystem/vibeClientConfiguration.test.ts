@@ -466,8 +466,42 @@ describe("Mistral Vibe CLI configuration boundary", () => {
       remediation: expect.stringContaining("VIBE_ENABLE_MCP"),
     });
 
-    // Non-boolean enable_mcp is reported as malformed
-    await writeFile(configPath, 'enable_mcp = "false"\n', "utf8");
+    // Boolean enable_mcp = false still allows uninstall to remove an owned rea row
+    const disabledWithOwned = [
+      "enable_mcp = false",
+      "",
+      "[[mcp_servers]]",
+      'name = "rea"',
+      'transport = "stdio"',
+      `command = ${JSON.stringify(launcher[0])}`,
+      `args = ${JSON.stringify(launcher.slice(1))}`,
+      "",
+    ].join("\n");
+    await writeFile(configPath, disabledWithOwned, "utf8");
+    const uninstallDisabled = await runUninstall(
+      false,
+      systemUninstallHost(home, undefined, env, process.platform),
+    );
+    expect(uninstallDisabled.status).toBe("complete");
+    expect(
+      uninstallDisabled.items.find(({ name }) => name === "vibe"),
+    ).toMatchObject({ status: "removed" });
+    expect(parseClientToml(await readFile(configPath, "utf8"))).toEqual({
+      enable_mcp: false,
+    });
+
+    // Non-boolean enable_mcp is reported as malformed in setup, doctor, and uninstall
+    const nonBooleanWithOwned = [
+      'enable_mcp = "false"',
+      "",
+      "[[mcp_servers]]",
+      'name = "rea"',
+      'transport = "stdio"',
+      `command = ${JSON.stringify(launcher[0])}`,
+      `args = ${JSON.stringify(launcher.slice(1))}`,
+      "",
+    ].join("\n");
+    await writeFile(configPath, nonBooleanWithOwned, "utf8");
     expect(
       await inspectClientConfiguration(
         client,
@@ -494,6 +528,12 @@ describe("Mistral Vibe CLI configuration boundary", () => {
       state: "invalid",
       remediation: expect.stringContaining("boolean"),
     });
+    const uninstallNonBoolean = await runUninstall(
+      false,
+      systemUninstallHost(home, undefined, env, process.platform),
+    );
+    expect(uninstallNonBoolean.status).toBe("failed");
+    expect(await readFile(configPath, "utf8")).toBe(nonBooleanWithOwned);
   });
 
   it("refuses malformed config.toml in setup, doctor, and uninstall without rewriting it", async () => {

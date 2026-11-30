@@ -182,6 +182,44 @@ describe("Mistral Vibe TOML configuration", () => {
     ).toEqual(parsed.document);
   });
 
+  it("updates an inline rea entry before a peer in place without erasing unrelated comments", () => {
+    const source = [
+      "# Top-level user comment",
+      'active_model = "devstral-2" # model note',
+      'mcp_servers = [{ name = "rea", transport = "stdio", command = "/old/node", args = ["/old/rea", "mcp"] }, { name = "peer", transport = "stdio", command = "uvx", args = ["peer"] }] # inline note',
+      "# Footer comment",
+      "",
+    ].join("\n");
+    const parsed = expectResultValue(parseClientConfiguration(source, "vibe"));
+    const updated = expectResultValue(
+      serializeClientConfiguration(
+        withClientServers(
+          parsed,
+          { ...parsed.servers, rea: REA_ENTRY },
+          HOST_PLATFORM.platform,
+        ),
+        "vibe",
+        source,
+      ),
+    );
+    expect(updated).toContain("# Top-level user comment");
+    expect(updated).toContain("# model note");
+    expect(updated).toContain("# inline note");
+    expect(updated).toContain("# Footer comment");
+    const reparsed = expectResultValue(
+      parseClientConfiguration(updated, "vibe"),
+    );
+    expect(reparsed.document.mcp_servers).toEqual([
+      REA_ENTRY,
+      {
+        name: "peer",
+        transport: "stdio",
+        command: "uvx",
+        args: ["peer"],
+      },
+    ]);
+  });
+
   it("reports earlier duplicate same-name rows via shadowedClientServers and collapses duplicates on write", () => {
     const duplicated = [
       "[[mcp_servers]]",
