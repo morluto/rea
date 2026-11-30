@@ -713,7 +713,12 @@ writeFileSync(entry, "process.exit(0);", { mode: 0o600 });
   expect(reported.argv).not.toContain(`--cpu=${foreignArch}`);
   expect(reported.argv).not.toContain("--os=freebsd");
   if (process.platform === "linux") {
-    expect(reported.argv).toContain(`--libc=${nativeRuntimeTargetFor()}`);
+    // Cache identity keeps "gnu"; npm's libc field uses "glibc".
+    const npmLibc =
+      nativeRuntimeTargetFor() === "gnu" ? "glibc" : nativeRuntimeTargetFor();
+    expect(reported.argv).toContain(`--libc=${npmLibc}`);
+    expect(reported.argv).not.toContain("--libc=gnu");
+    expect(installKeyFor(version)).toContain(nativeRuntimeTargetFor());
   } else {
     expect(reported.argv.some((arg) => arg.startsWith("--libc="))).toBe(false);
   }

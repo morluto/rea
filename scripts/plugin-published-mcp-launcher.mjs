@@ -228,6 +228,13 @@ const nativeRuntimeTarget = () =>
   process.platform === "linux" ? linuxLibcFamily() : "native";
 
 /**
+ * npm package.json `libc` selector for optional native packages. Internal cache
+ * identity keeps "gnu"; npm and packages such as @napi-rs/lzma spell glibc.
+ */
+const npmLibcSelector = (family = linuxLibcFamily()) =>
+  family === "gnu" ? "glibc" : family;
+
+/**
  * Host identity so NFS-shared XDG/user caches do not share AF_UNIX-backed
  * install locks across machines. Prefer a short sanitized hostname; digest
  * when empty, unsafe for a path segment, or longer than the digest.
@@ -1479,7 +1486,7 @@ if (process.exitCode === 1) {
               `--os=${process.platform}`,
             ];
             if (process.platform === "linux")
-              nativeTargetArguments.push(`--libc=${linuxLibcFamily()}`);
+              nativeTargetArguments.push(`--libc=${npmLibcSelector()}`);
             invocation = npmInvocation(
               [
                 "install",
