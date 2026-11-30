@@ -145,10 +145,8 @@ export class RomfsArtifactReader extends PositionalArtifactReader<
         if (item.truncated) {
           this.#truncatedEntries.set(
             adapterKey,
-            item.limitations.find(
-              (text) =>
-                text.includes("extends past") || text.includes("truncated"),
-            ) ?? "romfs file data extends past available image bytes.",
+            item.truncation?.message ??
+              "romfs file data extends past available image bytes.",
           );
         } else if (item.size !== null && !declaredBytes.tryCharge(item.size)) {
           throw artifactReaderLimitFailure(

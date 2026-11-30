@@ -191,8 +191,11 @@ describe("RomfsArtifactReader", () => {
         (await buffer(await truncReader.open(good))).toString("utf8"),
       ).toBe("abcd");
       expect(cut.limitations.length).toBeGreaterThan(0);
+      const limitation = `romfs file data range [0x000000b0, 0x000000c0) is truncated past file size (${String(truncatedBytes.length)}) and cannot be read.`;
       await expect(truncReader.open(cut)).rejects.toMatchObject({
         reason: "unavailable",
+        message: `romfs file cut.bin cannot be read: ${limitation}`,
+        limitation,
       });
     } finally {
       await truncReader.close();

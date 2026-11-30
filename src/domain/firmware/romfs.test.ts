@@ -299,15 +299,15 @@ describe("romfs domain parser", () => {
     if (!trailRes.ok) return;
     expect(trailRes.value.complete).toBe(false);
     expect(trailRes.value.metadata.trailing_bytes).toBe(24);
+    expect(trailRes.value.entries[0]).not.toHaveProperty("truncation");
     expect(
       trailRes.value.limitations.some((line) => line.includes("trailing byte")),
     ).toBe(true);
 
-    const full = buildRomfsImage({
-      entries: [
-        { kind: "file", name: "short.txt", content: "0123456789abcdef" },
-      ],
-    });
+    const entries = [
+      { kind: "file", name: "short.txt", content: "0123456789abcdef" },
+    ] as const;
+    const full = buildRomfsImage({ entries });
     const truncated = Buffer.from(
       full.bytes.subarray(0, full.bytes.length - 8),
     );
@@ -319,9 +319,38 @@ describe("romfs domain parser", () => {
     if (!truncRes.ok) return;
     expect(truncRes.value.complete).toBe(false);
     expect(truncRes.value.entries[0]?.truncated).toBe(true);
+    const fileTruncation = truncRes.value.entries[0]?.truncation;
+    expect(fileTruncation).toEqual({
+      boundary: "file_size",
+      message: expect.stringContaining(
+        `is truncated past file size (${String(truncated.length)}) and cannot be read.`,
+      ),
+    });
+    expect(truncRes.value.entries[0]?.limitations).toContain(
+      fileTruncation?.message,
+    );
     expect(
       truncRes.value.limitations.some((line) => line.includes("truncated")),
     ).toBe(true);
+
+    const undersized = buildRomfsImage({
+      entries,
+      overrideFullSize: truncated.length,
+    });
+    const undersizedRes = await parseRomfsImage(
+      undersized.bytes.length,
+      bufferReader(undersized.bytes),
+    );
+    if (!undersizedRes.ok) throw new Error("Expected a parsed ROMFS image");
+    const entry = undersizedRes.value.entries[0];
+    expect(entry?.truncated).toBe(true);
+    expect(entry?.truncation).toEqual({
+      boundary: "full_size",
+      message: expect.stringContaining(
+        `extends past declared full_size (${String(undersized.fullSize)}) and cannot be read.`,
+      ),
+    });
+    expect(entry?.limitations).toContain(entry?.truncation?.message);
   });
 
   it("rejects cyclic next_filehdr and spec_info pointers as malformed", async () => {

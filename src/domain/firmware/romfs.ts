@@ -96,6 +96,10 @@ export interface RomfsEntry {
   readonly sourceName: string;
   readonly linkTarget?: ArtifactLinkTarget;
   readonly truncated: boolean;
+  readonly truncation?: {
+    readonly boundary: "full_size" | "file_size";
+    readonly message: string;
+  };
   readonly limitations: readonly string[];
   readonly metadata: RomfsEntryMetadata;
 }
@@ -718,14 +722,21 @@ export async function parseRomfsImage(
         const exceedsFullSize = dataEnd > fullSize;
         const exceedsFileSize = dataEnd > fileSize;
         const truncated = exceedsFullSize || exceedsFileSize;
+        let truncation: RomfsEntry["truncation"];
         if (truncated) {
           truncatedFileEncountered = true;
           complete = false;
-          entryLimitations.push(
-            exceedsFullSize
-              ? `romfs file data range [${formatHex32(dataOffset)}, ${formatHex32(dataEnd)}) extends past declared full_size (${String(fullSize)}) and cannot be read.`
-              : `romfs file data range [${formatHex32(dataOffset)}, ${formatHex32(dataEnd)}) is truncated past file size (${String(fileSize)}) and cannot be read.`,
-          );
+          const range = `[${formatHex32(dataOffset)}, ${formatHex32(dataEnd)})`;
+          truncation = exceedsFullSize
+            ? {
+                boundary: "full_size",
+                message: `romfs file data range ${range} extends past declared full_size (${String(fullSize)}) and cannot be read.`,
+              }
+            : {
+                boundary: "file_size",
+                message: `romfs file data range ${range} is truncated past file size (${String(fileSize)}) and cannot be read.`,
+              };
+          entryLimitations.push(truncation.message);
         }
         entries.push({
           path: logicalPath,
@@ -740,6 +751,7 @@ export async function parseRomfsImage(
           headerChecksumValid,
           sourceName,
           truncated,
+          ...(truncation === undefined ? {} : { truncation }),
           limitations: entryLimitations,
           metadata: {
             kind: "romfs-entry",
