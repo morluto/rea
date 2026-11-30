@@ -55,7 +55,9 @@ const SFO_FORMAT_UTF8_NON_TERMINATED = 0x0004;
 const SFO_FORMAT_UTF8 = 0x0204;
 const SFO_FORMAT_UINT32 = 0x0404;
 
-const utf8Strict = strictUtf8Decoder("strip-signature");
+// A leading U+FEFF in an SFO key or value is field content, not an encoding
+// signature: keep it so `\uFEFFTITLE` stays distinct from `TITLE`.
+const utf8Strict = strictUtf8Decoder("preserve");
 
 const readerFor = createBinaryReaderCache(true, PSP_PBP_FORMAT);
 

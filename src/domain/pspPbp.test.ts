@@ -181,6 +181,28 @@ describe("Sony PSP PBP domain parser", () => {
     ]);
   });
 
+  it("preserves a leading U+FEFF in PARAM.SFO keys and values", () => {
+    const sfo = buildParamSfoFixture([
+      { key: "\uFEFFTITLE", format: "utf8", value: "Prefixed Key" },
+      { key: "TITLE", format: "utf8", value: "Real Title" },
+      { key: "DISC_ID", format: "utf8", value: "\uFEFFULUS00000" },
+    ]);
+    const decoded = parseParamSfo(sfo);
+    expect(decoded.paramSfo?.title).toBe("Real Title");
+    expect(decoded.paramSfo?.disc_id).toBe("\uFEFFULUS00000");
+    expect(decoded.paramSfo?.entries.map((entry) => entry.key)).toEqual([
+      "\uFEFFTITLE",
+      "TITLE",
+      "DISC_ID",
+    ]);
+    expect(decoded.paramSfo?.entries[0]).toEqual(
+      expect.objectContaining({
+        string_value: "Prefixed Key",
+        raw_hex: null,
+      }),
+    );
+  });
+
   it("leaves param_sfo null with a limitation on malformed PARAM.SFO without dropping other sections", () => {
     const pbp = buildPspPbpFixture({
       sections: {
