@@ -69,8 +69,12 @@ was read in full and every range fits in the file. Otherwise coverage is
   and leaves coverage unknown. The walk uses only complete rows. A root
   subtable that starts inside the declared main table is also reported.
 - An FNT directory reached twice (a loop or shared subdirectory) is walked
-  once. If directories share or overlap subtables, so that the walk would read
-  more bytes than the FNT holds, the walk stops there.
+  once. Directory rows that share a subtable start cannot establish name
+  ownership, so their names are omitted. Each usable subtable ends at the
+  next declared start or the end of the FNT. An entry crossing that bound,
+  or a subtable reaching it without a terminator, leaves coverage unknown.
+  Other directories can still be read, and FAT entries without usable names
+  remain available by file ID.
 - A name that is not a portable path segment (`/`, `\`, `..`, non-ASCII
   bytes, or a Windows-reserved character, trailing dot/space or device name),
   or the same name twice in one directory, is reported, and its file is listed
