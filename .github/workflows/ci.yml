@@ -428,7 +428,8 @@ jobs:
           path: .
       - name: Run complete portable suite with coverage
         if: needs.changes.outputs.tier == 'full'
-        run: npm run test:ci:shard:run -- --shard=${{ matrix.shard }}
+        # The merge job prints per-file coverage from all shard blobs.
+        run: npm run test:ci:shard:run -- --shard=${{ matrix.shard }} --coverage.reporter=text-summary
         env:
           REA_CI_TEST_HISTORY: .cache/ci-test-history/test-results.json
       - name: Run built-dependent tests for fast feedback
