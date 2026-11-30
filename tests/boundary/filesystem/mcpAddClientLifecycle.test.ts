@@ -70,7 +70,17 @@ it.each([
   "inspects, refreshes and removes the $agent registration that mcp add wrote as $client",
   async ({ agent, client }) => {
     const home = await createTestTempDirectory(`rea-mcp-add-${client}-`);
-    const environment = {};
+    const environment: NodeJS.ProcessEnv = {};
+    let kiroConfigPath: string | undefined;
+    if (client === "kiro" && platform !== "win32") {
+      const profile = join(home, "profile");
+      const child = join(profile, "child");
+      const link = join(home, "current");
+      await mkdir(child, { recursive: true });
+      await symlink(child, link);
+      environment.KIRO_HOME = `${link}/..`;
+      kiroConfigPath = join(profile, "settings", "mcp.json");
+    }
     // Goose's system layer stays inside the temporary home.
     const systemPaths = { gooseSystemConfig: join(home, "goose-system.yaml") };
     const resources = new ArtifactResourceScope();
@@ -152,7 +162,7 @@ it.each([
     );
     const remaining = expectResultValue(
       parseClientConfiguration(
-        await readFile(row.configPath, "utf8"),
+        await readFile(kiroConfigPath ?? row.configPath, "utf8"),
         row.format,
       ),
     );

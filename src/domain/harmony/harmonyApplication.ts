@@ -1,6 +1,6 @@
 import { bridgeCandidateCoverageSchema } from "../bridgeCandidateProjection.js";
 import { z } from "zod";
-import { AnalysisInputError } from "../analysisErrorCore.js";
+import type { AnalysisInputError } from "../analysisErrorCore.js";
 
 import type { ParsedInventorySet } from "../artifactInventoryEvidence.js";
 import { digestSchema, prefixedDigestSchema } from "../digests.js";
@@ -8,6 +8,7 @@ import { digestCanonicalValue } from "../canonicalDigest.js";
 import { nativeRuntimeConvention } from "../nativeConvention.js";
 import {
   projectedBridgeCandidateSchema,
+  invalidInventoryRootFormat,
   projectedComponentSchema,
   projectedInventoryEntries,
   projectedFileComponents,
@@ -19,10 +20,9 @@ import {
   type ProjectedInventoryEntry,
 } from "../mobileApplicationGraphProjection.js";
 import { compareUnicodeCodePoints } from "../unicodeCodePointOrder.js";
-import { err, ok, type Result } from "../result.js";
+import { ok, type Result } from "../result.js";
 
 const HARMONY_ROOT_FORMATS = ["hap", "hsp", "app-pack"] as const;
-type RootFormat = (typeof HARMONY_ROOT_FORMATS)[number];
 
 /** Deterministic, execution-free HarmonyOS application inventory projection. */
 export const harmonyApplicationProjectionResultSchema = z.strictObject({
@@ -77,9 +77,15 @@ export const projectHarmonyInventory = (
   source: ParsedInventorySet,
 ): Result<HarmonyApplicationProjectionResult, AnalysisInputError> => {
   const { evidence, inventory } = source;
-  const rootFormatResult = harmonyRootFormat(inventory.manifest.root_format);
-  if (!rootFormatResult.ok) return rootFormatResult;
-  const rootFormat = rootFormatResult.value;
+  const format = inventory.manifest.root_format;
+  const rootFormat = HARMONY_ROOT_FORMATS.find(
+    (candidate) => candidate === format,
+  );
+  if (rootFormat === undefined)
+    return invalidInventoryRootFormat(
+      "project_harmony_application_graph",
+      `HarmonyOS application projection requires HAP, HSP, or App Pack inventory Evidence (got ${format})`,
+    );
   const { entries, limitations: unresolved } =
     projectedInventoryEntries(inventory);
   const all = projectedFileComponents(entries);
@@ -162,29 +168,6 @@ export const projectHarmonyInventory = (
       projection_id: `hmp_${digestCanonicalValue(withoutId, "HarmonyOS application projection")}`,
     }),
   );
-};
-
-const harmonyRootFormat = (
-  format: string,
-): Result<RootFormat, AnalysisInputError> => {
-  const root = HARMONY_ROOT_FORMATS.find((candidate) => candidate === format);
-  if (root === undefined)
-    return err(
-      new AnalysisInputError("project_harmony_application_graph", {}, [
-        {
-          path: [
-            "inventory_evidence",
-            0,
-            "normalized_result",
-            "manifest",
-            "root_format",
-          ],
-          reason: "invalid_value",
-          message: `HarmonyOS application projection requires HAP, HSP, or App Pack inventory Evidence (got ${format})`,
-        },
-      ]),
-    );
-  return ok(root);
 };
 
 /**

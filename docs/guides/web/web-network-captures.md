@@ -43,7 +43,9 @@ Preview pages select recorded HTTP headline fields, event names/times when
 present, original locations and byte descriptors; they omit headers, XML and
 payload content. Choose `detail: "complete"` in that view for exact record
 pages, including all sidecars. Offsets follow the parent's selected record
-order; producer ordinals remain unchanged. `total_records` counts the original
+order; producer ordinals remain unchanged. A page may stop before its requested
+row limit to fit the 1 MiB page budget. Continue from `coverage.next_offset`
+until it is null. `total_records` counts the original
 capture while `retained_records` and page coverage count records in the parent.
 An exhausted page does not establish absence from unselected records.
 
@@ -52,8 +54,8 @@ Evidence if the source changes or disappears; inspect the capture again to
 observe new bytes. The inspection tool's default `detail: "complete"` preserves
 existing inline delivery. For CLI use, save complete inspection JSON and pass
 it as inline Evidence to `inspect-analysis-view`; the same summary and capture
-page contracts apply. Large complete records can still exceed MCP's response
-budget; export the retained Evidence when a single record cannot fit.
+page contracts apply. If a single complete record exceeds the page budget,
+export the retained Evidence to read that record in full.
 
 If decoding completes before cancellation or private-root cleanup fails, the
 failure retains the completed capture as Evidence with the requested record

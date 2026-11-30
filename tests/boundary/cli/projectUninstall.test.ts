@@ -96,6 +96,8 @@ cliTest(
     const project = join(parent, "selected");
     const piPath = join(project, ".pi", "mcp.json");
     const openCodePath = join(project, "opencode.jsonc");
+    const sharedPath = join(project, ".mcp.json");
+    const mastraPath = join(project, ".mastracode", "mcp.json");
     const environment = await registrationEnvironment(home);
     const piUser = join(home, ".pi", "agent", "mcp.json");
     const userOriginal = await put(piUser, {
@@ -112,19 +114,17 @@ cliTest(
     const openCodeOriginal = await put(openCodePath, {
       mcp: { servers: { rea: openCodeRegistration, peer: openCodePeer } },
     });
-    const mastraFiles = await Promise.all(
-      [
-        join(project, ".mcp.json"),
-        join(project, ".mastracode", "mcp.json"),
-      ].map(async (path) => ({
-        path,
-        text: await put(path, {
-          mcpServers: {
-            rea: { command: "npx", args: ["-y", "rea-agents", "mcp"] },
-          },
-        }),
-      })),
-    );
+    const projectRegistration = {
+      command: "npx",
+      args: ["-y", "rea-agents", "mcp"],
+    };
+    const sharedPeer = { command: "unrelated" };
+    const sharedOriginal = await put(sharedPath, {
+      mcpServers: { rea: projectRegistration, peer: sharedPeer },
+    });
+    const mastraOriginal = await put(mastraPath, {
+      mcpServers: { rea: projectRegistration },
+    });
     const run = (cwd: string, ...arguments_: string[]) =>
       cli.run({
         arguments: ["uninstall", ...arguments_, "--json"],
@@ -136,6 +136,7 @@ cliTest(
     expect(ordinary.exitCode, ordinary.stdout).toBe(0);
     expect(await readFile(piPath, "utf8")).toBe(piOriginal);
     expect(await readFile(openCodePath, "utf8")).toBe(openCodeOriginal);
+    expect(await readFile(sharedPath, "utf8")).toBe(sharedOriginal);
 
     const incompatible = await run(root, "--project", project, "--purge-data");
     expect(incompatible.exitCode, incompatible.stdout).toBe(1);
@@ -156,6 +157,11 @@ cliTest(
           status: "removed",
           configuration_path: openCodePath,
         }),
+        expect.objectContaining({
+          name: "copilot_cli",
+          status: "removed",
+          configuration_path: sharedPath,
+        }),
       ]),
     });
     expect(JSON.parse(await readFile(piPath, "utf8"))).toEqual({
@@ -164,18 +170,22 @@ cliTest(
     expect(JSON.parse(await readFile(openCodePath, "utf8"))).toEqual({
       mcp: { servers: { peer: openCodePeer } },
     });
+    expect(JSON.parse(await readFile(sharedPath, "utf8"))).toEqual({
+      mcpServers: { peer: sharedPeer },
+    });
     expect(await readFile(`${piPath}.rea.backup`, "utf8")).toBe(piOriginal);
     expect(await readFile(`${openCodePath}.rea.backup`, "utf8")).toBe(
       openCodeOriginal,
     );
+    expect(await readFile(`${sharedPath}.rea.backup`, "utf8")).toBe(
+      sharedOriginal,
+    );
     expect(await readFile(ancestor, "utf8")).toBe(ancestorOriginal);
     expect(await readFile(piUser, "utf8")).toBe(userOriginal);
-    for (const { path, text } of mastraFiles) {
-      expect(await readFile(path, "utf8")).toBe(text);
-      await expect(readFile(`${path}.rea.backup`)).rejects.toMatchObject({
-        code: "ENOENT",
-      });
-    }
+    expect(await readFile(mastraPath, "utf8")).toBe(mastraOriginal);
+    await expect(readFile(`${mastraPath}.rea.backup`)).rejects.toMatchObject({
+      code: "ENOENT",
+    });
   },
 );
 
@@ -656,5 +666,86 @@ cliTest(
     await expect(readFile(`${ancestorPath}.rea.backup`)).rejects.toMatchObject({
       code: "ENOENT",
     });
+  },
+);
+
+cliTest(
+  "project uninstall removes the rea row from the selected Amp workspace settings",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-amp-project-uninstall-");
+    const home = join(root, "home");
+    const project = join(root, "selected");
+    await mkdir(join(project, ".git"), { recursive: true });
+    const workspace = join(project, ".amp", "settings.json");
+    const peer = { command: "unrelated", args: ["mcp"] };
+    const original = await put(workspace, {
+      "amp.mcpServers": {
+        rea: { command: "npx", args: ["-y", "rea-agents", "mcp"] },
+        peer,
+      },
+    });
+
+    const result = await cli.run({
+      arguments: ["uninstall", "--project", project, "--json"],
+      environment: await registrationEnvironment(home),
+      cwd: root,
+    });
+    expect(result.exitCode, result.stdout).toBe(0);
+    expect(result.json).toMatchObject({
+      status: "complete",
+      items: expect.arrayContaining([
+        expect.objectContaining({
+          name: "amp",
+          status: "removed",
+          configuration_path: workspace,
+        }),
+      ]),
+    });
+    expect(JSON.parse(await readFile(workspace, "utf8"))).toEqual({
+      "amp.mcpServers": { peer },
+    });
+    expect(await readFile(`${workspace}.rea.backup`, "utf8")).toBe(original);
+  },
+);
+
+cliTest(
+  "project uninstall removes owned Devin entries from the selected project's .devin files (#15041)",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-project-uninstall-devin-");
+    const project = join(root, "project");
+    await mkdir(join(project, ".git"), { recursive: true });
+    const devinRegistration = {
+      command: "npx",
+      args: ["-y", "rea-agents", "mcp"],
+    };
+    const peer = { command: "unrelated", args: ["mcp"] };
+    const sharedPath = join(project, ".devin", "mcp_config.json");
+    const localPath = join(project, ".devin", "mcp_config.local.json");
+    const shared = await put(sharedPath, {
+      mcpServers: { rea: devinRegistration, peer },
+    });
+    const local = await put(localPath, {
+      mcpServers: { rea: devinRegistration },
+    });
+    const result = await cli.run({
+      arguments: ["uninstall", "--project", project, "--json"],
+      environment: await registrationEnvironment(join(root, "home")),
+      cwd: root,
+    });
+    expect(result.exitCode, result.stdout).toBe(0);
+    expect(result.json).toMatchObject({
+      status: "complete",
+      items: expect.arrayContaining([
+        expect.objectContaining({ name: "devin", status: "removed" }),
+      ]),
+    });
+    expect(JSON.parse(await readFile(sharedPath, "utf8"))).toEqual({
+      mcpServers: { peer },
+    });
+    expect(JSON.parse(await readFile(localPath, "utf8"))).toEqual({
+      mcpServers: {},
+    });
+    expect(await readFile(`${sharedPath}.rea.backup`, "utf8")).toBe(shared);
+    expect(await readFile(`${localPath}.rea.backup`, "utf8")).toBe(local);
   },
 );

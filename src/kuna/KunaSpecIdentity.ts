@@ -4,7 +4,11 @@ import { lstat, opendir, readlink, realpath, stat } from "node:fs/promises";
 
 import { z } from "zod";
 
-import { cancelledBy, OwnerCancellation } from "../domain/analysisErrorCore.js";
+import {
+  cancelledBy,
+  carriedReason,
+  OwnerCancellation,
+} from "../domain/analysisErrorCore.js";
 import type { AnalysisError } from "../domain/analysisErrorBase.js";
 import { Deadline } from "../domain/deadline.js";
 import { equalJsonValues, type JsonValue } from "../domain/jsonValue.js";
@@ -345,8 +349,14 @@ const listDirectory = async (
     };
     const message = `Could not close specification directory ${directory}: ${errorMessage(cause)}`;
     // An interrupted listing stays an interruption; the close failure is its
-    // cleanup, as on the regular-file path.
-    const interruption = regularFileCancellation(failure);
+    // cleanup, as on the regular-file path. A close-time abort is an
+    // interruption only when the listing finished without a failure, so a
+    // later cancellation does not hide a physical read error.
+    const interruption =
+      regularFileCancellation(failure) ??
+      (failure === undefined && options.signal?.aborted === true
+        ? { reason: options.signal.reason }
+        : undefined);
     throw interruption === undefined
       ? new ArtifactReaderFailure("unavailable", message, cleanupFacts)
       : new ArtifactReaderFailure("cancelled", message, {
@@ -638,6 +648,14 @@ const identifySpecTree = async (
   };
 };
 
+/** The cancellation recorded by an interrupted spec read, file or directory. */
+const scanInterruption = (
+  cause: unknown,
+): { readonly reason: unknown } | undefined =>
+  cause instanceof ArtifactReaderFailure
+    ? cause.cancellation
+    : regularFileCancellation(cause);
+
 /**
  * An interrupted spec read whose file or directory close then failed: the
  * cleanup it still owes and the lease that retries it.
@@ -683,11 +701,6 @@ const withCleanup = <E extends AnalysisError>(
   if (leases.length > 0) new AnalysisCleanupLeaseGroup(error, [...leases]);
   return error;
 };
-
-const specScanCancelled = (cause: unknown): boolean =>
-  cause instanceof RegularFileCancelled ||
-  cause instanceof RegularFileOperationCancelled ||
-  regularFileCancellation(cause) !== undefined;
 
 const readKunaExternalSpecs = async (
   specs: readonly KunaSelectedSpec[],
@@ -739,34 +752,31 @@ export const identifyKunaExternalSpecs = async (
     if (options.budget.expired()) throw specTreeTimeout(options);
     return records;
   } catch (cause: unknown) {
+    // What stopped the read is the recorded interruption, not whichever
+    // signal is aborted by the time cleanup has settled.
+    const stopped = scanInterruption(cause);
+    if (stopped === undefined) throw cause;
     const interrupted = interruptedCleanup(cause);
-    if (options.signal?.aborted === true) {
-      // A file close failure already reports its cancellation downstream; a
-      // directory's envelope keeps the caller's cancellation here.
-      if (
-        !(cause instanceof ArtifactReaderFailure) ||
-        interrupted === undefined
-      )
-        throw cause;
-      throw withCleanup(
-        cancelledBy(options.operation, options.signal, {
-          cleanup: interrupted.cleanup,
-        }),
-        interrupted.leases,
-      );
-    }
-    if (!(controller.signal.aborted || options.budget.expired())) throw cause;
-    // Only a read the deadline stopped is a timeout. An earlier physical
-    // failure keeps its own cause beside any cleanup it left.
-    if (interrupted === undefined && !specScanCancelled(cause)) throw cause;
-    // A handle whose close failed while the deadline stopped the read stays
-    // with the timeout, bound to its retained lease.
-    throw interrupted === undefined
-      ? specTreeTimeout(options)
-      : withCleanup(
-          specTreeTimeout(options, interrupted.cleanup),
-          interrupted.leases,
-        );
+    if (
+      controller.signal.aborted &&
+      stopped.reason === controller.signal.reason
+    )
+      throw interrupted === undefined
+        ? specTreeTimeout(options)
+        : withCleanup(
+            specTreeTimeout(options, interrupted.cleanup),
+            interrupted.leases,
+          );
+    // A file close failure reports its cancellation downstream; a directory's
+    // envelope keeps the caller's cancellation here.
+    if (!(cause instanceof ArtifactReaderFailure) || interrupted === undefined)
+      throw cause;
+    throw withCleanup(
+      cancelledBy(options.operation, carriedReason(stopped.reason), {
+        cleanup: interrupted.cleanup,
+      }),
+      interrupted.leases,
+    );
   } finally {
     clearTimeout(timer);
   }
