@@ -76,6 +76,8 @@ const task = (checks: readonly unknown[]) =>
 const REFUSALS: readonly (readonly [Record<string, unknown>, string])[] = [
   [{ name: "Add Milk" }, 'name "Add Milk" must be a portable bundle name'],
   [{ name: "smoke" }, "other than smoke"],
+  [{ name: "com0" }, "excluding Windows device names"],
+  [{ name: "lpt0" }, "excluding Windows device names"],
   [
     {
       prompt:
