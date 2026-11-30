@@ -21,6 +21,7 @@ export const CLI_COMMANDS = Object.freeze({
   setup: "setup",
   config: "config",
   doctor: "doctor",
+  supportReport: "support-report",
   uninstall: "uninstall",
   update: "update",
   trace: "trace",
