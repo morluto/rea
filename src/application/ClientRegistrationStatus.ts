@@ -12,6 +12,7 @@ import {
   type ProjectRootLookupFailure,
 } from "./SupportedClientLocations.js";
 import { RegularFileCleanupFailure } from "../filesystem/OwnedRegularFile.js";
+import { HOST_PLATFORM } from "../platform/HostPlatform.js";
 import { readClientPolicyBlock } from "./GeminiClientSettings.js";
 import {
   contributingRegistrationSource,
@@ -194,7 +195,10 @@ export const readClientRegistrationInspections = async (
   options: ClientRegistrationReadOptions,
 ): Promise<readonly ClientRegistrationInspection[]> => {
   const inspections: ClientRegistrationInspection[] = [];
-  const cwd = options.scope === "user" ? undefined : process.cwd();
+  const cwd =
+    options.scope === "user" || options.platform !== HOST_PLATFORM.platform
+      ? undefined
+      : process.cwd();
   const preferManaged =
     managedClientLauncher(
       currentCommandPath,
@@ -635,12 +639,16 @@ export const readClientRegistrationInspections = async (
         hasProjectRegistrationContribution(effective)
           ? undefined
           : options.observeProbeSetting;
+      const ampApprovalUnknown =
+        client.name === "amp" &&
+        scope === "project" &&
+        activation === "enabled";
       const status = configuredStatus({
         client: effectiveClient,
         command,
         commandIdentity: commandFacts.identity,
         state:
-          alignment === "unknown" || qwenApprovalUnknown
+          alignment === "unknown" || qwenApprovalUnknown || ampApprovalUnknown
             ? "unknown"
             : activation === "enabled" &&
                 !packageVersionDrift &&
@@ -695,9 +703,15 @@ export const readClientRegistrationInspections = async (
           (transientPaths.length > 0 && commandFacts.identity === "owned"
             ? `The saved launcher uses a session path (${transientPaths.join(", ")}). ${remediation(effectiveClient, launcherPath, launcherRegistrationScope)}`
             : undefined) ??
+          (commandFacts.removedNpxCache === true
+            ? `The saved launcher is in an npx cache entry that npm has removed. ${remediation(effectiveClient, launcherPath, launcherRegistrationScope, `npx ${PRODUCT_IDENTITY.packageSpecifier} setup`)}`
+            : undefined) ??
           (commandFacts.installation === "other"
             ? `The saved launcher starts another installed ${PRODUCT_IDENTITY.packageName} package or runtime, not the installation running this check. ${remediation(effectiveClient, launcherPath, launcherRegistrationScope)}`
             : undefined),
+        approvalRemediation: ampApprovalUnknown
+          ? "Amp requires approval for workspace MCP servers. Run amp mcp doctor rea in the project to check its approval and connection."
+          : undefined,
         packageReference,
         advisory:
           registrationEnvironment?.ok === true
@@ -731,7 +745,7 @@ export const readClientRegistrationInspections = async (
           : status,
         mastraDisabled
           ? "disabled"
-          : qwenApprovalUnknown
+          : qwenApprovalUnknown || ampApprovalUnknown
             ? "unknown"
             : activation,
         qwenReadOnly,
@@ -852,6 +866,7 @@ const remediation = (
   client: SetupClient,
   configPath?: string,
   scope?: ClientRegistrationScope,
+  setupCommand = `${PRODUCT_IDENTITY.cliBinary} setup`,
 ): string => {
   if (scope === "project") {
     const target = configPath ?? client.configPath;
@@ -859,9 +874,9 @@ const remediation = (
   }
   const inline = inlineRegistrationRemediation(client);
   if (client.quitBeforeSetup !== true)
-    return `Run rea setup to refresh this registration, then restart the client.${inline}`;
+    return `Run ${setupCommand} to refresh this registration, then restart the client.${inline}`;
   const name = client.displayName ?? client.name;
-  return `Quit ${name} fully, run rea setup to refresh this registration, then start ${name} again. A running ${name} can rewrite its configuration from memory and drop the registration.${inline}`;
+  return `Quit ${name} fully, run ${setupCommand} to refresh this registration, then start ${name} again. A running ${name} can rewrite its configuration from memory and drop the registration.${inline}`;
 };
 
 /** Setup cannot repair what a read-only inline layer sets for REA's entry. */
@@ -931,6 +946,7 @@ const configuredStatus = (input: {
   readonly commandIdentity: ClientRegistrationCommandIdentity;
   readonly state: "aligned" | "stale" | "unknown";
   readonly policyRemediation: string | undefined;
+  readonly approvalRemediation: string | undefined;
   readonly packageReference: string | undefined;
   readonly advisory: string | undefined;
   readonly configuration: EffectiveClientRegistrationConfiguration;
@@ -944,6 +960,7 @@ const configuredStatus = (input: {
     commandIdentity,
     state,
     policyRemediation,
+    approvalRemediation,
     packageReference,
     advisory,
     configuration,
@@ -1004,7 +1021,7 @@ const configuredStatus = (input: {
       : undefined;
   const repairs = [
     ...new Set(
-      [launcherRepair, activationRepair].filter(
+      [launcherRepair, activationRepair, approvalRemediation].filter(
         (message): message is string => message !== undefined,
       ),
     ),

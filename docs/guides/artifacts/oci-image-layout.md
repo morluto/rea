@@ -35,6 +35,9 @@ the resulting directory.
 The inline Evidence result contains the directory path, a snapshot SHA-256 of
 `{layout_version, oci_layout_digest, index_digest}`, the layout version, and
 the SHA-256 of `oci-layout` and `index.json`.
+The snapshot digest identifies those layout documents. The Evidence subject
+remains unknown because the operation does not observe a complete directory
+tree digest. Verified blob digests and mismatches remain in the report.
 
 `indexes` lists the top-level `index.json` at depth 0 and nested indexes within
 `max_index_depth` (default 4, maximum 8). Each entry reports media type, digest,

@@ -750,6 +750,11 @@ const probesForFormat = (
 
 /** The dedicated execution-free reader for each single-file format. */
 const STANDALONE_FORMAT_READERS = {
+  evtx: {
+    operation: "inspect_evtx_archive",
+    rationale:
+      "Inventory EVTX file, chunk and record headers without decoding event XML or contacting the source system.",
+  },
   uefi: {
     operation: "inspect_uefi_firmware",
     rationale:
