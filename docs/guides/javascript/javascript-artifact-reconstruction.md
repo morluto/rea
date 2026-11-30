@@ -10,6 +10,16 @@ then [read the analysis](#read-the-analysis). Use [application workflows](javasc
 for tracing and comparisons, or [partial recovery](#recover-partial-analysis)
 when an operation is interrupted.
 
+If process-table inspection fails after analysis completes, the one-shot CLI returns
+`cleanup_incomplete` with completed Evidence in `details.partial_observation`.
+`details.diagnostics.inspection` identifies the inspector command, arguments,
+and observed system error (for example `EPERM`). REA selects `ps` from its fixed
+system locations, then the caller's PATH only when none is executable. Use a host
+context that permits the reported inspector to execute and read the process table,
+and review the reported retained resources. Analysis completion does not establish
+cleanup. REA keeps inspection mandatory and ownership unresolved until the owning
+runtime confirms resource release.
+
 ## Public workflow
 
 The tool reads the caller-selected local directory or ASAR path directly:
@@ -464,6 +474,11 @@ document receivers are treated as browsing-context or document operations,
 while locally shadowed receivers can still contribute network endpoint
 candidates. A template recovered with a parser error and no cooked value stays
 dynamic; its raw spelling is not treated as a valid JavaScript string.
+
+Bundled import calls such as `(0, module.fetch)("/api")` are named by their
+final callee when every discarded comma operand is a literal. The comma drops
+the receiver, so such a spelling never establishes a browser network API; it
+contributes at most an endpoint candidate.
 
 Method-first `request` calls, as in superagent, needle, and Angular
 `HttpClient`, pass a standard HTTP method, in any letter case, before the

@@ -73,6 +73,7 @@ export const PE_OVERLAY_LEADING_FORMATS = [
   "unrecognized",
   "ines",
   "nds",
+  "mega-drive-rom",
   "n64-rom",
   "zip",
   "godot-pck",
@@ -86,6 +87,7 @@ export const PE_OVERLAY_LEADING_FORMATS = [
   "android-vbmeta",
   "android-dtbo",
   "android-sparse-image",
+  "android-super-image",
   "ubi-image",
   "intel-hex",
   "srec",
@@ -95,6 +97,7 @@ export const PE_OVERLAY_LEADING_FORMATS = [
   "esp-image",
   "fit",
   "qualcomm-mbn",
+  "apple-img4",
   "ntfs-mft",
   "plist",
   "tar",
@@ -112,8 +115,10 @@ export const PE_OVERLAY_LEADING_FORMATS = [
   "devicetree",
   "esp-nvs",
   "deb",
+  "labview-rsrc",
   "systemd-journal",
   "auditd-log",
+  "kubernetes-audit-log",
 ] as const;
 export type PeOverlayLeadingFormat =
   (typeof PE_OVERLAY_LEADING_FORMATS)[number];

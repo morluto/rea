@@ -114,6 +114,52 @@ const relationInventory = (
   return { inventory, evidence: commit(inventory) };
 };
 
+it.each([
+  { absent: "left", absentCoverage: "complete", classification: "added" },
+  { absent: "right", absentCoverage: "complete", classification: "removed" },
+  { absent: "left", absentCoverage: "unknown", classification: "unknown" },
+  { absent: "right", absentCoverage: "unknown", classification: "unknown" },
+] as const)(
+  "classifies a member missing on the $absent with $absentCoverage coverage as $classification",
+  ({ absent, absentCoverage, classification }) => {
+    const { inventory: present } = relationInventory();
+    const { inventory: missing } = relationInventory();
+    const entry = missing.occurrences.find(
+      ({ logical_path }) => logical_path === "one.js",
+    )!;
+    missing.occurrences = missing.occurrences.filter((row) => row !== entry);
+    missing.nodes = missing.nodes.filter(
+      ({ artifact_id }) => artifact_id !== entry.artifact_id,
+    );
+    missing.edges = missing.edges.filter(
+      ({ occurrence_id }) => occurrence_id !== entry.occurrence_id,
+    );
+    missing.manifest.occurrence_count = missing.occurrences.length;
+    missing.manifest.node_count = missing.nodes.length;
+    missing.manifest.edge_count = missing.edges.length;
+    missing.coverage = { scope: "container-entries", status: absentCoverage };
+    present.coverage = {
+      scope: "container-entries",
+      status: absentCoverage === "complete" ? "unknown" : "complete",
+    };
+    const missingEvidence = commit(missing);
+    const presentEvidence = commit(present);
+    const result =
+      absent === "left"
+        ? compareArtifacts(missingEvidence, presentEvidence)
+        : compareArtifacts(presentEvidence, missingEvidence);
+    expect(result.status).toBe("unknown");
+    expect(
+      result.changes.find(({ logical_path }) => logical_path === "one.js"),
+    ).toMatchObject({
+      classification,
+      dimensions: [classification === "unknown" ? "availability" : "content"],
+    });
+    expect(result.summary.added).toBe(classification === "added" ? 1 : 0);
+    expect(result.summary.removed).toBe(classification === "removed" ? 1 : 0);
+  },
+);
+
 it.each(["left", "right"] as const)(
   "does not infer a relation change from an omitted edge on the %s",
   (partialSide) => {
