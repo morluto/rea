@@ -5,6 +5,8 @@
 
 # REA: Faça engenharia reversa de qualquer coisa
 
+<img src="../assets/rea-logo.png" alt="REA: Faça engenharia reversa de qualquer coisa" width="240">
+
 ### Um único MCP para engenharia reversa de binários, aplicativos e comportamento em execução.
 
 **Viu uma funcionalidade de que gostou? Entenda como ela funciona, até o nível binário.**
@@ -47,6 +49,16 @@
     <strong>Participe da comunidade de engenharia reversa</strong>
   </a><br />
   <sub>Discord · Perguntas e respostas · Compartilhe seus resultados</sub>
+</td>
+<td align="center" width="360">
+  <a href="https://x.com/intent/follow?screen_name=reatools">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="../assets/x-dark.svg" />
+      <img src="../assets/x.svg" height="42" alt="X" />
+    </picture><br />
+    <strong>Siga o REA no X</strong>
+  </a><br />
+  <sub>@reatools · Versões · Destaques</sub>
 </td>
 </tr>
 </table>

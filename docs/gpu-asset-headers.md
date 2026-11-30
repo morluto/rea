@@ -25,14 +25,17 @@ Detection reads the bytes, so the file name does not matter:
   `payload.bin`. For block-compressed formats (BC1–BC7, DXT1–DXT5, ATI1/ATI2)
   and common uncompressed formats, `expected_payload_bytes` is derived from
   the dimensions, mips, cube faces, array layers and volume depth. Otherwise
-  it is null.
+  it is null. Legacy signed FourCCs `BC4S` and `BC5S` use 8 and 16
+  bytes per 4×4 block, respectively.
 - **GLB**: version, declared length and the chunk table. The `asset.version`
   and `asset.generator` fields come from the JSON chunk, along with the
   length of every top-level array (`counts`, for example `meshes` or
   `accessors`) and `extensionsUsed`. Regions are the JSON chunk, the BIN
   chunk and each image stored in the BIN chunk through a `bufferView`, named
   by its `mimeType` (`images/<n>.png`). An embedded image therefore gets its
-  own content hash. `external_images` counts images stored outside the GLB,
+  own content hash. The image must fit within both `buffers[0].byteLength`
+  and the BIN chunk. Alignment padding remains in the raw chunk region.
+  `external_images` counts images stored outside the GLB,
   either named by a URI or held in a buffer that has a URI. These are not
   regions of the file and do not make coverage unknown. An image whose
   `bufferView` resolves to neither is not listed, and coverage is `unknown`.
@@ -86,4 +89,5 @@ all `consistent`:
 - `kodim23.ktx2`: BasisLZ, with DFD, KVD, SGD and one level.
 - ImHex-Patterns `dds.hexpat.dds`: DXT1 64x64, 2,048 payload bytes.
 
-Ogg Opus, RIFF/XMA2, Bink 2 and Vulkan pipeline caches are not covered yet.
+Ogg Opus, RIFF/XMA2, Bink 2 and Vulkan pipeline caches are covered by the
+[media asset headers](media-asset-headers.md) guide.

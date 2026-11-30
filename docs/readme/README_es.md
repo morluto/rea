@@ -5,6 +5,8 @@
 
 # REA: Ingeniería inversa de cualquier cosa
 
+<img src="../assets/rea-logo.png" alt="REA: Ingeniería inversa de cualquier cosa" width="240">
+
 ### Un solo MCP para la ingeniería inversa de binarios, aplicaciones y comportamiento en ejecución.
 
 **¿Ves una función que te gusta? Entiende cómo funciona, hasta el nivel binario.**
@@ -47,6 +49,16 @@
     <strong>Únete a la comunidad de ingeniería inversa</strong>
   </a><br />
   <sub>Discord · Preguntas y respuestas · Comparte tus resultados</sub>
+</td>
+<td align="center" width="360">
+  <a href="https://x.com/intent/follow?screen_name=reatools">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="../assets/x-dark.svg" />
+      <img src="../assets/x.svg" height="42" alt="X" />
+    </picture><br />
+    <strong>Sigue a REA en X</strong>
+  </a><br />
+  <sub>@reatools · Versiones · Casos destacados</sub>
 </td>
 </tr>
 </table>

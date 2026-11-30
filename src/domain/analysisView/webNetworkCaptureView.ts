@@ -4,7 +4,6 @@ import {
   protobufViewRequestSchema,
 } from "./protobufCaptureView.js";
 import {
-  analysisViewInputError,
   invalidAnalysisViewSubject,
   invalidAnalysisView,
 } from "./analysisViewErrors.js";
@@ -12,7 +11,7 @@ import { z } from "zod";
 import type { AnalysisError } from "../analysisErrorBase.js";
 import { parseAnalysisViewResult } from "./analysisViewParent.js";
 import type { JsonValue } from "../jsonValue.js";
-import { err, ok, type Result } from "../result.js";
+import { ok, type Result } from "../result.js";
 import {
   webNetworkCaptureRecordSchema,
   webNetworkCaptureBinaryDescriptorSchema,
@@ -559,28 +558,17 @@ export const projectWebNetworkCaptureView = (
   }
   if (view.kind === "qlog") {
     if (report.format !== "qlog")
-      return err(
-        analysisViewInputError([
-          {
-            path: ["view", "kind"],
-            reason: "invalid_value",
-            message: "Qlog fact views require retained qlog Evidence.",
-          },
-        ]),
+      return invalidAnalysisView(
+        "Qlog fact views require retained qlog Evidence.",
+        "kind",
       );
-    const projected = projectQlogCapturePage(report.qlog, view);
-    return projected.ok
-      ? ok({
-          kind: "qlog" as const,
-          view,
-          ...shared,
-          ...projected.value,
-          limitations: [
-            ...shared.limitations,
-            "Qlog fact pages retain all-recorded-events-before-selection scope. Exhausting a page does not establish network completeness, body recovery, retransmission or actual loss.",
-          ],
-        })
-      : projected;
+    return projectQlogCapturePage(report.qlog, view, {
+      ...shared,
+      limitations: [
+        ...shared.limitations,
+        "Qlog fact pages retain all-recorded-events-before-selection scope. Exhausting a page does not establish network completeness, body recovery, retransmission or actual loss.",
+      ],
+    });
   }
   const records = report.records.slice(view.offset, view.offset + view.limit);
   return ok({

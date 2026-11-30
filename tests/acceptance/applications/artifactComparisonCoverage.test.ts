@@ -24,11 +24,13 @@ import {
   connectArtifactComparisonMcp,
   inventoryEvidence,
 } from "../../fixtures/artifactComparisonMcp.js";
-import { connectLocalToolsMcp } from "../../fixtures/localToolsMcp.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import { cliTest, type TestCli } from "../../support/cli/cliFixture.js";
-import { completeArguments } from "../../support/completeDetail.js";
+import {
+  cliTest,
+  type TestCli,
+  type SharedMcpCall,
+} from "../../support/cli/cliFixture.js";
 
 const plist = (message: string) =>
   `<?xml version="1.0" encoding="UTF-8"?>\n<plist version="1.0"><dict><key>message</key><string>${message}</string></dict></plist>\n`;
@@ -39,7 +41,7 @@ const inspectPair = async (
   rightPath: string,
 ) => {
   const result = await cli.run({
-    arguments: completeArguments("inspect-artifact", leftPath),
+    arguments: ["inspect-artifact", leftPath, "--json"],
   });
   expect(result.exitCode, `${result.stderr}\n${result.stdout}`).toBe(0);
   const left = inventoryEvidence(result.json);
@@ -134,7 +136,7 @@ const assertMalformedImportsRejected = async (
   left: Evidence,
   right: Evidence,
   inventory: ArtifactInventoryResult,
-  call: Awaited<ReturnType<typeof connectLocalToolsMcp>>["call"],
+  call: SharedMcpCall,
 ) => {
   // Reauthenticate an imported malformed carrier; this does not claim that
   // the real inventory producer emitted members beyond its commitment.
@@ -242,7 +244,7 @@ cliTest(
     await writer.add("b.txt", new TextReader("def"));
     await writeFile(path, await writer.close());
     const inspected = await cli.run({
-      arguments: completeArguments("inspect-artifact", path),
+      arguments: ["inspect-artifact", path, "--json"],
     });
     expect(inspected.exitCode, inspected.stderr).toBe(0);
     const source = inventoryEvidence(inspected.json);
@@ -280,7 +282,8 @@ cliTest(
           authority: "shipped-artifact",
         },
       );
-    const { call } = await connectLocalToolsMcp();
+    const call = await cli.sharedMcpCall?.();
+    if (call === undefined) throw new Error("Expected a stdio MCP session");
     const valid = await call("compare_artifacts", {
       left: derive(partial),
       right: derive(partial),
@@ -349,7 +352,7 @@ cliTest(
       writeFile(rightPath, plist("hello")),
     ]);
     const leftResult = await cli.run({
-      arguments: completeArguments("inspect-artifact", leftPath),
+      arguments: ["inspect-artifact", leftPath, "--json"],
     });
     expect(leftResult.exitCode, leftResult.stderr).toBe(0);
     const left = inventoryEvidence(leftResult.json);
@@ -451,7 +454,7 @@ cliTest.skipIf(process.platform === "win32")(
     ]);
     await Promise.all([chmod(leftPath, 0o644), chmod(rightPath, 0o755)]);
     const result = await cli.run({
-      arguments: completeArguments("inspect-artifact", leftPath),
+      arguments: ["inspect-artifact", leftPath, "--json"],
     });
     expect(result.exitCode, result.stderr).toBe(0);
     const left = inventoryEvidence(result.json);

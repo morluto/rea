@@ -5,6 +5,8 @@
 
 # REA: Reverse Engineer Anything
 
+<img src="../assets/rea-logo.png" alt="REA: Reverse Engineer Anything" width="240">
+
 ### Binaries, applications aur runtime behavior ki reverse engineering ke liye ek MCP.
 
 **Koi feature pasand aaya? Samjhein ke woh kaise kaam karta hai, binary level tak.**
@@ -49,6 +51,16 @@
     <strong>Reverse Engineering Community mein shamil hon</strong>
   </a><br />
   <sub>Discord · Sawal jawab · Apna kaam dikhayein</sub>
+</td>
+<td align="center" width="360">
+  <a href="https://x.com/intent/follow?screen_name=reatools">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="../assets/x-dark.svg" />
+      <img src="../assets/x.svg" height="42" alt="X" />
+    </picture><br />
+    <strong>X par REA ko follow karein</strong>
+  </a><br />
+  <sub>@reatools · Releases · Showcases</sub>
 </td>
 </tr>
 </table>

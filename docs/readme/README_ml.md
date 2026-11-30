@@ -5,6 +5,8 @@
 
 # REA: എന്തും Reverse Engineer ചെയ്യുക
 
+<img src="../assets/rea-logo.png" alt="REA: എന്തും Reverse Engineer ചെയ്യുക" width="240">
+
 ### Binaries, applications, runtime behavior എന്നിവയുടെ Reverse Engineering-നായി ഒരൊറ്റ MCP.
 
 **നിങ്ങൾക്ക് ഇഷ്ടപ്പെട്ട ഒരു feature കണ്ടോ? അത് എങ്ങനെ പ്രവർത്തിക്കുന്നു എന്ന് binary തലത്തിലേക്ക് വരെ മനസ്സിലാക്കൂ.**
@@ -49,6 +51,16 @@
     <strong>Reverse Engineering കമ്മ്യൂണിറ്റിയിൽ ചേരുക</strong>
   </a><br />
   <sub>Discord · ചോദ്യോത്തരങ്ങൾ · അനുഭവങ്ങളും കണ്ടെത്തലുകളും പങ്കിടുക</sub>
+</td>
+<td align="center" width="360">
+  <a href="https://x.com/intent/follow?screen_name=reatools">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="../assets/x-dark.svg" />
+      <img src="../assets/x.svg" height="42" alt="X" />
+    </picture><br />
+    <strong>X-ൽ REA-യെ ഫോളോ ചെയ്യുക</strong>
+  </a><br />
+  <sub>@reatools · റിലീസുകൾ · ഷോകേസുകൾ</sub>
 </td>
 </tr>
 </table>

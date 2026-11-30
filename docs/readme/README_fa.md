@@ -5,6 +5,8 @@
 
 # REA: مهندسی معکوس هر چیزی
 
+<img src="../assets/rea-logo.png" alt="REA: مهندسی معکوس هر چیزی" width="240">
+
 ### یک MCP برای مهندسی معکوس فایل‌های باینری، برنامه‌ها و رفتار زمان اجرا.
 
 **قابلیتی دیده‌اید که دوستش دارید؟ سازوکارش را تا سطح باینری درک کنید.**
@@ -39,7 +41,7 @@
 
 <br /><br />
 
-<table aria-label="انجمن REA"><tr><td align="center" width="360"><a href="https://discord.gg/GkcryMnJDM"><img    src="../assets/discord.svg" height="42" alt="Discord" /><br /><strong>به انجمن مهندسی معکوس بپیوندید</strong></a><br /><sub>دیسکورد · پرسش و پاسخ · نمایش دستاوردها</sub></td></tr></table>
+<table aria-label="انجمن REA"><tr><td align="center" width="360"><a href="https://discord.gg/GkcryMnJDM"><img    src="../assets/discord.svg" height="42" alt="Discord" /><br /><strong>به انجمن مهندسی معکوس بپیوندید</strong></a><br /><sub>دیسکورد · پرسش و پاسخ · نمایش دستاوردها</sub></td><td align="center" width="360"><a href="https://x.com/intent/follow?screen_name=reatools"><picture><source media="(prefers-color-scheme: dark)" srcset="../assets/x-dark.svg" /><img src="../assets/x.svg" height="42" alt="X" /></picture><br /><strong>REA را در X دنبال کنید</strong></a><br /><sub>@reatools · نسخه‌ها · نمونه‌کارها</sub></td></tr></table>
 
 <br />
 
