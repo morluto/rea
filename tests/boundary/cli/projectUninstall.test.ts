@@ -658,3 +658,42 @@ cliTest(
     });
   },
 );
+
+cliTest(
+  "project uninstall removes the rea row from the selected Amp workspace settings",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-amp-project-uninstall-");
+    const home = join(root, "home");
+    const project = join(root, "selected");
+    await mkdir(join(project, ".git"), { recursive: true });
+    const workspace = join(project, ".amp", "settings.json");
+    const peer = { command: "unrelated", args: ["mcp"] };
+    const original = await put(workspace, {
+      "amp.mcpServers": {
+        rea: { command: "npx", args: ["-y", "rea-agents", "mcp"] },
+        peer,
+      },
+    });
+
+    const result = await cli.run({
+      arguments: ["uninstall", "--project", project, "--json"],
+      environment: await registrationEnvironment(home),
+      cwd: root,
+    });
+    expect(result.exitCode, result.stdout).toBe(0);
+    expect(result.json).toMatchObject({
+      status: "complete",
+      items: expect.arrayContaining([
+        expect.objectContaining({
+          name: "amp",
+          status: "removed",
+          configuration_path: workspace,
+        }),
+      ]),
+    });
+    expect(JSON.parse(await readFile(workspace, "utf8"))).toEqual({
+      "amp.mcpServers": { peer },
+    });
+    expect(await readFile(`${workspace}.rea.backup`, "utf8")).toBe(original);
+  },
+);

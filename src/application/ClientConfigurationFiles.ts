@@ -639,7 +639,8 @@ const supportsProjectConfigurationWalk = (
   client.format === "opencode" ||
   client.format === "pi" ||
   client.format === "mastracode" ||
-  client.name === "antigravity";
+  client.name === "antigravity" ||
+  client.format === "amp";
 
 /** Read actual user layers, with a project view only when a directory is expressly supplied. */
 export const readEffectiveClientRegistrationConfiguration = async (
