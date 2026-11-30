@@ -10,6 +10,7 @@ import {
   projectEvidenceJsonView,
 } from "../../domain/analysisView/evidenceJsonView.js";
 import { DEFAULT_AGENT_RESULT_BUDGET_BYTES } from "../../domain/analysisResourceLimits.js";
+import * as jsonSerialization from "../../domain/jsonSerialization.js";
 
 const parentEvidence = (): Evidence =>
   createEvidence(
@@ -185,8 +186,8 @@ describe("evidence-json view", () => {
     // many, so the window can keep far fewer than the whole record.
     const parent = retainedParent(ledger, "large", 4000);
     const text = JSON.stringify(parent.evidence);
-    // The scan collects whole parts until the total passes the cache, then
-    // keeps only the window: pages before and after that point must match.
+    // Read the whole record twice with different limits, rewinding the window
+    // for the second pass.
     const cache = new EvidenceJsonSerializationCache(
       Math.floor(text.length / 2),
     );
@@ -195,12 +196,45 @@ describe("evidence-json view", () => {
     }
     expect(cache.holds(parent.evidence)).toBe(false);
     expect(cache.cachedCodeUnits).toBe(0);
-    // Past the cache size the scan keeps only parts around the window, not
-    // a transient copy of the whole record.
+    // The resumed serializer keeps only parts around the selected window.
     const page = cache.serialize(parent.evidence as never, 0, 8);
     const kept = page.chunks.reduce((units, chunk) => units + chunk.length, 0);
     expect(page.totalLength).toBe(text.length);
     expect(kept).toBeLessThan(text.length / 2);
+
+    const fullCache = new EvidenceJsonSerializationCache();
+    const lastPair = text.lastIndexOf("😀");
+    for (const offset of [lastPair, lastPair + 1, text.length + 10, 0]) {
+      const view = { kind: "evidence-json", offset, limit: 1 } as const;
+      expect(projectEvidenceJsonView(parent as never, view, cache)).toEqual(
+        projectEvidenceJsonView(parent as never, view, fullCache),
+      );
+    }
+  });
+
+  it("serializes an oversized retained record at most twice across forward pages", () => {
+    const parent = retainedParent(new EvidenceLedger(), "forward", 4000);
+    const expected = JSON.stringify(parent.evidence);
+    const cache = new EvidenceJsonSerializationCache(
+      Math.floor(expected.length / 4),
+    );
+    const { jsonParts } = jsonSerialization;
+    let serialized = 0;
+    const parts = vi
+      .spyOn(jsonSerialization, "jsonParts")
+      .mockImplementation(function* (value, pretty) {
+        for (const part of jsonParts(value, pretty)) {
+          if (value === parent.evidence) serialized += part.length;
+          yield part;
+        }
+      });
+    try {
+      expect(joinPages(parent, cache, 4096)).toBe(expected);
+      expect(serialized).toBeGreaterThanOrEqual(expected.length);
+      expect(serialized).toBeLessThanOrEqual(expected.length * 2);
+    } finally {
+      parts.mockRestore();
+    }
   });
 
   it("evicts the least recently used record to stay within the cache size", () => {
