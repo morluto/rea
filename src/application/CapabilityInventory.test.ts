@@ -1121,6 +1121,9 @@ it("keeps independent native sessions discoverable without an unrelated binary t
   expect(entries.find((entry) => entry.name === "inspect_macho")).toMatchObject(
     { available: false, reason: "target_required" },
   );
+  expect(
+    entries.find((entry) => entry.name === "demangle_swift"),
+  ).toMatchObject({ available: true });
 });
 
 it("reports standalone reverse-engineering tools unavailable when launch failure is observed", () => {

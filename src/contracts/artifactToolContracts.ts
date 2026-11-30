@@ -100,7 +100,7 @@ const artifact = <
   description: string,
   inputSchema: Schema,
   retainedSummary?: ToolContract["retainedSummary"],
-  requiresActiveTarget = true,
+  requiresActiveTarget = false,
 ) => {
   const outputSchema = requireOutputSchema(artifactOutputSchemas, name);
   return {
@@ -109,7 +109,7 @@ const artifact = <
     description,
     kind: "artifact-provider",
     cli: true,
-    requiresActiveTarget,
+    ...(requiresActiveTarget ? { requiresActiveTarget: true as const } : {}),
     ...(retainedSummary === undefined ? {} : { retainedSummary }),
     inputSchema,
     outputSchema,
@@ -130,7 +130,6 @@ export const ARTIFACT_TOOL_CONTRACTS = [
     "Inventory an archive, app package, directory, firmware container or supported packaged executable without running it: the path given, else the open target. A directory's subject is its content-addressed root digest; a walk a limit stops is partial and has none. Returns nested content-addressed inventory Evidence with integrity observations, unexplored branches and next probes. Default complete returns the full graph; detail summary retains it for inspect_analysis_view kind inventory using parent_evidence_id, exact paths/IDs, path globs, size order, fields and paging. Summary changes delivery, not inventory coverage. Bun/Node SEA/Deno carriers expose stored modules/assets and recorded metadata; opaque bytecode and npm snapshots are not decoded. Local Evidence can include environment-file values and certificate bytes. iNES and NES 2.0 add file-region/reconstruction facts, not mapper execution. Integrity mismatches fail unless record-and-continue explicitly retains untrusted contradictions. Supported macOS DMGs are mounted read-only. Use extract_artifact to materialize regular contents; DMGs instead need a caller-managed read-only mount.",
     artifactInspectionInputSchema,
     { evidenceParameters: "preserve-detail" },
-    false,
   ),
   artifact(
     "extract_artifact",
@@ -143,6 +142,7 @@ export const ARTIFACT_TOOL_CONTRACTS = [
     "Write all or selected regular files from the active supported archive to an absent absolute output_root, or a fresh temporary directory if omitted. Use exact inventory occurrence_ids to select files. Returns IDs and actual output paths; successful files persist. A large extraction's written-file list is retained behind its summary, which inspect_analysis_view kind artifact-extraction pages by exact path, glob or artifact ID. Nested archives are copied, not recursively unpacked. Never overwrites; rejects traversal/symlink escapes and verifies cleanup. Full-input integrity checks still apply: mismatches fail unless record-and-continue retains explicitly untrusted contradictions. DMG extraction is unavailable; use a caller-managed read-only mount on macOS.",
     artifactExtractionInputSchema,
     { evidenceParameters: "omit-detail" },
+    true,
   ),
   artifact(
     "decode_interface_builder",
@@ -160,24 +160,31 @@ export const ARTIFACT_TOOL_CONTRACTS = [
         ),
     }),
     { evidenceParameters: "omit-detail" },
+    true,
   ),
   artifact(
     "inspect_keyed_archive",
     evidenceEffects,
     "Inspect one Foundation keyed archive plist in the active app bundle, written by NSKeyedArchiver or a subclass archiver such as SceneKit's SCNKeyedArchiver, as original object-table nodes, class descriptors, named roots, and UID edges; the result names the declared archiver. Preserves shared and cyclic references without instantiating classes. The path is relative to the bundle; root selection and object pagination preserve original identities.",
     keyedArchiveInputSchema,
+    undefined,
+    true,
   ),
   artifact(
     "inspect_asset_catalog",
     nativeEvidenceEffects,
     "Inspect compiled Assets.car metadata in an active Apple app bundle. Returns stable paginated catalog and rendition records with raw assetutil metadata and catalog digests; rendition bytes are not extracted.",
     appleAssetCatalogInputSchema,
+    undefined,
+    true,
   ),
   artifact(
     "trace_dylib_resolution",
     evidenceEffects,
     "Trace how dyld would resolve each Mach-O dylib load for the active Mach-O, or for every executable in the active .app bundle (the main app, XPC services, extensions, login items, helpers). Expands @executable_path, @loader_path, and @rpath through each process's LC_RPATH stack in dependents-first load order, and reports every candidate path with its outcome, the resolved image and digest, weak, re-export, upward, and lazy-load flags, including LC_LAZY_LOAD_DYLIB_INFO linkedit payloads, and derived findings such as unresolved required loads or absent earlier @rpath candidates. Pure header parsing: nothing is executed, and absolute or system paths outside the analyzed root stay undetermined. Select roots or one architecture to narrow large bundles.",
     dylibResolutionInputSchema,
+    undefined,
+    true,
   ),
 ] as const satisfies readonly ToolContract[];
 

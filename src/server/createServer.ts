@@ -166,12 +166,18 @@ export const createServer = (
     host.platform,
   );
   const baseDelivery = selectToolResultDelivery(environment, options.delivery);
-  const delivery =
+  const scopedDelivery =
     session !== undefined &&
     advertisedToolFamilies !== undefined &&
     !advertisedToolFamilies.has("session")
       ? baseDelivery.withNoTargetRecovery(SCOPED_NO_TARGET_RECOVERY)
       : baseDelivery;
+  const delivery =
+    session === undefined
+      ? scopedDelivery
+      : scopedDelivery.withActiveTargetClosed(
+          () => session.activeTarget() === undefined,
+        );
   const capabilities = createCapabilityServices({
     environment,
     providerEnvironment,

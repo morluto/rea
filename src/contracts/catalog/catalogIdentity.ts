@@ -28,6 +28,10 @@ import {
   type McpOutputSchemaProfile,
   COMPACT_INPUT_SCHEMA_PRESENTATION,
 } from "../mcpSchemaPresentation.js";
+import {
+  contractRequiresActiveTarget,
+  withActiveTargetPrerequisite,
+} from "../activeTargetPrerequisite.js";
 import { sha256Hex } from "../../kernel/sha256Hex.js";
 
 /**
@@ -59,7 +63,10 @@ const createToolCatalog = (contracts: readonly ToolContract[]) =>
     name: contract.name,
     title: contract.title,
     surface: contract.kind,
-    description: contract.description,
+    description: withActiveTargetPrerequisite(
+      contract.description,
+      contractRequiresActiveTarget(contract),
+    ),
     effects: { ...contract.effects },
     returns_target_content: contract.returnsTargetContent,
     annotations: contract.annotations,

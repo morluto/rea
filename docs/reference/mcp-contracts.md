@@ -1518,7 +1518,14 @@ do not report this hint either, even when their cleanup remains pending.
 ## Initial target at startup
 
 MCP normally starts without a target; use `open_binary` to select one during the
-session. To open a target before serving MCP, set `HOPPER_TARGET_PATH` to the
+session. A tool that dispatches through the open target says so at the end of
+its advertised description and names `open_binary` as the way to open one.
+Compact input schemas omit field descriptions, so that prerequisite stays on
+the description. While no target is open, a failed call to such a tool names
+`open_binary` as the next step, including when the arguments do not match the
+input schema. A tool that takes its own path does not make that claim.
+
+To open a target before serving MCP, set `HOPPER_TARGET_PATH` to the
 selected path in REA's launch environment. `HOPPER_TARGET_KIND` accepts
 `executable` (the default) or `database`. Despite the names, these are initial
 session settings; the configured provider still determines how the target is
