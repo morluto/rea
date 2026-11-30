@@ -69,7 +69,7 @@ export type ClientRegistrationDialect =
 /** In this dialect, a higher server row supplies all of its own fields. */
 export const clientServerRowsReplace = (
   dialect: ClientRegistrationDialect | undefined,
-) => dialect === "opencode_v2";
+) => dialect === "opencode_v2" || dialect === "mastracode";
 
 /** Validated client document and its server table, preserving unrelated settings. */
 export interface ClientConfigurationDocument {
@@ -194,6 +194,7 @@ const CLIENT_CONFIGURATION_READERS = {
   // file holds nothing to preserve.
   kimi: STRICT_JSON_READER,
   lm_studio: STRICT_JSON_READER,
+  mastracode: STRICT_JSON_READER,
   zcode: STRICT_JSON_READER,
   // Pi loads `mcp.json` with a strict `JSON.parse` and no BOM tolerance, so
   // comments, trailing commas, a BOM, or an empty existing file must be
