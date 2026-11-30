@@ -614,7 +614,20 @@ export const buildPspPbpContainer = (
       : parseParamSfo(paramSfoBytes);
   limitations.push(...sfoResult.limitations);
 
-  const dataPsp = observeDataPspPrefix(dataPspPrefix);
+  const dataPspSlot = header.slots.find((slot) => slot.slot === "DATA.PSP");
+  const dataPsp: ObservedDataPsp =
+    dataPspSlot !== undefined &&
+    dataPspSlot.length > 0 &&
+    (dataPspPrefix === undefined || dataPspPrefix.length === 0)
+      ? {
+          kind: "unknown",
+          encrypted: false,
+          magicHex: null,
+          limitations: [
+            `DATA.PSP declares ${String(dataPspSlot.length)} bytes at offset ${String(dataPspSlot.offset)} but no leading bytes were readable; its payload kind is unknown.`,
+          ],
+        }
+      : observeDataPspPrefix(dataPspPrefix);
   limitations.push(...dataPsp.limitations);
 
   const regions: PspPbpRegion[] = [];

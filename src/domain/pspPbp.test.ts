@@ -318,6 +318,26 @@ describe("Sony PSP PBP domain parser", () => {
     expect(container.limitations.join("\n")).toContain("DATA.PSAR");
   });
 
+  it("reports a non-empty DATA.PSP slot with no readable bytes as unknown, not empty", () => {
+    const pbp = buildPspPbpFixture({
+      sections: {
+        "DATA.PSP": minimalPspElfFixture(),
+        "DATA.PSAR": Buffer.from("PSAR-STUB", "ascii"),
+      },
+    });
+    const dataPspOffset = parsePspPbpHeader(pbp, pbp.length).slots[6]!.offset;
+    const truncated = pbp.subarray(0, dataPspOffset);
+    const header = parsePspPbpHeader(truncated, truncated.length);
+    expect(header.slots[6]!.length).toBeGreaterThan(0);
+
+    const container = buildPspPbpContainer(header, undefined, undefined);
+    expect(container.metadata.data_psp_kind).toBe("unknown");
+    expect(container.metadata.data_psp_magic_hex).toBeNull();
+    expect(container.limitations).toContainEqual(
+      expect.stringContaining("no leading bytes were readable"),
+    );
+  });
+
   it("enforces fixed ceilings on PARAM.SFO byte size and entry count", () => {
     expect(() =>
       checkParamSfoByteLimit({
