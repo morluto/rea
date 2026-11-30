@@ -106,6 +106,16 @@ check(
 
 check("NUL-joined list key (use compositeKey)", files, /\.join\(["']\\0["']\)/);
 
+// A lease root is a directory identity, not a spelling. `path.join("/tmp", …)`
+// is the drive-relative `"\tmp\…"` on Windows, so one identity resolves to a
+// different directory per current drive and two runs can hold one lease. Every
+// lease root comes from leaseDirectory(), which starts at os.tmpdir().
+check(
+  "lease root spelled as a fixed temp path (use src/process/leaseDirectory.ts)",
+  files,
+  /\bjoin\(\s*["'`]\/tmp["'`]/u,
+);
+
 // Opaque-effect checks are private to javascriptSemanticEffectLog.ts, so the
 // compiler keeps readers on its questions, and only the log and its record
 // module read the recorded sites. A method read on an intrinsic
