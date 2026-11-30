@@ -6,7 +6,7 @@ import { parseEvidence } from "../../src/domain/evidence.js";
 import {
   apkSignaturePageViewResultSchema,
   apkSignatureSummaryViewResultSchema,
-} from "../../src/domain/analysisView/analysisView.js";
+} from "../../src/domain/analysisView/analysisViewResult.js";
 import {
   apkDigestRowSchema,
   type apkSignatureViewRequestSchema,
@@ -107,7 +107,8 @@ cliTest(
         ?.sha256_fingerprint,
     ).toBe(LEAF_SHA256);
     expect(report.posture.v1_signers_match_block_signers).toBeNull();
-    const { call } = await connectLocalToolsMcp();
+    const call = await cli.sharedMcpCall?.();
+    if (call === undefined) throw new Error("Expected a stdio MCP session");
     const reply = await call("inspect_apk_signature", { path });
     expect(reply.isError, JSON.stringify(reply)).not.toBe(true);
     const summary = apkSignatureSummaryViewResultSchema.parse(
@@ -142,7 +143,8 @@ cliTest(
       signature_bytes: 1,
     });
     const selection = { collection: "signers" as const, fields: [], limit: 1 };
-    const { call } = await connectLocalToolsMcp();
+    const call = await cli.sharedMcpCall?.();
+    if (call === undefined) throw new Error("Expected a stdio MCP session");
     const selected = await call("inspect_apk_signature", {
       path,
       view: selection,
@@ -204,10 +206,11 @@ cliTest(
 
 cliTest(
   "composes signer, digest and lineage pages after source deletion without implying verification",
-  async () => {
+  async ({ cli }) => {
     const root = await createTestTempDirectory("rea-apk-retained-");
-    const path = await signedFixture(root),
-      { call } = await connectLocalToolsMcp();
+    const path = await signedFixture(root);
+    const call = await cli.sharedMcpCall?.();
+    if (call === undefined) throw new Error("Expected a stdio MCP session");
     const reply = await call("inspect_apk_signature", { path });
     expect(reply.isError, JSON.stringify(reply)).not.toBe(true);
     const summary = apkSignatureSummaryViewResultSchema.parse(
@@ -309,7 +312,8 @@ cliTest(
         { name: "META-INF/CERT.EC", data: Uint8Array.of(0x30, 0) },
       ]),
     );
-    const { call } = await connectLocalToolsMcp();
+    const call = await cli.sharedMcpCall?.();
+    if (call === undefined) throw new Error("Expected a stdio MCP session");
     const reply = await call("inspect_apk_signature", { path });
     expect(reply.isError, JSON.stringify(reply)).not.toBe(true);
     const summary = apkSignatureSummaryViewResultSchema.parse(
@@ -386,5 +390,36 @@ cliTest(
         ]),
       },
     });
+  },
+);
+
+cliTest(
+  "rejects malformed APK signature view JSON before opening the selected path",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-apk-view-json-");
+    const result = await cli.run({
+      arguments: [
+        "inspect-apk-signature",
+        join(root, "missing.apk"),
+        "--view",
+        "{",
+        "--json",
+      ],
+    });
+    expect(result.exitCode).toBe(1);
+    expect(result.json).toMatchObject({
+      code: "invalid_request",
+      details: {
+        operation: "inspect_apk_signature",
+        issues: [
+          {
+            path: ["view"],
+            reason: "invalid_format",
+            message: "view must be a JSON APK signature selection",
+          },
+        ],
+      },
+    });
+    expect(JSON.stringify(result.json)).not.toContain("ENOENT");
   },
 );

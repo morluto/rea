@@ -1,3 +1,4 @@
+import { HOST_PLATFORM } from "../../../src/platform/HostPlatform.js";
 import { currentClientRegistrationCommand } from "../../../src/application/ClientRegistrationIdentity.js";
 import { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
@@ -16,6 +17,7 @@ import {
   codexToolPolicy,
   codexToolPolicySource,
 } from "../../fixtures/codexToolPolicy.js";
+import { supportedClientRegistrationProfile } from "../../fixtures/clientRegistrationProfile.js";
 
 it.each(["tables", "inline table"] as const)(
   "preserves Codex %s policy and status through refresh",
@@ -25,10 +27,16 @@ it.each(["tables", "inline table"] as const)(
     await mkdir(dirname(configPath));
     const original = codexToolPolicySource(layout);
     await writeFile(configPath, original);
-    const client = { name: "codex", configPath, format: "toml" } as const;
+    const client = {
+      name: "codex",
+      registrationProfile: supportedClientRegistrationProfile("codex"),
+      configPath,
+      format: "toml",
+    } as const;
     const status = async () =>
       (
         await readClientRegistrationStatuses(home, undefined, {
+          platform: HOST_PLATFORM.platform,
           environment: {},
         })
       ).find(({ client }) => client === "codex");
@@ -40,7 +48,7 @@ it.each(["tables", "inline table"] as const)(
         currentClientRegistrationCommand(),
       ),
     ).toEqual({ status: "already_current" });
-    const overrides = { REA_MCP_INPUT_SCHEMA_PROFILE: "full" };
+    const overrides = { REA_MCP_INPUT_SCHEMA_PROFILE: "compact" };
     expect(
       await configureClientConfiguration(
         client,
@@ -49,18 +57,20 @@ it.each(["tables", "inline table"] as const)(
       ),
     ).toMatchObject({ status: "configured" });
     const configured = await readFile(configPath, "utf8");
-    expect(
-      parseToml(configured, { integersAsBigInt: "asNeeded" }),
-    ).toMatchObject({
+    expect(parseToml(configured, { integersAsBigInt: true })).toMatchObject({
       mcp_servers: {
         rea: {
           ...codexToolPolicy,
-          startup_timeout_sec: 19,
-          tool_timeout_sec: 999,
+          startup_timeout_ms: 75500n,
+          ...(layout === "inline table"
+            ? { startup_timeout_sec: 19.5, tool_timeout_sec: 999.5 }
+            : { tool_timeout_sec: 999n }),
           env: { CALLER_SETTING: "kept exactly", ...overrides },
         },
       },
     });
+    if (layout === "tables")
+      expect(configured).not.toContain("startup_timeout_sec");
     expect(await status()).toMatchObject({ state: "aligned" });
     expect(
       await configureClientConfiguration(
@@ -87,6 +97,19 @@ it.each([
   ],
   ['default_tools_approval_mode = "unknown"', "default_tools_approval_mode"],
   ["enabled_tools = true", "enabled_tools"],
+  ['env_vars = "LANG"', "env_vars"],
+  ['env_vars = [{name = "LANG", source = "sideways"}]', "env_vars"],
+  ['env_vars = [{source = "local"}]', "env_vars"],
+  ['env_vars = [{name = "LANG", ignored = true}]', "env_vars"],
+  ['required = "yes"', "required"],
+  ["cwd = 5", "cwd"],
+  ["supports_parallel_tool_calls = 2", "supports_parallel_tool_calls"],
+  ["startup_timeout_ms = -1", "startup_timeout_ms"],
+  ["startup_timeout_ms = 75500.0", "startup_timeout_ms"],
+  [
+    "tools.binary_session.output_token_limit = 2.0",
+    "tools.binary_session.output_token_limit",
+  ],
 ] as const)(
   "blocks malformed Codex policy %s before writes",
   async (setting, field) => {
@@ -103,7 +126,12 @@ it.each([
       "",
     ].join("\n");
     await writeFile(configPath, original);
-    const client = { name: "codex", configPath, format: "toml" } as const;
+    const client = {
+      name: "codex",
+      registrationProfile: supportedClientRegistrationProfile("codex"),
+      configPath,
+      format: "toml",
+    } as const;
     const inspection = await inspectClientConfiguration(
       client,
       {},
@@ -121,6 +149,7 @@ it.each([
       ),
     ).toEqual({ status: "failed", reason: "readback" });
     const statuses = await readClientRegistrationStatuses(home, undefined, {
+      platform: HOST_PLATFORM.platform,
       environment: {},
     });
     expect(statuses.find(({ client }) => client === "codex")).toMatchObject({
@@ -153,12 +182,14 @@ it.each([{ tools: ["binary_session"] }, { tools: ["*"] }, { tools: [] }])(
     await writeFile(configPath, original);
     const client = {
       name: "copilot_cli",
+      registrationProfile: supportedClientRegistrationProfile("copilot_cli"),
       configPath,
       format: "copilot_cli",
     } as const;
     const status = async () =>
       (
         await readClientRegistrationStatuses(home, undefined, {
+          platform: HOST_PLATFORM.platform,
           environment: {},
         })
       ).find(({ client }) => client === "copilot_cli");

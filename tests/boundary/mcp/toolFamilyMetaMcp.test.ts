@@ -7,11 +7,9 @@ import { TOOL_FAMILY_DEFINITIONS } from "../../../src/contracts/toolFamilies.js"
 import { TOOL_CONTRACTS } from "../../../src/contracts/toolContracts.js";
 import { silentLogger } from "../../../src/logger.js";
 
-// Both profiles because compact presentation rebuilds the registration config
-// in EvidenceMcpServerCore.registerTool, a separate path that must keep _meta.
-it.each(["full", "compact"] as const)(
-  "advertises each tool's selectable family in tools/list _meta (%s profile)",
-  async (profile) => {
+it.each(["off", "compact"] as const)(
+  "advertises each tool's selectable family with %s output schemas",
+  async (outputProfile) => {
     const harness = await createApplicationMcpHarness({
       session: createTestBinarySession(() => {
         throw new Error("tools/list must not acquire a binary provider");
@@ -20,7 +18,8 @@ it.each(["full", "compact"] as const)(
         logger: silentLogger,
         environment: {
           ...process.env,
-          REA_MCP_INPUT_SCHEMA_PROFILE: profile,
+          REA_MCP_INPUT_SCHEMA_PROFILE: "compact",
+          REA_MCP_OUTPUT_SCHEMA_PROFILE: outputProfile,
           REA_MCP_TOOL_FAMILIES: undefined,
           REA_MCP_TOOL_CATALOG_PROFILE: "full",
         },

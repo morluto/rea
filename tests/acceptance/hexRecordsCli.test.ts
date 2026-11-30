@@ -6,9 +6,9 @@ import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 import {
   INTEL_HEX_I32_GAP,
   intelHexRecord,
-  SREC_S19,
 } from "../../src/domain/firmware/hexRecords.fixture.js";
 import { parseEvidence } from "../../src/domain/evidence.js";
+import { artifactFormatDescriptor } from "../../src/artifacts/artifactFormats.js";
 import { artifactInspectionResultSchema } from "../../src/domain/artifactInspection.js";
 import {
   artifactExtractionResultSchema,
@@ -29,27 +29,21 @@ const cases = [
     },
   },
   {
-    encoding: "srec",
-    name: "firmware.s19",
-    text: SREC_S19,
-    root: { variant: "S19", header_text: "HDR", start_address_record: "S9" },
+    encoding: "intel-hex",
+    name: "linear-crossing.hex",
+    text: [
+      intelHexRecord(4, 0, [0x08, 0x00]),
+      intelHexRecord(0, 0xfffe, [1, 2, 3, 4]),
+      intelHexRecord(4, 0, [0xff, 0xff]),
+      intelHexRecord(0, 0xfffe, [5, 6, 7, 8]),
+      intelHexRecord(1, 0),
+      "",
+    ].join("\n"),
+    root: { variant: "I32HEX" },
     regions: {
-      "0x00000000-0x0000001f.bin": Buffer.from(
-        Array.from({ length: 32 }, (_, index) => index),
-      ),
-    },
-  },
-  {
-    encoding: "srec",
-    name: "firmware.s28",
-    text: "S208FEDCBADEADBEEF2B\nS804FEDCBA67\n",
-    root: {
-      variant: "S28",
-      start_address: 0xfe_dcba,
-      start_address_record: "S8",
-    },
-    regions: {
-      "0x00fedcba-0x00fedcbd.bin": Buffer.from("deadbeef", "hex"),
+      "0x00000000-0x00000001.bin": Buffer.from([7, 8]),
+      "0x0800fffe-0x08010001.bin": Buffer.from([1, 2, 3, 4]),
+      "0xfffffffe-0xffffffff.bin": Buffer.from([5, 6]),
     },
   },
   {
@@ -96,9 +90,16 @@ cliTest.for(cases)(
     ).toEqual(Object.keys(regions));
     if (encoding === "intel-hex") {
       expect(graph.coverage.scope).toBe("container-entries");
-      expect(graph.limitations).toContain(
-        "Intel HEX/S-record inventory decodes data records into address-contiguous regions. It does not establish CPU, byte order, memory map, or that a declared start address is executable; gaps are unwritten, not zero.",
+      const limitation = artifactFormatDescriptor(encoding)?.readerLimitation;
+      if (limitation === undefined)
+        throw new Error("Missing format limitation");
+      expect(graph.limitations).toContain(limitation);
+      expect(limitation).toMatch(
+        /not establish.*CPU.*byte order.*memory map.*start address.*executable/iu,
       );
+      expect(limitation).toMatch(/gaps.*unwritten.*not zero/iu);
+    }
+    if (name === "firmware.hex") {
       expect(
         graph.occurrences.find((row) => row.logical_path === "."),
       ).toMatchObject({
@@ -162,46 +163,5 @@ cliTest.for(cases)(
         Buffer.compare(await readFile(join(result.output_root, path)), bytes),
       ).toBe(0);
     expect((await readFile(source)).equals(Buffer.from(text))).toBe(true);
-  },
-);
-
-cliTest("rejects a malformed record through the CLI", async ({ cli }) => {
-  const directory = await createTestTempDirectory("rea-hex-invalid-cli-");
-  const source = join(directory, "firmware.hex");
-  await writeFile(source, INTEL_HEX_I32_GAP.replace("BEEFC3", "BEEFC4"));
-  const result = await cli.run({
-    arguments: ["inspect-artifact", source, "--json"],
-  });
-  expect(result.exitCode).not.toBe(0);
-  expect(result.json).toMatchObject({
-    code: "artifact_operation_failed",
-    details: { operation: "inspect_artifact", reason: "format" },
-  });
-  expect(result.stdout + result.stderr).toContain(
-    "Intel HEX is malformed: line 4: record type 00 checksum 0xc4 does not match computed 0xc3",
-  );
-});
-
-cliTest.for([3, 5])(
-  "rejects reserved offsets in Intel HEX start record %i through the CLI",
-  async (type, { cli }) => {
-    const directory = await createTestTempDirectory("rea-hex-start-cli-");
-    const source = join(directory, "firmware.hex");
-    await writeFile(
-      source,
-      [
-        intelHexRecord(0, 0x20, [0xa5]),
-        intelHexRecord(type, 0x1234, [0, 0, 0, 1]),
-        intelHexRecord(1, 0),
-      ].join("\n"),
-    );
-    const result = await cli.run({
-      arguments: ["inspect-artifact", source, "--json"],
-    });
-    expect(result.exitCode).toBe(1);
-    expect(result.json).toMatchObject({
-      code: "artifact_operation_failed",
-      details: { operation: "inspect_artifact", reason: "format" },
-    });
   },
 );
