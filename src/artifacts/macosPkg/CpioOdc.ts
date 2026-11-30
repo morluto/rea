@@ -114,18 +114,6 @@ interface LinkRecord {
   readonly linkCount: number;
 }
 
-const normalizedMemberName = (member: CpioMember): string =>
-  withoutCurrentDirectoryPrefix(member.name);
-
-/** The data path an AppleDouble `._` record belongs to, or null. */
-const appleDoubleBase = (member: CpioMember): string | null => {
-  const name = normalizedMemberName(member);
-  const base = name.lastIndexOf("/") + 1;
-  return name.startsWith("._", base)
-    ? name.slice(0, base) + name.slice(base + 2)
-    : null;
-};
-
 /** pkgbuild can give an AppleDouble header file the same inode as its data file. */
 const hasAppleDoubleHeader = (contents: Buffer | null): boolean => {
   if (contents === null || contents.length < 26) return false;
@@ -146,160 +134,133 @@ const hasAppleDoubleHeader = (contents: Buffer | null): boolean => {
   return true;
 };
 
-interface LinkGroup {
-  readonly data: readonly LinkRecord[];
-  /** Empty sidecars classified only by a later AppleDouble header. */
-  readonly penalty: number;
+interface LinkMember {
+  readonly index: number;
+  readonly name: string;
+  readonly base: string | null;
+  readonly linkCount: number;
 }
 
-/**
- * Classify one candidate group of same-inode records. AppleDouble records
- * keep their own bytes and never donate or receive a data body. An empty
- * `._` record counts as a sidecar only inside a group carrying validated
- * AppleDouble metadata for a sibling in that same group; otherwise it is a
- * data path in its own right. Returns null when the records do not form a
- * complete, unambiguous group.
- */
-const classifyLinkGroup = (
-  members: readonly CpioMember[],
+const withholdEmptyLinks = (
+  members: CpioMember[],
   records: readonly LinkRecord[],
-): LinkGroup | null => {
-  const linkCount = records[0]?.linkCount;
-  if (linkCount === undefined || linkCount < 2) return null;
-  if (records.some((record) => record.linkCount !== linkCount)) return null;
-  const definiteSidecars = new Set(
-    records.filter((record) => {
-      const member = members[record.index]!;
-      return (
-        appleDoubleBase(member) !== null &&
-        hasAppleDoubleHeader(member.contents)
-      );
-    }),
-  );
-  const firstDefinite = records.findIndex((record) =>
-    definiteSidecars.has(record),
-  );
-  const data: LinkRecord[] = [];
-  let penalty = 0;
-  for (const [position, record] of records.entries()) {
-    if (definiteSidecars.has(record)) continue;
-    const member = members[record.index]!;
-    const base = appleDoubleBase(member);
-    if (firstDefinite !== -1 && base !== null && member.size === 0) {
-      const sibling = records.some(
-        (other) =>
-          !definiteSidecars.has(other) &&
-          normalizedMemberName(members[other.index]!) === base,
-      );
-      // A sidecar whose data sibling is outside the group may belong to a
-      // record the archive has not shown; preserve that uncertainty.
-      if (!sibling) return null;
-      if (position < firstDefinite) penalty += 1;
-      continue;
-    }
-    data.push(record);
+): void => {
+  for (const { index } of records) {
+    const member = members[index]!;
+    if (member.size === 0) members[index] = { ...member, contents: null };
   }
-  for (const record of definiteSidecars) {
-    const base = appleDoubleBase(members[record.index]!);
-    if (
-      !data.some(
-        (other) => normalizedMemberName(members[other.index]!) === base,
-      )
-    )
-      return null;
-  }
-  return data.length === linkCount ? { data, penalty } : null;
 };
 
-const resolveLinkGroup = (members: CpioMember[], group: LinkGroup): number => {
-  const bodies = group.data.map((record) => members[record.index]!.contents!);
-  const contents = bodies.find((body) => body.length > 0);
-  if (
-    contents === undefined ||
-    bodies.some((body) => body.length > 0 && !body.equals(contents))
-  )
-    return 0;
+const resolveLinkGroup = (
+  members: CpioMember[],
+  group: readonly LinkMember[],
+): number => {
+  const bodies = group.map(({ index }) => members[index]!.contents!);
+  const body = bodies.find((contents) => contents.length > 0);
+  if (body === undefined) return 0;
+  const agrees = bodies.every(
+    (contents) => contents.length === 0 || contents.equals(body),
+  );
   let aliasBytes = 0;
-  for (const record of group.data) {
-    const member = members[record.index]!;
-    if (member.size > 0) continue;
-    members[record.index] = { ...member, size: contents.length, contents };
-    aliasBytes += contents.length;
+  for (const { index } of group) {
+    const member = members[index]!;
+    if (member.size !== 0) continue;
+    if (agrees) {
+      members[index] = { ...member, size: body.length, contents: body };
+      aliasBytes += body.length;
+    } else {
+      members[index] = { ...member, contents: null };
+    }
   }
   return aliasBytes;
 };
 
-/**
- * Resolve single-body hard-link aliases for one device/inode sequence.
- * Writers can reuse the inode after a complete group, so the sequence is
- * partitioned into complete groups. A partition that needs a later
- * AppleDouble header to reclassify an earlier ordinary `._` file loses to
- * one that completes that file's own group first.
- */
+/** All records in a run share the inode's link count, mode and ownership. */
+const resolveLinkRun = (
+  members: CpioMember[],
+  run: readonly LinkMember[],
+  metadataFor: ReadonlySet<string>,
+): number => {
+  const count = run[0]!.linkCount;
+  let data = run;
+  if (run.some(({ name }) => metadataFor.has(name))) {
+    const possibleMetadata = run.filter(
+      ({ index, base }) => base !== null && members[index]!.size === 0,
+    );
+    if (possibleMetadata.length > 0) {
+      const sidecars = new Set(possibleMetadata);
+      data = run.filter((record) => !sidecars.has(record));
+      const names = new Set(data.map(({ name }) => name));
+      // Empty ._ files can also be ordinary hard links. With inode reuse,
+      // the same headers can encode two different assignments of file bytes.
+      if (
+        data.length !== count ||
+        names.size !== data.length ||
+        new Set(possibleMetadata.map(({ base }) => base)).size !==
+          possibleMetadata.length ||
+        possibleMetadata.some(
+          ({ base }) => !names.has(base!) || metadataFor.has(base!),
+        )
+      ) {
+        if (data.some(({ index }) => members[index]!.size > 0))
+          withholdEmptyLinks(members, run);
+        return 0;
+      }
+    }
+  }
+  let aliasBytes = 0;
+  for (let start = 0; start + count <= data.length; start += count)
+    aliasBytes += resolveLinkGroup(members, data.slice(start, start + count));
+  return aliasBytes;
+};
+
 const resolveHardLinks = (
   members: CpioMember[],
   records: readonly LinkRecord[],
 ): number => {
-  const candidates = new Map<number, Map<number, LinkGroup>>();
-  for (let start = 0; start < records.length; start += 1) {
-    const linkCount = records[start]!.linkCount;
-    let definiteData = 0;
-    for (let end = start + 1; end <= records.length; end += 1) {
-      const record = records[end - 1]!;
-      if (record.linkCount !== linkCount) break;
-      const member = members[record.index]!;
-      const definiteSidecar =
-        appleDoubleBase(member) !== null &&
-        hasAppleDoubleHeader(member.contents);
-      const tentativeSidecar =
-        appleDoubleBase(member) !== null && member.size === 0;
-      if (!definiteSidecar && !tentativeSidecar) definiteData += 1;
-      if (definiteData > linkCount) break;
-      if (end - start > 4 * linkCount + 8) break;
-      const group = classifyLinkGroup(members, records.slice(start, end));
-      if (group !== null) {
-        const byEnd = candidates.get(start) ?? new Map<number, LinkGroup>();
-        byEnd.set(end, group);
-        candidates.set(start, byEnd);
-      }
-    }
+  const metadataFor = new Set<string>();
+  const regular: LinkMember[] = [];
+  for (const { index, linkCount } of records) {
+    const member = members[index]!;
+    const name = withoutCurrentDirectoryPrefix(member.name);
+    const leaf = name.lastIndexOf("/") + 1;
+    const base = name.startsWith("._", leaf)
+      ? name.slice(0, leaf) + name.slice(leaf + 2)
+      : null;
+    if (base !== null && hasAppleDoubleHeader(member.contents))
+      metadataFor.add(base);
+    else regular.push({ index, linkCount, name, base });
   }
-  const best = new Map<number, { penalty: number; next: number }>();
-  best.set(records.length, { penalty: 0, next: records.length });
-  for (let start = records.length - 1; start >= 0; start -= 1) {
-    for (const [end, group] of candidates.get(start) ?? []) {
-      const rest = best.get(end);
-      if (rest === undefined) continue;
-      const penalty = group.penalty + rest.penalty;
-      const current = best.get(start);
-      if (
-        current === undefined ||
-        penalty < current.penalty ||
-        (penalty === current.penalty && end < current.next)
-      )
-        best.set(start, { penalty, next: end });
-    }
+  const names = new Set(regular.map(({ name }) => name));
+  // An unpaired metadata header cannot establish whether its record counts
+  // toward this inode's links. Removing it could shift a later group's body.
+  if ([...metadataFor].some((base) => !names.has(base))) {
+    withholdEmptyLinks(members, regular);
+    return 0;
   }
   let aliasBytes = 0;
-  let start = 0;
-  while (start < records.length) {
-    const chosen = best.get(start);
-    if (chosen !== undefined && chosen.next > start) {
-      aliasBytes += resolveLinkGroup(
-        members,
-        candidates.get(start)!.get(chosen.next)!,
-      );
-      start = chosen.next;
-      continue;
+  for (let first = 0; first < regular.length;) {
+    const record = regular[first]!;
+    const member = members[record.index]!;
+    let end = first + 1;
+    while (end < regular.length) {
+      const next = regular[end]!;
+      const other = members[next.index]!;
+      if (
+        next.linkCount !== record.linkCount ||
+        other.mode !== member.mode ||
+        other.uid !== member.uid ||
+        other.gid !== member.gid
+      )
+        break;
+      end++;
     }
-    // No partition covers the rest: resolve a complete leading group if
-    // one exists, then leave the remainder exactly as recorded.
-    const leading = [...(candidates.get(start) ?? [])].sort(
-      (a, b) => a[1].penalty - b[1].penalty || a[0] - b[0],
-    )[0];
-    if (leading === undefined) break;
-    aliasBytes += resolveLinkGroup(members, leading[1]);
-    start = leading[0];
+    aliasBytes += resolveLinkRun(
+      members,
+      regular.slice(first, end),
+      metadataFor,
+    );
+    first = end;
   }
   return aliasBytes;
 };
@@ -467,9 +428,12 @@ const parseCpioOdcInto = (
     } else if (kind === "file") contents = Buffer.from(body);
     if (kind === "file" && contents !== null) {
       const links = octalField(header, 36, 6, "nlink");
-      const device = octalField(header, 6, 6, "dev");
-      const inode = octalField(header, 12, 6, "ino");
-      if (links.ok && device.ok && inode.ok && links.value > 1) {
+      if (!links.ok) return links;
+      if (links.value > 1) {
+        const device = octalField(header, 6, 6, "dev");
+        if (!device.ok) return device;
+        const inode = octalField(header, 12, 6, "ino");
+        if (!inode.ok) return inode;
         const key = `${String(device.value)}:${String(inode.value)}`;
         const records = hardLinks.get(key) ?? [];
         records.push({ index: members.length, linkCount: links.value });

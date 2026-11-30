@@ -117,8 +117,8 @@ cliTest(
           {
             path: "Payload",
             bytes: gzipCpio([
-              { ...linked, name: "ordinary", data: Buffer.from("A") },
-              { ...linked, name: "._ordinary" },
+              { ...linked, uid: 1, name: "ordinary", data: Buffer.from("A") },
+              { ...linked, uid: 1, name: "._ordinary" },
               { ...linked, name: "._base", data: metadata },
               { ...linked, name: "./base" },
               { ...linked, name: "alias", data: Buffer.from("C") },

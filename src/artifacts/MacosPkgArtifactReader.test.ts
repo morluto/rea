@@ -146,7 +146,7 @@ it("resolves single-body cpio hard-link aliases and retires completed groups", (
   if (!disagreeing.ok) throw disagreeing.error;
   expect(
     disagreeing.value.map((member) => member.contents?.toString()),
-  ).toEqual(["first", "second", ""]);
+  ).toEqual(["first", "second", undefined]);
 });
 
 it("keeps AppleDouble bytes out of cpio data bodies when an inode is reused", () => {
@@ -165,8 +165,8 @@ it("keeps AppleDouble bytes out of cpio data bodies when an inode is reused", ()
   };
 
   const combined = contentsOf([
-    { ...linked, name: "ordinary", data: Buffer.from("A") },
-    { ...linked, name: "._ordinary" },
+    { ...linked, uid: 1, name: "ordinary", data: Buffer.from("A") },
+    { ...linked, uid: 1, name: "._ordinary" },
     { ...linked, name: "._base", data: metadata },
     { ...linked, name: "./base" },
     { ...linked, name: "alias", data: Buffer.from("C") },
@@ -216,7 +216,161 @@ it("preserves an unresolved AppleDouble sidecar at a partial cpio boundary", () 
   );
   expect(parsed.failure).not.toBeNull();
   expect(parsed.members.at(-1)?.name).toBe("._alias");
-  expect(parsed.members.at(-1)?.contents?.length).toBe(0);
+  expect(parsed.members.at(-1)?.contents).toBeNull();
+});
+
+it("retains known files and reports ambiguous reused-inode aliases as unavailable", async () => {
+  const linked = { mode: 0o100644, device: 7, inode: 12, links: 2 };
+  const metadata = Buffer.from(
+    "0005160700020000" + "00".repeat(16) + "00010000000200000026000000017a",
+    "hex",
+  );
+  const { reader, entries, coverage } = await entriesOf(
+    buildXar({
+      files: [
+        {
+          path: "Payload",
+          bytes: gzipSync(
+            buildCpioOdc([
+              { ...linked, name: "ordinary", data: Buffer.from("A") },
+              { ...linked, name: "._ordinary" },
+              { ...linked, name: "._base", data: metadata },
+              { ...linked, name: "./base" },
+              { ...linked, name: "alias", data: Buffer.from("C") },
+              { ...linked, name: "._alias" },
+            ]),
+          ),
+        },
+      ],
+    }),
+  );
+  try {
+    expect(coverage).toEqual([expect.objectContaining({ status: "unknown" })]);
+    for (const path of ["._ordinary", "base", "._alias"]) {
+      const entry = entries.find((item) => item.path === `Payload/${path}`)!;
+      expect(entry.declaredSize).toBeNull();
+      await expect(reader.open(entry)).rejects.toBeInstanceOf(
+        ArtifactEntryContentUnavailable,
+      );
+    }
+    for (const [path, body] of [
+      ["ordinary", Buffer.from("A")],
+      ["alias", Buffer.from("C")],
+      ["._base", metadata],
+    ] as const) {
+      const entry = entries.find((item) => item.path === `Payload/${path}`)!;
+      expect(await buffer(await reader.open(entry))).toEqual(body);
+    }
+  } finally {
+    await reader.close();
+  }
+});
+
+it("keeps complete cpio groups before a trailing partial group and validates link fields", () => {
+  const link = { mode: 0o100644, inode: 12, links: 2 };
+  const meta = Buffer.from("0005160700020000" + "00".repeat(18), "hex");
+  const archive = buildCpioOdc([
+    { ...link, name: "a", data: Buffer.from("A") },
+    { ...link, name: "a-link" },
+    { ...link, name: "._a", data: meta },
+    { ...link, name: "b", data: Buffer.from("B") },
+    { ...link, name: "b-link" },
+    { ...link, name: "partial" },
+  ]);
+  const prefix = parseCpioOdcPrefix(archive);
+  expect(prefix.members.map((m) => m.contents)).toEqual([
+    Buffer.from("A"),
+    Buffer.from("A"),
+    meta,
+    Buffer.from("B"),
+    Buffer.from("B"),
+    Buffer.alloc(0),
+  ]);
+  // Duplicate sidecar paths cannot identify which occurrence belongs to a data file.
+  const duplicate = parseCpioOdcPrefix(
+    buildCpioOdc([
+      { ...link, name: "a" },
+      { ...link, name: "._a", data: meta },
+      { ...link, name: "._a" },
+      { ...link, name: "b", data: Buffer.from("B") },
+      { ...link, name: "._b" },
+    ]),
+  );
+  expect(duplicate.members.map((member) => member.contents)).toEqual([
+    null,
+    meta,
+    null,
+    Buffer.from("B"),
+    null,
+  ]);
+  const orphan = parseCpioOdcPrefix(
+    buildCpioOdc([
+      { ...link, name: "._missing", data: meta },
+      { ...link, name: "empty" },
+      { ...link, name: "later", data: Buffer.from("B") },
+      { ...link, name: "later-link" },
+    ]),
+  );
+  expect(orphan.members.map((member) => member.contents)).toEqual([
+    meta,
+    null,
+    Buffer.from("B"),
+    null,
+  ]);
+  for (const [offset, field] of [
+    [6, "dev"],
+    [12, "ino"],
+    [36, "nlink"],
+  ] as const) {
+    const malformed = Buffer.from(archive);
+    malformed[offset] = 0x38;
+    expect(parseCpioOdcPrefix(malformed).failure?.failure).toMatchObject({
+      kind: "malformed",
+      field,
+    });
+  }
+});
+
+it("charges alias bytes before publishing a payload and against subsequent components", async () => {
+  const linked = { mode: 0o100644, inode: 12, links: 2 };
+  const data = Buffer.alloc(2048, 65);
+  const archive = buildCpioOdc([
+    { ...linked, name: "body", data },
+    { ...linked, name: "alias" },
+  ]);
+  const pkg = buildXar({
+    files: [
+      { path: "A.pkg", type: "directory" },
+      { path: "A.pkg/Payload", bytes: gzipSync(archive) },
+      { path: "B.pkg", type: "directory" },
+      { path: "B.pkg/Payload", bytes: gzipSync(archive) },
+    ],
+  });
+  const charge = archive.length + data.length;
+  for (const [budget, admitsFirst] of [
+    [charge - 1, false],
+    [2 * charge - 1, true],
+  ] as const) {
+    const { reader, entries, coverage } = await entriesOf(
+      pkg,
+      "linked-budget.pkg",
+      budget,
+    );
+    try {
+      const paths = entries.map((entry) => entry.path);
+      expect(paths.includes("A.pkg/Payload/alias")).toBe(admitsFirst);
+      expect(paths).toContain(
+        admitsFirst ? "A.pkg/Payload.cpio.gz" : "A.pkg/Payload",
+      );
+      expect(paths).toContain("B.pkg/Payload");
+      expect(paths).not.toContain("B.pkg/Payload/alias");
+      expect(coverage).toEqual([
+        expect.objectContaining({ status: "unknown" }),
+      ]);
+    } finally {
+      await reader.close();
+    }
+  }
 });
 
 it("inventories a product archive's Distribution, scripts and payload", async () => {
