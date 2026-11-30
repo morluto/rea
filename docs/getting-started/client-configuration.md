@@ -270,6 +270,14 @@ aligned configuration; doctor does not widen it to expose every REA tool. See
 [Copilot's MCP configuration](https://docs.github.com/en/copilot/how-tos/copilot-cli/customize-copilot/add-mcp-servers)
 for tool-selection settings.
 
+Doctor reports the `rea` server Copilot CLI loads, and project uninstall removes
+it. Setup reports the project path and leaves that file unchanged. From the
+Git root down to the working directory, each directory contributes
+`.github/mcp.json` and then `.mcp.json`, so `.mcp.json` wins in that directory
+and a closer directory wins over the root. A project `rea` server replaces the
+user entry in `mcp-config.json`. Outside a Git repository, only the working
+directory is read.
+
 For GitHub Copilot CLI 1.0.95, `gpt-4.1` model metadata blocked ordinary
 chat with REA's former full input-schema profile before sending a model request
 (`compaction_static_context_blocked`; [#1554](https://github.com/morluto/rea/issues/1554)).
@@ -646,6 +654,12 @@ which constraint failed, and local schema checks do not prove live API acceptanc
 
 REA manages its launcher and selected provider settings in the client
 registration. Codex's server and per-tool approval policies are user choices.
+A project `.codex/config.toml` is the registration only when the user file
+marks that directory with `[projects."<absolute path>"]` and
+`trust_level = "trusted"`. REA walks those files from the Git root down to the
+working directory and uses the nearest trusted file. A directory without that
+trust decision stays on the user file. Setup reports a trusted project file
+and leaves it unchanged.
 Setup patches REA's connection fields in the selected file and retains other
 server settings, including `default_tools_approval_mode`, nested
 `[mcp_servers.rea.tools.<name>]` tables, tool allow/deny lists, and unrecognized
@@ -970,8 +984,16 @@ it. `cline_vscode_insiders`, `cline_vscodium`, `cline_cursor` and
 setup offers each where that editor's Cline settings folder exists.
 `VSCODE_APPDATA` applies to all of them; `VSCODE_PORTABLE` only to VS Code.
 `rea mcp add --agent cline` keeps add-mcp's meaning, VS Code. A same-named server
-in a Kiro or Zed project file overrides the user registration; doctor
-reports the user file for those clients. For Mastra Code, doctor checks
+in a Zed project file overrides the user registration; doctor reports the user
+file for Zed. Kiro uses one `rea` server: a workspace agent file in
+`.kiro/agents`, otherwise a profile agent file in `~/.kiro/agents` or
+`$KIRO_HOME/agents`, otherwise `.kiro/settings/mcp.json` in the working
+directory, otherwise the user file. That entry replaces the whole lower
+server, including `disabled: true`. Setup rewrites a profile agent file when
+that file is the registration, and it reports a workspace file without
+rewriting it. When more than one agent file defines `rea`, doctor and setup
+name those files and leave the registration unchanged, because Kiro follows
+the selected agent. Uninstall removes `rea` from each file that defines it. For Mastra Code, doctor checks
 `.mastracode/mcp.json` and then `.mcp.json` at the Git worktree root, or in the
 working directory outside Git, before the user file. Each higher-priority file
 replaces the complete same-named server entry. Setup writes the user file.
