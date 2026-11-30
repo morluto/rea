@@ -786,7 +786,9 @@ describe("tar header edge cases", () => {
       }
     };
     expect(
-      (await inventory(false)).map((entry) => entry.formatMetadata?.uname),
+      (await inventory(false)).map(({ formatMetadata }) =>
+        formatMetadata?.kind === "tar-entry" ? formatMetadata.uname : undefined,
+      ),
     ).toEqual([owner, owner, replacement]);
     await expect(inventory(true)).rejects.toMatchObject({
       reason: "limit",
