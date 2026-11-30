@@ -1,3 +1,7 @@
+import {
+  PLACEHOLDER_COVERAGE,
+  selectByteBoundedViewRows,
+} from "./byteBoundedViewRows.js";
 import { z } from "zod";
 import {
   committedProviderSchema,
@@ -362,18 +366,39 @@ export const projectBatchDecompileView = (
           entries.has(item.procedure.address)));
     const projectItem = (item: (typeof batch.items)[number], index: number) =>
       itemRow(item, index, view.include_pseudocode);
-    const { rows, total } = selectViewRows(
-      batch.items,
-      view,
-      matches,
-      projectItem,
-      indices,
-    );
-    return ok({
+    const envelope = {
       kind: "batch-decompile" as const,
       view,
       ...shared,
       ...context,
+    };
+    const page = selectByteBoundedViewRows(
+      batch.items,
+      view,
+      {
+        matches: (item, index) =>
+          (indices === undefined || indices.has(index)) && matches(item),
+        project: projectItem,
+      },
+      {
+        parentEvidenceId: parent.evidenceId,
+        envelope: { ...envelope, items: [], coverage: PLACEHOLDER_COVERAGE },
+        facet: "batch decompile item",
+      },
+    );
+    // A body may exceed the view allowance yet fit the transport alone.
+    // Keep the transport's existing single-body recovery if it cannot fit.
+    const { rows, total } = page.ok
+      ? page.value
+      : selectViewRows(
+          batch.items,
+          { ...view, limit: 1 },
+          matches,
+          projectItem,
+          indices,
+        );
+    return ok({
+      ...envelope,
       items: rows,
       coverage: pageViewCoverage(view.offset, rows.length, total),
     });
