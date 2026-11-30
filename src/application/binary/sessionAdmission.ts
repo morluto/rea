@@ -1,3 +1,4 @@
+import type { ToolAvailabilityDeclaration } from "../../contracts/toolAvailability.js";
 import type { TOOL_CONTRACTS } from "../../contracts/toolContracts.js";
 import { AnalysisCapabilityUnavailableError } from "../../domain/analysisErrorCore.js";
 import type { AnalysisError } from "../../domain/analysisErrorBase.js";
@@ -91,6 +92,19 @@ export const admitActiveTargetOperation = (
       return undefined;
   }
 };
+
+/**
+ * Admit one tool by its contract's declared prerequisite. Only a tool that
+ * acts on the open target is refused for the session's state.
+ */
+export const admitTool = (
+  tool: string,
+  availability: ToolAvailabilityDeclaration | undefined,
+  lane: SessionLane,
+): SessionRefusal | undefined =>
+  availability === "active-target"
+    ? admitActiveTargetOperation(tool, lane)
+    : undefined;
 
 /**
  * Admit a command that may change the bound artifact. It runs on its own

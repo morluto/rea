@@ -34,3 +34,20 @@ export type ToolAvailabilityDeclaration =
   | "standalone"
   | "active-target"
   | { readonly host: HostRestrictedFeature };
+
+/**
+ * The advertised statement of an `"active-target"` prerequisite. It is on
+ * each such tool's description, not only in server instructions, so it
+ * reaches clients that drop instructions or load one tool at a time.
+ */
+export const ACTIVE_TARGET_PREREQUISITE =
+  "Needs an open target: call open_binary first.";
+
+/** A tool's advertised description, ending with its declared prerequisite. */
+export const describeToolPrerequisite = (
+  description: string,
+  availability: ToolAvailabilityDeclaration | undefined,
+): string =>
+  availability === "active-target"
+    ? `${description} ${ACTIVE_TARGET_PREREQUISITE}`
+    : description;

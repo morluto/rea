@@ -63,6 +63,7 @@ import type { AvailabilityPolicy } from "../application/CapabilityInventory.js";
 import { sessionAvailabilityPolicy } from "./sessionAvailabilityPolicy.js";
 import {
   withAdmittedAnalysis,
+  toolAdmission,
   type ServerAnalysisSource,
 } from "./analysisAdmission.js";
 import {
@@ -338,6 +339,7 @@ export const createServer = (
   if (evidenceById !== undefined) server.serveRetainedEvidence(evidenceById);
   const analysisAdmission = withAdmittedAnalysis(source);
   server.withAdmittedAnalysis = analysisAdmission;
+  server.toolAdmission = toolAdmission(source);
   server.registerTransportCloseHook(() => {
     void closeProviders().catch((cause: unknown) => {
       logger.error(

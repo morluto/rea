@@ -56,10 +56,7 @@ import { TOOL_CONTRACTS } from "../contracts/toolContracts.js";
 import { compareUnicodeCodePoints } from "../domain/unicodeCodePointOrder.js";
 import { analysisCleanupRetrySchema } from "../domain/analysisErrorRecovery.js";
 import { offeredOperationAlternatives } from "./OperationAlternatives.js";
-import {
-  admitActiveTargetOperation,
-  type SessionLane,
-} from "./binary/sessionAdmission.js";
+import { admitTool, type SessionLane } from "./binary/sessionAdmission.js";
 
 const FRIDA_OPERATION_NAMES: ReadonlySet<string> = new Set(
   FRIDA_TOOL_CONTRACTS.map(({ name }) => name),
@@ -506,9 +503,7 @@ const sessionAdmission = ({
   declared,
   lane,
 }: Pick<AvailabilityContext, "name" | "declared" | "lane">) =>
-  declared === "active-target"
-    ? admitActiveTargetOperation(name, lane)
-    : undefined;
+  admitTool(name, declared, lane);
 
 const availabilityFor = (context: AvailabilityContext): Availability => {
   const admission = sessionAdmission(context);

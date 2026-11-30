@@ -1,5 +1,11 @@
 import type { AnalysisOperationPort } from "../ports/AnalysisProvider.js";
 import type { BinarySessionPort } from "../application/binary/BinarySessionPort.js";
+import {
+  admitTool,
+  type SessionRefusal,
+} from "../application/binary/sessionAdmission.js";
+import { TOOL_CONTRACTS } from "../contracts/toolContracts.js";
+import type { ToolAvailabilityDeclaration } from "../contracts/toolAvailability.js";
 import type { AnalysisError } from "../domain/analysisErrorBase.js";
 import { cancelledBy } from "../domain/analysisErrorCore.js";
 import { err, ok, type Result } from "../domain/result.js";
@@ -16,6 +22,35 @@ export type WithAdmittedAnalysis = <Value>(
 export type ServerAnalysisSource =
   | { readonly kind: "session"; readonly session: BinarySessionPort }
   | { readonly kind: "fixed"; readonly analysis: AnalysisOperationPort };
+
+/** The session's current refusal of a named tool, if it would refuse it. */
+export type ToolAdmission = (tool: string) => SessionRefusal | undefined;
+
+const DECLARED_AVAILABILITY: ReadonlyMap<
+  string,
+  ToolAvailabilityDeclaration | undefined
+> = new Map(
+  TOOL_CONTRACTS.map((contract) => [
+    contract.name,
+    "availability" in contract ? contract.availability : undefined,
+  ]),
+);
+
+/**
+ * Read session admission for a named tool from the source's owner. A fixed
+ * analysis has no session state to refuse on.
+ */
+export const toolAdmission = (
+  source: ServerAnalysisSource,
+): ToolAdmission | undefined =>
+  source.kind === "session"
+    ? (tool) =>
+        admitTool(
+          tool,
+          DECLARED_AVAILABILITY.get(tool),
+          source.session.sessionLane(),
+        )
+    : undefined;
 
 /** Run against the source's explicit owner, admitting session-scoped work. */
 export const withAdmittedAnalysis = (

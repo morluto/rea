@@ -39,7 +39,10 @@ import { RequestTrackingMcpServer } from "./RequestTrackingMcpServer.js";
 import { AnalysisTargetFailureError } from "../domain/analysisErrorCore.js";
 import { DISCOVER_TOOLS } from "../contracts/catalog/catalogDiscovery.js";
 import { ProgressiveToolCatalog } from "./ProgressiveToolCatalog.js";
-import type { WithAdmittedAnalysis } from "./analysisAdmission.js";
+import type {
+  ToolAdmission,
+  WithAdmittedAnalysis,
+} from "./analysisAdmission.js";
 import { canReferenceInlineEvidence } from "./evidenceInputRegistration.js";
 import { currentMcpToolRequest } from "./McpToolRequest.js";
 import type { PromptCompletionSource } from "./promptCompletion.js";
@@ -155,6 +158,8 @@ export class EvidenceMcpServerCore extends RequestTrackingMcpServer {
   analysisSettings: AnalysisSettings | undefined;
   /** Transport-owned Evidence uses the same lifetime as application writes. */
   withAdmittedAnalysis: WithAdmittedAnalysis | undefined;
+  /** Session admission, read when the SDK refuses a tool's arguments. */
+  toolAdmission: ToolAdmission | undefined;
   private identity: ReturnType<typeof createCatalogIdentity> | undefined;
 
   /** Register an awaitable cleanup hook settled during {@link close}. */
@@ -598,6 +603,7 @@ export class EvidenceMcpServerCore extends RequestTrackingMcpServer {
         () => this.recordEvidence,
         () => this.delivery,
         () => this.withAdmittedAnalysis,
+        () => this.toolAdmission,
         this.presentation.output,
         this.maximumInputElements,
         this.evidenceReferenceAlternatives,

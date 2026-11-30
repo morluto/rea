@@ -1093,6 +1093,10 @@ export class BinarySession
   }
 
   /** What the session holds now, as session admission reads it. */
+  sessionLane(): SessionLane {
+    return this.#lane();
+  }
+
   #lane(): SessionLane {
     if (this.#activeBundleResources !== undefined)
       return { kind: "bundle_resources" };
