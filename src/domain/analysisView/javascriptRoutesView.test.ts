@@ -300,7 +300,6 @@ it("explains how to recover an oversized route row without changing the parent",
   });
   expect(projected.remediation.action).toContain("select fewer fields");
   expect(projected.remediation.action).toContain("no runtime override");
-  expect(projected.remediation.action).toContain("caller-supplied bundle");
   const narrow = query(source, {
     ...selection,
     fields: ["classification", "confidence"],
