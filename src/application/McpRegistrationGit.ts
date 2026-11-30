@@ -97,7 +97,7 @@ const windowsGit = async (
     if (failure.kind === "invalid_extension")
       return err(
         new ConfigurationError(
-          `Kilo project root could not be established because Git resolved to a ${failure.extension} launcher. No client settings were written.`,
+          `Kilo project root could not be established because PATHEXT contains an invalid filename extension (${failure.extension}). Correct PATHEXT and retry. No client settings were written.`,
         ),
       );
     return err(

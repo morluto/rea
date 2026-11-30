@@ -293,6 +293,27 @@ it("resolves git on PATH before a Windows metadata query", async () => {
   });
 });
 
+it("reports a malformed PATHEXT entry without launching Git", async () => {
+  await withHostPaths(async () => {
+    const selected = await context();
+    vi.mocked(windowsExecutable.findWindowsExecutable).mockResolvedValue({
+      ok: false,
+      error: { kind: "invalid_extension", extension: "C:\\bad" },
+    });
+    const result = await resolveKiloRegistrationWorktree({
+      ...selected,
+      platform: "win32",
+    });
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.error).toBeInstanceOf(ConfigurationError);
+    expect(result.error.message).toBe(
+      "Kilo project root could not be established because PATHEXT contains an invalid filename extension (C:\\bad). Correct PATHEXT and retry. No client settings were written.",
+    );
+    expect(exec.execFileBytes).not.toHaveBeenCalled();
+  });
+});
+
 it("reports a missing Windows git without launching it", async () => {
   await withHostPaths(async () => {
     const selected = await context();
