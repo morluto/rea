@@ -3,7 +3,11 @@ import { crc32 } from "node:zlib";
 
 import type { DfuSeMetadata } from "../formatMetadata/firmwareMetadata.js";
 import { err, ok, type Result } from "../result.js";
-import type { RegionDecodeFailure, RegionDecoder } from "./regionDecoder.js";
+import {
+  createBufferedRegionDecoder,
+  type RegionDecodeFailure,
+  type RegionDecoder,
+} from "./regionDecoder.js";
 
 /** "DfuSe", bVersion, DFUImageSize and bTargets (ST UM0391). */
 const PREFIX_BYTES = 11;
@@ -98,7 +102,7 @@ export const createDfuSeDecoder = (
   Number.isSafeInteger(fileBytes) &&
   fileBytes >= 0 &&
   fileBytes <= DFUSE_MAX_FILE_BYTES
-    ? ok(new RetainingDfuSeDecoder(fileBytes))
+    ? ok(createBufferedRegionDecoder(fileBytes, parseDfuSe))
     : err({
         kind: "limit",
         boundary: "file-size",
@@ -122,31 +126,6 @@ const named = (items: readonly string[], total = items.length): string =>
     boundedList(items, NAMED_ELEMENTS, total - items.length),
     "; ",
   );
-
-class RetainingDfuSeDecoder implements RegionDecoder<DfuSeImage> {
-  readonly #bytes: Uint8Array;
-  #length = 0;
-
-  constructor(fileBytes: number) {
-    this.#bytes = new Uint8Array(fileBytes);
-  }
-
-  write(chunk: Uint8Array): Result<void, RegionDecodeFailure> {
-    if (this.#length + chunk.length > this.#bytes.length)
-      return err({
-        kind: "limit",
-        boundary: "file-size",
-        message: "file grew beyond its admitted size while being read",
-      });
-    this.#bytes.set(chunk, this.#length);
-    this.#length += chunk.length;
-    return ok(undefined);
-  }
-
-  finish(): Result<DfuSeImage, RegionDecodeFailure> {
-    return parseDfuSe(this.#bytes.subarray(0, this.#length));
-  }
-}
 
 const parseDfuSe = (
   bytes: Uint8Array,

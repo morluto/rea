@@ -28,7 +28,7 @@ export const hasPinnedCursorSkillFallback = (skill, packageName, version) => {
   const packagePattern = RegExp.escape(packageName);
   const token = "[^\\s`\"';&|()<>]*";
   const command = new RegExp(
-    `\\bnpx[ \\t]+(?:-y|--yes)[ \\t]+${packagePattern}(?:@(${token}))?(?=$|[\\s\x60\"';&|()<>])`,
+    `\\bnpx[ \\t]+(?:-y|--yes)[ \\t]+${packagePattern}(?:@(${token}))?(?=$|[\\s\x60"';&|()<>])`,
     "gu",
   );
   const fallbacks = [...skill.matchAll(command)];
