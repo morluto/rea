@@ -47,7 +47,6 @@ import {
   type BinaryNinjaOperation,
 } from "./BinaryNinjaProviderCapabilities.js";
 import {
-  BINARY_NINJA_COLUMNS,
   binaryNinjaActiveViewSchema,
   binaryNinjaAnalysisStatusSchema,
   binaryNinjaMemoryReadSchema,
@@ -402,17 +401,8 @@ export class BinaryNinjaSessionClient implements AnalysisClient {
         const reply = await this.#call(tool, { offset, limit }, signal);
         return parseBinaryNinjaDocument(reply.text ?? "", tool);
       },
-      (document, page) => {
-        const pageRows = parseBinaryNinjaTable(
-          document.body,
-          BINARY_NINJA_COLUMNS[tool],
-          tool,
-        );
-        if (pageRows.length !== page.count)
-          throw new AnalysisProtocolError(
-            `Binary Ninja ${tool} returned an inconsistent page.`,
-          );
-        rows.push(...pageRows);
+      (document) => {
+        rows.push(...parseBinaryNinjaTable(document, tool));
       },
     );
     return rows;

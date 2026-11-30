@@ -51,56 +51,57 @@ describe("Binary Ninja rendered replies", () => {
   });
 
   it("unescapes cell pipes and keeps backslashes, which the producer does not escape", () => {
-    const { body } = parseBinaryNinjaDocument(STRING_PAGE, "bn_string_list");
-    const rows = parseBinaryNinjaTable(
-      body,
-      [
-        "string",
-        "type",
-        "length",
-        "previewEscaped",
-        "previewHex",
-        "previewTruncated",
-      ],
-      "bn_string_list",
-    );
+    const document = parseBinaryNinjaDocument(STRING_PAGE, "bn_string_list");
+    const rows = parseBinaryNinjaTable(document, "bn_string_list");
     expect(rows.map((row) => row.previewEscaped)).toEqual(["|$0A", "\\\\$XH"]);
   });
 
   it("keeps empty cells and rejects reordered columns or ragged rows", () => {
     const body =
       "| Callsite | Architecture | Callee Address | Callee Functions |\n| --- | --- | --- | --- |\n| 0x14000ae2d | x86_64 | 0x140026930 |  |\n";
-    const columns = [
-      "Callsite",
-      "Architecture",
-      "Callee Address",
-      "Callee Functions",
-    ];
-    expect(parseBinaryNinjaTable(body, columns, "bn_function_callees")).toEqual(
-      [
-        {
-          Callsite: "0x14000ae2d",
-          Architecture: "x86_64",
-          "Callee Address": "0x140026930",
-          "Callee Functions": "",
-        },
-      ],
-    );
+    const metadata = { count: 1 };
+    expect(
+      parseBinaryNinjaTable({ body, metadata }, "bn_function_callees"),
+    ).toEqual([
+      {
+        Callsite: "0x14000ae2d",
+        Architecture: "x86_64",
+        "Callee Address": "0x140026930",
+        "Callee Functions": "",
+      },
+    ]);
     expect(() =>
       parseBinaryNinjaTable(
-        body,
-        [...columns].reverse(),
+        {
+          body: body.replace(
+            "Callsite | Architecture",
+            "Architecture | Callsite",
+          ),
+          metadata,
+        },
         "bn_function_callees",
       ),
     ).toThrow(AnalysisProtocolError);
     expect(() =>
       parseBinaryNinjaTable(
-        body.replace("|  |\n", "|\n"),
-        columns,
+        { body: body.replace("|  |\n", "|\n"), metadata },
         "bn_function_callees",
       ),
     ).toThrow(AnalysisProtocolError);
   });
+
+  it.each(["", 'count: "2"\n', "count: -1\n", "count: 1.5\n"])(
+    "rejects a rendered table with missing or invalid count %j",
+    (count) => {
+      const document = parseBinaryNinjaDocument(
+        STRING_PAGE.replace("count: 2\n", count),
+        "bn_string_list",
+      );
+      expect(() => parseBinaryNinjaTable(document, "bn_string_list")).toThrow(
+        AnalysisProtocolError,
+      );
+    },
+  );
 
   it("rejects inconsistent pagination", () => {
     expect(

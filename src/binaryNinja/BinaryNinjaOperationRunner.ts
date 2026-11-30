@@ -37,7 +37,6 @@ import {
   type BinaryNinjaOperation,
 } from "./BinaryNinjaProviderCapabilities.js";
 import {
-  BINARY_NINJA_COLUMNS,
   binaryNinjaAddressSchema,
   binaryNinjaMemoryReadSchema,
   parseBinaryNinjaCodeBlock,
@@ -220,19 +219,10 @@ export class BinaryNinjaOperationRunner {
     fn?: BinaryNinjaFunction,
   ): Promise<Record<string, string>[]> {
     const rows: Record<string, string>[] = [];
-    await this.pages(tool, args, (document, page) => {
+    await this.pages(tool, args, (document) => {
       if (fn !== undefined)
         this.verifyFunctionPage(tool, fn, document.metadata);
-      const pageRows = parseBinaryNinjaTable(
-        document.body,
-        BINARY_NINJA_COLUMNS[tool],
-        tool,
-      );
-      if (pageRows.length !== page.count)
-        throw new AnalysisProtocolError(
-          `Binary Ninja ${tool} rendered ${String(pageRows.length)} rows for a page count of ${String(page.count)}.`,
-        );
-      rows.push(...pageRows);
+      rows.push(...parseBinaryNinjaTable(document, tool));
     });
     return rows;
   }
@@ -374,11 +364,7 @@ export class BinaryNinjaOperationRunner {
   private async symbolAt(address: string): Promise<string | undefined> {
     const tool = "bn_symbol_list_at";
     const document = await this.document(tool, { address });
-    const symbols = parseBinaryNinjaTable(
-      document.body,
-      BINARY_NINJA_COLUMNS[tool],
-      tool,
-    );
+    const symbols = parseBinaryNinjaTable(document, tool);
     for (const symbol of symbols)
       if (binaryNinjaAddressSchema.parse(symbol.symbol) !== address)
         throw new AnalysisProtocolError(

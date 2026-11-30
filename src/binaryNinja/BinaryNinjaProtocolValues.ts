@@ -119,14 +119,19 @@ const splitRow = (line: string): string[] | undefined => {
 };
 
 /**
- * Parse exactly one Markdown table with the expected columns. An absent or
- * reordered column is a producer change, never an empty observation.
+ * Parse a rendered table with the producer's expected columns and row count.
+ * Both paged and unpaged tables must account for every reported row.
  */
 export const parseBinaryNinjaTable = (
-  body: string,
-  columns: readonly string[],
-  tool: string,
+  { body, metadata }: BinaryNinjaDocument,
+  tool: BinaryNinjaTableTool,
 ): Record<string, string>[] => {
+  const { count } = metadata;
+  if (typeof count !== "number" || !Number.isSafeInteger(count) || count < 0)
+    throw new AnalysisProtocolError(
+      `Binary Ninja ${tool} omitted or returned an invalid table row count.`,
+    );
+  const columns = BINARY_NINJA_COLUMNS[tool];
   const lines = body.split("\n").filter((line) => line.length > 0);
   const header = splitRow(lines[0] ?? "");
   if (
@@ -145,6 +150,11 @@ export const parseBinaryNinjaTable = (
   )
     throw new AnalysisProtocolError(
       `Binary Ninja ${tool} omitted its table separator.`,
+    );
+  const rowCount = lines.length - 2;
+  if (rowCount !== count)
+    throw new AnalysisProtocolError(
+      `Binary Ninja ${tool} rendered ${String(rowCount)} rows for a reported count of ${String(count)}.`,
     );
   return lines.slice(2).map((line) => {
     const cells = splitRow(line);

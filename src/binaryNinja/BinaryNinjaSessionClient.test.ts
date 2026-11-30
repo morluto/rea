@@ -12,6 +12,7 @@ import { constants as bufferConstants } from "node:buffer";
 import {
   createBinaryNinjaTarget,
   RecordingBinaryNinjaMcp,
+  renderBinaryNinjaTable,
 } from "../../tests/fixtures/binaryNinjaMcp.js";
 import { ProviderAdapterError } from "../domain/providerAdapterError.js";
 import { ProviderCleanupError } from "../domain/providerCleanupError.js";
@@ -561,6 +562,49 @@ describe("Binary Ninja relationships, strings and dossiers", () => {
       limited_directions: ["callees"],
     });
   });
+
+  it.each([
+    { operation: "procedure_callers", procedure: "0x403000" },
+    { operation: "procedure_callees", procedure: "0x401100" },
+  ] as const)(
+    "rejects missing symbol rows during $operation",
+    async ({ operation, procedure }) => {
+      const { client, producer } = await fixture();
+      const original = producer.call.bind(producer);
+      producer.call = async (name, args) => {
+        if (name !== "bn_symbol_list_at") return original(name, args);
+        return {
+          text: renderBinaryNinjaTable(
+            name,
+            { address: args.address!, count: 1 },
+            [],
+          ),
+          structured: null,
+        };
+      };
+      try {
+        expect(await client.execute(operation, { procedure })).toMatchObject({
+          ok: false,
+          error: {
+            _tag: "AnalysisProtocolError",
+            partialObservation: {
+              normalized_result: {
+                status: "partial",
+                failed_operation: operation,
+              },
+              raw_result: {
+                observations: expect.arrayContaining([
+                  expect.objectContaining({ tool: "bn_symbol_list_at" }),
+                ]),
+              },
+            },
+          },
+        });
+      } finally {
+        expect((await client.close()).ok).toBe(true);
+      }
+    },
+  );
 
   it("combines data references with direct call sites and never claims completeness", async () => {
     const { client } = await fixture();
