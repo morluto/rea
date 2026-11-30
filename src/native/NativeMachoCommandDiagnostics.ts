@@ -37,8 +37,6 @@ const MISSING_UUID_DIAGNOSTIC = "missing LC_UUID load command";
 const UNSUPPORTED_SLICE_DIAGNOSTICS: ReadonlySet<string> = new Set([
   "unknown platform",
   "old arm64e bind opcodes not supported",
-  // A segment the chained-fixups seg_count does not cover, such as a trailing
-  // __DWARF segment; dyld_info refuses -imports and -exports for the slice.
   "chained fixups, seg_count does not match number of segments",
 ]);
 

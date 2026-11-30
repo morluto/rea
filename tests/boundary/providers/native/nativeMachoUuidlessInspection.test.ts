@@ -55,10 +55,7 @@ const makeTarget = async (
 const segCountDiagnostic =
   "chained fixups, seg_count does not match number of segments";
 
-/**
- * The refused layout: chained fixups plus a __DWARF segment after __LINKEDIT,
- * which the chained-fixups seg_count does not cover.
- */
+// seg_count does not count the __DWARF segment after __LINKEDIT.
 const trailingDwarfChainedImage = (): readonly Uint8Array[] => {
   const text = segmentCommand({
     name: "__TEXT",
