@@ -275,7 +275,7 @@ it("concatenates contiguous and separated extents and refuses interleaved files"
         integrityCheck: "entry-metadata",
       });
       if (layout === "fragmented")
-        expect(await buffer(await reader.open(entry))).toEqual(big);
+        expect((await buffer(await reader.open(entry))).equals(big)).toBe(true);
       else
         await expect(reader.open(entry)).rejects.toMatchObject({
           reason: "unavailable",
@@ -371,7 +371,9 @@ it("cancels an unconsumed separated member and can read it again", async () => {
         reason: "cancelled",
         cause: reason,
       });
-      expect(await buffer(await reader.open(entry))).toEqual(contents);
+      expect((await buffer(await reader.open(entry))).equals(contents)).toBe(
+        true,
+      );
     }
   } finally {
     await reader.close();
