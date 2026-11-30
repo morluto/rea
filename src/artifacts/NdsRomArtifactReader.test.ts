@@ -90,6 +90,26 @@ describe("Nintendo DS ROM reader", () => {
     ).toBe(true);
   });
 
+  it("reports incomplete name coverage when a declared directory is unreachable", async () => {
+    const rom = ndsRomFixture();
+    const root = NDS_FIXTURE.fnt + rom.readUInt32LE(NDS_FIXTURE.fnt);
+    // Keep the first root file and terminate before the subdirectory link.
+    rom[root + 11] = 0;
+
+    const result = await read(rom);
+
+    expect(result.coverage).toEqual([
+      {
+        status: "unknown",
+        limitations: [
+          "DS FNT has 1 declared directory row(s) not reached from the root.",
+        ],
+      },
+    ]);
+    expect(result.contents.get("fat/00002.bin")).toBeDefined();
+    expect(result.contents.has("data/data/a.bin")).toBe(false);
+  });
+
   it("classifies a DS ROM as an archive target by its header", async () => {
     // An unrelated extension: detection reads the header, not the name.
     const path = await write(ndsRomFixture(), "rom.bin");

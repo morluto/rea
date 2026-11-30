@@ -443,7 +443,7 @@ it("leaves a native DOS MZ executable with interior super geometry alone", () =>
   expect(recognize(bytes)).toBeUndefined();
 });
 
-it.each([16, 17])(
+it.each([16, 17, 18])(
   "recognizes FIT from an FDT v%s structure in a bounded prefix",
   (version) => {
     const bytes = devicetreeFixture(

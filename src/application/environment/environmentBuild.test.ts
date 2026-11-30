@@ -17,6 +17,7 @@ import { describe, expect, it, vi } from "vitest";
 import {
   analysisViewCaptureEvidence,
   environmentManifestCaptureFixture,
+  loopbackCapture,
 } from "../../../tests/fixtures/analysisView.js";
 import {
   scenarioCaptureEvidence,
@@ -42,17 +43,6 @@ import {
   readEnvironmentExportInputs,
 } from "./environmentExport.js";
 import { loadEnvironmentSource } from "./environmentSource.js";
-
-/** The Grafana-shaped capture with every recorded URL moved to a loopback origin. */
-const loopbackCapture = (): Evidence =>
-  analysisViewCaptureEvidence(
-    JSON.parse(
-      JSON.stringify(environmentManifestCaptureFixture()).replaceAll(
-        /https?:\/\/grafana\.example/gu,
-        "http://127.0.0.1:3000",
-      ),
-    ) as ReturnType<typeof environmentManifestCaptureFixture>,
-  );
 
 /** Write capture Evidence as `--format json` writes it, then read it as the build command does. */
 const captureFile = async (

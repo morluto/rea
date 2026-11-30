@@ -525,8 +525,9 @@ does not start at flash address 0, select `esp-flash-image` with
 
 Use [`inspect_devicetree`](../../devicetree.md) / `rea inspect-devicetree` on an
 extracted DTB for its node/property tree, reservations, hardware summary and
-selected phandle relationships. FDT v16/v17 inspection is portable and requires
-no external tool or disassembler.
+selected phandle relationships. Inspection supports FDT v16, v17 and later
+versions backwards compatible with v17. It is portable and requires no external
+tool or disassembler.
 
 ## Inspect Intel HEX and S-record images
 

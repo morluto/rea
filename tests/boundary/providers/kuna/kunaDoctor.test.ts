@@ -8,14 +8,18 @@ import {
 } from "node:fs/promises";
 import { join, sep as separator } from "node:path";
 
-import { expect, it as test } from "vitest";
+import { expect, it as test, vi } from "vitest";
 
 import { inspectKunaProviderOwned as inspectKunaProvider } from "./kunaResourceScope.js";
 import { createTestTempDirectory } from "../../../fixtures/temporaryDirectory.js";
 import { fakeKunaCalls, writeFakeKuna } from "./fakeKuna.js";
 import { createSystemDoctorHost } from "../../../../src/doctorRuntime.js";
 import { runDoctorOwned } from "../../../../src/application/Doctor.js";
+import { explicitSetupRegistrationEnvironment } from "../../../../src/application/SetupRegistrationEnvironment.js";
+import { absoluteCallerPath } from "../../../../src/filesystem/callerPath.js";
 import { KunaProvider } from "../../../../src/kuna/KunaProvider.js";
+import { runWithAnalysisOperationSnapshot } from "../../../../src/domain/analysisOperationSnapshot.js";
+import * as StableFileHash from "../../../../src/filesystem/StableFileHash.js";
 import {
   AnalysisCancelledError,
   OwnerCancellation,
@@ -51,11 +55,14 @@ it("publishes the caller's explicit settings once the installation validates", a
     version: { stdout: "kuna 1.1000\n" },
   });
   const cache = join(root, "cache");
+  const specs = join(root, "specs");
+  await mkdir(specs);
 
   const inspection = await inspectKunaProvider({
     REA_KUNA_COMMAND: kuna,
     REA_KUNA_CACHE_DIR: cache,
     REA_KUNA_JOBS: "4",
+    KUNA_SPECS: specs,
     UNRELATED: "not published",
   });
 
@@ -67,6 +74,7 @@ it("publishes the caller's explicit settings once the installation validates", a
       REA_KUNA_COMMAND: kuna,
       REA_KUNA_CACHE_DIR: cache,
       REA_KUNA_JOBS: "4",
+      KUNA_SPECS: specs,
     },
     checks: [
       {
@@ -91,7 +99,45 @@ it("publishes the caller's explicit settings once the installation validates", a
       },
     ],
   });
-  expect(Object.keys(inspection.registrationEnvironment)).toHaveLength(3);
+  expect(Object.keys(inspection.registrationEnvironment)).toHaveLength(4);
+});
+
+it("publishes selected specification roots into the client registration", async () => {
+  const root = await createTestTempDirectory("rea-kuna-doctor-specs-");
+  const kuna = await writeFakeKuna(root, {
+    version: { stdout: "kuna 1.1000\n" },
+  });
+  const specs = join(root, "specs");
+  const sleigh = join(root, "sleigh");
+  await mkdir(specs);
+  await mkdir(sleigh);
+  const inspection = await inspectKunaProvider({
+    REA_KUNA_COMMAND: kuna,
+    KUNA_SPECS: specs,
+    SLEIGHHOME: sleigh,
+  });
+  expect(inspection.registrationEnvironment).toMatchObject({
+    REA_KUNA_COMMAND: kuna,
+    KUNA_SPECS: specs,
+    SLEIGHHOME: sleigh,
+  });
+  expect(
+    explicitSetupRegistrationEnvironment({
+      KUNA_SPECS: specs,
+      SLEIGHHOME: sleigh,
+      UNRELATED: "not published",
+    }),
+  ).toEqual({
+    KUNA_SPECS: specs,
+    SLEIGHHOME: sleigh,
+  });
+  expect(
+    explicitSetupRegistrationEnvironment({
+      KUNA_SPECS: "relative/specs",
+    }),
+  ).toEqual({
+    KUNA_SPECS: absoluteCallerPath("relative/specs"),
+  });
 });
 
 it("flags an unverified release without failing the installation", async () => {
@@ -476,4 +522,58 @@ it.each([
       ok: false,
       code: "version_unresolved",
     });
+});
+
+it("reports a spec read that exceeds the function timeout as a failed check", async () => {
+  const root = await createTestTempDirectory("rea-kuna-doctor-spec-timeout-");
+  const kuna = await writeFakeKuna(root, {
+    version: { stdout: "kuna 1.1000\n" },
+  });
+  const specs = join(root, "specs");
+  await mkdir(specs);
+  await writeFile(join(specs, "x.sla"), "spec");
+  // The paused hash ends on the scan deadline, or on the test-owned release.
+  let releaseHash: () => void = () => undefined;
+  const hashReleased = new Promise<void>((resolve) => {
+    releaseHash = resolve;
+  });
+  const original = StableFileHash.hashStableFile;
+  const hash = vi
+    .spyOn(StableFileHash, "hashStableFile")
+    .mockImplementation(async (path, options) => {
+      if (String(path).endsWith(".sla"))
+        await new Promise<void>((resolve) => {
+          void hashReleased.then(resolve);
+          if (options.signal?.aborted === true) resolve();
+          options.signal?.addEventListener("abort", () => resolve(), {
+            once: true,
+          });
+        });
+      return original(path, options);
+    });
+  try {
+    const inspection = await runWithAnalysisOperationSnapshot(
+      { revision: 1, overrides: { "kuna.function_timeout_ms": 50 } },
+      () =>
+        inspectKunaProvider({
+          REA_KUNA_COMMAND: kuna,
+          REA_KUNA_CACHE_DIR: join(root, "cache"),
+          KUNA_SPECS: specs,
+        }),
+    );
+    expect(inspection.available).toBe(true);
+    expect(inspection.checks).toContainEqual(
+      expect.objectContaining({
+        name: "version",
+        ok: false,
+        code: "provider_timeout",
+        classification: "runtime_failure",
+        remediation: expect.stringContaining("kuna.function_timeout_ms"),
+        details: { timeout_ms: 50 },
+      }),
+    );
+  } finally {
+    releaseHash();
+    hash.mockRestore();
+  }
 });

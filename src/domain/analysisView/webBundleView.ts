@@ -27,10 +27,11 @@ import {
   analysisViewInputError,
   invalidAnalysisView,
 } from "./analysisViewErrors.js";
+import {
+  viewPageBytesWithDigest,
+  WIDEST_VIEW_PAGE_COVERAGE,
+} from "./analysisViewPageBudget.js";
 import { createAnalysisViewResultReader } from "./analysisViewParent.js";
-
-const DIGEST_BYTES = jsonValueByteLength({ view_digest: "0".repeat(64) }) - 1;
-const PROJECTION_BYTES = PAGE_BYTES - DIGEST_BYTES;
 
 const endpointSchema =
   webBundleAnalysisSchema.shape.observations.shape.endpoints.element;
@@ -239,10 +240,7 @@ export const projectWebBundleView = (
       summary,
       coverage: completeWithinViewCoverage(1),
     };
-    return jsonValueByteLength(
-      result as unknown as JsonValue,
-      PROJECTION_BYTES,
-    ) > PROJECTION_BYTES
+    return viewPageBytesWithDigest(result as unknown as JsonValue) > PAGE_BYTES
       ? tooLarge("summary")
       : ok(result);
   }
@@ -260,10 +258,7 @@ export const projectWebBundleView = (
       byte_limited: false,
       coverage: completeWithinViewCoverage(1),
     };
-    return jsonValueByteLength(
-      result as unknown as JsonValue,
-      PROJECTION_BYTES,
-    ) > PROJECTION_BYTES
+    return viewPageBytesWithDigest(result as unknown as JsonValue) > PAGE_BYTES
       ? tooLarge("summary")
       : ok(result);
   }
@@ -285,21 +280,10 @@ export const projectWebBundleView = (
       items: [],
       summary: null,
       byte_limited: false,
-      coverage: {
-        status: "complete-within-view" as const,
-        examined: Number.MAX_SAFE_INTEGER,
-        total: Number.MAX_SAFE_INTEGER,
-        next_offset: Number.MAX_SAFE_INTEGER,
-        exhausted: false,
-      },
+      coverage: WIDEST_VIEW_PAGE_COVERAGE,
     };
 
-    let bytes =
-      DIGEST_BYTES +
-      jsonValueByteLength(
-        baseEnvelope as unknown as JsonValue,
-        PROJECTION_BYTES,
-      );
+    let bytes = viewPageBytesWithDigest(baseEnvelope as unknown as JsonValue);
 
     if (bytes > PAGE_BYTES) return tooLarge(view.collection);
 
@@ -349,10 +333,7 @@ export const projectWebBundleView = (
       coverage,
     };
 
-    return jsonValueByteLength(
-      result as unknown as JsonValue,
-      PROJECTION_BYTES,
-    ) > PROJECTION_BYTES
+    return viewPageBytesWithDigest(result as unknown as JsonValue) > PAGE_BYTES
       ? tooLarge(view.collection)
       : ok(result);
   };

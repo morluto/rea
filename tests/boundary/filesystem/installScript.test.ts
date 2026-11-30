@@ -24,11 +24,11 @@ const execFileAsync = promisify(execFile);
 const UNSUPPORTED_NODE_RECOVERY_LINUX_X64 =
   "REA installation failed: Node.js 20.0.0 is unsupported.\n" +
   "\n" +
-  "REA requires Node.js 22.x (>=22.23.4), 24.x (>=24.22.1), or 26.12.1+. Install one via:\n" +
-  "  nvm:  nvm install 24 && nvm use 24      (https://github.com/nvm-sh/nvm)\n" +
-  "  fnm:  fnm install 24 && fnm use 24      (https://github.com/Schniz/fnm)\n" +
+  "REA requires Node.js 22.x (>=22.23.4), 24.x (>=24.22.1), or 26.12.1+. Install a durable Node.js on PATH:\n" +
   "  Direct download for linux/x64:\n" +
-  "    https://nodejs.org/dist/latest-v24.x/  (grab the linux-x64 tarball)\n" +
+  "    https://nodejs.org/dist/latest-v24.x/  (grab the linux-x64 tarball into a durable prefix like ~/.local or /usr/local)\n" +
+  "  macOS installer / Homebrew: https://nodejs.org/en/download or `brew install node`\n" +
+  "  Note: version managers (nvm, fnm) need a durable `node` alias on PATH outside versioned/multishell directories for client MCP setup.\n" +
   "Then rerun this installer.\n";
 
 describe("installer Node.js admission", () => {

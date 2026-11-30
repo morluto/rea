@@ -6,7 +6,7 @@ import {
   readlinkSync,
   realpathSync,
 } from "node:fs";
-import { isAbsolute, posix, resolve } from "node:path";
+import { isAbsolute, posix, resolve, win32 } from "node:path";
 import {
   CURRENT_ENTRYPOINT_PATH,
   normalizeEntrypointPath,
@@ -21,6 +21,7 @@ import { posixPathCandidates } from "../process/executableSearch.js";
 import {
   absoluteCallerPath,
   appendCallerPath,
+  hasParentTraversal,
 } from "../filesystem/callerPath.js";
 import { PRODUCT_IDENTITY } from "../identity.js";
 import {
@@ -89,6 +90,7 @@ export const managedClientLauncher = (
   entrypoint: string | undefined,
   environment: Readonly<NodeJS.ProcessEnv>,
   platform: NodeJS.Platform,
+  runtimePath: string = process.execPath,
 ): AubeShimLauncher | undefined => {
   if (
     platform === "win32" ||
@@ -97,21 +99,23 @@ export const managedClientLauncher = (
   )
     return undefined;
   const roots = transientLauncherRoots(environment);
-  if (
-    usesTransientLauncherPath(entrypoint, roots) ||
-    usesTransientLauncherPath(process.execPath, roots)
-  )
-    return undefined;
+  // The running Node may itself be versioned. A durable alias is decided below,
+  // so rejecting that runtime here would skip a still-valid mise shim.
+  if (usesTransientLauncherPath(entrypoint, roots)) return undefined;
   const launcher = aubeShimLauncher(
     entrypoint,
     PRODUCT_IDENTITY.cliBinary,
-    process.execPath,
+    runtimePath,
   );
-  if (launcher === undefined || usesTransientLauncherPath(launcher.shim, roots))
+  if (
+    launcher === undefined ||
+    usesTransientLauncherPath(launcher.shim, roots) ||
+    versionedLauncherPath(launcher.shim, platform, environment)
+  )
     return undefined;
   // A fallback that walks through the sibling fails when the sibling disappears.
   const fallbackRuntime = registrationRuntimePath(
-    process.execPath,
+    runtimePath,
     "node",
     environment,
     platform,
@@ -130,7 +134,7 @@ export const defaultClientRegistrationBlocker = (
   environment: Readonly<NodeJS.ProcessEnv>,
 ): string | undefined => {
   if (command.length === 0)
-    return "REA could not determine persistent paths for the current runtime and REA entrypoint. Run the installed REA CLI from outside the session directory, then retry.";
+    return "REA could not determine persistent paths for the current runtime and REA entrypoint. Install Node and REA from a durable location, or add stable aliases on PATH, then retry. Leaving a version-manager session directory does not move a package cache or a versioned install.";
   if (platform === "win32")
     return packagePrivateLauncherBlocker(
       command,
@@ -218,7 +222,7 @@ const entrypointIdentity = (
   if (
     HOST_PLATFORM.platform !== "win32" &&
     javaScriptRuntime(process.versions).id === "bun" &&
-    [candidate, current].some((path) => path.split("/").includes(".."))
+    [candidate, current].some(hasParentTraversal)
   )
     return "unknown";
   try {
@@ -329,14 +333,20 @@ const sameFileExecutableAlias = (
       path,
       (hop) => hop === excludedPath || transientLauncherPath(hop, roots),
     );
-  let fallback = selected;
-  if (excluded(selected)) {
+  const versioned = (path: string) =>
+    versionedLauncherPath(path, "linux", environment);
+  let fallback: string | undefined = selected;
+  if (excluded(selected) || versioned(selected)) {
     try {
       fallback = realpathSync.native(selected);
-      if (excluded(fallback) || identify(fallback, selected) !== "owned")
-        return undefined;
+      if (
+        excluded(fallback) ||
+        versioned(fallback) ||
+        identify(fallback, selected) !== "owned"
+      )
+        fallback = undefined;
     } catch {
-      return undefined;
+      fallback = undefined;
     }
   }
   for (const { path: candidate } of posixPathCandidates(
@@ -345,7 +355,7 @@ const sameFileExecutableAlias = (
     { relativeEntries: "skip" },
   )) {
     if (identify(candidate, selected) !== "owned") continue;
-    if (excluded(candidate)) continue;
+    if (excluded(candidate) || versioned(candidate)) continue;
     try {
       accessSync(candidate, constants.X_OK);
       return candidate;
@@ -446,12 +456,424 @@ const transientLauncherPath = (
   );
 };
 
+/**
+ * A spelling under a version manager or package cache. The check is lexical:
+ * a same-file alias whose own path stays outside the root remains durable
+ * even when its target is inside one.
+ */
+const versionedCacheSegment = (
+  segment: string,
+  next: string,
+  third: string,
+  same: (segment: string, expected: string) => boolean,
+): boolean =>
+  same(segment, "_npx") ||
+  ((same(segment, "pnpm") || same(segment, "pnpm-cache")) &&
+    same(next, "dlx")) ||
+  (same(segment, ".bun") && same(next, "install") && same(third, "cache")) ||
+  (same(segment, "node_modules") && same(next, ".mise") && third !== "");
+
+/** Bunx keeps executable packages in these cache trees, including scoped names. */
+const bunxExecutionCacheSegment = (
+  segments: readonly string[],
+  index: number,
+  platform: NodeJS.Platform,
+  same: SegmentEquals,
+): boolean => {
+  const segment = segments[index] ?? "";
+  const marker = platform === "win32" ? segment.toLowerCase() : segment;
+  const legacy = /^bunx-\d+-(.+)$/u.exec(marker);
+  let packageName = legacy?.[1];
+  let next = index + 1;
+  if (packageName === undefined) {
+    if (!/^\.bunx-\d+$/u.test(marker)) return false;
+    packageName = segments[next] ?? "";
+    next += 1;
+  }
+  if (packageName.startsWith("@")) {
+    if (packageName.length === 1 || packageName.includes("@", 1)) return false;
+    packageName = segments[next] ?? "";
+    next += 1;
+  }
+  const selector = packageName.indexOf("@");
+  return (
+    selector > 0 &&
+    selector < packageName.length - 1 &&
+    same(segments[next] ?? "", "node_modules") &&
+    (segments[next + 1] ?? "") !== ""
+  );
+};
+
+const versionedPosixPackageSegment = (
+  segments: readonly string[],
+  index: number,
+  platform: NodeJS.Platform,
+): boolean => {
+  if (platform === "win32" || index !== 0) return false;
+  const segment = segments[0] ?? "";
+  const next = segments[1] ?? "";
+  const third = segments[2] ?? "";
+  return (
+    (segment === "nix" && next === "store" && third !== "") ||
+    (segment === "snap" &&
+      next !== "" &&
+      next !== "bin" &&
+      /^\d+$/u.test(third))
+  );
+};
+
+type SegmentEquals = (segment: string, expected: string) => boolean;
+
+const segmentEquals =
+  (platform: NodeJS.Platform): SegmentEquals =>
+  (segment, expected) =>
+    platform === "win32"
+      ? segment.toLowerCase() === expected.toLowerCase()
+      : segment === expected;
+
+const normalizedPathSegments = (
+  path: string,
+  platform: NodeJS.Platform,
+): readonly string[] => {
+  const api = platform === "win32" ? win32 : posix;
+  return api.normalize(path).split(api.sep).filter(Boolean);
+};
+
+const nvmManagerSubpath = (
+  first: string,
+  second: string,
+  same: SegmentEquals,
+): boolean =>
+  (same(first, "versions") && same(second, "node")) ||
+  nvmVersionDirectory(first);
+
+const voltaImageNodeSubpath = (
+  first: string,
+  second: string,
+  third: string,
+  same: SegmentEquals,
+): boolean =>
+  same(first, "tools") && same(second, "image") && same(third, "node");
+
+const homebrewNodeDirectory = (
+  segment: string,
+  same: SegmentEquals,
+  platform: NodeJS.Platform,
+): boolean =>
+  same(segment, "node") ||
+  (platform === "win32"
+    ? segment.toLowerCase().startsWith("node@")
+    : segment.startsWith("node@"));
+
+// `latest` is mise's stable alias. A numbered install beside it is not.
+const miseInstallSubpath = (
+  versionSegment: string,
+  same: SegmentEquals,
+): boolean => versionSegment !== "" && !same(versionSegment, "latest");
+
+const nvsInstallSubpath = (
+  first: string,
+  second: string,
+  same: SegmentEquals,
+): boolean => !same(first, "default") && nvsVersionDirectory(second);
+
+const CONFIGURED_VERSION_MANAGER_MATCHERS: ReadonlyArray<
+  readonly [
+    string,
+    (
+      subpath: readonly string[],
+      same: SegmentEquals,
+      platform: NodeJS.Platform,
+    ) => boolean,
+  ]
+> = [
+  [
+    "VOLTA_HOME",
+    (subpath, same) =>
+      voltaImageNodeSubpath(
+        subpath[0] ?? "",
+        subpath[1] ?? "",
+        subpath[2] ?? "",
+        same,
+      ),
+  ],
+  [
+    "NVM_DIR",
+    (subpath, same) =>
+      nvmManagerSubpath(subpath[0] ?? "", subpath[1] ?? "", same),
+  ],
+  [
+    "NVM_HOME",
+    (subpath, same) =>
+      nvmManagerSubpath(subpath[0] ?? "", subpath[1] ?? "", same),
+  ],
+  [
+    "FNM_DIR",
+    (subpath, same) =>
+      same(subpath[0] ?? "", "node-versions") && (subpath[1] ?? "") !== "",
+  ],
+  [
+    "MISE_DATA_DIR",
+    (subpath, same) =>
+      same(subpath[0] ?? "", "installs") &&
+      miseInstallSubpath(subpath[2] ?? "", same),
+  ],
+  [
+    "MISE_INSTALLS_DIR",
+    (subpath, same) => miseInstallSubpath(subpath[1] ?? "", same),
+  ],
+  [
+    "ASDF_DATA_DIR",
+    (subpath, same) =>
+      same(subpath[0] ?? "", "installs") && (subpath[1] ?? "") !== "",
+  ],
+  [
+    "NODENV_ROOT",
+    (subpath, same) =>
+      same(subpath[0] ?? "", "versions") && (subpath[1] ?? "") !== "",
+  ],
+  [
+    "NVS_HOME",
+    (subpath, same) =>
+      nvsInstallSubpath(subpath[0] ?? "", subpath[1] ?? "", same),
+  ],
+  [
+    "HOMEBREW_CELLAR",
+    (subpath, same, platform) =>
+      homebrewNodeDirectory(subpath[0] ?? "", same, platform),
+  ],
+];
+
+const subpathUnderConfiguredRoot = (
+  target: string,
+  root: string | undefined,
+  platform: NodeJS.Platform,
+  same: SegmentEquals,
+): readonly string[] | undefined => {
+  if (root === undefined || root.trim() === "") return undefined;
+  const api = platform === "win32" ? win32 : posix;
+  if (!api.isAbsolute(target) || !api.isAbsolute(root)) return undefined;
+  const targetSegments = normalizedPathSegments(target, platform);
+  const subpath = (spelling: string): readonly string[] | undefined => {
+    const rootSegments = normalizedPathSegments(spelling, platform);
+    if (
+      rootSegments.length === 0 ||
+      targetSegments.length <= rootSegments.length
+    )
+      return undefined;
+    return rootSegments.every((segment, index) =>
+      same(targetSegments[index] ?? "", segment),
+    )
+      ? targetSegments.slice(rootSegments.length)
+      : undefined;
+  };
+  const lexical = subpath(root);
+  if (lexical !== undefined) return lexical;
+  try {
+    // Match canonical process paths without resolving stable candidate aliases.
+    return subpath(realpathSync.native(root));
+  } catch {
+    // A missing configured root still supports the lexical comparison above.
+    return undefined;
+  }
+};
+
+const windowsSessionLauncherPath = (
+  path: string,
+  environment: Readonly<NodeJS.ProcessEnv>,
+): boolean => {
+  const same = segmentEquals("win32");
+  const segments = normalizedPathSegments(path, "win32");
+  if (
+    segments.some(
+      (segment, index) =>
+        same(segment, "fnm_multishells") && (segments[index + 1] ?? "") !== "",
+    )
+  )
+    return true;
+  return (
+    subpathUnderConfiguredRoot(
+      path,
+      environmentValue(environment, "FNM_MULTISHELL_PATH", "win32"),
+      "win32",
+      same,
+    ) !== undefined
+  );
+};
+
+const windowsDurableLauncherPath = (
+  path: string,
+  environment: Readonly<NodeJS.ProcessEnv>,
+): string | undefined =>
+  versionedLauncherPath(path, "win32", environment) ||
+  windowsSessionLauncherPath(path, environment)
+    ? undefined
+    : path;
+
+/** Cache directories named by the runner, including a pnpm `cache-dir` with no `pnpm` segment. */
+const CONFIGURED_PACKAGE_CACHE_ROOTS = [
+  "npm_config_cache",
+  "npm_config_cache_dir",
+  "BUN_INSTALL_CACHE_DIR",
+] as const;
+
+const configuredPackageCachePath = (
+  path: string,
+  platform: NodeJS.Platform,
+  environment: Readonly<NodeJS.ProcessEnv>,
+  same: SegmentEquals,
+): boolean =>
+  CONFIGURED_PACKAGE_CACHE_ROOTS.some(
+    (name) =>
+      subpathUnderConfiguredRoot(
+        path,
+        environmentValue(environment, name, platform),
+        platform,
+        same,
+      ) !== undefined,
+  );
+
+const versionedConfiguredManagerSegment = (
+  path: string,
+  platform: NodeJS.Platform,
+  environment: Readonly<NodeJS.ProcessEnv>,
+  same: SegmentEquals,
+): boolean =>
+  CONFIGURED_VERSION_MANAGER_MATCHERS.some(([envVar, matchesSubpath]) => {
+    const subpath = subpathUnderConfiguredRoot(
+      path,
+      environmentValue(environment, envVar, platform),
+      platform,
+      same,
+    );
+    return subpath !== undefined && matchesSubpath(subpath, same, platform);
+  });
+
+const versionedNvmOrVoltaSegment = (
+  segments: readonly string[],
+  index: number,
+  same: SegmentEquals,
+  platform: NodeJS.Platform,
+): boolean => {
+  const segment = segments[index] ?? "";
+  const next = segments[index + 1] ?? "";
+  const third = segments[index + 2] ?? "";
+  const isNvm = same(segment, "nvm") || same(segment, ".nvm");
+  const isVolta =
+    same(segment, ".volta") || (platform === "win32" && same(segment, "volta"));
+  return (
+    (isNvm && nvmManagerSubpath(next, third, same)) ||
+    (isVolta &&
+      voltaImageNodeSubpath(next, third, segments[index + 3] ?? "", same))
+  );
+};
+
+const versionedRuntimeManagerSegment = (
+  segments: readonly string[],
+  index: number,
+  same: SegmentEquals,
+  platform: NodeJS.Platform,
+): boolean => {
+  const segment = segments[index] ?? "";
+  const next = segments[index + 1] ?? "";
+  const third = segments[index + 2] ?? "";
+  return (
+    (same(segment, "node-versions") && same(third, "installation")) ||
+    (same(segment, "Cellar") && homebrewNodeDirectory(next, same, platform)) ||
+    versionedNvmOrVoltaSegment(segments, index, same, platform)
+  );
+};
+
+const versionedPolyglotManagerSegment = (
+  segments: readonly string[],
+  index: number,
+  same: SegmentEquals,
+): boolean => {
+  const segment = segments[index] ?? "";
+  const next = segments[index + 1] ?? "";
+  const third = segments[index + 2] ?? "";
+  if (same(segment, "mise") && same(next, "installs"))
+    return miseInstallSubpath(segments[index + 3] ?? "", same);
+  return (
+    ((same(segment, ".asdf") || same(segment, "asdf")) &&
+      same(next, "installs")) ||
+    ((same(segment, ".nodenv") || same(segment, "nodenv")) &&
+      same(next, "versions")) ||
+    ((same(segment, ".nvs") || same(segment, "nvs")) &&
+      nvsInstallSubpath(next, third, same))
+  );
+};
+
+const versionedLauncherPath = (
+  path: string,
+  platform: NodeJS.Platform,
+  environment: Readonly<NodeJS.ProcessEnv> = {},
+): boolean => {
+  const segments = normalizedPathSegments(path, platform);
+  const same = segmentEquals(platform);
+  return (
+    segments.some(
+      (segment, index) =>
+        versionedCacheSegment(
+          segment,
+          segments[index + 1] ?? "",
+          segments[index + 2] ?? "",
+          same,
+        ) ||
+        bunxExecutionCacheSegment(segments, index, platform, same) ||
+        versionedPosixPackageSegment(segments, index, platform) ||
+        versionedRuntimeManagerSegment(segments, index, same, platform) ||
+        versionedPolyglotManagerSegment(segments, index, same),
+    ) ||
+    versionedConfiguredManagerSegment(path, platform, environment, same) ||
+    configuredPackageCachePath(path, platform, environment, same)
+  );
+};
+
+/** NVS keeps each installed runtime under `<root>/<remote>/<semver>`. */
+const nvsVersionDirectory = (segment: string): boolean =>
+  /^v?\d+\.\d+\.\d+/u.test(segment);
+
+/** nvm-windows keeps each Node in `nvm/v<version>`, with no `versions/node`. */
+const nvmVersionDirectory = (segment: string): boolean => {
+  const version = segment.toLowerCase();
+  const digit = version.codePointAt(1);
+  return (
+    version.startsWith("v") && digit !== undefined && digit >= 48 && digit <= 57
+  );
+};
+
+/** Saved version-manager and package-cache paths need a different recovery than a session directory. */
+export const transientLauncherRemediation = (
+  paths: readonly string[],
+  platform: NodeJS.Platform,
+  followUp: string,
+  environment: Readonly<NodeJS.ProcessEnv> = {},
+): string => {
+  const versioned = paths.filter((path) =>
+    versionedLauncherPath(path, platform, environment),
+  );
+  const session = paths.filter(
+    (path) => !versionedLauncherPath(path, platform, environment),
+  );
+  const sentences = [
+    ...(session.length === 0
+      ? []
+      : [`The saved launcher uses a session path (${session.join(", ")}).`]),
+    ...(versioned.length === 0
+      ? []
+      : [
+          `The saved launcher uses a version-manager or package-cache path (${versioned.join(", ")}). Install Node and REA from a durable location, or add a stable alias on PATH.`,
+        ]),
+  ];
+  return `${sentences.join(" ")} ${followUp}`;
+};
+
 export const transientClientLauncherPaths = (
   command: readonly string[],
   environment: Readonly<NodeJS.ProcessEnv>,
   platform: NodeJS.Platform,
 ): readonly string[] => {
-  if (platform === "win32") return [];
   const shim = registeredAubeShim(command);
   const paths =
     shim !== undefined
@@ -460,8 +882,17 @@ export const transientClientLauncherPaths = (
         ? command.slice(0, 2)
         : [];
   if (paths.length === 0) return [];
+  const versioned = (path: string) =>
+    versionedLauncherPath(path, platform, environment);
+  if (platform === "win32")
+    return paths.filter(
+      (path) =>
+        versioned(path) || windowsSessionLauncherPath(path, environment),
+    );
   const roots = transientLauncherRoots(environment);
-  return paths.filter((path) => usesTransientLauncherPath(path, roots));
+  return paths.filter(
+    (path) => usesTransientLauncherPath(path, roots) || versioned(path),
+  );
 };
 
 /** Prefer an executable PATH alias that proves the same selected REA file. */
@@ -471,9 +902,9 @@ const registrationEntrypointPath = (
   platform: NodeJS.Platform,
 ): string | undefined =>
   // A Windows command shim is a different program; file identity cannot prove
-  // its script target. Keep that platform's existing Node/script registration.
+  // its script target. A versioned or session-path spelling is not durable.
   platform === "win32"
-    ? entrypoint
+    ? windowsDurableLauncherPath(entrypoint, environment)
     : sameFileExecutableAlias(
         entrypoint,
         PRODUCT_IDENTITY.cliBinary,
@@ -490,7 +921,7 @@ export const registrationRuntimePath = (
   excludedPath?: string,
 ): string | undefined =>
   platform === "win32"
-    ? executable
+    ? windowsDurableLauncherPath(executable, environment)
     : sameFileExecutableAlias(
         executable,
         runtime,
