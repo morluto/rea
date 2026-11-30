@@ -34,6 +34,7 @@ import {
   clientServerPath,
   effectiveClientServer,
   type ClientConfigurationDocument,
+  type ClientConfigurationFormat,
 } from "./ClientConfigurationDocument.js";
 import { err, ok, type Result } from "../domain/result.js";
 import { ConfigurationError } from "../domain/configurationErrors.js";
@@ -56,6 +57,7 @@ import {
   inlineRegistrationOrigins,
   inlineSources,
   effectiveClientConfiguration,
+  projectDocumentFormat,
   readEffectiveClientRegistrationConfiguration,
   type ClientConfigurationSource,
 } from "./ClientConfigurationFiles.js";
@@ -123,6 +125,7 @@ export interface UninstallResult {
 /** Applicability established once from product-specific discovery evidence. */
 export interface UninstallClient extends SetupClient {
   readonly applicability?: "unverified";
+  readonly documentFormat?: ClientConfigurationFormat;
   /** Clients that load this same registration table report the
    * owner's outcome without inspecting or editing the file again. */
   readonly sharedWith?: readonly string[];
@@ -342,7 +345,10 @@ const hasOwnershipEvidence = async (
       if (typeof completed !== "string") continue;
       original = completed;
     }
-    const parsed = parseClientConfiguration(original, client.format);
+    const parsed = parseClientConfiguration(
+      original,
+      client.documentFormat ?? client.format,
+    );
     // Malformed shared data is retained and cannot prove ownership.
     if (!parsed.ok) continue;
     const removal = clientRegistrationRemoval(parsed.value, original, client);
@@ -1062,7 +1068,7 @@ const readClientConfiguration = async (
     );
   if (client.configPathError !== undefined)
     return configurationFailure(client.configPathError);
-  const { format } = client;
+  const format = client.documentFormat ?? client.format;
   if (format === "unsupported")
     return itemRead(
       item(
@@ -1163,7 +1169,12 @@ const resolveProjectUninstallClients = async (
   const selected: UninstallClient[] = [];
   for (const userClient of supported) {
     const reportIssue = (path: string, detail: string) => {
-      const client = { ...userClient, configPath: path };
+      const documentFormat = projectDocumentFormat(userClient);
+      const client = {
+        ...userClient,
+        configPath: path,
+        ...(documentFormat === undefined ? {} : { documentFormat }),
+      };
       selected.push(client);
       targets.set(client, {
         kind: "issue",
@@ -1233,7 +1244,12 @@ const resolveProjectUninstallClients = async (
     for (const source of configuration.projectSources ?? []) {
       const path = source.sourcePath;
       if (!localPaths.has(path) || !registrationPresent(source)) continue;
-      const client = { ...userClient, configPath: path };
+      const documentFormat = projectDocumentFormat(userClient);
+      const client = {
+        ...userClient,
+        configPath: path,
+        ...(documentFormat === undefined ? {} : { documentFormat }),
+      };
       selected.push(client);
       const prepared = await prepareProjectRemoval(
         plan,
@@ -1619,7 +1635,10 @@ const removeClient = async (
     try {
       const text = await fileSystem.readText(publication.path);
       await publication.assertCurrent(text);
-      const parsed = parseClientConfiguration(text, client.format);
+      const parsed = parseClientConfiguration(
+        text,
+        client.documentFormat ?? client.format,
+      );
       if (parsed.ok) {
         const readback = parsed.value;
         if (

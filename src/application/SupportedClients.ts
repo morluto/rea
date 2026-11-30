@@ -59,6 +59,7 @@ import {
   MCPORTER_URL_FIELDS,
   ampLocation,
   fxLocation,
+  kiroAgentConfigurationFiles,
   kiroLocation,
   junieLocation,
   gooseLocation,
@@ -1480,6 +1481,22 @@ export const supportedClients = (
             : { msixPackage: location.error.msixPackage }),
         };
       const { configPath, markerPath, msixPackage } = location.value;
+      const kiroAgents =
+        definition.name === "kiro"
+          ? kiroAgentConfigurationFiles(
+              appendCallerPath(markerPath, "agents", platform),
+              platform,
+            )
+          : undefined;
+      if (kiroAgents !== undefined && !kiroAgents.ok)
+        return {
+          name: definition.name,
+          registrationProfile: definition.registrationProfile,
+          displayName: definition.displayName,
+          format: definition.format,
+          configPath: kiroAgents.error.path,
+          configPathError: kiroAgents.error.detail,
+        };
       const userOverridePaths =
         definition.format === "opencode"
           ? openCodeUserOverridePaths(context)
@@ -1509,14 +1526,16 @@ export const supportedClients = (
           : {
               junieSettings: definition.junieSettings(context, location.value),
             }),
-        ...(definition.configPaths === undefined
-          ? {}
-          : {
-              configPaths: layerLoadOrder(
-                definition.configPaths(context),
-                configPath,
-              ),
-            }),
+        ...(kiroAgents?.ok === true && kiroAgents.value.length > 0
+          ? { configPaths: [configPath, ...kiroAgents.value] }
+          : definition.configPaths === undefined
+            ? {}
+            : {
+                configPaths: layerLoadOrder(
+                  definition.configPaths(context),
+                  configPath,
+                ),
+              }),
         ...(definition.zcodeFallbackPath === undefined
           ? {}
           : { zcodeFallbackPath: definition.zcodeFallbackPath(context) }),
