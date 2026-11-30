@@ -775,7 +775,7 @@ describe("tar header edge cases", () => {
         await write("pax-global-owner-budget.tar", archive),
         undefined,
         undefined,
-        { ...DEFAULT_TAR_READER_LIMITS, metadata_bytes: 30_000 },
+        { ...DEFAULT_TAR_READER_LIMITS, metadata_bytes: 24 * 1024 },
       );
       try {
         const entries: ArtifactEntry[] = [];
