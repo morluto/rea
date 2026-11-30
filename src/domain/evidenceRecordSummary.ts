@@ -324,6 +324,7 @@ export const selectExactEvidenceRecord = (
     readonly limit?: number | undefined;
   },
 ): EvidenceRecordSelection => {
+  // optional-fact-default: a request default for paging, not an observed fact.
   const offset = page.offset ?? 0;
   const limit = page.limit ?? EVIDENCE_RECORD_SELECTION_LIMIT;
   const evidence = lookup.evidenceForAnalysis(filters.evidence_id);
