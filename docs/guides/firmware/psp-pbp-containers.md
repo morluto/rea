@@ -131,8 +131,8 @@ see [PSP static ELF analysis through Ghidra](../../providers/ghidra-psp.md).
 ## Verification scope
 
 Synthetic PBP containers cover header parsing, unknown PBP versions, rich
-`PARAM.SFO` tables (UTF-8, non-null-terminated UTF-8, uint32, and unknown format
-codes), unencrypted ELF `DATA.PSP` extraction, `~PSP` encrypted PRX handling,
+`PARAM.SFO` tables (binary, UTF-8, uint32, and unknown format codes),
+unencrypted ELF `DATA.PSP` extraction, `~PSP` encrypted PRX handling,
 header gaps, malformed `PARAM.SFO`, truncated headers and sections,
 non-monotonic offsets, all three fixed `PARAM.SFO` ceilings, and repeated data
 ranges. No commercial PSP

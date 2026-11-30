@@ -176,12 +176,12 @@ describe("Sony PSP PBP boundaries", () => {
     });
     expect(sfo.length).toBeLessThan(1024);
     const result = await read(pbp, 1024);
-    expect(result.entries.map((entry) => [entry.path, entry.encrypted])).toEqual(
-      [
-        ["PARAM.SFO", false],
-        ["DATA.PSP", true],
-      ],
-    );
+    expect(
+      result.entries.map((entry) => [entry.path, entry.encrypted]),
+    ).toEqual([
+      ["PARAM.SFO", false],
+      ["DATA.PSP", true],
+    ]);
     expect(result.contents.get("PARAM.SFO")?.equals(sfo)).toBe(true);
     await expect(read(pbp, sfo.length - 1)).rejects.toMatchObject({
       reason: "limit",
