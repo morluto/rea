@@ -28,9 +28,10 @@ type RoutedOperation = Pick<
 // Any refusal that publishes a repair can carry one, not only a capability
 // refusal, so read the fact from the error rather than from its tag.
 const publishedRemediation = (error: AnalysisError): string | undefined =>
-  "remediationAction" in error && typeof error.remediationAction === "string"
+  error.ownPresentation()?.remediation ??
+  ("remediationAction" in error && typeof error.remediationAction === "string"
     ? error.remediationAction
-    : undefined;
+    : undefined);
 
 /** Reason recorded for an operation's own refusal or provider-wide failure. */
 const runtimeFailureReason = (failure: AnalysisError): string | undefined => {

@@ -1,6 +1,11 @@
 import { expect, it } from "vitest";
 
 import { AnalysisCapabilityUnavailableError } from "../../domain/analysisErrorCore.js";
+import {
+  ProviderOwnedAnalysisError,
+  providerErrorTag,
+  type AnalysisErrorOwnPresentation,
+} from "../../domain/analysisErrorBase.js";
 import { err } from "../../domain/result.js";
 import { SessionRuntimeAvailability } from "./SessionRuntimeAvailability.js";
 
@@ -15,6 +20,43 @@ const decode = {
   provider,
   available: true,
 } as const;
+
+it.each([undefined, "Restore the fixture runtime."])(
+  "records only durable owner-published remediation for provider-wide errors: %s",
+  (remediation) => {
+    class RuntimeUnavailable extends ProviderOwnedAnalysisError {
+      readonly _tag = providerErrorTag("FixtureRuntimeUnavailable");
+      override get providerWide(): boolean {
+        return true;
+      }
+      override ownPresentation(): AnalysisErrorOwnPresentation {
+        return {
+          code: "provider_unavailable",
+          category: "unavailable",
+          ...(remediation === undefined ? {} : { remediation }),
+          continuing: { remediationAction: "Use the current fixture session." },
+        };
+      }
+    }
+    const availability = new SessionRuntimeAvailability();
+    availability.observe(
+      availability.dispatch(),
+      inspect,
+      [inspect, decode],
+      err(new RuntimeUnavailable("provider stopped")),
+    );
+    expect(availability.entries.get("list_strings")?.reason).toBe(
+      "FixtureRuntimeUnavailable: provider stopped",
+    );
+    for (const operation of ["list_strings", "search_strings"]) {
+      const entry = availability.entries.get(operation);
+      expect(entry).toBeDefined();
+      if (remediation === undefined)
+        expect(entry).not.toHaveProperty("remediation");
+      else expect(entry?.remediation).toBe("Restore the fixture runtime.");
+    }
+  },
+);
 
 it("records the repair a runtime refusal publishes", () => {
   const availability = new SessionRuntimeAvailability();
