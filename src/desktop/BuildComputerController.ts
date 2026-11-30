@@ -5,6 +5,7 @@ import { Buffer } from "node:buffer";
 import { z } from "zod";
 
 import { AnalysisResourceConstraintError } from "../domain/analysisErrorCore.js";
+import { fixedAllowanceOptions } from "../domain/fixedAllowanceRemediation.js";
 import type { JsonValue } from "../domain/jsonValue.js";
 import { decodeStrictUtf8 } from "../domain/strictUtf8.js";
 import {
@@ -115,11 +116,16 @@ export const runBuildController = async (
       "transport",
       "The controller source exceeds Linux's per-argument limit.",
       { actual_bytes: scriptBytes, max_bytes: LINUX_SINGLE_ARGUMENT_BYTES },
-      {
-        remediationAction:
-          "Use a REA runtime whose controller fits the Linux argument limit.",
-        retryable: false,
-      },
+      fixedAllowanceOptions(
+        "The Linux single-argument transport allowance",
+        "bytes",
+        {
+          limit: LINUX_SINGLE_ARGUMENT_BYTES,
+          unit: "bytes",
+          narrowing:
+            "Use a REA runtime whose controller source fits in one Linux argument.",
+        },
+      ),
     );
   const argv = [
     "python3",
@@ -136,10 +142,16 @@ export const runBuildController = async (
       "transport",
       "The command arguments exceed Linux's transport limit (E2BIG).",
       { actual_bytes: vectorBytes, max_bytes: LINUX_ARGUMENT_VECTOR_BYTES },
-      {
-        remediationAction: "Reduce the size of the request, then retry.",
-        retryable: false,
-      },
+      fixedAllowanceOptions(
+        "The Linux command argument vector allowance",
+        "bytes",
+        {
+          limit: LINUX_ARGUMENT_VECTOR_BYTES,
+          unit: "bytes",
+          narrowing:
+            "Reduce the size of the request so its arguments fit the vector.",
+        },
+      ),
     );
   const result = await computer.exec(
     argv,

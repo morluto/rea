@@ -227,6 +227,16 @@
       "reason": "Reports the Debian parser's named ar name, tar extension, relationship alternative, Zstandard window, or XZ dictionary allowance using the parser's maximum."
     }
   },
+  "src/desktop/BuildComputerController.ts": {
+    "\"The Linux single-argument transport allowance\"": {
+      "class": "protocol",
+      "reason": "Linux MAX_ARG_STRLEN bounds one execve argument; REA does not own the kernel's transport, and the controller source is split to fit it."
+    },
+    "\"The Linux command argument vector allowance\"": {
+      "class": "protocol",
+      "reason": "Linux ARG_MAX bounds the whole argument vector the kernel counts with the environment; REA does not own that transport limit."
+    }
+  },
   "src/domain/analysisErrorCore.ts": {
     "text(recovery.fixedAllowance.name)": {
       "class": "forwarding",
