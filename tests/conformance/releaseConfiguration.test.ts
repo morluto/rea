@@ -551,5 +551,9 @@ describe("Cursor skill release pin", () => {
     }).updateContent(content);
     expect(updated).toContain(`rea-agents@${nextVersion}`);
     expect(updated).not.toContain(`rea-agents@${packageJson.version}`);
+    expect(updated).toContain(
+      `/blob/rea-agents-${nextVersion}/.agents/skills/reverse-engineer-anything/SKILL.md`,
+    );
+    expect(updated).not.toContain(`/blob/rea-agents-${packageJson.version}/`);
   });
 });

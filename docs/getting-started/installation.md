@@ -2085,8 +2085,9 @@ when those parents cannot host native executable mappings; Windows uses
 runtime in-process so the plugin client owns REA's shutdown handlers. Installer output is kept off the MCP stdout stream,
 and npm is invoked through Node without a shell so temporary paths with spaces
 stay intact. The client must have a supported standalone `node` and `npm` on
-its PATH. The existing release skill generator also pins CLI recovery commands
-to the same version.
+its PATH. The marketplace skill links to workflow guidance at the release tag
+matching the pinned runtime and includes local connection recovery commands
+for that version.
 
 The launcher uses npm's configured registry and separates ready installs by
 registry origin and path, host, native target, and release. Cache names contain
@@ -2115,11 +2116,9 @@ The qualified release archive contains a runtime-only manifest and
 for each supported OS and CPU; development dependencies and development-only overrides
 stay in the source manifest and lockfile. Both clients receive this same archive.
 
-An unreleased marketplace checkout can contain skill changes ahead of its
-pinned npm runtime. Use a checkout from the matching release when you need the
-same documentation and runtime. When using an unreleased checkout, check the
-connected server's tool list before relying on a capability described by the
-skill.
+Marketplace workflow guidance stays on the pinned release when the source
+checkout advances. When the release guidance is unavailable, use the connected
+server's advertised tools or the pinned CLI's help.
 
 This distribution becomes installable after the first qualified npm release
 containing these plugin manifests. Earlier published packages are not changed
@@ -2189,10 +2188,11 @@ that link would register the server without the skill.
 
 The manifest is `.cursor-plugin/plugin.json`. Cursor discovers `mcp.json` at
 the repository root and the skill directory named by `skills`. The committed
-skill is `.cursor-plugin/skills/reverse-engineer-anything`, a copy of the
-authored skill at `.agents/skills/reverse-engineer-anything`.
-`node scripts/generate-cursor-plugin-skill.mjs --check` fails when that copy
-drifts, including in `npm run docs:check` and package prepack. Marketplace
+skill is `.cursor-plugin/skills/reverse-engineer-anything`. It includes local
+connection recovery and links to the authored skill and references at the tag
+matching the npm package. `node scripts/generate-cursor-plugin-skill.mjs --check`
+checks the committed skill against the package version, including in
+`npm run docs:check` and package prepack. Marketplace
 installs are a Git checkout and do not contain `dist/`. The server entry
 therefore runs the published package instead of a local build:
 
@@ -2211,15 +2211,14 @@ therefore runs the published package instead of a local build:
 
 <!-- x-release-please-end -->
 
-Release Please updates that pin with `.cursor-plugin/plugin.json` and
-`package.json`. The skill text can describe capabilities newer than the pinned
-server until the next release; follow the connected server's tool list. The
-same pin is what `rea doctor --provider <id>` should use when you inspect an
-engine from a terminal, as shown above.
+Release Please updates that pin with `.cursor-plugin/plugin.json`,
+`package.json`, and the marketplace skill's release link and CLI commands.
+Use the same pin for `rea doctor --provider <id>` when you inspect an engine
+from a terminal, as shown above.
 
 A Marketplace install gives you:
 
-- the `reverse-engineer-anything` skill and its references
+- the `reverse-engineer-anything` skill with a link to its release guidance
 - an `rea` MCP server launched with `npx -y rea-agents@<pinned version> mcp`
   (Cursor shows it as `plugin-rea-rea`)
 - the shared plugin logo at `assets/rea-plugin.png`
