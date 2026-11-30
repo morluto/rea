@@ -15,6 +15,7 @@ import {
 } from "../../domain/symbolAnalysis.js";
 import {
   nativeDispatchMetadataResultSchema,
+  DEFAULT_OBJC_CLASS_DISCOVERY_RECORDS,
   MAX_DISPATCH_METADATA_RECORDS,
   type ObjcClassDiscoveryCoverage,
   type ObjcClassListCoverage,
@@ -133,7 +134,7 @@ export const discoverObjcClasses = async (
   const bindingsExecution = await analysis.execute(
     DISPATCH_METADATA,
     {
-      max_records: MAX_DISPATCH_METADATA_RECORDS,
+      max_records: input.max_records ?? DEFAULT_OBJC_CLASS_DISCOVERY_RECORDS,
       objc_class_import_addresses: [...scanned.items],
       objc_class_import_addresses_complete: scanned.omitted === 0,
       ...(input.max_input_bytes === undefined

@@ -1333,12 +1333,13 @@ unknown.
 
 `class_list_coverage` reports how much of the class list the metadata reader
 examined, separately from `identity_coverage`: `complete`, `partial` with
-`max_records_reached` when the reader's record allowance for the Objective-C
-class family stopped the scan, `class_objects_unreadable` when listed class
-objects could not be read, or the declared and file-backed slot counts when the
-class list declares slots its file bytes do not back; `unsupported` when no
-reader can decode the image, `unknown` when the list was not read for the
-analyzed image, and `not_applicable` for other formats.
+`max_records_reached` when the reader's allowance for class objects stopped the
+scan, naming the effective `max_records` (20000 unless the caller passes one;
+retry with a larger `max_records` for the rest), `class_objects_unreadable` when
+listed class objects could not be read, or the declared and file-backed slot
+counts when the class list declares slots its file bytes do not back;
+`unsupported` when no reader can decode the image, `unknown` when the list was
+not read for the analyzed image, and `not_applicable` for other formats.
 `examined` counts class-list slots and `decoded` the non-meta classes found. A
 filtered result with partial or unknown coverage does not establish that a
 class is absent. When the reader's input budget refuses a large image, the

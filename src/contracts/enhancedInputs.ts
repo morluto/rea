@@ -1,5 +1,8 @@
 import { z } from "zod";
-import { nativeDispatchMetadataInputSchema } from "../domain/native/objcSwiftMetadata.js";
+import {
+  DEFAULT_OBJC_CLASS_DISCOVERY_RECORDS,
+  nativeDispatchMetadataInputSchema,
+} from "../domain/native/objcSwiftMetadata.js";
 import { nativeProcedureInputSchema } from "../domain/native/nativeProcedureInput.js";
 import { decompileDirectoryInputSchema } from "./decompileDirectory.js";
 import { nativeValueTraceInputSchema } from "../domain/native/nativeValueTrace.js";
@@ -24,6 +27,14 @@ export const enhancedInputSchemas = {
   inspect_native_dispatch_metadata: nativeDispatchMetadataInputSchema,
   get_objc_classes: z.strictObject({
     pattern: z.string().default(""),
+    max_records: z
+      .number()
+      .int()
+      .min(1)
+      .describe(
+        `Records the metadata reader decodes per family while it reads the image's class list; class objects have their own allowance. Omitted: ${String(DEFAULT_OBJC_CLASS_DISCOVERY_RECORDS)}. When class_list_coverage reports max_records_reached, retry with a larger value.`,
+      )
+      .optional(),
     max_input_bytes: nativeDispatchMetadataInputSchema.shape.max_input_bytes,
   }),
   get_objc_protocols: z.strictObject({}),

@@ -1,3 +1,4 @@
+import { enhancedInputSchemas } from "../contracts/enhancedInputs.js";
 import { describe, expect, it, vi } from "vitest";
 
 import {
@@ -578,21 +579,26 @@ describe("Objective-C classes when the class-list read is refused", () => {
     });
   });
 
-  it("forwards the caller's input budget to the class-list read", async () => {
+  it("forwards the caller's input budget and record allowance to the class-list read", async () => {
     const execute = vi.fn(
       createPort({ names: [{ address: "0x3000", value: "_main" }] }).execute,
     );
     await new EnhancedTools({ execute }).executeValidated({
       name: "get_objc_classes",
-      input: { pattern: "", max_input_bytes: 70_000_000 },
+      input: { pattern: "", max_input_bytes: 70_000_000, max_records: 50_000 },
     });
+    // The allowance has no cap of its own; the input budget bounds the read.
+    expect(
+      enhancedInputSchemas.get_objc_classes.safeParse({ max_records: 50_000 })
+        .success,
+    ).toBe(true);
     expect(
       execute.mock.calls.flatMap(([operation, input]) =>
         operation === "inspect_native_dispatch_metadata" ? [input] : [],
       ),
     ).toEqual([
       {
-        max_records: 20_000,
+        max_records: 50_000,
         objc_class_import_addresses: [],
         objc_class_import_addresses_complete: true,
         max_input_bytes: 70_000_000,
