@@ -1,5 +1,10 @@
+import type { ClaudeCodeManagedPaths } from "./ClaudeCodeMcpPolicy.js";
+import type { QwenMcpPaths } from "./QwenMcpSettings.js";
 import { isEnoentError } from "./ClientConfigPath.js";
-import type { ClientRegistrationProfile } from "./ClientRegistrationProfile.js";
+import type {
+  ClientRegistrationConnectionProfile,
+  ClientRegistrationProfile,
+} from "./ClientRegistrationProfile.js";
 import type {
   ClientConfigurationFormat,
   ClientInlineConfiguration,
@@ -52,6 +57,7 @@ import {
   MCPORTER_URL_FIELDS,
   ampLocation,
   fxLocation,
+  kiroLocation,
   junieLocation,
   gooseLocation,
   gooseConfigPaths,
@@ -60,6 +66,7 @@ import {
   kiloLayeredLocation,
   kiloCandidatePaths,
   kiloDiscoveryPaths,
+  MASTRA_CODE_CONFIGURATION_PATH,
   MCPORTER_STDIO_INCOMPATIBILITIES,
   type ClientDefinitionInput,
 } from "./SupportedClientLocations.js";
@@ -86,6 +93,10 @@ export interface SetupClient {
     readonly trustOverride?: boolean;
     readonly platform: NodeJS.Platform;
   };
+  /** Claude Code machine-level MCP settings, read only. */
+  readonly claudeCodeManaged?: ClaudeCodeManagedPaths;
+  /** Qwen Code settings scopes and persisted folder trust. */
+  readonly qwenMcpSettings?: QwenMcpPaths;
   /** Inputs deciding whether Junie loads its default user MCP location. */
   readonly junieSettings?: JunieLocationSettings;
   /** Unresolved path evidence only; consumers must not perform I/O on it. */
@@ -95,6 +106,10 @@ export interface SetupClient {
   /** Same-scope fallback ZCode stops loading after its first native server. */
   readonly zcodeFallbackPath?: string;
   readonly markerPath?: string;
+  /** Another named client owns this same user registration. */
+  readonly registrationOwner?: string;
+  /** Former write targets. Uninstall still cleans up owned entries here. */
+  readonly retiredConfigPaths?: readonly string[];
   /**
    * Registration storage shared with other products. Its presence never proves
    * this product is installed; only a recognizable REA-owned row in it proves
@@ -135,6 +150,7 @@ export interface SetupClient {
     | "pi"
     | "kimi"
     | "lm_studio"
+    | "mastracode"
     | "hermes"
     | "zcode_fallback"
     | "zcode"
@@ -176,6 +192,7 @@ export interface ClientPathContext {
  * to isolate the host's real file.
  */
 export interface ClientSystemPaths {
+  readonly claudeCodeManagedDirectory?: string;
   readonly gooseSystemConfig?: string;
 }
 
@@ -223,6 +240,8 @@ type McpAddExposure = {
   readonly aliases?: readonly string[];
   /** Dialect of the project document when it differs from the user one. */
   readonly projectFormat?: ClientConfigurationFormat;
+  /** Verify the proposed launcher in this client's native project load order. */
+  readonly verifyEffectiveProject?: true;
 } & (
   | {
       /** Project documents in native precedence; absent means global-only. */
@@ -244,6 +263,10 @@ export interface ClientDefinitionBase {
   readonly displayName: string;
   readonly mcpAdd?: McpAddExposure;
   readonly discoveryPaths?: (context: ClientPathContext) => readonly string[];
+  readonly registrationOwner?: string;
+  readonly retiredConfigPaths?: (
+    context: ClientPathContext,
+  ) => readonly string[];
   readonly sharedRegistration?: true;
   readonly registrationApplicability?: true;
   readonly privateProfile?: true;
@@ -298,6 +321,23 @@ const claudeDesktopLocation = (
     configPath: join(directory, "claude_desktop_config.json"),
     markerPath: directory,
   });
+};
+
+const claudeCodeManagedPaths = ({
+  platform,
+  systemPaths,
+}: ClientPathContext): ClaudeCodeManagedPaths => {
+  const directory =
+    systemPaths?.claudeCodeManagedDirectory ??
+    (platform === "win32"
+      ? "C:\\Program Files\\ClaudeCode"
+      : platform === "darwin"
+        ? "/Library/Application Support/ClaudeCode"
+        : "/etc/claude-code");
+  return {
+    mcp: appendCallerPath(directory, "managed-mcp.json", platform),
+    settings: appendCallerPath(directory, "managed-settings.json", platform),
+  };
 };
 
 const claudeCodeConfigDirectory = ({ home, env }: ClientPathContext): string =>
@@ -365,6 +405,39 @@ const qwenCodeDirectory = ({ home, env }: ClientPathContext): string => {
           )
         : override;
   return isAbsolute(expanded) ? expanded : resolve(expanded);
+};
+
+const qwenMcpPaths = (
+  context: ClientPathContext,
+  user: string,
+): QwenMcpPaths => {
+  const { home, platform, env } = context;
+  const directory =
+    platform === "win32"
+      ? "C:\\ProgramData\\qwen-code"
+      : platform === "darwin"
+        ? "/Library/Application Support/QwenCode"
+        : "/etc/qwen-code";
+  const system =
+    env.QWEN_CODE_SYSTEM_SETTINGS_PATH ||
+    appendCallerPath(directory, "settings.json", platform);
+  const path = platform === "win32" ? win32 : posix;
+  return {
+    home,
+    user,
+    defaults:
+      env.QWEN_CODE_SYSTEM_DEFAULTS_PATH ||
+      path.join(path.dirname(system), "system-defaults.json"),
+    system,
+    trust:
+      env.QWEN_CODE_TRUSTED_FOLDERS_PATH ||
+      appendCallerPath(
+        qwenCodeDirectory(context),
+        "trustedFolders.json",
+        platform,
+      ),
+    platform,
+  };
 };
 
 const grokDirectory = ({ home, env }: ClientPathContext): string =>
@@ -494,11 +567,27 @@ const defineClient = <const Definition extends ClientDefinitionInput>(
   return {
     ...metadata,
     registrationProfile: {
-      nativeClient: definition.name,
+      nativeClient: definition.registrationOwner ?? definition.name,
       connection: registrationConnection,
     },
   };
 };
+
+const cortexConfigPath = (context: ClientPathContext): string =>
+  join(devinDirectory(context), "mcp_config.json");
+
+const cortexMcpConnection = {
+  kind: "flat",
+  fields: ["serverUrl", "url", "transport"],
+  stdio: [
+    { kind: "present", field: "serverUrl" },
+    { kind: "present", field: "url" },
+    { kind: "optional-enum", field: "transport", values: ["stdio"] },
+  ],
+} as const satisfies ClientRegistrationConnectionProfile;
+
+const windsurfDiscoveryDirectory = ({ home }: ClientPathContext): string =>
+  join(home, ".codeium", "windsurf");
 
 /** Stable product metadata used to derive setup discovery and documentation. */
 export const SUPPORTED_CLIENT_DEFINITIONS = [
@@ -634,38 +723,32 @@ export const SUPPORTED_CLIENT_DEFINITIONS = [
   defineClient({
     name: "windsurf",
     mcpAdd: { aliases: ["codeium", "cascade"] },
-    registrationConnection: {
-      kind: "flat",
-      fields: ["serverUrl", "url"],
-      stdio: [
-        { kind: "present", field: "serverUrl" },
-        { kind: "present", field: "url" },
-      ],
-    },
+    registrationConnection: cortexMcpConnection,
+    registrationOwner: "devin",
     displayName: "Windsurf",
-    configPath: [".codeium", "windsurf", "mcp_config.json"],
-    markerPath: [".codeium", "windsurf"],
+    configPath: cortexConfigPath,
+    markerPath: windsurfDiscoveryDirectory,
+    discoveryPaths: (context: ClientPathContext) => [
+      windsurfDiscoveryDirectory(context),
+      join(context.home, ".codeium", "windsurf-next"),
+    ],
+    retiredConfigPaths: (context: ClientPathContext) => [
+      join(windsurfDiscoveryDirectory(context), "mcp_config.json"),
+    ],
     format: "json",
   }),
   defineClient({
     name: "devin",
-    registrationConnection: {
-      kind: "flat",
-      fields: ["url", "transport"],
-      stdio: [
-        { kind: "optional-enum", field: "transport", values: ["stdio"] },
-        { kind: "present", field: "url" },
-      ],
-    },
+    registrationConnection: cortexMcpConnection,
     displayName: "Devin",
-    configPath: ({ home, platform, env }: ClientPathContext) =>
-      join(devinDirectory({ home, platform, env }), "mcp_config.json"),
+    configPath: cortexConfigPath,
     markerPath: devinDirectory,
     format: "json",
   }),
   defineClient({
     name: "opencode",
     mcpAdd: {
+      verifyEffectiveProject: true,
       projectPaths: [
         "opencode.jsonc",
         "opencode.json",
@@ -686,7 +769,10 @@ export const SUPPORTED_CLIENT_DEFINITIONS = [
   }),
   defineClient({
     name: "antigravity",
-    mcpAdd: {},
+    mcpAdd: {
+      projectPaths: [".agents/mcp_config.json"],
+      verifyEffectiveProject: true,
+    },
     registrationConnection: {
       kind: "flat",
       fields: ["serverUrl", "url"],
@@ -704,6 +790,7 @@ export const SUPPORTED_CLIENT_DEFINITIONS = [
   defineClient({
     name: "copilot_cli",
     mcpAdd: {
+      aliases: ["github-copilot"],
       projectPaths: [".mcp.json", ".github/mcp.json"],
       projectFormat: "copilot_cli_project",
     },
@@ -715,10 +802,14 @@ export const SUPPORTED_CLIENT_DEFINITIONS = [
         { kind: "present", field: "url" },
       ],
     },
-    displayName: "GitHub Copilot CLI",
+    displayName: "GitHub Copilot",
     configPath: (context: ClientPathContext) =>
       join(copilotDirectory(context), "mcp-config.json"),
     markerPath: copilotDirectory,
+    discoveryPaths: (context) => [
+      copilotDirectory(context),
+      vscodeUserDirectory(context),
+    ],
     format: "copilot_cli",
   }),
   defineClient({
@@ -766,8 +857,9 @@ export const SUPPORTED_CLIENT_DEFINITIONS = [
     format: "kimi",
   }),
   defineClient({
+    // Released updaters send --client vscode and require configure_client:vscode.
     name: "vscode",
-    mcpAdd: { aliases: ["github-copilot"], projectPaths: [".vscode/mcp.json"] },
+    mcpAdd: { aliases: ["vscode_local"], projectPaths: [".vscode/mcp.json"] },
     registrationConnection: {
       kind: "flat",
       fields: ["url", "transport"],
@@ -777,7 +869,8 @@ export const SUPPORTED_CLIENT_DEFINITIONS = [
         { kind: "present", field: "url" },
       ],
     },
-    displayName: "VS Code",
+    displayName: "VS Code (Local harness)",
+    registrationApplicability: true,
     configPath: (context: ClientPathContext) =>
       join(vscodeUserDirectory(context), "mcp.json"),
     markerPath: vscodeUserDirectory,
@@ -1067,22 +1160,24 @@ export const SUPPORTED_CLIENT_DEFINITIONS = [
     },
     // The IDE, CLI and web clients share the user file.
     displayName: "Kiro",
-    configPath: [".kiro", "settings", "mcp.json"],
-    markerPath: [".kiro"],
+    location: kiroLocation,
     format: "json",
   }),
   defineClient({
     name: "mastracode",
-    mcpAdd: { aliases: ["mastra"], projectPaths: [".mastracode/mcp.json"] },
+    mcpAdd: {
+      aliases: ["mastra"],
+      projectPaths: [MASTRA_CODE_CONFIGURATION_PATH.join("/")],
+    },
     registrationConnection: {
       kind: "flat",
       fields: ["url"],
       stdio: [{ kind: "string", field: "url" }],
     },
     displayName: "Mastra Code",
-    configPath: [".mastracode", "mcp.json"],
-    markerPath: [".mastracode"],
-    format: "json",
+    configPath: MASTRA_CODE_CONFIGURATION_PATH,
+    markerPath: [MASTRA_CODE_CONFIGURATION_PATH[0]],
+    format: "mastracode",
   }),
   defineClient({
     name: "zed",
@@ -1373,6 +1468,12 @@ export const supportedClients = (
         ...(userOverridePaths.length === 0
           ? {}
           : { openCodeUserOverridePaths: userOverridePaths }),
+        ...(definition.name === "claude_code"
+          ? { claudeCodeManaged: claudeCodeManagedPaths(context) }
+          : {}),
+        ...(definition.name === "qwen_code"
+          ? { qwenMcpSettings: qwenMcpPaths(context, configPath) }
+          : {}),
         ...(definition.geminiSettings === undefined
           ? {}
           : { geminiSettings: definition.geminiSettings(context) }),
@@ -1403,6 +1504,12 @@ export const supportedClients = (
         ...(definition.discoveryPaths === undefined
           ? {}
           : { discoveryPaths: definition.discoveryPaths(context) }),
+        ...(definition.registrationOwner === undefined
+          ? {}
+          : { registrationOwner: definition.registrationOwner }),
+        ...(definition.retiredConfigPaths === undefined
+          ? {}
+          : { retiredConfigPaths: definition.retiredConfigPaths(context) }),
         ...(definition.privateProfile === true
           ? { privateProfile: { home } }
           : {}),
