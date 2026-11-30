@@ -17,10 +17,14 @@ Setup previews configuration changes and asks for approval before applying them.
 
 ## One-off CLI use
 
-For a one-off inspection, use the CLI without changing agent registrations:
+For a one-off inspection, run the CLI from a trusted working directory
+outside the target project and any REA source checkout. Package runners may
+select a project-local executable before REA starts; see
+[Package runners and global installation](#package-runners-and-global-installation).
+This does not change agent registrations:
 
 ```bash
-npx rea-agents inspect-artifact /absolute/path/to/archive.zip --json
+npx rea-agents@latest inspect-artifact /absolute/path/to/archive.zip --json
 ```
 
 This reads the selected artifact without configuring an MCP client. npm may
