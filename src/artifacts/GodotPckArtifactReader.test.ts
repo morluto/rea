@@ -7,7 +7,7 @@ import {
   pckU64,
   type GodotPckMember,
 } from "../../tests/fixtures/godotPck.js";
-import { mkdir, writeFile } from "node:fs/promises";
+import { appendFile, mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { text } from "node:stream/consumers";
 import { once } from "node:events";
@@ -230,12 +230,12 @@ describe("GodotPckArtifactReader format 1", () => {
     [
       "out-of-pack data",
       { path: "bad.bin", data: "x", offset: 1n << 40n },
-      "format",
+      "malformed",
     ],
     [
       "oversized data",
       { path: "bad.bin", data: "x", size: 1n << 40n },
-      "format",
+      "malformed",
     ],
   ] as const)("refuses Godot 3 format 1 %s", async (_, member, reason) => {
     await withReader(buildGodotPck1([member]), async (reader) => {
@@ -246,7 +246,7 @@ describe("GodotPckArtifactReader format 1", () => {
   it("rejects a truncated Godot 3 format 1 directory", async () => {
     const pack = buildGodotPck1([{ path: "a.gd", data: "x" }]);
     await withReader(pack.subarray(0, 110), async (reader) => {
-      await expect(list(reader)).rejects.toMatchObject({ reason: "format" });
+      await expect(list(reader)).rejects.toMatchObject({ reason: "malformed" });
     });
   });
 });
@@ -306,6 +306,24 @@ describe("GodotPckArtifactReader", () => {
     });
   });
 
+  it("reports a changed carrier before refusing an encrypted member", async () => {
+    const path = await writePck(
+      buildGodotPck(3, [{ path: "secret.gd", data: "x", flags: 1 }]),
+    );
+    const reader = new GodotPckArtifactReader(path);
+    try {
+      const [entry] = await list(reader);
+      if (entry === undefined) throw new Error("expected one entry");
+      await appendFile(path, "changed");
+      await expect(reader.open(entry)).rejects.toMatchObject({
+        reason: "integrity",
+        integrityCheck: "container-identity",
+      });
+    } finally {
+      await reader.close();
+    }
+  });
+
   it.each([
     ["encrypted", 3],
     ["sparse-bundle", 6],
@@ -342,38 +360,74 @@ describe("GodotPckArtifactReader", () => {
     });
   });
 
-  it("reports an oversized path that cannot fit in the pack as malformed", async () => {
+  it("reports an oversized path that cannot fit in the pack as truncated", async () => {
     const bytes = buildGodotPck(2, members);
     bytes.writeUInt32LE(0xffff_ffff, 100);
     await withReader(bytes, async (reader) => {
       await expect(list(reader)).rejects.toMatchObject({
-        reason: "format",
+        reason: "truncated",
+        parseFailure: { kind: "truncated", format: "godot-pck" },
       });
     });
   });
 
+  it.each([2, 3, 4] as const)(
+    "keeps stored files on both sides of a format %s patch removal record",
+    async (version) => {
+      const patch = buildGodotPck(version, [
+        { path: "first.gd", data: "one" },
+        { path: "gone.gd", data: "", flags: 2 },
+        { path: "last.gd", data: "two" },
+      ]);
+      await withReader(patch, async (reader) => {
+        const coverage: ArtifactReaderTraversal[] = [];
+        const entries = await list(reader, {
+          onCoverage: (facts) => coverage.push(facts),
+        });
+        expect(entries.map((entry) => entry.path)).toEqual([
+          "first.gd",
+          "last.gd",
+        ]);
+        expect(await text(await reader.open(entries[1]!))).toBe("two");
+        expect(coverage).toEqual([
+          {
+            status: "unknown",
+            limitations: [expect.stringContaining("1 Godot PCK patch removal")],
+          },
+        ]);
+        expect(reader.formatMetadata()).toMatchObject({
+          declared_file_count: 3,
+        });
+      });
+    },
+  );
+
   it.each([
     [
-      "a patch removal entry",
-      buildGodotPck(3, [{ path: "gone.gd", data: "", flags: 2 }]),
+      "unknown member flags",
+      buildGodotPck(3, [{ path: "gone.gd", data: "", flags: 8 }]),
       "unavailable",
     ],
     [
       "a member count that cannot fit",
       buildGodotPck(3, members, { fileCount: 0xffff_ffff }),
-      "format",
+      "malformed",
     ],
     [
       "member data beyond the pack",
       buildGodotPck(3, [{ path: "big.bin", data: "x", size: 1n << 40n }]),
-      "format",
+      "malformed",
     ],
     [
       "an unknown format 5 pack",
       Buffer.concat([Buffer.from("GDPC"), pckU32(5), Buffer.alloc(120)]),
       "unavailable",
     ],
-    ["bytes without a pack", Buffer.from("not a godot pack at all"), "format"],
+    [
+      "bytes without a pack",
+      Buffer.from("not a godot pack at all"),
+      "malformed",
+    ],
     [
       "a trailer pointing outside the file",
       Buffer.concat([
@@ -381,7 +435,7 @@ describe("GodotPckArtifactReader", () => {
         pckU64(1n << 40n),
         Buffer.from("GDPC"),
       ]),
-      "format",
+      "malformed",
     ],
   ])("refuses %s", async (_, bytes, reason) => {
     await withReader(bytes, async (reader) => {
@@ -625,5 +679,38 @@ describe("Godot PCK logical-byte admission", () => {
         expect(entries.every((entry) => entry.encrypted)).toBe(true);
       },
     );
+  });
+});
+
+it.each([
+  [
+    "before the embedded pack",
+    embedGodotPck(
+      buildGodotPck1([
+        { path: "a.bin", data: "a", offset: 1n, md5: Buffer.alloc(16) },
+      ]),
+    ),
+    "member starts before the pack",
+  ],
+  [
+    "inside the directory",
+    buildGodotPck(3, [
+      { path: "a.bin", data: "a", offset: 4n, md5: Buffer.alloc(16) },
+    ]),
+    "member overlaps the directory",
+  ],
+  [
+    "across the directory boundary",
+    buildGodotPck(4, [
+      { path: "a.bin", data: "a", offset: 2n, size: 4n, md5: Buffer.alloc(16) },
+    ]),
+    "member overlaps the directory",
+  ],
+] as const)("refuses a member %s", async (_label, bytes, message) => {
+  await withReader(bytes, async (reader) => {
+    await expect(list(reader)).rejects.toMatchObject({
+      reason: "malformed",
+      message: expect.stringContaining(message),
+    });
   });
 });

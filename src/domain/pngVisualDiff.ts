@@ -1,4 +1,4 @@
-import { constants as zlibConstants, crc32, inflateSync } from "node:zlib";
+import { constants as zlibConstants, inflateSync } from "node:zlib";
 
 import type {
   CompareWebScreenshotsInput,
@@ -7,10 +7,16 @@ import type {
 } from "./webScreenshot.js";
 import {
   AnalysisResourceConstraintError,
-  AnalysisUnsupportedTargetError,
+  unsupportedTarget,
 } from "./analysisErrorCore.js";
 import { decodeCanonicalBase64 } from "./webScreenshot.js";
-import { hasPngSignature, readPngIhdrFacts } from "./pngHeader.js";
+import {
+  createPngChunkReader,
+  hasPngSignature,
+  readPngIhdrFacts,
+} from "./pngHeader.js";
+import { BinaryReader } from "./binaryContainer.js";
+import { fixedAllowanceOptions } from "./fixedAllowanceRemediation.js";
 
 interface DecodedPng {
   readonly width: number;
@@ -26,7 +32,6 @@ interface ParsedPng {
   readonly compressed: readonly Buffer[];
   readonly transparentColor: readonly number[] | undefined;
   readonly expectedRawBytes: bigint;
-  readonly unfilteredBytes: bigint;
   readonly rgbaBytes: bigint;
 }
 
@@ -42,8 +47,8 @@ export const comparePngScreenshots = (
   const beforePlan = parsePng(input.before, "before");
   const afterPlan = parsePng(input.after, "after");
   admitPngPair(beforePlan, afterPlan);
-  const before = decodePng(beforePlan);
-  const after = decodePng(afterPlan);
+  const before = decodePng(beforePlan, "retained");
+  const after = decodePng(afterPlan, "temporary");
   if (before.width !== after.width || before.height !== after.height)
     return {
       status: "dimension_mismatch",
@@ -108,14 +113,12 @@ export const isOneColourPng = (dataBase64: string): boolean | undefined => {
   try {
     const plan = parsePng({ data_base64: dataBase64 }, "image");
     admitPngPair(plan, plan);
-    rgba = decodePng(plan).rgba;
+    rgba = decodePng(plan, "temporary").rgba;
   } catch {
     return undefined;
   }
-  const first = rgba.readUInt32BE(0);
-  for (let offset = 4; offset < rgba.length; offset += 4)
-    if (rgba.readUInt32BE(offset) !== first) return false;
-  return true;
+  // A uniform frame matches itself shifted by one RGBA pixel.
+  return rgba.subarray(4).equals(rgba.subarray(0, -4));
 };
 
 const parsePng = (
@@ -125,6 +128,7 @@ const parsePng = (
   const bytes = decodeCanonicalBase64(artifact.data_base64);
   if (bytes === undefined || !hasPngSignature(bytes))
     throw new TypeError("Invalid PNG signature");
+  const readChunk = createPngChunkReader(bytes);
   let offset = 8;
   let header: ReturnType<typeof parseHeader> | undefined;
   const compressed: Buffer[] = [];
@@ -136,20 +140,10 @@ const parsePng = (
   let sawTransparency = false;
   let unsupportedReason: string | undefined;
   while (offset < bytes.length) {
-    if (offset + 12 > bytes.length) throw new TypeError("Truncated PNG chunk");
-    const length = bytes.readUInt32BE(offset);
-    if (length > 0x7fffffff) throw new TypeError("Invalid PNG chunk length");
-    const type = bytes.subarray(offset + 4, offset + 8).toString("latin1");
-    const dataStart = offset + 8;
-    const dataEnd = dataStart + length;
-    if (dataEnd + 4 > bytes.length) throw new TypeError("Truncated PNG data");
-    const data = bytes.subarray(dataStart, dataEnd);
-    if (
-      crc32(bytes.subarray(offset + 4, dataEnd)) !== bytes.readUInt32BE(dataEnd)
-    )
-      throw new TypeError("Invalid PNG chunk checksum");
-    if (!/^[A-Za-z]{4}$/u.test(type) || type[2] !== type[2]?.toUpperCase())
-      throw new TypeError("Invalid PNG chunk type");
+    const chunk = readChunk(offset);
+    if (!chunk.ok) throw new TypeError(chunk.error);
+    const { type, data, nextOffset } = chunk.value;
+    const length = data.length;
     if (type !== "IDAT" && compressed.length > 0) imageDataEnded = true;
     if (type === "IHDR") {
       if (offset !== 8 || header !== undefined)
@@ -163,10 +157,11 @@ const parsePng = (
       sawTransparency = true;
       if (header.colorType === 2 && data.length === 6) {
         const sampleMask = (1 << header.bitDepth) - 1;
+        const transparency = new BinaryReader(data, false, "png");
         transparentColor = [
-          data.readUInt16BE(0),
-          data.readUInt16BE(2),
-          data.readUInt16BE(4),
+          transparency.u16(0),
+          transparency.u16(2),
+          transparency.u16(4),
         ].map((value) => value & sampleMask);
       } else if (
         (header.colorType === 0 && data.length === 2) ||
@@ -200,29 +195,31 @@ const parsePng = (
       if (imageDataEnded) throw new TypeError("Nonconsecutive PNG image data");
       compressed.push(data);
     } else if (type === "IEND") {
-      if (length !== 0 || dataEnd + 4 !== bytes.length)
+      if (length !== 0 || nextOffset !== bytes.length)
         throw new TypeError("Invalid PNG end chunk");
       sawEnd = true;
       break;
     } else if (/^[A-Z]/u.test(type)) {
       unsupportedReason ??= `Unsupported critical PNG chunk ${type}.`;
     }
-    offset = dataEnd + 4;
+    offset = nextOffset;
   }
   if (header === undefined || !sawEnd || compressed.length === 0)
     throw new TypeError("Incomplete PNG");
   if (header.colorType === 3 && !sawPalette)
     throw new TypeError("Missing PNG palette");
   if (unsupportedReason !== undefined)
-    throw new AnalysisUnsupportedTargetError(
+    throw unsupportedTarget(
       "compare_web_screenshots",
       field,
+      "png",
       unsupportedReason,
     );
   if (!header.supported)
-    throw new AnalysisUnsupportedTargetError(
+    throw unsupportedTarget(
       "compare_web_screenshots",
       field,
+      "png",
       "PNG encoding is not supported for pixel comparison.",
     );
   const pixels = BigInt(header.width) * BigInt(header.height);
@@ -237,23 +234,28 @@ const parsePng = (
     compressed,
     transparentColor,
     expectedRawBytes,
-    unfilteredBytes: pixels * BigInt(header.channels),
     rgbaBytes: pixels * 4n,
   };
 };
 
-const decodePng = (plan: ParsedPng): DecodedPng => {
+const decodePng = (
+  plan: ParsedPng,
+  lifetime: "retained" | "temporary",
+): DecodedPng => {
   const expected = Number(plan.expectedRawBytes);
   const raw = inflatePng(Buffer.concat(plan.compressed), expected + 1);
   if (raw.byteLength !== expected) throw new TypeError("Unexpected PNG size");
+  // Keep the first RGBA frame in exactly sized storage while the second
+  // inflates. RGB already gets a separate RGBA buffer during expansion.
+  const samples =
+    plan.channels === 4 && lifetime === "retained"
+      ? Buffer.alloc(Number(plan.rgbaBytes))
+      : raw.subarray(0, raw.length - plan.height);
+  unfilter(raw, samples, plan.width, plan.height, plan.channels);
   return {
     width: plan.width,
     height: plan.height,
-    rgba: expandRgba(
-      unfilter(raw, plan.width, plan.height, plan.channels),
-      plan.channels,
-      plan.transparentColor,
-    ),
+    rgba: expandRgba(samples, plan.channels, plan.transparentColor),
   };
 };
 
@@ -268,23 +270,23 @@ const admitEncodedInputPair = (
 
 const admitPngPair = (before: ParsedPng, after: ParsedPng): void => {
   // Input buffers remain live for both plans. For each decode, count the
-  // concatenated IDAT, rounded zlib output chunks, any concatenated output and
-  // unfiltered rows, plus RGB-to-RGBA output. The first completed RGBA image
-  // remains live while the second is decoded.
+  // concatenated IDAT, rounded zlib output chunks, any concatenated inflate
+  // result and any separate RGBA allocation. The first frame has exactly sized
+  // pixels; the temporary RGBA frame reuses its inflated rows.
   const inputBytes = BigInt(before.bytes.byteLength + after.bytes.byteLength);
   const estimate = (current: ParsedPng, retained: ParsedPng | undefined) => {
     const compressedBytes = current.compressed.reduce(
       (total, chunk) => total + BigInt(chunk.byteLength),
       0n,
     );
-    const rgbaExpansion = current.channels === 3 ? current.rgbaBytes : 0n;
+    const separateRgba =
+      current.channels === 3 || retained === undefined ? current.rgbaBytes : 0n;
     return (
       inputBytes +
       (retained?.rgbaBytes ?? 0n) +
       compressedBytes +
       inflateBufferAllowance(current.expectedRawBytes) +
-      current.unfilteredBytes +
-      rgbaExpansion
+      separateRgba
     );
   };
   const estimateBytes = [
@@ -343,10 +345,16 @@ const pngWorkingMemoryError = (
       after_dimensions:
         after === null ? null : { width: after.width, height: after.height },
     },
-    {
-      remediationAction:
-        "Compare smaller screenshots or reduce their viewport dimensions before capture.",
-    },
+    fixedAllowanceOptions(
+      "The screenshot comparison working-memory allowance",
+      "bytes",
+      {
+        limit: PNG_COMPARISON_WORKING_MEMORY_BYTES,
+        unit: "bytes",
+        narrowing:
+          "Capture smaller screenshots or reduce their viewport dimensions.",
+      },
+    ),
   );
 
 const inflatePng = (compressed: Buffer, maxOutputLength: number): Buffer => {
@@ -361,6 +369,7 @@ const inflatePng = (compressed: Buffer, maxOutputLength: number): Buffer => {
       "code" in cause &&
       (cause.code === "Z_DATA_ERROR" ||
         cause.code === "Z_BUF_ERROR" ||
+        cause.code === "Z_NEED_DICT" ||
         cause.code === "ERR_BUFFER_TOO_LARGE")
     )
       throw new TypeError("Invalid PNG image data", { cause });
@@ -371,28 +380,7 @@ const inflatePng = (compressed: Buffer, maxOutputLength: number): Buffer => {
 const parseHeader = (data: Buffer) => {
   const parsed = readPngIhdrFacts(data);
   if (!parsed.ok) throw new TypeError(parsed.error);
-  const {
-    width,
-    height,
-    bitDepth,
-    colorType,
-    compressionMethod,
-    filterMethod,
-    interlaceMethod,
-  } = parsed.value;
-  const validDepth =
-    (colorType === 0 && [1, 2, 4, 8, 16].includes(bitDepth)) ||
-    (colorType === 2 && [8, 16].includes(bitDepth)) ||
-    (colorType === 3 && [1, 2, 4, 8].includes(bitDepth)) ||
-    (colorType === 4 && [8, 16].includes(bitDepth)) ||
-    (colorType === 6 && [8, 16].includes(bitDepth));
-  if (
-    !validDepth ||
-    compressionMethod !== 0 ||
-    filterMethod !== 0 ||
-    (interlaceMethod !== 0 && interlaceMethod !== 1)
-  )
-    throw new TypeError("Invalid PNG header");
+  const { width, height, bitDepth, colorType, interlaceMethod } = parsed.value;
   return {
     width,
     height,
@@ -409,40 +397,77 @@ const parseHeader = (data: Buffer) => {
 
 const unfilter = (
   raw: Buffer,
+  decoded: Buffer,
   width: number,
   height: number,
   channels: number,
-): Buffer => {
+): void => {
   const rowBytes = width * channels;
-  const decoded = Buffer.alloc(rowBytes * height);
+  // In-place output trails unread input by one filter byte per row. Forward
+  // reconstruction preserves both the unread samples and the previous row.
   for (let row = 0; row < height; row += 1) {
     const rawOffset = row * (rowBytes + 1);
+    const sourceOffset = rawOffset + 1;
     const outputOffset = row * rowBytes;
     const filter = raw[rawOffset];
-    if (filter === undefined || filter > 4)
-      throw new TypeError("Unsupported PNG filter");
-    for (let column = 0; column < rowBytes; column += 1) {
-      const source = raw[rawOffset + 1 + column] ?? 0;
-      const left =
-        column >= channels
-          ? (decoded[outputOffset + column - channels] ?? 0)
-          : 0;
-      const above =
-        row > 0 ? (decoded[outputOffset + column - rowBytes] ?? 0) : 0;
-      const upperLeft =
-        row > 0 && column >= channels
-          ? (decoded[outputOffset + column - rowBytes - channels] ?? 0)
-          : 0;
-      decoded[outputOffset + column] = applyFilter({
-        filter,
-        source,
-        left,
-        above,
-        upperLeft,
-      });
+    switch (filter) {
+      case 0:
+        raw.copy(decoded, outputOffset, sourceOffset, sourceOffset + rowBytes);
+        break;
+      case 1:
+        for (let column = 0; column < rowBytes; column += 1) {
+          const left =
+            column >= channels
+              ? (decoded[outputOffset + column - channels] ?? 0)
+              : 0;
+          decoded[outputOffset + column] =
+            ((raw[sourceOffset + column] ?? 0) + left) & 0xff;
+        }
+        break;
+      case 2:
+        for (let column = 0; column < rowBytes; column += 1) {
+          const above =
+            row > 0 ? (decoded[outputOffset + column - rowBytes] ?? 0) : 0;
+          decoded[outputOffset + column] =
+            ((raw[sourceOffset + column] ?? 0) + above) & 0xff;
+        }
+        break;
+      case 3:
+        for (let column = 0; column < rowBytes; column += 1) {
+          const left =
+            column >= channels
+              ? (decoded[outputOffset + column - channels] ?? 0)
+              : 0;
+          const above =
+            row > 0 ? (decoded[outputOffset + column - rowBytes] ?? 0) : 0;
+          decoded[outputOffset + column] =
+            ((raw[sourceOffset + column] ?? 0) +
+              Math.floor((left + above) / 2)) &
+            0xff;
+        }
+        break;
+      case 4:
+        for (let column = 0; column < rowBytes; column += 1) {
+          const left =
+            column >= channels
+              ? (decoded[outputOffset + column - channels] ?? 0)
+              : 0;
+          const above =
+            row > 0 ? (decoded[outputOffset + column - rowBytes] ?? 0) : 0;
+          const upperLeft =
+            row > 0 && column >= channels
+              ? (decoded[outputOffset + column - rowBytes - channels] ?? 0)
+              : 0;
+          decoded[outputOffset + column] =
+            ((raw[sourceOffset + column] ?? 0) +
+              paeth(left, above, upperLeft)) &
+            0xff;
+        }
+        break;
+      default:
+        throw new TypeError("Unsupported PNG filter");
     }
   }
-  return decoded;
 };
 
 const expandRgba = (
@@ -469,32 +494,6 @@ const expandRgba = (
         : 255;
   }
   return rgba;
-};
-
-interface ApplyFilterOptions {
-  readonly filter: number;
-  readonly source: number;
-  readonly left: number;
-  readonly above: number;
-  readonly upperLeft: number;
-}
-
-const applyFilter = (options: ApplyFilterOptions): number => {
-  const { filter, source, left, above, upperLeft } = options;
-  switch (filter) {
-    case 0:
-      return source;
-    case 1:
-      return (source + left) & 0xff;
-    case 2:
-      return (source + above) & 0xff;
-    case 3:
-      return (source + Math.floor((left + above) / 2)) & 0xff;
-    case 4:
-      return (source + paeth(left, above, upperLeft)) & 0xff;
-    default:
-      throw new TypeError("Unsupported PNG filter");
-  }
 };
 
 const paeth = (left: number, above: number, upperLeft: number): number => {

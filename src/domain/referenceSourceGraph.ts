@@ -9,6 +9,7 @@ import {
   createReferenceSourcePathLookup,
   isPortableAbsoluteReferenceTarget,
 } from "./referenceSourcePathIdentity.js";
+import { firstNonIncreasingIndex } from "./canonicalOrdering.js";
 import { compareUnicodeCodePoints } from "./unicodeCodePointOrder.js";
 import { digestSchema, prefixedDigestSchema } from "./digests.js";
 import { nonEmptyTextSchema } from "./textSchemas.js";
@@ -50,7 +51,7 @@ const sourceFileBaseShape = {
   language: z.string().min(1).nullable(),
 };
 
-const sourceFileSchema = z.union([
+const sourceFileSchema = z.discriminatedUnion("content_state", [
   z.strictObject({
     ...sourceFileBaseShape,
     sha256: digestSchema,
@@ -93,7 +94,7 @@ const symlinkTargetSchema = z
     "Expected a normalized POSIX symlink target",
   );
 
-const sourceSymlinkSchema = z.union([
+const sourceSymlinkSchema = z.discriminatedUnion("target_state", [
   z.strictObject({
     ...entryBaseShape,
     kind: z.literal("symlink"),
@@ -108,7 +109,7 @@ const sourceSymlinkSchema = z.union([
   }),
 ]);
 
-const sourceEntrySchema = z.union([
+const sourceEntrySchema = z.discriminatedUnion("kind", [
   sourceFileSchema,
   sourceDirectorySchema,
   sourceSymlinkSchema,
@@ -281,18 +282,13 @@ const checkSortedUnique = (
   field: string,
   context: z.RefinementCtx,
 ): void => {
-  for (let index = 1; index < values.length; index += 1)
-    if (
-      compareUnicodeCodePoints(values[index - 1] ?? "", values[index] ?? "") >=
-      0
-    ) {
-      context.addIssue({
-        code: "custom",
-        message: `${field} must be sorted and unique by Unicode code point`,
-        path: [field, index],
-      });
-      return;
-    }
+  const index = firstNonIncreasingIndex(values);
+  if (index !== undefined)
+    context.addIssue({
+      code: "custom",
+      message: `${field} must be sorted and unique by Unicode code point`,
+      path: [field, index],
+    });
 };
 
 /** Derive the canonical language index from inventoried source files. */
