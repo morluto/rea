@@ -6,6 +6,7 @@ Setup previews configuration changes and asks for approval before applying them.
 | Task                                  | Section                                                                                                             |
 | ------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
 | Connect an agent                      | [Start setup](#start-setup), then [review changes](#review-setup-changes)                                           |
+| Run REA without registering MCP       | [One-off CLI use](#one-off-cli-use)                                                                                 |
 | Install a Claude Code/Codex plugin    | [Agent plugins and marketplaces](#agent-plugins-and-marketplaces)                                                   |
 | Install the Cursor Marketplace plugin | [Cursor Marketplace](#cursor-marketplace)                                                                           |
 | Run unreleased code                   | [Run REA from a checkout](#run-rea-from-a-checkout)                                                                 |
@@ -14,26 +15,60 @@ Setup previews configuration changes and asks for approval before applying them.
 | Update or remove REA                  | [Maintenance](#diagnose-update-and-remove)                                                                          |
 | Resolve a client-specific problem     | [Client configuration](client-configuration.md)                                                                     |
 
-## Start setup
+## One-off CLI use
+
+For a one-off inspection, run the CLI from a trusted working directory
+outside the target project and any REA source checkout. Package runners may
+select a project-local executable before REA starts; see
+[Package runners and global installation](#package-runners-and-global-installation).
+This does not change agent registrations:
 
 ```bash
-npx rea-agents setup
+npx rea-agents@latest inspect-artifact /absolute/path/to/archive.zip --json
+```
+
+This reads the selected artifact without configuring an MCP client. npm may
+prompt to install the REA package for the command; package installation is
+separate from MCP registration. See [CLI and Evidence](cli.md) for other
+single-command inspections.
+
+Use MCP when the task needs retained Evidence pages, a live provider session,
+or several related tool calls. A setup-created MCP registration persists after
+the client session ends; stopping the session does not remove the registration.
+For opt-in Claude Code use, follow the [project/profile instructions](#limit-rea-to-one-project-or-agent-profile)
+and remove the scoped entry explicitly afterward. Other clients have their
+own registration and removal steps; REA does not promise automatic temporary
+attachment and configuration restoration across clients.
+
+## Start setup
+
+Install Node.js from a durable location (or put a stable `node` alias on
+`PATH`), use a [writable npm prefix](#user-owned-npm-installation), install
+`rea-agents` globally, and run setup:
+
+```bash
+npm install --global rea-agents
+rea setup
 ```
 
 Choose the agents to configure, review the proposed paths and changes, and
-approve the plan. npm's package-download approval and REA's setup approval are
+approve the plan. Global package installation and REA's setup approval are
 separate. Setup asks before changing agent configuration or installing Hopper.
 Restart the agents named in the completion message. Quit Claude Desktop fully
 before approving, because a running app can overwrite the registration; on
 Windows, see [where Claude Desktop reads its configuration](client-configuration.md#claude-desktop).
 
-During package resolution, npm may print a deprecation warning for `prebuild-install`
+During package installation, npm may print a deprecation warning for `prebuild-install`
 from transitive native dependencies (such as Frida). This warning originates from
-the upstream dependency tree and does not affect REA or indicate setup failure.
+the upstream dependency tree and does not affect REA or indicate installation failure.
 
-For the latest published release, use `npx rea-agents@latest setup`.
-[Package-runner and global-installation options](#package-runners-and-global-installation)
-cover explicit versions, Bun, runtime requirements, and the curl wrapper.
+For one-off CLI commands (`doctor`, `analyze`, `uninstall`) without a global
+install, you can use `npx -y rea-agents@latest …`, or pass a global update/pin via
+[package-runner and global-installation options](#package-runners-and-global-installation).
+Running `setup` directly from an `npx`/`bunx`/`pnpm dlx` package cache or an
+unaliased version-manager directory refuses to save transient MCP client
+registrations unless durable same-file aliases on `PATH` point to the runtime
+and REA entrypoint.
 
 ## Review setup changes
 
@@ -258,7 +293,8 @@ For REA setup, an empty `CLAUDE_CONFIG_DIR` is treated as unset: registration
 goes to `~/.claude.json` and the skill goes to `~/.claude/skills`.
 
 ```bash
-CLAUDE_CONFIG_DIR=~/.claude-rea npx rea-agents setup --client claude_code
+npm install --global rea-agents
+CLAUDE_CONFIG_DIR=~/.claude-rea rea setup --client claude_code
 CLAUDE_CONFIG_DIR=~/.claude-rea claude
 ```
 
@@ -274,8 +310,8 @@ environment and can otherwise inspect or recreate default-profile state:
 
 ```bash
 CLAUDE_CONFIG_DIR=~/.claude-rea claude mcp list
-CLAUDE_CONFIG_DIR=~/.claude-rea npx rea-agents doctor --client claude_code --skill --json
-CLAUDE_CONFIG_DIR=~/.claude-rea npx -y rea-agents@latest setup --client claude_code --dry-run
+CLAUDE_CONFIG_DIR=~/.claude-rea rea doctor --client claude_code --skill --json
+CLAUDE_CONFIG_DIR=~/.claude-rea rea setup --client claude_code --dry-run
 ```
 
 After reviewing an update plan, rerun that same prefixed setup command without
@@ -298,10 +334,10 @@ restore the previous selection afterward:
 $previousClaudeConfigDir = $env:CLAUDE_CONFIG_DIR
 try {
   $env:CLAUDE_CONFIG_DIR = Join-Path $HOME ".claude-rea"
-  npx rea-agents setup --client claude_code
+  rea setup --client claude_code
   claude mcp list
-  npx rea-agents doctor --client claude_code --skill --json
-  npx -y rea-agents@latest setup --client claude_code --dry-run
+  rea doctor --client claude_code --skill --json
+  rea setup --client claude_code --dry-run
   # After reviewing the plan, repeat setup without --dry-run and approve it.
   claude
   # Profile removal, when intended, also belongs inside this selected scope:
@@ -706,11 +742,11 @@ hosted connector; see [its configuration](client-configuration.md#other-client-s
 | Devin                     | `devin`                 |
 | OpenCode                  | `opencode`              |
 | Antigravity               | `antigravity`           |
-| GitHub Copilot CLI        | `copilot_cli`           |
+| GitHub Copilot            | `copilot_cli`           |
 | Command Code              | `commandcode`           |
 | Qwen Code                 | `qwen_code`             |
 | Kimi Code                 | `kimi`                  |
-| VS Code                   | `vscode`                |
+| VS Code (Local harness)   | `vscode`                |
 | Grok Build                | `grok_build`            |
 | OMP                       | `omp`                   |
 | Pi                        | `pi`                    |
@@ -1326,7 +1362,12 @@ bounds; the selected executable still undergoes the normal Java probe and
 admission checks. REA does not invoke Homebrew or install a JDK. Failed
 discovery probes remain available in installation diagnostics. Doctor distinguishes an absent Java
 command from a command that runs and fails, and retains bounded probe output
-and any parsed properties when the selected runtime cannot be admitted.
+and any parsed properties when the selected runtime cannot be admitted. When
+the Java check fails after configuration passes, doctor probes other installed
+JDKs (PATH launchers, plus `/Library/Java/JavaVirtualMachines`,
+`~/Library/Java/JavaVirtualMachines` and Homebrew on macOS, or `/usr/lib/jvm` on
+Linux). It names those that pass every Java admission check in the remediation
+and in the check's `details.compatible_jdks`. It does not change `JAVA_HOME`.
 
 On Windows, configure the existing installation in PowerShell:
 
@@ -1668,16 +1709,73 @@ enabling checkpoint mode requires the startup environment and an MCP restart.
 
 Storage is separated by target SHA-256 and analysis-profile identity, including
 the supported Ghidra version. Identical executable bytes at another path can
-reuse the Program. One live REA session holds the checkpoint's socket lease;
-a competing session reports that owner and must wait until it closes. Only
-REA-owned Programs are checkpointed. Caller-selected existing projects retain
-their separate read-only workflow below.
+reuse the Program. Only REA-owned Programs are checkpointed. Caller-selected
+existing projects retain their separate read-only workflow below.
+
+Several sessions and parallel CLI commands can use one checkpointed target at
+the same time. Each restores the packed Program into its own private project,
+so queries never wait for another session. Two sessions that both open a
+target with no checkpoint both analyze it; the first to finish publishes the
+initial checkpoint and the other keeps its own analysis without publishing a
+second copy.
+
+Saving is not merged. A session saves only onto the checkpoint it started
+from, and holds the checkpoint's socket lease only while it publishes. When
+another session saved first, the later session's `close_binary` fails with
+`cleanup_incomplete`, its remediation states that the edits were not saved,
+and the current checkpoint is unchanged. That refusal is permanent for the
+session: call `close_binary` again to discard its edits and release it, then
+reopen the target and reapply them. That close succeeds with
+`result.checkpoint` set to `{"status": "discarded", "reason": "superseded",
+"directory": ...}`, alongside the snapshot receipt when `snapshot_path` was
+given, so the discard is recorded rather than silent. Only the close that
+releases the edits reports it. If a later cleanup step of that close fails,
+the close reports `cleanup_incomplete` with the same object in
+`details.partial_observation.checkpoint`, and its retry returns no second
+report. Until that close, `open_binary` of another target, opening app
+resources, `reset_investigation` and external mutations refuse with
+`capability_unavailable` instead of releasing the edits unreported; call
+`close_binary` first. To avoid the refusal, make edits to one target from one
+session at a time.
+
+Two related refusals are not configuration faults and leave the checkpoint
+intact. A session whose selected checkpoint was replaced before its Ghidra
+process restored it, or whose initial analysis was overtaken by another
+session's saved edits, reports `capability_unavailable` with
+`retryable: false`; reopen the target. A save that waits its whole save wait
+for another session's publication names that session. During startup it
+reports a retryable `capability_unavailable`; during `close_binary` it reports
+`cleanup_incomplete` with `recovery.kind=retry_cleanup` and keeps the session
+and its edits. Repeat the call.
+
+The save wait is 30,000 ms by default. Set
+`REA_GHIDRA_CHECKPOINT_SAVE_WAIT_MS` to an integer from 50 to 600,000
+milliseconds in the environment that starts REA to change how long
+`close_binary`, or the first save of a startup, waits for another session's
+publication. The floor is one 50 ms poll of the lease; the maximum is ten
+minutes, past which a held lease is a stalled publisher and not a save in
+progress. REA reads the value when it starts and each session keeps the bound
+it opened with, so a change needs a restart; `update_analysis_settings` does
+not change it and `inspect_analysis_settings` does not list it. The busy
+refusal names the control, the value applied, whether it came from the default
+or the launch environment, and the range, and reports them as an environment
+`details.limit`. An empty, malformed or out-of-range value does not fall back
+to the default: `rea doctor` and registration validation report it, REA still
+starts, and a checkpointed Ghidra session refuses to open with
+`configuration_invalid` until it is corrected. Sessions without a checkpoint
+never apply the wait. The control lengthens only this session's wait; it does
+not shorten the other session's save. It also cannot make an MCP client wait
+longer: the client's own request deadline is separate and unknown to REA, so
+keep the wait below it, or the client gives up while the close continues. A
+forced stop, such as a cancelled request escalating a close, ends the wait
+without publishing.
 
 The directory retains the current manifest and packed Program. Publication
 writes and syncs a new packed file before atomically replacing the manifest;
 superseded files are removed after publication. A failed save preserves the
 previous checkpoint and the live session for retry. Correct the reported storage
-problem, then call `close_binary` again. Incomplete cleanup retains its owner.
+problem, then call `close_binary` again; the refused save described above is
+the exception, where the retry discards. Incomplete cleanup retains its owner.
 Corrupt, malformed or changed checkpoints fail explicitly instead of falling
 back to a fresh import. Preserve that directory and repair it or explicitly
 select a new directory to start fresh.
@@ -1709,7 +1807,9 @@ distinguish restored database state from fresh analysis.
 
 Run `npm run verify:ghidra:checkpoints` with your existing Ghidra/JDK installation
 to verify fresh CLI/MCP processes, name/comment/type preservation, competing
-sessions, corruption refusal and explicit recovery. Lifecycle fixtures cover
+sessions, corruption refusal and explicit recovery. `npm run verify:ghidra:type-edits`
+verifies caller-defined types and function signatures, their refusals and
+their restoration from a checkpoint in a new process. Lifecycle fixtures cover
 save failure/retry and cancellation during checkpoint finalization separately.
 
 ### Reuse an existing Ghidra project
@@ -2077,7 +2177,7 @@ terminal, use the package runner at the version the plugin pins:
 <!-- x-release-please-start-version -->
 
 ```bash
-npx -y rea-agents@6.10.1 doctor --provider ghidra --json
+npx -y rea-agents@7.0.0 doctor --provider ghidra --json
 ```
 
 <!-- x-release-please-end -->
@@ -2110,7 +2210,7 @@ therefore runs the published package instead of a local build:
   "mcpServers": {
     "rea": {
       "command": "npx",
-      "args": ["-y", "rea-agents@6.10.1", "mcp"]
+      "args": ["-y", "rea-agents@7.0.0", "mcp"]
     }
   }
 }
@@ -2181,46 +2281,76 @@ Run current setup to migrate recognized older `npx`/`bunx` registrations, with
 backups, then restart the client. Unrelated or unidentified registrations remain
 untouched. Setup does not prewarm a separate package-runner command.
 
-If setup itself runs from a package-runner cache, the registration depends on
-that cache entry and the selected runtime remaining installed. Removing either
-makes startup fail; it does not download or resolve another package. Restore the
-same installation and rerun setup. Changing package requests, cache roots, or
-runtimes can create a different installation identity. If the old entry cannot be
-identified, restore it first or manually remove the confirmed REA registration
-before running setup again. A global installation provides a more durable path.
+If setup itself runs from a package-runner cache (`_npx`, `pnpm dlx`, or the
+Bunx execution cache) or an unaliased version-manager directory without a durable
+same-file alias on `PATH`, setup refuses to save those transient paths and writes
+no client registration command. Install Node.js and `rea-agents` globally from
+durable paths (or provide stable same-file aliases on `PATH`), then run `rea setup`
+to write the registration and migrate any legacy `npx`/`bunx` registration.
+Doctor reports a saved registration of another durable installation as owned but
+stale, and setup refreshes it with a backup when its script still resolves to the
+CLI script named in an installed `node_modules/rea-agents/package.json`. A removed
+cache or versioned entry leaves ownership unknown: restore that installation or
+manually remove the confirmed REA registration before running setup again.
+
+## User-owned npm installation
+
+On Unix, global npm packages go under `{prefix}/lib/node_modules`, and their
+commands go under `{prefix}/bin`. The macOS Node.js installer and Linux system
+packages can select a prefix that your account cannot write.
+
+Check the current prefix with `npm config get prefix`. Keep an existing writable
+prefix. If you use system Node.js and need a user-owned prefix, back up
+`~/.npmrc` if it exists, then run:
+
+```sh
+npm config set prefix "$HOME/.local" --location=user
+export PATH="$HOME/.local/bin:$PATH"
+```
+
+This changes the destination of future global npm installations. It does not
+move existing packages. Version-manager users should keep their existing
+configuration and follow the durable-alias guidance below instead.
+
+Save the PATH export once in the startup file your shell reads. Default macOS
+Terminal sessions use zsh and read `~/.zprofile`. Bash login shells read the first
+existing file among `~/.bash_profile`, `~/.bash_login`, and `~/.profile`.
+Interactive non-login Bash shells read `~/.bashrc`. Open a new terminal and
+check `npm config get prefix` before installing REA globally.
 
 ## Package runners and global installation
+
+Global installs need a [writable npm prefix](#user-owned-npm-installation).
 
 Package runners can read project configuration. Acquire REA from a trusted
 working directory outside the target project and any REA source checkout, and
 pass absolute target paths to analysis commands. To run REA from its checkout,
 use the [source checkout instructions](#run-rea-from-a-checkout).
 REA cannot validate package acquisition that happens before its entrypoint starts.
-To request the latest release explicitly, use:
+Use `npx` or `bunx` for one-off CLI runs such as diagnostics or standalone analysis:
 
 ```bash
-npx rea-agents@latest setup
+npx -y rea-agents@latest doctor --json
 ```
 
-REA runs the version npm selects. To update older agent registrations, run the
-latest-version command and review its setup plan. For unattended package
-downloads, add `--yes` before the package name; this does not approve REA's
-setup changes.
-
-For an intentional rollback, make the package request explicit:
+For an intentional rollback check or one-off command on an earlier release, make
+the package request explicit:
 
 ```bash
-npm exec --yes --package=rea-agents@2.4.0 -- rea setup
+npm exec --yes --package=rea-agents@2.4.0 -- rea doctor --json
 ```
 
-Setup binds persistent MCP registrations to the installation that performed setup.
-Running current setup later migrates recognized legacy package-runner registrations
-through the normal reviewed setup transaction.
-
-With Bun, `bunx rea-agents setup` (or `bunx rea-agents@latest setup`) is the
-equivalent acquisition entry point. Managed registrations use the selected Bun
-executable and REA entry script directly. Windows registrations likewise use
-absolute runtime and script paths, without a package-runner command shim.
+For persistent MCP client registrations, install Node.js and REA from durable
+locations with a writable npm prefix (`npm install --global rea-agents` then
+`rea setup`, or an Aube shim / stable same-file `PATH` aliases outside cache and
+versioned directories). Running
+setup from a package-runner cache (`_npx`, `pnpm dlx`, or a Bunx execution cache) or
+from an unaliased `nvm`, `fnm`, Volta, `Homebrew Cellar`, `asdf`, `nodenv`,
+versioned `nvs`, `/nix/store`, numbered `mise/installs`, or numbered `/snap`
+location writes no client registration command. Setup with a durable global
+install also migrates recognized legacy `npx`/`bunx` registrations through the
+normal reviewed transaction. Windows registrations likewise require durable
+absolute runtime and script paths rather than cache or package-runner shims.
 
 REA supports Node.js 22.x (>=22.23.4), 24.x (>=24.22.1), and 26.12.1+. Node.js 23, 25, earlier 26.x releases, and prereleases are unsupported. It uses the npm already paired with that runtime and never upgrades Node.js, npm, or Homebrew.
 
@@ -2242,7 +2372,8 @@ on the shell `PATH`. Use the setup command above for the guided setup
 journey, `npx -y rea-agents@latest` for unattended one-off commands, or install globally
 with `npm install --global rea-agents` for a shell-visible `rea` command.
 
-For many concurrent agent sessions, run setup directly from a global installation
+For many concurrent agent sessions, use a writable npm prefix and run setup
+directly from a global installation
 to avoid keeping a separate npm launcher process for each MCP connection:
 
 ```bash
@@ -2254,9 +2385,9 @@ Review the plan, approve the selected client changes, then restart those clients
 This registers the installed entrypoint directly; installing the global package
 alone does not replace existing `npx` registrations. Each client still has its own
 REA process and analysis state. Direct registrations follow the installed CLI;
-use `rea update` to update it. Running setup through `npx` again selects the
-installation that executes setup, potentially in npm's temporary package cache;
-retain that cache entry for as long as the registration uses it.
+use `rea update` to update it. Package-runner launches (`npx` / `bunx`) are
+suitable for one-off CLI commands (`doctor`, `analyze`, `uninstall`); rerun
+`rea setup` from a durable installation when changing Node.js or REA paths.
 
 ### npm workspace errors before REA starts
 

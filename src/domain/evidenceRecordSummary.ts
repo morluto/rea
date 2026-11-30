@@ -10,6 +10,12 @@ import {
 import type { EvidenceBundle } from "./evidenceBundle.js";
 import { nativeValueFlowMetadataSchema } from "./native/nativeValueFlow.js";
 
+/** Canonically ordered records and the committed Unknown revision count. */
+export interface EvidenceInspectionRecords {
+  readonly records: readonly Evidence[];
+  readonly unknownRevisions: number;
+}
+
 /** Exact retained-record selectors; selection never resolves a provider address. */
 export const evidenceRecordFiltersSchema = z.strictObject({
   evidence_id: prefixedDigestSchema("ev").optional(),
@@ -146,7 +152,7 @@ const selectedFilters = (
 
 /** One owner for exact filter semantics, in canonical bundle (Evidence ID) order. */
 function* matchingEvidenceRecords(
-  bundle: EvidenceBundle,
+  bundle: Pick<EvidenceInspectionRecords, "records">,
   filters: EvidenceRecordFilters,
 ): Generator<{
   readonly evidence: Evidence;
@@ -184,7 +190,9 @@ const directLinksOf = ({ evidence_links: links }: Evidence): string[] =>
 
 /** Discover retained Evidence without reading or copying its complete payloads. */
 export const summarizeEvidenceBundle = (
-  bundle: EvidenceBundle,
+  bundle:
+    | EvidenceInspectionRecords
+    | Pick<EvidenceBundle, "records" | "unknowns">,
   filters: EvidenceRecordFilters = {},
   options: {
     readonly offset?: number | undefined;
@@ -227,7 +235,10 @@ export const summarizeEvidenceBundle = (
     filters: selectedFilters(filters),
     total_retained_records: bundle.records.length,
     matching_records: matchingRecords,
-    unknown_revisions: bundle.unknowns.length,
+    unknown_revisions:
+      "unknownRevisions" in bundle
+        ? bundle.unknownRevisions
+        : bundle.unknowns.length,
     direct_links: directLinks,
     missing_direct_links: missingDirectLinks,
     records,
@@ -278,7 +289,7 @@ export type EvidenceRecordSelection = z.infer<
 
 /** Select one page of complete authenticated records without copying the rest of the ledger. */
 export const selectEvidenceRecords = (
-  bundle: EvidenceBundle,
+  bundle: Pick<EvidenceInspectionRecords, "records">,
   filters: EvidenceRecordFilters = {},
   page: {
     readonly offset?: number | undefined;
@@ -380,7 +391,7 @@ export type EvidenceLinkInspection = z.infer<
 
 /** Read link membership without copying or parsing any record payload. */
 export const inspectEvidenceLinks = (
-  bundle: EvidenceBundle,
+  bundle: Pick<EvidenceInspectionRecords, "records">,
   filters: EvidenceRecordFilters = {},
   options: {
     readonly traversal?:
@@ -406,17 +417,20 @@ export const inspectEvidenceLinks = (
   );
   const examined = new Set<string>();
   const pending: Evidence[] = [];
-  for (const { evidence } of matchingEvidenceRecords(bundle, filters))
-    pending.push(evidence);
-  const matching = pending.length;
+  for (const { evidence } of matchingEvidenceRecords(bundle, filters)) {
+    examined.add(evidence.evidence_id);
+    if (traversal === "retained-closure") pending.push(evidence);
+  }
+  const matching = examined.size;
   while (pending.length > 0) {
     const record = pending.pop();
-    if (record === undefined || examined.has(record.evidence_id)) continue;
-    examined.add(record.evidence_id);
-    if (traversal === "direct") continue;
+    if (record === undefined) break;
     for (const link of record.evidence_links) {
+      if (examined.has(link)) continue;
       const linked = retained.get(link);
-      if (linked !== undefined && !examined.has(link)) pending.push(linked);
+      if (linked === undefined) continue;
+      examined.add(link);
+      pending.push(linked);
     }
   }
   const rows: EvidenceLinkInspection["rows"] = [];
