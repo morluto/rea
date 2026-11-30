@@ -73,8 +73,12 @@ one stored as UTF-8 `c3a9` differ even though both read as `é`.
 ## Bounded work
 
 Every visited header offset is tracked in a set; cyclic `next_filehdr` or
-`spec_info` pointers, unaligned offsets, and out-of-range header offsets fail as
-`malformed`. Traversal enforces four release-fixed representation ceilings:
+`spec_info` pointers, unaligned offsets, and out-of-range header offsets stop
+the directory walk. Entries, omissions and superblock facts read before that
+point are still listed, coverage is `unknown`, and a limitation names the
+malformed pointer. A ceiling below, or `artifact_limits.expanded_bytes`, also
+keeps the entries listed before it and then fails the traversal with that
+limit. Traversal enforces four release-fixed representation ceilings:
 
 - Directory nesting depth: 64 levels (`The romfs directory depth allowance`)
 - Visited headers: 65,536 entries (`The romfs entry count allowance`)

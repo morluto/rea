@@ -3,7 +3,7 @@ import { setImmediate } from "node:timers/promises";
 import { artifactExpansionBudgetBytes } from "../domain/artifactExpansionBudget.js";
 import { Budget } from "../domain/budget.js";
 import {
-  parseRomfsImage,
+  inventoryRomfsImage,
   ROMFS_DIRECTORY_DEPTH_LIMIT,
   ROMFS_FORMAT,
   ROMFS_NAME_BYTES_LIMIT,
@@ -113,7 +113,7 @@ export class RomfsArtifactReader extends PositionalArtifactReader<
   ): Promise<PositionalArtifactEntries<RomfsMetadata, RomfsReaderEntry>> {
     const { handle, initial } = await this.verifyCarrier(signal);
     const fileSize = initial.size;
-    const parsed = await parseRomfsImage(fileSize, {
+    const parsed = await inventoryRomfsImage(fileSize, {
       read: (offset, length) =>
         readArtifactFileBytes(
           ROMFS_FORMAT,
@@ -140,6 +140,14 @@ export class RomfsArtifactReader extends PositionalArtifactReader<
     );
     this.#truncatedEntries.clear();
     const entries: RomfsReaderEntry[] = [];
+    const limitations = [...image.limitations];
+    // A walk stopped by a parser bound publishes its established prefix and
+    // then reports the bound. A malformed pointer stays a limitation with
+    // unknown coverage, so its reason is not relabelled as a limit.
+    let terminalFailure =
+      image.stoppedBy?.failure.kind === "limit"
+        ? asReaderFailure(mapRomfsFailure(image.stoppedBy, signal))
+        : undefined;
     for (const item of image.entries) {
       const adapterKey = `romfs:${String(item.headerOffset)}`;
       if (item.kind === "file") {
@@ -150,12 +158,14 @@ export class RomfsArtifactReader extends PositionalArtifactReader<
               "romfs file data extends past available image bytes.",
           );
         } else if (item.size !== null && !declaredBytes.tryCharge(item.size)) {
-          throw artifactReaderLimitFailure(
+          terminalFailure = artifactReaderLimitFailure(
             "artifact_limits.expanded_bytes",
             declaredBytes.maximum,
             "bytes",
             declaredBytes.used + item.size,
           );
+          limitations.push(terminalFailure.message);
+          break;
         }
       }
       entries.push(toReaderEntry(item, adapterKey));
@@ -165,10 +175,14 @@ export class RomfsArtifactReader extends PositionalArtifactReader<
       entries,
       omissions: image.omissions,
       coverage: {
-        status: image.complete ? "complete" : "unknown",
-        limitations: [...image.limitations],
+        status:
+          image.complete && terminalFailure === undefined
+            ? "complete"
+            : "unknown",
+        limitations,
       },
       formatMetadata: image.metadata,
+      ...(terminalFailure === undefined ? {} : { terminalFailure }),
     };
   }
 }
@@ -192,6 +206,11 @@ const toReaderEntry = (
   ...(item.linkTarget === undefined ? {} : { linkTarget: item.linkTarget }),
   formatMetadata: item.metadata,
 });
+
+const asReaderFailure = (failure: Error): ArtifactReaderFailure =>
+  failure instanceof ArtifactReaderFailure
+    ? failure
+    : new ArtifactReaderFailure("limit", failure.message, { cause: failure });
 
 const mapRomfsFailure = (
   failure: RomfsParseFailure,

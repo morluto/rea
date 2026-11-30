@@ -112,12 +112,19 @@ export interface RomfsOmission {
   readonly kind: ArtifactTraversalOmissionKind;
 }
 
+/** A malformed pointer or exceeded parser bound met during the directory walk. */
+export type RomfsWalkFailure =
+  | ParseFailureError<"malformed">
+  | ParseFailureError<"limit">;
+
 export interface RomfsImage {
   readonly metadata: RomfsMetadata;
   readonly entries: readonly RomfsEntry[];
   readonly omissions: readonly RomfsOmission[];
   readonly complete: boolean;
   readonly limitations: readonly string[];
+  /** Why the walk stopped early; the entries and omissions before it stand. */
+  readonly stoppedBy?: RomfsWalkFailure;
 }
 
 export interface RomfsParseOptions {
@@ -239,19 +246,35 @@ const validateHeaderOffset = (
   return undefined;
 };
 
-/**
- * Parse a Linux romfs filesystem image offline using bounded reads.
- * Verifies the superblock checksum, walks directories with cycle, depth,
- * entry-count, filename-length and path-budget bounds, preserves symlinks
- * without following them, and reports special nodes as omissions.
- */
 export type RomfsParseFailure =
   | ParseFailureError<"unrecognized">
   | ParseFailureError<"malformed">
   | ParseFailureError<"truncated">
   | ParseFailureError<"limit">;
 
+/**
+ * Parse a Linux romfs filesystem image offline using bounded reads.
+ * Verifies the superblock checksum, walks directories with cycle, depth,
+ * entry-count, filename-length and path-budget bounds, preserves symlinks
+ * without following them, and reports special nodes as omissions.
+ */
 export async function parseRomfsImage(
+  fileSize: number,
+  options: RomfsParseOptions,
+): Promise<Result<RomfsImage, RomfsParseFailure>> {
+  const result = await inventoryRomfsImage(fileSize, options);
+  if (result.ok && result.value.stoppedBy !== undefined)
+    return err(result.value.stoppedBy);
+  return result;
+}
+
+/**
+ * Like {@link parseRomfsImage}, but a failure met during the directory walk
+ * returns the entries, omissions and superblock facts established before it,
+ * with the failure in `stoppedBy` and coverage incomplete. Superblock failures
+ * still fail the parse, since nothing about the image is established yet.
+ */
+export async function inventoryRomfsImage(
   fileSize: number,
   options: RomfsParseOptions,
 ): Promise<Result<RomfsImage, RomfsParseFailure>> {
@@ -613,363 +636,373 @@ export async function parseRomfsImage(
     });
   };
 
-  // Root resolution and the child walk can encounter the same headers.
-  const rootHeaders = new Map<number, RomfsHeader>();
-  let rootDirectoryOffset: number | undefined;
-  let rootChildOffset = 0;
-  let rootPointerField: "next_filehdr" | "spec_info" = "next_filehdr";
-  if (firstHeaderOffset < fullSize) {
-    let offset = firstHeaderOffset;
-    let pointerField: "next_filehdr" | "spec_info" = "next_filehdr";
-    while (true) {
-      if (rootHeaders.has(offset)) return err(cycleError(offset, pointerField));
-      const header = await readHeader(offset, pointerField);
-      if (!header.ok) return header;
-      if (header.value === null) break;
-      rootHeaders.set(offset, header.value);
+  // A failure inside the walk keeps every entry, omission and superblock
+  // fact established before it; the image reports where the walk stopped.
+  const walk = async (): Promise<Result<void, RomfsWalkFailure>> => {
+    // Root resolution and the child walk can encounter the same headers.
+    const rootHeaders = new Map<number, RomfsHeader>();
+    let rootDirectoryOffset: number | undefined;
+    let rootChildOffset = 0;
+    let rootPointerField: "next_filehdr" | "spec_info" = "next_filehdr";
+    if (firstHeaderOffset < fullSize) {
+      let offset = firstHeaderOffset;
+      let pointerField: "next_filehdr" | "spec_info" = "next_filehdr";
+      while (true) {
+        if (rootHeaders.has(offset))
+          return err(cycleError(offset, pointerField));
+        const header = await readHeader(offset, pointerField);
+        if (!header.ok) return header;
+        if (header.value === null) break;
+        rootHeaders.set(offset, header.value);
 
-      if (header.value.rawType === 0) {
-        offset = header.value.specInfo;
-        pointerField = "spec_info";
-        continue;
+        if (header.value.rawType === 0) {
+          offset = header.value.specInfo;
+          pointerField = "spec_info";
+          continue;
+        }
+        if (header.value.rawType === 1) {
+          rootDirectoryOffset = offset;
+          rootChildOffset = header.value.specInfo;
+          rootPointerField = "spec_info";
+        } else {
+          // Some images begin directly with a chain of root entries.
+          rootChildOffset = firstHeaderOffset;
+        }
+        break;
       }
-      if (header.value.rawType === 1) {
-        rootDirectoryOffset = offset;
-        rootChildOffset = header.value.specInfo;
-        rootPointerField = "spec_info";
-      } else {
-        // Some images begin directly with a chain of root entries.
-        rootChildOffset = firstHeaderOffset;
-      }
-      break;
     }
-  }
 
-  const stack: PendingDirectory[] =
-    rootChildOffset === 0
-      ? []
-      : [
-          {
-            firstHeaderOffset: rootChildOffset,
-            path: "",
-            sourcePath: "",
-            depth: 0,
-          },
-        ];
-
-  while (stack.length > 0) {
-    const directory = stack.pop()!;
-    const usedNames = new Set<string>();
-    const childDirectories: PendingDirectory[] = [];
-    let currentOffset = directory.firstHeaderOffset;
-    let pointerField: "next_filehdr" | "spec_info" =
-      directory.depth === 0 ? rootPointerField : "spec_info";
-
-    while (currentOffset !== 0) {
-      if (visitedOffsets.has(currentOffset))
-        return err(cycleError(currentOffset, pointerField));
-      visitedOffsets.add(currentOffset);
-
-      const cachedHeader = rootHeaders.get(currentOffset);
-      const header =
-        cachedHeader === undefined
-          ? await readHeader(currentOffset, pointerField)
-          : ok(cachedHeader);
-      if (!header.ok) return header;
-      if (header.value === null) break;
-      const {
-        nextOffset,
-        executable,
-        rawType,
-        specInfo,
-        size,
-        headerChecksumValid,
-        nameIsUtf8,
-        sourceName,
-        sourceNameBytesHex,
-        dataOffset,
-        prefetchedSymlinkTarget,
-      } = header.value;
-      pointerField = "next_filehdr";
-      // The stored bytes keep a Latin-1 display spelling from equalling the
-      // same characters stored as UTF-8.
-      const sourceNameFacts =
-        sourceNameBytesHex === null
-          ? {}
-          : { source_name_bytes_hex: sourceNameBytesHex };
-
-      // Skip directory self/parent entries so walking children cannot loop back.
-      if (
-        currentOffset === rootDirectoryOffset ||
-        (nameIsUtf8 && (sourceName === "." || sourceName === ".."))
-      ) {
-        currentOffset = nextOffset;
-        continue;
-      }
-
-      const entryIndex = entries.length + omissions.length;
-      const { segment, renamed } = romfsPathSegment(
-        sourceName,
-        entryIndex,
-        usedNames,
-        rawType === 1 && directory.path === "",
-      );
-      const logicalPath =
-        directory.path === "" ? segment : `${directory.path}/${segment}`;
-      const sourcePath =
-        directory.sourcePath === ""
-          ? sourceName
-          : `${directory.sourcePath}/${sourceName}`;
-
-      const pathCharge =
-        Buffer.byteLength(logicalPath, "utf8") +
-        Buffer.byteLength(sourcePath, "utf8");
-      if (!pathBudget.tryCharge(pathCharge))
-        return err(
-          decodeLimit(
-            ROMFS_FORMAT,
-            `romfs expanded paths exceed the ${String(maxPathBytes)}-byte path budget`,
+    const stack: PendingDirectory[] =
+      rootChildOffset === 0
+        ? []
+        : [
             {
-              name: ROMFS_PATH_BYTES_LIMIT,
-              maximum: maxPathBytes,
-              required: pathBudget.used + pathCharge,
+              firstHeaderOffset: rootChildOffset,
+              path: "",
+              sourcePath: "",
+              depth: 0,
             },
-            { offset: currentOffset + ROMFS_HEADER_BYTES, field: "name" },
-          ),
-        );
+          ];
 
-      const specialKind = SPECIAL_OMISSION_KINDS[rawType];
-      if (specialKind !== undefined) {
-        specialNodeCount += 1;
-        omissions.push({ path: logicalPath, kind: specialKind });
-        currentOffset = nextOffset;
-        continue;
-      }
+    while (stack.length > 0) {
+      const directory = stack.pop()!;
+      const usedNames = new Set<string>();
+      const childDirectories: PendingDirectory[] = [];
+      let currentOffset = directory.firstHeaderOffset;
+      let pointerField: "next_filehdr" | "spec_info" =
+        directory.depth === 0 ? rootPointerField : "spec_info";
 
-      const entryLimitations: string[] = [];
-      if (!headerChecksumValid) {
-        entryLimitations.push(
-          `romfs header checksum at offset ${formatHex32(currentOffset)} is invalid.`,
-        );
-      }
-      if (!nameIsUtf8) {
-        entryLimitations.push(
-          "romfs filename contains non-UTF-8 bytes; source_name shows the raw bytes as Latin-1 and source_name_bytes_hex keeps the stored bytes.",
-        );
-      }
-      if (renamed) {
-        entryLimitations.push(
-          `romfs filename is not a safe path segment and is listed as ${segment}; source_path keeps the stored name.`,
-        );
-      }
+      while (currentOffset !== 0) {
+        if (visitedOffsets.has(currentOffset))
+          return err(cycleError(currentOffset, pointerField));
+        visitedOffsets.add(currentOffset);
 
-      if (rawType === 1) {
-        directoryCount += 1;
-        entries.push({
-          path: logicalPath,
-          sourcePath,
-          kind: "directory",
-          entryType: "directory",
-          headerOffset: currentOffset,
-          dataOffset: null,
-          size: null,
-          specInfo,
+        const cachedHeader = rootHeaders.get(currentOffset);
+        const header =
+          cachedHeader === undefined
+            ? await readHeader(currentOffset, pointerField)
+            : ok(cachedHeader);
+        if (!header.ok) return header;
+        if (header.value === null) break;
+        const {
+          nextOffset,
           executable,
-          headerChecksumValid,
-          sourceName,
-          truncated: false,
-          limitations: entryLimitations,
-          metadata: {
-            kind: "romfs-entry",
-            header_offset: currentOffset,
-            entry_type: "directory",
-            spec_info: specInfo,
-            executable,
-            header_checksum_valid: headerChecksumValid,
-            source_name: sourceName,
-            ...sourceNameFacts,
-          },
-        });
-        if (specInfo !== 0) {
-          if (directory.depth + 1 > maxDirectoryDepth)
-            return err(
-              decodeLimit(
-                ROMFS_FORMAT,
-                `romfs directory nesting depth (${String(directory.depth + 1)}) exceeds the ${String(maxDirectoryDepth)}-level allowance`,
-                {
-                  name: ROMFS_DIRECTORY_DEPTH_LIMIT,
-                  maximum: maxDirectoryDepth,
-                  required: directory.depth + 1,
-                },
-                { offset: currentOffset + 4, field: "spec_info" },
-              ),
-            );
-          const childOffsetErr = validateHeaderOffset(
-            specInfo,
-            firstHeaderOffset,
-            fullSize,
-            "spec_info",
-          );
-          if (childOffsetErr !== undefined) return err(childOffsetErr);
-          if (visitedOffsets.has(specInfo))
-            return err(cycleError(specInfo, "spec_info"));
-          childDirectories.push({
-            firstHeaderOffset: specInfo,
-            path: logicalPath,
-            sourcePath,
-            depth: directory.depth + 1,
-          });
-        }
-      } else if (rawType === 2) {
-        fileCount += 1;
-        const dataEnd = dataOffset + size;
-        const exceedsFullSize = dataEnd > fullSize;
-        const exceedsFileSize = dataEnd > fileSize;
-        const truncated = exceedsFullSize || exceedsFileSize;
-        let truncation: RomfsEntry["truncation"];
-        if (truncated) {
-          truncatedFileEncountered = true;
-          complete = false;
-          const range = `[${formatHex32(dataOffset)}, ${formatHex32(dataEnd)})`;
-          truncation = exceedsFullSize
-            ? {
-                boundary: "full_size",
-                message: `romfs file data range ${range} extends past declared full_size (${String(fullSize)}) and cannot be read.`,
-              }
-            : {
-                boundary: "file_size",
-                message: `romfs file data range ${range} is truncated past file size (${String(fileSize)}) and cannot be read.`,
-              };
-          entryLimitations.push(truncation.message);
-        }
-        entries.push({
-          path: logicalPath,
-          sourcePath,
-          kind: "file",
-          entryType: "file",
-          headerOffset: currentOffset,
-          dataOffset,
+          rawType,
+          specInfo,
           size,
-          specInfo,
-          executable,
           headerChecksumValid,
+          nameIsUtf8,
           sourceName,
-          truncated,
-          ...(truncation === undefined ? {} : { truncation }),
-          limitations: entryLimitations,
-          metadata: {
-            kind: "romfs-entry",
-            header_offset: currentOffset,
-            entry_type: "file",
-            spec_info: specInfo,
-            executable,
-            header_checksum_valid: headerChecksumValid,
-            source_name: sourceName,
-            ...sourceNameFacts,
-          },
-        });
-      } else if (rawType === 3) {
-        symlinkCount += 1;
-        let linkTarget: ArtifactLinkTarget | undefined;
-        let truncated = false;
-        if (size > ROMFS_MAX_SYMLINK_TARGET_BYTES) {
-          unreadSymlinkEncountered = true;
-          complete = false;
-          entryLimitations.push(
-            `romfs symlink target declares ${String(size)} bytes, exceeding the ${String(ROMFS_MAX_SYMLINK_TARGET_BYTES)}-byte inline target bound; target was not read.`,
-          );
-        } else if (dataOffset + size > availableLimit) {
-          truncated = true;
-          unreadSymlinkEncountered = true;
-          complete = false;
-          entryLimitations.push(
-            `romfs symlink target range extends past available image bytes (${String(availableLimit)}); target was not read.`,
-          );
-        } else if (!symlinkTargetBudget.tryCharge(size)) {
+          sourceNameBytesHex,
+          dataOffset,
+          prefetchedSymlinkTarget,
+        } = header.value;
+        pointerField = "next_filehdr";
+        // The stored bytes keep a Latin-1 display spelling from equalling the
+        // same characters stored as UTF-8.
+        const sourceNameFacts =
+          sourceNameBytesHex === null
+            ? {}
+            : { source_name_bytes_hex: sourceNameBytesHex };
+
+        // Skip directory self/parent entries so walking children cannot loop back.
+        if (
+          currentOffset === rootDirectoryOffset ||
+          (nameIsUtf8 && (sourceName === "." || sourceName === ".."))
+        ) {
+          currentOffset = nextOffset;
+          continue;
+        }
+
+        const entryIndex = entries.length + omissions.length;
+        const { segment, renamed } = romfsPathSegment(
+          sourceName,
+          entryIndex,
+          usedNames,
+          rawType === 1 && directory.path === "",
+        );
+        const logicalPath =
+          directory.path === "" ? segment : `${directory.path}/${segment}`;
+        const sourcePath =
+          directory.sourcePath === ""
+            ? sourceName
+            : `${directory.sourcePath}/${sourceName}`;
+
+        const pathCharge =
+          Buffer.byteLength(logicalPath, "utf8") +
+          Buffer.byteLength(sourcePath, "utf8");
+        if (!pathBudget.tryCharge(pathCharge))
           return err(
             decodeLimit(
               ROMFS_FORMAT,
-              `romfs symlink targets exceed the ${String(maxSymlinkTargetBytes)}-byte symlink target budget`,
+              `romfs expanded paths exceed the ${String(maxPathBytes)}-byte path budget`,
               {
-                name: ROMFS_SYMLINK_TARGET_BYTES_LIMIT,
-                maximum: maxSymlinkTargetBytes,
-                required: symlinkTargetBudget.used + size,
+                name: ROMFS_PATH_BYTES_LIMIT,
+                maximum: maxPathBytes,
+                required: pathBudget.used + pathCharge,
               },
-              { offset: dataOffset, field: "symlink_target" },
+              { offset: currentOffset + ROMFS_HEADER_BYTES, field: "name" },
             ),
           );
-        } else {
-          const targetBytes =
-            prefetchedSymlinkTarget ?? (await options.read(dataOffset, size));
-          linkTarget = observedSymlinkTarget(targetBytes);
+
+        const specialKind = SPECIAL_OMISSION_KINDS[rawType];
+        if (specialKind !== undefined) {
+          specialNodeCount += 1;
+          omissions.push({ path: logicalPath, kind: specialKind });
+          currentOffset = nextOffset;
+          continue;
         }
-        entries.push({
-          path: logicalPath,
-          sourcePath,
-          kind: "symlink",
-          entryType: "symlink",
-          headerOffset: currentOffset,
-          dataOffset,
-          size,
-          specInfo,
-          executable: false,
-          headerChecksumValid,
-          sourceName,
-          ...(linkTarget === undefined ? {} : { linkTarget }),
-          truncated,
-          limitations: entryLimitations,
-          metadata: {
-            kind: "romfs-entry",
-            header_offset: currentOffset,
-            entry_type: "symlink",
-            spec_info: specInfo,
+
+        const entryLimitations: string[] = [];
+        if (!headerChecksumValid) {
+          entryLimitations.push(
+            `romfs header checksum at offset ${formatHex32(currentOffset)} is invalid.`,
+          );
+        }
+        if (!nameIsUtf8) {
+          entryLimitations.push(
+            "romfs filename contains non-UTF-8 bytes; source_name shows the raw bytes as Latin-1 and source_name_bytes_hex keeps the stored bytes.",
+          );
+        }
+        if (renamed) {
+          entryLimitations.push(
+            `romfs filename is not a safe path segment and is listed as ${segment}; source_path keeps the stored name.`,
+          );
+        }
+
+        if (rawType === 1) {
+          directoryCount += 1;
+          entries.push({
+            path: logicalPath,
+            sourcePath,
+            kind: "directory",
+            entryType: "directory",
+            headerOffset: currentOffset,
+            dataOffset: null,
+            size: null,
+            specInfo,
             executable,
-            header_checksum_valid: headerChecksumValid,
-            source_name: sourceName,
-            ...sourceNameFacts,
-          },
-        });
-      } else {
-        // rawType === 0: non-dot hardlink; record target offset without dereferencing.
-        hardlinkCount += 1;
-        entryLimitations.push(
-          `romfs hardlink references header offset ${formatHex32(specInfo)}; hardlinks are listed without dereferencing.`,
-        );
-        entries.push({
-          path: logicalPath,
-          sourcePath,
-          kind: "metadata",
-          entryType: "hardlink",
-          headerOffset: currentOffset,
-          dataOffset: null,
-          size: null,
-          specInfo,
-          executable,
-          headerChecksumValid,
-          sourceName,
-          truncated: false,
-          limitations: entryLimitations,
-          metadata: {
-            kind: "romfs-entry",
-            header_offset: currentOffset,
-            entry_type: "hardlink",
-            spec_info: specInfo,
+            headerChecksumValid,
+            sourceName,
+            truncated: false,
+            limitations: entryLimitations,
+            metadata: {
+              kind: "romfs-entry",
+              header_offset: currentOffset,
+              entry_type: "directory",
+              spec_info: specInfo,
+              executable,
+              header_checksum_valid: headerChecksumValid,
+              source_name: sourceName,
+              ...sourceNameFacts,
+            },
+          });
+          if (specInfo !== 0) {
+            if (directory.depth + 1 > maxDirectoryDepth)
+              return err(
+                decodeLimit(
+                  ROMFS_FORMAT,
+                  `romfs directory nesting depth (${String(directory.depth + 1)}) exceeds the ${String(maxDirectoryDepth)}-level allowance`,
+                  {
+                    name: ROMFS_DIRECTORY_DEPTH_LIMIT,
+                    maximum: maxDirectoryDepth,
+                    required: directory.depth + 1,
+                  },
+                  { offset: currentOffset + 4, field: "spec_info" },
+                ),
+              );
+            const childOffsetErr = validateHeaderOffset(
+              specInfo,
+              firstHeaderOffset,
+              fullSize,
+              "spec_info",
+            );
+            if (childOffsetErr !== undefined) return err(childOffsetErr);
+            if (visitedOffsets.has(specInfo))
+              return err(cycleError(specInfo, "spec_info"));
+            childDirectories.push({
+              firstHeaderOffset: specInfo,
+              path: logicalPath,
+              sourcePath,
+              depth: directory.depth + 1,
+            });
+          }
+        } else if (rawType === 2) {
+          fileCount += 1;
+          const dataEnd = dataOffset + size;
+          const exceedsFullSize = dataEnd > fullSize;
+          const exceedsFileSize = dataEnd > fileSize;
+          const truncated = exceedsFullSize || exceedsFileSize;
+          let truncation: RomfsEntry["truncation"];
+          if (truncated) {
+            truncatedFileEncountered = true;
+            complete = false;
+            const range = `[${formatHex32(dataOffset)}, ${formatHex32(dataEnd)})`;
+            truncation = exceedsFullSize
+              ? {
+                  boundary: "full_size",
+                  message: `romfs file data range ${range} extends past declared full_size (${String(fullSize)}) and cannot be read.`,
+                }
+              : {
+                  boundary: "file_size",
+                  message: `romfs file data range ${range} is truncated past file size (${String(fileSize)}) and cannot be read.`,
+                };
+            entryLimitations.push(truncation.message);
+          }
+          entries.push({
+            path: logicalPath,
+            sourcePath,
+            kind: "file",
+            entryType: "file",
+            headerOffset: currentOffset,
+            dataOffset,
+            size,
+            specInfo,
             executable,
-            header_checksum_valid: headerChecksumValid,
-            source_name: sourceName,
-            ...sourceNameFacts,
-          },
-        });
+            headerChecksumValid,
+            sourceName,
+            truncated,
+            ...(truncation === undefined ? {} : { truncation }),
+            limitations: entryLimitations,
+            metadata: {
+              kind: "romfs-entry",
+              header_offset: currentOffset,
+              entry_type: "file",
+              spec_info: specInfo,
+              executable,
+              header_checksum_valid: headerChecksumValid,
+              source_name: sourceName,
+              ...sourceNameFacts,
+            },
+          });
+        } else if (rawType === 3) {
+          symlinkCount += 1;
+          let linkTarget: ArtifactLinkTarget | undefined;
+          let truncated = false;
+          if (size > ROMFS_MAX_SYMLINK_TARGET_BYTES) {
+            unreadSymlinkEncountered = true;
+            complete = false;
+            entryLimitations.push(
+              `romfs symlink target declares ${String(size)} bytes, exceeding the ${String(ROMFS_MAX_SYMLINK_TARGET_BYTES)}-byte inline target bound; target was not read.`,
+            );
+          } else if (dataOffset + size > availableLimit) {
+            truncated = true;
+            unreadSymlinkEncountered = true;
+            complete = false;
+            entryLimitations.push(
+              `romfs symlink target range extends past available image bytes (${String(availableLimit)}); target was not read.`,
+            );
+          } else if (!symlinkTargetBudget.tryCharge(size)) {
+            return err(
+              decodeLimit(
+                ROMFS_FORMAT,
+                `romfs symlink targets exceed the ${String(maxSymlinkTargetBytes)}-byte symlink target budget`,
+                {
+                  name: ROMFS_SYMLINK_TARGET_BYTES_LIMIT,
+                  maximum: maxSymlinkTargetBytes,
+                  required: symlinkTargetBudget.used + size,
+                },
+                { offset: dataOffset, field: "symlink_target" },
+              ),
+            );
+          } else {
+            const targetBytes =
+              prefetchedSymlinkTarget ?? (await options.read(dataOffset, size));
+            linkTarget = observedSymlinkTarget(targetBytes);
+          }
+          entries.push({
+            path: logicalPath,
+            sourcePath,
+            kind: "symlink",
+            entryType: "symlink",
+            headerOffset: currentOffset,
+            dataOffset,
+            size,
+            specInfo,
+            executable: false,
+            headerChecksumValid,
+            sourceName,
+            ...(linkTarget === undefined ? {} : { linkTarget }),
+            truncated,
+            limitations: entryLimitations,
+            metadata: {
+              kind: "romfs-entry",
+              header_offset: currentOffset,
+              entry_type: "symlink",
+              spec_info: specInfo,
+              executable,
+              header_checksum_valid: headerChecksumValid,
+              source_name: sourceName,
+              ...sourceNameFacts,
+            },
+          });
+        } else {
+          // rawType === 0: non-dot hardlink; record target offset without dereferencing.
+          hardlinkCount += 1;
+          entryLimitations.push(
+            `romfs hardlink references header offset ${formatHex32(specInfo)}; hardlinks are listed without dereferencing.`,
+          );
+          entries.push({
+            path: logicalPath,
+            sourcePath,
+            kind: "metadata",
+            entryType: "hardlink",
+            headerOffset: currentOffset,
+            dataOffset: null,
+            size: null,
+            specInfo,
+            executable,
+            headerChecksumValid,
+            sourceName,
+            truncated: false,
+            limitations: entryLimitations,
+            metadata: {
+              kind: "romfs-entry",
+              header_offset: currentOffset,
+              entry_type: "hardlink",
+              spec_info: specInfo,
+              executable,
+              header_checksum_valid: headerChecksumValid,
+              source_name: sourceName,
+              ...sourceNameFacts,
+            },
+          });
+        }
+
+        currentOffset = nextOffset;
       }
 
-      currentOffset = nextOffset;
+      // Push children in reverse so DFS visits them in sibling header order.
+      for (let i = childDirectories.length - 1; i >= 0; i--) {
+        stack.push(childDirectories[i]!);
+      }
     }
 
-    // Push children in reverse so DFS visits them in sibling header order.
-    for (let i = childDirectories.length - 1; i >= 0; i--) {
-      stack.push(childDirectories[i]!);
-    }
-  }
+    return ok(undefined);
+  };
+  const walked = await walk();
+  const stoppedBy = walked.ok ? undefined : walked.error;
+  if (stoppedBy !== undefined) complete = false;
 
   // Resolve hard link targets once every listed header offset is known.
   const pathsByHeaderOffset = new Map(
@@ -1011,6 +1044,11 @@ export async function parseRomfsImage(
       "One or more romfs symlink targets could not be read within bounds.",
     );
   }
+  if (stoppedBy !== undefined) {
+    limitations.push(
+      `romfs directory walk stopped early: ${stoppedBy.message}`,
+    );
+  }
 
   return ok({
     metadata: {
@@ -1033,5 +1071,6 @@ export async function parseRomfsImage(
     omissions,
     complete,
     limitations,
+    ...(stoppedBy === undefined ? {} : { stoppedBy }),
   });
 }

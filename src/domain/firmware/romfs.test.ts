@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   hasRomfsMagic,
+  inventoryRomfsImage,
   parseRomfsImage,
   ROMFS_DIRECTORY_DEPTH_LIMIT,
   ROMFS_NAME_BYTES_LIMIT,
@@ -522,6 +523,50 @@ describe("romfs domain parser", () => {
       expect(sibRes.error.kind).toBe("malformed");
       expect(sibRes.error.message).toContain("cycle");
     }
+  });
+
+  it("keeps entries read before a walk failure when inventorying", async () => {
+    const built = buildRomfsImage({
+      entries: [
+        { kind: "file", name: "first.txt", content: "1" },
+        {
+          kind: "directory",
+          name: "loop",
+          includeDotEntries: false,
+          children: [{ kind: "file", name: "child.txt", content: "x" }],
+        },
+      ],
+    });
+    const loopHeader = built.headerOffsets.get("loop")!;
+    const cyclicDir = Buffer.from(built.bytes);
+    cyclicDir.writeUInt32BE(loopHeader, loopHeader + 4);
+    const res = await inventoryRomfsImage(
+      cyclicDir.length,
+      bufferReader(cyclicDir),
+    );
+    expect(res.ok).toBe(true);
+    if (!res.ok) return;
+    expect(res.value.entries.map((entry) => entry.path)).toEqual([
+      "first.txt",
+      "loop",
+    ]);
+    expect(res.value.complete).toBe(false);
+    expect(res.value.stoppedBy?.kind).toBe("malformed");
+    expect(res.value.limitations.join("\n")).toMatch(
+      /walk stopped early: .*cycle/,
+    );
+    expect(res.value.metadata.file_count).toBe(1);
+
+    const limited = await inventoryRomfsImage(cyclicDir.length, {
+      ...bufferReader(cyclicDir),
+      maxVisitedEntries: 3,
+    });
+    expect(limited.ok).toBe(true);
+    if (!limited.ok) return;
+    expect(limited.value.stoppedBy?.kind).toBe("limit");
+    expect(limited.value.entries.map((entry) => entry.path)).toEqual([
+      "first.txt",
+    ]);
   });
 
   it("rejects out-of-range and unaligned header pointers", async () => {

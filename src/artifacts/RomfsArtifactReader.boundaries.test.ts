@@ -9,6 +9,7 @@ import {
 import { collectEntries } from "../../tests/fixtures/artifactEntries.js";
 import { artifactReaderLifecycleCases } from "../../tests/fixtures/artifactReaderLifecycle.js";
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
+import type { ArtifactReaderTraversal } from "../resources/index.js";
 import {
   RomfsArtifactReader,
   type RomfsReaderLimitOverrides,
@@ -37,6 +38,36 @@ const readBoundary = async (
   } finally {
     await reader.close();
   }
+};
+
+/** Traverse to the end, keeping what was published before any failure. */
+const traverseBoundary = async (
+  path: string,
+  expandedBytes?: number,
+  limits?: RomfsReaderLimitOverrides,
+) => {
+  const reader = new RomfsArtifactReader(
+    path,
+    undefined,
+    expandedBytes,
+    limits,
+  );
+  const paths: string[] = [];
+  let coverage: ArtifactReaderTraversal | undefined;
+  let failure: unknown;
+  try {
+    for await (const entry of reader.entries(undefined, {
+      onCoverage: (declared) => {
+        coverage = declared;
+      },
+    }))
+      paths.push(entry.path);
+  } catch (error) {
+    failure = error;
+  } finally {
+    await reader.close();
+  }
+  return { paths, coverage, failure };
 };
 
 describe("RomfsArtifactReader boundaries", () => {
@@ -149,7 +180,7 @@ describe("RomfsArtifactReader boundaries", () => {
     expect(admitted).toHaveLength(2);
   });
 
-  it("rejects cyclic pointers and truncated superblocks cleanly", async () => {
+  it("keeps entries before a cyclic pointer and rejects truncated superblocks", async () => {
     const built = buildRomfsImage({
       includeRootDotEntries: false,
       entries: [{ kind: "file", name: "loop.txt", content: "loop" }],
@@ -158,15 +189,57 @@ describe("RomfsArtifactReader boundaries", () => {
     const cyclic = Buffer.from(built.bytes);
     cyclic.writeUInt32BE(((loopOffset & 0xfffffff0) | 0x02) >>> 0, loopOffset);
     const cyclicPath = await writeBoundaryImage(cyclic);
-    await expect(readBoundary(cyclicPath)).rejects.toMatchObject({
-      reason: "malformed",
-    });
+    // The entry before the cycle stays listed; the cycle ends the walk with
+    // unknown coverage rather than discarding the inventory.
+    const cyclicRead = await traverseBoundary(cyclicPath);
+    expect(cyclicRead.failure).toBeUndefined();
+    expect(cyclicRead.paths).toEqual(["loop.txt"]);
+    expect(cyclicRead.coverage?.status).toBe("unknown");
+    expect(cyclicRead.coverage?.limitations.join("\n")).toMatch(
+      /walk stopped early: .*cycle/,
+    );
 
     const shortSuperblockPath = await writeBoundaryImage(
       Buffer.from("-rom1fs-\x00\x00"),
     );
     await expect(readBoundary(shortSuperblockPath)).rejects.toMatchObject({
       reason: "truncated",
+    });
+  });
+});
+
+describe("RomfsArtifactReader partial inventories", () => {
+  it("publishes the entries read before a late limit, then reports the limit", async () => {
+    const path = await writeBoundaryImage(
+      buildRomfsImage({
+        includeRootDotEntries: false,
+        entries: [
+          { kind: "file", name: "a.bin", content: Buffer.alloc(64, 0x41) },
+          { kind: "file", name: "b.bin", content: Buffer.alloc(64, 0x42) },
+          { kind: "file", name: "c.bin", content: Buffer.alloc(64, 0x43) },
+        ],
+      }).bytes,
+    );
+
+    const expanded = await traverseBoundary(path, 100);
+    expect(expanded.paths).toEqual(["a.bin"]);
+    expect(expanded.coverage?.status).toBe("unknown");
+    expect(expanded.failure).toMatchObject({
+      reason: "limit",
+      readerLimit: { parameter: "artifact_limits.expanded_bytes" },
+    });
+
+    const counted = await traverseBoundary(path, undefined, {
+      maxVisitedEntries: 2,
+    });
+    expect(counted.paths).toEqual(["a.bin", "b.bin"]);
+    expect(counted.coverage?.status).toBe("unknown");
+    expect(counted.coverage?.limitations.join("\n")).toContain(
+      "romfs directory walk stopped early",
+    );
+    expect(counted.failure).toMatchObject({
+      reason: "limit",
+      fixedAllowance: { name: "The romfs entry count allowance", limit: 2 },
     });
   });
 });
