@@ -212,7 +212,9 @@ const statusCode = (value: Json): OtlpSpan["status_code"] => {
   }
 };
 
-type Attribute = OtlpSpan["attributes"][number];
+type Attribute =
+  | OtlpSpan["attributes"][number]
+  | { key: null; value_kind: "empty"; string_value_raw: JsonValue | null };
 
 /** ProtoJSON accepts standard and URL-safe base64, with or without padding. */
 const protoJsonBytesLength = (value: string): number | null => {
@@ -242,6 +244,21 @@ export const isOtlpAttribute = (
   entry: unknown,
 ): entry is Record<string, unknown> & { key: string } =>
   isRecord(entry) && typeof entry.key === "string";
+
+/** Check an attribute collection once, naming the reasons a value cannot be read. */
+const attributeCollectionProblem = (value: unknown): "collection" | undefined =>
+  value === undefined || Array.isArray(value) ? undefined : "collection";
+
+/**
+ * Retain a recorded entry whose key is missing or not a string. The entry stays
+ * in the attribute list with its raw source so an unreadable attribute is not
+ * reported as an ordinary omission.
+ */
+const rejectedAttribute = (entry: Json, capture: RawCapture): Attribute => ({
+  key: null,
+  value_kind: "empty",
+  string_value_raw: retainedRaw(entry, capture, "attribute"),
+});
 
 const readAttribute = (
   key: string,
@@ -525,11 +542,13 @@ const parseSpan = (
       });
     else duration = delta.toString();
   }
-  const rawAttributes = Array.isArray(record.attributes)
+  const rawAttributes: readonly Json[] = Array.isArray(record.attributes)
     ? record.attributes
     : [];
   const bounded = boundedList(
-    rawAttributes.filter(isOtlpAttribute),
+    rawAttributes.map((entry): Json | Attribute =>
+      isOtlpAttribute(entry) ? entry : rejectedAttribute(entry, capture),
+    ),
     budget.maxAttributes,
   );
   const attributes = spanAttributes(bounded.items, capture);
@@ -558,6 +577,15 @@ const parseSpan = (
     damagedField("events");
   if (record.links != null && !Array.isArray(record.links))
     damagedField("links");
+  if (attributeCollectionProblem(record.attributes) !== undefined)
+    damagedField("attributes");
+  const rejected = rawAttributes.filter((entry) => !isOtlpAttribute(entry));
+  if (rejected.length > 0)
+    problems.push({
+      code: "invalid-record",
+      pointer: `${pointer}/attributes`,
+      message: `Span ${spanId} at ${pointer} records ${String(rejected.length)} attribute ${rejected.length === 1 ? "entry" : "entries"} that carry no string key; each is retained with its source value.`,
+    });
   const dropCount = (field: string) =>
     readDropCount(record[field], lossyNumber?.(record, field) === true, () =>
       damagedField(field),
@@ -609,13 +637,15 @@ const parseSpan = (
 };
 
 const spanAttributes = (
-  rawAttributes: readonly Json[],
+  entries: readonly (Json | Attribute)[],
   capture: RawCapture,
 ): Attribute[] => {
   const parsed: Attribute[] = [];
-  for (const entry of rawAttributes) {
-    if (!isOtlpAttribute(entry)) continue;
-    parsed.push(readAttribute(entry.key, entry.value, capture));
+  for (const entry of entries) {
+    if (isOtlpAttribute(entry))
+      parsed.push(readAttribute(entry.key, entry.value, capture));
+    else if (isRecord(entry) && "value_kind" in entry)
+      parsed.push(entry as Attribute);
   }
   return parsed;
 };
@@ -653,9 +683,9 @@ const resourceAttributes = (
   resource: Json,
   capture: RawCapture,
   maxAttributes: number,
-): { attributes: Attribute[]; dropped: number } => {
+): { attributes: Attribute[]; dropped: number; rejected: number } => {
   if (!isRecord(resource) || !Array.isArray(resource.attributes))
-    return { attributes: [], dropped: 0 };
+    return { attributes: [], dropped: 0, rejected: 0 };
   // Only the selected entry is repeated by `service_name`. The rest stay here:
   // a non-string service.name is evidence the derived field cannot hold, and a
   // second string one is a value the name the field reports does not carry.
@@ -663,10 +693,16 @@ const resourceAttributes = (
   const candidates = resource.attributes.filter(
     (_, index) => index !== selectedIndex,
   );
-  const bounded = boundedList(candidates, maxAttributes);
+  const bounded = boundedList(
+    candidates.map((entry): Json | Attribute =>
+      isOtlpAttribute(entry) ? entry : rejectedAttribute(entry, capture),
+    ),
+    maxAttributes,
+  );
   return {
     attributes: spanAttributes(bounded.items, capture),
     dropped: bounded.omitted,
+    rejected: bounded.items.filter((entry) => !isOtlpAttribute(entry)).length,
   };
 };
 
@@ -736,14 +772,36 @@ const walkResourceSpans = (
           message,
         })),
     };
-    const { attributes: resourceFacts, dropped: resourceDropped } =
-      resourceAttributes(resourceSpans.resource, capture, budget.maxAttributes);
+    const {
+      attributes: resourceFacts,
+      dropped: resourceDropped,
+      rejected: resourceRejected,
+    } = resourceAttributes(
+      resourceSpans.resource,
+      capture,
+      budget.maxAttributes,
+    );
     if (capture.problem !== undefined)
       return { walked, unsupported: false, problem: capture.problem };
     if (resourceDropped > 0) walked.resourceAttributesTruncated = true;
     const resource = isRecord(resourceSpans.resource)
       ? resourceSpans.resource
       : undefined;
+    if (
+      resource !== undefined &&
+      attributeCollectionProblem(resource.attributes) !== undefined
+    )
+      problems.add(() => ({
+        code: "invalid-record",
+        pointer: `/resourceSpans/${resourceIndex}/resource/attributes`,
+        message: "Resource records a malformed attributes field.",
+      }));
+    if (resourceRejected > 0)
+      problems.add(() => ({
+        code: "invalid-record",
+        pointer: `/resourceSpans/${resourceIndex}/resource/attributes`,
+        message: `Resource records ${String(resourceRejected)} attribute ${resourceRejected === 1 ? "entry" : "entries"} that carry no string key; each is retained with its source value.`,
+      }));
     const droppedAttributes = readDropCount(
       resource?.droppedAttributesCount,
       resource !== undefined &&

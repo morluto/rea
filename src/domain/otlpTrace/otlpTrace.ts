@@ -35,7 +35,9 @@ export type OtlpTraceArtifact = z.output<typeof otlpTraceArtifactSchema>;
  * structure cannot expand into the result.
  */
 export const otlpAttributeSchema = z.strictObject({
-  key: z.string(),
+  /** Null only on a recorded entry whose own key cannot be read; the raw entry
+   * is retained in `string_value_raw` so it stays distinguishable from absent. */
+  key: z.string().nullable(),
   value_kind: z.enum([
     "string",
     "bool",

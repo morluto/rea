@@ -1244,6 +1244,82 @@ it("retains recorded losses and identifies malformed fields", () => {
   ).toEqual(["events", "links", "name", "status"]);
 });
 
+it("reports a non-array attributes field instead of reading it as absent", () => {
+  const group = envelope([span({ attributes: { broken: true } })])
+    .resourceSpans[0]!;
+  const report = parse({
+    resourceSpans: [
+      {
+        ...group,
+        resource: { ...group.resource, attributes: { broken: true } },
+      },
+    ],
+  });
+  const pointers = report.diagnostics
+    .filter((entry) => entry.code === "invalid-record")
+    .map((entry) => entry.source_pointer)
+    .sort();
+  expect(pointers).toEqual([
+    "/resourceSpans/0/resource/attributes",
+    "/resourceSpans/0/scopeSpans/0/spans/0/attributes",
+  ]);
+  // The unreadable field is not reported as an ordinary empty list.
+  expect(report.spans[0]!.attributes).toEqual([]);
+});
+
+it("retains attribute entries whose key is not a string with their source", () => {
+  const group = envelope([
+    span({
+      attributes: [
+        { key: "http.method", value: { stringValue: "GET" } },
+        { value: { stringValue: "orphan" } },
+        "not-an-entry",
+      ],
+    }),
+  ]).resourceSpans[0]!;
+  const report = parse({
+    resourceSpans: [
+      {
+        ...group,
+        resource: {
+          attributes: [
+            { key: "service.name", value: { stringValue: "checkout" } },
+            { value: { stringValue: "no key" } },
+          ],
+        },
+      },
+    ],
+  });
+  const spanEntries = report.spans[0]!.attributes;
+  // Every recorded entry stays visible: the readable one and the two rejected.
+  expect(spanEntries).toHaveLength(3);
+  expect(spanEntries[0]).toMatchObject({
+    key: "http.method",
+    string_value: "GET",
+  });
+  expect(spanEntries.slice(1).map((entry) => entry.key)).toEqual([null, null]);
+  expect(spanEntries[1]).toMatchObject({
+    value_kind: "empty",
+    string_value_raw: { value: { stringValue: "orphan" } },
+  });
+  expect(spanEntries[2]).toMatchObject({
+    value_kind: "empty",
+    string_value_raw: "not-an-entry",
+  });
+  // The resource keeps the rejected entry too, not just the service.name.
+  expect(report.resources[0]!.attributes).toHaveLength(1);
+  expect(report.resources[0]!.attributes[0]).toMatchObject({ key: null });
+  const attributeDiagnostics = report.diagnostics.filter(
+    (entry) => entry.code === "invalid-record",
+  );
+  expect(
+    attributeDiagnostics.map((entry) => entry.source_pointer).sort(),
+  ).toEqual([
+    "/resourceSpans/0/resource/attributes",
+    "/resourceSpans/0/scopeSpans/0/spans/0/attributes",
+  ]);
+});
+
 it("reports every cycle participant even when traces reuse span IDs", () => {
   const first = "1".repeat(16);
   const second = "2".repeat(16);

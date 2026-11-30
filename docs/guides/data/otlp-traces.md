@@ -66,7 +66,11 @@ diagnostics with source pointers.
   non-finite value — `1e400`, for example — cannot be held as a finite Evidence
   number and refuses the whole import with the verified file identity rather
   than returning a rounded or invented value. Array and key-value-list
-  attributes report only their element count. Byte attributes accept the standard
+  attributes report only their element count. A recorded attribute entry whose
+  own key is missing or not a string stays in the list with `key: null` and its
+  raw entry in `string_value_raw`, and an `attributes` field that is not an array
+  is reported as malformed rather than read as an empty list, so an unreadable
+  attribute is never confused with an absent one. Byte attributes accept the standard
   and URL-safe ProtoJSON base64 alphabets with optional padding and retain the
   original spelling. Resource and scope groups are retained when at least one span
   is inventoried.
