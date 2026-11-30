@@ -276,13 +276,12 @@ const readGlbJsonChunk = async (
   readonly json: Readonly<Record<string, unknown>>;
 }> => {
   if (length > GLB_JSON_PARSE_BYTES) return { status: "limit", json: {} };
+  const bytes = await read(offset, length);
   try {
     // glTF JSON is UTF-8; counts follow the last of duplicate members,
     // as JavaScript glTF loaders do. Only a JSON object is a glTF root.
     const parsed = asRecord(
-      parseLastWinsJson(
-        decodeStrictUtf8(await read(offset, length), "strip-signature"),
-      ),
+      parseLastWinsJson(decodeStrictUtf8(bytes, "strip-signature")),
     );
     return parsed === undefined
       ? { status: "invalid", json: {} }

@@ -223,14 +223,16 @@ export class EvidenceLedger {
     }
     // A record-only bundle cannot change the already-valid unknown graph.
     if (bundle.unknowns.length === 0) {
-      const admitted = this.#admitChanges(
-        "import_evidence_bundle",
-        recordChanges,
-      );
-      if (!admitted.ok) return admitted;
-      for (const evidence of recordChanges.values())
-        this.#records.set(evidence.evidence_id, evidence);
-      this.#commitAccounting(admitted.value);
+      if (recordChanges.size > 0) {
+        const admitted = this.#admitChanges(
+          "import_evidence_bundle",
+          recordChanges,
+        );
+        if (!admitted.ok) return admitted;
+        for (const evidence of recordChanges.values())
+          this.#records.set(evidence.evidence_id, evidence);
+        this.#commitAccounting(admitted.value);
+      }
       return ok({
         recordsAdded,
         unknownsAdded: 0,
