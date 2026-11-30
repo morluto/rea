@@ -238,3 +238,48 @@ it.each([
     expect(requestsFor(call)).toHaveLength(1);
   },
 );
+
+it.each([
+  `http.request({ path: "/a b", get href() { this.path = "/ok"; return ""; } })`,
+  `http.request({ href: "http://h/", path: "/a b", get protocol() { this.path = "/ok"; return "http:"; } })`,
+  `http.request({ href: "http://h/", protocol: "http:", path: "/a b", get auth() { this.path = "/ok"; return null; } })`,
+])("keeps requests whose URL probe can rewrite the path: %s", (call) => {
+  expect(requestsFor(call)).toHaveLength(1);
+});
+
+it.each([
+  `http.request({ href: "http://h/", protocol: "http:" }, { path: "/a b" })`,
+  `http.request({ href: "http://h/", protocol: "http:" }, { method: "BAD METHOD" })`,
+  `http.request({ ...{ get x() { this.path = "/ok"; }, x: null }, path: "/a b" })`,
+  `http.request({ ...{ x: null, get x() { this.path = "/ok"; }, x() {} }, path: "/a b" })`,
+  `http.request({ path: "/a b", get z() { this.path = "/ok"; } })`,
+])(
+  "drops requests when the effective copied options are invalid: %s",
+  (call) => {
+    expect(requestsFor(call)).toEqual([]);
+  },
+);
+
+it.each([
+  `http.request({ href: "http://h/", protocol: "http:" }, { path: "/ok" })`,
+  `http.request({ href: "http://h/", protocol: "http:" }, { method: "GET" })`,
+  `http.request({ path: "/a b", get 0() { this.path = "/ok"; } })`,
+  `eval("globalThis.URL = Function"); http.request(new URL(), { path: "/a b" })`,
+  `eval("globalThis.URL = Function"); http.request(new URL(), { method: "BAD METHOD" })`,
+  `Function("globalThis.URL = Function")(); http.request(new URL(), { path: "/a b" })`,
+  `Object.defineProperty(Object.prototype, "href", { get() { this.path = "/ok"; return ""; } }); http.request({ path: "/a b" })`,
+  `Object.defineProperty(Object.prototype, "href", { get() { this.path = "/ok"; return ""; } }); https.request({ __proto__: null, path: "/a b" })`,
+])("keeps accepted or unresolved overloads and effects: %s", (call) => {
+  expect(requestsFor(call)).toHaveLength(1);
+});
+
+it.each([
+  `http.request(new URL("http://h/"), { path: "/a b" }); eval("globalThis.URL = Function")`,
+  `http.request(new URL("http://h/"), { method: "BAD METHOD" }); eval("globalThis.URL = Function")`,
+  `Object.defineProperty(Object.prototype, "href", { get() { this.path = "/ok"; return ""; } }); http.request({ __proto__: null, path: "/a b" })`,
+])(
+  "retains refusal proof before later effects or behind a null prototype: %s",
+  (call) => {
+    expect(requestsFor(call)).toEqual([]);
+  },
+);
