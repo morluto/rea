@@ -31,6 +31,9 @@ export const analysisInputErrorFromIssues = (
       ...(options.userMessage === undefined
         ? {}
         : { userMessage: options.userMessage }),
+      // A validator rejection is a shape failure. A custom check can explain
+      // itself and still send the caller back to the declared schema.
+      conformsToInputContract: false,
     },
     [
       ...projectInputIssues(issues, input, operation),
@@ -47,7 +50,7 @@ export const analysisOperationInputErrorFromIssues = (
 ): AnalysisInputError =>
   new AnalysisInputError(
     operation,
-    { cause },
+    { cause, conformsToInputContract: false },
     projectInputIssues(issues, { operation, input }, operation).map((issue) =>
       issue.path[0] === "input"
         ? { ...issue, path: issue.path.slice(1) }

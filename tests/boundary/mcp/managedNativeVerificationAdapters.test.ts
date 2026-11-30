@@ -107,9 +107,9 @@ cliTest(
     expect(wrongError).toMatchObject({
       code: "invalid_request",
       category: "invalid_input",
-      recovery: {
-        kind: "inspect_input_contract",
-        operation: "project_managed_application_graph",
+      message: expect.stringContaining("inspect_managed_members"),
+      remediation: {
+        action: expect.stringContaining("inspect_managed_members"),
       },
       details: {
         issues: [
@@ -121,6 +121,7 @@ cliTest(
         ],
       },
     });
+    expect(wrongError).not.toHaveProperty("recovery");
     const wrongCommand = await cli.run({
       arguments: [
         "project-managed-application-graph",

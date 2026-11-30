@@ -864,6 +864,8 @@ export class ErrorEvidenceTransport extends ForwardingTransport {
     const error = new AnalysisInputError(
       tool,
       {
+        // The SDK already rejected the arguments against the advertised schema.
+        conformsToInputContract: false,
         userMessage:
           issues === undefined
             ? projectionLimited

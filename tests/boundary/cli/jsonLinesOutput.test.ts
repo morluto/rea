@@ -135,7 +135,6 @@ const selectionRefusal = (
         /--format json.*record collection.*--filter-output/iu,
       ),
     },
-    recovery: { kind: "inspect_input_contract", operation: "fixture" },
     details: {
       operation: "fixture",
       issues: [{ path: [option], reason: "invalid_value", observed }],
@@ -146,6 +145,7 @@ const selectionRefusal = (
     .parse(error?.details?.issues);
   // The issue explanation is delivered in the top-level message.
   expect(error?.message).toContain(issue?.message);
+  expect(error).not.toHaveProperty("recovery");
 };
 
 describe("JSON Lines selection refusals", () => {

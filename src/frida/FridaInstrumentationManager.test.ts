@@ -1896,6 +1896,17 @@ it("names the unknown session or script ID it rejects", async () => {
       ok: false,
       error: { _tag: "AnalysisInputError", issues: [sessionIssue] },
     });
+  const closed = await manager.closeSession(missing);
+  if (closed.ok) throw new Error("expected an unknown session");
+  const projected = projectAnalysisError(closed.error);
+  expect(projected).toMatchObject({
+    message: "No open Frida session has this session_id in this REA server.",
+    remediation: {
+      action: expect.stringContaining("start_frida_session"),
+    },
+  });
+  expect(projected.recovery).toBeUndefined();
+  expect(projected.remediation.action).not.toContain("declared input schema");
   expect(
     await manager.unloadScript(started.value.sessionId, missing),
   ).toMatchObject({
@@ -1911,6 +1922,32 @@ it("names the unknown session or script ID it rejects", async () => {
     },
   });
   await manager.closeAll();
+});
+
+it("points a detached session at its retained messages and close", async () => {
+  const { bindings, manager, started } = await startLocalAttachedSession();
+  onTestFinished(() => manager.closeAll());
+  if (!started.ok) throw started.error;
+  bindings.device.session.markDetached();
+  const loaded = await manager.loadScript(started.value.sessionId, {
+    sourceKind: "inline",
+    source: "send(1)",
+  });
+  expect(loaded.ok).toBe(false);
+  if (loaded.ok) return;
+  const projected = projectAnalysisError(loaded.error);
+  expect(projected.message).toContain("detached");
+  expect(projected.remediation.action).toContain("frida_session_status");
+  expect(projected.remediation.action).toContain("close_frida_session");
+  expect(projected.remediation.action).not.toContain("start_frida_session");
+  expect(projected.remediation.action).not.toContain("declared input schema");
+  expect(projected.recovery).toBeUndefined();
+  const resumed = await manager.resumeSession(started.value.sessionId);
+  expect(resumed.ok).toBe(false);
+  if (resumed.ok) return;
+  expect(projectAnalysisError(resumed.error).remediation.action).toContain(
+    "frida_session_status",
+  );
 });
 
 it.each([false, true])(

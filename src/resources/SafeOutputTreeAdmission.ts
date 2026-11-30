@@ -39,7 +39,21 @@ export const outputDirectoryAdmissionRefusal = (
     ? cause
     : new AnalysisInputError(
         operation,
-        { cause, userMessage: refusal.message },
+        {
+          cause,
+          userMessage: refusal.message,
+          remediationAction: outputDirectoryNextStep(field, refusal.message),
+          conformsToInputContract: true,
+        },
         [{ path: [field], reason: "invalid_value", message: refusal.message }],
       );
+};
+
+/** The caller's next step for a destination the schema already accepts. */
+const outputDirectoryNextStep = (field: string, message: string): string => {
+  if (message === "Output root already exists")
+    return `The selected ${field} already exists. Choose another path, then retry.`;
+  if (message === "Output root must be absolute")
+    return `Pass an absolute path for ${field}, then retry.`;
+  return `${message} Correct ${field}, then retry.`;
 };

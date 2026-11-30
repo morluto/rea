@@ -1106,7 +1106,11 @@ describe("CutterBridgeClient: scenario group 6", () => {
         command: "pd 1",
         json: false,
       }),
-    ).rejects.toBeInstanceOf(AnalysisInputError);
+    ).rejects.toMatchObject({
+      _tag: "AnalysisInputError",
+      conformsToInputContract: true,
+      remediationAction: expect.stringContaining("list_cutter_sessions"),
+    });
 
     const unopened = createServer();
     const port = await listen(unopened);

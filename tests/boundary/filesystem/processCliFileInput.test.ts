@@ -283,10 +283,8 @@ describe("process CLI input diagnostics", () => {
       code: "invalid_request",
       category: "invalid_input",
       retryable: false,
-      recovery: {
-        kind: "inspect_input_contract",
-        operation: "capture_process_scenario",
-      },
+      message: expect.stringContaining("ENOENT"),
+      remediation: { action: expect.stringContaining("ENOENT") },
       details: {
         issues: [
           {
@@ -300,6 +298,7 @@ describe("process CLI input diagnostics", () => {
         ],
       },
     });
+    expect(missing).not.toHaveProperty("recovery");
     expect(analysisCliErrorEnvelopeSchema.safeParse(missing).success).toBe(
       true,
     );
@@ -311,14 +310,12 @@ describe("process CLI input diagnostics", () => {
       category: "invalid_input",
       message: expect.stringContaining(malformed),
       retryable: false,
-      recovery: {
-        kind: "inspect_input_contract",
-        operation: "capture_process_scenario",
-      },
+      remediation: { action: expect.stringContaining("UTF-8 JSON") },
       details: {
         issues: [inputFileIssue("invalid-json")],
       },
     });
+    expect(invalidJson).not.toHaveProperty("recovery");
     expect(analysisCliErrorEnvelopeSchema.safeParse(invalidJson).success).toBe(
       true,
     );

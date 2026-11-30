@@ -159,10 +159,7 @@ it("projects missing and non-file objdump targets with actionable path reasons",
       category: "invalid_input",
       retryable: false,
       message: expect.stringContaining(path),
-      recovery: {
-        kind: "inspect_input_contract",
-        operation: "inspect_with_objdump",
-      },
+      remediation: { action: expect.stringContaining(reason) },
       details: {
         operation: "inspect_with_objdump",
         issues: [
@@ -174,6 +171,10 @@ it("projects missing and non-file objdump targets with actionable path reasons",
         ],
       },
     });
+    expect(projection.recovery).toBeUndefined();
+    expect(projection.remediation.action).not.toContain(
+      "declared input schema",
+    );
   }
   expect(run).not.toHaveBeenCalled();
 });

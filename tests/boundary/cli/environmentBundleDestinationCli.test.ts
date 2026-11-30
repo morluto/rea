@@ -32,30 +32,33 @@ cliTest.for(["environment-export", "environment-build"] as const)(
       expect(result.json).toMatchObject({
         code: "invalid_request",
         category: "invalid_input",
+        message: expect.stringMatching(/^Output parent/),
+        remediation: {
+          action: expect.stringContaining("directory"),
+        },
         details: {
           issues: [{ path: ["directory"], reason: "invalid_value" }],
         },
-        recovery: {
-          kind: "inspect_input_contract",
-          operation: "environment-export",
-        },
       });
+      expect(result.json).not.toHaveProperty("recovery");
       const mcp = await call("export_environment_bundle", {
         source: { kind: "evidence-file", path: files.capturePath },
         output_directory: directory,
       });
       expect(mcp.isError).toBe(true);
-      expect(parseMcpToolError(mcp).error).toMatchObject({
+      const mcpError = parseMcpToolError(mcp).error;
+      expect(mcpError).toMatchObject({
         code: "invalid_request",
         category: "invalid_input",
+        message: expect.stringMatching(/^Output parent/),
+        remediation: {
+          action: expect.stringContaining("output_directory"),
+        },
         details: {
           issues: [{ path: ["output_directory"], reason: "invalid_value" }],
         },
-        recovery: {
-          kind: "inspect_input_contract",
-          operation: "export_environment_bundle",
-        },
       });
+      expect(mcpError).not.toHaveProperty("recovery");
       expect(await readFile(occupied, "utf8")).toBe("keep\n");
       const after = await stat(occupied);
       expect({ dev: after.dev, ino: after.ino }).toEqual({

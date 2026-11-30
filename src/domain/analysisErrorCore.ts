@@ -365,9 +365,10 @@ export class AnalysisInputError extends AnalysisError {
   /** Refusal-specific correction, when the generic input-contract advice cannot fix it. */
   readonly remediationAction: string | undefined;
   /**
-   * The refused values satisfy the advertised input contract; the selected
-   * target lacks the requested fact for them. Re-reading the schema cannot
-   * correct such a refusal, so it carries no input-contract recovery.
+   * The refused values satisfy the advertised input contract. Re-reading the
+   * schema cannot correct the refusal, so it carries the producer's next step
+   * and no input-contract recovery. A semantic `invalid_value` refusal is
+   * conforming unless the caller says otherwise. Shape violations stay false.
    */
   readonly conformsToInputContract: boolean;
   /** A schema-valid selector that matched several candidates. */
@@ -387,12 +388,30 @@ export class AnalysisInputError extends AnalysisError {
     this.userMessage = options?.userMessage;
     this.remediationAction = options?.remediationAction;
     this.ambiguousSelector = options?.ambiguousSelector;
-    // An ambiguous selection conforms to the schema; the contract is not at fault.
+    // An ambiguous selection, and a value the schema accepts but the producer
+    // refuses, conform. Only an explicit false keeps schema recovery.
     this.conformsToInputContract =
       options?.conformsToInputContract ??
-      options?.ambiguousSelector !== undefined;
+      (options?.ambiguousSelector !== undefined ||
+        semanticInputRefusal(issues));
   }
 }
+
+/**
+ * A refusal whose values already match the advertised schema: each issue is
+ * `invalid_value` with the producer's explanation and no schema enum.
+ * Missing, unknown, type, format, range, and enumerated values stay shape
+ * violations and keep schema remediation.
+ */
+const semanticInputRefusal = (issues: readonly AnalysisInputIssue[]): boolean =>
+  issues.length > 0 &&
+  issues.every(
+    (issue) =>
+      issue.reason === "invalid_value" &&
+      issue.message !== undefined &&
+      issue.message.length > 0 &&
+      issue.expected === undefined,
+  );
 
 /** Secret-safe correction metadata for one rejected caller argument. */
 export interface AnalysisInputIssue {

@@ -81,6 +81,22 @@ export const renderInputSchemaRemediation = (
   return `Read the declared input schema or CLI usage for ${subject}${refresh}. Correct the listed fields, then retry. Do not repeat the unchanged call.`;
 };
 
+/**
+ * Explanation to surface when a schema-valid refusal has no authored
+ * remediation. One issue keeps its message; several are joined so none of
+ * them is replaced by schema advice.
+ */
+const conformingInputText = (error: AnalysisInputError): string | undefined => {
+  const messages = error.issues.flatMap((issue) =>
+    issue.message === undefined || issue.message.length === 0
+      ? []
+      : [issue.message],
+  );
+  if (messages.length === 1) return messages[0];
+  if (messages.length > 1) return messages.join(" ");
+  return error.userMessage;
+};
+
 /** Explain how to preserve an observation the session could not retain. */
 export const UNRETAINED_EVIDENCE_EXPORT_GUIDANCE =
   "Unretained Evidence is not included in the exported investigation; if present in this response, save it separately.";
@@ -274,6 +290,13 @@ export const analysisErrorRemediationAction = (
     const refusal = analysisErrorRefusal(error);
     if (error.remediationAction === undefined && refusal !== undefined)
       return analysisRefusalRemediation(refusal, callerLifetime);
+    // A value the schema already accepts never sends the caller back to it.
+    if (error.conformsToInputContract)
+      return (
+        error.remediationAction ??
+        conformingInputText(error) ??
+        "Correct the reported input and retry. Do not repeat the unchanged call."
+      );
     const mistakeRemediation = knownArgumentMistakeRemediation(
       error.operation,
       error.issues,
@@ -460,6 +483,9 @@ const outcomeUserMessage = (error: AnalysisError): string => {
     return (
       error.userMessage ??
       (refusal === undefined ? undefined : analysisRefusalMessage(refusal)) ??
+      (error.conformsToInputContract
+        ? conformingInputText(error)
+        : undefined) ??
       "Analysis input is invalid. Check the arguments and try again."
     );
   }

@@ -126,9 +126,9 @@ it("refuses an existing output directory as invalid output_directory input", asy
   expect(parseMcpToolError(result).error).toMatchObject({
     code: "invalid_request",
     category: "invalid_input",
-    recovery: {
-      kind: "inspect_input_contract",
-      operation: "export_web_scripts",
+    message: "Output root already exists",
+    remediation: {
+      action: expect.stringContaining("output_directory"),
     },
     details: {
       operation: "export_web_scripts",
@@ -141,6 +141,7 @@ it("refuses an existing output directory as invalid output_directory input", asy
       ],
     },
   });
+  expect(parseMcpToolError(result).error).not.toHaveProperty("recovery");
   expect(await readdir(outputDirectory)).toEqual(["marker.txt"]);
 });
 

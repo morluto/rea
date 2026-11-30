@@ -34,15 +34,24 @@ workspaceCliTest(
       expect(result.json).toMatchObject({
         code: "invalid_request",
         category: "invalid_input",
-        recovery: {
-          kind: "inspect_input_contract",
-          operation: "inspect_keyed_archive",
-        },
         details: {
           operation: "inspect_keyed_archive",
           issues: [{ path: ["archive"], reason }],
         },
       });
+      if (reason === "invalid_format")
+        expect(result.json).toMatchObject({
+          recovery: {
+            kind: "inspect_input_contract",
+            operation: "inspect_keyed_archive",
+          },
+        });
+      else {
+        expect(result.json).not.toHaveProperty("recovery");
+        expect(result.json).toMatchObject({
+          message: expect.stringContaining(selection),
+        });
+      }
     }
   },
 );

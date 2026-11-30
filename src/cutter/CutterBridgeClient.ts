@@ -854,15 +854,20 @@ export class CutterBridgeClient {
     const descriptor = loaded.descriptors.find(
       (candidate) => candidate.session_id === sessionId,
     );
-    if (descriptor === undefined)
-      throw new AnalysisInputError("cutter_command", undefined, [
+    if (descriptor === undefined) {
+      const message =
+        "Cutter bridge session is unavailable or stale; call list_cutter_sessions and select an available session.";
+      throw new AnalysisInputError(
+        "cutter_command",
         {
-          path: ["session_id"],
-          reason: "invalid_value",
-          message:
-            "Cutter bridge session is unavailable or stale; list sessions again and select an available session.",
+          conformsToInputContract: true,
+          userMessage: message,
+          remediationAction:
+            "Call list_cutter_sessions and select a session_id it returns, then retry cutter_command.",
         },
-      ]);
+        [{ path: ["session_id"], reason: "invalid_value", message }],
+      );
+    }
     return descriptor;
   }
 

@@ -12,6 +12,7 @@ import {
   ArtifactFileCleanupFailure,
   ArtifactReaderFailure,
   stableArtifactInputRecovery,
+  unreadableSelectedPathRemediation,
   readerIntegrityFailure,
   bindArtifactFileCleanup,
   artifactFileCancellationError,
@@ -509,14 +510,22 @@ export const historicalCaptureFailure = (
     });
   const selectedPathErrno =
     phase === "decoder" ? undefined : artifactSelectedPathErrno(cause);
-  if (selectedPathErrno !== undefined)
-    return new AnalysisInputError(OPERATION, { cause }, [
+  if (selectedPathErrno !== undefined) {
+    const message = `Selected ${sourceLabel} could not be read (${selectedPathErrno}): ${sourcePath}.`;
+    return new AnalysisInputError(
+      OPERATION,
       {
-        path: inputPath,
-        reason: "invalid_value",
-        message: `Selected ${sourceLabel} could not be read (${selectedPathErrno}): ${sourcePath}.`,
+        cause,
+        conformsToInputContract: true,
+        userMessage: message,
+        remediationAction: unreadableSelectedPathRemediation(
+          selectedPathErrno,
+          sourcePath,
+        ),
       },
-    ]);
+      [{ path: inputPath, reason: "invalid_value", message }],
+    );
+  }
   if (
     // Stable source reads report owned cancellation with ArtifactReaderFailure.
     // Bare syscall rejections remain physical even when they equal the abort reason.

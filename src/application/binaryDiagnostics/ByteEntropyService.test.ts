@@ -161,10 +161,8 @@ it.skipIf(process.platform !== "linux" && process.platform !== "darwin")(
         const projected = projectAnalysisError(result.error);
         expect(projected).toMatchObject({
           code: "invalid_request",
-          recovery: {
-            kind: "inspect_input_contract",
-            operation: "inspect_byte_entropy",
-          },
+          message: expect.stringContaining(code),
+          remediation: { action: expect.stringContaining(code) },
           details: {
             operation: "inspect_byte_entropy",
             issues: [
@@ -176,6 +174,10 @@ it.skipIf(process.platform !== "linux" && process.platform !== "darwin")(
             ],
           },
         });
+        expect(projected.recovery).toBeUndefined();
+        expect(projected.remediation.action).not.toContain(
+          "declared input schema",
+        );
         expect(JSON.stringify(projected.details)).toContain(path);
       }
     } finally {
