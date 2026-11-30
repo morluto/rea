@@ -992,7 +992,17 @@ it.each([
         },
       });
       expect(reply.isError).not.toBe(true);
-      const page = viewOf(parseEvidence(reply.structuredContent));
+      const page = z
+        .object({
+          items: z.array(
+            z.object({ index: z.number(), pseudocode: z.string() }),
+          ),
+          coverage: z.object({
+            total: z.number(),
+            next_offset: z.number().nullable(),
+          }),
+        })
+        .parse(parseEvidence(reply.structuredContent).normalized_result);
       expect(page.items).toHaveLength(length);
       for (const [i, row] of page.items.entries())
         expect(row).toMatchObject({

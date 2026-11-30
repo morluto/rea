@@ -1,3 +1,4 @@
+import type { JsonValue } from "../jsonValue.js";
 import {
   PLACEHOLDER_COVERAGE,
   selectByteBoundedViewRows,
@@ -382,7 +383,11 @@ export const projectBatchDecompileView = (
       },
       {
         parentEvidenceId: parent.evidenceId,
-        envelope: { ...envelope, items: [], coverage: PLACEHOLDER_COVERAGE },
+        envelope: {
+          ...envelope,
+          items: [],
+          coverage: PLACEHOLDER_COVERAGE,
+        } as unknown as JsonValue,
         facet: "batch decompile item",
       },
     );
