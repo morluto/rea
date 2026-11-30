@@ -64,25 +64,25 @@ msgstr "Bởi N0zoM1z0 * 10 tháng mười 2026"
 
 #. {ph0}: <span aria-hidden="true">
 #. {ph1}: </span>
-#: website/public/blog/index.html:269
-#: website/public/blog/reverse-engineering-models/index.html:908
-#: website/public/blog/touhou-reconstruction/index.html:1105
-#: website/public/contributors/index.html:2273
-#: website/public/examples/dino-lab/index.html:500
-#: website/public/faq/index.html:599
-#: website/public/first-investigation/index.html:559
-#: website/public/get-started/index.html:1877
-#: website/public/guides/browser/index.html:532
-#: website/public/guides/index.html:326
-#: website/public/guides/javascript/index.html:536
-#: website/public/guides/native/index.html:537
-#: website/public/guides/rl-environments/index.html:544
-#: website/public/index.html:1330 website/public/showcase/aegis/index.html:840
-#: website/public/showcase/ctf/index.html:802
-#: website/public/showcase/dx-ball/index.html:810
-#: website/public/showcase/index.html:362
-#: website/public/showcase/notion/index.html:656
-#: website/public/showcase/th04/index.html:825
+#: website/public/blog/index.html:289
+#: website/public/blog/reverse-engineering-models/index.html:928
+#: website/public/blog/touhou-reconstruction/index.html:1125
+#: website/public/contributors/index.html:2293
+#: website/public/examples/dino-lab/index.html:520
+#: website/public/faq/index.html:619
+#: website/public/first-investigation/index.html:579
+#: website/public/get-started/index.html:1897
+#: website/public/guides/browser/index.html:552
+#: website/public/guides/index.html:346
+#: website/public/guides/javascript/index.html:556
+#: website/public/guides/native/index.html:557
+#: website/public/guides/rl-environments/index.html:564
+#: website/public/index.html:1350 website/public/showcase/aegis/index.html:860
+#: website/public/showcase/ctf/index.html:822
+#: website/public/showcase/dx-ball/index.html:830
+#: website/public/showcase/index.html:382
+#: website/public/showcase/notion/index.html:676
+#: website/public/showcase/th04/index.html:845
 #, python-brace-format
 msgctxt "shared"
 msgid "{ph0}↑{ph1} Top"
@@ -217,7 +217,7 @@ msgctxt "shared"
 msgid "Follow REA on X"
 msgstr "Theo dõi REA trên X"
 
-#: website/public/blog/index.html:269
+#: website/public/blog/index.html:289
 msgctxt "page:blog/index.html"
 msgid "Back to top"
 msgstr "Về đầu trang"
@@ -1836,7 +1836,7 @@ msgctxt "page:blog/touhou-reconstruction/index.html"
 msgid "Touhou reconstruction essay"
 msgstr "Bài luận tái thiết Touhou"
 
-#: website/public/blog/touhou-reconstruction/index.html:1105
+#: website/public/blog/touhou-reconstruction/index.html:1125
 msgctxt "page:blog/touhou-reconstruction/index.html"
 msgid "Back to top"
 msgstr "Về đầu trang"
@@ -2234,7 +2234,7 @@ msgctxt "page:examples/dino-lab/index.html"
 msgid "Copy dinosaur analysis prompt"
 msgstr "Sao chép dấu nhắc phân tích khủng long"
 
-#: website/public/examples/dino-lab/index.html:500
+#: website/public/examples/dino-lab/index.html:520
 msgctxt "page:examples/dino-lab/index.html"
 msgid "Back to top"
 msgstr "Về đầu trang"
@@ -2819,7 +2819,7 @@ msgctxt "page:faq/index.html"
 msgid "Copy scoped setup command"
 msgstr "Sao chép lệnh thiết lập phạm vi"
 
-#: website/public/faq/index.html:599
+#: website/public/faq/index.html:619
 msgctxt "page:faq/index.html"
 msgid "Back to top"
 msgstr "Về đầu trang"
@@ -3195,7 +3195,7 @@ msgctxt "page:first-investigation/index.html"
 msgid "Copy formatter check command"
 msgstr "Sao chép lệnh kiểm tra định dạng"
 
-#: website/public/first-investigation/index.html:559
+#: website/public/first-investigation/index.html:579
 msgctxt "page:first-investigation/index.html"
 msgid "Back to top"
 msgstr "Về đầu trang"
@@ -3814,7 +3814,7 @@ msgctxt "page:get-started/index.html"
 msgid "Copy provider diagnosis command"
 msgstr "Sao chép lệnh chẩn đoán nhà cung cấp"
 
-#: website/public/get-started/index.html:1877
+#: website/public/get-started/index.html:1897
 msgctxt "page:get-started/index.html"
 msgid "Back to top"
 msgstr "Về đầu trang"
@@ -4294,7 +4294,7 @@ msgctxt "page:guides/browser/index.html"
 msgid "Copy read the loaded scripts"
 msgstr "Sao chép lệnh đọc script đã tải"
 
-#: website/public/guides/browser/index.html:532
+#: website/public/guides/browser/index.html:552
 msgctxt "page:guides/browser/index.html"
 msgid "Back to top"
 msgstr "Về đầu trang"
@@ -4443,7 +4443,7 @@ msgstr ""
 "Làm quen với REA qua các ví dụ thực hành ngắn: tính toán hàm native, export "
 "CSV trong Electron và bắt request trên trình duyệt."
 
-#: website/public/guides/index.html:326
+#: website/public/guides/index.html:346
 msgctxt "page:guides/index.html"
 msgid "Back to top"
 msgstr "Về đầu trang"
@@ -4893,7 +4893,7 @@ msgctxt "page:guides/javascript/index.html"
 msgid "Copy static application analysis"
 msgstr "Sao chép lệnh phân tích ứng dụng tĩnh"
 
-#: website/public/guides/javascript/index.html:536
+#: website/public/guides/javascript/index.html:556
 msgctxt "page:guides/javascript/index.html"
 msgid "Back to top"
 msgstr "Về đầu trang"
@@ -5461,7 +5461,7 @@ msgctxt "page:guides/native/index.html"
 msgid "Copy function analysis"
 msgstr "Sao chép lệnh phân tích hàm"
 
-#: website/public/guides/native/index.html:537
+#: website/public/guides/native/index.html:557
 msgctxt "page:guides/native/index.html"
 msgid "Back to top"
 msgstr "Về đầu trang"
@@ -6247,7 +6247,7 @@ msgctxt "page:index.html"
 msgid "Copy Calculator analysis prompt"
 msgstr "Sao chép prompt phân tích Calculator"
 
-#: website/public/index.html:1330
+#: website/public/index.html:1350
 msgctxt "page:index.html"
 msgid "Back to top"
 msgstr "Về đầu trang"
@@ -6986,7 +6986,7 @@ msgctxt "page:showcase/aegis/index.html"
 msgid "Copy APK inspection command"
 msgstr "Sao CHÉP lệnh kiểm TRA APK"
 
-#: website/public/showcase/aegis/index.html:840
+#: website/public/showcase/aegis/index.html:860
 msgctxt "page:showcase/aegis/index.html"
 msgid "Back to top"
 msgstr "Về đầu trang"
@@ -7720,7 +7720,7 @@ msgctxt "page:showcase/ctf/index.html"
 msgid "Copy CTF solver commands"
 msgstr "Sao CHÉP LỆNH CTF solver"
 
-#: website/public/showcase/ctf/index.html:802
+#: website/public/showcase/ctf/index.html:822
 msgctxt "page:showcase/ctf/index.html"
 msgid "Back to top"
 msgstr "Về đầu trang"
@@ -8508,7 +8508,7 @@ msgctxt "page:showcase/dx-ball/index.html"
 msgid "Copy DX-Ball analysis command"
 msgstr "Sao CHÉP lệnh PHÂN tích DX-Ball"
 
-#: website/public/showcase/dx-ball/index.html:810
+#: website/public/showcase/dx-ball/index.html:830
 msgctxt "page:showcase/dx-ball/index.html"
 msgid "Back to top"
 msgstr "Về đầu trang"
@@ -8705,7 +8705,7 @@ msgstr ""
 "Theo DÕI CÁC cuộc điều tra REA thông qua mã, số liệu và bản demo: Trình xác "
 "thực Android, DX-Ball , Notion , TH04 và Trình kiểm tra cờ DownUnderCTF."
 
-#: website/public/showcase/index.html:362
+#: website/public/showcase/index.html:382
 msgctxt "page:showcase/index.html"
 msgid "Back to top"
 msgstr "Về đầu trang"
@@ -9343,7 +9343,7 @@ msgctxt "page:showcase/notion/index.html"
 msgid "Restoring rich clipboard data on paste"
 msgstr "Khôi phục dữ liệu clipboard phong phú trên dán"
 
-#: website/public/showcase/notion/index.html:656
+#: website/public/showcase/notion/index.html:676
 msgctxt "page:showcase/notion/index.html"
 msgid "Back to top"
 msgstr "Về đầu trang"
@@ -10185,7 +10185,7 @@ msgctxt "page:showcase/th04/index.html"
 msgid "Copy readable aimed-ring calculation"
 msgstr "Sao chép có thể đọc được nhằm mục đích-tính toán vòng"
 
-#: website/public/showcase/th04/index.html:825
+#: website/public/showcase/th04/index.html:845
 msgctxt "page:showcase/th04/index.html"
 msgid "Back to top"
 msgstr "Về đầu trang"
@@ -10759,98 +10759,6 @@ msgstr "Bắt đầu"
 msgctxt "shared"
 msgid "Guides"
 msgstr "Hướng dẫn"
-
-#: website/public/blog/index.html:261
-#: website/public/blog/reverse-engineering-models/index.html:900
-#: website/public/blog/touhou-reconstruction/index.html:1097
-#: website/public/contributors/index.html:2265
-#: website/public/examples/dino-lab/index.html:492
-#: website/public/faq/index.html:591
-#: website/public/first-investigation/index.html:551
-#: website/public/get-started/index.html:1869
-#: website/public/guides/browser/index.html:524
-#: website/public/guides/index.html:318
-#: website/public/guides/javascript/index.html:528
-#: website/public/guides/native/index.html:529
-#: website/public/guides/rl-environments/index.html:536
-#: website/public/index.html:1322 website/public/showcase/aegis/index.html:832
-#: website/public/showcase/ctf/index.html:794
-#: website/public/showcase/dx-ball/index.html:802
-#: website/public/showcase/index.html:354
-#: website/public/showcase/notion/index.html:648
-#: website/public/showcase/th04/index.html:817
-msgctxt "shared"
-msgid "Source"
-msgstr "Mã nguồn"
-
-#: website/public/blog/index.html:262
-#: website/public/blog/reverse-engineering-models/index.html:901
-#: website/public/blog/touhou-reconstruction/index.html:1098
-#: website/public/contributors/index.html:2266
-#: website/public/examples/dino-lab/index.html:493
-#: website/public/faq/index.html:592
-#: website/public/first-investigation/index.html:552
-#: website/public/get-started/index.html:1870
-#: website/public/guides/browser/index.html:525
-#: website/public/guides/index.html:319
-#: website/public/guides/javascript/index.html:529
-#: website/public/guides/native/index.html:530
-#: website/public/guides/rl-environments/index.html:537
-#: website/public/index.html:1323 website/public/showcase/aegis/index.html:833
-#: website/public/showcase/ctf/index.html:795
-#: website/public/showcase/dx-ball/index.html:803
-#: website/public/showcase/index.html:355
-#: website/public/showcase/notion/index.html:649
-#: website/public/showcase/th04/index.html:818
-msgctxt "shared"
-msgid "MIT license"
-msgstr "Giấy phép MIT"
-
-#: website/public/blog/index.html:263
-#: website/public/blog/reverse-engineering-models/index.html:902
-#: website/public/blog/touhou-reconstruction/index.html:1099
-#: website/public/contributors/index.html:2267
-#: website/public/examples/dino-lab/index.html:494
-#: website/public/faq/index.html:593
-#: website/public/first-investigation/index.html:553
-#: website/public/get-started/index.html:1871
-#: website/public/guides/browser/index.html:526
-#: website/public/guides/index.html:320
-#: website/public/guides/javascript/index.html:530
-#: website/public/guides/native/index.html:531
-#: website/public/guides/rl-environments/index.html:538
-#: website/public/index.html:1324 website/public/showcase/aegis/index.html:834
-#: website/public/showcase/ctf/index.html:796
-#: website/public/showcase/dx-ball/index.html:804
-#: website/public/showcase/index.html:356
-#: website/public/showcase/notion/index.html:650
-#: website/public/showcase/th04/index.html:819
-msgctxt "shared"
-msgid "Join the community"
-msgstr "Tham gia cộng đồng"
-
-#: website/public/blog/index.html:264
-#: website/public/blog/reverse-engineering-models/index.html:903
-#: website/public/blog/touhou-reconstruction/index.html:1100
-#: website/public/contributors/index.html:2268
-#: website/public/examples/dino-lab/index.html:495
-#: website/public/faq/index.html:594
-#: website/public/first-investigation/index.html:554
-#: website/public/get-started/index.html:1872
-#: website/public/guides/browser/index.html:527
-#: website/public/guides/index.html:321
-#: website/public/guides/javascript/index.html:531
-#: website/public/guides/native/index.html:532
-#: website/public/guides/rl-environments/index.html:539
-#: website/public/index.html:1325 website/public/showcase/aegis/index.html:835
-#: website/public/showcase/ctf/index.html:797
-#: website/public/showcase/dx-ball/index.html:805
-#: website/public/showcase/index.html:357
-#: website/public/showcase/notion/index.html:651
-#: website/public/showcase/th04/index.html:820
-msgctxt "shared"
-msgid "Follow us on X"
-msgstr "Theo dõi trên X"
 
 #: website/public/examples/dino-lab/index.html:329
 msgctxt "page:examples/dino-lab/index.html"
@@ -13072,7 +12980,7 @@ msgctxt "page:blog/reverse-engineering-models/index.html"
 msgid "Selected reconstruction experiments"
 msgstr "Các thí nghiệm tái thiết được chọn"
 
-#: website/public/blog/reverse-engineering-models/index.html:908
+#: website/public/blog/reverse-engineering-models/index.html:928
 msgctxt "page:blog/reverse-engineering-models/index.html"
 msgid "Back to top"
 msgstr "Về đầu trang"
@@ -14825,29 +14733,6 @@ msgstr ""
 "các hàm và chuỗi, rồi giải thích phần xử lý dữ liệu người dùng nhập, kèm "
 "tham chiếu tới mã."
 
-#: website/public/blog/index.html:260
-#: website/public/blog/reverse-engineering-models/index.html:899
-#: website/public/blog/touhou-reconstruction/index.html:1096
-#: website/public/contributors/index.html:2264
-#: website/public/examples/dino-lab/index.html:491
-#: website/public/faq/index.html:590
-#: website/public/first-investigation/index.html:550
-#: website/public/get-started/index.html:1868
-#: website/public/guides/browser/index.html:523
-#: website/public/guides/index.html:317
-#: website/public/guides/javascript/index.html:527
-#: website/public/guides/native/index.html:528
-#: website/public/guides/rl-environments/index.html:535
-#: website/public/index.html:1321 website/public/showcase/aegis/index.html:831
-#: website/public/showcase/ctf/index.html:793
-#: website/public/showcase/dx-ball/index.html:801
-#: website/public/showcase/index.html:353
-#: website/public/showcase/notion/index.html:647
-#: website/public/showcase/th04/index.html:816
-msgctxt "shared"
-msgid "Contributors"
-msgstr "Người đóng góp"
-
 #: website/public/contributors/index.html:128
 msgctxt "page:contributors/index.html"
 msgid "Skip to content"
@@ -14922,7 +14807,7 @@ msgctxt "page:contributors/index.html"
 msgid "GitHub username"
 msgstr "Tên người dùng GitHub"
 
-#: website/public/contributors/index.html:2273
+#: website/public/contributors/index.html:2293
 msgctxt "page:contributors/index.html"
 msgid "Back to top"
 msgstr "Về đầu trang"
@@ -15512,7 +15397,7 @@ msgctxt "page:guides/rl-environments/index.html"
 msgid "Copy task prompt"
 msgstr "Sao chép prompt task"
 
-#: website/public/guides/rl-environments/index.html:544
+#: website/public/guides/rl-environments/index.html:564
 msgctxt "page:guides/rl-environments/index.html"
 msgid "Back to top"
 msgstr "Về đầu trang"
@@ -15951,6 +15836,361 @@ msgstr ""
 "Để làm mới kết nối với trợ lý AI, chạy lại lệnh thiết lập mới nhất, xem kế "
 "hoạch rồi khởi động lại ứng dụng. Bạn cũng có thể nhờ agent cập nhật REA "
 "giúp bạn."
+
+#: website/public/blog/index.html:263
+#: website/public/blog/reverse-engineering-models/index.html:902
+#: website/public/blog/touhou-reconstruction/index.html:1099
+#: website/public/contributors/index.html:2267
+#: website/public/examples/dino-lab/index.html:494
+#: website/public/faq/index.html:593
+#: website/public/first-investigation/index.html:553
+#: website/public/get-started/index.html:1871
+#: website/public/guides/browser/index.html:526
+#: website/public/guides/index.html:320
+#: website/public/guides/javascript/index.html:530
+#: website/public/guides/native/index.html:531
+#: website/public/guides/rl-environments/index.html:538
+#: website/public/index.html:1324 website/public/showcase/aegis/index.html:834
+#: website/public/showcase/ctf/index.html:796
+#: website/public/showcase/dx-ball/index.html:804
+#: website/public/showcase/index.html:356
+#: website/public/showcase/notion/index.html:650
+#: website/public/showcase/th04/index.html:819
+msgctxt "shared"
+msgid ""
+"Understand how any app works, with your coding agent. Free and open source "
+"for macOS, Windows and Linux."
+msgstr ""
+"Hiểu cách bất kỳ ứng dụng nào hoạt động, cùng agent lập trình của bạn. Miễn "
+"phí và mã nguồn mở cho macOS, Windows và Linux."
+
+#: website/public/blog/index.html:266
+#: website/public/blog/reverse-engineering-models/index.html:905
+#: website/public/blog/touhou-reconstruction/index.html:1102
+#: website/public/contributors/index.html:2270
+#: website/public/examples/dino-lab/index.html:497
+#: website/public/faq/index.html:596
+#: website/public/first-investigation/index.html:556
+#: website/public/get-started/index.html:1874
+#: website/public/guides/browser/index.html:529
+#: website/public/guides/index.html:323
+#: website/public/guides/javascript/index.html:533
+#: website/public/guides/native/index.html:534
+#: website/public/guides/rl-environments/index.html:541
+#: website/public/index.html:1327 website/public/showcase/aegis/index.html:837
+#: website/public/showcase/ctf/index.html:799
+#: website/public/showcase/dx-ball/index.html:807
+#: website/public/showcase/index.html:359
+#: website/public/showcase/notion/index.html:653
+#: website/public/showcase/th04/index.html:822
+msgctxt "shared"
+msgid "Product"
+msgstr "Sản phẩm"
+
+#. {ph0}: <a href="../get-started/">
+#. {ph1}: </a>
+#: website/public/blog/index.html:268
+#: website/public/blog/reverse-engineering-models/index.html:907
+#: website/public/blog/touhou-reconstruction/index.html:1104
+#: website/public/contributors/index.html:2272
+#: website/public/examples/dino-lab/index.html:499
+#: website/public/faq/index.html:598
+#: website/public/first-investigation/index.html:558
+#: website/public/get-started/index.html:1876
+#: website/public/guides/browser/index.html:531
+#: website/public/guides/index.html:325
+#: website/public/guides/javascript/index.html:535
+#: website/public/guides/native/index.html:536
+#: website/public/guides/rl-environments/index.html:543
+#: website/public/index.html:1329 website/public/showcase/aegis/index.html:839
+#: website/public/showcase/ctf/index.html:801
+#: website/public/showcase/dx-ball/index.html:809
+#: website/public/showcase/index.html:361
+#: website/public/showcase/notion/index.html:655
+#: website/public/showcase/th04/index.html:824
+#, python-brace-format
+msgctxt "shared"
+msgid "{ph0}Get started{ph1}"
+msgstr "{ph0}Bắt đầu{ph1}"
+
+#. {ph0}: <a href="../guides/">
+#. {ph1}: </a>
+#: website/public/blog/index.html:269
+#: website/public/blog/reverse-engineering-models/index.html:908
+#: website/public/blog/touhou-reconstruction/index.html:1105
+#: website/public/contributors/index.html:2273
+#: website/public/examples/dino-lab/index.html:500
+#: website/public/faq/index.html:599
+#: website/public/first-investigation/index.html:559
+#: website/public/get-started/index.html:1877
+#: website/public/guides/browser/index.html:532
+#: website/public/guides/index.html:326
+#: website/public/guides/javascript/index.html:536
+#: website/public/guides/native/index.html:537
+#: website/public/guides/rl-environments/index.html:544
+#: website/public/index.html:1330 website/public/showcase/aegis/index.html:840
+#: website/public/showcase/ctf/index.html:802
+#: website/public/showcase/dx-ball/index.html:810
+#: website/public/showcase/index.html:362
+#: website/public/showcase/notion/index.html:656
+#: website/public/showcase/th04/index.html:825
+#, python-brace-format
+msgctxt "shared"
+msgid "{ph0}Guides{ph1}"
+msgstr "{ph0}Hướng dẫn{ph1}"
+
+#. {ph0}: <a href="../showcase/">
+#. {ph1}: </a>
+#: website/public/blog/index.html:270
+#: website/public/blog/reverse-engineering-models/index.html:909
+#: website/public/blog/touhou-reconstruction/index.html:1106
+#: website/public/contributors/index.html:2274
+#: website/public/examples/dino-lab/index.html:501
+#: website/public/faq/index.html:600
+#: website/public/first-investigation/index.html:560
+#: website/public/get-started/index.html:1878
+#: website/public/guides/browser/index.html:533
+#: website/public/guides/index.html:327
+#: website/public/guides/javascript/index.html:537
+#: website/public/guides/native/index.html:538
+#: website/public/guides/rl-environments/index.html:545
+#: website/public/index.html:1331 website/public/showcase/aegis/index.html:841
+#: website/public/showcase/ctf/index.html:803
+#: website/public/showcase/dx-ball/index.html:811
+#: website/public/showcase/index.html:363
+#: website/public/showcase/notion/index.html:657
+#: website/public/showcase/th04/index.html:826
+#, python-brace-format
+msgctxt "shared"
+msgid "{ph0}Showcases{ph1}"
+msgstr "{ph0}Showcases{ph1}"
+
+#. {ph0}: <a href="https://github.com/morluto/rea/tree/main/docs">
+#. {ph1}: </a>
+#: website/public/blog/index.html:272
+#: website/public/blog/reverse-engineering-models/index.html:911
+#: website/public/blog/touhou-reconstruction/index.html:1108
+#: website/public/contributors/index.html:2276
+#: website/public/examples/dino-lab/index.html:503
+#: website/public/faq/index.html:602
+#: website/public/first-investigation/index.html:562
+#: website/public/get-started/index.html:1880
+#: website/public/guides/browser/index.html:535
+#: website/public/guides/index.html:329
+#: website/public/guides/javascript/index.html:539
+#: website/public/guides/native/index.html:540
+#: website/public/guides/rl-environments/index.html:547
+#: website/public/index.html:1333 website/public/showcase/aegis/index.html:843
+#: website/public/showcase/ctf/index.html:805
+#: website/public/showcase/dx-ball/index.html:813
+#: website/public/showcase/index.html:365
+#: website/public/showcase/notion/index.html:659
+#: website/public/showcase/th04/index.html:828
+#, python-brace-format
+msgctxt "shared"
+msgid "{ph0}Docs{ph1}"
+msgstr "{ph0}Tài liệu{ph1}"
+
+#: website/public/blog/index.html:276
+#: website/public/blog/reverse-engineering-models/index.html:915
+#: website/public/blog/touhou-reconstruction/index.html:1112
+#: website/public/contributors/index.html:2280
+#: website/public/examples/dino-lab/index.html:507
+#: website/public/faq/index.html:606
+#: website/public/first-investigation/index.html:566
+#: website/public/get-started/index.html:1884
+#: website/public/guides/browser/index.html:539
+#: website/public/guides/index.html:333
+#: website/public/guides/javascript/index.html:543
+#: website/public/guides/native/index.html:544
+#: website/public/guides/rl-environments/index.html:551
+#: website/public/index.html:1337 website/public/showcase/aegis/index.html:847
+#: website/public/showcase/ctf/index.html:809
+#: website/public/showcase/dx-ball/index.html:817
+#: website/public/showcase/index.html:369
+#: website/public/showcase/notion/index.html:663
+#: website/public/showcase/th04/index.html:832
+msgctxt "shared"
+msgid "Community"
+msgstr "Cộng đồng"
+
+#. {ph0}: <a href="https://x.com/intent/follow?screen_name=reatools">
+#. {ph1}: </a>
+#: website/public/blog/index.html:280
+#: website/public/blog/reverse-engineering-models/index.html:919
+#: website/public/blog/touhou-reconstruction/index.html:1116
+#: website/public/contributors/index.html:2284
+#: website/public/examples/dino-lab/index.html:511
+#: website/public/faq/index.html:610
+#: website/public/first-investigation/index.html:570
+#: website/public/get-started/index.html:1888
+#: website/public/guides/browser/index.html:543
+#: website/public/guides/index.html:337
+#: website/public/guides/javascript/index.html:547
+#: website/public/guides/native/index.html:548
+#: website/public/guides/rl-environments/index.html:555
+#: website/public/index.html:1341 website/public/showcase/aegis/index.html:851
+#: website/public/showcase/ctf/index.html:813
+#: website/public/showcase/dx-ball/index.html:821
+#: website/public/showcase/index.html:373
+#: website/public/showcase/notion/index.html:667
+#: website/public/showcase/th04/index.html:836
+#, python-brace-format
+msgctxt "shared"
+msgid "{ph0}X{ph1}"
+msgstr "{ph0}X{ph1}"
+
+#. {ph0}: <a href="../contributors/">
+#. {ph1}: </a>
+#: website/public/blog/index.html:281
+#: website/public/blog/reverse-engineering-models/index.html:920
+#: website/public/blog/touhou-reconstruction/index.html:1117
+#: website/public/contributors/index.html:2285
+#: website/public/examples/dino-lab/index.html:512
+#: website/public/faq/index.html:611
+#: website/public/first-investigation/index.html:571
+#: website/public/get-started/index.html:1889
+#: website/public/guides/browser/index.html:544
+#: website/public/guides/index.html:338
+#: website/public/guides/javascript/index.html:548
+#: website/public/guides/native/index.html:549
+#: website/public/guides/rl-environments/index.html:556
+#: website/public/index.html:1342 website/public/showcase/aegis/index.html:852
+#: website/public/showcase/ctf/index.html:814
+#: website/public/showcase/dx-ball/index.html:822
+#: website/public/showcase/index.html:374
+#: website/public/showcase/notion/index.html:668
+#: website/public/showcase/th04/index.html:837
+#, python-brace-format
+msgctxt "shared"
+msgid "{ph0}Contributors{ph1}"
+msgstr "{ph0}Người đóng góp{ph1}"
+
+#. {ph0}: <a href="https://github.com/morluto/rea/blob/main/LICENSE">
+#. {ph1}: </a>
+#: website/public/blog/index.html:285
+#: website/public/blog/reverse-engineering-models/index.html:924
+#: website/public/blog/touhou-reconstruction/index.html:1121
+#: website/public/contributors/index.html:2289
+#: website/public/examples/dino-lab/index.html:516
+#: website/public/faq/index.html:615
+#: website/public/first-investigation/index.html:575
+#: website/public/get-started/index.html:1893
+#: website/public/guides/browser/index.html:548
+#: website/public/guides/index.html:342
+#: website/public/guides/javascript/index.html:552
+#: website/public/guides/native/index.html:553
+#: website/public/guides/rl-environments/index.html:560
+#: website/public/index.html:1346 website/public/showcase/aegis/index.html:856
+#: website/public/showcase/ctf/index.html:818
+#: website/public/showcase/dx-ball/index.html:826
+#: website/public/showcase/index.html:378
+#: website/public/showcase/notion/index.html:672
+#: website/public/showcase/th04/index.html:841
+#, python-brace-format
+msgctxt "shared"
+msgid "{ph0}MIT license{ph1}"
+msgstr "{ph0}Giấy phép MIT{ph1}"
+
+#~ msgctxt "page:blog/index.html"
+#~ msgid "REA home"
+#~ msgstr ""
+
+#~ msgctxt "page:blog/reverse-engineering-models/index.html"
+#~ msgid "REA home"
+#~ msgstr ""
+
+#~ msgctxt "page:blog/touhou-reconstruction/index.html"
+#~ msgid "REA home"
+#~ msgstr ""
+
+#~ msgctxt "page:contributors/index.html"
+#~ msgid "REA home"
+#~ msgstr ""
+
+#~ msgctxt "page:examples/dino-lab/index.html"
+#~ msgid "REA home"
+#~ msgstr ""
+
+#~ msgctxt "page:faq/index.html"
+#~ msgid "REA home"
+#~ msgstr ""
+
+#~ msgctxt "page:first-investigation/index.html"
+#~ msgid "REA home"
+#~ msgstr ""
+
+#~ msgctxt "page:get-started/index.html"
+#~ msgid "REA home"
+#~ msgstr ""
+
+#~ msgctxt "page:guides/browser/index.html"
+#~ msgid "REA home"
+#~ msgstr ""
+
+#~ msgctxt "page:guides/index.html"
+#~ msgid "REA home"
+#~ msgstr ""
+
+#~ msgctxt "page:guides/javascript/index.html"
+#~ msgid "REA home"
+#~ msgstr ""
+
+#~ msgctxt "page:guides/native/index.html"
+#~ msgid "REA home"
+#~ msgstr ""
+
+#~ msgctxt "page:guides/rl-environments/index.html"
+#~ msgid "REA home"
+#~ msgstr ""
+
+#~ msgctxt "page:index.html"
+#~ msgid "REA home"
+#~ msgstr ""
+
+#~ msgctxt "page:showcase/aegis/index.html"
+#~ msgid "REA home"
+#~ msgstr ""
+
+#~ msgctxt "page:showcase/ctf/index.html"
+#~ msgid "REA home"
+#~ msgstr ""
+
+#~ msgctxt "page:showcase/dx-ball/index.html"
+#~ msgid "REA home"
+#~ msgstr ""
+
+#~ msgctxt "page:showcase/index.html"
+#~ msgid "REA home"
+#~ msgstr ""
+
+#~ msgctxt "page:showcase/notion/index.html"
+#~ msgid "REA home"
+#~ msgstr ""
+
+#~ msgctxt "page:showcase/th04/index.html"
+#~ msgid "REA home"
+#~ msgstr ""
+
+#~ msgctxt "shared"
+#~ msgid "Source"
+#~ msgstr "Mã nguồn"
+
+#~ msgctxt "shared"
+#~ msgid "MIT license"
+#~ msgstr "Giấy phép MIT"
+
+#~ msgctxt "shared"
+#~ msgid "Join the community"
+#~ msgstr "Tham gia cộng đồng"
+
+#~ msgctxt "shared"
+#~ msgid "Follow us on X"
+#~ msgstr "Theo dõi trên X"
+
+#~ msgctxt "shared"
+#~ msgid "Contributors"
+#~ msgstr "Người đóng góp"
 
 #~ msgctxt "page:faq/index.html"
 #~ msgid ""
