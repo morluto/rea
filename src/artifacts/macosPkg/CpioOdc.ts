@@ -152,64 +152,10 @@ interface LinkGroup {
   readonly penalty: number;
 }
 
-/**
- * Classify one candidate group of same-inode records. AppleDouble records
- * keep their own bytes and never donate or receive a data body. An empty
- * `._` record counts as a sidecar only inside a group carrying validated
- * AppleDouble metadata for a sibling in that same group; otherwise it is a
- * data path in its own right. Returns null when the records do not form a
- * complete, unambiguous group.
- */
-const classifyLinkGroup = (
-  members: readonly CpioMember[],
-  records: readonly LinkRecord[],
-): LinkGroup | null => {
-  const linkCount = records[0]?.linkCount;
-  if (linkCount === undefined || linkCount < 2) return null;
-  if (records.some((record) => record.linkCount !== linkCount)) return null;
-  const definiteSidecars = new Set(
-    records.filter((record) => {
-      const member = members[record.index]!;
-      return (
-        appleDoubleBase(member) !== null &&
-        hasAppleDoubleHeader(member.contents)
-      );
-    }),
-  );
-  const firstDefinite = records.findIndex((record) =>
-    definiteSidecars.has(record),
-  );
-  const data: LinkRecord[] = [];
-  let penalty = 0;
-  for (const [position, record] of records.entries()) {
-    if (definiteSidecars.has(record)) continue;
-    const member = members[record.index]!;
-    const base = appleDoubleBase(member);
-    if (firstDefinite !== -1 && base !== null && member.size === 0) {
-      const sibling = records.some(
-        (other) =>
-          !definiteSidecars.has(other) &&
-          normalizedMemberName(members[other.index]!) === base,
-      );
-      // A sidecar whose data sibling is outside the group may belong to a
-      // record the archive has not shown; preserve that uncertainty.
-      if (!sibling) return null;
-      if (position < firstDefinite) penalty += 1;
-      continue;
-    }
-    data.push(record);
-  }
-  for (const record of definiteSidecars) {
-    const base = appleDoubleBase(members[record.index]!);
-    if (
-      !data.some(
-        (other) => normalizedMemberName(members[other.index]!) === base,
-      )
-    )
-      return null;
-  }
-  return data.length === linkCount ? { data, penalty } : null;
-};
+interface LinkCandidate {
+  readonly end: number;
+  readonly group: LinkGroup;
+}
 
 const resolveLinkGroup = (members: CpioMember[], group: LinkGroup): number => {
   const bodies = group.data.map((record) => members[record.index]!.contents!);
@@ -229,77 +175,274 @@ const resolveLinkGroup = (members: CpioMember[], group: LinkGroup): number => {
   return aliasBytes;
 };
 
+interface LinkSidecar {
+  readonly base: string;
+  readonly definite: boolean;
+  readonly position: number;
+}
+
+interface LinkScan {
+  readonly linkCount: number;
+  readonly data: readonly LinkRecord[];
+  readonly dataNames: ReadonlySet<string>;
+  readonly nonSidecarNames: ReadonlySet<string>;
+  readonly sidecars: readonly LinkSidecar[];
+  readonly definiteCount: number;
+  readonly firstDefinite: number;
+  readonly early: LinkCandidate | null;
+  readonly end: number;
+  readonly complete: boolean;
+}
+
+const sidecarsValid = (
+  entries: readonly LinkSidecar[],
+  dataNames: ReadonlySet<string>,
+  siblingNames: ReadonlySet<string>,
+): boolean =>
+  entries.every((entry) =>
+    entry.definite ? dataNames.has(entry.base) : siblingNames.has(entry.base),
+  );
+
+const penaltyBefore = (
+  entries: readonly LinkSidecar[],
+  first: number,
+): number =>
+  entries.filter((entry) => !entry.definite && entry.position < first).length;
+
+/** Scan one candidate group, stopping when its data records complete it. */
+const scanLinkGroup = (
+  members: CpioMember[],
+  records: readonly LinkRecord[],
+  start: number,
+  spend: () => boolean,
+): LinkScan | null => {
+  const linkCount = records[start]!.linkCount;
+  const data: LinkRecord[] = [];
+  const nonSidecar: LinkRecord[] = [];
+  const dataNames = new Set<string>();
+  const nonSidecarNames = new Set<string>();
+  const sidecars: LinkSidecar[] = [];
+  let definiteCount = 0;
+  let firstDefinite = -1;
+  let early: LinkCandidate | null = null;
+  let end = start;
+  let complete = false;
+  for (let index = start; index < records.length; index += 1) {
+    if (!spend()) return null;
+    const record = records[index]!;
+    if (record.linkCount !== linkCount) break;
+    const member = members[record.index]!;
+    const base = appleDoubleBase(member);
+    const definite = base !== null && hasAppleDoubleHeader(member.contents);
+    if (definite) {
+      definiteCount += 1;
+      if (firstDefinite === -1) firstDefinite = index;
+      sidecars.push({ base, definite: true, position: index });
+    } else {
+      nonSidecar.push(record);
+      nonSidecarNames.add(normalizedMemberName(member));
+      if (base !== null && member.size === 0) {
+        sidecars.push({ base, definite: false, position: index });
+      } else {
+        data.push(record);
+        dataNames.add(normalizedMemberName(member));
+      }
+    }
+    if (
+      early === null &&
+      definiteCount === 0 &&
+      nonSidecar.length === linkCount
+    )
+      early = { end: index + 1, group: { data: [...nonSidecar], penalty: 0 } };
+    if (data.length === linkCount) {
+      end = index + 1;
+      complete = true;
+      break;
+    }
+  }
+  return {
+    linkCount,
+    data,
+    dataNames,
+    nonSidecarNames,
+    sidecars,
+    definiteCount,
+    firstDefinite,
+    early,
+    end,
+    complete,
+  };
+};
+
+/**
+ * A complete group owns the sidecars that trail it; leaving one at the
+ * next boundary would strand it and block the following group.
+ */
+const trailingLinkCandidate = (
+  members: CpioMember[],
+  records: readonly LinkRecord[],
+  scan: LinkScan,
+  spend: () => boolean,
+): LinkCandidate | null => {
+  const trailing = [...scan.sidecars];
+  const trailingNames = new Set(scan.nonSidecarNames);
+  let trailingFirst = scan.firstDefinite;
+  let trailingEnd = scan.end;
+  for (let index = scan.end; index < records.length; index += 1) {
+    if (!spend()) break;
+    const record = records[index]!;
+    if (record.linkCount !== scan.linkCount) break;
+    const member = members[record.index]!;
+    const base = appleDoubleBase(member);
+    const definite = base !== null && hasAppleDoubleHeader(member.contents);
+    const tentative = base !== null && member.size === 0;
+    if (!definite && !tentative) break;
+    if (definite ? !scan.dataNames.has(base) : !trailingNames.has(base)) break;
+    trailing.push({ base, definite, position: index });
+    if (tentative) trailingNames.add(normalizedMemberName(member));
+    if (definite && trailingFirst === -1) trailingFirst = index;
+    trailingEnd = index + 1;
+  }
+  if (
+    trailingEnd === scan.end ||
+    trailingFirst === -1 ||
+    !sidecarsValid(trailing, scan.dataNames, trailingNames)
+  )
+    return null;
+  return {
+    end: trailingEnd,
+    group: {
+      data: [...scan.data],
+      penalty: penaltyBefore(trailing, trailingFirst),
+    },
+  };
+};
+
+const linkCandidatesAt = (
+  members: CpioMember[],
+  records: readonly LinkRecord[],
+  start: number,
+  spend: () => boolean,
+): LinkCandidate[] => {
+  if (start >= records.length || records[start]!.linkCount < 2) return [];
+  const scan = scanLinkGroup(members, records, start, spend);
+  if (scan === null) return [];
+  if (!scan.complete) return scan.early === null ? [] : [scan.early];
+  const candidates: LinkCandidate[] = [];
+  if (scan.early !== null) candidates.push(scan.early);
+  if (
+    scan.definiteCount > 0 &&
+    sidecarsValid(scan.sidecars, scan.dataNames, scan.nonSidecarNames)
+  )
+    candidates.push({
+      end: scan.end,
+      group: {
+        data: [...scan.data],
+        penalty: penaltyBefore(scan.sidecars, scan.firstDefinite),
+      },
+    });
+  const trailing = trailingLinkCandidate(members, records, scan, spend);
+  if (trailing !== null) candidates.push(trailing);
+  return candidates;
+};
+
 /**
  * Resolve single-body hard-link aliases for one device/inode sequence.
  * Writers can reuse the inode after a complete group, so the sequence is
- * partitioned into complete groups. A partition that needs a later
- * AppleDouble header to reclassify an earlier ordinary `._` file loses to
- * one that completes that file's own group first.
+ * partitioned into complete groups. AppleDouble records keep their own
+ * bytes and never donate or receive a data body: an empty `._` record
+ * counts as a sidecar only inside a group carrying validated AppleDouble
+ * metadata for a sibling in that same group, and a partition that needs a
+ * later AppleDouble header to reclassify an earlier ordinary `._` file
+ * loses to one that completes that file's own group first.
+ *
+ * Each group boundary offers at most three candidates (the group
+ * completing with empty `._` records as data, the group completing on
+ * definite data records, and that group plus its trailing owned
+ * sidecars), each found by one forward scan. Boundaries are visited once
+ * and total scan work is capped linearly in the record count, so a
+ * package-controlled link group cannot monopolize CPU. Among candidate
+ * partitions the resolver prefers the one resolving the longest prefix,
+ * then the lowest penalty, then the candidate consuming trailing
+ * sidecars.
  */
 const resolveHardLinks = (
   members: CpioMember[],
   records: readonly LinkRecord[],
 ): number => {
-  const candidates = new Map<number, Map<number, LinkGroup>>();
-  for (let start = 0; start < records.length; start += 1) {
-    const linkCount = records[start]!.linkCount;
-    let definiteData = 0;
-    for (let end = start + 1; end <= records.length; end += 1) {
-      const record = records[end - 1]!;
-      if (record.linkCount !== linkCount) break;
-      const member = members[record.index]!;
-      const definiteSidecar =
-        appleDoubleBase(member) !== null &&
-        hasAppleDoubleHeader(member.contents);
-      const tentativeSidecar =
-        appleDoubleBase(member) !== null && member.size === 0;
-      if (!definiteSidecar && !tentativeSidecar) definiteData += 1;
-      if (definiteData > linkCount) break;
-      if (end - start > 4 * linkCount + 8) break;
-      const group = classifyLinkGroup(members, records.slice(start, end));
-      if (group !== null) {
-        const byEnd = candidates.get(start) ?? new Map<number, LinkGroup>();
-        byEnd.set(end, group);
-        candidates.set(start, byEnd);
+  if (records.length === 0) return 0;
+  let budget = 64 * records.length + 1024;
+  const spend = (): boolean => {
+    budget -= 1;
+    return budget >= 0;
+  };
+  const cache = new Map<number, LinkCandidate[]>();
+  const candidates = (start: number): LinkCandidate[] => {
+    const cached = cache.get(start);
+    if (cached !== undefined) return cached;
+    const found = linkCandidatesAt(members, records, start, spend);
+    cache.set(start, found);
+    return found;
+  };
+  const reachable = new Set<number>([0]);
+  const stack = [0];
+  while (stack.length > 0) {
+    const start = stack.pop()!;
+    for (const candidate of candidates(start)) {
+      if (!reachable.has(candidate.end)) {
+        reachable.add(candidate.end);
+        stack.push(candidate.end);
       }
     }
   }
-  const best = new Map<number, { penalty: number; next: number }>();
-  best.set(records.length, { penalty: 0, next: records.length });
-  for (let start = records.length - 1; start >= 0; start -= 1) {
-    for (const [end, group] of candidates.get(start) ?? []) {
-      const rest = best.get(end);
-      if (rest === undefined) continue;
-      const penalty = group.penalty + rest.penalty;
-      const current = best.get(start);
+  interface Best {
+    readonly reach: number;
+    readonly penalty: number;
+    readonly next: number;
+    readonly group: LinkGroup | null;
+  }
+  const best = new Map<number, Best>();
+  best.set(records.length, {
+    reach: records.length,
+    penalty: 0,
+    next: records.length,
+    group: null,
+  });
+  for (const start of [...reachable].sort((a, b) => b - a)) {
+    if (start === records.length) continue;
+    let chosen: Best = { reach: start, penalty: 0, next: start, group: null };
+    for (const candidate of candidates(start)) {
+      const rest = best.get(candidate.end) ?? {
+        reach: candidate.end,
+        penalty: 0,
+        next: candidate.end,
+        group: null,
+      };
+      const penalty = candidate.group.penalty + rest.penalty;
       if (
-        current === undefined ||
-        penalty < current.penalty ||
-        (penalty === current.penalty && end < current.next)
+        rest.reach > chosen.reach ||
+        (rest.reach === chosen.reach &&
+          (chosen.group === null ||
+            penalty < chosen.penalty ||
+            (penalty === chosen.penalty && candidate.end > chosen.next)))
       )
-        best.set(start, { penalty, next: end });
+        chosen = {
+          reach: rest.reach,
+          penalty,
+          next: candidate.end,
+          group: candidate.group,
+        };
     }
+    best.set(start, chosen);
   }
   let aliasBytes = 0;
   let start = 0;
   while (start < records.length) {
     const chosen = best.get(start);
-    if (chosen !== undefined && chosen.next > start) {
-      aliasBytes += resolveLinkGroup(
-        members,
-        candidates.get(start)!.get(chosen.next)!,
-      );
-      start = chosen.next;
-      continue;
-    }
-    // No partition covers the rest: resolve a complete leading group if
-    // one exists, then leave the remainder exactly as recorded.
-    const leading = [...(candidates.get(start) ?? [])].sort(
-      (a, b) => a[1].penalty - b[1].penalty || a[0] - b[0],
-    )[0];
-    if (leading === undefined) break;
-    aliasBytes += resolveLinkGroup(members, leading[1]);
-    start = leading[0];
+    if (chosen === undefined || chosen.group === null || chosen.next <= start)
+      break;
+    aliasBytes += resolveLinkGroup(members, chosen.group);
+    start = chosen.next;
   }
   return aliasBytes;
 };
@@ -467,9 +610,12 @@ const parseCpioOdcInto = (
     } else if (kind === "file") contents = Buffer.from(body);
     if (kind === "file" && contents !== null) {
       const links = octalField(header, 36, 6, "nlink");
+      if (!links.ok) return links;
       const device = octalField(header, 6, 6, "dev");
+      if (!device.ok) return device;
       const inode = octalField(header, 12, 6, "ino");
-      if (links.ok && device.ok && inode.ok && links.value > 1) {
+      if (!inode.ok) return inode;
+      if (links.value > 1) {
         const key = `${String(device.value)}:${String(inode.value)}`;
         const records = hardLinks.get(key) ?? [];
         records.push({ index: members.length, linkCount: links.value });
