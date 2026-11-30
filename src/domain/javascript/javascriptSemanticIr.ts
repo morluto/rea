@@ -399,9 +399,13 @@ export interface JavaScriptSemanticResourceOperation {
   readonly resolution: "complete" | "partial";
 }
 
-/** Abstract instance identity scoped to one source constructor. */
+/** Possible abstract instance identities, each scoped to one source constructor. */
 export type JavaScriptSemanticInstanceReceiver =
-  | { readonly kind: "instance"; readonly id: string; readonly reason?: string }
+  | {
+      readonly kind: "instance";
+      readonly ids: readonly string[];
+      readonly reason?: string;
+    }
   | { readonly kind: "unresolved"; readonly reason: string };
 
 /** One static property read/write, spread, or destructuring candidate. */

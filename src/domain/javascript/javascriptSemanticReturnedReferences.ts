@@ -81,6 +81,8 @@ export interface SemanticReturnedReferenceResult {
   readonly callables: ReadonlySet<t.Function>;
   /** Class values at the selected path when looking up callable targets. */
   readonly classes?: ReadonlySet<t.Class>;
+  /** Allocation and lexical receiver sources at the selected path. */
+  readonly receiverSources?: ReadonlySet<t.NewExpression | t.ThisExpression>;
   /** A visible invocation-method mutation prevents a source-local result proof. */
   readonly unresolvedInvocation?: boolean;
   /** Both states close the supported source-local may-target graph. Widened joins projections without dropping represented targets; it does not claim runtime completeness. */
@@ -147,6 +149,10 @@ export const createSemanticReturnedReferences = (
     const functions = new Set<t.Function>();
     const classes =
       consumption === "callable-target" ? new Set<t.Class>() : undefined;
+    const receiverSources =
+      classes === undefined
+        ? undefined
+        : new Set<t.NewExpression | t.ThisExpression>();
     const work: Candidate[] = [];
     // A transition depends on the source read and current projection, not the
     // initializer history used to reach it. Keeping history out of the key lets
@@ -169,6 +175,7 @@ export const createSemanticReturnedReferences = (
       callables: functions,
       precision: "exact",
       ...(classes === undefined ? {} : { classes }),
+      ...(receiverSources === undefined ? {} : { receiverSources }),
     };
     // The invocation owner retains the actual callable receiver. A bare alias
     // of fn.call has lost that receiver and cannot execute fn by itself.
@@ -673,13 +680,18 @@ export const createSemanticReturnedReferences = (
                 ) ?? [],
             });
         });
+      } else if (
+        receiverSources !== undefined &&
+        (t.isNewExpression(node) || t.isThisExpression(node))
+      ) {
+        if (current.path === undefined || current.path.length === 0)
+          receiverSources.add(node);
       } else if (t.isNewExpression(node)) {
-        if (classes === undefined)
-          pending.push({
-            ...current,
-            node: node.callee,
-            classKind: "instance",
-          });
+        pending.push({
+          ...current,
+          node: node.callee,
+          classKind: "instance",
+        });
       } else if (t.isClass(node)) {
         if (current.path?.length === 0) classes?.add(node);
         readsAmbientEffects = true;

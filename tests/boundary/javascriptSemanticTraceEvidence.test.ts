@@ -272,11 +272,8 @@ it("traces an instance property read to its constructor write through CLI and MC
     function Runner() { this.distance = 0; }
     function updateDistance() { return this.distance; }
     Runner.prototype.update = updateDistance;
-    const holder = { Runner };
-    const first = new Runner();
-    const second = new holder.Runner();
-    first.update();
-    second.update();`,
+    new Runner().update();
+    [1].map(updateDistance, { distance: 99 });`,
   );
   const cli = createCli({});
   const analyzed = await serveCli(cli, completeApplicationAnalysis(root));
@@ -332,9 +329,13 @@ it("traces an instance property read to its constructor write through CLI and MC
       expect.objectContaining({
         node_id: distanceRead?.node_id,
         family: "object-flow",
-        detail: expect.stringContaining(
-          "an allocation has an uncertain constructor",
-        ),
+        candidate_node_ids: [
+          graph.nodes.find(
+            ({ kind, label }) =>
+              kind === "property-slot" && label === "distance",
+          )?.node_id,
+        ],
+        detail: expect.stringContaining("this receiver is uncertain"),
       }),
     );
   } finally {

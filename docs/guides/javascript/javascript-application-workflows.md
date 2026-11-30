@@ -441,10 +441,13 @@ Its `object_binding_id` is null. Resolved relations identify the property on
 that abstract receiver.
 Runtime instance identity, property presence, mutation order, and values
 remain unproven. Visible method extraction, including prototype destructuring,
-and rebinding can make relations candidate and add `object-flow` unknowns.
+callback use, and rebinding can make relations candidate and add `object-flow`
+unknowns. Reading a getter or invoking a setter on a prototype can also make
+its `this` relations candidate. A method installed on multiple prototypes can
+retain a candidate slot for each known constructor.
 Subclassing, replacement returns, and multiple or potentially repeating local
 `new` sites can also introduce uncertainty. Statically identifiable constructor
-member aliases contribute possible targets when checking these uses.
+and instance member aliases contribute possible targets when checking these uses.
 Property traces traverse resolved relations. Dynamic keys, nested receiver
 paths, and unsupported `this` scopes retain an access-specific unknown.
 

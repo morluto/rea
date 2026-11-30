@@ -5,6 +5,9 @@ import {
   javaScriptExpressionWrapperTarget,
   readExactJavaScriptLiteral,
   semanticStaticPropertyKey,
+  semanticWriteSiteReadsFirst,
+  semanticWriteSiteTarget,
+  semanticWriteTargets,
   unwrapJavaScriptExpression,
 } from "./javascriptAstValues.js";
 import { semanticCallableResultExpressions } from "./javascriptSemanticCallableResults.js";
@@ -15,11 +18,9 @@ import {
 import type { JavaScriptSemanticInstanceReceiver } from "./javascriptSemanticIr.js";
 import { semanticIsNonRepeatingTopLevel } from "./javascriptSemanticMutationInitializers.js";
 import { createSemanticReturnedReferences } from "./javascriptSemanticReturnedReferences.js";
-import {
-  resolveSemanticBindingState,
-  type JavaScriptSemanticAnalysisState,
-  type JavaScriptSemanticBindingState,
-  type JavaScriptSemanticInitializer,
+import type {
+  JavaScriptSemanticAnalysisState,
+  JavaScriptSemanticInitializer,
 } from "./javascriptSemanticState.js";
 import { createSemanticLexicalThisReceiver } from "./javascriptSemanticThisReceivers.js";
 import { traverseJavaScriptValueAst } from "./javascriptSemanticTraversal.js";
@@ -31,7 +32,7 @@ type Constructor =
   | t.FunctionExpression;
 
 interface InstanceFamily {
-  readonly methods: Map<string, t.Node>;
+  readonly methods: Map<string, t.Node[]>;
   uncertainty?: string;
   methodUncertainty?: string;
   allocation?: t.NewExpression;
@@ -55,6 +56,12 @@ const patternKey = (property: t.ObjectPattern["properties"][number]) =>
   t.isObjectProperty(property)
     ? semanticStaticPropertyKey(property.key, property.computed)
     : null;
+
+const accessorKind = (node: t.Node) =>
+  (t.isClassMethod(node) || t.isObjectMethod(node)) &&
+  (node.kind === "get" || node.kind === "set")
+    ? node.kind
+    : undefined;
 
 const mayReplaceReceiver = (constructor: Constructor): boolean => {
   const body = t.isClass(constructor)
@@ -87,22 +94,26 @@ export const createSemanticInstanceReceiver = (
     if (side === "static" || owner === undefined)
       return { kind: "unresolved", reason: "no local instance receiver" };
     index ??= indexInstanceReceivers(state, lexicalReceiver);
-    const constructor = index.prototypeOwner(owner);
-    if (!isConstructor(constructor))
+    const constructors = [...index.ownersOf(owner)];
+    const constructor = constructors[0];
+    if (constructor === undefined)
       return { kind: "unresolved", reason: "no local instance receiver" };
     const family = index.families.get(constructor);
-    if (family === undefined)
-      return { kind: "unresolved", reason: "no local instance receiver" };
     const rebindableMethod =
       owner !== constructor ||
-      (t.isClassMethod(boundary) && boundary.kind === "method");
+      (t.isClassMethod(boundary) && boundary.kind !== "constructor");
     const reason =
-      family.uncertainty ??
+      (constructors.length > 1
+        ? "the method is installed on multiple prototypes"
+        : undefined) ??
+      family?.uncertainty ??
       index.methodUncertainty.get(boundary ?? owner) ??
-      (rebindableMethod ? family.methodUncertainty : undefined);
+      (rebindableMethod ? family?.methodUncertainty : undefined);
     return {
       kind: "instance",
-      id: `instance:${constructor.start ?? -1}:${constructor.end ?? -1}`,
+      ids: constructors.map(
+        ({ start, end }) => `instance:${start ?? -1}:${end ?? -1}`,
+      ),
       ...(reason === undefined ? {} : { reason }),
     };
   };
@@ -113,11 +124,10 @@ const indexInstanceReceivers = (
   lexicalReceiver: ReturnType<typeof createSemanticLexicalThisReceiver>,
 ) => {
   const families = new Map<Constructor, InstanceFamily>();
-  const prototypeMethods = new Map<t.Node, Constructor | null>();
-  const prototypeOwner = (node: t.Node) => {
-    const owner = prototypeMethods.get(node);
-    return owner === undefined ? node : owner;
-  };
+  const prototypeMethods = new Map<t.Node, Set<Constructor>>();
+  const ownersOf = (node: t.Node) =>
+    prototypeMethods.get(node) ??
+    (isConstructor(node) && families.has(node) ? [node] : []);
   const methodUncertainty = new Map<t.Node, string>();
   const definitions = new WeakSet<t.Node>();
   const allocations = new WeakMap<t.NewExpression, readonly Constructor[]>();
@@ -160,6 +170,32 @@ const indexInstanceReceivers = (
     };
   };
   const constructors = (node: t.Node) => constructorSelection(node).owners;
+  const methodNames = new Set<string>();
+  const addMethod = (
+    family: InstanceFamily,
+    key: string | null,
+    method: t.Node,
+  ): void => {
+    const methods = key === null ? undefined : family.methods.get(key);
+    const accessor = accessorKind(method);
+    if (
+      key === null ||
+      methods?.some((previous) => {
+        const previousAccessor = accessorKind(previous);
+        return (
+          accessor === undefined ||
+          previousAccessor === undefined ||
+          accessor === previousAccessor
+        );
+      })
+    )
+      family.uncertainty ??= "the instance method definition is ambiguous";
+    if (key !== null) {
+      if (methods === undefined) family.methods.set(key, [method]);
+      else methods.push(method);
+      methodNames.add(key);
+    }
+  };
   const familyFor = (constructor: Constructor): InstanceFamily => {
     let family = families.get(constructor);
     if (family === undefined) {
@@ -168,21 +204,20 @@ const indexInstanceReceivers = (
         family.uncertainty =
           "the constructor may return a replacement receiver";
       families.set(constructor, family);
+      if (t.isClass(constructor))
+        for (const method of constructor.body.body)
+          if (
+            t.isClassMethod(method) &&
+            !method.static &&
+            method.kind !== "constructor"
+          )
+            addMethod(
+              family,
+              semanticStaticPropertyKey(method.key, method.computed),
+              method,
+            );
     }
     return family;
-  };
-  const methodNames = new Set<string>();
-  const addMethod = (
-    family: InstanceFamily,
-    key: string | null,
-    method: t.Node,
-  ): void => {
-    if (key === null || family.methods.has(key))
-      family.uncertainty ??= "the instance method definition is ambiguous";
-    if (key !== null) {
-      family.methods.set(key, method);
-      methodNames.add(key);
-    }
   };
   const prototypeOwners = (node: t.Node): readonly Constructor[] => {
     node = unwrapJavaScriptExpression(node).node;
@@ -226,7 +261,7 @@ const indexInstanceReceivers = (
       : [selected(propertyKey(target), right)];
     if (!replacement && properties.every(({ methods }) => methods.length === 0))
       return;
-    definitions.add(target);
+    if (replacement) definitions.add(target);
     for (const constructor of owners) {
       const family = familyFor(constructor);
       if (!complete || owners.length !== 1)
@@ -246,20 +281,26 @@ const indexInstanceReceivers = (
             "the prototype has additional or inherited properties";
       }
       for (const { key, methods, exact } of properties) {
+        if (
+          !replacement &&
+          key !== null &&
+          family.methods
+            .get(key)
+            ?.some((method) => accessorKind(method) !== undefined)
+        )
+          continue;
         for (const method of methods) {
           addMethod(family, key, method);
-          const previous = prototypeMethods.get(method);
-          prototypeMethods.set(
-            method,
-            previous === undefined || previous === constructor
-              ? constructor
-              : null,
-          );
+          const methodOwners =
+            prototypeMethods.get(method) ?? new Set<Constructor>();
+          methodOwners.add(constructor);
+          prototypeMethods.set(method, methodOwners);
           if (!exact)
             methodUncertainty.set(
               method,
               "the prototype method assignment has an uncertain callable",
             );
+          definitions.add(target);
         }
       }
     }
@@ -274,17 +315,6 @@ const indexInstanceReceivers = (
             familyFor(base).uncertainty ??=
               "a subclass can supply the receiver";
         }
-        for (const method of node.body.body)
-          if (
-            t.isClassMethod(method) &&
-            !method.static &&
-            method.kind === "method"
-          )
-            addMethod(
-              family,
-              semanticStaticPropertyKey(method.key, method.computed),
-              method,
-            );
       } else if (t.isAssignmentExpression(node)) definePrototype(node);
       else if (t.isNewExpression(node)) {
         const { owners, complete } = constructorSelection(node.callee);
@@ -304,61 +334,17 @@ const indexInstanceReceivers = (
     },
   });
 
-  if (families.size === 0)
-    return { families, prototypeOwner, methodUncertainty };
+  if (families.size === 0) return { families, ownersOf, methodUncertainty };
 
-  // Instance aliases are may-use evidence. Memoize each queried binding
-  // independently so a cycle cut cannot hide candidates from a later query.
-  const bindingOf = (node: t.Node) =>
-    t.isIdentifier(node)
-      ? resolveSemanticBindingState(state, node, node.name)
-      : undefined;
-  const instanceAliases = new WeakMap<
-    JavaScriptSemanticBindingState,
-    ReadonlySet<Constructor>
-  >();
-  const localInstances = (root: t.Node): ReadonlySet<Constructor> => {
-    const binding = bindingOf(unwrapJavaScriptExpression(root).node);
-    const cached =
-      binding === undefined ? undefined : instanceAliases.get(binding);
-    if (cached !== undefined) return cached;
-    const pending = [root];
-    const seen = new Set<JavaScriptSemanticBindingState>();
-    const owners = new Set<Constructor>();
-    for (const candidate of pending) {
-      const node = unwrapJavaScriptExpression(candidate).node;
-      if (t.isIdentifier(node)) {
-        const sourceBinding = bindingOf(node);
-        if (sourceBinding === undefined || seen.has(sourceBinding)) continue;
-        seen.add(sourceBinding);
-        const known = instanceAliases.get(sourceBinding);
-        if (known !== undefined) {
-          for (const owner of known) owners.add(owner);
-        } else {
-          for (const { node: source, projection } of sourceBinding.initializers)
-            if (projection.length === 0) pending.push(source);
-        }
-      } else if (t.isNewExpression(node)) {
-        for (const constructor of allocations.get(node) ?? [])
-          owners.add(constructor);
-      } else if (t.isThisExpression(node)) {
-        const { owner, side } = lexicalReceiver(node);
-        if (side === "static" || owner === undefined) continue;
-        const constructor = prototypeOwner(owner);
-        if (isConstructor(constructor) && families.has(constructor))
-          owners.add(constructor);
-      } else if (t.isConditionalExpression(node)) {
-        pending.push(node.consequent, node.alternate);
-      } else if (t.isLogicalExpression(node)) {
-        pending.push(node.left, node.right);
-      } else if (t.isSequenceExpression(node)) {
-        const last = node.expressions.at(-1);
-        if (last !== undefined) pending.push(last);
+  function* localInstances(root: t.Node): Generator<Constructor> {
+    for (const source of projectedCallables(root).receiverSources ?? []) {
+      if (t.isNewExpression(source)) yield* allocations.get(source) ?? [];
+      else {
+        const { owner, side } = lexicalReceiver(source);
+        if (owner !== undefined && side !== "static") yield* ownersOf(owner);
       }
     }
-    if (binding !== undefined) instanceAliases.set(binding, owners);
-    return owners;
-  };
+  }
   const expressionUse = (node: t.Node) => {
     let parent = state.parentsByNode.get(node);
     while (
@@ -381,6 +367,7 @@ const indexInstanceReceivers = (
   const flagMethodUse = (
     constructor: Constructor,
     key: string | null,
+    prototypeAccess?: { read: boolean; write: boolean; definition?: boolean },
   ): void => {
     const family = families.get(constructor);
     if (family === undefined) return;
@@ -389,8 +376,23 @@ const indexInstanceReceivers = (
         "a dynamic property use can detach or replace a method";
       return;
     }
-    const method = family.methods.get(key);
-    if (method !== undefined) flagDetachedMethod(method);
+    for (const method of family.methods.get(key) ?? []) {
+      switch (accessorKind(method)) {
+        case "get":
+          if (prototypeAccess?.read)
+            methodUncertainty.set(method, "the getter is read on a prototype");
+          break;
+        case "set":
+          if (prototypeAccess?.write)
+            methodUncertainty.set(
+              method,
+              "the setter is invoked on a prototype",
+            );
+          break;
+        default:
+          if (!prototypeAccess?.definition) flagDetachedMethod(method);
+      }
+    }
   };
   const flagPattern = (pattern: t.ObjectPattern, source: t.Node): void => {
     for (const constructor of localInstances(source))
@@ -406,26 +408,37 @@ const indexInstanceReceivers = (
       for (const constructor of constructors(source)) {
         if (t.isObjectPattern(value))
           for (const member of value.properties)
-            flagMethodUse(constructor, patternKey(member));
+            flagMethodUse(constructor, patternKey(member), {
+              read: true,
+              write: false,
+            });
         else flagMethodUse(constructor, null);
       }
     }
   };
-  const flagCallableUse = (node: t.Node, reason: string): void => {
+  const flagCallableUse = (node: t.Node, reason?: string): void => {
     for (const callable of callableSelection(node).targets) {
       if (prototypeMethods.has(callable)) flagDetachedMethod(callable);
-      if (!isConstructor(callable)) continue;
+      if (reason === undefined || !isConstructor(callable)) continue;
       const family = families.get(callable);
       if (family !== undefined) family.uncertainty ??= reason;
     }
   };
+  const writeSites = new WeakMap<t.Node, t.Node>();
   traverseJavaScriptValueAst(state.program, state.erasedSyntaxNodes, {
     enter(node) {
+      const writeTarget = semanticWriteSiteTarget(node);
+      if (writeTarget !== null)
+        for (const target of semanticWriteTargets(writeTarget))
+          if (isMember(target)) writeSites.set(target, node);
       if (t.isCallExpression(node) || t.isOptionalCallExpression(node)) {
         flagCallableUse(
           node.callee,
           "the constructor is called without a new receiver",
         );
+        if (prototypeMethods.size !== 0)
+          for (const argument of node.arguments)
+            if (t.isExpression(argument)) flagCallableUse(argument);
       } else if (
         t.isVariableDeclarator(node) &&
         t.isObjectPattern(node.id) &&
@@ -438,11 +451,12 @@ const indexInstanceReceivers = (
       ) {
         flagPattern(node.left, node.right);
       }
-      if (!isMember(node) || definitions.has(node)) return;
+      if (!isMember(node)) return;
       const key = propertyKey(node);
       const { expression, parent } = expressionUse(node);
       if (
         key === "prototype" &&
+        !definitions.has(node) &&
         (!isMember(parent) || parent.object !== expression)
       ) {
         for (const constructor of prototypeOwners(node)) {
@@ -459,8 +473,15 @@ const indexInstanceReceivers = (
         );
       }
       if (key !== null && !methodNames.has(key)) return;
-      for (const constructor of prototypeOwners(node.object))
-        flagMethodUse(constructor, key);
+      const writeSite = writeSites.get(node);
+      for (const constructor of prototypeOwners(node.object)) {
+        flagMethodUse(constructor, key, {
+          read:
+            writeSite === undefined || semanticWriteSiteReadsFirst(writeSite),
+          write: writeSite !== undefined && !t.isUnaryExpression(writeSite),
+          definition: definitions.has(node),
+        });
+      }
       const directCall =
         (t.isCallExpression(parent) || t.isOptionalCallExpression(parent)) &&
         parent.callee === expression;
@@ -469,5 +490,5 @@ const indexInstanceReceivers = (
           flagMethodUse(constructor, key);
     },
   });
-  return { families, prototypeOwner, methodUncertainty };
+  return { families, ownersOf, methodUncertainty };
 };
