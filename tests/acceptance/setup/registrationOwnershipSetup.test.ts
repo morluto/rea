@@ -309,9 +309,13 @@ for (const [label, root, manifest, identity] of [
     expect(await readFile(config, "utf8")).toBe(original);
   });
 
-for (const runtime of ["removed", "current"] as const)
+for (const [runtime, launcher] of [
+  ["removed", ["rea-agents", "scripts", "rea.mjs"]],
+  ["current", ["rea-agents", "scripts", "rea.mjs"]],
+  ["removed", [".bin", "rea"]],
+] as const)
   cliTest(
-    `setup refreshes a launcher from a removed npx cache entry (${runtime} runtime)`,
+    `setup refreshes a launcher from a removed npx cache entry (${runtime} runtime, ${launcher.join("/")})`,
     async ({ cli }) => {
       const home = await createTestTempDirectory("rea-setup-removed-npx-");
       const config = join(home, ".claude.json");
@@ -326,9 +330,7 @@ for (const runtime of ["removed", "current"] as const)
         "_npx",
         "af752b90495482d7",
         "node_modules",
-        "rea-agents",
-        "scripts",
-        "rea.mjs",
+        ...launcher,
       );
       const original = JSON.stringify({
         mcpServers: {
@@ -387,11 +389,25 @@ for (const runtime of ["removed", "current"] as const)
 
 // Only setup's own npx cache layout is accepted without a manifest.
 for (const [label, segments] of [
-  ["a removed global install", ["lib", "node_modules", "rea-agents"]],
-  ["a non-npx cache key", ["_npx", "af752b90", "node_modules", "rea-agents"]],
+  [
+    "a removed global install",
+    ["lib", "node_modules", "rea-agents", "scripts", "rea.mjs"],
+  ],
+  ["a non-npx cache key", ["_npx", "af752b90", "node_modules", ".bin", "rea"]],
   [
     "another package in npx",
-    ["_npx", "af752b90495482d7", "node_modules", "other-agents"],
+    [
+      "_npx",
+      "af752b90495482d7",
+      "node_modules",
+      "other-agents",
+      "scripts",
+      "rea.mjs",
+    ],
+  ],
+  [
+    "another bin in npx",
+    ["_npx", "af752b90495482d7", "node_modules", ".bin", "other"],
   ],
 ] as const)
   cliTest(
@@ -402,7 +418,7 @@ for (const [label, segments] of [
       const runtime = join(home, "old-runtime", "node");
       await mkdir(dirname(runtime), { recursive: true });
       await writeFile(runtime, "");
-      const script = join(home, "npm-cache", ...segments, "scripts", "rea.mjs");
+      const script = join(home, "npm-cache", ...segments);
       const original = JSON.stringify({
         mcpServers: { rea: { command: runtime, args: [script, "mcp"] } },
       });

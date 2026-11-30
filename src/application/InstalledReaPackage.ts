@@ -80,29 +80,39 @@ export const installedReaPackageEvidence = (
   return evidence.every((value) => value === "absent") ? "absent" : "unknown";
 };
 
+/** The launcher spellings setup saves from an npx cache, relative to `node_modules`. */
+const NPX_LAUNCHER_LAYOUTS: readonly (readonly string[])[] = [
+  // POSIX setup saves the `rea` alias npm exec puts on PATH.
+  [".bin", PRODUCT_IDENTITY.cliBinary],
+  // Windows setup saves the package's CLI script.
+  [PRODUCT_IDENTITY.packageName, "scripts", "rea.mjs"],
+];
+
 /**
- * Whether a saved launcher script is REA's CLI in an npx cache entry that npm
- * has since removed. Setup writes this exact layout when it runs through
- * `npx rea-agents setup`, and a cache prune deletes it. With the package gone
- * there is no manifest to verify, so this deliberately accepts the lexical
- * layout `_npx/<16 hex>/node_modules/rea-agents/scripts/rea.mjs` as REA's own:
- * otherwise `npx rea-agents@latest setup` could not repair its own entry.
- * A script that still exists, or that cannot be checked, is not removed.
+ * Whether a saved launcher is REA's CLI in an npx cache entry that npm has
+ * since removed. Setup writes one of these layouts under `_npx/<16 hex>/
+ * node_modules` when it runs through `npx rea-agents setup`, and a cache
+ * prune deletes it. With the package gone there is no manifest to verify, so
+ * this deliberately accepts the lexical layout as REA's own: otherwise
+ * `npx rea-agents@latest setup` could not repair its own entry. A launcher
+ * that still exists, or that cannot be checked, is not removed.
  */
 export const removedNpxReaScript = (
   path: string,
   platform: NodeJS.Platform,
 ): boolean => {
   const segments = packageRunnerSegments(path, platform);
-  const modules = segments.length - 4;
-  if (
-    segments[modules] !== "node_modules" ||
-    segments[modules + 1] !== PRODUCT_IDENTITY.packageName ||
-    segments[modules + 2] !== "scripts" ||
-    segments[modules + 3] !== "rea.mjs" ||
-    !npxCache(segments, modules)
-  )
-    return false;
+  const matches = NPX_LAUNCHER_LAYOUTS.some((layout) => {
+    const modules = segments.length - layout.length - 1;
+    return (
+      segments[modules] === "node_modules" &&
+      layout.every(
+        (segment, index) => segments[modules + 1 + index] === segment,
+      ) &&
+      npxCache(segments, modules)
+    );
+  });
+  if (!matches) return false;
   try {
     lstatSync(path);
     return false;
