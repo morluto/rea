@@ -7,7 +7,7 @@ import { expect, it, vi } from "vitest";
 import { normalizeKunaAddress } from "../../../../src/kuna/KunaAddress.js";
 import {
   KunaCallGraphReader,
-  parseKunaIncomingReferences,
+  parseKunaReferences,
 } from "../../../../src/kuna/KunaReferenceFiles.js";
 
 vi.mock("node:v8", { spy: true });
@@ -278,9 +278,7 @@ const xrefs = () => ({
 });
 
 it("keeps exact endpoints, deduplicates sites and counts excluded forwarding aliases", () => {
-  expect(
-    parseKunaIncomingReferences(wire(xrefs()), input, "0x2000"),
-  ).toMatchObject({
+  expect(parseKunaReferences(wire(xrefs()), input, "0x2000")).toMatchObject({
     ok: true,
     value: { addresses: ["0x1004"], rows: 3, excludedAliasRows: 1 },
   });
@@ -319,9 +317,7 @@ it("preserves pointer and walk coverage separately and rejects inconsistent poin
     data_refs_count: 1,
     data_refs: [pointer],
   };
-  expect(
-    parseKunaIncomingReferences(wire(source), input, "0x2000"),
-  ).toMatchObject({
+  expect(parseKunaReferences(wire(source), input, "0x2000")).toMatchObject({
     ok: true,
     value: {
       addresses: ["0x1004", "0x4000"],
@@ -337,9 +333,7 @@ it("preserves pointer and walk coverage separately and rejects inconsistent poin
     },
   });
   pointer.to_address_hex = "0x2001";
-  expect(
-    parseKunaIncomingReferences(wire(source), input, "0x2000"),
-  ).toMatchObject({
+  expect(parseKunaReferences(wire(source), input, "0x2000")).toMatchObject({
     ok: false,
     error: { code: "xref_endpoints" },
   });
@@ -363,15 +357,14 @@ it("counts pointer rows excluded because they target a forwarding alias", () => 
     data_refs_count: 2,
     data_refs: [pointer(16384, 8192), pointer(16392, 12288)],
   };
-  expect(
-    parseKunaIncomingReferences(wire(source), input, "0x2000"),
-  ).toMatchObject({
+  expect(parseKunaReferences(wire(source), input, "0x2000")).toMatchObject({
     ok: true,
     value: {
       addresses: ["0x1004", "0x4000"],
       rows: 5,
       excludedAliasRows: 2,
       targetAliases: [{ name: "slot", address: "0x3000" }],
+      storedPointers: [{ from_address: "0x4000", to_address: "0x2000" }],
       pointers: [
         { from_address: "0x4000", to_address: "0x2000" },
         { from_address: "0x4008", to_address: "0x3000" },
@@ -424,7 +417,7 @@ it("preserves full-width pointer and unwalked addresses without numeric rounding
     ],
   };
   expect(
-    parseKunaIncomingReferences(wire(source), input, "0xffffffffffffffff"),
+    parseKunaReferences(wire(source), input, "0xffffffffffffffff"),
   ).toMatchObject({
     ok: true,
     value: {
@@ -441,14 +434,12 @@ it("preserves full-width pointer and unwalked addresses without numeric rounding
 
 it("distinguishes unreported pointer coverage from an explicitly empty pointer list", () => {
   const source = xrefs();
-  expect(
-    parseKunaIncomingReferences(wire(source), input, "0x2000"),
-  ).toMatchObject({
+  expect(parseKunaReferences(wire(source), input, "0x2000")).toMatchObject({
     ok: true,
     value: { pointerCoverage: null, pointers: null, walkCoverage: null },
   });
   expect(
-    parseKunaIncomingReferences(
+    parseKunaReferences(
       wire({
         ...source,
         data_refs_coverage: "none",
@@ -472,11 +463,7 @@ it("rejects partial or inconsistent pointer inventories rather than reporting th
     { data_refs_count: 1, data_refs: [] },
   ]) {
     expect(
-      parseKunaIncomingReferences(
-        wire({ ...source, ...fields }),
-        input,
-        "0x2000",
-      ),
+      parseKunaReferences(wire({ ...source, ...fields }), input, "0x2000"),
     ).toEqual({
       ok: false,
       error: { code: "xref_count" },
@@ -496,9 +483,7 @@ it("preserves unknown coverage for an address outside known sections", () => {
       notes: [],
     },
   };
-  expect(
-    parseKunaIncomingReferences(wire(source), input, "0x2000"),
-  ).toMatchObject({
+  expect(parseKunaReferences(wire(source), input, "0x2000")).toMatchObject({
     ok: true,
     value: {
       walkCoverage: { section: null, code_section: null, executable: null },
@@ -536,9 +521,7 @@ it.each([
   (_name, mutate) => {
     const value = xrefs();
     mutate(value);
-    expect(parseKunaIncomingReferences(wire(value), input, "0x2000").ok).toBe(
-      false,
-    );
+    expect(parseKunaReferences(wire(value), input, "0x2000").ok).toBe(false);
   },
 );
 
@@ -550,7 +533,7 @@ it.each([
   (token, code) => {
     const value = xrefs();
     value.xrefs[0]!.from_address = token;
-    expect(parseKunaIncomingReferences(wire(value), input, "0x2000")).toEqual({
+    expect(parseKunaReferences(wire(value), input, "0x2000")).toEqual({
       ok: false,
       error: { code, field: "from_address" },
     });
@@ -597,7 +580,7 @@ it("keeps arm64 direct BL normalization while skipping non-BL instructions and r
   const doc = xrefs();
   doc.xrefs[0]!.instruction = "bl\t0X002000";
   doc.xrefs[1]!.instruction = "blx 0x2000";
-  const parsed = parseKunaIncomingReferences(wire(doc), input, "0x2000");
+  const parsed = parseKunaReferences(wire(doc), input, "0x2000");
   expect(parsed).toMatchObject({
     ok: true,
     value: {
@@ -613,10 +596,123 @@ it("keeps arm64 direct BL normalization while skipping non-BL instructions and r
   });
   const malformed = xrefs();
   malformed.xrefs[0]!.address_hex = "0x01";
-  expect(parseKunaIncomingReferences(wire(malformed), input, "0x2000")).toEqual(
+  expect(parseKunaReferences(wire(malformed), input, "0x2000")).toEqual({
+    ok: false,
+    error: { code: expect.any(String) },
+  });
+});
+
+it("retains only exact inbound observations while preserving the legacy address projection", () => {
+  const doc = xrefs();
+  doc.xrefs[0] = { ...doc.xrefs[0]!, kind: "read" };
+  doc.xrefs[1] = { ...doc.xrefs[1]!, kind: "write" };
+  const result = parseKunaReferences(wire(doc), input, "0x2000");
+  expect(result).toMatchObject({
+    ok: true,
+    value: {
+      direction: "to",
+      target: "0x2000",
+      addresses: ["0x1004"],
+      excludedAliasRows: 1,
+      instructionReferences: [
+        { from_address: "0x1004", to_address: "0x2000", kind: "read" },
+        { from_address: "0x1004", to_address: "0x2000", kind: "write" },
+      ],
+    },
+  });
+});
+
+it("keeps the outbound endpoint, coarse kind and nullable provider attribution", () => {
+  const names = ["call", "jump", "data", "read", "write"];
+  const doc = {
+    ...xrefs(),
+    direction: "from",
+    target: { ...identity("source", 4096), aliases: [] },
+    count: names.length,
+    xrefs: names.map((kind, i) => ({
+      ...row(4096 + i, 8192),
+      kind,
+      address: "@8192",
+      address_hex: "0x2000",
+      from_function: i === 4 ? null : identity("source", 4096),
+    })),
+  };
+  const result = parseKunaReferences(wire(doc), input, "0x1000", "from");
+  if (!result.ok) throw new Error(result.error.code);
+  expect(result.value.instructionReferences).toEqual(
+    names.map((kind, i) => ({
+      kind,
+      from_address: `0x${(4096 + i).toString(16)}`,
+      to_address: "0x2000",
+      from_function: i === 4 ? null : { name: "source", address: "0x1000" },
+      to_function: null,
+    })),
+  );
+  expect(parseKunaReferences(wire(doc), input, "0x1000", "to")).toMatchObject({
+    ok: false,
+    error: { code: "xref_identity" },
+  });
+  doc.xrefs[1]!.from_function = identity("different", 12288);
+  expect(parseKunaReferences(wire(doc), input, "0x1000", "from")).toMatchObject(
     {
       ok: false,
-      error: { code: expect.any(String) },
+      error: { code: "xref_target" },
+    },
+  );
+});
+
+it("keeps outbound relocation slots distinct from instruction references", () => {
+  const doc = {
+    ...xrefs(),
+    direction: "from",
+    target: { ...identity("table", 4096), aliases: [] },
+    count: 0,
+    xrefs: [],
+    data_refs_coverage: "partial",
+    data_refs_reason: "some relocation records were unavailable",
+    data_refs_count: 2,
+    data_refs: [4096, 4104].map((slot, i) => ({
+      kind: "pointer",
+      from_address: `@${slot}`,
+      from_address_hex: `0x${slot.toString(16)}`,
+      from_name: "table",
+      to_address: `@${8192 + i}`,
+      to_address_hex: `0x${(8192 + i).toString(16)}`,
+      to_name: null,
+      width: 8,
+      source: "dynamic-relocations",
+    })),
+  };
+  expect(parseKunaReferences(wire(doc), input, "0x1000", "from")).toMatchObject(
+    {
+      ok: true,
+      value: {
+        instructionReferences: [],
+        pointerCoverage: "partial",
+        pointerCoverageReason: "some relocation records were unavailable",
+        storedPointers: [
+          {
+            from_address: "0x1000",
+            to_address: "0x2000",
+            width: 8,
+            source: "dynamic-relocations",
+          },
+          {
+            from_address: "0x1008",
+            to_address: "0x2001",
+            width: 8,
+            source: "dynamic-relocations",
+          },
+        ],
+      },
+    },
+  );
+  doc.data_refs[0]!.from_address = "@4095";
+  doc.data_refs[0]!.from_address_hex = "0xfff";
+  expect(parseKunaReferences(wire(doc), input, "0x1000", "from")).toMatchObject(
+    {
+      ok: false,
+      error: { code: "xref_target" },
     },
   );
 });

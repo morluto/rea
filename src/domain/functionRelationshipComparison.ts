@@ -3,6 +3,7 @@ import type {
   FunctionSnapshotCoordinateContext,
   FunctionSnapshot,
 } from "./functionDossierEvidence.js";
+import { hasScopedFunctionReferences } from "./native/functionDossier.js";
 import { sorted } from "./functionComparisonNormalization.js";
 import {
   hasStableNativeSymbol,
@@ -83,6 +84,7 @@ const ambiguousProcedureNames = (
       ...snapshot.dossier.callees,
     ])
       observe(procedure);
+    if (hasScopedFunctionReferences(snapshot.dossier)) continue;
     for (const edge of snapshot.dossier.incoming_references) {
       observe(edge.source_procedure);
       observe(edge.target_procedure);
@@ -240,7 +242,21 @@ export const compareFunctionRelationships = (
       dimension,
       coordinateContext,
     );
-  return { calls: compare("calls"), references: compare("references") };
+  const references =
+    hasScopedFunctionReferences(left.dossier) ||
+    hasScopedFunctionReferences(right.dossier)
+      ? {
+          status: "unknown" as const,
+          leftCount:
+            left.dossier.incoming_references.length +
+            left.dossier.outgoing_references.length,
+          rightCount:
+            right.dossier.incoming_references.length +
+            right.dossier.outgoing_references.length,
+          limitations: [],
+        }
+      : compare("references");
+  return { calls: compare("calls"), references };
 };
 
 const compareRelationshipFacts = (

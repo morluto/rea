@@ -61,6 +61,10 @@ import { extractRequiredRegexLiteral } from "../domain/regexLiteralCandidate.js"
 import type { BinaryTarget } from "../domain/binaryTargetTypes.js";
 import { createEvidence } from "../domain/evidence.js";
 import { combineFunctionRelationshipCoverage } from "../domain/functionCallCoverage.js";
+import {
+  acquireKunaDossierStructure,
+  KUNA_STRUCTURE_LIMITATION,
+} from "./KunaDossierStructure.js";
 import { functionDossierSchema } from "../domain/native/functionDossier.js";
 import { analysisInputErrorFromIssues } from "../domain/inputIssueProjection.js";
 import type { JsonValue } from "../domain/jsonValue.js";
@@ -657,6 +661,7 @@ export class KunaSessionClient implements AnalysisClient {
             reader,
             installation,
             options.signal,
+            parameters,
           ),
         );
     }
@@ -1441,7 +1446,9 @@ export class KunaSessionClient implements AnalysisClient {
     reader: KunaProjectReader,
     installation: KunaInstallation,
     signal: AbortSignal | undefined,
+    parameters: Readonly<Record<string, JsonValue>>,
   ): Promise<Result<Answer, AnalysisError>> {
+    const includeStructure = parameters.include_structure === true;
     const assembly = await reader.assembly(entry.address, operation, signal);
     if (!assembly.ok) return assembly;
     const pseudocode = await reader.pseudocode(
@@ -1462,15 +1469,36 @@ export class KunaSessionClient implements AnalysisClient {
       operation,
       signal,
     );
-    // A deadline refusal is the request's own setting failure with its own
-    // recovery, not a missing fact the dossier can report as unavailable.
-    if (
+    const earlierFailure =
       !relationships.ok &&
-      (relationships.error.cleanupIncomplete ||
-        relationships.error instanceof ConfigurationError ||
-        signal?.aborted === true)
+      (relationships.error.cleanupIncomplete || signal?.aborted === true)
+        ? relationships.error
+        : undefined;
+    if (
+      !includeStructure &&
+      !relationships.ok &&
+      (earlierFailure !== undefined ||
+        relationships.error instanceof ConfigurationError)
     )
       return relationships;
+    const structure = includeStructure
+      ? await acquireKunaDossierStructure(
+          this.#queryWork,
+          this.#references,
+          installation,
+          entry,
+          signal,
+          earlierFailure,
+        )
+      : undefined;
+    const observed = (
+      facet: "cfg" | "incoming_references" | "outgoing_references",
+    ) => {
+      const status = structure?.scoped_coverage[facet]?.status;
+      return status !== undefined && status !== "unknown";
+    };
+    const structureLimitations =
+      structure === undefined ? [] : [KUNA_STRUCTURE_LIMITATION];
     const callAvailability = relationships.ok
       ? { available: true as const }
       : unavailable(
@@ -1495,11 +1523,14 @@ export class KunaSessionClient implements AnalysisClient {
       comments: [],
       callers: relationships.ok ? relationships.value.callers : [],
       callees: relationships.ok ? relationships.value.callees : [],
-      incoming_references: [],
-      outgoing_references: [],
+      incoming_references: structure?.incoming_references ?? [],
+      outgoing_references: structure?.outgoing_references ?? [],
       referenced_strings: [],
       referenced_names: [],
-      basic_blocks: [],
+      basic_blocks: structure?.basic_blocks ?? [],
+      ...(structure === undefined
+        ? {}
+        : { scoped_coverage: structure.scoped_coverage }),
       native_api: null,
       native_value_flow: {
         available: false,
@@ -1518,13 +1549,24 @@ export class KunaSessionClient implements AnalysisClient {
         comments: unavailable("Kuna exports no analyst comments."),
         callers: callAvailability,
         callees: callAvailability,
-        references: unavailable(
-          "This provider does not report typed references.",
-        ),
+        references:
+          observed("incoming_references") || observed("outgoing_references")
+            ? { available: true }
+            : unavailable(
+                structure === undefined
+                  ? "This provider does not report typed references."
+                  : "Kuna did not acquire references in either direction.",
+              ),
         strings_names: unavailable(
           "This provider does not report function-referenced strings and names.",
         ),
-        cfg: unavailable("Kuna exports no basic blocks."),
+        cfg: observed("cfg")
+          ? { available: true }
+          : unavailable(
+              structure?.scoped_coverage.cfg?.status === "unknown"
+                ? structure.scoped_coverage.cfg.reason
+                : "Kuna exports no basic blocks.",
+            ),
       },
       limitations: [
         ...kunaLimitations(
@@ -1535,14 +1577,16 @@ export class KunaSessionClient implements AnalysisClient {
         ...kunaVerificationLimitations(installation),
         ...pseudocode.value.limitations,
         KUNA_RELATIONSHIP_LIMITATION,
+        ...structureLimitations,
         ...(relationships.ok
           ? []
           : [relationships.error.userMessage ?? relationships.error.message]),
         ...classification,
       ],
     });
-    return ok({
+    const answer: Answer = {
       result: dossier,
+      ...(structure === undefined ? {} : { structureSource: structure.source }),
       source: { kind: "project-export", project: reader.project },
       files: [
         ...(pseudocode.value.files ?? []),
@@ -1552,6 +1596,7 @@ export class KunaSessionClient implements AnalysisClient {
       limitations: [
         ...pseudocode.value.limitations,
         KUNA_RELATIONSHIP_LIMITATION,
+        ...structureLimitations,
         ...(relationships.ok
           ? []
           : [relationships.error.userMessage ?? relationships.error.message]),
@@ -1575,7 +1620,41 @@ export class KunaSessionClient implements AnalysisClient {
               relationships.error.userMessage ?? relationships.error.message,
             limited_directions: ["callers", "callees"],
           },
-    });
+    };
+    const terminal =
+      structure === undefined
+        ? undefined
+        : (structure.terminal ??
+          (signal?.aborted ? cancelledBy(operation, signal) : undefined));
+    if (terminal !== undefined) {
+      const execution = this.#execution([], installation, answer);
+      return err(
+        terminal.retainPartialObservation(
+          createEvidence(
+            this.#target,
+            execution.provider,
+            {
+              operation,
+              parameters,
+              result: execution.result,
+              rawResult: execution.rawResult,
+              limitations: execution.limitations,
+              ...(execution.analysisProfile === undefined
+                ? {}
+                : { analysisProfile: execution.analysisProfile }),
+              ...(execution.relationshipCoverage === undefined
+                ? {}
+                : { relationshipCoverage: execution.relationshipCoverage }),
+              ...(execution.locations === undefined
+                ? {}
+                : { locations: execution.locations }),
+            },
+            { immutable: true },
+          ),
+        ),
+      );
+    }
+    return ok(answer);
   }
 
   /** Address and name lookups over one classified inventory, built once. */

@@ -47,6 +47,39 @@ export const functionFacetAvailabilitySchema = z
   })
   .strict();
 
+const structureScopeSchema = z.enum([
+  "bounded-reachability",
+  "exact-target",
+  "outgoing-selection",
+]);
+export const scopedFunctionFacetSchema = z.discriminatedUnion("status", [
+  z.strictObject({
+    status: z.literal("unknown"),
+    scope: structureScopeSchema,
+    reason: z.string().min(1),
+  }),
+  z.strictObject({
+    status: z.enum(["complete-within-window", "partial"]),
+    scope: structureScopeSchema,
+    window: z
+      .strictObject({ start: z.string(), end: z.string() })
+      .exactOptional(),
+    omitted_rows: z.int().positive().exactOptional(),
+    source: z.strictObject({
+      producer: z.string().min(1),
+      sha256: z.string().regex(/^[a-f0-9]{64}$/u),
+      bytes: z.int().nonnegative(),
+    }),
+  }),
+]);
+
+/** Scoped producer coverage is independent of which retained rows a view pages. */
+export const scopedFunctionCoverageSchema = z.strictObject({
+  cfg: scopedFunctionFacetSchema.exactOptional(),
+  incoming_references: scopedFunctionFacetSchema.exactOptional(),
+  outgoing_references: scopedFunctionFacetSchema.exactOptional(),
+});
+
 export const FUNCTION_DOSSIER_LIMITATION_CODES = [
   "unresolved_computed_or_indirect_flows",
   "provider_specific_representations",
@@ -112,12 +145,27 @@ export const functionDossierSchema = requirePresence(
             start: z.string(),
             end: z.string(),
             successors: z.array(z.string()),
+            successor_edges: z
+              .array(
+                z.discriminatedUnion("kind", [
+                  z.strictObject({
+                    kind: z.enum(["branch", "fallthrough"]),
+                    target: z.string(),
+                  }),
+                  z.strictObject({
+                    kind: z.enum(["indirect", "unresolved"]),
+                    target: z.null(),
+                  }),
+                ]),
+              )
+              .exactOptional(),
           })
           .strict(),
       ),
       native_api: nativeApiBoundarySchema.nullable(),
       native_value_flow: nativeValueFlowSchema.nullable(),
       facet_availability: functionFacetAvailabilitySchema.exactOptional(),
+      scoped_coverage: scopedFunctionCoverageSchema.exactOptional(),
       limitation_codes: z
         .array(functionDossierLimitationCodeSchema)
         .exactOptional(),
@@ -141,6 +189,13 @@ export const functionDossierSchema = requirePresence(
 
 /** Strict analyzed-function dossier shared by provider and comparison boundaries. */
 export type FunctionDossier = z.infer<typeof functionDossierSchema>;
+
+/** A scoped reference selection cannot stand in for whole-function reference coverage. */
+export const hasScopedFunctionReferences = (
+  dossier: FunctionDossier,
+): boolean =>
+  dossier.scoped_coverage?.incoming_references !== undefined ||
+  dossier.scoped_coverage?.outgoing_references !== undefined;
 
 /** Strictly parse a complete provider-neutral function dossier. */
 export const parseFunctionDossier = (

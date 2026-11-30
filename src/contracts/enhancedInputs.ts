@@ -1,6 +1,9 @@
 import { z } from "zod";
 import { nativeDispatchMetadataInputSchema } from "../domain/native/objcSwiftMetadata.js";
-import { nativeProcedureInputSchema } from "../domain/native/nativeProcedureInput.js";
+import {
+  functionAnalysisInputSchema,
+  nativeProcedureInputSchema,
+} from "../domain/native/nativeProcedureInput.js";
 import { decompileDirectoryInputSchema } from "./decompileDirectory.js";
 import { nativeValueTraceInputSchema } from "../domain/native/nativeValueTrace.js";
 import { nativeInvestigationTraceLimitsSchema } from "../domain/native/nativeInvestigationGraph.js";
@@ -88,7 +91,7 @@ export const enhancedInputSchemas = {
   }),
   binary_overview: z.strictObject({}),
   // Provider input excludes delivery detail, which belongs to the MCP tool contract.
-  analyze_function: nativeProcedureInputSchema,
+  analyze_function: functionAnalysisInputSchema,
   inspect_native_api: nativeProcedureInputSchema,
   trace_feature: traceLiteralInputSchema,
   trace_call_path: z.strictObject({

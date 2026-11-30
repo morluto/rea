@@ -22,6 +22,7 @@ export const parseKunaJson = (
   text: string,
   limit: number,
   addressKeys: ReadonlySet<string>,
+  addressObjectKey?: string,
 ): unknown => {
   if (Buffer.byteLength(text) > limit)
     throw new KunaDocumentError("buffered_capacity", { maximum_bytes: limit });
@@ -33,6 +34,14 @@ export const parseKunaJson = (
       context?: { readonly source?: string },
     ): unknown => {
       if (!addressKeys.has(key) || value === null) return value;
+      // Some Kuna documents use one key for both an identity object and a
+      // numeric edge endpoint. Let the owning schema validate the object.
+      if (
+        key === addressObjectKey &&
+        typeof value === "object" &&
+        !Array.isArray(value)
+      )
+        return value;
       if (typeof value !== "number")
         throw new KunaDocumentError("invalid_address", { field: key });
       return kunaAddressFromJsonNumber(context?.source, key);

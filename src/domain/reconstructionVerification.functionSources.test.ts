@@ -908,3 +908,50 @@ describe("function reconstruction evidence integrity", () => {
     ).toThrow(EvidenceIntegrityError);
   });
 });
+
+it("independently checks scoped CFG and references before accepting an imported equality claim", () => {
+  const scoped = source("a", {
+    result: jsonValueSchema.parse({
+      ...functionDossierSchema.parse(dossier),
+      scoped_coverage: {
+        cfg: {
+          status: "complete-within-window",
+          scope: "bounded-reachability",
+          source: {
+            producer: "kuna:function-flow",
+            sha256: "a".repeat(64),
+            bytes: 80,
+          },
+        },
+        incoming_references: {
+          status: "partial",
+          scope: "exact-target",
+          source: {
+            producer: "kuna:xrefs-to",
+            sha256: "b".repeat(64),
+            bytes: 40,
+          },
+        },
+      },
+    }),
+  });
+  const imported = comparison(
+    {
+      left_evidence_id: scoped.evidence_id,
+      right_evidence_id: right.evidence_id,
+    },
+    {},
+    [scoped, right],
+  );
+  for (const dimension of ["cfg", "references", "overall"]) {
+    expect(
+      admittedVerification(imported, [scoped, right], dimension)(),
+    ).toMatchObject({
+      status: "unknown",
+      claims: { items: [{ observed_status: "unchanged", status: "unknown" }] },
+    });
+  }
+  expect(
+    admittedVerification(imported, [scoped, right], "pseudocode")().status,
+  ).toBe("pass");
+});

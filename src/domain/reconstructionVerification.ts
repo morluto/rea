@@ -24,7 +24,10 @@ import {
 import { EvidenceIntegrityError } from "./evidenceErrors.js";
 import { analysisInputErrorFromIssues } from "./inputIssueProjection.js";
 import { readEvidencePayload } from "./evidenceValidation.js";
-import { functionDossierSchema } from "./native/functionDossier.js";
+import {
+  functionDossierSchema,
+  hasScopedFunctionReferences,
+} from "./native/functionDossier.js";
 import { assessFunctionCallCoverage } from "./functionCallCoverage.js";
 import {
   processCaptureSchema,
@@ -66,6 +69,8 @@ const comparisonOperationsByClaimKind = {
 
 interface FunctionSourceFacts {
   readonly evidence_id: string;
+  readonly scopedCfg: boolean;
+  readonly scopedReferences: boolean;
   readonly callCoverageBlockers: readonly string[];
   readonly callCoverageDiagnostics: readonly string[];
 }
@@ -249,6 +254,7 @@ const evaluateClaim = (
   const blockers = [
     ...authorityLimitations(claim, sources, sides),
     ...callCoverage.blockers,
+    ...sourceScopedFunctionBlockers(claim, sourceFacts.functions, observed),
     ...visualBlockers,
     ...sourceProcessCoverage(claim, sourceFacts.processes, observed),
     ...(claim.kind === "structural-artifact"
@@ -573,6 +579,8 @@ const readValidatedSourceFacts = (
       );
       functionSources.push({
         evidence_id: source.evidence_id,
+        scopedCfg: dossier.scoped_coverage?.cfg !== undefined,
+        scopedReferences: hasScopedFunctionReferences(dossier),
         callCoverageBlockers: [
           ...callCoverage.blockers,
           ...callCoverage.discoveryLimitations,
@@ -787,6 +795,29 @@ const sourceProcessCoverage = (
         : [],
     ),
   );
+};
+
+const sourceScopedFunctionBlockers = (
+  claim: Claim,
+  sources: readonly FunctionSourceFacts[],
+  observed: ObservedStatus,
+): string[] => {
+  if (claim.kind !== "structural-function") return [];
+  // A scoped source cannot support a whole-facet claim. For an overall
+  // claim, retain an independently observed change in a different facet.
+  const equality = claim.dimension === "overall" && observed === "unchanged";
+  return sources.flatMap(({ evidence_id, scopedCfg, scopedReferences }) => [
+    ...(scopedCfg && (claim.dimension === "cfg" || equality)
+      ? [
+          `Source ${evidence_id}: CFG coverage is scoped to the producer's observation.`,
+        ]
+      : []),
+    ...(scopedReferences && (claim.dimension === "references" || equality)
+      ? [
+          `Source ${evidence_id}: Reference coverage is scoped to the producer's selection.`,
+        ]
+      : []),
+  ]);
 };
 
 const sourceCallCoverage = (

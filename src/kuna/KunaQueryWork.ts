@@ -1,3 +1,4 @@
+import { readRuntimeSetting } from "../config/runtimeAnalysisSettings.js";
 import type { AnalysisError } from "../domain/analysisErrorBase.js";
 import {
   AnalysisCancelledError,
@@ -17,7 +18,20 @@ import {
 } from "../config/regexWorkerHeapRequest.js";
 import { matchRegexValues } from "../process/RegexMatcher.js";
 import type { KunaJsonDocumentReader } from "./KunaJsonStream.js";
-import { KUNA_DIAGNOSTIC_BYTES } from "./KunaLimits.js";
+import {
+  KUNA_DIAGNOSTIC_BYTES,
+  KUNA_FUNCTION_TEXT_BYTES,
+} from "./KunaLimits.js";
+import { kunaFunctionDeadline } from "./KunaConfiguration.js";
+import {
+  KUNA_FUNCTION_FLOW_OPERATION,
+  kunaFlowWindowEnd,
+  parseKunaFunctionFlow,
+  type KunaFlowEntry,
+  type KunaFunctionFlow,
+} from "./KunaFlowFiles.js";
+import type { KunaInstallation } from "./KunaInstallation.js";
+import { kunaUnavailable } from "./KunaUnavailable.js";
 import { KunaRunSlots } from "./KunaRunSlots.js";
 import type {
   KunaTargetCommands,
@@ -111,6 +125,65 @@ export class KunaQueryWork {
     )
       retain(run.error);
     return run;
+  }
+
+  /** Acquire one bounded raw-pcode walk over an admitted inventory entry. */
+  functionFlow(
+    installation: KunaInstallation,
+    entry: KunaFlowEntry,
+    signal?: AbortSignal,
+  ): Promise<Result<KunaFunctionFlow, AnalysisError>> {
+    const owner =
+      signal === undefined
+        ? this.lifetime.signal
+        : AbortSignal.any([this.lifetime.signal, signal]);
+    return this.lifetime.own(this.#functionFlow(installation, entry, owner));
+  }
+
+  async #functionFlow(
+    installation: KunaInstallation,
+    entry: KunaFlowEntry,
+    signal: AbortSignal,
+  ): Promise<Result<KunaFunctionFlow, AnalysisError>> {
+    const operation = KUNA_FUNCTION_FLOW_OPERATION;
+    if (signal.aborted) return err(cancelledBy(operation, signal));
+    if (kunaFlowWindowEnd(entry) === null)
+      return err(
+        kunaUnavailable(
+          operation,
+          "Kuna has no usable inventory extent to bound this flow walk.",
+        ),
+      );
+    const deadline = readRuntimeSetting(() =>
+      kunaFunctionDeadline(installation.configuration),
+    );
+    if (!deadline.ok) return deadline;
+    const run = await this.run({
+      installation,
+      operation,
+      deadline: deadline.value,
+      functionFlow: true,
+      outputBytes: KUNA_FUNCTION_TEXT_BYTES,
+      signal,
+      arguments: (input) => [
+        "raw-pcode",
+        input,
+        entry.address,
+        "--addr",
+        "--follow",
+        "--json",
+        "--bytes",
+        String(entry.size),
+      ],
+    });
+    return run.ok
+      ? parseKunaFunctionFlow(
+          run.value.stdout.text,
+          run.value.input,
+          entry,
+          run.value.exitCode,
+        )
+      : run;
   }
 
   /** Bound inventory copies and regex workers; close cancels and drains both. */

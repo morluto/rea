@@ -5,6 +5,10 @@ import {
 import { analysisTextPage } from "./analysisViewText.js";
 import { uniqueSorted } from "../canonicalOrdering.js";
 import type { FunctionDossier } from "../native/functionDossier.js";
+import {
+  selectByteBoundedViewRows,
+  PLACEHOLDER_COVERAGE,
+} from "./byteBoundedViewRows.js";
 import { jsonValueSchema } from "../jsonValue.js";
 import { ok } from "../result.js";
 import type { AnalysisViewParent } from "./analysisViewParent.js";
@@ -102,13 +106,24 @@ const facetAvailabilityKeys: Readonly<
   basic_blocks: "cfg",
 };
 
+const sourceCoverageFor = (dossier: FunctionDossier, facet: string) =>
+  facet === "basic_blocks"
+    ? dossier.scoped_coverage?.cfg
+    : facet === "incoming_references" || facet === "outgoing_references"
+      ? dossier.scoped_coverage?.[facet]
+      : undefined;
+
 const facetAvailability = (
   dossier: FunctionDossier,
   facet: string,
-): FacetAvailability[FacetAvailabilityKey] | undefined =>
-  dossier.facet_availability?.[
+): FacetAvailability[FacetAvailabilityKey] | undefined => {
+  const sourceCoverage = sourceCoverageFor(dossier, facet);
+  if (sourceCoverage?.status === "unknown")
+    return { available: false, reason: sourceCoverage.reason };
+  return dossier.facet_availability?.[
     facetAvailabilityKeys[facet] ?? (facet as FacetAvailabilityKey)
   ];
+};
 
 /** Reasons the provider declared row facets unavailable; empty rows there are not observations. */
 const unavailableFacetUnknowns = (dossier: FunctionDossier): string[] => {
@@ -160,6 +175,9 @@ const summarizeDossier = (dossier: FunctionDossier) => {
       truncated: flow === undefined ? null : flow.truncated,
     },
     facet_availability: dossier.facet_availability ?? null,
+    ...(dossier.scoped_coverage === undefined
+      ? {}
+      : { scoped_coverage: dossier.scoped_coverage }),
     counts: {
       assembly: count("assembly", dossier.assembly),
       basic_blocks: count("basic_blocks", dossier.basic_blocks),
@@ -238,8 +256,14 @@ export const projectNativeFunctionView = (
     return invalidAnalysisViewSubject(
       "Native function Evidence requires an artifact-bound subject.",
     );
-  const common = parentFields(parent, dossier, artifact);
-  if (view.kind === "summary") return ok(summaryView(view, dossier, common));
+  const parentCommon = parentFields(parent, dossier, artifact);
+  if (view.kind === "summary")
+    return ok(summaryView(view, dossier, parentCommon));
+  const sourceCoverage = sourceCoverageFor(dossier, view.facet);
+  const common =
+    sourceCoverage === undefined
+      ? parentCommon
+      : { ...parentCommon, source_coverage: sourceCoverage };
   const availability = facetAvailability(dossier, view.facet);
   if (availability?.available === false)
     common.unknowns = uniqueSorted([...common.unknowns, availability.reason]);
@@ -307,7 +331,29 @@ export const projectNativeFunctionView = (
             : "not recorded",
       }),
     );
-  const items = rows.slice(view.offset, view.offset + view.limit);
+  let items: readonly unknown[];
+  if (sourceCoverage === undefined)
+    items = rows.slice(view.offset, view.offset + view.limit);
+  else {
+    const page = selectByteBoundedViewRows(
+      rows,
+      view,
+      { matches: undefined, project: (row) => row },
+      {
+        parentEvidenceId: parent.evidenceId,
+        facet: view.facet,
+        envelope: jsonValueSchema.parse({
+          ...common,
+          kind: "native",
+          view,
+          item: [],
+          coverage: PLACEHOLDER_COVERAGE,
+        }),
+      },
+    );
+    if (!page.ok) return page;
+    items = page.value.rows;
+  }
   return ok({
     kind: "native" as const,
     view,

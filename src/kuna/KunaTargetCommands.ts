@@ -81,6 +81,7 @@ export interface KunaTargetCommandRequest {
   readonly outputBytes: number;
   /** Parses stdout as it arrives instead of buffering it in the snapshot. */
   readonly stdout?: Writable;
+  readonly functionFlow?: true;
   readonly deadline: KunaDeadline;
   readonly signal: AbortSignal;
   /** Admission remains owned until the native process is proven stopped. */

@@ -1,3 +1,4 @@
+import { scopedFunctionFacetSchema } from "../native/functionDossier.js";
 import {
   NATIVE_INVENTORY_OPERATIONS,
   nativeInventoryOperationSchema,
@@ -1030,6 +1031,7 @@ export const analysisViewResultSchema = z.discriminatedUnion("kind", [
   z.strictObject({
     kind: z.literal("native"),
     view: nativeViewSchema,
+    source_coverage: scopedFunctionFacetSchema.exactOptional(),
     procedure_address: z.string().nullable(),
     item: jsonValueSchema,
     ...viewResultBase,

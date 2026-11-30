@@ -14,6 +14,7 @@ export const functionStructuralCandidate = (
   const architecture = evidenceFileTarget(evidence)?.architecture;
   if (
     architecture == null ||
+    dossier.scoped_coverage?.cfg !== undefined ||
     dossier.facet_availability?.cfg?.available !== true ||
     dossier.facet_availability?.callees?.available !== true ||
     dossier.facet_availability?.strings_names?.available !== true ||

@@ -391,3 +391,140 @@ test.for([
     });
   },
 );
+
+test("pages opted-in Kuna structure and retains a successful sibling when outbound references fail", async ({
+  mcp,
+}) => {
+  const { client, kuna, observe } = await machoSession(
+    mcp,
+    "rea-kuna-structure-mcp-",
+    machoInventoryImage(),
+    {
+      flow: "unresolved",
+      outgoingXrefs: "not-json",
+      pointerAliasReferences: true,
+    },
+  );
+  const legacy = await observe("analyze_function", {
+    procedure: "main",
+    detail: "complete",
+  });
+  expect(legacy.normalized_result).not.toHaveProperty("scoped_coverage");
+  expect(
+    (await fakeKunaCalls(kuna)).some(
+      ({ argv }) => argv[0] === "raw-pcode" || argv[0] === "xrefs",
+    ),
+  ).toBe(false);
+  const summary = await client.callTool({
+    name: "analyze_function",
+    arguments: { procedure: "main", include_structure: true },
+  });
+  expect(summary.isError, JSON.stringify(summary.content)).not.toBe(true);
+  const result = parseEvidence(summary.structuredContent).normalized_result;
+  expect(result).toMatchObject({
+    summary: {
+      scoped_coverage: {
+        cfg: {
+          status: "partial",
+          scope: "bounded-reachability",
+          source: { sha256: expect.stringMatching(/^[0-9a-f]{64}$/u) },
+        },
+        incoming_references: { status: "partial", scope: "exact-target" },
+        outgoing_references: { status: "unknown" },
+      },
+      counts: {
+        basic_blocks: 1,
+        incoming_references: 2,
+        outgoing_references: null,
+      },
+    },
+  });
+  if (result === null || typeof result !== "object" || Array.isArray(result))
+    throw new Error("Missing summary");
+  const source = {
+    kind: "retained-evidence",
+    evidence_id: result.parent_evidence_id,
+  };
+  const page = await observe("inspect_analysis_view", {
+    source,
+    view: {
+      kind: "native",
+      facet: "basic_blocks",
+      limit: 1,
+    },
+  });
+  expect(page.normalized_result).toMatchObject({
+    source_coverage: { status: "partial" },
+    item: [
+      { successors: [], successor_edges: [{ kind: "indirect", target: null }] },
+    ],
+  });
+  const pointers = await observe("inspect_analysis_view", {
+    source,
+    view: {
+      kind: "native",
+      facet: "incoming_references",
+      offset: 1,
+      limit: 1,
+    },
+  });
+  expect(pointers.normalized_result).toMatchObject({
+    source_coverage: { scope: "exact-target" },
+    item: [
+      {
+        classification: {
+          kind: "pointer",
+          width_bytes: 8,
+          provenance: "dynamic-relocations",
+        },
+      },
+    ],
+  });
+});
+
+test("limits large enriched MCP reference pages by bytes and resumes at the next row", async ({
+  mcp,
+}) => {
+  const { observe } = await machoSession(
+    mcp,
+    "rea-kuna-structure-page-budget-",
+    machoInventoryImage(),
+    { extraXrefSources: Array.from({ length: 4000 }, (_, i) => 0x5000 + i) },
+  );
+  const result = (
+    await observe("analyze_function", {
+      procedure: "main",
+      include_structure: true,
+    })
+  ).normalized_result as { parent_evidence_id: string };
+  const source = {
+    kind: "retained-evidence",
+    evidence_id: result.parent_evidence_id,
+  };
+  const getPage = async (offset: number) =>
+    (
+      await observe("inspect_analysis_view", {
+        source,
+        view: {
+          kind: "native",
+          facet: "incoming_references",
+          offset,
+          limit: 5000,
+        },
+      })
+    ).normalized_result as {
+      coverage: { next_offset: number | null; total: number };
+      source_coverage: { status: string };
+      item: { source_address: string }[];
+    };
+  const first = await getPage(0);
+  expect(first.source_coverage.status).toBe("partial");
+  expect(first.coverage.total).toBe(4001);
+  expect(first.item.length).toBeGreaterThan(0);
+  expect(first.item.length).toBeLessThan(4001);
+  expect(first.coverage.next_offset).toBe(first.item.length);
+  const second = await getPage(first.item.length);
+  expect(second.item[0]?.source_address).toBe(
+    `0x${(0x5000 + first.item.length - 1).toString(16)}`,
+  );
+});

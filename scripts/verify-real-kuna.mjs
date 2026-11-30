@@ -33,7 +33,10 @@ import {
   requireMcpOperationResult,
   requireMcpToolError,
 } from "./lib/mcp-verifier-results.mjs";
-import { verifyKunaReferences } from "./lib/kuna-reference-verifier.mjs";
+import {
+  verifyKunaReferences,
+  verifyKunaFunctionStructure,
+} from "./lib/kuna-reference-verifier.mjs";
 import {
   nativeKunaStrings,
   verifyKunaStrings,
@@ -145,12 +148,12 @@ int main(int argc, char **argv) {
 `;
 
 /** Resolve function entry addresses from a symbol-bearing build. */
-const symbolAddresses = async (binary, names) => {
+const symbolAddresses = async (binary, names, typePattern = /^[tT]$/u) => {
   const { stdout } = await commands.exec(process.env.REA_NM ?? "nm", [binary]);
   const found = new Map();
   for (const line of stdout.split("\n")) {
     const [address, type, symbol] = line.trim().split(/\s+/u);
-    if (symbol === undefined || !/^[tT]$/u.test(type ?? "")) continue;
+    if (symbol === undefined || !typePattern.test(type ?? "")) continue;
     const plain = symbol.startsWith("_") ? symbol.slice(1) : symbol;
     for (const name of names)
       if ((symbol === name || plain === name) && !found.has(name))
@@ -741,6 +744,7 @@ const verifyVariant = async ({ flavor, directory, symbols }, variant) => {
 
 const results = [];
 let timeoutRecovery;
+let functionStructure;
 const failures = [];
 const callerTargetSelection =
   values.targets === undefined
@@ -824,6 +828,91 @@ try {
     fixtureFunctions.get("rea_checksum"),
   );
 
+  if (
+    process.platform === "linux" &&
+    process.arch === "x64" &&
+    installation.value.version === "1.1000"
+  ) {
+    const path = join(fixtureDir, "kuna-function-structure");
+    await commands.exec(process.env.REA_CC ?? "cc", [
+      "-nostdlib",
+      "-fPIE",
+      "-pie",
+      "-o",
+      path,
+      fileURLToPath(
+        new URL(
+          "../tests/fixtures/kuna-function-structure-x86_64.S",
+          import.meta.url,
+        ),
+      ),
+    ]);
+    const symbols = await symbolAddresses(
+      path,
+      [
+        "rea_structure",
+        "rea_target",
+        "rea_tail",
+        "rea_cell",
+        "rea_pointer_slot",
+      ],
+      /^[tTdD]$/u,
+    );
+    const before = await sha256File(path);
+    const server = await openServer({ path, id: "kuna" });
+    let failure;
+    let structure;
+    try {
+      structure = await verifyKunaFunctionStructure({
+        call: server.call,
+        symbols,
+      });
+    } catch (cause) {
+      failure = cause;
+    } finally {
+      await server.close(failure);
+    }
+    assert.ok(structure, "The MCP structure check did not finish");
+    const { stdout } = await commands.exec(
+      process.execPath,
+      [
+        entrypoint,
+        "function",
+        path,
+        "rea_structure",
+        "--provider",
+        "kuna",
+        "--include-structure",
+        "--json",
+      ],
+      {
+        env: {
+          ...process.env,
+          REA_LOG_LEVEL: "silent",
+          REA_PROCESS_RUN_ID: run.run_id,
+          REA_KUNA_COMMAND: kuna,
+          REA_KUNA_CACHE_DIR: cacheRoot,
+        },
+      },
+    );
+    const cli = JSON.parse(stdout);
+    assert.equal(cli.parameters.include_structure, true);
+    const dossier = cli.normalized_result;
+    assert.deepEqual(dossier.basic_blocks, structure.blocks);
+    assert.deepEqual(dossier.outgoing_references, structure.outgoing);
+    assert.equal(
+      await sha256File(path),
+      before,
+      "Kuna structure verification changed the target",
+    );
+    functionStructure = { ...structure, cli_mcp_parity: true };
+  } else {
+    functionStructure = {
+      status: "skipped",
+      reason: "The structure fixture covers Kuna 1.1000 on Linux x86-64.",
+    };
+  }
+
   // Caller-built matrix.
   for (const pair of callerPairs)
     for (const variant of [pair.file, `${pair.file}.stripped`])
@@ -894,6 +983,9 @@ const report = {
     ? {}
     : { caller_target_selection: callerTargetSelection }),
   results,
+  ...(functionStructure === undefined
+    ? {}
+    : { function_structure: functionStructure }),
   ...(timeoutRecovery === undefined
     ? {}
     : { timeout_recovery: timeoutRecovery }),

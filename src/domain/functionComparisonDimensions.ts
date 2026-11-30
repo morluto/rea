@@ -1,3 +1,4 @@
+import { hasScopedFunctionReferences } from "./native/functionDossier.js";
 import { appendToMapList } from "./appendToMapList.js";
 import { hasStableNativeSymbol } from "./native/nativeSymbol.js";
 import { canonicalJson } from "./comparisonSemantics.js";
@@ -99,6 +100,11 @@ const facetLimitations = (
   dimension: DimensionName,
 ): string[] => {
   const { dossier } = snapshot;
+  const scoped = dossier.scoped_coverage;
+  if (dimension === "cfg" && scoped?.cfg !== undefined)
+    return ["CFG coverage is scoped to the producer's observation."];
+  if (dimension === "references" && hasScopedFunctionReferences(dossier))
+    return ["Reference coverage is scoped to the producer's selection."];
   const fields = {
     identity: [],
     pseudocode: [["pseudocode", dossier.pseudocode.length]],
@@ -656,6 +662,18 @@ const compareCfg = (
   right: FunctionSnapshot,
   context: ComparisonContext,
 ): FunctionDimension => {
+  // The final facet projection supplies the scoped source limitation.
+  if (
+    left.dossier.scoped_coverage?.cfg !== undefined ||
+    right.dossier.scoped_coverage?.cfg !== undefined
+  )
+    return unresolvedDimension({
+      dimension: "cfg",
+      links: context.links,
+      leftCount: null,
+      rightCount: null,
+      limitations: [],
+    });
   const leftBlocks = left.dossier.basic_blocks;
   const rightBlocks = right.dossier.basic_blocks;
   const leftGraph = normalizeCfg(leftBlocks);
