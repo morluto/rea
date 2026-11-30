@@ -262,7 +262,7 @@ describe("DS ROM layout", () => {
     );
   });
 
-  it.each(["a:b", "a*b", "CON", "nul.txt", "end.", "end "])(
+  it.each(["a:b", "a*b", "CON", "nul.txt", "CONOUT$.x", "end.", "end "])(
     "lists a Windows-unsafe FNT file name %j by its FAT ID",
     (unsafeName) => {
       const rom = ndsRomFixture();
