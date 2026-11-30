@@ -433,8 +433,9 @@ Selected bounded text is then parsed as inert data to recover:
   tables written as sparse arrays (an element's index, plus any
   `Array(n).concat` offset, is its module id), plus esbuild `__commonJS` module
   tables; standalone bootstrap tables are recovered only in object form.
-  Array offsets require the unchanged native `Array` constructor and `concat`
-  method; unknown bindings and invalid array lengths remain unresolved.
+  Array offsets require unchanged native `Array` intrinsics and prototype
+  chains; unknown bindings, visible hook changes and invalid array lengths
+  remain unresolved.
   Recovered esbuild CommonJS exports use its factory's `exports`-then-`module`
   parameter order.
   Export receivers and loader helpers retain those calling-convention roles only

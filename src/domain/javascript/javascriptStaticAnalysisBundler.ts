@@ -61,6 +61,8 @@ export const inspectBundlerRegistration = (
         "Array",
         member.object,
       ) &&
+      // Concat materializes inherited slots, including the leading holes.
+      !bindings.arrayIterationUnknown &&
       !intrinsicPrototypeMemberMayHaveChanged(
         bindings,
         "Array",

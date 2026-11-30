@@ -102,3 +102,21 @@ it("does not assign indices through spread elements", () => {
     ),
   ).toEqual([]);
 });
+
+it.each([
+  "Array.prototype.constructor = { [Symbol.species]: function() { return { 0: function extra() {} }; } };",
+  "Object.defineProperty(Array, Symbol.species, { value: function() { return { 0: function extra() {} }; } });",
+  "Array.prototype[Symbol.isConcatSpreadable] = false;",
+  "Object.prototype[Symbol.isConcatSpreadable] = false;",
+  "Array.prototype[0] = function extra() {};",
+  "Object.prototype[0] = function extra() {};",
+  "const prototype = Array.prototype; prototype[0] = function extra() {};",
+])(
+  "does not infer native concat layout after a visible hook changes: %s",
+  (setup) => {
+    expect(
+      moduleKeys(`${setup}
+self.webpackChunk.push([[1], Array(7).concat([function(module) { module.exports = 1; }])]);`),
+    ).toEqual([]);
+  },
+);
