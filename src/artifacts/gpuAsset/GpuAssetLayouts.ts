@@ -75,8 +75,10 @@ const FOURCC_BLOCK_BYTES = new Map<string, number>([
   ["DXT5", 16],
   ["ATI1", 8],
   ["BC4U", 8],
+  ["BC4S", 8],
   ["ATI2", 16],
   ["BC5U", 16],
+  ["BC5S", 16],
 ]);
 const DDPF_FOURCC = 0x4;
 const DDPF_UNCOMPRESSED = 0x2 | 0x40 | 0x200 | 0x20000;
