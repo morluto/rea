@@ -310,6 +310,10 @@ export const parseNroAssetSection = (
     const relative = reader.word(at, 64);
     const size = reader.word(at + 8, 64);
     if (size === 0n) continue;
+    if (relative < BigInt(NRO_ASSET_HEADER_SIZE)) {
+      rejected.push(`NRO ${name} asset starts inside the ASET header`);
+      continue;
+    }
     const absolute = BigInt(offset) + relative;
     if (absolute + size > BigInt(Number.MAX_SAFE_INTEGER)) {
       rejected.push(`NRO ${name} asset range exceeds a safe file offset`);

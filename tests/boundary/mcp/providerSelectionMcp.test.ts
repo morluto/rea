@@ -8,7 +8,7 @@ import {
 } from "../../fixtures/canonicalOutputSchema.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { realpath, symlink, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { AjvJsonSchemaValidator } from "@modelcontextprotocol/client/validators/ajv";
@@ -20,6 +20,7 @@ import { parseEvidence } from "../../../src/domain/evidence.js";
 import { sha256Hex } from "../../../src/kernel/sha256Hex.js";
 
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import { createStubHopperProject } from "../../fixtures/hopperProjectFile.js";
 import { phaseArrival, phaseGate } from "../../support/lifecycleHarness.js";
 import type { BinarySession } from "../../../src/application/binary/BinarySession.js";
 
@@ -38,7 +39,11 @@ import { err, ok } from "../../../src/domain/result.js";
 import { AnalysisCancelledError } from "../../../src/domain/analysisErrorCore.js";
 import { ProviderAdapterError } from "../../../src/domain/providerAdapterError.js";
 import { ProviderCleanupError } from "../../../src/domain/providerCleanupError.js";
-import { existingProjectCapabilities } from "../../../src/ghidra/GhidraProviderCapabilities.js";
+import {
+  existingProjectCapabilities,
+  windowsP0Capabilities,
+} from "../../../src/ghidra/GhidraProviderCapabilities.js";
+import { createApplicationMcpHarness } from "../../fixtures/applicationMcpHarness.js";
 import { silentLogger } from "../../../src/logger.js";
 import { createServer } from "../../../src/server/createServer.js";
 import { BINARY_SESSION_SUMMARY_OMITTED_FIELDS } from "../../../src/contracts/sessionStatusContract.js";
@@ -343,7 +348,6 @@ it.skipIf(process.platform === "win32")(
 const expectUnknownProviderKeepsBinding = async (
   mcp: Client,
   session: ReturnType<typeof composeBinarySession>,
-  workspace: string,
   target: string,
   opened: Awaited<ReturnType<Client["callTool"]>>,
 ): Promise<void> => {
@@ -372,14 +376,7 @@ const expectUnknownProviderKeepsBinding = async (
   ).toMatchObject({
     analysis_provider_binding: { provider: { id: "beta" } },
   });
-  await checkQueuedSwitchReceipt(
-    mcp,
-    session,
-    target,
-    workspace,
-    opened,
-    refusal,
-  );
+  await checkQueuedSwitchReceipt(mcp, session, target, opened, refusal);
 };
 
 const expectRefreshedExplicitBinding = async (mcp: Client): Promise<void> => {
@@ -410,9 +407,7 @@ const expectRefreshedExplicitBinding = async (mcp: Client): Promise<void> => {
 
 describe("provider selection over MCP", () => {
   it("keeps open_binary and binary_session binding semantics exact", async () => {
-    const directory = await createTestTempDirectory("rea-provider-mcp-");
-    const target = join(directory, "fixture.hop");
-    await writeFile(target, "fixture");
+    const target = await createStubHopperProject("rea-provider-mcp-");
     const starts: string[] = [];
     const session = composeBinarySession(
       new AnalysisProviderRegistry([
@@ -553,20 +548,12 @@ describe("provider selection over MCP", () => {
     await expectRefreshedExplicitBinding(mcp);
     expect(starts).toEqual(["beta"]);
 
-    await expectUnknownProviderKeepsBinding(
-      mcp,
-      session,
-      directory,
-      target,
-      opened,
-    );
+    await expectUnknownProviderKeepsBinding(mcp, session, target, opened);
   });
 });
 
 it("offers admitted providers and retains unconfigured rejections", async () => {
-  const directory = await createTestTempDirectory("rea-provider-mcp-mixed-");
-  const target = join(directory, "fixture.hop");
-  await writeFile(target, "fixture");
+  const target = await createStubHopperProject("rea-provider-mcp-mixed-");
   const starts: string[] = [];
   const session = composeBinarySession(
     new AnalysisProviderRegistry([
@@ -813,9 +800,7 @@ const expectDetailSchemas = (
 
 describe("binary_session detail over MCP", () => {
   it("defaults to a summary that keeps every decision fact and names what complete detail adds", async () => {
-    const directory = await createTestTempDirectory("rea-session-detail-mcp-");
-    const target = join(directory, "fixture.hop");
-    await writeFile(target, "fixture");
+    const target = await createStubHopperProject("rea-session-detail-mcp-");
     const starts: string[] = [];
     const alpha = candidate("alpha", starts);
     const inspectAvailability = vi.fn(alpha.inspectAvailability);
@@ -1140,9 +1125,7 @@ it("reports confirmed snapshot binding differences and keeps the active session"
 it.each([true, false])(
   "offers an entry-comment handoff only when the selected provider admits it (%s)",
   async (entryCommentAvailable) => {
-    const directory = await createTestTempDirectory("rea-comment-recovery-");
-    const target = join(directory, "fixture.hop");
-    await writeFile(target, "fixture");
+    const target = await createStubHopperProject("rea-comment-recovery-");
     const starts: string[] = [];
     const selected = candidate("beta", starts);
     const identity = selected.identity();
@@ -1221,11 +1204,7 @@ it.each([true, false])(
 );
 
 it("keeps containing-function recovery for undeclared comment facets", async () => {
-  const directory = await createTestTempDirectory(
-    "rea-undeclared-comment-facet-",
-  );
-  const target = join(directory, "fixture.hop");
-  await writeFile(target, "fixture");
+  const target = await createStubHopperProject("rea-undeclared-comment-facet-");
   const starts: string[] = [];
   const selected = candidate("beta", starts);
   const identity = selected.identity();
@@ -1372,11 +1351,7 @@ const structured = (result: CallToolResult): Record<string, unknown> =>
 it.each(["compact"] as const)(
   "keeps provider-owned release verification bound to the selected session (%s)",
   async (profile) => {
-    const directory = await createTestTempDirectory(
-      "rea-provider-verification-",
-    );
-    const target = join(directory, "fixture.hop");
-    await writeFile(target, "fixture");
+    const target = await createStubHopperProject("rea-provider-verification-");
     const starts: string[] = [];
     const alpha = candidate("alpha", starts);
     const verification = {
@@ -1467,11 +1442,10 @@ const checkQueuedSwitchReceipt = async (
   mcp: Client,
   session: ReturnType<typeof composeBinarySession>,
   target: string,
-  directory: string,
   opened: CallToolResult,
   refusal: Record<string, unknown>,
 ): Promise<void> => {
-  const other = join(directory, "other.hop");
+  const other = join(dirname(target), "other.hop");
   await writeFile(other, "other fixture");
   const failedOpenReceipt = phaseGate();
   const open = session.open.bind(session);
@@ -1515,9 +1489,7 @@ const checkQueuedSwitchReceipt = async (
 };
 
 it("preserves a selected Ghidra project's read-only guidance when an edit is requested", async () => {
-  const directory = await createTestTempDirectory("rea-project-refusal-mcp-");
-  const target = join(directory, "fixture.hop");
-  await writeFile(target, "fixture");
+  const target = await createStubHopperProject("rea-project-refusal-mcp-");
   const starts: string[] = [];
   const base = candidate("ghidra", starts);
   const projectCapabilities = existingProjectCapabilities("linux");
@@ -1582,9 +1554,7 @@ it("preserves a selected Ghidra project's read-only guidance when an edit is req
 });
 
 it("labels unbound provider observations as selection-time after a repair", async () => {
-  const directory = await createTestTempDirectory("rea-candidate-observation-");
-  const target = join(directory, "fixture.hop");
-  await writeFile(target, "fixture");
+  const target = await createStubHopperProject("rea-candidate-observation-");
   let available = false;
   const base = candidate("alpha", []);
   const session = composeBinarySession(
@@ -1676,11 +1646,7 @@ it("labels unbound provider observations as selection-time after a repair", asyn
 });
 
 it("preserves the bound client when a candidate refresh is cancelled during finalization", async () => {
-  const directory = await createTestTempDirectory(
-    "rea-candidate-refresh-cancel-",
-  );
-  const target = join(directory, "fixture.hop");
-  await writeFile(target, "fixture");
+  const target = await createStubHopperProject("rea-candidate-refresh-cancel-");
   const starts: string[] = [];
   const base = candidate("alpha", starts);
   let hold = false;
@@ -1767,11 +1733,7 @@ it("preserves the bound client when a candidate refresh is cancelled during fina
 });
 
 it("orders a provider switch after an in-flight candidate refresh", async () => {
-  const directory = await createTestTempDirectory(
-    "rea-candidate-refresh-switch-",
-  );
-  const target = join(directory, "fixture.hop");
-  await writeFile(target, "fixture");
+  const target = await createStubHopperProject("rea-candidate-refresh-switch-");
   const starts: string[] = [];
   const alpha = candidate("alpha", starts);
   let hold = false;
@@ -1855,9 +1817,7 @@ it("orders a provider switch after an in-flight candidate refresh", async () => 
 });
 
 it("does not cancel an already admitted prompt lookup for a candidate refresh", async () => {
-  const directory = await createTestTempDirectory("rea-refresh-prompt-");
-  const target = join(directory, "fixture.hop");
-  await writeFile(target, "fixture");
+  const target = await createStubHopperProject("rea-refresh-prompt-");
   const base = candidate("alpha", []);
   const promptLookup = phaseGate();
   const session = composeBinarySession(
@@ -1924,11 +1884,9 @@ it("does not cancel an already admitted prompt lookup for a candidate refresh", 
 });
 
 it("retains failed candidate-refresh cleanup while preserving the selected binding", async () => {
-  const directory = await createTestTempDirectory(
+  const target = await createStubHopperProject(
     "rea-candidate-refresh-cleanup-",
   );
-  const target = join(directory, "fixture.hop");
-  await writeFile(target, "fixture");
   const starts: string[] = [];
   const beta = candidate("beta", starts);
   let fail = false;
@@ -2006,11 +1964,7 @@ it("retains failed candidate-refresh cleanup while preserving the selected bindi
 });
 
 it("retains attributed mixed profile cleanup through registered MCP calls and partial retry", async () => {
-  const directory = await createTestTempDirectory(
-    "rea-profile-completion-mcp-",
-  );
-  const path = join(directory, "fixture.hop");
-  await writeFile(path, "fixture");
+  const path = await createStubHopperProject("rea-profile-completion-mcp-");
   const starts: string[] = [];
   const released = new Set<string>();
   const failures = {
@@ -2221,3 +2175,64 @@ it.each(["ready", "cancelled", "physical"] as const)(
     }
   },
 );
+
+it("preserves Windows P0 edit recovery through MCP while keeping reads available", async () => {
+  const target = await createStubHopperProject("rea-windows-edit-refusal-");
+  const starts: string[] = [];
+  const base = candidate("ghidra", starts);
+  const capabilities = windowsP0Capabilities({ available: true });
+  const annotation = capabilities.find(
+    (entry) => entry.operation === "annotate_native_function",
+  );
+  if (annotation === undefined || annotation.available)
+    throw new Error("Expected Windows P0 annotation refusal");
+  expect(annotation.remediation).toContain(
+    "No configuration flag enables database edits",
+  );
+  expect(annotation.remediation).toContain("WSL2/Linux");
+  const provider = {
+    ...base,
+    capabilities: () =>
+      capabilities.map((entry) => ({ ...entry, provider: base.identity() })),
+  };
+  const session = composeBinarySession(
+    new AnalysisProviderRegistry([provider]),
+  );
+  const { client } = await createApplicationMcpHarness({ session });
+  expect(
+    (
+      await client.callTool({
+        name: "open_binary",
+        arguments: { path: target },
+      })
+    ).isError,
+  ).not.toBe(true);
+  const refused = await client.callTool({
+    name: "annotate_native_function",
+    arguments: { procedure: "fixture", comment: "must not be applied" },
+  });
+  expect(refused.isError).toBe(true);
+  expect(parseMcpToolError(refused)).toMatchObject({
+    error: {
+      code: "capability_unavailable",
+      details: {
+        reason: "Windows Ghidra P0 does not admit database mutation.",
+      },
+      remediation: { action: annotation.remediation },
+    },
+  });
+  const status = await sessionStatusOf(client, { detail: "complete" });
+  expect(
+    status.parsed.tool_availability.groups.find((group) =>
+      group.names.includes("annotate_native_function"),
+    ),
+  ).toMatchObject({
+    available: false,
+    remediation: annotation.remediation,
+  });
+  expect(starts).toEqual([]);
+  expect(
+    (await session.execute("address_name", { address: "0x1000" })).ok,
+  ).toBe(true);
+  expect(starts).toEqual(["ghidra"]);
+});

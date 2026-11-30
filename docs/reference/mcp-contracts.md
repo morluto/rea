@@ -163,6 +163,12 @@ APK signing block is accounted for, as is all-zero padding under 4 KiB that
 aligns that block to a 4 KiB boundary); otherwise coverage is `unknown` and a
 limitation gives the unaccounted bytes, which may hold local entries the
 directory does not list.
+Nonempty single-volume classic and Zip64 ZIPs can be recognized after an
+unclaimed prefix, including an inert launch script. The prefix remains part of
+the root identity and unaccounted-byte coverage; it is never executed. Zip64
+recognition follows a complete end record at its declared location, or the
+fixed-size record immediately before its locator when prepended bytes shifted
+the original offsets. Native executable signatures keep their existing route.
 An extent must fit before the directory and agree with the local header's
 size or deferred-size mode, including local Zip64 sizes. A deferred extent
 requires a matching data descriptor. Conflicting or unreadable extent claims
@@ -758,6 +764,20 @@ Coverage describes examined declarations and does not establish runtime behavior
 or full specification/operation validity. See [offline API contracts](../api-contracts.md)
 for source identities, parser allowances, supported scope and CLI publication.
 
+## Offline Windows event log records
+
+`inspect_evtx_archive` lists the records of one local Windows Event Log
+(`.evtx`) file without contacting a live Event Log service or executing
+event-provided content. File and chunk headers, chunk numbers, event record
+numbers, record-header timestamps and declared record sizes are reported in file
+order, and each chunk reports whether its header checksum matched. Embedded
+event XML is not decoded in this version, so channel, provider, event ID, level
+and `EventData` values are absent rather than inferred. Typed payload values and
+event templates are not resolved. Truncated records, undecodable chunks and
+disagreeing chunk numbers remain diagnostics instead of ending the inventory
+silently. See [offline Windows event logs](../guides/data/evtx-archives.md) for
+identities and resource bounds.
+
 ## Retained application Evidence inputs
 
 `analyze_javascript_application`, `inspect_binary_layout`, `inspect_artifact`,
@@ -957,6 +977,17 @@ Unrecognized bytes keep kind `unknown`. Optional `order_by`, with `field`
 and ties keep inventory order. The container's own `.` row has a size, so add
 `path_globs: ["**"]` to rank only its entries.
 These selectors do not reopen the artifact or resolve filesystem paths.
+The exception is `format_record_headers`, which pages the per-record headers a
+root artifact retains only a window of inline, such as a systemd journal's
+object headers past the first 32. The caller names the root file in the view's
+required absolute `artifact_path`; Evidence's subject path is display metadata and never
+selects what is opened. Each page re-reads that file through its format reader,
+starting at `offset`, after binding it to the inventory's root digest. A changed file fails with
+`artifact_integrity_mismatch` (`integrity_check: "container-identity"`) instead
+of returning shifted rows, and an Evidence bundle source cannot reopen it. A
+page holds at most one window; `coverage.next_offset` continues it, and memory
+stays one read chunk plus one window whatever the file size. A format with no
+record window is refused with an `invalid_request` naming the view.
 `source_complete` records whether the available inventory passes the complete
 graph checks. Exhausting a page from a partial source does not establish that
 unreturned paths are absent. Views carry their own Evidence IDs and preserve
@@ -1159,6 +1190,17 @@ snapshot it started from; if the catalog changes mid-listing, the server
 rejects the cursor and the client restarts without one. Opening or closing a target or observing a provider
 health transition leaves that catalog unchanged and does not emit
 `notifications/tools/list_changed`.
+
+Each listed domain tool carries its owning family in `_meta`, for example
+`{ "io.github.morluto/rea": { "family": "native" } }`. The value is a
+`tools.families` ID from the product catalog, using the same vocabulary as
+[`REA_MCP_TOOL_FAMILIES`](#tool-family-advertising-scope). Clients and gateways
+can use it to group definitions without inferring families from tool names.
+
+Family metadata does not report current availability or load additional tools.
+Read `binary_session` for current target, provider, and host availability. The
+adapter's `discover_tools` has no selectable family and omits this metadata;
+it remains available independently of the selected families.
 
 Call `binary_session` with `{}` and read `result.tool_availability` to choose a
 callable operation for the current target, provider, host, and negotiated client
@@ -2118,8 +2160,8 @@ when both are omitted, storage is not compared.
 (`pyinstaller-entry`), Node SEA members (`node-sea-entry`),
 UBI volumes (`ubi-volume`), ESP image segments (`esp-image-segment`), DfuSe elements (`dfuse-element`),
 ESP flash partitions (`esp-flash-partition`), Nintendo DS ROM members
-(`nds-entry`), FIT images (`fit-image`) and tar
-members (`tar-entry`)<!-- END:compare-artifacts:compared-format-metadata-kinds -->;
+(`nds-entry`), FIT images (`fit-image`), Unix ar members (`ar-entry`)
+and tar members (`tar-entry`)<!-- END:compare-artifacts:compared-format-metadata-kinds -->;
 each format's guide names the compared fields. A changed declaration is a
 metadata change, including when content is unavailable. A declaration that
 only one side records, or that the other side records as another kind, is
@@ -2389,6 +2431,9 @@ annotations, handlers and client approval rules. Loading does not execute an
 analysis, open a target, or initialize the deferred analysis runtime. A batch
 emits one list-change notification; repeating it emits none. Loaded tools remain
 available until the connection ends. There is no generic execution gateway.
+Calling an in-scope tool before it is loaded returns a JSON-RPC `-32602` error
+that names the `discover_tools` call with that exact name; a tool excluded from
+the server keeps the SDK's `disabled` refusal.
 If a loaded tool does not appear in the client, enable client catalog refresh
 or reconnect using `REA_MCP_TOOL_CATALOG_PROFILE=full`.
 
@@ -2535,8 +2580,11 @@ dimensions carry this limitation inline. Numeric constants remain part of the
 exact comparison. Reconstruction verification and static/runtime correlation
 retain limitations from the selected dimension; an overall function claim
 includes all dimension limitations. Equal CFGs establish only equal observed
-block sizes and successor relationships. Text from different provider
-identities remains unknown.
+block sizes, successor relationships, and entry-block positions. Relocation and
+input block order do not change this comparison. The function entry must name a
+known block start in the same address space; an absent or unresolvable entry
+keeps `cfg` unknown, including an empty block inventory. Text from different
+provider identities remains unknown.
 
 The `calls` and `references` dimensions share endpoint identity and name
 ambiguity rules. Calls retain procedure entry coordinates and direction;

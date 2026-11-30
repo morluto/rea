@@ -1,3 +1,5 @@
+import { ArtifactResourceScope } from "../resources/index.js";
+import { extractArtifact } from "./extraction/ArtifactExtraction.js";
 import {
   buildGodotPck,
   buildGodotPck1,
@@ -7,7 +9,13 @@ import {
   pckU64,
   type GodotPckMember,
 } from "../../tests/fixtures/godotPck.js";
-import { appendFile, mkdir, writeFile } from "node:fs/promises";
+import {
+  appendFile,
+  mkdir,
+  writeFile,
+  readFile,
+  lstat,
+} from "node:fs/promises";
 import { join } from "node:path";
 import { text } from "node:stream/consumers";
 import { once } from "node:events";
@@ -371,10 +379,41 @@ describe("GodotPckArtifactReader", () => {
     });
   });
 
+  it.each([2, 3, 4] as const)(
+    "keeps stored files on both sides of a format %s patch removal record",
+    async (version) => {
+      const patch = buildGodotPck(version, [
+        { path: "first.gd", data: "one" },
+        { path: "gone.gd", data: "", flags: 2 },
+        { path: "last.gd", data: "two" },
+      ]);
+      await withReader(patch, async (reader) => {
+        const coverage: ArtifactReaderTraversal[] = [];
+        const entries = await list(reader, {
+          onCoverage: (facts) => coverage.push(facts),
+        });
+        expect(entries.map((entry) => entry.path)).toEqual([
+          "first.gd",
+          "last.gd",
+        ]);
+        expect(await text(await reader.open(entries[1]!))).toBe("two");
+        expect(coverage).toEqual([
+          {
+            status: "unknown",
+            limitations: [expect.stringContaining("1 Godot PCK patch removal")],
+          },
+        ]);
+        expect(reader.formatMetadata()).toMatchObject({
+          declared_file_count: 3,
+        });
+      });
+    },
+  );
+
   it.each([
     [
-      "a patch removal entry",
-      buildGodotPck(3, [{ path: "gone.gd", data: "", flags: 2 }]),
+      "unknown member flags",
+      buildGodotPck(3, [{ path: "gone.gd", data: "", flags: 8 }]),
       "unavailable",
     ],
     [
@@ -682,4 +721,116 @@ it.each([
       message: expect.stringContaining(message),
     });
   });
+});
+
+describe("Godot PCK resource path normalization", () => {
+  const variedMembers: readonly GodotPckMember[] = [
+    { path: "res:///scenes/main.gd", data: "extends Node\n" },
+    { path: "res://./config.cfg", data: "[section]\nkey=1\n" },
+    { path: "res://.//settings.cfg", data: "[settings]\nready=true\n" },
+    { path: "res:///.//scripts/player.gd", data: "class_name Player\n" },
+    { path: "res://...", data: "ellipsis file\n" },
+    { path: "plain/resource.dat", data: "bytes" },
+  ];
+  const expectedPaths = [
+    "scenes/main.gd",
+    "config.cfg",
+    "settings.cfg",
+    "scripts/player.gd",
+    "...",
+    "plain/resource.dat",
+  ];
+  const pack = (version: 1 | 2 | 3 | 4, entries: readonly GodotPckMember[]) =>
+    version === 1 ? buildGodotPck1(entries) : buildGodotPck(version, entries);
+
+  it.each([1, 2, 3, 4] as const)(
+    "preserves raw paths while normalizing format %i resource paths",
+    async (version) => {
+      await withReader(pack(version, variedMembers), async (reader) => {
+        const entries = await list(reader);
+        expect(entries.map((entry) => entry.sourcePath)).toEqual(
+          variedMembers.map((entry) => entry.path),
+        );
+        expect(entries.map((entry) => entry.path)).toEqual(expectedPaths);
+        expect(
+          entries.map((entry) =>
+            entry.formatMetadata?.kind === "godot-pck-entry"
+              ? entry.formatMetadata.source_path
+              : null,
+          ),
+        ).toEqual(variedMembers.map((entry) => entry.path));
+      });
+    },
+  );
+
+  it.each(["res://", "res:///", "res:////", "res://.", "res://.//"])(
+    "refuses the root-only resource path %s",
+    async (path) => {
+      await withReader(
+        buildGodotPck(4, [{ path, data: "" }]),
+        async (reader) => {
+          await expect(list(reader)).rejects.toMatchObject({
+            reason: "malformed",
+          });
+        },
+      );
+    },
+  );
+
+  it("extracts normalized resource paths, including a literal ellipsis filename", async () => {
+    const inputPath = await writePck(pack(4, variedMembers));
+    const outputRoot = join(
+      await createTestTempDirectory("rea-godot-normalized-"),
+      "extracted",
+    );
+    const resourceScope = new ArtifactResourceScope();
+    try {
+      const extracted = await extractArtifact({
+        inputPath,
+        inputFormat: "godot-pck",
+        outputRoot,
+        environment: {},
+        integrityPolicy: "fail",
+        resourceScope,
+      });
+      expect(
+        extracted.artifacts.map((entry) => entry.relative_path).sort(),
+      ).toEqual([...expectedPaths].sort());
+      for (let i = 0; i < variedMembers.length; i++)
+        expect(
+          await readFile(join(outputRoot, expectedPaths[i]!), "utf8"),
+        ).toBe(variedMembers[i]!.data);
+    } finally {
+      await resourceScope.close();
+    }
+  });
+
+  it.each(["/etc/config", "C:/config", "../config", "res://../config"])(
+    "refuses unsafe path %s without publishing extraction",
+    async (path) => {
+      const inputPath = await writePck(pack(4, [{ path, data: "payload" }]));
+      const outputRoot = join(
+        await createTestTempDirectory("rea-godot-unsafe-"),
+        "extracted",
+      );
+      const resourceScope = new ArtifactResourceScope();
+      try {
+        await expect(
+          extractArtifact({
+            inputPath,
+            inputFormat: "godot-pck",
+            outputRoot,
+            environment: {},
+            integrityPolicy: "fail",
+            resourceScope,
+          }),
+        ).rejects.toMatchObject({ reason: "path" });
+        await expect(lstat(outputRoot)).rejects.toMatchObject({
+          code: "ENOENT",
+        });
+      } finally {
+        await resourceScope.close();
+      }
+    },
+  );
 });
