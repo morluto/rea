@@ -57,7 +57,7 @@ interface OperationSlot {
   readonly method: string;
   readonly pointer: string;
   readonly unresolvedReference: boolean;
-  readonly referenced?: boolean;
+  readonly referenced: boolean;
 }
 
 type ReferenceReason = NonNullable<
@@ -79,6 +79,7 @@ class ContractInventory {
   readonly operations: ApiContract["operations"] = [];
   readonly references: ApiContract["path_item_references"] = [];
   readonly diagnostics: ApiContractDiagnostic[] = [];
+  readonly #diagnosticIds = new Set<string>();
   readonly #retainedBytes = new Budget(API_CONTRACT_FACT_BYTES);
 
   constructor(readonly artifact: ApiContractArtifact) {}
@@ -109,12 +110,16 @@ class ContractInventory {
   ): Result<void, AnalysisError> {
     const admitted = this.reserve(1024 + pointer.length * 12);
     if (!admitted.ok) return admitted;
+    const id = identity("api_contract_diagnostic", [
+      this.artifact.sha256,
+      pointer,
+      code,
+    ]);
+    // Multiple endpoint paths can reach the same malformed declaration.
+    if (this.#diagnosticIds.has(id)) return ok(undefined);
+    this.#diagnosticIds.add(id);
     this.diagnostics.push({
-      diagnostic_id: identity("api_contract_diagnostic", [
-        this.artifact.sha256,
-        pointer,
-        code,
-      ]),
+      diagnostic_id: id,
       source_pointer: pointer,
       code,
       message,

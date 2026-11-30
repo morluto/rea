@@ -228,6 +228,23 @@ it("distinguishes bad fragments, missing targets, conflicts and non-object targe
   ]);
 });
 
+it("reports one declaration diagnostic when two paths share a malformed operation", () => {
+  const value = report({
+    ...document({
+      "/first": { $ref: "#/components/pathItems/Shared" },
+      "/second": { $ref: "#/components/pathItems/Shared" },
+    }),
+    components: { pathItems: { Shared: { get: null } } },
+  });
+  expect(value.operations).toHaveLength(2);
+  expect(value.diagnostics).toMatchObject([
+    {
+      code: "invalid-operation",
+      source_pointer: "/components/pathItems/Shared/get",
+    },
+  ]);
+});
+
 it("keeps usable siblings, malformed slots and missing values distinct", () => {
   const input = document({
     "/ok": { get: { operationId: "" }, post: { operationId: 0 } },
