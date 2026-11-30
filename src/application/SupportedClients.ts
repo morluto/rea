@@ -789,6 +789,7 @@ export const SUPPORTED_CLIENT_DEFINITIONS = [
   defineClient({
     name: "copilot_cli",
     mcpAdd: {
+      aliases: ["github-copilot"],
       projectPaths: [".mcp.json", ".github/mcp.json"],
       projectFormat: "copilot_cli_project",
     },
@@ -800,10 +801,14 @@ export const SUPPORTED_CLIENT_DEFINITIONS = [
         { kind: "present", field: "url" },
       ],
     },
-    displayName: "GitHub Copilot CLI",
+    displayName: "GitHub Copilot",
     configPath: (context: ClientPathContext) =>
       join(copilotDirectory(context), "mcp-config.json"),
     markerPath: copilotDirectory,
+    discoveryPaths: (context) => [
+      copilotDirectory(context),
+      vscodeUserDirectory(context),
+    ],
     format: "copilot_cli",
   }),
   defineClient({
@@ -851,8 +856,9 @@ export const SUPPORTED_CLIENT_DEFINITIONS = [
     format: "kimi",
   }),
   defineClient({
+    // Released updaters send --client vscode and require configure_client:vscode.
     name: "vscode",
-    mcpAdd: { aliases: ["github-copilot"], projectPaths: [".vscode/mcp.json"] },
+    mcpAdd: { aliases: ["vscode_local"], projectPaths: [".vscode/mcp.json"] },
     registrationConnection: {
       kind: "flat",
       fields: ["url", "transport"],
@@ -862,7 +868,8 @@ export const SUPPORTED_CLIENT_DEFINITIONS = [
         { kind: "present", field: "url" },
       ],
     },
-    displayName: "VS Code",
+    displayName: "VS Code (Local harness)",
+    registrationApplicability: true,
     configPath: (context: ClientPathContext) =>
       join(vscodeUserDirectory(context), "mcp.json"),
     markerPath: vscodeUserDirectory,
