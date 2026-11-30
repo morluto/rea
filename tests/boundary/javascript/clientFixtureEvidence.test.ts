@@ -5,6 +5,8 @@ import { join } from "node:path";
 
 import { expect, it } from "vitest";
 
+import { contractsForToolFamilies } from "../../../dist/contracts/toolFamilies.js";
+import { clientCatalogFixture } from "../../../scripts/verify/clients/catalog.mjs";
 import { assertClientJavaScriptFixtureEvidence } from "../../../scripts/verify/clients/javascript-fixture.mjs";
 import {
   createJavaScriptApplicationGraph,
@@ -152,4 +154,28 @@ it("checks native client fixture Evidence, provenance, and every result observat
   await expect(
     assertClientJavaScriptFixtureEvidence(missingLiteral, target),
   ).rejects.toThrow("compatibility literal");
+});
+
+it("uses the selected contract reader for full and scoped client catalogs", () => {
+  const selected = contractsForToolFamilies(undefined).filter(({ name }) =>
+    ["analyze_javascript_application", "binary_session"].includes(name),
+  );
+  expect(selected).toHaveLength(2);
+  const readContracts: NonNullable<
+    Parameters<typeof clientCatalogFixture>[1]
+  > = (families) =>
+    families === undefined
+      ? selected
+      : selected.filter(
+          ({ name }) => name === "analyze_javascript_application",
+        );
+  const full = clientCatalogFixture("call", readContracts);
+  expect(() =>
+    full.assertNames(["binary_session", "analyze_javascript_application"]),
+  ).not.toThrow();
+  const scoped = clientCatalogFixture("scoped-chat", readContracts);
+  expect(() =>
+    scoped.assertNames(["analyze_javascript_application"]),
+  ).not.toThrow();
+  expect(() => scoped.assertNames(["binary_session"])).toThrow();
 });

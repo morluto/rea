@@ -3,7 +3,6 @@ import { join } from "node:path";
 
 import { expect, it } from "vitest";
 
-import { clientCatalogFixture } from "../../../scripts/verify/clients/catalog.mjs";
 import { matchingClientRuntimeContracts } from "../../../scripts/verify/clients/runtime-contracts.mjs";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
@@ -38,19 +37,6 @@ it("uses selected schemas even when versions and tool names match", async () => 
     .outputSchema.parse;
   expect(parse({ runtime: "selected" })).toEqual({ runtime: "selected" });
   expect(() => parse({ runtime: "checkout" })).toThrow("wrong runtime schema");
-
-  const full = clientCatalogFixture("call", contracts.contractsForToolFamilies);
-  expect(() =>
-    full.assertNames(["extra", "analyze_javascript_application"]),
-  ).not.toThrow();
-  const scoped = clientCatalogFixture(
-    "scoped-chat",
-    contracts.contractsForToolFamilies,
-  );
-  expect(() =>
-    scoped.assertNames(["analyze_javascript_application"]),
-  ).not.toThrow();
-  expect(() => scoped.assertNames(["extra"])).toThrow();
 });
 
 it("returns contracts for the same-root fast path", async () => {
