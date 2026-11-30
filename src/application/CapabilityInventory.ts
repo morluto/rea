@@ -61,6 +61,11 @@ import {
 } from "../domain/analysisErrorRecovery.js";
 import { offeredOperationAlternatives } from "./OperationAlternatives.js";
 import { isBundleResourceOperation } from "../ports/BundleResourceOperations.js";
+import {
+  bundleResourceExternalMutationConflict,
+  bundleResourceLaneConflict,
+  ghidraExternalMutationConflict,
+} from "../domain/sessionStateConflict.js";
 
 const FRIDA_OPERATION_NAMES: ReadonlySet<string> = new Set(
   FRIDA_TOOL_CONTRACTS.map(({ name }) => name),
@@ -70,6 +75,12 @@ const statusSchema = z.object({
   open: z.boolean(),
   cleanup_retry: analysisCleanupRetrySchema.optional(),
   session_kind: z.literal("bundle_resources").optional(),
+  analysis_provider_binding: z
+    .object({
+      provider: z.object({ id: z.string() }),
+    })
+    .nullable()
+    .optional(),
   kind: z.enum(["executable", "database", "archive", "artifact"]).optional(),
   format: z.string().optional(),
   capabilities: z
@@ -146,6 +157,8 @@ type AvailabilityContext = {
   readonly cleanupRetry: AnalysisCleanupRetry | undefined;
   readonly resourceSession: boolean;
   readonly requiresActiveTarget: boolean;
+  readonly externalMutation: boolean;
+  readonly activeProviderId: string | undefined;
   readonly targetKind:
     | "executable"
     | "database"
@@ -348,6 +361,9 @@ export const buildCapabilityInventory = (
       requiresActiveTarget:
         "requiresActiveTarget" in contract &&
         contract.requiresActiveTarget === true,
+      externalMutation:
+        "externalMutation" in contract && contract.externalMutation === true,
+      activeProviderId: status.analysis_provider_binding?.provider.id,
       targetKind: status.kind,
       targetFormat: status.format,
       descriptors,
@@ -499,7 +515,26 @@ export function compactToolAvailability(
     : toolAvailabilityInventory.parse(inventory);
 }
 
+const externalMutationAvailability = (
+  context: AvailabilityContext,
+): Availability | null => {
+  if (!context.externalMutation) return null;
+  if (context.targetOpen && context.resourceSession)
+    return {
+      reason: "target_unsupported",
+      remediation: bundleResourceExternalMutationConflict().remediation,
+    };
+  if (context.activeProviderId === "ghidra")
+    return {
+      reason: "target_unsupported",
+      remediation: ghidraExternalMutationConflict().remediation,
+    };
+  return null;
+};
+
 const availabilityFor = (context: AvailabilityContext): Availability => {
+  const blocked = externalMutationAvailability(context);
+  if (blocked !== null) return blocked;
   const workflowAvailability = workflowAvailabilityFor(context);
   if (
     context.targetOpen &&
@@ -510,8 +545,7 @@ const availabilityFor = (context: AvailabilityContext): Availability => {
   )
     return {
       reason: "target_unsupported",
-      remediation:
-        "This resource-only session cannot execute this operation. Call open_binary with an executable analysis target.",
+      remediation: bundleResourceLaneConflict().remediation,
     };
   // Standalone workflows take caller-selected input; they do not load an
   // optional provider, so its load failure does not apply to them.

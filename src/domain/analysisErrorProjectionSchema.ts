@@ -54,6 +54,7 @@ export const analysisErrorProjectionSchema = z.discriminatedUnion("code", [
   generic("artifact_changed"),
   generic("unreadable_output"),
   generic("capability_unavailable"),
+  generic("session_state_conflict"),
   generic("unsupported_target"),
   generic("provider_unavailable"),
   generic("provider_timeout"),

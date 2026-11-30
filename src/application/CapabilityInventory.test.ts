@@ -10,6 +10,11 @@ import {
 import { TOOL_CONTRACTS } from "../contracts/toolContracts.js";
 import { cleanupRetryRemediation } from "../domain/analysisErrorRecovery.js";
 import {
+  bundleResourceExternalMutationConflict,
+  bundleResourceLaneConflict,
+  ghidraExternalMutationConflict,
+} from "../domain/sessionStateConflict.js";
+import {
   expandToolAvailability,
   toolAvailabilityInventory,
   toolAvailabilitySummaryInventory,
@@ -160,7 +165,7 @@ it("reports the active resource session's dispatch policy without limiting indep
     expect(entries.find((item) => item.name === name)).toMatchObject({
       available: false,
       reason: "target_unsupported",
-      remediation: expect.stringContaining("open_binary"),
+      remediation: bundleResourceLaneConflict().remediation,
     });
   for (const name of [
     "inspect_plist",
@@ -183,6 +188,20 @@ it("reports the active resource session's dispatch policy without limiting indep
     reason: "available",
     remediation: null,
   });
+  for (const name of [
+    "execute_rizin_command",
+    "cutter_command",
+    "gdb_console",
+    "close_gdb_session",
+    "start_rizin_debug_session",
+    "rizin_debug_command",
+    "close_rizin_debug_session",
+  ])
+    expect(entries.find((item) => item.name === name)).toMatchObject({
+      available: false,
+      reason: "target_unsupported",
+      remediation: bundleResourceExternalMutationConflict().remediation,
+    });
   const sqlite = sqliteDatabaseCapability(process.versions.node);
   expect(
     entries.find((item) => item.name === "inspect_sqlite_database"),
@@ -195,6 +214,44 @@ it("reports the active resource session's dispatch policy without limiting indep
           remediation: sqlite.reason,
         },
   );
+});
+
+it("reports the same external-mutation recovery while Ghidra is the bound engine", () => {
+  const ghidra = {
+    ...status({ open: true, kind: "executable", format: "elf" }),
+    analysis_provider_binding: {
+      provider: { id: "ghidra", name: "Ghidra", version: "1" },
+    },
+  };
+  const remediation = ghidraExternalMutationConflict().remediation;
+  for (const name of [
+    "execute_rizin_command",
+    "cutter_command",
+    "gdb_console",
+    "close_gdb_session",
+    "start_rizin_debug_session",
+    "rizin_debug_command",
+    "close_rizin_debug_session",
+  ])
+    expect(entry(name, ghidra)).toMatchObject({
+      available: false,
+      reason: "target_unsupported",
+      remediation,
+    });
+  expect(entry("execute_rizin_command", status())).toMatchObject({
+    available: true,
+    reason: "available",
+  });
+  expect(
+    entry(
+      "execute_rizin_command",
+      status({
+        open: true,
+        kind: "executable",
+        format: "elf",
+      }),
+    ),
+  ).toMatchObject({ available: true, reason: "available" });
 });
 
 it("derives closed-session address and explicit-path APK availability from their contracts", () => {

@@ -32,6 +32,7 @@ import {
 } from "./evidenceErrors.js";
 import { ProviderSelectionError } from "./providerSelectionError.js";
 import { ProviderAdapterError } from "./providerAdapterError.js";
+import { AnalysisSessionStateError } from "./sessionStateConflict.js";
 import { isDoctorProviderId } from "./doctorProviderIds.js";
 import { UnknownRegistryError } from "./unknownRegistryError.js";
 import { analysisErrorRefusal } from "./analysisErrorRefusal.js";
@@ -116,6 +117,8 @@ export const analysisErrorRemediationAction = (
   if (continuing !== undefined) return continuing;
   const owned = error.ownPresentation()?.remediation;
   if (owned !== undefined) return owned;
+  if (error instanceof AnalysisSessionStateError)
+    return error.remediationAction;
   if (
     (error instanceof ProviderAdapterError ||
       error instanceof AnalysisCapabilityUnavailableError) &&
@@ -744,6 +747,7 @@ const KNOWN_ERROR_TAGS = {
   AnalysisArtifactChangedError: true,
   AnalysisOutputError: true,
   AnalysisCapabilityUnavailableError: true,
+  AnalysisSessionStateError: true,
   AnalysisTargetFailureError: true,
   AnalysisCancelledError: true,
   AnalysisTimeoutError: true,

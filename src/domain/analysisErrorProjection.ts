@@ -69,6 +69,7 @@ import {
 } from "./analysisErrorClassification.js";
 import { isRecord } from "../kernel/isRecord.js";
 import { reportedParseLimit } from "./parseFailure.js";
+import { AnalysisSessionStateError } from "./sessionStateConflict.js";
 
 /**
  * Inputs the recovery names, by contract field and operation name. Each
@@ -679,6 +680,12 @@ const requestErrorDetails = (
       system_code: error.systemCode,
       boundary: "filesystem-read",
     };
+  if (error instanceof AnalysisSessionStateError)
+    return {
+      operation: error.operation,
+      lane: error.lane,
+      reason: error.reason,
+    };
   if (error instanceof AnalysisOutputError)
     return {
       operation: error.operation,
@@ -995,6 +1002,7 @@ export interface AnalysisErrorProjection extends Readonly<
     | "artifact_changed"
     | "unreadable_output"
     | "capability_unavailable"
+    | "session_state_conflict"
     | "unsupported_target"
     | "provider_unavailable"
     | "provider_timeout"
