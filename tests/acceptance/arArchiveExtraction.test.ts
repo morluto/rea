@@ -87,9 +87,14 @@ cliTest(
       ],
     });
     expect(result.exitCode).not.toBe(0);
-    expect(result.stdout + result.stderr).toContain(
-      "Thin Unix ar archives reference external files",
-    );
+    expect(result.json).toMatchObject({
+      code: "unsupported_target",
+      details: {
+        failure_kind: "unsupported",
+        operation: "extract_artifact",
+        format: "ar",
+      },
+    });
     await expect(readdir(output)).rejects.toMatchObject({ code: "ENOENT" });
   },
 );
