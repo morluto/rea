@@ -58,6 +58,7 @@ interface OperationSlot {
   readonly pointer: string;
   readonly unresolvedReference: boolean;
   readonly referenced: boolean;
+  readonly seenMethods: Set<string> | undefined;
 }
 
 type ReferenceReason = NonNullable<
@@ -72,7 +73,10 @@ type PathItemResolution =
       readonly sources: readonly PathItemSource[];
       readonly targetPointer: string;
     }
-  | { readonly reason: ReferenceReason };
+  | {
+      readonly reason: ReferenceReason;
+      readonly sources: readonly PathItemSource[];
+    };
 
 /** Own compact declarations and account for repeated path/pointer serialization before allocation. */
 class ContractInventory {
@@ -187,6 +191,8 @@ class ContractInventory {
   }
 
   operation(value: unknown, slot: OperationSlot): Result<void, AnalysisError> {
+    if (slot.seenMethods?.has(slot.method)) return ok(undefined);
+    slot.seenMethods?.add(slot.method);
     const object = record(value);
     const declaredId =
       typeof object?.operationId === "string" ? object.operationId : null;
@@ -267,9 +273,17 @@ function* additionalOperations(
     pointer: string;
     unresolvedReference: boolean;
     referenced: boolean;
+    seenMethods: Set<string> | undefined;
   },
 ): Generator<void, Result<void, AnalysisError>> {
-  const { inventory, path, pointer, unresolvedReference, referenced } = context;
+  const {
+    inventory,
+    path,
+    pointer,
+    unresolvedReference,
+    referenced,
+    seenMethods,
+  } = context;
   const operations = record(value);
   if (operations === undefined)
     return inventory.diagnostic(
@@ -298,6 +312,7 @@ function* additionalOperations(
             pointer: source,
             unresolvedReference,
             referenced,
+            seenMethods,
           });
     if (!added.ok) return added;
   }
@@ -347,26 +362,29 @@ function* resolvePathItem(
       if (key === "$ref" || !Object.hasOwn(current.item, key)) continue;
       const admitted = inventory.reserve(32 + key.length * 2);
       if (!admitted.ok) return admitted;
-      if (fields.has(key)) return ok({ reason: "conflicting-fields" });
+      if (fields.has(key)) return ok({ reason: "conflicting-fields", sources });
       fields.add(key);
       if (fields.size % 128 === 0) yield;
     }
     if (!Object.hasOwn(current.item, "$ref"))
       return ok({ sources, targetPointer: sources[1]!.pointer });
     const reference = current.item.$ref;
-    if (typeof reference !== "string") return ok({ reason: "invalid-target" });
-    if (!reference.startsWith("#")) return ok({ reason: "external-reference" });
+    if (typeof reference !== "string")
+      return ok({ reason: "invalid-target", sources });
+    if (!reference.startsWith("#"))
+      return ok({ reason: "external-reference", sources });
     // Charge each hop and its decoded pointer before traversal. This also
     // bounds repeated expansion when many paths reuse the same chain.
     const admitted = inventory.reserve(256 + reference.length * 24);
     if (!admitted.ok) return admitted;
     const pointer = localPointer(reference);
-    if (pointer === undefined) return ok({ reason: "invalid-fragment" });
+    if (pointer === undefined)
+      return ok({ reason: "invalid-fragment", sources });
     const target = pointerTarget(root, pointer);
-    if (target === undefined) return ok({ reason: "missing-target" });
+    if (target === undefined) return ok({ reason: "missing-target", sources });
     const item = record(target);
-    if (item === undefined) return ok({ reason: "invalid-target" });
-    if (seen.has(item)) return ok({ reason: "cyclic-reference" });
+    if (item === undefined) return ok({ reason: "invalid-target", sources });
+    if (seen.has(item)) return ok({ reason: "cyclic-reference", sources });
     seen.add(item);
     current = { item, pointer };
     sources.push(current);
@@ -408,11 +426,12 @@ function* pathItem(
       resolved.value,
     );
     if (!added.ok) return added;
-    if (resolved.value && "sources" in resolved.value) {
+    if (resolved.value !== undefined) {
       sources = resolved.value.sources;
-      unresolvedReference = false;
+      unresolvedReference = "reason" in resolved.value;
     }
   }
+  const seenMethods = unresolvedReference ? new Set<string>() : undefined;
   for (const source of sources) {
     const added = yield* pathItemFields(source.item, {
       inventory,
@@ -421,6 +440,7 @@ function* pathItem(
       modern,
       unresolvedReference,
       referenced: source !== first,
+      seenMethods,
     });
     if (!added.ok) return added;
   }
@@ -436,10 +456,18 @@ function* pathItemFields(
     modern: boolean;
     unresolvedReference: boolean;
     referenced: boolean;
+    seenMethods: Set<string> | undefined;
   },
 ): Generator<void, Result<void, AnalysisError>> {
-  const { inventory, path, pointer, modern, unresolvedReference, referenced } =
-    context;
+  const {
+    inventory,
+    path,
+    pointer,
+    modern,
+    unresolvedReference,
+    referenced,
+    seenMethods,
+  } = context;
   const fixedMethods: readonly string[] = modern ? modernMethods : methods;
   let examined = 0;
   for (const key in item) {
@@ -452,6 +480,7 @@ function* pathItemFields(
         pointer: `${pointer}/${key}`,
         unresolvedReference,
         referenced,
+        seenMethods,
       });
       if (!added.ok) return added;
     } else if (key === "additionalOperations" && modern) {
@@ -461,6 +490,7 @@ function* pathItemFields(
         pointer: `${pointer}/${key}`,
         unresolvedReference,
         referenced,
+        seenMethods,
       });
       if (!added.ok) return added;
     } else if (!pathMetadata.has(key) && !key.startsWith("x-")) {

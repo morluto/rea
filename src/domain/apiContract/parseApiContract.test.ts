@@ -224,6 +224,35 @@ it("distinguishes bad fragments, missing targets, conflicts and non-object targe
       method: "GET",
       state: "unknown",
       reason: "unresolved-path-item-reference",
+      source_pointer: "/paths/~1overlap/get",
+    },
+    {
+      path: "/overlap",
+      method: "POST",
+      state: "unknown",
+      reason: "unresolved-path-item-reference",
+      source_pointer: "/components/pathItems/Shared/post",
+    },
+  ]);
+});
+
+it("preserves operations and declaration pointers when a local chain cannot finish", () => {
+  const value = report({
+    ...document({ "/alias": { $ref: "#/components/pathItems/Shared" } }),
+    components: {
+      pathItems: { Shared: { get: {}, $ref: "./other.json" } },
+    },
+  });
+  expect(value.path_item_references).toMatchObject([
+    { state: "unresolved", reason: "external-reference" },
+  ]);
+  expect(value.operations).toMatchObject([
+    {
+      path: "/alias",
+      method: "GET",
+      state: "unknown",
+      reason: "unresolved-path-item-reference",
+      source_pointer: "/components/pathItems/Shared/get",
     },
   ]);
 });
