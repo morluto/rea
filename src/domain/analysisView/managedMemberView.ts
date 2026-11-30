@@ -530,7 +530,8 @@ export const projectManagedMemberView = (
           }
         : report.coverage,
   };
-  const bounded = selectByteBoundedViewRows<Row, Row>(
+  type PageRow = (typeof page.rows)[number];
+  const bounded = selectByteBoundedViewRows<PageRow, PageRow>(
     page.rows,
     { offset: 0, limit: page.rows.length },
     { matches: undefined, project: (row) => row },
