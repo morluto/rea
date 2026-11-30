@@ -567,7 +567,7 @@ process.exit(1);
   expect(result.stderr).not.toContain("should-not-run");
 });
 
-it("installs the pinned package under an owner-private temporary prefix when missing", async () => {
+it("installs the pinned package under the private cache with an unavailable temp directory", async () => {
   const version = "6.8.0-published-install";
   const temp = await createLauncherTemp();
   const prefix = installPrefix(version, temp.temporaryRoot);
@@ -588,6 +588,7 @@ const { mkdirSync, writeFileSync } = require("node:fs");
 const { dirname, join } = require("node:path");
 process.stdout.write("added 1 package in 12ms\\n");
 const prefix = process.argv[process.argv.indexOf("--prefix") + 1];
+require("node:assert/strict").equal(process.cwd(), prefix);
 const entry = join(prefix, "node_modules", "rea-agents", "scripts", "rea.mjs");
 mkdirSync(dirname(entry), { recursive: true, mode: 0o700 });
 writeFileSync(
@@ -597,14 +598,22 @@ writeFileSync(
 );
 `,
   );
-  const { child, closed } = start([version], {
-    ...process.env,
-    ...temp.env,
-    PATH: `${bin}${delimiter}${process.env.PATH ?? ""}`,
-    npm_execpath: npmEntry,
-  });
+  const missingTemp = join(temp.temporaryRoot, "missing-temp");
+  const { child, closed } = start(
+    [version],
+    {
+      ...process.env,
+      ...temp.env,
+      TMPDIR: missingTemp,
+      TEMP: missingTemp,
+      TMP: missingTemp,
+      PATH: `${bin}${delimiter}${process.env.PATH ?? ""}`,
+      npm_execpath: npmEntry,
+    },
+    temp.temporaryRoot,
+  );
   const result = await closed;
-  expect(result.code).toBe(0);
+  expect(result.code, result.stderr).toBe(0);
   const reported = JSON.parse(result.stdout) as {
     cwd: string;
     argv: string[];

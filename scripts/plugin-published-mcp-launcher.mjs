@@ -70,19 +70,11 @@ const STICKY = 0o1000;
  * True when no other local user can rename children under this directory:
  * every real ancestor belongs to this user or root and is not group/other
  * writable unless it is a sticky root-owned directory (for example /tmp).
- * Resolve to the physical tree first (DarwinHelperCache trustedRoot) so a
- * symlink or symlink-then-`..` spelling is not refused as a non-directory
- * ancestor while still blocking renameable parents before pathname exec.
+ * Callers use the same physical path for admission and executable operations.
  */
 const directoryResistsForeignRename = (directory) => {
   if (uid === undefined) return false;
-  let physical;
-  try {
-    physical = realpathSync.native(directory);
-  } catch {
-    return false;
-  }
-  for (let current = physical; ; current = dirname(current)) {
+  for (let current = directory; ; current = dirname(current)) {
     let stats;
     try {
       stats = lstatSync(current);
@@ -113,13 +105,10 @@ const directoryAllowsNativeExecutableCode = (directory) => {
   if (!directoryResistsForeignRename(directory)) return false;
   // Exclusive mkdtemp under the candidate — never a PID-predictable path that
   // another local user could pre-create with a probe symlink into a victim file.
-  // Append with `/` rather than path.join so a symlink-then-`..` spelling is
-  // not collapsed lexically before the filesystem resolves it (same boundary
-  // as `${parent}/.` in cacheParentRoot).
   /** @type {string | undefined} */
   let probeDirectory;
   try {
-    probeDirectory = mkdtempSync(`${directory}/.rea-plugin-exec-probe-`);
+    probeDirectory = mkdtempSync(join(directory, ".rea-plugin-exec-probe-"));
     const probeStats = lstatSync(probeDirectory);
     if (
       probeStats.isSymbolicLink() ||
@@ -224,7 +213,8 @@ const cacheParentRoot = () => {
         );
         if (!created.isDirectory()) continue;
       }
-      if (directoryAllowsNativeExecutableCode(candidate)) return candidate;
+      const physical = realpathSync.native(candidate);
+      if (directoryAllowsNativeExecutableCode(physical)) return physical;
     } catch {
       // Try the next candidate.
     }
@@ -412,9 +402,8 @@ const establishWindowsPrivateOwner = (path, kind) => {
   const result = spawnSync(windowsIcacls(), [path, "/setowner", user], {
     encoding: "utf8",
     windowsHide: true,
-    // Neutral cwd: bare-name resolution is already avoided; still refuse to
-    // inherit an untrusted plugin checkout as the helper working directory.
-    cwd: tmpdir(),
+    // Keep the helper independent of the checkout and the user's temp path.
+    cwd: windowsSystem32Helper(),
   });
   if (result.error) throw result.error;
   if (result.status !== 0) {
@@ -440,7 +429,7 @@ const applyWindowsPrivateAcl = (path, kind) => {
   const result = spawnSync(
     windowsIcacls(),
     [path, "/inheritance:r", "/grant:r", grant[0], "/grant:r", grant[1]],
-    { encoding: "utf8", windowsHide: true, cwd: tmpdir() },
+    { encoding: "utf8", windowsHide: true, cwd: windowsSystem32Helper() },
   );
   if (result.error) throw result.error;
   if (result.status !== 0) {
@@ -509,7 +498,7 @@ if (-not ($sawUser -and $sawSystem)) {
     {
       encoding: "utf8",
       windowsHide: true,
-      cwd: tmpdir(),
+      cwd: windowsSystem32Helper(),
       timeout: WINDOWS_PRIVATE_ACL_OBSERVER_TIMEOUT_MS,
       env: {
         ...windowsPowerShellEnvironment(),
@@ -1099,7 +1088,7 @@ const signalInstaller = (child, signal) => {
     spawnSync(windowsTaskkill(), ["/PID", String(child.pid), "/T", "/F"], {
       windowsHide: true,
       stdio: "ignore",
-      cwd: tmpdir(),
+      cwd: windowsSystem32Helper(),
     });
     return;
   }
@@ -1281,6 +1270,7 @@ const installerEnvironment = (environment) => {
  * @param {{
  *   command: string,
  *   arguments: string[],
+ *   cwd: string,
  *   env?: NodeJS.ProcessEnv,
  * }} invocation
  * @param {{
@@ -1293,8 +1283,7 @@ const runOwnedInstaller = (invocation, installer) =>
   new Promise((resolve, reject) => {
     try {
       installer.child = spawn(invocation.command, invocation.arguments, {
-        // Keep install away from the plugin checkout package.json.
-        cwd: tmpdir(),
+        cwd: invocation.cwd,
         env: invocation.env ?? process.env,
         // Route installer chatter off the MCP JSON-RPC stdout stream.
         stdio: ["ignore", process.stderr, "inherit"],
@@ -1681,6 +1670,7 @@ if (process.exitCode === 1) {
                 ],
                 installEnv,
               ),
+              cwd: staging,
               env: installEnv,
             };
           } catch (cause) {
