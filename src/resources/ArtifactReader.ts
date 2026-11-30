@@ -270,6 +270,7 @@ export interface ArtifactReader {
     | "unityfs"
     | "wxapkg"
     | "tar"
+    | "ar"
     | "dds"
     | "glb"
     | "ktx"

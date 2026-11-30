@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { AR_HEADER_BYTES, AR_MAGIC } from "../arFormat.js";
 
 import {
   parameterBudgetLimitFor,
@@ -158,9 +159,9 @@ export const DEB_CONTROL_RELATIONSHIP_NAMES: Readonly<
 };
 
 /** Global magic that begins every Unix ar archive, including Debian `.deb`. */
-export const DEB_AR_MAGIC = Buffer.from("!<arch>\n", "ascii");
+export const DEB_AR_MAGIC = AR_MAGIC;
 /** Fixed 60-byte header preceding each Unix ar member. */
-export const DEB_AR_HEADER_BYTES = 60;
+export const DEB_AR_HEADER_BYTES = AR_HEADER_BYTES;
 
 const trimArField = (value: string): string => {
   const nul = value.indexOf("\0");
