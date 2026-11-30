@@ -63,7 +63,7 @@ const failedJavaInstallation = async (
     },
   );
 
-const macJdk = (
+const jdkObservation = (
   home: string,
   major: number,
   overrides: Partial<GhidraJavaObservation> = {},
@@ -119,14 +119,16 @@ describe("discoverCompatibleGhidraJavaCandidates", () => {
     };
     const host = candidateHost(
       {
-        [`${configured}`]: macJdk("/Users/u/old", 17),
-        [`${temurin}/bin/java`]: macJdk(temurin, 25),
-        [`${rosetta}/bin/java`]: macJdk(rosetta, 25, { osArch: "x86_64" }),
+        [`${configured}`]: jdkObservation("/Users/u/old", 17),
+        [`${temurin}/bin/java`]: jdkObservation(temurin, 25),
+        [`${rosetta}/bin/java`]: jdkObservation(rosetta, 25, {
+          osArch: "x86_64",
+        }),
         [`${nameless}/bin/java`]: (({ osName: _omitted, ...rest }) => rest)(
-          macJdk(nameless, 25),
+          jdkObservation(nameless, 25),
         ),
-        [`${keg}/bin/java`]: macJdk(keg, 26),
-        [`${unversioned}/bin/java`]: macJdk(unversioned, 27),
+        [`${keg}/bin/java`]: jdkObservation(keg, 26),
+        [`${unversioned}/bin/java`]: jdkObservation(unversioned, 27),
       },
       {
         "/Library/Java/JavaVirtualMachines": [
@@ -192,7 +194,11 @@ describe("discoverCompatibleGhidraJavaCandidates on Linux and Windows", () => {
       home: string,
       overrides: Partial<GhidraJavaObservation> = {},
     ): GhidraJavaObservation =>
-      macJdk(home, 25, { osArch: "amd64", osName: "Linux", ...overrides });
+      jdkObservation(home, 25, {
+        osArch: "amd64",
+        osName: "Linux",
+        ...overrides,
+      });
     const probed: string[] = [];
     const found = await discoverCompatibleGhidraJavaCandidates(
       installation,
@@ -255,7 +261,7 @@ describe("discoverCompatibleGhidraJavaCandidates on Linux and Windows", () => {
       },
       candidateHost(
         {
-          [`${home}\\bin\\java.exe`]: macJdk(home, 25, {
+          [`${home}\\bin\\java.exe`]: jdkObservation(home, 25, {
             osArch: "amd64",
             osName: "Windows 11",
           }),

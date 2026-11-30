@@ -743,8 +743,8 @@ describe("projectGhidraDoctorInspection Java remediation candidates", () => {
     );
     const javaCheck = projected.checks.find((check) => check.name === "java");
     expect(javaCheck?.ok).toBe(false);
-    expect(javaCheck?.remediation).toContain(
-      "Compatible installed JDKs: /opt/homebrew/Cellar/openjdk/27.0.1/libexec/openjdk.jdk/Contents/Home (JDK 27.0.1).",
+    expect(javaCheck?.remediation).toBe(
+      "Set JAVA_HOME to a compatible installed JDK before starting REA: /opt/homebrew/Cellar/openjdk/27.0.1/libexec/openjdk.jdk/Contents/Home (JDK 27.0.1).",
     );
     expect(javaCheck?.details).toMatchObject({
       compatible_jdks: [

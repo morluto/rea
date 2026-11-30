@@ -230,13 +230,17 @@ const selectedChecks = (
   );
 };
 
+/**
+ * Name the verified JDKs when discovery found any; they replace the generic
+ * selection advice, which only describes how to find one.
+ */
 const formatJavaRemediation = (
   base: string,
   candidates: readonly GhidraJavaCandidate[],
 ): string =>
   candidates.length === 0
     ? base
-    : `${base} Compatible installed JDKs: ${candidates
+    : `Set JAVA_HOME to a compatible installed JDK before starting REA: ${candidates
         .map((candidate) => `${candidate.home} (JDK ${candidate.version})`)
         .join(", ")}.`;
 
