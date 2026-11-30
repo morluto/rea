@@ -1496,6 +1496,10 @@ if (process.exitCode === 1) {
           } finally {
             releaseInstallLock(lockPath, lockServer);
             lockServer = undefined;
+            // Clear holdLock before yielding so a waiter that claims the freed
+            // path during allowPendingCancellation is not deleted by the
+            // post-install cancel branch below.
+            holdLock = false;
             // A signal during finalization was only recorded; apply it after
             // cleanup and lock release so exit status matches the client request.
             // Yield first so a SIGTERM that arrived during sync rmSync can run

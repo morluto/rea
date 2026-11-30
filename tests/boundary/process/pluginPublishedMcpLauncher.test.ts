@@ -677,7 +677,16 @@ it("does not reuse a ready cache keyed for a different CPU architecture", async 
   const version = "6.8.0-published-arch-mismatch";
   const temp = await createLauncherTemp();
   const wrongArch = process.arch === "arm64" ? "x64" : "arm64";
-  const wrongKey = `${version}-${wrongArch}-abi${nodeModuleAbi}`;
+  // Same install-key shape as production; only the arch segment differs.
+  const wrongKey = [
+    version,
+    process.platform,
+    nativeRuntimeTargetFor(),
+    wrongArch,
+    `abi${nodeModuleAbi}`,
+    hostInstallIdentityFor(),
+  ].join("-");
+  expect(wrongKey).not.toBe(installKeyFor(version));
   const wrongPrefix = join(temp.cacheRoot, wrongKey);
   const wrongEntry = join(
     wrongPrefix,
@@ -722,13 +731,24 @@ writeFileSync(entry, "process.stdout.write('current-arch'); process.exit(0);", {
   const currentPrefix = installPrefix(version, temp.temporaryRoot);
   await access(join(currentPrefix, READY_MARKER));
   expect(basename(currentPrefix)).toBe(installKeyFor(version));
+  expect(basename(currentPrefix)).not.toBe(wrongKey);
+  expect(await readFile(wrongEntry, "utf8")).toContain("wrong-arch");
 });
 
 it("does not reuse a ready cache keyed for a different Node module ABI", async () => {
   const version = "6.8.0-published-abi-mismatch";
   const temp = await createLauncherTemp();
   const wrongAbi = nodeModuleAbi === "127" ? "115" : "127";
-  const wrongKey = `${version}-${process.arch}-abi${wrongAbi}`;
+  // Same install-key shape as production; only the ABI segment differs.
+  const wrongKey = [
+    version,
+    process.platform,
+    nativeRuntimeTargetFor(),
+    process.arch,
+    `abi${wrongAbi}`,
+    hostInstallIdentityFor(),
+  ].join("-");
+  expect(wrongKey).not.toBe(installKeyFor(version));
   const wrongPrefix = join(temp.cacheRoot, wrongKey);
   const wrongEntry = join(
     wrongPrefix,
@@ -774,6 +794,7 @@ writeFileSync(entry, "process.stdout.write('current-abi'); process.exit(0);", { 
   await access(join(currentPrefix, READY_MARKER));
   expect(basename(currentPrefix)).toBe(installKeyFor(version));
   expect(basename(currentPrefix)).not.toBe(wrongKey);
+  expect(await readFile(wrongEntry, "utf8")).toContain("wrong-abi");
 });
 
 it("recovers an install lock abandoned before its owner record and an abandoned recovery directory", async () => {
@@ -2655,6 +2676,90 @@ it.skipIf(process.platform === "win32")(
     });
   },
 );
+
+it("lets a waiting launcher finish after the holder cancels its install", async () => {
+  // Cancelling the lock holder must clear holdLock when cleanup releases the
+  // lock; otherwise the post-install cancel branch can delete the waiter's
+  // newly claimed lock during allowPendingCancellation yields.
+  const version = "6.8.0-published-holder-cancel-waiter";
+  const temp = await createLauncherTemp();
+  const prefix = installPrefix(version, temp.temporaryRoot);
+  const lockPath = lockPathFor(version, temp.temporaryRoot);
+  await rm(prefix, { recursive: true, force: true });
+  await rm(lockPath, { recursive: true, force: true });
+  const workspace = await createTestTempDirectory(
+    "rea-published-holder-cancel-waiter-",
+  );
+  const bin = join(workspace, "bin");
+  await mkdir(bin);
+  const npmEntry = join(bin, "npm-cli.cjs");
+  const counterPath = join(workspace, "install-count");
+  const holderStartedPath = join(workspace, "holder-started");
+  const waiterStartedPath = join(workspace, "waiter-started");
+  await writeFile(counterPath, "0", { mode: 0o600 });
+  await writeFile(
+    npmEntry,
+    `#!/usr/bin/env node
+const { mkdirSync, readFileSync, writeFileSync } = require("node:fs");
+const { dirname, join } = require("node:path");
+const counterPath = ${JSON.stringify(counterPath)};
+const holderStartedPath = ${JSON.stringify(holderStartedPath)};
+const waiterStartedPath = ${JSON.stringify(waiterStartedPath)};
+const sleep = (ms) =>
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+const count = Number(readFileSync(counterPath, "utf8")) + 1;
+writeFileSync(counterPath, String(count));
+const prefix = process.argv[process.argv.indexOf("--prefix") + 1];
+const entry = join(prefix, "node_modules", "rea-agents", "scripts", "rea.mjs");
+mkdirSync(dirname(entry), { recursive: true, mode: 0o700 });
+writeFileSync(entry, "process.stdout.write('imported-too-early');", { mode: 0o600 });
+writeFileSync(count === 1 ? holderStartedPath : waiterStartedPath, prefix);
+if (count === 1) {
+  // Holder blocks until the launcher cancels the installer process tree.
+  for (;;) sleep(50);
+}
+writeFileSync(
+  entry,
+  "process.stdout.write(JSON.stringify({ installs: " + count + " })); process.exit(0);",
+  { mode: 0o600 },
+);
+`,
+  );
+  const launchEnv = {
+    ...process.env,
+    ...temp.env,
+    PATH: `${bin}${delimiter}${process.env.PATH ?? ""}`,
+    npm_execpath: npmEntry,
+  };
+  const holder = start([version], launchEnv);
+  onTestFinished(async () => {
+    if (holder.child.exitCode === null && !holder.child.killed) {
+      holder.child.kill("SIGKILL");
+      await holder.closed.catch(() => undefined);
+    }
+  });
+  await waitForFile(holderStartedPath);
+  const waiter = start([version], launchEnv);
+  await new Promise((resolve) => setTimeout(resolve, 150));
+  expect(waiter.child.exitCode).toBeNull();
+  expect(await readFile(counterPath, "utf8")).toBe("1");
+  // Cancel the holder while the waiter is blocked on the live lease.
+  holder.child.stdin.end();
+  if (holder.child.pid !== undefined)
+    await waitForProcessExit(holder.child.pid, "cancelled holder");
+  const holderResult = await holder.closed;
+  expect(holderResult.code).toBe(0);
+  expect(holderResult.stdout).toBe("");
+  const waiterStaging = (await waitForFile(waiterStartedPath)).trim();
+  expect(basename(waiterStaging)).toMatch(stagingNamePattern(version));
+  const waiterResult = await waiter.closed;
+  expect(waiterResult.code).toBe(0);
+  expect(waiterResult.stdout).toBe(JSON.stringify({ installs: 2 }));
+  expect(waiterResult.stdout).not.toContain("imported-too-early");
+  expect(await readFile(counterPath, "utf8")).toBe("2");
+  await access(join(prefix, READY_MARKER));
+  await expect(access(lockPath)).rejects.toMatchObject({ code: "ENOENT" });
+});
 
 it("cancels a cold-start lock wait when MCP stdin closes", async () => {
   const version = "6.8.0-published-stdin-cancel";
