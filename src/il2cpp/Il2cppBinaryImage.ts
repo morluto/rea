@@ -101,9 +101,12 @@ const rejectContainer = (cause: unknown): never => {
       "bytes",
       cause.failure.limit.name,
     );
+  // Bytes the native readers do not recognize, or recognize in a form they do
+  // not decode, are outside IL2CPP's binary coverage; only a recognized
+  // container that breaks its format is malformed.
   if (cause instanceof BinaryFormatFailure)
     throw new Il2cppBinaryFormatFailure(
-      cause.kind === "unsupported"
+      cause.kind === "unsupported" || cause.kind === "unrecognized"
         ? "unsupported-container"
         : "malformed-container",
       cause.message,

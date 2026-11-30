@@ -1,4 +1,9 @@
 import { z } from "zod";
+import { arEntryMetadataSchema, arMetadataSchema } from "./arFormat.js";
+import {
+  androidSuperImageMetadataSchema,
+  androidSuperPartitionMetadataSchema,
+} from "./formatMetadata/androidSuperImageMetadata.js";
 import {
   macosPkgEntryMetadataSchema,
   macosPkgMetadataSchema,
@@ -23,6 +28,8 @@ import {
   tarEntryMetadataSchema,
   switchExecutableMetadataSchema,
   switchExecutableEntryMetadataSchema,
+  megaDriveRomMetadataSchema,
+  megaDriveRomEntryMetadataSchema,
   n64RomEntryMetadataSchema,
   n64RomMetadataSchema,
 } from "./formatMetadata/packageAndGameMetadata.js";
@@ -40,6 +47,8 @@ import {
   fitMetadataSchema,
   hexRecordRegionMetadataSchema,
   hexRecordsMetadataSchema,
+  image4EntryMetadataSchema,
+  image4MetadataSchema,
   qualcommMbnMetadataSchema,
   uf2MetadataSchema,
   uf2RegionMetadataSchema,
@@ -60,6 +69,7 @@ import {
   androidVbmetaMetadataSchema,
   androidSparseImageMetadataSchema,
   auditdLogMetadataSchema,
+  kubernetesAuditLogMetadataSchema,
   iso9660EntryMetadataSchema,
   iso9660MetadataSchema,
   ntfsMftMetadataSchema,
@@ -90,6 +100,8 @@ export const artifactFormatMetadataSchema = z.discriminatedUnion("kind", [
   wxapkgEntryMetadataSchema,
   tarMetadataSchema,
   tarEntryMetadataSchema,
+  arMetadataSchema,
+  arEntryMetadataSchema,
   switchExecutableMetadataSchema,
   switchExecutableEntryMetadataSchema,
   pyInstallerMetadataSchema,
@@ -110,6 +122,8 @@ export const artifactFormatMetadataSchema = z.discriminatedUnion("kind", [
   macosPkgMetadataSchema,
   macosPkgEntryMetadataSchema,
   androidSparseImageMetadataSchema,
+  androidSuperImageMetadataSchema,
+  androidSuperPartitionMetadataSchema,
   ubiImageMetadataSchema,
   ubiVolumeMetadataSchema,
   espImageMetadataSchema,
@@ -120,6 +134,7 @@ export const artifactFormatMetadataSchema = z.discriminatedUnion("kind", [
   ntfsMftMetadataSchema,
   systemdJournalMetadataSchema,
   auditdLogMetadataSchema,
+  kubernetesAuditLogMetadataSchema,
   dfuSeMetadataSchema,
   dfuSeElementMetadataSchema,
   bfltMetadataSchema,
@@ -128,6 +143,8 @@ export const artifactFormatMetadataSchema = z.discriminatedUnion("kind", [
   espFlashPartitionMetadataSchema,
   fitMetadataSchema,
   fitImageMetadataSchema,
+  image4EntryMetadataSchema,
+  image4MetadataSchema,
   qualcommMbnMetadataSchema,
   androidBootImageMetadataSchema,
   androidBootImageEntryMetadataSchema,
@@ -150,6 +167,8 @@ export const artifactFormatMetadataSchema = z.discriminatedUnion("kind", [
   mediaAssetRegionMetadataSchema,
   ndsMetadataSchema,
   ndsEntryMetadataSchema,
+  megaDriveRomMetadataSchema,
+  megaDriveRomEntryMetadataSchema,
   n64RomMetadataSchema,
   n64RomEntryMetadataSchema,
 ]);
@@ -209,6 +228,26 @@ const declarationsByKind: {
   "wxapkg-entry": {
     notCompared:
       "index is layout. source_path keeps the declared name, including a producer root prefix the occurrence path strips.",
+  },
+  ar: {
+    notCompared:
+      "The archive kind and symbol table count are properties of the carrier bytes.",
+  },
+  "ar-entry": {
+    unreadable: (metadata) => (metadata.mode === null ? ["mode"] : []),
+    declaration: (metadata) => ({
+      mode: metadata.mode,
+      external: metadata.external,
+      ...(metadata.external
+        ? {
+            source_path: metadata.source_path,
+            member_bytes: metadata.member_bytes,
+            ...(metadata.nested_member_offset === undefined
+              ? {}
+              : { nested_member_offset: metadata.nested_member_offset }),
+          }
+        : {}),
+    }),
   },
   tar: {
     notCompared:
@@ -350,6 +389,14 @@ const declarationsByKind: {
     notCompared:
       "Its header and chunk facts come from the image's own bytes, which content comparison covers. Checksums are recorded, not verified.",
   },
+  "android-super-image": {
+    notCompared:
+      "Its geometry and metadata copy facts come from the image's own bytes, which content comparison covers.",
+  },
+  "android-super-partition": {
+    notCompared:
+      "Partition and extent declarations come from the checksummed metadata. Partition payloads have no independent content comparison.",
+  },
   "ubi-image": {
     notCompared:
       "Its header layout, eraseblock counts and volume table come from the image's own bytes, which content comparison covers.",
@@ -407,6 +454,10 @@ const declarationsByKind: {
   "auditd-log": {
     notCompared:
       "Its fields come from the file's own record headers, which content comparison covers.",
+  },
+  "kubernetes-audit-log": {
+    notCompared:
+      "Its fields come from the file's own audit event lines, which content comparison covers.",
   },
   dfuse: {
     notCompared:
@@ -527,6 +578,14 @@ const declarationsByKind: {
                   },
           },
   },
+  "mega-drive-rom": {
+    notCompared:
+      "Its header and vector facts come from the ROM's own bytes, which content comparison covers.",
+  },
+  "mega-drive-rom-entry": {
+    notCompared:
+      "Its role is in its path and its image offset is layout; content comparison covers its bytes.",
+  },
   fit: {
     notCompared:
       "Its fields come from the FIT's own bytes, which content comparison covers.",
@@ -534,6 +593,14 @@ const declarationsByKind: {
   "qualcomm-mbn": {
     notCompared:
       "Its header and hash-segment facts come from the image's own bytes, which content comparison covers. Signatures are located, not verified.",
+  },
+  "apple-img4": {
+    notCompared:
+      "Its fields come from the container's own DER, which content comparison covers. Keybag values are not recorded.",
+  },
+  "apple-img4-entry": {
+    notCompared:
+      "Role, encryption and compression restate the entry path and the root facts; decoded is always false.",
   },
   /**
    * Payload interpretation and sharing declarations, independent of FIT

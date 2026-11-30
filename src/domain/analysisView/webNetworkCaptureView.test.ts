@@ -1151,3 +1151,89 @@ it.each([
     ).toBe(true);
   },
 );
+
+it("continues qlog contribution pages at the next retained frame", () => {
+  const { parent, report } = capture();
+  const contributions = Array.from({ length: 16_000 }, (_, ordinal) => ({
+    record_ordinal: ordinal,
+    frame_index: 0,
+    offset: String(ordinal * 1200),
+    length: "1200",
+    fin: null,
+  }));
+  const qlogParent = {
+    ...parent,
+    normalizedResult: {
+      ...report,
+      format: "qlog",
+      qlog: {
+        profile: "aioquic-1.5.0-json-0.3",
+        scope: "all-recorded-events-before-selection",
+        body_bytes: "not-reported",
+        clock: {
+          unit: "milliseconds",
+          domain: "unix-epoch",
+          basis: "selected-aioquic-profile-not-producer-authentication",
+        },
+        traces: [
+          {
+            trace_index: 0,
+            location: { kind: "json-pointer", pointer: "/traces/0" },
+            event_count: contributions.length,
+            odcid: null,
+            vantage_point: "client",
+            incomplete_fact_records: [],
+            loss_declarations: [],
+            streams: [
+              {
+                stream_id: "0",
+                direction: "sent",
+                confidence: "derived",
+                scope: "observed-stream-frame-ranges",
+                contributions,
+                covered_ranges: [{ start: "0", end: "19200000" }],
+                unique_bytes: "19200000",
+                frame_length_sum: "19200000",
+                repeated_bytes: "0",
+                reported_final_sizes: [],
+              },
+            ],
+          },
+        ],
+      },
+    },
+  };
+  const read = (offset: number) => {
+    const result = projectAnalysisView(qlogParent, {
+      kind: "qlog",
+      facet: "contributions",
+      trace_index: 0,
+      stream_id: "0",
+      direction: "sent",
+      offset,
+      limit: contributions.length,
+    });
+    if (!result.ok) throw result.error;
+    if (
+      result.value.kind !== "qlog" ||
+      result.value.page.facet !== "contributions"
+    )
+      throw new Error("Expected qlog contributions");
+    return {
+      items: result.value.page.items,
+      coverage: result.value.coverage,
+      bytes: Buffer.byteLength(JSON.stringify(result.value)),
+    };
+  };
+  const first = read(0);
+  expect(first.bytes).toBeLessThanOrEqual(1024 * 1024);
+  expect(first.coverage.total).toBe(contributions.length);
+  const next = first.coverage.next_offset;
+  if (next === null) throw new Error("Expected qlog continuation");
+  expect(next).toBe(first.items.length);
+  expect(next).toBeGreaterThan(0);
+  const second = read(next);
+  expect(second.bytes).toBeLessThanOrEqual(1024 * 1024);
+  expect(second.coverage.next_offset).toBeNull();
+  expect([...first.items, ...second.items]).toEqual(contributions);
+});

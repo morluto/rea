@@ -193,6 +193,36 @@ describe("AndroidDtboArtifactReader", () => {
     }
   });
 
+  it("keeps DTB contents readable while trailing carrier bytes leave coverage unknown", async () => {
+    const fixture = sampleAndroidDtboV0();
+    const trailing = Buffer.from("TAIL");
+    const reader = new AndroidDtboArtifactReader(
+      await writeTempImage(Buffer.concat([fixture.image, trailing])),
+    );
+    try {
+      const { entries, coverage } = await readWithCoverage(reader);
+      expect(coverage).toEqual({
+        status: "unknown",
+        limitations: [
+          expect.stringContaining(
+            "4 trailing bytes follow declared total_size",
+          ),
+        ],
+      });
+      expect(entries.map(({ path }) => path)).toEqual([
+        "dtbo-0.dtbo",
+        "dtbo-1.dtbo",
+      ]);
+      expect(
+        (await buffer(await reader.open(entries[0]!))).equals(
+          fixture.entries[0]!,
+        ),
+      ).toBe(true);
+    } finally {
+      await reader.close();
+    }
+  });
+
   it("handles empty DTBO tables, extra header/entry bytes, omitted zero-size entries, and trailing padding", async () => {
     const emptyImage = buildSyntheticAndroidDtbo({
       entries: [],

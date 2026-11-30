@@ -750,6 +750,11 @@ const probesForFormat = (
 
 /** The dedicated execution-free reader for each single-file format. */
 const STANDALONE_FORMAT_READERS = {
+  evtx: {
+    operation: "inspect_evtx_archive",
+    rationale:
+      "Inventory EVTX file, chunk and record headers without decoding event XML or contacting the source system.",
+  },
   uefi: {
     operation: "inspect_uefi_firmware",
     rationale:
@@ -784,6 +789,11 @@ const STANDALONE_FORMAT_READERS = {
     operation: "inspect_deb_package",
     rationale:
       "Read the ar container, control metadata, maintainer scripts and data.tar inventory without installing or executing the package.",
+  },
+  "labview-rsrc": {
+    operation: "inspect_labview_artifact",
+    rationale:
+      "Inventory RSRC blocks, section codings and heap presence without executing the artifact.",
   },
 } as const satisfies Record<
   "uefi" | StandaloneArtifactFormat,

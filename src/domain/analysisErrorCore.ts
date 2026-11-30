@@ -1,4 +1,5 @@
 import type { JsonValue } from "./jsonValue.js";
+import type { AnalysisParameterLimit } from "./analysisSettings.js";
 import type { FixedAllowance } from "./fixedAllowanceRemediation.js";
 import type { AmbiguousSelector } from "./analysisRefusal.js";
 import type { ArtifactIntegrityCheck } from "./artifactOperationError.js";
@@ -226,6 +227,81 @@ export const fixedCeilingConstraint = (
     retryable: false,
     fixedAllowance: ceiling,
   });
+
+/**
+ * Project an observed file size against the per-call parameter that refused
+ * it. The typed `limit` carries the measured need, so the shared adjustable
+ * budget formatter derives recovery in the delivering adapter's spelling (the
+ * CLI names `--max-file-bytes` and the command). A hand-written sentence here
+ * would bypass that and drop the adapter's spelling.
+ */
+export const parameterFileSizeConstraint = (
+  operation: string,
+  reason: string,
+  limit: AnalysisParameterLimit,
+  observedBytes: bigint | undefined,
+  options?: AnalysisErrorOptions,
+): AnalysisResourceConstraintError => {
+  if (observedBytes !== undefined && observedBytes > BigInt(limit.maximum))
+    return fixedCeilingConstraint(
+      operation,
+      "file-size",
+      reason,
+      {
+        name: `${limit.parameter} maximum`,
+        kind: "input",
+        limit: limit.maximum,
+        unit: limit.unit,
+      },
+      options,
+    );
+  const { parameter, effective_value: effective } = limit;
+  const required =
+    observedBytes === undefined ||
+    observedBytes > BigInt(Number.MAX_SAFE_INTEGER)
+      ? undefined
+      : Number(observedBytes);
+  return new AnalysisResourceConstraintError(
+    operation,
+    "file-size",
+    reason,
+    {
+      [parameter]: effective,
+      ...(required === undefined ? {} : { observed_file_bytes: required }),
+    },
+    {
+      ...options,
+      retryable: false,
+      limit: {
+        ...limit,
+        ...(required === undefined ? {} : { required_value: required }),
+      },
+    },
+  );
+};
+
+/**
+ * Refuse at a session setting the caller can change. The structured limit is
+ * that setting. A parser limit still goes through `parseLimitConstraint`.
+ */
+export const sessionSettingConstraint = (
+  operation: string,
+  resource: (typeof ANALYSIS_RESOURCE_KINDS)[number],
+  reason: string,
+  reportedLimits: Readonly<Record<string, JsonValue>> | null,
+  options: Omit<AnalysisErrorOptions, "limit"> &
+    ResourceConstraintRecovery & {
+      readonly limit: NonNullable<AnalysisErrorOptions["limit"]>;
+      readonly requestSent?: boolean;
+    },
+): AnalysisResourceConstraintError =>
+  new AnalysisResourceConstraintError(
+    operation,
+    resource,
+    reason,
+    reportedLimits,
+    { ...options, retryable: false },
+  );
 
 /** Carry one refusal's recovery to an error re-attributed or redacted elsewhere. */
 export const resourceConstraintRecovery = (

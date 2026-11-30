@@ -114,6 +114,52 @@ const relationInventory = (
   return { inventory, evidence: commit(inventory) };
 };
 
+it.each([
+  { absent: "left", absentCoverage: "complete", classification: "added" },
+  { absent: "right", absentCoverage: "complete", classification: "removed" },
+  { absent: "left", absentCoverage: "unknown", classification: "unknown" },
+  { absent: "right", absentCoverage: "unknown", classification: "unknown" },
+] as const)(
+  "classifies a member missing on the $absent with $absentCoverage coverage as $classification",
+  ({ absent, absentCoverage, classification }) => {
+    const { inventory: present } = relationInventory();
+    const { inventory: missing } = relationInventory();
+    const entry = missing.occurrences.find(
+      ({ logical_path }) => logical_path === "one.js",
+    )!;
+    missing.occurrences = missing.occurrences.filter((row) => row !== entry);
+    missing.nodes = missing.nodes.filter(
+      ({ artifact_id }) => artifact_id !== entry.artifact_id,
+    );
+    missing.edges = missing.edges.filter(
+      ({ occurrence_id }) => occurrence_id !== entry.occurrence_id,
+    );
+    missing.manifest.occurrence_count = missing.occurrences.length;
+    missing.manifest.node_count = missing.nodes.length;
+    missing.manifest.edge_count = missing.edges.length;
+    missing.coverage = { scope: "container-entries", status: absentCoverage };
+    present.coverage = {
+      scope: "container-entries",
+      status: absentCoverage === "complete" ? "unknown" : "complete",
+    };
+    const missingEvidence = commit(missing);
+    const presentEvidence = commit(present);
+    const result =
+      absent === "left"
+        ? compareArtifacts(missingEvidence, presentEvidence)
+        : compareArtifacts(presentEvidence, missingEvidence);
+    expect(result.status).toBe("unknown");
+    expect(
+      result.changes.find(({ logical_path }) => logical_path === "one.js"),
+    ).toMatchObject({
+      classification,
+      dimensions: [classification === "unknown" ? "availability" : "content"],
+    });
+    expect(result.summary.added).toBe(classification === "added" ? 1 : 0);
+    expect(result.summary.removed).toBe(classification === "removed" ? 1 : 0);
+  },
+);
+
 it.each(["left", "right"] as const)(
   "does not infer a relation change from an omitted edge on the %s",
   (partialSide) => {
@@ -530,7 +576,7 @@ const recordObservation = (
   record: {
     readonly content?: string;
     readonly encrypted?: boolean;
-    readonly executable?: boolean;
+    readonly executable?: boolean | null;
     readonly limitations?: string[];
     readonly unpacked?: boolean;
   } = {},
@@ -569,7 +615,7 @@ const recordObservation = (
     artifact_format: "unknown",
     declared_size: 0,
     compressed_size: null,
-    executable: record.executable ?? false,
+    executable: record.executable === undefined ? false : record.executable,
     encrypted,
     hash_status:
       sha256 !== undefined
@@ -1243,4 +1289,105 @@ it("reads, projects, and compares saved inventories whose effective_limits omit 
       }),
     ],
   });
+});
+
+it.each([null, false, true])(
+  "does not infer executable changes from unknown permissions versus %s",
+  (executable) => {
+    const result = compareArtifacts(
+      packingObservation(undefined, "verified", false, { executable: null }),
+      packingObservation(undefined, "verified", false, { executable }),
+    );
+    expect(result).toMatchObject({
+      status: "unknown",
+      changes: [{ classification: "unknown", dimensions: ["availability"] }],
+    });
+  },
+);
+
+it("preserves content changes alongside unknown permissions", () => {
+  const result = compareArtifacts(
+    packingObservation(undefined, "verified", false, { executable: null }),
+    packingObservation(undefined, "verified", true, { executable: true }),
+  );
+  expect(result.changes[0]).toMatchObject({
+    classification: "changed",
+    dimensions: expect.arrayContaining(["content", "availability"]),
+  });
+  expect(result.changes[0]?.dimensions).not.toContain("executable");
+});
+
+const arDeclaration = (mode: number | null, external: boolean) => ({
+  kind: "ar-entry" as const,
+  source_path: "object.o",
+  header_offset: 8,
+  member_bytes: 4,
+  mode,
+  uid: null,
+  gid: null,
+  mtime: null,
+  external,
+});
+it.each([false, true])(
+  "keeps ar permission uncertainty for external=%s",
+  (external) => {
+    for (const mode of [null, 0o644, 0o755]) {
+      const left = arDeclaration(null, external);
+      const right = arDeclaration(mode, external);
+      const result = compareArtifacts(
+        external
+          ? recordObservation(left, { executable: null })
+          : declared(left),
+        external
+          ? recordObservation(right, {
+              executable: mode === null ? null : (mode & 0o111) !== 0,
+            })
+          : declared(right),
+      );
+      expect(result.changes).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            classification: "unknown",
+            dimensions: ["availability"],
+          }),
+        ]),
+      );
+    }
+    const result = compareArtifacts(
+      external
+        ? recordObservation(arDeclaration(0o644, external), {
+            executable: false,
+          })
+        : declared(arDeclaration(0o644, external)),
+      external
+        ? recordObservation(arDeclaration(0o755, external), {
+            executable: true,
+          })
+        : declared(arDeclaration(0o755, external)),
+    );
+    expect(result.changes).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          classification: "changed",
+          dimensions: expect.arrayContaining(["metadata"]),
+        }),
+      ]),
+    );
+  },
+);
+
+it("distinguishes nested members of the same external thin archive", () => {
+  const metadata = arDeclaration(0o644, true);
+  const result = compareArtifacts(
+    recordObservation({ ...metadata, nested_member_offset: 84 }),
+    recordObservation({ ...metadata, nested_member_offset: 208 }),
+  );
+  expect(result.changes).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        classification: "changed",
+        dimensions: ["metadata"],
+      }),
+    ]),
+  );
 });

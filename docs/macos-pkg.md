@@ -21,7 +21,9 @@ identifiers, versions and `installKBytes`, the choices outline,
 scripts are present. Script bodies are reported by byte length only and are
 never executed. Each `PackageInfo` contributes identifier, version,
 install-location, auth, `postinstall-action`, bundle entries, and declared
-preinstall/postinstall names.
+preinstall/postinstall names. A bundle with a declared `CFBundleShortVersionString`
+reports it as `cf_bundle_short_version` alongside the build version in
+`cf_bundle_version`.
 
 `Scripts` and `Payload` members that are gzip-compressed odc cpio (`070707`)
 are expanded into nested occurrences (path, mode, uid/gid, size, symlink
@@ -42,6 +44,11 @@ declared extracted-size that disagrees with the decoded member, or garbage
 cpio headers become named refusals on the root metadata rather than silent
 zeros. Counts above the fixed TOC and cpio allowances fail as a capacity
 limit.
+
+The cpio trailer must declare a zero size. Zero padding after the trailer is
+accepted. If non-zero bytes follow it, the reader keeps the preceding members,
+reports `unknown` coverage, and names the first non-zero offset in the decoded
+cpio stream.
 
 Extraction writes stored XAR files and expanded gzip-cpio members into the
 existing contained output tree. pbzx payload contents are not decoded.
