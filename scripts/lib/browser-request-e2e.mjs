@@ -266,17 +266,23 @@ const assertQueuedWritesStopped = async (executable, site) => {
               },
               {
                 name: "Authorization",
-                value: {
-                  source: "literal",
-                  value: `Bearer ${requestFixtureToken}`,
-                },
+                value: { source: "secret", secret_id: "token" },
+                prefix: "Bearer ",
               },
             ],
             timeout_ms: cancelled ? 5000 : 50,
           },
         ],
+        secrets: [
+          {
+            secret_id: "token",
+            environment_variable: "REA_BROWSER_REQUEST_TOKEN",
+          },
+        ],
       });
-      const secrets = BrowserScenarioSecrets.resolve(scenario, {});
+      const secrets = BrowserScenarioSecrets.resolve(scenario, {
+        REA_BROWSER_REQUEST_TOKEN: requestFixtureToken,
+      });
       if (!secrets.ok) throw secrets.error;
       // A preceding evaluation monopolizes the page thread while Node can
       // still cancel. Its protocol request is queued before the request step.
