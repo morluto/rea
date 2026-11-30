@@ -5,7 +5,6 @@ import { join } from "node:path";
 
 import { expect, it } from "vitest";
 
-import { contractsForToolFamilies } from "../../../dist/contracts/toolFamilies.js";
 import { clientCatalogFixture } from "../../../scripts/verify/clients/catalog.mjs";
 import { assertClientJavaScriptFixtureEvidence } from "../../../scripts/verify/clients/javascript-fixture.mjs";
 import {
@@ -157,10 +156,10 @@ it("checks native client fixture Evidence, provenance, and every result observat
 });
 
 it("uses the selected contract reader for full and scoped client catalogs", () => {
-  const selected = contractsForToolFamilies(undefined).filter(({ name }) =>
-    ["analyze_javascript_application", "binary_session"].includes(name),
-  );
-  expect(selected).toHaveLength(2);
+  const selected = [
+    toolContract("analyze_javascript_application"),
+    toolContract("binary_session"),
+  ];
   const readContracts: NonNullable<
     Parameters<typeof clientCatalogFixture>[1]
   > = (families) =>
