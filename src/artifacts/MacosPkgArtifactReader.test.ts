@@ -1,13 +1,12 @@
 import { createHash } from "node:crypto";
 import { buffer } from "node:stream/consumers";
-import { writeFile } from "node:fs/promises";
-import { join } from "node:path";
 import { Readable } from "node:stream";
 import { deflateSync, gzipSync, inflateSync } from "node:zlib";
 
 import { expect, it, vi } from "vitest";
 
-import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
+import { collectEntries } from "../../tests/fixtures/artifactEntries.js";
+import { createTestTempFile } from "../../tests/fixtures/temporaryDirectory.js";
 import { scanCanonicalArtifactInventory } from "../../tests/fixtures/artifactInventory.js";
 import { ARTIFACT_COMPARISON_EXAMPLE } from "../contracts/artifactComparisonExample.js";
 import { compareArtifacts } from "../domain/artifactComparison.js";
@@ -18,6 +17,12 @@ import {
   MACOS_PKG_MAX_TOC_PATH_BYTES,
   MACOS_PKG_MAX_TOTAL_METADATA_XML_BYTES,
 } from "../domain/macosPkgFormat.js";
+import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
+import {
+  XML_ELEMENT_DEPTH_ALLOWANCE,
+  XML_ELEMENT_DEPTH_LIMIT,
+} from "../domain/xmlDocument.js";
+import { translateArtifactFailure } from "../resources/index.js";
 import { ArtifactEntryContentUnavailable } from "../resources/ArtifactReader.js";
 import { MacosPkgArtifactReader } from "./MacosPkgArtifactReader.js";
 import { parseXarHeader } from "./macosPkg/XarHeader.js";
@@ -58,14 +63,10 @@ import {
   buildCpioOdc,
   buildXar,
 } from "./macosPkg/MacosPkg.fixture.js";
-import { parseCpioOdc } from "./macosPkg/CpioOdc.js";
+import { CPIO_ODC_HEADER_BYTES, parseCpioOdc } from "./macosPkg/CpioOdc.js";
 
-const writePkg = async (name: string, bytes: Buffer): Promise<string> => {
-  const directory = await createTestTempDirectory("rea-macos-pkg-");
-  const path = join(directory, name);
-  await writeFile(path, bytes);
-  return path;
-};
+const writePkg = (name: string, bytes: Buffer): Promise<string> =>
+  createTestTempFile("rea-macos-pkg-", name, bytes);
 
 const entriesOf = async (
   bytes: Buffer,
@@ -389,6 +390,118 @@ it("keeps members read before a damaged cpio tail next to the refusal", async ()
   }
 });
 
+it("rejects a cpio trailer that declares a member body", () => {
+  const archive = buildCpioOdc([]);
+  archive.write("00000000001", 65, "ascii");
+  expect(parseCpioOdc(archive)).toMatchObject({
+    ok: false,
+    error: {
+      message: expect.stringContaining("trailer declares a non-zero size"),
+    },
+  });
+});
+
+it.each([
+  { name: "stored", wrap: (bytes: Buffer) => bytes },
+  { name: "gzip", wrap: gzipSync },
+])(
+  "keeps prior package members when a $name cpio has bytes after its trailer",
+  async ({ wrap }) => {
+    const archive = buildCpioOdc([
+      { name: "preinstall", mode: 0o100755, data: Buffer.from("fixture") },
+    ]);
+    const padding = Buffer.alloc(512);
+    const tail = buildCpioOdc([
+      { name: "postinstall", mode: 0o100755, data: Buffer.from("fixture") },
+    ]);
+    const { reader, coverage, entries } = await entriesOf(
+      buildXar({
+        files: [
+          { path: "Payload", bytes: wrap(Buffer.concat([archive, padding])) },
+          {
+            path: "Scripts",
+            bytes: wrap(Buffer.concat([archive, padding, tail])),
+          },
+        ],
+      }),
+      "cpio-tail.pkg",
+    );
+    try {
+      expect(entries.map((entry) => entry.path)).toEqual(
+        expect.arrayContaining(["Payload/preinstall", "Scripts/preinstall"]),
+      );
+      expect(
+        entries.some((entry) => entry.path === "Scripts/postinstall"),
+      ).toBe(false);
+      expect(reader.formatMetadata()?.refusals).toEqual([
+        expect.objectContaining({
+          path: "Scripts",
+          code: "cpio-malformed",
+          message: expect.stringContaining(
+            `non-zero data at offset ${String(archive.length + padding.length)}`,
+          ),
+        }),
+      ]);
+      expect(coverage).toEqual([
+        expect.objectContaining({ status: "unknown" }),
+      ]);
+    } finally {
+      await reader.close();
+    }
+  },
+);
+
+it.each([
+  { name: "stored", wrap: (bytes: Buffer) => bytes },
+  { name: "gzip", wrap: gzipSync },
+])(
+  "keeps prior members when a $name cpio hides bytes in its trailer name",
+  async ({ wrap }) => {
+    const archive = buildCpioOdc([
+      { name: "preinstall", mode: 0o100755, data: Buffer.from("fixture") },
+    ]);
+    const nameOffset = archive.length - Buffer.byteLength("TRAILER!!!\0");
+    const trailerName = Buffer.from("TRAILER!!!\0X");
+    const malformed = Buffer.concat([
+      archive.subarray(0, nameOffset),
+      trailerName,
+    ]);
+    malformed.write(
+      trailerName.length.toString(8).padStart(6, "0"),
+      nameOffset - CPIO_ODC_HEADER_BYTES + 59,
+      "ascii",
+    );
+    const { reader, coverage, entries } = await entriesOf(
+      buildXar({
+        files: [
+          { path: "Payload", bytes: wrap(archive) },
+          { path: "Scripts", bytes: wrap(malformed) },
+        ],
+      }),
+      "cpio-trailer-name.pkg",
+    );
+    try {
+      expect(entries.map((entry) => entry.path)).toEqual(
+        expect.arrayContaining(["Payload/preinstall", "Scripts/preinstall"]),
+      );
+      expect(reader.formatMetadata()?.refusals).toEqual([
+        expect.objectContaining({
+          path: "Scripts",
+          code: "cpio-malformed",
+          message: expect.stringContaining(
+            "trailer name is not exactly NUL-terminated",
+          ),
+        }),
+      ]);
+      expect(coverage).toEqual([
+        expect.objectContaining({ status: "unknown" }),
+      ]);
+    } finally {
+      await reader.close();
+    }
+  },
+);
+
 it("records a cpio name refusal even when it matches the remaining budget", async () => {
   const payload = buildCpioOdc([]);
   payload.write("000000", 59, "ascii");
@@ -557,8 +670,7 @@ it("refuses open() of an oversize gzip member without inflating", async () => {
   const path = await writePkg("open-oversize.pkg", buildGzipPackageInfo());
   const reader = new MacosPkgArtifactReader(path, undefined, 16);
   try {
-    const listed = [];
-    for await (const entry of reader.entries()) listed.push(entry);
+    const listed = await collectEntries(reader);
     const pkgInfo = listed.find((entry) => entry.path === "PackageInfo");
     expect(pkgInfo).toBeDefined();
     await expect(reader.open(pkgInfo!)).rejects.toBeInstanceOf(
@@ -1091,6 +1203,74 @@ it("refuses a TOC whose repeated directory prefix exceeds the expanded path-byte
   } finally {
     await reader.close();
   }
+});
+
+it("reports a deep TOC as the XML element-depth allowance", async () => {
+  const base = buildXar({ files: [] });
+  const parsedHeader = parseXarHeader(base);
+  if (!parsedHeader.ok) throw parsedHeader.error;
+  const { headerSize, tocCompressedLength } = parsedHeader.value;
+  const required = XML_ELEMENT_DEPTH_LIMIT + 1;
+  const uncompressedToc = Buffer.from(
+    `<?xml version="1.0"?><xar><toc>${"<e>".repeat(required)}${"</e>".repeat(required)}</toc></xar>`,
+    "utf8",
+  );
+  const compressedToc = deflateSync(uncompressedToc);
+  const checksum = createHash("sha1").update(compressedToc).digest();
+  const header = Buffer.from(base.subarray(0, headerSize));
+  header.writeBigUInt64BE(BigInt(compressedToc.length), 8);
+  header.writeBigUInt64BE(BigInt(uncompressedToc.length), 16);
+  const heapRest = base.subarray(
+    headerSize + tocCompressedLength + checksum.length,
+  );
+  const path = await writePkg(
+    "deep-toc.pkg",
+    Buffer.concat([header, compressedToc, checksum, heapRest]),
+  );
+  const reader = new MacosPkgArtifactReader(path);
+  let failure: unknown;
+  try {
+    for await (const _entry of reader.entries()) {
+      /* Exhaust the iterator. */
+    }
+  } catch (cause: unknown) {
+    failure = cause;
+  } finally {
+    await reader.close();
+  }
+  expect(failure).toMatchObject({
+    reason: "limit",
+    boundary: "capacity",
+    parserLimit: {
+      name: "xml-element-depth",
+      maximum: XML_ELEMENT_DEPTH_LIMIT,
+      required,
+    },
+    fixedAllowance: XML_ELEMENT_DEPTH_ALLOWANCE,
+  });
+  expect(
+    projectAnalysisError(
+      translateArtifactFailure("inspect_artifact", path, failure),
+    ),
+  ).toMatchObject({
+    code: "partial",
+    details: {
+      boundary: "capacity",
+      reported_limits: {
+        boundary: "xml-element-depth",
+        maximum: XML_ELEMENT_DEPTH_LIMIT,
+        required,
+      },
+      refusal: {
+        kind: "fixed_ceiling",
+        operation: "inspect_artifact",
+        allowance: XML_ELEMENT_DEPTH_ALLOWANCE.name,
+        allowance_kind: "parser",
+        limit: XML_ELEMENT_DEPTH_LIMIT,
+        unit: "levels",
+      },
+    },
+  });
 });
 
 it("keeps intact PackageInfo, payload and signature when an unrelated TOC file record is damaged", async () => {

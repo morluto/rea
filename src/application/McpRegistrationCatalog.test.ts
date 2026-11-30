@@ -37,7 +37,8 @@ it.each([
   ["droid", "factory-droid"],
   ["factory", "factory-droid"],
   ["gemini", "gemini-cli"],
-  ["github-copilot", "vscode"],
+  ["github-copilot", "github-copilot-cli"],
+  ["vscode_local", "vscode"],
   ["grok", "grok-build"],
   ["hermes-agent", "hermes"],
   ["kilo", "kilo-code"],
@@ -358,6 +359,16 @@ it(
       expect(
         result.explicit.value.find((client) => client.id === "fx"),
       ).toMatchObject({ format: "fx", privateProfile: { home } });
+      expect(
+        result.explicit.value.find((client) => client.id === "windsurf"),
+      ).toMatchObject({
+        configPath: join(
+          home,
+          process.platform === "win32" ? "appdata" : "config",
+          "devin",
+          "mcp_config.json",
+        ),
+      });
       expect(result.detected.ok).toBe(true);
       if (!result.detected.ok) throw new Error(result.detected.error.message);
       expect(result.detected.value.map((client) => client.id)).toEqual([
