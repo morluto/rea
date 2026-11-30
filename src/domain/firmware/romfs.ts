@@ -35,11 +35,14 @@ export const ROMFS_MAX_VISITED_ENTRIES = 65_536 as const;
 export const ROMFS_MAX_NAME_BYTES = 1024 as const;
 export const ROMFS_MAX_PATH_BYTES = 16 * 1024 * 1024;
 export const ROMFS_MAX_SYMLINK_TARGET_BYTES = 4096 as const;
+export const ROMFS_MAX_SYMLINK_TARGET_TOTAL_BYTES = 16 * 1024 * 1024;
 
 export const ROMFS_DIRECTORY_DEPTH_LIMIT = "romfs_directory_depth" as const;
 export const ROMFS_VISITED_ENTRIES_LIMIT = "romfs_visited_entries" as const;
 export const ROMFS_NAME_BYTES_LIMIT = "romfs_name_bytes" as const;
 export const ROMFS_PATH_BYTES_LIMIT = "romfs_path_bytes" as const;
+export const ROMFS_SYMLINK_TARGET_BYTES_LIMIT =
+  "romfs_symlink_target_bytes" as const;
 
 const ROMFS_MAGIC_BYTES = [
   0x2d, 0x72, 0x6f, 0x6d, 0x31, 0x66, 0x73, 0x2d,
@@ -124,6 +127,7 @@ export interface RomfsParseOptions {
   readonly maxVisitedEntries?: number;
   readonly maxNameBytes?: number;
   readonly maxPathBytes?: number;
+  readonly maxSymlinkTargetBytes?: number;
 }
 
 interface RomfsHeader {
@@ -255,6 +259,8 @@ export async function parseRomfsImage(
     options.maxVisitedEntries ?? ROMFS_MAX_VISITED_ENTRIES;
   const maxNameBytes = options.maxNameBytes ?? ROMFS_MAX_NAME_BYTES;
   const maxPathBytes = options.maxPathBytes ?? ROMFS_MAX_PATH_BYTES;
+  const maxSymlinkTargetBytes =
+    options.maxSymlinkTargetBytes ?? ROMFS_MAX_SYMLINK_TARGET_TOTAL_BYTES;
 
   if (!Number.isSafeInteger(fileSize) || fileSize < 0)
     return err(malformedInput(ROMFS_FORMAT, "romfs file size is invalid"));
@@ -445,6 +451,7 @@ export async function parseRomfsImage(
   const omissions: RomfsOmission[] = [];
   const visitedOffsets = new Set<number>();
   const pathBudget = new Budget(maxPathBytes);
+  const symlinkTargetBudget = new Budget(maxSymlinkTargetBytes);
 
   let visitedCount = 0;
   let directoryCount = 0;
@@ -864,6 +871,19 @@ export async function parseRomfsImage(
           complete = false;
           entryLimitations.push(
             `romfs symlink target range extends past available image bytes (${String(availableLimit)}); target was not read.`,
+          );
+        } else if (!symlinkTargetBudget.tryCharge(size)) {
+          return err(
+            decodeLimit(
+              ROMFS_FORMAT,
+              `romfs symlink targets exceed the ${String(maxSymlinkTargetBytes)}-byte symlink target budget`,
+              {
+                name: ROMFS_SYMLINK_TARGET_BYTES_LIMIT,
+                maximum: maxSymlinkTargetBytes,
+                required: symlinkTargetBudget.used + size,
+              },
+              { offset: dataOffset, field: "symlink_target" },
+            ),
           );
         } else {
           const targetBytes =

@@ -145,6 +145,10 @@
     "\"The romfs expanded path allowance\"": {
       "class": "representation",
       "reason": "Bounds aggregate UTF-8 bytes of expanded romfs logical and source paths (16 MiB) before allocation so deeply nested entries cannot exhaust heap memory."
+    },
+    "\"The romfs symlink target byte allowance\"": {
+      "class": "representation",
+      "reason": "Bounds aggregate raw bytes of retained romfs symlink targets (16 MiB) before conversion to text and hex, including when target ranges overlap."
     }
   },
   "src/artifacts/UbiImageArtifactReader.ts": {

@@ -8,6 +8,7 @@ import {
   ROMFS_FORMAT,
   ROMFS_NAME_BYTES_LIMIT,
   ROMFS_PATH_BYTES_LIMIT,
+  ROMFS_SYMLINK_TARGET_BYTES_LIMIT,
   ROMFS_VISITED_ENTRIES_LIMIT,
   type RomfsEntry,
   type RomfsParseFailure,
@@ -238,6 +239,18 @@ const mapRomfsFailure = (
       return artifactFixedLimitFailure(
         {
           name: "The romfs expanded path allowance",
+          kind: "parser",
+          limit: maximum,
+          unit: "bytes",
+        },
+        failure.message,
+        "memory",
+        { cause: failure },
+      );
+    if (name === ROMFS_SYMLINK_TARGET_BYTES_LIMIT)
+      return artifactFixedLimitFailure(
+        {
+          name: "The romfs symlink target byte allowance",
           kind: "parser",
           limit: maximum,
           unit: "bytes",

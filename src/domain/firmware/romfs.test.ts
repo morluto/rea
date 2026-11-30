@@ -6,6 +6,7 @@ import {
   ROMFS_DIRECTORY_DEPTH_LIMIT,
   ROMFS_NAME_BYTES_LIMIT,
   ROMFS_PATH_BYTES_LIMIT,
+  ROMFS_SYMLINK_TARGET_BYTES_LIMIT,
   ROMFS_VISITED_ENTRIES_LIMIT,
   romfsPaddedStringBytes,
   romfsWordSum,
@@ -581,6 +582,44 @@ describe("romfs domain parser", () => {
           : null,
       ).toBe(ROMFS_PATH_BYTES_LIMIT);
     }
+  });
+
+  it("bounds aggregate retained symlink targets", async () => {
+    const { bytes } = buildRomfsImage({
+      entries: [
+        { kind: "symlink", name: "a", target: "/bin" },
+        { kind: "symlink", name: "b", target: "/etc" },
+        { kind: "symlink", name: "c", target: "/lib" },
+      ],
+    });
+    const reader = bufferReader(bytes);
+    const refused = await parseRomfsImage(bytes.length, {
+      ...reader,
+      maxSymlinkTargetBytes: 11,
+    });
+    expect(refused).toMatchObject({
+      ok: false,
+      error: {
+        kind: "limit",
+        failure: {
+          field: "symlink_target",
+          limit: {
+            name: ROMFS_SYMLINK_TARGET_BYTES_LIMIT,
+            maximum: 11,
+            required: 12,
+          },
+        },
+      },
+    });
+
+    const accepted = await parseRomfsImage(bytes.length, {
+      ...reader,
+      maxSymlinkTargetBytes: 13,
+    });
+    expect(accepted).toMatchObject({
+      ok: true,
+      value: { complete: true, metadata: { symlink_count: 3 } },
+    });
   });
 
   it("computes big-endian 32-bit word sums consistently", () => {
