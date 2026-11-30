@@ -299,7 +299,9 @@ describe("uninstall applicability for shared FreeBuff storage", () => {
     const shared = join(home, ".agents", "mcp.json");
     await mkdir(dirname(shared), { recursive: true });
     await writeFile(shared, "{malformed shared data");
-    const discovery = zcode.discoveryPaths![0];
+    const discovery = zcode.discoveryPaths?.[0];
+    if (discovery === undefined)
+      throw new Error("Expected ZCode discovery path");
     const fileSystem = unreadableClientFileSystem(zcode.configPath, discovery);
 
     const result = await runUninstall(
