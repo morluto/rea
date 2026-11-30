@@ -50,6 +50,16 @@
   </a><br />
   <sub>Discord · 問答 · 成果分享</sub>
 </td>
+<td align="center" width="360">
+  <a href="https://x.com/intent/follow?screen_name=reatools">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="../assets/x-dark.svg" />
+      <img src="../assets/x.svg" height="42" alt="X" />
+    </picture><br />
+    <strong>在 X 上追蹤 REA</strong>
+  </a><br />
+  <sub>@reatools · 版本發布 · 精選案例</sub>
+</td>
 </tr>
 </table>
 

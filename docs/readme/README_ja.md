@@ -50,6 +50,16 @@
   </a><br />
   <sub>Discord · 質問と回答 · 成果の共有</sub>
 </td>
+<td align="center" width="360">
+  <a href="https://x.com/intent/follow?screen_name=reatools">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="../assets/x-dark.svg" />
+      <img src="../assets/x.svg" height="42" alt="X" />
+    </picture><br />
+    <strong>X で REA をフォロー</strong>
+  </a><br />
+  <sub>@reatools · リリース · ショーケース</sub>
+</td>
 </tr>
 </table>
 

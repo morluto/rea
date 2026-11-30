@@ -52,6 +52,16 @@
   </a><br />
   <sub>Discord · ചോദ്യോത്തരങ്ങൾ · അനുഭവങ്ങളും കണ്ടെത്തലുകളും പങ്കിടുക</sub>
 </td>
+<td align="center" width="360">
+  <a href="https://x.com/intent/follow?screen_name=reatools">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="../assets/x-dark.svg" />
+      <img src="../assets/x.svg" height="42" alt="X" />
+    </picture><br />
+    <strong>X-ൽ REA-യെ ഫോളോ ചെയ്യുക</strong>
+  </a><br />
+  <sub>@reatools · റിലീസുകൾ · ഷോകേസുകൾ</sub>
+</td>
 </tr>
 </table>
 

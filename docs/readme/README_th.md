@@ -50,6 +50,16 @@
   </a><br />
   <sub>Discord · ถามตอบ · แบ่งปันผลงาน</sub>
 </td>
+<td align="center" width="360">
+  <a href="https://x.com/intent/follow?screen_name=reatools">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="../assets/x-dark.svg" />
+      <img src="../assets/x.svg" height="42" alt="X" />
+    </picture><br />
+    <strong>ติดตาม REA บน X</strong>
+  </a><br />
+  <sub>@reatools · รุ่นใหม่ · ผลงานตัวอย่าง</sub>
+</td>
 </tr>
 </table>
 

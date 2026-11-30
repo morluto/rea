@@ -50,6 +50,16 @@
   </a><br />
   <sub>Discord · Pytania i odpowiedzi · Pokaż swój projekt</sub>
 </td>
+<td align="center" width="360">
+  <a href="https://x.com/intent/follow?screen_name=reatools">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="../assets/x-dark.svg" />
+      <img src="../assets/x.svg" height="42" alt="X" />
+    </picture><br />
+    <strong>Obserwuj REA na X</strong>
+  </a><br />
+  <sub>@reatools · Wydania · Prezentacje</sub>
+</td>
 </tr>
 </table>
 

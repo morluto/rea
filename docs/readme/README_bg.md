@@ -52,6 +52,16 @@
   </a><br />
   <sub>Discord · Въпроси и отговори · Покажете какво сте направили</sub>
 </td>
+<td align="center" width="360">
+  <a href="https://x.com/intent/follow?screen_name=reatools">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="../assets/x-dark.svg" />
+      <img src="../assets/x.svg" height="42" alt="X" />
+    </picture><br />
+    <strong>Последвайте REA в X</strong>
+  </a><br />
+  <sub>@reatools · Версии · Демонстрации</sub>
+</td>
 </tr>
 </table>
 

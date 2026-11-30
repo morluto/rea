@@ -50,6 +50,16 @@
   </a><br />
   <sub>Discord · 질문과 답변 · 결과 공유</sub>
 </td>
+<td align="center" width="360">
+  <a href="https://x.com/intent/follow?screen_name=reatools">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="../assets/x-dark.svg" />
+      <img src="../assets/x.svg" height="42" alt="X" />
+    </picture><br />
+    <strong>X에서 REA 팔로우하기</strong>
+  </a><br />
+  <sub>@reatools · 릴리스 · 쇼케이스</sub>
+</td>
 </tr>
 </table>
 
