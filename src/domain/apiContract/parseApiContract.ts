@@ -83,7 +83,10 @@ class ContractInventory {
   readonly operations: ApiContract["operations"] = [];
   readonly references: ApiContract["path_item_references"] = [];
   readonly diagnostics: ApiContractDiagnostic[] = [];
-  readonly #diagnosticIds = new Set<string>();
+  readonly #diagnosticPointers = new Map<
+    ApiContractDiagnostic["code"],
+    Set<string>
+  >();
   readonly #retainedBytes = new Budget(API_CONTRACT_FACT_BYTES);
 
   constructor(readonly artifact: ApiContractArtifact) {}
@@ -112,18 +115,20 @@ class ContractInventory {
     pointer: string,
     message: string,
   ): Result<void, AnalysisError> {
+    // Multiple endpoint paths can reach the same malformed declaration.
+    const known = this.#diagnosticPointers.get(code);
+    if (known?.has(pointer)) return ok(undefined);
     const admitted = this.reserve(1024 + pointer.length * 12);
     if (!admitted.ok) return admitted;
-    const id = identity("api_contract_diagnostic", [
-      this.artifact.sha256,
-      pointer,
-      code,
-    ]);
-    // Multiple endpoint paths can reach the same malformed declaration.
-    if (this.#diagnosticIds.has(id)) return ok(undefined);
-    this.#diagnosticIds.add(id);
+    if (known === undefined)
+      this.#diagnosticPointers.set(code, new Set([pointer]));
+    else known.add(pointer);
     this.diagnostics.push({
-      diagnostic_id: id,
+      diagnostic_id: identity("api_contract_diagnostic", [
+        this.artifact.sha256,
+        pointer,
+        code,
+      ]),
       source_pointer: pointer,
       code,
       message,
@@ -191,39 +196,41 @@ class ContractInventory {
   }
 
   operation(value: unknown, slot: OperationSlot): Result<void, AnalysisError> {
-    if (slot.seenMethods?.has(slot.method)) return ok(undefined);
-    slot.seenMethods?.add(slot.method);
     const object = record(value);
     const declaredId =
       typeof object?.operationId === "string" ? object.operationId : null;
-    const admitted = this.reserve(
-      1536 +
-        slot.path.length * 32 +
-        slot.method.length * 24 +
-        (slot.referenced ? slot.pointer.length * 12 : 0) +
-        (declaredId?.length ?? 0) * 12,
-    );
-    if (!admitted.ok) return admitted;
-    const reason: ApiContractOperation["reason"] =
-      object === undefined
-        ? "malformed-operation"
-        : slot.unresolvedReference
-          ? "unresolved-path-item-reference"
-          : null;
-    this.operations.push({
-      operation_id: identity("api_operation", [
-        this.artifact.sha256,
-        slot.pointer,
-        ...(slot.referenced ? [slot.path] : []),
-      ]),
-      operation_key: identity("api_operation_key", [slot.path, slot.method]),
-      method: slot.method,
-      path: slot.path,
-      declared_id: declaredId,
-      source_pointer: slot.pointer,
-      state: reason === null ? "declared" : "unknown",
-      reason,
-    });
+    if (!slot.seenMethods?.has(slot.method)) {
+      slot.seenMethods?.add(slot.method);
+      const admitted = this.reserve(
+        1536 +
+          slot.path.length * 32 +
+          slot.method.length * 24 +
+          (slot.referenced ? slot.pointer.length * 12 : 0) +
+          (declaredId?.length ?? 0) * 12,
+      );
+      if (!admitted.ok) return admitted;
+      const reason: ApiContractOperation["reason"] =
+        object === undefined
+          ? "malformed-operation"
+          : slot.unresolvedReference
+            ? "unresolved-path-item-reference"
+            : null;
+      this.operations.push({
+        operation_id: identity("api_operation", [
+          this.artifact.sha256,
+          slot.pointer,
+          ...(slot.referenced ? [slot.path] : []),
+        ]),
+        operation_key: identity("api_operation_key", [slot.path, slot.method]),
+        method: slot.method,
+        path: slot.path,
+        declared_id: declaredId,
+        source_pointer: slot.pointer,
+        state: reason === null ? "declared" : "unknown",
+        reason,
+      });
+    }
+    // Conflicts collapse endpoint rows, but diagnostics identify declarations.
     if (object === undefined)
       return this.diagnostic(
         "invalid-operation",

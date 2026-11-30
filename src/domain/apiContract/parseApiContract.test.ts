@@ -274,6 +274,55 @@ it("reports one declaration diagnostic when two paths share a malformed operatio
   ]);
 });
 
+it("diagnoses both malformed shared methods even when inline rows take precedence", () => {
+  const value = report({
+    ...document({
+      "/alias": { $ref: "#/components/pathItems/Shared", get: {}, post: {} },
+    }),
+    components: {
+      pathItems: { Shared: { get: null, post: { operationId: 42 } } },
+    },
+  });
+  expect(value.path_item_references).toMatchObject([
+    { state: "unresolved", reason: "conflicting-fields" },
+  ]);
+  expect(value.operations.map(({ source_pointer }) => source_pointer)).toEqual([
+    "/paths/~1alias/get",
+    "/paths/~1alias/post",
+  ]);
+  expect(value.diagnostics).toMatchObject([
+    {
+      code: "invalid-operation",
+      source_pointer: "/components/pathItems/Shared/get",
+    },
+    {
+      code: "invalid-operation-id",
+      source_pointer: "/components/pathItems/Shared/post/operationId",
+    },
+  ]);
+});
+
+it("charges storage once for one malformed declaration reached by many paths", () => {
+  // A shared long pointer makes duplicate diagnostic charges observable while
+  // the reference traversal, reference rows and operations fit the allowance.
+  const key = "s".repeat(4000);
+  const reference = `#/components/pathItems/${key}`;
+  const paths = (count: number) =>
+    Object.fromEntries(
+      Array.from({ length: count }, (_, index) => [
+        `/endpoint-${index}`,
+        { $ref: reference },
+      ]),
+    );
+  const components = { pathItems: { [key]: { get: null } } };
+  const value = report({ ...document(paths(130)), components });
+  expect(value.source_coverage.path_entries_examined).toBe(130);
+  expect(value.operations).toHaveLength(130);
+  expect(value.diagnostics).toHaveLength(1);
+  const exhausted = parse({ ...document(paths(160)), components });
+  expect(exhausted.ok).toBe(false);
+});
+
 it("keeps usable siblings, malformed slots and missing values distinct", () => {
   const input = document({
     "/ok": { get: { operationId: "" }, post: { operationId: 0 } },
