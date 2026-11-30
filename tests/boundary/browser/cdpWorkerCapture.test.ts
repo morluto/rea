@@ -2509,6 +2509,76 @@ it("records and excludes empty worker script identifiers at ingestion", async ()
   });
 });
 
+it.each(["attached", "detached", "gone"] as const)(
+  "reports worker coverage through the observation window when the target is %s",
+  async (state) => {
+    let inventories = 0;
+    const { provider, input } = await fixture({
+      eventsBeforeReply: ["Target.getTargets"],
+      commandEvents(command) {
+        if (command.method !== "Target.getTargets" || ++inventories !== 2)
+          return undefined;
+        if (state === "attached") return [];
+        return [
+          {
+            method: "Target.detachedFromTarget",
+            sessionId: "session-1",
+            params: { sessionId: "worker-own" },
+          },
+        ];
+      },
+      commandResult(command, origin) {
+        if (command.method !== "Target.getTargets") return undefined;
+        return {
+          targetInfos:
+            state === "gone" && inventories > 0
+              ? []
+              : [
+                  {
+                    targetId: "own",
+                    type: "worker",
+                    url: origin + "/same.js",
+                    attached: false,
+                  },
+                ],
+        };
+      },
+    });
+    const captured = await provider.inspectPage(input);
+    if (!captured.ok) throw captured.error;
+    const evidence = createBrowserEvidence(
+      "inspect_web_page",
+      input,
+      captured.value,
+      provider.identity(),
+    );
+    expect(
+      parseRuntimeCaptures([evidence])[0]?.scriptsCompleteWithinScope,
+    ).toBe(state === "attached");
+    const worker = selectScriptCapture(evidence).workerCoverage?.find(
+      ({ target_id }) => target_id === "own",
+    );
+    for (const section of [
+      "scripts",
+      "script_sources",
+      "network_requests",
+      "console_events",
+      "websocket_connections",
+      "websocket_frames",
+      "metadata",
+      "workers",
+    ] as const)
+      expect(worker?.completeness?.unavailable_sections.includes(section)).toBe(
+        state !== "attached",
+      );
+    expect(
+      captured.value.workers[0]?.observation?.scripts.map(
+        ({ script_id }) => script_id,
+      ),
+    ).toEqual(["1"]);
+  },
+);
+
 it.each(["Target.setAutoAttach", "Runtime.enable", "Debugger.enable"])(
   "marks worker domains not enabled before detachment at %s",
   async (stage) => {

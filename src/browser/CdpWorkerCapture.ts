@@ -277,12 +277,16 @@ export class CdpWorkerCapture {
           "not_approved",
           worker.sources.size,
         );
-      if (!worker.domainsDuringWindow.has("Debugger")) {
+      // A session detach ends observation, even if the target later disappears.
+      const domains = worker.detached ? undefined : worker.domainsDuringWindow;
+      if (worker.detached && observation.ownership !== "unknown")
+        worker.events.completeness.unavailable("workers");
+      if (!domains?.has("Debugger")) {
         worker.events.completeness.unavailable("scripts");
         if (this.context.input.include_script_sources)
           worker.events.completeness.unavailable("script_sources");
       }
-      if (!worker.domainsDuringWindow.has("Network"))
+      if (!domains?.has("Network"))
         for (const section of [
           "network_requests",
           "websocket_connections",
@@ -290,7 +294,7 @@ export class CdpWorkerCapture {
           "metadata",
         ] as const)
           worker.events.completeness.unavailable(section);
-      if (!worker.domainsDuringWindow.has("Runtime"))
+      if (!domains?.has("Runtime"))
         for (const section of ["metadata", "console_events"] as const)
           worker.events.completeness.unavailable(section);
       worker.item.observation.network_requests = [
