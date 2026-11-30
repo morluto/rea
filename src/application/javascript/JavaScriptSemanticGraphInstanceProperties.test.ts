@@ -1,0 +1,247 @@
+import { expect, it } from "vitest";
+
+import { graphForJavaScript } from "../../../tests/fixtures/javascriptSemanticGraph.js";
+import { queryJavaScriptSemanticGraph } from "../../domain/javascript/javascriptSemanticQuery.js";
+import { javaScriptSemanticQueryInputSchema } from "../../domain/javascript/javascriptSemanticQuerySchemas.js";
+
+const CLASS = `
+  class Game {
+    constructor() { this.speed = 6; }
+    update() { return this.speed; }
+  }
+`;
+const PROTOTYPE = `
+  function Game() { this.speed = 6; }
+  Game.prototype.update = function () { return this.speed; };
+`;
+const PROTOTYPE_LITERAL = `
+  const Game = function () { this["speed"] = 6; };
+  Game.prototype = { update() { return (() => this.speed)(); } };
+`;
+
+const propertyFlow = (source: string) => {
+  const graph = graphForJavaScript(source);
+  const slots = graph.nodes.filter(
+    ({ kind, properties }) =>
+      kind === "property-slot" && properties.name === "speed",
+  );
+  const slotIds = new Set(slots.map(({ node_id }) => node_id));
+  const relations = graph.relations.filter(
+    ({ relation, source_node_id, target_node_id }) =>
+      (relation === "reads-property" && slotIds.has(source_node_id)) ||
+      (relation === "writes-property" && slotIds.has(target_node_id)),
+  );
+  return { graph, slots, relations };
+};
+
+it.each([
+  ["class", CLASS],
+  ["direct prototype assignment", PROTOTYPE],
+  ["prototype literal and lexical arrow", PROTOTYPE_LITERAL],
+  [
+    "receiver-preserving call",
+    `${CLASS} const game = new Game(); game.update();`,
+  ],
+])("connects constructor writes and method reads for %s", (_label, source) => {
+  const { graph, slots, relations } = propertyFlow(source);
+  expect(slots).toHaveLength(1);
+  expect(slots[0]?.properties).toMatchObject({
+    instance_receiver_id: expect.any(String),
+    object_binding_id: null,
+    presence: "unknown-coverage",
+    value_status: "unknown",
+  });
+  const read = relations.find(({ relation }) => relation === "reads-property");
+  expect(read?.resolution).toBe("resolved");
+  const trace = queryJavaScriptSemanticGraph(
+    graph,
+    javaScriptSemanticQueryInputSchema.parse({
+      seed: { kind: "semantic-node", node_id: read?.target_node_id },
+      direction: "backward-provenance",
+      allowed_relations: ["reads-property", "writes-property"],
+    }),
+  );
+  expect(trace.relations).toHaveLength(2);
+  expect(trace.relations).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        relation: "reads-property",
+        resolution: "resolved",
+      }),
+      expect.objectContaining({
+        relation: "writes-property",
+        resolution: "resolved",
+      }),
+    ]),
+  );
+  expect(trace.nodes.map(({ label }) => label)).toEqual(
+    expect.arrayContaining(["read:/speed", "speed", "write:/speed"]),
+  );
+});
+
+it.each([
+  ["call", `${CLASS} Game.prototype.update.call(other);`],
+  [
+    "apply",
+    `${PROTOTYPE} const game = new Game(); game.update.apply(other, []);`,
+  ],
+  [
+    "bind",
+    `${CLASS} const game = new Game(); const alias = game; alias.update.bind(other)();`,
+  ],
+  ["detachment", `${CLASS} const read = new Game().update; read();`],
+  ["destructuring", `${CLASS} const { update } = new Game(); update();`],
+  ["prototype receiver", `${PROTOTYPE} Game.prototype.update();`],
+])("retains candidate method reads for %s", (_label, source) => {
+  const { graph, slots, relations } = propertyFlow(source);
+  expect(slots).toHaveLength(1);
+  const read = relations.find(({ relation }) => relation === "reads-property");
+  expect(read?.resolution).toBe("candidate");
+  const trace = queryJavaScriptSemanticGraph(
+    graph,
+    javaScriptSemanticQueryInputSchema.parse({
+      seed: { kind: "property", name: "speed" },
+      direction: "forward-influence",
+    }),
+  );
+  expect(trace.seed_node_ids).toContain(read?.target_node_id);
+  expect(trace.relations).not.toContainEqual(read);
+  expect(trace.unknowns).toContainEqual(
+    expect.objectContaining({
+      node_id: read?.target_node_id,
+      family: "object-flow",
+      candidate_node_ids: [slots[0]?.node_id],
+      detail: expect.stringContaining("this receiver is uncertain"),
+    }),
+  );
+});
+
+it.each([
+  [
+    "multiple allocations",
+    `${CLASS} const first = new Game(); const second = new Game(); first.update(); second.update();`,
+  ],
+  [
+    "subclasses",
+    `${CLASS} class Child extends Game { update() { return this.speed; } }`,
+  ],
+  ["constructor rebinding", `${PROTOTYPE} Game.call(other);`],
+  ["detached constructor", `${PROTOTYPE} (0, Game)();`],
+  [
+    "an allocation in a factory",
+    `${CLASS} function create() { return new Game(); } create(); create();`,
+  ],
+  [
+    "an allocation in a loop",
+    `${CLASS} for (const speed of [1, 2]) { new Game().update(); }`,
+  ],
+  [
+    "a mixed allocation target",
+    `${CLASS} const Ctor = flag ? Game : () => {}; new Ctor();`,
+  ],
+  [
+    "a replacement receiver",
+    `function Game() {
+      this.speed = 6;
+      return Object.create(Game.prototype);
+    }
+    Game.prototype.update = function () { return this.speed; };
+    new Game().update();`,
+  ],
+])("keeps instance identity uncertain with %s", (_label, source) => {
+  const { slots, relations, graph } = propertyFlow(source);
+  expect(slots).toHaveLength(_label === "subclasses" ? 2 : 1);
+  expect(relations.length).toBeGreaterThanOrEqual(2);
+  expect(relations.every(({ resolution }) => resolution === "candidate")).toBe(
+    true,
+  );
+  expect(
+    graph.unknowns.some(({ detail }) =>
+      detail.includes("this receiver is uncertain"),
+    ),
+  ).toBe(true);
+});
+
+it("keeps a prototype method on a partially resolved constructor candidate", () => {
+  const { graph, slots, relations } = propertyFlow(`
+    function Game() { this.speed = 6; }
+    const Ctor = flag ? Game : () => {};
+    Ctor.prototype.update = function () { return this.speed; };
+  `);
+  expect(slots).toHaveLength(1);
+  expect(relations).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        relation: "reads-property",
+        resolution: "candidate",
+      }),
+      expect.objectContaining({
+        relation: "writes-property",
+        resolution: "candidate",
+      }),
+    ]),
+  );
+  expect(graph.unknowns).toContainEqual(
+    expect.objectContaining({
+      family: "object-flow",
+      detail: expect.stringContaining(
+        "prototype assignment has an uncertain owner",
+      ),
+    }),
+  );
+});
+
+it("keeps same-name constructors and the lexical control in distinct slots", () => {
+  const { slots, relations } = propertyFlow(`
+    ${CLASS}
+    function scope() { ${PROTOTYPE} }
+    const state = { speed: 8 };
+    export const speed = state.speed;
+  `);
+  expect(slots).toHaveLength(3);
+  const instanceIds = slots.flatMap(({ properties }) =>
+    typeof properties.instance_receiver_id === "string"
+      ? [properties.instance_receiver_id]
+      : [],
+  );
+  expect(new Set(instanceIds).size).toBe(2);
+  expect(
+    slots.filter(
+      ({ properties }) => typeof properties.object_binding_id === "string",
+    ),
+  ).toHaveLength(1);
+  for (const { node_id } of slots) {
+    expect(
+      relations.filter(({ target_node_id }) => target_node_id === node_id),
+    ).toHaveLength(1);
+    expect(
+      relations.filter(({ source_node_id }) => source_node_id === node_id),
+    ).toHaveLength(1);
+  }
+});
+
+it("keeps static, nested ordinary function, and dynamic accesses slotless", () => {
+  const { graph, slots } = propertyFlow(`
+    class Game {
+      constructor() { this.speed = 6; }
+      static read() { return this.speed; }
+      nested() { return function () { return this.speed; }; }
+      dynamic(key) { return this[key]; }
+    }
+  `);
+  expect(slots).toHaveLength(1);
+  const unresolved = graph.nodes.filter(
+    ({ kind, properties }) =>
+      kind === "expression" &&
+      properties.property_slot_resolution === "unresolved",
+  );
+  expect(unresolved).toHaveLength(3);
+  for (const { node_id } of unresolved)
+    expect(graph.unknowns).toContainEqual(
+      expect.objectContaining({
+        node_id,
+        family: "object-flow",
+        detail: expect.stringContaining("this receiver is uncertain"),
+      }),
+    );
+});

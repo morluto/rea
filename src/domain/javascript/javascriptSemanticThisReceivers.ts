@@ -8,14 +8,14 @@ type ClassNode = t.ClassDeclaration | t.ClassExpression;
 interface Receiver {
   readonly owner: t.Node | undefined;
   readonly side?: "instance" | "static";
+  readonly boundary?: t.Node;
 }
 
-/** Class sides and possible local bases define candidates, never runtime equality. */
-export const createSemanticThisReceiverKey = (
+/** Find the lexical receiver before applying any consumer's identity model. */
+export const createSemanticLexicalThisReceiver = (
   state: JavaScriptSemanticAnalysisState,
-): ((node: t.ThisExpression) => string) => {
+): ((node: t.ThisExpression) => Receiver) => {
   const receivers = new WeakMap<t.Node, Receiver>();
-  let classComponents: ReturnType<typeof candidateClassComponents> | undefined;
   return (node) => {
     const pending: t.Node[] = [];
     let current: t.Node | undefined = node;
@@ -43,7 +43,18 @@ export const createSemanticThisReceiverKey = (
       current = parent;
     }
     for (const visited of pending) receivers.set(visited, receiver);
-    const { owner, side } = receiver;
+    return receiver;
+  };
+};
+
+/** Class sides and possible local bases define candidates, never runtime equality. */
+export const createSemanticThisReceiverKey = (
+  state: JavaScriptSemanticAnalysisState,
+): ((node: t.ThisExpression) => string) => {
+  const lexicalReceiver = createSemanticLexicalThisReceiver(state);
+  let classComponents: ReturnType<typeof candidateClassComponents> | undefined;
+  return (node) => {
+    const { owner, side } = lexicalReceiver(node);
     if (t.isClass(owner)) {
       classComponents ??= candidateClassComponents(state);
       const family = classComponents(owner);
@@ -91,6 +102,7 @@ const classReceiver = (
   return t.isClass(owner)
     ? {
         owner,
+        boundary: member,
         side: t.isStaticBlock(member) || member.static ? "static" : "instance",
       }
     : undefined;
