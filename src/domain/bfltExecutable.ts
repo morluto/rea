@@ -5,9 +5,10 @@ import type {
 import { artifactExpansionBudgetBytes } from "./artifactExpansionBudget.js";
 import { gunzip } from "./desktop/gzipDocument.js";
 import { err, ok, type Result } from "./result.js";
-import type {
-  RegionDecodeFailure,
-  RegionDecoder,
+import {
+  createBufferedRegionDecoder,
+  type RegionDecodeFailure,
+  type RegionDecoder,
 } from "./firmware/regionDecoder.js";
 
 /**
@@ -91,51 +92,27 @@ const hex = (value: number): string => `0x${value.toString(16)}`;
 export const createBfltDecoder = (
   fileBytes: number,
   expandedBytes?: number,
-): Result<RegionDecoder<BfltExecutable>, RegionDecodeFailure> =>
-  Number.isSafeInteger(fileBytes) &&
-  fileBytes >= 0 &&
-  fileBytes <= BFLT_MAX_FILE_BYTES
-    ? ok(
-        new RetainingBfltDecoder(
-          fileBytes,
-          expandedBytes ?? artifactExpansionBudgetBytes(fileBytes),
-        ),
-      )
-    : err({
-        kind: "limit",
-        boundary: "file-size",
-        message: `file is ${String(fileBytes)} bytes, exceeding the fixed ${String(BFLT_MAX_FILE_BYTES)}-byte (128 MiB) ceiling`,
-      });
-
-class RetainingBfltDecoder implements RegionDecoder<BfltExecutable> {
-  readonly #bytes: Uint8Array;
-  readonly #expandedBytes: number;
-  #length = 0;
-
-  constructor(fileBytes: number, expandedBytes: number) {
-    this.#bytes = new Uint8Array(fileBytes);
-    this.#expandedBytes = expandedBytes;
-  }
-
-  write(chunk: Uint8Array): Result<void, RegionDecodeFailure> {
-    if (this.#length + chunk.length > this.#bytes.length)
-      return err({
-        kind: "limit",
-        boundary: "file-size",
-        message: "file grew beyond its admitted size while being read",
-      });
-    this.#bytes.set(chunk, this.#length);
-    this.#length += chunk.length;
-    return ok(undefined);
-  }
-
-  finish(): Result<BfltExecutable, RegionDecodeFailure> {
-    return parseBflt(
-      this.#bytes.subarray(0, this.#length),
-      this.#expandedBytes,
-    );
-  }
-}
+): Result<RegionDecoder<BfltExecutable>, RegionDecodeFailure> => {
+  if (
+    !(
+      Number.isSafeInteger(fileBytes) &&
+      fileBytes >= 0 &&
+      fileBytes <= BFLT_MAX_FILE_BYTES
+    )
+  )
+    return err({
+      kind: "limit",
+      boundary: "file-size",
+      message: `file is ${String(fileBytes)} bytes, exceeding the fixed ${String(BFLT_MAX_FILE_BYTES)}-byte (128 MiB) ceiling`,
+    });
+  const expansionBudget =
+    expandedBytes ?? artifactExpansionBudgetBytes(fileBytes);
+  return ok(
+    createBufferedRegionDecoder(fileBytes, (bytes) =>
+      parseBflt(bytes, expansionBudget),
+    ),
+  );
+};
 
 /** The loader's view of the file: stored bytes, then any inflated body. */
 interface LoaderImage {
