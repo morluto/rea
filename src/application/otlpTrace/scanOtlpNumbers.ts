@@ -27,15 +27,20 @@ type Plan =
       // A field kept as raw evidence holds whatever JSON.parse produced, so a
       // rounded literal only matters when the value reads as an integer.
       readonly retained?: true;
+      // A ProtoJSON 64-bit field accepts exponent and fractional spellings, so
+      // its exact decimal string never matches the parsed number and must not
+      // be judged by that comparison.
+      readonly unsigned?: true;
     };
 
 const numeric: Plan = { kind: "number" };
 const retainedNumeric: Plan = { kind: "number", retained: true };
+const unsignedNumeric: Plan = { kind: "number", unsigned: true };
 const value: Plan = {
   kind: "object",
   anyValue: true,
   fields: {
-    intValue: numeric,
+    intValue: unsignedNumeric,
     stringValue: retainedNumeric,
     boolValue: retainedNumeric,
     bytesValue: retainedNumeric,
@@ -51,11 +56,11 @@ const span: Plan = {
   kind: "object",
   fields: {
     parentSpanId: numeric,
-    startTimeUnixNano: numeric,
-    endTimeUnixNano: numeric,
-    droppedEventsCount: numeric,
-    droppedLinksCount: numeric,
-    droppedAttributesCount: numeric,
+    startTimeUnixNano: unsignedNumeric,
+    endTimeUnixNano: unsignedNumeric,
+    droppedEventsCount: unsignedNumeric,
+    droppedLinksCount: unsignedNumeric,
+    droppedAttributesCount: unsignedNumeric,
     attributes: attributes("span"),
   },
 };
@@ -67,7 +72,7 @@ const resource: Plan = {
   kind: "object",
   fields: {
     attributes: attributes("resource"),
-    droppedAttributesCount: numeric,
+    droppedAttributesCount: unsignedNumeric,
   },
 };
 const group: Plan = {
@@ -168,16 +173,21 @@ export const scanOtlpNumbers = (
         position = from;
         if (child.kind === "number") {
           const current = node[key];
+          const sized = child.retained === true || child.unsigned !== undefined;
+          // A quoted ProtoJSON integer — "1e3", "1.5e3" — reaches the reader as
+          // the exact digits it spells, so a value already held as a string is
+          // not the rounded number this scan rejects.
           const numericSource =
-            text[from] === "-" ||
-            (text[from] !== undefined &&
-              text[from]! >= "0" &&
-              text[from]! <= "9");
-          // A retained field only has to be exact when it reads as an integer;
-          // rounding a literal the parser never turns into a number is evidence
-          // the source file still holds.
+            typeof current !== "string" &&
+            (text[from] === "-" ||
+              (text[from] !== undefined &&
+                text[from]! >= "0" &&
+                text[from]! <= "9"));
+          // A retained or sized field is only at risk when the parsed number is
+          // one the reader consumes; rounding a literal it never turns into a
+          // number is evidence the source file still holds.
           const integral =
-            child.retained !== true ||
+            !sized ||
             (typeof current === "number" && Number.isInteger(current));
           if (
             typeof current === "number" &&

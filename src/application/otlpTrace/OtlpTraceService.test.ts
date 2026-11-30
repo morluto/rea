@@ -267,6 +267,52 @@ it("accepts exact integer values written using JSON exponent and decimal forms",
   });
 });
 
+it("accepts quoted ProtoJSON exponent spellings for 64-bit fields", async () => {
+  const insert = `"startTimeUnixNano":"1e3","endTimeUnixNano":"2E3","droppedEventsCount":"1e3","droppedLinksCount":"2.5e1","droppedAttributesCount":"0"`;
+  const input = `{"resourceSpans":[{"scopeSpans":[{"spans":[{"traceId":"11111111111111111111111111111111","spanId":"2222222222222222",${insert},"attributes":[{"key":"count","value":{"intValue":"1.5e3"}}]}]}]}]}`;
+  const path = join(
+    await createTestTempDirectory("rea-otlp-quoted-exponents-"),
+    "trace.json",
+  );
+  await writeFile(path, input);
+  const resources = new ArtifactResourceScope();
+  onTestFinished(() => resources.close());
+  const result = await inspectOtlpTraceEvidence({ path }, resources);
+  if (!result.ok) throw result.error;
+  const report = otlpTraceSchema.parse(result.value.evidence.normalized_result);
+  expect(report.spans[0]).toMatchObject({
+    start_time_unix_nano: "1000",
+    end_time_unix_nano: "2000",
+    duration_nano: "1000",
+    dropped_events_count: 1000,
+    dropped_links_count: 25,
+    dropped_attributes_count: 0,
+    attributes: [{ key: "count", int_value: "1500", int_value_raw: null }],
+  });
+  expect(report.diagnostics).toEqual([]);
+});
+
+it("refuses a quoted 64-bit value that names no integer", async () => {
+  const input = `{"resourceSpans":[{"scopeSpans":[{"spans":[{"traceId":"11111111111111111111111111111111","spanId":"2222222222222222","startTimeUnixNano":"1.25"}]}]}]}`;
+  const path = join(
+    await createTestTempDirectory("rea-otlp-quoted-fraction-"),
+    "trace.json",
+  );
+  await writeFile(path, input);
+  const resources = new ArtifactResourceScope();
+  onTestFinished(() => resources.close());
+  const result = await inspectOtlpTraceEvidence({ path }, resources);
+  if (!result.ok) throw result.error;
+  const report = otlpTraceSchema.parse(result.value.evidence.normalized_result);
+  expect(report.spans[0]).toMatchObject({
+    start_time_unix_nano: null,
+    start_time_unix_nano_raw: "1.25",
+  });
+  expect(report.diagnostics.map((entry) => entry.code)).toContain(
+    "invalid-record",
+  );
+});
+
 it("detects a lossy numeric value under an escaped JSON key", async () => {
   const input =
     '{"resourceSpans":[{"scopeSpans":[{"spans":[{"traceId":"11111111111111111111111111111111","spanId":"2222222222222222","attributes":[{"key":"count","value":{"int\\u0056alue":9223372036854775808}}]}]}]}]}';

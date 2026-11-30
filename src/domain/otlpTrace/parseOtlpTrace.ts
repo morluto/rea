@@ -85,37 +85,71 @@ const INT64_MIN = -(1n << 63n);
 // grows with the digits.
 const INT64_MAX_DIGITS = 20;
 
-const readUInt64 = (value: Json): string | null => {
+/** Bound the exponent before expanding it, so a spelling such as "1e999999999"
+ * cannot drive a large String.repeat. */
+const MAX_INT64_EXPONENT = 64;
+const PROTOJSON_INTEGER =
+  /^(-?)([0-9]+)(?:\.([0-9]+))?(?:[eE]([+-]?[0-9]+))?$/u;
+
+/** The ProtoJSON mapping accepts every JSON number spelling for 64-bit
+ * integers, including quoted exponent and fractional forms; the value itself
+ * stays exact because a quoted number never passed through JSON.parse. */
+const expandProtoJsonInteger = (source: string): string | null => {
+  const match = PROTOJSON_INTEGER.exec(source);
+  if (match === null) return null;
+  const fraction = match[3] ?? "";
+  const exponent = Number(match[4] ?? "0");
   if (
-    typeof value === "string" &&
-    value.length <= INT64_MAX_DIGITS &&
-    /^(0|[1-9][0-9]*)$/u.test(value)
-  ) {
-    const parsed = BigInt(value);
-    return parsed <= UINT64_MAX ? parsed.toString() : null;
+    !Number.isSafeInteger(exponent) ||
+    Math.abs(exponent) > MAX_INT64_EXPONENT
+  )
+    return null;
+  const digits = `${match[2]}${fraction}`.replace(/^0+/u, "");
+  const shift = exponent - fraction.length;
+  if (digits === "") return "0";
+  let integer: string;
+  if (shift >= 0) {
+    if (digits.length + shift > INT64_MAX_DIGITS + 1) return null;
+    integer = `${digits}${"0".repeat(shift)}`;
+  } else {
+    const removed = -shift;
+    if (removed >= digits.length || !/^0*$/u.test(digits.slice(-removed)))
+      return null;
+    integer = digits.slice(0, -removed);
   }
-  if (typeof value === "number" && Number.isSafeInteger(value) && value >= 0)
+  return match[1] === "-" && integer !== "0" ? `-${integer}` : integer;
+};
+
+const readProtoJsonInteger = (
+  value: Json,
+  unsigned: boolean,
+): string | null => {
+  if (typeof value === "string") {
+    if (value.length > 256) return null;
+    const integer = expandProtoJsonInteger(value);
+    if (integer === null || (unsigned && integer.startsWith("-"))) return null;
+    return integer;
+  }
+  if (typeof value === "number" && Number.isSafeInteger(value)) {
+    if (unsigned && value < 0) return null;
     return BigInt(value).toString();
+  }
   return null;
+};
+
+const readUInt64 = (value: Json): string | null => {
+  const parsed = readProtoJsonInteger(value, true);
+  return parsed === null || BigInt(parsed) > UINT64_MAX ? null : parsed;
 };
 
 /** OTLP intValue is a signed 64-bit integer. */
 const readInt64 = (value: Json): string | null => {
-  if (
-    typeof value === "string" &&
-    value.length <= INT64_MAX_DIGITS + 1 &&
-    /^-?(0|[1-9][0-9]*)$/u.test(value)
-  ) {
-    const digits = value.startsWith("-") ? value.slice(1) : value;
-    if (digits.length > INT64_MAX_DIGITS) return null;
-    const parsed = BigInt(value);
-    return parsed <= INT64_MAX && parsed >= INT64_MIN
-      ? parsed.toString()
-      : null;
-  }
-  if (typeof value === "number" && Number.isSafeInteger(value))
-    return BigInt(value).toString();
-  return null;
+  const parsed = readProtoJsonInteger(value, false);
+  return parsed === null ||
+    BigInt(parsed) > INT64_MAX ||
+    BigInt(parsed) < INT64_MIN
+    ? null
+    : parsed;
 };
 
 /** The JSON mapping permits id fields as either hex strings or base64 bytes. */
@@ -333,18 +367,19 @@ const readDropCount = (
   report: () => void,
 ): number | undefined => {
   if (value === undefined || value === null) return undefined;
-  const count =
-    typeof value === "string" && /^\d{1,10}$/u.test(value)
-      ? Number(value)
-      : value;
+  const exact =
+    typeof value === "string"
+      ? expandProtoJsonInteger(value)
+      : typeof value === "number" && Number.isInteger(value)
+        ? String(value)
+        : null;
   if (
     !lossy &&
-    typeof count === "number" &&
-    Number.isInteger(count) &&
-    count >= 0 &&
-    count <= 0xffffffff
+    exact !== null &&
+    Number(exact) <= 0xffffffff &&
+    Number(exact) >= 0
   )
-    return count;
+    return Number(exact);
   report();
   return undefined;
 };

@@ -549,6 +549,82 @@ describe("parseOtlpTrace 64-bit bounds", () => {
     });
   });
 
+  it("accepts the exponent and fractional spellings ProtoJSON allows", () => {
+    const report = parse(
+      envelope([
+        span({
+          startTimeUnixNano: "1e3",
+          endTimeUnixNano: "2E3",
+          attributes: [
+            { key: "fractional", value: { intValue: "15e2" } },
+            { key: "scaled", value: { intValue: "1.5e3" } },
+            { key: "negative", value: { intValue: "-15e2" } },
+            { key: "zero", value: { intValue: "-0.0e0" } },
+            { key: "max", value: { intValue: "922337203685477580.7e1" } },
+          ],
+        }),
+      ]),
+    );
+    const parsed = report.spans[0]!;
+    expect(parsed.start_time_unix_nano).toBe("1000");
+    expect(parsed.end_time_unix_nano).toBe("2000");
+    expect(parsed.duration_nano).toBe("1000");
+    const attributes = new Map(parsed.attributes.map((a) => [a.key, a]));
+    expect(attributes.get("fractional")).toMatchObject({ int_value: "1500" });
+    expect(attributes.get("scaled")).toMatchObject({ int_value: "1500" });
+    expect(attributes.get("negative")).toMatchObject({ int_value: "-1500" });
+    expect(attributes.get("zero")).toMatchObject({ int_value: "0" });
+    expect(attributes.get("max")).toMatchObject({
+      int_value: "9223372036854775807",
+    });
+    expect(report.diagnostics).toEqual([]);
+  });
+
+  it("refuses spellings that do not name a 64-bit integer", () => {
+    const report = parse(
+      envelope([
+        span({
+          startTimeUnixNano: "1e-3",
+          endTimeUnixNano: "1e999",
+          attributes: [
+            { key: "fractional", value: { intValue: "1.25" } },
+            { key: "signed", value: { intValue: "+1e3" } },
+            { key: "hex", value: { intValue: "0x10" } },
+          ],
+        }),
+      ]),
+    );
+    const parsed = report.spans[0]!;
+    expect(parsed.start_time_unix_nano).toBeNull();
+    expect(parsed.end_time_unix_nano).toBeNull();
+    // A value the reader refuses is kept exactly as spelled, not rounded.
+    expect(parsed.start_time_unix_nano_raw).toBe("1e-3");
+    expect(parsed.end_time_unix_nano_raw).toBe("1e999");
+    const attributes = new Map(parsed.attributes.map((a) => [a.key, a]));
+    expect(attributes.get("fractional")).toMatchObject({
+      int_value: null,
+      int_value_raw: "1.25",
+    });
+    expect(attributes.get("signed")).toMatchObject({ int_value: null });
+    expect(attributes.get("hex")).toMatchObject({ int_value: null });
+  });
+
+  it("keeps the drop counts monotonic regardless of spelling", () => {
+    const document = envelope([
+      span({
+        droppedEventsCount: "1e3",
+        droppedLinksCount: "2.5e1",
+        droppedAttributesCount: "0",
+      }),
+    ]);
+    const report = parse(document);
+    expect(report.spans[0]).toMatchObject({
+      dropped_events_count: 1000,
+      dropped_links_count: 25,
+      dropped_attributes_count: 0,
+    });
+  });
+
   it("rejects values outside the 64-bit range without converting them", () => {
     // A file that fits the size allowance can still carry an arbitrarily long
     // decimal. It must be refused on its length, not parsed into a BigInt.

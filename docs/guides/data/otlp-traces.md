@@ -44,7 +44,12 @@ diagnostics with source pointers.
 - **Unreadable integers stay recorded.** A timestamp outside uint64 or an
   `intValue` outside int64 leaves the exact-value field null and keeps the
   recorded JSON in `start_time_unix_nano_raw`, `end_time_unix_nano_raw` or
-  `int_value_raw`, so damage is never reported as an omitted value. If a rejected
+  `int_value_raw`, so damage is never reported as an omitted value. A quoted
+  64-bit integer is read in every ProtoJSON spelling — `"1e3"`, `"1.5e3"`,
+  `"15e2"` and their plain decimal forms — and the value it names is kept
+  exactly; a quoted spelling that names no whole 64-bit number, such as `"1.25"`
+  or `"1e999"`, is retained as recorded and reported as damaged. Dropped event,
+  link and attribute counts accept the same spellings. If a rejected
   value cannot be represented within the Evidence JSON depth limit, the import
   fails with the completed file identity instead of dropping that value. A
   numeric 64-bit field whose JSON number cannot be admitted exactly is also
