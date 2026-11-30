@@ -1,3 +1,4 @@
+import type { EvidenceInspectionRecords } from "../../domain/evidenceRecordSummary.js";
 import type { BinaryTarget } from "../../domain/binaryTargetTypes.js";
 import type { Evidence } from "../../domain/evidence.js";
 import type { EvidenceBundle } from "../../domain/evidenceBundle.js";
@@ -98,9 +99,18 @@ export class InvestigationRecords
     return this.#evidence.forAnalysis(evidenceId);
   }
 
+  /** Borrow the current immutable records without constructing a bundle. */
+  recordsForAnalysis(): readonly Evidence[] {
+    return this.#evidence.recordsForAnalysis();
+  }
+
   /** Export a detached deterministic bundle of Evidence and Unknown revisions. */
   exportEvidenceBundle(): EvidenceBundle {
     return this.#evidence.export();
+  }
+
+  evidenceInspectionRecords(): EvidenceInspectionRecords {
+    return this.#evidence.evidenceInspectionRecords();
   }
 
   /** Borrow an authenticated immutable bundle snapshot without copying its records. */

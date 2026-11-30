@@ -12,8 +12,12 @@ observation complement that analysis when they answer a specific question.
 Intel slices report simulator platforms while device CPU slices keep the
 device platform. A chained-import row ending in `+0x...` is ambiguous in
 dyld's text output: it may be an addend or part of a literal symbol name. REA
-keeps the full expression in `raw_name`, sets `name` and `addend` to null, and
-marks `name_status: "ambiguous"`; it does not synthesize a symbol identity.
+settles it with the name the slice's chained-fixup import table holds at the
+row's ordinal: a row that is that name plus the suffix reports the name and
+the suffix as `addend`, and a row equal to that name keeps the suffix in
+`name`. When the table is unusable or names something else, REA keeps the full
+expression in `raw_name`, sets `name` and `addend` to null, and marks
+`name_status: "ambiguous"`; it does not synthesize a symbol identity.
 Each import and export `name` is the exact symbol-table spelling, such as
 `_main`; `runtime_name` is the derived name LLDB and `dlsym` use, such as `main`,
 and is null when `name` is null. See [native call observation](#native-call-observation) for
@@ -912,9 +916,10 @@ Only a successful mapping consumes the shared allowance; failed mappings leave
 it available to later slices. Each slice's `range` is end-exclusive in slice and input-file
 coordinates and maps to file-backed segment fragments, VM addresses and the
 overlapping nonempty sections; bytes outside every segment remain unmapped
-fragments. A segment with no VM size keeps its file bytes as fragments with
-null VM addresses, and a segment whose file size exceeds its VM size or whose
-VM range leaves the address space makes the mapping `unknown` with a reason
+fragments. An unmapped file-only segment (`vmsize` and `initprot` both zero) keeps its file
+bytes as fragments with null VM addresses. A segment whose file size exceeds its
+VM size, whose VM range leaves the address space, or whose segment or section
+file range extends past the slice makes the mapping `unknown` with a reason
 while the slice keeps its encryption status. `architecture` is the lipo name of the record at the same offset,
 size and CPU identity, and is null when no single record matches. A ciphertext
 range adds a limitation naming its input-file bytes, because disassembly,
@@ -1174,6 +1179,13 @@ complete observation.
   slots and successfully decoded slots, rather than type-section entries.
   The `objc_class_method_ivar_metadata` counters count admitted class and
   metaclass objects and successfully decoded objects.
+  A class whose `class_ro_t` sets `RO_HAS_SWIFT_INITIALIZER` gets its field
+  layout from the Swift metadata initializer at load. In such a class, an ivar
+  with a stored offset of 0 has a null `offset`. An ivar with a stored size of 0
+  has a null `size`, `alignment` and `type_encoding`. Either row is partial with
+  `ivar_layout_assigned_at_load`. A field of a zero-size type, such as `Void`,
+  has the same stored bytes as a placeholder, and the ivar list does not record
+  the field's type, so its size is reported as unknown too.
   Pointers are decoded through the image's fixups:
   - `LC_DYLD_CHAINED_FIXUPS` rebases and binds, including the authenticated
     arm64e formats;
@@ -1565,8 +1577,9 @@ changes nothing:
 | Preprocessor directives                                                                                                                                                        | refused            | refused except `#pragma pack` in a form Ghidra applies: decimal values from 0 through 2147483647, a `push` with a value or label, a `pop` that matches an admitted push |
 | String and character literals                                                                                                                                                  | refused            | refused                                                                                                                                                                 |
 | Function body, default argument, second declaration                                                                                                                            | refused            | not applicable                                                                                                                                                          |
-| Function pointers                                                                                                                                                              | refused            | refused                                                                                                                                                                 |
-| Any parenthesis in a definition (Ghidra stores no parenthesized form there as written)                                                                                         | not applicable     | refused                                                                                                                                                                 |
+| Function pointers `ret (*name)(parameters)`, `(**name)`, `(*name[N])` as members or typedefs                                                                                   | refused            | applied; see below                                                                                                                                                      |
+| In a function pointer: `()` (Ghidra stores `(void)`), a calling convention inside the parenthesis, `_Noreturn`, a nested function-pointer parameter, an untyped parameter      | not applicable     | refused                                                                                                                                                                 |
+| Any other parenthesis in a definition, such as a grouped declarator or a function type (Ghidra stores none of them as written)                                                 | not applicable     | refused                                                                                                                                                                 |
 | Unnamed enum; unnamed struct or union other than `typedef struct { } name`                                                                                                     | refused            | refused                                                                                                                                                                 |
 | Repeated parameter or member name; struct, union or enum without members (Ghidra invents one for an undefined tag)                                                             | refused            | refused                                                                                                                                                                 |
 | Array parameter (Ghidra stores a pointer)                                                                                                                                      | refused            | not applicable                                                                                                                                                          |
@@ -1576,6 +1589,26 @@ changes nothing:
 | `#pragma pack`, bit-fields, flexible and zero-length arrays, enum values, several typedef declarators                                                                          | not applicable     | applied; the stored layout shows them                                                                                                                                   |
 | `_Noreturn`, a calling convention the compiler specification defines                                                                                                           | applied            | not applicable                                                                                                                                                          |
 | `const`, `volatile`, `restrict`, `__unaligned`, `__w64`                                                                                                                        | accepted, reported | accepted, reported                                                                                                                                                      |
+
+A function-pointer member or typedef, including one after a comma as in
+`int (*open)(int), (*close)(int);`, is stored as a pointer to a function
+type in `/rea_caller_defined`, named `owner.member` for a member (for example
+`/rea_caller_defined/ops.open`) and `typedef.target` for a typedef. Ghidra's
+parser names these types by a counter that restarts with every call, so REA
+names them by declarator: repeating an equivalent definition reports
+`unchanged`, and a differing one is refused. `inspect_native_data_type`
+reports such a type with `kind: "function"` and its `function_definition`:
+return type, parameters with their names, `varargs` and `calling_convention`.
+A calling convention written before the parenthesis, as in
+`int __stdcall (*name)(int)`, is stored by name as written, whether or not the
+program's compiler specification defines it; inside the parenthesis Ghidra
+drops it, so REA refuses that spelling. `()` is refused because Ghidra stores
+it as `(void)`; write `(void)`. A parameter that is itself a function pointer
+gets a function type named after the parameter, so REA refuses it: define a
+typedef for the inner function pointer and use its name. In a signature or
+a function pointer, a repeated parameter name is refused, and so is a
+parameter written as a bare name that is not a type, such as a K&R identifier
+list, which Ghidra would store as `undefined`.
 
 These qualifiers have no representation in Ghidra's type system and no
 effect on layout or storage, so the stored type and the readback omit them.

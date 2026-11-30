@@ -128,16 +128,18 @@ else {
       });
       const address = server.address();
       if (address === null || typeof address === "string") process.exit(65);
-      const pending = `${endpointPath}.pending`;
-      await writeFile(
-        pending,
-        `${JSON.stringify({
-          host: "127.0.0.1",
-          port: address.port,
-        })}\n`,
-        { flag: "wx" },
-      );
-      await rename(pending, endpointPath);
+      const contents = `${JSON.stringify({
+        host: "127.0.0.1",
+        port: address.port,
+      })}\n`;
+      if (process.platform === "win32") {
+        // Match the bridge: publish in place, with a final newline for readiness.
+        await writeFile(endpointPath, contents, { flag: "wx" });
+      } else {
+        const pending = `${endpointPath}.pending`;
+        await writeFile(pending, contents, { flag: "wx" });
+        await rename(pending, endpointPath);
+      }
     })();
   }
 }
@@ -222,7 +224,8 @@ const handleRequest = (socket, server, request, state) => {
     }
     // A tool that never answers, so a caller is still active during close.
     if (
-      state.mode === "checkpoint_hold_close_hang_tool" &&
+      (state.mode === "checkpoint_hold_close_hang_tool" ||
+        state.mode === "checkpoint_hang_tool") &&
       request.method === "list_documents"
     )
       return;

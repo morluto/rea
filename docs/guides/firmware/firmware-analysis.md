@@ -8,7 +8,11 @@ that build. Binwalk and Unblob operations run only on Linux; other hosts
 report the capability as unavailable. Verification covers Linux x64.
 No device, root privilege, mount, emulation or execution of extracted programs
 is needed. Arbitrary firmware bytes do not pass native executable admission;
-select a returned ELF separately for supported Ghidra analysis.
+select a returned ELF separately for supported Ghidra analysis. For bare-metal
+ARM M-profile and RISC-V images with a known load base, use
+[`inspect_firmware_vector_table`](firmware-vector-tables.md) to decode system
+exception vectors, external IRQ handler addresses, and optional CMSIS-SVD
+interrupt bindings without opening a session.
 
 On Linux, Binwalk and Unblob run as REA-owned processes and require a
 procps-compatible system `ps`; see the shared
@@ -27,11 +31,18 @@ MCP, summary delivery and selected supporting facts. Its real-data verification
 covers a pair of OpenWrt FIT releases; it does not establish comparison of
 decoded root filesystems or arbitrary firmware formats.
 
-## UEFI flash images and AMI NVRAM
+## UEFI flash images and NVRAM variable stores
 
 The bundled UEFI tools map PI firmware volumes, FFS files and sections in local
 flash images. They also report plausible AMD PSP directory tables and scan for
-AMI NVAR chains such as `StdDefaults`. They run independently of Binwalk and
+AMI NVAR chains such as `StdDefaults`, plus TianoCore EDK2 / OVMF
+`VARIABLE_STORE_HEADER` regions (`gEfiVariableGuid` /
+`gEfiAuthenticatedVariableGuid`). An EDK2 store whose header is formatted but
+not `HEALTHY` is still walked, with a limitation saying EDK2 treats it as
+invalid. A store signature without the formatted marker is listed as rejected
+rather than counted as absence. REA does not replay EDK2 fault-tolerant writes,
+so when an FTW queue holds records, a store interrupted mid-reclaim may be
+reported from its stale copy. The UEFI tools run independently of Binwalk and
 Unblob. FFS file and section discovery applies to FFS2 and FFS3 volumes.
 Volumes with other file-system GUIDs retain their header and extent, with the
 body reported as unparsed. REA checks the volume header and block map against
@@ -155,7 +166,11 @@ stream. Read `derivations` to trace each decoded stream back to its carrier.
 LZMA-custom, LZMAF86, and AMD-zlib can yield nested volumes or section chains.
 The LZMAF86 worker reverses the x86 branch filter before mapping decoded bytes.
 A decoder limit makes inspection partial and appears as a size gap in
-extraction. When decoded bytes lack confirmed framing, extraction retains the
+extraction. Only the declared or decoded output size meets that limit: as in
+EDK II's one-call decoder, an LZMA stream's dictionary sizes only the decoder
+window, which never exceeds the output, so a large dictionary on a small
+section decodes. LZMA properties follow the LZMA1 specification (lc 0-8, lp
+0-4, pb 0-4), and a corrupt stream is reported as malformed. When decoded bytes lack confirmed framing, extraction retains the
 decoded stream and reports its unparsed range. Decode derivations cover the
 input range examined by the decoder. Unread LZMA carrier bytes are reported
 as a gap, including an optional end marker when a known-size stream completes
@@ -510,8 +525,9 @@ does not start at flash address 0, select `esp-flash-image` with
 
 Use [`inspect_devicetree`](../../devicetree.md) / `rea inspect-devicetree` on an
 extracted DTB for its node/property tree, reservations, hardware summary and
-selected phandle relationships. FDT v16/v17 inspection is portable and requires
-no external tool or disassembler.
+selected phandle relationships. Inspection supports FDT v16, v17 and later
+versions backwards compatible with v17. It is portable and requires no external
+tool or disassembler.
 
 ## Inspect Intel HEX and S-record images
 
@@ -551,6 +567,48 @@ verifying signatures. Full payloads can reconstruct REPLACE, ZERO and
 REPLACE_ZSTD partition images; delta operations stay inventoried and refuse
 extraction. See [Android OTA update payloads](android-ota-payload.md)
 for header facts, operation types, limits and verification scope.
+
+## Inventory Android dynamic partitions
+
+Run `rea inspect-artifact super.img --json` or call `inspect_artifact` in
+an MCP session opened on the image. REA reads AOSP logical partition metadata
+versions 10.0–10.2 from raw super images and metadata-only templates such as
+`super_empty.img`. For a sparse super image, first use the Android sparse
+image reader's `extract-artifact` workflow and then inspect `image.raw`.
+
+The root reports the selected geometry and metadata copies, their byte offsets,
+and their verified SHA-256 checksums. Each raw slot prefers its primary
+metadata and tries a backup if that copy cannot be decoded. Evidence retains
+failed copy offsets and reasons. An unreadable slot or a backup selected
+after an unsupported primary leaves inventory coverage unknown. Readable
+slots remain available. A template contains one copy without an assigned
+slot. The runtime slot remains unknown.
+
+Each partition records its stored name, attributes, group, and ordered linear
+or zero extents. Group and device flags preserve the retrofit slot-suffix
+declarations alongside the stored names. Undecodable group or device names
+are preserved as hex bytes. REA checks extent lengths against the logical
+block size and counts linear extent bytes toward each group's capacity.
+
+Linear extents report a device-relative physical offset and the availability
+of their range in the selected image. A capture that ends inside or before a
+mapped range retains the primary metadata and marks that range as truncated.
+Partition and extent record offsets locate the declarations in the selected
+metadata copy.
+
+The per-call `artifact_limits.android_super_image` policy defaults to four
+slots, 2 MiB of declared metadata reservation, and 8,192 table records
+across inspected copies. The supported maxima are eight slots, 8 MiB, and
+32,768 records. The metadata reservation includes the primary and backup
+slots of a raw image. If the record budget stops a later slot, the operation
+reports a retryable limit failure and partial Evidence with the verified slots
+and unknown coverage for the remainder. MCP can retain and page this Evidence.
+The limits bound metadata work. REA hashes the entire carrier before reader
+admission and makes another full pass to validate its identity before releasing
+partial Evidence. If that pass fails, REA withholds the Evidence and reports
+the record limit as a secondary diagnostic.
+Partition extraction, EROFS and ext4 decoding, companion-device contents, and
+AVB verification are outside this inventory.
 
 ## Expand Android sparse images
 
@@ -600,6 +658,15 @@ zstd are recorded from leading magic and left compressed. An AVB footer is
 reported with its sizes and is not verified. `ANDROID!` does not say whether
 the file was boot, init_boot, or recovery. Extract `dtb` and pass that file
 to `inspect-devicetree`. See [Android boot images](../../android-boot-image.md).
+
+### Android DTBO partition images
+
+Standalone Android DTBO partition images (`0xd7b7ab1e`, table versions `0` and
+`1`) expose child overlay entries (`dtbo-<index>.dtbo`) with `id`, `rev`,
+version-1 compression flags (`none`, `zlib`, `gzip`, or `unknown`), custom
+metadata words, and leading `0xd00dfeed` FDT magic checks. Compressed entries
+remain untouched with explicit limitations; extract uncompressed entries to
+run `inspect-devicetree`. See [Android DTBO partition images](../../android-dtbo.md).
 
 ## Inspect Android vbmeta images
 
