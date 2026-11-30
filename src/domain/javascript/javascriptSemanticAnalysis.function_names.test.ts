@@ -52,3 +52,46 @@ it("retains an unshadowed function name in parameter defaults", () => {
   const own = ir.callables.find(({ name }) => name === "execute");
   expect(ir.callSites[0]?.calleeCallableIds).toEqual([own?.callableId]);
 });
+
+it("names callables assigned to prototype, member, object, and class properties while leaving computed keys unnamed", () => {
+  const ir = analyzeJavaScriptSemantics(`
+    function plain() {}
+    const fromVar = function () {};
+    Foo.prototype.memberFn = function () {};
+    Foo.prototype.memberArrow = () => {};
+    obj.plainProp = function () {};
+    obj["literalMember"] = () => {};
+    obj[dynamicKey] = () => {};
+    const objLit = {
+      propFn: function () {},
+      propArrow: () => {},
+      ["literalProp"]: () => {},
+      [dynamicProp]: () => {},
+      methodShort() {},
+    };
+    class Holder {
+      fieldArrow = () => {};
+      #privateArrow = () => {};
+    }
+    export default function () {}
+  `);
+
+  expect(ir.callables.map(({ kind, name }) => ({ kind, name }))).toEqual([
+    { kind: "function", name: "plain" },
+    { kind: "function", name: "fromVar" },
+    { kind: "function", name: "memberFn" },
+    { kind: "arrow", name: "memberArrow" },
+    { kind: "function", name: "plainProp" },
+    { kind: "arrow", name: "literalMember" },
+    { kind: "arrow", name: null },
+    { kind: "function", name: "propFn" },
+    { kind: "arrow", name: "propArrow" },
+    { kind: "arrow", name: "literalProp" },
+    { kind: "arrow", name: null },
+    { kind: "method", name: "methodShort" },
+    { kind: "class", name: "Holder" },
+    { kind: "arrow", name: "fieldArrow" },
+    { kind: "arrow", name: "#privateArrow" },
+    { kind: "function", name: null },
+  ]);
+});
