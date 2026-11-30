@@ -35,7 +35,7 @@ describe("Cursor Marketplace plugin", () => {
     });
   });
 
-  it("keeps the committed skill pinned to the package version", async () => {
+  it("pins the committed skill's CLI fallback to the package version", async () => {
     await expect(
       syncCursorPluginSkill({ root: repositoryRoot, check: true }),
     ).resolves.toBeUndefined();
@@ -49,8 +49,8 @@ describe("Cursor Marketplace plugin", () => {
     const { version } = JSON.parse(
       await readFile(join(repositoryRoot, "package.json"), "utf8"),
     );
-    expect(skill).not.toContain("rea-agents@latest");
-    expect(skill).toContain(`rea-agents@${version}`);
+    expect(skill).not.toContain("npx -y rea-agents@latest");
+    expect(skill).toContain(`npx -y rea-agents@${version}`);
   });
 
   it("does not publish an MCP-only Cursor install link", async () => {
@@ -156,5 +156,24 @@ describe("Cursor Marketplace plugin", () => {
     await expect(
       syncCursorPluginSkill({ root, check: true }),
     ).rejects.toMatchObject({ code: "cursor_plugin_skill_inventory" });
+  });
+
+  it("preserves the documented upgrade command while pinning the CLI fallback", async () => {
+    const root = await createTestTempDirectory("rea-cursor-plugin-upgrade-");
+    await writeFile(
+      join(root, "package.json"),
+      JSON.stringify({ version: "6.8.0" }),
+    );
+    await authoredSkill(root, {
+      "SKILL.md":
+        "Run `npx rea-agents@latest setup` to upgrade. Use `npx -y rea-agents@latest` for the CLI fallback.\n",
+    });
+    await syncCursorPluginSkill({ root, check: false });
+    const generated = await readFile(
+      join(root, ".cursor-plugin/skills/reverse-engineer-anything/SKILL.md"),
+      "utf8",
+    );
+    expect(generated).toContain("`npx rea-agents@latest setup`");
+    expect(generated).toContain("`npx -y rea-agents@6.8.0`");
   });
 });

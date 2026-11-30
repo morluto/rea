@@ -148,8 +148,8 @@ export const syncCursorPluginSkill = async ({ root, check }) => {
       "cursor_plugin_skill_inventory",
       "package.json is missing a release version for the Cursor plugin skill pin",
     );
-  const latestSpecifier = `rea-agents@latest`;
-  const pinnedSpecifier = `rea-agents@${packageVersion}`;
+  const fallbackCommand = "npx -y rea-agents@latest";
+  const pinnedFallbackCommand = `npx -y rea-agents@${packageVersion}`;
   if (!check) await rm(outputRoot, { recursive: true, force: true });
   for (const relativePath of sourcePaths) {
     const authored = (
@@ -157,7 +157,7 @@ export const syncCursorPluginSkill = async ({ root, check }) => {
     ).replaceAll("\r\n", "\n");
     const source =
       relativePath === "SKILL.md"
-        ? authored.replaceAll(latestSpecifier, pinnedSpecifier)
+        ? authored.replaceAll(fallbackCommand, pinnedFallbackCommand)
         : authored;
     if (!check)
       await mkdir(dirname(join(outputRoot, relativePath)), { recursive: true });
