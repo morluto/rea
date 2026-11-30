@@ -2293,10 +2293,12 @@ makes startup fail; it does not download or resolve another package. Changing
 package requests, cache roots, or runtimes selects a different installation. Doctor
 reports a registration of another installation as owned but stale, and setup
 refreshes it with a backup, when its script still resolves to the CLI script that
-an installed `node_modules/rea-agents/package.json` names. A removed cache entry
-leaves ownership unknown: restore the same installation first or manually remove
-the confirmed REA registration before running setup again. A global installation
-provides a more durable path.
+an installed `node_modules/rea-agents/package.json` names. When npm has removed
+the npx cache entry that `npx rea-agents setup` saved, doctor reports the
+registration as owned but stale, and `npx rea-agents@latest setup` replaces it
+with a backup. Other removed installations leave ownership unknown: restore the
+same installation first or manually remove the confirmed REA registration before
+running setup again. A global installation provides a more durable path.
 
 ## Package runners and global installation
 
