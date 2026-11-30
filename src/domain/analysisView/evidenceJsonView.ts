@@ -51,7 +51,7 @@ type EvidenceJsonViewRequest = z.output<typeof evidenceJsonViewRequestSchema>;
 
 interface SerializedEvidenceJson {
   readonly chunks: readonly string[];
-  /** Cumulative UTF-16 code unit start of each chunk, ending with `totalLength`. */
+  /** Absolute UTF-16 code unit start of each retained chunk. */
   readonly starts: readonly number[];
   readonly totalLength: number;
 }
@@ -101,7 +101,6 @@ const scanSerializedChunks = (
       chunks.push(part);
     }
   }
-  starts.push(totalLength);
   return { chunks, starts, totalLength, whole };
 };
 
