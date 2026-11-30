@@ -130,8 +130,10 @@ export const sessionEvidence = (session: BinarySession, value: unknown) => {
   return evidence;
 };
 
-export const ghidraInstallationHost = (): GhidraInstallationHost => ({
-  platform: "linux",
+export const ghidraInstallationHost = (
+  platform: NodeJS.Platform = "linux",
+): GhidraInstallationHost => ({
+  platform,
   architecture: "x64",
   readText: () => verifiedGhidraApplicationProperties,
   executable: () => true,
