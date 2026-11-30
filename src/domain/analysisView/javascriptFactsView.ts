@@ -529,6 +529,35 @@ export const projectJavaScriptFacts = (
   return { rows, total };
 };
 
+/** Keep only the sorted prefix needed by a shallow page. */
+const factGroupPage = <Group>(
+  groups: ReadonlyMap<string, Group>,
+  { offset, limit }: FactGroupsRequest,
+): [string, Group][] => {
+  if (offset >= groups.size || limit === 0) return [];
+  const end = Math.min(groups.size, offset + limit);
+  const compare = ([left]: [string, Group], [right]: [string, Group]) =>
+    left < right ? -1 : left > right ? 1 : 0;
+  if (end === 1) {
+    let first: [string, Group] | undefined;
+    for (const entry of groups)
+      if (first === undefined || compare(entry, first) < 0) first = entry;
+    return first === undefined ? [] : [first];
+  }
+  // For deep pages the usual sort avoids repeatedly ordering a large prefix.
+  if (end > groups.size / 4)
+    return [...groups].sort(compare).slice(offset, end);
+
+  const candidates: [string, Group][] = [];
+  for (const entry of groups) {
+    candidates.push(entry);
+    if (candidates.length < end * 2) continue;
+    candidates.sort(compare);
+    candidates.length = end;
+  }
+  return candidates.sort(compare).slice(offset, end);
+};
+
 /** Count distinct selected property combinations over every matching observation. */
 export const projectJavaScriptFactGroups = (
   nodes: readonly ApplicationNode[],
@@ -583,13 +612,10 @@ export const projectJavaScriptFactGroups = (
       }
     },
   );
-  const rows = [...groups]
-    .sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0))
-    .slice(view.offset, view.offset + view.limit)
-    .map(([, group]) => ({
-      properties: group.properties,
-      observation_count: group.observations,
-      node_count: group.nodeCount,
-    }));
+  const rows = factGroupPage(groups, view).map(([, group]) => ({
+    properties: group.properties,
+    observation_count: group.observations,
+    node_count: group.nodeCount,
+  }));
   return { rows, total: groups.size };
 };
