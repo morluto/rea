@@ -76,6 +76,16 @@ it("retains an operation after the ChildProcess prototype changes", () => {
   ).toHaveLength(1);
 });
 
+it.each([
+  `${esm}configure(EventEmitter.prototype.constructor);
+   const emitter = new EventEmitter(); emitter.on("ready");`,
+  `import {spawn, ChildProcess} from "node:child_process";
+   configure(ChildProcess.prototype.constructor);
+   const child = spawn("worker"); child.on("exit");`,
+])("retains operations after a prototype constructor escapes: %s", (source) => {
+  expect(operations(source)).toHaveLength(1);
+});
+
 /**
  * Node's `EventEmitter` validates argument 1 with `checkListener` before it
  * registers or removes anything, so a call that passes no listener throws and

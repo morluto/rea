@@ -798,9 +798,11 @@ export const requiredModuleSurfaceTouched = (
       // A null or unresolved key may select the exported object; only a
       // definite other member keeps the surface untouched.
       path.every(
-        (key) =>
+        (key, index) =>
           typeof key !== "string" ||
           key === "prototype" ||
+          // The prototype's constructor is another reference to the class.
+          (key === "constructor" && path[index - 1] === "prototype") ||
           constructors.includes(key),
       ),
   );
