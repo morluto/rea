@@ -1,5 +1,4 @@
 import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
-import { HOST_PLATFORM } from "../platform/HostPlatform.js";
 import { analysisClientFailureForOperation } from "../providers/AnalysisClientFailure.js";
 import type { RetainedResourceScope } from "../ports/AnalysisProvider.js";
 import type {
@@ -16,7 +15,6 @@ import {
   type GhidraInstallationCheck,
   type GhidraInstallationInspection,
 } from "./GhidraInstallation.js";
-import { ghidraJavaRequirement } from "./GhidraInstallationPolicy.js";
 import {
   discoverCompatibleGhidraJavaCandidates,
   type GhidraJavaCandidate,
@@ -64,13 +62,7 @@ export const projectGhidraDoctorInspection = (
         : {},
     checks: [
       ...selectedChecks(inspection).map((check) =>
-        projectCheck(
-          check,
-          inspection.installDir !== null,
-          inspection.javaProbeFailure,
-          inspection.nativeDecompilerHeaderFailure,
-          javaCandidates,
-        ),
+        projectCheck(check, inspection, javaCandidates),
       ),
       ...(readiness !== undefined
         ? [
@@ -174,27 +166,13 @@ export const inspectSystemGhidraProvider = async (
       installation.status === "available" && installation.platform === "win32"
         ? await probeGhidraTemporaryDirectory(resourceOwner)
         : undefined;
-    const javaFailed = installation.checks.some(
-      (check) => check.name === "java" && check.status === "failed",
-    );
-    const javaRequirement = javaFailed
-      ? ghidraJavaRequirement(installation.properties)
-      : undefined;
-    const javaCandidates =
-      javaRequirement !== undefined &&
-      javaRequirement.unresolved === null &&
-      !signal?.aborted
-        ? await discoverCompatibleGhidraJavaCandidates(javaRequirement, {
-            environment,
-            platform: platform ?? HOST_PLATFORM.platform,
-            architecture: HOST_PLATFORM.architecture,
-            ...(installation.javaCommand === null
-              ? {}
-              : { excludeCommand: installation.javaCommand }),
-            resourceOwner,
-            ...(signal === undefined ? {} : { signal }),
-          })
-        : [];
+    const javaCandidates = javaRemediationApplies(installation)
+      ? await discoverCompatibleGhidraJavaCandidates(installation, {
+          environment,
+          resourceOwner,
+          ...(signal === undefined ? {} : { signal }),
+        })
+      : [];
     return projectGhidraDoctorInspection(
       installation,
       temporaryDirectory,
@@ -206,6 +184,22 @@ export const inspectSystemGhidraProvider = async (
   } catch (cause: unknown) {
     throw analysisClientFailureForOperation(cause, "ghidra", "doctor");
   }
+};
+
+/**
+ * Search for other JDKs only when doctor reports the Java check from a probe
+ * that ran: configuration passed, so a JVM was launched, and Java failed.
+ */
+const javaRemediationApplies = (
+  inspection: GhidraInstallationInspection,
+): boolean => {
+  const status = (name: GhidraInstallationCheck["name"]) =>
+    inspection.checks.find((check) => check.name === name)?.status;
+  return (
+    status("configuration") === "passed" &&
+    status("java") === "failed" &&
+    inspection.javaRequirement.unresolved === null
+  );
 };
 
 const selectedChecks = (
@@ -248,14 +242,12 @@ const formatJavaRemediation = (
 
 const projectCheck = (
   check: GhidraInstallationCheck,
-  configured: boolean,
-  javaFailure: GhidraInstallationInspection["javaProbeFailure"],
-  headerFailure: GhidraInstallationInspection["nativeDecompilerHeaderFailure"],
+  inspection: GhidraInstallationInspection,
   javaCandidates: readonly GhidraJavaCandidate[],
 ): DoctorProviderCheck =>
   check.status === "failed"
     ? {
-        ...checkFacts(check, javaFailure, headerFailure),
+        ...checkFacts(check, inspection, javaCandidates),
         ok: false,
         code: check.code,
         remediation:
@@ -269,12 +261,12 @@ const projectCheck = (
               ? "missing_dependency"
               : check.name === "java" && check.code === "runtime_unavailable"
                 ? "runtime_failure"
-                : configured
+                : inspection.installDir !== null
                   ? "config_drift"
                   : "missing_analysis_engine",
       }
     : {
-        ...checkFacts(check, javaFailure, headerFailure),
+        ...checkFacts(check, inspection, []),
         ok: true,
         code: null,
         remediation: null,
@@ -284,21 +276,38 @@ const projectCheck = (
 /** The observation and diagnostic details a check reports either way. */
 const checkFacts = (
   check: GhidraInstallationCheck,
-  javaFailure: GhidraInstallationInspection["javaProbeFailure"],
-  headerFailure: GhidraInstallationInspection["nativeDecompilerHeaderFailure"],
+  {
+    javaProbeFailure: javaFailure,
+    nativeDecompilerHeaderFailure: headerFailure,
+  }: GhidraInstallationInspection,
+  javaCandidates: readonly GhidraJavaCandidate[],
 ) => ({
   name: check.name,
   detail: check.detail,
-  ...(check.name === "java" && javaFailure?.output !== undefined
+  ...(check.name === "java" &&
+  (javaFailure?.output !== undefined || javaCandidates.length > 0)
     ? {
         details: {
-          output: { ...javaFailure.output },
-          ...(javaFailure.processErrorCode === undefined
+          ...(javaFailure?.output === undefined
             ? {}
-            : { process_error_code: javaFailure.processErrorCode }),
-          ...(javaFailure.properties === undefined
+            : {
+                output: { ...javaFailure.output },
+                ...(javaFailure.processErrorCode === undefined
+                  ? {}
+                  : { process_error_code: javaFailure.processErrorCode }),
+                ...(javaFailure.properties === undefined
+                  ? {}
+                  : { properties: { ...javaFailure.properties } }),
+              }),
+          ...(javaCandidates.length === 0
             ? {}
-            : { properties: { ...javaFailure.properties } }),
+            : {
+                compatible_jdks: javaCandidates.map((candidate) => ({
+                  home: candidate.home,
+                  version: candidate.version,
+                  major: candidate.major,
+                })),
+              }),
         },
       }
     : {}),

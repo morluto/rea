@@ -746,5 +746,14 @@ describe("projectGhidraDoctorInspection Java remediation candidates", () => {
     expect(javaCheck?.remediation).toContain(
       "Compatible installed JDKs: /opt/homebrew/Cellar/openjdk/27.0.1/libexec/openjdk.jdk/Contents/Home (JDK 27.0.1).",
     );
+    expect(javaCheck?.details).toMatchObject({
+      compatible_jdks: [
+        {
+          home: "/opt/homebrew/Cellar/openjdk/27.0.1/libexec/openjdk.jdk/Contents/Home",
+          version: "27.0.1",
+          major: 27,
+        },
+      ],
+    });
   });
 });

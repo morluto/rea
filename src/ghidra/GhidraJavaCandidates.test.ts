@@ -1,30 +1,69 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { mkdir, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { createInspectionResources } from "../../tests/fixtures/inspectionResources.js";
-import { AnalysisCancelledError } from "../domain/analysisErrorBase.js";
+import {
+  AnalysisCancelledError,
+  cancelledBy,
+  carriedReason,
+} from "../domain/analysisErrorCore.js";
 import { err, ok } from "../domain/result.js";
-import type { GhidraJavaRequirement } from "./GhidraInstallationPolicy.js";
+import { inspectSystemGhidraProvider } from "./GhidraDoctor.js";
+import {
+  inspectGhidraInstallation,
+  type GhidraInstallationInspection,
+} from "./GhidraInstallation.js";
+import {
+  missingJavaProbe,
+  simulatedInstallDirectory,
+  verifiedGhidraApplicationProperties,
+} from "./GhidraInstallation.fixture.js";
+import * as candidates from "./GhidraJavaCandidates.js";
 import {
   discoverCompatibleGhidraJavaCandidates,
-  MAX_JDK_CANDIDATE_DIRECTORY_ENTRIES,
-  MAX_JDK_CANDIDATE_PROBES,
-  parseMacOsJavaHomeList,
   type GhidraJavaCandidateHost,
 } from "./GhidraJavaCandidates.js";
-import type { GhidraJavaObservation } from "./GhidraJavaProbe.js";
+import type {
+  GhidraJavaObservation,
+  GhidraJavaProbeFailure,
+} from "./GhidraJavaProbe.js";
 
 let inspectionResources = createInspectionResources();
 afterEach(async () => {
+  vi.restoreAllMocks();
   await inspectionResources.close();
   inspectionResources = createInspectionResources();
 });
 
-const min25: GhidraJavaRequirement = {
-  minimumMajor: 25,
-  maximumMajor: null,
-  unresolved: null,
-};
+const INSTALL = "/opt/ghidra";
 
-const jdkObservation = (
+/** An installation whose own Java probe found no runtime; Java 25+ is declared. */
+const failedJavaInstallation = async (
+  platform: NodeJS.Platform,
+  architecture: NodeJS.Architecture,
+  javaCommand: string,
+  properties = "application.version=12.2\napplication.java.min=25\n",
+): Promise<GhidraInstallationInspection> =>
+  await inspectGhidraInstallation(
+    {
+      resourceOwner: inspectionResources.owner,
+      environment: {},
+      platform,
+      architecture,
+      installDir: platform === "win32" ? "C:\\ghidra" : INSTALL,
+      javaHome:
+        platform === "win32"
+          ? javaCommand.replace(/\\bin\\java\.exe$/u, "")
+          : javaCommand.replace(/\/bin\/java$/u, ""),
+    },
+    {
+      readText: () => properties,
+      executable: () => true,
+      probeJava: () => missingJavaProbe,
+    },
+  );
+
+const macJdk = (
   home: string,
   major: number,
   overrides: Partial<GhidraJavaObservation> = {},
@@ -34,198 +73,332 @@ const jdkObservation = (
   home,
   bits: 64,
   runtime: "jdk",
+  osArch: "aarch64",
+  osName: "Mac OS X",
   ...overrides,
 });
 
-describe("parseMacOsJavaHomeList", () => {
-  it("extracts unique home paths including spaces from java_home -V output", () => {
-    const sample = [
-      "Matching Java Virtual Machines (3):",
-      '    27.0.1 (arm64) "Homebrew" - "OpenJDK 27.0.1" /opt/homebrew/Cellar/openjdk/27.0.1/libexec/openjdk.jdk/Contents/Home',
-      '    21.0.5 (arm64) "Eclipse Adoptium" - "Temurin-21.0.5+11" /Library/Java/JavaVirtualMachines/My Temurin 21.jdk/Contents/Home',
-      '    27.0.1 (arm64) "Duplicate" - "OpenJDK 27.0.1" /opt/homebrew/Cellar/openjdk/27.0.1/libexec/openjdk.jdk/Contents/Home',
-      "",
-    ].join("\n");
-
-    expect(parseMacOsJavaHomeList(sample)).toEqual([
-      "/opt/homebrew/Cellar/openjdk/27.0.1/libexec/openjdk.jdk/Contents/Home",
-      "/Library/Java/JavaVirtualMachines/My Temurin 21.jdk/Contents/Home",
-    ]);
-  });
+const candidateHost = (
+  observations: Readonly<Record<string, GhidraJavaObservation>>,
+  entries: Readonly<Record<string, readonly string[]>>,
+  probed: string[],
+  realpaths: Readonly<Record<string, string>> = {},
+): GhidraJavaCandidateHost => ({
+  directoryEntries: (path) => entries[path] ?? [],
+  executable: (path) => path in observations || path in realpaths,
+  realpath: (path) => realpaths[path] ?? path,
+  probeJava: (command) => {
+    probed.push(command);
+    const observed = observations[realpaths[command] ?? command];
+    return observed === undefined ? missingJavaProbe : ok(observed);
+  },
 });
 
 describe("discoverCompatibleGhidraJavaCandidates", () => {
-  it("discovers compatible macOS JDKs from java_home and Homebrew kegs without probing excluded or out-of-range runtimes", async () => {
+  it("lists only macOS JDKs that installation admission would accept", async () => {
+    const configured = "/Users/u/old/bin/java";
+    const installation = await failedJavaInstallation(
+      "darwin",
+      "arm64",
+      configured,
+    );
+    const temurin =
+      "/Library/Java/JavaVirtualMachines/temurin-25.jdk/Contents/Home";
+    const rosetta =
+      "/Library/Java/JavaVirtualMachines/x64-25.jdk/Contents/Home";
+    const nameless =
+      "/Library/Java/JavaVirtualMachines/nameless-25.jdk/Contents/Home";
+    const keg =
+      "/opt/homebrew/opt/openjdk@26/libexec/openjdk.jdk/Contents/Home";
+    const unversioned =
+      "/opt/homebrew/opt/openjdk/libexec/openjdk.jdk/Contents/Home";
     const probed: string[] = [];
-    const jdk21 = "/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home";
-    const jdk27 = "/opt/homebrew/Cellar/openjdk/27.0.1/libexec/openjdk.jdk/Contents/Home";
-    const jdk25 = "/opt/homebrew/opt/openjdk@25/libexec/openjdk.jdk/Contents/Home";
-    const host: GhidraJavaCandidateHost = {
-      directoryEntries: (dir) =>
-        dir === "/opt/homebrew/opt" ? ["openjdk@21", "openjdk@25"] : [],
-      executable: (cmd) =>
-        cmd === `${jdk21}/bin/java` ||
-        cmd === `${jdk27}/bin/java` ||
-        cmd === `${jdk25}/bin/java` ||
-        cmd === "/opt/homebrew/opt/openjdk/libexec/openjdk.jdk/Contents/Home/bin/java",
-      realpath: (cmd) =>
-        cmd === "/opt/homebrew/opt/openjdk/libexec/openjdk.jdk/Contents/Home/bin/java"
-          ? `${jdk27}/bin/java`
-          : cmd,
-      listMacOsJavaHomes: async () => [jdk21, jdk27],
-      probeJava: async (cmd) => {
-        probed.push(cmd);
-        if (cmd === `${jdk21}/bin/java`) return ok(jdkObservation(jdk21, 21));
-        if (cmd === `${jdk27}/bin/java`) return ok(jdkObservation(jdk27, 27));
-        if (cmd === `${jdk25}/bin/java`) return ok(jdkObservation(jdk25, 25));
-        return err({
-          _tag: "GhidraJavaProbeFailure",
-          code: "runtime_missing",
-          detail: "missing",
-        });
-      },
+    const environment: Record<string, string> = {
+      PATH: "/Users/u/old/bin:relative/bin",
+      JDK_JAVA_OPTIONS: "-Xinvalid",
     };
-
-    const result = await discoverCompatibleGhidraJavaCandidates(
-      min25,
+    const host = candidateHost(
       {
-        environment: { JAVA_HOME: jdk21 },
-        platform: "darwin",
-        architecture: "arm64",
-        excludeCommand: `${jdk21}/bin/java`,
-        resourceOwner: inspectionResources.owner,
+        [`${configured}`]: macJdk("/Users/u/old", 17),
+        [`${temurin}/bin/java`]: macJdk(temurin, 25),
+        [`${rosetta}/bin/java`]: macJdk(rosetta, 25, { osArch: "x86_64" }),
+        [`${nameless}/bin/java`]: (({ osName: _omitted, ...rest }) => rest)(
+          macJdk(nameless, 25),
+        ),
+        [`${keg}/bin/java`]: macJdk(keg, 26),
+        [`${unversioned}/bin/java`]: macJdk(unversioned, 27),
       },
-      host,
-    );
-
-    expect(result).toEqual([
-      { home: jdk27, version: "27.0.1", major: 27 },
-      { home: jdk25, version: "25.0.1", major: 25 },
-    ]);
-    expect(probed).not.toContain(`${jdk21}/bin/java`);
-    expect(probed).toHaveLength(2);
-  });
-
-  it("discovers compatible Linux JDKs under /usr/lib/jvm and filters non-JDK or 32-bit runtimes", async () => {
-    const probed: string[] = [];
-    const host: GhidraJavaCandidateHost = {
-      directoryEntries: (dir) =>
-        dir === "/usr/lib/jvm"
-          ? ["default-java", "jdk-25", "jre-25", "jdk-21", "jdk-26-32bit"]
-          : [],
-      executable: () => true,
-      realpath: (cmd) =>
-        cmd === "/usr/lib/jvm/default-java/bin/java"
-          ? "/usr/lib/jvm/jdk-25/bin/java"
-          : cmd,
-      listMacOsJavaHomes: async () => [],
-      probeJava: async (cmd) => {
-        probed.push(cmd);
-        if (cmd === "/usr/lib/jvm/jdk-25/bin/java")
-          return ok(jdkObservation("/usr/lib/jvm/jdk-25", 25));
-        if (cmd === "/usr/lib/jvm/jre-25/bin/java")
-          return ok(jdkObservation("/usr/lib/jvm/jre-25", 25, { runtime: "jre" }));
-        if (cmd === "/usr/lib/jvm/jdk-21/bin/java")
-          return ok(jdkObservation("/usr/lib/jvm/jdk-21", 21));
-        if (cmd === "/usr/lib/jvm/jdk-26-32bit/bin/java")
-          return ok(jdkObservation("/usr/lib/jvm/jdk-26-32bit", 26, { bits: 32 }));
-        return err({
-          _tag: "GhidraJavaProbeFailure",
-          code: "runtime_unavailable",
-          detail: "failed",
-        });
-      },
-    };
-
-    const result = await discoverCompatibleGhidraJavaCandidates(
-      min25,
       {
-        environment: {},
-        platform: "linux",
-        architecture: "x64",
-        resourceOwner: inspectionResources.owner,
+        "/Library/Java/JavaVirtualMachines": [
+          "temurin-25.jdk",
+          "x64-25.jdk",
+          "nameless-25.jdk",
+        ],
+        // Unrelated formulae ahead of the JDK must not hide it.
+        "/opt/homebrew/opt": [
+          ...Array.from(
+            { length: 100 },
+            (_, index) => `formula${String(index)}`,
+          ),
+          "openjdk@21",
+          "openjdk@26",
+        ],
       },
-      host,
+      probed,
     );
+    const probeEnvironments: NodeJS.ProcessEnv[] = [];
+    const probeJava = host.probeJava;
 
-    expect(result).toEqual([{ home: "/usr/lib/jvm/jdk-25", version: "25.0.1", major: 25 }]);
-    expect(probed).toHaveLength(4);
-  });
-
-  it("caps directory entries and probes at the configured bounds", async () => {
-    const entries = Array.from(
-      { length: MAX_JDK_CANDIDATE_DIRECTORY_ENTRIES + 10 },
-      (_, i) => `jdk-${String(i).padStart(3, "0")}`,
-    );
-    const probed: string[] = [];
-    const host: GhidraJavaCandidateHost = {
-      directoryEntries: () => entries,
-      executable: () => true,
-      realpath: (cmd) => cmd,
-      listMacOsJavaHomes: async () => [],
-      probeJava: async (cmd) => {
-        probed.push(cmd);
-        return err({
-          _tag: "GhidraJavaProbeFailure",
-          code: "runtime_unavailable",
-          detail: "skip",
-        });
-      },
-    };
-
-    const result = await discoverCompatibleGhidraJavaCandidates(
-      min25,
+    const found = await discoverCompatibleGhidraJavaCandidates(
+      installation,
+      { environment, resourceOwner: inspectionResources.owner },
       {
-        environment: {},
-        platform: "linux",
-        architecture: "x64",
-        resourceOwner: inspectionResources.owner,
-      },
-      host,
-    );
-
-    expect(result).toEqual([]);
-    expect(probed).toHaveLength(MAX_JDK_CANDIDATE_PROBES);
-  });
-
-  it("rethrows AnalysisError cancellations and skips unresolved requirements", async () => {
-    const unresolved: GhidraJavaRequirement = {
-      minimumMajor: null,
-      maximumMajor: null,
-      unresolved: "missing",
-    };
-    const host: GhidraJavaCandidateHost = {
-      directoryEntries: () => ["jdk-25"],
-      executable: () => true,
-      realpath: (cmd) => cmd,
-      listMacOsJavaHomes: async () => [],
-      probeJava: async () => err(new AnalysisCancelledError()),
-    };
-
-    expect(
-      await discoverCompatibleGhidraJavaCandidates(
-        unresolved,
-        {
-          environment: {},
-          platform: "linux",
-          architecture: "x64",
-          resourceOwner: inspectionResources.owner,
+        ...host,
+        probeJava: (command, probeEnvironment, options) => {
+          probeEnvironments.push(probeEnvironment);
+          return probeJava(command, probeEnvironment, options);
         },
-        host,
+      },
+    );
+
+    expect(found).toEqual([
+      { home: unversioned, version: "27.0.1", major: 27 },
+      { home: keg, version: "26.0.1", major: 26 },
+      { home: temurin, version: "25.0.1", major: 25 },
+    ]);
+    // The installation already probed the configured launcher, and Java 21
+    // is outside the declared bounds, so neither is launched again.
+    expect(probed).not.toContain(configured);
+    expect(probed.some((command) => command.includes("openjdk@21"))).toBe(
+      false,
+    );
+    expect(probeEnvironments.every((env) => env.JDK_JAVA_OPTIONS === "")).toBe(
+      true,
+    );
+    expect(probeEnvironments.every((env) => env.JAVA_HOME === undefined)).toBe(
+      true,
+    );
+  });
+});
+
+describe("discoverCompatibleGhidraJavaCandidates on Linux and Windows", () => {
+  it("deduplicates Linux JVM aliases and rejects runtimes admission refuses", async () => {
+    const installation = await failedJavaInstallation(
+      "linux",
+      "x64",
+      "/opt/jdk-17/bin/java",
+    );
+    const linux = (
+      home: string,
+      overrides: Partial<GhidraJavaObservation> = {},
+    ): GhidraJavaObservation =>
+      macJdk(home, 25, { osArch: "amd64", osName: "Linux", ...overrides });
+    const probed: string[] = [];
+    const found = await discoverCompatibleGhidraJavaCandidates(
+      installation,
+      { environment: {}, resourceOwner: inspectionResources.owner },
+      candidateHost(
+        {
+          "/usr/lib/jvm/java-25-openjdk-amd64/bin/java": linux(
+            "/usr/lib/jvm/java-25-openjdk-amd64",
+          ),
+          "/usr/lib/jvm/jre-25/bin/java": linux("/usr/lib/jvm/jre-25", {
+            runtime: "jre",
+          }),
+          "/usr/lib/jvm/jdk-25-i386/bin/java": linux(
+            "/usr/lib/jvm/jdk-25-i386",
+            { bits: 32 },
+          ),
+        },
+        {
+          "/usr/lib/jvm": [
+            "default-java",
+            "java-25-openjdk-amd64",
+            "jdk-25-i386",
+            "jre-25",
+          ],
+        },
+        probed,
+        {
+          "/usr/lib/jvm/default-java/bin/java":
+            "/usr/lib/jvm/java-25-openjdk-amd64/bin/java",
+        },
       ),
-    ).toEqual([]);
+    );
+
+    expect(found).toEqual([
+      {
+        home: "/usr/lib/jvm/java-25-openjdk-amd64",
+        version: "25.0.1",
+        major: 25,
+      },
+    ]);
+    expect(probed).toEqual([
+      "/usr/lib/jvm/default-java/bin/java",
+      "/usr/lib/jvm/jdk-25-i386/bin/java",
+      "/usr/lib/jvm/jre-25/bin/java",
+    ]);
+  });
+
+  it("finds a compatible java.exe on the Windows PATH", async () => {
+    const installation = await failedJavaInstallation(
+      "win32",
+      "x64",
+      "C:\\jdk-17\\bin\\java.exe",
+    );
+    const home = "C:\\Program Files\\Java\\jdk-25";
+    const found = await discoverCompatibleGhidraJavaCandidates(
+      installation,
+      {
+        environment: { Path: `${home}\\bin;relative\\bin`, PATHEXT: ".EXE" },
+        resourceOwner: inspectionResources.owner,
+      },
+      candidateHost(
+        {
+          [`${home}\\bin\\java.exe`]: macJdk(home, 25, {
+            osArch: "amd64",
+            osName: "Windows 11",
+          }),
+        },
+        {},
+        [],
+      ),
+    );
+
+    expect(found).toEqual([{ home, version: "25.0.1", major: 25 }]);
+  });
+});
+
+describe("discoverCompatibleGhidraJavaCandidates failures", () => {
+  it("propagates cancellation observed by a failed candidate probe", async () => {
+    const installation = await failedJavaInstallation(
+      "linux",
+      "x64",
+      "/opt/jdk-17/bin/java",
+    );
+    const failure: GhidraJavaProbeFailure = {
+      _tag: "GhidraJavaProbeFailure",
+      code: "version_unresolved",
+      detail: "invalid report",
+    };
+    Object.defineProperty(failure, "cancellation", {
+      value: { reason: "caller stopped" },
+    });
+    const probed: string[] = [];
 
     await expect(
       discoverCompatibleGhidraJavaCandidates(
-        min25,
+        installation,
+        { environment: {}, resourceOwner: inspectionResources.owner },
         {
-          environment: {},
-          platform: "linux",
-          architecture: "x64",
-          resourceOwner: inspectionResources.owner,
+          ...candidateHost({}, { "/usr/lib/jvm": ["a", "b"] }, probed),
+          executable: () => true,
+          probeJava: (command) => {
+            probed.push(command);
+            return err(failure);
+          },
         },
-        host,
       ),
     ).rejects.toBeInstanceOf(AnalysisCancelledError);
+    expect(probed).toEqual(["/usr/lib/jvm/a/bin/java"]);
+  });
+
+  it("stops with cancellation when the caller aborts between probes", async () => {
+    const installation = await failedJavaInstallation(
+      "linux",
+      "x64",
+      "/opt/jdk-17/bin/java",
+    );
+    const controller = new AbortController();
+    const probed: string[] = [];
+    await expect(
+      discoverCompatibleGhidraJavaCandidates(
+        installation,
+        {
+          environment: {},
+          resourceOwner: inspectionResources.owner,
+          signal: controller.signal,
+        },
+        {
+          ...candidateHost({}, { "/usr/lib/jvm": ["a", "b"] }, probed),
+          executable: () => true,
+          probeJava: (command) => {
+            probed.push(command);
+            controller.abort(new Error("stop"));
+            return missingJavaProbe;
+          },
+        },
+      ),
+    ).rejects.toBeInstanceOf(AnalysisCancelledError);
+    expect(probed).toEqual(["/usr/lib/jvm/a/bin/java"]);
+  });
+
+  it("rethrows probe AnalysisErrors", async () => {
+    const installation = await failedJavaInstallation(
+      "linux",
+      "x64",
+      "/opt/jdk-17/bin/java",
+    );
+    const failure = cancelledBy("ghidra:java", carriedReason("probe cleanup"));
+    await expect(
+      discoverCompatibleGhidraJavaCandidates(
+        installation,
+        { environment: {}, resourceOwner: inspectionResources.owner },
+        {
+          ...candidateHost({}, { "/usr/lib/jvm": ["a"] }, []),
+          executable: () => true,
+          probeJava: () => err(failure),
+        },
+      ),
+    ).rejects.toBe(failure);
+  });
+
+  it("does not search when the declared Java bounds are unresolved", async () => {
+    const installation = await failedJavaInstallation(
+      "linux",
+      "x64",
+      "/opt/jdk-17/bin/java",
+      "application.version=12.2\n",
+    );
+    const probed: string[] = [];
+    expect(installation.javaRequirement.unresolved).not.toBeNull();
+    await expect(
+      discoverCompatibleGhidraJavaCandidates(
+        installation,
+        { environment: {}, resourceOwner: inspectionResources.owner },
+        {
+          ...candidateHost({}, { "/usr/lib/jvm": ["a"] }, probed),
+          executable: () => true,
+        },
+      ),
+    ).resolves.toEqual([]);
+    expect(probed).toEqual([]);
+  });
+});
+
+describe("doctor Java candidate search", () => {
+  it("does not search when configuration fails, even with readable Java bounds", async () => {
+    const installDir = await simulatedInstallDirectory(
+      "rea-ghidra-candidates-",
+    );
+    await mkdir(join(installDir, "Ghidra"), { recursive: true });
+    await writeFile(
+      join(installDir, "Ghidra", "application.properties"),
+      verifiedGhidraApplicationProperties,
+    );
+    const discover = vi.spyOn(
+      candidates,
+      "discoverCompatibleGhidraJavaCandidates",
+    );
+    const inspected = await inspectSystemGhidraProvider(
+      { GHIDRA_INSTALL_DIR: installDir, JAVA_HOME: "relative/jdk" },
+      inspectionResources.owner,
+      undefined,
+      "linux",
+    );
+    expect(inspected.checks.map((check) => check.name)).toEqual([
+      "configuration",
+    ]);
+    expect(discover).not.toHaveBeenCalled();
   });
 });

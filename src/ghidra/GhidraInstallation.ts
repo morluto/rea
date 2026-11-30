@@ -216,6 +216,8 @@ interface GhidraInstallationObservation {
     readonly failure: GhidraJavaProbeFailure;
   }[];
   readonly javaCommand: string;
+  /** Java bounds parsed from application.properties; unresolved without them. */
+  readonly javaRequirement: GhidraJavaRequirement;
   readonly javaProbeFailure?: GhidraJavaProbeFailure;
   /** Observed java.vm.name; omitted when the probe cannot establish VM identity. */
   readonly javaVmName?: string;
@@ -322,6 +324,7 @@ interface GhidraInstallationCoordinates {
     AnalysisError
   >;
   readonly properties: GhidraApplicationProperties | undefined;
+  readonly javaRequirement: GhidraJavaRequirement;
   readonly javaDiscoveryFailures?: readonly {
     readonly command: string;
     readonly failure: GhidraJavaProbeFailure;
@@ -384,6 +387,7 @@ export const inspectGhidraInstallation = async (
       ? {}
       : { javaDiscoveryFailures: coordinates.javaDiscoveryFailures }),
     javaCommand: coordinates.javaCommand,
+    javaRequirement: coordinates.javaRequirement,
     ...(coordinates.javaProbeFailure === undefined
       ? {}
       : { javaProbeFailure: coordinates.javaProbeFailure }),
@@ -455,6 +459,83 @@ const availableInstallation = (
   };
 };
 
+/**
+ * Absolute `java` launchers on the caller's PATH, in search order. Relative
+ * entries stay out: the caller's working directory cannot select the runtime.
+ */
+export const javaLaunchersOnPath = (
+  environment: Readonly<NodeJS.ProcessEnv>,
+  platform: NodeJS.Platform,
+): readonly string[] => {
+  if (platform === "win32") {
+    const search = windowsPathCandidates("java.exe", environment, {
+      relativeEntries: "skip",
+    });
+    return search.ok ? [...search.value].map(({ path }) => path) : [];
+  }
+  return [
+    ...posixPathCandidates("java", environment.PATH ?? "", {
+      relativeEntries: "skip",
+    }),
+  ].map(({ path }) => path);
+};
+
+/**
+ * Homebrew OpenJDK launchers for the host's preferred prefix order: the
+ * unversioned formula, then versioned formulae inside `requirement`, lowest
+ * major first. Formula names are filtered before any other selection.
+ */
+export const homebrewJavaCommands = (
+  architecture: NodeJS.Architecture,
+  requirement: GhidraJavaRequirement,
+  directoryEntries: (directory: string) => readonly string[],
+): readonly string[] =>
+  (architecture === "arm64"
+    ? ["/opt/homebrew", "/usr/local"]
+    : ["/usr/local", "/opt/homebrew"]
+  ).flatMap((prefix) => {
+    const opt = posix.join(prefix, "opt");
+    const versioned = directoryEntries(opt)
+      .filter((name) => /^openjdk@[1-9][0-9]*$/u.test(name))
+      .map((name) => ({ name, major: Number(name.slice("openjdk@".length)) }))
+      .filter(
+        ({ major }) =>
+          Number.isSafeInteger(major) &&
+          ghidraJavaMajorAccepted(major, requirement),
+      )
+      .sort((left, right) => left.major - right.major)
+      .map(({ name }) => name);
+    return ["openjdk", ...versioned].map((formula) =>
+      posix.join(opt, formula, "libexec/openjdk.jdk/Contents/Home/bin/java"),
+    );
+  });
+
+/**
+ * Whether an observed JVM passes every Java-side admission check: the
+ * declared bounds, a 64-bit full JDK, and an os.name/os.arch pair that selects
+ * the host's validated native decompiler directory. Unknown facts never pass.
+ */
+export const ghidraJavaAdmitted = (
+  observation: GhidraJavaObservation,
+  requirement: GhidraJavaRequirement,
+  platform: NodeJS.Platform,
+  architecture: NodeJS.Architecture,
+): boolean =>
+  ghidraJavaRuntimeSupported(observation, requirement) &&
+  NATIVE_PLATFORMS[platform]?.[architecture] !== undefined &&
+  jvmOsArchNativeDirectory(platform, observation.osArch) ===
+    NATIVE_PLATFORMS[platform]?.[architecture] &&
+  observation.osName !== undefined &&
+  jvmOsNameMatchesPlatform(platform, observation.osName);
+
+const ghidraJavaRuntimeSupported = (
+  observation: GhidraJavaObservation,
+  requirement: GhidraJavaRequirement,
+): boolean =>
+  ghidraJavaMajorAccepted(observation.major, requirement) &&
+  observation.bits === 64 &&
+  observation.runtime === "jdk";
+
 const installationCoordinates = async (
   options: GhidraInstallationOptions,
   platform: NodeJS.Platform,
@@ -524,30 +605,11 @@ const installationCoordinates = async (
       : ghidraApplicationProperties(properties);
   const javaRequirement = ghidraJavaRequirement(parsedProperties);
   const homebrewJavaCandidates = () =>
-    (architecture === "arm64"
-      ? ["/opt/homebrew", "/usr/local"]
-      : ["/usr/local", "/opt/homebrew"]
-    )
-      .flatMap((prefix) => {
-        const opt = path.join(prefix, "opt");
-        const versioned = (host.directoryEntries?.(opt) ?? [])
-          .filter((name) => /^openjdk@[1-9][0-9]*$/u.test(name))
-          .map((name) => ({
-            name,
-            major: Number(name.slice("openjdk@".length)),
-          }))
-          .filter(
-            ({ major }) =>
-              Number.isSafeInteger(major) &&
-              ghidraJavaMajorAccepted(major, javaRequirement),
-          )
-          .sort((left, right) => left.major - right.major)
-          .map(({ name }) => name);
-        return ["openjdk", ...versioned].map((formula) =>
-          path.join(opt, formula, "libexec/openjdk.jdk/Contents/Home/bin/java"),
-        );
-      })
-      .filter((candidate) => host.executable(candidate));
+    homebrewJavaCommands(
+      architecture,
+      javaRequirement,
+      (directory) => host.directoryEntries?.(directory) ?? [],
+    ).filter((candidate) => host.executable(candidate));
   const selectedJava: {
     command: string;
     source: "configured" | "path" | "homebrew" | "default";
@@ -564,23 +626,17 @@ const installationCoordinates = async (
     if (platform === "win32") {
       // The owned-process launcher admits only absolute executable paths, so a
       // JDK that is on PATH without JAVA_HOME must resolve to its launcher here
-      // instead of passing a bare java.exe. Relative PATH entries stay out: the
-      // caller's working directory cannot select the runtime.
-      const search = windowsPathCandidates("java.exe", options.environment, {
-        relativeEntries: "skip",
-      });
-      for (const { path: javaOnPath } of search.ok ? search.value : [])
+      // instead of passing a bare java.exe.
+      for (const javaOnPath of javaLaunchersOnPath(
+        options.environment,
+        platform,
+      ))
         if (host.executable(javaOnPath))
           return { source: "path", command: javaOnPath };
       return { source: "default", command: "java.exe" };
     }
     if (platform !== "darwin") return { source: "default", command: "java" };
-    // Check the caller's PATH, never a file named java in the working directory.
-    for (const { path: javaOnPath } of posixPathCandidates(
-      "java",
-      options.environment.PATH ?? "",
-      { relativeEntries: "skip" },
-    ))
+    for (const javaOnPath of javaLaunchersOnPath(options.environment, platform))
       if (host.executable(javaOnPath))
         return { source: "path", command: javaOnPath };
     const homebrew = homebrewJavaCandidates()[0];
@@ -666,6 +722,7 @@ const installationCoordinates = async (
     nativeDecompilerPath,
     nativeDecompilerHeader,
     properties: parsedProperties,
+    javaRequirement,
     ...(javaDiscoveryFailures.length === 0 ? {} : { javaDiscoveryFailures }),
     javaCommand,
     java: javaProbe?.ok === true ? javaProbe.value : undefined,
@@ -727,7 +784,7 @@ const installationChecks = ({
     coordinates.java,
     coordinates.javaCommand,
     javaHome,
-    coordinates.properties,
+    coordinates.javaRequirement,
     platform,
     coordinates.javaProbeFailure,
   ),
@@ -1067,17 +1124,14 @@ const javaCheck = (
   observation: GhidraJavaObservation | undefined,
   command: string,
   configuredHome: string | undefined,
-  properties: GhidraApplicationProperties | undefined,
+  requirement: GhidraJavaRequirement,
   platform: NodeJS.Platform,
   failure: GhidraJavaProbeFailure | undefined,
 ): GhidraInstallationCheck => {
-  const requirement = ghidraJavaRequirement(properties);
   const range = ghidraJavaRangeLabel(requirement);
   const supported =
     observation !== undefined &&
-    ghidraJavaMajorAccepted(observation.major, requirement) &&
-    observation.bits === 64 &&
-    observation.runtime === "jdk";
+    ghidraJavaRuntimeSupported(observation, requirement);
   const bitness =
     observation === undefined
       ? undefined
