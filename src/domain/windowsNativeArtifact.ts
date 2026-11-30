@@ -222,6 +222,8 @@ export const validateWindowsNativeDelayImports = (
   const owner = locate(directory.address, directory.size);
   if (owner === undefined)
     return fail("has an unmapped delay-import directory");
+  if ((owner.characteristics & IMAGE_SCN_MEM_READ) === 0)
+    return fail("has an unreadable delay-import directory");
   const start = owner.offset + directory.address - owner.virtual_address;
   const reader = new BinaryReader(bytes, true, "pe");
   const thunkAt = (rva: number, writable: boolean): bigint | undefined => {

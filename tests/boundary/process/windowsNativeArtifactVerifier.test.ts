@@ -216,6 +216,15 @@ for (const mode of ["preinstall source", "packed source-free"]) {
       expect((await run()).stderr).toContain("outside writable PE data");
       bytes.writeUInt32LE(32, delaySection + 8);
 
+      bytes.writeUInt32LE(0x8000_0040, section + 36);
+      await writeArtifact();
+      const unreadableDirectory = await run();
+      expect(unreadableDirectory.exitCode).not.toBe(0);
+      expect(unreadableDirectory.stderr).toContain(
+        "unreadable delay-import directory",
+      );
+      bytes.writeUInt32LE(0xc000_0040, section + 36);
+
       // Padding belongs to the checked section even after both tables end.
       const padding = bytes.length - 1;
       bytes[padding] = 1;
