@@ -375,9 +375,9 @@ it("requires each named SQLite compatibility test while retaining both directory
     step.run?.includes("npm run test:sqlite:run"),
   );
   expect(sqlite?.run?.trim().split("\n")).toEqual([
-    "npm run --if-present pretest:sqlite",
+    "npm run --ignore-scripts --if-present pretest:sqlite",
     "npm run test:sqlite:run",
-    "npm run --if-present posttest:sqlite",
+    "npm run --ignore-scripts --if-present posttest:sqlite",
   ]);
 });
 

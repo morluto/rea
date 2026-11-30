@@ -38,8 +38,9 @@ jobs:
           path: .
       - name: Verify SQLite discovery, inspection and cleanup
         # The downloaded runtime supplies the preparation done by test:sqlite.
+        # Run named hooks without adding their own pre/post lifecycle.
         shell: bash
         run: |
-          npm run --if-present pretest:sqlite
+          npm run --ignore-scripts --if-present pretest:sqlite
           npm run test:sqlite:run
-          npm run --if-present posttest:sqlite
+          npm run --ignore-scripts --if-present posttest:sqlite
