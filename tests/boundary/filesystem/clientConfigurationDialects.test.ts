@@ -921,6 +921,16 @@ describe("client launcher traversal semantics", () => {
       expect(
         classifyClientRegistrationCommand([nodeAlias, current, "mcp"], current),
       ).toBe("owned");
+      const missingNode = join(root, "removed-runtime", "node");
+      expect(
+        classifyClientRegistrationCommand([missingNode, current, "mcp"], current),
+      ).toBe("owned");
+      expect(
+        classifyClientRegistrationCommand(
+          [missingNode, foreign, "mcp"],
+          current,
+        ),
+      ).toBe("foreign");
     },
   );
 

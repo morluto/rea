@@ -866,7 +866,7 @@ const inspectDirectRegistrationCommand = (
     );
     if (interpreterIdentity !== "owned")
       return {
-        ...(currentPathAvailable && interpreterIdentity === "foreign"
+        ...(currentPathAvailable
           ? otherRuntimeScriptOwnership(entrypoint, currentCommandPath)
           : { identity: "unknown" }),
         launch: "runtime_script",
