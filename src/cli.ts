@@ -59,6 +59,7 @@ import * as webNetworkCaptureModule from "./cli/webNetworkCaptureCommands.js";
 import * as advancedBrowserModule from "./cli/browserAdvancedCommands.js";
 import * as browserScenarioModule from "./cli/browserScenarioCommands.js";
 import * as electronModule from "./cli/electronCommands.js";
+import * as javaScriptApplicationModule from "./cli/javascriptApplicationAnalysis.js";
 import * as javaScriptRuntimeObservationModule from "./cli/javascriptRuntimeCommands.js";
 import * as guidanceModule from "./cli/guidanceCommands.js";
 import * as guidedWorkflowModule from "./cli/guidedWorkflowCommands.js";
@@ -126,6 +127,8 @@ const CLI_COMMAND_MODULES: CliCommandModules = {
   advancedBrowser: advancedBrowserModule,
   browserScenario: browserScenarioModule,
   electron: electronModule,
+  javaScriptApplication: javaScriptApplicationModule,
+  javaScriptRuntimeReconciliation: electronModule,
   javaScriptRuntimeObservation: javaScriptRuntimeObservationModule,
   guidance: guidanceModule,
   guidedWorkflow: guidedWorkflowModule,

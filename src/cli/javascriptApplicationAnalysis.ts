@@ -1,5 +1,11 @@
 import { z } from "zod";
-import type { ContractCommandContext } from "./contractCommand.js";
+import type { Logger } from "pino";
+import { JAVASCRIPT_APPLICATION_CONTRACT } from "../contracts/javascript/javascriptApplicationContract.js";
+import {
+  registerContractCommand,
+  type ContractCommandContext,
+} from "./contractCommand.js";
+import type { CliInstance } from "./types.js";
 import type { AnalysisViewRequest } from "../domain/analysisView/analysisViewRequest.js";
 import { publishCliAnalysisEvidence } from "./analysisEvidenceDelivery.js";
 import { JAVASCRIPT_APPLICATION_PROVIDER } from "../domain/investigationProviders.js";
@@ -260,3 +266,25 @@ export const runJavaScriptApplicationCommand =
       delivery,
     );
   };
+
+export const registerJavaScriptApplicationCommand = (
+  cli: CliInstance,
+  logger: Logger,
+  environment: Readonly<Record<string, string | undefined>>,
+): void => {
+  registerContractCommand(
+    cli,
+    logger,
+    JAVASCRIPT_APPLICATION_CONTRACT,
+    {
+      description:
+        "Statically reconstruct a local JavaScript/Electron application",
+      ...javaScriptApplicationCliProjection(
+        "ASAR or extracted application path",
+      ),
+      evidenceDelivery: true,
+      viewDelivery: { invalidJson: "view must be valid JSON" },
+    },
+    runJavaScriptApplicationCommand(environment),
+  );
+};

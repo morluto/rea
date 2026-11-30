@@ -221,6 +221,14 @@ export const CLI_COMMAND_REGISTRATIONS = {
     () => import("./electronCommands.js"),
     "registerElectronCommands",
   ),
+  javaScriptApplication: cliRegistrarWithEnvironment(
+    () => import("./javascriptApplicationAnalysis.js"),
+    "registerJavaScriptApplicationCommand",
+  ),
+  javaScriptRuntimeReconciliation: cliRegistrar(
+    () => import("./electronCommands.js"),
+    "registerJavaScriptRuntimeReconciliationCommand",
+  ),
   javaScriptRuntimeObservation: cliRegistrarWithEnvironment(
     () => import("./javascriptRuntimeCommands.js"),
     "registerJavaScriptRuntimeObservationCommands",
@@ -353,7 +361,11 @@ const CLI_FAMILY_REGISTRATIONS: {
     "advancedBrowser",
     "browserScenario",
   ],
-  electron: ["electron"],
+  electron: [
+    "electron",
+    "javaScriptApplication",
+    "javaScriptRuntimeReconciliation",
+  ],
   "javascript-runtime": ["javaScriptRuntimeObservation"],
   application: [
     "guidance",
