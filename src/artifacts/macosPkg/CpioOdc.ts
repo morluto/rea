@@ -1,5 +1,8 @@
 import { gunzipSync } from "node:zlib";
 
+import { BinaryReader } from "../../domain/binaryContainer.js";
+import { withoutCurrentDirectoryPrefix } from "../../resources/index.js";
+
 import {
   MACOS_PKG_FORMAT,
   MACOS_PKG_MAX_CPIO_ARCHIVE_BYTES,
@@ -111,29 +114,32 @@ interface LinkRecord {
   readonly linkCount: number;
 }
 
-/** pkgbuild can give an AppleDouble header file the same inode as its data file. */
-const isPairedAppleDouble = (
-  { name, contents }: CpioMember,
+const appleDoubleSibling = (
+  member: CpioMember,
   names: ReadonlySet<string>,
 ): boolean => {
+  const name = withoutCurrentDirectoryPrefix(member.name);
   const base = name.lastIndexOf("/") + 1;
-  if (
-    !name.startsWith("._", base) ||
-    !names.has(name.slice(0, base) + name.slice(base + 2)) ||
-    contents === null ||
-    contents.length < 26 ||
-    contents.readUInt32BE(0) !== 0x00051607 ||
-    contents.readUInt32BE(4) !== 0x00020000
-  )
+  return (
+    name.startsWith("._", base) &&
+    names.has(name.slice(0, base) + name.slice(base + 2))
+  );
+};
+
+/** pkgbuild can give an AppleDouble header file the same inode as its data file. */
+const hasAppleDoubleHeader = (contents: Buffer | null): boolean => {
+  if (contents === null || contents.length < 26) return false;
+  const reader = new BinaryReader(contents, false, MACOS_PKG_FORMAT);
+  if (reader.u32(0) !== 0x00051607 || reader.u32(4) !== 0x00020000)
     return false;
 
   // RFC 1740 Appendix B: descriptors are 12 bytes and omit the data fork.
-  const tableEnd = 26 + 12 * contents.readUInt16BE(24);
+  const tableEnd = 26 + 12 * reader.u16(24);
   if (tableEnd > contents.length) return false;
   for (let entry = 26; entry < tableEnd; entry += 12) {
-    const id = contents.readUInt32BE(entry);
-    const start = contents.readUInt32BE(entry + 4);
-    const length = contents.readUInt32BE(entry + 8);
+    const id = reader.u32(entry);
+    const start = reader.u32(entry + 4);
+    const length = reader.u32(entry + 8);
     if (id <= 1 || start < tableEnd || start + length > contents.length)
       return false;
   }
@@ -144,10 +150,33 @@ const resolveHardLinks = (
   members: CpioMember[],
   records: readonly LinkRecord[],
 ): number => {
-  const names = new Set(records.map(({ index }) => members[index]!.name));
-  const dataRecords = records.filter(
-    ({ index }) => !isPairedAppleDouble(members[index]!, names),
+  const names = new Set(
+    records.map(({ index }) =>
+      withoutCurrentDirectoryPrefix(members[index]!.name),
+    ),
   );
+  const sidecars = new Set(
+    records.filter(({ index }) => {
+      const member = members[index]!;
+      return (
+        appleDoubleSibling(member, names) &&
+        hasAppleDoubleHeader(member.contents)
+      );
+    }),
+  );
+  // A paired empty sidecar in an inode with verified AppleDouble metadata
+  // must stay out of the data-fork groups too.
+  const dataRecords = records.filter((record) => {
+    const member = members[record.index]!;
+    return (
+      !sidecars.has(record) &&
+      !(
+        sidecars.size > 0 &&
+        member.size === 0 &&
+        appleDoubleSibling(member, names)
+      )
+    );
+  });
   let aliasBytes = 0;
   // Writers can reuse the inode once a complete link group has been read.
   for (let first = 0; first < dataRecords.length;) {

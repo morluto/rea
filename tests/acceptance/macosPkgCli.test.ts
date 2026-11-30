@@ -119,11 +119,13 @@ cliTest(
           {
             path: "Payload",
             bytes: gzipCpio([
-              { ...member, name: "original.txt", data },
+              { ...member, name: "._original.txt", data: metadata },
+              { ...member, name: "./original.txt", data },
+              { ...member, name: "._alias.txt" },
               { ...member, name: "alias.txt" },
-              { ...empty, name: "empty.txt" },
+              { ...empty, name: "./empty.txt" },
               { ...empty, name: "._empty.txt", data: metadata },
-              { ...empty, name: "empty-alias.txt" },
+              { ...empty, name: "./empty-alias.txt" },
               { ...empty, name: "._empty-alias.txt", data: metadata },
               { ...member, inode: 14, name: "ordinary" },
               { ...member, inode: 14, name: "._ordinary", data },
@@ -144,6 +146,8 @@ cliTest(
     for (const [path, expected] of Object.entries({
       "original.txt": data,
       "alias.txt": data,
+      "._original.txt": metadata,
+      "._alias.txt": Buffer.alloc(0),
       "empty.txt": Buffer.alloc(0),
       "empty-alias.txt": Buffer.alloc(0),
       "._empty.txt": metadata,
