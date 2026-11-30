@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import {
   open,
   stat,
+  truncate,
   unlink,
   utimes,
   writeFile,
@@ -234,6 +235,111 @@ it.each([false, true])(
   },
 );
 
+it("refuses an oversized mapping file with structured fixed-allowance facts", async () => {
+  const { path, resources } = await fixture();
+  await truncate(path, ANDROID_MAPPING_LIMITS.fileBytes + 1);
+  const result = await readAndroidMapping(
+    path,
+    OPERATION,
+    resources,
+    new AbortController().signal,
+  );
+  if (result.ok) throw new Error("Oversized mapping file must be refused");
+  expect(result.error).toBeInstanceOf(AnalysisResourceConstraintError);
+  expect(result.error).toMatchObject({
+    resource: "file-size",
+    retryable: false,
+    reportedLimits: { maximum_bytes: ANDROID_MAPPING_LIMITS.fileBytes },
+    fixedAllowance: {
+      name: "The Android mapping file byte allowance",
+      kind: "input",
+      limit: ANDROID_MAPPING_LIMITS.fileBytes,
+      unit: "bytes",
+      narrowing: "Select a mapping file within the fixed mapping byte limit.",
+    },
+    cleanupIncomplete: false,
+  });
+  expect(projectAnalysisError(result.error)).toMatchObject({
+    code: "resource_constraint",
+    retryable: false,
+    details: {
+      resource: "file-size",
+      reported_limits: { maximum_bytes: ANDROID_MAPPING_LIMITS.fileBytes },
+      refusal: {
+        kind: "fixed_ceiling",
+        operation: OPERATION,
+        allowance: "The Android mapping file byte allowance",
+        allowance_kind: "input",
+        limit: ANDROID_MAPPING_LIMITS.fileBytes,
+        unit: "bytes",
+        narrowing: "Select a mapping file within the fixed mapping byte limit.",
+      },
+    },
+  });
+  expect(resources.hasPending).toBe(false);
+});
+
+it("refuses mapping index expansion with structured fixed-allowance facts", async () => {
+  const text = `${SOURCE}# {"id":"pad","value":"${"x".repeat(5 * 1024 * 1024)}"}\n`;
+  const { path, resources } = await fixture(text);
+  const result = await readAndroidMapping(
+    path,
+    OPERATION,
+    resources,
+    new AbortController().signal,
+  );
+  if (result.ok) throw new Error("Mapping index expansion must be refused");
+  expect(result.error).toBeInstanceOf(AnalysisResourceConstraintError);
+  expect(result.error).toMatchObject({
+    resource: "memory",
+    retryable: false,
+    reportedLimits: {
+      limit_bytes: ANDROID_MAPPING_LIMITS.indexBytes,
+      line: 4,
+    },
+    fixedAllowance: {
+      name: "The Android mapping index allowance",
+      kind: "parser",
+      limit: ANDROID_MAPPING_LIMITS.indexBytes,
+      unit: "bytes",
+      narrowing: "Select a smaller mapping index.",
+    },
+    cause: {
+      failure: {
+        kind: "limit",
+        format: "proguard-mapping",
+        limit: {
+          name: "index",
+          maximum: ANDROID_MAPPING_LIMITS.indexBytes,
+        },
+      },
+    },
+    diagnostics: { mapping_path: path, mapping_sha256: digest(text) },
+    cleanupIncomplete: false,
+  });
+  expect(projectAnalysisError(result.error)).toMatchObject({
+    code: "resource_constraint",
+    retryable: false,
+    details: {
+      resource: "memory",
+      reported_limits: {
+        limit_bytes: ANDROID_MAPPING_LIMITS.indexBytes,
+        line: 4,
+      },
+      refusal: {
+        kind: "fixed_ceiling",
+        operation: OPERATION,
+        allowance: "The Android mapping index allowance",
+        allowance_kind: "parser",
+        limit: ANDROID_MAPPING_LIMITS.indexBytes,
+        unit: "bytes",
+        narrowing: "Select a smaller mapping index.",
+      },
+    },
+  });
+  expect(resources.hasPending).toBe(false);
+});
+
 it("refuses expanded shared-name claims from a small mapping with auditable nonretryable capacity facts", async () => {
   // One source name expands into every mapped field claim. Eight fields are
   // enough to cross the projection bound without a large record inventory.
@@ -263,6 +369,13 @@ it("refuses expanded shared-name claims from a small mapping with auditable nonr
       limit_bytes: ANDROID_MAPPING_LIMITS.projectionBytes,
       line: 8,
     },
+    fixedAllowance: {
+      name: "The Android mapping projection allowance",
+      kind: "parser",
+      limit: ANDROID_MAPPING_LIMITS.projectionBytes,
+      unit: "bytes",
+      narrowing: "Select a mapping with a smaller per-class projection.",
+    },
     cause: {
       failure: {
         kind: "limit",
@@ -284,6 +397,15 @@ it("refuses expanded shared-name claims from a small mapping with auditable nonr
       reported_limits: {
         limit_bytes: ANDROID_MAPPING_LIMITS.projectionBytes,
         line: 8,
+      },
+      refusal: {
+        kind: "fixed_ceiling",
+        operation: OPERATION,
+        allowance: "The Android mapping projection allowance",
+        allowance_kind: "parser",
+        limit: ANDROID_MAPPING_LIMITS.projectionBytes,
+        unit: "bytes",
+        narrowing: "Select a mapping with a smaller per-class projection.",
       },
       diagnostics: { mapping_path: path, mapping_sha256: digest(text) },
     },
