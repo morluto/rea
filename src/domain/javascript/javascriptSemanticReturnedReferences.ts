@@ -79,6 +79,8 @@ export interface SemanticReturnedReferenceResult {
   readonly references: readonly SemanticReturnedReference[];
   /** Source-local callable targets resolved by the same binding/projection owner. */
   readonly callables: ReadonlySet<t.Function>;
+  /** Class values at the selected path when looking up callable targets. */
+  readonly classes?: ReadonlySet<t.Class>;
   /** A visible invocation-method mutation prevents a source-local result proof. */
   readonly unresolvedInvocation?: boolean;
   /** Both states close the supported source-local may-target graph. Widened joins projections without dropping represented targets; it does not claim runtime completeness. */
@@ -100,7 +102,8 @@ export const createSemanticReturnedReferences = (
   consumption:
     | "potential-reference"
     | "direct-call"
-    | "awaited-call" = "potential-reference",
+    | "awaited-call"
+    | "callable-target" = "potential-reference",
 ): SemanticReturnedReferenceReader => {
   const results = new WeakMap<
     t.Node,
@@ -142,6 +145,8 @@ export const createSemanticReturnedReferences = (
     let readsAmbientEffects = invocation !== undefined;
     const dependencies = new Map<JavaScriptSemanticBindingState, number>();
     const functions = new Set<t.Function>();
+    const classes =
+      consumption === "callable-target" ? new Set<t.Class>() : undefined;
     const work: Candidate[] = [];
     // A transition depends on the source read and current projection, not the
     // initializer history used to reach it. Keeping history out of the key lets
@@ -156,9 +161,15 @@ export const createSemanticReturnedReferences = (
     const result: {
       references: readonly SemanticReturnedReference[];
       callables: ReadonlySet<t.Function>;
+      classes?: ReadonlySet<t.Class>;
       precision: SemanticReturnedReferenceResult["precision"];
       unresolvedInvocation?: boolean;
-    } = { references: [], callables: functions, precision: "exact" };
+    } = {
+      references: [],
+      callables: functions,
+      precision: "exact",
+      ...(classes === undefined ? {} : { classes }),
+    };
     // The invocation owner retains the actual callable receiver. A bare alias
     // of fn.call has lost that receiver and cannot execute fn by itself.
     const nativeArrayIteration = (array: t.ArrayExpression) =>
@@ -311,12 +322,12 @@ export const createSemanticReturnedReferences = (
       const current = work.pop();
       if (current === undefined) break;
       const { node } = current;
-      // An exact empty selection with an invocation is the value being called,
+      // An exact empty selection during call-target lookup is the value being called,
       // not a container whose callable children are potential escape targets.
       // Ordinary objects and arrays cannot supply that callable receiver. An
       // unknown projection still visits the full closure after budget widening.
       if (
-        current.invocation !== undefined &&
+        (current.invocation !== undefined || classes !== undefined) &&
         current.path?.length === 0 &&
         (t.isObjectExpression(node) || t.isArrayExpression(node))
       )
@@ -470,6 +481,7 @@ export const createSemanticReturnedReferences = (
           );
           receiver = unwrapJavaScriptExpression(receiver.object).node;
         }
+        if (classes !== undefined && path.includes(null)) continue;
         pending.push({
           ...current,
           node: receiver,
@@ -661,9 +673,15 @@ export const createSemanticReturnedReferences = (
                 ) ?? [],
             });
         });
-      } else if (t.isNewExpression(node))
-        pending.push({ ...current, node: node.callee, classKind: "instance" });
-      else if (t.isClass(node)) {
+      } else if (t.isNewExpression(node)) {
+        if (classes === undefined)
+          pending.push({
+            ...current,
+            node: node.callee,
+            classKind: "instance",
+          });
+      } else if (t.isClass(node)) {
+        if (current.path?.length === 0) classes?.add(node);
         readsAmbientEffects = true;
         const [key, ...path] = current.path ?? [];
         if (current.path !== undefined && key !== undefined) {
@@ -757,27 +775,29 @@ export const createSemanticReturnedReferences = (
           );
       }
     }
-    const output = [...functions].flatMap((callable) => {
-      // A direct generator/async call produces a fresh iterator/Promise, not
-      // the yielded/resolved contents. Escape analysis still retains those
-      // potential references for their eventual consumers.
-      const resultKind = semanticCallableResultKind(callable);
-      if (
-        consumption !== "potential-reference" &&
-        (resultKind === "iterator" ||
-          resultKind === "async-iterator" ||
-          (consumption === "direct-call" && resultKind === "promise"))
-      )
-        return [];
-      return semanticCallableResultExpressions(callable).flatMap(
-        ({ node, delegated, kind }) =>
-          node === null ||
-          (consumption !== "potential-reference" && kind !== "return")
-            ? []
-            : [{ node, projection: delegated ? [null] : [] }],
-      );
-    });
-    result.references = output;
+    result.references =
+      classes === undefined
+        ? [...functions].flatMap((callable) => {
+            // A direct generator/async call produces a fresh iterator/Promise, not
+            // the yielded/resolved contents. Escape analysis still retains those
+            // potential references for their eventual consumers.
+            const resultKind = semanticCallableResultKind(callable);
+            if (
+              consumption !== "potential-reference" &&
+              (resultKind === "iterator" ||
+                resultKind === "async-iterator" ||
+                (consumption === "direct-call" && resultKind === "promise"))
+            )
+              return [];
+            return semanticCallableResultExpressions(callable).flatMap(
+              ({ node, delegated, kind }) =>
+                node === null ||
+                (consumption !== "potential-reference" && kind !== "return")
+                  ? []
+                  : [{ node, projection: delegated ? [null] : [] }],
+            );
+          })
+        : [];
     results.set(callee, {
       result,
       invocation,
@@ -791,7 +811,7 @@ export const createSemanticReturnedReferences = (
         generation,
       })),
     });
-    if (result.precision === "widened")
+    if (classes === undefined && result.precision === "widened")
       state.observations.returnedReferenceWidenings.add(callee);
     return result;
   };

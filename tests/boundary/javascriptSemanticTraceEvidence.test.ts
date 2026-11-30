@@ -270,9 +270,11 @@ it("traces an instance property read to its constructor write through CLI and MC
       update() { return this.speed; }
     }
     function Runner() { this.distance = 0; }
-    Runner.prototype.update = function () { return this.distance; };
+    function updateDistance() { return this.distance; }
+    Runner.prototype.update = updateDistance;
+    const holder = { Runner };
     const first = new Runner();
-    const second = new Runner();
+    const second = new holder.Runner();
     first.update();
     second.update();`,
   );
@@ -330,7 +332,9 @@ it("traces an instance property read to its constructor write through CLI and MC
       expect.objectContaining({
         node_id: distanceRead?.node_id,
         family: "object-flow",
-        detail: expect.stringContaining("multiple allocation sites"),
+        detail: expect.stringContaining(
+          "an allocation has an uncertain constructor",
+        ),
       }),
     );
   } finally {
