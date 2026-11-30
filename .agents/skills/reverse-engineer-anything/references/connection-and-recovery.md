@@ -127,11 +127,14 @@ setup plan for missing tools. Instead:
   listing: `claude plugin list` and `/mcp` in Claude Code, `codex plugin list`
   in Codex, and Cursor's plugin settings for a Marketplace install.
 - Restart or reconnect the client, then read its launch error for the `rea`
-  server if tools are still absent. Claude Code and Codex start the plugin's
-  bundled runtime; a missing build or version mismatch requires a reinstall,
-  or a fresh build when developing from source. A Cursor Marketplace install
-  starts `npx` at the version pinned in the plugin's `mcp.json`. A failed
-  download needs network access to that published version.
+  server if tools are still absent. Claude Code, Codex, and Cursor Marketplace
+  installs start `scripts/plugin-published-mcp-launcher.mjs`, which installs
+  the pinned `rea-agents@<version>` into an owner-private cache and runs that
+  published runtime in-process. A failed download needs network access to that
+  published version; a refused or unusable cache needs a writable owner-private
+  cache parent and Node/npm on PATH. The npm package-plugin path still uses a
+  bundled runtime: a missing build or version mismatch there requires a
+  reinstall, or a fresh build when developing from source.
 - Check analysis engines through the connected server's
   `binary_session.result.tool_availability`. `rea doctor --provider <id> --json`
   from a shell reports that shell's environment, which can differ from the

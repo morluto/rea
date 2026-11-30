@@ -89,6 +89,9 @@ const hostInstallIdentityFor = () => {
     .slice(0, 12);
 };
 
+/** Mirrors scripts/plugin-published-mcp-launcher.mjs INSTALL_CACHE_FORMAT. */
+const installCacheFormat = "1";
+
 const installKeyFor = (version: string) =>
   [
     version,
@@ -96,6 +99,7 @@ const installKeyFor = (version: string) =>
     nativeRuntimeTargetFor(),
     process.arch,
     `abi${nodeModuleAbi}`,
+    `fmt${installCacheFormat}`,
     hostInstallIdentityFor(),
   ].join("-");
 
@@ -447,6 +451,7 @@ process.exit(1);
   expect(installKeyFor(version)).toContain(nativeRuntimeTargetFor());
   expect(installKeyFor(version)).toContain(process.arch);
   expect(installKeyFor(version)).toContain(`abi${nodeModuleAbi}`);
+  expect(installKeyFor(version)).toContain(`fmt${installCacheFormat}`);
   expect(installKeyFor(version)).toContain(hostInstallIdentityFor());
 });
 
@@ -459,6 +464,7 @@ it("does not reuse another host's ready install prefix from a shared cache", asy
     nativeRuntimeTargetFor(),
     process.arch,
     `abi${nodeModuleAbi}`,
+    `fmt${installCacheFormat}`,
     "foreign-host",
   ].join("-");
   expect(foreignKey).not.toBe(installKeyFor(version));
@@ -687,7 +693,15 @@ it("pins host cpu/os/libc and optional deps on npm install over ambient override
 const { mkdirSync, writeFileSync } = require("node:fs");
 const { dirname, join } = require("node:path");
 const args = process.argv.slice(2);
-process.stderr.write(JSON.stringify({ argv: args }) + "\\n");
+process.stderr.write(
+  JSON.stringify({
+    argv: args,
+    runtime: process.env.npm_config_runtime,
+    target: process.env.npm_config_target,
+    arch: process.env.npm_config_arch,
+    platform: process.env.npm_config_platform,
+  }) + "\\n",
+);
 const prefix = args[args.indexOf("--prefix") + 1];
 const entry = join(prefix, "node_modules", "rea-agents", "scripts", "rea.mjs");
 mkdirSync(dirname(entry), { recursive: true, mode: 0o700 });
@@ -707,18 +721,35 @@ writeFileSync(entry, "process.exit(0);", { mode: 0o600 });
     npm_config_optional: "false",
     // ignore-scripts would skip Frida/prebuild-install while still exiting 0.
     npm_config_ignore_scripts: "true",
+    // Frida/prebuild-install follows these over --cpu/--os when selecting
+    // Electron or foreign bindings; pin them to this Node process.
+    npm_config_runtime: "electron",
+    npm_config_target: "28.0.0",
+    npm_config_arch: foreignArch,
+    npm_config_platform: "android",
+    NPM_CONFIG_RUNTIME: "electron",
   });
   const result = await closed;
   expect(result.code, result.stderr).toBe(0);
   const reported = JSON.parse(
     result.stderr.slice(result.stderr.indexOf("{")),
-  ) as { argv: string[] };
+  ) as {
+    argv: string[];
+    runtime?: string;
+    target?: string;
+    arch?: string;
+    platform?: string;
+  };
   expect(reported.argv).toContain(`--cpu=${process.arch}`);
   expect(reported.argv).toContain(`--os=${process.platform}`);
   expect(reported.argv).toContain("--include=optional");
   expect(reported.argv).toContain("--ignore-scripts=false");
   expect(reported.argv).not.toContain(`--cpu=${foreignArch}`);
   expect(reported.argv).not.toContain("--os=freebsd");
+  expect(reported.runtime).toBe("node");
+  expect(reported.target).toBe(process.versions.node);
+  expect(reported.arch).toBe(process.arch);
+  expect(reported.platform).toBe(process.platform);
   if (process.platform === "linux") {
     // Cache identity keeps "gnu"; npm's libc field uses "glibc".
     const npmLibc =
@@ -732,6 +763,67 @@ writeFileSync(entry, "process.exit(0);", { mode: 0o600 });
   await access(join(prefix, READY_MARKER));
 });
 
+it("does not reuse a ready cache keyed for an older install-policy format", async () => {
+  const version = "6.8.0-published-policy-format";
+  const temp = await createLauncherTemp();
+  // Pre-format keys omit fmtN; a newer launcher must not warm-start them.
+  const legacyKey = [
+    version,
+    process.platform,
+    nativeRuntimeTargetFor(),
+    process.arch,
+    `abi${nodeModuleAbi}`,
+    hostInstallIdentityFor(),
+  ].join("-");
+  expect(legacyKey).not.toBe(installKeyFor(version));
+  const legacyPrefix = join(temp.cacheRoot, legacyKey);
+  const legacyEntry = join(
+    legacyPrefix,
+    "node_modules",
+    "rea-agents",
+    "scripts",
+    "rea.mjs",
+  );
+  await mkdir(dirname(legacyEntry), { recursive: true, mode: 0o700 });
+  await mkdir(temp.cacheRoot, { recursive: true, mode: 0o700 });
+  if (uid !== undefined) {
+    await chmod(temp.cacheRoot, 0o700).catch(() => undefined);
+    await chmod(legacyPrefix, 0o700);
+  }
+  await writeFile(legacyEntry, `process.stdout.write("legacy-policy");`, {
+    mode: 0o600,
+  });
+  await writeFile(join(legacyPrefix, READY_MARKER), version, { mode: 0o600 });
+
+  const bin = await createTestTempDirectory("rea-published-policy-npm-");
+  const npmEntry = join(bin, "npm-cli.cjs");
+  await writeFile(
+    npmEntry,
+    `#!/usr/bin/env node
+const { mkdirSync, writeFileSync } = require("node:fs");
+const { dirname, join } = require("node:path");
+const prefix = process.argv[process.argv.indexOf("--prefix") + 1];
+const entry = join(prefix, "node_modules", "rea-agents", "scripts", "rea.mjs");
+mkdirSync(dirname(entry), { recursive: true, mode: 0o700 });
+writeFileSync(entry, "process.stdout.write('current-policy'); process.exit(0);", { mode: 0o600 });
+`,
+  );
+  const { closed } = start([version], {
+    ...process.env,
+    ...temp.env,
+    PATH: `${bin}${delimiter}${process.env.PATH ?? ""}`,
+    npm_execpath: npmEntry,
+  });
+  const result = await closed;
+  expect(result.code).toBe(0);
+  expect(result.stdout).toBe("current-policy");
+  const currentPrefix = installPrefix(version, temp.temporaryRoot);
+  await access(join(currentPrefix, READY_MARKER));
+  expect(basename(currentPrefix)).toBe(installKeyFor(version));
+  expect(basename(currentPrefix)).not.toBe(legacyKey);
+  await access(join(legacyPrefix, READY_MARKER));
+});
+
 it("does not reuse a ready cache keyed for a different CPU architecture", async () => {
   const version = "6.8.0-published-arch-mismatch";
   const temp = await createLauncherTemp();
@@ -743,6 +835,7 @@ it("does not reuse a ready cache keyed for a different CPU architecture", async 
     nativeRuntimeTargetFor(),
     wrongArch,
     `abi${nodeModuleAbi}`,
+    `fmt${installCacheFormat}`,
     hostInstallIdentityFor(),
   ].join("-");
   expect(wrongKey).not.toBe(installKeyFor(version));
@@ -806,6 +899,7 @@ it("does not reuse a ready cache keyed for a different Node module ABI", async (
     nativeRuntimeTargetFor(),
     process.arch,
     `abi${wrongAbi}`,
+    `fmt${installCacheFormat}`,
     hostInstallIdentityFor(),
   ].join("-");
   expect(wrongKey).not.toBe(installKeyFor(version));
@@ -1644,6 +1738,59 @@ process.exit(1);
     expect(result.code, result.stderr).toBe(0);
     expect(result.stdout).toBe("tmpdir-fallback");
     await access(join(installPrefix(version, tmpRoot), READY_MARKER));
+  },
+);
+
+it.skipIf(uid === undefined || process.platform === "win32")(
+  "falls back when XDG_CACHE_HOME is group/other-writable without sticky protection",
+  async () => {
+    // A renameable parent must be refused before the shebang exec probe: another
+    // local user could replace the probe directory between write and spawnSync.
+    const version = "6.8.0-published-xdg-renameable";
+    const workspace = await createTestTempDirectory(
+      "rea-published-xdg-renameable-",
+    );
+    const xdgRoot = join(workspace, "xdg");
+    await mkdir(xdgRoot, { recursive: true, mode: 0o700 });
+    await chmod(xdgRoot, 0o777);
+    const home = join(workspace, "home");
+    await mkdir(home, { recursive: true, mode: 0o700 });
+    await writeFile(join(home, ".cache"), "not-a-directory", { mode: 0o600 });
+    const tmpRoot = join(workspace, "tmp");
+    await mkdir(tmpRoot, { recursive: true, mode: 0o700 });
+    await seedPublishedRuntime(
+      version,
+      "process.stdout.write('renameable-fallback'); process.exit(0);",
+      tmpRoot,
+    );
+    const bin = join(workspace, "bin");
+    await mkdir(bin);
+    const npmEntry = join(bin, "npm-cli.cjs");
+    await writeFile(
+      npmEntry,
+      `#!/usr/bin/env node
+process.stderr.write("controlled npm install failure\\n");
+process.exit(1);
+`,
+    );
+    const { child, closed } = start([version], {
+      ...process.env,
+      XDG_CACHE_HOME: xdgRoot,
+      HOME: home,
+      TMPDIR: tmpRoot,
+      TEMP: tmpRoot,
+      TMP: tmpRoot,
+      PATH: `${bin}${delimiter}${process.env.PATH ?? ""}`,
+      npm_execpath: npmEntry,
+    });
+    child.stdin.end();
+    const result = await closed;
+    expect(result.code, result.stderr).toBe(0);
+    expect(result.stdout).toBe("renameable-fallback");
+    await access(join(installPrefix(version, tmpRoot), READY_MARKER));
+    await expect(access(cacheRootFor(xdgRoot))).rejects.toMatchObject({
+      code: "ENOENT",
+    });
   },
 );
 
@@ -2622,6 +2769,7 @@ it("retries retained staging cleanup left under an obsolete install key", async 
     nativeRuntimeTargetFor(),
     process.arch === "arm64" ? "x64" : "arm64",
     `abi${nodeModuleAbi}`,
+    `fmt${installCacheFormat}`,
     hostInstallIdentityFor(),
   ].join("-");
   expect(obsoleteKey).not.toBe(installKeyFor(version));
@@ -2679,6 +2827,7 @@ it("retains obsolete same-host and foreign-host ready prefixes across launches",
     nativeRuntimeTargetFor(),
     process.arch,
     `abi${nodeModuleAbi}`,
+    `fmt${installCacheFormat}`,
     hostInstallIdentityFor(),
   ].join("-");
   expect(obsoleteKey).not.toBe(installKeyFor(version));
@@ -2702,6 +2851,7 @@ it("retains obsolete same-host and foreign-host ready prefixes across launches",
     nativeRuntimeTargetFor(),
     process.arch,
     `abi${nodeModuleAbi}`,
+    `fmt${installCacheFormat}`,
     "other-host-identity",
   ].join("-");
   const foreignPrefix = join(temp.cacheRoot, foreignKey);

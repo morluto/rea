@@ -24,7 +24,7 @@ import {
 } from "node:fs";
 import { createConnection, createServer } from "node:net";
 import { homedir, hostname, tmpdir } from "node:os";
-import { isAbsolute, join, win32 } from "node:path";
+import { dirname, isAbsolute, join, win32 } from "node:path";
 import { setImmediate as nextMacrotask } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 
@@ -63,12 +63,54 @@ const uid = typeof process.getuid === "function" ? process.getuid() : undefined;
 const cacheDirectoryName =
   uid === undefined ? "rea-plugin-mcp" : `rea-plugin-mcp-${uid}`;
 
+// Sticky directories let only an entry's owner rename or remove it.
+const STICKY = 0o1000;
+
+/**
+ * True when no other local user can rename children under this directory:
+ * every real ancestor belongs to this user or root and is not group/other
+ * writable unless it is a sticky root-owned directory (for example /tmp).
+ * Resolve to the physical tree first (DarwinHelperCache trustedRoot) so a
+ * symlink or symlink-then-`..` spelling is not refused as a non-directory
+ * ancestor while still blocking renameable parents before pathname exec.
+ */
+const directoryResistsForeignRename = (directory) => {
+  if (uid === undefined) return false;
+  let physical;
+  try {
+    physical = realpathSync.native(directory);
+  } catch {
+    return false;
+  }
+  for (let current = physical; ; current = dirname(current)) {
+    let stats;
+    try {
+      stats = lstatSync(current);
+    } catch {
+      return false;
+    }
+    if (!stats.isDirectory() || (stats.uid !== uid && stats.uid !== 0))
+      return false;
+    if (
+      (stats.mode & 0o022) !== 0 &&
+      !(stats.uid === 0 && (stats.mode & STICKY) !== 0)
+    )
+      return false;
+    const parent = dirname(current);
+    if (parent === current) return true;
+  }
+};
+
 /**
  * True when a directory admits executable mappings needed by native addons
  * (dlopen / mmap PROT_EXEC). A shebang probe fails the same way on classic
  * noexec mounts that later refuse @napi-rs/lzma, node-pty, or Frida.
  */
 const directoryAllowsNativeExecutableCode = (directory) => {
+  // Refuse renameable parents before mkdtemp/pathname exec: a group/other
+  // writable non-sticky ancestor lets another local user replace the probe
+  // directory between write and spawnSync.
+  if (!directoryResistsForeignRename(directory)) return false;
   // Exclusive mkdtemp under the candidate — never a PID-predictable path that
   // another local user could pre-create with a probe symlink into a victim file.
   // Append with `/` rather than path.join so a symlink-then-`..` spelling is
@@ -78,6 +120,13 @@ const directoryAllowsNativeExecutableCode = (directory) => {
   let probeDirectory;
   try {
     probeDirectory = mkdtempSync(`${directory}/.rea-plugin-exec-probe-`);
+    const probeStats = lstatSync(probeDirectory);
+    if (
+      probeStats.isSymbolicLink() ||
+      !probeStats.isDirectory() ||
+      probeStats.uid !== uid
+    )
+      return false;
     const probePath = `${probeDirectory}/probe`;
     // wx: refuse a planted symlink inside the fresh directory.
     writeFileSync(probePath, "#!/bin/sh\nexit 0\n", {
@@ -255,15 +304,24 @@ const hostInstallIdentity = () => {
     .slice(0, 12);
 };
 
-// Native bindings (for example Frida) are OS-, libc-, arch-, ABI-, and
-// host-specific. Shared POSIX cache parents (NFS XDG_CACHE_HOME / ~/.cache)
-// must not reuse another host's ready marker or AF_UNIX-backed install lock.
+/**
+ * Ready-prefix publication semantics. Bump when install env pins, markers, or
+ * other result-affecting publication rules change so older ready trees are not
+ * reused under a newer launcher policy.
+ */
+const INSTALL_CACHE_FORMAT = "1";
+
+// Native bindings (for example Frida) are OS-, libc-, arch-, ABI-, host-, and
+// install-policy-specific. Shared POSIX cache parents (NFS XDG_CACHE_HOME /
+// ~/.cache) must not reuse another host's ready marker or AF_UNIX-backed
+// install lock.
 const installKey = [
   version,
   process.platform,
   nativeRuntimeTarget(),
   process.arch,
   `abi${process.versions.modules}`,
+  `fmt${INSTALL_CACHE_FORMAT}`,
   hostInstallIdentity(),
 ].join("-");
 
@@ -1186,6 +1244,36 @@ const observeAcquisitionCancel = (onCancel) => {
 };
 
 /**
+ * Installer environment with script-facing npm target identity pinned to this
+ * Node process. Ambient npm_config_runtime/target/arch/platform (any case)
+ * otherwise reach Frida's prebuild-install as electron or foreign bindings
+ * while npm can still exit zero for the optional failure.
+ *
+ * @param {NodeJS.ProcessEnv} environment
+ * @returns {NodeJS.ProcessEnv}
+ */
+const installerEnvironment = (environment) => {
+  /** @type {NodeJS.ProcessEnv} */
+  const pinned = {};
+  for (const [name, value] of Object.entries(environment)) {
+    const key = name.toLowerCase();
+    if (
+      key === "npm_config_runtime" ||
+      key === "npm_config_target" ||
+      key === "npm_config_arch" ||
+      key === "npm_config_platform"
+    )
+      continue;
+    pinned[name] = value;
+  }
+  pinned.npm_config_runtime = "node";
+  pinned.npm_config_target = process.versions.node;
+  pinned.npm_config_arch = process.arch;
+  pinned.npm_config_platform = process.platform;
+  return pinned;
+};
+
+/**
  * Own the cold-start installer until it exits. Caller retains cancel ownership
  * through staging cleanup and lock release; release only before the in-process
  * runtime registers its own handlers (or before exiting after finalization).
@@ -1193,6 +1281,7 @@ const observeAcquisitionCancel = (onCancel) => {
  * @param {{
  *   command: string,
  *   arguments: string[],
+ *   env?: NodeJS.ProcessEnv,
  * }} invocation
  * @param {{
  *   child: import("node:child_process").ChildProcess | undefined,
@@ -1206,7 +1295,7 @@ const runOwnedInstaller = (invocation, installer) =>
       installer.child = spawn(invocation.command, invocation.arguments, {
         // Keep install away from the plugin checkout package.json.
         cwd: tmpdir(),
-        env: process.env,
+        env: invocation.env ?? process.env,
         // Route installer chatter off the MCP JSON-RPC stdout stream.
         stdio: ["ignore", process.stderr, "inherit"],
         windowsHide: true,
@@ -1565,29 +1654,35 @@ if (process.exitCode === 1) {
             // still populate native bindings before the ready marker.
             // Pin host cpu/os/libc so ambient npm_config_cpu (and siblings)
             // cannot mark this install-key ready with foreign native packages.
+            // Also pin script-facing runtime/target/arch/platform so Frida's
+            // prebuild-install cannot follow ambient Electron or foreign keys.
             const nativeTargetArguments = [
               `--cpu=${process.arch}`,
               `--os=${process.platform}`,
             ];
             if (process.platform === "linux")
               nativeTargetArguments.push(`--libc=${npmLibcSelector()}`);
-            invocation = npmInvocation(
-              [
-                "install",
-                "--omit=dev",
-                "--include=optional",
-                "--ignore-scripts=false",
-                "--no-fund",
-                "--no-audit",
-                "--no-update-notifier",
-                "--global=false",
-                ...nativeTargetArguments,
-                "--prefix",
-                staging,
-                `${PACKAGE}@${version}`,
-              ],
-              process.env,
-            );
+            const installEnv = installerEnvironment(process.env);
+            invocation = {
+              ...npmInvocation(
+                [
+                  "install",
+                  "--omit=dev",
+                  "--include=optional",
+                  "--ignore-scripts=false",
+                  "--no-fund",
+                  "--no-audit",
+                  "--no-update-notifier",
+                  "--global=false",
+                  ...nativeTargetArguments,
+                  "--prefix",
+                  staging,
+                  `${PACKAGE}@${version}`,
+                ],
+                installEnv,
+              ),
+              env: installEnv,
+            };
           } catch (cause) {
             process.stderr.write(
               `REA plugin failed to resolve npm for ${PACKAGE}@${version}: ${cause.message}.\n`,
