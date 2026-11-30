@@ -285,10 +285,22 @@ export const validateWindowsNativeDelayImports = (
   const writableModuleHandle = (rva: number): boolean => {
     // The loader may keep its initially zero handle in zero-filled image data.
     const section = locate(rva, PE64_THUNK_BYTES, "image");
-    return (
-      section !== undefined &&
-      (section.characteristics & IMAGE_SCN_MEM_WRITE) !== 0
+    if (
+      section === undefined ||
+      (section.characteristics & IMAGE_SCN_MEM_WRITE) === 0
+    )
+      return false;
+    const offset = rva - section.virtual_address;
+    const backedBytes = Math.min(
+      PE64_THUNK_BYTES,
+      Math.max(0, section.size - offset),
     );
+    const start = section.offset + offset;
+    // The helper treats a nonzero slot as an already-loaded HMODULE.
+    // An unbacked image tail is zero-filled by the loader.
+    return bytes
+      .subarray(start, start + backedBytes)
+      .every((byte) => byte === 0);
   };
   const isNullDescriptor = (offset: number) =>
     bytes
@@ -315,6 +327,13 @@ export const validateWindowsNativeDelayImports = (
       namesRva === 0
     )
       return fail("has an invalid RVA-based delay-import descriptor");
+    // GNU dlltool emits no bound/unload tables or bound timestamp.
+    if (
+      reader.u32(descriptor + 20) !== 0 ||
+      reader.u32(descriptor + 24) !== 0 ||
+      reader.u32(descriptor + 28) !== 0
+    )
+      return fail("has unsupported bound/unload/timestamp delay-import fields");
     if (!writableIat(iatRva, namesRva))
       return fail(
         "has a delay-import address table outside writable PE data or inconsistent with its name table; check the MinGW linker",
@@ -322,7 +341,9 @@ export const validateWindowsNativeDelayImports = (
     if (!readableName(nameRva))
       return fail("has an unreadable or unterminated delay-import DLL name");
     if (moduleHandleRva === 0 || !writableModuleHandle(moduleHandleRva))
-      return fail("has a delay-import module handle outside writable PE data");
+      return fail(
+        "has a delay-import module handle outside writable PE data or with a nonzero initial value",
+      );
   }
   // GNU ld places the null descriptor immediately after the advertised size.
   // Require the complete descriptor to remain mapped in the same section.

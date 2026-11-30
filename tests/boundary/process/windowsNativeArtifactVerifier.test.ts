@@ -174,6 +174,15 @@ for (const mode of ["preinstall source", "packed source-free"]) {
       bytes.writeUInt32LE(0x10c0, descriptors + 8);
       await writeArtifact();
       expect((await run()).exitCode).toBe(0);
+      // A partially file-backed slot keeps its virtual tail zero-filled.
+      bytes.writeUInt32LE(0x10bc, descriptors + 8);
+      await writeArtifact();
+      expect((await run()).exitCode).toBe(0);
+      bytes[descriptors + 188] = 1;
+      await writeArtifact();
+      expect((await run()).stderr).toContain("nonzero initial value");
+      bytes[descriptors + 188] = 0;
+      bytes.writeUInt32LE(0x10c0, descriptors + 8);
       bytes.writeUInt32LE(192, section + 8);
 
       await writeArtifact();
@@ -181,6 +190,21 @@ for (const mode of ["preinstall source", "packed source-free"]) {
         "module handle outside writable PE data",
       );
       bytes.writeUInt32LE(0x10a0, descriptors + 8);
+      for (const handle of [1n, 1n << 56n]) {
+        bytes.writeBigUInt64LE(handle, descriptors + 160);
+        await writeArtifact();
+        expect((await run()).stderr).toContain("nonzero initial value");
+      }
+      bytes.writeBigUInt64LE(0n, descriptors + 160);
+
+      for (const fieldOffset of [20, 24, 28]) {
+        bytes.writeUInt32LE(1, descriptors + fieldOffset);
+        await writeArtifact();
+        expect((await run()).stderr).toContain(
+          "unsupported bound/unload/timestamp delay-import fields",
+        );
+        bytes.writeUInt32LE(0, descriptors + fieldOffset);
+      }
 
       bytes.writeUInt32LE(0x10c0, descriptors + 4);
       await writeArtifact();
