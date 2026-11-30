@@ -260,6 +260,31 @@ it("consumes a trailing AppleDouble sidecar so the next hard-link group resolves
   expect(contents.get("c1")?.toString()).toBe("C");
 });
 
+it("keeps an intermediate sidecar boundary when an inode is reused for an ordinary ._ file", () => {
+  const linked = { mode: 0o100644, device: 7, inode: 12, links: 2 };
+  const metadata = Buffer.from(
+    "0005160700020000" + "00".repeat(16) + "00010000000200000026000000017a",
+    "hex",
+  );
+  const parsed = parseCpioOdc(
+    buildCpioOdc([
+      { ...linked, name: "a1", data: Buffer.from("A") },
+      { ...linked, name: "a2" },
+      { ...linked, name: "._a1", data: metadata },
+      { ...linked, name: "._a2" },
+      { ...linked, name: "b1", data: Buffer.from("B") },
+    ]),
+  );
+  if (!parsed.ok) throw parsed.error;
+  const contents = new Map(
+    parsed.value.map((member) => [member.name, member.contents]),
+  );
+  expect(contents.get("a2")?.toString()).toBe("A");
+  expect(contents.get("._a1")?.equals(metadata)).toBe(true);
+  expect(contents.get("._a2")?.toString()).toBe("B");
+  expect(contents.get("b1")?.toString()).toBe("B");
+});
+
 it("refuses cpio files with malformed hard-link identity fields", () => {
   const archive = buildCpioOdc([
     { name: "first.txt", mode: 0o100644, data: Buffer.from("first") },

@@ -276,18 +276,21 @@ const scanLinkGroup = (
 
 /**
  * A complete group owns the sidecars that trail it; leaving one at the
- * next boundary would strand it and block the following group.
+ * next boundary would strand it and block the following group. Every
+ * valid trailing prefix is a candidate boundary, because a later
+ * tentative record may be an ordinary `._` file of the next group
+ * instead of this group's sidecar.
  */
-const trailingLinkCandidate = (
+const trailingLinkCandidates = (
   members: CpioMember[],
   records: readonly LinkRecord[],
   scan: LinkScan,
   spend: () => boolean,
-): LinkCandidate | null => {
+): LinkCandidate[] => {
+  const candidates: LinkCandidate[] = [];
   const trailing = [...scan.sidecars];
   const trailingNames = new Set(scan.nonSidecarNames);
   let trailingFirst = scan.firstDefinite;
-  let trailingEnd = scan.end;
   for (let index = scan.end; index < records.length; index += 1) {
     if (!spend()) break;
     const record = records[index]!;
@@ -301,21 +304,19 @@ const trailingLinkCandidate = (
     trailing.push({ base, definite, position: index });
     if (tentative) trailingNames.add(normalizedMemberName(member));
     if (definite && trailingFirst === -1) trailingFirst = index;
-    trailingEnd = index + 1;
+    if (
+      trailingFirst !== -1 &&
+      sidecarsValid(trailing, scan.dataNames, trailingNames)
+    )
+      candidates.push({
+        end: index + 1,
+        group: {
+          data: [...scan.data],
+          penalty: penaltyBefore(trailing, trailingFirst),
+        },
+      });
   }
-  if (
-    trailingEnd === scan.end ||
-    trailingFirst === -1 ||
-    !sidecarsValid(trailing, scan.dataNames, trailingNames)
-  )
-    return null;
-  return {
-    end: trailingEnd,
-    group: {
-      data: [...scan.data],
-      penalty: penaltyBefore(trailing, trailingFirst),
-    },
-  };
+  return candidates;
 };
 
 const linkCandidatesAt = (
@@ -341,8 +342,7 @@ const linkCandidatesAt = (
         penalty: penaltyBefore(scan.sidecars, scan.firstDefinite),
       },
     });
-  const trailing = trailingLinkCandidate(members, records, scan, spend);
-  if (trailing !== null) candidates.push(trailing);
+  candidates.push(...trailingLinkCandidates(members, records, scan, spend));
   return candidates;
 };
 
@@ -356,10 +356,10 @@ const linkCandidatesAt = (
  * later AppleDouble header to reclassify an earlier ordinary `._` file
  * loses to one that completes that file's own group first.
  *
- * Each group boundary offers at most three candidates (the group
- * completing with empty `._` records as data, the group completing on
- * definite data records, and that group plus its trailing owned
- * sidecars), each found by one forward scan. Boundaries are visited once
+ * Each group boundary offers candidates at the group completing with
+ * empty `._` records as data, at the group completing on definite data
+ * records, and at each valid trailing-sidecar boundary, all found by
+ * one forward scan. Boundaries are visited once
  * and total scan work is capped linearly in the record count, so a
  * package-controlled link group cannot monopolize CPU. Among candidate
  * partitions the resolver prefers the one resolving the longest prefix,
