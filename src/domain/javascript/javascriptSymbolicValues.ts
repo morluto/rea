@@ -43,6 +43,8 @@ export interface SymbolicMemberWrites {
     string,
     "present" | "absent" | "unknown"
   >;
+  /** Array membership uncertainty, independent of invalidated argument values. */
+  readonly memberEnumerationUnknownCount?: number;
   /** Descriptor changes remove the ordinary literal-property guarantees. */
   readonly memberDescriptorChanges?: ReadonlySet<string>;
 }

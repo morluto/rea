@@ -417,6 +417,32 @@ it("keeps membership at the read where a parameter is spread", () => {
   ]);
 });
 
+it("does not invent a member from a short-circuited assignment", () => {
+  inspectFixture(
+    `function f(o) { o.extra &&= 1; return o; } inspect(f({}));`,
+    (bindings, node) => {
+      const value = bindings.evaluate(node.arguments[0]);
+      expect(bindings.members(value)).not.toContain("extra");
+      expect(bindings.unknownMembers(value)).toBe(1);
+      return value;
+    },
+  );
+});
+
+it("keeps rest-array membership in a snapshot before a length write", () => {
+  inspectFixture(
+    `function f(...a) {
+    const before = {...a}; a.length = 0; return before;
+  } inspect(f(1, 2));`,
+    (bindings, node) => {
+      const value = bindings.evaluate(node.arguments[0]);
+      expect(bindings.members(value)).toEqual(["0", "1"]);
+      expect(bindings.unknownMembers(value)).toBe(0);
+      return value;
+    },
+  );
+});
+
 it("preserves value facts across enumeration-only changes", () => {
   expect(
     inspectOne(`function f(o) {

@@ -78,7 +78,7 @@ interface PropertyWrite {
   readonly exportValueReceiver?: "module" | "exports";
   readonly receiverUncertain?: true;
   readonly enumeration:
-    | { readonly kind: "set" | "delete" | "unknown" }
+    | { readonly kind: "set" | "conditional-set" | "delete" | "unknown" }
     | {
         readonly kind: "define";
         readonly enumerable: boolean | "preserve" | "unknown";
@@ -780,7 +780,8 @@ export class JavaScriptSymbolicBindings {
     active = new Set<SymbolicValue>(),
   ): number {
     return (
-      this.#representedUnknownMembers(value, active) +
+      (value.memberEnumerationUnknownCount ??
+        this.#representedUnknownMembers(value, active)) +
       [...(value.memberEnumeration?.values() ?? [])].filter(
         (presence) => presence === "unknown",
       ).length
@@ -1154,7 +1155,9 @@ export class JavaScriptSymbolicBindings {
         (variant.overwrittenMembers === undefined
           ? 0
           : variant.overwrittenMembers.size + members.size) +
-        (variant.kind === "array" ? variant.values.length + members.size : 0),
+        (variant.kind === "array"
+          ? 2 * variant.values.length + members.size
+          : 0),
       0,
     );
     if (!this.#spendWrapperVisits(cost))
@@ -1171,6 +1174,14 @@ export class JavaScriptSymbolicBindings {
           ? {
               ...variant,
               overwrittenMembers,
+              // Keep membership before invalidating values and spread length.
+              memberEnumeration: new Map(
+                variant.memberEnumeration ??
+                  this.members(variant).map((key) => [key, "present" as const]),
+              ),
+              memberEnumerationUnknownCount:
+                variant.memberEnumerationUnknownCount ??
+                this.#representedUnknownMembers(variant, new Set()),
               values: writtenArrayElements(
                 variant.values,
                 members,
@@ -1245,9 +1256,17 @@ export class JavaScriptSymbolicBindings {
     environment: SymbolicEnvironment,
     writes: readonly PropertyWrite[],
     inheritedPrototypeWrite: boolean,
-  ): Pick<SymbolicValue, "memberEnumeration" | "memberDescriptorChanges"> {
+  ): Pick<
+    SymbolicValue,
+    | "memberEnumeration"
+    | "memberDescriptorChanges"
+    | "memberEnumerationUnknownCount"
+  > {
     const members = new Set(this.members(value));
-    const known = this.#representedUnknownMembers(value, new Set()) === 0;
+    let unknownCount =
+      value.memberEnumerationUnknownCount ??
+      this.#representedUnknownMembers(value, new Set());
+    const known = unknownCount === 0;
     const enumeration = new Map(value.memberEnumeration);
     const descriptors = new Set(value.memberDescriptorChanges);
     const uncertain = new Set(
@@ -1292,9 +1311,11 @@ export class JavaScriptSymbolicBindings {
       if (write.path.length !== 1) continue;
       if (followsRead(write)) continue;
       const key = write.path[0]!;
-      // Array length is not enumerable; its effect on indices is retained by
-      // writtenArrayElements as an unknown-count tail.
-      if (value.kind === "array" && key === "length") continue;
+      if (value.kind === "array" && key === "length") {
+        unknownCount = Math.max(1, unknownCount);
+        for (const member of members) enumeration.set(member, "unknown");
+        continue;
+      }
       const current =
         enumeration.get(key) ??
         (members.has(key) ? "present" : known ? "absent" : "unknown");
@@ -1308,7 +1329,10 @@ export class JavaScriptSymbolicBindings {
       const plain =
         ordinary && known && !descriptors.has(key) && !prototypeWritten;
       let next: "present" | "absent" | "unknown";
-      if (write.enumeration.kind === "set") {
+      if (
+        write.enumeration.kind === "set" ||
+        write.enumeration.kind === "conditional-set"
+      ) {
         const inherited =
           ambientPathMayHaveChanged(
             this.state,
@@ -1321,7 +1345,10 @@ export class JavaScriptSymbolicBindings {
         next =
           plain &&
           (current === "present" ||
-            (definite && !inherited && key !== "__proto__"))
+            (definite &&
+              write.enumeration.kind === "set" &&
+              !inherited &&
+              key !== "__proto__"))
             ? "present"
             : "unknown";
       } else if (write.enumeration.kind === "delete") {
@@ -1350,6 +1377,9 @@ export class JavaScriptSymbolicBindings {
     return {
       memberEnumeration: enumeration,
       memberDescriptorChanges: descriptors,
+      ...(value.kind === "array"
+        ? { memberEnumerationUnknownCount: unknownCount }
+        : {}),
     };
   }
 
@@ -2850,9 +2880,12 @@ export class JavaScriptSymbolicBindings {
       enumeration: enumeration ?? {
         kind: t.isUnaryExpression(site, { operator: "delete" })
           ? ("delete" as const)
-          : t.isAssignmentExpression(site) || t.isUpdateExpression(site)
-            ? ("set" as const)
-            : ("unknown" as const),
+          : t.isAssignmentExpression(site) &&
+              ["&&=", "||=", "??="].includes(site.operator)
+            ? ("conditional-set" as const)
+            : t.isAssignmentExpression(site) || t.isUpdateExpression(site)
+              ? ("set" as const)
+              : ("unknown" as const),
       },
       ...(alias === undefined
         ? {}
