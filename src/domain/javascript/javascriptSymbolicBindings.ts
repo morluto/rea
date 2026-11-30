@@ -729,6 +729,10 @@ export class JavaScriptSymbolicBindings {
           ...new Set(value.values.flatMap((v) => this.members(v, active))),
         ];
       if (value.kind === "record") return [...value.values.keys()];
+      if (value.kind === "array")
+        return value.values.flatMap((element, index) =>
+          symbolicHasUnknownCount(element) ? [] : [String(index)],
+        );
       if (value.kind === "namespace") {
         const available = this.#namespaceWrites(value);
         if (available === undefined) return [];
@@ -798,6 +802,8 @@ export class JavaScriptSymbolicBindings {
           0,
         );
       if (value.kind === "record") return 0;
+      if (value.kind === "array")
+        return Number(symbolicHasUnknownCount(value.values.at(-1)));
       if (value.kind === "namespace") {
         if (this.#bindingMutated(value.bindingId)) return 1;
         const available = this.#namespaceWrites(value);
@@ -1188,8 +1194,7 @@ export class JavaScriptSymbolicBindings {
   ): SymbolicValue {
     const base = this.#valueWithMemberWrites(value, bindingId);
     const writes = this.#bindingWrites(bindingId, true);
-    if (writes.length === 0 || base.kind === "unknown" || base.kind === "array")
-      return base;
+    if (writes.length === 0 || base.kind === "unknown") return base;
     const environments = this.#enumerationViews.get(base) ?? new WeakMap();
     const views =
       environments.get(environment) ?? new WeakMap<t.Node, SymbolicValue>();
@@ -1209,7 +1214,7 @@ export class JavaScriptSymbolicBindings {
       return symbolicUnknown("symbolic resource limit");
     const view = symbolicUnion(
       variants.map((variant) =>
-        variant.kind === "unknown" || variant.kind === "array"
+        variant.kind === "unknown"
           ? variant
           : {
               ...variant,
@@ -1219,6 +1224,9 @@ export class JavaScriptSymbolicBindings {
                 read,
                 environment,
                 writes,
+                symbolicVariants(value).some((original) =>
+                  original.overwrittenMembers?.has("__proto__"),
+                ),
               ),
             },
       ),
@@ -1236,6 +1244,7 @@ export class JavaScriptSymbolicBindings {
     read: t.Node,
     environment: SymbolicEnvironment,
     writes: readonly PropertyWrite[],
+    inheritedPrototypeWrite: boolean,
   ): Pick<SymbolicValue, "memberEnumeration" | "memberDescriptorChanges"> {
     const members = new Set(this.members(value));
     const known = this.#representedUnknownMembers(value, new Set()) === 0;
@@ -1248,6 +1257,7 @@ export class JavaScriptSymbolicBindings {
     );
     const ordinary =
       value.kind === "record" ||
+      value.kind === "array" ||
       (value.kind === "object" &&
         value.node.properties.every((property) => {
           if (t.isSpreadElement(property)) return true;
@@ -1265,22 +1275,26 @@ export class JavaScriptSymbolicBindings {
       binding === undefined
         ? undefined
         : this.#readBoundary(binding.scopeId, environment, read);
+    const followsRead = (write: PropertyWrite): boolean =>
+      boundary !== undefined &&
+      semanticReadPrecedesEffectWithinActivation(
+        boundary.node,
+        write.site,
+        this.state.parentsByNode,
+      );
     const prototypeWritten =
-      writes.some((write) => write.path[0] === "__proto__") ||
-      value.overwrittenMembers?.has("__proto__") === true;
+      inheritedPrototypeWrite ||
+      writes.some(
+        (write) => write.path[0] === "__proto__" && !followsRead(write),
+      );
     for (const write of writes) {
       // A nested property write cannot add or remove its containing member.
       if (write.path.length !== 1) continue;
-      if (
-        boundary !== undefined &&
-        semanticReadPrecedesEffectWithinActivation(
-          boundary.node,
-          write.site,
-          this.state.parentsByNode,
-        )
-      )
-        continue;
+      if (followsRead(write)) continue;
       const key = write.path[0]!;
+      // Array length is not enumerable; its effect on indices is retained by
+      // writtenArrayElements as an unknown-count tail.
+      if (value.kind === "array" && key === "length") continue;
       const current =
         enumeration.get(key) ??
         (members.has(key) ? "present" : known ? "absent" : "unknown");
@@ -1300,7 +1314,10 @@ export class JavaScriptSymbolicBindings {
             this.state,
             ["global", "Object", "prototype", key],
             "contents",
-          ) || this.#prototypeMutationOwners.has("Object");
+          ) ||
+          this.#prototypeMutationOwners.has("Object") ||
+          (value.kind === "array" &&
+            this.#prototypeMutationOwners.has("Array"));
         next =
           plain &&
           (current === "present" ||
@@ -1358,7 +1375,7 @@ export class JavaScriptSymbolicBindings {
       this.#bindingWrites(bindingId)
         .filter(
           (write) =>
-            write.path.length > 0 && write.enumeration.kind !== "delete",
+            write.path.length === 1 && write.enumeration.kind !== "delete",
         )
         .map((write) => write.path[0]!),
     );

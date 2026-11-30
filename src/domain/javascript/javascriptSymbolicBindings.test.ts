@@ -486,6 +486,51 @@ it("retains definite member additions through forwarded arguments", () => {
   );
 });
 
+it.each([
+  "delete a[0]",
+  'Object.defineProperty(a, "0", { enumerable: false })',
+])("preserves enumerable rest indices after %s", (write) => {
+  inspectFixture(
+    `function f(...a) { ${write}; return {...a}; } inspect(f(1, 2));`,
+    (bindings, node) => {
+      const value = bindings.evaluate(node.arguments[0]);
+      expect(bindings.members(value)).toEqual(["1"]);
+      expect(bindings.unknownMembers(value)).toBe(0);
+      return value;
+    },
+  );
+});
+
+it("does not extend a rest array for a nested member write", () => {
+  expect(
+    inspectOne(`
+      function third(a, b, c) { return c; }
+      function f(...a) {
+        if (a[2]) a[2].x = 1;
+        return third(...a, "fallback");
+      }
+      inspect(f({}, {}));
+    `),
+  ).toMatchObject({ kind: "literal", value: "fallback" });
+});
+
+it("does not apply a future prototype write to an earlier spread", () => {
+  inspectFixture(
+    `function f(o) {
+      o.extra = 1;
+      const before = {...o};
+      o.__proto__ = prototype;
+      return before;
+    } inspect(f({keep: 1}));`,
+    (bindings, node) => {
+      const value = bindings.evaluate(node.arguments[0]);
+      expect([...bindings.members(value)].sort()).toEqual(["extra", "keep"]);
+      expect(bindings.unknownMembers(value)).toBe(0);
+      return value;
+    },
+  );
+});
+
 it("loads modules through a loader parameter whose members a module writes", () => {
   expect(
     inspectOne(`(() => {
