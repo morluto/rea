@@ -6,7 +6,6 @@ import {
   nativeObservationSourceSchemas,
 } from "../domain/native/nativeObservation.js";
 import { overviewInventoryCoverageSchema } from "../domain/native/inventoryCoverage.js";
-import { artifactInventorySummaryViewResultSchema } from "../domain/analysisView/summarySchemas/artifactInventorySummarySchema.js";
 import { batchDecompileSummaryViewResultSchema } from "../domain/analysisView/summarySchemas/batchDecompileSummarySchema.js";
 import { interfaceBuilderSummaryViewResultSchema } from "../domain/analysisView/summarySchemas/interfaceBuilderSummarySchema.js";
 import { machoSummaryViewResultSchema } from "../domain/analysisView/summarySchemas/machoSummarySchema.js";
@@ -79,7 +78,6 @@ import {
 } from "../domain/native/nativeInspection.js";
 import { artifactExtractionResultSchema } from "../domain/artifactGraph.js";
 import { artifactExtractionSummaryViewResultSchema } from "../domain/analysisView/summarySchemas/artifactExtractionSummarySchemas.js";
-import { artifactInspectionResultSchema } from "../domain/artifactInspection.js";
 import { interfaceBuilderAnalysisSchema } from "../domain/apple/interfaceBuilderGraph.js";
 import { dylibResolutionResultSchema } from "../domain/apple/dylibResolution.js";
 import { keyedArchiveResultSchema } from "../domain/apple/keyedArchive.js";
@@ -447,12 +445,6 @@ export const nativeOutputSchemas = {
 
 /** Exact Evidence schemas for provider-neutral artifact graph operations. */
 export const artifactOutputSchemas = {
-  inspect_artifact: evidenceResultOf(
-    z.union([
-      artifactInspectionResultSchema,
-      artifactInventorySummaryViewResultSchema,
-    ]),
-  ),
   extract_artifact: evidenceResultOf(
     z.union([
       artifactExtractionResultSchema,

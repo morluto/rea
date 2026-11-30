@@ -7,11 +7,11 @@ import {
   type ToolFamilyId,
 } from "./toolFamilyIds.js";
 import { TOOL_CONTRACTS, toolContract } from "./toolContracts.js";
+import type { INSPECT_ARTIFACT_TOOL_CONTRACT } from "./inspectArtifactToolContract.js";
 import type {
   officialOutputSchemas,
   enhancedOutputSchemas,
   nativeOutputSchemas,
-  artifactOutputSchemas,
   managedOutputSchemas,
   managedWorkflowOutputSchemas,
 } from "./toolOutputSchemaGroups.js";
@@ -27,7 +27,7 @@ expectTypeOf(toolContract("inspect_macho").outputSchema).toEqualTypeOf<
   typeof nativeOutputSchemas.inspect_macho
 >();
 expectTypeOf(toolContract("inspect_artifact").outputSchema).toEqualTypeOf<
-  typeof artifactOutputSchemas.inspect_artifact
+  typeof INSPECT_ARTIFACT_TOOL_CONTRACT.outputSchema
 >();
 expectTypeOf(
   toolContract("inspect_managed_artifact").outputSchema,

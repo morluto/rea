@@ -4,9 +4,9 @@ import { OFFICIAL_TOOL_CONTRACTS } from "../contracts/officialToolContracts.js";
 import { NATIVE_TOOL_CONTRACTS } from "../contracts/native/nativeToolContracts.js";
 import {
   ARTIFACT_TOOL_CONTRACTS,
-  artifactInventoryInputSchema,
   type ArtifactAnalysisOperation,
 } from "../contracts/artifactToolContracts.js";
+import { artifactInventoryInputSchema } from "../contracts/artifactInventoryInputSchema.js";
 import {
   MANAGED_TOOL_CONTRACTS,
   managedArtifactInputSchema,
