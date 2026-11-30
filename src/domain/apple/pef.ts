@@ -371,8 +371,51 @@ const decodeLibraryOptions = (
   return { names, unknown: options & ~0xc0 };
 };
 
+/**
+ * Validate a loader entry point section index against the container section
+ * count. A value of -1 means "no entry point"; anything else outside
+ * [0, containerSectionCount) is reported as a limitation.
+ */
+const checkLoaderEntryPointSection = (
+  field: "main" | "init" | "term",
+  sectionIndex: number,
+  containerSectionCount: number,
+  notes: Notes,
+): void => {
+  if (sectionIndex === -1) return;
+  if (sectionIndex >= 0 && sectionIndex < containerSectionCount) return;
+  notes.add(
+    `PEF loader ${field} section index ${sectionIndex} is outside the ${containerSectionCount}-section container.`,
+  );
+};
+
+/**
+ * Validate an exported symbol's section index against the container section
+ * count. -2 (absolute symbol) and -3 (re-export) are allowed special values;
+ * other negatives are unknown, and non-negative indices must be in range.
+ */
+const checkExportedSymbolSection = (
+  symbolIndex: number,
+  sectionIndex: number,
+  containerSectionCount: number,
+  notes: Notes,
+): void => {
+  if (sectionIndex >= 0) {
+    if (sectionIndex < containerSectionCount) return;
+    notes.add(
+      `PEF exported symbol ${symbolIndex} section index ${sectionIndex} is outside the ${containerSectionCount}-section container.`,
+    );
+    return;
+  }
+  if (sectionIndex === -2 || sectionIndex === -3) return;
+  notes.add(
+    `PEF exported symbol ${symbolIndex} has unknown special section index ${sectionIndex}.`,
+  );
+};
+
 const parseLoaderSection = (
   sectionIndex: number,
+  containerSectionCount: number,
   loaderBytes: Buffer,
   notes: Notes,
 ): PefLoaderFacts | null => {
@@ -398,6 +441,25 @@ const parseLoaderSection = (
   const exportHashOffset = loaderReader.u32(44);
   const exportHashTablePower = loaderReader.u32(48);
   const exportedSymbolCount = loaderReader.u32(52);
+
+  checkLoaderEntryPointSection(
+    "main",
+    mainSection,
+    containerSectionCount,
+    notes,
+  );
+  checkLoaderEntryPointSection(
+    "init",
+    initSection,
+    containerSectionCount,
+    notes,
+  );
+  checkLoaderEntryPointSection(
+    "term",
+    termSection,
+    containerSectionCount,
+    notes,
+  );
 
   const hasNames =
     importedLibraryCount > 0 ||
@@ -476,6 +538,14 @@ const parseLoaderSection = (
     if (decodedOptions.unknown !== 0)
       notes.add(
         `PEF imported library ${index} has unknown option bits 0x${byteToHex(decodedOptions.unknown)}.`,
+      );
+    // Compare without overflowing first_imported_symbol + imported_symbol_count.
+    if (
+      firstImportedSymbol > totalImportedSymbolCount ||
+      libImportedSymbolCount > totalImportedSymbolCount - firstImportedSymbol
+    )
+      notes.add(
+        `PEF imported library ${index} references imported symbols ${firstImportedSymbol}..${firstImportedSymbol + libImportedSymbolCount - 1} past the ${totalImportedSymbolCount}-entry imported symbol table.`,
       );
     const decodedName = readNullTerminatedString(stringTable, nameOffset);
     if (decodedName === undefined || decodedName.text === null)
@@ -613,6 +683,12 @@ const parseLoaderSection = (
             notes.add(
               `PEF exported symbol ${index} has unknown symbol class ${symbolClassCode}.`,
             );
+          checkExportedSymbolSection(
+            index,
+            sectionIndexWord,
+            containerSectionCount,
+            notes,
+          );
           const nameOffset = classAndName & 0x00ff_ffff;
           const decodedName = readSizedString(
             stringTable,
@@ -981,7 +1057,12 @@ export const inspectApplePef = async (
         firstLoader.packed_size,
         "loader",
       );
-      loader = parseLoaderSection(firstLoader.index, loaderBytes, notes);
+      loader = parseLoaderSection(
+        firstLoader.index,
+        sectionCount,
+        loaderBytes,
+        notes,
+      );
     }
   }
 

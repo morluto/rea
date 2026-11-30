@@ -426,7 +426,9 @@ describe("apple PEF domain parser", () => {
     if (exportResult.kind !== "apple-pef") return;
     expect(exportResult.facts.loader?.exported_symbols[0]?.name).toBe("main");
     expect(exportResult.facts.loader?.exported_symbols[1]?.name).toBeNull();
+    // The single-section container cannot hold the second export's section 1.
     expect(exportResult.limitations).toEqual([
+      expect.stringContaining("PEF exported symbol 1 section index 1"),
       expect.stringContaining("PEF exported symbol 1 name"),
     ]);
   });
@@ -481,6 +483,95 @@ describe("apple PEF domain parser", () => {
         ),
       ]),
     );
+  });
+
+  it("notes an imported library referencing symbols past the imported symbol table", async () => {
+    // Only the 3 default imported symbols (indices 0..2) exist, so a library
+    // starting at index 3 runs past the table.
+    const container = applePefContainer({
+      loader: {
+        importedLibraries: [
+          { name: "GhostLib", importedSymbolCount: 1, firstImportedSymbol: 3 },
+        ],
+      },
+    });
+
+    const result = await inspectApplePef(fromBuffer(container));
+    expect(result.kind).toBe("apple-pef");
+    if (result.kind !== "apple-pef") return;
+
+    expect(result.limitations).toEqual([
+      expect.stringContaining(
+        "PEF imported library 0 references imported symbols 3..3 past the 3-entry imported symbol table.",
+      ),
+    ]);
+    expect(result.facts.loader?.imported_libraries[0]).toMatchObject({
+      name: "GhostLib",
+      imported_symbol_count: 1,
+      first_imported_symbol: 3,
+    });
+  });
+
+  it("notes a loader main section index outside the container", async () => {
+    // The default fixture container holds 3 sections, so main section 99
+    // points past the container while the reported fact is kept.
+    const container = applePefContainer({ loader: { mainSection: 99 } });
+
+    const result = await inspectApplePef(fromBuffer(container));
+    expect(result.kind).toBe("apple-pef");
+    if (result.kind !== "apple-pef") return;
+
+    expect(result.facts.section_count).toBe(3);
+    expect(result.facts.loader?.main_section).toBe(99);
+    expect(result.limitations).toEqual([
+      expect.stringContaining(
+        "PEF loader main section index 99 is outside the 3-section container.",
+      ),
+    ]);
+  });
+
+  it("adds no loader reference notes for a valid container", async () => {
+    const container = applePefContainer({
+      loader: {
+        mainSection: -1, // no main entry point
+        initSection: 0,
+        termSection: 2, // last section of the 3-section container
+        importedLibraries: [
+          {
+            name: "InterfaceLib",
+            importedSymbolCount: 2,
+            firstImportedSymbol: 0,
+          },
+          { name: "StdCLib", importedSymbolCount: 1, firstImportedSymbol: 2 },
+        ],
+        exportedSymbols: [
+          { name: "main", symbolClass: 2, symbolValue: 0, sectionIndex: 0 },
+          {
+            name: "AbsSym",
+            symbolClass: 0,
+            symbolValue: 0x1000,
+            sectionIndex: -2,
+          },
+          { name: "ReExp", symbolClass: 4, symbolValue: 0, sectionIndex: -3 },
+        ],
+      },
+    });
+
+    const result = await inspectApplePef(fromBuffer(container));
+    expect(result.kind).toBe("apple-pef");
+    if (result.kind !== "apple-pef") return;
+
+    expect(result.limitations).toEqual([]);
+    expect(result.facts.loader).toMatchObject({
+      main_section: -1,
+      init_section: 0,
+      term_section: 2,
+      exported_symbols: [
+        { name: "main", section_index: 0 },
+        { name: "AbsSym", section_index: -2 },
+        { name: "ReExp", section_index: -3 },
+      ],
+    });
   });
 
   it("refuses section counts and loader sizes past fixed ceilings", async () => {
