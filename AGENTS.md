@@ -10,7 +10,7 @@ Ghidra uses ephemeral databases without modifying executable bytes or controllin
 
 `npx rea-agents setup` and `npx rea-agents@latest setup` are the primary onboarding path and must keep working. A setup, registration, or documentation change must not refuse, replace, or stop documenting them. When a registration they wrote goes stale, `npx rea-agents@latest setup` must repair it without manual config edits. Changing this requires a maintainer decision.
 
-REA is for everyone, not only developers. Onboarding, setup, update, and recovery text that people read, including README quick starts, setup output, doctor and error remediation, and update notices, must be understandable to someone who is not a developer. Name the one command to run next, and say when people can ask their agent to do it instead. Keep technical detail in reference docs and JSON fields.
+REA is for everyone, not only developers. Text that people read while getting REA working (README quick starts, setup, update and doctor output, and update notices) must be understandable to someone who is not a developer. Name the one command to run next, and say when people can ask their agent to do it instead. Error remediation in tool results is for agents and stays precise; keep technical detail in reference docs and JSON fields.
 
 Configuration changes must be additive and idempotent, with backups. Installers must not install or upgrade unrelated software, including Homebrew, Node.js, npm, Java, or Ghidra; Ghidra and IDA are bring-your-own. `rea setup` must show its planned changes and require approval before writing files or installing Hopper.
 
