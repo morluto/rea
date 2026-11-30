@@ -44,6 +44,7 @@ import type { JsonValue } from "../domain/jsonValue.js";
 import { err, ok, type Result } from "../domain/result.js";
 import {
   unknownFridaScript,
+  detachedFridaSession,
   unknownFridaSession,
 } from "../domain/fridaInputErrors.js";
 import {
@@ -671,7 +672,8 @@ export class FridaInstrumentationManager implements FridaInstrumentationPort {
         }),
       );
     }
-    if (managed.detached) return err(unknownFridaSession(operation, sessionId));
+    if (managed.detached)
+      return err(detachedFridaSession(operation, sessionId));
     return ok(managed);
   }
 

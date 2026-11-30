@@ -1877,6 +1877,28 @@ it("drains startup when the provider loader initiates shutdown", async () => {
   expect(manager.status(started.value.sessionId)).toBeUndefined();
 });
 
+it("refuses work on a detached session with status-then-close recovery, not a new session", async () => {
+  const { bindings, manager, started } = await startLocalAttachedSession();
+  if (!started.ok) throw started.error;
+  const { sessionId } = started.value;
+  bindings.device.session.markDetached();
+  const recovery = `Call frida_session_status with session_id ${sessionId} to read its remaining messages, then close_frida_session to release it. Call start_frida_session to instrument the target again.`;
+  for (const result of [
+    await manager.resumeSession(sessionId),
+    await manager.loadScript(sessionId, { sourceKind: "inline", source: "" }),
+  ])
+    expect(result).toMatchObject({
+      ok: false,
+      error: {
+        _tag: "AnalysisCapabilityUnavailableError",
+        remediationAction: recovery,
+      },
+    });
+  // The detached session is still held, so status and close keep working.
+  expect(manager.status(sessionId)?.state).toBe("detached");
+  expect(await manager.closeSession(sessionId)).toMatchObject({ ok: true });
+});
+
 it("names the unknown session or script ID it rejects", async () => {
   const { manager, started } = await startLocalAttachedSession();
   if (!started.ok) throw started.error;
@@ -1894,7 +1916,14 @@ it("names the unknown session or script ID it rejects", async () => {
   ])
     expect(result).toMatchObject({
       ok: false,
-      error: { _tag: "AnalysisInputError", issues: [sessionIssue] },
+      error: {
+        _tag: "AnalysisInputError",
+        issues: [sessionIssue],
+        // A well-formed ID is not a schema problem; recovery names the lifecycle.
+        conformsToInputContract: true,
+        remediationAction:
+          "Use a session_id that start_frida_session returned in this server process; close_frida_session releases a session's ID. Call start_frida_session to begin a new session.",
+      },
     });
   expect(
     await manager.unloadScript(started.value.sessionId, missing),
