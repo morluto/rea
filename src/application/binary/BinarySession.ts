@@ -25,11 +25,16 @@ import {
 import {
   AnalysisCancelledError,
   AnalysisCapabilityUnavailableError,
-  AnalysisOutputError,
   isAborted,
   cancelledBy,
   OwnerCancellation,
 } from "../../domain/analysisErrorCore.js";
+import {
+  bundleResourceExternalMutationConflict,
+  bundleResourceLaneConflict,
+  ghidraExternalMutationConflict,
+  sessionStateConflictError,
+} from "../../domain/sessionStateConflict.js";
 import {
   AnalysisError,
   primaryAnalysisError,
@@ -805,10 +810,9 @@ export class BinarySession
     return this.#serialize(async (admittedThrough) => {
       if (this.#activeBundleResources !== undefined)
         return err(
-          new AnalysisCapabilityUnavailableError(
-            "bundle-resources",
+          sessionStateConflictError(
             operationName,
-            "External mutation requires an active executable analysis target.",
+            bundleResourceExternalMutationConflict(),
           ),
         );
       if (isAborted(signal)) return err(cancelledBy(operationName, signal));
@@ -861,9 +865,9 @@ export class BinarySession
       const activeAtDispatch = this.#active;
       if (activeAtDispatch?.route.binding?.identity.id === "ghidra")
         return err(
-          new AnalysisOutputError(
+          sessionStateConflictError(
             operationName,
-            "Close the active Ghidra session explicitly before an external mutation; rebinding would discard its ephemeral analysis edits.",
+            ghidraExternalMutationConflict(),
           ),
         );
       // A protocol reply does not prove that background writers have stopped.
@@ -1557,11 +1561,7 @@ export class BinarySession
     if (resources !== undefined) {
       if (!BUNDLE_RESOURCE_OPERATIONS.has(name))
         return err(
-          new AnalysisCapabilityUnavailableError(
-            "bundle-resources",
-            name,
-            "This operation requires an executable analysis target; the active session contains only app resource access.",
-          ),
+          sessionStateConflictError(name, bundleResourceLaneConflict()),
         );
       const result = unrecordedExecution(
         await resources.client.execute(name, arguments_, options),

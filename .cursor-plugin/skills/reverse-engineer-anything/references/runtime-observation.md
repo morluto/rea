@@ -29,9 +29,9 @@ observation instead own their launched processes and report their
 termination/cleanup outcome. Cancellation is not proof that cleanup completed.
 
 Unrestricted GDB/Rizin commands and relevant start/close operations retire an
-active binary-analysis session in the same MCP server. Close an active Ghidra
-session explicitly first; after target effects settle, reopen the artifact before
-new static analysis. A Cutter bridge command is likewise unrestricted and may
+active binary-analysis session in the same MCP server. Call close_binary first
+when that session is Ghidra; after target effects settle, call open_binary
+before new static analysis. A Cutter bridge command is likewise unrestricted and may
 affect its GUI/target; it is not a passive native observation substitute.
 
 To test a static hypothesis across two builds, retain compatible static

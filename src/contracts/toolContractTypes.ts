@@ -72,6 +72,11 @@ export interface ToolContract<
   readonly cli?: true;
   /** This handler dispatches through the active binary-analysis session. */
   readonly requiresActiveTarget?: boolean;
+  /**
+   * Admitted through external-mutation admission, which retires the bound
+   * analysis. A bundle-resources or ghidra session blocks it until close_binary.
+   */
+  readonly externalMutation?: true;
   /** Adapter delivery of a retained summary; detail never reaches analysis. */
   readonly retainedSummary?: {
     readonly evidenceParameters: "omit-detail" | "preserve-detail";

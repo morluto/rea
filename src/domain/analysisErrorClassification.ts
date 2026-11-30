@@ -78,6 +78,10 @@ const STATIC_ERROR_CLASSIFICATIONS = {
     "capability_unavailable",
     "unsupported_provider",
   ),
+  AnalysisSessionStateError: classified(
+    "session_state_conflict",
+    "unavailable",
+  ),
   AnalysisCancelledError: classified("cancelled", "cancelled"),
   AnalysisTimeoutError: classified("provider_timeout", "timeout"),
   AnalysisResourceConstraintError: classified(

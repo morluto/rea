@@ -8,9 +8,11 @@ binary analysis session after the operation. This prevents a fresh analysis
 provider from being rebound automatically while command effects may still be
 writing. After the command and any background writers have stopped, call
 `open_binary` explicitly before continuing analysis. A successful command
-response alone does not prove that background writers have stopped. An active
-Ghidra analysis session must be closed explicitly before an external mutation
-can run.
+response alone does not prove that background writers have stopped. When the
+active session is Ghidra, or is a bundle-resource session, the call is refused
+as `session_state_conflict` and names that lane. Call `close_binary` first,
+then `open_binary` on an executable when the next analysis needs one.
+`binary_session` reports the same remediation.
 
 ## GNU objdump
 

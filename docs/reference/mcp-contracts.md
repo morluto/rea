@@ -1444,8 +1444,10 @@ deep-provider binding. `inspect_plist`, `decode_interface_builder`,
 `inspect_asset_catalog`, and `inspect_keyed_archive` retain resource-root
 provenance and use a null Evidence subject when executable identity is unknown.
 Binary-only operations and binary analysis snapshots do not apply in this
-session. `open_binary` can switch back to executable analysis, and
-`close_binary` retires either session kind.
+session. Calling one returns `session_state_conflict` for the bundle-resources
+lane. Call `close_binary`, then `open_binary` on an executable.
+`binary_session` reports the same remediation. `open_binary` can switch back
+to executable analysis, and `close_binary` retires either session kind.
 
 Both open operations can retire the previous analysis provider. That cleanup
 can discard ephemeral Ghidra edits or save a configured checkpoint, so their
