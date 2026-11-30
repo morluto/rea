@@ -1,3 +1,4 @@
+import { structured } from "../../support/mcp/toolResult.js";
 import { connectFixtureClient } from "../../support/mcp/mcpFixture.js";
 import { unknownTarget } from "../../../src/domain/targetIdentity.js";
 import { readFile, writeFile } from "node:fs/promises";
@@ -88,16 +89,6 @@ const providerWithCapabilities = (
       close: () => Promise.resolve(resultOk(null)),
     }),
   };
-};
-
-const structured = (result: CallToolResult): Record<string, unknown> => {
-  if (result.isError === true) return parseMcpToolError(result);
-  if (
-    typeof result.structuredContent !== "object" ||
-    result.structuredContent === null
-  )
-    throw new Error("missing structured result");
-  return Object.fromEntries(Object.entries(result.structuredContent));
 };
 
 it("rejects divergent imported histories without suggesting an unchanged retry", async () => {
