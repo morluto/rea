@@ -1,4 +1,3 @@
-import { fileIdentity } from "../../fixtures/evidenceSubject.js";
 import {
   mkdir,
   writeFile,
@@ -20,7 +19,7 @@ import {
   type DesktopFact,
 } from "../../../src/domain/desktopApplication.js";
 import { createDesktopApplicationEvidence } from "../../../src/domain/desktopApplicationEvidence.js";
-import { parseEvidence } from "../../../src/domain/evidence.js";
+import { createEvidence, parseEvidence } from "../../../src/domain/evidence.js";
 import { inspectAnalysisView } from "../../../src/application/analysisView/AnalysisViewService.js";
 import {
   buildManagedPeFixture,
@@ -1789,6 +1788,29 @@ it("bounds diagnostic previews while preserving complete caller-provided issue f
   expect(row.issues[0]).toBe(longReason);
 });
 
+it("projects views from previously saved desktop Evidence", async () => {
+  const root = await createTestTempDirectory("rea-desktop-legacy-subject-");
+  await put(root, "example.txt", "example");
+  const { report, evidence } = await inspect(root);
+  const legacy = createEvidence(
+    { path: root, format: "directory", sha256: report.root.snapshot_sha256 },
+    evidence.provider,
+    {
+      operation: "inspect_desktop_application",
+      parameters: evidence.parameters,
+      result: report,
+      confidence: "observed",
+    },
+  );
+  expect(legacy.subject.identity.kind).toBe("file");
+  const saved = parseEvidence(JSON.parse(JSON.stringify(legacy)));
+  const result = await inspectAnalysisView({
+    source: { kind: "inline", evidence: saved },
+    view: { kind: "summary" },
+  });
+  expect(result.ok).toBe(true);
+});
+
 it("keeps snapshot identity stable across limits that preserve source observations", async () => {
   const root = await createTestTempDirectory("rea-desktop-snapshot-policy-");
   await put(root, "GameAssembly.dll", buildNativePeFixture());
@@ -1809,9 +1831,12 @@ it("keeps snapshot identity stable across limits that preserve source observatio
   expect(first.report.root.snapshot_sha256).toBe(
     second.report.root.snapshot_sha256,
   );
-  expect(fileIdentity(first.evidence.subject).sha256).toBe(
-    fileIdentity(second.evidence.subject).sha256,
-  );
+  for (const { evidence } of [first, second]) {
+    expect(evidence.subject.identity).toEqual({
+      kind: "unknown",
+      reason: "not-observed",
+    });
+  }
   expect(first.evidence.evidence_id).not.toBe(second.evidence.evidence_id);
   expect(first.evidence.parameters).toMatchObject({
     max_entries: 10,
