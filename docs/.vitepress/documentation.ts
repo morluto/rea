@@ -634,6 +634,11 @@ export const documentationSections = [
         route: "/tar-archives",
       },
       {
+        text: "cpio archives and Linux initramfs images",
+        source: "cpio-archives.md",
+        route: "/cpio-archives",
+      },
+      {
         text: "Nintendo Switch NSO and NRO executables",
         source: "guides/firmware/switch-executables.md",
         route: "/switch-executables",

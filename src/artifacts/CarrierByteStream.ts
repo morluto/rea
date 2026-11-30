@@ -3,13 +3,13 @@ import { pipeline, Readable } from "node:stream";
 import { setImmediate } from "node:timers/promises";
 import { createGunzip, type Gunzip } from "node:zlib";
 
-import { readFileHandleChunks } from "../../filesystem/readFileHandleChunks.js";
-import { readArtifactFileBytes } from "../ArtifactFileRange.js";
-import { assertArtifactReadActive } from "../../resources/index.js";
+import { readFileHandleChunks } from "../filesystem/readFileHandleChunks.js";
+import { readArtifactFileBytes } from "./ArtifactFileRange.js";
+import { assertArtifactReadActive } from "../resources/index.js";
 import {
   ParseFailureError,
   type ParseFailure,
-} from "../../domain/parseFailure.js";
+} from "../domain/parseFailure.js";
 
 const SCAN_CHUNK_BYTES = 64 * 1024;
 
@@ -20,10 +20,10 @@ export interface TrailingCarrierBytes {
 }
 
 /**
- * The gzip carrier's own failure, which ended the decompressed tar stream
- * before the tar archive's end. The walk keeps the members read before it.
+ * The gzip carrier's own failure, which ended the decompressed archive stream
+ * before the archive's end. A walk keeps the members read before it.
  */
-export class TarStreamEnded extends ParseFailureError<
+export class CarrierStreamEnded extends ParseFailureError<
   "malformed" | "truncated"
 > {
   constructor(
@@ -34,16 +34,17 @@ export class TarStreamEnded extends ParseFailureError<
     cause: unknown,
   ) {
     super(failure, { cause });
-    this.name = "TarStreamEnded";
+    this.name = "CarrierStreamEnded";
   }
 }
 
 /**
- * The tar byte stream: the carrier itself, or its gzip decompression. Reads
- * return fewer bytes only at the end of the stream.
+ * An archive byte stream read from a file: the carrier's bytes from a start
+ * offset, or the gzip decompression of a member starting there. Tar and cpio
+ * walk these. Reads return fewer bytes only at the end of the stream.
  */
-export interface TarByteStream {
-  /** Offset in the tar stream (the decompressed stream for gzip). */
+export interface CarrierByteStream {
+  /** Offset in the stream (the decompressed stream for gzip), from its start. */
   readonly position: number;
   read(length: number, signal?: AbortSignal): Promise<Buffer>;
   /** Advance up to `length` bytes; returns the bytes skipped. */
@@ -56,25 +57,39 @@ export interface TarByteStream {
   close(): void;
 }
 
-/** Positional reads of an uncompressed tar carrier. */
-export class PlainTarStream implements TarByteStream {
+/** Where a stream starts in its file, and the format named in read failures. */
+export interface CarrierStreamOrigin {
+  readonly format: string;
+  /** File offset of the stream's first byte; 0 by default. */
+  readonly start?: number;
+}
+
+/** Positional reads of an uncompressed carrier from its start offset. */
+export class PlainCarrierStream implements CarrierByteStream {
   #position = 0;
+  readonly #format: string;
+  readonly #start: number;
 
   constructor(
     private readonly handle: Pick<FileHandle, "read">,
     private readonly size: number,
-  ) {}
+    origin: CarrierStreamOrigin,
+  ) {
+    this.#format = origin.format;
+    this.#start = origin.start ?? 0;
+  }
 
   get position(): number {
     return this.#position;
   }
 
   async read(length: number, signal?: AbortSignal): Promise<Buffer> {
-    const available = Math.min(length, this.size - this.#position);
+    const at = this.#start + this.#position;
+    const available = Math.max(0, Math.min(length, this.size - at));
     const bytes = await readArtifactFileBytes(
-      "tar",
+      this.#format,
       this.handle,
-      this.#position,
+      at,
       available,
       this.size,
       signal,
@@ -84,17 +99,23 @@ export class PlainTarStream implements TarByteStream {
   }
 
   skip(length: number): Promise<number> {
-    const skipped = Math.min(length, this.size - this.#position);
+    const skipped = Math.max(
+      0,
+      Math.min(length, this.size - this.#start - this.#position),
+    );
     this.#position += skipped;
     return Promise.resolve(skipped);
   }
 
   trailingCarrierNonZero(): Promise<TrailingCarrierBytes> {
-    return Promise.resolve({ offset: this.#position, nonZeroBytes: 0 });
+    return Promise.resolve({
+      offset: this.#start + this.#position,
+      nonZeroBytes: 0,
+    });
   }
 
   close(): void {
-    this.#position = this.size;
+    this.#position = this.size - this.#start;
   }
 }
 
@@ -102,17 +123,18 @@ export class PlainTarStream implements TarByteStream {
 const GZIP_TRAILER_BYTES = 8;
 
 /**
- * The carrier's bytes, with the final 8 in a write of their own. zlib emits
- * no output for a write that ends in a failed trailer check, so separating
- * the last member's trailer keeps its decompressed data observable.
+ * The carrier's bytes from `start`, with the final 8 in a write of their own.
+ * zlib emits no output for a write that ends in a failed trailer check, so
+ * separating the last member's trailer keeps its decompressed data observable.
  */
 async function* compressedInput(
   handle: Pick<FileHandle, "read">,
+  start: number,
   size: number,
 ): AsyncGenerator<Buffer> {
-  const split = Math.max(0, size - GZIP_TRAILER_BYTES);
-  if (split > 0)
-    yield* readFileHandleChunks(handle, { start: 0, end: split - 1 });
+  const split = Math.max(start, size - GZIP_TRAILER_BYTES);
+  if (split > start)
+    yield* readFileHandleChunks(handle, { start, end: split - 1 });
   if (size > split)
     yield* readFileHandleChunks(handle, { start: split, end: size - 1 });
 }
@@ -132,8 +154,10 @@ const QUEUE_HIGH_WATER_BYTES = 1024 * 1024;
  * failure follows them. The queue is bounded by pausing the inflater, and
  * every chunk is charged when zlib produces it, before it is queued.
  */
-export class GzipTarStream implements TarByteStream {
+export class GzipCarrierStream implements CarrierByteStream {
   #position = 0;
+  readonly #format: string;
+  readonly #start: number;
   #pending: Buffer = Buffer.alloc(0);
   readonly #handle: Pick<FileHandle, "read">;
   readonly #size: number;
@@ -150,13 +174,16 @@ export class GzipTarStream implements TarByteStream {
     handle: Pick<FileHandle, "read">,
     size: number,
     private readonly charge: (bytes: number) => void,
+    origin: CarrierStreamOrigin,
   ) {
     this.#handle = handle;
     this.#size = size;
+    this.#format = origin.format;
+    this.#start = origin.start ?? 0;
     const gunzip = createGunzip();
     this.#gunzip = gunzip;
     this.#output = pipeline(
-      Readable.from(compressedInput(handle, size)),
+      Readable.from(compressedInput(handle, this.#start, size)),
       gunzip,
       // The error event below records the failure for the reader.
       () => undefined,
@@ -180,7 +207,7 @@ export class GzipTarStream implements TarByteStream {
     });
     this.#output.once("end", () => {
       if (this.#state === "open") {
-        this.#consumedCarrierBytes = this.#gunzip.bytesWritten;
+        this.#consumedCarrierBytes = this.#start + this.#gunzip.bytesWritten;
         this.#state = "ended";
       }
       this.#notify();
@@ -217,6 +244,16 @@ export class GzipTarStream implements TarByteStream {
     return skipped;
   }
 
+  /**
+   * File offset just past the gzip stream once it ended: where a carrier that
+   * concatenates further data continues. `undefined` before the end.
+   */
+  get carrierEnd(): number | undefined {
+    return this.#state === "ended" && this.#consumedCarrierBytes > 0
+      ? this.#consumedCarrierBytes
+      : undefined;
+  }
+
   async trailingCarrierNonZero(
     signal?: AbortSignal,
   ): Promise<TrailingCarrierBytes> {
@@ -227,7 +264,7 @@ export class GzipTarStream implements TarByteStream {
       if (chunks % 64 === 63) await setImmediate();
       assertArtifactReadActive(signal);
       const chunk = await readArtifactFileBytes(
-        "tar",
+        this.#format,
         this.#handle,
         position,
         Math.min(SCAN_CHUNK_BYTES, this.#size - position),
@@ -308,7 +345,7 @@ const gzipStreamFailure = (cause: unknown, position: number): unknown => {
   const code =
     cause instanceof Error && "code" in cause ? String(cause.code) : undefined;
   if (code === "Z_BUF_ERROR")
-    return new TarStreamEnded(
+    return new CarrierStreamEnded(
       {
         kind: "truncated",
         format: "gzip",
@@ -317,7 +354,7 @@ const gzipStreamFailure = (cause: unknown, position: number): unknown => {
       cause,
     );
   if (code !== undefined && code.startsWith("Z_"))
-    return new TarStreamEnded(
+    return new CarrierStreamEnded(
       {
         kind: "malformed",
         format: "gzip",

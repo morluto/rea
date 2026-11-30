@@ -27,7 +27,7 @@ import {
   ISO9660_SIGNATURE_BYTES,
 } from "../domain/iso9660/iso9660Structures.js";
 import { KubernetesAuditEventProbe } from "../domain/linux/kubernetesAuditEventProbe.js";
-import { gzipTarExtraFieldProbeBytes } from "../domain/tarFormat.js";
+import { gzipExtraFieldProbeBytes } from "../domain/gzipMember.js";
 import {
   createAsarHeaderSignatureProbe,
   type FinalAsarHeaderProbeObservation,
@@ -302,7 +302,7 @@ export const createArtifactClassificationProbe = (
   const signaturePrefixLimit = (): number =>
     Math.max(
       ARTIFACT_CLASSIFICATION_PREFIX_BYTES,
-      retainedBytes < 12 ? 0 : gzipTarExtraFieldProbeBytes(blocks[0]!),
+      retainedBytes < 12 ? 0 : gzipExtraFieldProbeBytes(blocks[0]!),
     );
 
   return {

@@ -19,6 +19,8 @@ import {
   unityFsMetadataSchema,
   wxapkgEntryMetadataSchema,
   wxapkgMetadataSchema,
+  cpioEntryMetadataSchema,
+  cpioMetadataSchema,
   tarMetadataSchema,
   tarEntryMetadataSchema,
   switchExecutableMetadataSchema,
@@ -95,6 +97,8 @@ export const artifactFormatMetadataSchema = z.discriminatedUnion("kind", [
   wxapkgEntryMetadataSchema,
   tarMetadataSchema,
   tarEntryMetadataSchema,
+  cpioMetadataSchema,
+  cpioEntryMetadataSchema,
   switchExecutableMetadataSchema,
   switchExecutableEntryMetadataSchema,
   pyInstallerMetadataSchema,
@@ -235,6 +239,19 @@ const declarationsByKind: {
       mode: metadata.mode,
       link_name: metadata.link_name,
     }),
+  },
+  cpio: {
+    notCompared:
+      "Its fields come from the archive's own bytes, which content comparison covers.",
+  },
+  /**
+   * What a header declares about a member beyond its bytes: its permission
+   * bits. Offsets and inodes are layout; owners, times and link counts vary
+   * between otherwise equal builds, and a symbolic link's target is compared
+   * through its stored bytes.
+   */
+  "cpio-entry": {
+    declaration: (metadata) => ({ mode: metadata.mode }),
   },
   pyinstaller: {
     notCompared:

@@ -1,4 +1,8 @@
 import { zipArchive } from "../../../../src/domain/desktop/zipArchive.fixture.js";
+import {
+  cpioArchive,
+  INITRAMFS_MEMBERS,
+} from "../../../../src/artifacts/cpio/cpio.fixture.js";
 import { buildIso9660Image } from "../../../../src/domain/iso9660/iso9660.fixture.js";
 import { INTEL_HEX_I32_GAP } from "../../../../src/domain/firmware/hexRecords.fixture.js";
 import {
@@ -60,7 +64,25 @@ const iso9660ExtentCutOff = (): Buffer => {
   return bytes.subarray(0, bytes.readUInt32LE(record + 2) * 2048 + 1);
 };
 
+/**
+ * A newc archive whose first header is well formed, so the file is cpio, but
+ * whose name field does not end in NUL.
+ */
+const cpioFirstNameUnterminated = (): Buffer => {
+  const bytes = cpioArchive(INITRAMFS_MEMBERS);
+  // The first member is "." with namesize 2: its NUL is at offset 111.
+  bytes[111] = 0x2e;
+  return bytes;
+};
+
 const containerCases: readonly TargetFailureCase[] = [
+  {
+    name: "cpio-first-name-unterminated",
+    kind: "malformed",
+    bytes: cpioFirstNameUnterminated,
+    facts: { format: "cpio", offset: 0 },
+    identity: false,
+  },
   {
     name: "iso9660-directory-cycle",
     kind: "malformed",
