@@ -758,6 +758,11 @@ export const parseNdsLayout = (
           at = end;
         }
       }
+      const unreachableDirectories = walkableDirectories - directoryCount;
+      if (unreachableDirectories > 0)
+        incomplete(
+          `DS FNT has ${String(unreachableDirectories)} declared directory row(s) not reached from the root.`,
+        );
     }
   }
 
