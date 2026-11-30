@@ -281,6 +281,127 @@ describe("Mistral Vibe TOML configuration", () => {
     ]);
   });
 
+  it("updates and removes a rea entry whose [mcp_servers.env] subtable is separated by an unrelated table without dropping comments", () => {
+    const separated = [
+      "# Top comment",
+      'active_model = "devstral-2"',
+      "",
+      "[[mcp_servers]]",
+      'name = "rea"',
+      'transport = "stdio"',
+      'command = "/old/node"',
+      'args = ["/old/rea", "mcp"]',
+      "",
+      "# Unrelated section between rea and its env table",
+      "[tools]",
+      'auto_approve = ["read_file"]',
+      "",
+      "# Separated env subtable belonging to rea",
+      "[mcp_servers.env]",
+      'GHIDRA_INSTALL_DIR = "/old/ghidra"',
+      "",
+      "# Sibling server with its own env subtable",
+      "[[mcp_servers]]",
+      'name = "peer"',
+      'transport = "stdio"',
+      'command = "uvx"',
+      'args = ["peer"]',
+      "",
+      "[mcp_servers.env]",
+      'PEER_FLAG = "keep"',
+      "",
+    ].join("\n");
+    const parsed = expectResultValue(
+      parseClientConfiguration(separated, "vibe"),
+    );
+
+    // Update rea in place (changes launcher and env)
+    const updatedText = expectResultValue(
+      serializeClientConfiguration(
+        withClientServers(
+          parsed,
+          { ...parsed.servers, rea: REA_ENTRY },
+          HOST_PLATFORM.platform,
+        ),
+        "vibe",
+        separated,
+      ),
+    );
+    for (const comment of [
+      "# Top comment",
+      "# Unrelated section between rea and its env table",
+      "# Separated env subtable belonging to rea",
+      "# Sibling server with its own env subtable",
+    ])
+      expect(updatedText).toContain(comment);
+    const afterUpdate = expectResultValue(
+      parseClientConfiguration(updatedText, "vibe"),
+    );
+    expect(afterUpdate.document.tools).toEqual({ auto_approve: ["read_file"] });
+    expect(afterUpdate.document.mcp_servers).toEqual([
+      REA_ENTRY,
+      {
+        name: "peer",
+        transport: "stdio",
+        command: "uvx",
+        args: ["peer"],
+        env: { PEER_FLAG: "keep" },
+      },
+    ]);
+
+    // Remove rea cleanly even when its [mcp_servers.env] is separated by [tools]
+    const { rea: _removed, ...remaining } = parsed.servers;
+    const removedText = expectResultValue(
+      serializeClientConfiguration(
+        withClientServers(parsed, remaining, HOST_PLATFORM.platform),
+        "vibe",
+        separated,
+      ),
+    );
+    for (const comment of [
+      "# Top comment",
+      "# Unrelated section between rea and its env table",
+      "# Separated env subtable belonging to rea",
+      "# Sibling server with its own env subtable",
+    ])
+      expect(removedText).toContain(comment);
+    const afterRemove = expectResultValue(
+      parseClientConfiguration(removedText, "vibe"),
+    );
+    expect(afterRemove.document.tools).toEqual({ auto_approve: ["read_file"] });
+    expect(afterRemove.document.mcp_servers).toEqual([
+      {
+        name: "peer",
+        transport: "stdio",
+        command: "uvx",
+        args: ["peer"],
+        env: { PEER_FLAG: "keep" },
+      },
+    ]);
+  });
+
+  it("refuses an edit that cannot preserve unrelated text instead of silently rewriting and dropping comments", () => {
+    const source = [
+      "# Preserve this comment",
+      'active_model = "devstral-2"',
+      "",
+    ].join("\n");
+    const parsed = expectResultValue(parseClientConfiguration(source, "vibe"));
+    const mutatedUnrelated = {
+      ...withClientServers(parsed, { rea: REA_ENTRY }, HOST_PLATFORM.platform),
+      active_model: "other-model",
+    };
+    expect(
+      serializeClientConfiguration(mutatedUnrelated, "vibe", source),
+    ).toMatchObject({
+      ok: false,
+      error: {
+        kind: "document",
+        detail: expect.stringContaining("without altering unrelated"),
+      },
+    });
+  });
+
   it.each([
     ["non-array mcp_servers table", '[mcp_servers.rea]\ncommand = "rea"\n'],
     ["scalar mcp_servers", 'mcp_servers = "bad"\n'],

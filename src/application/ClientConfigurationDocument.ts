@@ -6,7 +6,7 @@ import {
 } from "./ClientConfigurationToml.js";
 import {
   serializeVibeConfiguration,
-  vibeServerEntries,
+  VibeConfigurationEditError,
 } from "./VibeConfigurationToml.js";
 import {
   GooseConfigurationYamlError,
@@ -106,6 +106,13 @@ export interface ClientConfigurationDocument {
    * still loads them, and a native entry with the same name takes precedence.
    */
   readonly legacyServers: Record<string, unknown>;
+  /**
+   * Earlier rows with the same server name in array-backed dialects (such as
+   * Mistral Vibe's `[[mcp_servers]]`) that are shadowed by the last row in
+   * `servers`. Parsed once at the document boundary for setup, uninstall, and
+   * doctor.
+   */
+  readonly duplicateServers?: Readonly<Record<string, readonly unknown[]>>;
 }
 
 /**
@@ -463,7 +470,8 @@ const readClientDocument = (
 type NativeDocumentError =
   | CordisDocumentError
   | GooseConfigurationYamlError
-  | HermesConfigurationEditError;
+  | HermesConfigurationEditError
+  | VibeConfigurationEditError;
 
 interface NativeDocumentFailure {
   readonly kind: "document";
@@ -474,7 +482,8 @@ interface NativeDocumentFailure {
 const isNativeDocumentError = (cause: unknown): cause is NativeDocumentError =>
   cause instanceof CordisDocumentError ||
   cause instanceof GooseConfigurationYamlError ||
-  cause instanceof HermesConfigurationEditError;
+  cause instanceof HermesConfigurationEditError ||
+  cause instanceof VibeConfigurationEditError;
 
 export type ClientConfigurationParseFailure =
   | NativeDocumentFailure
@@ -570,6 +579,7 @@ const parseVibeConfigurationDocument = (
     );
   const raw = document.mcp_servers;
   const servers: Record<string, unknown> = Object.create(null);
+  const duplicates: Record<string, unknown[]> = Object.create(null);
   if (raw !== undefined) {
     if (!Array.isArray(raw))
       throw new ClientConfigurationShapeError(
@@ -581,6 +591,8 @@ const parseVibeConfigurationDocument = (
         throw new ClientConfigurationShapeError(
           'Each "mcp_servers" entry must define a non-empty string "name"',
         );
+      if (Object.hasOwn(servers, table.name))
+        (duplicates[table.name] ??= []).push(servers[table.name]);
       servers[table.name] = table;
     }
   }
@@ -591,6 +603,9 @@ const parseVibeConfigurationDocument = (
     dialect: "vibe",
     environmentKey: "env",
     legacyServers: {},
+    ...(Object.keys(duplicates).length === 0
+      ? {}
+      : { duplicateServers: duplicates }),
   };
 };
 
@@ -829,7 +844,7 @@ export const shadowedClientServers = (
   // earlier ones in the same document.
   if (parsed.dialect === "vibe")
     return {
-      servers: vibeServerEntries(parsed.document, name).slice(0, -1),
+      servers: parsed.duplicateServers?.[name] ?? [],
       legacyServers: [],
     };
   // TOML rejects repeated keys, Hermes parses YAML with unique keys, and the

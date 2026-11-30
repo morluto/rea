@@ -36,7 +36,6 @@ import { DISCOVERED_REGISTRATION_SETTINGS } from "./SetupRegistrationEnvironment
 import { registrationEnvironmentProposal } from "./UserConfigurationLocation.js";
 import { snapshotEnvironment } from "../process/snapshotEnvironment.js";
 import { dshDocument, DshCordisDocument } from "./DshCordisPatch.js";
-import { vibeServerEntries } from "./VibeConfigurationToml.js";
 import { mkdir } from "node:fs/promises";
 import { dirname } from "node:path";
 import {
@@ -1505,8 +1504,8 @@ const registrationCurrent = (
   parsed.requiresRewrite !== true &&
   (parsed.dialect !== "dsh" || dshDocument(parsed.document).ready) &&
   (parsed.dialect !== "vibe" ||
-    vibeServerEntries(parsed.document, PRODUCT_IDENTITY.mcpServerKey).length ===
-      1) &&
+    (parsed.duplicateServers?.[PRODUCT_IDENTITY.mcpServerKey]?.length ?? 0) ===
+      0) &&
   clientConfigurationValuesEqual(
     parsed.servers[PRODUCT_IDENTITY.mcpServerKey],
     desired,

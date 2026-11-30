@@ -294,7 +294,7 @@ describe("Mistral Vibe CLI configuration boundary", () => {
     });
     expect(await readFile(configPath, "utf8")).toBe(foreignRemote);
 
-    // Case 3: duplicate "rea" rows where an earlier row is foreign
+    // Case 3: duplicate "rea" rows where an earlier row is foreign and last row is REA-owned
     const shadowedForeign = [
       foreignStdio,
       "[[mcp_servers]]",
@@ -305,6 +305,19 @@ describe("Mistral Vibe CLI configuration boundary", () => {
       "",
     ].join("\n");
     await writeFile(configPath, shadowedForeign, "utf8");
+    const doctorShadowedForeign = (
+      await readClientRegistrationStatuses(home, CURRENT_ENTRYPOINT_PATH, {
+        platform: process.platform,
+        environment: {},
+        selectedClientIds: ["vibe"],
+        scope: "user",
+      })
+    ).find(({ client: id }) => id === "vibe");
+    expect(doctorShadowedForeign).toMatchObject({
+      state: "stale",
+      command_identity: "foreign",
+      remediation: expect.stringContaining("foreign ownership"),
+    });
     expect(
       await inspectClientConfiguration(client, {}, launcher),
     ).toMatchObject({
@@ -323,6 +336,77 @@ describe("Mistral Vibe CLI configuration boundary", () => {
       detail: expect.stringContaining("not REA-owned"),
     });
     expect(await readFile(configPath, "utf8")).toBe(shadowedForeign);
+
+    // Case 4: duplicate "rea" rows where an earlier row has unknown ownership (remote) and last row is REA-owned
+    const shadowedUnknown = [
+      foreignRemote,
+      "[[mcp_servers]]",
+      'name = "rea"',
+      'transport = "stdio"',
+      `command = ${JSON.stringify(launcher[0])}`,
+      `args = ${JSON.stringify(launcher.slice(1))}`,
+      "",
+    ].join("\n");
+    await writeFile(configPath, shadowedUnknown, "utf8");
+    const doctorShadowedUnknown = (
+      await readClientRegistrationStatuses(home, CURRENT_ENTRYPOINT_PATH, {
+        platform: process.platform,
+        environment: {},
+        selectedClientIds: ["vibe"],
+        scope: "user",
+      })
+    ).find(({ client: id }) => id === "vibe");
+    expect(doctorShadowedUnknown).toMatchObject({
+      state: "unknown",
+      command_identity: "unknown",
+      remediation: expect.stringContaining("unknown ownership"),
+    });
+
+    // Case 5: duplicate REA-owned "rea" rows report stale in doctor and collapse cleanly on setup
+    const duplicateOwned = [
+      "[[mcp_servers]]",
+      'name = "rea"',
+      'transport = "stdio"',
+      `command = ${JSON.stringify(launcher[0])}`,
+      `args = ${JSON.stringify(launcher.slice(1))}`,
+      "",
+      "[[mcp_servers]]",
+      'name = "rea"',
+      'transport = "stdio"',
+      `command = ${JSON.stringify(launcher[0])}`,
+      `args = ${JSON.stringify(launcher.slice(1))}`,
+      "",
+    ].join("\n");
+    await writeFile(configPath, duplicateOwned, "utf8");
+    const doctorDuplicateOwned = (
+      await readClientRegistrationStatuses(home, CURRENT_ENTRYPOINT_PATH, {
+        platform: process.platform,
+        environment: {},
+        selectedClientIds: ["vibe"],
+        scope: "user",
+      })
+    ).find(({ client: id }) => id === "vibe");
+    expect(doctorDuplicateOwned).toMatchObject({
+      state: "stale",
+      command_identity: "owned",
+      remediation: expect.stringContaining('Multiple "rea" registrations'),
+    });
+    expect(
+      await configureClientConfiguration(client, {}, launcher),
+    ).toMatchObject({ status: "configured" });
+    const doctorDeduplicated = (
+      await readClientRegistrationStatuses(home, CURRENT_ENTRYPOINT_PATH, {
+        platform: process.platform,
+        environment: {},
+        selectedClientIds: ["vibe"],
+        scope: "user",
+      })
+    ).find(({ client: id }) => id === "vibe");
+    expect(doctorDeduplicated).toMatchObject({
+      state: "aligned",
+      command_identity: "owned",
+      remediation: null,
+    });
   });
 
   it("blocks setup and explains unavailability in doctor when enable_mcp = false", async () => {

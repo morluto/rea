@@ -1,4 +1,8 @@
+import { ConfigurationError } from "../domain/configurationErrors.js";
 import { PRODUCT_IDENTITY } from "../identity.js";
+
+/** Refusal when a surgical Vibe TOML edit cannot preserve unrelated text. */
+export class VibeConfigurationEditError extends ConfigurationError {}
 import {
   clientConfigurationRecordSchema,
   clientConfigurationValuesEqual,
@@ -120,8 +124,13 @@ const isVibeServerArrayHeader = (header: {
 }): boolean =>
   header.array && header.path.length === 1 && header.path[0] === "mcp_servers";
 
-/** End line (exclusive) of one `[[mcp_servers]]` element and its nested subtables. */
-const vibeBlockRange = (
+const isVibeServerSubtableHeader = (header: {
+  readonly path: readonly string[];
+  readonly array: boolean;
+}): boolean => header.path.length > 1 && header.path[0] === "mcp_servers";
+
+/** End line (exclusive) of one TOML table section up to the next header. */
+const vibeSectionRange = (
   lines: readonly string[],
   startIndex: number,
 ): number => {
@@ -134,12 +143,7 @@ const vibeBlockRange = (
       index += 1;
       continue;
     }
-    const header = parseTomlTableHeader(line);
-    if (
-      header !== undefined &&
-      (isVibeServerArrayHeader(header) || header.path[0] !== "mcp_servers")
-    )
-      break;
+    if (parseTomlTableHeader(line) !== undefined) break;
     mode = tomlStringModeAfter(line, "none");
     index += 1;
   }
@@ -286,6 +290,8 @@ interface VibeEditState {
   readonly pending: string[];
   replaced: boolean;
   inlineArray: boolean;
+  /** Whether the most recent `[[mcp_servers]]` header belongs to `serverKey`. */
+  currentServerIsTarget: boolean;
 }
 
 const flushPending = (state: VibeEditState): void => {
@@ -315,10 +321,12 @@ const handleVibeServerBlock = (
   context: VibeBlockContext,
 ): number => {
   const { lines, serverKey, entry, crlf, state } = context;
-  const endIndex = vibeBlockRange(lines, lineIndex);
+  const endIndex = vibeSectionRange(lines, lineIndex);
   const blockLines = lines.slice(lineIndex, endIndex);
   const blockText = blockLines.map(stripCarriageReturn).join("\n");
-  if (vibeBlockServerName(blockText) !== serverKey) {
+  const isTarget = vibeBlockServerName(blockText) === serverKey;
+  state.currentServerIsTarget = isTarget;
+  if (!isTarget) {
     flushPending(state);
     for (const line of blockLines) state.kept.push(line);
     return endIndex;
@@ -329,9 +337,38 @@ const handleVibeServerBlock = (
     appendVibeLines(state.kept, comments, crlf);
     for (const line of formatVibeEntryLines(entry, crlf)) state.kept.push(line);
     state.replaced = true;
+  } else if (comments.length > 0) {
+    flushPending(state);
+    appendVibeLines(state.kept, comments, crlf);
   } else {
     state.pending.length = 0;
+  }
+  return endIndex;
+};
+
+const handleVibeServerSubtable = (
+  lineIndex: number,
+  context: {
+    readonly lines: readonly string[];
+    readonly crlf: boolean;
+    readonly state: VibeEditState;
+  },
+): number => {
+  const { lines, crlf, state } = context;
+  const endIndex = vibeSectionRange(lines, lineIndex);
+  const blockLines = lines.slice(lineIndex, endIndex);
+  if (!state.currentServerIsTarget) {
+    flushPending(state);
+    for (const line of blockLines) state.kept.push(line);
+    return endIndex;
+  }
+  const blockText = blockLines.map(stripCarriageReturn).join("\n");
+  const comments = tomlCommentLines(blockText);
+  if (comments.length > 0) {
+    flushPending(state);
     appendVibeLines(state.kept, comments, crlf);
+  } else {
+    state.pending.length = 0;
   }
   return endIndex;
 };
@@ -441,6 +478,7 @@ const upsertVibeServerSection = (
     pending: [],
     replaced: false,
     inlineArray: false,
+    currentServerIsTarget: false,
   };
   let mode: TomlStringMode = "none";
   let tablePath: readonly string[] = [];
@@ -462,6 +500,14 @@ const upsertVibeServerSection = (
           lines,
           serverKey,
           entry,
+          crlf,
+          state,
+        });
+        continue;
+      }
+      if (isVibeServerSubtableHeader(header)) {
+        lineIndex = handleVibeServerSubtable(lineIndex, {
+          lines,
           crlf,
           state,
         });
@@ -537,8 +583,8 @@ const vibeTomlTextHolds = (
 
 /**
  * Keep an existing Mistral Vibe `config.toml` intact aside from REA's
- * `[[mcp_servers]]` entry. Falls back to a full rewrite if an edit would alter
- * any other parsed value.
+ * `[[mcp_servers]]` entry. Refuses the edit instead of silently rewriting
+ * unrelated text if the surgical result would alter any other parsed value.
  */
 export const serializeVibeConfiguration = (
   document: Record<string, unknown>,
@@ -554,7 +600,9 @@ export const serializeVibeConfiguration = (
     PRODUCT_IDENTITY.mcpServerKey,
     vibeServerEntries(document, PRODUCT_IDENTITY.mcpServerKey).at(-1),
   );
-  return vibeTomlTextHolds(edited, document)
-    ? edited
-    : stringifyVibeToml(document);
+  if (!vibeTomlTextHolds(edited, document))
+    throw new VibeConfigurationEditError(
+      "Mistral Vibe CLI config.toml could not be edited in place without altering unrelated settings or comments; update the file manually instead.",
+    );
+  return edited;
 };
