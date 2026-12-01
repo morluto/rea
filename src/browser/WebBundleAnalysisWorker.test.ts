@@ -42,6 +42,7 @@ import {
   javaScriptMemberMutationRefusal,
 } from "../domain/javascript/javascriptSemanticWorkAllowance.js";
 import { releaseOwnedCleanup } from "../../tests/support/cleanupRelease.js";
+import { expectRemoved } from "../../tests/support/expectRemoved.js";
 
 const sourceWorkerProgram = (
   hangMarker?: string,
@@ -1172,7 +1173,7 @@ it("cancels during the late ready handshake and retains failed cleanup until exa
     await worker.close();
     expect(error.cleanupIncomplete).toBe(false);
     expect(resolvedAnalysisError(error).cause).toBe(reason);
-    await expect(access(children[0]?.root ?? "")).rejects.toThrow();
+    await expectRemoved(children[0]?.root);
     await waitForExit(children[0]!.process);
   } finally {
     if (

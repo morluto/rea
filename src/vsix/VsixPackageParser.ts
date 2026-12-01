@@ -3,6 +3,7 @@ import { accountZipMemberRegion } from "../domain/zip/zipMemberRegion.js";
 import {
   decodeLimit,
   malformedInput,
+  unrecognizedInput,
   ParseFailureError,
 } from "../domain/parseFailure.js";
 import {
@@ -499,6 +500,7 @@ const parseVsixManifestDocument = (
     maximumNodes: MAX_INSPECT_VSIX_PACKAGE_MANIFEST_XML_NODES,
     lineEndings: "normalize",
   });
+  if (!parsed.ok && parsed.error.kind === "limit") throw parsed.error;
   if (!parsed.ok && parsed.error.kind === "node-limit")
     throw decodeLimit(
       VSIX_PACKAGE_FORMAT,
@@ -821,8 +823,9 @@ export const parseVsixPackage = async (
       VSIX_PACKAGE_FORMAT,
       "Selected artifact length disagrees with the retained bytes.",
     );
+  // Bytes without a ZIP signature are another format, not a damaged package.
   if (!hasZipSignature(bytes))
-    throw malformedInput(
+    throw unrecognizedInput(
       VSIX_PACKAGE_FORMAT,
       "Selected file is not a ZIP archive (VS Code .vsix).",
     );

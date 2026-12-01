@@ -80,6 +80,35 @@ describe("GPU asset recognition", () => {
 });
 
 describe("DDS headers", () => {
+  it.each([
+    ["BC4S", 8],
+    ["BC5S", 16],
+  ] as const)(
+    "checks the payload extent for legacy %s blocks",
+    async (fourCc, blockBytes) => {
+      const header = ddsBc7Fixture(0).subarray(0, 128);
+      header.write(fourCc, 84, "latin1");
+      header.writeUInt32LE(4, 12);
+      header.writeUInt32LE(4, 16);
+      header.writeUInt32LE(blockBytes, 20);
+      for (const [difference, expectedExtent] of [
+        [0, "consistent"],
+        [-1, "truncated"],
+        [1, "trailing-bytes"],
+      ] as const) {
+        const payload = Buffer.alloc(blockBytes + difference, 0x55);
+        const result = await read("dds", Buffer.concat([header, payload]));
+        expect(result.metadata).toMatchObject({
+          four_cc: fourCc,
+          expected_payload_bytes: blockBytes,
+          payload_bytes: payload.length,
+          extent_check: expectedExtent,
+        });
+        expect(result.contents.get("payload.bin")?.equals(payload)).toBe(true);
+      }
+    },
+  );
+
   it("reports DX10 facts and a payload matching the derived size", async () => {
     const result = await read("dds", ddsBc7Fixture());
     expect(result.metadata).toMatchObject({

@@ -11,6 +11,7 @@ import type {
   JavaScriptStaticStorage,
 } from "./javascriptStaticAnalysisTypes.js";
 import {
+  readExactJavaScriptLiteral,
   stringValue,
   semanticStaticPropertyKey,
   semanticStaticPropertyName,
@@ -69,6 +70,9 @@ export const argumentNode = (
 ): t.Node | undefined =>
   argument !== null && t.isNode(argument) ? argument : undefined;
 
+/** Webpack 5/Rspack `*Chunk*` globals and webpack 4's default `webpackJsonp`. */
+const CHUNK_RUNTIME_NAME = /(?:webpack|rspack)Chunk|webpackJsonp/iu;
+
 /** Recognize the runtime name for a Webpack/Rspack push call. */
 export const chunkRuntime = (call: t.CallExpression): string | undefined => {
   if (
@@ -89,10 +93,7 @@ const findChunkRuntime = (node: t.Node): string | undefined => {
   while (pending.length > 0) {
     const current = pending.pop();
     if (current === undefined) continue;
-    if (
-      t.isIdentifier(current) &&
-      /(?:webpack|rspack)Chunk/iu.test(current.name)
-    )
+    if (t.isIdentifier(current) && CHUNK_RUNTIME_NAME.test(current.name))
       return current.name;
     if (
       t.isMemberExpression(current) ||
@@ -102,7 +103,7 @@ const findChunkRuntime = (node: t.Node): string | undefined => {
         current.property,
         current.computed,
       );
-      if (/(?:webpack|rspack)Chunk/iu.test(property)) return property;
+      if (CHUNK_RUNTIME_NAME.test(property)) return property;
       if (t.isNode(current.object)) pending.push(current.object);
       continue;
     }
@@ -138,6 +139,92 @@ export const moduleFactory = (
   return undefined;
 };
 
+/** One module-table slot: its key and, when literal, its factory. */
+export interface ModuleTableEntry {
+  readonly key: string;
+  readonly factory:
+    | t.FunctionExpression
+    | t.ArrowFunctionExpression
+    | t.ObjectMethod
+    | undefined;
+}
+
+/**
+ * List a literal module table's slots. Webpack writes an object keyed by
+ * module id, or, when numeric ids are dense, a sparse array whose index is the
+ * id, optionally offset as `Array(n).concat([...])`. Holes are absent ids.
+ * Returns undefined for any other shape, including arrays with spreads, whose
+ * indexes are not literal.
+ */
+export const moduleTableEntries = (
+  table: t.Node | null | undefined,
+  intrinsicArrayConcat?: (call: t.CallExpression) => boolean,
+): readonly ModuleTableEntry[] | undefined => {
+  if (t.isObjectExpression(table))
+    return table.properties.map((property) => ({
+      key: modulePropertyName(property),
+      factory: moduleFactory(property),
+    }));
+  const array = moduleTableArray(table, intrinsicArrayConcat);
+  if (array === undefined) return undefined;
+  return array.elements.flatMap((element, index) =>
+    element === null
+      ? []
+      : [
+          {
+            key: String(array.offset + index),
+            factory:
+              t.isFunctionExpression(element) ||
+              t.isArrowFunctionExpression(element)
+                ? element
+                : undefined,
+          },
+        ],
+  );
+};
+
+// ECMAScript Array lengths, including concat results, are uint32 values.
+const MAXIMUM_ARRAY_LENGTH = 0xffffffff;
+
+const moduleTableArray = (
+  table: t.Node | null | undefined,
+  intrinsicArrayConcat: ((call: t.CallExpression) => boolean) | undefined,
+):
+  | {
+      readonly elements: t.ArrayExpression["elements"];
+      readonly offset: number;
+    }
+  | undefined => {
+  let offset = 0;
+  let elements: t.Node | null | undefined = table;
+  // `Array(n).concat([...])` places the first listed element at index n.
+  if (
+    t.isCallExpression(table) &&
+    table.arguments.length === 1 &&
+    t.isMemberExpression(table.callee) &&
+    semanticStaticPropertyName(table.callee.property, table.callee.computed) ===
+      "concat" &&
+    t.isCallExpression(table.callee.object) &&
+    t.isIdentifier(table.callee.object.callee, { name: "Array" }) &&
+    table.callee.object.arguments.length === 1 &&
+    t.isNumericLiteral(table.callee.object.arguments[0]) &&
+    Number.isSafeInteger(table.callee.object.arguments[0].value) &&
+    table.callee.object.arguments[0].value >= 0 &&
+    table.callee.object.arguments[0].value <= MAXIMUM_ARRAY_LENGTH &&
+    intrinsicArrayConcat?.(table) === true
+  ) {
+    offset = table.callee.object.arguments[0].value;
+    elements = table.arguments[0];
+  }
+  if (
+    !t.isArrayExpression(elements) ||
+    elements.elements.some((element) => t.isSpreadElement(element)) ||
+    offset + elements.elements.length > MAXIMUM_ARRAY_LENGTH
+  )
+    return undefined;
+  return { elements: elements.elements, offset };
+};
+
 /** Derive a literal or explicitly computed module key. */
 export const modulePropertyName = (
   property: t.ObjectMethod | t.ObjectProperty | t.SpreadElement,
@@ -169,22 +256,86 @@ export const staticArrayValues = (
   };
 };
 
+type JavaScriptStaticPathIntrinsicFact =
+  | "resolve"
+  | "join"
+  | "file-url-to-path"
+  | "source-url"
+  | "source-directory";
+
 /** Classify whether inert path syntax is a module specifier or file expression. */
-export type JavaScriptStaticPathIntrinsicQuery = (
-  node: t.Node,
-  fact?:
-    | "resolve"
-    | "join"
-    | "file-url-to-path"
-    | "source-url"
-    | "source-directory",
-) => boolean;
+export interface JavaScriptStaticPathIntrinsicQuery {
+  (
+    node: t.Node,
+    fact?: JavaScriptStaticPathIntrinsicFact,
+    readConstant?: (read: t.Identifier) => t.Node | undefined,
+  ): boolean;
+  /**
+   * Return the initializer of a single `const` binding when it runs before
+   * every evaluation of this read. Other reads remain unknown.
+   */
+  readonly constantInitializer?: (read: t.Identifier) => t.Node | undefined;
+  /**
+   * Whether one expression that has substituted `substituted` constants may
+   * substitute another. A refusal is recorded in the analysis coverage.
+   */
+  readonly admitConstantSubstitution?: (substituted: number) => boolean;
+}
+
+/**
+ * Substitute each constant at most once while interpreting one expression, and
+ * no more than the query admits in all (the semantic expression-depth bound).
+ * Repeated reads such as `const twice = once + once` stay unknown, so
+ * substitution cannot expand syntax or spelling beyond the source text. The
+ * interpreters below recurse once per substituted constant, so the same bound
+ * keeps a long chain of aliases from exhausting the call stack: a read past it
+ * stays unknown.
+ */
+const substitutingConstantsOnce = (
+  pathIntrinsics: JavaScriptStaticPathIntrinsicQuery | undefined,
+): JavaScriptStaticPathIntrinsicQuery | undefined => {
+  const constantInitializer = pathIntrinsics?.constantInitializer;
+  if (pathIntrinsics === undefined || constantInitializer === undefined)
+    return pathIntrinsics;
+  let substituted = new Set<t.Node>();
+  const readConstant = (
+    read: t.Identifier,
+    substitutions: Set<t.Node>,
+  ): t.Node | undefined => {
+    const initializer = constantInitializer(read);
+    if (initializer === undefined || substitutions.has(initializer))
+      return undefined;
+    if (
+      pathIntrinsics.admitConstantSubstitution?.(substitutions.size) === false
+    )
+      return undefined;
+    substitutions.add(initializer);
+    return initializer;
+  };
+  return Object.assign(
+    (node: t.Node, fact?: JavaScriptStaticPathIntrinsicFact) => {
+      if (fact !== "source-directory") return pathIntrinsics(node, fact);
+      // A failed directory probe must leave aliases for ordinary path parsing.
+      // Successful proofs charge nested filename aliases to the same budget.
+      const tentative = new Set(substituted);
+      const proven = pathIntrinsics(node, fact, (read) =>
+        readConstant(read, tentative),
+      );
+      if (proven) substituted = tentative;
+      return proven;
+    },
+    {
+      constantInitializer: (read: t.Identifier) =>
+        readConstant(read, substituted),
+    },
+  );
+};
 
 export const staticPathResolutionContext = (
   node: t.Node,
   pathIntrinsics?: JavaScriptStaticPathIntrinsicQuery,
 ): JavaScriptStaticPathContext =>
-  isFilesystemPathExpression(node, pathIntrinsics)
+  isFilesystemPathExpression(node, substitutingConstantsOnce(pathIntrinsics))
     ? "filesystem-expression"
     : "module-specifier";
 
@@ -207,6 +358,13 @@ const staticPathFact = (
   const node = unwrapJavaScriptExpression(raw).node;
   const value = stringValue(node);
   if (value !== undefined) return { path: value, base: "literal-path" };
+  if (t.isIdentifier(node)) {
+    // The initializer keeps its own syntax, so a source-directory base survives.
+    const initializer = pathIntrinsics?.constantInitializer?.(node);
+    return initializer === undefined
+      ? undefined
+      : staticPathFact(initializer, pathIntrinsics);
+  }
   if (t.isBinaryExpression(node, { operator: "+" }))
     return staticConcatenation(node, pathIntrinsics);
   if (t.isCallExpression(node) || t.isNewExpression(node))
@@ -224,7 +382,7 @@ export const staticFileExpressionPath = (
       readonly base: "source-directory" | "literal-path";
     }
   | undefined => {
-  const fact = staticPathFact(node, pathIntrinsics);
+  const fact = staticPathFact(node, substitutingConstantsOnce(pathIntrinsics));
   return fact === undefined || fact.base === "unknown"
     ? undefined
     : { path: fact.path, base: fact.base };
@@ -321,12 +479,14 @@ const staticFileUrlPathFact = (
   if (rawArgument === undefined) return undefined;
   const argument = unwrapJavaScriptExpression(rawArgument).node;
   if (t.isNewExpression(argument) && pathIntrinsics?.(argument, "source-url")) {
-    const resolved = staticSourceRelativeUrlPath(argument);
+    const resolved = staticSourceRelativeUrlPath(argument, pathIntrinsics);
     return resolved === undefined
       ? undefined
       : { path: resolved.path, base: "source-directory" };
   }
-  const value = staticPath(argument, pathIntrinsics);
+  // A URL whose spelling dropped an unproven base names some other path.
+  const fact = staticPathFact(argument, pathIntrinsics);
+  const value = fact?.base === "unknown" ? undefined : fact?.path;
   const rawPath = value?.split(/[?#]/u, 1)[0] ?? "";
   if (
     value === undefined ||
@@ -352,11 +512,36 @@ const staticFileUrlPathFact = (
   }
 };
 
-/** Decode a source-relative URL after the caller proves constructor and base identity. */
+/**
+ * String text of a literal, or of a `const` chain that ends at one. Each read
+ * spends the query's substitution bound; other expressions stay unknown.
+ */
+const constantStringValue = (
+  raw: t.Node | undefined,
+  pathIntrinsics?: JavaScriptStaticPathIntrinsicQuery,
+): string | undefined => {
+  let node =
+    raw === undefined ? undefined : unwrapJavaScriptExpression(raw).node;
+  while (t.isIdentifier(node)) {
+    const initializer = pathIntrinsics?.constantInitializer?.(node);
+    node =
+      initializer === undefined
+        ? undefined
+        : unwrapJavaScriptExpression(initializer).node;
+  }
+  return stringValue(node);
+};
+
+/**
+ * Decode a source-relative URL after the caller proves constructor and base
+ * identity. With a constant query, its first argument may also be a `const`
+ * chain that ends at a string literal.
+ */
 export const staticSourceRelativeUrlPath = (
   node: t.NewExpression,
+  pathIntrinsics?: JavaScriptStaticPathIntrinsicQuery,
 ): JavaScriptStaticSourceUrlPath | undefined => {
-  const value = stringValue(node.arguments[0]);
+  const value = constantStringValue(node.arguments[0], pathIntrinsics);
   if (
     value === undefined ||
     (value.split(/[?#]/u, 1)[0] ?? "") === "" ||
@@ -434,6 +619,13 @@ const isFilesystemPathExpression = (
   node = unwrapJavaScriptExpression(node).node;
   const value = stringValue(node);
   if (value !== undefined) return value.startsWith("/");
+  if (t.isIdentifier(node)) {
+    // A constant is what it holds. The identity checks below only read names,
+    // so a constant that happens to be called `__filename` must not match them.
+    const initializer = pathIntrinsics?.constantInitializer?.(node);
+    if (initializer !== undefined)
+      return isFilesystemPathExpression(initializer, pathIntrinsics);
+  }
   if (isFileIdentity(node) || isDirectoryPath(node, pathIntrinsics))
     return true;
   if (t.isBinaryExpression(node, { operator: "+" }))
@@ -748,9 +940,34 @@ const storageKind = (
   return undefined;
 };
 
-/** Produce a dotted callee name through type-erased expression wrappers. */
-export const calleeName = (node: t.Node): string => {
+/**
+ * Bundlers call an import as `(0, ns.name)(...)`, which drops only the
+ * receiver. Read the final operand only when every discarded operand is an
+ * exact literal: any other operand may replace the callee before it is read.
+ */
+const receiverlessCallee = (node: t.Node): t.Node => {
   node = unwrapJavaScriptExpression(node).node;
+  while (t.isSequenceExpression(node)) {
+    const final = node.expressions.at(-1);
+    if (
+      final === undefined ||
+      !node.expressions
+        .slice(0, -1)
+        .every((operand) => readExactJavaScriptLiteral(operand).found)
+    )
+      return node;
+    node = unwrapJavaScriptExpression(final).node;
+  }
+  return node;
+};
+
+/**
+ * Produce a dotted callee name through type-erased expression wrappers and
+ * receiverless bundler calls. The name is spelling only; receiver and global
+ * identity proofs read the original callee.
+ */
+export const calleeName = (node: t.Node): string => {
+  node = receiverlessCallee(node);
   const segments: string[] = [];
   while (t.isMemberExpression(node) || t.isOptionalMemberExpression(node)) {
     // Dynamic keys retain their syntax identity instead of inventing a name.
@@ -900,7 +1117,12 @@ export const STATIC_ROUTE_CALL_NAMES = [
 ] as const;
 
 const vendorPatterns = [
-  { name: "webpack", patterns: ["__webpack_require__", "webpackChunk"] },
+  // Keep in step with CHUNK_RUNTIME_NAME: a minified chunk may spell webpack
+  // only through its runtime global.
+  {
+    name: "webpack",
+    patterns: ["__webpack_require__", "webpackChunk", "webpackJsonp"],
+  },
   { name: "Rspack", patterns: ["__webpack_require__.f", "rspackChunk"] },
   { name: "Vite", patterns: ["__vite__", "import.meta.hot"] },
   { name: "Rollup", patterns: ["ROLLUP_FILE_URL", "import.meta.ROLLUP"] },

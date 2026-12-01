@@ -95,9 +95,9 @@ import { matchNativeFunctions } from "../application/native/NativeFunctionMatchi
 import type { NativeMatchingAllowance } from "../config/nativeMatchingAllowance.js";
 import type { ConfigurationError } from "../domain/configurationErrors.js";
 import type { WebRuntimeService } from "../application/WebRuntimeService.js";
-import { exportWebScriptsValidated } from "../application/WebScriptExportService.js";
+import { exportWebScripts } from "../application/WebScriptExportService.js";
 import type { ArtifactResourceScope } from "../resources/index.js";
-import { DetailedFailure, ReducibleValue } from "./contractToolHandler.js";
+import { DeclaredValue, DetailedFailure } from "./contractToolHandler.js";
 import type { DesktopBuildToolComputers } from "./desktopBuildDelivery.js";
 import { bindDesktopBuildTools } from "./desktopBuildToolBindings.js";
 import {
@@ -449,11 +449,14 @@ const SERVICE_TOOL_BINDINGS = {
       run: (input, options) => service.inspect(input, options),
     },
   })) satisfies Bind<WebRuntimeService>,
-  webScripts: ((resources) => ({
+  webScripts: ((resources, retention) => ({
     export_web_scripts: {
       admission: "sdk",
-      run: (input, options) =>
-        exportWebScriptsValidated(input, resources, options),
+      run: (rawInput, options) =>
+        exportWebScripts(rawInput, resources, options, {
+          lookup: retention.evidenceById,
+          recordEvidence: retention.recordEvidence,
+        }),
     },
   })) satisfies Bind<ArtifactResourceScope>,
   javascriptRecovery: ((service) => ({
@@ -641,9 +644,18 @@ const SERVICE_TOOL_BINDINGS = {
         const context = inspected.value;
         // An oversized context drops its largest Evidence facets first.
         return ok(
-          new ReducibleValue(context, (failure, budgetBytes) =>
-            omitContextEvidenceForDelivery(context, failure, budgetBytes),
-          ),
+          new DeclaredValue(context, {
+            alternatives: (failure, budgetBytes) =>
+              omitContextEvidenceForDelivery(context, failure, budgetBytes),
+            overflow: {
+              kind: "retained",
+              next: {
+                operation: "get_evidence_bundle",
+                guidance:
+                  "Call get_evidence_bundle with detail summary to discover retained facet observations, then export_evidence_bundle to inspect complete records. Some facets may not have been retained; a new analysis can differ.",
+              },
+            },
+          }),
         );
       },
     },

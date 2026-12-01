@@ -1,5 +1,9 @@
 import { accountZipMemberRegion } from "../domain/zip/zipMemberRegion.js";
-import { decodeLimit, malformedInput } from "../domain/parseFailure.js";
+import {
+  decodeLimit,
+  malformedInput,
+  unrecognizedInput,
+} from "../domain/parseFailure.js";
 import { Reader, ZipReader, type Entry, type FileEntry } from "@zip.js/zip.js";
 import type { Element, Node } from "@xmldom/xmldom";
 
@@ -20,6 +24,7 @@ import {
 import {
   isXmlElement,
   parseTrueFalseText,
+  isXmlElementDepthLimit,
   parseXmlDocument,
   xmlChildElements,
   xmlChildrenNamed,
@@ -160,6 +165,7 @@ const opcManifestTargets = (
     lineEndings: "normalize",
   });
   if (!parsed.ok) {
+    if (isXmlElementDepthLimit(parsed.error)) throw parsed.error;
     limitations.push(
       parsed.error.kind === "unsupported"
         ? "OPC relationships declare a document type, which is unsupported; the .nuspec was selected by ZIP name when possible."
@@ -290,6 +296,7 @@ const parseNuspecDocument = (
     lineEndings: "normalize",
   });
   if (!parsed.ok) {
+    if (isXmlElementDepthLimit(parsed.error)) throw parsed.error;
     limitations.push(
       parsed.error.kind === "unsupported"
         ? "The selected .nuspec declares a document type, which is unsupported."
@@ -468,8 +475,9 @@ export const parseNugetNupkg = async (
       NUGET_NUPKG_FORMAT,
       "Selected artifact length disagrees with the retained bytes.",
     );
+  // Bytes without a ZIP signature are another format, not a damaged package.
   if (!hasZipSignature(source.prefix))
-    throw malformedInput(
+    throw unrecognizedInput(
       NUGET_NUPKG_FORMAT,
       "Selected file is not a ZIP archive (NuGet .nupkg).",
     );

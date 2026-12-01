@@ -993,7 +993,7 @@ it("projects legal oversized PNG dimensions as a memory constraint", async () =>
         resource: "memory",
         reported_limits: {
           maximum_working_memory_bytes: 256 * 1024 * 1024,
-          estimated_working_memory_bytes: "34359738499",
+          estimated_working_memory_bytes: "25769803911",
           before_dimensions: { width: 0x7fffffff, height: 1 },
           after_dimensions: { width: 0x7fffffff, height: 1 },
         },

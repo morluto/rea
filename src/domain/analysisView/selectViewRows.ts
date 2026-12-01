@@ -2,6 +2,19 @@
 export const filterSet = <Value>(values: readonly Value[] | undefined) =>
   values === undefined ? undefined : new Set(values);
 
+/** Keep explicit candidates within the collection, in original row order. */
+export const orderedViewRowIndices = (
+  rowCount: number,
+  candidateIndices: ReadonlySet<number>,
+): number[] => {
+  const ordered: number[] = [];
+  for (const index of candidateIndices) {
+    if (Number.isInteger(index) && index >= 0 && index < rowCount)
+      ordered.push(index);
+  }
+  return ordered.sort((left, right) => left - right);
+};
+
 /** Preserve original indices and count every match while projecting only the requested page. */
 export const selectViewRows = <Source, Row>(
   rows: readonly Source[],
@@ -46,12 +59,7 @@ const selectIndexedViewRows = <Source, Row>(
   matches: ((row: Source, index: number) => boolean) | undefined,
   project: (row: Source, index: number) => Row,
 ): { rows: Row[]; total: number } => {
-  const ordered: number[] = [];
-  for (const index of candidateIndices) {
-    if (Number.isInteger(index) && index >= 0 && index < rows.length)
-      ordered.push(index);
-  }
-  ordered.sort((left, right) => left - right);
+  const ordered = orderedViewRowIndices(rows.length, candidateIndices);
   const selected: Row[] = [];
   let total = 0;
   for (let position = 0; position < ordered.length; position += 1) {

@@ -3,6 +3,7 @@ import {
   Client,
   InMemoryTransport,
   StreamableHTTPClientTransport,
+  SdkErrorCode,
 } from "@modelcontextprotocol/client";
 import {
   completable,
@@ -204,7 +205,11 @@ it("aborts a running tool with a caller abort that keeps the client's reason", a
       { name: "held", arguments: {} },
       { signal: controller.signal },
     );
-    const rejected = expect(pending).rejects.toBeDefined();
+    // The SDK reports a caller abort as REQUEST_TIMEOUT carrying the reason.
+    const rejected = expect(pending).rejects.toMatchObject({
+      code: SdkErrorCode.RequestTimeout,
+      message: "user stopped",
+    });
     await handler.reached(pending, "held tool handler entry");
     controller.abort("user stopped");
     await rejected;
