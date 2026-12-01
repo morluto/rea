@@ -103,9 +103,11 @@ describe("compact advertised input schema", () => {
     expect(presentation).toBe("inline");
     // Root guidance and dependency prose move to the tool description.
     expect(schema.description).toBeUndefined();
+    // Root defaults are named; nested field prose and defaults leave.
     expect(guidance).toEqual([
       "Root group guidance stays.",
       "When limits is provided, also provide query.",
+      'Defaults: query="seed".',
     ]);
     const query = (schema.properties as Record<string, unknown>)
       .query as Record<string, unknown>;

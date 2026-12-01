@@ -2,7 +2,10 @@ import {
   ADVERTISED_INPUT_SCHEMA_MAX_BYTES,
   hasAdvertisedInputDialectViolation,
 } from "./advertisedDialect.js";
-import { projectToAdvertisedDialect } from "./advertisedDialectProjection.js";
+import {
+  defaultGuidance,
+  projectToAdvertisedDialect,
+} from "./advertisedDialectProjection.js";
 import {
   COMPACT_SCHEMA_MAX_DEPTH,
   inlineWithinBudget,
@@ -66,6 +69,43 @@ const retainRootPropertyGuidance = (
   return properties === undefined ? stripped : { ...stripped, properties };
 };
 
+const INPUT_PRUNED_GUIDANCE =
+  "Nested fields past the advertised schema depth are omitted; the server validates the complete input.";
+
+/** The largest example a reduced or pruned schema states in guidance. */
+const EXAMPLE_GUIDANCE_MAX_BYTES = 1024;
+
+/**
+ * The smallest canonical example that fits the guidance budget, for a schema
+ * whose advertised structure omits fields an agent must otherwise discover by
+ * failing.
+ */
+const exampleGuidance = (
+  schema: Record<string, unknown>,
+): readonly string[] => {
+  if (!Array.isArray(schema.examples)) return [];
+  const [smallest] = schema.examples
+    .map((example) => JSON.stringify(example))
+    .filter((text): text is string => typeof text === "string")
+    .sort((left, right) => left.length - right.length);
+  return smallest !== undefined &&
+    serializedBytes(smallest) - 2 <= EXAMPLE_GUIDANCE_MAX_BYTES
+    ? [`Example arguments: ${smallest}`]
+    : [];
+};
+
+/** Root defaults from the canonical schema, which compaction strips. */
+const canonicalDefaultGuidance = (
+  schema: Record<string, unknown>,
+  references: JsonSchemaReferences,
+): readonly string[] =>
+  defaultGuidance(schema, (property) => {
+    if (!isSchemaObject(property) || typeof property.$ref !== "string")
+      return property;
+    const target = references.resolve(references.rootScope, property.$ref);
+    return target.kind === "target" ? target.value : undefined;
+  });
+
 /**
  * Render an advertised input schema within a per-schema byte budget for
  * providers that validate the literal serialized schema size. The complete
@@ -87,6 +127,7 @@ export const compactAdvertisedInputSchema = (
       : projectToAdvertisedDialect(
           retainRootPropertyGuidance(schema, expanded),
         );
+  const defaults = canonicalDefaultGuidance(schema, references);
   if (
     inline !== undefined &&
     serializedBytes(inline.schema) <= budgetBytes &&
@@ -95,7 +136,11 @@ export const compactAdvertisedInputSchema = (
       skipRootBounds: budgetBytes <= ADVERTISED_INPUT_SCHEMA_MAX_BYTES,
     })
   )
-    return { ...inline, presentation: "inline" };
+    return {
+      ...inline,
+      guidance: [...inline.guidance, ...defaults],
+      presentation: "inline",
+    };
   if (inline !== undefined && serializedBytes(inline.schema) <= budgetBytes) {
     // Only the branches past the depth limit are elided; the rest of the
     // validation structure stays advertised instead of a whole reduction.
@@ -110,7 +155,12 @@ export const compactAdvertisedInputSchema = (
     )
       return {
         schema: pruned,
-        guidance: inline.guidance,
+        guidance: [
+          ...inline.guidance,
+          ...defaults,
+          INPUT_PRUNED_GUIDANCE,
+          ...exampleGuidance(schema),
+        ],
         presentation: "inline",
       };
   }
@@ -118,7 +168,11 @@ export const compactAdvertisedInputSchema = (
     reduceToShallowProperties(schema, INPUT_REDUCED_ANNOTATION, references),
   );
   if (serializedBytes(reduced.schema) <= budgetBytes)
-    return { ...reduced, presentation: "reduced" };
+    return {
+      ...reduced,
+      guidance: [...reduced.guidance, ...defaults, ...exampleGuidance(schema)],
+      presentation: "reduced",
+    };
   // A future contract with an extreme root-property count still advertises
   // an honest, budget-fitting shape instead of an oversized one.
   return {

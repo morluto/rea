@@ -2353,10 +2353,13 @@ never refused by the advertisement:
   literals become one `enum`; other literals keep only their type.
 - `oneOf` becomes `anyOf`, `allOf` members merge into their parent, tuples
   advertise the union of their positions with their length bounds, and
-  exclusive numeric bounds become inclusive (exact for integers).
+  exclusive numeric bounds become inclusive (exact for integers). Merged
+  bounds keep the tighter value and negated-class patterns conjoin into one
+  class; a second pattern that cannot be conjoined is named in guidance.
 - `$schema`, `format`, `default`, `examples`, `title`, `propertyNames`,
   `additionalProperties` schemas, property-count bounds, conditionals and
-  length bounds of 1,999 or more are dropped.
+  length bounds of 1,999 or more are dropped. `multipleOf`, those length
+  bounds and exclusive bounds on non-integers are stated in guidance.
 - A nullable value is advertised in the dialect's one nullable form: `anyOf`
   a typed branch and `{"type": "null"}`, below the root. Type lists such as
   `["integer", "null"]` are outside the dialect (Gemini's legacy schema
@@ -2364,9 +2367,10 @@ never refused by the advertisement:
   the non-null type would refuse a valid call such as `limit: null`.
 
 Guidance never stays inside the compact schema. The root description (input
-groups, Evidence-source guidance, the reduced-form notice) and sentences for
-dropped cross-field constraints (`dependentRequired`, `uniqueItems`, excluded
-values) follow the tool description. Codex strips every description inside a
+groups, Evidence-source guidance, the reduced-form notice, cross-field rules a
+contract states on its root), sentences for dropped constraints
+(`dependentRequired`, `uniqueItems`, excluded values, steps and bounds) and one
+`Defaults:` sentence for root property defaults follow the tool description. Codex strips every description inside a
 schema above 5,000 bytes and Zed drops the root description; neither strips
 the tool description.
 
@@ -2385,9 +2389,11 @@ JSON Schema and appends input guidance to the tool description:
 - Schemas whose projected validation structure exceeds the budget or ten
   levels, or that need a construct the dialect cannot express (an any-value
   field), are advertised in a reduced form: property names,
-  reference-resolved types (including union alternatives), first-level
-  guidance, and the root's required-field constraints, with nested validation
-  detail elided. The registered canonical schema still rejects malformed calls
+  reference-resolved types (including union alternatives), the enum, pattern
+  and bounds of scalar root properties, first-level guidance, and the root's
+  required-field constraints, with nested validation detail elided. A reduced
+  schema, or one whose fields past ten levels were pruned, also states its
+  smallest canonical example of up to 1,024 bytes in guidance. The registered canonical schema still rejects malformed calls
   before invoking a handler. That rejection can use the MCP SDK's
   input-validation diagnostic; it does not guarantee the application's typed
   input error.

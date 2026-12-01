@@ -89,13 +89,15 @@ it("advertises compact inputs and guidance with matching default catalog identit
 
   const identity = createCatalogDigests();
   expect(compact.catalogIdentity.digests).toEqual(identity);
-  // Examples are absent from the advertised catalog and its identity.
-  const withoutExamples = TOOL_CONTRACTS.map((contract) =>
-    contract.examples.length === 0 ? contract : { ...contract, examples: [] },
-  );
-  expect(createCatalogDigests(withoutExamples).tools_sha256).toBe(
-    identity.tools_sha256,
-  );
+  // Schemas carry no examples; a reduced or pruned schema states one in the
+  // description instead, so examples are part of the catalog identity.
+  for (const tool of compactTools)
+    expect(tool.inputSchema, tool.name).not.toHaveProperty("examples");
+  expect(
+    compactTools.filter(({ description }) =>
+      description?.includes("Example arguments: "),
+    ).length,
+  ).toBeGreaterThan(0);
 });
 
 it("detects missing client-required items in nested array alternatives", () => {

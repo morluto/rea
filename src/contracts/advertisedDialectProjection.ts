@@ -66,6 +66,36 @@ export const dependencyGuidance = (
   );
 };
 
+/** A default stated in guidance is a scalar or a short literal. */
+const DEFAULT_GUIDANCE_MAX_BYTES = 64;
+
+/**
+ * One sentence naming the defaults of root properties, which the portable
+ * dialect does not carry. `resolve` follows a property reference when the
+ * schema still has them.
+ */
+export const defaultGuidance = (
+  schema: Readonly<Record<string, unknown>>,
+  resolve: (property: unknown) => unknown = (property) => property,
+): readonly string[] => {
+  if (!isRecord(schema.properties)) return [];
+  const defaults = Object.entries(schema.properties).flatMap(
+    ([name, property]) => {
+      const own = isRecord(property) ? property : undefined;
+      const declared =
+        own !== undefined && Object.hasOwn(own, "default")
+          ? own
+          : resolve(property);
+      if (!isRecord(declared) || !Object.hasOwn(declared, "default")) return [];
+      const text = JSON.stringify(declared.default);
+      return text !== undefined && text.length <= DEFAULT_GUIDANCE_MAX_BYTES
+        ? [`${name}=${text}`]
+        : [];
+    },
+  );
+  return defaults.length === 0 ? [] : [`Defaults: ${defaults.join(", ")}.`];
+};
+
 const truncatedDescription = (text: string): string => {
   if (text.length <= ADVERTISED_DESCRIPTION_MAX_CHARACTERS) return text;
   let kept = text.slice(0, ADVERTISED_DESCRIPTION_MAX_CHARACTERS - 1);
@@ -517,6 +547,7 @@ export const projectToAdvertisedDialect = (
         ? [description]
         : []),
       ...projection.notes,
+      ...defaultGuidance(root),
     ],
   };
 };

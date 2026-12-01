@@ -282,6 +282,13 @@ const guidanceNamesRule = (
   );
 };
 
+/**
+ * The served description without its example. An example shows field names
+ * and values but states no rule, so it cannot cover one.
+ */
+const ruleGuidance = (description: string): string =>
+  description.split("Example arguments: ")[0] ?? "";
+
 /** One constrained field of one contract example, and its served tool. */
 interface ParitySite {
   readonly tool: string;
@@ -325,7 +332,7 @@ const paritySites = (): Promise<readonly ParitySite[]> =>
             sites.push({
               tool: contract.name,
               canonical: contract.inputSchema,
-              description: tool.description ?? "",
+              description: ruleGuidance(tool.description ?? ""),
               validate,
               example: example.input,
               mutation,
@@ -413,54 +420,11 @@ const KNOWN_GAPS: Readonly<Record<string, KnownGap>> = {
   },
   reducedRootProperty: {
     reason:
-      "#15311: a reduced schema keeps only the type of each root property (reducedPropertyTypes).",
+      "#15311: a reduced schema keeps the rules of scalar root properties, but not array rules or a literal that differs between root union branches.",
     findings: [
-      "analyze_javascript_application analysis_timeout_ms maximum",
-      "analyze_javascript_application analysis_timeout_ms minimum",
-      "analyze_javascript_application format enum",
-      "analyze_javascript_application input_path minLength",
-      "analyze_javascript_application input_path pattern",
-      "analyze_javascript_application integrity_policy enum",
-      "analyze_javascript_application max_heap_mb maximum",
-      "analyze_javascript_application max_heap_mb minimum",
-      "analyze_javascript_application max_semantic_nodes maximum",
-      "analyze_javascript_application max_semantic_nodes minimum",
-      "analyze_javascript_application max_semantic_nodes_per_file maximum",
-      "analyze_javascript_application max_semantic_nodes_per_file minimum",
-      "analyze_javascript_application max_semantic_unknowns maximum",
-      "analyze_javascript_application max_semantic_unknowns minimum",
-      "analyze_javascript_application max_semantic_unknowns_per_file maximum",
-      "analyze_javascript_application max_semantic_unknowns_per_file minimum",
-      "analyze_javascript_application semantic_analysis enum",
       "analyze_javascript_application source_paths minItems",
       "analyze_javascript_application source_paths.[] minLength",
-      "analyze_web_bundle analysis_timeout_ms maximum",
-      "analyze_web_bundle analysis_timeout_ms minimum",
-      "analyze_web_bundle cdp_endpoint minLength",
-      "analyze_web_bundle command_timeout_ms maximum",
-      "analyze_web_bundle command_timeout_ms minimum",
-      "analyze_web_bundle discovery_timeout_ms maximum",
-      "analyze_web_bundle discovery_timeout_ms minimum",
-      "analyze_web_bundle max_heap_mb maximum",
-      "analyze_web_bundle max_heap_mb minimum",
-      "analyze_web_bundle observation_ms minimum",
-      "analyze_web_bundle source_map_fetch_timeout_ms maximum",
-      "analyze_web_bundle source_map_fetch_timeout_ms minimum",
-      "analyze_web_bundle target_id minLength",
-      "analyze_web_bundle total_analysis_timeout_ms maximum",
-      "analyze_web_bundle total_analysis_timeout_ms minimum",
-      "capture_browser_scenario command_timeout_ms maximum",
-      "capture_browser_scenario command_timeout_ms minimum",
-      "compare_process_captures max_capture_age_ms minimum",
-      "evaluate_reconstruction_coverage boundary_id pattern",
-      "export_build_environment computer_id pattern",
-      "export_build_environment directory pattern",
       "inspect_api_contract format const",
-      "inspect_api_contract max_file_bytes exclusiveMinimum",
-      "inspect_api_contract max_file_bytes maximum",
-      "inspect_api_contract operations_path pattern",
-      "inspect_api_contract path pattern",
-      "trace_application_feature direction enum",
     ],
   },
   reducedInput: {
