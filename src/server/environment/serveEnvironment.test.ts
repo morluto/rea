@@ -482,6 +482,6 @@ describe("serveEnvironment", () => {
     await entry.close();
     await expect(
       fetch(new URL(ENVIRONMENT_CARD_PATH, entry.url)),
-    ).rejects.toThrow();
+    ).rejects.toThrow("fetch failed");
   });
 });

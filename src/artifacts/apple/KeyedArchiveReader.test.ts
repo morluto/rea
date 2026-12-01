@@ -299,7 +299,13 @@ describe("inert keyed archive decoding", () => {
         offset: 0,
         limit: 1,
       }),
-    ).toThrow();
+    ).toThrow(
+      expect.objectContaining({
+        _tag: "ParseFailureError",
+        kind: "truncated",
+        message: "binary plist trailer is truncated",
+      }),
+    );
     expect(() =>
       decodeKeyedArchiveBytes(Buffer.from(build({ ...archive, $top: {} })), {
         offset: 0,
