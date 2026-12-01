@@ -597,6 +597,30 @@ describe("Hopper error catalogue", () => {
     ).toMatchObject({ retryable: false, retry_class: "unknown_outcome" });
   });
 
+  it("asks for changed launch arguments before retrying an unencodable launch", () => {
+    const projected = projectAnalysisError(
+      new HopperStartError({
+        launchRejection: {
+          boundary: "argument_encoding",
+          reason: "applescript_literal",
+          source: "argument",
+          argument_index: 2,
+        },
+      }),
+    );
+    expect(projected).toMatchObject({
+      code: "provider_unavailable",
+      retryable: false,
+      retry_class: "change_first",
+      details: { retry_action: "unknown" },
+    });
+    // A launch that failed for no declared reason may still succeed unchanged.
+    expect(projectAnalysisError(new HopperStartError())).toMatchObject({
+      retryable: true,
+      retry_class: "same_call",
+    });
+  });
+
   it.each([
     ["", new HopperTimeoutError(30_000, "search_strings", 1, "busy")],
     ["", new HopperCancelledError()],
@@ -624,9 +648,19 @@ describe("Hopper error catalogue", () => {
     ["", new HopperProcessError(7, { operation: "search_strings" })],
     ["", new HopperStartError()],
     [
-      "Apple Events authorization denied or another REA session owns the target",
+      "Apple Events authorization denied, launch arguments not encodable, or another REA session owns the target",
       new HopperStartError({
         launchRejection: hopperAppleEventsAuthorizationRejection,
+      }),
+    ],
+    [
+      "Apple Events authorization denied, launch arguments not encodable, or another REA session owns the target",
+      new HopperStartError({
+        launchRejection: {
+          boundary: "argument_encoding",
+          reason: "applescript_literal",
+          source: "launcher_path",
+        },
       }),
     ],
   ] as const)(

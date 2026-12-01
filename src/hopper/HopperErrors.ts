@@ -704,6 +704,8 @@ export class HopperStartError extends HopperError {
 
   override ownPresentation(): AnalysisErrorOwnPresentation {
     const denied = hopperAppleEventsAuthorizationDenied(this.launchRejection);
+    // The same launcher path or argument meets the same pre-launch guard.
+    const unencodable = this.launchRejection?.boundary === "argument_encoding";
     return {
       ...HOPPER_CLASSIFICATIONS.unavailable,
       message: denied
@@ -715,8 +717,9 @@ export class HopperStartError extends HopperError {
         : this.ownerRunId === undefined
           ? "Check the Hopper launcher and target details, then retry opening the target."
           : `Use the active REA session ${this.ownerRunId} or close it before opening this target again.`,
-      // Authorization or another REA session must change before a retry.
-      ...(denied || this.ownerRunId !== undefined
+      // Authorization, another REA session or the launch arguments must
+      // change before a retry.
+      ...(denied || unencodable || this.ownerRunId !== undefined
         ? { retry: "change_first" as const }
         : {}),
       details: {
@@ -726,7 +729,9 @@ export class HopperStartError extends HopperError {
           ? {}
           : { launch_rejection: { ...this.launchRejection } }),
         retry_action:
-          this.ownerRunId === undefined && !denied ? "retry" : "unknown",
+          this.ownerRunId === undefined && !denied && !unencodable
+            ? "retry"
+            : "unknown",
         ...(this.ownerRunId === undefined
           ? {}
           : { owner_run_id: this.ownerRunId }),
@@ -779,7 +784,7 @@ export const hopperErrorCatalogue =
     ),
     catalogueRow(
       providerErrorTag("HopperStartError"),
-      "Apple Events authorization denied or another REA session owns the target",
+      "Apple Events authorization denied, launch arguments not encodable, or another REA session owns the target",
       { ...HOPPER_CLASSIFICATIONS.unavailable, retry: "change_first" },
     ),
   ];

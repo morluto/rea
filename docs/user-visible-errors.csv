@@ -114,4 +114,4 @@ HopperRemoteError,diagnostic_type=capability_unavailable,execution_failure,execu
 HopperRemoteError,diagnostic_type=bridge_exception,execution_failure,execution_failure,never,false
 HopperProcessError,,provider_unavailable,unavailable,change_first,false
 HopperStartError,,provider_unavailable,unavailable,same_call,true
-HopperStartError,Apple Events authorization denied or another REA session owns the target,provider_unavailable,unavailable,change_first,false
+HopperStartError,"Apple Events authorization denied, launch arguments not encodable, or another REA session owns the target",provider_unavailable,unavailable,change_first,false
