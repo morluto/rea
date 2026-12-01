@@ -1,13 +1,13 @@
 import assert from "node:assert/strict";
-import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { promisify } from "node:util";
 import { STDIO_DEFAULT_MAX_BUFFER_SIZE } from "@modelcontextprotocol/server";
 import { parseEvidenceBundle } from "../../dist/domain/evidenceBundle.js";
+import { withVerifierCleanup } from "./verifier-cleanup.mjs";
+import { createVerifierCommands } from "./verify-commands.mjs";
 
 /** Exercise complete oversized results and recovery through real CLI/MCP adapters. */
 export async function verifyGhidraLargeResults({
@@ -17,26 +17,28 @@ export async function verifyGhidraLargeResults({
   entrypoint,
   env,
 }) {
-  const exec = promisify(execFile);
+  const commands = await createVerifierCommands();
+  let commandsClosed = false;
+  let workspace;
   const compiler = process.env.REA_CC ?? "cc";
-  try {
-    await exec(compiler, ["--version"], { env, timeout: 30000 });
-  } catch (cause) {
-    throw new Error(
-      `Ghidra large-result verification requires a working host C compiler '${compiler}'.`,
-      { cause },
-    );
-  }
   // Hex encoding, Evidence projection and the two MCP representations multiply
   // the source size. Derive the fixture from the pinned SDK's receive budget.
   const length = Math.ceil(STDIO_DEFAULT_MAX_BUFFER_SIZE / 4);
-  const workspace = await mkdtemp(join(tmpdir(), "rea-ghidra-large-results-"));
-  const path = join(workspace, "large-results");
   const source = fileURLToPath(
     new URL("../../tests/conformance/ghidra/large-results.c", import.meta.url),
   );
-  try {
-    await exec(
+  return withVerifierCleanup(async () => {
+    try {
+      await commands.exec(compiler, ["--version"], { env, timeout: 30000 });
+    } catch (cause) {
+      throw new Error(
+        `Ghidra large-result verification requires a working host C compiler '${compiler}'.`,
+        { cause },
+      );
+    }
+    workspace = await mkdtemp(join(tmpdir(), "rea-ghidra-large-results-"));
+    const path = join(workspace, "large-results");
+    await commands.exec(
       compiler,
       ["-O0", `-DREA_PAYLOAD_BYTES=${length}`, source, "-o", path],
       { env, timeout: 30000 },
@@ -88,9 +90,12 @@ export async function verifyGhidraLargeResults({
       entry.address,
     );
 
+    // Small reads return inline; explicit detail "complete" exercises the
+    // oversized-delivery path with a retained reference.
     const readError = await reject("read_bytes", {
       address: payload.address,
       length,
+      detail: "complete",
     });
     const readId = retainedReference(readError, "read_bytes");
     // Two annotation strings repeated in text and structured content must
@@ -191,7 +196,7 @@ export async function verifyGhidraLargeResults({
     assert.equal(dossier.procedure.name, "rea_frame_probe");
     assert.ok(dossier.comments.some(({ text }) => text === comment));
     assert.equal(dossierRecord.raw_result, null);
-    const { stdout } = await exec(
+    const { stdout } = await commands.exec(
       process.execPath,
       [
         entrypoint,
@@ -200,6 +205,8 @@ export async function verifyGhidraLargeResults({
         payload.address,
         "--length",
         String(length),
+        "--detail",
+        "complete",
         "--provider",
         "ghidra",
         "--json",
@@ -212,9 +219,16 @@ export async function verifyGhidraLargeResults({
     assert.deepEqual(await readFile(path), bytes);
     await call("close_binary");
     await call("open_binary", { path: target.path, provider_id: "ghidra" });
-  } finally {
-    await rm(workspace, { recursive: true, force: true });
-  }
+  }, [
+    async () => {
+      await commands.close();
+      commandsClosed = true;
+    },
+    async () => {
+      if (commandsClosed && workspace !== undefined)
+        await rm(workspace, { recursive: true, force: true });
+    },
+  ]);
 }
 
 function retainedReference(error, operation) {

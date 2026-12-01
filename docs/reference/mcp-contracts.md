@@ -1866,6 +1866,13 @@ the worker does not execute the captured application code.
 than live process memory. Check `returned_bytes` and `complete` before decoding:
 reads stop at unmapped or uninitialized bytes. Missing bytes are unknown; do not
 pad an incomplete read with zeros and treat the result as an observation.
+`read_bytes` accepts `detail: "complete"` or `detail: "summary"`. Omitted `detail`
+follows the [agent result budget](limits-and-recovery.md#agent-result-budget): the
+complete read is returned inline when its UTF-8 JSON fits
+`delivery.agent_result_budget_bytes`, and otherwise the session retains the
+complete Evidence and returns its summary (`address`, counts, `bytes_sha256`,
+and a bounded `preview_hex` prefix) along with the `inspect_analysis_view`
+`evidence-json` continuation; `detail: "complete"` forces full inline delivery.
 
 `list_segments` reports memory-block initialization and address-space facts.
 `address_to_file_offset` maps one address through the provider's source-byte

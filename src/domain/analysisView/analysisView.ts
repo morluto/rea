@@ -89,6 +89,7 @@ import {
   createApiSurfaceAccumulator,
   projectWebNetworkApiSurfaceView,
 } from "./webNetworkApiSurfaceView.js";
+import { projectNativeByteReadView } from "./nativeByteReadView.js";
 import { projectProcedurePseudocodeView } from "./procedurePseudocodeView.js";
 import { projectNativeFunctionView } from "./nativeFunctionView.js";
 import { projectEvmInterfaceView } from "./evmInterfaceView.js";
@@ -205,6 +206,7 @@ const retain = (
 const retainedViewProjectors = new Map<string, RetainedViewProjector>([
   retain("inspect_evtx_archive", projectEvtxArchiveView),
   retain("procedure_pseudo_code", projectProcedurePseudocodeView),
+  retain("read_bytes", projectNativeByteReadView),
   retain("inspect_native_instruction", projectNativeInstructionReferencesView),
   retain("trace_feature", projectNativeFeatureTraceView),
   ...NATIVE_OBSERVATION_OPERATIONS.map((operation) =>
@@ -368,6 +370,7 @@ export const projectAnalysisView = (
       : parent.operation === "analyze_function" ||
           parent.operation === "procedure_references" ||
           parent.operation === "procedure_pseudo_code" ||
+          parent.operation === "read_bytes" ||
           parent.operation === "inspect_native_instruction" ||
           parent.operation === "trace_feature" ||
           parent.operation === "batch_decompile" ||

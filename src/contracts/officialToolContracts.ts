@@ -269,9 +269,14 @@ export const OFFICIAL_TOOL_CONTRACTS = [
     "Return every raw instruction for one analyzed procedure. Instruction text and body extent are provider-specific. Ghidra terminal-call assumptions that may cut the analyzed body are reported in limitations.",
     functionInstructionInputSchema,
   ),
-  ...HOPPER_MEMORY_TOOL_DEFINITIONS.map(
-    ({ name, effects, description, inputSchema }) =>
-      official(name, effects, description, inputSchema),
+  ...HOPPER_MEMORY_TOOL_DEFINITIONS.map((definition) =>
+    official(
+      definition.name,
+      definition.effects,
+      definition.description,
+      definition.inputSchema,
+      "retainedSummary" in definition ? definition.retainedSummary : undefined,
+    ),
   ),
   official(
     "procedure_references",

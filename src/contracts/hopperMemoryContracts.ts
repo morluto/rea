@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { analysisDetailSchema } from "./analysisDetail.js";
 import { evidenceEffects } from "./toolEffects.js";
 import { address, document } from "./toolContractHelpers.js";
 import {
@@ -29,12 +30,14 @@ export const HOPPER_MEMORY_TOOL_DEFINITIONS = [
     name: "read_bytes",
     effects: evidenceEffects,
     description:
-      "Read analyzed bytes from one provider-normalized virtual address. Ghidra reads initialized memory, which can include loader fixups; these bytes can differ from the original file. The hexadecimal payload reports the exact returned length; incomplete reads remain explicit and unsupported provider APIs return typed capability unavailability.",
+      "Read analyzed bytes from one provider-normalized virtual address. Ghidra reads initialized memory, which can include loader fixups; these bytes can differ from the original file. The hexadecimal payload reports the exact returned length; incomplete reads remain explicit and unsupported provider APIs return typed capability unavailability. Omitted detail returns complete Evidence inline within the agent result budget, else the retained summary; detail summary retains it and returns address, byte counts, digest, and a bounded hex preview; complete forces full inline delivery.",
     inputSchema: z.object({
       address,
       length: z.int().min(1).default(256),
       document,
+      detail: analysisDetailSchema,
     }),
+    retainedSummary: { evidenceParameters: "omit-detail" as const },
   },
   {
     name: "address_to_file_offset",

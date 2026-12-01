@@ -304,6 +304,7 @@ import {
   playwrightTracePageViewResultSchema,
   playwrightTraceSummaryViewResultSchema,
 } from "./summarySchemas/playwrightTraceSummarySchemas.js";
+import { nativeByteReadSummaryViewResultSchema } from "./summarySchemas/nativeByteReadSummarySchema.js";
 import { procedurePseudocodeSummaryViewResultSchema } from "./summarySchemas/procedurePseudocodeSummarySchema.js";
 import {
   pythonPycCodeObjectsViewResultSchema,
@@ -414,6 +415,7 @@ export {
   pcapCaptureSummaryViewResultSchema,
   playwrightTracePageViewResultSchema,
   playwrightTraceSummaryViewResultSchema,
+  nativeByteReadSummaryViewResultSchema,
   procedurePseudocodeSummaryViewResultSchema,
   pythonPycCodeObjectsViewResultSchema,
   pythonPycSummaryViewResultSchema,
@@ -829,6 +831,7 @@ export const analysisViewResultSchema = z.discriminatedUnion("kind", [
   }),
   z.discriminatedUnion("parent_operation", [
     webSourceLocationSummaryViewResultSchema,
+    nativeByteReadSummaryViewResultSchema,
     procedurePseudocodeSummaryViewResultSchema,
     nativeObservationSummaryViewResultSchema,
     nativeValueTraceSummaryViewResultSchema,

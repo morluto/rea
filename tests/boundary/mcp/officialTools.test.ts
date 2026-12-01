@@ -8,16 +8,23 @@ import { OFFICIAL_TOOL_CONTRACTS } from "../../../src/contracts/officialToolCont
 import { toolContract } from "../../../src/contracts/toolContracts.js";
 import { jsonObjectSchema } from "../../../src/domain/jsonValue.js";
 import { HopperRemoteError } from "../../../src/hopper/HopperErrors.js";
-import { err } from "../../../src/domain/result.js";
+import { err, ok as resultOk } from "../../../src/domain/result.js";
 import { observed as ok } from "../../fixtures/analysisExecution.js";
 import type { JsonValue } from "../../../src/domain/jsonValue.js";
+import { parseEvidence } from "../../../src/domain/evidence.js";
+import { DEFAULT_AGENT_RESULT_BUDGET_BYTES } from "../../../src/domain/analysisResourceLimits.js";
+import { sha256Hex } from "../../../src/kernel/sha256Hex.js";
+import { clientProjections } from "../../fixtures/mcpClientProjection.js";
 import { createServer } from "../../../src/server/createServer.js";
 import { HopperProvider } from "../../../src/hopper/HopperProvider.js";
 import { parseConfig } from "../../../src/config/parseConfig.js";
 import { silentLogger } from "../../../src/logger.js";
 import { composeBinarySession } from "../../../src/application/binary/BinarySessionComposition.js";
 import { AnalysisProviderRegistry } from "../../../src/application/binary/AnalysisProviderRegistry.js";
-import { createBinarySessionTargets } from "../../fixtures/binarySession.js";
+import {
+  createBinarySessionTargets,
+  createTestBinarySession,
+} from "../../fixtures/binarySession.js";
 import { createApplicationMcpHarness } from "../../fixtures/applicationMcpHarness.js";
 
 interface Invocation {
@@ -96,6 +103,166 @@ describe("read_bytes contract", () => {
         complete: true,
       }).success,
     ).toBe(true);
+  });
+
+  it("enforces the agent result budget on oversized reads and keeps complete bytes retrievable", async () => {
+    const [target] = await createBinarySessionTargets();
+    const invocations: Invocation[] = [];
+    const payloadHex = `${"5a".repeat(20_000)}a5`;
+    const smallHex = "deadbeef";
+    const session = createTestBinarySession(() => ({
+      execute: (name, arguments_) => {
+        if (name === "health") return Promise.resolve(ok(null));
+        invocations.push({ name, arguments_ });
+        const length = Number(arguments_.length);
+        const bytesHex = length > 1000 ? payloadHex : smallHex;
+        return Promise.resolve(
+          ok({
+            address: "0x1000",
+            requested_bytes: length,
+            returned_bytes: bytesHex.length / 2,
+            bytes_hex: bytesHex,
+            complete: length === bytesHex.length / 2,
+          }),
+        );
+      },
+      close: () => Promise.resolve(resultOk(null)),
+    }));
+    resources.push({
+      close: async () => {
+        await session.close();
+      },
+    });
+    const { REA_AGENT_RESULT_BUDGET_BYTES: _seed, ...environment } =
+      process.env;
+    const server = createServer({ kind: "session", session }, { environment });
+    const client = await connectFixtureClient(
+      server,
+      { name: "read-bytes-budget-test", version: "1.0.0" },
+      resources,
+    );
+    const opened = await client.callTool({
+      name: "open_binary",
+      arguments: { path: target },
+    });
+    expect(opened.isError).not.toBe(true);
+
+    const small = await client.callTool({
+      name: "read_bytes",
+      arguments: { address: "0x1000", length: 4 },
+    });
+    expect(small.isError).not.toBe(true);
+    expect(small.structuredContent).toMatchObject({
+      normalized_result: {
+        address: "0x1000",
+        requested_bytes: 4,
+        returned_bytes: 4,
+        bytes_hex: smallHex,
+        complete: true,
+      },
+    });
+    expect(small._meta?.["rea/agent-budget-delivery"]).toBeUndefined();
+
+    const oversized = await client.callTool({
+      name: "read_bytes",
+      arguments: { address: "0x1000", length: 10_000_000 },
+    });
+    expect(oversized.isError).not.toBe(true);
+    const firstBlock = oversized.content[0];
+    expect(firstBlock?.type).toBe("text");
+    if (firstBlock?.type === "text")
+      expect(Buffer.byteLength(firstBlock.text)).toBeLessThanOrEqual(
+        DEFAULT_AGENT_RESULT_BUDGET_BYTES,
+      );
+    const { summary, delivery } = clientProjections(oversized) as {
+      readonly summary: unknown;
+      readonly delivery: {
+        readonly kind: string;
+        readonly evidence_id: string;
+        readonly next: {
+          readonly operation: string;
+          readonly arguments: {
+            readonly source: Record<string, string>;
+            readonly view: Record<string, unknown>;
+          };
+        };
+      };
+    };
+    const summaryEvidence = parseEvidence(summary);
+    expect(summaryEvidence.operation).toBe("inspect_analysis_view");
+    expect(summaryEvidence.normalized_result).toMatchObject({
+      kind: "summary",
+      parent_operation: "read_bytes",
+      summary: {
+        address: "0x1000",
+        requested_bytes: 10_000_000,
+        returned_bytes: 20_001,
+        complete: false,
+        bytes_sha256: sha256Hex(payloadHex, "hex"),
+        preview_bytes: 128,
+        preview_hex: payloadHex.slice(0, 256),
+      },
+    });
+    expect(delivery.kind).toBe("agent-budget-summary");
+    expect(delivery.next.operation).toBe("inspect_analysis_view");
+
+    const explicitSummary = await client.callTool({
+      name: "read_bytes",
+      arguments: {
+        address: "0x1000",
+        length: 10_000_000,
+        detail: "summary",
+      },
+    });
+    expect(parseEvidence(explicitSummary.structuredContent).evidence_id).toBe(
+      summaryEvidence.evidence_id,
+    );
+
+    const pages: string[] = [];
+    let offset: number | null = 0;
+    while (offset !== null) {
+      const page = await client.callTool({
+        name: delivery.next.operation,
+        arguments: {
+          ...delivery.next.arguments,
+          view: { ...delivery.next.arguments.view, offset },
+        },
+      });
+      expect(page.isError).not.toBe(true);
+      const result = parseEvidence(page.structuredContent)
+        .normalized_result as {
+        readonly text: string;
+        readonly coverage: { readonly next_offset: number | null };
+      };
+      pages.push(result.text);
+      offset = result.coverage.next_offset;
+    }
+    const recovered = parseEvidence(JSON.parse(pages.join("")));
+    expect(recovered.evidence_id).toBe(delivery.evidence_id);
+    expect(recovered.normalized_result).toMatchObject({
+      address: "0x1000",
+      requested_bytes: 10_000_000,
+      returned_bytes: 20_001,
+      bytes_hex: payloadHex,
+      complete: false,
+    });
+
+    const explicitComplete = await client.callTool({
+      name: "read_bytes",
+      arguments: { address: "0x1000", length: 10_000_000, detail: "complete" },
+    });
+    expect(explicitComplete.isError).not.toBe(true);
+    expect(
+      explicitComplete._meta?.["rea/agent-budget-delivery"],
+    ).toBeUndefined();
+    expect(explicitComplete.structuredContent).toMatchObject({
+      normalized_result: {
+        returned_bytes: 20_001,
+        bytes_hex: payloadHex,
+      },
+    });
+    for (const call of invocations)
+      expect(call.arguments_).not.toHaveProperty("detail");
   });
 });
 
