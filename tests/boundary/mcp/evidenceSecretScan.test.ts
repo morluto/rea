@@ -112,13 +112,22 @@ it("keeps planted credentials out of serialized scenario Evidence", async () => 
         expect(result.isError, JSON.stringify(result.content)).not.toBe(true);
         const evidenceId = (result.structuredContent as { evidence_id: string })
           .evidence_id;
-        const serialized = [
+        const record = session.evidenceById(evidenceId);
+        const bundle = session.exportEvidenceBundle();
+        // Every output must hold the current record, or the scan proves nothing.
+        expect(record?.evidence_id).toBe(evidenceId);
+        expect(bundle.records.map((entry) => entry.evidence_id)).toContain(
+          evidenceId,
+        );
+        const outputs = [
           JSON.stringify(result),
-          JSON.stringify(session.evidenceById(evidenceId)),
-          JSON.stringify(session.exportEvidenceBundle()),
-        ].join("\n");
+          JSON.stringify(record),
+          JSON.stringify(bundle),
+        ];
         // Control: caller data in an ordinary header is recorded as given.
-        expect(serialized).toContain(canaries.ordinary_header);
+        for (const output of outputs)
+          expect(output).toContain(canaries.ordinary_header);
+        const serialized = outputs.join("\n");
         const leaks: string[] = [];
         for (const planted of ["authorization", "cookie"] as const)
           for (const [encoding, value] of Object.entries(

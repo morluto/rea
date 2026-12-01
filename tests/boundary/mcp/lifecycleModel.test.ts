@@ -142,7 +142,7 @@ class SessionStatus implements fc.AsyncCommand<Model, Real> {
       model.open !== undefined,
     );
     if (model.open !== undefined)
-      expect(JSON.stringify(status.result)).toContain(real.files[model.open]);
+      expect(status.result.path).toBe(real.files[model.open]);
   }
   toString = () => "binary_session";
 }
