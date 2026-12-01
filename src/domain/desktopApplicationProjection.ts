@@ -302,6 +302,40 @@ export const projectDesktopApplication = (
   } = classifyDesktopFiles(files);
 
   candidate(
+    "electron",
+    [...electron, ...electronManifests],
+    "An app.asar, or an app folder with a package.json, in a resources directory suggests an Electron application; archive validity and execution are unverified.",
+    "inferred",
+  );
+  // The Electron application is the release's own code. Its probes come
+  // first, so the stable priority sort keeps them ahead of bundled helpers,
+  // including a managed helper that ships its own .runtimeconfig.json.
+  for (const file of electron) {
+    probe(
+      "open_binary",
+      file,
+      "Select this ASAR target with open_binary, then call inspect_artifact to inventory it before selecting JavaScript sources.",
+      "application",
+    );
+    probe(
+      "analyze_javascript_application",
+      file,
+      "Analyze the candidate application archive with the static JavaScript workflow.",
+      "application",
+    );
+  }
+  for (const manifest of electronManifests) {
+    const folder = directories.get(directoryOf(manifest.path));
+    if (folder !== undefined)
+      probe(
+        "analyze_javascript_application",
+        folder,
+        "Analyze the candidate unpacked application folder with the static JavaScript workflow.",
+        "application",
+      );
+  }
+
+  candidate(
     "dotnet",
     managed,
     "PE optional headers declare nonempty CLI directories; CLR execution and metadata validity remain unverified.",
@@ -424,38 +458,6 @@ export const projectDesktopApplication = (
     "Unreal Content/Paks paths or an IoStore TOC header suggest an Unreal package layout.",
     "inferred",
   );
-  candidate(
-    "electron",
-    [...electron, ...electronManifests],
-    "An app.asar, or an app folder with a package.json, in a resources directory suggests an Electron application; archive validity and execution are unverified.",
-    "inferred",
-  );
-  // The Electron application is the release's own code, so its probes lead
-  // the managed and native files it bundles.
-  for (const file of electron) {
-    probe(
-      "open_binary",
-      file,
-      "Select this ASAR target with open_binary, then call inspect_artifact to inventory it before selecting JavaScript sources.",
-      "application",
-    );
-    probe(
-      "analyze_javascript_application",
-      file,
-      "Analyze the candidate application archive with the static JavaScript workflow.",
-      "application",
-    );
-  }
-  for (const manifest of electronManifests) {
-    const folder = directories.get(directoryOf(manifest.path));
-    if (folder !== undefined)
-      probe(
-        "analyze_javascript_application",
-        folder,
-        "Analyze the candidate unpacked application folder with the static JavaScript workflow.",
-        "application",
-      );
-  }
   if (candidates.length === 0) {
     const mains = mainExecutables(files);
     candidate(

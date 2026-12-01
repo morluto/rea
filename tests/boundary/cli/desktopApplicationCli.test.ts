@@ -272,10 +272,17 @@ cliTest(
       JSON.stringify({ name: "desktop", main: "main.js" }),
     );
     await writeFile(join(app, "main.js"), "require('electron');\n");
+    // Git Credential Manager names itself with a runtimeconfig, which makes
+    // its probe application priority too; the Electron probe still leads.
     await writeFile(
       join(helpers, "git-credential-manager.dll"),
       buildManagedPeFixture(),
     );
+    await writeFile(
+      join(helpers, "git-credential-manager.runtimeconfig.json"),
+      "{}",
+    );
+    await writeFile(join(helpers, "askpass.dll"), buildManagedPeFixture());
     await writeFile(join(root, "icudtl.dat"), "runtime data");
     const result = await cli.run({
       arguments: ["inspect-desktop-application", root, "--json"],
@@ -290,11 +297,17 @@ cliTest(
     expect(
       report.candidates.map((row) => [
         row.family,
-        row.basis_file_ids.map((id) => paths.get(id)),
+        row.basis_file_ids.map((id) => paths.get(id)).sort(),
       ]),
     ).toEqual([
-      ["dotnet", ["resources/app/git/mingw64/bin/git-credential-manager.dll"]],
       ["electron", ["resources/app/package.json"]],
+      [
+        "dotnet",
+        [
+          "resources/app/git/mingw64/bin/askpass.dll",
+          "resources/app/git/mingw64/bin/git-credential-manager.dll",
+        ],
+      ],
     ]);
     expect(
       report.next_probes.map((probe) => [
@@ -307,8 +320,9 @@ cliTest(
       [
         "inspect_managed_artifact",
         join(helpers, "git-credential-manager.dll"),
-        "dependency",
+        "application",
       ],
+      ["inspect_managed_artifact", join(helpers, "askpass.dll"), "dependency"],
     ]);
   },
 );
