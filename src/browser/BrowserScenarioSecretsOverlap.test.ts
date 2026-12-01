@@ -43,10 +43,18 @@ describe("overlapping declared secrets", () => {
     "leaves no fragment of either secret in text or bytes: $order / $text",
     ({ order, text }) => {
       const secrets = secretsFor(order);
-      expect(
-        fragments(secrets.redactBytes(Buffer.from(text)).toString("utf8")),
-      ).toEqual([]);
-      expect(fragments(secrets.redact(text))).toEqual([]);
+      // Leftmost-longest: each whole secret becomes its own marker and the
+      // ordinary text around it survives.
+      const expected = text.replace(
+        new RegExp(`${LONG}|${SHORT}`, "gu"),
+        (match) => `[REDACTED:secret_${String(order.indexOf(match))}]`,
+      );
+      const bytes = secrets.redactBytes(Buffer.from(text)).toString("utf8");
+      expect(fragments(bytes)).toEqual([]);
+      expect(bytes).toBe(expected);
+      const redacted = secrets.redact(text);
+      expect(fragments(redacted)).toEqual([]);
+      expect(redacted).toBe(expected);
     },
   );
 });
@@ -63,4 +71,15 @@ it("redacts a declared secret from a scenario failure before it reaches the call
   expect(redacted.userMessage).toContain("The page rejected");
   expect(redacted.userMessage).not.toContain(SHORT);
   expect((redacted as BrowserObservationError).detail).not.toContain(SHORT);
+});
+
+it("redacts a secret saved from a response in later response text and bytes", () => {
+  const secrets = secretsFor([]);
+  secrets.save("login", "token", LONG, true);
+  expect(secrets.redact(`echo ${LONG}.`, "response")).not.toContain(LONG);
+  expect(
+    secrets
+      .redactBytes(Buffer.from(`echo ${LONG}.`), "response")
+      .includes(LONG),
+  ).toBe(false);
 });
