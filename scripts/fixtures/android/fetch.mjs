@@ -1,3 +1,4 @@
+import { fetchFixture } from "../../lib/fixture-download.mjs";
 import { sha256File } from "../../lib/verifier-file-sha256.mjs";
 import { createHash, randomUUID } from "node:crypto";
 import { link, mkdir, open, rm } from "node:fs/promises";
@@ -39,11 +40,7 @@ for (const item of [
   }
   const temporary = `${path}.${randomUUID()}.partial`;
   try {
-    const response = await fetch(item.url, {
-      signal: AbortSignal.timeout(120_000),
-    });
-    if (!response.ok || response.body === null)
-      throw new Error(`Download failed: ${item.url}: HTTP ${response.status}`);
+    const response = await fetchFixture(item.url, 120_000);
     const handle = await open(temporary, "wx", 0o600);
     const hash = createHash("sha256");
     try {
