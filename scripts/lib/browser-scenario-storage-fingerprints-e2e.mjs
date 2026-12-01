@@ -19,6 +19,10 @@ import {
 
 const secretVariable = "REA_BROWSER_FINGERPRINT_VERIFIER_SECRET";
 const secret = "rea-storage-fingerprint-private";
+// The shared site sets this same root cookie, so seed it with the site value
+// through a secret to keep captures stable whether or not it was overwritten.
+const rootCookieVariable = "REA_BROWSER_FINGERPRINT_ROOT_COOKIE";
+const rootCookieReference = { source: "secret", secret_id: "root_cookie" };
 const utf8Digest = (value) => createHash("sha256").update(value).digest("hex");
 const literal = (value) => ({ source: "literal", value });
 const secretReference = { source: "secret", secret_id: "storage_secret" };
@@ -38,7 +42,7 @@ const scenarioFor = (executable, origin, value) => {
     storage: {
       // The shared site's favicon response also sets this same cookie.
       cookies: [
-        ["rea-root-cookie", secretReference],
+        ["rea-root-cookie", rootCookieReference],
         ["ordinary", secretReference],
         ["secret", secretReference],
       ].map(([name, value]) => ({
@@ -54,6 +58,7 @@ const scenarioFor = (executable, origin, value) => {
     },
     secrets: [
       { secret_id: "storage_secret", environment_variable: secretVariable },
+      { secret_id: "root_cookie", environment_variable: rootCookieVariable },
     ],
     capture: { after_each_step: ["storage"], at_end: ["storage"], events: [] },
   };
@@ -140,8 +145,10 @@ const verifyValues = async (capture, compare) => {
 /** Real owned Chromium, public CLI and schema-validated stdio MCP storage identity. */
 export async function verifyScenarioStorageFingerprints(executable, origin) {
   const previousSecret = process.env[secretVariable];
+  const previousRootCookie = process.env[rootCookieVariable];
   const profilesBefore = await scenarioProfiles();
   process.env[secretVariable] = secret;
+  process.env[rootCookieVariable] = "root-fixture";
   const transport = new StdioClientTransport({
     command: process.execPath,
     args: [fileURLToPath(new URL("../rea.mjs", import.meta.url)), "mcp"],
@@ -229,6 +236,9 @@ export async function verifyScenarioStorageFingerprints(executable, origin) {
     () => {
       if (previousSecret === undefined) delete process.env[secretVariable];
       else process.env[secretVariable] = previousSecret;
+      if (previousRootCookie === undefined)
+        delete process.env[rootCookieVariable];
+      else process.env[rootCookieVariable] = previousRootCookie;
     },
     () => client.close(),
     () => transport.close(),
