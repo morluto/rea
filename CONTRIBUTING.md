@@ -265,7 +265,11 @@ npm run check:fast
 ```
 
 `npm ci` installs the exact dependencies and prepares the Husky hooks without
-building the project. Run `npm run build:cached` when you need the standalone
+building the project. Git hooks use the Node.js first on `PATH` where Git
+runs, which `nvm use` in one terminal does not change for IDEs, Git clients or
+agents. If your default Node.js is outside `package.json#engines`, put the
+pinned version first for hooks in `~/.config/husky/init.sh`, for example
+`export PATH="$HOME/.nvm/versions/node/v24.22.1/bin:$PATH"`. Run `npm run build:cached` when you need the standalone
 CLI or MCP server; it compiles the runtime and bundles the authored skill.
 `npm run build` forces those tasks to rerun. Neither command generates test
 catalogs, documentation projections, or managed verification evidence. Turbo
@@ -394,7 +398,9 @@ It guides reproduction and comparable measurements before changing checks.
 `docs:check` also runs the onboarding example consistency suite for README-only
 changes.
 
-Pre-commit formats and lints staged files; pre-push runs `check:fast`.
+Pre-commit formats and lints staged files; pre-push runs `check:fast`, and
+`verify:advertised-schemas` when the branch changes non-test files under
+`src/`.
 
 ### Generated files and command ownership
 

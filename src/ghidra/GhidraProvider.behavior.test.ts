@@ -2393,12 +2393,35 @@ describe("Ghidra file-offset outcome projection", () => {
 });
 
 describe("Ghidra ordinary input refusals", () => {
+  it("names the open program, not the schema, for a document the bridge does not hold", async () => {
+    const message =
+      "Unknown Ghidra Program identity: other; active program: fixture";
+    const client = await createElfClient(remoteFailure("not_found", message));
+    onTestFinished(async () => {
+      await client.close();
+    });
+    const result = await client.execute("procedure_pseudo_code", {
+      procedure: "main",
+    });
+    if (result.ok) throw new Error("Expected an input refusal");
+    const projected = projectAnalysisError(result.error);
+    expect(projected).toMatchObject({
+      code: "invalid_request",
+      message,
+      remediation: {
+        action:
+          "Call list_documents for the open program's name, or omit document to use the current program, then retry.",
+      },
+      details: { diagnostics: { remote_code: "not_found" } },
+    });
+    expect(projected).not.toHaveProperty("recovery");
+  });
+
   it.each([
     ["address_to_file_offset", { address: "0x403010" }, "invalid_request"],
-    ["procedure_pseudo_code", { procedure: "missing" }, "not_found"],
     ["search_bytes", { pattern: "00" }, "invalid_request"],
   ] as const)(
-    "keeps schema recovery for an ordinary %s refusal",
+    "keeps schema recovery for a request the bridge rejected as malformed (%s)",
     async (operation, parameters, remoteCode) => {
       const message = "Fixture bridge rejected the request";
       const client = await createElfClient(remoteFailure(remoteCode, message));

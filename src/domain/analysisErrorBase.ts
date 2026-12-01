@@ -255,8 +255,8 @@ export interface AnalysisErrorOwnPresentation {
   readonly continuing?: AnalysisContinuingCallerGuidance;
   /** The next step; absent keeps the shared fallback. */
   readonly remediation?: string;
-  /** False when the failure cannot clear on retry whatever its code. */
-  readonly retryable?: false;
+  /** What the caller must do before the request can succeed. */
+  readonly retry: AnalysisRetryClass;
   readonly details?: Readonly<Record<string, JsonValue>>;
 }
 
@@ -671,6 +671,7 @@ import type { FileOffsetPartialObservation } from "./native/fileOffsetPartialObs
 import type { NativeCallPartialObservation } from "./native/nativeCallPartialObservation.js";
 import type { HopperCallerReconciliationPartial } from "./native/hopperCallerReconciliation.js";
 import type { AnalysisErrorProjection } from "./analysisErrorProjection.js";
+import type { AnalysisRetryClass } from "./analysisErrorClassification.js";
 import type {
   ElectronActiveObservationResult,
   ElectronActivePartialObservation,

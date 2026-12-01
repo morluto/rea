@@ -28,9 +28,17 @@ it("reports the selected path and cause when it cannot resolve the event log", a
     expect(result.ok).toBe(false);
     if (result.ok || !(result.error instanceof AnalysisInputError))
       throw new Error("Expected input refusal");
-    // A resolved-but-unreadable path does not conform to the input contract, so
-    // the projection asks the caller to inspect the schema and names the path.
-    expect(result.error.conformsToInputContract).toBe(false);
+    // The path is well formed; the host refused it as a regular file, so the
+    // refusal names its own next step instead of the input schema.
+    expect(result.error.conformsToInputContract).toBe(true);
+    expect(projectAnalysisError(result.error)).toMatchObject({
+      code: "invalid_request",
+      remediation: {
+        action:
+          "Select an existing, readable regular file as path, then retry.",
+      },
+    });
+    expect(projectAnalysisError(result.error)).not.toHaveProperty("recovery");
     expect(result.error.issues).toEqual([
       {
         path: ["path"],

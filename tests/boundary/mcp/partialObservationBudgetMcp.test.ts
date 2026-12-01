@@ -198,6 +198,8 @@ it("delivers an over-budget partial observation as its summary with a cursor on 
     category: "resource_constraint",
     message: "The fixture stopped after completing its observation.",
     retryable: true,
+    // Occupied capacity admits the same request later.
+    retry_class: "same_call",
     // Guidance is delivered as its owning projection words it.
     remediation: projectAnalysisError(
       stoppedWith(undefined, "inspect_binary_layout"),

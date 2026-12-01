@@ -135,9 +135,12 @@ it("keeps a computer up, forwards actions with their images and tears it down on
   });
   expect(await runner.notes("teardowns.jsonl")).toHaveLength(1);
   const after = await act("screenshot");
-  expect(parseMcpToolError(after).error.message).toContain(
-    "start_build_computer",
-  );
+  // A closed computer's id names nothing; the refusal names the next step.
+  expect(parseMcpToolError(after).error).toMatchObject({
+    code: "invalid_request",
+    message: "No build computer has this id in this REA server.",
+    remediation: { action: "Start one with start_build_computer." },
+  });
 });
 
 it("renders a build bundle from a request with REA's payload and starts it", async () => {
@@ -766,6 +769,10 @@ it("cancels a computer's call in progress on close and refuses the calls waiting
   expect(await runner.notes("teardowns.jsonl")).toHaveLength(1);
   expect(
     parseMcpToolError(await call("act_on_build_computer", { action: "wait" }))
-      .error.message,
-  ).toContain("start_build_computer");
+      .error,
+  ).toMatchObject({
+    code: "invalid_request",
+    message: "No build computer has this id in this REA server.",
+    remediation: { action: "Start one with start_build_computer." },
+  });
 });
