@@ -3,7 +3,10 @@ import {
   AnalysisProtocolError,
   AnalysisResourceConstraintError,
 } from "../domain/analysisErrorCore.js";
-import type { FixedAllowance } from "../domain/fixedAllowanceRemediation.js";
+import {
+  fixedAllowanceOptions,
+  type FixedAllowance,
+} from "../domain/fixedAllowanceRemediation.js";
 
 /** Authored byte-validation failure, distinct from arbitrary upstream protocol diagnostics. */
 export class McpHttpUtf8Error extends AnalysisProtocolError {
@@ -20,20 +23,19 @@ export class McpHttpMessageLimitError extends AnalysisResourceConstraintError {
   readonly ceiling: FixedAllowance & { readonly limit: number };
 
   constructor(label: string, limit: number) {
-    const ceiling = {
-      name: `The ${label} message allowance of ${String(limit)} bytes`,
-      kind: "bytes" as const,
-      limit,
-      unit: "bytes",
-    };
+    const options = fixedAllowanceOptions(
+      `The ${label} message allowance of ${String(limit)} bytes`,
+      "bytes",
+      { limit, unit: "bytes" },
+    );
     super(
       "mcp_http_response",
       "transport",
       `Upstream ${label} reply exceeded the ${String(limit)}-byte message limit; no partial Evidence was returned.`,
       { max_response_bytes: limit },
-      { retryable: false, fixedAllowance: ceiling },
+      options,
     );
-    this.ceiling = ceiling;
+    this.ceiling = { ...options.fixedAllowance, limit };
   }
 }
 
@@ -50,23 +52,37 @@ const messageByteCounter = (
 ): ((bytes: Uint8Array) => number) => {
   let current = 0;
   // SSE lines end in CRLF, LF or CR; a blank line ends an event. The state
-  // carries across chunks.
+  // carries across chunks. A blank line ended by CR resets the count only
+  // after its possible LF, so the whole separator belongs to its event.
   let lineLength = 0;
   let afterCr = false;
+  let resetPending = false;
   return (bytes) => {
     if (!eventStream) return (current += bytes.byteLength);
     let largest = current;
     for (const byte of bytes) {
+      const crlf = afterCr && byte === 0x0a;
+      if (resetPending && !crlf) {
+        current = 0;
+        resetPending = false;
+      }
       current += 1;
       if (current > largest) largest = current;
-      if (byte === 0x0a && afterCr) {
+      if (crlf) {
         // The LF of a CRLF pair; the CR already ended the line.
         afterCr = false;
+        if (resetPending) {
+          current = 0;
+          resetPending = false;
+        }
         continue;
       }
       afterCr = byte === 0x0d;
       if (byte === 0x0a || byte === 0x0d) {
-        if (lineLength === 0) current = 0;
+        if (lineLength === 0) {
+          if (afterCr) resetPending = true;
+          else current = 0;
+        }
         lineLength = 0;
       } else lineLength += 1;
     }
