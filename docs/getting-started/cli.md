@@ -1838,7 +1838,8 @@ Selected own JSON members, including `__proto__`, remain ordinary output data.
 Array selectors retain an array result: `rows[0].name` selects the first row,
 and `rows[-1].name` selects the last. A slice excludes its end index;
 `rows[1,]` selects from the second row onward, `rows[,2]` selects the first two,
-and `rows[]` selects every row. An index outside the array selects no rows.
+and `rows[]` selects every row. `[index]` requires a finite integer. An index
+outside the array selects no rows.
 
 Sibling array slices that select different fields are combined by original row
 index and emitted in source order, regardless of selector order. Selecting a
