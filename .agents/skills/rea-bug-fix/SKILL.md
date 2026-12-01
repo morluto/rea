@@ -62,5 +62,15 @@ if one seems needed, state the concrete failure mode, likelihood and cost and
 get agreement first. Mark output or input changes that break a previously
 valid call as breaking, with migration.
 
+## Before pushing
+
+- If you changed a tool contract or schema, run
+  `npm run verify:advertised-schemas -- --update-summary` and commit the
+  updated summary.
+- CI selects only tests that import a changed file directly. When the changed
+  behavior is reached through the server, CLI or setup, search the tests for
+  the codes and fields you changed and run those files with
+  `npm run test:focused`.
+
 Report the root cause, the structural fix, the sibling paths checked, the
 validation you ran, and anything left for later.

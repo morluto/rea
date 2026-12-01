@@ -58,7 +58,9 @@ When adding or revising contracts and services:
 - Keep input schemas flat (avoid redundant root unions whose branches share
   identical fields) so compact advertised schemas stay `inline`; refresh
   advertised schemas (`npm run verify:advertised-schemas -- --update-summary`)
-  and run `npm run docs:check` after contract changes.
+  and run `npm run docs:check` after contract changes. CI selects only tests
+  that import a changed file directly, so also run the tests that reach the
+  changed behavior through the server, CLI or setup.
 - Reuse shared application runners (`executeArtifactInspection`,
   `executeProviderOperation`, `executeRetainedSummaryOperation`) instead of
   adding pass-through wrapper services, and migrate callers directly with zero
