@@ -5,6 +5,8 @@
 
 # REA: Reverse Engineer Anything
 
+<img src="docs/assets/rea-logo.png" alt="REA: Reverse Engineer Anything logo" width="240">
+
 ### One MCP for reverse engineering across binaries, applications, and runtime behavior.
 
 **See a feature you like. Understand how it works, down to the binary level.**
@@ -19,11 +21,11 @@
 
 **[Website](https://rea.tools/) · [Guides](https://rea.tools/guides/) · [Showcases](https://rea.tools/showcase/)**
 
-<a href="https://discord.com/invite/GkcryMnJDM"><img alt="Join the REA community on Discord" src="https://img.shields.io/badge/Join%20us%20on%20Discord-5865F2?style=for-the-badge&logo=discord&logoColor=white" height="40"></a>
+<a href="https://discord.com/invite/GkcryMnJDM"><img alt="Join the REA community on Discord" src="https://img.shields.io/badge/Join%20us%20on%20Discord-5865F2?style=for-the-badge&logo=discord&logoColor=white" height="40"></a> <a href="https://x.com/intent/follow?screen_name=reatools"><img alt="Follow REA on X" src="https://img.shields.io/badge/Follow%20us%20on%20X-000000?style=for-the-badge&logo=x&logoColor=white" height="40"></a>
 
 [Quick start](#quick-start) · [Showcases](#showcases) · [How REA works](#how-rea-works) · [What you can analyze](#what-you-can-analyze) · [Build RL environments](#build-rl-environments) · [FAQ](#faq) · [Documentation](#documentation)
 
-<a href="docs/getting-started/installation.md#user-owned-npm-installation"><code>npm install --global rea-agents</code></a> · <code>rea setup</code>
+<code>npx rea-agents setup</code>
 
 </div>
 
@@ -50,6 +52,16 @@
   </a><br />
   <sub>Discord · Q&amp;A · Show and Tell</sub>
 </td>
+<td align="center" width="360">
+  <a href="https://x.com/intent/follow?screen_name=reatools">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="docs/assets/x-dark.svg" />
+      <img src="docs/assets/x.svg" height="42" alt="X" />
+    </picture><br />
+    <strong>Follow REA on X</strong>
+  </a><br />
+  <sub>@reatools · Releases · Showcases</sub>
+</td>
 </tr>
 </table>
 
@@ -72,18 +84,11 @@ instructions by operating system, agent, and analysis provider.
 
 ### Connect your agent (MCP)
 
-With [Node.js and npm](docs/reference/supported-targets.md) installed, run these
-commands from a trusted directory outside the project you plan to analyze.
-
-Client setup needs Node.js and REA paths that remain available after updates,
-plus a writable npm prefix. For system Node.js, `nvm`, `fnm`, or another version
-manager, follow the
-[installation guide](docs/getting-started/installation.md#package-runners-and-global-installation)
-before these commands.
+With [Node.js and npm](docs/reference/supported-targets.md) installed, run this from a trusted
+directory outside the project you plan to analyze.
 
 ```bash
-npm install --global rea-agents
-rea setup
+npx rea-agents setup
 ```
 
 Choose your agent, review and approve the setup plan, then restart your agent.
@@ -112,7 +117,7 @@ npx -y rea-agents@latest analyze-javascript-application /absolute/path/to/app --
 The result includes modules, imports, Electron boundaries and their evidence.
 Replace the path with your target, such as `"D:/apps/example"` on Windows.
 
-[To install the `rea` command for regular use](docs/getting-started/installation.md#user-owned-npm-installation):
+To install the `rea` command for regular use:
 
 ```bash
 npm install --global rea-agents
@@ -133,14 +138,14 @@ instructions.
 rea update
 ```
 
-To install the latest release globally and refresh your agent setup:
+If you use `npx`, refresh your agent setup with:
 
 ```bash
-npm install --global rea-agents@latest
-rea setup
+npx rea-agents@latest setup
 ```
 
-Review the setup changes and restart your agent. See
+Review the setup changes and restart your agent. You can also ask your agent
+to update REA for you. See
 [update and uninstall instructions](docs/getting-started/installation.md#diagnose-update-and-remove)
 for package runner options and troubleshooting.
 
@@ -252,7 +257,7 @@ Hopper manually if needed. See
 <details>
 <summary><strong>What does installing the skill from skills.sh do?</strong></summary>
 
-The skill supplies investigation instructions for your agent. Install globally with `npm install --global rea-agents` and run `rea setup`
+The skill supplies investigation instructions for your agent. Use `npx rea-agents setup`
 to register REA's MCP server and install the matching instructions, then restart
 your agent. See [skill-only installation](docs/getting-started/installation.md#skill-only-installation).
 
@@ -286,11 +291,10 @@ For a CLI installed with `npm install --global` or `bun add --global`:
 rea update
 ```
 
-To refresh with the latest global release:
+For agent setup through `npx`:
 
 ```bash
-npm install --global rea-agents@latest
-rea setup
+npx rea-agents@latest setup
 ```
 
 If you're using an agent, complete the [setup refresh](#update-rea) and restart

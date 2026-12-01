@@ -5,6 +5,8 @@
 
 # REA: എന്തും Reverse Engineer ചെയ്യുക
 
+<img src="../assets/rea-logo.png" alt="REA: എന്തും Reverse Engineer ചെയ്യുക" width="240">
+
 ### Binaries, applications, runtime behavior എന്നിവയുടെ Reverse Engineering-നായി ഒരൊറ്റ MCP.
 
 **നിങ്ങൾക്ക് ഇഷ്ടപ്പെട്ട ഒരു feature കണ്ടോ? അത് എങ്ങനെ പ്രവർത്തിക്കുന്നു എന്ന് binary തലത്തിലേക്ക് വരെ മനസ്സിലാക്കൂ.**
@@ -19,11 +21,11 @@
 
 **[വെബ്സൈറ്റ്](https://rea.tools/) · [ഗൈഡുകൾ](https://rea.tools/guides/) · [ഉദാഹരണങ്ങൾ](https://rea.tools/showcase/)**
 
-<a href="https://discord.com/invite/GkcryMnJDM"><img alt="Discord-ൽ REA കമ്മ്യൂണിറ്റിയിൽ ചേരുക" src="https://img.shields.io/badge/Join%20us%20on%20Discord-5865F2?style=for-the-badge&logo=discord&logoColor=white" height="40"></a>
+<a href="https://discord.com/invite/GkcryMnJDM"><img alt="Discord-ൽ REA കമ്മ്യൂണിറ്റിയിൽ ചേരുക" src="https://img.shields.io/badge/Join%20us%20on%20Discord-5865F2?style=for-the-badge&logo=discord&logoColor=white" height="40"></a> <a href="https://x.com/intent/follow?screen_name=reatools"><img alt="X-ൽ REA-യെ ഫോളോ ചെയ്യുക" src="https://img.shields.io/badge/Follow%20us%20on%20X-000000?style=for-the-badge&logo=x&logoColor=white" height="40"></a>
 
 [ദ്രുതാരംഭം](#ദ്രുതാരംഭം) · [ഉദാഹരണങ്ങൾ](#ഉദാഹരണങ്ങൾ) · [REA എങ്ങനെ പ്രവർത്തിക്കുന്നു](#rea-എങ്ങനെ-പ്രവർത്തിക്കുന്നു) · [എന്തൊക്കെ വിശകലനം ചെയ്യാം](#എന്തൊക്കെ-വിശകലനം-ചെയ്യാം) · [RL പരിതസ്ഥിതികൾ നിർമ്മിക്കുക](#build-rl-environments) · [പതിവുചോദ്യങ്ങൾ](#പതിവുചോദ്യങ്ങൾ) · [ഡോക്യുമെന്റേഷൻ](#ഡോക്യുമെന്റേഷൻ)
 
-<a href="../getting-started/installation.md#user-owned-npm-installation"><code>npm install --global rea-agents</code></a> · <code>rea setup</code>
+<code>npx rea-agents setup</code>
 
 </div>
 
@@ -50,6 +52,16 @@
   </a><br />
   <sub>Discord · ചോദ്യോത്തരങ്ങൾ · അനുഭവങ്ങളും കണ്ടെത്തലുകളും പങ്കിടുക</sub>
 </td>
+<td align="center" width="360">
+  <a href="https://x.com/intent/follow?screen_name=reatools">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="../assets/x-dark.svg" />
+      <img src="../assets/x.svg" height="42" alt="X" />
+    </picture><br />
+    <strong>X-ൽ REA-യെ ഫോളോ ചെയ്യുക</strong>
+  </a><br />
+  <sub>@reatools · റിലീസുകൾ · ഷോകേസുകൾ</sub>
+</td>
 </tr>
 </table>
 
@@ -73,11 +85,8 @@ Setup നിങ്ങളുടെ agent-ിൽ REA രജിസ്റ്റർ �
 
 [Node.js, npm](../reference/supported-targets.md) എന്നിവ ഇൻസ്റ്റാൾ ചെയ്ത ശേഷം പരിശോധിക്കേണ്ട പ്രോജക്റ്റിന് പുറത്തുള്ള വിശ്വസനീയമായ ഡയറക്ടറിയിൽ നിന്ന് ഈ കമാൻഡ് പ്രവർത്തിപ്പിക്കുക.
 
-ക്ലയന്റ് സജ്ജീകരണത്തിന് അപ്‌ഡേറ്റുകൾക്കുശേഷവും ലഭ്യമായി തുടരുന്ന Node.js, REA പാതകളും എഴുതാൻ കഴിയുന്ന npm പ്രിഫിക്സും ആവശ്യമാണ്. സിസ്റ്റത്തിൽ ഇൻസ്റ്റാൾ ചെയ്ത Node.js, `nvm`, `fnm`, അല്ലെങ്കിൽ മറ്റൊരു പതിപ്പ് മാനേജർ ഉപയോഗിക്കുകയാണെങ്കിൽ, ഈ കമാൻഡുകൾ പ്രവർത്തിപ്പിക്കുന്നതിന് മുമ്പ് [ഇൻസ്റ്റലേഷൻ മാർഗ്ഗനിർദ്ദേശം](../getting-started/installation.md#package-runners-and-global-installation) പിന്തുടരുക.
-
 ```bash
-npm install --global rea-agents
-rea setup
+npx rea-agents setup
 ```
 
 നിങ്ങൾ ഉപയോഗിക്കുന്ന agents തിരഞ്ഞെടുക്കുക, നിർദ്ദേശിച്ച മാറ്റങ്ങൾ പരിശോധിക്കുക, തുടർന്ന് അവയ്ക്ക് അനുമതി നൽകുക. നിലവിലുള്ള configuration-ന്റെ backup-ുകൾ സൂക്ഷിച്ചുകൊണ്ട് setup, REA-യുടെ MCP server-ഉം അനുയോജ്യമായ workflow നിർദ്ദേശങ്ങളും ചേർക്കും. അതിനുശേഷം നിങ്ങളുടെ agent വീണ്ടും ആരംഭിക്കുക.
@@ -102,7 +111,7 @@ npx -y rea-agents@latest analyze-javascript-application /absolute/path/to/app --
 
 ഫലത്തിൽ modules, imports, Electron boundaries, അവയ്ക്കുള്ള തെളിവുകൾ എന്നിവ ഉൾപ്പെടും. `/absolute/path/to/app` എന്നതിന് പകരം നിങ്ങളുടെ target-ന്റെ path നൽകുക; Windows-ൽ ഉദാഹരണത്തിന് `"D:/apps/example"` ഉപയോഗിക്കാം.
 
-[സാധാരണ ഉപയോഗത്തിനായി `rea` command ഇൻസ്റ്റാൾ ചെയ്യാൻ:](../getting-started/installation.md#user-owned-npm-installation)
+സാധാരണ ഉപയോഗത്തിനായി `rea` command ഇൻസ്റ്റാൾ ചെയ്യാൻ:
 
 ```bash
 npm install --global rea-agents
@@ -121,11 +130,10 @@ Native analysis നടത്തുന്നതിന് മുമ്പ് ഒ�
 rea update
 ```
 
-ഏറ്റവും പുതിയ പതിപ്പ് ഗ്ലോബലായി ഇൻസ്റ്റാൾ ചെയ്ത് agent setup പുതുക്കാൻ:
+`npx` ഉപയോഗിക്കുന്നുവെങ്കിൽ, agent setup പുതുക്കാൻ:
 
 ```bash
-npm install --global rea-agents@latest
-rea setup
+npx rea-agents@latest setup
 ```
 
 [അപ്‌ഡേറ്റും അൺഇൻസ്റ്റാളും](../getting-started/installation.md#diagnose-update-and-remove)
@@ -217,7 +225,7 @@ Local MCP servers പിന്തുണയ്ക്കുന്ന ഏത് age
 <details>
 <summary><strong>skills.sh-ൽ നിന്ന് skill ഇൻസ്റ്റാൾ ചെയ്യുന്നത് എന്താണ് ചെയ്യുന്നത്?</strong></summary>
 
-ഈ skill നിങ്ങളുടെ agent-ന് അന്വേഷണ നിർദ്ദേശങ്ങൾ നൽകുന്നു. REA-യുടെ MCP server രജിസ്റ്റർ ചെയ്യാനും അനുയോജ്യമായ നിർദ്ദേശങ്ങൾ ഇൻസ്റ്റാൾ ചെയ്യാനും `npm install --global rea-agents` / `rea setup` ഉപയോഗിക്കുക; തുടർന്ന് നിങ്ങളുടെ agent വീണ്ടും ആരംഭിക്കുക. [Skill-only installation](../getting-started/installation.md#skill-only-installation) കാണുക.
+ഈ skill നിങ്ങളുടെ agent-ന് അന്വേഷണ നിർദ്ദേശങ്ങൾ നൽകുന്നു. REA-യുടെ MCP server രജിസ്റ്റർ ചെയ്യാനും അനുയോജ്യമായ നിർദ്ദേശങ്ങൾ ഇൻസ്റ്റാൾ ചെയ്യാനും `npx rea-agents setup` ഉപയോഗിക്കുക; തുടർന്ന് നിങ്ങളുടെ agent വീണ്ടും ആരംഭിക്കുക. [Skill-only installation](../getting-started/installation.md#skill-only-installation) കാണുക.
 
 </details>
 
@@ -246,11 +254,10 @@ REA targets local ആയി വിശകലനം ചെയ്യുന്നു
 rea update
 ```
 
-ഏറ്റവും പുതിയ ഗ്ലോബൽ പതിപ്പിലേക്ക് പുതുക്കാൻ:
+`npx` വഴി agent setup നടത്തുന്നതിനായി:
 
 ```bash
-npm install --global rea-agents@latest
-rea setup
+npx rea-agents@latest setup
 ```
 
 നിങ്ങൾ agent ഉപയോഗിക്കുന്നുണ്ടെങ്കിൽ, [setup പുതുക്കൽ](#rea-അപ്‌ഡേറ്റ്-ചെയ്യുക) പൂർത്തിയാക്കി അത് വീണ്ടും ആരംഭിക്കുക. അതേ task വീണ്ടും ശ്രമിക്കുക. പ്രശ്നം തുടരുകയാണെങ്കിൽ, നിങ്ങളുടെ REA version, target type, പ്രശ്നം ആവർത്തിക്കാൻ ആവശ്യമായ ഘട്ടങ്ങൾ, error output എന്നിവ ഉൾപ്പെടുത്തി [issue തുറക്കുക](https://github.com/morluto/rea/issues).

@@ -1,3 +1,4 @@
+import { budgetedSummaryOf } from "../../fixtures/mcpClientProjection.js";
 import {
   OCI_IMAGE_LAYOUT_BUDGETS,
   ociImageLayoutSchema,
@@ -139,7 +140,7 @@ mcpTest(
         true,
       );
       const summary = layoutContract.outputSchema.parse(
-        summarized.structuredContent,
+        budgetedSummaryOf(summarized),
       );
       expect(summary).toMatchObject({
         operation: "inspect_analysis_view",

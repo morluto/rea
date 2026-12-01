@@ -26,6 +26,10 @@ const common = {
   category: categorySchema,
   message: z.string().min(1),
   retryable: z.boolean(),
+  // Always produced; optional when reading errors retained by earlier releases.
+  retry_class: z
+    .enum(["same_call", "change_first", "never", "unknown_outcome"])
+    .optional(),
   retry: z.enum(["none", "backoff", "after_change"]).optional(),
   remediation: remediationSchema,
   recovery: analysisErrorRecoverySchema.optional(),

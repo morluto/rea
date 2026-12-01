@@ -5,6 +5,8 @@
 
 # REA: Rekayasa Balik Apa Pun
 
+<img src="../assets/rea-logo.png" alt="REA: Rekayasa Balik Apa Pun" width="240">
+
 ### Satu MCP untuk rekayasa balik pada berbagai biner, aplikasi, dan perilaku saat runtime.
 
 **Melihat fitur yang Anda sukai. Pahami cara kerjanya hingga ke tingkat biner.**
@@ -19,11 +21,11 @@
 
 **[Situs Web](https://rea.tools/id/) · [Panduan](https://rea.tools/id/guides/) · [Contoh Penggunaan](https://rea.tools/id/showcase/)**
 
-<a href="https://discord.com/invite/GkcryMnJDM"><img alt="Bergabunglah dengan komunitas REA di Discord" src="https://img.shields.io/badge/Join%20us%20on%20Discord-5865F2?style=for-the-badge&logo=discord&logoColor=white" height="40"></a>
+<a href="https://discord.com/invite/GkcryMnJDM"><img alt="Bergabunglah dengan komunitas REA di Discord" src="https://img.shields.io/badge/Join%20us%20on%20Discord-5865F2?style=for-the-badge&logo=discord&logoColor=white" height="40"></a> <a href="https://x.com/intent/follow?screen_name=reatools"><img alt="Ikuti REA di X" src="https://img.shields.io/badge/Follow%20us%20on%20X-000000?style=for-the-badge&logo=x&logoColor=white" height="40"></a>
 
 [Mulai Cepat](#mulai-cepat) · [Contoh Penggunaan](#contoh-penggunaan) · [Cara Kerja REA](#cara-kerja-rea) · [Hal yang Dapat Anda Analisis](#hal-yang-dapat-anda-analisis) · [Membangun lingkungan RL](#build-rl-environments) · [FAQ](#faq) · [Dokumentasi](#dokumentasi)
 
-<a href="../getting-started/installation.md#user-owned-npm-installation"><code>npm install --global rea-agents</code></a> · <code>rea setup</code>
+<code>npx rea-agents setup</code>
 
 </div>
 
@@ -48,6 +50,16 @@
   </a><br />
   <sub>Discord · Tanya Jawab · Berbagi Hasil</sub>
 </td>
+<td align="center" width="360">
+  <a href="https://x.com/intent/follow?screen_name=reatools">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="../assets/x-dark.svg" />
+      <img src="../assets/x.svg" height="42" alt="X" />
+    </picture><br />
+    <strong>Ikuti REA di X</strong>
+  </a><br />
+  <sub>@reatools · Rilis · Showcase</sub>
+</td>
 </tr>
 </table>
 
@@ -71,11 +83,8 @@ Proses penyiapan mendaftarkan REA ke agen Anda dan memasang instruksi alur kerja
 
 Setelah memasang [Node.js dan npm](../reference/supported-targets.md), jalankan perintah ini dari direktori tepercaya di luar proyek yang ingin Anda analisis.
 
-Penyiapan klien memerlukan jalur Node.js dan REA yang tetap tersedia setelah pembaruan, serta prefiks npm yang dapat ditulisi. Jika menggunakan Node.js yang terpasang pada sistem, `nvm`, `fnm`, atau pengelola versi lain, ikuti [panduan instalasi](../getting-started/installation.md#package-runners-and-global-installation) sebelum menjalankan perintah ini.
-
 ```bash
-npm install --global rea-agents
-rea setup
+npx rea-agents setup
 ```
 
 Pilih agen yang ingin digunakan, tinjau perubahan yang diusulkan, lalu setujui perubahan tersebut. Proses penyiapan menambahkan server MCP REA dan instruksi alur kerja yang sesuai, serta membuat cadangan konfigurasi yang sudah ada. Setelah itu, mulai ulang agen Anda.
@@ -100,7 +109,7 @@ npx -y rea-agents@latest analyze-javascript-application /absolute/path/to/app --
 
 Hasilnya mencakup modul, impor, batas antarkomponen Electron, dan bukti yang mendasarinya. Ganti jalur tersebut dengan lokasi target Anda, misalnya `"D:/apps/example"` di Windows.
 
-[Untuk memasang perintah `rea` agar dapat digunakan secara rutin:](../getting-started/installation.md#user-owned-npm-installation)
+Untuk memasang perintah `rea` agar dapat digunakan secara rutin:
 
 ```bash
 npm install --global rea-agents
@@ -119,11 +128,10 @@ Untuk CLI yang dipasang melalui `npm install --global` atau `bun add --global`:
 rea update
 ```
 
-Untuk memasang rilis terbaru secara global dan menyegarkan penyiapan agen:
+Jika Anda menggunakan `npx`, perbarui penyiapan agen dengan:
 
 ```bash
-npm install --global rea-agents@latest
-rea setup
+npx rea-agents@latest setup
 ```
 
 [Pembaruan dan penghapusan instalasi](../getting-started/installation.md#diagnose-update-and-remove)
@@ -219,7 +227,7 @@ Lihat [startup dan pemecahan masalah Hopper](../getting-started/installation.md#
 <details>
 <summary><strong>Apa fungsi memasang skill dari skills.sh?</strong></summary>
 
-Skill tersebut menyediakan instruksi investigasi untuk agen Anda. Gunakan `npm install --global rea-agents` / `rea setup` untuk mendaftarkan server MCP REA dan memasang instruksi yang sesuai, lalu mulai ulang agen Anda.
+Skill tersebut menyediakan instruksi investigasi untuk agen Anda. Gunakan `npx rea-agents setup` untuk mendaftarkan server MCP REA dan memasang instruksi yang sesuai, lalu mulai ulang agen Anda.
 
 Lihat [instalasi khusus skill](../getting-started/installation.md#skill-only-installation).
 
@@ -250,11 +258,10 @@ Untuk CLI yang dipasang melalui `npm install --global` atau `bun add --global`:
 rea update
 ```
 
-Untuk menyegarkan ke rilis global terbaru:
+Untuk penyiapan agen melalui `npx`:
 
 ```bash
-npm install --global rea-agents@latest
-rea setup
+npx rea-agents@latest setup
 ```
 
 Jika Anda menggunakan agen, selesaikan [pembaruan penyiapan](#perbarui-rea) dan mulai ulang agen tersebut.

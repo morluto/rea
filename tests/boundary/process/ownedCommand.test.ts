@@ -30,6 +30,7 @@ import { liveProcesses } from "../../../src/process/ProcessOwnershipProcessTree.
 import { waitForProviderProcessReady } from "../../fixtures/providerProcess.js";
 import { createDeferred } from "../../fixtures/binarySession.js";
 import { phaseArrival, phaseGate } from "../../support/lifecycleHarness.js";
+import { expectProcessRunning } from "../../support/process/observePosixProcess.js";
 
 const command = (script: string) => ({
   command: process.execPath,
@@ -614,7 +615,7 @@ it.skipIf(process.platform === "win32")(
         if (remainsLive) await delay(25);
       }
       expect(remainsLive).toBe(false);
-      expect(() => process.kill(unrelated.process.pid!, 0)).not.toThrow();
+      await expectProcessRunning(unrelated.process.pid);
     } finally {
       const descendant = descendantOwner;
       const results = await Promise.allSettled([
@@ -783,10 +784,10 @@ it.skipIf(process.platform === "win32").each(["cancelled", "timeout"] as const)(
       ]);
       // An unresolved member does not grant authority to signal the shared group.
       const acquiredPid = launched.ownership.leaderPid;
-      expect(() => process.kill(acquiredPid, 0)).not.toThrow();
+      await expectProcessRunning(acquiredPid);
       if (cleanup?.cleaned === false) {
         for (const member of cleanup.failures ?? []) {
-          expect(() => process.kill(member.pid, 0)).not.toThrow();
+          await expectProcessRunning(member.pid);
           expect(failure.cleanupFailure).toContain(String(member.pid));
         }
       }

@@ -534,7 +534,13 @@ describe("selected extraction ownership and rollback", () => {
     const result = await extract(data.target, output, [
       data.selected.occurrence_id,
     ]);
-    expect(result).toMatchObject({ ok: false, error: { reason: "path" } });
+    expect(result).toMatchObject({
+      ok: false,
+      error: {
+        _tag: "AnalysisInputError",
+        issues: [expect.objectContaining({ path: ["output_root"] })],
+      },
+    });
     expect(await readFile(join(output, "keep.txt"), "utf8")).toBe(
       "caller data",
     );
