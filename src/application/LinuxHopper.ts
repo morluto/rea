@@ -67,9 +67,10 @@ export type HopperSetupSupport =
 /**
  * Decide automated Hopper installation once from host facts, so setup
  * planning and doctor advice agree. An unknown or unparseable macOS version
- * and an unidentified Linux distribution are not eligible. macOS 12 is REA's
- * own floor; the selected Hopper release's minimum is unknown until the
- * installer reads it.
+ * and an unidentified Linux distribution are not eligible; the macOS advice
+ * then reports that its version is unknown instead of naming a version floor
+ * the host may already meet. macOS 12 is REA's own floor; the selected Hopper
+ * release's minimum is unknown until the installer reads it.
  */
 export const hopperSetupSupport = (
   platform: NodeJS.Platform,
@@ -78,7 +79,13 @@ export const hopperSetupSupport = (
 ): HopperSetupSupport => {
   if (platform === "darwin") {
     const major = macosMajorVersion(macosVersion);
-    return major !== undefined && major >= 12
+    if (major === undefined)
+      return {
+        supported: false,
+        remediation:
+          "The macOS version could not be determined. Check /usr/bin/sw_vers -productVersion and rerun doctor.",
+      };
+    return major >= 12
       ? { supported: "unknown", check: "release-minimum-macos" }
       : { supported: false, remediation: "Upgrade to macOS 12 or newer." };
   }
