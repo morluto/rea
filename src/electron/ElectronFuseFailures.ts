@@ -9,12 +9,12 @@ import {
   ArtifactFileCleanupFailure,
   artifactFileCompletion,
   artifactFileCancellationError,
+  projectSelectedArtifactFileFailure,
 } from "../resources/index.js";
 import { analysisErrorWithCleanupDependencies } from "../domain/analysisErrorCleanup.js";
 import { regularFileCancellation } from "../filesystem/OwnedRegularFile.js";
 import { AnalysisError } from "../domain/analysisErrorBase.js";
 import {
-  AnalysisAccessDeniedError,
   AnalysisArtifactChangedError,
   AnalysisInputError,
   AnalysisOutputError,
@@ -113,24 +113,13 @@ export const electronFuseFailure = (
       "Electron fuse reader produced a report outside its schema.",
       { cause },
     );
-  if (cause instanceof Error && "code" in cause) {
-    if (cause.code === "EACCES" || cause.code === "EPERM")
-      return new AnalysisAccessDeniedError(operation, path, cause.code, {
-        cause,
-      });
-    if (
-      ["ENOENT", "ENOTDIR", "ELOOP", "ENAMETOOLONG"].includes(
-        String(cause.code),
-      )
-    )
-      return new AnalysisInputError(operation, { cause }, [
-        {
-          path: ["path"],
-          reason: "invalid_value",
-          message: `Selected artifact could not be read (${String(cause.code)}): ${path}.`,
-        },
-      ]);
-  }
+  const selected = projectSelectedArtifactFileFailure(
+    cause,
+    operation,
+    path,
+    "artifact",
+  );
+  if (selected !== undefined) return selected;
   return new ProviderAdapterError(
     ELECTRON_FUSE_PROVIDER_IDENTITY.id,
     operation,

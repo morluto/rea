@@ -1064,7 +1064,7 @@ describe("ReleaseExposureReader package carrier identity", () => {
   );
 });
 
-it("names audit_release_exposure in recovery for a missing artifact", async () => {
+it("names the path to correct for a missing artifact", async () => {
   const root = await createTestTempDirectory("rea-release-exposure-missing-");
   const reader = new ReleaseExposureReader();
   try {
@@ -1074,10 +1074,12 @@ it("names audit_release_exposure in recovery for a missing artifact", async () =
       ignoreText,
     );
     if (result.ok) throw new Error("Expected a missing artifact refusal.");
-    expect(projectAnalysisError(result.error).recovery).toEqual({
-      kind: "inspect_input_contract",
-      operation: "audit_release_exposure",
-    });
+    const projected = projectAnalysisError(result.error);
+    // The path is well formed, so the schema cannot correct it.
+    expect(projected.recovery).toBeUndefined();
+    expect(projected.remediation.action).toBe(
+      "Select an existing, readable regular file as path, then retry.",
+    );
   } finally {
     await reader.close();
   }

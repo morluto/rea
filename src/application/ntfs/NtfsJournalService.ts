@@ -14,6 +14,7 @@ import {
   assertStableArtifactState,
   projectStableArtifactFailure,
   stableArtifactInputOptions,
+  projectSelectedArtifactFileFailure,
   readerIntegrityFailure,
 } from "../../resources/index.js";
 import {
@@ -21,14 +22,12 @@ import {
   type AnalysisError,
 } from "../../domain/analysisErrorBase.js";
 import {
-  AnalysisAccessDeniedError,
   AnalysisCancelledError,
   AnalysisInputError,
   AnalysisTargetFailureError,
   AnalysisResourceConstraintError,
 } from "../../domain/analysisErrorCore.js";
 import { ArtifactOperationError } from "../../domain/artifactOperationError.js";
-import { isSelectedRegularFileError } from "../../filesystem/RegularFile.js";
 import { createEvidence, type Evidence } from "../../domain/evidence.js";
 import { err, ok, type Result } from "../../domain/result.js";
 import {
@@ -131,24 +130,21 @@ const readFailure = (
     });
   if (cause instanceof ArtifactReaderFailure && cause.reason === "path")
     return inputFailure(parameter, cause.message, cause);
-  if (cause instanceof Error && "code" in cause) {
-    if (cause.code === "EACCES" || cause.code === "EPERM")
-      return new AnalysisAccessDeniedError(operation, path, cause.code, {
-        cause,
-      });
-    if (isSelectedRegularFileError(cause))
-      return inputFailure(
-        parameter,
-        `Could not read the selected acquisition at ${path}`,
-        cause,
-      );
-  }
-  return new ArtifactOperationError(
-    operation,
-    "io",
-    undefined,
-    "NTFS acquisition read failed.",
-    { cause },
+  return (
+    projectSelectedArtifactFileFailure(
+      cause,
+      operation,
+      path,
+      "acquisition",
+      parameter,
+    ) ??
+    new ArtifactOperationError(
+      operation,
+      "io",
+      undefined,
+      "NTFS acquisition read failed.",
+      { cause },
+    )
   );
 };
 
