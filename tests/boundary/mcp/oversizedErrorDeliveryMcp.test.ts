@@ -241,6 +241,7 @@ const exerciseDeliveryFailure = async (
       type: "text",
       text: "still connected",
     });
+    return reportedLimits;
   } finally {
     await Promise.all([client.close(), server.close()]);
   }
@@ -261,11 +262,16 @@ it("keeps the SDK connection usable when oversized-error retention is unavailabl
 
 it("retains the complete oversized diagnostic before removing its private structured carrier", async () => {
   const retained: Evidence[] = [];
-  await exerciseDeliveryFailure((evidence) => {
+  const reportedLimits = await exerciseDeliveryFailure((evidence) => {
     retained.push(evidence);
     return ok("added");
   }, "retained");
   expect(retained).toHaveLength(1);
+  // The delivered reference names the record that was actually retained.
+  expect(reportedLimits.evidence_reference).toEqual({
+    kind: "retained-evidence",
+    evidence_id: retained[0]?.evidence_id,
+  });
   expect(retained[0]?.normalized_result).toEqual(
     oversizedFailure().structuredContent,
   );

@@ -1196,13 +1196,9 @@ it("keeps compressed member spans on the physical extent or unknown", async () =
         )?.size,
       ).toBeGreaterThan(fileSize);
     }
-    const span = occurrence?.source_location;
-    if (span === null || span === undefined) {
-      expect(span).toBeNull();
-      continue;
-    }
-    expect(span.length).toBe(occurrence?.compressed_size);
-    expect(span.offset + span.length).toBeLessThanOrEqual(fileSize);
+    // Both declared sizes exceed the physical extent, so no file span can be
+    // published; a span here would point past the stored bytes.
+    expect(occurrence?.source_location).toBeNull();
   }
   for (const occurrence of snapshot.occurrences) {
     const span = occurrence.source_location;

@@ -95,7 +95,7 @@ import { matchNativeFunctions } from "../application/native/NativeFunctionMatchi
 import type { NativeMatchingAllowance } from "../config/nativeMatchingAllowance.js";
 import type { ConfigurationError } from "../domain/configurationErrors.js";
 import type { WebRuntimeService } from "../application/WebRuntimeService.js";
-import { exportWebScriptsValidated } from "../application/WebScriptExportService.js";
+import { exportWebScripts } from "../application/WebScriptExportService.js";
 import type { ArtifactResourceScope } from "../resources/index.js";
 import { DetailedFailure, ReducibleValue } from "./contractToolHandler.js";
 import type { DesktopBuildToolComputers } from "./desktopBuildDelivery.js";
@@ -449,11 +449,14 @@ const SERVICE_TOOL_BINDINGS = {
       run: (input, options) => service.inspect(input, options),
     },
   })) satisfies Bind<WebRuntimeService>,
-  webScripts: ((resources) => ({
+  webScripts: ((resources, retention) => ({
     export_web_scripts: {
       admission: "sdk",
-      run: (input, options) =>
-        exportWebScriptsValidated(input, resources, options),
+      run: (rawInput, options) =>
+        exportWebScripts(rawInput, resources, options, {
+          lookup: retention.evidenceById,
+          recordEvidence: retention.recordEvidence,
+        }),
     },
   })) satisfies Bind<ArtifactResourceScope>,
   javascriptRecovery: ((service) => ({
