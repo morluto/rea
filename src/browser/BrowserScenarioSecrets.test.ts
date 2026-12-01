@@ -129,7 +129,10 @@ describe("browser scenario cursor redaction", () => {
 });
 
 describe("browser scenario literal credentials", () => {
-  const literalScenario = (retain: boolean) =>
+  const literalScenario = (
+    retain: boolean,
+    authorization = "fixture-bearer-token",
+  ) =>
     browserScenarioSchema.parse({
       browser: { mode: "launch", executable_path: "/fixture/chrome" },
       start_url: { url: "https://example.test/" },
@@ -143,7 +146,7 @@ describe("browser scenario literal credentials", () => {
           headers: [
             {
               name: "Authorization",
-              value: { source: "literal", value: "fixture-bearer-token" },
+              value: { source: "literal", value: authorization },
             },
           ],
         },
@@ -170,6 +173,17 @@ describe("browser scenario literal credentials", () => {
     expect(redacted).not.toContain("fixture-bearer-token");
     expect(redacted).not.toContain("fixture-session-value");
     expect(redacted).toContain("[REDACTED:literal:call.authorization]");
+  });
+
+  it("redacts the trimmed spelling fetch sends for a padded inline credential", () => {
+    const resolved = BrowserScenarioSecrets.resolve(
+      literalScenario(false, " Bearer fixture-bearer-token\t"),
+      {},
+    );
+    if (!resolved.ok) throw resolved.error;
+    expect(resolved.value.redact("echo Bearer fixture-bearer-token.")).toBe(
+      "echo [REDACTED:literal:call.authorization].",
+    );
   });
 
   it("leaves inline credentials visible when the caller retains them", () => {
