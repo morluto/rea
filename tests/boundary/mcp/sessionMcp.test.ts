@@ -14,7 +14,7 @@ import { createEvidence } from "../../../src/domain/evidence.js";
 import { ProcessCaptureResourceScope } from "../../../src/process/capture/ProcessCaptureLifecycle.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { createHash } from "node:crypto";
-import { readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { link, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import type { CallToolResult } from "@modelcontextprotocol/server";
@@ -198,42 +198,57 @@ describe("MCP snapshot lifecycle ordering", () => {
 });
 
 describe("MCP output files never replace the open target", () => {
-  it("refuses overwrite: true when the destination is the open target, for every session writer", async () => {
-    directory = await createTestTempDirectory("rea-mcp-protect-target-");
-    const { mcp, first } = await createSessionMcpHarness(
-      directory,
-      provider,
-      resources,
-    );
-    expect(
-      (await mcp.callTool({ name: "open_binary", arguments: { path: first } }))
-        .isError,
-    ).not.toBe(true);
-    const original = await readFile(first);
-    for (const [name, args] of [
-      ["close_binary", { snapshot_path: first, overwrite: true }],
-      ["reset_investigation", { save_path: first, overwrite: true }],
-      ["export_evidence_bundle", { path: first, overwrite: true }],
-    ] as const) {
+  it("refuses overwrite: true when the destination is the open target or a hard link to it, for every session writer", async () => {
+    const root = await createTestTempDirectory("rea-mcp-protect-target-");
+    const owned: Array<{ close(): Promise<unknown> }> = [];
+    try {
+      const { mcp, first } = await createSessionMcpHarness(
+        root,
+        provider,
+        owned,
+      );
+      await callOk(mcp, "open_binary", { path: first });
+      // Another name for the same file: only a device and inode comparison refuses it.
+      const alias = join(root, "alias.hop");
+      await link(first, alias);
+      const original = await readFile(first);
+      for (const destination of [first, alias])
+        for (const [name, args] of [
+          ["close_binary", { snapshot_path: destination, overwrite: true }],
+          ["reset_investigation", { save_path: destination, overwrite: true }],
+          ["export_evidence_bundle", { path: destination, overwrite: true }],
+        ] as const) {
+          const refusal = `${destination} is the open analysis target; choose another destination.`;
+          expect(
+            parseMcpToolError(await mcp.callTool({ name, arguments: args })),
+            `${name} ${destination}`,
+          ).toMatchObject({
+            error: {
+              code: "invalid_request",
+              message: refusal,
+              remediation: { action: refusal },
+              details: {
+                operation: "write",
+                reason: "exists",
+                path: destination,
+              },
+            },
+          });
+          for (const path of [first, alias])
+            expect(
+              Buffer.compare(await readFile(path), original),
+              `${name} ${destination} left ${path}`,
+            ).toBe(0);
+        }
       expect(
-        parseMcpToolError(await mcp.callTool({ name, arguments: args })),
-        name,
-      ).toMatchObject({
-        error: {
-          code: "invalid_request",
-          message: `${first} is the open analysis target; choose another destination.`,
-          remediation: {
-            action: `${first} is the open analysis target; choose another destination.`,
-          },
-          details: { operation: "write", reason: "exists", path: first },
-        },
-      });
-      expect(Buffer.compare(await readFile(first), original), name).toBe(0);
+        structured(
+          await mcp.callTool({ name: "binary_session", arguments: {} }),
+        ).result,
+      ).toMatchObject({ open: true });
+    } finally {
+      // Release the session before the temporary directory's own cleanup runs.
+      await Promise.all(owned.map((resource) => resource.close()));
     }
-    expect(
-      structured(await mcp.callTool({ name: "binary_session", arguments: {} }))
-        .result,
-    ).toMatchObject({ open: true });
   });
 });
 
