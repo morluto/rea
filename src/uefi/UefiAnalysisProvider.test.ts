@@ -672,7 +672,20 @@ it("rolls back staged files if the receipts cannot form a valid extraction resul
     });
   try {
     const result = await provider.execute(extractRequest(imagePath, output));
-    expect(result.ok).toBe(false);
+    // The invalid receipt fails result validation, not cleanup.
+    expect(result).toMatchObject({
+      ok: false,
+      error: {
+        _tag: "ProviderAdapterError",
+        cleanupIncomplete: false,
+        diagnostics: { path: output },
+      },
+    });
+    // The retained schema failure names the invalid receipt field.
+    if (result.ok) return;
+    expect(result.error.cause).toMatchObject({
+      issues: [expect.objectContaining({ path: ["files", 0, "sha256"] })],
+    });
     expect(existsSync(output)).toBe(false);
   } finally {
     writing.mockRestore();
@@ -992,6 +1005,15 @@ it("preserves caller cancellation and cleans up the runtime root when worker sta
       expect(result.error._tag).toBe("AnalysisCancelledError");
       expect(result.error.cleanupIncomplete).toBe(false);
       expect(result.error.secondaryFailures).toEqual([]);
+      // The caller's reason stays in the cancellation's cause chain.
+      const causes: unknown[] = [];
+      for (
+        let cause: unknown = result.error.cause;
+        cause !== undefined;
+        cause = cause instanceof Error ? cause.cause : undefined
+      )
+        causes.push(cause);
+      expect(causes.at(-1)).toBe("caller cancelled during startup");
     }
     expect(createdRootPath).toBeDefined();
     expect(existsSync(createdRootPath!)).toBe(false);

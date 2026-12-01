@@ -10,6 +10,10 @@ and maintenance cost. Keep cosmetic polish with useful fixes; confusing or
 incorrect user instructions warrant standalone corrections. Collect other
 cosmetic-only suggestions in an issue rather than separate PRs.
 
+To fix a reproduced defect, use the [bug fix skill](.agents/skills/rea-bug-fix/SKILL.md)
+to trace it to the boundary that owns it, prove it with an independent
+regression, and remove what the fix supersedes.
+
 For provider wiring, start with
 [`src/composition/binary.ts`](src/composition/binary.ts) for deep candidates and
 the other `src/composition/` factories for tool services, including
@@ -307,7 +311,9 @@ verification prerequisites. Keep the generated addon and manifest uncommitted.
 The general source suite (`npm run test:fast`, `npm run test:changed`, and
 `npm run test:local`) runs on Linux in CI, and Windows CI runs a curated lane.
 On a Windows checkout, some source tests fail because fixtures use POSIX paths,
-`#!/bin/sh` tool stubs, or POSIX rename semantics. Compare failures against the
+`#!/bin/sh` tool stubs, or POSIX rename semantics. Tests that create symbolic
+links also fail with `EPERM` unless Developer Mode is on or the shell is
+elevated. Compare failures against the
 base revision, or run the suite on Linux or WSL, before attributing them to a
 change. The embedded-artifact parent-swap tests exercise the selected-path
 replacement when the rename succeeds; if Windows refuses it while the admitted

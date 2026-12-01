@@ -23,6 +23,7 @@ import { SafeOutputTree } from "../../../src/resources/SafeOutputTree.js";
 import { SafeOutputTreeDestinationRefusal } from "../../../src/resources/SafeOutputTreeAdmission.js";
 import { SafeOutputTreeCreationFailure } from "../../../src/resources/SafeOutputTreeCreationFailure.js";
 import { ArtifactReaderFailure } from "../../../src/resources/ArtifactReader.js";
+import { DestinationPathUnrepresentableFailure } from "../../../src/resources/ArtifactPaths.js";
 
 describe("safe artifact output cleanup", () => {
   it("adopts an empty caller directory without taking authority to remove it", async () => {
@@ -567,6 +568,11 @@ it.each([
   { path: "folder:stream/file.txt", kind: "stream syntax" },
   { path: "Folder/Icon\r", kind: "control character" },
   { path: "Fold\ter/file.txt", kind: "control character" },
+  { path: "Report*.txt", kind: "reserved name character" },
+  { path: "nested/Why?.txt", kind: "reserved name character" },
+  { path: 'Quoted".txt', kind: "reserved name character" },
+  { path: "Piped|.txt", kind: "reserved name character" },
+  { path: "nested/Angled<name>.txt", kind: "reserved name character" },
 ])(
   "refuses Windows $kind before materializing $path",
   async ({ path, kind }) => {
@@ -578,16 +584,49 @@ it.each([
     const message =
       kind === "stream syntax"
         ? `Windows destination cannot materialize artifact path as a regular file: ${path}; ':' denotes alternate data stream syntax.`
-        : `Windows destination cannot materialize artifact path: ${JSON.stringify(path)}; Windows names cannot contain U+0001-U+001F.`;
+        : kind === "control character"
+          ? `Windows destination cannot materialize artifact path: ${JSON.stringify(path)}; Windows names cannot contain U+0001-U+001F.`
+          : `Destination filesystem cannot represent ${JSON.stringify(path)}.`;
+    try {
+      const writing = tree.write(path, source, {
+        sha256: createHash("sha256").update(bytes).digest("hex"),
+        bytes: bytes.byteLength,
+      });
+      // `PublishWebScripts` falls back to an isolated path on this class, so the
+      // type is part of the contract and not only the message.
+      if (kind === "reserved name character")
+        await expect(writing).rejects.toBeInstanceOf(
+          DestinationPathUnrepresentableFailure,
+        );
+      await expect(writing).rejects.toMatchObject({ reason: "path", message });
+      expect(source.destroyed).toBe(true);
+      expect(await readdir(output)).toEqual([]);
+    } finally {
+      expect(await tree.rollback()).toEqual({
+        status: "complete",
+        residualPaths: [],
+      });
+    }
+    expect(await readdir(parent)).toEqual([]);
+  },
+);
+
+it.each(["My Report.txt", "a.b.c", "naïve.txt", "CONIN$notes.txt"])(
+  "materializes the portable Windows name %j",
+  async (path) => {
+    const parent = await createTestTempDirectory("rea-safe-output-portable-");
+    const tree = await SafeOutputTree.create(
+      join(parent, "published"),
+      "win32",
+    );
+    const bytes = Buffer.from("regular file content");
     try {
       await expect(
-        tree.write(path, source, {
+        tree.write(path, Readable.from(bytes), {
           sha256: createHash("sha256").update(bytes).digest("hex"),
           bytes: bytes.byteLength,
         }),
-      ).rejects.toMatchObject({ reason: "path", message });
-      expect(source.destroyed).toBe(true);
-      expect(await readdir(output)).toEqual([]);
+      ).resolves.toMatchObject({ relativePath: path });
     } finally {
       expect(await tree.rollback()).toEqual({
         status: "complete",

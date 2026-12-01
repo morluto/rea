@@ -188,32 +188,66 @@ export class HopperTimeoutError extends HopperError {
   }
 }
 
+/** Selects options without recording a cancellation reason the signal never gave. */
+const NO_CANCELLATION_CAUSE: unique symbol = Symbol("no cancellation cause");
+
+/** Options for a cancellation; `requestSent` says whether Hopper received the request. */
+type HopperCancelledOptions = Omit<AnalysisErrorOptions, "cause"> & {
+  readonly requestSent?: boolean;
+};
+
 /** The caller cancelled a Hopper operation before it completed. */
 export class HopperCancelledError extends HopperError {
   readonly _tag = providerErrorTag("HopperCancelledError");
+  /**
+   * Hopper had received the request. Its single bridge still runs it, so the
+   * outcome is unknown and the request stays active until Hopper replies.
+   */
+  readonly requestSent: boolean;
 
   constructor(
     ...parameters:
       | readonly []
       | readonly [cause: unknown]
-      | readonly [cause: unknown, options: Omit<AnalysisErrorOptions, "cause">]
+      | readonly [cause: unknown, options: HopperCancelledOptions]
   ) {
-    const errorOptions: AnalysisErrorOptions = { ...parameters[1] };
+    const { requestSent = false, ...options } = parameters[1] ?? {};
+    const errorOptions: AnalysisErrorOptions = { ...options };
     // Argument presence matters: an explicit undefined is the caller's reason.
-    if (parameters.length > 0)
+    if (parameters.length > 0 && parameters[0] !== NO_CANCELLATION_CAUSE)
       Object.defineProperty(errorOptions, "cause", {
         configurable: true,
         enumerable: true,
         value: parameters[0],
         writable: true,
       });
-    super("Hopper operation was cancelled", errorOptions);
+    super(
+      requestSent
+        ? "Hopper operation was cancelled after Hopper received it; Hopper may still apply it"
+        : "Hopper operation was cancelled",
+      errorOptions,
+    );
+    this.requestSent = requestSent;
   }
 
   override ownPresentation(): AnalysisErrorOwnPresentation {
+    if (!this.requestSent)
+      return {
+        ...HOPPER_CLASSIFICATIONS.cancelled,
+        details: { operation: "hopper", cleanup: "complete" },
+      };
     return {
       ...HOPPER_CLASSIFICATIONS.cancelled,
-      details: { operation: "hopper", cleanup: "complete" },
+      message:
+        "The operation was cancelled after Hopper received it. Hopper may still apply it.",
+      remediation:
+        "Read the current state before repeating the operation; Hopper may already have applied it.",
+      // Only a caller that keeps the session can watch the request finish.
+      continuing: {
+        remediationAction:
+          "Wait until binary_session.analysis_activity no longer shows the Hopper request, then read the current state before repeating the operation.",
+      },
+      details: { operation: "hopper", cleanup: "pending", outcome: "unknown" },
     };
   }
 }
@@ -226,10 +260,11 @@ export class HopperCancelledError extends HopperError {
  */
 export const hopperCancelledBySignal = (
   signal: AbortSignal | undefined,
+  requestSent = false,
 ): HopperCancelledError =>
   signal?.aborted === true
-    ? new HopperCancelledError(signal.reason)
-    : new HopperCancelledError();
+    ? new HopperCancelledError(signal.reason, { requestSent })
+    : new HopperCancelledError(NO_CANCELLATION_CAUSE, { requestSent });
 
 /** Hopper returned bytes or JSON that do not satisfy the NDJSON RPC contract. */
 export class HopperProtocolError extends HopperError {

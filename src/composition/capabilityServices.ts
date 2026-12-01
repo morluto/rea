@@ -836,7 +836,8 @@ export const createCapabilityServices = (context: CapabilityHostContext) => {
       return createManagedBinarySession();
     },
     createArtifactPathInspection: async () => {
-      const { createArtifactPathInspection } = await import("./binary.js");
+      const { createArtifactPathInspection } =
+        await import("./artifactSession.js");
       return createArtifactPathInspection(
         context.providerEnvironment,
         context.platform,

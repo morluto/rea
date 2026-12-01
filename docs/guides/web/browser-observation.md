@@ -155,9 +155,10 @@ The conservative estimate includes the two decoder-owned decoded input
 buffers, the current image's concatenated IDAT buffer, Node zlib's default
 16 KiB output chunk backing rounded up for retained chunks, the concatenated
 inflate result while its output chunks are retained, one possible extra output
-chunk before zlib checks `maxOutputLength`, unfiltered scanline storage,
-RGB-to-RGBA expansion, and the first retained RGBA image while the second is
-decoded. RGBA output aliases its unfiltered buffer and is counted once.
+chunk before zlib checks `maxOutputLength`, and the separate RGBA buffers.
+RGB expands into a separate RGBA frame. The first RGBA frame uses exactly
+four bytes per pixel while the second image is decoded. Temporary scanlines
+are reconstructed in the inflated buffer, including the second RGBA frame.
 Admission uses checked integer arithmetic before image-sized allocation.
 Caller-owned JSON/base64 strings, input parsing and validation, transport
 buffers, garbage-collector behavior, and other runtime memory are outside this

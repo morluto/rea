@@ -1,3 +1,4 @@
+import type { EvidenceInspectionRecords } from "../../domain/evidenceRecordSummary.js";
 import { InvalidResidualUnknownGraphError } from "../../domain/residualUnknownGraphError.js";
 import { z } from "zod";
 import { Budget } from "../../domain/budget.js";
@@ -88,6 +89,7 @@ export class EvidenceLedger {
   #sortedUnknownHeads: readonly ResidualUnknown[] | undefined;
   #recordBytes = new Map<string, number>();
   #cachedImmutableBundle: EvidenceBundle | undefined;
+  #cachedInspectionRecords: EvidenceInspectionRecords | undefined;
   readonly #retained: Budget;
   constructor(
     private readonly retentionPolicy: InvestigationRetentionPolicy = {},
@@ -223,14 +225,16 @@ export class EvidenceLedger {
     }
     // A record-only bundle cannot change the already-valid unknown graph.
     if (bundle.unknowns.length === 0) {
-      const admitted = this.#admitChanges(
-        "import_evidence_bundle",
-        recordChanges,
-      );
-      if (!admitted.ok) return admitted;
-      for (const evidence of recordChanges.values())
-        this.#records.set(evidence.evidence_id, evidence);
-      this.#commitAccounting(admitted.value);
+      if (recordChanges.size > 0) {
+        const admitted = this.#admitChanges(
+          "import_evidence_bundle",
+          recordChanges,
+        );
+        if (!admitted.ok) return admitted;
+        for (const evidence of recordChanges.values())
+          this.#records.set(evidence.evidence_id, evidence);
+        this.#commitAccounting(admitted.value);
+      }
       return ok({
         recordsAdded,
         unknownsAdded: 0,
@@ -322,6 +326,20 @@ export class EvidenceLedger {
   /** Borrow immutable source records without constructing or hashing a bundle. */
   recordsForAnalysis(): readonly Evidence[] {
     return [...this.#records.values()];
+  }
+
+  /** Read the facts used by partial Evidence inspection in canonical ID order. */
+  evidenceInspectionRecords(): EvidenceInspectionRecords {
+    // Ingestion already deeply seals each record; only the ordered container is new.
+    this.#cachedInspectionRecords ??= Object.freeze({
+      records: Object.freeze(
+        [...this.#records.values()].sort((left, right) =>
+          compareUnicodeCodePoints(left.evidence_id, right.evidence_id),
+        ),
+      ),
+      unknownRevisions: this.#unknownRevisions.size,
+    });
+    return this.#cachedInspectionRecords;
   }
 
   /** Check whether one immutable Evidence ID is present in this ledger. */
@@ -573,6 +591,7 @@ export class EvidenceLedger {
     this.#records.clear();
     this.#unknownRevisions.clear();
     this.#cachedImmutableBundle = undefined;
+    this.#cachedInspectionRecords = undefined;
     this.#unknownHeads.clear();
     this.#sortedUnknownHeads = undefined;
     this.#retained.restore(0);
@@ -766,6 +785,7 @@ export class EvidenceLedger {
 
   #commitAccounting(changes: RetentionChanges): void {
     this.#cachedImmutableBundle = undefined;
+    this.#cachedInspectionRecords = undefined;
     for (const [id, bytes] of changes.recordBytes)
       this.#recordBytes.set(id, bytes);
     // #admitChanges admitted the delta against the same, unchanged allowance.
