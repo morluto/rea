@@ -28,7 +28,7 @@ import {
 import { dotnetBundleFixture } from "./dotnet/DotnetBundle.fixture.js";
 import {
   cArchiveExecutable,
-  pyzArchive,
+  storedPyzMember,
   PYTHON_39_MAGIC,
 } from "./pyinstaller/CArchive.fixture.js";
 import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
@@ -3953,21 +3953,16 @@ it("keeps encrypted text-named PyInstaller members unclassified", async () => {
           payload: Buffer.from("key"),
           compress: false,
         },
-        {
-          name: "PYZ.pyz",
-          typeCode: "z",
-          payload: pyzArchive({
-            magic: PYTHON_39_MAGIC,
-            modules: [
-              {
-                name: "payload.json",
-                typeCode: 2,
-                body: Buffer.from("opaque"),
-              },
-            ],
-          }),
-          compress: false,
-        },
+        storedPyzMember({
+          magic: PYTHON_39_MAGIC,
+          modules: [
+            {
+              name: "payload.json",
+              typeCode: 2,
+              body: Buffer.from("opaque"),
+            },
+          ],
+        }),
       ],
     }),
   );

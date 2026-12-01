@@ -4,7 +4,11 @@ import { expect } from "vitest";
 
 import { arMember } from "../../src/artifacts/ar.fixture.js";
 import { AR_MAGIC } from "../../src/domain/arFormat.js";
-import { artifactExtractionResultSchema } from "../../src/domain/artifactGraph.js";
+import {
+  artifactExtractionResultSchema,
+  artifactInventoryResultSchema,
+} from "../../src/domain/artifactGraph.js";
+import { artifactInspectionResultSchema } from "../../src/domain/artifactInspection.js";
 import { parseEvidence } from "../../src/domain/evidence.js";
 import { connectLocalToolsMcp } from "../fixtures/localToolsMcp.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
@@ -96,5 +100,75 @@ cliTest(
       },
     });
     await expect(readdir(output)).rejects.toMatchObject({ code: "ENOENT" });
+  },
+);
+
+cliTest(
+  "inventories and extracts MSVC members recorded under absolute paths",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-msvc-lib-");
+    const source = join(root, "absolute-paths.lib");
+    // lib.exe records the absolute object path it was given in the
+    // NUL-terminated "//" table that follows its two linker members.
+    await writeFile(
+      source,
+      Buffer.concat([
+        AR_MAGIC,
+        arMember("/", "first-linker"),
+        arMember("/", "second-linker"),
+        arMember(
+          "//",
+          "C:\\build\\Release\\decode.obj\0C:\\build\\Release\\reflect.obj\0",
+        ),
+        arMember("/0", "decode bytes"),
+        arMember("/28", "reflect bytes"),
+      ]),
+    );
+
+    const inspected = await cli.run({
+      arguments: ["inspect-artifact", source, "--json"],
+    });
+    expect(inspected.exitCode, inspected.stdout + inspected.stderr).toBe(0);
+    const graph = artifactInventoryResultSchema.parse(
+      artifactInspectionResultSchema.parse(
+        parseEvidence(inspected.json).normalized_result,
+      ).substeps[0]?.evidence.normalized_result,
+    );
+    expect(graph.coverage.status).toBe("complete");
+    expect(
+      graph.occurrences
+        .filter((row) => row.logical_path !== ".")
+        .map((row) => [
+          row.logical_path,
+          row.format_metadata?.kind === "ar-entry"
+            ? row.format_metadata.source_path
+            : undefined,
+        ]),
+    ).toEqual([
+      ["decode.obj", "C:\\build\\Release\\decode.obj"],
+      ["reflect.obj", "C:\\build\\Release\\reflect.obj"],
+    ]);
+
+    const output = join(root, "output");
+    const extracted = await cli.run({
+      arguments: [
+        "extract-artifact",
+        source,
+        "--output-root",
+        output,
+        "--json",
+      ],
+    });
+    expect(extracted.exitCode, extracted.stdout + extracted.stderr).toBe(0);
+    expect((await readdir(output)).sort()).toEqual([
+      "decode.obj",
+      "reflect.obj",
+    ]);
+    expect(await readFile(join(output, "decode.obj"), "utf8")).toBe(
+      "decode bytes",
+    );
+    expect(await readFile(join(output, "reflect.obj"), "utf8")).toBe(
+      "reflect bytes",
+    );
   },
 );
