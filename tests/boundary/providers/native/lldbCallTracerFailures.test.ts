@@ -46,6 +46,7 @@ import {
   nativeMachoTarget,
   nativeResolvedToolFixture,
 } from "../../../fixtures/nativeCommands.js";
+import { expectRemoved } from "../../../support/expectRemoved.js";
 
 const EVENT = {
   sequence: 0,
@@ -1185,7 +1186,7 @@ describe("LLDB target proof read by cleanup retry", () => {
           if (published === "no target created") {
             expect(close.ok).toBe(true);
             expect(result.error.cleanupIncomplete).toBe(false);
-            await expect(access(retainedRoot ?? "")).rejects.toThrow();
+            await expectRemoved(retainedRoot);
             return;
           }
           expect(close.ok).toBe(false);

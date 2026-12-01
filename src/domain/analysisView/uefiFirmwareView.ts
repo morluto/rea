@@ -1,3 +1,4 @@
+import { viewParentIdentity } from "./viewParentIdentity.js";
 import { exactNames, indexedRow, pageLimit } from "./uefiViewSelection.js";
 import { namedCounts } from "./analysisViewCounts.js";
 import { z } from "zod";
@@ -16,7 +17,7 @@ import {
 import { invalidAnalysisView } from "./analysisViewErrors.js";
 import { selectViewRows } from "./selectViewRows.js";
 import {
-  boundedViewMessages,
+  boundedViewLimitations,
   completeWithinViewCoverage,
   pageViewCoverage,
 } from "./analysisViewCoverage.js";
@@ -333,20 +334,14 @@ export const projectUefiFirmwareView = (
   if (!bound.ok) return bound;
   const index = firmwareIndex(r);
   const shared = {
-    parent_evidence_id: parent.evidenceId,
-    parent_operation: "inspect_uefi_firmware" as const,
-    parent_digest: parent.evidenceId.slice(3),
+    ...viewParentIdentity(parent, "inspect_uefi_firmware"),
     artifact: {
       path:
         evidenceSubjectTarget(parent.subject)?.path ??
         parentArtifactPath(parent),
       sha256: r.flash_image.sha256,
     },
-    limitations: boundedViewMessages(
-      [...parent.limitations, ...r.limitations],
-      parent.evidenceId,
-      "limitations",
-    ),
+    limitations: boundedViewLimitations(parent, r.limitations),
     unknowns: [
       "Page exhaustion covers retained rows only; volumes, files and sections beyond the parser's depth, volume or file limits remain unmapped.",
     ],

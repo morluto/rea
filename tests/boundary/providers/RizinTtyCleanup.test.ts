@@ -161,7 +161,7 @@ it.skipIf(process.platform === "win32")(
         stopProcess: async () => {
           stops++;
           injected.control.exit();
-          return { status: "stopped" };
+          return { status: "stopped", inferior: { state: "none_observed" } };
         },
       },
     );

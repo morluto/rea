@@ -257,6 +257,7 @@ export const systemSetupHost = (
               packageFailure: result.packageFailure,
               platform: "linux",
               download: result.download,
+              distribution: result.distribution,
             });
             // A failed vendor request is already described by its owned facts.
             const detail =
@@ -315,7 +316,13 @@ export const systemSetupHost = (
       }),
     detectedClients: () => detectClients(homeDirectory, platform, environment),
     supportedClients: () =>
-      resolveSupportedClients(homeDirectory, platform, environment),
+      resolveSupportedClients(
+        homeDirectory,
+        platform,
+        environment,
+        undefined,
+        resources,
+      ),
     ...clientConfigurationOperations(
       resources,
       doctorHost.resolveProviderRequestBudget,

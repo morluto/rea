@@ -1,3 +1,4 @@
+import { viewParentIdentity } from "./viewParentIdentity.js";
 import { z } from "zod";
 import { nugetNupkgSchema } from "../nuget/nupkg.js";
 import { ok } from "../result.js";
@@ -10,7 +11,7 @@ import {
 import { invalidAnalysisView } from "./analysisViewErrors.js";
 import { createAnalysisViewResultReader } from "./analysisViewParent.js";
 import {
-  boundedViewMessages,
+  boundedViewLimitations,
   completeWithinViewCoverage,
 } from "./analysisViewCoverage.js";
 
@@ -47,18 +48,12 @@ export const projectNugetNupkgView = (
   if (!parsed.ok) return parsed;
   const report = parsed.value;
   return ok({
-    parent_evidence_id: parent.evidenceId,
-    parent_operation: "inspect_nuget_nupkg" as const,
-    parent_digest: parent.evidenceId.slice(3),
+    ...viewParentIdentity(parent, "inspect_nuget_nupkg"),
     artifact: {
       path: report.artifact.path,
       sha256: report.artifact.sha256,
     },
-    limitations: boundedViewMessages(
-      [...parent.limitations, ...report.limitations],
-      parent.evidenceId,
-      "limitations",
-    ),
+    limitations: boundedViewLimitations(parent, report.limitations),
     unknowns: [],
     kind: "summary" as const,
     view,

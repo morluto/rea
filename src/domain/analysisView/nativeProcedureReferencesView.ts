@@ -1,3 +1,4 @@
+import { viewParentIdentity } from "./viewParentIdentity.js";
 import { analysisViewPageFields } from "./analysisViewPageFields.js";
 import { z } from "zod";
 import { canonicalJson } from "../comparisonSemantics.js";
@@ -23,10 +24,14 @@ import {
   analysisViewPageTooLarge,
   invalidAnalysisView,
 } from "./analysisViewErrors.js";
+import {
+  viewPageBytesWithDigest,
+  WIDEST_VIEW_PAGE_COVERAGE,
+} from "./analysisViewPageBudget.js";
 import type { JsonValue } from "../jsonValue.js";
 import { jsonValueByteLength } from "../jsonValueByteLength.js";
 import {
-  boundedViewMessages,
+  boundedViewLimitations,
   completeWithinViewCoverage,
   pageViewCoverage,
 } from "./analysisViewCoverage.js";
@@ -96,9 +101,6 @@ export const procedureReferenceSummarySchema = z.strictObject({
   unresolved_call_count: z.int().nonnegative(),
 });
 const readSource = createAnalysisViewResultReader(procedureReferencesSchema);
-// The analysis-view projection allowance leaves room for Evidence and MCP
-// encoding expansion. Count JSON without serializing the full page.
-const DIGEST_BYTES = jsonValueByteLength({ view_digest: "0".repeat(64) }) - 1;
 
 /** Page the retained result without re-querying the provider or changing source coverage. */
 export const projectNativeProcedureReferencesView = (
@@ -124,18 +126,12 @@ export const projectNativeProcedureReferencesView = (
     unresolved_call_count: source.unresolved_calls.length,
   };
   const shared = {
-    parent_evidence_id: parent.evidenceId,
-    parent_operation: "procedure_references" as const,
-    parent_digest: parent.evidenceId.slice(3),
+    ...viewParentIdentity(parent, "procedure_references"),
     artifact: parent.artifact ?? null,
     source_provider: parent.provider ?? null,
     source_analysis_profile_digest: parent.analysisProfile?.digest ?? null,
     source_parameters: jsonValueSchema.parse(parent.parameters ?? null),
-    limitations: boundedViewMessages(
-      parent.limitations,
-      parent.evidenceId,
-      "limitations",
-    ),
+    limitations: boundedViewLimitations(parent),
     unknowns: [
       "Page coverage describes retained references, not provider discovery completeness or runtime execution.",
     ],
@@ -145,8 +141,8 @@ export const projectNativeProcedureReferencesView = (
       parent.evidenceId,
       "The selected procedure-reference view cannot fit the analysis-view byte budget.",
       {
-        remediationAction:
-          "An individual row or the page context exceeds the fixed 1,048,576-byte projection allowance. Use the complete input Evidence or its local bundle, or retrieve or export the retained parent by the reported ID. If a CLI failure includes a partial observation, that observation is the completed parent.",
+        narrowing:
+          "Use the complete input Evidence or its local bundle, or retrieve or export the retained parent by the reported ID; if a CLI failure includes a partial observation, that observation is the completed parent.",
       },
     );
   if (view.kind === "summary") {
@@ -157,8 +153,7 @@ export const projectNativeProcedureReferencesView = (
       summary,
       coverage: completeWithinViewCoverage(1),
     };
-    return jsonValueByteLength(result as JsonValue, PAGE_BYTES - DIGEST_BYTES) >
-      PAGE_BYTES - DIGEST_BYTES
+    return viewPageBytesWithDigest(result as JsonValue) > PAGE_BYTES
       ? tooLarge()
       : ok(result);
   }
@@ -175,17 +170,9 @@ export const projectNativeProcedureReferencesView = (
         ? { collection: view.collection, endpoints: [], rows: [] }
         : { collection: view.collection, rows: [] },
     byte_limited: false,
-    coverage: {
-      status: "complete-within-view",
-      examined: Number.MAX_SAFE_INTEGER,
-      total: Number.MAX_SAFE_INTEGER,
-      next_offset: Number.MAX_SAFE_INTEGER,
-      exhausted: false,
-    },
+    coverage: WIDEST_VIEW_PAGE_COVERAGE,
   };
-  let bytes =
-    DIGEST_BYTES +
-    jsonValueByteLength(header as JsonValue, PAGE_BYTES - DIGEST_BYTES);
+  let bytes = viewPageBytesWithDigest(header as JsonValue);
   if (bytes > PAGE_BYTES) return tooLarge();
   const referenceRows: z.infer<typeof rowSchema>[] = [];
   const unresolvedRows: {

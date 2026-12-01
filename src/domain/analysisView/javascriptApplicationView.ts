@@ -1,3 +1,4 @@
+import { viewParentIdentity } from "./viewParentIdentity.js";
 import { appendToMapList } from "../appendToMapList.js";
 import { isImmutableJsonSnapshot } from "../immutableJson.js";
 import { isJavaScriptModuleUnit } from "../javascript/javascriptModuleUnits.js";
@@ -328,9 +329,7 @@ const parentFields = (
   return {
     limitationCount: mergedLimitations.length,
     fields: {
-      parent_evidence_id: parent.evidenceId,
-      parent_operation: "analyze_javascript_application" as const,
-      parent_digest: parent.evidenceId.slice(3),
+      ...viewParentIdentity(parent, "analyze_javascript_application"),
       artifact: {
         path: analysis.input_path,
         sha256: analysis.root_artifact_sha256,
@@ -378,14 +377,10 @@ const selectModule = (
         ? index.byNodeId.get(selector.node_id)
         : findSingleNodeById(analysis.graph.nodes, selector.node_id);
     if (selected !== undefined && selected !== null) return ok(selected);
-    return err(
-      analysisViewInputError([
-        {
-          path: ["view", "selector", "node_id"],
-          reason: "invalid_value",
-          message: `No module has node_id ${JSON.stringify(selector.node_id)}. Page the modules collection to inspect available identities.`,
-        },
-      ]),
+    return invalidAnalysisView(
+      `No module has node_id ${JSON.stringify(selector.node_id)}. Page the modules collection to inspect available identities.`,
+      "selector",
+      "node_id",
     );
   }
   if ("path" in selector) {
@@ -403,14 +398,10 @@ const selectModule = (
         return ok({ ...selected, path: selector.path });
     }
     if (matches.length === 0)
-      return err(
-        analysisViewInputError([
-          {
-            path: ["view", "selector", "path"],
-            reason: "invalid_value",
-            message: `No module has path ${JSON.stringify(selector.path)}. Page the modules collection to inspect exact paths and node_id values.`,
-          },
-        ]),
+      return invalidAnalysisView(
+        `No module has path ${JSON.stringify(selector.path)}. Page the modules collection to inspect exact paths and node_id values.`,
+        "selector",
+        "path",
       );
     return err(
       analysisViewInputError([

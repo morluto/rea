@@ -248,7 +248,7 @@ test("reports excessive bundle path depth as a public CLI limit", async ({
   expect(result.json).toMatchObject({
     code: "partial",
     category: "partial",
-    retryable: true,
+    retryable: false,
     details: {
       reason: "limit",
       truncated: true,

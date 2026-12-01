@@ -13,6 +13,10 @@ import {
 } from "./MavenGradleMetadata.fixture.js";
 import { MavenGradleMetadataProvider } from "./MavenGradleMetadataProvider.js";
 import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
+import {
+  XML_ELEMENT_DEPTH_ALLOWANCE,
+  XML_ELEMENT_DEPTH_LIMIT,
+} from "../domain/xmlDocument.js";
 import { parseMavenGradleMetadata } from "./MavenGradleMetadataParser.js";
 
 const parse = (source: string, path = "/artifacts/pom.xml") => {
@@ -603,6 +607,113 @@ it.each([
   expectFailure(source, "unsupported");
 });
 
+it.each(["4.0.0", "4.1.0"])(
+  "reads a POM in the Maven %s model namespace",
+  (model) => {
+    const report = parse(`<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/${model}">
+  <modelVersion>${model}</modelVersion>
+  <groupId>g</groupId><artifactId>a</artifactId><version>1</version>
+  <dependencies><dependency><groupId>x</groupId><artifactId>y</artifactId><version>2</version></dependency></dependencies>
+</project>
+`);
+    expect(report.format).toBe("maven-pom");
+    expect(report.coordinates).toEqual({
+      group_id: "g",
+      artifact_id: "a",
+      version: "1",
+      packaging: null,
+    });
+    expect(report.dependencies).toEqual([
+      expect.objectContaining({
+        group_id: "x",
+        artifact_id: "y",
+        version: "2",
+        origin: "dependencies",
+      }),
+    ]);
+    expect(report.unresolved).toEqual([]);
+    expect(
+      report.limitations.some((limitation) =>
+        limitation.startsWith("Maven 4 can infer omitted parent coordinates"),
+      ),
+    ).toBe(model === "4.1.0");
+  },
+);
+
+it.each([
+  { namespace: "4.1.0", modelVersion: "4.1.0", bom_import: true },
+  { namespace: "4.1.0", modelVersion: null, bom_import: true },
+  { namespace: "4.0.0", modelVersion: "4.1.0", bom_import: true },
+  { namespace: "4.0.0", modelVersion: "4.0.0", bom_import: false },
+  { namespace: "4.1.0", modelVersion: "4.0.0", bom_import: false },
+])(
+  "imports a managed bom type only from a 4.1.0 model: namespace $namespace, modelVersion $modelVersion",
+  ({ namespace, modelVersion, bom_import }) => {
+    const report =
+      parse(`<project xmlns="http://maven.apache.org/POM/${namespace}">
+  ${modelVersion === null ? "" : `<modelVersion>${modelVersion}</modelVersion>`}
+  <artifactId>demo</artifactId>
+  <dependencyManagement><dependencies>
+    <dependency><groupId>com.example</groupId><artifactId>platform</artifactId><version>3</version><type>bom</type></dependency>
+  </dependencies></dependencyManagement>
+  <dependencies>
+    <dependency><groupId>com.example</groupId><artifactId>lib</artifactId><version>3</version><type>bom</type></dependency>
+  </dependencies>
+</project>`);
+    expect(report.dependency_management).toEqual([
+      expect.objectContaining({ type: "bom", scope: null, bom_import }),
+    ]);
+    expect(report.dependencies).toEqual([
+      expect.objectContaining({ type: "bom", bom_import: false }),
+    ]);
+  },
+);
+
+it("refuses a Maven POM model namespace that this reader does not cover", () => {
+  const source = `<project xmlns="http://maven.apache.org/POM/4.2.0">
+  <modelVersion>4.2.0</modelVersion>
+  <artifactId>demo</artifactId>
+</project>`;
+  expectFailure(source, "unsupported");
+  expect(() => parse(source)).toThrow(
+    /model namespace this reader does not support; it reads the 4\.0\.0 and 4\.1\.0 POM models/u,
+  );
+});
+
+it.each(["4.0.0", "4.1.0"])(
+  "refuses a POM in the Maven %s model namespace that declares another modelVersion",
+  (namespace) => {
+    const source = `<project xmlns="http://maven.apache.org/POM/${namespace}">
+  <modelVersion>4.2.0</modelVersion>
+  <artifactId>demo</artifactId>
+</project>`;
+    expectFailure(source, "unsupported");
+    expect(() => parse(source)).toThrow(
+      /declares a modelVersion this reader does not support; it reads the 4\.0\.0 and 4\.1\.0 POM models/u,
+    );
+  },
+);
+
+it("reads a namespace-free POM that declares another modelVersion with the 4.0.0 rules", () => {
+  const report = parse(`<project>
+  <modelVersion>4.2.0</modelVersion>
+  <artifactId>demo</artifactId>
+  <dependencyManagement><dependencies>
+    <dependency><groupId>com.example</groupId><artifactId>platform</artifactId><version>3</version><type>bom</type></dependency>
+  </dependencies></dependencyManagement>
+</project>`);
+  expect(report.coordinates.artifact_id).toBe("demo");
+  expect(report.dependency_management).toEqual([
+    expect.objectContaining({ type: "bom", bom_import: false }),
+  ]);
+  expect(
+    report.limitations.some((limitation) =>
+      limitation.startsWith("Maven 4 can infer"),
+    ),
+  ).toBe(false);
+});
+
 it("refuses a POM with two top-level dependencies blocks", () => {
   expectFailure(
     `<project>
@@ -663,6 +774,17 @@ it("refuses a POM dependency with two version children", () => {
       <version>2.0.0</version>
     </dependency>
   </dependencies>
+</project>`,
+    "malformed",
+  );
+});
+
+it("refuses a POM with two modelVersion children", () => {
+  expectFailure(
+    `<project xmlns="http://maven.apache.org/POM/4.0.0">
+  <modelVersion>4.0.0</modelVersion>
+  <modelVersion>4.1.0</modelVersion>
+  <artifactId>demo</artifactId>
 </project>`,
     "malformed",
   );
@@ -1024,4 +1146,45 @@ it("still rejects duplicate fields after a Gradle UTF-8 signature", () => {
   expect(() =>
     parse('\ufeff{"formatVersion":"1.1","formatVersion":"1.1"}'),
   ).toThrow(/declares a field more than once/u);
+});
+
+it("reports XML element depth from the provider instead of an I/O failure", async () => {
+  const root = await createTestTempDirectory("rea-pom-depth-");
+  const path = join(root, "pom.xml");
+  const nested = XML_ELEMENT_DEPTH_LIMIT;
+  await writeFile(
+    path,
+    `<project>${"<a>".repeat(nested)}x${"</a>".repeat(nested)}</project>`,
+  );
+  const provider = new MavenGradleMetadataProvider();
+  try {
+    const result = await provider.inspect({
+      path,
+      max_file_bytes: 1024 * 1024,
+    });
+    if (result.ok) throw new Error("expected the XML depth ceiling");
+    expect(projectAnalysisError(result.error)).toMatchObject({
+      code: "resource_constraint",
+      retryable: false,
+      details: {
+        reported_limits: {
+          boundary: "xml-element-depth",
+          maximum: XML_ELEMENT_DEPTH_LIMIT,
+          required: XML_ELEMENT_DEPTH_LIMIT + 1,
+        },
+        refusal: {
+          kind: "fixed_ceiling",
+          allowance: XML_ELEMENT_DEPTH_ALLOWANCE.name,
+          allowance_kind: "parser",
+          limit: XML_ELEMENT_DEPTH_LIMIT,
+          unit: "levels",
+        },
+      },
+      remediation: {
+        action: expect.stringContaining("no runtime override"),
+      },
+    });
+  } finally {
+    await provider.close();
+  }
 });

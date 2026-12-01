@@ -4,7 +4,7 @@ import { analysisErrorCatalogue } from "./analysisErrorClassification.js";
 import { projectAnalysisError } from "./analysisErrorProjection.js";
 import { ArtifactOperationError } from "./artifactOperationError.js";
 import { BinaryTargetError } from "./configurationErrors.js";
-import { EvidenceFileError } from "./evidenceErrors.js";
+import { EvidenceFileError, EvidenceReferenceError } from "./evidenceErrors.js";
 
 const catalogue = analysisErrorCatalogue();
 const entry = (tag: string, discriminant: string) =>
@@ -35,6 +35,7 @@ it.each([
     expect(entry("EvidenceFileError", `reason=${reason}`)).toMatchObject({
       code: projected.code,
       category: projected.category,
+      retry: projected.retry_class,
       retryableByDefault: projected.retryable,
     });
   },
@@ -105,4 +106,73 @@ it("reports a budget-exceeded bundle target as its catalogue row", () => {
       "constraint=bundle_info_plist_decode_budget_exceeded; read permission denied",
     ),
   ).toMatchObject({ code: denied.code, category: denied.category });
+});
+
+it("reports missing referenced Evidence as recoverable by importing it", () => {
+  const missing = projectAnalysisError(
+    new EvidenceReferenceError("evidence-1", "missing", {
+      expected: "retained Evidence",
+      actual: null,
+    }),
+  );
+  expect(missing).toMatchObject({
+    code: "evidence_integrity_mismatch",
+    category: "integrity_mismatch",
+    retryable: false,
+    retry_class: "change_first",
+  });
+  expect(
+    entry(
+      "EvidenceIntegrityError",
+      "referenced Evidence missing from this session",
+    ),
+  ).toMatchObject({ retry: "change_first" });
+  // Evidence that names another identity cannot be repaired by importing.
+  expect(
+    projectAnalysisError(
+      new EvidenceReferenceError("evidence-1", "identity_mismatch", {
+        expected: "sha256:a",
+        actual: "sha256:b",
+      }),
+    ),
+  ).toMatchObject({ retry_class: "never" });
+});
+
+it("reports a release-fixed artifact ceiling as never retryable", () => {
+  const projected = projectAnalysisError(
+    new ArtifactOperationError(
+      "inspect_artifact",
+      "limit",
+      undefined,
+      undefined,
+      {
+        fixedAllowance: { name: "The fixture integer ceiling", kind: "count" },
+      },
+    ),
+  );
+  expect(projected).toMatchObject({ code: "partial", retry_class: "never" });
+});
+
+it("reports a stale admitted identity as recoverable by reopening", () => {
+  const projected = projectAnalysisError(
+    new ArtifactOperationError(
+      "inspect_keyed_archive",
+      "integrity",
+      undefined,
+      undefined,
+      { integrityCheck: "admitted-identity" },
+    ),
+  );
+  expect(projected).toMatchObject({
+    code: "artifact_operation_failed",
+    category: "integrity_mismatch",
+    retryable: false,
+    retry_class: "change_first",
+  });
+  expect(
+    entry(
+      "ArtifactOperationError",
+      "reason=integrity; the session's admitted identity no longer matches",
+    ),
+  ).toMatchObject({ retry: "change_first" });
 });

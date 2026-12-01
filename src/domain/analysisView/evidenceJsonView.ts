@@ -1,12 +1,13 @@
+import { viewParentIdentity } from "./viewParentIdentity.js";
 import { z } from "zod";
 import type { Evidence } from "../evidence.js";
 import { Budget } from "../budget.js";
 import { isImmutableJsonSnapshot } from "../immutableJson.js";
 import { DEFAULT_AGENT_RESULT_BUDGET_BYTES } from "../analysisResourceLimits.js";
 import { jsonParts } from "../jsonSerialization.js";
-import { err, ok } from "../result.js";
+import { ok } from "../result.js";
 import { pageViewCoverage } from "./analysisViewCoverage.js";
-import { analysisViewInputError } from "./analysisViewErrors.js";
+import { invalidAnalysisView } from "./analysisViewErrors.js";
 import type { AnalysisViewParent } from "./analysisViewParent.js";
 
 /** Room for the view Evidence around a page: identity, source and coverage. */
@@ -311,15 +312,9 @@ export const projectEvidenceJsonView = (
   serializations: EvidenceJsonSerializationCache = sharedSerializations,
 ) => {
   if (parent.evidence === undefined)
-    return err(
-      analysisViewInputError([
-        {
-          path: ["view", "kind"],
-          reason: "invalid_value",
-          message:
-            "evidence-json pages a complete Evidence record; select a retained, inline or file Evidence source.",
-        },
-      ]),
+    return invalidAnalysisView(
+      "evidence-json pages a complete Evidence record; select a retained, inline or file Evidence source.",
+      "kind",
     );
   const doc = serializations.serialize(
     parent.evidence,
@@ -328,22 +323,15 @@ export const projectEvidenceJsonView = (
   );
   const start = Math.min(view.offset, doc.totalLength);
   if (splitsPair(doc, start))
-    return err(
-      analysisViewInputError([
-        {
-          path: ["view", "offset"],
-          reason: "invalid_value",
-          message: "Evidence JSON offset splits a UTF-16 surrogate pair.",
-        },
-      ]),
+    return invalidAnalysisView(
+      "Evidence JSON offset splits a UTF-16 surrogate pair.",
+      "offset",
     );
   const end = pageEnd(doc, start, view.limit);
   return ok({
     kind: "evidence-json" as const,
     view,
-    parent_evidence_id: parent.evidenceId,
-    parent_operation: parent.operation,
-    parent_digest: parent.evidenceId.slice(3),
+    ...viewParentIdentity(parent, parent.operation),
     artifact: parent.artifact ?? null,
     text: sliceChunks(doc, start, end),
     coverage: pageViewCoverage(view.offset, end - start, doc.totalLength),

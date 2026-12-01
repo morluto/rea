@@ -1,5 +1,4 @@
 import { Ajv2020 } from "ajv/dist/2020.js";
-import { canonicalInputSchema } from "../../fixtures/canonicalOutputSchema.js";
 import { afterEach, describe, expect, it } from "vitest";
 
 import type { AnalysisOperationPort } from "../../../src/ports/AnalysisProvider.js";
@@ -465,7 +464,7 @@ describe("enhanced MCP batch cancellation", () => {
   );
 });
 
-it("advertises and enforces the batch input budget before provider calls", async () => {
+it("enforces the batch input budget before provider calls", async () => {
   let calls = 0;
   const client = await connect(
     {
@@ -480,26 +479,24 @@ it("advertises and enforces the batch input budget before provider calls", async
     },
   );
   const { tools } = await client.listTools();
-  expect(tools.some(({ name }) => name === "batch_decompile")).toBe(true);
-  // The compact wire presentation may widen the canonical array bound.
-  const canonical = canonicalInputSchema("batch_decompile");
-  expect(canonical).toMatchObject({
-    properties: {
-      addresses: { type: "array", maxItems: MAX_ENHANCED_RECORDS },
-    },
-  });
+  const served = tools.find(({ name }) => name === "batch_decompile");
+  if (served === undefined) throw new Error("batch_decompile is not served");
 
   const addresses = Array.from({ length: MAX_ENHANCED_RECORDS }, () => "0x0");
   const overLimit = { addresses: [...addresses, "0x1"] };
   expect(
     enhancedInputSchemas.batch_decompile.safeParse({ addresses }).success,
   ).toBe(true);
+  expect(
+    enhancedInputSchemas.batch_decompile.safeParse(overLimit).success,
+  ).toBe(false);
+  // A batch at the limit passes the served schema; the handler refuses
+  // the oversized one whether or not the served schema states the bound.
   const validate = new Ajv2020({
     strict: false,
     validateFormats: false,
-  }).compile(canonical);
+  }).compile(served.inputSchema);
   expect(validate({ addresses })).toBe(true);
-  expect(validate(overLimit)).toBe(false);
 
   const result = await client.callTool({
     name: "batch_decompile",
@@ -635,6 +632,7 @@ describe("enhanced MCP batches", () => {
               /result REA could not read.*repeating the unchanged request.*not expected to succeed/i,
             ),
             retryable: false,
+            retry_class: "never",
             remediation: {
               action: expect.stringMatching(
                 /result REA could not read.*repeating the unchanged request.*not expected to succeed/i,

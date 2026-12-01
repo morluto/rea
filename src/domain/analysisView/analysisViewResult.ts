@@ -67,6 +67,21 @@ import {
   devicetreeViewRequestSchema,
 } from "./devicetreeView.js";
 import {
+  espNvsPageContextSchema,
+  espNvsViewItemsSchema,
+  espNvsViewRequestSchema,
+} from "./espNvsView.js";
+import {
+  firmwareVectorTableSummarySchema,
+  firmwareVectorTableViewItemsSchema,
+  firmwareVectorTableViewRequestSchema,
+} from "./firmwareVectorTableView.js";
+import {
+  labviewArtifactPageContextSchema,
+  labviewArtifactViewItemsSchema,
+  labviewArtifactViewRequestSchema,
+} from "./labviewArtifactView.js";
+import {
   elfDependenciesSummarySchema,
   elfDependenciesViewItemsSchema,
   elfDependenciesViewRequestSchema,
@@ -143,6 +158,8 @@ import {
   nativeInstructionReferencesRequestSchema,
 } from "./nativeInstructionReferencesView.js";
 import {
+  nativeInventoryAliasViewRequestSchema,
+  nativeInventoryAliasItemsSchema,
   nativeInventoryViewRequestSchema,
   nativeInventoryViewRowSchema,
 } from "./nativeInventoryView.js";
@@ -223,6 +240,10 @@ import {
 import { dartAotSummaryViewResultSchema } from "./summarySchemas/dartAotSummarySchema.js";
 import { desktopApplicationSummaryViewResultSchema } from "./summarySchemas/desktopApplicationSummarySchema.js";
 import { devicetreeSummaryViewResultSchema } from "./summarySchemas/devicetreeSummarySchema.js";
+import { evtxArchiveSummaryViewResultSchema } from "./summarySchemas/evtxArchiveSummarySchema.js";
+import { espNvsSummaryViewResultSchema } from "./summarySchemas/espNvsSummarySchema.js";
+import { firmwareVectorTableSummaryViewResultSchema } from "./summarySchemas/firmwareVectorTableSummarySchema.js";
+import { labviewArtifactSummaryViewResultSchema } from "./summarySchemas/labviewArtifactSummarySchema.js";
 import {
   uefiExtractionPageViewResultSchema,
   uefiExtractionSummaryViewResultSchema,
@@ -274,8 +295,10 @@ import { nativeLoadImageSummaryViewResultSchema } from "./summarySchemas/nativeL
 import { nativeObservationSummaryViewResultSchemas } from "./summarySchemas/nativeObservationSummarySchemas.js";
 import { nativeProcedureReferencesSummaryViewResultSchema } from "./summarySchemas/nativeProcedureReferencesSummarySchema.js";
 import { nativeValueTraceSummaryViewResultSchema } from "./summarySchemas/nativeValueTraceSummarySchema.js";
+import { debPackageSummaryViewResultSchema } from "./summarySchemas/debPackageSummarySchema.js";
 import { nugetNupkgSummaryViewResultSchema } from "./summarySchemas/nugetNupkgSummarySchema.js";
 import { objdumpSummaryViewResultSchema } from "./summarySchemas/objdumpSummarySchema.js";
+import { ociImageLayoutSummaryViewResultSchema } from "./summarySchemas/ociImageLayoutSummarySchema.js";
 import { pcapCaptureSummaryViewResultSchema } from "./summarySchemas/pcapCaptureSummarySchema.js";
 import {
   playwrightTracePageViewResultSchema,
@@ -294,6 +317,7 @@ import {
   sourceToBundlePageViewResultSchema,
   sourceToBundleSummaryViewResultSchema,
 } from "./summarySchemas/sourceToBundleSummarySchemas.js";
+import { vsixPackageSummaryViewResultSchema } from "./summarySchemas/vsixPackageSummarySchema.js";
 import { wasmArtifactSummaryViewResultSchema } from "./summarySchemas/wasmArtifactSummarySchema.js";
 import {
   webBundlePageViewResultSchema,
@@ -311,6 +335,10 @@ import {
   apktoolResourcesPageViewResultSchema,
   apktoolResourcesSummaryViewResultSchema,
 } from "./summarySchemas/apktoolResourcesSummarySchemas.js";
+import {
+  artifactExtractionPageViewResultSchema,
+  artifactExtractionSummaryViewResultSchema,
+} from "./summarySchemas/artifactExtractionSummarySchemas.js";
 import { webNetworkCaptureSummaryViewResultSchema } from "./summarySchemas/webNetworkCaptureSummarySchema.js";
 import {
   webSourceLocationMatchesViewResultSchema,
@@ -341,14 +369,19 @@ export {
   byteEntropyPageViewResultSchema,
   byteEntropySummaryViewResultSchema,
   dartAotSummaryViewResultSchema,
+  debPackageSummaryViewResultSchema,
   desktopApplicationSummaryViewResultSchema,
   devicetreeSummaryViewResultSchema,
+  espNvsSummaryViewResultSchema,
+  firmwareVectorTableSummaryViewResultSchema,
+  labviewArtifactSummaryViewResultSchema,
   elfDependenciesSummaryViewResultSchema,
   endpointComparisonPageViewResultSchema,
   endpointComparisonSummaryViewResultSchema,
   erlangBeamSummaryViewResultSchema,
   erlangBeamTableViewResultSchema,
   evmInterfaceSummaryViewResultSchema,
+  evtxArchiveSummaryViewResultSchema,
   featureTraceSummaryViewResultSchema,
   featureTraceViewResultSchema,
   fridaSessionStatusSummaryViewResultSchema,
@@ -377,6 +410,7 @@ export {
   nativeValueTraceSummaryViewResultSchema,
   nugetNupkgSummaryViewResultSchema,
   objdumpSummaryViewResultSchema,
+  ociImageLayoutSummaryViewResultSchema,
   pcapCaptureSummaryViewResultSchema,
   playwrightTracePageViewResultSchema,
   playwrightTraceSummaryViewResultSchema,
@@ -391,6 +425,7 @@ export {
   uefiExtractionSummaryViewResultSchema,
   uefiFirmwarePageViewResultSchema,
   uefiFirmwareSummaryViewResultSchema,
+  vsixPackageSummaryViewResultSchema,
   wasmArtifactSummaryViewResultSchema,
   webBundlePageViewResultSchema,
   webBundleSummaryViewResultSchema,
@@ -400,6 +435,8 @@ export {
   webExecutionSummaryViewResultSchema,
   apktoolResourcesPageViewResultSchema,
   apktoolResourcesSummaryViewResultSchema,
+  artifactExtractionPageViewResultSchema,
+  artifactExtractionSummaryViewResultSchema,
   webNetworkCaptureSummaryViewResultSchema,
   webSourceLocationMatchesViewResultSchema,
   webSourceLocationSummaryViewResultSchema,
@@ -411,9 +448,15 @@ const viewResultBase = {
   parent_operation: z.enum([
     "trace_web_source_location",
     "inspect_python_pyc",
+    "inspect_deb_package",
     "inspect_nuget_nupkg",
+    "inspect_vsix_package",
+    "inspect_oci_image_layout",
     "inspect_erlang_beam",
     "inspect_devicetree",
+    "inspect_esp_nvs",
+    "inspect_firmware_vector_table",
+    "inspect_labview_artifact",
     "inspect_byte_entropy",
     "inspect_native_exports",
     "inspect_elf_dependencies",
@@ -450,6 +493,7 @@ const viewResultBase = {
     "trace_native_values",
     "match_native_functions",
     "procedure_references",
+    "inspect_evtx_archive",
   ]),
 } as const;
 
@@ -667,6 +711,21 @@ export const analysisViewResultSchema = z.discriminatedUnion("kind", [
   z.strictObject({
     ...viewResultBase,
     ...nativeViewSourceContext,
+    kind: z.literal("native-inventory-aliases"),
+    parent_operation: z.literal("search_procedures"),
+    artifact: artifactSchema.nullable(),
+    view: nativeInventoryAliasViewRequestSchema,
+    procedure: z.strictObject({
+      address: z.string(),
+      value: z.string(),
+      source_index: z.int().nonnegative(),
+    }),
+    items: nativeInventoryAliasItemsSchema,
+    coverage: analysisViewCoverageSchema.nullable(),
+  }),
+  z.strictObject({
+    ...viewResultBase,
+    ...nativeViewSourceContext,
     source_parameters: jsonObjectSchema
       .nullable()
       .describe(
@@ -710,6 +769,7 @@ export const analysisViewResultSchema = z.discriminatedUnion("kind", [
   webPagePageViewResultSchema,
   webExecutionPageViewResultSchema,
   apktoolResourcesPageViewResultSchema,
+  artifactExtractionPageViewResultSchema,
   sourceToBundlePageViewResultSchema,
   endpointComparisonPageViewResultSchema,
   apiContractPageViewResultSchema,
@@ -774,9 +834,14 @@ export const analysisViewResultSchema = z.discriminatedUnion("kind", [
     nativeValueTraceSummaryViewResultSchema,
     erlangBeamSummaryViewResultSchema,
     devicetreeSummaryViewResultSchema,
+    evtxArchiveSummaryViewResultSchema,
+    espNvsSummaryViewResultSchema,
+    firmwareVectorTableSummaryViewResultSchema,
+    labviewArtifactSummaryViewResultSchema,
     uefiFirmwareSummaryViewResultSchema,
     uefiExtractionSummaryViewResultSchema,
     pythonPycSummaryViewResultSchema,
+    debPackageSummaryViewResultSchema,
     nativeExportsSummaryViewResultSchema,
     elfDependenciesSummaryViewResultSchema,
     byteEntropySummaryViewResultSchema,
@@ -824,7 +889,10 @@ export const analysisViewResultSchema = z.discriminatedUnion("kind", [
     webExecutionSummaryViewResultSchema,
     apktoolResourcesSummaryViewResultSchema,
     androidReferencesSummaryViewResultSchema,
+    artifactExtractionSummaryViewResultSchema,
     nugetNupkgSummaryViewResultSchema,
+    vsixPackageSummaryViewResultSchema,
+    ociImageLayoutSummaryViewResultSchema,
   ]),
   z.strictObject({
     ...viewResultBase,
@@ -833,6 +901,30 @@ export const analysisViewResultSchema = z.discriminatedUnion("kind", [
     view: devicetreeViewRequestSchema,
     devicetree: devicetreePageContextSchema,
     items: devicetreeViewItemsSchema,
+  }),
+  z.strictObject({
+    ...viewResultBase,
+    kind: z.literal("esp-nvs"),
+    parent_operation: z.literal("inspect_esp_nvs"),
+    view: espNvsViewRequestSchema,
+    nvs: espNvsPageContextSchema,
+    items: espNvsViewItemsSchema,
+  }),
+  z.strictObject({
+    ...viewResultBase,
+    kind: z.literal("firmware-vector-table"),
+    parent_operation: z.literal("inspect_firmware_vector_table"),
+    view: firmwareVectorTableViewRequestSchema,
+    vector_table: firmwareVectorTableSummarySchema,
+    items: firmwareVectorTableViewItemsSchema,
+  }),
+  z.strictObject({
+    ...viewResultBase,
+    kind: z.literal("labview-artifact"),
+    parent_operation: z.literal("inspect_labview_artifact"),
+    view: labviewArtifactViewRequestSchema,
+    labview: labviewArtifactPageContextSchema,
+    items: labviewArtifactViewItemsSchema,
   }),
   uefiFirmwarePageViewResultSchema,
   uefiExtractionPageViewResultSchema,

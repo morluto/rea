@@ -304,6 +304,19 @@ it.each([
       }),
     );
     expect(error.code).toBe("target_unavailable");
+    // Malformed arguments with no target lead with the same scoped recovery.
+    const misdirected = parseMcpToolError(
+      await client.callTool({
+        name: "read_bytes",
+        arguments: { path: "/tmp/x" },
+      }),
+    ).error;
+    expect(misdirected.code).toBe("invalid_request");
+    expect(misdirected.remediation.action).toMatch(
+      sessionAvailable
+        ? /^No app is open\..*call open_binary.*local path/iu
+        : /^No target is open, and this MCP connection does not advertise open_binary\..*add session to REA_MCP_TOOL_FAMILIES.*restart/iu,
+    );
     if (sessionAvailable) {
       expect(error.remediation.action).toMatch(
         /call open_binary.*local path/iu,
