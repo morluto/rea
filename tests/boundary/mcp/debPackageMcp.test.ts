@@ -287,3 +287,72 @@ mcpTest(
     }
   },
 );
+
+mcpTest(
+  "refuses with paging facts when the summary itself is over the agent result budget",
+  async ({ mcp }) => {
+    const session = createTestBinarySession(() => {
+      throw new Error(
+        "Debian package inspection must not start a deep provider",
+      );
+    });
+    // The smallest budget, so the summary's own ar member rows exceed it.
+    const environment = {
+      ...testDeliveryEnvironment(process.env, "budgeted"),
+      REA_AGENT_RESULT_BUDGET_BYTES: "4096",
+    };
+    const client = await mcp.connect(
+      createServer({ kind: "session", session }, { environment }),
+      undefined,
+      undefined,
+      "budgeted",
+    );
+    try {
+      const root = await createTestTempDirectory("rea-deb-summary-budget-");
+      const path = join(root, "many-members_1.0_all.deb");
+      await writeFile(
+        path,
+        debPackageFixture({
+          // 29 more members stay under the 32-member ar admission.
+          extraMembers: Array.from({ length: 29 }, (_, index) => ({
+            name: `_extra-member${String(index).padStart(2, "0")}`,
+            data: Buffer.from("x"),
+          })),
+        }),
+      );
+      const refused = await client.callTool({
+        name: "inspect_deb_package",
+        arguments: { path },
+      });
+      const { error } = parseMcpToolError(refused);
+      expect(error).toMatchObject({
+        code: "resource_constraint",
+        details: {
+          reported_limits: {
+            agent_budget: {
+              kind: "agent-budget-summary",
+              budget_bytes: 4096,
+              retained: "session",
+              next: { operation: "inspect_analysis_view" },
+            },
+          },
+        },
+      });
+      // The named next call pages the retained complete Evidence.
+      const next = (
+        error.details as {
+          reported_limits: {
+            agent_budget: { next: { arguments: Record<string, unknown> } };
+          };
+        }
+      ).reported_limits.agent_budget.next.arguments;
+      const page = await client.callTool({
+        name: "inspect_analysis_view",
+        arguments: next,
+      });
+      expect(page.isError, JSON.stringify(page.content)).not.toBe(true);
+    } finally {
+      await session.close();
+    }
+  },
+);

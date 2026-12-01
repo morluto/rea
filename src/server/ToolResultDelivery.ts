@@ -349,6 +349,11 @@ export class ToolResultDelivery {
             agentBudgetSeed: this.agentBudgetSeed,
             resultBudgetBytes: this.resultBudgetBytes,
           });
+    if (budgeted?.kind === "summary-over-budget")
+      return this.toErrorToolResult(
+        summaryOverBudget(contract.name, budgeted.delivery),
+        contract.returnsTargetContent,
+      );
     if (budgeted !== undefined) {
       // The delivery facts travel inside the structured result, so clients
       // that forward only `structuredContent` and clients that forward only
@@ -740,9 +745,14 @@ const overBudgetSummary = (
   },
 ):
   | {
+      readonly kind: "summary";
       readonly summary: Evidence;
       readonly delivery: AgentBudgetDelivery;
       readonly link: ResourceLink | undefined;
+    }
+  | {
+      readonly kind: "summary-over-budget";
+      readonly delivery: AgentBudgetDelivery;
     }
   | undefined => {
   if (evidence.operation === INSPECT_ANALYSIS_VIEW_OPERATION) return undefined;
@@ -763,26 +773,54 @@ const overBudgetSummary = (
   const summary = summarizeOverBudgetEvidence(evidence);
   if (!summary.ok || !contract.outputSchema.safeParse(summary.value).success)
     return undefined;
+  const delivery = agentBudgetDelivery({
+    operation: evidence.operation,
+    evidenceId: evidence.evidence_id,
+    completeBytes,
+    budget,
+    recovery: { kind: "session" },
+  });
+  // A summary that is itself over the budget is refused with the same
+  // delivery facts: the complete Evidence is retained, and delivery.next
+  // pages it within the budget.
+  const summaryBytes = jsonValueByteLength(summary.value, budget.bytes + 1);
+  if (summaryBytes > budget.bytes)
+    return { kind: "summary-over-budget", delivery };
   // The summary is retained like an explicit one, so its own ID resolves;
   // a summary that cannot be retained leaves complete delivery in place.
   if (recordSummary === undefined || !recordSummary(summary.value).ok)
     return undefined;
   return {
+    kind: "summary",
     summary: summary.value,
     link: retainedEvidenceLink(
       evidence,
       completeBytes,
       limits.resultBudgetBytes,
     ),
-    delivery: agentBudgetDelivery({
-      operation: evidence.operation,
-      evidenceId: evidence.evidence_id,
-      completeBytes,
-      budget,
-      recovery: { kind: "session" },
-    }),
+    delivery,
   };
 };
+
+/**
+ * The refusal for complete Evidence whose summary is also over the agent
+ * result budget. The complete Evidence is retained; its delivery facts name
+ * the inspect_analysis_view call that pages it within the budget.
+ */
+const summaryOverBudget = (
+  operation: string,
+  delivery: AgentBudgetDelivery,
+): AnalysisResourceConstraintError =>
+  new AnalysisResourceConstraintError(
+    operation,
+    "transport",
+    `The complete result and its summary are both over the agent result budget of ${String(delivery.budget_bytes)} bytes; complete Evidence ${delivery.evidence_id} is retained.`,
+    { agent_budget: delivery as unknown as JsonValue },
+    {
+      remediationAction:
+        "Page the retained complete Evidence with inspect_analysis_view, using details.reported_limits.agent_budget.next.arguments, or retry with detail complete.",
+    },
+  );
 
 /** Wire bytes one more content block adds, with its array separator. */
 const contentBlockBytes = (block: ResourceLink): number =>
