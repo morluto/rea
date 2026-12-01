@@ -370,36 +370,31 @@ it("keeps recovery promises on every generated wrong first call", async () => {
 });
 
 it("keeps recovery promises for generated mistaken values", async () => {
-  const tools = new Map(
-    served
-      .filter((tool) => wrongCallsFor(tool, DEFAULT_VALUES).length > 0)
-      .map((tool) => [tool.name, tool]),
-  );
+  // Generated spellings are drawn once from a fixed seed and every wrong call
+  // of every tool is judged with each: sampling tools from the served catalog
+  // let any catalog change, or a slow runner, change which calls were checked.
   const segment = fc.stringMatching(/^[a-z][a-z0-9_.-]{0,11}$/u);
-  const values = fc.record({
-    missingFile: fc
-      .array(segment, { minLength: 1, maxLength: 4 })
-      .map((parts) => `/rea-first-contact-missing/${parts.join("/")}`),
-    unknownKey: fc.constantFrom(...GUESSED_KEYS),
-  });
-  await fc.assert(
-    fc.asyncProperty(
-      fc.constantFrom(...tools.keys()),
-      values,
-      fc.nat(),
-      async (name, generated, pick) => {
-        const tool = tools.get(name);
-        if (tool === undefined) throw new Error(`${name} is not served`);
-        const calls = wrongCallsFor(tool, generated);
-        const wrong = calls[pick % calls.length];
-        if (wrong === undefined) return true;
-        // A generated key or path is another spelling of the same mistake,
-        // so the sweep's known failures cover it.
-        return ((await judge(wrong))?.findings ?? []).every(isKnown);
-      },
-    ),
-    { seed: 15_309, numRuns: 150, interruptAfterTimeLimit: 20_000 },
+  const generated = fc.sample(
+    fc.record({
+      missingFile: fc
+        .array(segment, { minLength: 1, maxLength: 4 })
+        .map((parts) => `/rea-first-contact-missing/${parts.join("/")}`),
+      unknownKey: fc.constantFrom(...GUESSED_KEYS),
+    }),
+    { seed: 15_309, numRuns: 2 },
   );
+  const calls = served.flatMap((tool) =>
+    generated.flatMap((values) => wrongCallsFor(tool, values)),
+  );
+  const broken = new Set<string>();
+  for (const wrong of calls) {
+    // A generated key or path is another spelling of the same mistake,
+    // so the sweep's known failures cover it.
+    const findings = (await judge(wrong))?.findings ?? [];
+    for (const finding of findings.filter((each) => !isKnown(each)))
+      broken.add(findingKey(finding));
+  }
+  expect([...broken].sort()).toEqual([]);
 });
 
 it("reports a structured next step that names no served tool", () => {

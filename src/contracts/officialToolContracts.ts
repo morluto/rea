@@ -24,6 +24,7 @@ import {
 import {
   nativeDataTypeDefinitionsInputSchema,
   nativeDataTypeInputSchema,
+  NATIVE_DATA_TYPE_SELECTOR_RULE,
 } from "../domain/native/nativeDataType.js";
 import { nativeInstructionInputSchema } from "../domain/native/nativeInstruction.js";
 import { functionInstructionInputSchema } from "./functionInstructionContract.js";
@@ -114,7 +115,7 @@ export const OFFICIAL_TOOL_CONTRACTS = [
   official(
     "inspect_native_data_type",
     evidenceEffects,
-    "Inspect one recovered or caller-defined type by exact database category path or defined typed data address. Returns observed size, alignment, packing, fields, bitfields, enum values, and child type identities; source-level authority and flexible-tail semantics remain unknown unless substantiated.",
+    `Inspect one recovered or caller-defined type by exact database category path or defined typed data address. ${NATIVE_DATA_TYPE_SELECTOR_RULE} Returns observed size, alignment, packing, fields, bitfields, enum values, and child type identities; source-level authority and flexible-tail semantics remain unknown unless substantiated.`,
     nativeDataTypeInputSchema,
   ),
   official(
