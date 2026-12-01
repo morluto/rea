@@ -962,9 +962,19 @@ it
       error: { cleanupIncomplete: false, cleanupResources: [] },
     });
     if (closed.ok) throw new Error("close unexpectedly succeeded");
-    expect(closed.error.cause).toMatchObject({
-      message: "Analysis operation was cancelled: checkpoint_program",
-    });
+    // Once the save polls the lease, the cancelled checkpoint ends the close.
+    // An immediate stop may land before the export replies, and the forced
+    // stop then ends the pending export itself; either cause is correct.
+    const causes =
+      timing === "while the save polls the lease"
+        ? ["Analysis operation was cancelled: checkpoint_program"]
+        : [
+            "Analysis operation was cancelled: checkpoint_program",
+            "Ghidra close escalated to a forced stop",
+          ];
+    expect(causes).toContain(
+      closed.error.cause instanceof Error ? closed.error.cause.message : null,
+    );
     expect(
       JSON.parse(
         await readFile(join(f.selection.directory, "current.json"), "utf8"),
