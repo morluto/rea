@@ -445,33 +445,55 @@ export const artifactSourcePreparationBoundaryCases = ({
   it(`does not publish ${label} entries when final source verification fails`, async () => {
     const path = await fixture(image());
     const control = createReader(path);
-    const reader = createReader(path);
+    const admitted = await openRegularFile(path, { symlinks: "reject" });
+    const reader = createReader(path, admitted);
     const expected = (await collectEntries(control))[0]!;
-    const nativeRead = ArtifactFileSource.prototype.read;
+    const nativeSourceRead = ArtifactFileSource.prototype.read;
+    const nativeHandleRead = admitted.handle.read.bind(admitted.handle);
     const physical = Object.assign(
       new Error("final source verification failed"),
       { code: "EIO" },
     );
-    let calls = 0;
-    const read = vi
+    let targetSource: ArtifactFileSource | undefined;
+    let fileReadsCompleted = false;
+    let injected = false;
+    const handleRead = vi
+      .spyOn(admitted.handle, "read")
+      .mockImplementation((async (...args: unknown[]) => {
+        const result = await Reflect.apply(
+          nativeHandleRead,
+          admitted.handle,
+          args,
+        );
+        fileReadsCompleted = true;
+        return result;
+      }) as typeof admitted.handle.read);
+    const sourceRead = vi
       .spyOn(ArtifactFileSource.prototype, "read")
       .mockImplementation(function (this: ArtifactFileSource, ...args) {
-        calls += 1;
-        if (calls === 2) return Promise.reject(physical);
-        return nativeRead.apply(this, args);
+        if (targetSource === undefined) targetSource = this;
+        if (this === targetSource && fileReadsCompleted && !injected) {
+          injected = true;
+          return Promise.reject(physical);
+        }
+        return nativeSourceRead.apply(this, args);
       });
     try {
       await expect(collectEntries(reader)).rejects.toBe(physical);
+      expect(injected).toBe(true);
       await expect(reader.open(expected)).rejects.toMatchObject({
         reason: "integrity",
       });
-      read.mockRestore();
+      sourceRead.mockRestore();
+      handleRead.mockRestore();
       expect((await collectEntries(reader)).map((entry) => entry.path)).toEqual(
         [expectedPath],
       );
     } finally {
-      read.mockRestore();
+      sourceRead.mockRestore();
+      handleRead.mockRestore();
       await reader.close();
+      await admitted.handle.close();
       await control.close();
     }
   });
