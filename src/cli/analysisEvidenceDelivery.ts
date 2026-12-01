@@ -656,9 +656,9 @@ const retainOverBudgetFailure = async (
   failure: JsonValue,
   input: CliEvidencePublication,
   /**
-   * The failure before its partial observation was summarized. The retained
-   * record holds it, so it does not depend on a separate partial file the
-   * cache could evict.
+   * The failure before its partial observation was summarized. Its complete
+   * partial replaces the summary in the retained record, so the record does
+   * not depend on a separate partial file the cache could evict.
    */
   complete: JsonValue,
 ): Promise<JsonValue> => {
@@ -678,7 +678,22 @@ const retainOverBudgetFailure = async (
     jsonValueByteLength(failure, budget.bytes + 1) <= budget.bytes
   )
     return failure;
-  const evidence = failureEvidence("cli", input.operation, complete);
+  // Every fact delivery added (cleanup resources, receipts, delivery facts)
+  // stays, with the complete partial observation restored.
+  const completePartial =
+    isObject(complete) && isObject(complete.details)
+      ? complete.details.partial_observation
+      : undefined;
+  const retainedFailure: JsonValue =
+    completePartial === undefined ||
+    !isObject(failure) ||
+    !isObject(failure.details)
+      ? failure
+      : {
+          ...failure,
+          details: { ...failure.details, partial_observation: completePartial },
+        };
+  const evidence = failureEvidence("cli", input.operation, retainedFailure);
   const retained = await retainOverBudgetEvidence(
     evidence,
     input,
@@ -704,7 +719,7 @@ const retainOverBudgetFailure = async (
     agentBudgetDelivery({
       operation: evidence.operation,
       evidenceId: evidence.evidence_id,
-      completeBytes: jsonValueByteLength(complete),
+      completeBytes: jsonValueByteLength(retainedFailure),
       budget,
       recovery: {
         kind: "cache-file",
