@@ -22,6 +22,7 @@ import { HopperProcessError } from "../../../src/hopper/HopperErrors.js";
 import { processScenarioSchema } from "../../../src/domain/process/processScenario.js";
 import { EvidenceMcpServer } from "../../../src/server/EvidenceMcpServer.js";
 import { createToolResultDelivery } from "../../../src/server/toolResult.js";
+import type { OverflowRecovery } from "../../../src/server/ToolResultDelivery.js";
 import { createEvidence, parseEvidence } from "../../../src/domain/evidence.js";
 import {
   accountFullyObservedProcessCapture,
@@ -440,62 +441,55 @@ describe("untrusted provenance on failed tool results", () => {
 });
 
 describe("response-budget recovery routes", () => {
-  it.each([
-    [
-      "retained Evidence",
-      "procedure_pseudo_code",
-      {},
-      {
+  const overflowed = (
+    tool: Parameters<typeof toolContract>[0],
+    overflow?: OverflowRecovery,
+  ) => {
+    const result = createToolResultDelivery(4096).toCallToolResult(
+      { ok: true, value: { text: "x".repeat(8192) } },
+      toolContract(tool),
+      overflow === undefined ? {} : { overflow },
+    );
+    const { details, remediation } = z
+      .object({
+        error: z.object({
+          details: z.object({
+            reported_limits: z.record(z.string(), z.unknown()),
+          }),
+          remediation: z.object({ action: z.string() }),
+        }),
+      })
+      .parse(result.structuredContent).error;
+    return { limits: details.reported_limits, action: remediation.action };
+  };
+
+  it("names the producer's declared next operation and its identities", () => {
+    const { limits, action } = overflowed("get_evidence_bundle", {
+      kind: "retained",
+      next: { operation: "get_evidence_bundle", guidance: "Page it." },
+      facts: {
         evidence_reference: { kind: "retained-evidence", evidence_id: "e" },
       },
-      "export_evidence_bundle",
-    ],
-    [
-      "view continuation",
-      "list_strings",
-      {},
-      { continuation: { name: "inspect_analysis_view", arguments: {} } },
-      "inspect_analysis_view",
-    ],
-    [
-      "address context",
-      "inspect_address_context",
-      {},
-      {},
-      "get_evidence_bundle",
-    ],
-    [
-      "bundle summary",
-      "get_evidence_bundle",
-      { kind: "evidence-bundle-summary" },
-      {},
-      "get_evidence_bundle",
-    ],
-    [
-      "bundle records",
-      "get_evidence_bundle",
-      { kind: "evidence-record-selection" },
-      {},
-      "get_evidence_bundle",
-    ],
-  ] as const)(
-    "names the %s overflow recovery's first operation",
-    (_label, tool, shape, recovery, operation) => {
-      const result = createToolResultDelivery(4096).toCallToolResult(
-        { ok: true, value: { ...shape, text: "x".repeat(8192) } },
-        toolContract(tool),
-        recovery,
-      );
-      const limits = z
-        .object({
-          error: z.object({
-            details: z.object({
-              reported_limits: z.record(z.string(), z.unknown()),
-            }),
-          }),
-        })
-        .parse(result.structuredContent).error.details.reported_limits;
-      expect(limits.next_operation).toBe(operation);
-    },
-  );
+    });
+    expect(limits).toMatchObject({
+      next_operation: "get_evidence_bundle",
+      evidence_reference: { kind: "retained-evidence", evidence_id: "e" },
+    });
+    expect(action).toContain("Page it.");
+  });
+
+  it("names the CLI command only for a one-shot contract that reads no session", () => {
+    const stateless = overflowed("inspect_byte_entropy");
+    expect(stateless.limits).not.toHaveProperty("next_operation");
+    expect(stateless.action).toContain("`rea inspect-byte-entropy`");
+    // A session read and a committed mutation have no CLI equivalent.
+    expect(overflowed("list_unknowns").action).not.toContain("CLI");
+    const committed = overflowed("record_unknown");
+    expect(committed.action).not.toContain("CLI");
+    expect(committed.action).toContain("Do not repeat the completed call");
+    // A CLI contract that runs on the session's active target does not either.
+    expect(overflowed("inspect_native_instruction").action).not.toContain(
+      "CLI",
+    );
+  });
 });
