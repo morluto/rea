@@ -21,6 +21,7 @@ import { nativeInventorySummaryViewResultSchema } from "../domain/analysisView/s
 import { nativeLoadImageSummaryViewResultSchema } from "../domain/analysisView/summarySchemas/nativeLoadImageSummarySchema.js";
 import { nativeObservationSummaryViewResultSchemas } from "../domain/analysisView/summarySchemas/nativeObservationSummarySchemas.js";
 import { nativeProcedureReferencesSummaryViewResultSchema } from "../domain/analysisView/summarySchemas/nativeProcedureReferencesSummarySchema.js";
+import { nativeByteReadSummaryViewResultSchema } from "../domain/analysisView/summarySchemas/nativeByteReadSummarySchema.js";
 import { procedurePseudocodeSummaryViewResultSchema } from "../domain/analysisView/summarySchemas/procedurePseudocodeSummarySchema.js";
 import { literalFeatureTraceSchema } from "../domain/native/literalFeatureTrace.js";
 import { byteEntropyOutputSchema } from "./native/byteEntropyOutputSchema.js";
@@ -209,7 +210,10 @@ export const officialOutputSchemas = {
   ),
   procedure_info: procedureInfoOutput,
   read_function_instructions: evidenceResultOf(functionInstructionWindowSchema),
-  read_bytes: evidenceResultOf(nativeByteReadSchema),
+  read_bytes: analysisDetailOutputSchemaOf(
+    nativeByteReadSchema,
+    nativeByteReadSummaryViewResultSchema,
+  ),
   address_to_file_offset: evidenceResultOf(
     z.object({
       address: z.string(),
