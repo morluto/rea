@@ -1921,10 +1921,7 @@ it("refuses work on a detached session with status-then-close recovery, not a ne
     state: "detached",
     detachment: {
       reason: "process-terminated",
-      crashSummary: {
-        text: "Process crashed: Bad access due to invalid address",
-        truncated: false,
-      },
+      crashSummary: "Process crashed: Bad access due to invalid address",
     },
     messages: expect.arrayContaining([
       expect.objectContaining({ payload: "before detach" }),
@@ -1933,18 +1930,14 @@ it("refuses work on a detached session with status-then-close recovery, not a ne
   expect(await manager.closeSession(sessionId)).toMatchObject({ ok: true });
 });
 
-it("bounds a crash summary and reports that it was truncated", async () => {
+it("keeps Frida's crash summary complete", async () => {
   const { bindings, manager, started } = await startLocalAttachedSession();
   if (!started.ok) throw started.error;
-  bindings.device.session.markDetached("process-terminated", {
-    summary: "x".repeat(10_000),
-  });
-  const summary = manager.status(started.value.sessionId)?.detachment
-    ?.crashSummary;
-  expect(summary?.truncated).toBe(true);
-  expect(summary?.text.length).toBeGreaterThan(0);
-  expect(summary?.text.length).toBeLessThan(10_000);
-  expect(Buffer.byteLength(summary?.text ?? "")).toBeLessThanOrEqual(4096);
+  const summary = `Process crashed: ${"x".repeat(10_000)}`;
+  bindings.device.session.markDetached("process-terminated", { summary });
+  expect(
+    manager.status(started.value.sessionId)?.detachment?.crashSummary,
+  ).toBe(summary);
   await manager.closeAll();
 });
 

@@ -11,29 +11,18 @@ export const fridaSessionStatusInputSchema = z.strictObject({
  * Why Frida detached a session, present only once it has. `reason` is
  * Frida's value (application-requested, process-replaced, process-terminated,
  * connection-terminated, device-lost), or `unobserved` when the session was
- * detached but Frida delivered no reason. `crash_summary` is Frida's summary
- * when the target crashed, bounded to {@link FRIDA_CRASH_SUMMARY_MAX_BYTES};
- * `crash_summary_truncated` says whether the bound cut it.
+ * detached but Frida delivered no reason. `crash_summary` is Frida's one-line
+ * summary when the target crashed, kept complete (REA does not copy the full
+ * crash report).
  */
 export const fridaDetachmentSchema = z.strictObject({
   reason: z.string().min(1),
   crash_summary: z.string().optional(),
-  crash_summary_truncated: z.boolean().optional(),
 });
-
-/**
- * UTF-8 byte bound on a retained crash summary. Frida's summary is a
- * one-line description of the crash (the full report is not copied), and it
- * is returned with every status reply for the session, so it uses
- * the same fixed 4096-byte bound as REA's other retained Frida provider text
- * rather than a setting. A cut summary is reported as truncated.
- */
-export const FRIDA_CRASH_SUMMARY_MAX_BYTES = 4096;
 
 export interface FridaDetachmentOutput {
   readonly reason: string;
   readonly crash_summary?: string;
-  readonly crash_summary_truncated?: boolean;
 }
 
 /** The provider's detach facts in output form; absent while attached. */
@@ -41,10 +30,7 @@ export const fridaDetachmentOutput = (
   detachment:
     | {
         readonly reason: string;
-        readonly crashSummary?: {
-          readonly text: string;
-          readonly truncated: boolean;
-        };
+        readonly crashSummary?: string;
       }
     | undefined,
 ): { readonly detachment?: FridaDetachmentOutput } =>
@@ -55,10 +41,7 @@ export const fridaDetachmentOutput = (
           reason: detachment.reason,
           ...(detachment.crashSummary === undefined
             ? {}
-            : {
-                crash_summary: detachment.crashSummary.text,
-                crash_summary_truncated: detachment.crashSummary.truncated,
-              }),
+            : { crash_summary: detachment.crashSummary }),
         },
       };
 

@@ -53,7 +53,7 @@ import {
   type FridaCapturePolicy,
 } from "../domain/fridaCapturePolicy.js";
 import { analysisInputErrorFromIssues } from "../domain/inputIssueProjection.js";
-import { FRIDA_CRASH_SUMMARY_MAX_BYTES } from "../domain/fridaSessionStatus.js";
+import { redactExplicitText } from "../domain/explicitSensitiveValues.js";
 import { errorMessage } from "../kernel/errorMessage.js";
 import { FifoQueue } from "../kernel/FifoQueue.js";
 import { sha256Hex } from "../kernel/sha256Hex.js";
@@ -1381,21 +1381,9 @@ const fridaDetachment = (
       ? sanitizeError(reason, remote)
       : "unobserved",
   ...(typeof crash?.summary === "string" && crash.summary.length > 0
-    ? { crashSummary: boundedSummary(crash.summary, remote) }
+    ? { crashSummary: redactExplicitText(crash.summary, remoteSecrets(remote)) }
     : {}),
 });
-
-const boundedSummary = (
-  summary: string,
-  remote: FridaRemoteConnection | undefined,
-): { readonly text: string; readonly truncated: boolean } => {
-  const bounded = boundedRedactedString(
-    summary,
-    FRIDA_CRASH_SUMMARY_MAX_BYTES,
-    remoteSecrets(remote),
-  );
-  return { text: bounded.value, truncated: bounded.truncated };
-};
 
 const sessionObservation = (
   managed: ManagedSession,
