@@ -14,6 +14,7 @@ import { analysisInputErrorFromIssues } from "../inputIssueProjection.js";
 import { readEvidence, readEvidencePayload } from "../evidenceValidation.js";
 import { err, ok, type Result } from "../result.js";
 import { functionDossierSchema } from "../native/functionDossier.js";
+import { nativeExportsSchema } from "../native/nativeExports.js";
 import { inspectMachoSchema } from "../native/nativeInspection.js";
 import {
   managedNativeBoundaryInspectionSchema,
@@ -121,6 +122,50 @@ const readNativeObservation = (
           source: "function-dossier" as const,
         },
       ],
+    });
+  }
+  if (evidence.operation === "inspect_native_exports") {
+    // #15342: PE/ELF export inventories are the documented native Evidence for
+    // non-Apple platforms; refusing them left P/Invoke verification unsupported.
+    const payload = readEvidencePayload(
+      nativeExportsSchema,
+      evidence.normalized_result,
+      { within: ["normalized_result"] },
+    );
+    if (!payload.ok) return payload;
+    const report = payload.value;
+    const subject = evidenceSubjectDisplay(evidence);
+    const module_name = subject?.name ?? null;
+    const module_path = subject?.local_path ?? null;
+    const base = {
+      evidence_id: evidence.evidence_id,
+      operation: evidence.operation,
+      module_name,
+      module_path,
+      source: "native-export" as const,
+    };
+    // An ordinal-only PE export has no name to match a P/Invoke declaration against.
+    const symbols: NativeSymbol[] =
+      report.format === "pe"
+        ? report.exports.flatMap((row) =>
+            row.name === null
+              ? []
+              : [{ ...base, name: row.name, address: row.address }],
+          )
+        : report.exports.map((row) => ({
+            ...base,
+            name: row.name,
+            address: row.value,
+          }));
+    return ok({
+      evidence,
+      platform,
+      supported: true,
+      exportCoverage: {
+        exhaustive: report.coverage.status === "complete",
+        limitations: [...report.limitations],
+      },
+      symbols,
     });
   }
   return ok({

@@ -20,7 +20,7 @@ const nativeSymbolSchema = z.strictObject({
   address: z.string().nullable(),
   module_name: z.string().nullable(),
   module_path: z.string().nullable(),
-  source: z.enum(["macho-export", "function-dossier"]),
+  source: z.enum(["macho-export", "native-export", "function-dossier"]),
 });
 
 export type NativeSymbol = z.infer<typeof nativeSymbolSchema>;
