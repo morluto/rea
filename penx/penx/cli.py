@@ -1,0 +1,351 @@
+"""penx command line.
+
+Done: validate, inspect (M1); apply, diff (M2). Planned commands exit 3 until implemented.
+Exit codes: 0 ok, 1 findings or refused, 2 unreadable input, 3 not implemented.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from collections import Counter
+from pathlib import Path
+
+from . import check, patch, schema
+from .jsval import UNDEF, get, keys, to_plain
+from .model import walk
+from .penio import Issue, Loaded, PenLoadError, is_pen_format, load, parse_bytes, serialize, write_document
+from .tools import store
+
+EXIT_OK, EXIT_FINDINGS, EXIT_LOAD, EXIT_NOT_IMPLEMENTED = 0, 1, 2, 3
+MESSAGE_WIDTH = 200
+PLANNED = {"render": "M2", "shot": "M2", "serve": "M3", "fixture": "M3"}
+
+
+def _short(text: str, width: int = MESSAGE_WIDTH) -> str:
+    return text if len(text) <= width else text[: width - 3] + "..."
+
+
+def _emit_json(obj) -> None:
+    sys.stdout.write(json.dumps(obj, ensure_ascii=False, indent=2) + "\n")
+
+
+def _open(path: str, use_backup: bool) -> tuple[Loaded, list[Issue]]:
+    """Load like Pen: when Pen keeps a newer recovery backup for the file, Pen opens that instead.
+    penx reports it and checks the backup only with --use-backup."""
+    p = Path(path)
+    recovery = store.pending_recovery(p) if p.is_file() else None
+    if recovery is None:
+        return load(p), []
+    if use_backup:
+        return parse_bytes(recovery.content, p), [Issue(
+            "pen.backup-used", "info", "", f"checked Pen's recovery backup {recovery.backup}, which Pen opens "
+            "instead of the file", "pen")]
+    return load(p), [Issue(
+        "pen.backup-newer", "warning", "", f"Pen has a newer recovery backup ({recovery.backup}) and opens it "
+        "instead of this file; pass --use-backup to check that content", "pen")]
+
+
+def _load_error(path: str, exc: PenLoadError, as_json: bool) -> dict | None:
+    if as_json:
+        return {"file": path, "loaded": False, "issues": [exc.issue.as_dict()]}
+    sys.stderr.write(f"{path}: {exc.issue.code}: {exc.issue.message}\n")
+    return None
+
+
+def _version_line(ld: Loaded) -> str:
+    v = get(ld.doc, "version")
+    if ld.migrated_through:
+        return f"{v} (file says {ld.source_version}; migrated in memory)"
+    return str(v)
+
+
+def cmd_validate(a) -> int:
+    worst = EXIT_OK
+    reports = []
+    for path in a.files:
+        try:
+            ld, notes = _open(path, a.use_backup)
+        except PenLoadError as exc:
+            worst = max(worst, EXIT_LOAD)
+            report = _load_error(path, exc, a.json)
+            if report is not None:
+                reports.append(report)
+            continue
+        issues, _ = check.run(ld, a.max_coord)
+        issues = notes + issues
+        shown = [i for i in issues if a.verbose or i.severity != "info"]
+        summary = check.summarize(issues)
+        failing = summary["counts"]["error"] or (a.strict and summary["counts"]["warning"])
+        worst = max(worst, EXIT_FINDINGS if failing else EXIT_OK)
+        if a.json:
+            reports.append({"file": path, "loaded": True, "version": get(ld.doc, "version"),
+                            "sourceVersion": ld.source_version, "migratedThrough": ld.migrated_through,
+                            "issues": [i.as_dict() for i in shown], "summary": summary})
+            continue
+        print(f"{path}: version {_version_line(ld)}")
+        for i in shown:
+            print(f"  {i.severity:<7} {i.code:<28} {i.path or '-'}  {_short(i.message)}")
+        c = summary["counts"]
+        print(f"  {c['error']} error(s), {c['warning']} warning(s), {c['info']} info")
+    if a.json:
+        _emit_json(reports[0] if len(reports) == 1 and len(a.files) == 1 else reports)
+    return worst
+
+
+def _describe(n: dict) -> str:
+    kind = get(n, "type")
+    parts = [str(kind), repr(get(n, "id")) if isinstance(get(n, "id"), str) else "(no id)"]
+    name = get(n, "name")
+    if isinstance(name, str):
+        parts.append(f'"{name}"')
+    if kind == "ref":
+        parts.append(f"-> {get(n, 'ref')!r}")
+    if kind == "text" and isinstance(get(n, "content"), str):
+        parts.append(_short(repr(get(n, "content")), 40))
+    geo = [f"{k}={get(n, k)}" for k in ("x", "y", "width", "height") if get(n, k) not in (UNDEF, None)]
+    if geo:
+        parts.append(" ".join(geo))
+    if get(n, "reusable") not in (UNDEF, None, False):
+        parts.append("[reusable]")
+    return " ".join(parts)
+
+
+def _summary(ld: Loaded, notes: list[Issue], max_coord: float) -> dict:
+    doc = ld.doc
+    visits = list(walk(doc))
+    nodes = [v for v in visits if get(v.node, "type") != "page"]
+    pages = [v for v in visits if get(v.node, "type") == "page" and v.depth == 0]
+    variables = get(doc, "variables")
+    var_types = Counter(get(variables[k], "type") for k in keys(variables)) if isinstance(variables, dict) else {}
+    themes = get(doc, "themes")
+    imports = get(doc, "imports")
+    reusable = [v for v in nodes if get(v.node, "reusable") not in (None, False) and isinstance(
+        get(v.node, "reusable"), (bool, dict))]
+    refs = [v for v in nodes if get(v.node, "type") == "ref"]
+    issues, _ = check.run(ld, max_coord)
+    return {
+        "file": str(ld.path) if ld.path else None,
+        "bytes": len(ld.raw),
+        "encoding": {"bom": ld.bom, "newline": {"\r\n": "CRLF", "\n": "LF"}[ld.newline], "indent": ld.indent,
+                     "finalNewline": ld.final_newline, "penFormat": is_pen_format(ld)},
+        "version": get(doc, "version"),
+        "sourceVersion": ld.source_version,
+        "migratedThrough": ld.migrated_through,
+        "pages": [{"id": get(p.node, "id"), "name": get(p.node, "name"), "path": p.path,
+                   "children": len(get(p.node, "children")) if isinstance(get(p.node, "children"), list) else 0}
+                  for p in pages],
+        "nodes": len(nodes),
+        "maxDepth": max((v.depth for v in nodes), default=0),
+        "nodeTypes": dict(Counter(str(get(v.node, "type")) for v in nodes).most_common()),
+        "variables": {"count": sum(var_types.values()), "byType": dict(var_types)},
+        "themes": {k: themes[k] for k in keys(themes)} if isinstance(themes, dict) else {},
+        "imports": {k: imports[k] for k in keys(imports)} if isinstance(imports, dict) else {},
+        "reusable": [{"id": get(v.node, "id"), "type": get(v.node, "type"), "name": get(v.node, "name"),
+                      "path": v.path} for v in reusable],
+        "refs": {"count": len(refs), "targets": len({get(v.node, "ref") for v in refs})},
+        "fileToken": isinstance(get(doc, "fileToken"), str),
+        "penState": [n.as_dict() for n in notes],
+        "issues": check.summarize(notes + issues),
+    }
+
+
+def _print_summary(s: dict) -> None:
+    enc = s["encoding"]
+    indent = repr(enc["indent"]) if enc["indent"] is not None else "none"
+    print(f"file: {s['file']} ({s['bytes']} bytes, {enc['newline']}, indent {indent}, BOM {'yes' if enc['bom'] else 'no'}"
+          f", {'Pen format' if enc['penFormat'] else 'not byte-identical to a Pen save'})")
+    mig = f" (file says {s['sourceVersion']}; migrated in memory)" if s["migratedThrough"] else ""
+    print(f"version: {s['version']}{mig}")
+    for n in s["penState"]:
+        print(f"note: {n['message']}")
+    print(f"pages: {len(s['pages'])}")
+    for p in s["pages"]:
+        print(f"  {p['id']!r} {p['name']!r}: {p['children']} top-level node(s)")
+    types = ", ".join(f"{k} {v}" for k, v in s["nodeTypes"].items()) or "-"
+    print(f"nodes: {s['nodes']} (max depth {s['maxDepth']}): {types}")
+    vt = ", ".join(f"{k} {v}" for k, v in s["variables"]["byType"].items())
+    print(f"variables: {s['variables']['count']}" + (f" ({vt})" if vt else ""))
+    print("themes: " + (", ".join(f"{k}={v}" for k, v in s["themes"].items()) or "none"))
+    print("imports: " + (", ".join(f"{k}={v}" for k, v in s["imports"].items()) or "none"))
+    print(f"reusable: {len(s['reusable'])}")
+    for r in s["reusable"][:50]:
+        print(f"  {r['type']:<9} {r['id']!r} {r['name']!r}")
+    if len(s["reusable"]) > 50:
+        print(f"  ... {len(s['reusable']) - 50} more (use --json)")
+    print(f"refs: {s['refs']['count']} ({s['refs']['targets']} distinct targets)")
+    c = s["issues"]["counts"]
+    print(f"issues: {c['error']} error(s), {c['warning']} warning(s), {c['info']} info (details: penx validate)")
+
+
+def cmd_inspect(a) -> int:
+    try:
+        ld, notes = _open(a.file, a.use_backup)
+    except PenLoadError as exc:
+        report = _load_error(a.file, exc, a.json)
+        if report is not None:
+            _emit_json(report)
+        return EXIT_LOAD
+    if a.node is not None:
+        hits = [v for v in walk(ld.doc) if get(v.node, "id") == a.node]
+        if not hits:
+            sys.stderr.write(f"{a.file}: no node with id {a.node!r}\n")
+            return EXIT_FINDINGS
+        out = [{"path": v.path, "pointer": v.pointer, "depth": v.depth,
+                "via": v.via, "node": to_plain(v.node)} for v in hits]
+        if a.json:
+            _emit_json(out[0] if len(out) == 1 else out)
+        else:
+            for h in out:
+                print(f"{h['path']} (depth {h['depth']})")
+                print(json.dumps(h["node"], ensure_ascii=False, indent=2))
+        return EXIT_OK
+    if a.tree:
+        rows = [v for v in walk(ld.doc) if a.depth is None or v.depth <= a.depth]
+        if a.json:
+            _emit_json([{"path": v.path, "depth": v.depth, "via": v.via, "type": get(v.node, "type"),
+                         "id": get(v.node, "id") if isinstance(get(v.node, "id"), str) else None,
+                         "name": get(v.node, "name") if isinstance(get(v.node, "name"), str) else None}
+                        for v in rows])
+        else:
+            for v in rows:
+                mark = "" if v.via in ("page", "child") else f" <{v.via}>"
+                print("  " * v.depth + _describe(v.node) + mark)
+        return EXIT_OK
+    s = _summary(ld, notes, a.max_coord)
+    if a.json:
+        _emit_json(s)
+    else:
+        _print_summary(s)
+    return EXIT_OK
+
+
+def cmd_diff(a) -> int:
+    docs = []
+    for path in (a.old, a.new):
+        try:
+            docs.append(load(path).doc)
+        except PenLoadError as exc:
+            sys.stderr.write(f"{path}: {exc.issue.code}: {exc.issue.message}\n")
+            return EXIT_LOAD
+    ops = patch.diff(docs[0], docs[1])
+    _emit_json(ops)
+    return EXIT_OK if not ops else EXIT_FINDINGS
+
+
+def _read_patch(source: str):
+    text = sys.stdin.read() if source == "-" else Path(source).read_text(encoding="utf-8-sig")
+    return patch.validate_ops(json.loads(text))
+
+
+def cmd_apply(a) -> int:
+    try:
+        ld = load(a.file)
+    except PenLoadError as exc:
+        sys.stderr.write(f"{a.file}: {exc.issue.code}: {exc.issue.message}\n")
+        return EXIT_LOAD
+    try:
+        ops = _read_patch(a.patch)
+        result = patch.apply(ld.doc, ops)
+    except (OSError, ValueError) as exc:  # json.JSONDecodeError and PatchError are ValueErrors
+        sys.stderr.write(f"{a.patch}: {exc}\n")
+        return EXIT_LOAD
+    target = Path(a.output) if a.output else Path(a.file)
+    report = {"file": a.file, "target": str(target), "operations": len(ops), "changed": False, "written": False,
+              "backup": None, "newErrors": []}
+    if patch.same(result, ld.doc):
+        # Nothing to do: the file stays byte for byte as it was (an in-memory migration is not a change).
+        report["message"] = "no changes; nothing written"
+        return _apply_report(a, report, EXIT_OK)
+    report["changed"] = True
+    data = serialize(result)
+    before = {(i.code, i.path, i.message) for i in check.run(ld, a.max_coord)[0] if i.severity == "error"}
+    after_issues, _ = check.run(parse_bytes(data, target), a.max_coord)
+    new_errors = [i for i in after_issues if i.severity == "error" and (i.code, i.path, i.message) not in before]
+    report["newErrors"] = [i.as_dict() for i in new_errors]
+    if new_errors and not a.force:
+        report["message"] = f"refused: the patch adds {len(new_errors)} error(s); nothing written (--force overrides)"
+        return _apply_report(a, report, EXIT_FINDINGS)
+    if a.dry_run:
+        report["message"] = f"would write {len(data)} bytes"
+        return _apply_report(a, report, EXIT_OK)
+    backup = write_document(target, data)
+    report.update(written=True, backup=str(backup) if backup else None,
+                  message=f"wrote {len(data)} bytes" + (f"; previous file kept as {backup}" if backup else ""))
+    return _apply_report(a, report, EXIT_OK)
+
+
+def _apply_report(a, report: dict, code: int) -> int:
+    if a.json:
+        _emit_json(report)
+    else:
+        print(f"{report['target']}: {report['message']}")
+        for e in report["newErrors"]:
+            print(f"  error   {e['code']:<28} {e['path'] or '-'}  {_short(e['message'])}")
+    return code
+
+
+def cmd_planned(a) -> int:
+    sys.stderr.write(f"penx {a.command}: not implemented yet (planned for {PLANNED[a.command]})\n")
+    return EXIT_NOT_IMPLEMENTED
+
+
+def _max_coord(p: argparse.ArgumentParser) -> None:
+    p.add_argument("--max-coord", type=float, default=check.MAX_COORD,
+                   help="largest |x| or |y| before a range.coordinate warning (default %(default)g; penx rule, "
+                        "Pen's schema has no numeric range)")
+
+
+def build_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(prog="penx", description="Work with Pen .pen documents without Pen.")
+    p.add_argument("--version", action="version", version=f"penx (document schema {schema.DOCUMENT_VERSION})")
+    sub = p.add_subparsers(dest="command", required=True)
+
+    v = sub.add_parser("validate", help="check documents against Pen's validator and load rules")
+    v.add_argument("files", nargs="+")
+    v.add_argument("--json", action="store_true", help="machine-readable output")
+    v.add_argument("--strict", action="store_true", help="fail on warnings too")
+    v.add_argument("--verbose", action="store_true", help="also show info items")
+    v.add_argument("--use-backup", action="store_true", help="check Pen's newer recovery backup instead of the file")
+    _max_coord(v)
+    v.set_defaults(func=cmd_validate)
+
+    i = sub.add_parser("inspect", help="summarise a document, print its tree, or show one node")
+    i.add_argument("file")
+    i.add_argument("--json", action="store_true")
+    i.add_argument("--tree", action="store_true", help="print the node tree")
+    i.add_argument("--depth", type=int, help="with --tree: deepest level to print (pages are 0)")
+    i.add_argument("--node", metavar="ID", help="print the node(s) with this id")
+    i.add_argument("--use-backup", action="store_true", help="inspect Pen's newer recovery backup instead")
+    _max_coord(i)
+    i.set_defaults(func=cmd_inspect)
+
+    d = sub.add_parser("diff", help="print the patch that turns OLD into NEW (exit 1 when they differ)")
+    d.add_argument("old")
+    d.add_argument("new")
+    d.set_defaults(func=cmd_diff)
+
+    ap = sub.add_parser("apply", help="apply a patch (JSON array of set/insert/remove operations) and save")
+    ap.add_argument("file")
+    ap.add_argument("patch", help="patch file, or - for stdin")
+    ap.add_argument("-o", "--output", help="write here instead of over FILE")
+    ap.add_argument("--dry-run", action="store_true", help="check and report without writing")
+    ap.add_argument("--force", action="store_true", help="write even if the patch adds errors")
+    ap.add_argument("--json", action="store_true")
+    _max_coord(ap)
+    ap.set_defaults(func=cmd_apply)
+
+    for name, stage in PLANNED.items():
+        s = sub.add_parser(name, help=f"(planned for {stage})")
+        s.add_argument("args", nargs=argparse.REMAINDER)
+        s.set_defaults(func=cmd_planned)
+    return p
+
+
+def main(argv=None) -> int:
+    a = build_parser().parse_args(argv)
+    return a.func(a)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -1,0 +1,144 @@
+{
+  "version": "2.26",
+  "themes": {
+    "Mode": [
+      "Light",
+      "Dark"
+    ]
+  },
+  "variables": {
+    "bg": {
+      "type": "color",
+      "value": [
+        {
+          "value": "#FFFFFF"
+        },
+        {
+          "value": "#111111",
+          "theme": {
+            "Mode": "Dark"
+          }
+        }
+      ]
+    },
+    "fg": {
+      "type": "color",
+      "value": "#111111"
+    },
+    "radius": {
+      "type": "number",
+      "value": 8
+    },
+    "font": {
+      "type": "string",
+      "value": "Inter"
+    }
+  },
+  "children": [
+    {
+      "type": "page",
+      "id": "page1",
+      "name": "Page 1",
+      "children": [
+        {
+          "type": "frame",
+          "id": "button",
+          "name": "Button",
+          "reusable": true,
+          "x": 0,
+          "y": 0,
+          "width": 120,
+          "height": 40,
+          "fill": "$bg",
+          "cornerRadius": "$radius",
+          "layout": "horizontal",
+          "padding": [
+            8,
+            16
+          ],
+          "children": [
+            {
+              "type": "text",
+              "id": "label",
+              "name": "Label",
+              "fill": "$fg",
+              "content": "Costs $5",
+              "fontFamily": "$font",
+              "fontSize": "14"
+            },
+            {
+              "type": "icon",
+              "id": "icon",
+              "width": 16,
+              "height": 16,
+              "icon": "arrow-right",
+              "library": "lucide",
+              "fill": "$fg"
+            }
+          ]
+        },
+        {
+          "type": "frame",
+          "id": "screen",
+          "name": "Screen",
+          "x": 200,
+          "y": 0,
+          "width": 375,
+          "height": 812,
+          "fill": "#F2F3F0",
+          "layout": "vertical",
+          "gap": 12,
+          "children": [
+            {
+              "type": "ref",
+              "id": "ok",
+              "ref": "button",
+              "descendants": {
+                "label": {
+                  "content": "OK"
+                }
+              }
+            },
+            {
+              "type": "ref",
+              "id": "cancel",
+              "ref": "button",
+              "theme": {
+                "Mode": "Dark"
+              },
+              "descendants": {
+                "label": {
+                  "content": "Cancel"
+                }
+              }
+            },
+            {
+              "type": "rectangle",
+              "id": "divider",
+              "width": "fill_container",
+              "height": 1,
+              "fill": "$fg",
+              "opacity": 0.1
+            },
+            {
+              "type": "ellipse",
+              "id": "dot",
+              "width": 8,
+              "height": 8,
+              "fill": "#FF0000"
+            }
+          ]
+        },
+        {
+          "type": "note",
+          "id": "memo",
+          "x": 600,
+          "y": 0,
+          "width": 200,
+          "height": 80,
+          "content": "Reviewed"
+        }
+      ]
+    }
+  ]
+}
