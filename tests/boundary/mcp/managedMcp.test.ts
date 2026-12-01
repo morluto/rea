@@ -486,6 +486,10 @@ const verifyManagedComparisonAndReconstruction = async (
       }),
     ),
   );
+  expect(right).toMatchObject({
+    subject: { local_path: rightPath, identity: { format: "pe" } },
+  });
+  expect(right.subject).not.toEqual(members.subject);
   const compared = inlineEvidence(
     structured(
       await client.callTool({

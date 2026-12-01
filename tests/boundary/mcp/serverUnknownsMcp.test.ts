@@ -219,7 +219,11 @@ it("does not record capability unavailability without supporting Evidence", asyn
     error: {
       code: "capability_unavailable",
       category: "unsupported_provider",
-      details: { operation: "procedure_pseudo_code" },
+      details: {
+        provider_id: "fixture",
+        operation: "procedure_pseudo_code",
+        reason: "Decompiler is not installed.",
+      },
     },
   });
   expect(

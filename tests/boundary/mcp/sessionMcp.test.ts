@@ -13,6 +13,7 @@ import { ProviderCleanupError } from "../../../src/domain/providerCleanupError.j
 import { createEvidence } from "../../../src/domain/evidence.js";
 import { ProcessCaptureResourceScope } from "../../../src/process/capture/ProcessCaptureLifecycle.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
+import { createHash } from "node:crypto";
 import { readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
@@ -121,7 +122,10 @@ describe("MCP snapshot lifecycle ordering", () => {
     sessionObservation.release(ok(first));
     expect((await observation).isError).not.toBe(true);
     expect((await closing).isError).not.toBe(true);
-    expect((await later).isError).toBe(true);
+    // The later call waits behind the close and then finds no open target.
+    expect(parseMcpToolError(await later)).toMatchObject({
+      error: { code: "target_unavailable" },
+    });
     const snapshot = parseAnalysisSnapshot(
       JSON.parse(await readFile(snapshotPath, "utf8")),
     );
@@ -141,13 +145,18 @@ describe("MCP snapshot lifecycle ordering", () => {
     ).not.toBe(true);
     const bytes = await readFile(snapshotPath);
     expect(
-      (
+      parseMcpToolError(
         await mcp.callTool({
           name: "close_binary",
           arguments: { snapshot_path: snapshotPath },
-        })
-      ).isError,
-    ).toBe(true);
+        }),
+      ),
+    ).toMatchObject({
+      error: {
+        code: "invalid_request",
+        details: { operation: "write", reason: "exists", path: snapshotPath },
+      },
+    });
     expect(Buffer.compare(await readFile(snapshotPath), bytes)).toBe(0);
     expect(
       (
@@ -163,11 +172,28 @@ describe("MCP snapshot lifecycle ordering", () => {
     ).toMatchObject({ open: true });
     // The reopened session saves the same bytes, so a marker shows the write.
     await writeFile(snapshotPath, "stale snapshot");
-    await callOk(mcp, "close_binary", {
-      snapshot_path: snapshotPath,
-      overwrite: true,
+    const overwritten = await mcp.callTool({
+      name: "close_binary",
+      arguments: { snapshot_path: snapshotPath, overwrite: true },
     });
-    expect(Buffer.compare(await readFile(snapshotPath), bytes)).toBe(0);
+    const written = await readFile(snapshotPath);
+    expect(Buffer.compare(written, bytes)).toBe(0);
+    expect(structured(overwritten).result).toEqual({
+      path: snapshotPath,
+      bytes: written.byteLength,
+      primitive_entries: 1,
+      workflow_entries: 0,
+      evidence_records: 1,
+    });
+    const rewritten = parseAnalysisSnapshot(
+      JSON.parse(written.toString("utf8")),
+    );
+    expect(
+      rewritten.entries.map((entry) => [
+        entry.operation,
+        entry.execution.result,
+      ]),
+    ).toEqual([["address_name", first]]);
   });
 });
 
@@ -640,14 +666,34 @@ describe("target-free MCP workflow", () => {
     expect(
       text(await mcp.callTool({ name: "binary_session", arguments: {} })),
     ).toContain('"open":false');
+    const sha256 = async (path: string) =>
+      createHash("sha256")
+        .update(await readFile(path))
+        .digest("hex");
+    const [firstSha256, secondSha256] = await Promise.all([
+      sha256(first),
+      sha256(second),
+    ]);
     expect(
-      (
+      parseMcpToolError(
         await mcp.callTool({
           name: "open_binary",
           arguments: { path: first, snapshot_path: snapshotPath },
-        })
-      ).isError,
-    ).toBe(true);
+        }),
+      ),
+    ).toMatchObject({
+      error: {
+        code: "evidence_integrity_mismatch",
+        details: {
+          binding_mismatch: {
+            target: {
+              snapshot: { identity: { sha256: secondSha256 } },
+              selected: { identity: { sha256: firstSha256 } },
+            },
+          },
+        },
+      },
+    });
     expect(
       structured(await mcp.callTool({ name: "list_unknowns", arguments: {} }))
         .result,
