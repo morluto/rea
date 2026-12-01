@@ -3,6 +3,10 @@ import { describe, expect, it } from "vitest";
 import { AnalysisTargetFailureError } from "./analysisErrorCore.js";
 import { projectAnalysisError } from "./analysisErrorProjection.js";
 import { analysisErrorProjectionSchema } from "./analysisErrorProjectionSchema.js";
+import { analysisErrorCatalogue } from "./analysisErrorClassification.js";
+import { analysisErrorWithCleanupFailure } from "./analysisErrorCleanup.js";
+import { ProviderCleanupError } from "./providerCleanupError.js";
+import { releaseOwnedCleanup } from "../../tests/support/cleanupRelease.js";
 import {
   TARGET_FAILURE_KINDS,
   targetFailureDetails,
@@ -70,12 +74,50 @@ describe("target failure projection", () => {
         },
       });
       expect(projected).not.toHaveProperty("recovery");
+      // The generated catalogue row states the same retry contract.
+      expect(
+        analysisErrorCatalogue().find(
+          (row) =>
+            row.tag === "AnalysisTargetFailureError" &&
+            row.discriminant === `kind=${kind}`,
+        ),
+      ).toMatchObject({
+        code,
+        category,
+        retry: projected.retry_class,
+        retryableByDefault: projected.retryable,
+      });
       // Every kind's projection satisfies the schema CLI and MCP advertise.
       expect(analysisErrorProjectionSchema.safeParse(projected).success).toBe(
         true,
       );
     },
   );
+
+  it("does not invite a retry while a changed target's cleanup is incomplete", () => {
+    const composed = analysisErrorWithCleanupFailure(
+      new AnalysisTargetFailureError(
+        "inspect_elf_notes",
+        "/tmp/t",
+        failureOf("changed"),
+      ),
+      new ProviderCleanupError(
+        "elf",
+        ["/tmp/runtime"],
+        { reason: "close failed" },
+        { operation: "inspect_elf_notes" },
+      ),
+      "inspect_elf_notes",
+    );
+    const projected = projectAnalysisError(composed);
+    releaseOwnedCleanup(composed);
+    expect(projected).toMatchObject({
+      code: "cleanup_incomplete",
+      retryable: false,
+    });
+    expect(projected.retry_class).not.toBe("same_call");
+    expect(projected).not.toHaveProperty("retry");
+  });
 
   it("gives no two kinds with unrelated caller actions one code", () => {
     const actions = new Map<string, Set<string>>();

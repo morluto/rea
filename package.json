@@ -1,7 +1,7 @@
 {
   "name": "rea-agents",
   "mcpName": "io.github.morluto/rea",
-  "version": "6.10.1",
+  "version": "7.0.0",
   "description": "Reverse engineer anything from your terminal or agent with one CLI and MCP server.",
   "license": "MIT",
   "repository": {
@@ -148,7 +148,7 @@
     "check:ci:fast:tasks": "node scripts/run-turbo.mjs run typecheck lint format:check",
     "check:ci:deep": "npm run verify:architecture-guards && npm run check:ci:deep:job",
     "check:ci:deep:job": "npm run verify:mutation-targets && node scripts/run-exclusive.mjs artifacts npm run check:ci:deep:tasks && npm run verify:test-discovery && npm run test:python && npm run knip:production && npm run lint:typed",
-    "check:ci:deep:tasks": "node scripts/run-turbo.mjs run knip metadata:check jscpd scan:todos",
+    "check:ci:deep:tasks": "node scripts/run-turbo.mjs run compile metadata:check jscpd scan:todos",
     "ci:static-context": "node scripts/ci/static-task-context.mjs",
     "build:cached": "node scripts/check-dependency-install.mjs && node scripts/run-exclusive.mjs artifacts node scripts/run-turbo.mjs run artifacts:skills",
     "build:termux": "node scripts/run-exclusive.mjs artifacts npm run build:termux:run",
@@ -287,6 +287,7 @@
     "verify:package": "npm run build:cached && node scripts/verify-package.mjs",
     "verify:advertised-schemas": "npm run build:cached && node scripts/verify-advertised-schemas.mjs",
     "verify:package:windows": "npm run build:cached && node scripts/verify-windows-package.mjs",
+    "verify:codex-client": "npm run build:cached && node scripts/verify-codex-client.mjs",
     "verify:qwen-client": "npm run build:cached && node scripts/verify-qwen-client.mjs",
     "verify:gemini-client": "npm run build:cached && node scripts/verify-gemini-client.mjs",
     "verify:opencode-client": "npm run build:cached && node scripts/verify-opencode-client.mjs",

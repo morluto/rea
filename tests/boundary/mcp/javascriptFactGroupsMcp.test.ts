@@ -1,3 +1,9 @@
+import {
+  javascriptFactGroupsViewRequestSchema,
+  projectJavaScriptFactGroups,
+} from "../../../src/domain/analysisView/javascriptFactsView.js";
+import { javascriptApplicationAnalysisResultSchema } from "../../../src/domain/javascript/javascriptApplicationAnalysis.js";
+import { freezeOwnedJsonTreeSnapshot } from "../../../src/domain/immutableJson.js";
 import { withCanonicalOutputSchema } from "../../fixtures/canonicalOutputSchema.js";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -115,6 +121,49 @@ it("counts distinct retained IPC channels per operation and reads one group's ob
     },
   ]);
   expect(groups.coverage).toMatchObject({ total: 4, exhausted: true });
+
+  const firstGroup = await view({
+    kind: "javascript-fact-groups",
+    where,
+    group_by: ["operation", "channel"],
+    limit: 1,
+  });
+  if (firstGroup.kind !== "javascript-fact-groups")
+    throw new Error("Expected first fact group");
+  expect(firstGroup.rows).toEqual(groups.rows.slice(0, 1));
+  expect(firstGroup.coverage).toMatchObject({
+    total: 4,
+    exhausted: false,
+    next_offset: 1,
+  });
+
+  const byOperation = javascriptFactGroupsViewRequestSchema.parse({
+    kind: "javascript-fact-groups",
+    where: { ...where, paths: ["preload.js", "main.js"] },
+    group_by: ["operation"],
+  });
+  const retained = harness.session.evidenceForAnalysis(source.evidence_id);
+  const analysis = freezeOwnedJsonTreeSnapshot(
+    javascriptApplicationAnalysisResultSchema.parse(
+      retained?.normalized_result,
+    ),
+  );
+  const indexed = projectJavaScriptFactGroups(
+    analysis.graph.nodes,
+    byOperation,
+    analysis,
+  );
+  const linear = projectJavaScriptFactGroups(analysis.graph.nodes, byOperation);
+  expect(indexed).toEqual(linear);
+  const operations = await view(byOperation);
+  if (operations.kind !== "javascript-fact-groups")
+    throw new Error("Expected operation groups");
+  expect(operations.rows).toEqual(indexed.rows);
+  expect(operations.rows).toContainEqual({
+    properties: { operation: "send" },
+    observation_count: 4,
+    node_count: 3,
+  });
 
   const sends = await view({
     kind: "javascript-fact-groups",
