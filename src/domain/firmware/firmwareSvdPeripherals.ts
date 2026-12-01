@@ -51,7 +51,12 @@ interface IndexedSvdInterval {
   readonly peripheral: SvdPeripheralBlock;
 }
 
-const HEX_OR_DEC_UINT = /^(?:0x[0-9a-fA-F]+|[0-9]+)$/u;
+const HEX_UINT = /^0x([0-9a-fA-F]+)$/u;
+const DEC_UINT = /^([0-9]+)$/u;
+const MAX_UINT64 = 0xffff_ffff_ffff_ffffn;
+const MAX_ADDR_SPACE_END = 0x1_0000_0000_0000_0000n;
+const MAX_HEX_SIGNIFICANT_DIGITS = 17;
+const MAX_DEC_SIGNIFICANT_DIGITS = 20;
 const MAX_SKIPPED_DIAGNOSTICS = 32;
 const DEFAULT_UNDECLARED_SPAN = 0x1000n;
 const CHAR_COST_PER_EXPANDED_INTERVAL = 16;
@@ -61,15 +66,36 @@ const intervalIndexCache = new WeakMap<
   readonly IndexedSvdInterval[]
 >();
 
-const parseBigUint = (text: string | null): bigint | null => {
+const stripLeadingZeros = (digits: string): string => {
+  let idx = 0;
+  while (idx < digits.length - 1 && digits.charCodeAt(idx) === 0x30) {
+    idx += 1;
+  }
+  return digits.slice(idx);
+};
+
+/** Parse an unsigned integer bounded before `BigInt` allocation to `maxAllowed` (default `2^64 - 1`). */
+const parseBigUint = (
+  text: string | null,
+  maxAllowed: bigint = MAX_UINT64,
+): bigint | null => {
   if (text === null) return null;
   const trimmed = text.trim();
-  if (!HEX_OR_DEC_UINT.test(trimmed)) return null;
-  try {
-    return BigInt(trimmed);
-  } catch {
-    return null;
+  const hexMatch = HEX_UINT.exec(trimmed);
+  if (hexMatch !== null) {
+    const sig = stripLeadingZeros(hexMatch[1]!);
+    if (sig.length > MAX_HEX_SIGNIFICANT_DIGITS) return null;
+    const value = BigInt(`0x${sig}`);
+    return value <= maxAllowed ? value : null;
   }
+  const decMatch = DEC_UINT.exec(trimmed);
+  if (decMatch !== null) {
+    const sig = stripLeadingZeros(decMatch[1]!);
+    if (sig.length > MAX_DEC_SIGNIFICANT_DIGITS) return null;
+    const value = BigInt(sig);
+    return value <= maxAllowed ? value : null;
+  }
+  return null;
 };
 
 const trimmedText = (element: Element | undefined): string | null => {
@@ -116,7 +142,9 @@ const buildSvdIntervalIndex = (
     for (const block of peripheral.addressBlocks) {
       if (block.size <= 0n) continue;
       const start = peripheral.baseAddress + block.offset;
-      const end = start + block.size;
+      if (start >= MAX_ADDR_SPACE_END) continue;
+      const rawEnd = start + block.size;
+      const end = rawEnd > MAX_ADDR_SPACE_END ? MAX_ADDR_SPACE_END : rawEnd;
       indexed.push({ start, end, prefixMaxEnd: 0n, order, peripheral });
     }
   }
@@ -239,14 +267,28 @@ export const parseSvdPeripheralMap = (
 
     const rawBlocks: SvdAddressBlockRange[] = [];
     for (const ab of xmlChildrenNamed(pEl, "addressBlock")) {
-      const abOff =
-        parseBigUint(trimmedText(xmlFirstChildNamed(ab, "offset"))) ?? 0n;
-      const abSize = parseBigUint(trimmedText(xmlFirstChildNamed(ab, "size")));
-      if (abSize !== null && abSize > 0n) {
-        const limitErr = chargeExpandedChars(CHAR_COST_PER_EXPANDED_INTERVAL);
-        if (limitErr !== null) return err(limitErr);
-        rawBlocks.push({ offset: abOff, size: abSize });
+      const rawOffText = trimmedText(xmlFirstChildNamed(ab, "offset"));
+      const abOff = rawOffText === null ? 0n : parseBigUint(rawOffText);
+      const abSize = parseBigUint(
+        trimmedText(xmlFirstChildNamed(ab, "size")),
+        MAX_ADDR_SPACE_END,
+      );
+      if (
+        abOff === null ||
+        abSize === null ||
+        abSize <= 0n ||
+        abOff + abSize > MAX_ADDR_SPACE_END
+      ) {
+        if (skipped.length < MAX_SKIPPED_DIAGNOSTICS) {
+          skipped.push(
+            `Skipped <addressBlock> in ${pName} with invalid or out-of-64-bit-range <offset>/<size>.`,
+          );
+        }
+        continue;
       }
+      const limitErr = chargeExpandedChars(CHAR_COST_PER_EXPANDED_INTERVAL);
+      if (limitErr !== null) return err(limitErr);
+      rawBlocks.push({ offset: abOff, size: abSize });
     }
     const ownAddressBlocks = coalesceAddressBlocks(rawBlocks);
 
@@ -259,7 +301,16 @@ export const parseSvdPeripheralMap = (
         const rOff = parseBigUint(
           trimmedText(xmlFirstChildNamed(rEl, "addressOffset")),
         );
-        if (rName === null || rOff === null) {
+        const rSize = parseBigUint(
+          trimmedText(xmlFirstChildNamed(rEl, "size")),
+        );
+        const sizeBits = rSize !== null && rSize <= 64n ? Number(rSize) : null;
+        const byteWidth = BigInt(Math.max(1, (sizeBits ?? 32) >> 3));
+        if (
+          rName === null ||
+          rOff === null ||
+          rOff + byteWidth > MAX_ADDR_SPACE_END
+        ) {
           if (skipped.length < MAX_SKIPPED_DIAGNOSTICS) {
             skipped.push(
               `Skipped <register> (${rName ?? "unnamed"}) in ${pName} without a valid <addressOffset>.`,
@@ -269,11 +320,6 @@ export const parseSvdPeripheralMap = (
         }
         const limitErr = chargeExpandedChars(pName.length + rName.length + 1);
         if (limitErr !== null) return err(limitErr);
-        const rSize = parseBigUint(
-          trimmedText(xmlFirstChildNamed(rEl, "size")),
-        );
-        const sizeBits = rSize !== null && rSize <= 64n ? Number(rSize) : null;
-        const byteWidth = BigInt(Math.max(1, (sizeBits ?? 32) >> 3));
         if (rOff + byteWidth > ownMaxRegEnd) ownMaxRegEnd = rOff + byteWidth;
         ownRegisters.set(rOff, { name: rName, sizeBits });
       }
@@ -415,8 +461,8 @@ export const parseSvdPeripheralMap = (
                   : DEFAULT_UNDECLARED_SPAN,
             },
           ];
-    // Charge inherited interval expansion before allocating index entries.
-    if (raw.ownAddressBlocks.length === 0 && effectiveBlocks.length > 1) {
+    // Charge inherited or default interval expansion before allocating index entries.
+    if (raw.ownAddressBlocks.length === 0) {
       const intervalErr = chargeExpandedChars(
         effectiveBlocks.length * CHAR_COST_PER_EXPANDED_INTERVAL,
       );

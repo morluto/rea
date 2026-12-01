@@ -615,5 +615,21 @@ describe("parseFirmwareMmioSynthesis across hardware ISAs", () => {
     });
     expect(deepCapped.ok).toBe(false);
     if (!deepCapped.ok) expect(deepCapped.error.failure.kind).toBe("limit");
+
+    // 7. Oversized SVD numeric literals (>64-bit) are rejected before arbitrary-precision BigInt allocation or derivedFrom fan-out
+    const hugeHex = `0x1${"0".repeat(100_000)}`;
+    const hugeChildren = Array.from(
+      { length: 200 },
+      (_, idx) =>
+        `<peripheral derivedFrom="HUGE"><name>C${String(idx)}</name><baseAddress>0x${(0x4001_0000 + idx * 0x100).toString(16)}</baseAddress></peripheral>`,
+    ).join("");
+    const hugeSvd = `<device><peripherals><peripheral><name>HUGE</name><baseAddress>0x40000000</baseAddress><addressBlock><offset>0</offset><size>${hugeHex}</size></addressBlock></peripheral>${hugeChildren}</peripherals></device>`;
+    const hugeRes = parseSvdPeripheralMap(hugeSvd);
+    expect(hugeRes.ok).toBe(true);
+    if (hugeRes.ok) {
+      expect(
+        hugeRes.value.skipped.some((s) => s.includes("<addressBlock>")),
+      ).toBe(true);
+    }
   });
 });
