@@ -1,3 +1,4 @@
+import { viewParentIdentity } from "./viewParentIdentity.js";
 import { appendToMapList } from "../appendToMapList.js";
 import {
   analysisTextPage,
@@ -440,9 +441,7 @@ export const projectPlaywrightTraceView = (
     },
   };
   const shared = {
-    parent_evidence_id: parent.evidenceId,
-    parent_operation: PLAYWRIGHT_TRACE_OPERATION,
-    parent_digest: parent.evidenceId.slice(3),
+    ...viewParentIdentity(parent, PLAYWRIGHT_TRACE_OPERATION),
     limitations: boundedViewLimitations(parent, limitations),
     unknowns: [
       "Recording completeness and cross-stream ordering remain unknown. Resource contents are not decoded.",

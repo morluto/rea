@@ -18,7 +18,6 @@ import { translateArtifactFailure } from "./ArtifactOperationFailure.js";
 import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
 import { constants as bufferConstants } from "node:buffer";
 import {
-  imageFileSizeRemediation,
   projectOwnedArtifactInputFailure,
   projectStableArtifactFailure,
   readerIntegrityFailure,
@@ -222,16 +221,6 @@ it("leaves opaque operation errors and decode limits with their owning projectio
   ).toBeUndefined();
 });
 
-// The provider ceiling test uses a sparse file and is skipped on Windows.
-it.skipIf(process.platform !== "win32")(
-  "names the fixed image ceiling when the selected budget is already maximal",
-  () => {
-    expect(imageFileSizeRemediation(1024, 1024)).toContain(
-      "no runtime override",
-    );
-  },
-);
-
 it.each([
   { effective: 1, required: bufferConstants.MAX_STRING_LENGTH + 1 },
   { effective: bufferConstants.MAX_STRING_LENGTH, required: undefined },
@@ -273,9 +262,10 @@ it("preserves adjustable reader admission facts and gives cleanup priority", () 
   const adjustable = projectAnalysisError(
     translateArtifactFailure("inspect_artifact", "/selected/artifact", failure),
   );
+  // The same arguments hit the same limit: the caller raises it first.
   expect(adjustable).toMatchObject({
     code: "partial",
-    retryable: true,
+    retryable: false,
     details: {
       reader_limit: {
         parameter: "artifact_limits.node_sea.argument_count",

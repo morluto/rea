@@ -32,13 +32,12 @@ import { err, ok, type Result } from "../domain/result.js";
 
 import { PRODUCT_IDENTITY } from "../identity.js";
 import { CURRENT_ENTRYPOINT_PATH } from "../process/CurrentEntrypointPath.js";
+import type { McpToolTimeoutInputs } from "../config/mcpStartupPolicy.js";
 import {
-  MCP_STARTUP_POLICY,
-  mcpProviderDeadlineAllowanceMs,
-  recommendedMcpToolTimeoutMs,
-  recommendedMcpToolTimeoutSeconds,
-  type McpToolTimeoutInputs,
-} from "../config/mcpStartupPolicy.js";
+  clientDeadlineAdvisories,
+  planClientDeadlines,
+  type ClientDeadlinePlan,
+} from "./ClientDeadlines.js";
 import {
   inspectClientRegistrationCommand,
   managedClientLauncher,
@@ -47,6 +46,7 @@ import {
   type ClientRegistrationCommandIdentity,
 } from "./ClientRegistrationIdentity.js";
 import {
+  clientDeadlines,
   clientEvidencePaths,
   clientOwnershipEvidencePaths,
   manualRegistrationRemediation,
@@ -71,7 +71,6 @@ import type { ArtifactResourceScope } from "../resources/index.js";
 import {
   clientRegistrationActivation,
   clientRegistrationOwnership,
-  hasPositiveCodexStartupTimeout,
   parseClientRegistrationPolicy,
   parseClientRegistrationLauncher,
   clientRegistrationOwnershipRemediation,
@@ -94,7 +93,7 @@ interface ClientRegistrationStatusBase {
   readonly command_identity: ClientRegistrationCommandIdentity;
   /** Exact package reference requested by npx/bunx, when registration uses one. */
   readonly package_reference?: string;
-  /** Non-blocking timeout guidance; caller-selected values remain aligned. */
+  /** Timeout guidance: a client deadline below REA's requirement and what setup changes, or the scope of a derived deadline. */
   readonly advisory?: string;
   /** Migration guidance for a former REA write target outside the live registration. */
   readonly migration_advisory?: string;
@@ -628,19 +627,17 @@ export const readClientRegistrationInspections = async (
           continue;
         }
       }
+      const deadlines = clientDeadlines(client);
       const registrationEnvironment =
-        client.name === "kimi" ||
-        client.name === "codex" ||
-        client.name === "lm_studio" ||
-        client.name === "dsh"
+        deadlines.length > 0 || client.name === "lm_studio"
           ? await clientRegistrationEnvironmentDetailsWithBudget(
               parsed,
               client,
               {},
               "effective",
-              client.name === "lm_studio"
-                ? undefined
-                : options.resolveProviderRequestBudget,
+              deadlines.length > 0
+                ? options.resolveProviderRequestBudget
+                : undefined,
               options.platform,
             )
           : undefined;
@@ -678,6 +675,14 @@ export const readClientRegistrationInspections = async (
           effectiveClient,
           effectiveClient.format,
         );
+      const timeoutInputs =
+        registrationEnvironment?.ok === true
+          ? registrationEnvironment.value.timeoutInputs
+          : undefined;
+      const deadlinePlans =
+        timeoutInputs === undefined
+          ? []
+          : planClientDeadlines(deadlines, registration, timeoutInputs);
       const alignment = !nativeApplicability.ok
         ? "unknown"
         : registrationAligned({
@@ -685,6 +690,7 @@ export const readClientRegistrationInspections = async (
             client: effectiveClient,
             commandFacts,
             preferManaged,
+            deadlinePlans,
           });
       const observeProbeSetting =
         qwenReadOnly ||
@@ -770,13 +776,9 @@ export const readClientRegistrationInspections = async (
           : undefined,
         packageReference,
         advisory:
-          registrationEnvironment?.ok === true
-            ? timeoutAdvisory(
-                client,
-                registration,
-                registrationEnvironment.value.timeoutInputs,
-              )
-            : undefined,
+          timeoutInputs === undefined
+            ? undefined
+            : timeoutAdvisory(client, deadlinePlans, timeoutInputs),
         configuration: effective,
         alignmentStale: alignment === "stale",
         providerSettings:
@@ -868,38 +870,21 @@ const registrationAligned = ({
   client,
   commandFacts,
   preferManaged,
+  deadlinePlans,
 }: {
   readonly registration: ClientRegistration;
   readonly client: SetupClient;
   readonly commandFacts: ClientRegistrationCommandFacts;
   readonly preferManaged: boolean;
+  readonly deadlinePlans: readonly ClientDeadlinePlan[];
 }): "aligned" | "stale" | "unknown" => {
   const { identity } = commandFacts;
   if (identity === "unknown") return "unknown";
   if (identity === "foreign") return "stale";
-  if (
-    client.name === "grok_build" &&
-    registration.startup_timeout_sec === undefined
-  )
-    return "stale";
-  if (
-    client.name === "codex" &&
-    (!hasPositiveCodexStartupTimeout(registration) ||
-      registration.tool_timeout_sec === undefined)
-  )
-    return "stale";
-  if (
-    client.name === "kimi" &&
-    (registration.startupTimeoutMs === undefined ||
-      registration.toolTimeoutMs === undefined)
-  )
-    return "stale";
+  // Setup raises a client deadline below REA's requirement.
+  if (deadlinePlans.some(({ write }) => write !== undefined)) return "stale";
   // Native transport is admitted separately; the Harness route must name REA.
   if (client.format === "dsh" && registration.serverName !== "rea")
-    return "stale";
-  // Setup repairs missing or malformed literals. Doctor reports the unknown
-  // value of a caller-owned expression as an advisory.
-  if (client.format === "dsh" && registration.toolCallTimeoutMs === undefined)
     return "stale";
   // Legacy package runners and launchers of another installed REA package
   // remain owned, but setup migrates them to the selected installation.
@@ -1089,55 +1074,34 @@ const configuredStatus = (input: {
       repairs.length > 0
         ? repairs.join(" ")
         : remediation(client, configPath, scope),
+    ...(advisory === undefined ? {} : { advisory }),
   };
 };
 
 const timeoutAdvisory = (
   client: SetupClient,
-  registration: ClientRegistration,
+  plans: readonly ClientDeadlinePlan[],
   timeoutInputs: McpToolTimeoutInputs,
 ): string | undefined => {
-  const toolTimeout =
-    client.name === "kimi"
-      ? registration.toolTimeoutMs
-      : client.name === "codex"
-        ? registration.tool_timeout_sec
-        : client.name === "dsh"
-          ? registration.toolCallTimeoutMs
-          : undefined;
-  if (toolTimeout === undefined) return undefined;
-  if (client.name === "dsh" && toolTimeout === null)
-    return "The effective timeout is unknown because toolCallTimeoutMs is a caller-owned Cordis expression.";
-  const providerAllowance = mcpProviderDeadlineAllowanceMs(timeoutInputs);
-  const inMilliseconds = client.name === "kimi" || client.name === "dsh";
-  // Values too large for exact Number conversion already exceed the allowance.
-  const toolTimeoutMs = Number(toolTimeout) * (inMilliseconds ? 1 : 1000);
   const batchScope =
     timeoutInputs.ghidraDecompileTimeoutMs !== undefined &&
     (timeoutInputs.analysisProvider === "ghidra" ||
-      timeoutInputs.analysisProvider === "auto")
+      timeoutInputs.analysisProvider === "auto") &&
+    plans.some(
+      ({ deadline }) =>
+        deadline.covers !== "startup" && deadline.progressResets !== true,
+    )
       ? "The derived Ghidra deadline is a single-decompile estimate. For multi-function workflows such as batch_decompile, decompile_all or trace_native_values, allow startup plus every attempted function's limit and other work; split calls, reduce trace_native_values max_functions, or select a larger client deadline when needed. Explicit caller deadlines remain unchanged."
       : undefined;
-  if (toolTimeoutMs >= providerAllowance) return batchScope;
-  const setting =
-    client.name === "kimi"
-      ? "toolTimeoutMs"
-      : client.name === "dsh"
-        ? "toolCallTimeoutMs"
-        : "tool_timeout_sec";
-  const currentValue = inMilliseconds
-    ? `${String(toolTimeout)} ms`
-    : `${String(toolTimeout)} seconds`;
-  const recommendedValue = inMilliseconds
-    ? `${String(recommendedMcpToolTimeoutMs(timeoutInputs))} ms`
-    : `${String(recommendedMcpToolTimeoutSeconds(timeoutInputs))} seconds`;
-  const headroom = inMilliseconds
-    ? `${String(MCP_STARTUP_POLICY.toolOperationHeadroomMs)} ms`
-    : `${String(MCP_STARTUP_POLICY.toolOperationHeadroomMs / 1000)} seconds`;
-  const recommendation = `The configured ${setting} (${currentValue}) is shorter than REA's known provider allowance (${String(providerAllowance)} ms), so provider startup or an upstream request may exceed this client deadline. REA recommends ${setting} = ${recommendedValue} to cover that allowance plus ${headroom} of operation headroom; this additional headroom is a recommendation, not a guarantee for every analysis.`;
-  return batchScope === undefined
-    ? recommendation
-    : `${recommendation} ${batchScope}`;
+  const advisories = [
+    ...clientDeadlineAdvisories(
+      client.displayName ?? client.name,
+      plans,
+      timeoutInputs,
+    ),
+    ...(batchScope === undefined ? [] : [batchScope]),
+  ];
+  return advisories.length === 0 ? undefined : advisories.join(" ");
 };
 
 const packageLauncherRemediation = (

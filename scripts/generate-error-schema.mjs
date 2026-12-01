@@ -34,6 +34,7 @@ const columns = {
   discriminant: "discriminant",
   code: "code",
   category: "category",
+  retry: "retry",
   retryable_by_default: "retryableByDefault",
 };
 await ensureGeneratedFile({
