@@ -1,5 +1,9 @@
 import { accountZipMemberRegion } from "../domain/zip/zipMemberRegion.js";
-import { decodeLimit, malformedInput } from "../domain/parseFailure.js";
+import {
+  decodeLimit,
+  malformedInput,
+  unrecognizedInput,
+} from "../domain/parseFailure.js";
 import { Reader, ZipReader, type Entry, type FileEntry } from "@zip.js/zip.js";
 import type { Element, Node } from "@xmldom/xmldom";
 
@@ -471,8 +475,9 @@ export const parseNugetNupkg = async (
       NUGET_NUPKG_FORMAT,
       "Selected artifact length disagrees with the retained bytes.",
     );
+  // Bytes without a ZIP signature are another format, not a damaged package.
   if (!hasZipSignature(source.prefix))
-    throw malformedInput(
+    throw unrecognizedInput(
       NUGET_NUPKG_FORMAT,
       "Selected file is not a ZIP archive (NuGet .nupkg).",
     );

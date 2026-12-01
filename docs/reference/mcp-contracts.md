@@ -252,7 +252,14 @@ metadata in the supported JSON payloads (`parameters`, `raw_result`,
 Tool execution failures return `isError: true` and the complete canonical
 `{ "error": ... }` diagnostic as JSON in text `content`. Read that diagnostic
 for the error code, target details, partial observations, remediation, and the
-optional bounded `recovery` next step. `recovery.kind=inspect_input_contract`
+optional bounded `recovery` next step. `retry_class` says what must happen
+before the request can succeed, as the failure's producer declared it:
+`same_call` (the unchanged request may succeed later), `change_first` (change
+the request or the state it reads first, as `remediation.action` says),
+`never` (no change to this request clears it) or `unknown_outcome` (the
+request may have taken effect; reconcile state before repeating it).
+`retryable` is true exactly when `retry_class` is `same_call`. Errors retained
+in Evidence by earlier releases may omit `retry_class`. `recovery.kind=inspect_input_contract`
 names the rejected operation: re-read that operation's advertised input schema
 (call `tools/list` if the catalog may be stale), correct the listed fields, and
 do not repeat the unchanged call. A well-formed request the selected target
@@ -546,8 +553,9 @@ unproven verified resolutions with nonretryable `invalid_request` diagnostics.
 missing `evidence_id` or `related_unknown_id` where applicable. Correct the
 reported input or supply the required retained Evidence; unchanged retries do
 not repair these constraints. Rejected mutations leave retained state unchanged.
-Revision conflicts remain retryable `revision_conflict`; broken revision histories
-remain `evidence_integrity_mismatch`.
+A revision conflict is a nonretryable `revision_conflict`: `details.current_revision`
+names the stored revision to update from. Broken revision histories remain
+`evidence_integrity_mismatch`.
 
 `list_unknowns` returns every matching current head by default. For a smaller
 inline response, supply `offset` and `limit`, then follow `next_offset` until it
@@ -572,9 +580,11 @@ contributes to the stable unknown ID, so the same question can have different
 IDs under different scopes. Check the active target before recording a
 target-scoped unknown; creating one in a target-free session does not infer a
 target from its supporting Evidence.
-Duplicate creation is a nonretryable `invalid_request`; use the existing head
-or update it with its current `expected_revision`. A stale update remains a
-retryable `revision_conflict`. An `update_unknown` revision keeps the unknown’s
+Duplicate creation is a nonretryable `invalid_request` whose
+`details.existing_unknown_id` names the existing head; use it or update it with
+its current `expected_revision`. A stale update is a nonretryable
+`revision_conflict` that reports `details.current_revision`; review that state
+and retry with it as `expected_revision`. An `update_unknown` revision keeps the unknown’s
 original `scope_digest`. Its mutation Evidence subject is the active binary
 analysis target, or null without one, so it can differ from the unknown’s scope.
 

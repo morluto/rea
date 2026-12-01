@@ -34,6 +34,7 @@ const expectRecoveredBatch = (response: CallToolResult, owned: string) => {
           category: "resource_constraint",
           message: expect.any(String),
           retryable: true,
+          retry_class: "same_call",
           remediation: expect.any(Object),
           details: expect.objectContaining({ operation: "record_evidence" }),
         },

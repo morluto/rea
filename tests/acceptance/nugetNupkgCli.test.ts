@@ -266,7 +266,8 @@ cliTest("refuses a non-ZIP file through the public CLI", async ({ cli }) => {
     category: "unsupported_target",
     details: {
       operation: "inspect_nuget_nupkg",
-      failure_kind: "malformed",
+      // Bytes of another format are unrecognized, not a damaged package.
+      failure_kind: "unrecognized",
       reason: expect.stringContaining("not a ZIP"),
     },
   });
