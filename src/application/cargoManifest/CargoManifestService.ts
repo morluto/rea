@@ -47,11 +47,9 @@ import {
 import { completeProviderEvidence } from "../ProviderOperationExecution.js";
 
 const inputFailure = (message: string, cause?: unknown) =>
-  new AnalysisInputError(
-    operation,
-    stableArtifactInputOptions(cause),
-    [{ path: ["path"], reason: "invalid_format", message }],
-  );
+  new AnalysisInputError(operation, stableArtifactInputOptions(cause), [
+    { path: ["path"], reason: "invalid_format", message },
+  ]);
 
 const UTF8 = strictUtf8Decoder("preserve");
 
