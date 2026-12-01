@@ -2,6 +2,7 @@ import { unknownTarget } from "../../domain/targetIdentity.js";
 import { mkdir, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, it } from "vitest";
+import { createFixtureProviderIdentity } from "../../../tests/fixtures/analysisExecution.js";
 import { createTestTempDirectory } from "../../../tests/fixtures/temporaryDirectory.js";
 
 import {
@@ -34,11 +35,7 @@ const identity: ProviderIdentity = {
   name: "Bundle resource fixture",
   version: "1",
 };
-const binaryIdentity: ProviderIdentity = {
-  id: "fixture",
-  name: "Fixture analysis provider",
-  version: "1",
-};
+const binaryIdentity: ProviderIdentity = createFixtureProviderIdentity();
 
 const expectResourceSnapshotRefusal = (
   error: AnalysisError,
@@ -870,6 +867,7 @@ it("tracks independent pending resource owners after a failed session replacemen
     new ProviderCleanupError(identity.id, ["candidate-reader"], {}),
   ];
   const released = [false, false];
+  const closes = [0, 0];
   let created = 0;
   const session = new BinarySession(
     SessionProviderRouter.selectable(new AnalysisProviderRegistry([]), []),
@@ -885,6 +883,7 @@ it("tracks independent pending resource owners after a failed session replacemen
           client: {
             execute: async () => ok(createAnalysisExecution(null, identity)),
             close: async () => {
+              closes[index] = (closes[index] ?? 0) + 1;
               if (!released[index]) return err(failure);
               releaseOwnedCleanup(failure);
               return ok(null);
@@ -910,7 +909,12 @@ it("tracks independent pending resource owners after a failed session replacemen
   );
 
   released[0] = true;
-  expect(await session.close()).toMatchObject({ ok: false });
+  const second = await session.close();
+  if (second.ok)
+    throw new Error("Expected the candidate owner to stay pending");
+  expect(second.error.cleanupIncomplete).toBe(true);
+  expect(second.error.cleanupResources).toEqual(["candidate-reader"]);
+  const closesAfterPreviousReleased = [...closes];
   expect(first.error.cleanupIncomplete).toBe(true);
   expect(first.error.cleanupResources).toEqual(["candidate-reader"]);
   expect(replacement.error.cleanupIncomplete).toBe(true);
@@ -918,6 +922,9 @@ it("tracks independent pending resource owners after a failed session replacemen
 
   released[1] = true;
   expect(await session.close()).toMatchObject({ ok: true });
+  // The retry closes only the failed owner; the released peer is not closed again.
+  expect(closes[0]).toBe(closesAfterPreviousReleased[0]);
+  expect(closes[1]).toBe((closesAfterPreviousReleased[1] ?? 0) + 1);
   expect(first.error.cleanupIncomplete).toBe(false);
   expect(first.error.cleanupResources).toEqual([]);
   expect(replacement.error.cleanupIncomplete).toBe(false);

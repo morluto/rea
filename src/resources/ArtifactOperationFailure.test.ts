@@ -12,6 +12,7 @@ import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory
 import {
   ArtifactReaderFailure,
   artifactFixedLimitFailure,
+  artifactFormatFailure,
 } from "./ArtifactReader.js";
 import { translateArtifactFailure } from "./ArtifactOperationFailure.js";
 import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
@@ -35,9 +36,16 @@ import { artifactReaderLimitFailure } from "./index.js";
 import { targetDigestChangedFailure } from "./withArtifactTargetIdentity.js";
 import {
   malformedInput,
+  ParseFailureError,
   truncatedInput,
+  unrecognizedInput,
   unsupportedInput,
 } from "../domain/parseFailure.js";
+import {
+  FORMAT_TARGET_FAILURE_KINDS,
+  type FormatTargetFailure,
+} from "../domain/targetFailure.js";
+import { AnalysisTargetFailureError } from "../domain/analysisErrorCore.js";
 
 it("projects a Zstandard frame-cap as an adjustable artifact limit", () => {
   expect(
@@ -99,6 +107,7 @@ it.each([
   { cause: malformedInput("pe", "bad field") },
   { cause: truncatedInput("pe", "short field") },
   { cause: unsupportedInput("pe", "unsupported image") },
+  { cause: unrecognizedInput("pe", "not a PE image") },
 ])(
   "preserves $cause.kind projection and selected identity through descriptor cleanup",
   async ({ cause }) => {
@@ -542,9 +551,12 @@ it("keeps the named integrity check through descriptor cleanup", async () => {
   await scope.close();
 });
 
-it("keeps a reader's named check when a provider supplies its own cause and options", () => {
-  const failure = new ArtifactReaderFailure("integrity", "region changed", {
-    integrityCheck: "reconstruction",
+// A changed check is retryable after backoff; any other check, such as a
+// session target that no longer matches its admitted digest, fails the same
+// way on an unchanged retry and keeps the reader's reopen recovery.
+it("reports a reader integrity failure as changed only for a changed check", () => {
+  const failure = new ArtifactReaderFailure("integrity", "container moved", {
+    integrityCheck: "container-identity",
   });
   const wrapper = new Error("cleanup wrapper", { cause: failure });
   const capturedOutput = { stdout: "out", stderr: "", truncated: false };
@@ -552,16 +564,46 @@ it("keeps a reader's named check when a provider supplies its own cause and opti
     cause: wrapper,
     capturedOutput,
   });
-  expect(changed).toMatchObject({
-    cause: wrapper,
-    capturedOutput,
-    reason: "region changed",
-    integrityCheck: "reconstruction",
-  });
+  expect(changed).toMatchObject({ cause: wrapper, capturedOutput });
   expect(projectAnalysisError(changed)).toMatchObject({
     code: "artifact_changed",
-    details: { integrity_check: "reconstruction" },
+    retryable: true,
+    retry: "backoff",
+    message: expect.stringContaining("changed during acquisition"),
+    details: {
+      path: "/target",
+      boundary: "stable-artifact-read",
+      integrity_check: "container-identity",
+    },
   });
+
+  const stale = projectAnalysisError(
+    readerIntegrityFailure(
+      "inspect_plist",
+      "/bundle/Info.plist",
+      targetDigestChangedFailure("target", "a".repeat(64), "b".repeat(64)),
+      { capturedOutput },
+    ),
+  );
+  expect(stale).toMatchObject({
+    code: "artifact_operation_failed",
+    category: "integrity_mismatch",
+    retryable: false,
+    message: expect.stringContaining(
+      "Reopen the selected artifact, then retry.",
+    ),
+    remediation: {
+      action: expect.stringContaining(
+        "Reopen the selected artifact, then retry.",
+      ),
+    },
+    details: {
+      operation: "inspect_plist",
+      reason: "integrity",
+      integrity_check: "admitted-identity",
+    },
+  });
+  expect(stale.retry).toBeUndefined();
 });
 
 // A reader's target reasons mean the bytes; only `path` names the
@@ -591,3 +633,51 @@ it("keeps only a path-kind reader refusal a selection error", () => {
     },
   });
 });
+
+/** One owner failure of each format kind, with every shared fact set. */
+const formatFailure = (
+  kind: (typeof FORMAT_TARGET_FAILURE_KINDS)[number],
+): FormatTargetFailure => {
+  const facts = {
+    format: "macho",
+    detail: `${kind} bytes`,
+    offset: 4,
+    field: "magic",
+  };
+  switch (kind) {
+    case "unsupported":
+      return { kind, ...facts, undecodedContent: false };
+    case "truncated":
+      return {
+        kind,
+        ...facts,
+        extent: { availableBytes: 4, requiredBytes: 32 },
+      };
+    case "unrecognized":
+    case "malformed":
+      return { kind, ...facts };
+  }
+};
+
+it.each(FORMAT_TARGET_FAILURE_KINDS)(
+  "keeps a %s owner failure and its facts through both artifact wrappers",
+  (kind) => {
+    const failure = formatFailure(kind);
+    for (const wrapped of [
+      artifactParseFailure(new ParseFailureError(failure), undefined),
+      artifactFormatFailure(failure),
+    ]) {
+      expect(wrapped).toBeInstanceOf(ArtifactReaderFailure);
+      expect((wrapped as ArtifactReaderFailure).parseFailure).toEqual(failure);
+      const projected = translateArtifactFailure(
+        "inspect_artifact",
+        "/selected/artifact",
+        wrapped,
+      );
+      expect(projected).toBeInstanceOf(AnalysisTargetFailureError);
+      expect((projected as AnalysisTargetFailureError).failure).toEqual(
+        failure,
+      );
+    }
+  },
+);

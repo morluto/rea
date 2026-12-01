@@ -1,7 +1,8 @@
+import { structured, text } from "../../support/mcp/toolResult.js";
+import { connectFixtureClient } from "../../support/mcp/mcpFixture.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { parseMcpEvidenceBundle } from "../../fixtures/mcpEvidenceBundle.js";
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
-import type { CallToolResult } from "@modelcontextprotocol/server";
 import { afterEach, expect, it } from "vitest";
 import { phaseArrival, phaseGate } from "../../support/lifecycleHarness.js";
 
@@ -545,35 +546,14 @@ afterEach(async () => {
 
 const connect = async (analysis: AnalysisOperationPort) => {
   const server = createServer({ kind: "fixed", analysis });
-  const client = new Client(
+  return connectFixtureClient(
+    server,
     {
       name: "integration-test",
       version: "1.0.0",
     },
-    { jsonSchemaValidator: createMcpSchemaValidation() },
+    resources,
   );
-  const [clientTransport, serverTransport] =
-    InMemoryTransport.createLinkedPair();
-  resources.push(client, server);
-  await server.connect(serverTransport);
-  await client.connect(clientTransport);
-  return client;
-};
-
-const text = (result: CallToolResult): string => {
-  const content = result.content.find((item) => item.type === "text");
-  if (content?.type !== "text") throw new Error("missing text result");
-  return content.text;
-};
-
-const structured = (result: CallToolResult): Record<string, unknown> => {
-  if (result.isError === true) return parseMcpToolError(result);
-  if (
-    typeof result.structuredContent !== "object" ||
-    result.structuredContent === null
-  )
-    throw new Error("missing structured result");
-  return Object.fromEntries(Object.entries(result.structuredContent));
 };
 
 it("projects remote failures without provider or bridge details", async () => {

@@ -24,6 +24,7 @@ import { buildManagedPeFixture } from "../../../src/dotnet/ManagedPe.fixture.js"
 import { elf } from "../../../src/domain/binaryTarget.fixture.js";
 import { managedMemberInspectionSchema } from "../../../src/domain/managed/managedArtifact.js";
 import { managedMemberComparisonResultSchema } from "../../../src/domain/managed/managedMemberComparison.js";
+import { callOk } from "../../support/mcp/toolResult.js";
 
 type ManagedOutputAssertion = Awaited<ReturnType<typeof createOutputAssertion>>;
 
@@ -136,8 +137,26 @@ it("runs every managed static inspection independently of an active native targe
     category: "unsupported_target",
     details: { operation: "inspect_managed_artifact", path: nativePath },
   });
+  // An earlier explicit path is not remembered: omitting it without an open
+  // managed target is refused with the two ways to supply one.
+  expect(
+    parseMcpToolError(
+      await client.callTool({ name: "inspect_managed_members", arguments: {} }),
+    ).error,
+  ).toMatchObject({
+    code: "invalid_request",
+    message:
+      "No managed PE/CLI target is open, and no path was given. Pass path with an absolute managed PE/CLI path, or open one with open_binary.",
+    remediation: {
+      action:
+        "Pass path with an absolute managed PE/CLI path, or open one with open_binary.",
+    },
+  });
   const members = structured(
-    await client.callTool({ name: "inspect_managed_members", arguments: {} }),
+    await client.callTool({
+      name: "inspect_managed_members",
+      arguments: { path },
+    }),
   );
   expect(members).toMatchObject({
     operation: "inspect_managed_members",
@@ -151,13 +170,6 @@ it("runs every managed static inspection independently of an active native targe
     }),
   );
   expect(otherArtifact).toMatchObject({
-    subject: { local_path: otherPath, identity: { format: "pe" } },
-  });
-  const reusedOtherTarget = structured(
-    await client.callTool({ name: "inspect_managed_members", arguments: {} }),
-  );
-  expect(reusedOtherTarget).toMatchObject({
-    operation: "inspect_managed_members",
     subject: { local_path: otherPath, identity: { format: "pe" } },
   });
   await verifyManagedTypeSelection(client, path, otherPath);
@@ -465,10 +477,7 @@ const verifyManagedComparisonAndReconstruction = async (
   rightPath: string,
   outputAssertion: ManagedOutputAssertion,
 ): Promise<void> => {
-  await client.callTool({
-    name: "open_binary",
-    arguments: { path: rightPath },
-  });
+  await callOk(client, "open_binary", { path: rightPath });
   const right = inlineEvidence(
     structured(
       await client.callTool({
@@ -477,6 +486,10 @@ const verifyManagedComparisonAndReconstruction = async (
       }),
     ),
   );
+  expect(right).toMatchObject({
+    subject: { local_path: rightPath, identity: { format: "pe" } },
+  });
+  expect(right.subject).not.toEqual(members.subject);
   const compared = inlineEvidence(
     structured(
       await client.callTool({

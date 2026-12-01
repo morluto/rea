@@ -1,4 +1,4 @@
-import { parse as parseToml, stringify as stringifyToml } from "smol-toml";
+import { parse as parseToml } from "smol-toml";
 import { PRODUCT_IDENTITY } from "../identity.js";
 import {
   clientConfigurationRecordSchema,
@@ -10,12 +10,11 @@ const INT64_MIN = -(2n ** 63n);
 const INT64_MAX = 2n ** 63n - 1n;
 
 /**
- * Parse client TOML with TOML 1.0's signed 64-bit integer contract. Integers
- * beyond JavaScript's safe range stay exact as bigint; values outside Int64,
- * which Codex rejects, are malformed.
+ * Keep TOML integers distinct from integral floats: native client fields can
+ * require an integer, and a refresh must preserve the types of caller settings.
  */
 export const parseClientToml = (text: string): Record<string, unknown> => {
-  const parsed = parseToml(text, { integersAsBigInt: "asNeeded" });
+  const parsed = parseToml(text, { integersAsBigInt: true });
   const pending: unknown[] = [parsed];
   for (let value = pending.pop(); value !== undefined; value = pending.pop()) {
     if (typeof value === "bigint") {
@@ -393,10 +392,7 @@ const tomlInlineValue = (value: unknown): string => {
     if (value === Infinity) return "inf";
     if (value === -Infinity) return "-inf";
     if (Object.is(value, -0)) return "-0.0";
-    // A float outside the safe integer range must not become an Int64 token.
-    return Number.isInteger(value) && !Number.isSafeInteger(value)
-      ? value.toFixed(1)
-      : String(value);
+    return Number.isInteger(value) ? value.toFixed(1) : String(value);
   }
   // TomlDate overrides toISOString to retain local date/time and offset kinds.
   if (value instanceof Date) return value.toISOString();
@@ -412,6 +408,30 @@ const tomlInlineValue = (value: unknown): string => {
     return `{ ${body} }`;
   }
   throw new TypeError("Unsupported TOML inline value");
+};
+
+/** Emit table headers separately so every assigned value uses the same TOML
+ * scalar writer, including signed zero in nested arrays and inline tables. */
+const stringifyToml = (table: object, path = ""): string => {
+  const fields: string[] = [];
+  const sections: string[] = [];
+  for (const [name, value] of Object.entries(table) as [string, unknown][]) {
+    const key = tomlInlineKey(name);
+    if (
+      value !== null &&
+      typeof value === "object" &&
+      !Array.isArray(value) &&
+      !(value instanceof Date)
+    )
+      sections.push(stringifyToml(value, path === "" ? key : `${path}.${key}`));
+    else fields.push(`${key} = ${tomlInlineValue(value)}`);
+  }
+  // Leave parents with only subtables implicit. The surrounding document may
+  // already declare the parent of a section being inserted.
+  if (path !== "" && (fields.length > 0 || sections.length === 0))
+    fields.unshift(`[${path}]`);
+  if (fields.length > 0) sections.unshift(`${fields.join("\n")}\n`);
+  return sections.join("\n");
 };
 
 interface InlinePair {

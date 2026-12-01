@@ -29,6 +29,19 @@ can be passed directly to `compare_functions`, and `inspect_artifact` Evidence
 to `compare_artifacts`. Use `get_evidence_bundle` when the task needs broader
 retained session history or an explicit bundle for transfer.
 
+Every successful result an REA tool returns puts all of its facts in
+`structuredContent`, and its first text block is the serialization of that
+same value, so an agent receives them whether its client forwards structured
+content or only text. Failures omit `structuredContent` and carry their facts
+in text (see
+[error recovery and deadline ownership](#error-recovery-and-deadline-ownership)),
+and a forwarded provider tool can append upstream content after REA's value.
+When a tool
+whose `detail` was omitted produces Evidence over the agent result budget, that
+value is `{"summary": …, "delivery": …}`: the retained summary record and the
+facts that say it is a summary and how to page the complete record. See
+[agent result budget](limits-and-recovery.md#agent-result-budget).
+
 `compare_artifacts` does not need that Evidence sent back. Name each side once
 with a source that `inspect_analysis_view` also accepts:
 `{"kind": "retained-evidence", "evidence_id": "<id>"}` for a record retained in
@@ -163,6 +176,12 @@ APK signing block is accounted for, as is all-zero padding under 4 KiB that
 aligns that block to a 4 KiB boundary); otherwise coverage is `unknown` and a
 limitation gives the unaccounted bytes, which may hold local entries the
 directory does not list.
+Nonempty single-volume classic and Zip64 ZIPs can be recognized after an
+unclaimed prefix, including an inert launch script. The prefix remains part of
+the root identity and unaccounted-byte coverage; it is never executed. Zip64
+recognition follows a complete end record at its declared location, or the
+fixed-size record immediately before its locator when prepended bytes shifted
+the original offsets. Native executable signatures keep their existing route.
 An extent must fit before the directory and agree with the local header's
 size or deferred-size mode, including local Zip64 sizes. A deferred extent
 requires a matching data descriptor. Conflicting or unreadable extent claims
@@ -253,8 +272,12 @@ complete catalog or caller arguments.
 [retained cleanup](#retained-cleanup-retry).
 Failures omit `structuredContent`, since each advertised `outputSchema`
 describes successful results. Successful replies retain their schema-validated
-structured data and matching text projection. Oversized errors are retained
-as Evidence before delivery of a bounded diagnostic with an export reference;
+structured data and matching text projection. An error larger than the
+agent result budget is retained as `mcp_tool_error` Evidence and delivered as
+a bounded summary whose `details.failure_delivery` names the call that pages
+it; see [agent result budget](limits-and-recovery.md#agent-result-budget). An error that still
+exceeds the response budget, because it was not budgeted, is retained as
+Evidence before delivery of a bounded diagnostic with an export reference;
 if retention is unavailable or fails, the diagnostic reports that reason.
 
 SDK-generated input validation failures are normalized into the same canonical
@@ -338,10 +361,12 @@ framing.
 `list_procedures`, `search_procedures`, `list_strings`, `search_strings` and
 `list_names` accept `detail: "complete"` or `detail: "summary"`. These five
 inventories, `batch_decompile` and `trace_feature` grow with the target, so an
-omitted `detail` is size-aware: the complete Evidence is returned inline when
-its UTF-8 JSON is at most 32 KiB, and otherwise the session retains it and
-returns its summary. A server that retains no Evidence returns the complete
-Evidence. On a stripped 1.2 MB ELF (Debian 12 `zstd`), complete MCP results
+omitted `detail` follows the
+[agent result budget](limits-and-recovery.md#agent-result-budget): the complete
+Evidence is returned inline when its UTF-8 JSON fits
+`delivery.agent_result_budget_bytes`, and otherwise the session retains it and
+returns its summary. A server that retains no Evidence, or a session that does
+not advertise `inspect_analysis_view`, returns the complete Evidence. On a stripped 1.2 MB ELF (Debian 12 `zstd`), complete MCP results
 were 8.2 MB for `list_names` and 3.6 MB for `trace_feature` with `error`. Summary retains the original complete Evidence and returns its row
 count, provider identity, analysis-profile digest, original query, parent Evidence
 ID, limitations and explicit unknown discovery coverage. Delivery detail is excluded from provider arguments
@@ -393,8 +418,9 @@ zero-total representation must handle the new `unavailable` status and nullable
 total; historical saved views remain valid.
 
 `procedure_address`, `procedure_callees`, `procedure_callers`,
-`resolve_containing_procedure` and `get_call_graph` also accept `detail: "summary"`
-(complete remains the default). The summary includes the first 64 recorded
+`resolve_containing_procedure`, `get_call_graph` and `xrefs` also accept
+`detail: "summary"`; an omitted `detail` follows the
+[agent result budget](limits-and-recovery.md#agent-result-budget). The summary includes the first 64 recorded
 observations, exact source parameters and provider/profile identity, relationship
 coverage where recorded, and the retained complete parent's ID. Continue with
 `view: {"kind":"native-observation","offset":64,"limit":64}`. Array positions
@@ -406,10 +432,7 @@ limitation and reason IDs index that page's `items.messages` dictionary. Expand
 those references to recover exact text, repeated messages, and absent versus
 empty optional fields. Failed nodes retain their original error.
 
-Retained `xrefs` Evidence also supports `native-observation` address pages and
-`native-context` source caveats. `xrefs` still returns complete Evidence by
-default and does not accept `detail`; when its MCP response exceeds the budget,
-follow the returned continuation to page the retained result. These addresses
+Retained `xrefs` Evidence pages its addresses the same way. These addresses
 remain untyped; paging does not add reference kinds or establish completeness.
 The page tells callers that any additional provider detail recorded in the parent
 requires retrieving or exporting the complete Evidence.
@@ -440,6 +463,15 @@ cases. The fixed 1 MiB page projection allowance leaves room for Evidence and
 MCP encoding. An oversized single row remains in the complete parent, which
 can be exported. Page exhaustion describes retained rows, not discovery or
 runtime access.
+
+For retained `search_procedures` Evidence, use
+`view: {"kind":"native-inventory-aliases","source_index":0,"offset":0,"limit":32}`
+to page the matching secondary names of one procedure row. Get the original
+`source_index` from a `native-inventory` page. The alias page keeps the primary
+name and address, and each `alias_index` identifies its position in the parent
+row. Follow `coverage.next_offset` for subsequent aliases. If the parent did
+not record matched aliases, the view reports `not-recorded` with null coverage.
+Alias coverage describes the retained search matches.
 
 For oversized native function Evidence, `details.reported_limits.continuation`
 contains a ready-to-call `inspect_analysis_view` request for the retained
@@ -570,7 +602,10 @@ the same filters and offset and a smaller limit; export if one head still cannot
 fit. When the recovery starts with one MCP operation,
 `details.reported_limits.next_operation` names it: `export_evidence_bundle` for
 a committed unknown or a one-row page, `list_unknowns` for a page that a smaller
-limit can split. It is absent when the recovery is complete CLI JSON output.
+limit can split. Any other completed result that exceeds the response budget
+names `next_operation` when its producer declared a next call. Otherwise the
+recovery names the `rea` CLI command only when the tool has one and reads no
+session state, and a call that may have changed state says not to repeat it.
 
 To find missing sources before a downstream analysis refuses them, read
 `missing_direct_links` from the summary, or call `get_evidence_bundle` with
@@ -758,6 +793,20 @@ Coverage describes examined declarations and does not establish runtime behavior
 or full specification/operation validity. See [offline API contracts](../api-contracts.md)
 for source identities, parser allowances, supported scope and CLI publication.
 
+## Offline Windows event log records
+
+`inspect_evtx_archive` lists the records of one local Windows Event Log
+(`.evtx`) file without contacting a live Event Log service or executing
+event-provided content. File and chunk headers, chunk numbers, event record
+numbers, record-header timestamps and declared record sizes are reported in file
+order, and each chunk reports whether its header checksum matched. Embedded
+event XML is not decoded in this version, so channel, provider, event ID, level
+and `EventData` values are absent rather than inferred. Typed payload values and
+event templates are not resolved. Truncated records, undecodable chunks and
+disagreeing chunk numbers remain diagnostics instead of ending the inventory
+silently. See [offline Windows event logs](../guides/data/evtx-archives.md) for
+identities and resource bounds.
+
 ## Retained application Evidence inputs
 
 `analyze_javascript_application`, `inspect_binary_layout`, `inspect_artifact`,
@@ -889,8 +938,8 @@ reachability. The CLI keeps complete trace JSON; save it and use
 
 ### Selected batch decompile results
 
-`batch_decompile` returns every pseudocode body inline when the batch Evidence is
-at most 32 KiB; an omitted `detail` summarizes a larger batch, and
+`batch_decompile` returns every pseudocode body inline when the batch Evidence
+fits the agent result budget; an omitted `detail` summarizes a larger batch, and
 `detail: "complete"` always returns every body. `detail: "summary"`
 retains the complete batch in the session first and returns its producer counts,
 `source_provider` (the composing workflow), `source_analysis_profile_digest`,
@@ -957,6 +1006,17 @@ Unrecognized bytes keep kind `unknown`. Optional `order_by`, with `field`
 and ties keep inventory order. The container's own `.` row has a size, so add
 `path_globs: ["**"]` to rank only its entries.
 These selectors do not reopen the artifact or resolve filesystem paths.
+The exception is `format_record_headers`, which pages the per-record headers a
+root artifact retains only a window of inline, such as a systemd journal's
+object headers past the first 32. The caller names the root file in the view's
+required absolute `artifact_path`; Evidence's subject path is display metadata and never
+selects what is opened. Each page re-reads that file through its format reader,
+starting at `offset`, after binding it to the inventory's root digest. A changed file fails with
+`artifact_integrity_mismatch` (`integrity_check: "container-identity"`) instead
+of returning shifted rows, and an Evidence bundle source cannot reopen it. A
+page holds at most one window; `coverage.next_offset` continues it, and memory
+stays one read chunk plus one window whatever the file size. A format with no
+record window is refused with an `invalid_request` naming the view.
 `source_complete` records whether the available inventory passes the complete
 graph checks. Exhausting a page from a partial source does not establish that
 unreturned paths are absent. Views carry their own Evidence IDs and preserve
@@ -1150,9 +1210,26 @@ invalid, and keeps live-server state `unknown` unless the active connection
 supplies identity.
 
 By default, `tools/list` returns the complete canonical tool inventory, including tools that
-are currently unavailable. Opening or closing a target or observing a provider
+are currently unavailable. When the serialized listing would exceed one SSE
+event under the strictest known client limit, the server pages it per the MCP
+cursor contract instead: each page carries a `nextCursor` until the last page,
+and following the cursors returns the complete inventory. Catalogs that fit are
+returned in one response, exactly as before. A cursor is bound to the catalog
+snapshot it started from; if the catalog changes mid-listing, the server
+rejects the cursor and the client restarts without one. Opening or closing a target or observing a provider
 health transition leaves that catalog unchanged and does not emit
 `notifications/tools/list_changed`.
+
+Each listed domain tool carries its owning family in `_meta`, for example
+`{ "io.github.morluto/rea": { "family": "native" } }`. The value is a
+`tools.families` ID from the product catalog, using the same vocabulary as
+[`REA_MCP_TOOL_FAMILIES`](#tool-family-advertising-scope). Clients and gateways
+can use it to group definitions without inferring families from tool names.
+
+Family metadata does not report current availability or load additional tools.
+Read `binary_session` for current target, provider, and host availability. The
+adapter's `discover_tools` has no selectable family and omits this metadata;
+it remains available independently of the selected families.
 
 Call `binary_session` with `{}` and read `result.tool_availability` to choose a
 callable operation for the current target, provider, host, and negotiated client
@@ -2051,6 +2128,20 @@ selected files face destination name collisions; input path and integrity checks
 still cover the full inventory. The extraction manifest records exactly which
 occurrences were materialized and retains the source manifest identity.
 
+`extract_artifact` delivery follows the agent result budget. Omitted `detail`
+returns the complete extraction Evidence when it fits
+`delivery.agent_result_budget_bytes`; a larger one, such as an APK's thousands
+of written files, is retained behind its summary. The summary keeps the
+manifests, `output_root`, containment and cleanup verification, coverage and
+counts of written files, created files, bytes written and integrity
+contradictions, with at most 16 provenance commands, contradictions and residual
+paths each. `inspect_analysis_view` with
+`{"kind": "artifact-extraction", "collection": "artifacts"}` pages written files
+by exact `relative_paths`, `path_globs` or `artifact_ids`, with optional
+`fields`; `integrity_contradictions` and `residual_paths` page those lists.
+`detail: "complete"` (`--detail complete`) returns everything inline. The files
+are written whichever delivery is selected.
+
 `extract_artifact` accepts the same policy in MCP and as `--integrity-policy`
 on `rea extract-artifact`. With `record-and-continue` it writes the observed
 bytes and returns the `integrity_contradictions` records for the extracted
@@ -2096,9 +2187,10 @@ when both are omitted, storage is not compared.
 
 `compare_artifacts` also compares the declarations in the `format_metadata` of <!-- BEGIN:compare-artifacts:compared-format-metadata-kinds -->UnityFS members (`unityfs-entry`), PyInstaller entries
 (`pyinstaller-entry`), Node SEA members (`node-sea-entry`),
-ESP image segments (`esp-image-segment`), DfuSe elements (`dfuse-element`),
-ESP flash partitions (`esp-flash-partition`), FIT images (`fit-image`) and tar
-members (`tar-entry`)<!-- END:compare-artifacts:compared-format-metadata-kinds -->;
+UBI volumes (`ubi-volume`), ESP image segments (`esp-image-segment`), DfuSe elements (`dfuse-element`),
+ESP flash partitions (`esp-flash-partition`), Nintendo DS ROM members
+(`nds-entry`), FIT images (`fit-image`), SWF binary data (`swf-binary-data`), Unix ar members (`ar-entry`)
+and tar members (`tar-entry`)<!-- END:compare-artifacts:compared-format-metadata-kinds -->;
 each format's guide names the compared fields. A changed declaration is a
 metadata change, including when content is unavailable. A declaration that
 only one side records, or that the other side records as another kind, is
@@ -2157,6 +2249,25 @@ does not check unpacked companions against those hashes at runtime. Integrity
 failures for such entries name this cause and the operation to rerun with
 `record-and-continue`; REA does not exempt unpacked entries silently.
 
+When an unpacked PE companion already mismatches and removing
+`IMAGE_DIRECTORY_ENTRY_SECURITY` (plus zeroing the security directory and PE
+checksum) restores the declared SHA-256, the contradiction records a
+`signing_explanation` with `kind: "signed-after-packing"`, `platform:
+"pe-authenticode"`, the unsigned digest, certificate-table size, and signer
+subjects when PKCS#7 decoding supplies a unique issuer-and-serial match. Exact
+encoded issuer identity is required; unmatched or ambiguous signers are not
+named. `signer_subjects_complete: false` indicates unresolved signers, incomplete
+certificate coverage, a decoding limit, or unreadable PKCS#7. The optional
+reconstruction buffers the companion in memory and is capped at 67108864 bytes
+(representation bound for one PE rebuild); inventory acquisition
+`maximumBytes` also bounds the second read. When either budget refuses the
+companion, the contradiction stays unexplained and a limitation names the
+effective ceiling. This does not verify a signature or certificate chain.
+Observed bytes stay `observed-untrusted` and `hash_status` remains `mismatched`;
+the explanation is additive evidence, not a trust upgrade. Mach-O
+code-signature growth is not classified yet. A mismatch that does not restore
+the declared digest stays an ordinary unexplained contradiction.
+
 ## Schema advertisement
 
 Advertised input and output schemas contain no reachable recursive references.
@@ -2172,6 +2283,8 @@ operands instead of repeating their full output schemas in the input catalog.
 Pass the original `inspect_web_page` normalized result in `before.inspection`
 and `after.inspection`, optional complete `discover_webmcp_tools` results in
 `webmcp`, or complete `capture_browser_scenario` results in the scenario fields.
+Each field also accepts a retained Evidence reference, described under
+[Comparison input shapes](#comparison-input-shapes).
 Do not construct partial observations from the abbreviated declaration: the
 server still validates every canonical field before comparison. Input groups
 and analyst-authored normalization rules remain explicit. This presentation
@@ -2334,7 +2447,9 @@ call can use the returned arguments contract. Output schemas, when the
 selected profile lists them, remain in `tools/list`. Search defaults to three results, allows up to
 20 per page, and returns `total_matches` and `next_offset`. Exact names preserve
 request order and reject unknown or excluded names before loading anything.
-Use fewer keywords when no result matches; search requires every word to match.
+Search ranks tools that match all words first, then partial matches by matched
+word count, name matches, and canonical name; try fewer or different keywords
+when no word matches.
 Both reply representations must fit the configured response budget before any
 tools load. An oversized page returns a resource constraint; reduce `limit` or
 request fewer exact names and retry. Input schemas are retained in full within
@@ -2345,6 +2460,9 @@ annotations, handlers and client approval rules. Loading does not execute an
 analysis, open a target, or initialize the deferred analysis runtime. A batch
 emits one list-change notification; repeating it emits none. Loaded tools remain
 available until the connection ends. There is no generic execution gateway.
+Calling an in-scope tool before it is loaded returns a JSON-RPC `-32602` error
+that names the `discover_tools` call with that exact name; a tool excluded from
+the server keeps the SDK's `disabled` refusal.
 If a loaded tool does not appear in the client, enable client catalog refresh
 or reconnect using `REA_MCP_TOOL_CATALOG_PROFILE=full`.
 
@@ -2462,6 +2580,9 @@ the MCP specification does not require an output schema for
 For the 1 MiB FastMCP SSE limit reported by Unsloth in
 [#9093](https://github.com/morluto/rea/issues/9093), see the
 [tested catalog configuration](../getting-started/client-configuration.md#fastmcp-and-unsloth-sse-catalog-limits).
+The default catalog now pages itself when it exceeds one event, so a client
+that follows `nextCursor` loads the complete inventory without those settings;
+the settings remain the way to reduce the context the catalog costs.
 Hot/cold selection alone does not bound later catalog refreshes.
 
 `compact` keeps the complete validation structure when it fits the budget.
@@ -2488,8 +2609,11 @@ dimensions carry this limitation inline. Numeric constants remain part of the
 exact comparison. Reconstruction verification and static/runtime correlation
 retain limitations from the selected dimension; an overall function claim
 includes all dimension limitations. Equal CFGs establish only equal observed
-block sizes and successor relationships. Text from different provider
-identities remains unknown.
+block sizes, successor relationships, and entry-block positions. Relocation and
+input block order do not change this comparison. The function entry must name a
+known block start in the same address space; an absent or unresolvable entry
+keeps `cfg` unknown, including an empty block inventory. Text from different
+provider identities remains unknown.
 
 The `calls` and `references` dimensions share endpoint identity and name
 ambiguity rules. Calls retain procedure entry coordinates and direction;
@@ -2541,6 +2665,15 @@ and the identity dimension unknown.
   `normalized_result` objects from `capture_browser_scenario`. Optional
   `normalization` defaults to `{ "rules": [] }` in the canonical scenario parser;
   this scenario-only default is omitted from the merged advertised input.
+
+Each capture may instead be `{"kind":"retained-evidence","evidence_id":...}`.
+The ID names retained producer Evidence in the current session, or the
+`inspect_analysis_view` summary that budgeted delivery returned for it. REA
+reads the complete retained record, validates its `normalized_result` as the
+inline capture, and lists the records it read in `evidence_links`. The
+comparison result and parameters are the same as for the same captures sent
+inline. A reference to other Evidence, or to Evidence the session does not
+retain, is refused.
 
 The advertised schema includes complete nested capture fields and rejects
 incomplete pairs and structurally malformed captures. Mixed comparison families,

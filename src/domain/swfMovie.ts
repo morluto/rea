@@ -1,0 +1,404 @@
+import { createHash } from "node:crypto";
+import { inflateSync } from "node:zlib";
+import { nodeCodecResult } from "../kernel/nodeCodecResult.js";
+
+import type {
+  SwfBinaryDataMetadata,
+  SwfMetadata,
+} from "./formatMetadata/swfMetadata.js";
+import {
+  createBufferedRegionDecoder,
+  type RegionDecodeFailure,
+  type RegionDecoder,
+} from "./firmware/regionDecoder.js";
+import { artifactExpansionBudgetBytes } from "./artifactExpansionBudget.js";
+import { BinaryReader } from "./binaryContainer.js";
+import { Budget } from "./budget.js";
+import { decodeUtf8PreservingBomOrNull } from "./strictUtf8.js";
+import type {
+  ArtifactReaderLimitParameter,
+  SwfReaderLimits,
+} from "./artifactReaderLimits.js";
+import { err, ok, type Result } from "./result.js";
+import { swfSignature } from "./swfSignature.js";
+
+const HEADER_BYTES = 8;
+const BINARY_DATA_HEADER_BYTES = 6;
+const END = 0;
+const FILE_ATTRIBUTES = 69;
+const SYMBOL_CLASS = 76;
+const DEFINE_BINARY_DATA = 87;
+
+interface SwfBinaryData {
+  readonly metadata: SwfBinaryDataMetadata;
+  readonly bytes: Uint8Array;
+}
+
+export interface SwfMovie {
+  readonly metadata: SwfMetadata;
+  readonly binaryData: readonly SwfBinaryData[];
+}
+
+type SwfResult<T> = Result<T, RegionDecodeFailure>;
+
+const malformed = (message: string) =>
+  err({ kind: "malformed", message } as const);
+const truncated = (
+  message: string,
+  availableBytes: number,
+  requiredBytes: number,
+) =>
+  err({
+    kind: "truncated",
+    message,
+    extent: { availableBytes, requiredBytes },
+  } as const);
+
+const limit = (
+  parameter: ArtifactReaderLimitParameter,
+  size: { readonly effective: number; readonly required: number },
+  boundary: NonNullable<RegionDecodeFailure["boundary"]>,
+  unit: "bytes" | "count" = "bytes",
+) =>
+  err({
+    kind: "limit",
+    message: "SWF reached its artifact admission.",
+    readerLimit: { parameter, ...size, unit },
+    boundary,
+  } as const);
+
+const movieSizeLimit = (
+  effective: number,
+  required: number,
+  boundary: "file-size" | "memory",
+) =>
+  limit("artifact_limits.swf.movie_bytes", { effective, required }, boundary);
+
+export const createSwfDecoder = (
+  fileBytes: number,
+  limits: SwfReaderLimits,
+  expandedBytes = artifactExpansionBudgetBytes(fileBytes),
+): SwfResult<RegionDecoder<SwfMovie>> => {
+  if (fileBytes > limits.movie_bytes)
+    return movieSizeLimit(limits.movie_bytes, fileBytes, "file-size");
+  return ok(
+    createBufferedRegionDecoder(fileBytes, (bytes) =>
+      parseMovie(
+        Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength),
+        limits,
+        expandedBytes,
+      ),
+    ),
+  );
+};
+
+const decodeBody = (
+  source: Buffer,
+  signature: SwfMetadata["signature"],
+  size: number,
+  expandedBytes: number,
+): SwfResult<Buffer> => {
+  if (signature === "FWS") {
+    if (source.length < size)
+      return truncated(
+        "FWS body ends before the declared file length.",
+        source.length,
+        size,
+      );
+    if (source.length !== size)
+      return malformed("FWS has bytes after its declared file length.");
+    return ok(source.subarray(HEADER_BYTES));
+  }
+
+  const input = source.subarray(HEADER_BYTES);
+  const expected = size - HEADER_BYTES;
+  if (expected > expandedBytes)
+    return limit(
+      "artifact_limits.expanded_bytes",
+      { effective: expandedBytes, required: expected },
+      "memory",
+    );
+  try {
+    const { buffer, consumedBytes } = nodeCodecResult(
+      inflateSync(input, { info: true, maxOutputLength: expected }),
+    );
+    if (consumedBytes !== input.length)
+      return malformed("CWS has bytes after its zlib stream.");
+    if (buffer.length !== expected)
+      return malformed(
+        "CWS decoded body does not match the declared file length.",
+      );
+    return ok(buffer);
+  } catch {
+    return malformed(
+      "CWS zlib stream is invalid or expands past the declared file length.",
+    );
+  }
+};
+
+/** RECT packs four signed, most-significant-bit-first coordinates after its bit width. */
+const readStage = (body: Buffer, width: number): SwfMetadata["stage_twips"] => {
+  let bit = 5;
+  const coordinate = (): number => {
+    let raw = 0;
+    for (let i = 0; i < width; i += 1, bit += 1)
+      raw = raw * 2 + ((body[bit >> 3]! >> (7 - (bit & 7))) & 1);
+    const range = 2 ** width;
+    return raw >= range / 2 ? raw - range : raw;
+  };
+  return {
+    x_min: coordinate(),
+    x_max: coordinate(),
+    y_min: coordinate(),
+    y_max: coordinate(),
+  };
+};
+
+class SwfTags {
+  readonly counts = new Uint32Array(1024);
+  readonly binary = new Map<
+    number,
+    { tagOffset: number; payloadOffset: number; bytes: Buffer }
+  >();
+  readonly #symbols = new Map<number, string[]>();
+  readonly #symbolBytes: Budget;
+  actionScript3: boolean | null = null;
+
+  constructor(private readonly limits: SwfReaderLimits) {
+    this.#symbolBytes = new Budget(limits.symbol_bytes);
+  }
+
+  read(
+    code: number,
+    tagOffset: number,
+    payloadOffset: number,
+    bytes: Buffer,
+  ): SwfResult<void> {
+    this.counts[code]! += 1;
+    switch (code) {
+      case FILE_ATTRIBUTES:
+        if (bytes.length !== 4 || this.actionScript3 !== null)
+          return malformed(
+            "SWF has an invalid or repeated FileAttributes tag.",
+          );
+        this.actionScript3 =
+          (new BinaryReader(bytes, true, "swf").u32(0) & 0x08) !== 0;
+        break;
+      case DEFINE_BINARY_DATA: {
+        if (bytes.length < BINARY_DATA_HEADER_BYTES)
+          return malformed("SWF DefineBinaryData has an incomplete header.");
+        const reader = new BinaryReader(bytes, true, "swf");
+        const id = reader.u16(0);
+        if (id === 0 || this.binary.has(id) || reader.u32(2) !== 0)
+          return malformed(
+            "SWF DefineBinaryData has a reserved or repeated character ID or a nonzero reserved field.",
+          );
+        if (this.binary.size === this.limits.binary_data_count)
+          return limit(
+            "artifact_limits.swf.binary_data_count",
+            {
+              effective: this.limits.binary_data_count,
+              required: this.binary.size + 1,
+            },
+            "capacity",
+            "count",
+          );
+        this.binary.set(id, {
+          tagOffset,
+          payloadOffset: payloadOffset + BINARY_DATA_HEADER_BYTES,
+          bytes: bytes.subarray(BINARY_DATA_HEADER_BYTES),
+        });
+        break;
+      }
+      case SYMBOL_CLASS:
+        return this.#readSymbols(bytes);
+    }
+    return ok(undefined);
+  }
+
+  #readSymbols(bytes: Buffer): SwfResult<void> {
+    if (bytes.length < 2)
+      return malformed("SWF SymbolClass has no symbol count.");
+    if (!this.#symbolBytes.tryCharge(bytes.length))
+      return limit(
+        "artifact_limits.swf.symbol_bytes",
+        {
+          effective: this.#symbolBytes.maximum,
+          required: this.#symbolBytes.used + bytes.length,
+        },
+        "memory",
+      );
+    const reader = new BinaryReader(bytes, true, "swf");
+    const count = reader.u16(0);
+    let offset = 2;
+    for (let i = 0; i < count; i += 1) {
+      if (bytes.length - offset < 3)
+        return malformed("SWF SymbolClass ends before its declared symbols.");
+      const id = reader.u16(offset);
+      offset += 2;
+      const end = bytes.indexOf(0, offset);
+      if (end === -1)
+        return malformed("SWF SymbolClass name has no terminator.");
+      const name = decodeUtf8PreservingBomOrNull(bytes.subarray(offset, end));
+      if (name === null) return malformed("SWF SymbolClass name is not UTF-8.");
+      let names = this.#symbols.get(id);
+      if (names === undefined) {
+        names = [];
+        this.#symbols.set(id, names);
+      }
+      names.push(name);
+      offset = end + 1;
+    }
+    return offset === bytes.length
+      ? ok(undefined)
+      : malformed("SWF SymbolClass has bytes after its declared symbols.");
+  }
+
+  binaryData(): SwfBinaryData[] {
+    return Array.from(
+      this.binary,
+      ([id, { tagOffset, payloadOffset, bytes }]) => ({
+        metadata: {
+          kind: "swf-binary-data",
+          character_id: id,
+          symbol_names: this.#symbols.get(id) ?? [],
+          normalized_tag_offset: HEADER_BYTES + tagOffset,
+          normalized_payload_offset: HEADER_BYTES + payloadOffset,
+          nested_swf_signature: swfSignature(bytes) ?? null,
+        },
+        bytes,
+      }),
+    );
+  }
+}
+
+const readTags = (
+  reader: BinaryReader,
+  start: number,
+  limits: SwfReaderLimits,
+): SwfResult<SwfTags> => {
+  const body = reader.bytes;
+  const tags = new SwfTags(limits);
+  let offset = start;
+  for (let index = 0; offset < body.length; index += 1) {
+    if (index === limits.tag_count)
+      return limit(
+        "artifact_limits.swf.tag_count",
+        {
+          effective: limits.tag_count,
+          required: index + 1,
+        },
+        "capacity",
+        "count",
+      );
+    const tagOffset = offset;
+    if (body.length - offset < 2)
+      return truncated(
+        "SWF tag header ends early.",
+        body.length + HEADER_BYTES,
+        offset + HEADER_BYTES + 2,
+      );
+    const header = reader.u16(offset);
+    offset += 2;
+    const code = header >> 6;
+    let length = header & 0x3f;
+    if (length === 0x3f) {
+      if (body.length - offset < 4)
+        return truncated(
+          "SWF long tag header ends early.",
+          body.length + HEADER_BYTES,
+          offset + HEADER_BYTES + 4,
+        );
+      length = reader.i32(offset);
+      offset += 4;
+      if (length < 0)
+        return malformed("SWF long tag has a negative payload length.");
+    }
+    const end = offset + length;
+    if (end > body.length)
+      return truncated(
+        "SWF tag payload ends early.",
+        body.length + HEADER_BYTES,
+        end + HEADER_BYTES,
+      );
+    const read = tags.read(code, tagOffset, offset, body.subarray(offset, end));
+    if (!read.ok) return read;
+    if (code === END)
+      return length === 0 && end === body.length
+        ? ok(tags)
+        : malformed(
+            "SWF End must be empty and finish the top-level tag stream.",
+          );
+    offset = end;
+  }
+  return malformed("SWF has no top-level End tag.");
+};
+
+const parseMovie = (
+  source: Buffer,
+  limits: SwfReaderLimits,
+  expandedBytes: number,
+): SwfResult<SwfMovie> => {
+  const signature = swfSignature(source);
+  if (signature === undefined) return malformed("SWF signature is missing.");
+  if (source.length < HEADER_BYTES)
+    return truncated(
+      "SWF file header ends early.",
+      source.length,
+      HEADER_BYTES,
+    );
+  if (signature === "ZWS")
+    return err({
+      kind: "unsupported",
+      message: "ZWS uses LZMA. Supply an FWS or CWS copy for inventory.",
+    });
+  const version = source[3]!;
+  const size = new BinaryReader(source, true, "swf").u32(4);
+  if (
+    version === 0 ||
+    (signature === "CWS" && version < 6) ||
+    size < HEADER_BYTES + 7
+  )
+    return malformed("SWF version or declared file length is invalid.");
+  if (size > limits.movie_bytes)
+    return movieSizeLimit(limits.movie_bytes, size, "memory");
+  const decoded = decodeBody(source, signature, size, expandedBytes);
+  if (!decoded.ok) return decoded;
+  const body = decoded.value;
+  const width = body[0]! >> 3;
+  const stageBytes = Math.ceil((5 + 4 * width) / 8);
+  const firstTag = stageBytes + 4;
+  if (firstTag > body.length)
+    return truncated(
+      "SWF stage or frame header ends early.",
+      size,
+      firstTag + HEADER_BYTES,
+    );
+  const reader = new BinaryReader(body, true, "swf");
+  const tags = readTags(reader, firstTag, limits);
+  if (!tags.ok) return tags;
+  const frameRate = reader.u16(stageBytes);
+  const normalizedSha = createHash("sha256")
+    .update("FWS")
+    .update(source.subarray(3, HEADER_BYTES))
+    .update(body)
+    .digest("hex");
+  return ok({
+    metadata: {
+      kind: "swf",
+      signature,
+      version,
+      normalized_bytes: size,
+      normalized_sha256: normalizedSha,
+      stage_twips: readStage(body, width),
+      frame_rate_raw: frameRate,
+      frame_rate: frameRate / 256,
+      frame_count: reader.u16(stageBytes + 2),
+      action_script_3: tags.value.actionScript3,
+      top_level_tag_counts: Array.from(tags.value.counts).flatMap(
+        (count, code) => (count === 0 ? [] : [{ code, count }]),
+      ),
+    },
+    binaryData: tags.value.binaryData(),
+  });
+};
