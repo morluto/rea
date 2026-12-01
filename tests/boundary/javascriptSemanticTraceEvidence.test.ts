@@ -273,7 +273,8 @@ it("traces an instance property read to its constructor write through CLI and MC
     function updateDistance() { return this.distance; }
     Runner.prototype.update = updateDistance;
     new Runner().update();
-    [1].map(updateDistance, { distance: 99 });`,
+    function dispatch(options) { options.updateDistance(); }
+    dispatch({ updateDistance, distance: 99 });`,
   );
   const cli = createCli({});
   const analyzed = await serveCli(cli, completeApplicationAnalysis(root));
