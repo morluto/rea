@@ -10,6 +10,7 @@ import {
   analysisErrorCodeSchema,
   analysisErrorProjectionSchema,
   analysisErrorRemediationSchema,
+  analysisErrorRetryClassSchema,
   analysisErrorRetrySchema,
 } from "../analysisErrorProjectionSchema.js";
 import { serializeCanonicalValue } from "../canonicalDigest.js";
@@ -169,6 +170,7 @@ const compactBatchErrorSchema = z.strictObject({
   category: analysisErrorCategorySchema,
   message: z.string().min(1),
   retryable: z.boolean(),
+  retry_class: analysisErrorRetryClassSchema.exactOptional(),
   retry: analysisErrorRetrySchema.exactOptional(),
   remediation: analysisErrorRemediationSchema,
   recovery: analysisErrorRecoverySchema.exactOptional(),
@@ -500,6 +502,9 @@ const compactBatchError = (
     category: error.category,
     message: error.message,
     retryable: error.retryable,
+    ...(error.retry_class === undefined
+      ? {}
+      : { retry_class: error.retry_class }),
     ...(error.retry === undefined ? {} : { retry: error.retry }),
     remediation: error.remediation,
     ...(error.recovery === undefined ? {} : { recovery: error.recovery }),
