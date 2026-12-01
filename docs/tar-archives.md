@@ -20,8 +20,10 @@ from, in order: a pax `path` record, a GNU `L` long-name record, or the ustar
 and kept in `source_path`. A pax `path`, `linkpath`, `uname` or `gname`
 value that is not UTF-8 is read as Latin-1 with a limitation giving its raw
 bytes, whether or not the header declares `hdrcharset=BINARY`; GNU tar
-writes such names without it. Any other pax value must be UTF-8. Member
-contents are hashed and classified like ZIP members, so an ELF, Godot PCK or
+writes such names without it. A named `SCHILY.xattr.*` record can contain
+arbitrary attribute bytes, as in archives written by bsdtar (libarchive).
+REA checks the record framing and skips the attribute without displaying or
+restoring it. Other pax values must be UTF-8. Member contents are hashed and classified like ZIP members, so an ELF, Godot PCK or
 UnityFS member inside a tarball is named by its format.
 
 Directory, symbolic link, device and FIFO headers store no data blocks, as

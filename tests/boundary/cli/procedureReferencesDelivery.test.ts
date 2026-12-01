@@ -1,3 +1,4 @@
+import { noProviderEffects } from "../../fixtures/analysisExecution.js";
 import { createCommandCli } from "../../support/cli/commandCli.js";
 import { unknownTarget } from "../../../src/domain/targetIdentity.js";
 import { readFile, stat, writeFile } from "node:fs/promises";
@@ -20,15 +21,7 @@ import { createTestBinarySession } from "../../fixtures/binarySession.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
 const identity = { id: "fixture", name: "Fixture", version: "1" } as const;
-const effects = {
-  mutatesArtifact: false,
-  launchesProcess: false,
-  mayShowUi: false,
-  mayAccessNetwork: false,
-  mayWriteFilesystem: false,
-  changesPermissions: false,
-  requiresRoot: false,
-};
+const effects = noProviderEffects();
 const procedure = {
   address: "0x1000",
   name: "selected",

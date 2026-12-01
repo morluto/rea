@@ -1,3 +1,4 @@
+import { viewParentIdentity } from "./viewParentIdentity.js";
 import { completeOrUnknownCoverageSchema } from "../coverage.js";
 import { z } from "zod";
 import { requireMetadataReportSubject } from "./metadataReportSubject.js";
@@ -164,9 +165,7 @@ export const projectRustBinaryView = (
   const metadata = report.auditable_metadata;
   const unknowns = rustBinaryUnknowns(report);
   const shared = {
-    parent_evidence_id: parent.evidenceId,
-    parent_operation: "inspect_rust_binary" as const,
-    parent_digest: parent.evidenceId.slice(3),
+    ...viewParentIdentity(parent, "inspect_rust_binary"),
     artifact: { path: report.artifact.path, sha256: report.artifact.sha256 },
     source_coverage: {
       auditable_metadata_available: metadata !== null,

@@ -553,6 +553,33 @@ it("serves every declared repeated host while refusing undeclared hosts and orig
   ).toBe(403);
 });
 
+it("admits declared hosts on a loopback bind alongside the loopback names", async () => {
+  const { served } = await start({
+    host: "127.0.0.1",
+    allowedHosts: mcpAllowedHostsTextSchema.parse("rea.lan"),
+    routes: [
+      {
+        method: "GET",
+        path: "/probe",
+        handle: () => Response.json({ allowed: true }),
+      },
+    ],
+  });
+  const url = new URL(served.url);
+  expect(url.hostname).toBe("127.0.0.1");
+  url.pathname = "/probe";
+  for (const host of ["rea.lan", "127.0.0.1", "localhost"]) {
+    const response = await rawHttpRequest(url, {
+      headers: {
+        host: `${host}:${url.port}`,
+        origin: `http://${host}:${url.port}`,
+      },
+    });
+    expect(response.status, host).toBe(200);
+  }
+  await expectForeignHostRefused(url);
+});
+
 it("announces an admitted non-loopback URL and gates it on the operator allowlist", async () => {
   const { served } = await start({
     host: "0.0.0.0",

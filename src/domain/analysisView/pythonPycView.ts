@@ -1,3 +1,4 @@
+import { viewParentIdentity } from "./viewParentIdentity.js";
 import { z } from "zod";
 import {
   pythonPycSchema,
@@ -72,9 +73,7 @@ export const projectPythonPycView = (
   const { code_objects, limitations, ...identity } = parsed.value;
   const summary = { ...identity, limitation_count: limitations.length };
   const shared = {
-    parent_evidence_id: parent.evidenceId,
-    parent_operation: "inspect_python_pyc" as const,
-    parent_digest: parent.evidenceId.slice(3),
+    ...viewParentIdentity(parent, "inspect_python_pyc"),
     artifact: {
       path: identity.artifact.path,
       sha256: identity.artifact.sha256,

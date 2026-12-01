@@ -1,3 +1,4 @@
+import { viewParentIdentity } from "./viewParentIdentity.js";
 import { z } from "zod";
 import { ociImageLayoutSchema } from "../oci/imageLayout.js";
 import { ok } from "../result.js";
@@ -45,9 +46,7 @@ export const projectOciImageLayoutView = (
   if (!parsed.ok) return parsed;
   const report = parsed.value;
   return ok({
-    parent_evidence_id: parent.evidenceId,
-    parent_operation: "inspect_oci_image_layout" as const,
-    parent_digest: parent.evidenceId.slice(3),
+    ...viewParentIdentity(parent, "inspect_oci_image_layout"),
     artifact: {
       path: report.artifact.path,
       sha256: report.artifact.snapshot_sha256,

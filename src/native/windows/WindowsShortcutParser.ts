@@ -658,71 +658,47 @@ const fits = (bytes: Buffer, offset: number, size: number): boolean =>
   offset <= bytes.length &&
   size <= bytes.length - offset;
 
-const readAnsiAt = (
-  view: Buffer,
-  base: number,
-  offset: number,
-  field: number,
-  walk: Walk,
-  minimum = 0,
-): string | null => {
-  if (offset === 0) return null;
-  if (offset < minimum || offset >= view.length) {
-    note(
-      walk,
-      "malformed_structure",
-      base + field,
-      "ANSI string offset is outside the data area",
-    );
-    return null;
-  }
-  const slice = view.subarray(offset);
-  const end = slice.indexOf(0);
-  if (end === -1) {
-    note(
-      walk,
-      "malformed_structure",
-      base + offset,
-      "ANSI string has no NUL terminator inside its structure",
-    );
-    return null;
-  }
-  charge(walk, end);
-  return slice.subarray(0, end).toString("latin1");
+const linkInfoStringReader = (encoding: "latin1" | "utf16le") => {
+  const unicode = encoding === "utf16le";
+  const label = unicode ? "Unicode" : "ANSI";
+  return (
+    view: Buffer,
+    base: number,
+    offset: number,
+    field: number,
+    walk: Walk,
+    minimum = 0,
+  ): string | null => {
+    if (offset === 0) return null;
+    if (offset < minimum || offset >= view.length) {
+      note(
+        walk,
+        "malformed_structure",
+        base + field,
+        `${label} string offset is outside the data area`,
+      );
+      return null;
+    }
+    const slice = view.subarray(offset);
+    const end = unicode ? utf16TerminatorOf(slice) : slice.indexOf(0);
+    if (end === -1) {
+      note(
+        walk,
+        unicode && slice.length % 2 === 1
+          ? "odd_unicode_length"
+          : "malformed_structure",
+        base + offset,
+        `${label} string has no NUL terminator inside its structure`,
+      );
+      return null;
+    }
+    charge(walk, end);
+    return slice.subarray(0, end).toString(encoding);
+  };
 };
 
-const readUtf16At = (
-  view: Buffer,
-  base: number,
-  offset: number,
-  field: number,
-  walk: Walk,
-  minimum = 0,
-): string | null => {
-  if (offset === 0) return null;
-  if (offset < minimum || offset >= view.length) {
-    note(
-      walk,
-      "malformed_structure",
-      base + field,
-      "Unicode string offset is outside the data area",
-    );
-    return null;
-  }
-  const slice = view.subarray(offset);
-  const end = utf16TerminatorOf(slice);
-  if (end === -1) {
-    note(
-      walk,
-      slice.length % 2 === 1 ? "odd_unicode_length" : "malformed_structure",
-      base + offset,
-      "Unicode string has no NUL terminator inside its structure",
-    );
-    return null;
-  }
-  charge(walk, end);
-  return slice.subarray(0, end).toString("utf16le");
-};
+const readAnsiAt = linkInfoStringReader("latin1");
+const readUtf16At = linkInfoStringReader("utf16le");
 
 const parseVolume = (
   linkInfo: BinaryReader,
