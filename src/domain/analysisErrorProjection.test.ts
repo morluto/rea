@@ -30,6 +30,7 @@ import {
   analysisErrorUserMessage,
 } from "./analysisErrorPresentation.js";
 import { ProviderSelectionError } from "./providerSelectionError.js";
+import { unknownFridaSession } from "./fridaInputErrors.js";
 import { analysisErrorProjectionSchema } from "./analysisErrorProjectionSchema.js";
 import { nativeCallPartialObservationSchema } from "./native/nativeCallPartialObservation.js";
 import { analysisSettingLimit } from "./analysisSettingDefinitions.js";
@@ -188,6 +189,22 @@ describe("agent recovery metadata", () => {
       details: { operation: "address_to_file_offset", issues: [issue] },
     });
     expect(analysisErrorProjectionSchema.parse(projected)).toEqual(projected);
+  });
+
+  it("keeps a conforming refusal's own recovery through redaction, never the schema's", () => {
+    const refusal = unknownFridaSession("load_frida_script", "fixture-session");
+    for (const error of [
+      refusal,
+      redactExplicitFailure(refusal, ["fixture-session"]),
+    ]) {
+      const projected = projectAnalysisError(error);
+      expect(projected).not.toHaveProperty("recovery");
+      expect(projected.remediation.action).toMatch(
+        /^Start one with start_frida_session/u,
+      );
+      expect(projected.remediation.action).not.toMatch(/schema|tools\/list/u);
+      expect(projected.message).not.toContain("Analysis input is invalid");
+    }
   });
 
   it("separates timeout-state inspection from client deadline recovery", () => {

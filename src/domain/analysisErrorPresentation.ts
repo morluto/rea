@@ -274,6 +274,10 @@ export const analysisErrorRemediationAction = (
     const refusal = analysisErrorRefusal(error);
     if (error.remediationAction === undefined && refusal !== undefined)
       return analysisRefusalRemediation(refusal, callerLifetime);
+    // A conforming refusal's producer always names its next step; the schema
+    // guidance below is only for arguments that violate the contract.
+    if (error.conformsToInputContract && error.remediationAction !== undefined)
+      return error.remediationAction;
     const mistakeRemediation = knownArgumentMistakeRemediation(
       error.operation,
       error.issues,
@@ -329,8 +333,18 @@ export const analysisErrorRemediationAction = (
   }
   if (error instanceof UnknownRegistryError && error.reason === "not-found")
     return "Check that the unknown_id belongs to this session, then retry.";
+  if (error instanceof AnalysisCapabilityUnavailableError)
+    return UNAVAILABLE_OPERATION_REMEDIATION;
   return analysisErrorUserMessage(error);
 };
+
+/**
+ * Recovery for an operation the selected provider declared unavailable
+ * without naming its own: the declared reason is in details, and the session
+ * inventory lists what the open target and provider do support.
+ */
+const UNAVAILABLE_OPERATION_REMEDIATION =
+  "Review details.reason. binary_session lists the operations available for the open target and provider; select one of those, or open a target that supports this analysis.";
 
 /**
  * Recovery for a measured exhaustion or occupied admission. A typed refusal
@@ -544,7 +558,7 @@ const standardErrorMessage = (error: AnalysisError): string | undefined => {
   if (UNREADABLE_OUTPUT_TAGS.has(tag) || code === "unreadable_output")
     return "Analysis returned a result REA could not read. Review the reported details; repeating the unchanged request is not expected to succeed.";
   if (UNSUPPORTED_PROVIDER_TAGS.has(tag))
-    return "This analysis is unavailable for the current target. Choose another analysis or target.";
+    return "This analysis is unavailable for the current target.";
   if (CANCELLED_TAGS.has(tag) || code === "cancelled")
     return "Analysis was cancelled. Start it again when ready.";
   return undefined;

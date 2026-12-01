@@ -35,9 +35,10 @@ cliTest.for(["environment-export", "environment-build"] as const)(
         details: {
           issues: [{ path: ["directory"], reason: "invalid_value" }],
         },
-        recovery: {
-          kind: "inspect_input_contract",
-          operation: "environment-export",
+        // The path is well formed; its state refused it, so the refusal names
+        // its own next step instead of the input schema.
+        remediation: {
+          action: expect.stringContaining("does not exist yet"),
         },
       });
       const mcp = await call("export_environment_bundle", {
@@ -51,9 +52,10 @@ cliTest.for(["environment-export", "environment-build"] as const)(
         details: {
           issues: [{ path: ["output_directory"], reason: "invalid_value" }],
         },
-        recovery: {
-          kind: "inspect_input_contract",
-          operation: "export_environment_bundle",
+        // The path is well formed; its state refused it, so the refusal names
+        // its own next step instead of the input schema.
+        remediation: {
+          action: expect.stringContaining("does not exist yet"),
         },
       });
       expect(await readFile(occupied, "utf8")).toBe("keep\n");

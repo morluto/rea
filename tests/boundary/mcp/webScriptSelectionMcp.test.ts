@@ -126,9 +126,10 @@ it("refuses an existing output directory as invalid output_directory input", asy
   expect(parseMcpToolError(result).error).toMatchObject({
     code: "invalid_request",
     category: "invalid_input",
-    recovery: {
-      kind: "inspect_input_contract",
-      operation: "export_web_scripts",
+    // The path is well formed; its state refused it, so the refusal names
+    // its own next step instead of the input schema.
+    remediation: {
+      action: expect.stringContaining("does not exist yet"),
     },
     details: {
       operation: "export_web_scripts",

@@ -2393,12 +2393,34 @@ describe("Ghidra file-offset outcome projection", () => {
 });
 
 describe("Ghidra ordinary input refusals", () => {
+  it("names the inventory, not the schema, for a valid lookup the bridge could not resolve", async () => {
+    const message = "Fixture bridge found no such procedure";
+    const client = await createElfClient(remoteFailure("not_found", message));
+    onTestFinished(async () => {
+      await client.close();
+    });
+    const result = await client.execute("procedure_pseudo_code", {
+      procedure: "missing",
+    });
+    if (result.ok) throw new Error("Expected an input refusal");
+    const projected = projectAnalysisError(result.error);
+    expect(projected).toMatchObject({
+      code: "invalid_request",
+      message,
+      remediation: {
+        action:
+          "Select an item the current Ghidra inventory reports (list_procedures, search_procedures, list_names or list_strings), then retry. A miss leaves its presence in the artifact unknown.",
+      },
+      details: { diagnostics: { remote_code: "not_found" } },
+    });
+    expect(projected).not.toHaveProperty("recovery");
+  });
+
   it.each([
     ["address_to_file_offset", { address: "0x403010" }, "invalid_request"],
-    ["procedure_pseudo_code", { procedure: "missing" }, "not_found"],
     ["search_bytes", { pattern: "00" }, "invalid_request"],
   ] as const)(
-    "keeps schema recovery for an ordinary %s refusal",
+    "keeps schema recovery for a request the bridge rejected as malformed (%s)",
     async (operation, parameters, remoteCode) => {
       const message = "Fixture bridge rejected the request";
       const client = await createElfClient(remoteFailure(remoteCode, message));

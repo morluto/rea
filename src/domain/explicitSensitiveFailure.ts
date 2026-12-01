@@ -6,6 +6,7 @@ import {
   AnalysisAccessDeniedError,
   AnalysisArtifactChangedError,
   AnalysisInputError,
+  type AnalysisInputErrorOptions,
   type AnalysisInputIssue,
   AnalysisOutputError,
   AnalysisCapabilityUnavailableError,
@@ -90,6 +91,36 @@ export const redactSensitiveFailure = (
     for (const secondary of error.secondaryFailures)
       redacted.retainSecondaryFailure(redactSensitiveFailure(secondary, text));
   return redacted === error ? error : mirrorCleanup(error, redacted, text);
+};
+
+/** An input refusal's own text and contract side, with sensitive values redacted. */
+const inputRefusalText = (
+  error: AnalysisInputError,
+  text: (value: string) => string,
+): AnalysisInputErrorOptions => {
+  const userMessage =
+    error.userMessage === undefined ? undefined : text(error.userMessage);
+  const remediationAction =
+    error.remediationAction === undefined
+      ? undefined
+      : text(error.remediationAction);
+  if (error.ambiguousSelector !== undefined)
+    return {
+      ambiguousSelector: error.ambiguousSelector,
+      ...(userMessage === undefined ? {} : { userMessage }),
+      ...(remediationAction === undefined ? {} : { remediationAction }),
+    };
+  // A conforming refusal always carries both; the constructor requires them.
+  if (
+    error.conformsToInputContract &&
+    userMessage !== undefined &&
+    remediationAction !== undefined
+  )
+    return { conformsToInputContract: true, userMessage, remediationAction };
+  return {
+    ...(userMessage === undefined ? {} : { userMessage }),
+    ...(remediationAction === undefined ? {} : { remediationAction }),
+  };
 };
 
 const redactFailure = (
@@ -270,13 +301,7 @@ const redactFailure = (
       error.operation,
       {
         ...context,
-        ...(error.userMessage === undefined
-          ? {}
-          : { userMessage: text(error.userMessage) }),
-        ...(error.remediationAction === undefined
-          ? {}
-          : { remediationAction: text(error.remediationAction) }),
-        conformsToInputContract: error.conformsToInputContract,
+        ...inputRefusalText(error, text),
       },
       error.issues.map(issueProjection),
     );

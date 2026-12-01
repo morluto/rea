@@ -306,16 +306,15 @@ const projectPrimarySessionError = (
   if (typeEdit !== undefined)
     return new AnalysisInputError(
       operation,
-      {
-        ...context,
-        ...(typeEdit.recovery === undefined
-          ? {}
-          : {
-              remediationAction: typeEdit.recovery.action,
-              conformsToInputContract: true,
-              related: { operations: typeEdit.recovery.operations },
-            }),
-      },
+      typeEdit.recovery === undefined
+        ? context
+        : {
+            ...context,
+            userMessage: failure.message,
+            remediationAction: typeEdit.recovery.action,
+            conformsToInputContract: true,
+            related: { operations: typeEdit.recovery.operations },
+          },
       [
         {
           path: [typeEdit.field],
@@ -498,6 +497,32 @@ const projectPrimarySessionError = (
       ...context,
       userMessage: failure.message,
     });
+  // A lookup the bridge could not resolve is a valid request about the
+  // current inventory; only a request the bridge rejected as malformed is
+  // left to the input schema.
+  if (
+    failure.kind === "remote" &&
+    (failure.remoteCode === "not_found" || failure.remoteCode === "ambiguous")
+  )
+    return new AnalysisInputError(
+      operation,
+      {
+        ...context,
+        userMessage: failure.message,
+        remediationAction:
+          "Select an item the current Ghidra inventory reports (list_procedures, search_procedures, list_names or list_strings), then retry. A miss leaves its presence in the artifact unknown.",
+        conformsToInputContract: true,
+        related: {
+          operations: [
+            "list_procedures",
+            "search_procedures",
+            "list_names",
+            "list_strings",
+          ],
+        },
+      },
+      [{ path: [], reason: "invalid_value", message: failure.message }],
+    );
   if (failure.kind === "remote" && isGhidraInputFailureCode(failure.remoteCode))
     return new AnalysisInputError(operation, context, [
       { path: [], reason: "invalid_value", message: failure.message },

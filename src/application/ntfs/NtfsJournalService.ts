@@ -13,7 +13,7 @@ import {
   readStableArtifact,
   assertStableArtifactState,
   projectStableArtifactFailure,
-  stableArtifactInputRecovery,
+  stableArtifactInputOptions,
   readerIntegrityFailure,
 } from "../../resources/index.js";
 import {
@@ -55,16 +55,9 @@ const inputFailure = (
   message: string,
   cause?: Error,
 ) =>
-  new AnalysisInputError(
-    operation,
-    {
-      cause,
-      ...(cause instanceof ArtifactReaderFailure
-        ? stableArtifactInputRecovery(cause)
-        : {}),
-    },
-    [{ path: [parameter], reason: "invalid_format", message }],
-  );
+  new AnalysisInputError(operation, stableArtifactInputOptions(cause), [
+    { path: [parameter], reason: "invalid_format", message },
+  ]);
 
 /**
  * An acquisition the call could not hold: above the caller's
