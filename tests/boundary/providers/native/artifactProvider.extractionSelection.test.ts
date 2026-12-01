@@ -32,7 +32,7 @@ import type { BinaryTarget } from "../../../../src/domain/binaryTargetTypes.js";
 import type { ArtifactEntry } from "../../../../src/resources/ArtifactReader.js";
 import {
   cArchiveExecutable,
-  pyzArchive,
+  storedPyzMember,
   PYTHON_39_MAGIC,
   type CArchiveFixtureMember,
 } from "../../../../src/artifacts/pyinstaller/CArchive.fixture.js";
@@ -137,21 +137,16 @@ describe("selected PyInstaller destination paths", () => {
         ["sibling.txt", "sibling data"],
       ]);
       const data = await pyInstallerFixture([
-        {
-          name: "PYZ.pyz",
-          typeCode: "z",
-          payload: pyzArchive({
-            magic: PYTHON_39_MAGIC,
-            modules: [
-              {
-                name: "member.txt",
-                typeCode: 2,
-                body: Buffer.from("inner data"),
-              },
-            ],
-          }),
-          compress: false,
-        },
+        storedPyzMember({
+          magic: PYTHON_39_MAGIC,
+          modules: [
+            {
+              name: "member.txt",
+              typeCode: 2,
+              body: Buffer.from("inner data"),
+            },
+          ],
+        }),
         ...["PYZ.pyz", "sibling.txt"].map((name) => ({
           name,
           typeCode: "x",

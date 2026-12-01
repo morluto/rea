@@ -18,6 +18,7 @@ import { ArtifactOperationError } from "../../domain/artifactOperationError.js";
 import {
   API_CONTRACT_OPERATION as operation,
   API_CONTRACT_PROVIDER,
+  type ApiContractArtifact,
 } from "../../domain/apiContract/apiContract.js";
 import { apiContractFileBytesLimit } from "../../domain/apiContract/apiContractQuery.js";
 import { err, ok } from "../../domain/result.js";
@@ -108,17 +109,21 @@ export const readApiContract = async (
   signal?: AbortSignal,
 ) => {
   try {
-    return ok(
-      await resources.run(() =>
-        readStableArtifact(
-          input.path,
-          input.max_file_bytes,
-          signal,
-          undefined,
-          resources,
-        ),
+    const { bytes, sha256 } = await resources.run(() =>
+      readStableArtifact(
+        input.path,
+        input.max_file_bytes,
+        signal,
+        undefined,
+        resources,
       ),
     );
+    const artifact: ApiContractArtifact = {
+      path: input.path,
+      sha256,
+      bytes: bytes.length,
+    };
+    return ok({ bytes, artifact });
   } catch (cause: unknown) {
     return err(
       projectStableArtifactFailure(

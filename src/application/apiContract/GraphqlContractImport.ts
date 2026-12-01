@@ -10,53 +10,23 @@ import {
   AnalysisInputError,
   AnalysisResourceConstraintError,
 } from "../../domain/analysisErrorCore.js";
-import { createEvidence } from "../../domain/evidence.js";
 import { fileSnapshotPartialObservationSchema } from "../../domain/fileSnapshotObservation.js";
 import {
   API_CONTRACT_OPERATION as operation,
-  API_CONTRACT_PROVIDER,
   type ApiContractArtifact,
 } from "../../domain/apiContract/apiContract.js";
 import type { InspectApiContractInput } from "../../domain/apiContract/apiContractQuery.js";
-import {
-  graphqlContractSchema,
-  type GraphqlContract,
-} from "../../domain/apiContract/graphqlContract.js";
+import { graphqlContractSchema } from "../../domain/apiContract/graphqlContract.js";
 import { GraphqlInventory } from "../../domain/apiContract/GraphqlInventory.js";
 import { parseGraphqlContractSteps } from "../../domain/apiContract/parseGraphqlContract.js";
 import { err, ok, type Result } from "../../domain/result.js";
 import { nativeJsonParseRequiredBytes } from "../JsonInputFile.js";
 import { completeProviderEvidence } from "../ProviderOperationExecution.js";
 import { completeApiContractSteps } from "./ApiContractTraversal.js";
+import { apiContractEvidence } from "./ApiContractEvidence.js";
 import { readApiContract } from "./ApiContractRead.js";
 
 type GraphqlInput = Extract<InspectApiContractInput, { format: "graphql-sdl" }>;
-const evidence = (input: GraphqlInput, report: GraphqlContract) =>
-  createEvidence(
-    { path: input.path, format: "file", sha256: report.artifact.sha256 },
-    API_CONTRACT_PROVIDER,
-    {
-      operation,
-      predicateType: "rea.api-contract-inventory",
-      parameters: {
-        path: input.path,
-        format: input.format,
-        max_file_bytes: input.max_file_bytes,
-        ...(input.operations_path === undefined
-          ? {}
-          : { operations_path: input.operations_path }),
-      },
-      result: report,
-      confidence: "observed",
-      limitations: report.limitations,
-      locations: [
-        { kind: "artifact-path", path: input.path },
-        ...(input.operations_path === undefined
-          ? []
-          : [{ kind: "artifact-path" as const, path: input.operations_path }]),
-      ],
-    },
-  );
 const inputFailure = (parameter: string, message: string, cause?: unknown) =>
   new AnalysisInputError(operation, { cause }, [
     { path: [parameter], reason: "invalid_format", message },
@@ -133,7 +103,7 @@ const retainFailure = (
         version,
         input.operations_path !== undefined,
       ).finish(true);
-  const projected = evidence(input, report);
+  const projected = apiContractEvidence(input, report);
   let current: AnalysisError | undefined = failure;
   while (current !== undefined) {
     if (
@@ -154,12 +124,8 @@ export const importGraphqlContract = async (
 ) => {
   const loaded = await readApiContract(input, resources, signal);
   if (!loaded.ok) return loaded;
-  const artifact = {
-    path: input.path,
-    sha256: loaded.value.sha256,
-    bytes: loaded.value.bytes.length,
-  };
-  const schemaText = decode(loaded.value.bytes, "path");
+  const { artifact, bytes: schemaBytes } = loaded.value;
+  const schemaText = decode(schemaBytes, "path");
   if (!schemaText.ok)
     return retainFailure(schemaText.error, input, artifact, null);
   let operations: { artifact: ApiContractArtifact; text: string } | undefined;
@@ -174,12 +140,8 @@ export const importGraphqlContract = async (
       signal,
     );
     if (!second.ok) return retainFailure(second.error, input, artifact, null);
-    const secondArtifact = {
-      path: input.operations_path,
-      sha256: second.value.sha256,
-      bytes: second.value.bytes.length,
-    };
-    const text = decode(second.value.bytes, "operations_path");
+    const { artifact: secondArtifact, bytes: operationsBytes } = second.value;
+    const text = decode(operationsBytes, "operations_path");
     if (!text.ok)
       return retainFailure(text.error, input, artifact, secondArtifact);
     operations = { artifact: secondArtifact, text: text.value };
@@ -195,5 +157,8 @@ export const importGraphqlContract = async (
       artifact,
       operations?.artifact ?? null,
     );
-  return completeProviderEvidence(evidence(input, parsed.value), signal);
+  return completeProviderEvidence(
+    apiContractEvidence(input, parsed.value),
+    signal,
+  );
 };

@@ -456,9 +456,14 @@ not, the work is never refused or truncated:
   retained record in UTF-16 code units. It is the recovery every client can
   follow. Joining every page in offset order
   reproduces it exactly, and no page splits a surrogate pair. With `limit`
-  omitted a page holds at most 24,576 bytes of escaped UTF-8 text, so with
-  its view Evidence it fits the default budget for any characters; an explicit `limit` counts code units,
-  up to 1,048,576. The producer's own views (`managed-members`, `inventory`
+  omitted, each page is the largest whose view Evidence (the page text with
+  its identity, subject, source and coverage, measured as delivered) fits
+  the effective agent result budget, up to 1,048,576 code units, so `next`
+  and every page after it fit for any characters. When that Evidence alone
+  exceeds the budget, as a very long subject path can at the minimum, each
+  page holds one character and exceeds the budget rather than stopping.
+  An explicit `limit` counts code units, up to 1,048,576, and is not sized
+  to the budget. The producer's own views (`managed-members`, `inventory`
   and so on) select facts more cheaply.
 - For clients that read MCP resources, the summary also carries a
   `resource_link` to `rea://evidence/<evidence_id>`, named

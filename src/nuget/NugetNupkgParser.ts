@@ -11,7 +11,7 @@ import {
   assertArtifactReadActive,
   ArtifactReaderFailure,
   malformedArtifact,
-  decodeZipEntryText,
+  zipDirectoryRecords,
   zipEntryNameLimitations,
   throwZipPackageFailure,
   ZIP_READER_OPTIONS,
@@ -506,19 +506,19 @@ export const parseNugetNupkg = async (
     // instead of materializing and decoding every member first.
     const entries: Entry[] = [];
     try {
-      for await (const entry of reader.getEntriesGenerator({
-        decodeText: decodeZipEntryText,
-      })) {
+      for await (const { entry, declaredEntries } of zipDirectoryRecords(
+        reader,
+      )) {
         // zip.js observes cancellation for member reads, but not for directory enumeration.
         assertArtifactReadActive(signal);
         if (entries.length >= input.max_entries)
           throw decodeLimit(
             NUGET_NUPKG_FORMAT,
-            `NuGet package ZIP exceeds the ${String(input.max_entries)}-entry budget.`,
+            `NuGet package ZIP declares ${String(declaredEntries)} entries, above the ${String(input.max_entries)}-entry budget.`,
             {
               name: "max_entries",
               maximum: input.max_entries,
-              required: entries.length + 1,
+              required: declaredEntries,
             },
           );
         entries.push(entry);

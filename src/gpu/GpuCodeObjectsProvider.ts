@@ -8,7 +8,7 @@ import {
   artifactFilePrimaryFacts,
   artifactFileCancellationError,
   artifactFileCompletion,
-  selectedFileTargetError,
+  projectSelectedArtifactFileFailure,
 } from "../resources/index.js";
 import { GPU_CODE_OBJECTS_PROVIDER_IDENTITY } from "./GpuCodeObjectsProviderIdentity.js";
 import { lstat, type FileHandle } from "node:fs/promises";
@@ -192,6 +192,14 @@ export class GpuCodeObjectsProvider implements GpuCodeObjectsPort {
           : cause instanceof ZstandardFrameAllowanceError
             ? cause
             : undefined;
+      const selectedFile = isSelectedRegularFileError(primary)
+        ? projectSelectedArtifactFileFailure(
+            primary,
+            OPERATION,
+            input.path,
+            "GPU artifact",
+          )
+        : undefined;
       let error: AnalysisError;
       if (frameAllowance !== undefined)
         error = projectZstandardFrameAllowance(OPERATION, frameAllowance);
@@ -228,8 +236,7 @@ export class GpuCodeObjectsProvider implements GpuCodeObjectsPort {
           primary.code,
           { cause: primary },
         );
-      else if (isSelectedRegularFileError(primary))
-        error = selectedFileTargetError(input.path, primary, cause);
+      else if (selectedFile !== undefined) error = selectedFile;
       else if (
         origin === "owned-or-classified" &&
         primary instanceof ArtifactReaderFailure &&

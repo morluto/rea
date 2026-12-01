@@ -133,48 +133,38 @@ export const projectNativeFeatureTraceView = (
           trace.residual_unknowns.length,
       ),
     });
-  const select = <Value>(
+  const pageResult = <Request extends typeof view, Value>(
+    request: Request,
     values: readonly Value[],
     matches?: (value: Value) => boolean,
   ) => {
-    if (matches === undefined) {
-      const rows = values
-        .slice(view.offset, view.offset + view.limit)
-        .map((value, index) => ({ source_index: view.offset + index, value }));
-      return {
-        rows,
-        coverage: pageViewCoverage(view.offset, rows.length, values.length),
-      };
-    }
+    const collection: Request["collection"] = request.collection;
     const { rows, total } = selectViewRows(
       values,
-      view,
+      request,
       matches,
       (value, source_index) => ({ source_index, value }),
     );
-    return {
-      rows,
-      coverage: pageViewCoverage(view.offset, rows.length, total),
-    };
+    return ok({
+      ...shared,
+      kind: "native-feature-trace" as const,
+      view: { ...request, collection },
+      items: { collection, rows },
+      coverage: pageViewCoverage(request.offset, rows.length, total),
+    });
   };
   switch (view.collection) {
-    case "matches": {
-      const { rows, coverage } = select(
+    case "matches":
+      return pageResult(
+        view,
         trace.matches,
         view.address === undefined
           ? undefined
           : (row) => row.address === view.address,
       );
-      return ok({
-        ...shared,
-        kind: "native-feature-trace" as const,
-        view: { ...view, collection: "matches" as const },
-        items: { collection: "matches" as const, rows },
-        coverage,
-      });
-    }
-    case "references": {
-      const { rows, coverage } = select(
+    case "references":
+      return pageResult(
+        view,
         trace.references,
         view.source_address === undefined && view.target_address === undefined
           ? undefined
@@ -184,23 +174,7 @@ export const projectNativeFeatureTraceView = (
               (view.target_address === undefined ||
                 row.target_address === view.target_address),
       );
-      return ok({
-        ...shared,
-        kind: "native-feature-trace" as const,
-        view: { ...view, collection: "references" as const },
-        items: { collection: "references" as const, rows },
-        coverage,
-      });
-    }
-    case "unknowns": {
-      const { rows, coverage } = select(trace.residual_unknowns);
-      return ok({
-        ...shared,
-        kind: "native-feature-trace" as const,
-        view: { ...view, collection: "unknowns" as const },
-        items: { collection: "unknowns" as const, rows },
-        coverage,
-      });
-    }
+    case "unknowns":
+      return pageResult(view, trace.residual_unknowns);
   }
 };

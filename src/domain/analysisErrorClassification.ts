@@ -163,9 +163,18 @@ const kindClassification = (
   return { code, category, retry: retryClass };
 };
 
+/** A reader admission or fixed allowance that refused an artifact read. */
+const ARTIFACT_ADMISSION_LIMIT = classified(
+  "resource_constraint",
+  "resource_constraint",
+  "change_first",
+);
+
 const ARTIFACT_OPERATION_CLASSIFICATIONS = {
   cancelled: classified("cancelled", "cancelled", "same_call"),
-  // `limit` reports `partial`: the result was cut short.
+  // A `limit` without admission facts reports `partial`: the result was cut
+  // short. One with a reader limit or fixed allowance is
+  // ARTIFACT_ADMISSION_LIMIT.
   integrity: classified(
     "artifact_operation_failed",
     "integrity_mismatch",
@@ -443,10 +452,7 @@ const BROWSER_OBSERVATION_CLASSIFICATIONS = {
 
 /**
  * A snapshot path given to a resource-only session, which has no executable
- * binding: the caller's selection, not changed or forged Evidence. A missing
- * Evidence reference stays an integrity failure, because the same reason
- * reports a retained source or closure member that the supplied Evidence
- * itself should have held.
+ * binding: the caller's selection, not changed or forged Evidence.
  */
 const RESOURCE_SNAPSHOT_NOT_APPLICABLE = classified(
   "invalid_request",
@@ -455,12 +461,14 @@ const RESOURCE_SNAPSHOT_NOT_APPLICABLE = classified(
 );
 
 /**
- * Referenced Evidence this session does not hold: importing the missing
- * records lets the same request succeed.
+ * Referenced Evidence this session does not hold, including a retained source
+ * or closure member that supplied Evidence names: the request lacks records
+ * the caller can supply, so importing them lets the same request succeed.
+ * Altered or unauthenticated Evidence stays an integrity failure.
  */
 const EVIDENCE_REFERENCE_MISSING = classified(
-  "evidence_integrity_mismatch",
-  "integrity_mismatch",
+  "invalid_request",
+  "invalid_input",
   "change_first",
 );
 
@@ -525,15 +533,21 @@ export const classifyAnalysisError = (
       : BROWSER_OBSERVATION_CLASSIFICATIONS[error.reason];
   if (error instanceof ArtifactOperationError) {
     // A reader limit says whether the caller can raise it; a release-fixed
-    // allowance cannot change.
+    // allowance cannot change. Either one refused the read at admission, so
+    // a limit with those facts is a resource constraint, not a result cut
+    // short.
+    const admission = (
+      classification: AnalysisErrorClassification,
+    ): AnalysisErrorClassification =>
+      error.reason === "limit" ? ARTIFACT_ADMISSION_LIMIT : classification;
     if (error.reason !== "integrity" && error.fixedAllowance !== undefined)
       return {
-        ...ARTIFACT_OPERATION_CLASSIFICATIONS[error.reason],
+        ...admission(ARTIFACT_OPERATION_CLASSIFICATIONS[error.reason]),
         retry: "never",
       };
     if (error.readerLimit !== undefined && error.reason !== "integrity")
       return {
-        ...ARTIFACT_OPERATION_CLASSIFICATIONS[error.reason],
+        ...admission(ARTIFACT_OPERATION_CLASSIFICATIONS[error.reason]),
         retry: error.readerLimit.can_increase ? "change_first" : "never",
       };
     if (error.reason !== "integrity")
@@ -655,13 +669,23 @@ export const analysisErrorCatalogue =
     ...reasonRows("ArtifactOperationError", ARTIFACT_OPERATION_CLASSIFICATIONS),
     catalogueRow(
       "ArtifactOperationError",
+      "reason=limit; reader limit that can be raised",
+      ARTIFACT_ADMISSION_LIMIT,
+    ),
+    catalogueRow(
+      "ArtifactOperationError",
+      "reason=limit; reader limit already at its maximum",
+      { ...ARTIFACT_ADMISSION_LIMIT, retry: "never" },
+    ),
+    catalogueRow(
+      "ArtifactOperationError",
       "reason=integrity; artifact identity reported",
       ARTIFACT_IDENTITY_MISMATCH,
     ),
     catalogueRow(
       "ArtifactOperationError",
       "reason=limit; release-fixed allowance",
-      { ...ARTIFACT_OPERATION_CLASSIFICATIONS.limit, retry: "never" },
+      { ...ARTIFACT_ADMISSION_LIMIT, retry: "never" },
     ),
     catalogueRow(
       "ArtifactOperationError",
