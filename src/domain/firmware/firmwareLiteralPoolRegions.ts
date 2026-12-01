@@ -12,6 +12,7 @@ import {
 } from "../xmlDocument.js";
 import {
   DEFAULT_LITERAL_POOL_MAX_SVD_XML_NODES,
+  MAX_LITERAL_POOL_SVD_XML_NODES,
   type FirmwareLiteralPoolIsa,
   type LiteralPoolAttributionBasis,
   type LiteralPoolRegionKind,
@@ -78,7 +79,6 @@ type SvdRegItemTemplate =
       readonly dim: number | null;
       readonly dimIncrement: number | null;
       readonly expandedFrames: bigint;
-      readonly expandedIntervals: bigint;
     }
   | {
       readonly kind: "cluster";
@@ -89,7 +89,6 @@ type SvdRegItemTemplate =
       readonly dimIncrement: number;
       readonly children: readonly SvdRegItemTemplate[];
       readonly expandedFrames: bigint;
-      readonly expandedIntervals: bigint;
     };
 
 interface RawSvdPeripheral {
@@ -184,7 +183,6 @@ const parseRegisterTemplate = (regEl: Element): SvdRegItemTemplate | null => {
       dim: null,
       dimIncrement: null,
       expandedFrames: 1n,
-      expandedIntervals: 1n,
     };
   }
   const dim = parseUnsigned32(dimText);
@@ -202,7 +200,6 @@ const parseRegisterTemplate = (regEl: Element): SvdRegItemTemplate | null => {
     dim,
     dimIncrement,
     expandedFrames: 1n,
-    expandedIntervals: BigInt(dim),
   };
 };
 
@@ -329,10 +326,8 @@ function* parseRegisterTemplatesSteps(
     stack.pop();
     if (frame.isRoot || frame.parsedChildren.length === 0) continue;
     let childFrames = 0n;
-    let childIntervals = 0n;
     for (const c of frame.parsedChildren) {
       childFrames += c.expandedFrames;
-      childIntervals += c.expandedIntervals;
     }
     const dimBig = BigInt(frame.dim);
     frame.parentChildren.push({
@@ -344,19 +339,21 @@ function* parseRegisterTemplatesSteps(
       dimIncrement: frame.dimIncrement,
       children: frame.parsedChildren,
       expandedFrames: dimBig * (1n + childFrames),
-      expandedIntervals: dimBig * childIntervals,
     });
   }
   return rootChildren;
+}
+
+interface RegTemplateChainNode {
+  readonly parent: RegTemplateChainNode | null;
+  readonly ownTemplates: readonly SvdRegItemTemplate[];
 }
 
 interface ResolvedPeripheralLayout {
   readonly kind: "empty" | "blocks" | "registers";
   readonly effectiveDefaultBits: number | null;
   readonly blocks: readonly RelativeSpanDescriptor[];
-  readonly regTemplates: readonly SvdRegItemTemplate[];
-  readonly expandedFrames: bigint;
-  readonly expandedIntervals: bigint;
+  readonly regChain: RegTemplateChainNode | null;
 }
 
 const makeEmptyLayout = (
@@ -365,17 +362,16 @@ const makeEmptyLayout = (
   kind: "empty",
   effectiveDefaultBits: defaultBits,
   blocks: [],
-  regTemplates: [],
-  expandedFrames: 0n,
-  expandedIntervals: 0n,
+  regChain: null,
 });
 
-const resolvePeripheralLayout = (
+function* resolvePeripheralLayoutSteps(
   startName: string,
   byName: ReadonlyMap<string, RawSvdPeripheral>,
   deviceDefaultBits: number | null,
   memo: Map<string, ResolvedPeripheralLayout>,
-): ResolvedPeripheralLayout => {
+  cursor: SvdCooperativeCursor,
+): Generator<"step", ResolvedPeripheralLayout, void> {
   const existing = memo.get(startName);
   if (existing !== undefined) return existing;
 
@@ -385,6 +381,11 @@ const resolvePeripheralLayout = (
   let baseLayout: ResolvedPeripheralLayout = makeEmptyLayout(deviceDefaultBits);
 
   while (current !== null) {
+    cursor.stepsSinceYield += 1;
+    if (cursor.stepsSinceYield >= SVD_COOPERATIVE_STEP) {
+      cursor.stepsSinceYield = 0;
+      yield "step";
+    }
     const cached = memo.get(current);
     if (cached !== undefined) {
       baseLayout = cached;
@@ -406,6 +407,11 @@ const resolvePeripheralLayout = (
 
   let running = baseLayout;
   for (let i = chain.length - 1; i >= 0; i -= 1) {
+    cursor.stepsSinceYield += 1;
+    if (cursor.stepsSinceYield >= SVD_COOPERATIVE_STEP) {
+      cursor.stepsSinceYield = 0;
+      yield "step";
+    }
     const node = chain[i]!;
     const effectiveDefaultBits =
       node.ownSizeBits ?? running.effectiveDefaultBits ?? deviceDefaultBits;
@@ -415,57 +421,33 @@ const resolvePeripheralLayout = (
         kind: "blocks",
         effectiveDefaultBits,
         blocks: node.ownBlocks,
-        regTemplates: [],
-        expandedFrames: 0n,
-        expandedIntervals: BigInt(node.ownBlocks.length),
+        regChain: null,
       };
     } else if (node.ownRegTemplates !== null) {
-      const parentRegs =
-        running.kind === "registers" ? running.regTemplates : [];
-      const overridden = new Set<string>();
-      for (const item of node.ownRegTemplates) {
-        if (item.name !== null) overridden.add(item.name);
-      }
-      const merged =
-        parentRegs.length === 0
-          ? node.ownRegTemplates
-          : [
-              ...parentRegs.filter(
-                (item) => item.name === null || !overridden.has(item.name),
-              ),
-              ...node.ownRegTemplates,
-            ];
-      let frames = 0n;
-      let intervals = 0n;
-      for (const item of merged) {
-        frames += item.expandedFrames;
-        intervals += item.expandedIntervals;
-      }
+      const parentChain =
+        running.kind === "registers" ? running.regChain : null;
       next = {
         kind: "registers",
         effectiveDefaultBits,
         blocks: [],
-        regTemplates: merged,
-        expandedFrames: frames,
-        expandedIntervals: intervals,
+        regChain:
+          node.ownRegTemplates.length === 0
+            ? parentChain
+            : { parent: parentChain, ownTemplates: node.ownRegTemplates },
       };
     } else if (running.kind === "blocks") {
       next = {
         kind: "blocks",
         effectiveDefaultBits,
         blocks: running.blocks,
-        regTemplates: [],
-        expandedFrames: 0n,
-        expandedIntervals: running.expandedIntervals,
+        regChain: null,
       };
     } else if (running.kind === "registers") {
       next = {
         kind: "registers",
         effectiveDefaultBits,
         blocks: [],
-        regTemplates: running.regTemplates,
-        expandedFrames: running.expandedFrames,
-        expandedIntervals: running.expandedIntervals,
+        regChain: running.regChain,
       };
     } else {
       next = makeEmptyLayout(effectiveDefaultBits);
@@ -474,7 +456,138 @@ const resolvePeripheralLayout = (
     running = next;
   }
   return running;
+}
+
+const registerTemplateIntervals = (
+  item: Extract<SvdRegItemTemplate, { readonly kind: "register" }>,
+  defaultBits: number | null,
+): bigint => {
+  const bitWidth = item.ownSizeBits ?? defaultBits;
+  if (bitWidth === null || bitWidth === 0) return 0n;
+  const singleBytes = Math.ceil(bitWidth / 8);
+  if (singleBytes <= 0) return 0n;
+  if (item.dim === null) return 1n;
+  const inc = item.dimIncrement ?? singleBytes;
+  if (inc < singleBytes) return 0n;
+  return inc === singleBytes ? 1n : BigInt(item.dim);
 };
+
+function* measureTemplateIntervalsSteps(
+  item: SvdRegItemTemplate,
+  defaultBits: number | null,
+  cache: WeakMap<SvdRegItemTemplate, Map<number, bigint>>,
+  cursor: SvdCooperativeCursor,
+): Generator<"step", bigint, void> {
+  if (item.kind === "register") {
+    return registerTemplateIntervals(item, defaultBits);
+  }
+  const bitsKey = defaultBits ?? 0;
+  const cached = cache.get(item)?.get(bitsKey);
+  if (cached !== undefined) return cached;
+
+  interface ClusterMeasureFrame {
+    readonly cluster: Extract<SvdRegItemTemplate, { readonly kind: "cluster" }>;
+    readonly bits: number | null;
+    entered: boolean;
+  }
+  const stack: ClusterMeasureFrame[] = [
+    { cluster: item, bits: defaultBits, entered: false },
+  ];
+  while (stack.length > 0) {
+    cursor.stepsSinceYield += 1;
+    if (cursor.stepsSinceYield >= SVD_COOPERATIVE_STEP) {
+      cursor.stepsSinceYield = 0;
+      yield "step";
+    }
+    const top = stack[stack.length - 1]!;
+    const effBits = top.cluster.ownSizeBits ?? top.bits;
+    const topKey = top.bits ?? 0;
+    if (cache.get(top.cluster)?.has(topKey) === true) {
+      stack.pop();
+      continue;
+    }
+    if (!top.entered) {
+      top.entered = true;
+      for (let i = top.cluster.children.length - 1; i >= 0; i -= 1) {
+        const ch = top.cluster.children[i]!;
+        if (ch.kind === "cluster") {
+          const chKey = effBits ?? 0;
+          if (cache.get(ch)?.has(chKey) !== true) {
+            stack.push({ cluster: ch, bits: effBits, entered: false });
+          }
+        }
+      }
+      continue;
+    }
+    stack.pop();
+    let childSum = 0n;
+    for (const ch of top.cluster.children) {
+      cursor.stepsSinceYield += 1;
+      if (cursor.stepsSinceYield >= SVD_COOPERATIVE_STEP) {
+        cursor.stepsSinceYield = 0;
+        yield "step";
+      }
+      if (ch.kind === "register") {
+        childSum += registerTemplateIntervals(ch, effBits);
+      } else {
+        childSum += cache.get(ch)!.get(effBits ?? 0)!;
+      }
+    }
+    let byBits = cache.get(top.cluster);
+    if (byBits === undefined) {
+      byBits = new Map<number, bigint>();
+      cache.set(top.cluster, byBits);
+    }
+    byBits.set(topKey, BigInt(top.cluster.dim) * childSum);
+  }
+  return cache.get(item)!.get(bitsKey)!;
+}
+
+function* flattenRegChainTemplatesSteps(
+  regChain: RegTemplateChainNode | null,
+  cursor: SvdCooperativeCursor,
+): Generator<"step", SvdRegItemTemplate[], void> {
+  if (regChain === null) return [];
+  const links: RegTemplateChainNode[] = [];
+  for (
+    let cur: RegTemplateChainNode | null = regChain;
+    cur !== null;
+    cur = cur.parent
+  ) {
+    cursor.stepsSinceYield += 1;
+    if (cursor.stepsSinceYield >= SVD_COOPERATIVE_STEP) {
+      cursor.stepsSinceYield = 0;
+      yield "step";
+    }
+    links.push(cur);
+  }
+  if (links.length === 1) return [...links[0]!.ownTemplates];
+  const seenNames = new Set<string>();
+  const reversedSelected: SvdRegItemTemplate[][] = [];
+  for (let l = 0; l < links.length; l += 1) {
+    const own = links[l]!.ownTemplates;
+    const kept: SvdRegItemTemplate[] = [];
+    for (let i = 0; i < own.length; i += 1) {
+      cursor.stepsSinceYield += 1;
+      if (cursor.stepsSinceYield >= SVD_COOPERATIVE_STEP) {
+        cursor.stepsSinceYield = 0;
+        yield "step";
+      }
+      const item = own[i]!;
+      if (l > 0 && item.name !== null && seenNames.has(item.name)) continue;
+      kept.push(item);
+    }
+    for (const item of own) {
+      if (item.name !== null) seenNames.add(item.name);
+    }
+    if (kept.length > 0) reversedSelected.push(kept);
+  }
+  const merged: SvdRegItemTemplate[] = [];
+  for (let i = reversedSelected.length - 1; i >= 0; i -= 1) {
+    for (const item of reversedSelected[i]!) merged.push(item);
+  }
+  return merged;
+}
 
 interface TemplateExpandFrame {
   readonly items: readonly SvdRegItemTemplate[];
@@ -843,22 +956,27 @@ function* expandSvdIntervalsSteps(
   const intervals: SvdAddressInterval[] = [];
 
   for (const entry of rawEntries) {
-    const resolved = resolvePeripheralLayout(
+    const resolved = yield* resolvePeripheralLayoutSteps(
       entry.name,
       byName,
       deviceDefaultBits,
       memo,
+      cursor,
     );
-    const descriptors =
-      resolved.kind === "blocks"
-        ? resolved.blocks
-        : resolved.kind === "registers"
-          ? yield* materializeRegTemplatesSteps(
-              resolved.regTemplates,
-              resolved.effectiveDefaultBits,
-              cursor,
-            )
-          : [];
+    let descriptors: readonly RelativeSpanDescriptor[] = [];
+    if (resolved.kind === "blocks") {
+      descriptors = resolved.blocks;
+    } else if (resolved.kind === "registers" && resolved.regChain !== null) {
+      const mergedTemplates = yield* flattenRegChainTemplatesSteps(
+        resolved.regChain,
+        cursor,
+      );
+      descriptors = yield* materializeRegTemplatesSteps(
+        mergedTemplates,
+        resolved.effectiveDefaultBits,
+        cursor,
+      );
+    }
     for (const desc of descriptors) {
       for (let idx = 0; idx < desc.count; idx += 1) {
         cursor.stepsSinceYield += 1;
@@ -881,6 +999,101 @@ function* expandSvdIntervalsSteps(
     }
   }
   return intervals;
+}
+
+const MAX_MEASURABLE_SVD_WORK = BigInt(MAX_LITERAL_POOL_SVD_XML_NODES) + 1n;
+
+function* measurePeripheralWorkSteps(
+  rawEntries: readonly RawSvdPeripheral[],
+  byName: ReadonlyMap<string, RawSvdPeripheral>,
+  deviceDefaultBits: number | null,
+  memo: Map<string, ResolvedPeripheralLayout>,
+  cursor: SvdCooperativeCursor,
+): Generator<
+  "step",
+  { readonly totalRequired: bigint; readonly cappedAtCeiling: boolean },
+  void
+> {
+  const intervalCache = new WeakMap<SvdRegItemTemplate, Map<number, bigint>>();
+  let totalFrames = 0n;
+  let totalIntervals = 0n;
+
+  for (let i = 0; i < rawEntries.length; i += 1) {
+    cursor.stepsSinceYield += 1;
+    if (cursor.stepsSinceYield >= SVD_COOPERATIVE_STEP) {
+      cursor.stepsSinceYield = 0;
+      yield "step";
+    }
+    const resolved = yield* resolvePeripheralLayoutSteps(
+      rawEntries[i]!.name,
+      byName,
+      deviceDefaultBits,
+      memo,
+      cursor,
+    );
+    if (resolved.kind === "blocks") {
+      totalIntervals += BigInt(resolved.blocks.length);
+    } else if (resolved.kind === "registers" && resolved.regChain !== null) {
+      const seenNames = new Set<string>();
+      for (
+        let link: RegTemplateChainNode | null = resolved.regChain;
+        link !== null;
+        link = link.parent
+      ) {
+        const own = link.ownTemplates;
+        for (let t = 0; t < own.length; t += 1) {
+          cursor.stepsSinceYield += 1;
+          if (cursor.stepsSinceYield >= SVD_COOPERATIVE_STEP) {
+            cursor.stepsSinceYield = 0;
+            yield "step";
+          }
+          const item = own[t]!;
+          if (
+            link !== resolved.regChain &&
+            item.name !== null &&
+            seenNames.has(item.name)
+          ) {
+            continue;
+          }
+          totalFrames += item.expandedFrames;
+          totalIntervals += yield* measureTemplateIntervalsSteps(
+            item,
+            resolved.effectiveDefaultBits,
+            intervalCache,
+            cursor,
+          );
+          if (
+            totalFrames >= MAX_MEASURABLE_SVD_WORK ||
+            totalIntervals >= MAX_MEASURABLE_SVD_WORK
+          ) {
+            return {
+              totalRequired:
+                totalFrames > totalIntervals ? totalFrames : totalIntervals,
+              cappedAtCeiling: true,
+            };
+          }
+        }
+        for (const item of own) {
+          if (item.name !== null) seenNames.add(item.name);
+        }
+      }
+    }
+    if (
+      totalFrames >= MAX_MEASURABLE_SVD_WORK ||
+      totalIntervals >= MAX_MEASURABLE_SVD_WORK
+    ) {
+      return {
+        totalRequired:
+          totalFrames > totalIntervals ? totalFrames : totalIntervals,
+        cappedAtCeiling: true,
+      };
+    }
+  }
+
+  return {
+    totalRequired: totalFrames > totalIntervals ? totalFrames : totalIntervals,
+    cappedAtCeiling: false,
+  };
 }
 
 /** Cooperative generator parsing CMSIS-SVD `<peripheral>` spans and multi-hop `derivedFrom` chains. */
@@ -930,39 +1143,22 @@ export function* parseSvdPeripheralSpansSteps(
   const { rawEntries, byName } = rawResult.value;
   const memo = new Map<string, ResolvedPeripheralLayout>();
 
-  // Measure the complete expansion requirement across all peripherals before materializing instances.
-  let totalFrames = 0n;
-  let totalIntervals = 0n;
-  for (let i = 0; i < rawEntries.length; i += 1) {
-    cursor.stepsSinceYield += 1;
-    if (cursor.stepsSinceYield >= SVD_COOPERATIVE_STEP) {
-      cursor.stepsSinceYield = 0;
-      yield "step";
-    }
-    const resolved = resolvePeripheralLayout(
-      rawEntries[i]!.name,
-      byName,
-      deviceDefaultBits,
-      memo,
-    );
-    totalFrames += resolved.expandedFrames;
-    totalIntervals += resolved.expandedIntervals;
-  }
-  const totalRequired =
-    totalFrames > totalIntervals ? totalFrames : totalIntervals;
+  const { totalRequired, cappedAtCeiling } = yield* measurePeripheralWorkSteps(
+    rawEntries,
+    byName,
+    deviceDefaultBits,
+    memo,
+    cursor,
+  );
   if (totalRequired > BigInt(maxSvdNodes)) {
-    const required =
-      totalRequired <= BigInt(Number.MAX_SAFE_INTEGER)
-        ? Number(totalRequired)
-        : totalRequired;
     return err(
       decodeLimit(
         "cmsis-svd",
-        `svd_xml peripheral inheritance and register clusters expand to ${String(totalRequired)} items, exceeding max_svd_nodes (${String(maxSvdNodes)}).`,
+        `svd_xml peripheral inheritance and register clusters expand to ${cappedAtCeiling ? "at least " : ""}${String(totalRequired)} items, exceeding max_svd_nodes (${String(maxSvdNodes)}).`,
         {
           name: "max_svd_nodes",
           maximum: maxSvdNodes,
-          required,
+          ...(cappedAtCeiling ? {} : { required: Number(totalRequired) }),
         },
       ),
     );

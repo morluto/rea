@@ -1054,5 +1054,26 @@ describe("firmwareLiteralPools domain scanner", () => {
         }),
       ]);
     }
+
+    // 7. Contiguous register array (dim: 1024, dimIncrement: 4 on 32-bit register) collapses to 1 interval and succeeds under max_svd_nodes: 64.
+    const compactRegArraySvd = `<device><peripherals><peripheral><name>COMPACT_ARR</name><baseAddress>0x40030000</baseAddress><size>32</size><registers><register><name>BUF%s</name><addressOffset>0x0</addressOffset><dim>1024</dim><dimIncrement>4</dimIncrement></register></registers></peripheral></peripherals></device>`;
+    const compactArrRes = parseSvdPeripheralSpans(compactRegArraySvd, 64);
+    expect(compactArrRes.ok).toBe(true);
+    if (compactArrRes.ok) {
+      expect(compactArrRes.value.intervals).toHaveLength(1);
+    }
+
+    // 8. Reverse-declared 4,000-deep derivedFrom chain adding 1 distinct register per peripheral shares persistent links without O(N^2) heap copies and refuses promptly.
+    const chainPeriphs = Array.from({ length: 4_000 }, (_, i) => {
+      const derived = i < 3_999 ? ` derivedFrom="CH_${String(i + 1)}"` : "";
+      return `<peripheral${derived}><name>CH_${String(i)}</name><baseAddress>0x${(0x5000_0000 + i * 0x1000).toString(16)}</baseAddress><size>32</size><registers><register><name>R_${String(i)}</name><addressOffset>0x${(i * 4).toString(16)}</addressOffset></register></registers></peripheral>`;
+    }).join("");
+    const chainStart = performance.now();
+    const chainRes = parseSvdPeripheralSpans(
+      `<device><peripherals>${chainPeriphs}</peripherals></device>`,
+      200_000,
+    );
+    expect(chainRes.ok).toBe(false);
+    expect(performance.now() - chainStart).toBeLessThan(1000);
   });
 });
