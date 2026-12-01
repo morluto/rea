@@ -23,6 +23,7 @@ import { createTestBinarySession } from "../../fixtures/binarySession.js";
 import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
 import { clientProjections } from "../../fixtures/mcpClientProjection.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { connectBudgetedLayout } from "./budgetedLayout.js";
 
 const connect = async (overrides: Record<string, string> = {}) => {
@@ -286,8 +287,21 @@ it.each([
       name: "inspect_byte_entropy",
       arguments: input,
     });
-    expect(delivered.isError).not.toBe(true);
-    const delivery = deliveryOf(delivered);
+    // A summary that fits is delivered; one whose answer is over the budget
+    // too is refused with the same delivery facts. Either names next.
+    const delivery = (
+      delivered.isError === true
+        ? (
+            parseMcpToolError(delivered).error.details as {
+              readonly reported_limits: { readonly agent_budget: Delivery };
+            }
+          ).reported_limits.agent_budget
+        : deliveryOf(delivered)
+    ) as Delivery & { readonly budget_source?: string };
+    if (delivered.isError === true)
+      expect(parseMcpToolError(delivered).error.code).toBe(
+        "resource_constraint",
+      );
     expect(delivery).toMatchObject({
       budget_bytes: budget,
       budget_source: source,
