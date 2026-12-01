@@ -678,11 +678,13 @@ it("rolls back staged files if the receipts cannot form a valid extraction resul
       error: {
         _tag: "ProviderAdapterError",
         cleanupIncomplete: false,
-        diagnostics: {
-          path: output,
-          reason: expect.stringContaining('"files",\n      0,\n      "sha256"'),
-        },
+        diagnostics: { path: output },
       },
+    });
+    // The retained schema failure names the invalid receipt field.
+    if (result.ok) return;
+    expect(result.error.cause).toMatchObject({
+      issues: [expect.objectContaining({ path: ["files", 0, "sha256"] })],
     });
     expect(existsSync(output)).toBe(false);
   } finally {
