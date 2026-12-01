@@ -64,60 +64,81 @@ describe("mcuboot domain parser", () => {
     });
   });
 
-  it("refuses truncated or malformed image_header fields", () => {
-    expect(parseMcubootHeader(Buffer.alloc(20))).toEqual({
+  it("refuses truncated or malformed image_header fields with structured ParseFailureError locations", () => {
+    expect(parseMcubootHeader(Buffer.alloc(20))).toMatchObject({
       ok: false,
       error: {
-        kind: "truncated",
-        message: "MCUboot header is truncated: 20 bytes, expected at least 32",
-        availableBytes: 20,
-        requiredBytes: 32,
+        failure: {
+          kind: "truncated",
+          format: "mcuboot",
+          offset: 0,
+          field: "image_header",
+          extent: {
+            availableBytes: 20,
+            requiredBytes: 32,
+          },
+        },
       },
     });
 
     const wrongMagic = buildMcubootImage({ magic: MCUBOOT_LEGACY_V1_MAGIC });
     expect(parseMcubootHeader(wrongMagic)).toMatchObject({
       ok: false,
-      error: { kind: "malformed" },
+      error: {
+        failure: {
+          kind: "malformed",
+          format: "mcuboot",
+          offset: 0,
+          field: "ih_magic",
+        },
+      },
     });
 
     const tinyHeader = buildMcubootImage();
     tinyHeader.writeUInt16LE(16, 8);
-    expect(parseMcubootHeader(tinyHeader)).toEqual({
+    expect(parseMcubootHeader(tinyHeader)).toMatchObject({
       ok: false,
       error: {
-        kind: "malformed",
-        message:
-          "byte offset 8: ih_hdr_size 16 is smaller than the 32-byte MCUboot image_header",
+        failure: {
+          kind: "malformed",
+          format: "mcuboot",
+          offset: 8,
+          field: "ih_hdr_size",
+        },
       },
     });
 
     const tinyProtected = buildMcubootImage();
     tinyProtected.writeUInt16LE(2, 10);
-    expect(parseMcubootHeader(tinyProtected)).toEqual({
+    expect(parseMcubootHeader(tinyProtected)).toMatchObject({
       ok: false,
       error: {
-        kind: "malformed",
-        message:
-          "byte offset 10: nonzero ih_protect_tlv_size 2 is smaller than the 4-byte image_tlv_info header",
+        failure: {
+          kind: "malformed",
+          format: "mcuboot",
+          offset: 10,
+          field: "ih_protect_tlv_size",
+        },
       },
     });
   });
 
-  it("parses protected and unprotected TLV areas without copying wrapped encryption keys", () => {
+  it("parses standard 0x10/0x11/0x12 digests, clears keyhash across intervening pubkey TLVs, and omits wrapped keys", () => {
     const dep = Buffer.alloc(12);
-    dep[0] = 1; // image_id
-    dep[4] = 3; // major
-    dep[5] = 1; // minor
-    dep.writeUInt16LE(7, 6); // revision
-    dep.writeUInt32LE(99, 8); // build_num
+    dep[0] = 1;
+    dep[4] = 3;
+    dep[5] = 1;
+    dep.writeUInt16LE(7, 6);
+    dep.writeUInt32LE(99, 8);
 
     const secCnt = Buffer.alloc(4);
     secCnt.writeUInt32LE(42, 0);
 
-    const keyhash = createHash("sha256").update("signer-pub-key").digest();
+    const keyhash1 = createHash("sha256").update("signer-pub-key-1").digest();
+    const keyhash2 = createHash("sha256").update("signer-pub-key-2").digest();
+    const pubkeyDer = Buffer.alloc(32, 0x77);
     const signature = Buffer.alloc(64, 0xaa);
-    const secondSignature = Buffer.alloc(64, 0xbb);
+    const brokenPairSignature = Buffer.alloc(64, 0xbb);
     const wrappedAesKey = Buffer.from(
       "00112233445566778899aabbccddeeff",
       "hex",
@@ -132,11 +153,13 @@ describe("mcuboot domain parser", () => {
         { type: 0x99, value: Buffer.from([0xca, 0xfe]) },
       ],
       unprotectedTlvs: [
-        { type: 0x13, value: sha384 },
-        { type: 0x14, value: sha512 },
-        { type: 0x01, value: keyhash },
+        { type: 0x11, value: sha384 },
+        { type: 0x12, value: sha512 },
+        { type: 0x01, value: keyhash1 },
         { type: 0x24, value: signature },
-        { type: 0x22, value: secondSignature },
+        { type: 0x01, value: keyhash2 },
+        { type: 0x02, value: pubkeyDer },
+        { type: 0x22, value: brokenPairSignature },
         { type: 0x31, value: wrappedAesKey },
       ],
     });
@@ -224,7 +247,7 @@ describe("mcuboot domain parser", () => {
         type: 0x24,
         algorithm: "ed25519",
         length: 64,
-        keyhash_sha256: keyhash.toString("hex"),
+        keyhash_sha256: keyhash1.toString("hex"),
       },
       {
         area: "unprotected",
@@ -243,14 +266,18 @@ describe("mcuboot domain parser", () => {
   it("refuses malformed or truncated TLV info headers and records", () => {
     expect(
       parseMcubootTlvInfo(Buffer.from([0x07, 0x69]), MCUBOOT_TLV_MAGIC, 64),
-    ).toEqual({
+    ).toMatchObject({
       ok: false,
       error: {
-        kind: "truncated",
-        message:
-          "byte offset 64: MCUboot TLV info header is truncated (2 of 4 bytes)",
-        availableBytes: 66,
-        requiredBytes: 68,
+        failure: {
+          kind: "truncated",
+          offset: 64,
+          field: "image_tlv_info",
+          extent: {
+            availableBytes: 66,
+            requiredBytes: 68,
+          },
+        },
       },
     });
 
@@ -260,16 +287,17 @@ describe("mcuboot domain parser", () => {
         MCUBOOT_TLV_MAGIC,
         64,
       ),
-    ).toEqual({
+    ).toMatchObject({
       ok: false,
       error: {
-        kind: "malformed",
-        message:
-          "byte offset 66: it_tlv_tot 2 is smaller than the 4-byte TLV info header",
+        failure: {
+          kind: "malformed",
+          offset: 66,
+          field: "it_tlv_tot",
+        },
       },
     });
 
-    // Declared totalBytes = 12, only 6 bytes supplied.
     expect(
       parseMcubootTlvArea(
         Buffer.from([0x07, 0x69, 12, 0, 0x10, 0x00]),
@@ -279,13 +307,17 @@ describe("mcuboot domain parser", () => {
     ).toMatchObject({
       ok: false,
       error: {
-        kind: "truncated",
-        availableBytes: 106,
-        requiredBytes: 112,
+        failure: {
+          kind: "truncated",
+          offset: 100,
+          extent: {
+            availableBytes: 106,
+            requiredBytes: 112,
+          },
+        },
       },
     });
 
-    // Trailing 2-byte partial record header inside totalBytes = 6.
     expect(
       parseMcubootTlvArea(
         Buffer.from([0x07, 0x69, 6, 0, 0x10, 0x00]),
@@ -294,10 +326,9 @@ describe("mcuboot domain parser", () => {
       ),
     ).toMatchObject({
       ok: false,
-      error: { kind: "malformed" },
+      error: { failure: { kind: "malformed", offset: 104 } },
     });
 
-    // Record declares length = 20 inside totalBytes = 8.
     expect(
       parseMcubootTlvArea(
         Buffer.from([0x07, 0x69, 8, 0, 0x99, 0x00, 20, 0]),
@@ -306,12 +337,13 @@ describe("mcuboot domain parser", () => {
       ),
     ).toMatchObject({
       ok: false,
-      error: { kind: "malformed" },
+      error: { failure: { kind: "malformed", offset: 104, field: "it_len" } },
     });
 
-    // Wrong fixed-size TLV lengths (sha256 = 16 B, keyhash = 8 B, dependency = 4 B, sec-cnt = 2 B).
     for (const [type, badLen] of [
       [0x10, 16],
+      [0x11, 32],
+      [0x12, 32],
       [0x01, 8],
       [0x40, 4],
       [0x50, 2],
@@ -325,7 +357,7 @@ describe("mcuboot domain parser", () => {
         parseMcubootTlvArea(image.subarray(offset), "unprotected", offset),
       ).toMatchObject({
         ok: false,
-        error: { kind: "malformed" },
+        error: { failure: { kind: "malformed", offset: offset + 4 } },
       });
     }
   });

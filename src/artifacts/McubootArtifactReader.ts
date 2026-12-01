@@ -9,6 +9,7 @@ import type { ArtifactIntegrityPolicyName } from "../domain/artifactIntegrityPol
 import { boundedList } from "../domain/boundedList.js";
 import {
   ArtifactReaderFailure,
+  artifactParseFailure,
   malformedArtifact,
   truncatedArtifact,
 } from "../resources/index.js";
@@ -29,7 +30,6 @@ import {
   parseMcubootTlvInfo,
   type McubootDeclaredDigest,
   type McubootHeaderFields,
-  type McubootParseError,
   type ParsedMcubootTlvArea,
 } from "../domain/firmware/mcuboot.js";
 
@@ -83,7 +83,8 @@ export class McubootArtifactReader extends PositionalArtifactReader<McubootMetad
       signal,
     );
     const parsedHeader = parseMcubootHeader(headerPrefix);
-    if (!parsedHeader.ok) throw toReaderFailure(parsedHeader.error);
+    if (!parsedHeader.ok)
+      throw artifactParseFailure(parsedHeader.error, signal);
     const header = parsedHeader.value;
     const payloadEnd = header.headerSize + header.imageSize;
     const protectedEnd = payloadEnd + header.protectedTlvSize;
@@ -113,7 +114,7 @@ export class McubootArtifactReader extends PositionalArtifactReader<McubootMetad
         "protected",
         payloadEnd,
       );
-      if (!parsed.ok) throw toReaderFailure(parsed.error);
+      if (!parsed.ok) throw artifactParseFailure(parsed.error, signal);
       if (parsed.value.totalBytes !== header.protectedTlvSize)
         throw malformedArtifact(
           "mcuboot",
@@ -140,7 +141,7 @@ export class McubootArtifactReader extends PositionalArtifactReader<McubootMetad
           MCUBOOT_TLV_MAGIC,
           protectedEnd,
         );
-        if (!info.ok) throw toReaderFailure(info.error);
+        if (!info.ok) throw artifactParseFailure(info.error, signal);
         if (initial.size < protectedEnd + info.value.totalBytes)
           throw truncatedArtifact(
             "mcuboot",
@@ -163,7 +164,7 @@ export class McubootArtifactReader extends PositionalArtifactReader<McubootMetad
           "unprotected",
           protectedEnd,
         );
-        if (!parsed.ok) throw toReaderFailure(parsed.error);
+        if (!parsed.ok) throw artifactParseFailure(parsed.error, signal);
         unprotectedArea = parsed.value;
         imageEnd = protectedEnd + parsed.value.totalBytes;
       } else if (magic === MCUBOOT_PROTECTED_TLV_MAGIC) {
@@ -175,8 +176,10 @@ export class McubootArtifactReader extends PositionalArtifactReader<McubootMetad
     }
 
     const encryptionTlvs = [
-      ...(protectedArea?.encryptionTlvs ?? []),
-      ...(unprotectedArea?.encryptionTlvs ?? []),
+      ...new Set([
+        ...(protectedArea?.encryptionTlvs ?? []),
+        ...(unprotectedArea?.encryptionTlvs ?? []),
+      ]),
     ];
     const encrypted = header.encryptedFlag || encryptionTlvs.length > 0;
     const declaredDigests = [
@@ -409,21 +412,6 @@ export class McubootArtifactReader extends PositionalArtifactReader<McubootMetad
     return { digests, limitations };
   }
 }
-
-const toReaderFailure = (failure: McubootParseError): ArtifactReaderFailure =>
-  failure.kind === "truncated"
-    ? truncatedArtifact("mcuboot", failure.message, {
-        ...(failure.availableBytes === undefined
-          ? {}
-          : { availableBytes: failure.availableBytes }),
-        ...(failure.requiredBytes === undefined
-          ? {}
-          : { requiredBytes: failure.requiredBytes }),
-      })
-    : malformedArtifact(
-        "mcuboot",
-        `MCUboot image is malformed: ${failure.message}`,
-      );
 
 const entryFor = (
   role: McubootEntryMetadata["role"],

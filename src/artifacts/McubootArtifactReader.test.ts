@@ -357,4 +357,75 @@ it("fails truncated payloads, truncated TLV areas, and inconsistent protected TL
   } finally {
     await r3.close();
   }
+
+  // Malformed header field preserves structured offset and field through artifactParseFailure
+  const badHdrSize = buildMcubootImage();
+  badHdrSize.writeUInt16LE(16, 8);
+  const r4 = new McubootArtifactReader(
+    await writeMcuboot("bad-hdr.bin", badHdrSize),
+  );
+  try {
+    await expect(readAll(r4)).rejects.toMatchObject({
+      reason: "malformed",
+      parseFailure: {
+        kind: "malformed",
+        format: "mcuboot",
+        offset: 8,
+        field: "ih_hdr_size",
+      },
+    });
+  } finally {
+    await r4.close();
+  }
+
+  // Standard SHA-384 (0x11) mismatch fails under integrity_policy: "fail", and summaryRootMetadata bounds samples
+  const badSha384 = buildMcubootImage({
+    includeSha256: false,
+    unprotectedTlvs: [
+      { type: 0x11, value: Buffer.alloc(48, 0xee) },
+      ...Array.from({ length: 16 }, () => ({
+        type: 0x24,
+        value: Buffer.alloc(0),
+      })),
+    ],
+  });
+  const r5Strict = new McubootArtifactReader(
+    await writeMcuboot("bad-384.bin", badSha384),
+    undefined,
+    "fail",
+  );
+  try {
+    await expect(readAll(r5Strict)).rejects.toMatchObject({
+      reason: "integrity",
+      integrityCheck: "declared-digest",
+    });
+  } finally {
+    await r5Strict.close();
+  }
+
+  const r5Lenient = new McubootArtifactReader(
+    await writeMcuboot("bad-384-lenient.bin", badSha384),
+    undefined,
+    "record-and-continue",
+  );
+  try {
+    await readAll(r5Lenient);
+    const { summaryRootMetadata } =
+      await import("../domain/analysisView/espFlashImageSummary.js");
+    const meta = r5Lenient.formatMetadata()!;
+    expect(meta.signatures).toHaveLength(16);
+    const compact = summaryRootMetadata(meta);
+    expect(compact).toMatchObject({
+      kind: "mcuboot-summary",
+      digest_count: 1,
+      invalid_digest_count: 1,
+      signature_count: 16,
+      omitted_signatures: 8,
+    });
+    if (compact.kind === "mcuboot-summary") {
+      expect(compact.signatures_sample).toHaveLength(8);
+    }
+  } finally {
+    await r5Lenient.close();
+  }
 });

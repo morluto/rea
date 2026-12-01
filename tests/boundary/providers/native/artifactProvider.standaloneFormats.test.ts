@@ -461,4 +461,18 @@ it("routes an unencrypted MCUboot image payload to open_binary and omits the pro
   );
   expect(encryptedInspection.subject.root_format).toBe("mcuboot");
   expect(encryptedInspection.next_probes).toEqual([]);
+
+  const compressedPath = await writeBytes("zephyr.lzma.bin", () =>
+    buildMcubootImage({ flags: 0x0200 }),
+  )(directory);
+  const compressedEvidence = parseEvidence(
+    await runProviderAnalysis(compressedPath, "inspect_artifact", {}).then(
+      projectCliAnalysisResult,
+    ),
+  );
+  const compressedInspection = artifactInspectionResultSchema.parse(
+    compressedEvidence.normalized_result,
+  );
+  expect(compressedInspection.subject.root_format).toBe("mcuboot");
+  expect(compressedInspection.next_probes).toEqual([]);
 });

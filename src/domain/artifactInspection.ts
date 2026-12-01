@@ -487,13 +487,18 @@ const formatProbes = (
         authority: "artifact-bytes",
       },
     ];
-  if (format === "mcuboot")
-    return inventory.occurrences.some(
-      (row) =>
-        row.format_metadata?.kind === "mcuboot-entry" &&
-        row.format_metadata.role === "payload" &&
-        !row.encrypted,
-    )
+  if (format === "mcuboot") {
+    const rootMeta = inventory.occurrences.find(
+      (row) => row.logical_path === ".",
+    )?.format_metadata;
+    const uncompressed = rootMeta?.kind === "mcuboot" && !rootMeta.compressed;
+    return uncompressed &&
+      inventory.occurrences.some(
+        (row) =>
+          row.format_metadata?.kind === "mcuboot-entry" &&
+          row.format_metadata.role === "payload" &&
+          !row.encrypted,
+      )
       ? [
           {
             operation: "open_binary",
@@ -503,6 +508,7 @@ const formatProbes = (
           },
         ]
       : [];
+  }
   if (format === "android-dtbo") return androidDtboProbes(inventory);
   if (format === "directory") return directoryProbes(inventory);
   if (format === "pe")

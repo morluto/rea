@@ -1,4 +1,9 @@
 import { BinaryReader } from "../binaryContainer.js";
+import {
+  malformedInput,
+  truncatedInput,
+  type ParseFailureError,
+} from "../parseFailure.js";
 import { err, ok, type Result } from "../result.js";
 
 /**
@@ -55,8 +60,8 @@ const TLV_TYPE_NAMES: Readonly<Record<number, string>> = {
   0x01: "keyhash",
   0x02: "pubkey",
   0x10: "sha256",
-  0x13: "sha384",
-  0x14: "sha512",
+  0x11: "sha384",
+  0x12: "sha512",
   0x20: "rsa2048-pss",
   0x21: "ecdsa224",
   0x22: "ecdsa-sig",
@@ -82,8 +87,8 @@ const DIGEST_SPECS: Readonly<
   >
 > = {
   0x10: { algorithm: "sha256", bytes: 32 },
-  0x13: { algorithm: "sha384", bytes: 48 },
-  0x14: { algorithm: "sha512", bytes: 64 },
+  0x11: { algorithm: "sha384", bytes: 48 },
+  0x12: { algorithm: "sha512", bytes: 64 },
 };
 
 const SIGNATURE_TYPES: Readonly<Record<number, string>> = {
@@ -169,17 +174,9 @@ export interface ParsedMcubootTlvArea {
   readonly encryptionTlvs: readonly string[];
 }
 
-export interface McubootParseError {
-  readonly kind: "malformed" | "truncated";
-  readonly message: string;
-  readonly availableBytes?: number;
-  readonly requiredBytes?: number;
-}
-
-const malformed = (message: string): McubootParseError => ({
-  kind: "malformed",
-  message,
-});
+export type McubootParseError =
+  | ParseFailureError<"malformed">
+  | ParseFailureError<"truncated">;
 
 const parseVersion = (reader: BinaryReader, offset: number): McubootVersion => {
   const major = reader.u8(offset);
@@ -216,12 +213,20 @@ export const parseMcubootHeader = (
   bytes: Uint8Array,
 ): Result<McubootHeaderFields, McubootParseError> => {
   if (bytes.length < MCUBOOT_HEADER_MIN_BYTES)
-    return err({
-      kind: "truncated",
-      message: `MCUboot header is truncated: ${String(bytes.length)} bytes, expected at least ${String(MCUBOOT_HEADER_MIN_BYTES)}`,
-      availableBytes: bytes.length,
-      requiredBytes: MCUBOOT_HEADER_MIN_BYTES,
-    });
+    return err(
+      truncatedInput(
+        "mcuboot",
+        `MCUboot header is truncated: ${String(bytes.length)} bytes, expected at least ${String(MCUBOOT_HEADER_MIN_BYTES)}`,
+        {
+          offset: 0,
+          field: "image_header",
+          extent: {
+            availableBytes: bytes.length,
+            requiredBytes: MCUBOOT_HEADER_MIN_BYTES,
+          },
+        },
+      ),
+    );
   const reader = new BinaryReader(
     Buffer.from(bytes.buffer, bytes.byteOffset, MCUBOOT_HEADER_MIN_BYTES),
     true,
@@ -230,23 +235,29 @@ export const parseMcubootHeader = (
   const magic = reader.u32(0);
   if (magic !== MCUBOOT_MAGIC)
     return err(
-      malformed(
+      malformedInput(
+        "mcuboot",
         `MCUboot magic mismatch: expected 0x${MCUBOOT_MAGIC.toString(16)}, found 0x${magic.toString(16).padStart(8, "0")}`,
+        { offset: 0, field: "ih_magic" },
       ),
     );
   const loadAddress = reader.u32(4);
   const headerSize = reader.u16(8);
   if (headerSize < MCUBOOT_HEADER_MIN_BYTES)
     return err(
-      malformed(
+      malformedInput(
+        "mcuboot",
         `byte offset 8: ih_hdr_size ${String(headerSize)} is smaller than the 32-byte MCUboot image_header`,
+        { offset: 8, field: "ih_hdr_size" },
       ),
     );
   const protectedTlvSize = reader.u16(10);
   if (protectedTlvSize !== 0 && protectedTlvSize < MCUBOOT_TLV_INFO_BYTES)
     return err(
-      malformed(
+      malformedInput(
+        "mcuboot",
         `byte offset 10: nonzero ih_protect_tlv_size ${String(protectedTlvSize)} is smaller than the 4-byte image_tlv_info header`,
+        { offset: 10, field: "ih_protect_tlv_size" },
       ),
     );
   const imageSize = reader.u32(12);
@@ -281,24 +292,36 @@ export const parseMcubootTlvInfo = (
   McubootParseError
 > => {
   if (infoBytes.length < MCUBOOT_TLV_INFO_BYTES)
-    return err({
-      kind: "truncated",
-      message: `byte offset ${String(baseOffset)}: MCUboot TLV info header is truncated (${String(infoBytes.length)} of 4 bytes)`,
-      availableBytes: baseOffset + infoBytes.length,
-      requiredBytes: baseOffset + MCUBOOT_TLV_INFO_BYTES,
-    });
+    return err(
+      truncatedInput(
+        "mcuboot",
+        `byte offset ${String(baseOffset)}: MCUboot TLV info header is truncated (${String(infoBytes.length)} of 4 bytes)`,
+        {
+          offset: baseOffset,
+          field: "image_tlv_info",
+          extent: {
+            availableBytes: baseOffset + infoBytes.length,
+            requiredBytes: baseOffset + MCUBOOT_TLV_INFO_BYTES,
+          },
+        },
+      ),
+    );
   const magic = (infoBytes[0] ?? 0) | ((infoBytes[1] ?? 0) << 8);
   const totalBytes = (infoBytes[2] ?? 0) | ((infoBytes[3] ?? 0) << 8);
   if (magic !== expectedMagic)
     return err(
-      malformed(
+      malformedInput(
+        "mcuboot",
         `byte offset ${String(baseOffset)}: expected TLV info magic 0x${expectedMagic.toString(16)}, found 0x${magic.toString(16).padStart(4, "0")}`,
+        { offset: baseOffset, field: "it_magic" },
       ),
     );
   if (totalBytes < MCUBOOT_TLV_INFO_BYTES)
     return err(
-      malformed(
+      malformedInput(
+        "mcuboot",
         `byte offset ${String(baseOffset + 2)}: it_tlv_tot ${String(totalBytes)} is smaller than the 4-byte TLV info header`,
+        { offset: baseOffset + 2, field: "it_tlv_tot" },
       ),
     );
   return ok({ magic, totalBytes });
@@ -320,12 +343,20 @@ export const parseMcubootTlvArea = (
   if (!info.ok) return info;
   const { magic, totalBytes } = info.value;
   if (block.length < totalBytes)
-    return err({
-      kind: "truncated",
-      message: `byte offset ${String(baseOffset)}: ${area} TLV area declares ${String(totalBytes)} bytes, but only ${String(block.length)} bytes remain`,
-      availableBytes: baseOffset + block.length,
-      requiredBytes: baseOffset + totalBytes,
-    });
+    return err(
+      truncatedInput(
+        "mcuboot",
+        `byte offset ${String(baseOffset)}: ${area} TLV area declares ${String(totalBytes)} bytes, but only ${String(block.length)} bytes remain`,
+        {
+          offset: baseOffset,
+          field: `${area}_tlv`,
+          extent: {
+            availableBytes: baseOffset + block.length,
+            requiredBytes: baseOffset + totalBytes,
+          },
+        },
+      ),
+    );
   const reader = new BinaryReader(
     Buffer.from(block.buffer, block.byteOffset, totalBytes),
     true,
@@ -341,10 +372,13 @@ export const parseMcubootTlvArea = (
   let cursor = MCUBOOT_TLV_INFO_BYTES;
   let index = 0;
   while (cursor < totalBytes) {
+    const entryOffset = baseOffset + cursor;
     if (cursor + MCUBOOT_TLV_RECORD_HEADER_BYTES > totalBytes)
       return err(
-        malformed(
-          `byte offset ${String(baseOffset + cursor)}: ${area} TLV entry ${String(index)} header overruns the ${String(totalBytes)}-byte TLV area`,
+        malformedInput(
+          "mcuboot",
+          `byte offset ${String(entryOffset)}: ${area} TLV entry ${String(index)} header overruns the ${String(totalBytes)}-byte TLV area`,
+          { offset: entryOffset, field: "image_tlv_entry" },
         ),
       );
     const type = reader.u16(cursor);
@@ -352,8 +386,10 @@ export const parseMcubootTlvArea = (
     const valueOffset = cursor + MCUBOOT_TLV_RECORD_HEADER_BYTES;
     if (valueOffset + length > totalBytes)
       return err(
-        malformed(
-          `byte offset ${String(baseOffset + cursor)}: ${area} TLV entry ${String(index)} (type 0x${type.toString(16)}) declares ${String(length)} bytes past the ${String(totalBytes)}-byte TLV area`,
+        malformedInput(
+          "mcuboot",
+          `byte offset ${String(entryOffset)}: ${area} TLV entry ${String(index)} (type 0x${type.toString(16)}) declares ${String(length)} bytes past the ${String(totalBytes)}-byte TLV area`,
+          { offset: entryOffset, field: "it_len" },
         ),
       );
     const value = reader.bytes.subarray(valueOffset, valueOffset + length);
@@ -363,15 +399,18 @@ export const parseMcubootTlvArea = (
       index,
       type,
       type_name: typeName,
-      offset: baseOffset + cursor,
+      offset: entryOffset,
       length,
     });
     const digestSpec = DIGEST_SPECS[type];
     if (digestSpec !== undefined) {
+      pendingKeyhash = null;
       if (length !== digestSpec.bytes)
         return err(
-          malformed(
-            `byte offset ${String(baseOffset + cursor)}: ${digestSpec.algorithm} TLV declares ${String(length)} bytes, expected ${String(digestSpec.bytes)}`,
+          malformedInput(
+            "mcuboot",
+            `byte offset ${String(entryOffset)}: ${digestSpec.algorithm} TLV declares ${String(length)} bytes, expected ${String(digestSpec.bytes)}`,
+            { offset: entryOffset, field: digestSpec.algorithm },
           ),
         );
       digests.push({
@@ -382,8 +421,10 @@ export const parseMcubootTlvArea = (
     } else if (type === 0x01) {
       if (length !== 32)
         return err(
-          malformed(
-            `byte offset ${String(baseOffset + cursor)}: keyhash TLV declares ${String(length)} bytes, expected 32`,
+          malformedInput(
+            "mcuboot",
+            `byte offset ${String(entryOffset)}: keyhash TLV declares ${String(length)} bytes, expected 32`,
+            { offset: entryOffset, field: "keyhash" },
           ),
         );
       pendingKeyhash = Buffer.from(value).toString("hex");
@@ -396,32 +437,40 @@ export const parseMcubootTlvArea = (
         keyhash_sha256: pendingKeyhash,
       });
       pendingKeyhash = null;
-    } else if (ENCRYPTION_TLV_TYPES[type] !== undefined) {
-      encryptionTlvs.push(ENCRYPTION_TLV_TYPES[type]);
-    } else if (type === 0x40) {
-      if (length !== 12)
-        return err(
-          malformed(
-            `byte offset ${String(baseOffset + cursor)}: dependency TLV declares ${String(length)} bytes, expected 12`,
-          ),
-        );
-      const depVersion = parseVersion(reader, valueOffset + 4);
-      dependencies.push({
-        image_id: reader.u8(valueOffset),
-        major: depVersion.major,
-        minor: depVersion.minor,
-        revision: depVersion.revision,
-        build_num: depVersion.buildNum,
-        version_text: depVersion.text,
-      });
-    } else if (type === 0x50) {
-      if (length !== 4)
-        return err(
-          malformed(
-            `byte offset ${String(baseOffset + cursor)}: sec-cnt TLV declares ${String(length)} bytes, expected 4`,
-          ),
-        );
-      if (securityCounter === null) securityCounter = reader.u32(valueOffset);
+    } else {
+      // Any intervening non-signature TLV breaks keyhash-to-signature adjacency.
+      pendingKeyhash = null;
+      if (ENCRYPTION_TLV_TYPES[type] !== undefined) {
+        encryptionTlvs.push(ENCRYPTION_TLV_TYPES[type]);
+      } else if (type === 0x40) {
+        if (length !== 12)
+          return err(
+            malformedInput(
+              "mcuboot",
+              `byte offset ${String(entryOffset)}: dependency TLV declares ${String(length)} bytes, expected 12`,
+              { offset: entryOffset, field: "dependency" },
+            ),
+          );
+        const depVersion = parseVersion(reader, valueOffset + 4);
+        dependencies.push({
+          image_id: reader.u8(valueOffset),
+          major: depVersion.major,
+          minor: depVersion.minor,
+          revision: depVersion.revision,
+          build_num: depVersion.buildNum,
+          version_text: depVersion.text,
+        });
+      } else if (type === 0x50) {
+        if (length !== 4)
+          return err(
+            malformedInput(
+              "mcuboot",
+              `byte offset ${String(entryOffset)}: sec-cnt TLV declares ${String(length)} bytes, expected 4`,
+              { offset: entryOffset, field: "sec-cnt" },
+            ),
+          );
+        if (securityCounter === null) securityCounter = reader.u32(valueOffset);
+      }
     }
     cursor = valueOffset + length;
     index += 1;
