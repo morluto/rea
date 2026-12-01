@@ -487,7 +487,7 @@ const KNOWN_FAILURES: Readonly<Record<string, KnownFailure>> = {
   },
   schemaRemediationOnConformingInput: {
     reason:
-      "#15312 (open: #15331): a missing file or unknown session that the served schema accepts is presented as a schema mismatch with inspect_input_contract.",
+      "#15312 (open: #15331): a missing file that the served schema accepts is presented as a schema mismatch with inspect_input_contract.",
     findings: [
       ...entries("schema_remediation", "missing_file", [
         "inspect_api_contract",
@@ -533,7 +533,6 @@ const KNOWN_FAILURES: Readonly<Record<string, KnownFailure>> = {
         "inspect_vsix_package",
         "inspect_windows_shortcut",
       ]),
-      ...entries("schema_remediation", "unknown_id", ["frida_session_status"]),
     ],
   },
   retryableByCodeTable: {
