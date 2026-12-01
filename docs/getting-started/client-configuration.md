@@ -976,8 +976,10 @@ remote user's shell profile, then run **Remote-SSH: Kill VS Code Server on
 Host** and reconnect.
 
 If REA itself runs out of memory, Cline shows the `rea` server as disconnected.
-Add `"env": { "NODE_OPTIONS": "--max-old-space-size=8192" }` to the `rea` entry
-in Cline's MCP settings and restart the server; you can ask your agent to call
+Add `"NODE_OPTIONS": "--max-old-space-size=8192"` to the `env` of the `rea` entry
+in Cline's MCP settings, keeping the values already there; if the entry has a
+nested `transport`, its `env` is inside `transport`. Then restart the server;
+you can ask your agent to call
 `inspect_analysis_settings` and read `node.parent_heap` to confirm the new
 limit. This also raises the limit for REA's regex worker, which runs inside the
 same process.
