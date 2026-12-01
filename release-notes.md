@@ -221,6 +221,7 @@
 * **artifacts:** share stored record comparison ([#15493](https://github.com/morluto/rea/issues/15493)) ([e62fb2c](https://github.com/morluto/rea/commit/e62fb2cf494800f9ce716f2cdb450e96cec1b90b))
 * **audit:** share byte framing for offline audit logs ([#15162](https://github.com/morluto/rea/issues/15162)) ([40014da](https://github.com/morluto/rea/commit/40014da6e8d1264ac1cedc8ea2ebe03e7d7849d1))
 * **audit:** share Kubernetes record object resets ([#15593](https://github.com/morluto/rea/issues/15593)) ([7acd2e6](https://github.com/morluto/rea/commit/7acd2e68a150c2807fa48256fbd4f632e2383fa4))
+* **binary:** reuse bflt and mega drive integer reads ([#15656](https://github.com/morluto/rea/issues/15656)) ([56aa273](https://github.com/morluto/rea/commit/56aa273ee4ed8337e1506bd68220eb6f0a3acdf3))
 * **browser:** share captured-script resource ownership ([#15537](https://github.com/morluto/rea/issues/15537)) ([866dac2](https://github.com/morluto/rea/commit/866dac2e9bf6ecf644641a71caa303c640a41dae))
 * **capabilities:** share configured provider availability ([#15555](https://github.com/morluto/rea/issues/15555)) ([11cbd62](https://github.com/morluto/rea/commit/11cbd62d11c95ee7285f3b5e26fef6eb34b3c157))
 * **capture:** share JSON delimiter handling ([#15517](https://github.com/morluto/rea/issues/15517)) ([2426bb6](https://github.com/morluto/rea/commit/2426bb6383fa897c9983f96619c27b0e5d0960ef))
