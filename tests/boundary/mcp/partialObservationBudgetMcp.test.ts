@@ -198,8 +198,10 @@ it("delivers an over-budget partial observation as its summary with a cursor on 
     category: "resource_constraint",
     message: "The fixture stopped after completing its observation.",
     retryable: true,
-    // The sentence is guidance; delivery is checked by equality below.
-    remediation: { action: expect.stringMatching(/\S/u) },
+    // Guidance is delivered as its owning projection words it.
+    remediation: projectAnalysisError(
+      stoppedWith(undefined, "inspect_binary_layout"),
+    ).remediation,
     details: {
       operation: "inspect_binary_layout",
       resource: "capacity",
