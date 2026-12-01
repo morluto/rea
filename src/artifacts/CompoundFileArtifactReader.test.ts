@@ -406,6 +406,30 @@ it("keeps a descendant of an unusable name under its storage", async () => {
   }
 });
 
+it("keeps a child of a drive-named storage at the root when its name is unusable", async () => {
+  // A root storage named `C:` is itself accepted as a path, but a child built
+  // under it reads as `C:/payload`, which the registry refuses as an absolute
+  // drive path — and the carrier check then aborts the whole inventory. The
+  // storage's own spelling is carried to its children, so a child whose name
+  // cannot claim a path has to be listed at the root instead.
+  const path = await write(
+    "drive-named-storage.automaticDestinations-ms",
+    compoundFile({
+      entries: rootWith(1, [
+        { name: "C:", type: 1, start: 0, size: 0, child: 2 },
+        { name: "payload", type: 2, start: 2, size: 512 },
+      ]),
+    }),
+  );
+  const inventory = await scanCanonicalArtifactInventory(path);
+  const paths = inventory.occurrences
+    .map((row) => row.logical_path)
+    .filter((row) => row !== ".");
+  expect(paths).toContain("C:");
+  expect(paths).not.toContain("C:/payload");
+  expect(paths).toContain("entry-2");
+});
+
 it("does not rebuild a rejected name into a path under its parent", async () => {
   // The storage is named safely; only the stream's own name reads as two
   // components. The parser refuses that name, so the member has no logical

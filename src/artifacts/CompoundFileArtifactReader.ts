@@ -453,8 +453,15 @@ const claimPath = (
 ): ArtifactEntry => {
   const identity = entry.path === "" ? null : normalizedIdentity(entry.path);
   const canClaim = identity !== null && !claimed.has(identity);
+  // A parent's spelling is carried into every child, so a parent the registry
+  // would reject (a root storage named `C:` yields `C:/payload`) has to move
+  // its whole subtree: a child that kept the rejected prefix would abort the
+  // inventory at the carrier check. Pin the unprojectable spelling at the root.
+  const parentUnsafe =
+    parentPath !== "" && normalizedIdentity(parentPath) === null;
   if (
     canClaim &&
+    !parentUnsafe &&
     paths.tryCharge(Math.max(identity.length, entry.path.length))
   ) {
     claimed.add(identity);
@@ -473,8 +480,12 @@ const claimPath = (
     return { path, identity };
   };
   let placed = fallback(
-    parentPath === "" ? ordinal : `${parentPath}/${ordinal}`,
+    parentPath === "" || parentUnsafe ? ordinal : `${parentPath}/${ordinal}`,
   );
+  // A child of a storage whose spelling is accepted on its own (`C:` is) can
+  // still read as a drive path once the parent prefixes it. No path under
+  // that parent survives the registry, so the member is listed at the root.
+  if (normalizedIdentity(placed.path) === null) placed = fallback(ordinal);
   let fellOutsideParent = false;
   if (!paths.tryCharge(Math.max(placed.path.length, placed.identity.length))) {
     placed = fallback(ordinal);
