@@ -79,6 +79,8 @@ const expectDescriptorBytesLimit = async (root: string) => {
       limit: { name: "max_descriptor_bytes", maximum: 1024 },
     },
   });
+  // Text is charged as it is retained, so the layout's total is unknown.
+  await expect(result).rejects.not.toHaveProperty("failure.limit.required");
 };
 
 it("inventories a single-platform layout and keeps Env values by default", async () => {
@@ -2783,6 +2785,8 @@ it("refuses a layout past max_descriptors and names that allowance", async () =>
         kind: "limit",
         limit: { name: "max_descriptors", maximum: 20 },
       });
+      // Descriptors are counted while decoding; the layout declares no total.
+      expect(cause.failure).not.toHaveProperty("limit.required");
       expect(cause.layoutObservation).toMatchObject({
         kind: "file-snapshot-hash",
         path: "oci-layout",
