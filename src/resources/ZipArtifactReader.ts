@@ -553,14 +553,8 @@ export const decodeZipEntryText = (
 /** One central-directory record and the record total the directory declares. */
 export interface ZipDirectoryRecord {
   readonly entry: Entry;
-  /** A bigint only when a ZIP64 total exceeds a safe integer. */
-  readonly declaredEntries: number | bigint;
+  readonly declaredEntries: number;
 }
-
-const declaredEntryCount = (total: number | bigint): number | bigint =>
-  typeof total === "bigint" && total <= BigInt(Number.MAX_SAFE_INTEGER)
-    ? Number(total)
-    : total;
 
 /**
  * The central-directory records in order, each with the total the end of
@@ -574,12 +568,14 @@ export async function* zipDirectoryRecords<Type>(
   // zip.js applies a signal to member reads, not to this enumeration.
   options: { readonly signal?: AbortSignal } = {},
 ): AsyncGenerator<ZipDirectoryRecord, void> {
-  let declaredEntries: number | bigint = 0;
+  let declaredEntries = 0;
   for await (const entry of reader.getEntriesGenerator({
     ...options,
     decodeText: decodeZipEntryText,
+    // A ZIP64 total arrives as a bigint. zip.js refuses a total its
+    // directory bytes cannot hold, so every total it yields is exact.
     onprogress: (_index, total) => {
-      declaredEntries = declaredEntryCount(total);
+      declaredEntries = Number(total);
     },
   }))
     yield { entry, declaredEntries };
