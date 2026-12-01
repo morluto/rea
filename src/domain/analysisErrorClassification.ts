@@ -670,8 +670,13 @@ export const analysisErrorCatalogue =
     ...reasonRows("ArtifactOperationError", ARTIFACT_OPERATION_CLASSIFICATIONS),
     catalogueRow(
       "ArtifactOperationError",
-      "reason=limit with a reader limit or fixed allowance",
+      "reason=limit; reader limit that can be raised",
       ARTIFACT_ADMISSION_LIMIT,
+    ),
+    catalogueRow(
+      "ArtifactOperationError",
+      "reason=limit; reader limit already at its maximum",
+      { ...ARTIFACT_ADMISSION_LIMIT, retry: "never" },
     ),
     catalogueRow(
       "ArtifactOperationError",
@@ -681,7 +686,7 @@ export const analysisErrorCatalogue =
     catalogueRow(
       "ArtifactOperationError",
       "reason=limit; release-fixed allowance",
-      { ...ARTIFACT_OPERATION_CLASSIFICATIONS.limit, retry: "never" },
+      { ...ARTIFACT_ADMISSION_LIMIT, retry: "never" },
     ),
     catalogueRow(
       "ArtifactOperationError",
