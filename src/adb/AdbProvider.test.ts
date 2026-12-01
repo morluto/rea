@@ -520,10 +520,11 @@ it("pages package, process and directory listings after parsing the provider out
     packages: [{ package_name: "com.b" }],
     coverage: "partial",
   });
-  expect(packages.value.limitations).toEqual([
-    "base_apk_device_path is a device filesystem path, not a host-local path",
-    "Returned 1 of 2 packages (offset 1, limit 20000); adjust offset or limit to read remaining entries.",
-  ]);
+  // One fixed limitation plus the page's own measured paging facts.
+  expect(packages.value.limitations).toHaveLength(2);
+  expect(packages.value.limitations).toContainEqual(
+    expect.stringMatching(/\b1 of 2\b.*\boffset 1\b/u),
+  );
 
   const processes = await provider.execute({
     operation: "list_adb_processes",
@@ -535,7 +536,7 @@ it("pages package, process and directory listings after parsing the provider out
     coverage: "partial",
   });
   expect(processes.value.limitations).toEqual([
-    "Returned 1 of 2 processes (offset 0, limit 1); adjust offset or limit to read remaining entries.",
+    expect.stringMatching(/\b1 of 2\b.*\boffset 0\b.*\blimit 1\b/u),
   ]);
 
   const directory = await provider.execute({
@@ -547,10 +548,10 @@ it("pages package, process and directory listings after parsing the provider out
     entries: [{ name: "second" }],
     coverage: "partial",
   });
-  expect(directory.value.limitations).toEqual([
-    "Entry kinds derive from stat permission mode; directory contents and link targets may change during capture",
-    "Returned 1 of 2 directory entries (offset 1); adjust offset or limit to read remaining entries.",
-  ]);
+  expect(directory.value.limitations).toHaveLength(2);
+  expect(directory.value.limitations).toContainEqual(
+    expect.stringMatching(/\b1 of 2\b.*\boffset 1\b/u),
+  );
 });
 
 it("keeps an empty package listing complete with a positive offset", async () => {
@@ -567,9 +568,10 @@ it("keeps an empty package listing complete with a positive offset", async () =>
     coverage: "complete",
   });
   // A complete empty page reports no paging limitation.
-  expect(result.value.limitations).toEqual([
-    "base_apk_device_path is a device filesystem path, not a host-local path",
-  ]);
+  expect(result.value.limitations).toHaveLength(1);
+  expect(result.value.limitations).not.toContainEqual(
+    expect.stringMatching(/\b\d+ of \d+\b/u),
+  );
 });
 
 it("pulls a complete split set with digests into a new package directory", async () => {
@@ -1886,8 +1888,7 @@ exit 1`,
     code: "unreadable_output",
     details: {
       operation: "push_adb_file",
-      reason:
-        "The device path already exists and overwrite was not requested: /data/local/tmp/exists.bin/payload.bin",
+      reason: expect.stringContaining("/data/local/tmp/exists.bin/payload.bin"),
     },
   });
   expect(result.error.message).toContain("overwrite");

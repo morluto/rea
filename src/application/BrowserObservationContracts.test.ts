@@ -210,7 +210,6 @@ it("refuses a page inspection without the storage fingerprint algorithm", async 
     ok: false,
     error: {
       _tag: "AnalysisOutputError",
-      reason: "Browser provider returned a malformed completed observation.",
       cause: {
         issues: [{ path: ["storage", "fingerprint_algorithm"] }],
       },

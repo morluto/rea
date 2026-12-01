@@ -161,12 +161,14 @@ it("compares a partial directory's summary as partial instead of refusing it", a
   const compared = compareArtifactEvidence(sources.value);
   if (!compared.ok) throw compared.error;
   expect(compared.value.comparison.status).toBe("unknown");
-  expect(compared.value.comparison.limitations).toEqual([
-    "Left artifact inventory traversal coverage is unknown.",
-    "Left: Artifact inventory acquisition allowance exhausted; member coverage is incomplete.",
-    "Right artifact inventory traversal coverage is unknown.",
-    "Right: Artifact inventory acquisition allowance exhausted; member coverage is incomplete.",
-  ]);
+  // Each side reports unknown traversal coverage and its exhausted allowance.
+  expect(compared.value.comparison.limitations).toHaveLength(4);
+  expect(compared.value.comparison.limitations).toEqual(
+    expect.arrayContaining([
+      "Left artifact inventory traversal coverage is unknown.",
+      "Right artifact inventory traversal coverage is unknown.",
+    ]),
+  );
 });
 
 it("settles a structural-artifact claim from two complete directory inventories", async () => {

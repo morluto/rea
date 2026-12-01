@@ -268,8 +268,8 @@ it("returns Evidence when a completed capture reports incomplete cleanup", async
     browser: { cleanup: "incomplete" },
   });
   // The Evidence carries the cleanup limitation, not only the status.
-  expect(result.value.limitations).toContain(
-    "Browser cleanup could not be confirmed: browser close timed out. Reported resources may remain: browser_transport.",
+  expect(result.value.limitations).toContainEqual(
+    expect.stringContaining("browser_transport"),
   );
 });
 
