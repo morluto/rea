@@ -76,6 +76,7 @@ const providerWithCapabilities = (
     capabilities: () => capabilities,
     createClient: () => ({
       execute: (operation) => {
+        if (operation === "health") return Promise.resolve(ok(null));
         return Promise.resolve(
           err(
             new AnalysisCapabilityUnavailableError(
@@ -204,10 +205,11 @@ it("does not record capability unavailability without supporting Evidence", asyn
     { name: "unavailable-unknown", version: "1" },
     resources,
   );
-  await client.callTool({
+  const opened = await client.callTool({
     name: "open_binary",
     arguments: { path: process.execPath },
   });
+  expect(opened.isError).not.toBe(true);
 
   const unavailable = await client.callTool({
     name: "procedure_pseudo_code",
@@ -218,7 +220,12 @@ it("does not record capability unavailability without supporting Evidence", asyn
   expect(unavailable.isError).toBe(true);
   expect(structured(unavailable)).toMatchObject({
     error: {
-      category: "unavailable",
+      code: "capability_unavailable",
+      details: {
+        provider_id: "fixture",
+        operation: "procedure_pseudo_code",
+        reason: "Decompiler is not installed.",
+      },
     },
   });
   expect(

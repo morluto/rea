@@ -102,12 +102,23 @@ it("keeps an ordinary close result null", async () => {
   try {
     await server.connect(serverTransport);
     await client.connect(clientTransport);
-    await client.callTool({ name: "open_binary", arguments: { path: target } });
+    const isOpen = async () =>
+      toolContract("binary_session").outputSchema.parse(
+        (await client.callTool({ name: "binary_session", arguments: {} }))
+          .structuredContent,
+      ).result.open;
+    const opened = await client.callTool({
+      name: "open_binary",
+      arguments: { path: target },
+    });
+    expect(opened.isError).not.toBe(true);
+    expect(await isOpen()).toBe(true);
     const closed = await client.callTool({
       name: "close_binary",
       arguments: {},
     });
     expect(closed.structuredContent).toEqual({ result: null });
+    expect(await isOpen()).toBe(false);
   } finally {
     await Promise.allSettled([client.close(), server.close(), session.close()]);
   }

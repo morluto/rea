@@ -476,10 +476,11 @@ const verifyManagedComparisonAndReconstruction = async (
   rightPath: string,
   outputAssertion: ManagedOutputAssertion,
 ): Promise<void> => {
-  await client.callTool({
+  const opened = await client.callTool({
     name: "open_binary",
     arguments: { path: rightPath },
   });
+  expect(opened.isError).not.toBe(true);
   const right = inlineEvidence(
     structured(
       await client.callTool({
@@ -488,6 +489,10 @@ const verifyManagedComparisonAndReconstruction = async (
       }),
     ),
   );
+  expect(right).toMatchObject({
+    subject: { local_path: rightPath, identity: { format: "pe" } },
+  });
+  expect(right.subject).not.toEqual(members.subject);
   const compared = inlineEvidence(
     structured(
       await client.callTool({
