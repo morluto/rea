@@ -260,6 +260,45 @@ describe("managed reconstruction admission", () => {
     return (result.error as AnalysisInputError).issues;
   };
 
+  it("imports one reconstruction of each kind for the same method", () => {
+    const method = exampleMethod();
+    const il = {
+      ...method,
+      reconstruction: {
+        kind: "decompiled-il",
+        language: "il",
+        text: "IL_0000: ret",
+      },
+    };
+    const result = importManagedReconstructionEvidence({
+      ...MANAGED_RECONSTRUCTION_IMPORT_EXAMPLE,
+      methods: [method, il],
+    });
+    if (!result.ok) throw result.error;
+    expect(result.value.normalized_result).toMatchObject({
+      summary: {
+        imported_methods: 2,
+        decompiled_csharp_methods: 1,
+        decompiled_il_methods: 1,
+        pseudocode_methods: 0,
+      },
+      methods: [
+        {
+          token: "0x06000001",
+          reconstruction: { kind: "decompiled-csharp", language: "csharp" },
+        },
+        {
+          token: "0x06000001",
+          reconstruction: {
+            kind: "decompiled-il",
+            language: "il",
+            text: "IL_0000: ret",
+          },
+        },
+      ],
+    });
+  });
+
   it("refuses a second reconstruction of the same kind for one method", () => {
     const method = exampleMethod();
     expect(
