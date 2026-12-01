@@ -17,11 +17,7 @@ import {
 } from "./SupportedClients.js";
 import type { DoctorReport, DoctorScope } from "./Doctor.js";
 import { configureDetectedClients } from "./SetupClients.js";
-import {
-  discoverSetupState,
-  hopperInstallRefusal,
-  planSetupActions,
-} from "./SetupPlan.js";
+import { discoverSetupState, planSetupActions } from "./SetupPlan.js";
 import {
   filterClientsNeedingConfigure,
   hostRemediation,
@@ -357,8 +353,6 @@ const runSetupWorkflow = async (
   plannedActions = [...desktop.actions, ...planned.plannedActions];
   progress.plannedActions = plannedActions;
   if (planned.blocker !== undefined) return fail(planned.blocker);
-  const hopperRefusal = hopperInstallRefusal(planDiscovery);
-  if (hopperRefusal !== undefined) return fail(hopperRefusal);
   const planSelection = {
     installHopper: planDiscovery.installHopper,
     installSkill,

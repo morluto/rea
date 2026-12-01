@@ -263,6 +263,9 @@ const verifySetupApply = async ({
     environment,
   );
   const second = JSON.parse(secondExecution.stdout);
+  const secondPlansHopper = second.plannedActions.some(
+    ({ kind }) => kind === "install_hopper",
+  );
   if (supportedSetupHost) {
     if (
       first.status !== status ||
@@ -273,7 +276,9 @@ const verifySetupApply = async ({
       alignedExecution.status !== (status === "ready" ? 0 : 1) ||
       aligned.plannedActions.length !== 0 ||
       aligned.appliedActions.length !== 0 ||
-      !second.plannedActions.some(({ kind }) => kind === "install_hopper") ||
+      (hopperSetupSupported === true
+        ? !secondPlansHopper
+        : secondPlansHopper) ||
       second.appliedActions.length !== 0
     )
       throw new Error(
