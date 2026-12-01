@@ -970,6 +970,32 @@ export class AdbProvider {
         );
       destinationNames.add(entry.file_name);
     }
+    // `adb pull` copies a directory tree without a byte limit; pull only
+    // device paths established as non-directories.
+    for (const entry of parsed.paths) {
+      const probe = await probeAdbPathDirectory(
+        operation,
+        serial,
+        entry.device_path,
+        selection,
+        { timeoutMs: SETTINGS_TIMEOUT_MS, maxOutputBytes: 1024 },
+        signal,
+      );
+      if (!probe.ok) return probe;
+      if (probe.value.matches)
+        return err(
+          new AnalysisOutputError(operation, "directory_device_path", {
+            capturedOutput,
+            userMessage: `pm path for ${packageName} reported a directory, not an APK file: ${displayDevicePath(entry.device_path)}. No APK was pulled.`,
+            remediationAction:
+              "Review details.captured_output for the pm path response. REA pulls only APK files; inspect the directory with list_adb_directory and pull a selected file with pull_adb_file.",
+            diagnostics: {
+              package_name: packageName,
+              device_path: entry.device_path,
+            },
+          }),
+        );
+    }
     const directory = await prepareOutputDirectory(
       operation,
       input.output_directory,
@@ -1344,6 +1370,39 @@ export class AdbProvider {
     const localPath = appendCallerPath(directory.value, derived.fileName);
     const existing = await refuseExistingTarget(operation, localPath);
     if (existing !== undefined) return err(existing);
+    // `adb pull` copies a directory tree without a byte limit; refuse one.
+    const directoryProbe = await probeAdbPathDirectory(
+      operation,
+      input.serial,
+      input.device_path,
+      selection,
+      { timeoutMs: SETTINGS_TIMEOUT_MS, maxOutputBytes: 1024 },
+      signal,
+    );
+    if (!directoryProbe.ok) return directoryProbe;
+    if (directoryProbe.value.matches)
+      return err(
+        new AnalysisInputError(
+          operation,
+          {
+            userMessage: `The device path is a directory: ${input.device_path}. pull_adb_file copies one file.`,
+            remediationAction:
+              "List the directory with list_adb_directory, then pull a selected file with pull_adb_file.",
+            conformsToInputContract: true,
+            related: {
+              parameters: ["device_path"],
+              operations: ["list_adb_directory"],
+            },
+          },
+          [
+            {
+              path: ["device_path"],
+              reason: "invalid_value",
+              message: `The device path is a directory, not a file: ${input.device_path}`,
+            },
+          ],
+        ),
+      );
     const pulled = await runAdb(
       operation,
       {
