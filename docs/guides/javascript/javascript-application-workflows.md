@@ -254,6 +254,11 @@ registrations/removals and dispatch, Node timers and cancellation handles, async
 `node:child_process` creation and ownership, configuration sources and direct
 defaults, request construction and response consumers, parse/coercion/
 validation boundaries, and built-in resource acquisition/release.
+Calls without a listener are omitted only for a proven native Node.js
+EventEmitter receiver with an unchanged listener contract. Replaced methods,
+escaped constructors and changes through shared module exports retain a
+candidate operation instead. An unawaited dynamic import is a Promise, not a
+module namespace.
 When a response body reader may have been replaced, or its receiver escapes to
 unknown code, the consumer remains a candidate linked to the request rather
 than a definite read from its endpoint.

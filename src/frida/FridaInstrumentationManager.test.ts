@@ -1030,6 +1030,47 @@ describe("FridaInstrumentationManager", () => {
     expect(script.isDestroyed).toBe(true);
     expect(bindings.removedRemote).toEqual(["127.0.0.1:27042"]);
   });
+
+  it("keeps a remote device while a script stays retained after the session detached", async () => {
+    const bindings = new FakeDeviceManager();
+    const manager = new FridaInstrumentationManager({
+      deviceManager: bindings,
+    });
+    const started = await manager.startSession({
+      mode: "attach",
+      remote: { address: "127.0.0.1:27042" },
+      pid: 512,
+    });
+    expect(started.ok).toBe(true);
+    if (!started.ok) return;
+    const loaded = await manager.loadScript(started.value.sessionId, {
+      sourceKind: "inline",
+      source: "send('ready');",
+    });
+    expect(loaded.ok).toBe(true);
+    const script = bindings.device.session.scripts[0];
+    if (script === undefined) throw new Error("missing fixture script");
+    // Both release passes of the first close fail, so the script stays
+    // retained although the parent session detached.
+    const disconnect = script.message.disconnect;
+    let disconnectFailures = 2;
+    script.message.disconnect = (handler) => {
+      if (disconnectFailures-- > 0) throw new Error("disconnect failed");
+      disconnect(handler);
+    };
+
+    const firstClose = await manager.closeSession(started.value.sessionId);
+
+    expect(firstClose.ok).toBe(false);
+    expect(bindings.device.session.isDetached()).toBe(true);
+    expect(manager.status(started.value.sessionId)?.scripts).toHaveLength(1);
+    expect(bindings.removedRemote).toEqual([]);
+
+    const retry = await manager.closeSession(started.value.sessionId);
+
+    expect(retry.ok).toBe(true);
+    expect(bindings.removedRemote).toEqual(["127.0.0.1:27042"]);
+  });
 });
 
 it("does not release a newer remote lease when retrying an older session close", async () => {
