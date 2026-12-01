@@ -364,6 +364,7 @@
 * **setup:** share the test-owned home runner ([#15468](https://github.com/morluto/rea/issues/15468)) ([123f357](https://github.com/morluto/rea/commit/123f35749af127b6220fc7d3216df94d497c310f))
 * **setup:** use owned launchers in uninstall fixtures ([#15296](https://github.com/morluto/rea/issues/15296)) ([fcdb137](https://github.com/morluto/rea/commit/fcdb1371205c576b1c0300066a7f44aeb20f7110))
 * **ubi:** share volume table padding fixture ([#15529](https://github.com/morluto/rea/issues/15529)) ([a7000d5](https://github.com/morluto/rea/commit/a7000d50880362d84c32d7f317225046d3a37fd6))
+* **uefi:** reuse NVRAM GUID encoding fixture ([#15602](https://github.com/morluto/rea/issues/15602)) ([980e1dd](https://github.com/morluto/rea/commit/980e1ddfd82984ffc8964337b0a24176ee4c4216))
 * **uninstall:** share filesystem operations across client suites ([#15197](https://github.com/morluto/rea/issues/15197)) ([68111c8](https://github.com/morluto/rea/commit/68111c83e2705af8003023eec322adf0529d1a61))
 * **wasm:** assert the structured refusal facts, not the reason sentence ([#15419](https://github.com/morluto/rea/issues/15419)) ([8ae69d7](https://github.com/morluto/rea/commit/8ae69d7f2e62c6da8e24aaeb0fa433ee44eedf31))
 * **wasm:** expect the shared Evidence identity refusal in compare_wasm_interfaces ([#15415](https://github.com/morluto/rea/issues/15415)) ([ff3c1d2](https://github.com/morluto/rea/commit/ff3c1d23b4e63f5fac48081bf13a667d0c835da8))
