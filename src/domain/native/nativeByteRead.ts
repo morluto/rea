@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { MINIMUM_RESPONSE_BYTES } from "../../config/mcpResponseBudget.js";
+import { MINIMUM_RESPONSE_BYTES } from "../analysisResourceLimits.js";
 
 /**
  * Room for a read_bytes result's Evidence envelope (identity, provenance,
