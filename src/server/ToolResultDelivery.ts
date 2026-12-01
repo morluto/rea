@@ -139,22 +139,25 @@ const overflowNextStep = (
   overflow: OverflowRecovery,
   contract: ToolContract,
 ): string => {
-  // Only a one-shot command that reads no session state reproduces the
-  // result; a session's target, annotations or retained records do not
-  // exist in a new CLI process.
-  const cli =
-    contract.cli === true && contract.requiresActiveTarget !== true
-      ? `Run the same request as the CLI command \`rea ${contract.name.replaceAll("_", "-")}\` for complete JSON output.`
-      : undefined;
   switch (overflow.kind) {
     case "stateless":
+      // Only a one-shot command that reads no session state reproduces a
+      // result nothing retained; a session's target, annotations or records
+      // do not exist in a new CLI process.
       return (
         overflow.next?.guidance ??
-        cli ??
-        "Repeat the call with a narrower selection; nothing was retained or changed."
+        (contract.cli === true &&
+        contract.kind !== "session" &&
+        contract.requiresActiveTarget !== true
+          ? `Run the same request as the CLI command \`rea ${contract.name.replaceAll("_", "-")}\` for complete JSON output.`
+          : "Repeat the call with a narrower selection; nothing was retained or changed.")
       );
     case "retained":
-      return [overflow.next.guidance, cli].filter(Boolean).join(" ");
+      // The retained record is the complete result, so the next call reads
+      // it; repeating the call is unnecessary and, with effects, unsafe.
+      return contract.effects.idempotent
+        ? overflow.next.guidance
+        : `${overflow.next.guidance} Do not repeat the completed call; its actions already ran.`;
     case "committed":
       return [
         overflow.next?.guidance,

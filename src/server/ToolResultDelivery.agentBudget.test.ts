@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, it } from "vitest";
+import { z } from "zod";
 
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
 import { EvidenceLedger } from "../application/investigation/EvidenceLedger.js";
@@ -20,6 +21,7 @@ import {
 /** In range, and far below the complete entropy Evidence. */
 const VALID_SEED_BYTES = 8192;
 import type { Evidence } from "../domain/evidence.js";
+import { err } from "../domain/result.js";
 import { McpToolRequest, runMcpToolRequest } from "./McpToolRequest.js";
 import { ToolResultDelivery } from "./ToolResultDelivery.js";
 import { measureMcpResultWithinBudget } from "./toolResultEncoding.js";
@@ -364,4 +366,90 @@ it("summarizes a failure with an oversized observation and still links its parti
   expect(
     measureMcpResultWithinBudget(wire, delivery.resultBudgetBytes).ok,
   ).toBe(true);
+});
+
+it("keeps complete delivery when the summary cannot be retained or its contract rejects it", async () => {
+  const evidence = await largeEntropyEvidence();
+  const deliverWith = (
+    budgeted: typeof contract,
+    recordSummary: EvidenceLedger["record"],
+  ) => {
+    const request = new McpToolRequest(1, budgeted.name);
+    request.deliverySelection = { detail: undefined, pageable: true };
+    const ledger = new EvidenceLedger();
+    return runMcpToolRequest(request, () =>
+      new ToolResultDelivery(64 * 1024 * 1024).toEvidenceToolResult(
+        evidence,
+        budgeted,
+        ledger.record(evidence),
+        undefined,
+        recordSummary,
+      ),
+    );
+  };
+  const expectComplete = (result: {
+    readonly isError?: boolean | undefined;
+    readonly structuredContent?: unknown;
+  }) => {
+    expect(result.isError).not.toBe(true);
+    expect(deliveryOf(result)).toBeUndefined();
+    expect(result.structuredContent).toMatchObject({
+      evidence_id: evidence.evidence_id,
+    });
+  };
+  // A summary that cannot be retained would name an ID nothing resolves.
+  expectComplete(
+    deliverWith(contract, () =>
+      err(
+        new AnalysisResourceConstraintError(
+          contract.name,
+          "capacity",
+          "full",
+          null,
+        ),
+      ),
+    ),
+  );
+  // Only the complete record satisfies this output schema.
+  const completeOnly = {
+    ...contract,
+    outputSchema: z.custom<Evidence>(
+      (value) =>
+        typeof value === "object" &&
+        value !== null &&
+        (value as { evidence_id?: unknown }).evidence_id ===
+          evidence.evidence_id,
+    ),
+  } as unknown as typeof contract;
+  expectComplete(
+    deliverWith(completeOnly, (summary) =>
+      new EvidenceLedger().record(summary),
+    ),
+  );
+});
+
+it("tells the caller not to repeat a retained call that had effects", async () => {
+  const evidence = await largeEntropyEvidence();
+  const remediation = (budgeted: typeof contract): string => {
+    const ledger = new EvidenceLedger();
+    const result = new ToolResultDelivery(64 * 1024).toEvidenceToolResult(
+      evidence,
+      budgeted,
+      ledger.record(evidence),
+    );
+    expect(result.isError).toBe(true);
+    return (
+      result.structuredContent as {
+        readonly error: { readonly remediation: { readonly action: string } };
+      }
+    ).error.remediation.action;
+  };
+  const effectful = {
+    ...contract,
+    effects: { ...contract.effects, idempotent: false },
+  } as typeof contract;
+  expect(remediation(effectful)).toContain("Do not repeat the completed call");
+  expect(remediation(contract)).not.toContain(
+    "Do not repeat the completed call",
+  );
 });

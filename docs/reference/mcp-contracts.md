@@ -29,9 +29,14 @@ can be passed directly to `compare_functions`, and `inspect_artifact` Evidence
 to `compare_artifacts`. Use `get_evidence_bundle` when the task needs broader
 retained session history or an explicit bundle for transfer.
 
-Every result REA returns puts all of its facts in `structuredContent`, and its
-one text block is the serialization of that same value, so an agent receives
-them whether its client forwards structured content or only text. When a tool
+Every successful result an REA tool returns puts all of its facts in
+`structuredContent`, and its first text block is the serialization of that
+same value, so an agent receives them whether its client forwards structured
+content or only text. Failures omit `structuredContent` and carry their facts
+in text (see
+[error recovery and deadline ownership](#error-recovery-and-deadline-ownership)),
+and a forwarded provider tool can append upstream content after REA's value.
+When a tool
 whose `detail` was omitted produces Evidence over the agent result budget, that
 value is `{"summary": …, "delivery": …}`: the retained summary record and the
 facts that say it is a summary and how to page the complete record. See
