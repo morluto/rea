@@ -1,3 +1,4 @@
+import { hexDigitValue } from "../../kernel/hexDigitValue.js";
 import { Budget } from "../../domain/budget.js";
 import { escapeJsonPointerToken } from "../../domain/jsonPointer.js";
 import { captureBudgets } from "./CaptureBudgets.js";
@@ -19,13 +20,6 @@ export interface SelectiveCaptureJsonOptions {
 }
 
 const HEX_DIGITS = 4;
-
-const hexValue = (code: number): number => {
-  if (code >= 0x30 && code <= 0x39) return code - 0x30;
-  if (code >= 0x41 && code <= 0x46) return code - 0x37;
-  if (code >= 0x61 && code <= 0x66) return code - 0x57;
-  return -1;
-};
 
 const detachSlice = (
   text: string,
@@ -212,7 +206,7 @@ class StrictCaptureJsonParser {
             if (this.#pos + HEX_DIGITS > len) this.malformed();
             let unit = 0;
             for (let i = 0; i < HEX_DIGITS; i++) {
-              const digit = hexValue(text.charCodeAt(this.#pos + i));
+              const digit = hexDigitValue(text.charCodeAt(this.#pos + i));
               if (digit < 0) this.malformed();
               unit = (unit << 4) | digit;
             }

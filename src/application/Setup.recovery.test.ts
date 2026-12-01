@@ -678,7 +678,7 @@ describe("setup Hopper install eligibility", () => {
       label: "Windows",
       platform: "win32",
       refusal:
-        "REA supports Hopper on macOS and selected x86_64 Linux distributions.",
+        "Hopper does not run on Windows, so setup cannot install it. Run rea setup without --install-hopper. For native analysis, set GHIDRA_INSTALL_DIR to your Ghidra folder or set up IDA.",
     },
     {
       label: "macOS 11",
@@ -733,6 +733,18 @@ describe("setup Hopper install eligibility", () => {
         appliedActions: [],
       });
       expect(host.hopperInstalls).toBe(0);
+
+      // A dry run refuses before planning, so it shows no installer built
+      // for another host.
+      const previewed = await runSetup(
+        { ...manualClientSetup, installHopper: true, dryRun: true },
+        host,
+      );
+      expect(previewed).toMatchObject({
+        status: "needs_human",
+        remediation: refusal,
+        plannedActions: [],
+      });
     },
   );
 

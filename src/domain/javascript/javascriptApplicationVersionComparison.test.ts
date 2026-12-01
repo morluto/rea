@@ -6,11 +6,11 @@ import type { JsonValue } from "../jsonValue.js";
 import {
   createJavaScriptApplicationEdge,
   createJavaScriptApplicationGraph,
-  createJavaScriptApplicationNode,
   type JavaScriptApplicationGraph,
 } from "./javascriptApplicationGraph.js";
 import {
   artifactEvidence,
+  fixtureNode,
   completeCoverage,
 } from "./javascriptApplicationGraph.fixture.js";
 import { compareJavaScriptApplicationVersions } from "./javascriptApplicationVersionComparison.js";
@@ -27,31 +27,27 @@ const buildGraph = (
   version: number,
 ): JavaScriptApplicationGraph => {
   const nodes = ["a", "b", "c"].map((name) =>
-    createJavaScriptApplicationNode({
-      kind: "javascript-module",
-      identity: {
+    fixtureNode(
+      "javascript-module",
+      {
         strategy: "canonical-path",
         stability: "artifact-version",
         artifact_sha256: artifactSha,
         path: `${name}.js`,
       },
-      observations: [
-        {
-          label: `${name}.js`,
-          properties: {
-            structural_fingerprint_sha256: name
-              .charCodeAt(0)
-              .toString(16)
-              .padStart(64, "0"),
-            structural_fingerprint_algorithm: "fixture",
-            source_sha256: (name === "b" ? version : 0)
-              .toString(16)
-              .padStart(64, "0"),
-          },
-          evidence: artifactEvidence(artifactSha, `${name}.js`),
-        },
-      ],
-    }),
+      `${name}.js`,
+      {
+        structural_fingerprint_sha256: name
+          .charCodeAt(0)
+          .toString(16)
+          .padStart(64, "0"),
+        structural_fingerprint_algorithm: "fixture",
+        source_sha256: (name === "b" ? version : 0)
+          .toString(16)
+          .padStart(64, "0"),
+      },
+      artifactEvidence(artifactSha, `${name}.js`),
+    ),
   );
   const [a, b, c] = nodes;
   if (a === undefined || b === undefined || c === undefined)
@@ -98,22 +94,18 @@ const compare = () =>
   });
 
 const unrelatedNode = (artifactSha: string) =>
-  createJavaScriptApplicationNode({
-    kind: "javascript-chunk",
-    identity: {
+  fixtureNode(
+    "javascript-chunk",
+    {
       strategy: "canonical-path",
       stability: "artifact-version",
       artifact_sha256: artifactSha,
       path: "unrelated.js",
     },
-    observations: [
-      {
-        label: "unrelated.js",
-        properties: {},
-        evidence: artifactEvidence(artifactSha, "unrelated.js"),
-      },
-    ],
-  });
+    "unrelated.js",
+    {},
+    artifactEvidence(artifactSha, "unrelated.js"),
+  );
 
 const nativeEvidence = (sha256: string | undefined, ordinal: number) =>
   createEvidence(
@@ -139,27 +131,23 @@ const occurrenceGraph = (
   occurrence: JsonValue,
 ): JavaScriptApplicationGraph => {
   const sourceSha256 = "c".repeat(64);
-  const module = createJavaScriptApplicationNode({
-    kind: "javascript-module",
-    identity: {
+  const module = fixtureNode(
+    "javascript-module",
+    {
       strategy: "artifact-local-key",
       stability: "artifact-version",
       artifact_sha256: sourceSha256,
       namespace: "source-module",
       key: `${rootSha256}:main.js`,
     },
-    observations: [
-      {
-        label: "main.js",
-        properties: {
-          semantic_role: "source-module",
-          source_sha256: sourceSha256,
-          file_occurrence: occurrence,
-        },
-        evidence: artifactEvidence(sourceSha256, "main.js"),
-      },
-    ],
-  });
+    "main.js",
+    {
+      semantic_role: "source-module",
+      source_sha256: sourceSha256,
+      file_occurrence: occurrence,
+    },
+    artifactEvidence(sourceSha256, "main.js"),
+  );
   return createJavaScriptApplicationGraph({
     schema: "JavaScriptApplicationGraph",
     root_node_ids: [module.node_id],

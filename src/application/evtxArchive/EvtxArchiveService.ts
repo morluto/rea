@@ -116,6 +116,7 @@ export const inspectEvtxArchiveEvidence = async (
     bytes: bytes.length,
   };
   const result = parseEvtxArchive(bytes, artifact, {
+    offset: input.offset,
     maxRecords: input.max_records,
   });
   if (!result.ok) return result;
@@ -130,6 +131,7 @@ export const inspectEvtxArchiveEvidence = async (
         path: input.path,
         format: input.format,
         max_file_bytes: input.max_file_bytes,
+        offset: input.offset,
         max_records: input.max_records,
       }),
       result: archive,

@@ -117,7 +117,7 @@ it.each([false, true])(
     const response = JSON.parse(stdout);
     if (missing) {
       expect(response).toMatchObject({
-        code: "evidence_integrity_mismatch",
+        code: "invalid_request",
         details: { reason: "missing", evidence_id: "ev_" + "a".repeat(64) },
       });
       await expect(stat(output)).rejects.toMatchObject({ code: "ENOENT" });

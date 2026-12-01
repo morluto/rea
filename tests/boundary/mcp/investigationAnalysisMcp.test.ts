@@ -796,7 +796,7 @@ it.each([
         { kind: "retained-evidence", evidence_id: `ev_${"f".repeat(64)}` },
       ],
     },
-    code: "evidence_integrity_mismatch",
+    code: "invalid_request",
   },
   {
     name: "wrong operation",
@@ -896,7 +896,7 @@ it("requires the original source closure even when the comparison reference exis
       },
     });
     expect(parseMcpToolError(response).error).toMatchObject({
-      code: "evidence_integrity_mismatch",
+      code: "invalid_request",
       details: { reason: "missing", reference_scope: "retained-closure" },
     });
   } finally {
