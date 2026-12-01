@@ -1,4 +1,4 @@
-import { structured } from "../../support/mcp/toolResult.js";
+import { callOk, structured } from "../../support/mcp/toolResult.js";
 import { connectFixtureClient } from "../../support/mcp/mcpFixture.js";
 import { unknownTarget } from "../../../src/domain/targetIdentity.js";
 import { readFile, writeFile } from "node:fs/promises";
@@ -76,6 +76,7 @@ const providerWithCapabilities = (
     capabilities: () => capabilities,
     createClient: () => ({
       execute: (operation) => {
+        if (operation === "health") return Promise.resolve(ok(null));
         return Promise.resolve(
           err(
             new AnalysisCapabilityUnavailableError(
@@ -204,10 +205,8 @@ it("does not record capability unavailability without supporting Evidence", asyn
     { name: "unavailable-unknown", version: "1" },
     resources,
   );
-  await client.callTool({
-    name: "open_binary",
-    arguments: { path: process.execPath },
-  });
+  // With nothing open the call below fails for another reason.
+  await callOk(client, "open_binary", { path: process.execPath });
 
   const unavailable = await client.callTool({
     name: "procedure_pseudo_code",
@@ -218,7 +217,13 @@ it("does not record capability unavailability without supporting Evidence", asyn
   expect(unavailable.isError).toBe(true);
   expect(structured(unavailable)).toMatchObject({
     error: {
-      category: "unavailable",
+      code: "capability_unavailable",
+      category: "unsupported_provider",
+      details: {
+        provider_id: "fixture",
+        operation: "procedure_pseudo_code",
+        reason: "Decompiler is not installed.",
+      },
     },
   });
   expect(
