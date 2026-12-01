@@ -15,14 +15,29 @@ it("retains ISO 9660 volume and entry facts through compiled MCP", async () => {
   const root = await createTestTempDirectory("rea-iso9660-mcp-");
   const path = join(root, "media.iso");
   const payload = Buffer.from("payload-bytes");
-  const units = Buffer.from("interleaved-bytes");
+  const unitSize = 2048;
+  const first = Buffer.alloc(unitSize, 0x11);
+  const second = Buffer.alloc(unitSize, 0x22);
+  const tail = Buffer.from("last unit");
+  const gap = Buffer.alloc(unitSize, 0xfe);
+  const units = Buffer.concat([first, second, tail]);
   const { bytes, layout } = buildIso9660Image({
     joliet: true,
     files: [
       { path: "data/payload.bin", bytes: payload },
-      { path: "units.bin", bytes: units, interleaved: true },
+      {
+        path: "units.bin",
+        bytes: Buffer.concat([first, gap, second, gap, tail]),
+        interleaved: true,
+      },
     ],
   });
+  // Each directory record declares the logical size, excluding the gap blocks.
+  for (const records of [layout.primaryRecords, layout.jolietRecords]) {
+    const record = records.get("units.bin")!;
+    bytes.writeUInt32LE(units.length, record + 10);
+    bytes.writeUInt32BE(units.length, record + 14);
+  }
   await writeFile(path, bytes);
   const { call } = await connectLocalToolsMcp({
     REA_MCP_INPUT_SCHEMA_PROFILE: "compact",
@@ -56,15 +71,20 @@ it("retains ISO 9660 volume and entry facts through compiled MCP", async () => {
         }),
       }),
     );
-    expect(inventory.occurrences).toContainEqual(
-      expect.objectContaining({
-        logical_path: "units.bin",
-        hash_status: "verified",
-        format_metadata: expect.objectContaining({
-          extent_layout: "interleaved",
-        }),
-      }),
+    const unitsOccurrence = inventory.occurrences.find(
+      (row: { logical_path: string }) => row.logical_path === "units.bin",
     );
+    expect(unitsOccurrence).toMatchObject({
+      hash_status: "verified",
+      format_metadata: { extent_layout: "interleaved" },
+    });
+    const unitsNode = inventory.nodes.find(
+      (node) => node.artifact_id === unitsOccurrence?.artifact_id,
+    );
+    expect(unitsNode).toMatchObject({
+      size: units.length,
+      sha256: createHash("sha256").update(units).digest("hex"),
+    });
     expect(inventory.nodes).toContainEqual(
       expect.objectContaining({
         sha256: createHash("sha256").update(payload).digest("hex"),
