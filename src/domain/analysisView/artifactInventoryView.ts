@@ -1,3 +1,4 @@
+import { viewParentIdentity } from "./viewParentIdentity.js";
 import { appendToMapList } from "../appendToMapList.js";
 import {
   artifactGraphManifestSchema,
@@ -430,9 +431,7 @@ export const projectArtifactInventoryView = (
     ...(inspection?.limitations ?? []),
   ]);
   const shared = {
-    parent_evidence_id: parent.evidenceId,
-    parent_operation: operation,
-    parent_digest: parent.evidenceId.slice(3),
+    ...viewParentIdentity(parent, operation),
     artifact: {
       path: parent.artifact?.path ?? "",
       sha256: inventory.manifest.root_sha256,

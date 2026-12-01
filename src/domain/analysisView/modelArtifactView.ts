@@ -1,3 +1,4 @@
+import { viewParentIdentity } from "./viewParentIdentity.js";
 import {
   modelArtifactViewRequestSchema,
   modelTypeRowSchema,
@@ -203,9 +204,7 @@ export const projectModelArtifactView = (
     typeRows,
   } = parsed.value;
   const shared = {
-    parent_evidence_id: parent.evidenceId,
-    parent_operation: "inspect_model_artifact" as const,
-    parent_digest: parent.evidenceId.slice(3),
+    ...viewParentIdentity(parent, "inspect_model_artifact"),
     artifact: { path: report.artifact.path, sha256: report.artifact.sha256 },
     limitations: boundedViewLimitations(parent, report.limitations),
     unknowns: [

@@ -1,3 +1,4 @@
+import { viewParentIdentity } from "./viewParentIdentity.js";
 import { appendToMapList } from "../appendToMapList.js";
 import { isImmutableJsonSnapshot } from "../immutableJson.js";
 import { isJavaScriptModuleUnit } from "../javascript/javascriptModuleUnits.js";
@@ -328,9 +329,7 @@ const parentFields = (
   return {
     limitationCount: mergedLimitations.length,
     fields: {
-      parent_evidence_id: parent.evidenceId,
-      parent_operation: "analyze_javascript_application" as const,
-      parent_digest: parent.evidenceId.slice(3),
+      ...viewParentIdentity(parent, "analyze_javascript_application"),
       artifact: {
         path: analysis.input_path,
         sha256: analysis.root_artifact_sha256,

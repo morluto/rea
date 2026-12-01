@@ -544,8 +544,7 @@ describe("LabviewArtifactProvider", () => {
       const result = await provider.inspect({ path });
       if (result.ok) throw new Error("expected a refusal");
       expect(result.error).toBeInstanceOf(AnalysisInputError);
-      if (!(result.error instanceof AnalysisInputError)) throw result.error;
-      return result.error.issues[0]?.message ?? "";
+      return projectAnalysisError(result.error);
     } finally {
       await provider.close();
     }
@@ -572,15 +571,18 @@ describe("LabviewArtifactProvider", () => {
       Buffer.concat([Buffer.from("MZ"), Buffer.alloc(30)]),
     ],
   ])("refuses %s as not LabVIEW, not as an unreadable PE", async (_, bytes) => {
-    const message = await refusalMessage("input.bin", bytes);
-    expect(message).toContain("not a LabVIEW RSRC container");
-    expect(message).not.toContain("could not be read");
+    const refusal = await refusalMessage("input.bin", bytes);
+    // The path is well formed, so the schema cannot correct it.
+    expect(refusal.recovery).toBeUndefined();
+    expect(refusal.remediation.action).toContain("Select a LabVIEW VI");
+    expect(refusal.message).toContain("not a LabVIEW RSRC container");
+    expect(refusal.message).not.toContain("could not be read");
   });
 
   it("reports a declared PE that cannot be admitted as unexamined", async () => {
     // "PE\0\0" at e_lfanew followed by a truncated COFF header.
-    const message = await refusalMessage("broken.exe", mzWith("PE\0\0", 4));
-    expect(message).toContain("could not be read");
+    const refusal = await refusalMessage("broken.exe", mzWith("PE\0\0", 4));
+    expect(JSON.stringify(refusal)).toContain("could not be read");
   });
 
   it("rejects a section-start table that overlaps the block headers", () => {

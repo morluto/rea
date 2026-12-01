@@ -190,7 +190,7 @@ msgstr "Του N0zoM1z0 · 10 Οκτωβρίου 2026"
 #: website/public/examples/dino-lab/index.html:520
 #: website/public/faq/index.html:619
 #: website/public/first-investigation/index.html:579
-#: website/public/get-started/index.html:1897
+#: website/public/get-started/index.html:1902
 #: website/public/guides/browser/index.html:552
 #: website/public/guides/index.html:346
 #: website/public/guides/javascript/index.html:556
@@ -5035,10 +5035,10 @@ msgstr "Τερματικό"
 #: website/public/get-started/index.html:1617
 #: website/public/get-started/index.html:1676
 #: website/public/get-started/index.html:1695
-#: website/public/get-started/index.html:1717
-#: website/public/get-started/index.html:1760
-#: website/public/get-started/index.html:1790
-#: website/public/get-started/index.html:1812
+#: website/public/get-started/index.html:1719
+#: website/public/get-started/index.html:1765
+#: website/public/get-started/index.html:1795
+#: website/public/get-started/index.html:1817
 msgctxt "page:get-started/index.html"
 msgid "Copy"
 msgstr "Αντιγραφή"
@@ -5304,7 +5304,7 @@ msgstr ""
 "θα εμφανιστεί η διαδρομή του."
 
 #: website/public/get-started/index.html:1022
-#: website/public/get-started/index.html:1783
+#: website/public/get-started/index.html:1788
 msgctxt "page:get-started/index.html"
 msgid "In a terminal, put quotes around a path that contains spaces."
 msgstr ""
@@ -5460,18 +5460,18 @@ msgstr ""
 " εντοπίζει μια υπάρχουσα εγκατάσταση ή προτείνει ένα σχέδιο εγκατάστασης για"
 " έγκρισή σας."
 
-#: website/public/get-started/index.html:1741
+#: website/public/get-started/index.html:1746
 msgctxt "page:get-started/index.html"
 msgid "Getting help"
 msgstr "Βρείτε βοήθεια"
 
-#: website/public/get-started/index.html:1743
+#: website/public/get-started/index.html:1748
 msgctxt "page:get-started/index.html"
 msgid "If your agent doesn't see REA"
 msgstr "Αν ο βοηθός σας δεν βλέπει το REA"
 
 #. {ph0}: <code>doctor</code>
-#: website/public/get-started/index.html:1744
+#: website/public/get-started/index.html:1749
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -5481,22 +5481,22 @@ msgstr ""
 "Επανεκκινήστε ή επανασυνδέστε την εφαρμογή μετά τη ρύθμιση. Ελέγξτε τη "
 "σύνδεσή της με το REA χρησιμοποιώντας το {ph0}· για το Codex:"
 
-#: website/public/get-started/index.html:1755
+#: website/public/get-started/index.html:1760
 msgctxt "page:get-started/index.html"
 msgid "If a provider needs attention"
 msgstr "Αν ένας πάροχος ανάλυσης χρειάζεται έλεγχο"
 
-#: website/public/get-started/index.html:1756
+#: website/public/get-started/index.html:1761
 msgctxt "page:get-started/index.html"
 msgid "Check the provider you're using. For Ghidra:"
 msgstr "Ελέγξτε τον πάροχο ανάλυσης που χρησιμοποιείτε. Για το Ghidra:"
 
-#: website/public/get-started/index.html:1759
+#: website/public/get-started/index.html:1764
 msgctxt "page:get-started/index.html"
 msgid "Check one provider"
 msgstr "Έλεγχος ενός παρόχου ανάλυσης"
 
-#: website/public/get-started/index.html:1771
+#: website/public/get-started/index.html:1776
 msgctxt "page:get-started/index.html"
 msgid "The report gives the failed check and a suggested next step."
 msgstr ""
@@ -5506,7 +5506,7 @@ msgstr ""
 #. {ph1}: </a >
 #. {ph2}: <span>
 #. {ph3}: </span>
-#: website/public/get-started/index.html:1837
+#: website/public/get-started/index.html:1842
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -5519,7 +5519,7 @@ msgstr ""
 #. {ph1}: </a >
 #. {ph2}: <span >
 #. {ph3}: </span >
-#: website/public/get-started/index.html:1841
+#: website/public/get-started/index.html:1846
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -5533,7 +5533,7 @@ msgstr ""
 #. {ph1}: </a >
 #. {ph2}: <span>
 #. {ph3}: </span>
-#: website/public/get-started/index.html:1848
+#: website/public/get-started/index.html:1853
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -5547,7 +5547,7 @@ msgstr ""
 #. {ph1}: </a >
 #. {ph2}: <span>
 #. {ph3}: </span>
-#: website/public/get-started/index.html:1852
+#: website/public/get-started/index.html:1857
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -5623,12 +5623,12 @@ msgctxt "page:get-started/index.html"
 msgid "Copy CLI installation command"
 msgstr "Αντιγραφή εντολής εγκατάστασης CLI"
 
-#: website/public/get-started/index.html:1760
+#: website/public/get-started/index.html:1765
 msgctxt "page:get-started/index.html"
 msgid "Copy provider diagnosis command"
 msgstr "Αντιγραφή εντολής διάγνωσης παρόχου ανάλυσης"
 
-#: website/public/get-started/index.html:1897
+#: website/public/get-started/index.html:1902
 msgctxt "page:get-started/index.html"
 msgid "Back to top"
 msgstr "Επιστροφή στην κορυφή"
@@ -14464,17 +14464,8 @@ msgstr ""
 "Αντικαταστήστε το {ph0} με ένα όνομα ή μια διεύθυνση συνάρτησης από τη λίστα"
 " συναρτήσεων του στόχου. Το Ghidra πρέπει να έχει ρυθμιστεί πρώτα."
 
-#: website/public/get-started/index.html:1710
-msgctxt "page:get-started/index.html"
-msgid ""
-"On macOS or Linux, you can also use the curl installer after preparing "
-"Node.js:"
-msgstr ""
-"Σε macOS ή Linux, μπορείτε επίσης να χρησιμοποιήσετε το πρόγραμμα "
-"εγκατάστασης μέσω curl αφού προετοιμάσετε το Node.js:"
-
 #. {ph0}: <code>rea setup</code>
-#: website/public/get-started/index.html:1728
+#: website/public/get-started/index.html:1733
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -14484,7 +14475,7 @@ msgstr ""
 "Ακολουθήστε τις οδηγίες ρύθμισης για να συνδέσετε τον βοηθό σας. Αν δεν "
 "εμφανιστούν, εκτελέστε {ph0}."
 
-#: website/public/get-started/index.html:1748
+#: website/public/get-started/index.html:1753
 msgctxt "page:get-started/index.html"
 msgid ""
 "Use the client check in step 3 with your setup ID. In editor clients, enable"
@@ -14494,12 +14485,12 @@ msgstr ""
 "ρύθμισής σας. Σε εφαρμογές επεξεργασίας κώδικα, ενεργοποιήστε το REA στις "
 "ρυθμίσεις MCP και επιτρέψτε τα εργαλεία του στη συνομιλία του βοηθού."
 
-#: website/public/get-started/index.html:1776
+#: website/public/get-started/index.html:1781
 msgctxt "page:get-started/index.html"
 msgid "Windows, WSL and paths with spaces"
 msgstr "Windows, WSL και διαδρομές με κενά"
 
-#: website/public/get-started/index.html:1777
+#: website/public/get-started/index.html:1782
 msgctxt "page:get-started/index.html"
 msgid ""
 "Use Windows PowerShell for Windows clients and analysis tools. If your agent"
@@ -14512,19 +14503,19 @@ msgstr ""
 "Οι πάροχοι ανάλυσης χωρίς γραφικό περιβάλλον εκτελούνται στο ίδιο σύστημα με"
 " το REA."
 
-#: website/public/get-started/index.html:1786
+#: website/public/get-started/index.html:1791
 msgctxt "page:get-started/index.html"
 msgid "Windows setup command:"
 msgstr "Εντολή ρύθμισης για Windows:"
 
-#: website/public/get-started/index.html:1803
+#: website/public/get-started/index.html:1808
 msgctxt "page:get-started/index.html"
 msgid "Update or remove REA"
 msgstr "Ενημερώστε ή αφαιρέστε το REA"
 
 #. {ph0}: <code>rea update</code>
 #. {ph1}: <code>npx rea-agents@latest uninstall</code>
-#: website/public/get-started/index.html:1823
+#: website/public/get-started/index.html:1828
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -14537,7 +14528,7 @@ msgstr ""
 #. {ph0}: <a href="https://github.com/morluto/rea/blob/main/docs/getting-
 #. started/installation.md#diagnose-update-and-remove" >
 #. {ph1}: </a >
-#: website/public/get-started/index.html:1829
+#: website/public/get-started/index.html:1834
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid "{ph0}Update and uninstall details{ph1}"
@@ -14569,9 +14560,9 @@ msgstr "Αντιγραφή εντολής ρύθμισης REA για Windows"
 #: website/public/get-started/index.html:1357
 #: website/public/get-started/index.html:1374
 #: website/public/get-started/index.html:1695
-#: website/public/get-started/index.html:1717
-#: website/public/get-started/index.html:1790
-#: website/public/get-started/index.html:1812
+#: website/public/get-started/index.html:1719
+#: website/public/get-started/index.html:1795
+#: website/public/get-started/index.html:1817
 msgctxt "page:get-started/index.html"
 msgid "Copy command"
 msgstr "Αντιγραφή εντολής"
@@ -14978,7 +14969,7 @@ msgstr ""
 
 #. {ph0}: <code>rea</code>
 #. {ph1}: <code>"$HOME/.local/bin/rea" setup</code>
-#: website/public/get-started/index.html:1732
+#: website/public/get-started/index.html:1737
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -16001,7 +15992,7 @@ msgstr ""
 "Ακολουθήστε την εντολή ανανέωσης της ρύθμισης που εμφανίζει η ενημέρωση. Για"
 " μεμονωμένες εντολές CLI, χρησιμοποιήστε {ph0} και έπειτα την εντολή."
 
-#: website/public/get-started/index.html:1804
+#: website/public/get-started/index.html:1809
 msgctxt "page:get-started/index.html"
 msgid ""
 "To refresh your agent connection, run the latest setup command again, review"
@@ -16019,7 +16010,7 @@ msgstr ""
 #: website/public/examples/dino-lab/index.html:494
 #: website/public/faq/index.html:593
 #: website/public/first-investigation/index.html:553
-#: website/public/get-started/index.html:1871
+#: website/public/get-started/index.html:1876
 #: website/public/guides/browser/index.html:526
 #: website/public/guides/index.html:320
 #: website/public/guides/javascript/index.html:530
@@ -16046,7 +16037,7 @@ msgstr ""
 #: website/public/examples/dino-lab/index.html:497
 #: website/public/faq/index.html:596
 #: website/public/first-investigation/index.html:556
-#: website/public/get-started/index.html:1874
+#: website/public/get-started/index.html:1879
 #: website/public/guides/browser/index.html:529
 #: website/public/guides/index.html:323
 #: website/public/guides/javascript/index.html:533
@@ -16071,7 +16062,7 @@ msgstr "Προϊόν"
 #: website/public/examples/dino-lab/index.html:499
 #: website/public/faq/index.html:598
 #: website/public/first-investigation/index.html:558
-#: website/public/get-started/index.html:1876
+#: website/public/get-started/index.html:1881
 #: website/public/guides/browser/index.html:531
 #: website/public/guides/index.html:325
 #: website/public/guides/javascript/index.html:535
@@ -16097,7 +16088,7 @@ msgstr "{ph0}Ξεκινήστε{ph1}"
 #: website/public/examples/dino-lab/index.html:500
 #: website/public/faq/index.html:599
 #: website/public/first-investigation/index.html:559
-#: website/public/get-started/index.html:1877
+#: website/public/get-started/index.html:1882
 #: website/public/guides/browser/index.html:532
 #: website/public/guides/index.html:326
 #: website/public/guides/javascript/index.html:536
@@ -16123,7 +16114,7 @@ msgstr "{ph0}Οδηγοί{ph1}"
 #: website/public/examples/dino-lab/index.html:501
 #: website/public/faq/index.html:600
 #: website/public/first-investigation/index.html:560
-#: website/public/get-started/index.html:1878
+#: website/public/get-started/index.html:1883
 #: website/public/guides/browser/index.html:533
 #: website/public/guides/index.html:327
 #: website/public/guides/javascript/index.html:537
@@ -16149,7 +16140,7 @@ msgstr "{ph0}Μελέτες{ph1}"
 #: website/public/examples/dino-lab/index.html:503
 #: website/public/faq/index.html:602
 #: website/public/first-investigation/index.html:562
-#: website/public/get-started/index.html:1880
+#: website/public/get-started/index.html:1885
 #: website/public/guides/browser/index.html:535
 #: website/public/guides/index.html:329
 #: website/public/guides/javascript/index.html:539
@@ -16173,7 +16164,7 @@ msgstr "{ph0}Τεκμηρίωση{ph1}"
 #: website/public/examples/dino-lab/index.html:507
 #: website/public/faq/index.html:606
 #: website/public/first-investigation/index.html:566
-#: website/public/get-started/index.html:1884
+#: website/public/get-started/index.html:1889
 #: website/public/guides/browser/index.html:539
 #: website/public/guides/index.html:333
 #: website/public/guides/javascript/index.html:543
@@ -16198,7 +16189,7 @@ msgstr "Κοινότητα"
 #: website/public/examples/dino-lab/index.html:511
 #: website/public/faq/index.html:610
 #: website/public/first-investigation/index.html:570
-#: website/public/get-started/index.html:1888
+#: website/public/get-started/index.html:1893
 #: website/public/guides/browser/index.html:543
 #: website/public/guides/index.html:337
 #: website/public/guides/javascript/index.html:547
@@ -16224,7 +16215,7 @@ msgstr "{ph0}X{ph1}"
 #: website/public/examples/dino-lab/index.html:512
 #: website/public/faq/index.html:611
 #: website/public/first-investigation/index.html:571
-#: website/public/get-started/index.html:1889
+#: website/public/get-started/index.html:1894
 #: website/public/guides/browser/index.html:544
 #: website/public/guides/index.html:338
 #: website/public/guides/javascript/index.html:548
@@ -16250,7 +16241,7 @@ msgstr "{ph0}Συνεισφέροντες{ph1}"
 #: website/public/examples/dino-lab/index.html:516
 #: website/public/faq/index.html:615
 #: website/public/first-investigation/index.html:575
-#: website/public/get-started/index.html:1893
+#: website/public/get-started/index.html:1898
 #: website/public/guides/browser/index.html:548
 #: website/public/guides/index.html:342
 #: website/public/guides/javascript/index.html:552
@@ -16266,6 +16257,26 @@ msgstr "{ph0}Συνεισφέροντες{ph1}"
 msgctxt "shared"
 msgid "{ph0}MIT license{ph1}"
 msgstr "{ph0}Άδεια MIT{ph1}"
+
+#: website/public/get-started/index.html:1710
+msgctxt "page:get-started/index.html"
+msgid ""
+"On macOS or Linux, prepare Node.js first. Review an installer from a release"
+" tag before running it. This example uses 6.10.1. The default-branch script "
+"tracks main and is not a pinned release."
+msgstr ""
+"Σε macOS ή Linux, προετοιμάστε πρώτα το Node.js. Ελέγξτε ένα πρόγραμμα "
+"εγκατάστασης από μια ετικέτα έκδοσης πριν το εκτελέσετε. Αυτό το παράδειγμα "
+"χρησιμοποιεί την έκδοση 6.10.1. Το σενάριο του προεπιλεγμένου κλάδου "
+"ακολουθεί το main και δεν είναι συνδεδεμένο με μια συγκεκριμένη έκδοση."
+
+#~ msgctxt "page:get-started/index.html"
+#~ msgid ""
+#~ "On macOS or Linux, you can also use the curl installer after preparing "
+#~ "Node.js:"
+#~ msgstr ""
+#~ "Σε macOS ή Linux, μπορείτε επίσης να χρησιμοποιήσετε το πρόγραμμα "
+#~ "εγκατάστασης μέσω curl αφού προετοιμάσετε το Node.js:"
 
 #~ msgctxt "page:blog/index.html"
 #~ msgid "REA home"

@@ -33,6 +33,7 @@ it.each([undefined, "Restore the fixture runtime."])(
         return {
           code: "provider_unavailable",
           category: "unavailable",
+          retry: "same_call",
           ...(remediation === undefined ? {} : { remediation }),
           continuing: { remediationAction: "Use the current fixture session." },
         };
@@ -100,11 +101,7 @@ it.each([
           "kuna",
           "list_strings",
           "first refusal",
-          {
-            ...(activeRepair === undefined
-              ? {}
-              : { remediationAction: activeRepair }),
-          },
+          activeRepair === undefined ? {} : { remediationAction: activeRepair },
         ),
       ),
     );

@@ -167,7 +167,7 @@ it("refuses descriptors past the default count and admits them on retry through 
     const { error } = parseMcpToolError(await call("inspect_artifact", {}));
     expect(error).toMatchObject({
       code: "partial",
-      retryable: true,
+      retryable: false,
       details: {
         reason: "limit",
         reader_limit: {

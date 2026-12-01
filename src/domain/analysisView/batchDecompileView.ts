@@ -3,6 +3,7 @@ import {
   PLACEHOLDER_COVERAGE,
   selectByteBoundedViewRows,
 } from "./byteBoundedViewRows.js";
+import { viewParentIdentity } from "./viewParentIdentity.js";
 import { z } from "zod";
 import {
   committedProviderSchema,
@@ -329,9 +330,7 @@ export const projectBatchDecompileView = (
   if (!parsed.ok) return parsed;
   const batch = parsed.value;
   const shared = {
-    parent_evidence_id: parent.evidenceId,
-    parent_operation: OPERATION,
-    parent_digest: parent.evidenceId.slice(3),
+    ...viewParentIdentity(parent, OPERATION),
     artifact: parent.artifact ?? null,
     limitations: boundedViewLimitations(parent),
     unknowns: boundedViewMessages(

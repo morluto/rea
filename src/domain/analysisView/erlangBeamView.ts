@@ -1,3 +1,4 @@
+import { viewParentIdentity } from "./viewParentIdentity.js";
 import { z } from "zod";
 import { erlangBeamSchema, type ErlangBeam } from "../erlang/beam.js";
 import { ok } from "../result.js";
@@ -177,9 +178,7 @@ export const projectErlangBeamView = (
     limitation_count: limitations.length,
   };
   const shared = {
-    parent_evidence_id: parent.evidenceId,
-    parent_operation: "inspect_erlang_beam" as const,
-    parent_digest: parent.evidenceId.slice(3),
+    ...viewParentIdentity(parent, "inspect_erlang_beam"),
     artifact: {
       path: identity.artifact.path,
       sha256: identity.artifact.sha256,
