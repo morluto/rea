@@ -168,14 +168,11 @@ export const analysisErrorRemediationAction = (
       analysisErrorRelatedInputs(error),
     );
   if (error instanceof AnalysisResourceConstraintError) {
-    // A typed limit owns its recovery: it compares the measured requirement
-    // with the control's maximum, which producer prose cannot keep in step.
+    if (error.remediationAction !== undefined) return error.remediationAction;
     const refusal = analysisErrorRefusal(error);
-    if (refusal !== undefined)
-      return analysisRefusalRemediation(refusal, callerLifetime);
-    return (
-      error.remediationAction ?? measuredResourceRemediation(error.resource)
-    );
+    return refusal === undefined
+      ? measuredResourceRemediation(error.resource)
+      : analysisRefusalRemediation(refusal, callerLifetime);
   }
   if (
     error instanceof AnalysisTimeoutError &&
