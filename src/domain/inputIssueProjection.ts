@@ -38,6 +38,16 @@ export const analysisInputErrorFromIssues = (
     ],
   );
 
+/** Report one semantic refusal after the caller input has passed schema validation. */
+export const invalidAnalysisInputValue = (
+  operation: string,
+  path: readonly (string | number)[],
+  message: string,
+): AnalysisInputError =>
+  new AnalysisInputError(operation, { userMessage: message }, [
+    { path, reason: "invalid_value", message },
+  ]);
+
 /** Remove only the internal operation/input envelope from caller correction paths. */
 export const analysisOperationInputErrorFromIssues = (
   operation: string,
