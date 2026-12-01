@@ -650,7 +650,7 @@ it("reports a capability refusal as retryable once its cleanup settles", () => {
     "inspect",
     "the selected provider is unavailable",
     {
-      retryable: true,
+      retry: "same_call",
       cleanup: { reason: "close denied", resources: ["owned-worker"] },
     },
   );

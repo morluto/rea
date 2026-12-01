@@ -289,9 +289,11 @@ describe("analysis error projection: operational diagnostics", () => {
       requestId: 4,
     });
     const exited = projectAnalysisError(exitedError);
+    // The same call does not relaunch the exited bridge; the caller restarts
+    // the owned provider first.
     expect(exited).toMatchObject({
       code: "provider_unavailable",
-      retryable: true,
+      retryable: false,
       details: {
         stage: "analysis",
         provider_state: "exited",
@@ -553,7 +555,7 @@ describe("Hopper error catalogue", () => {
     ["", new HopperProcessError(7, { operation: "search_strings" })],
     ["", new HopperStartError()],
     [
-      "Apple Events authorization denied",
+      "Apple Events authorization denied or another REA session owns the target",
       new HopperStartError({
         launchRejection: hopperAppleEventsAuthorizationRejection,
       }),
@@ -571,6 +573,9 @@ describe("Hopper error catalogue", () => {
         discriminant,
         code: projected.code,
         category: projected.category,
+        retry: expect.stringMatching(
+          projected.retryable ? /^same_call$/u : /^(change_first|never)$/u,
+        ),
         retryableByDefault: projected.retryable,
       });
     },

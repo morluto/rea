@@ -154,7 +154,7 @@ const projectPrimarySessionError = (
         failure.cause.message,
         {
           ...context,
-          retryable: true,
+          retry: "same_call",
           userMessage: `${failure.cause.message}. Sessions share a checkpointed target; one at a time saves it.`,
           remediationAction: ghidraCheckpointSaveWaitRecovery(
             failure.cause.wait,
@@ -171,7 +171,6 @@ const projectPrimarySessionError = (
         failure.cause.message,
         {
           ...context,
-          retryable: false,
           userMessage: `${failure.cause.message}.`,
           remediationAction:
             "Reopen the target: call open_binary again for this path, or rerun the CLI command. The current checkpoint is intact and REA_GHIDRA_CHECKPOINT_DIR needs no change.",

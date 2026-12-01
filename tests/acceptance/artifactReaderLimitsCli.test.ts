@@ -247,7 +247,7 @@ for (const reader of readers)
     expect(refused.exitCode).toBe(1);
     expect(refused.json).toMatchObject({
       code: "partial",
-      retryable: true,
+      retryable: false,
       details: {
         reader_limit: {
           parameter: reader.parameter,
@@ -332,7 +332,7 @@ test("admits the same vbmeta image above the default 4096-descriptor admission",
   expect(refused.exitCode).toBe(1);
   expect(refused.json).toMatchObject({
     code: "partial",
-    retryable: true,
+    retryable: false,
     details: {
       reader_limit: {
         parameter: "artifact_limits.android_vbmeta.descriptor_count",

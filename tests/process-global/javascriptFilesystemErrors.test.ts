@@ -85,6 +85,22 @@ it.each([
             boundary: "filesystem-read",
           },
         });
+      // Descriptor pressure is occupied host capacity; the readable control
+      // below shows the unchanged call succeeds once it clears.
+      else if (code === "EMFILE")
+        expect(result.error).toMatchObject({
+          code: "resource_constraint",
+          retryable: true,
+          details: {
+            resource: "capacity",
+            reported_limits: {
+              input_path: root,
+              path: root,
+              system_code: code,
+              syscall: method,
+            },
+          },
+        });
       else
         expect(result.error).toMatchObject({
           code: "artifact_operation_failed",

@@ -97,19 +97,36 @@ it("projects nested workflow-publication recovery for the actual caller lifetime
 
 describe("agent recovery metadata", () => {
   it("distinguishes deterministic duplicate identities from stale update revisions", () => {
+    const unknownId = `unk_${"1".repeat(64)}`;
     const duplicate = projectAnalysisError(
-      new UnknownRegistryError("already-exists"),
+      new UnknownRegistryError("already-exists", {
+        existingUnknownId: unknownId,
+      }),
     );
     expect(duplicate).toMatchObject({
       code: "invalid_request",
       category: "invalid_input",
       retryable: false,
-      details: { reason: "already-exists" },
+      details: { reason: "already-exists", existing_unknown_id: unknownId },
     });
     expect(analysisErrorProjectionSchema.parse(duplicate)).toEqual(duplicate);
-    expect(
-      projectAnalysisError(new UnknownRegistryError("revision-conflict")),
-    ).toMatchObject({ code: "revision_conflict", retryable: true });
+    // A stale expected_revision cannot succeed unchanged: the caller re-reads
+    // the reported revision first.
+    const conflict = projectAnalysisError(
+      new UnknownRegistryError("revision-conflict", { currentRevision: 3 }),
+    );
+    expect(conflict).toMatchObject({
+      code: "revision_conflict",
+      retryable: false,
+      message:
+        "The unknown's stored revision is 3, which does not match expected_revision.",
+      remediation: {
+        action:
+          "Retry update_unknown with expected_revision 3 after reviewing the current state with list_unknowns.",
+      },
+      details: { reason: "revision-conflict", current_revision: 3 },
+    });
+    expect(analysisErrorProjectionSchema.parse(conflict)).toEqual(conflict);
   });
 
   it.each(["history_gap", "revision_chain"] as const)(
@@ -221,7 +238,6 @@ describe("capability failure retry disposition", () => {
     {
       name: "an explicit refusal keeps its producer guidance",
       options: {
-        retryable: false,
         remediationAction: "Use the documented host workflow.",
         userMessage: "Host capability unavailable.",
       },
@@ -232,22 +248,22 @@ describe("capability failure retry disposition", () => {
     },
     {
       name: "a transient failure can retry without switching targets",
-      options: { retryable: true },
+      options: { retry: "same_call" },
       category: "unavailable",
       retryable: true,
       action: expect.stringContaining("retry the same analysis"),
       message: "Required runtime controls are unavailable for this attempt.",
     },
     {
-      name: "a transient refusal keeps its producer's recovery steps",
+      name: "a refusal the caller must act on first is not retryable unchanged",
       options: {
-        retryable: true,
+        retry: "change_first",
         remediationAction:
           "Choose an explicit disposition, then retry closing.",
         userMessage: "Close requires an explicit disposition.",
       },
       category: "unavailable",
-      retryable: true,
+      retryable: false,
       action: "Choose an explicit disposition, then retry closing.",
       message: "Close requires an explicit disposition.",
     },
@@ -281,7 +297,7 @@ describe("capability failure retry disposition", () => {
           "inspect",
           "temporary failure",
           {
-            retryable: true,
+            retry: "same_call",
             cleanup: {
               reason: "owned handle is still live",
               resources: ["native-owner"],
@@ -1356,6 +1372,7 @@ describe("analysis error projection: provider-owned errors", () => {
       return {
         code: "provider_unavailable",
         category: "unavailable",
+        retry: "same_call",
         message: "The example provider stopped.",
         remediation: "Restart the example provider, then retry.",
         details: { stage: "launch" },

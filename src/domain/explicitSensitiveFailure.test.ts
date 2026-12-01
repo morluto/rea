@@ -284,7 +284,7 @@ it("preserves a retryable capability failure through explicit-value redaction", 
     "mitmproxy",
     "inspect_web_network_capture",
     "Runtime admission for /targets/private/capture failed transiently",
-    { retryable: true },
+    { retry: "same_call" },
   );
   expect(projectAnalysisError(error).retryable).toBe(true);
   const result = redactExplicitFailure(error, ["private"]);

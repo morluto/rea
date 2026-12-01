@@ -27,10 +27,22 @@ import {
 
 /** Hopper's caller-facing code and category; presentations and the catalogue read it. */
 const HOPPER_CLASSIFICATIONS = {
-  timeout: { code: "provider_timeout", category: "timeout" },
-  cancelled: { code: "cancelled", category: "cancelled" },
-  protocol: { code: "unreadable_output", category: "execution_failure" },
-  unavailable: { code: "provider_unavailable", category: "unavailable" },
+  timeout: {
+    code: "provider_timeout",
+    category: "timeout",
+    retry: "same_call",
+  },
+  cancelled: { code: "cancelled", category: "cancelled", retry: "same_call" },
+  protocol: {
+    code: "unreadable_output",
+    category: "execution_failure",
+    retry: "never",
+  },
+  unavailable: {
+    code: "provider_unavailable",
+    category: "unavailable",
+    retry: "same_call",
+  },
 } as const satisfies Record<string, AnalysisErrorClassification>;
 
 /** A remote error's classification follows the bridge's diagnostic type. */
@@ -39,13 +51,18 @@ const hopperRemoteClassification = (
 ): AnalysisErrorClassification =>
   diagnosticType === "invalid_request" ||
   diagnosticType === "selector_not_found"
-    ? { code: "invalid_request", category: "invalid_input" }
+    ? {
+        code: "invalid_request",
+        category: "invalid_input",
+        retry: "change_first",
+      }
     : {
         code: "execution_failure",
         category:
           diagnosticType === "authorization"
             ? "unavailable"
             : "execution_failure",
+        retry: diagnosticType === "authorization" ? "change_first" : "never",
       };
 
 /** Base class for failures produced specifically by the Hopper provider. */
@@ -460,6 +477,10 @@ export class HopperProcessError extends HopperError {
     const continuing = this.#continuing();
     return {
       ...HOPPER_CLASSIFICATIONS.unavailable,
+      // The exited or unreachable bridge is not relaunched by the same call:
+      // the caller restarts the owned provider (close_binary, then reopen)
+      // or reads its health first.
+      retry: "change_first",
       message: this.#message(),
       ...(continuing === undefined ? {} : { continuing }),
       remediation:
@@ -649,7 +670,10 @@ export class HopperStartError extends HopperError {
         : this.ownerRunId === undefined
           ? "Check the Hopper launcher and target details, then retry opening the target."
           : `Use the active REA session ${this.ownerRunId} or close it before opening this target again.`,
-      ...(denied ? { retryable: false as const } : {}),
+      // Authorization or another REA session must change before a retry.
+      ...(denied || this.ownerRunId !== undefined
+        ? { retry: "change_first" as const }
+        : {}),
       details: {
         stage: "launch",
         provider_state: "unknown",
@@ -694,20 +718,18 @@ export const hopperErrorCatalogue =
         hopperRemoteClassification(diagnosticType),
       ),
     ),
+    catalogueRow(providerErrorTag("HopperProcessError"), "", {
+      ...HOPPER_CLASSIFICATIONS.unavailable,
+      retry: "change_first",
+    }),
     catalogueRow(
-      providerErrorTag("HopperProcessError"),
+      providerErrorTag("HopperStartError"),
       "",
       HOPPER_CLASSIFICATIONS.unavailable,
     ),
     catalogueRow(
       providerErrorTag("HopperStartError"),
-      "",
-      HOPPER_CLASSIFICATIONS.unavailable,
-    ),
-    catalogueRow(
-      providerErrorTag("HopperStartError"),
-      "Apple Events authorization denied",
-      HOPPER_CLASSIFICATIONS.unavailable,
-      false,
+      "Apple Events authorization denied or another REA session owns the target",
+      { ...HOPPER_CLASSIFICATIONS.unavailable, retry: "change_first" },
     ),
   ];

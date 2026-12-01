@@ -65,7 +65,7 @@ import { analysisErrorRefusal } from "./analysisErrorRefusal.js";
 import { analysisRefusalDetails } from "./analysisRefusal.js";
 import {
   classifyAnalysisError,
-  RETRYABLE_CODES,
+  type AnalysisRetryClass,
 } from "./analysisErrorClassification.js";
 import { isRecord } from "../kernel/isRecord.js";
 import { reportedParseLimit } from "./parseFailure.js";
@@ -569,26 +569,9 @@ const projectError = (
     code,
     category: analysisErrorCategory(error),
     message: analysisErrorUserMessage(error, callerLifetime),
-    retryable:
-      // `retryable` keeps its contract meaning: the unchanged request may
-      // succeed. For a target failure that is exactly a `backoff` hint.
-      (error instanceof AnalysisTargetFailureError &&
-        code !== "cleanup_incomplete" &&
-        targetFailureRetry(error.failure) === "backoff") ||
-      (!(error instanceof AnalysisTargetFailureError) &&
-        RETRYABLE_CODES.has(code) &&
-        error.ownPresentation()?.retryable !== false) ||
-      (error instanceof AnalysisCapabilityUnavailableError &&
-        error.retryable) ||
-      (error._tag === "ProcessCaptureError" &&
-        "retryable" in error &&
-        error.retryable === true) ||
-      (error instanceof ArtifactOperationError &&
-        error.readerLimit?.can_increase === true &&
-        !error.cleanupIncomplete) ||
-      (code === "resource_constraint" &&
-        error instanceof AnalysisResourceConstraintError &&
-        (error.retryable ?? error.resource === "capacity")),
+    // `retryable` keeps its contract meaning: the unchanged request may
+    // succeed. Only the producer's retry class says so.
+    retryable: analysisErrorRetry(error) === "same_call",
     remediation: {
       action:
         cleanupRetry === undefined
@@ -607,6 +590,20 @@ const projectError = (
     ...(recovery === undefined ? {} : { recovery }),
     ...(Object.keys(details).length === 0 ? {} : { details }),
   };
+};
+
+/**
+ * The retry class the failure's producer declared. Owned resources that are
+ * still unreleased must settle before the request can run again, so no
+ * failure with incomplete cleanup is `same_call`.
+ */
+export const analysisErrorRetry = (
+  error: AnalysisError,
+): AnalysisRetryClass => {
+  const { retry } = classifyAnalysisError(primaryAnalysisError(error));
+  return retry === "same_call" && error.cleanupIncomplete
+    ? "change_first"
+    : retry;
 };
 
 const errorRecovery = (
@@ -790,6 +787,12 @@ const artifactStateErrorDetails = (
       ...(error.constraint === undefined
         ? {}
         : { constraint: error.constraint }),
+      ...(error.facts.currentRevision === undefined
+        ? {}
+        : { current_revision: error.facts.currentRevision }),
+      ...(error.facts.existingUnknownId === undefined
+        ? {}
+        : { existing_unknown_id: error.facts.existingUnknownId }),
     };
   if (error instanceof EvidenceFileError)
     return {

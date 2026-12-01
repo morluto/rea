@@ -22,6 +22,7 @@ import {
   AnalysisAccessDeniedError,
   AnalysisOutputError,
 } from "../../domain/analysisErrorCore.js";
+import { hostDescriptorPressure } from "../../process/hostDescriptorPressure.js";
 import { ArtifactOperationError } from "../../domain/artifactOperationError.js";
 import { AnalysisError } from "../../domain/analysisErrorBase.js";
 import type { Evidence } from "../../domain/evidence.js";
@@ -220,20 +221,21 @@ export const analyzeJavaScriptApplicationValidated = async (
         ...(typeof syscall === "string" ? { syscall } : {}),
       };
       return err(
-        cause.code === "EACCES" || cause.code === "EPERM"
-          ? new AnalysisAccessDeniedError(
-              OPERATION,
-              input.input_path,
-              cause.code,
-              { cause, diagnostics },
-            )
-          : new ArtifactOperationError(
-              OPERATION,
-              "io",
-              undefined,
-              cause.message,
-              { cause, diagnostics },
-            ),
+        hostDescriptorPressure(OPERATION, cause, diagnostics) ??
+          (cause.code === "EACCES" || cause.code === "EPERM"
+            ? new AnalysisAccessDeniedError(
+                OPERATION,
+                input.input_path,
+                cause.code,
+                { cause, diagnostics },
+              )
+            : new ArtifactOperationError(
+                OPERATION,
+                "io",
+                undefined,
+                cause.message,
+                { cause, diagnostics },
+              )),
       );
     }
     return err(

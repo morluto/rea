@@ -322,7 +322,7 @@ const redactFailure = (
                 ]),
               ),
             }),
-        ...(error.retryable ? { retryable: true } : {}),
+        retry: error.retry,
       },
     );
   if (error instanceof AnalysisResourceConstraintError)

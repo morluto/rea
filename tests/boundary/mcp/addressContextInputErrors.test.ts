@@ -56,7 +56,7 @@ const createContextRecoverySession = () => {
             operation,
             "temporarily unavailable",
             {
-              retryable: true,
+              retry: "same_call",
               remediationAction: "Wait for the fixture to become ready.",
             },
           ),

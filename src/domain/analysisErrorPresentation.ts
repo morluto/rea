@@ -329,6 +329,13 @@ export const analysisErrorRemediationAction = (
   }
   if (error instanceof UnknownRegistryError && error.reason === "not-found")
     return "Check that the unknown_id belongs to this session, then retry.";
+  if (
+    error instanceof UnknownRegistryError &&
+    error.reason === "revision-conflict"
+  )
+    return error.facts.currentRevision === undefined
+      ? "Read the unknown's current revision with list_unknowns, then retry update_unknown with that expected_revision."
+      : `Retry update_unknown with expected_revision ${String(error.facts.currentRevision)} after reviewing the current state with list_unknowns.`;
   return analysisErrorUserMessage(error);
 };
 
@@ -493,6 +500,13 @@ const outcomeUserMessage = (error: AnalysisError): string => {
     return "The requested residual unknown does not exist in this session. Check the unknown_id and try again.";
   if (error instanceof UnknownRegistryError && error.constraint !== undefined)
     return describeResidualUnknownGraphConstraint(error.constraint);
+  if (
+    error instanceof UnknownRegistryError &&
+    error.reason === "revision-conflict"
+  )
+    return error.facts.currentRevision === undefined
+      ? "The unknown's stored revision does not match expected_revision."
+      : `The unknown's stored revision is ${String(error.facts.currentRevision)}, which does not match expected_revision.`;
   if (error instanceof UnknownRegistryError)
     return "Evidence state changed before the update completed. Refresh the current state and try again.";
   if (error instanceof ConfigurationError)
