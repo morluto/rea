@@ -273,13 +273,16 @@ so select each repository's `.nvmrc` version there rather than one fixed
 version:
 
 ```sh
-if [ -f .nvmrc ]; then
-  node_bin="$HOME/.nvm/versions/node/v$(tr -d '[:space:]v' < .nvmrc)/bin"
-  if [ -x "$node_bin/node" ]; then export PATH="$node_bin:$PATH"; fi
+if [ -f .nvmrc ] && [ -s "${NVM_DIR:-$HOME/.nvm}/nvm.sh" ]; then
+  export NVM_DIR="${NVM_DIR:-$HOME/.nvm}"
+  . "$NVM_DIR/nvm.sh" --no-use
+  nvm use --silent >/dev/null 2>&1 || true
 fi
 ```
 
-Repositories without an installed `.nvmrc` version keep the default Node.js.
+`nvm use` resolves full versions, major versions and aliases such as
+`lts/*`. Repositories without an `.nvmrc`, or whose version is not installed,
+keep the default Node.js.
 
 Run `npm run build:cached` when you need the standalone
 CLI or MCP server; it compiles the runtime and bundles the authored skill.
