@@ -1356,7 +1356,8 @@ export class GdbSessionManager {
                     ? "Multiple live GDB inferiors require an explicit disposition because automatic detach supports only one inferior."
                     : "Live GDB inferiors require an explicit disposition because no durable inferior TTY is verified.",
                   {
-                    retryable: true,
+                    // The caller must detach or kill the inferiors first.
+                    retry: "change_first",
                     // Why automatic detach is refused, as the cleanup code a
                     // forced stop would report, and how many inferiors remain.
                     diagnostics: {

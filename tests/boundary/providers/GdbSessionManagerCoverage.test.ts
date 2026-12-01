@@ -850,7 +850,8 @@ it.each([
       ok: false,
       error: {
         _tag: "AnalysisCapabilityUnavailableError",
-        retryable: true,
+        retry: "change_first",
+        retryable: false,
         diagnostics: {
           inferior_disposition_required: reason,
           live_inferiors: inferiorCount,

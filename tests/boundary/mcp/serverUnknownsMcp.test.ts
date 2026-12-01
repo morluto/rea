@@ -824,9 +824,13 @@ it("preserves graph constraint facts and rejects atomically until input is corre
   const conflict = parseMcpToolError(
     await client.callTool({ name: "update_unknown", arguments: update }),
   ).error;
+  // The stale revision cannot succeed unchanged; the conflict names the
+  // stored revision to retry with.
   expect(conflict).toMatchObject({
     code: "revision_conflict",
-    retryable: true,
+    retryable: false,
+    details: { reason: "revision-conflict", current_revision: 2 },
+    remediation: { action: expect.stringContaining("expected_revision 2") },
   });
 });
 
