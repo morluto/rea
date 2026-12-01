@@ -413,13 +413,28 @@ describe.each([RIZIN, GDB, CUTTER])(
         const retryCleanup = vi.fn<Operations["retryCleanup"]>(async () =>
           err(detach.error),
         );
-        const { client } = await connect({ close, retryCleanup });
+        const execute = vi.fn<Operations["execute"]>(async () =>
+          ok(debuggerTools.evidence()),
+        );
+        const { client } = await connect({ close, retryCleanup, execute });
 
         expect((await client.callTool(closeCall)).isError).toBe(true);
         // Another command is refused while the failed close stays owned.
         const command = await client.callTool(debuggerTools.command);
-        expect(command.isError).toBe(true);
+        // The refusal is the retained close blocker, not another failure.
+        expect(parseMcpToolError(command)).toMatchObject({
+          error: {
+            code: "cleanup_incomplete",
+            details: {
+              operation: closeCall.name,
+              cleanup: "incomplete",
+              resources: [SESSION_ID],
+              cleanup_reason: "fixture detach failed",
+            },
+          },
+        });
         expect(retryCleanup).toHaveBeenCalledOnce();
+        expect(execute).not.toHaveBeenCalled();
 
         const retried = await client.callTool(closeCall);
         expect(retried.isError ?? false, JSON.stringify(retried)).toBe(false);
