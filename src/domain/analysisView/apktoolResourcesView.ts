@@ -1,3 +1,4 @@
+import { viewParentIdentity } from "./viewParentIdentity.js";
 import { z } from "zod";
 
 import {
@@ -214,9 +215,7 @@ export const projectApktoolResourcesView = (
   if (!parsed.ok) return parsed;
   const report = parsed.value;
   const shared = {
-    parent_evidence_id: parent.evidenceId,
-    parent_operation: DECODE_ANDROID_RESOURCES_OPERATION,
-    parent_digest: parent.evidenceId.slice(3),
+    ...viewParentIdentity(parent, DECODE_ANDROID_RESOURCES_OPERATION),
     artifact: { path: report.target.path, sha256: report.target.sha256 },
     limitations: boundedViewLimitations(parent),
     unknowns: [

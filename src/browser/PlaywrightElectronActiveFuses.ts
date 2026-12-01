@@ -111,7 +111,12 @@ export const assertNodeCliInspectArgumentsSupported = async (
       cause instanceof ArtifactReaderFailure &&
       (cause.cleanup !== undefined || cause.reason === "cancelled")
     )
-      throw electronFuseFailure(cause, executablePath, OPERATION);
+      throw electronFuseFailure(
+        cause,
+        executablePath,
+        OPERATION,
+        "executable_path",
+      );
     assertArtifactReadActive(options?.signal);
     // Missing sentinels, format failures, or unreadable fuses leave inspection capability unknown; proceed with launch.
   }

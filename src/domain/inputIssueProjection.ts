@@ -38,6 +38,16 @@ export const analysisInputErrorFromIssues = (
     ],
   );
 
+/** Report one semantic refusal after the caller input has passed schema validation. */
+export const invalidAnalysisInputValue = (
+  operation: string,
+  path: readonly (string | number)[],
+  message: string,
+): AnalysisInputError =>
+  new AnalysisInputError(operation, { userMessage: message }, [
+    { path, reason: "invalid_value", message },
+  ]);
+
 /** Remove only the internal operation/input envelope from caller correction paths. */
 export const analysisOperationInputErrorFromIssues = (
   operation: string,
@@ -333,37 +343,16 @@ const branchAcceptsKey = (
   return true;
 };
 
-const branchHasNonValueKeyIssue = (
-  branchErrors: readonly z.core.$ZodIssue[],
-  key: string,
-  budget?: { remaining: number },
-): boolean => {
-  if (budget !== undefined) {
-    budget.remaining -= 16;
-    if (budget.remaining < 0) throw projectionBudgetExceeded;
-  }
-  for (const err of branchErrors) {
-    if (
-      err.path.length === 1 &&
-      err.path[0] === key &&
-      err.code !== "invalid_value"
-    ) {
-      return true;
-    }
-    if (err.code === "invalid_union" && err.path.length === 0) {
-      const anyNested = err.errors.some((nested) =>
-        branchHasNonValueKeyIssue(nested, key, budget),
-      );
-      if (anyNested) return true;
-    }
-  }
-  return false;
-};
+const isInvalidValueIssue = (code: z.core.$ZodIssue["code"]): boolean =>
+  code === "invalid_value";
 
-const branchHasDirectKeyIssue = (
+const isNonValueIssue = (code: z.core.$ZodIssue["code"]): boolean =>
+  !isInvalidValueIssue(code);
+
+const branchHasKeyIssue = (
   branchErrors: readonly z.core.$ZodIssue[],
   key: string,
-  code: z.core.$ZodIssue["code"],
+  matchesCode: (code: z.core.$ZodIssue["code"]) => boolean,
   budget?: { remaining: number },
 ): boolean => {
   if (budget !== undefined) {
@@ -371,15 +360,16 @@ const branchHasDirectKeyIssue = (
     if (budget.remaining < 0) throw projectionBudgetExceeded;
   }
   for (const err of branchErrors) {
-    if (err.path.length === 1 && err.path[0] === key && err.code === code) {
+    if (err.path.length === 1 && err.path[0] === key && matchesCode(err.code))
       return true;
-    }
-    if (err.code === "invalid_union" && err.path.length === 0) {
-      const anyNested = err.errors.some((nested) =>
-        branchHasDirectKeyIssue(nested, key, code, budget),
-      );
-      if (anyNested) return true;
-    }
+    if (
+      err.code === "invalid_union" &&
+      err.path.length === 0 &&
+      err.errors.some((nested) =>
+        branchHasKeyIssue(nested, key, matchesCode, budget),
+      )
+    )
+      return true;
   }
   return false;
 };
@@ -453,12 +443,12 @@ const resolveUnionDiscriminatorDiagnostic = (
     if (!allBranchesReject) continue;
 
     const anyBranchHasNonValue = currentErrors.some((branch) =>
-      branchHasNonValueKeyIssue(branch, key, budget),
+      branchHasKeyIssue(branch, key, isNonValueIssue, budget),
     );
     if (anyBranchHasNonValue) return "preserve";
 
     const anyBranchHasInvalidValue = currentErrors.some((branch) =>
-      branchHasDirectKeyIssue(branch, key, "invalid_value", budget),
+      branchHasKeyIssue(branch, key, isInvalidValueIssue, budget),
     );
     if (!anyBranchHasInvalidValue) continue;
 
@@ -495,7 +485,7 @@ const narrowUnionBranches = (
     if (
       matchingBranches.length === 0 &&
       currentErrors.some((branch) =>
-        branchHasNonValueKeyIssue(branch, key, budget),
+        branchHasKeyIssue(branch, key, isNonValueIssue, budget),
       )
     )
       break;

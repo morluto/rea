@@ -1,15 +1,17 @@
 /**
  * The `--filter-output` path grammar: comma-separated paths of dot-separated
- * keys, each optionally followed by a `[start,end]` array slice, such as
- * `foo,bar.baz,a[0,3].name`. Commas inside brackets belong to the slice.
+ * keys, each optionally followed by an `[index]` or `[start,end]` array slice,
+ * such as `foo,bar.baz,a[0,3].name`. Omitted slice bounds reach the respective
+ * end of the array. Commas inside brackets belong to the slice.
  * Projection of a result through these paths is owned by the CLI result
  * writer and the JSON Lines selector.
  */
 import { err, ok, type Result } from "../domain/result.js";
 
-/** One step of a filter path: an object key or an array slice. */
+/** One step of a filter path: an object key, array index, or array slice. */
 export type OutputFilterSegment =
   | { readonly key: string }
+  | { readonly index: number }
   | { readonly start: number; readonly end: number };
 
 export type OutputFilterPath = readonly OutputFilterSegment[];
@@ -69,7 +71,14 @@ const parsePath = (
     const invalidStart = Number.isNaN(start) && !legacyStart;
     const invalidEnd = rawEnd !== undefined && Number.isNaN(end);
     if (invalidStart || invalidEnd) return err({ kind: "invalid_slice_bound" });
-    segments.push({ start, end });
+    segments.push(
+      bounds.length === 1 && rawStart.trim() !== ""
+        ? { index: start }
+        : {
+            start,
+            end: rawEnd === undefined || rawEnd.trim() === "" ? Infinity : end,
+          },
+    );
     remaining = remaining.slice(close + 1);
     if (remaining.startsWith(".")) remaining = remaining.slice(1);
   }

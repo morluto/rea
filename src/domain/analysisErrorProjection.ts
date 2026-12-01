@@ -27,12 +27,7 @@ import {
   AnalysisTimeoutError,
   AnalysisResourceConstraintError,
 } from "./analysisErrorCore.js";
-import {
-  TARGET_FAILURE_PROJECTIONS,
-  targetFailureDetails,
-  targetFailureRetry,
-  type TargetFailureRetry,
-} from "./targetFailure.js";
+import { targetFailureDetails } from "./targetFailure.js";
 import {
   ArtifactOperationError,
   integrityCheckMeansChanged,
@@ -580,15 +575,6 @@ const projectError = (
           ? `${remediation}${retentionGuidance}${publicationRemediation}`
           : `${remediation}${retentionGuidance} ${cleanupRetryRemediation(cleanupRetry)}${publicationRemediation}`,
     },
-    ...(error instanceof AnalysisTargetFailureError &&
-    code !== "cleanup_incomplete"
-      ? { retry: targetFailureRetry(error.failure) }
-      : {}),
-    // Every producer of a changed target, typed or not, takes the changed
-    // kind's retry hint.
-    ...(code === "artifact_changed"
-      ? { retry: TARGET_FAILURE_PROJECTIONS.changed.retry }
-      : {}),
     ...(recovery === undefined ? {} : { recovery }),
     ...(Object.keys(details).length === 0 ? {} : { details }),
   };
@@ -1038,8 +1024,6 @@ export interface AnalysisErrorProjection extends Readonly<
    * by an earlier release may lack it.
    */
   readonly retry_class?: AnalysisRetryClass;
-  /** A target failure's retry hint, derived from its kind. */
-  readonly retry?: TargetFailureRetry;
   readonly remediation: Readonly<{
     action: string;
   }>;
