@@ -199,6 +199,7 @@
 
 ### Code Refactoring
 
+* **artifacts:** reuse signature word readers ([#15603](https://github.com/morluto/rea/issues/15603)) ([c04b064](https://github.com/morluto/rea/commit/c04b0649451b460256abe856ea5d745a29d0457c))
 * **artifacts:** share Android parser limit projection ([#15469](https://github.com/morluto/rea/issues/15469)) ([6625dc1](https://github.com/morluto/rea/commit/6625dc153b3746a4a3e1f439dad3917f5b684e7a))
 * **artifacts:** share audit log reader lifecycle ([#15148](https://github.com/morluto/rea/issues/15148)) ([09a6374](https://github.com/morluto/rea/commit/09a6374afefa7cde2cbb8609a89661de4114977e))
 * **artifacts:** share exact preparation reads ([#15579](https://github.com/morluto/rea/issues/15579)) ([ab426d5](https://github.com/morluto/rea/commit/ab426d590b2b7c18cdb8b3950fcec612643a705e))
