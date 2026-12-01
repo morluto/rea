@@ -1,11 +1,9 @@
 import assert from "node:assert/strict";
-import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { promisify } from "node:util";
 import { STDIO_DEFAULT_MAX_BUFFER_SIZE } from "@modelcontextprotocol/server";
 import { parseEvidenceBundle } from "../../dist/domain/evidenceBundle.js";
 import { MAX_READ_BYTES_LENGTH } from "../../dist/domain/native/nativeByteRead.js";
@@ -17,8 +15,12 @@ export async function verifyGhidraLargeResults({
   target,
   entrypoint,
   env,
+  commands,
 }) {
-  const exec = promisify(execFile);
+  // Every command runs under the verifier's owner, which stops its tree on
+  // failure or timeout.
+  const exec = (command, args, options) =>
+    commands.exec(command, args, options);
   const compiler = process.env.REA_CC ?? "cc";
   try {
     await exec(compiler, ["--version"], { env, timeout: 30000 });
