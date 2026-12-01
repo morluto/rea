@@ -198,7 +198,6 @@ const captureRegistration = async () => {
       process.execPath,
       ["--import", "tsx", entry],
       {
-        timeoutMs: 20_000,
         env: {
           ...registrationChildEnvironment(home),
           PATH: join(root, "bin") + delimiter + process.env.PATH,
@@ -218,7 +217,7 @@ const captureRegistration = async () => {
 let observed: z.infer<typeof observationsSchema>;
 beforeAll(async () => {
   observed = await captureRegistration();
-}, 30_000);
+});
 
 it("validates named input/output schemas against every registration report", () => {
   const schemas = z

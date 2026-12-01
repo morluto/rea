@@ -12,6 +12,7 @@ import { expect, it as test, vi } from "vitest";
 
 import { inspectKunaProviderOwned as inspectKunaProvider } from "./kunaResourceScope.js";
 import { createTestTempDirectory } from "../../../fixtures/temporaryDirectory.js";
+import { processHasStopped } from "../../../support/process/observePosixProcess.js";
 import { fakeKunaCalls, writeFakeKuna } from "./fakeKuna.js";
 import { createSystemDoctorHost } from "../../../../src/doctorRuntime.js";
 import { runDoctorOwned } from "../../../../src/application/Doctor.js";
@@ -374,9 +375,7 @@ it.each(["caller", "host"] as const)(
         source === "caller" ? reason : OwnerCancellation.startupOwnerClosed,
       );
       // Cancellation only settles once execFile has reaped its direct child.
-      expect(() => process.kill(probe.pid, 0)).toThrowError(
-        expect.objectContaining({ code: "ESRCH" }),
-      );
+      expect(await processHasStopped(probe.pid)).toBe(true);
       await closing;
       expect(await fakeKunaCalls(kuna)).toHaveLength(1);
     } finally {

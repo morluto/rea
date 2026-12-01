@@ -24,7 +24,10 @@ import {
   NativeFixtureRunner,
   nativeMachoTarget,
 } from "../../../fixtures/nativeCommands.js";
-import { expectProcessRunning } from "../../../support/process/observePosixProcess.js";
+import {
+  expectProcessRunning,
+  processHasStopped,
+} from "../../../support/process/observePosixProcess.js";
 
 const request: Parameters<NativeCallTracer["trace"]>[0] = {
   executable: "/fixture/target",
@@ -158,7 +161,7 @@ it.skipIf(process.platform === "win32")(
       await expectProcessRunning(pid);
       await expect(access(root)).resolves.toBeUndefined();
       expect((await client.close()).ok).toBe(true);
-      expect(() => process.kill(pid, 0)).toThrow();
+      expect(await processHasStopped(pid)).toBe(true);
       await expect(access(root)).rejects.toThrow();
     } finally {
       if (ownedProcess !== undefined) await stopTestChild(ownedProcess);

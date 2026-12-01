@@ -836,10 +836,14 @@ it.skipIf(process.platform === "win32")(
     expect((await f.client.start()).ok).toBe(true);
     const manifestPath = join(f.selection.directory, "current.json");
     const before = await readFile(manifestPath, "utf8");
-    await f.client.callTool("set_address_name", {
-      address: "0x1000",
-      name: "changed",
-    });
+    expect(
+      (
+        await f.client.callTool("set_address_name", {
+          address: "0x1000",
+          name: "changed",
+        })
+      ).ok,
+    ).toBe(true);
     const actual =
       await vi.importActual<typeof import("node:fs/promises")>(
         "node:fs/promises",
@@ -991,10 +995,14 @@ it.skipIf(process.platform === "win32")(
   async () => {
     const f = await fixture("checkpoint_hold_close_hang_tool");
     expect((await f.client.start()).ok).toBe(true);
-    await f.client.callTool("set_address_name", {
-      address: "0x1000",
-      name: "changed",
-    });
+    expect(
+      (
+        await f.client.callTool("set_address_name", {
+          address: "0x1000",
+          name: "changed",
+        })
+      ).ok,
+    ).toBe(true);
     const controller = new AbortController();
     const active = f.client.callTool(
       "list_documents",
