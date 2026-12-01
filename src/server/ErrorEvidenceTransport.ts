@@ -36,6 +36,10 @@ import {
   OwnerCancellation,
   type AnalysisInputIssue,
 } from "../domain/analysisErrorCore.js";
+import {
+  MCP_INPUT_SCHEMA_SPELLING,
+  renderInputSchemaRemediation,
+} from "../domain/analysisErrorPresentation.js";
 import { projectAnalysisErrorWithoutPartialObservation } from "../domain/analysisErrorProjection.js";
 import { projectInputIssueGroupsWithinBudget } from "../domain/inputIssueProjection.js";
 import { createEvidence } from "../domain/evidence.js";
@@ -51,7 +55,10 @@ import {
   measureMcpResultWithinBudget,
   TARGET_CONTENT_RESULT_META,
 } from "./toolResultEncoding.js";
-import type { WithAdmittedAnalysis } from "./analysisAdmission.js";
+import type {
+  ToolAdmission,
+  WithAdmittedAnalysis,
+} from "./analysisAdmission.js";
 import type { McpToolsListPageBudget } from "../config/mcpToolsListPageBudget.js";
 import { paginateToolsList } from "./toolListPagination.js";
 import {
@@ -250,6 +257,7 @@ export class ErrorEvidenceTransport extends ForwardingTransport {
       | undefined,
     private readonly currentDelivery: () => ToolResultDelivery,
     private readonly currentAdmission: () => WithAdmittedAnalysis | undefined,
+    private readonly currentToolAdmission: () => ToolAdmission | undefined,
     private readonly outputPresentation: AdvertisedToolPresentation["output"],
     private readonly maximumInputElements: number,
     private readonly evidenceReferenceAlternatives: ReadonlySet<string>,
@@ -858,7 +866,10 @@ export class ErrorEvidenceTransport extends ForwardingTransport {
             tool,
           );
     const projectionLimited = validation !== undefined && groups === undefined;
-    const summary = `The arguments for MCP tool ${tool} do not match its advertised input schema.`;
+    // Correcting the arguments alone cannot succeed while the session would
+    // still refuse the tool, so its recovery comes first.
+    const refusal = this.currentToolAdmission()?.(tool);
+    const summary = `${refusal === undefined ? "" : `${refusal.cause} `}The arguments for MCP tool ${tool} do not match its advertised input schema.`;
     const partitioned = partitionSdkDiagnostic(validation, groups, diagnostic);
     const issues = partitioned?.issues ?? groups?.flat();
     const error = new AnalysisInputError(
@@ -874,6 +885,11 @@ export class ErrorEvidenceTransport extends ForwardingTransport {
                 ? summary
                 : `${summary} ${partitioned.remaining}`
               : `${summary} ${diagnostic}`,
+        ...(refusal === undefined
+          ? {}
+          : {
+              remediationAction: `${refusal.remediation} ${renderInputSchemaRemediation(tool, MCP_INPUT_SCHEMA_SPELLING)}`,
+            }),
       },
       issues ?? [
         {

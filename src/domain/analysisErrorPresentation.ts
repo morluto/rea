@@ -329,6 +329,11 @@ export const analysisErrorRemediationAction = (
   }
   if (error instanceof UnknownRegistryError && error.reason === "not-found")
     return "Check that the unknown_id belongs to this session, then retry.";
+  if (
+    error instanceof NoBinaryOpenError &&
+    error.remediationAction !== undefined
+  )
+    return error.remediationAction;
   return analysisErrorUserMessage(error);
 };
 
