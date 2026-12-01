@@ -981,7 +981,30 @@ export class AdbProvider {
         { timeoutMs: SETTINGS_TIMEOUT_MS, maxOutputBytes: 1024 },
         signal,
       );
-      if (!probe.ok) return probe;
+      if (!probe.ok) {
+        // Keep the completed pm path answer and the path being checked.
+        probe.error.retainPartialObservation({
+          provider_id: "adb",
+          operation,
+          result: {
+            client,
+            serial,
+            package_name: packageName,
+            output_directory: input.output_directory,
+            artifacts: [],
+            failures: [
+              {
+                device_path: entry.device_path,
+                stage: "resolve_paths",
+                message: `Checking whether this pm path entry is a directory failed: ${probe.error.message}. No APK was pulled.`,
+              },
+            ],
+            device_paths: parsed.paths.map(({ device_path }) => device_path),
+            coverage: "partial",
+          },
+        });
+        return probe;
+      }
       if (probe.value.matches)
         return err(
           new AnalysisOutputError(operation, "directory_device_path", {
@@ -1385,7 +1408,7 @@ export class AdbProvider {
         new AnalysisInputError(
           operation,
           {
-            userMessage: `The device path is a directory: ${input.device_path}. pull_adb_file copies one file.`,
+            userMessage: `The device path is a directory: ${displayDevicePath(input.device_path)}. pull_adb_file copies one file.`,
             remediationAction:
               "List the directory with list_adb_directory, then pull a selected file with pull_adb_file.",
             conformsToInputContract: true,
@@ -1398,7 +1421,7 @@ export class AdbProvider {
             {
               path: ["device_path"],
               reason: "invalid_value",
-              message: `The device path is a directory, not a file: ${input.device_path}`,
+              message: `The device path is a directory, not a file: ${displayDevicePath(input.device_path)}`,
             },
           ],
         ),
