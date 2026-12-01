@@ -1,5 +1,9 @@
 import { accountZipMemberRegion } from "../domain/zip/zipMemberRegion.js";
-import { decodeLimit, malformedInput } from "../domain/parseFailure.js";
+import {
+  decodeLimit,
+  malformedInput,
+  unrecognizedInput,
+} from "../domain/parseFailure.js";
 import { Reader, ZipReader, type Entry, type FileEntry } from "@zip.js/zip.js";
 import type { Element, Node } from "@xmldom/xmldom";
 
@@ -269,22 +273,22 @@ const parseDependencies = (
   ];
 };
 
+type NuspecMetadata = Pick<
+  NugetNupkg,
+  "identity" | "license" | "repository" | "dependency_groups"
+>;
+
+const emptyNuspecMetadata = (): NuspecMetadata => ({
+  identity: null,
+  license: null,
+  repository: null,
+  dependency_groups: [],
+});
+
 const parseNuspecDocument = (
   xml: string,
   limitations: string[],
-): Pick<
-  NugetNupkg,
-  "identity" | "license" | "repository" | "dependency_groups"
-> => {
-  const empty: Pick<
-    NugetNupkg,
-    "identity" | "license" | "repository" | "dependency_groups"
-  > = {
-    identity: null,
-    license: null,
-    repository: null,
-    dependency_groups: [],
-  };
+): NuspecMetadata => {
   // NuGet reads the .nuspec with XDocument, which applies XML 1.0 end-of-line
   // handling, so a description packed with CRLF reads with LF line breaks.
   const parsed = parseXmlDocument(xml, {
@@ -298,17 +302,17 @@ const parseNuspecDocument = (
         ? "The selected .nuspec declares a document type, which is unsupported."
         : NUPKG_LIMITATIONS.malformedNuspec,
     );
-    return empty;
+    return emptyNuspecMetadata();
   }
   const root = parsed.value.documentElement;
   if (!isXmlElement(root) || root.localName !== "package") {
     limitations.push("The selected .nuspec root element is not package.");
-    return empty;
+    return emptyNuspecMetadata();
   }
   const metadata = xmlFirstChildNamed(root, "metadata");
   if (metadata === undefined) {
     limitations.push("The selected .nuspec has no metadata element.");
-    return empty;
+    return emptyNuspecMetadata();
   }
   // NuGet's typed getters select children in the default namespace in scope.
   // Authors and description come from its local-name metadata index.
@@ -471,8 +475,9 @@ export const parseNugetNupkg = async (
       NUGET_NUPKG_FORMAT,
       "Selected artifact length disagrees with the retained bytes.",
     );
+  // Bytes without a ZIP signature are another format, not a damaged package.
   if (!hasZipSignature(source.prefix))
-    throw malformedInput(
+    throw unrecognizedInput(
       NUGET_NUPKG_FORMAT,
       "Selected file is not a ZIP archive (NuGet .nupkg).",
     );
@@ -595,55 +600,38 @@ export const parseNugetNupkg = async (
         }
       }
     }
+    const report = (
+      nuspec: NugetNupkg["nuspec"],
+      metadata = emptyNuspecMetadata(),
+    ): NugetNupkg => ({
+      artifact: {
+        path: artifact.path,
+        sha256: artifact.sha256,
+        bytes: artifact.bytes,
+      },
+      ...metadata,
+      contents,
+      nuspec,
+      coverage: {
+        status: listing.status,
+        entries: contents.length,
+        examined_nuspec_bytes: nuspec?.bytes ?? 0,
+      },
+      limitations,
+    });
     const selected = findNuspec(files, relsXml, limitations);
     if (selected.member === undefined || selected.source === undefined)
-      return {
-        artifact: {
-          path: artifact.path,
-          sha256: artifact.sha256,
-          bytes: artifact.bytes,
-        },
-        identity: null,
-        license: null,
-        repository: null,
-        dependency_groups: [],
-        contents,
-        nuspec: null,
-        coverage: {
-          status: listing.status,
-          entries: contents.length,
-          examined_nuspec_bytes: 0,
-        },
-        limitations,
-      };
+      return report(null);
     if (selected.member.entry.encrypted) {
       limitations.push(
         `Selected .nuspec ${JSON.stringify(selected.member.name)} is encrypted and was not extracted.`,
       );
-      return {
-        artifact: {
-          path: artifact.path,
-          sha256: artifact.sha256,
-          bytes: artifact.bytes,
-        },
-        identity: null,
-        license: null,
-        repository: null,
-        dependency_groups: [],
-        contents,
-        nuspec: {
-          path: selected.member.name,
-          // Nothing was decoded; the declared size remains in contents.
-          bytes: null,
-          source: selected.source,
-        },
-        coverage: {
-          status: listing.status,
-          entries: contents.length,
-          examined_nuspec_bytes: 0,
-        },
-        limitations,
-      };
+      return report({
+        path: selected.member.name,
+        // Nothing was decoded; the declared size remains in contents.
+        bytes: null,
+        source: selected.source,
+      });
     }
     const nuspecBytes = await readMemberBytes(
       selected.member.entry,
@@ -651,6 +639,11 @@ export const parseNugetNupkg = async (
       input.max_nuspec_bytes,
       "Selected .nuspec",
     );
+    const nuspec = {
+      path: selected.member.name,
+      bytes: nuspecBytes.length,
+      source: selected.source,
+    };
     let xml: string;
     try {
       xml = decodeXmlPlistText(nuspecBytes);
@@ -658,29 +651,7 @@ export const parseNugetNupkg = async (
       limitations.push(
         "The selected .nuspec is not valid UTF-8 or BOM-marked UTF-16 XML text.",
       );
-      return {
-        artifact: {
-          path: artifact.path,
-          sha256: artifact.sha256,
-          bytes: artifact.bytes,
-        },
-        identity: null,
-        license: null,
-        repository: null,
-        dependency_groups: [],
-        contents,
-        nuspec: {
-          path: selected.member.name,
-          bytes: nuspecBytes.length,
-          source: selected.source,
-        },
-        coverage: {
-          status: listing.status,
-          entries: contents.length,
-          examined_nuspec_bytes: nuspecBytes.length,
-        },
-        limitations,
-      };
+      return report(nuspec);
     }
     const decoded = parseNuspecDocument(xml, limitations);
     if (
@@ -693,26 +664,7 @@ export const parseNugetNupkg = async (
       limitations.push(
         "The selected .nuspec metadata did not include id, version, authors, or description.",
       );
-    return {
-      artifact: {
-        path: artifact.path,
-        sha256: artifact.sha256,
-        bytes: artifact.bytes,
-      },
-      ...decoded,
-      contents,
-      nuspec: {
-        path: selected.member.name,
-        bytes: nuspecBytes.length,
-        source: selected.source,
-      },
-      coverage: {
-        status: listing.status,
-        entries: contents.length,
-        examined_nuspec_bytes: nuspecBytes.length,
-      },
-      limitations,
-    };
+    return report(nuspec, decoded);
   } finally {
     signal?.removeEventListener("abort", onAbort);
     await reader.close().catch(() => undefined);

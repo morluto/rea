@@ -36,6 +36,7 @@ import {
   createTestWorkspace,
   removeTestWorkspace,
 } from "../support/workspace/workspaceFixture.js";
+import { expectProcessRunning } from "../support/process/observePosixProcess.js";
 
 const supportedHost = process.platform !== "win32";
 const worker = fileURLToPath(
@@ -123,7 +124,7 @@ const changingWorker = async (
           reason: "fixture inspection unavailable",
         };
       const descendant = Number(await readFile(ready, "utf8"));
-      expect(() => process.kill(descendant, 0)).not.toThrow();
+      await expectProcessRunning(descendant);
       await writeFile(trigger, "change now");
       await expect
         .poll(() =>
@@ -298,7 +299,7 @@ it.runIf(supportedHost).each([
     const descendant = Number(
       await readFile(join(stagePath, "descendant.ready"), "utf8"),
     );
-    expect(() => process.kill(descendant, 0)).not.toThrow();
+    await expectProcessRunning(descendant);
     await expect(access(root.path)).resolves.toBeUndefined();
   },
 );
@@ -360,7 +361,7 @@ it.runIf(supportedHost)(
     });
     if (pid === undefined) throw new Error("Expected a live owned debugger");
     const debuggerPid = pid;
-    expect(() => process.kill(debuggerPid, 0)).not.toThrow();
+    await expectProcessRunning(debuggerPid);
     cleanupAllowed = true;
     await provider.close();
     expect(() => process.kill(debuggerPid, 0)).toThrow();

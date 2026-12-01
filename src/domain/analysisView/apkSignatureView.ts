@@ -1,3 +1,4 @@
+import { viewParentIdentity } from "./viewParentIdentity.js";
 import { digestSchema } from "../digests.js";
 import { z } from "zod";
 import {
@@ -274,9 +275,7 @@ export const projectApkSignatureView = (
   if (!parsed.ok) return parsed;
   const { report, summary } = parsed.value;
   const shared = {
-    parent_evidence_id: parent.evidenceId,
-    parent_operation: "inspect_apk_signature" as const,
-    parent_digest: parent.evidenceId.slice(3),
+    ...viewParentIdentity(parent, "inspect_apk_signature"),
     artifact: { path: report.artifact.path, sha256: report.artifact.sha256 },
     limitations: boundedViewLimitations(parent),
     unknowns: boundedViewMessages(

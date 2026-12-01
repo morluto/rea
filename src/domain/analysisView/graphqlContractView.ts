@@ -1,3 +1,4 @@
+import { viewParentIdentity } from "./viewParentIdentity.js";
 import { z } from "zod";
 import {
   graphqlContractSchema,
@@ -262,9 +263,7 @@ export const projectGraphqlContractView = (
     ...context
   } = report;
   const shared = {
-    parent_evidence_id: parent.evidenceId,
-    parent_operation: "inspect_api_contract" as const,
-    parent_digest: parent.evidenceId.slice(3),
+    ...viewParentIdentity(parent, "inspect_api_contract"),
     limitations: boundedViewLimitations(parent, limitations),
     unknowns:
       context.source_coverage.status === "partial"

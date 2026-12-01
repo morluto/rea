@@ -1,4 +1,5 @@
 import { expect, it, onTestFinished } from "vitest";
+import { receivedEvidence } from "../../fixtures/mcpClientProjection.js";
 import { CdpBrowserProvider } from "../../../src/browser/CdpBrowserProvider.js";
 import { parseEvidence } from "../../../src/domain/evidence.js";
 import { createApplicationMcpHarness } from "../../fixtures/applicationMcpHarness.js";
@@ -137,7 +138,7 @@ it("pages a captured script's metadata without its text, and the text separately
   const call = async (name: string, args: Record<string, unknown>) => {
     const reply = await client.callTool({ name, arguments: args });
     expect(reply.isError, JSON.stringify(reply.content)).not.toBe(true);
-    return parseEvidence(reply.structuredContent);
+    return parseEvidence(receivedEvidence(reply));
   };
   const summary = await call("inspect_web_page", {
     cdp_endpoint: browser.endpoint,

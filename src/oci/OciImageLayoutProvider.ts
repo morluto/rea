@@ -87,14 +87,22 @@ const layoutFailureDialect = (
       cause.reason === "io"
     ) {
       const code = selectionErrorCode(cause.cause);
-      if (code !== undefined)
-        return new AnalysisInputError(OPERATION, { cause, ...options }, [
+      if (code !== undefined) {
+        // The path is well formed; no directory resolves at it.
+        const message = `No directory can be read at the selected path (${code}): ${input.path}.`;
+        return new AnalysisInputError(
+          OPERATION,
           {
-            path: ["path"],
-            reason: "invalid_value",
-            message: `No directory can be read at the selected path (${code}): ${input.path}.`,
+            cause,
+            ...options,
+            conformsToInputContract: true,
+            userMessage: message,
+            remediationAction:
+              "Select an existing OCI image-layout directory as path, then retry.",
           },
-        ]);
+          [{ path: ["path"], reason: "invalid_value", message }],
+        );
+      }
     }
     if (
       cause instanceof ArtifactReaderFailure &&

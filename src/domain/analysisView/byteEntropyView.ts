@@ -1,3 +1,4 @@
+import { viewParentIdentity } from "./viewParentIdentity.js";
 import { z } from "zod";
 import { byteEntropySchema, type ByteEntropy } from "../native/byteEntropy.js";
 import { ok } from "../result.js";
@@ -110,9 +111,7 @@ export const projectByteEntropyView = (
     run_count: report.runs.length,
   };
   const shared = {
-    parent_evidence_id: parent.evidenceId,
-    parent_operation: "inspect_byte_entropy" as const,
-    parent_digest: parent.evidenceId.slice(3),
+    ...viewParentIdentity(parent, "inspect_byte_entropy"),
     artifact: { path: report.artifact.path, sha256: report.artifact.sha256 },
     limitations: [
       ...new Set([...parent.limitations, ...report.limitations]),

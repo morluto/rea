@@ -1,3 +1,4 @@
+import { viewParentIdentity } from "./viewParentIdentity.js";
 import { filterSet, selectViewRows } from "./selectViewRows.js";
 import { z } from "zod";
 import {
@@ -574,9 +575,7 @@ export const projectIl2cppMetadataView = (
     generic_method_instances,
   };
   const shared = {
-    parent_evidence_id: parent.evidenceId,
-    parent_operation: "inspect_il2cpp_metadata" as const,
-    parent_digest: parent.evidenceId.slice(3),
+    ...viewParentIdentity(parent, "inspect_il2cpp_metadata"),
     artifact: { path: report.artifact.path, sha256: report.artifact.sha256 },
     limitations: [...parent.limitations],
     unknowns: [

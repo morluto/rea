@@ -89,6 +89,10 @@ import {
   riffXma2MetadataSchema,
   vulkanPipelineCacheMetadataSchema,
 } from "./formatMetadata/mediaAssetMetadata.js";
+import {
+  swfBinaryDataMetadataSchema,
+  swfMetadataSchema,
+} from "./formatMetadata/swfMetadata.js";
 import { ndsEntryMetadataSchema, ndsMetadataSchema } from "./ndsRom.js";
 
 export const artifactFormatMetadataSchema = z.discriminatedUnion("kind", [
@@ -143,6 +147,8 @@ export const artifactFormatMetadataSchema = z.discriminatedUnion("kind", [
   espFlashPartitionMetadataSchema,
   fitMetadataSchema,
   fitImageMetadataSchema,
+  swfMetadataSchema,
+  swfBinaryDataMetadataSchema,
   image4EntryMetadataSchema,
   image4MetadataSchema,
   qualcommMbnMetadataSchema,
@@ -585,6 +591,13 @@ const declarationsByKind: {
   "mega-drive-rom-entry": {
     notCompared:
       "Its role is in its path and its image offset is layout; content comparison covers its bytes.",
+  },
+  swf: {
+    notCompared:
+      "The carrier and normalized digests identify the stored file and its decoded representation. Content comparison covers stored bytes.",
+  },
+  "swf-binary-data": {
+    declaration: (metadata) => ({ symbol_names: metadata.symbol_names }),
   },
   fit: {
     notCompared:

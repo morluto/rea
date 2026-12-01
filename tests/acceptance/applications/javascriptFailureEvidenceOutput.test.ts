@@ -285,6 +285,8 @@ cliTest(
       .extend({
         code: z.literal("cleanup_incomplete"),
         retryable: z.literal(false),
+        // Never same_call while the publication cleanup is unreleased.
+        retry_class: z.enum(["change_first", "never"]),
       })
       .parse(reply.json);
     expect(failure.remediation.action).toContain("cleanup");
@@ -423,6 +425,8 @@ cliTest(
       .extend({
         code: z.literal("cleanup_incomplete"),
         retryable: z.literal(false),
+        // Never same_call while the publication cleanup is unreleased.
+        retry_class: z.enum(["change_first", "never"]),
       })
       .parse(reply.json);
     const receipt = z
@@ -534,6 +538,8 @@ cliTest(
       .extend({
         code: z.literal("cleanup_incomplete"),
         retryable: z.literal(false),
+        // Never same_call while the publication cleanup is unreleased.
+        retry_class: z.enum(["change_first", "never"]),
       })
       .parse(reply.json);
     expect(failure.details).toMatchObject({

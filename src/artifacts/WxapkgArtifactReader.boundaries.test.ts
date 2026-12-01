@@ -373,7 +373,8 @@ describe("wxapkg stream capacity and freshness", () => {
         fixedAllowance: {
           name: "The wxapkg directory-and-chunk I/O work allowance",
           kind: "parser",
-          limit: expect.any(Number),
+          // A one-member package admits the small-reader floor: 4 * 1024.
+          limit: 4096,
           unit: "operations",
         },
       });

@@ -604,6 +604,24 @@ it("inventories a package whose package.json is not well-formed JSON", async () 
   expect(report.extension_pack.disagreement).toBe(false);
 });
 
+it("counts selected manifest bytes even when text decoding fails", async () => {
+  const bytes = await vsixPackageFixture({
+    includeManifest: false,
+    packageJson: null,
+    extraBinaryMembers: {
+      "extension.vsixmanifest": Uint8Array.of(0xff),
+      "extension/package.json": Uint8Array.of(0xff, 0x41),
+    },
+  });
+  expect(
+    await parseVsixPackage(bytes, artifactOf(bytes), defaults),
+  ).toMatchObject({
+    vsixmanifest: { path: "extension.vsixmanifest", bytes: 1 },
+    package_json: { path: "extension/package.json", bytes: 2 },
+    coverage: { examined_manifest_bytes: 3 },
+  });
+});
+
 it("records a path-traversal member without extracting it", async () => {
   const bytes = await vsixPackageTraversalFixture();
   const report = vsixPackageSchema.parse(
@@ -652,9 +670,21 @@ it("rejects a vsixmanifest document type without decoding identity", async () =>
 
 it("refuses a non-ZIP file without claiming a package inventory", async () => {
   const bytes = Buffer.from("not a zip");
-  await expect(
-    parseVsixPackage(bytes, artifactOf(bytes), defaults),
-  ).rejects.toBeInstanceOf(ParseFailureError);
+  const parsed = parseVsixPackage(bytes, artifactOf(bytes), defaults);
+  await expect(parsed).rejects.toBeInstanceOf(ParseFailureError);
+  // Bytes without a ZIP signature are another format: the refusal carries
+  // only the unrecognized-format fact, no partial inventory.
+  await expect(parsed).rejects.toSatisfy(
+    (error: ParseFailureError) =>
+      Object.keys(error).sort().join(",") === "_tag,failure,name",
+  );
+  await expect(parsed).rejects.toMatchObject({
+    failure: {
+      kind: "unrecognized",
+      format: "vsix-package",
+      detail: "Selected file is not a ZIP archive (VS Code .vsix).",
+    },
+  });
 });
 
 it.each([

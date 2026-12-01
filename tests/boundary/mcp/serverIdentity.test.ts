@@ -28,8 +28,17 @@ import { expandToolAvailability } from "../../../src/contracts/toolOutputSchemaP
 import { sessionOutputSchemas } from "../../../src/contracts/toolOutputSchemaGroups.js";
 import type { PromptContract } from "../../../src/contracts/promptContracts.js";
 import { createServer } from "../../../src/server/createServer.js";
+import { ACTIVE_TARGET_PREREQUISITE } from "../../../src/contracts/toolAvailability.js";
+import { NO_TARGET_RECOVERY } from "../../../src/domain/configurationErrors.js";
+import {
+  MCP_INPUT_SCHEMA_SPELLING,
+  renderInputSchemaRemediation,
+} from "../../../src/domain/analysisErrorPresentation.js";
 import { createServerIdentity } from "../../../src/process/ServerIdentity.js";
-import { observed } from "../../fixtures/analysisExecution.js";
+import {
+  noProviderEffects,
+  observed,
+} from "../../fixtures/analysisExecution.js";
 import type {
   AnalysisProvider,
   CapabilityDescriptor,
@@ -49,15 +58,7 @@ const availabilityProvider = (
     operation,
     available: true,
     reason: null,
-    effects: {
-      mutatesArtifact: false,
-      launchesProcess: false,
-      mayShowUi: false,
-      mayAccessNetwork: false,
-      mayWriteFilesystem: false,
-      changesPermissions: false,
-      requiresRoot: false,
-    },
+    effects: noProviderEffects(),
     limitations: [],
   });
   return {
@@ -79,6 +80,18 @@ describe("server and catalog identity", () => {
       [{ ...contract, returnsTargetContent: !contract.returnsTargetContent }],
       [],
     );
+    expect(changed.combined_sha256).not.toBe(original.combined_sha256);
+    expect(changed.tools_sha256).not.toBe(original.tools_sha256);
+    expect(changed.prompts_sha256).toBe(original.prompts_sha256);
+  });
+
+  it("covers the advertised open-target prerequisite in the tool and combined digests", () => {
+    const contract = toolContract("search_strings");
+    expect(contract.availability).toBe("active-target");
+    const original = createCatalogDigests([contract], []);
+    // A server that predates the advertised prerequisite sentence.
+    const { availability: _omitted, ...undeclared } = contract;
+    const changed = createCatalogDigests([undeclared], []);
     expect(changed.combined_sha256).not.toBe(original.combined_sha256);
     expect(changed.tools_sha256).not.toBe(original.tools_sha256);
     expect(changed.prompts_sha256).toBe(original.prompts_sha256);
@@ -369,6 +382,92 @@ describe("active-target availability over MCP", () => {
         expect(status.server_identity.catalog).toEqual(
           before.server_identity.catalog,
         );
+    } finally {
+      await Promise.allSettled([
+        client.close(),
+        server.close(),
+        session.close(),
+      ]);
+    }
+  });
+});
+
+describe("active-target first contact over MCP", () => {
+  it("advertises the open-target prerequisite and names open_binary when arguments fail with no target", async () => {
+    const session = createTestBinarySession(availabilityProvider());
+    const server = createServer(
+      { kind: "session", session },
+      { environment: { REA_MCP_OUTPUT_SCHEMA_PROFILE: "off" } },
+    );
+    const client = new Client(
+      { name: "first-contact-test", version: "1" },
+      { jsonSchemaValidator: createMcpSchemaValidation() },
+    );
+    const [clientTransport, serverTransport] =
+      InMemoryTransport.createLinkedPair();
+    const directory = await createTestTempDirectory("rea-first-contact-");
+    const executable = join(directory, "tool");
+    await writeFile(executable, machoImage({}));
+    try {
+      await server.connect(serverTransport);
+      await client.connect(clientTransport);
+      const { tools } = await client.listTools();
+      const described = (name: string) =>
+        tools.find((tool) => tool.name === name)?.description ?? "";
+      expect(described("search_strings")).toContain(ACTIVE_TARGET_PREREQUISITE);
+      // A tool that reads its own path never claims to need a target.
+      expect(described("inspect_go_binary")).not.toContain(
+        ACTIVE_TARGET_PREREQUISITE,
+      );
+      // The file path belongs to open_binary, so fixing the arguments alone
+      // cannot succeed: the recovery names the open first.
+      const misdirected = {
+        name: "search_strings",
+        arguments: { path: executable },
+      };
+      const schemaRemediation = renderInputSchemaRemediation(
+        "search_strings",
+        MCP_INPUT_SCHEMA_SPELLING,
+      );
+      expect(
+        parseMcpToolError(await client.callTool(misdirected)),
+      ).toMatchObject({
+        error: {
+          code: "invalid_request",
+          remediation: {
+            action: `${NO_TARGET_RECOVERY} ${schemaRemediation}`,
+          },
+          details: {
+            issues: expect.arrayContaining([
+              expect.objectContaining({
+                path: ["path"],
+                reason: "unknown_argument",
+              }),
+            ]),
+          },
+        },
+      });
+      // A composed workflow with valid arguments is refused as a whole with
+      // the advertised recovery, not reported as a batch of child failures.
+      expect(
+        parseMcpToolError(
+          await client.callTool({
+            name: "batch_decompile",
+            arguments: { addresses: ["0x1000"] },
+          }),
+        ),
+      ).toMatchObject({
+        error: {
+          code: "target_unavailable",
+          remediation: { action: NO_TARGET_RECOVERY },
+        },
+      });
+      await openTarget(client, executable);
+      expect(
+        parseMcpToolError(await client.callTool(misdirected)),
+      ).toMatchObject({
+        error: { remediation: { action: schemaRemediation } },
+      });
     } finally {
       await Promise.allSettled([
         client.close(),

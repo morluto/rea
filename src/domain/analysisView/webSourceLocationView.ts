@@ -1,3 +1,4 @@
+import { viewParentIdentity } from "./viewParentIdentity.js";
 import { z } from "zod";
 import {
   webSourceLocationResultSchema,
@@ -161,9 +162,7 @@ const viewContext = (parent: AnalysisViewParent, report: Report) => {
     diagnostic_count: diagnostics.length,
   };
   const shared = {
-    parent_evidence_id: parent.evidenceId,
-    parent_operation: "trace_web_source_location" as const,
-    parent_digest: parent.evidenceId.slice(3),
+    ...viewParentIdentity(parent, "trace_web_source_location"),
     artifact: { path: identity.source.path, sha256: identity.source.sha256 },
     limitations: boundedViewMessages(
       [

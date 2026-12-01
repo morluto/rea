@@ -156,7 +156,7 @@ cliTest(
     expect(notDirectory.json).toMatchObject({
       code: "invalid_request",
       category: "invalid_input",
-      retry: "after_change",
+      retry_class: "change_first",
       details: {
         operation: "inspect_desktop_application",
         path: file,

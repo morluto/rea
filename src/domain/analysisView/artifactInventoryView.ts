@@ -1,3 +1,4 @@
+import { viewParentIdentity } from "./viewParentIdentity.js";
 import { appendToMapList } from "../appendToMapList.js";
 import {
   artifactGraphManifestSchema,
@@ -412,6 +413,7 @@ export const projectArtifactInventoryView = (
     inventory.manifest.root_format === "bflt" ||
     inventory.manifest.root_format === "esp-flash-image" ||
     inventory.manifest.root_format === "fit" ||
+    inventory.manifest.root_format === "swf" ||
     inventory.manifest.root_format === "nds" ||
     inventory.manifest.root_format === "mega-drive-rom" ||
     inventory.manifest.root_format === "n64-rom" ||
@@ -429,9 +431,7 @@ export const projectArtifactInventoryView = (
     ...(inspection?.limitations ?? []),
   ]);
   const shared = {
-    parent_evidence_id: parent.evidenceId,
-    parent_operation: operation,
-    parent_digest: parent.evidenceId.slice(3),
+    ...viewParentIdentity(parent, operation),
     artifact: {
       path: parent.artifact?.path ?? "",
       sha256: inventory.manifest.root_sha256,
