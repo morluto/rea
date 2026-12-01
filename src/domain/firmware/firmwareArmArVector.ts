@@ -203,8 +203,50 @@ export const decodeArmArVectorSlots = (options: {
     if ((word & 0xfff0_f000) >>> 0 === 0xe3a0_f000) {
       const rot = ((word >>> 8) & 0x0f) * 2;
       const imm = ror32(word & 0xff, rot);
-      const targetHex = hex32(imm);
-      activeTargets.push({ slotIndex: i, address: targetHex });
+      const immHex = hex32(imm);
+      if ((imm & 1) === 1) {
+        anomalies.push(
+          `Slot ${String(i)} (${name ?? "Reserved"}) writes odd immediate ${immHex} via 'mov pc, ${immHex}'; ARMv7 A/R ALUWritePC interworks to Thumb at ${hex32((imm & ~1) >>> 0)} while ARMv4-v6 A32 does not switch state, so thumb_interworking and target_code_address remain null.`,
+        );
+        slots.push({
+          slot_index: i,
+          file_offset: vectorTableOffset + rel,
+          slot_address: hex32(slotAddress),
+          name,
+          name_basis: "architecture_manual",
+          encoding: "mov_pc_imm",
+          raw_word: hex32(word),
+          decoded_mnemonic: `mov pc, ${immHex}`,
+          literal_pool_address: null,
+          literal_word: null,
+          thumb_interworking: null,
+          self_loop: false,
+          target_code_address: null,
+        });
+        continue;
+      }
+      if ((imm & 3) !== 0) {
+        anomalies.push(
+          `Slot ${String(i)} (${name ?? "Reserved"}) writes unaligned ARM immediate ${immHex} via 'mov pc, ${immHex}'; 32-bit A32 instruction fetches require 4-byte alignment, so target_code_address remains null.`,
+        );
+        slots.push({
+          slot_index: i,
+          file_offset: vectorTableOffset + rel,
+          slot_address: hex32(slotAddress),
+          name,
+          name_basis: "architecture_manual",
+          encoding: "mov_pc_imm",
+          raw_word: hex32(word),
+          decoded_mnemonic: `mov pc, ${immHex}`,
+          literal_pool_address: null,
+          literal_word: null,
+          thumb_interworking: false,
+          self_loop: false,
+          target_code_address: null,
+        });
+        continue;
+      }
+      activeTargets.push({ slotIndex: i, address: immHex });
       slots.push({
         slot_index: i,
         file_offset: vectorTableOffset + rel,
@@ -213,12 +255,12 @@ export const decodeArmArVectorSlots = (options: {
         name_basis: "architecture_manual",
         encoding: "mov_pc_imm",
         raw_word: hex32(word),
-        decoded_mnemonic: `mov pc, ${targetHex}`,
+        decoded_mnemonic: `mov pc, ${immHex}`,
         literal_pool_address: null,
         literal_word: null,
         thumb_interworking: false,
         self_loop: imm === slotAddress,
-        target_code_address: targetHex,
+        target_code_address: immHex,
       });
       continue;
     }

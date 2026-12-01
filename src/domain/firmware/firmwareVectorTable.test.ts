@@ -1056,5 +1056,69 @@ describe("parseFirmwareVectorTable ARM A/R, AVR, and M68000", () => {
         { target_code_address: "0x0", slot_count: 2, slot_indices: [0, 6] },
       ]);
     }
+
+    // 5. ARM A/R MOV pc, #imm with odd immediate (0xe3a0f081) keeps thumb_interworking and target_code_address null
+    const armOddMov = Buffer.alloc(32, 0xff);
+    armOddMov.writeUInt32LE(0xe3a0_f081, 0); // Reset: mov pc, #0x81 (ARMv7 Thumb switch vs ARMv4-v6 unaligned)
+    armOddMov.writeUInt32LE(0xe3a0_f080, 4); // UndefinedInstruction: mov pc, #0x80 (unambiguous ARM target)
+    const armOddRes = parseFirmwareVectorTable({
+      artifact: { path: "/tmp/armodd.bin", sha256: "5".repeat(64), bytes: 32 },
+      architecture: "arm-a-r",
+      baseAddressHex: "0x00000000",
+      vectorTableOffset: 0,
+      maxEntries: 8,
+      tableBytes: armOddMov,
+      svdSupplied: false,
+      svdMap: new Map(),
+      svdSkipped: [],
+    });
+    expect(armOddRes.ok).toBe(true);
+    if (armOddRes.ok) {
+      expect(armOddRes.value.reset_code_address).toBeNull();
+      expect(armOddRes.value.arm_ar_slots[0]).toMatchObject({
+        encoding: "mov_pc_imm",
+        thumb_interworking: null,
+        target_code_address: null,
+      });
+      expect(armOddRes.value.arm_ar_slots[1]).toMatchObject({
+        encoding: "mov_pc_imm",
+        thumb_interworking: false,
+        target_code_address: "0x80",
+      });
+    }
+
+    // 6. AVR auto-detection with maxEntries: 1 includes width-detection lookahead bytes in table_file_range and coverage.examined_bytes
+    const avrLookahead = Buffer.alloc(4, 0);
+    avrLookahead.writeUInt16LE(0xc004, 0); // RESET: RJMP +8
+    avrLookahead.writeUInt16LE(0x9518, 2); // IRQ0: RETI (establishes 2-byte slots)
+    const avrLookaheadRes = parseFirmwareVectorTable({
+      artifact: {
+        path: "/tmp/lookahead.bin",
+        sha256: "6".repeat(64),
+        bytes: 4,
+      },
+      architecture: "avr",
+      baseAddressHex: "0x00000000",
+      vectorTableOffset: 0,
+      maxEntries: 1,
+      tableBytes: avrLookahead,
+      svdSupplied: false,
+      svdMap: new Map(),
+      svdSkipped: [],
+    });
+    expect(avrLookaheadRes.ok).toBe(true);
+    if (avrLookaheadRes.ok) {
+      expect(avrLookaheadRes.value.avr_slot_bytes).toBe(2);
+      expect(avrLookaheadRes.value.examined_entries).toBe(1);
+      expect(avrLookaheadRes.value.table_file_range).toEqual({
+        start: 0,
+        end: 4,
+      });
+      expect(avrLookaheadRes.value.coverage).toEqual({
+        status: "partial",
+        examined_bytes: 4,
+        available_from_offset_bytes: 4,
+      });
+    }
   });
 });

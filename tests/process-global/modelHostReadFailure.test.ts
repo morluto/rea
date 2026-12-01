@@ -87,18 +87,31 @@ mcpTest.for(["gguf", "safetensors"] as const)(
           { code },
         );
         const { error } = parseMcpToolError(await call());
-        expect(error).toMatchObject({
-          code: "execution_failure",
-          category: "execution_failure",
-          retryable: false,
-          details: {
-            provider_id: "model-artifact",
-            diagnostics: {
-              path,
-              reason: `controlled ${stage} failure (${code})`,
-            },
-          },
-        });
+        // Descriptor pressure is occupied host capacity: the unchanged call
+        // succeeds once it clears, as the accepted retry below shows.
+        expect(error).toMatchObject(
+          code === "EMFILE"
+            ? {
+                code: "resource_constraint",
+                retryable: true,
+                details: {
+                  resource: "capacity",
+                  reported_limits: { path, system_code: code },
+                },
+              }
+            : {
+                code: "execution_failure",
+                category: "execution_failure",
+                retryable: false,
+                details: {
+                  provider_id: "model-artifact",
+                  diagnostics: {
+                    path,
+                    reason: `controlled ${stage} failure (${code})`,
+                  },
+                },
+              },
+        );
         expect(error.message).not.toContain("Check that the path exists");
         if (stage === "read") expect(fault.handles.length).toBeGreaterThan(0);
         expect(fault.handles.every((handle) => handle.fd === -1)).toBe(true);
