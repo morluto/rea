@@ -730,6 +730,7 @@ describe("setup Hopper install eligibility", () => {
       expect(requested).toMatchObject({
         status: "needs_human",
         remediation: refusal,
+        plannedActions: [],
         appliedActions: [],
       });
       expect(host.hopperInstalls).toBe(0);

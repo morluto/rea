@@ -180,6 +180,14 @@ export const planSetupActions = async (input: {
     const client = byId.get(id);
     return client === undefined ? [] : [client];
   });
+  const hopperRefusal = hopperInstallRefusal(input.discovery);
+  if (hopperRefusal !== undefined)
+    return {
+      plannedActions: [],
+      selectedClients,
+      clientsToConfigure: [],
+      blocker: hopperRefusal,
+    };
   const hopperCache = input.host.linuxHopperReleaseCache;
   if (input.discovery.installHopper && hopperCache?.ok === false)
     return {

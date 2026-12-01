@@ -343,22 +343,28 @@ const firstExecutable = async (
 const hopperCheck = (
   host: DoctorProviderProbeHost,
   hopperPath: string | undefined,
-): DoctorCheck =>
-  check(
+): DoctorCheck => {
+  const supported = host.platform === "darwin" || host.platform === "linux";
+  return check(
     "hopper",
-    hopperPath !== undefined,
+    supported && hopperPath !== undefined,
     hopperPath ?? host.configuredHopperPath,
     {
-      remediation:
-        host.configuredHopperPath === undefined
+      remediation: !supported
+        ? host.platform === "win32"
+          ? "Hopper integration is not supported on Windows. Use Ghidra, IDA, or Kuna instead."
+          : `Hopper integration is not supported on ${host.platform}. Use another analysis provider instead.`
+        : host.configuredHopperPath === undefined
           ? "Run rea setup to install Hopper, or set HOPPER_LAUNCHER_PATH."
           : "Unset or update HOPPER_LAUNCHER_PATH to an executable Hopper launcher.",
-      classification:
-        host.configuredHopperPath === undefined
+      classification: !supported
+        ? "unsupported_host"
+        : host.configuredHopperPath === undefined
           ? "missing_analysis_engine"
           : "config_drift",
     },
   );
+};
 
 const optionalHopperStartupTimeoutCheck = (
   host: DoctorProviderProbeHost,

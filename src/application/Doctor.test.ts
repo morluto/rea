@@ -556,6 +556,16 @@ describe("doctor", () => {
       ok: true,
       detail: "win32 x64",
     });
+    expect(windows.checks.find(({ name }) => name === "hopper")).toMatchObject({
+      ok: false,
+      classification: "unsupported_host",
+      remediation: expect.stringContaining(
+        "Hopper integration is not supported on Windows",
+      ),
+    });
+    expect(
+      windows.checks.find(({ name }) => name === "hopper")?.remediation,
+    ).not.toContain("rea setup");
     expect(arm.checks.find(({ name }) => name === "host")).toMatchObject({
       ok: false,
       detail: "win32 arm64",
@@ -1386,7 +1396,10 @@ describe("doctor Hopper discovery matches runtime selection", () => {
           result.checks.find(({ name }) => name === "hopper"),
         ).toMatchObject({
           ok: false,
-          classification: "missing_analysis_engine",
+          classification:
+            platform === "win32"
+              ? "unsupported_host"
+              : "missing_analysis_engine",
         });
     },
   );
