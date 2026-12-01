@@ -152,15 +152,40 @@ export class EvidenceJsonSerializationCache {
         return known.document;
       }
     }
+    const from = Math.max(0, offset - WINDOW_MARGIN_CODE_UNITS);
+    const to = offset + window + WINDOW_MARGIN_CODE_UNITS;
+    // A page sized to its budget is projected again with a smaller window;
+    // the last window of a record too large to cache serves it without
+    // another full scan.
+    const last = this.#lastWindow;
+    if (
+      cacheable &&
+      last?.record.deref() === evidence &&
+      from >= last.from &&
+      to <= last.to
+    )
+      return last.document;
     const document = scanSerializedChunks(
       evidence,
       cacheable ? this.maximumCodeUnits : 0,
-      Math.max(0, offset - WINDOW_MARGIN_CODE_UNITS),
-      offset + window + WINDOW_MARGIN_CODE_UNITS,
+      from,
+      to,
     );
     if (document.whole && cacheable) this.#remember(evidence, document);
+    else if (cacheable)
+      this.#lastWindow = { record: new WeakRef(evidence), from, to, document };
     return document;
   }
+
+  /** The window last scanned from an immutable record too large to cache. */
+  #lastWindow:
+    | {
+        readonly record: WeakRef<object>;
+        readonly from: number;
+        readonly to: number;
+        readonly document: SerializedEvidenceJson;
+      }
+    | undefined;
 
   #remember(record: object, document: SerializedEvidenceJson): void {
     const charged = this.#budget.chargeEvicting(document.totalLength, () => {

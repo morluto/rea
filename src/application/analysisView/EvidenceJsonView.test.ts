@@ -205,6 +205,10 @@ describe("evidence-json view", () => {
     const kept = page.chunks.reduce((units, chunk) => units + chunk.length, 0);
     expect(page.totalLength).toBe(text.length);
     expect(kept).toBeLessThan(text.length / 2);
+    // A smaller window inside the last one, as a page shrunk to its budget
+    // reads, reuses that window instead of scanning the record again.
+    expect(cache.serialize(parent.evidence as never, 0, 4)).toBe(page);
+    expect(cache.serialize(parent.evidence as never, 8, 8)).not.toBe(page);
   });
 
   it("evicts the least recently used record to stay within the cache size", () => {
