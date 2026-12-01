@@ -12,22 +12,34 @@ export const fridaSessionStatusInputSchema = z.strictObject({
  * Frida's value (application-requested, process-replaced, process-terminated,
  * connection-terminated, device-lost), or `unobserved` when the session was
  * detached but Frida delivered no reason. `crash_summary` is Frida's summary
- * when the target crashed.
+ * when the target crashed, bounded to {@link FRIDA_CRASH_SUMMARY_MAX_BYTES};
+ * `crash_summary_truncated` says whether the bound cut it.
  */
 export const fridaDetachmentSchema = z.strictObject({
   reason: z.string().min(1),
   crash_summary: z.string().optional(),
+  crash_summary_truncated: z.boolean().optional(),
 });
+
+/** UTF-8 JSON-string bound on a retained crash summary. */
+export const FRIDA_CRASH_SUMMARY_MAX_BYTES = 4096;
 
 export interface FridaDetachmentOutput {
   readonly reason: string;
   readonly crash_summary?: string;
+  readonly crash_summary_truncated?: boolean;
 }
 
 /** The provider's detach facts in output form; absent while attached. */
 export const fridaDetachmentOutput = (
   detachment:
-    | { readonly reason: string; readonly crashSummary?: string }
+    | {
+        readonly reason: string;
+        readonly crashSummary?: {
+          readonly text: string;
+          readonly truncated: boolean;
+        };
+      }
     | undefined,
 ): { readonly detachment?: FridaDetachmentOutput } =>
   detachment === undefined
@@ -37,7 +49,10 @@ export const fridaDetachmentOutput = (
           reason: detachment.reason,
           ...(detachment.crashSummary === undefined
             ? {}
-            : { crash_summary: detachment.crashSummary }),
+            : {
+                crash_summary: detachment.crashSummary.text,
+                crash_summary_truncated: detachment.crashSummary.truncated,
+              }),
         },
       };
 

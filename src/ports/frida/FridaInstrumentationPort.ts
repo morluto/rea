@@ -66,7 +66,11 @@ export interface FridaSessionObservation {
 /** Why Frida detached a session; `unobserved` when no reason was delivered. */
 export interface FridaDetachment {
   readonly reason: string;
-  readonly crashSummary?: string;
+  /** Frida's crash summary, bounded; `truncated` when the bound cut it. */
+  readonly crashSummary?: {
+    readonly text: string;
+    readonly truncated: boolean;
+  };
 }
 
 export interface FridaScriptObservation {

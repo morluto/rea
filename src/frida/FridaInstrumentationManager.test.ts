@@ -1890,6 +1890,15 @@ it("refuses work on a detached session with status-then-close recovery, not a ne
   const { bindings, manager, started } = await startLocalAttachedSession();
   if (!started.ok) throw started.error;
   const { sessionId } = started.value;
+  const loaded = await manager.loadScript(sessionId, {
+    sourceKind: "inline",
+    source: 'send("before detach")',
+  });
+  if (!loaded.ok) throw loaded.error;
+  bindings.device.session.scripts[0]?.message.emit(
+    { type: "send", payload: "before detach" },
+    null,
+  );
   bindings.device.session.markDetached("process-terminated", {
     summary: "Process crashed: Bad access due to invalid address",
   });
@@ -1906,15 +1915,37 @@ it("refuses work on a detached session with status-then-close recovery, not a ne
         message: expect.stringContaining("(process-terminated)"),
       },
     });
-  // The detached session is still held, so status and close keep working.
+  // The detached session is still held, so status returns the messages
+  // captured before the detach and close keeps working.
   expect(manager.status(sessionId)).toMatchObject({
     state: "detached",
     detachment: {
       reason: "process-terminated",
-      crashSummary: "Process crashed: Bad access due to invalid address",
+      crashSummary: {
+        text: "Process crashed: Bad access due to invalid address",
+        truncated: false,
+      },
     },
+    messages: expect.arrayContaining([
+      expect.objectContaining({ payload: "before detach" }),
+    ]),
   });
   expect(await manager.closeSession(sessionId)).toMatchObject({ ok: true });
+});
+
+it("bounds a crash summary and reports that it was truncated", async () => {
+  const { bindings, manager, started } = await startLocalAttachedSession();
+  if (!started.ok) throw started.error;
+  bindings.device.session.markDetached("process-terminated", {
+    summary: "x".repeat(10_000),
+  });
+  const summary = manager.status(started.value.sessionId)?.detachment
+    ?.crashSummary;
+  expect(summary?.truncated).toBe(true);
+  expect(summary?.text.length).toBeGreaterThan(0);
+  expect(summary?.text.length).toBeLessThan(10_000);
+  expect(Buffer.byteLength(summary?.text ?? "")).toBeLessThanOrEqual(4096);
+  await manager.closeAll();
 });
 
 it("names the unknown session or script ID it rejects", async () => {

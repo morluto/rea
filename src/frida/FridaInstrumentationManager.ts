@@ -53,6 +53,7 @@ import {
   type FridaCapturePolicy,
 } from "../domain/fridaCapturePolicy.js";
 import { analysisInputErrorFromIssues } from "../domain/inputIssueProjection.js";
+import { FRIDA_CRASH_SUMMARY_MAX_BYTES } from "../domain/fridaSessionStatus.js";
 import { errorMessage } from "../kernel/errorMessage.js";
 import { FifoQueue } from "../kernel/FifoQueue.js";
 import { sha256Hex } from "../kernel/sha256Hex.js";
@@ -1380,9 +1381,21 @@ const fridaDetachment = (
       ? sanitizeError(reason, remote)
       : "unobserved",
   ...(typeof crash?.summary === "string" && crash.summary.length > 0
-    ? { crashSummary: sanitizeError(crash.summary, remote) }
+    ? { crashSummary: boundedSummary(crash.summary, remote) }
     : {}),
 });
+
+const boundedSummary = (
+  summary: string,
+  remote: FridaRemoteConnection | undefined,
+): { readonly text: string; readonly truncated: boolean } => {
+  const bounded = boundedRedactedString(
+    summary,
+    FRIDA_CRASH_SUMMARY_MAX_BYTES,
+    remoteSecrets(remote),
+  );
+  return { text: bounded.value, truncated: bounded.truncated };
+};
 
 const sessionObservation = (
   managed: ManagedSession,
@@ -1404,13 +1417,7 @@ const sanitizeError = (
   cause: unknown,
   remote?: FridaRemoteConnection,
 ): string =>
-  boundedRedactedString(
-    errorMessage(cause),
-    4096,
-    [remote?.token, remote?.certificate].filter(
-      (secret): secret is string => secret !== undefined && secret.length > 0,
-    ),
-  ).value;
+  boundedRedactedString(errorMessage(cause), 4096, remoteSecrets(remote)).value;
 
 /**
  * Frida reports a refused ptrace seize with this prefix. Only that request
