@@ -748,6 +748,38 @@ it.skipIf(platform === "win32")(
 );
 
 it.skipIf(platform === "win32")(
+  "raises a short inherited Goose timeout in the user entry and leaves a sufficient one inherited",
+  async () => {
+    const { team, row } = await gooseFixture("rea-goose-timeout-");
+    await mkdir(dirname(row.configPath), { recursive: true });
+    const userEntry = async () =>
+      (
+        clientConfigurationRecordSchema.parse(
+          parseGooseConfigurationYaml(await readFile(row.configPath, "utf8")),
+        ).extensions as Record<string, Record<string, unknown>>
+      ).rea;
+    const launcher = `extensions:\n  rea:\n    type: stdio\n    cmd: ${JSON.stringify(command[0])}\n    args: ${JSON.stringify(command.slice(1))}\n`;
+
+    // A lower 300 s deadline is short of REA's 450 s; only the user entry can raise it.
+    await writeFile(team, "extensions:\n  rea:\n    timeout: 300\n");
+    await writeFile(row.configPath, launcher);
+    await expect(
+      configureClientConfiguration(row, {}, command),
+    ).resolves.toMatchObject({ status: "configured" });
+    expect(await userEntry()).toMatchObject({ timeout: 450 });
+    await expect(inspectClientConfiguration(row, {}, command)).resolves.toEqual(
+      { status: "already_current" },
+    );
+
+    // A sufficient lower deadline stays that layer's choice.
+    await writeFile(team, "extensions:\n  rea:\n    timeout: 600\n");
+    await writeFile(row.configPath, launcher);
+    await configureClientConfiguration(row, {}, command);
+    expect(await userEntry()).not.toHaveProperty("timeout");
+  },
+);
+
+it.skipIf(platform === "win32")(
   "mcp add follows Goose's selected root and leaves the inherited env alias in force",
   async () => {
     const { home, team, environment, systemPaths } = await gooseFixture(
