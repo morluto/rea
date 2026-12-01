@@ -16,6 +16,7 @@ import {
   compareArtifacts,
 } from "../../../src/domain/artifactComparison.js";
 import {
+  ArtifactInventoryValidationError,
   artifactInventorySubject,
   parseArtifactInventoryEvidence,
 } from "../../../src/domain/artifactInventoryEvidence.js";
@@ -150,7 +151,13 @@ describe("leaf artifact comparison", () => {
         authority: "shipped-artifact",
       },
     );
-    expect(() => parseArtifactInventoryEvidence(malformed)).toThrow();
+    expect(() => parseArtifactInventoryEvidence(malformed)).toThrow(
+      expect.objectContaining({
+        _tag: "EvidenceIntegrityError",
+        cause: expect.any(ArtifactInventoryValidationError),
+        message: expect.stringContaining('"coverage"'),
+      }),
+    );
   });
 
   it("keeps content and executable changes visible for complete plist roots", async () => {

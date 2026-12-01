@@ -60,7 +60,11 @@ describe("managed skill file read boundary", () => {
     await symlink(target, link);
     await writeFile(oversized, "larger than limit");
 
-    await expect(readSkillFile(link)).rejects.toThrow();
+    await expect(readSkillFile(link)).rejects.toMatchObject({
+      name: "RejectedRegularFileSymlink",
+      path: link,
+      code: "ELOOP",
+    });
     await expect(readSkillFile(oversized, undefined, 4)).rejects.toThrow();
   });
 });

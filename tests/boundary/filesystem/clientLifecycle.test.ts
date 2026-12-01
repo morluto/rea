@@ -287,7 +287,7 @@ describe("client configuration filesystem lifecycle", () => {
     expect(await readFile(configPath, "utf8")).toBe(original);
     await expect(
       readFile(`${configPath}.rea.backup`, "utf8"),
-    ).rejects.toThrow();
+    ).rejects.toMatchObject({ code: "ENOENT" });
   });
 });
 
@@ -400,7 +400,7 @@ describe("client configuration filesystem lifecycle", () => {
     expect((await lstat(configPath)).isSymbolicLink()).toBe(true);
     await expect(
       readFile(`${configPath}.rea.backup`, "utf8"),
-    ).rejects.toThrow();
+    ).rejects.toMatchObject({ code: "ENOENT" });
   });
 });
 
@@ -1719,7 +1719,9 @@ describe("client configuration filesystem removal", () => {
     expect(JSON.parse(await readFile(cursor, "utf8"))).toEqual({
       mcpServers: { other: { command: "other" } },
     });
-    await expect(readFile(skill, "utf8")).rejects.toThrow();
+    await expect(readFile(skill, "utf8")).rejects.toMatchObject({
+      code: "ENOENT",
+    });
     expect(first.items).toContainEqual(
       expect.objectContaining({
         name: "cache",
@@ -1845,7 +1847,7 @@ describe("uninstall configuration symlink ownership", () => {
     expect((await lstat(configPath)).isSymbolicLink()).toBe(true);
     await expect(
       readFile(`${configPath}.rea.backup`, "utf8"),
-    ).rejects.toThrow();
+    ).rejects.toMatchObject({ code: "ENOENT" });
   });
 });
 
@@ -2090,7 +2092,9 @@ describe("uninstall configuration preflight", () => {
       code: "ENOENT",
     });
     for (const path of managed.slice(1))
-      await expect(readFile(path, "utf8")).rejects.toThrow();
+      await expect(readFile(path, "utf8")).rejects.toMatchObject({
+        code: "ENOENT",
+      });
   });
 });
 
