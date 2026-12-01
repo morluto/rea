@@ -191,7 +191,7 @@
           </a>
           <a
             class="nav-x"
-            href="https://x.com/reatools"
+            href="https://x.com/intent/follow?screen_name=reatools"
             aria-label="Follow REA on X"
             title="Follow REA on X"
           >
@@ -298,9 +298,9 @@ npm -v</code></pre>
               </div>
               <p>
                 If <code>node -v</code> prints v22.23.4+, v24.22.1+ or
-                v26.12.1+, check that its path stays valid after updates. If it
-                prints an older version or "not recognized" / "command not
-                found", install <span translate="no">Node.js</span> 24 LTS:
+                v26.12.1+, you're ready. If it prints an older version or "not
+                recognized" / "command not found", install
+                <span translate="no">Node.js</span> 24 LTS:
               </p>
               <details class="evidence-details" id="node-windows-help">
                 <summary translate="no">Windows (PowerShell)</summary>
@@ -346,8 +346,7 @@ npm -v</code></pre>
                       Copy
                     </button>
                   </div>
-                  <pre><code id="node-windows-shim">npm.cmd install --global rea-agents
-rea.cmd setup</code></pre>
+                  <pre><code id="node-windows-shim">npx.cmd rea-agents@latest setup</code></pre>
                 </div>
               </details>
               <details class="evidence-details" id="node-macos-help">
@@ -357,36 +356,6 @@ rea.cmd setup</code></pre>
                   <a href="https://nodejs.org/en/download"
                     >Node.js 24 LTS macOS installer (.pkg)</a
                   >, open it and follow the installer. Then reopen Terminal.
-                </p>
-                <p>
-                  If you use the macOS installer and do not already have a
-                  writable npm prefix, back up <code>~/.npmrc</code> if it
-                  exists, then choose a user-owned prefix for future global
-                  installations:
-                </p>
-                <div class="code-block">
-                  <div class="code-header">
-                    <span translate="no">macOS</span>
-                    <button
-                      class="copy-button"
-                      type="button"
-                      data-copy="node-macos-prefix"
-                      aria-label="Copy npm prefix commands"
-                    >
-                      Copy
-                    </button>
-                  </div>
-                  <pre><code id="node-macos-prefix">npm config set prefix "$HOME/.local" --location=user
-export PATH="$HOME/.local/bin:$PATH"</code></pre>
-                </div>
-                <p>
-                  Add the <code>PATH</code> export above once to
-                  <code>~/.zprofile</code> for new macOS Terminal sessions. For
-                  another shell, follow the
-                  <a
-                    href="https://github.com/morluto/rea/blob/main/docs/getting-started/installation.md#user-owned-npm-installation"
-                    >installation guide</a
-                  >.
                 </p>
                 <details class="evidence-details">
                   <summary>Already use Homebrew?</summary>
@@ -409,9 +378,9 @@ export PATH="$HOME/.local/bin:$PATH"</code></pre>
               <details class="evidence-details" id="node-linux-help">
                 <summary translate="no">Linux</summary>
                 <p>
-                  Install curl and xz tools first if they are missing. On Debian
-                  or Ubuntu, run <code>sudo apt install curl xz-utils</code>; on
-                  other distributions, use your package manager.
+                  Install curl and unzip first if they are missing. On Debian or
+                  Ubuntu, run <code>sudo apt install curl unzip</code>; on other
+                  distributions, use your package manager.
                 </p>
                 <div class="code-block">
                   <div class="code-header">
@@ -420,30 +389,14 @@ export PATH="$HOME/.local/bin:$PATH"</code></pre>
                       class="copy-button"
                       type="button"
                       data-copy="node-linux-fnm"
-                      aria-label="Copy Node.js installation command for Linux"
+                      aria-label="Copy fnm installation command for Linux"
                     >
                       Copy
                     </button>
                   </div>
-                  <pre><code id="node-linux-fnm">mkdir -p "$HOME/.local"
-arch=$(uname -m | sed 's/x86_64/x64/;s/aarch64/arm64/')
-file=$(curl -fsSL https://nodejs.org/dist/latest-v24.x/SHASUMS256.txt | awk "/linux-${arch}\\.tar\\.xz$/ {print \$2; exit}")
-curl -fsSL "https://nodejs.org/dist/latest-v24.x/${file}" | tar -xJ -C "$HOME/.local" --strip-components=1
-bash_profile="$HOME/.profile"
-for candidate in "$HOME/.bash_profile" "$HOME/.bash_login"; do
-  if [ -f "$candidate" ]; then
-    bash_profile="$candidate"
-    break
-  fi
-done
-for rc in "$HOME/.profile" "$bash_profile" "$HOME/.bashrc" "$HOME/.zshrc"; do
-  grep -Fq '$HOME/.local/bin' "$rc" 2&gt;/dev/null || echo 'export PATH="$HOME/.local/bin:$PATH"' &gt;&gt; "$rc"
-done</code></pre>
+                  <pre><code id="node-linux-fnm">curl -fsSL https://fnm.vercel.app/install | bash</code></pre>
                 </div>
-                <p>
-                  Enable the path in this terminal (saved for new Bash, Zsh, and
-                  login shells) and verify:
-                </p>
+                <p>Close the terminal, open it again, then:</p>
                 <div class="code-block">
                   <div class="code-header">
                     <span>Linux</span
@@ -456,9 +409,9 @@ done</code></pre>
                       Copy
                     </button>
                   </div>
-                  <pre><code id="node-linux-install">export PATH="$HOME/.local/bin:$PATH"
-node -v
-npm -v</code></pre>
+                  <pre><code id="node-linux-install">fnm install 24
+fnm use 24
+fnm default 24</code></pre>
                 </div>
                 <p>
                   Your distribution's own <code>nodejs</code> package is often
@@ -651,8 +604,7 @@ cd rea-work</code></pre>
                     Copy
                   </button>
                 </div>
-                <pre><code id="setup-claude-desktop">npm install --global rea-agents
-rea setup --client claude_desktop</code></pre>
+                <pre><code id="setup-claude-desktop">npx rea-agents@latest setup --client claude_desktop</code></pre>
               </div>
               <p>
                 Review and approve the plan, reopen Claude, then
@@ -860,17 +812,6 @@ rea setup --client claude_desktop</code></pre>
           </section>
           <section class="article-section" id="agent">
             <h2>3. Connect REA</h2>
-            <p>
-              Client setup needs Node.js and REA paths that remain available
-              after updates, plus a writable npm prefix. For system Node.js,
-              <code>nvm</code>, <code>fnm</code>, or another version manager,
-              follow the
-              <a
-                href="https://github.com/morluto/rea/blob/main/docs/getting-started/installation.md#package-runners-and-global-installation"
-                >installation guide</a
-              >
-              before these commands.
-            </p>
             <p>Copy this into your coding agent:</p>
             <div class="agent-terminal">
               <div class="terminal-header">
@@ -891,10 +832,10 @@ rea setup --client claude_desktop</code></pre>
               <p class="terminal-prompt">
                 <span class="prompt-symbol" aria-hidden="true">›</span
                 ><span id="agent-install-prompt"
-                  >Install REA globally and connect it to this coding agent with
-                  <span translate="no">npm install --global rea-agents</span>
-                  and <span translate="no">rea setup</span>. Show me the setup
-                  plan for approval, then verify the installation.</span
+                  >Install REA and connect it to this coding agent using
+                  <span translate="no">npx rea-agents@latest setup</span>. Show
+                  me the setup plan for approval, then verify the
+                  installation.</span
                 ><span class="terminal-cursor" aria-hidden="true"></span>
               </p>
             </div>
@@ -913,8 +854,7 @@ rea setup --client claude_desktop</code></pre>
                     Copy
                   </button>
                 </div>
-                <pre><code id="agent-setup">npm install --global rea-agents
-rea setup</code></pre>
+                <pre><code id="agent-setup">npx rea-agents@latest setup</code></pre>
               </div>
               <p>For one specific client, add its setup ID:</p>
               <div class="code-block">
@@ -929,11 +869,12 @@ rea setup</code></pre>
                     Copy
                   </button>
                 </div>
-                <pre><code id="agent-setup-one">rea setup --client codex</code></pre>
+                <pre><code id="agent-setup-one">npx rea-agents@latest setup --client codex</code></pre>
               </div>
               <p>
-                In REA's client list, use the arrow keys to move, Space to
-                select your client and Enter to continue.
+                If npm asks to download the package, type <code>y</code> and
+                press Enter. In REA's client list, use the arrow keys to move,
+                Space to select your client and Enter to continue.
               </p>
             </details>
             <p>
@@ -1251,8 +1192,8 @@ javac -version</code></pre>
                     </div>
                     <pre><code id="ghidra-windows-connect">$env:GHIDRA_INSTALL_DIR = "C:/tools/ghidra_12.2_PUBLIC"
 $env:JAVA_HOME = "C:/tools/jdk-25"
-rea doctor --provider ghidra --json
-rea setup</code></pre>
+npx -y rea-agents@latest doctor --provider ghidra --json
+npx rea-agents@latest setup</code></pre>
                   </div>
                   <p>
                     Replace the two paths with your installations, then review
@@ -1321,8 +1262,8 @@ export JAVA_HOME="/absolute/path/to/jdk-25"</code></pre>
                         Copy
                       </button>
                     </div>
-                    <pre><code id="ghidra-unix-setup">rea doctor --provider ghidra --json
-rea setup</code></pre>
+                    <pre><code id="ghidra-unix-setup">npx -y rea-agents@latest doctor --provider ghidra --json
+npx rea-agents@latest setup</code></pre>
                   </div>
                 </details>
                 <p>
@@ -1424,8 +1365,8 @@ rea setup</code></pre>
                   </div>
                   <pre><code id="ida-connect">$env:REA_IDA_MCP_CONFIG = "C:/analysis/ida-mcp.json"
 $env:REA_ANALYSIS_PROVIDER = "ida"
-rea doctor --provider ida --json
-rea setup</code></pre>
+npx -y rea-agents@latest doctor --provider ida --json
+npx rea-agents@latest setup</code></pre>
                 </div>
                 <div class="code-block">
                   <div class="code-header">
@@ -1441,8 +1382,8 @@ rea setup</code></pre>
                   </div>
                   <pre><code id="ida-connect-unix">export REA_IDA_MCP_CONFIG="/absolute/path/to/ida-mcp.json"
 export REA_ANALYSIS_PROVIDER="ida"
-rea doctor --provider ida --json
-rea setup</code></pre>
+npx -y rea-agents@latest doctor --provider ida --json
+npx rea-agents@latest setup</code></pre>
                 </div>
                 <p>
                   Use the JSON registration file you prepared with the provider
@@ -1726,11 +1667,8 @@ rea setup</code></pre>
                 are marked in the result.
               </p>
               <p>
-                <a
-                  href="https://github.com/morluto/rea/blob/main/docs/getting-started/installation.md#user-owned-npm-installation"
-                  >If you'd like a permanent <code>rea</code> command in your
-                  shell</a
-                >:
+                If you'd like a permanent <code>rea</code> command in your
+                shell:
               </p>
               <div class="code-block">
                 <div class="code-header">
@@ -1770,8 +1708,10 @@ rea setup</code></pre>
                 the target's function list. Ghidra must be configured first.
               </p>
               <p id="curl-installation">
-                On macOS or Linux, you can also use the curl installer after
-                preparing Node.js:
+                On macOS or Linux, prepare Node.js first. Review an installer
+                from a release tag before running it. This example uses 6.10.1.
+                The default-branch script tracks main and is not a pinned
+                release.
               </p>
               <div class="code-block">
                 <div class="code-header">
@@ -1785,7 +1725,10 @@ rea setup</code></pre>
                     Copy
                   </button>
                 </div>
-                <pre><code id="install-curl">curl -fsSL https://raw.githubusercontent.com/morluto/rea/main/install.sh | bash</code></pre>
+                <pre><code id="install-curl">rea_version=6.10.1
+curl -fsSL "https://raw.githubusercontent.com/morluto/rea/rea-agents-${rea_version}/install.sh" -o rea-install.sh &amp;&amp;
+  less rea-install.sh &amp;&amp;
+  bash rea-install.sh --version "$rea_version"</code></pre>
               </div>
               <p>
                 Follow the setup prompts to connect your agent. If they don't
@@ -1858,15 +1801,15 @@ rea setup</code></pre>
                     Copy
                   </button>
                 </div>
-                <pre><code id="windows-setup-command">npm.cmd install --global rea-agents
-rea.cmd setup</code></pre>
+                <pre><code id="windows-setup-command">npx.cmd rea-agents@latest setup</code></pre>
               </div>
             </details>
             <details class="evidence-details">
               <summary>Update or remove REA</summary>
               <p>
-                To refresh your agent connection, run setup again, review its
-                plan and restart your client.
+                To refresh your agent connection, run the latest setup command
+                again, review its plan and restart your client. You can also ask
+                your agent to update REA for you.
               </p>
               <div class="code-block">
                 <div class="code-header">
@@ -1880,13 +1823,13 @@ rea.cmd setup</code></pre>
                     Copy
                   </button>
                 </div>
-                <pre><code id="refresh-rea">rea update
-rea setup</code></pre>
+                <pre><code id="refresh-rea">npx rea-agents@latest setup</code></pre>
               </div>
               <p>
                 If you installed the global CLI, update it with
-                <code>rea update</code>. Use <code>rea uninstall</code> to
-                remove REA's client configuration and skill.
+                <code>rea update</code>. Use
+                <code>npx rea-agents@latest uninstall</code> to remove REA's
+                client configuration and skill.
               </p>
               <p>
                 <a
@@ -1923,16 +1866,36 @@ rea setup</code></pre>
     <!-- website:footer:start -->
     <!-- prettier-ignore -->
     <footer class="site-footer">
-      <div class="container footer-inner">
-        <p>REA · Reverse Engineer Anything</p>
-        <div class="footer-links">
-          <a href="../faq/">FAQ</a
-          ><a href="../contributors/">Contributors</a
-          ><a href="https://github.com/morluto/rea">Source</a
-          ><a href="https://github.com/morluto/rea/blob/main/LICENSE">MIT license</a
-          ><a href="https://discord.gg/GkcryMnJDM">Join the community</a
-          ><a href="https://x.com/reatools">Follow us on X</a>
+      <div class="container">
+        <div class="footer-grid">
+          <div class="footer-about">
+            <a class="footer-brand" href="../"
+              ><span class="brand-name">REA</span
+              ><span class="footer-caption" data-i18n-skip>Reverse Engineer Anything</span></a
+            >
+            <p>Understand how any app works, with your coding agent. Free and open source for macOS, Windows and Linux.</p>
+          </div>
+          <nav class="footer-column" aria-labelledby="footer-product">
+            <h2 id="footer-product">Product</h2>
+            <ul>
+              <li><a href="../get-started/">Get started</a></li>
+              <li><a href="../guides/">Guides</a></li>
+              <li><a href="../showcase/">Showcases</a></li>
+              <li><a href="../faq/">FAQ</a></li>
+              <li><a href="https://github.com/morluto/rea/tree/main/docs">Docs</a></li>
+            </ul>
+          </nav>
+          <nav class="footer-column" aria-labelledby="footer-community">
+            <h2 id="footer-community">Community</h2>
+            <ul>
+              <li><a href="https://github.com/morluto/rea">GitHub</a></li>
+              <li><a href="https://discord.gg/GkcryMnJDM">Discord</a></li>
+              <li><a href="https://x.com/intent/follow?screen_name=reatools">X</a></li>
+              <li><a href="../contributors/">Contributors</a></li>
+            </ul>
+          </nav>
         </div>
+        <p class="footer-legal"><a href="https://github.com/morluto/rea/blob/main/LICENSE">MIT license</a></p>
       </div>
     </footer>
     <p class="sr-only" id="copy-status" role="status" aria-live="polite"></p>

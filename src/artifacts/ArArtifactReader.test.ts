@@ -11,29 +11,8 @@ import type {
   ArtifactEntry,
   ArtifactReaderTraversal,
 } from "../resources/index.js";
+import { arMember } from "./ar.fixture.js";
 import { ArArtifactReader } from "./ArArtifactReader.js";
-
-const member = (
-  name: string,
-  body: string,
-  size = Buffer.byteLength(body),
-): Buffer => {
-  const header = [
-    name.padEnd(16),
-    "0".padEnd(12),
-    "10".padEnd(6),
-    "20".padEnd(6),
-    "100644".padEnd(8),
-    String(size).padEnd(10),
-    "`\n",
-  ].join("");
-  const contents = Buffer.from(body);
-  return Buffer.concat([
-    Buffer.from(header),
-    contents,
-    contents.length % 2 === 0 ? Buffer.alloc(0) : Buffer.from("\n"),
-  ]);
-};
 
 const inspect = async (bytes: Buffer, limits?: ArReaderLimits) => {
   const path = await createTestTempFile("rea-ar-", "archive.bin", bytes);
@@ -79,11 +58,11 @@ it("reads GNU and BSD long names and aligns stored member ranges", async () => {
   const result = await inspect(
     Buffer.concat([
       AR_MAGIC,
-      member("/", "index"),
-      member("//", "very-long-gnu-name.o/\n"),
-      member("/0", "one"),
-      member("#1/20", "very-long-bsd-name.otwo"),
-      member("last.o/", "three"),
+      arMember("/", "index"),
+      arMember("//", "very-long-gnu-name.o/\n"),
+      arMember("/0", "one"),
+      arMember("#1/20", "very-long-bsd-name.otwo"),
+      arMember("last.o/", "three"),
     ]),
   );
   expect([...result.contents]).toEqual([
@@ -109,12 +88,38 @@ it("reads GNU and BSD long names and aligns stored member ranges", async () => {
   });
 });
 
+it("reads Microsoft COFF long names from a NUL-terminated name table", async () => {
+  // lib.exe writes two "/" linker members, then a "//" longnames member
+  // whose entries are NUL-terminated (PE/COFF specification, section 7).
+  const result = await inspect(
+    Buffer.concat([
+      AR_MAGIC,
+      arMember("/", "first-linker"),
+      arMember("/", "second-linker"),
+      arMember(
+        "//",
+        "api-ms-win-core-synch-l1-2-0.dll\0obj\\long-object-name.obj\0",
+      ),
+      arMember("/0", "one"),
+      arMember("/33", "two"),
+      arMember("aclui.dll/", "three"),
+    ]),
+  );
+  expect([...result.contents]).toEqual([
+    ["api-ms-win-core-synch-l1-2-0.dll", "one"],
+    ["obj\\long-object-name.obj", "two"],
+    ["aclui.dll", "three"],
+  ]);
+  expect(result.metadata).toMatchObject({ symbol_tables: 2 });
+  expect(result.coverage).toEqual([{ status: "complete", limitations: [] }]);
+});
+
 it("preserves earlier entries when a later member is truncated", async () => {
   const result = await inspect(
     Buffer.concat([
       AR_MAGIC,
-      member("first.o/", "ok"),
-      member("truncated.o/", "x", 30),
+      arMember("first.o/", "ok"),
+      arMember("truncated.o/", "x", 30),
     ]),
   );
   expect([...result.contents]).toEqual([["first.o", "ok"]]);
@@ -130,9 +135,9 @@ it("keeps thin external paths as declarations without opening their files", asyn
   const result = await inspect(
     Buffer.concat([
       Buffer.from("!<thin>\n"),
-      member("//", "../missing/long-object-name.o/\n"),
-      member("/0", "", 11),
-      member("/0", "", 19),
+      arMember("//", "../missing/long-object-name.o/\n"),
+      arMember("/0", "", 11),
+      arMember("/0", "", 19),
     ]),
   );
   expect(result.contents.size).toBe(0);
@@ -156,7 +161,7 @@ it("preserves Debian package recognition ahead of generic ar", async () => {
   const path = await createTestTempFile(
     "rea-ar-",
     "package.bin",
-    Buffer.concat([AR_MAGIC, member("debian-binary", "2.0\n")]),
+    Buffer.concat([AR_MAGIC, arMember("debian-binary", "2.0\n")]),
   );
   expect(await parseBinaryTarget(path)).toMatchObject({
     ok: true,
@@ -168,12 +173,12 @@ it("preserves filename spaces and treats interior NULs as unreadable", async () 
   const result = await inspect(
     Buffer.concat([
       AR_MAGIC,
-      member(" leading.o/", "a"),
-      member("space.o /", "b"),
-      member("//", " long-name.o /\n"),
-      member("/0", "c"),
-      member("#1/10", "bsd.o \0\0\0\0d"),
-      member("#1/3", "a\0be"),
+      arMember(" leading.o/", "a"),
+      arMember("space.o /", "b"),
+      arMember("//", " long-name.o /\n"),
+      arMember("/0", "c"),
+      arMember("#1/10", "bsd.o \0\0\0\0d"),
+      arMember("#1/3", "a\0be"),
     ]),
   );
   expect([...result.contents]).toEqual([
@@ -187,7 +192,7 @@ it("preserves filename spaces and treats interior NULs as unreadable", async () 
 
 it("does not classify a leading-space debian-binary as Debian", async () => {
   const result = await inspect(
-    Buffer.concat([AR_MAGIC, member(" debian-binary/", "2.0\n")]),
+    Buffer.concat([AR_MAGIC, arMember(" debian-binary/", "2.0\n")]),
   );
   expect(await parseBinaryTarget(result.path)).toMatchObject({
     ok: true,
@@ -198,7 +203,7 @@ it("does not classify a leading-space debian-binary as Debian", async () => {
 it.each(["", "garbage"])(
   "keeps unknown executable permission for mode %s",
   async (mode) => {
-    const bytes = member("file.o/", "data");
+    const bytes = arMember("file.o/", "data");
     bytes.write(mode.padEnd(8), 40, "ascii");
     const result = await inspect(Buffer.concat([AR_MAGIC, bytes]));
     expect(result.entries[0]).toMatchObject({
@@ -213,31 +218,39 @@ it.each([
     field: "header_count",
     exact: 2,
     prefix: 1,
-    parts: [member("one/", "a"), member("two/", "b")],
+    parts: [arMember("one/", "a"), arMember("two/", "b")],
   },
   {
     field: "name_bytes",
     exact: 6,
     prefix: 1,
-    parts: [member("one/", "a"), member("#1/6", "long.ob")],
+    parts: [arMember("one/", "a"), arMember("#1/6", "long.ob")],
   },
   {
     field: "name_bytes",
     exact: 6,
     prefix: 0,
-    parts: [member("//", "long.o/\n"), member("/0", "b")],
+    parts: [arMember("//", "long.o/\n"), arMember("/0", "b")],
   },
   {
     field: "name_table_bytes",
     exact: 8,
     prefix: 1,
-    parts: [member("one/", "a"), member("//", "long.o/\n"), member("/0", "b")],
+    parts: [
+      arMember("one/", "a"),
+      arMember("//", "long.o/\n"),
+      arMember("/0", "b"),
+    ],
   },
   {
     field: "retained_name_bytes",
     exact: 24,
     prefix: 1,
-    parts: [member("//", "long.o/\n"), member("/0", "b"), member("/0", "c")],
+    parts: [
+      arMember("//", "long.o/\n"),
+      arMember("/0", "b"),
+      arMember("/0", "c"),
+    ],
   },
 ] as const)(
   "reports and recovers the exact $field admission",
@@ -272,9 +285,9 @@ it("preserves distinct nested thin-archive declarations without opening either a
   const result = await inspect(
     Buffer.concat([
       Buffer.from("!<thin>\n"),
-      member("//", "missing-archive.a/\n"),
-      member("/0:84", "", 123),
-      member("/0:208", "", 456),
+      arMember("//", "missing-archive.a/\n"),
+      arMember("/0:84", "", 123),
+      arMember("/0:208", "", 456),
     ]),
   );
   expect(result.entries.map((entry) => entry.formatMetadata)).toMatchObject([
@@ -301,9 +314,9 @@ it.each([false, true])(
     const result = await inspect(
       Buffer.concat([
         thin ? Buffer.from("!<thin>\n") : AR_MAGIC,
-        member("//", "__.SYMDEF/\n"),
-        member("/0", thin ? "" : "data", 4),
-        member("next.o/", thin ? "" : "next", 4),
+        arMember("//", "__.SYMDEF/\n"),
+        arMember("/0", thin ? "" : "data", 4),
+        arMember("next.o/", thin ? "" : "next", 4),
       ]),
     );
     expect(result.entries).toHaveLength(2);
@@ -320,8 +333,8 @@ it("reports the complete GNU name length so one suggested increase recovers", as
   const name = "long-name".repeat(20);
   const archive = Buffer.concat([
     AR_MAGIC,
-    member("//", `${name}/\n`),
-    member("/0", "data"),
+    arMember("//", `${name}/\n`),
+    arMember("/0", "data"),
   ]);
   const refused = await inspect(archive, {
     ...DEFAULT_AR_READER_LIMITS,
@@ -342,12 +355,12 @@ it("retains malformed-name coverage and replaces cached table facts with each ne
   const result = await inspect(
     Buffer.concat([
       AR_MAGIC,
-      member("//", "unterminated"),
-      ...Array.from({ length: 512 }, () => member("/0", "")),
-      member("//", "first-name.o/\n"),
-      member("/0", "one"),
-      member("//", "other-name.o/\n"),
-      member("/0", "two"),
+      arMember("//", "unterminated"),
+      ...Array.from({ length: 512 }, () => arMember("/0", "")),
+      arMember("//", "first-name.o/\n"),
+      arMember("/0", "one"),
+      arMember("//", "other-name.o/\n"),
+      arMember("/0", "two"),
     ]),
   );
   expect([...result.contents]).toEqual([

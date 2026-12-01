@@ -1,3 +1,4 @@
+import { viewParentIdentity } from "./viewParentIdentity.js";
 import { z } from "zod";
 
 import {
@@ -327,9 +328,7 @@ export const projectWebPageView = (
   if (!parsed.ok) return parsed;
   const report = parsed.value;
   const shared = {
-    parent_evidence_id: parent.evidenceId,
-    parent_operation: WEB_PAGE_OPERATION,
-    parent_digest: parent.evidenceId.slice(3),
+    ...viewParentIdentity(parent, WEB_PAGE_OPERATION),
     artifact: parent.artifact ?? null,
     target_url: report.target.url,
     limitations: boundedViewLimitations(parent),

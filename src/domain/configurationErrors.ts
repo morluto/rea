@@ -46,13 +46,19 @@ export class ConfigurationError extends AnalysisError {
   }
 }
 
+/** Recovery when nothing is open and no earlier cleanup must settle first. */
+export const NO_TARGET_RECOVERY =
+  "No app is open. Ask the user which app to investigate, then call open_binary with its local path.";
+
 /** No app or binary session exists for an analysis request. */
 export class NoBinaryOpenError extends AnalysisError {
   readonly _tag = "NoBinaryOpenError";
-  constructor() {
-    super(
-      "No app is open. Ask the user which app to investigate, then call open_binary with its local path.",
-    );
+  /** Session admission's recovery, when it differs from the message. */
+  readonly remediationAction: string | undefined;
+  constructor(remediationAction?: string) {
+    super(NO_TARGET_RECOVERY);
+    this.remediationAction =
+      remediationAction === NO_TARGET_RECOVERY ? undefined : remediationAction;
   }
 }
 

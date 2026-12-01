@@ -21,11 +21,11 @@
 
 **[Website](https://rea.tools/) · [Guides](https://rea.tools/guides/) · [Showcases](https://rea.tools/showcase/)**
 
-<a href="https://discord.com/invite/GkcryMnJDM"><img alt="Discord par REA community mein shamil hon" src="https://img.shields.io/badge/Join%20us%20on%20Discord-5865F2?style=for-the-badge&logo=discord&logoColor=white" height="40"></a>
+<a href="https://discord.com/invite/GkcryMnJDM"><img alt="Discord par REA community mein shamil hon" src="https://img.shields.io/badge/Join%20us%20on%20Discord-5865F2?style=for-the-badge&logo=discord&logoColor=white" height="40"></a> <a href="https://x.com/intent/follow?screen_name=reatools"><img alt="X par REA ko follow karein" src="https://img.shields.io/badge/Follow%20us%20on%20X-000000?style=for-the-badge&logo=x&logoColor=white" height="40"></a>
 
 [Jaldi shuru karein](#jaldi-shuru-karein) · [Amli misaalein](#amli-misaalein) · [REA kaise kaam karta hai](#rea-kaise-kaam-karta-hai) · [Kya kuch analyze kar sakte hain](#kya-kuch-analyze-kar-sakte-hain) · [RL environments banayein](#build-rl-environments) · [FAQ](#faq) · [Documentation](#documentation)
 
-<a href="../getting-started/installation.md#user-owned-npm-installation"><code>npm install --global rea-agents</code></a> · <code>rea setup</code>
+<code>npx rea-agents setup</code>
 
 </div>
 
@@ -85,11 +85,8 @@ Setup REA ko aapke agent ke saath register karta hai aur uske mutabiq workflow i
 
 [Node.js aur npm](../reference/supported-targets.md) install karne ke baad yeh command target project se bahar kisi bharosemand directory mein chalayein.
 
-Client setup ke liye Node.js aur REA ke aise paths chahiye jo updates ke baad bhi dastiyab rahen, saath hi likhne ke qabil npm prefix bhi. System par install kiye gaye Node.js, `nvm`, `fnm`, ya kisi aur version manager ke liye, in commands se pehle [installation guide](../getting-started/installation.md#package-runners-and-global-installation) par amal karein.
-
 ```bash
-npm install --global rea-agents
-rea setup
+npx rea-agents setup
 ```
 
 Apne agents select karein, proposed changes dekhein aur approve karein. Setup
@@ -118,7 +115,7 @@ npx -y rea-agents@latest analyze-javascript-application /absolute/path/to/app --
 Natije mein modules, imports, Electron boundaries aur unke saboot milte hain.
 Path ko apne target se badlein, jaise Windows par `"D:/apps/example"`.
 
-[Rozmarra use ke liye `rea` command install karne ke liye:](../getting-started/installation.md#user-owned-npm-installation)
+Rozmarra use ke liye `rea` command install karne ke liye:
 
 ```bash
 npm install --global rea-agents
@@ -139,11 +136,10 @@ Agar CLI `npm install --global` ya `bun add --global` se install ki hai:
 rea update
 ```
 
-Latest release ko globally install karke agent setup refresh karne ke liye:
+Agar aap `npx` use karte hain to agent setup is tarah update karein:
 
 ```bash
-npm install --global rea-agents@latest
-rea setup
+npx rea-agents@latest setup
 ```
 
 [Update aur uninstall](../getting-started/installation.md#diagnose-update-and-remove)
@@ -262,7 +258,7 @@ dekhein.
 
 Skill aapke agent ko jaanch karne ki instructions deti hai. REA ka MCP server
 register karne aur matching instructions install karne ke liye
-`npm install --global rea-agents` / `rea setup` use karein, phir agent restart karein.
+`npx rea-agents setup` use karein, phir agent restart karein.
 [Sirf skill ki installation](../getting-started/installation.md#skill-only-installation) dekhein.
 
 </details>
@@ -296,11 +292,10 @@ Agar CLI `npm install --global` ya `bun add --global` se install ki hai:
 rea update
 ```
 
-Latest global release par refresh karne ke liye:
+`npx` se agent setup ke liye:
 
 ```bash
-npm install --global rea-agents@latest
-rea setup
+npx rea-agents@latest setup
 ```
 
 Agar agent use kar rahe hain to [setup refresh](#rea-update-karein) complete

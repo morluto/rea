@@ -39,6 +39,11 @@ describe("output directory admission refusal", () => {
     expect(refused).toBeInstanceOf(AnalysisInputError);
     expect(refused).toMatchObject({
       operation: "export_web_scripts",
+      // A schema-valid path the filesystem refused: name the fix, not the schema.
+      conformsToInputContract: true,
+      remediationAction: expect.stringContaining(
+        "Choose a different destination path",
+      ),
       issues: [
         {
           path: ["output_directory"],

@@ -17,7 +17,6 @@ import { BinarySession } from "./BinarySession.js";
 import { SessionProviderRouter } from "./SessionProviderRouter.js";
 import { bundleResourceRootSchema } from "../../domain/apple/bundleResourceRoot.js";
 import type { AnalysisError } from "../../domain/analysisErrorBase.js";
-import { analysisErrorRemediationAction } from "../../domain/analysisErrorPresentation.js";
 import { projectAnalysisError } from "../../domain/analysisErrorProjection.js";
 import { ResourceSnapshotMismatchError } from "../../domain/evidenceErrors.js";
 import type { AnalysisSnapshot } from "../../domain/analysisSnapshot.js";
@@ -46,12 +45,17 @@ const expectResourceSnapshotRefusal = (
     _tag: "EvidenceIntegrityError",
     operation,
   });
+  // A snapshot does not apply to a resource-only session: the caller's
+  // selection, not a changed or forged snapshot.
   const projected = projectAnalysisError(error);
-  expect(projected.code).toBe("evidence_integrity_mismatch");
-  expect(projected.category).toBe("integrity_mismatch");
+  expect(projected.code).toBe("invalid_request");
+  expect(projected.category).toBe("invalid_input");
   expect(projected.retryable).toBe(false);
   expect(projected.remediation).toEqual({
-    action: analysisErrorRemediationAction(error),
+    action:
+      operation === "export"
+        ? "Call close_binary without snapshot_path to close this resource-only session."
+        : "Open an executable analysis target before importing a binary analysis snapshot.",
   });
 };
 
@@ -867,6 +871,7 @@ it("tracks independent pending resource owners after a failed session replacemen
     new ProviderCleanupError(identity.id, ["candidate-reader"], {}),
   ];
   const released = [false, false];
+  const closes = [0, 0];
   let created = 0;
   const session = new BinarySession(
     SessionProviderRouter.selectable(new AnalysisProviderRegistry([]), []),
@@ -882,6 +887,7 @@ it("tracks independent pending resource owners after a failed session replacemen
           client: {
             execute: async () => ok(createAnalysisExecution(null, identity)),
             close: async () => {
+              closes[index] = (closes[index] ?? 0) + 1;
               if (!released[index]) return err(failure);
               releaseOwnedCleanup(failure);
               return ok(null);
@@ -907,7 +913,12 @@ it("tracks independent pending resource owners after a failed session replacemen
   );
 
   released[0] = true;
-  expect(await session.close()).toMatchObject({ ok: false });
+  const second = await session.close();
+  if (second.ok)
+    throw new Error("Expected the candidate owner to stay pending");
+  expect(second.error.cleanupIncomplete).toBe(true);
+  expect(second.error.cleanupResources).toEqual(["candidate-reader"]);
+  const closesAfterPreviousReleased = [...closes];
   expect(first.error.cleanupIncomplete).toBe(true);
   expect(first.error.cleanupResources).toEqual(["candidate-reader"]);
   expect(replacement.error.cleanupIncomplete).toBe(true);
@@ -915,6 +926,9 @@ it("tracks independent pending resource owners after a failed session replacemen
 
   released[1] = true;
   expect(await session.close()).toMatchObject({ ok: true });
+  // The retry closes only the failed owner; the released peer is not closed again.
+  expect(closes[0]).toBe(closesAfterPreviousReleased[0]);
+  expect(closes[1]).toBe((closesAfterPreviousReleased[1] ?? 0) + 1);
   expect(first.error.cleanupIncomplete).toBe(false);
   expect(first.error.cleanupResources).toEqual([]);
   expect(replacement.error.cleanupIncomplete).toBe(false);

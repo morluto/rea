@@ -1,3 +1,4 @@
+import { viewParentIdentity } from "./viewParentIdentity.js";
 import { z } from "zod";
 
 import { androidResultSchemas } from "../android/androidAnalysis.js";
@@ -270,9 +271,7 @@ export const projectAndroidClassView = (
     );
   const value = parsed.value;
   const shared = {
-    parent_evidence_id: parent.evidenceId,
-    parent_operation: INSPECT_ANDROID_CLASS_OPERATION,
-    parent_digest: parent.evidenceId.slice(3),
+    ...viewParentIdentity(parent, INSPECT_ANDROID_CLASS_OPERATION),
     artifact: { path: subject.path, sha256: subject.sha256 },
     limitations: boundedViewLimitations(parent),
     unknowns: [

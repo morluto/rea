@@ -6,11 +6,20 @@ Debian packages keep their dedicated inspection route.
 
 The inventory records member names, byte ranges and the mode, owner IDs and
 modification time recorded in the header. GNU name-table references and BSD
-inline names are supported. Symbol tables are counted separately. For GNU thin
+inline names are supported. Microsoft `.lib` archives, including import
+libraries, keep long names in the same `//` table as NUL-terminated strings;
+a table whose final byte is NUL is read that way. Symbol tables, including
+both Microsoft linker members, are counted separately. For GNU thin
 archives, the original path and recorded size appear as declaration metadata.
 REA does not open referenced files. Flattened GNU thin archives also retain
 the nested member offset in `nested_member_offset`, without opening the nested
 archive.
+
+Use `rea extract-artifact libexample.a --output-root /absolute/output --json`
+or MCP `extract_artifact` to materialize stored members from a regular archive.
+Use the occurrence IDs from inventory to select individual files. Symbol and
+name tables remain archive metadata. A thin archive can be inventoried, and
+extraction refuses it because its members refer to files outside the archive.
 
 A malformed or truncated member leaves earlier observations available with
 unknown coverage. Blank or malformed permissions remain unknown, including
@@ -31,4 +40,5 @@ and required increase. Retry the same complete archive with the named
 rea inspect-artifact libexample.a --artifact-limits '{"ar":{"header_count":200000}}' --json
 ```
 
+Microsoft long names follow the [PE/COFF archive format](https://learn.microsoft.com/en-us/windows/win32/debug/pe-format#longnames-member).
 GNU thin nested-member references follow the [Binutils archive reader](https://gnu.googlesource.com/binutils-gdb/+/afbe444945daaf102c438da2e513109e6a6a5907/bfd/archive.c).
