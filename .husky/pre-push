@@ -9,3 +9,9 @@ if [ -n "$base" ] &&
   exit 0
 fi
 npm run verify:advertised-schemas
+# The check reads the working tree; CI reads the pushed commit.
+summaries=scripts/verify/advertised-schemas/tools
+if [ -n "$(git status --porcelain -- "$summaries")" ]; then
+  echo "Commit the updated files in $summaries before pushing." >&2
+  exit 1
+fi
