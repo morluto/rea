@@ -57,10 +57,13 @@ const resolvePosixYaraCommand = (
           ),
         );
   }
-  for (const { path } of posixPathCandidates(command, environment.PATH ?? "", {
-    relativeEntries: "resolve",
-    workingDirectory: posix.sep,
-  }))
+  // Match Node's Unix default search path when PATH is absent; an empty
+  // PATH stays empty and names only the working directory.
+  for (const { path } of posixPathCandidates(
+    command,
+    environment.PATH ?? "/usr/bin:/bin",
+    { relativeEntries: "resolve", workingDirectory: posix.sep },
+  ))
     if (isExecutableFileSync(path)) return ok(path);
   return err(
     commandUnavailable(`The yara command ${command} was not found on PATH.`),
