@@ -222,6 +222,7 @@
 * **flutter:** share snapshot hash scan loop ([#15500](https://github.com/morluto/rea/issues/15500)) ([77b97e0](https://github.com/morluto/rea/commit/77b97e009b950ecf60df7716e0c9be9bec7e3cbb))
 * **ghidra:** compute the bridge read-only rule once ([#15442](https://github.com/morluto/rea/issues/15442)) ([806eb54](https://github.com/morluto/rea/commit/806eb54cba3d621c6db49b3455b3ba8539537fb3))
 * **go:** share metadata page projection ([#15496](https://github.com/morluto/rea/issues/15496)) ([5a1dddb](https://github.com/morluto/rea/commit/5a1dddb701f6e4c9380e8c7b53796607b6236f75))
+* **guidance:** share token envelope decoding ([#15578](https://github.com/morluto/rea/issues/15578)) ([d3544eb](https://github.com/morluto/rea/commit/d3544eb95d542c38b2204b69ca94f95f78685c0e))
 * **image4:** share fixed-limit failure projection ([#15484](https://github.com/morluto/rea/issues/15484)) ([16b91f3](https://github.com/morluto/rea/commit/16b91f3e67ac0a1b98e53dea20592d926f40cfb5))
 * **javascript:** share Electron graph edge projection ([#15479](https://github.com/morluto/rea/issues/15479)) ([3e565f4](https://github.com/morluto/rea/commit/3e565f4bf638bee3eb19e822ed52758118a3dbf6))
 * **javascript:** share semantic discovery page projection ([#15474](https://github.com/morluto/rea/issues/15474)) ([9c6fd8a](https://github.com/morluto/rea/commit/9c6fd8a5bac089a98d2b0ccd92b36226de33cf0a))
