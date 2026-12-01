@@ -242,7 +242,7 @@ export const OFFLINE_INSPECTION_TOOL_BINDINGS = {
   debPackage: ((service) => ({
     inspect_deb_package: {
       admission: "application",
-      run: (input, options) => service.inspect(input, options),
+      summary: (input, options) => service.inspect(input, options),
     },
   })) satisfies Bind<DebPackageService>,
   vsixPackage: ((service) => ({

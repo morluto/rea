@@ -173,13 +173,16 @@ describe("Hermes surviving anchor definitions", () => {
     },
   );
 
-  it.each(["settings", "missing"])(
+  it.each([
+    ["settings", "Cannot preserve cyclic YAML aliases"],
+    ["missing", "Unresolved alias (the anchor must be set before the alias)"],
+  ])(
     "still refuses a surviving %s dependency that cannot be retained",
-    (reference) => {
+    (reference, refusal) => {
       const source = `defaults: &settings {dependency: *${reference}}\nmcp_servers:\n  rea: &server {env: *settings}\nobserver: *server\n`;
       expect(() =>
         editHermesConfigurationYaml(source, ["mcp_servers", "rea"], undefined),
-      ).toThrow();
+      ).toThrow(refusal);
     },
   );
 });
@@ -344,13 +347,16 @@ describe("Hermes anchored-entry consumers", () => {
     expect(updated.match(/command: old/gu)).toHaveLength(1);
   });
 
-  it.each(["server", "missing"])(
+  it.each([
+    ["server", "Cannot preserve cyclic YAML aliases"],
+    ["missing", "Cannot preserve an unresolved YAML alias"],
+  ])(
     "still refuses a copied %s dependency that cannot be retained",
-    (reference) => {
+    (reference, refusal) => {
       const source = `mcp_servers:\n  rea: &server\n    command: old\n    dependency: *${reference}\nobserver: *server\n`;
       expect(() =>
         editHermesConfigurationYaml(source, ["mcp_servers", "rea"], undefined),
-      ).toThrow();
+      ).toThrow(refusal);
     },
   );
 });
@@ -485,9 +491,15 @@ describe("Hermes configuration YAML", () => {
     expect(() =>
       parseHermesConfigurationYaml("0600: octal\n600: decimal\n"),
     ).not.toThrow();
-    expect(() => parseHermesConfigurationYaml('a: 1\n"a": 2\n')).toThrow();
-    expect(() => parseHermesConfigurationYaml("yes: 1\ntrue: 2\n")).toThrow();
-    expect(() => parseHermesConfigurationYaml("no: 1\noff: 2\n")).toThrow();
+    expect(() => parseHermesConfigurationYaml('a: 1\n"a": 2\n')).toThrow(
+      expect.objectContaining({ code: "DUPLICATE_KEY" }),
+    );
+    expect(() => parseHermesConfigurationYaml("yes: 1\ntrue: 2\n")).toThrow(
+      expect.objectContaining({ code: "DUPLICATE_KEY" }),
+    );
+    expect(() => parseHermesConfigurationYaml("no: 1\noff: 2\n")).toThrow(
+      expect.objectContaining({ code: "DUPLICATE_KEY" }),
+    );
   });
 
   it("matches Hermes numeric key equality without losing large integer precision", () => {
@@ -499,7 +511,9 @@ describe("Hermes configuration YAML", () => {
       ".nan: first\n.NAN: second\n",
       "9007199254740992: first\n9007199254740992.0: second\n",
     ])
-      expect(() => parseHermesConfigurationYaml(text)).toThrow();
+      expect(() => parseHermesConfigurationYaml(text)).toThrow(
+        expect.objectContaining({ code: "DUPLICATE_KEY" }),
+      );
 
     expect(() =>
       parseHermesConfigurationYaml(
@@ -524,7 +538,9 @@ describe("Hermes configuration YAML", () => {
       "2026-10-14T00:00:00.123456+08:00: first\n2026-10-13T16:00:00.123456Z: second\n",
       "2026-10-14T00:00:00.1234565Z: first\n2026-10-14T00:00:00.123457Z: second\n",
     ])
-      expect(() => parseHermesConfigurationYaml(text)).toThrow();
+      expect(() => parseHermesConfigurationYaml(text)).toThrow(
+        expect.objectContaining({ code: "DUPLICATE_KEY" }),
+      );
 
     expect(() =>
       parseHermesConfigurationYaml(
@@ -574,7 +590,12 @@ describe("Hermes configuration YAML", () => {
       "date: 2026-01-01 00:00:00+24\n",
       "date: 9999-12-31T23:59:59.9999995Z\n",
     ])
-      expect(() => parseHermesConfigurationYaml(invalid)).toThrow();
+      expect(() => parseHermesConfigurationYaml(invalid)).toThrow(
+        expect.objectContaining({
+          code: "TAG_RESOLVE_FAILED",
+          message: expect.stringContaining("Invalid Hermes YAML timestamp"),
+        }),
+      );
   });
 
   it("preserves YAML 1.1 strings on fresh files and honors directives on edits", () => {

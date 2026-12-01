@@ -1710,7 +1710,10 @@ it("preserves the bound client when a candidate refresh is cancelled during fina
     );
     await candidateRefresh.reached(refreshing, "candidate refresh");
     controller.abort();
-    await expect(refreshing).rejects.toThrow();
+    await expect(refreshing).rejects.toMatchObject({
+      code: "REQUEST_TIMEOUT",
+      message: expect.stringContaining("AbortError"),
+    });
     candidateRefresh.release();
     await done;
     hold = false;

@@ -431,14 +431,18 @@ it("records the actual static task graph with explicit source identity and no am
   expect(
     JSON.parse(await readFile(`${directory}/static-task-context.json`, "utf8")),
   ).toEqual(context);
-  for (const invalid of [
-    undefined,
-    {},
-    { ...context, sourceSha: "bad" },
-    { ...context, prHeadSha: "bad" },
-    { ...context, taskHashes: { jscpd: "stale" } },
-  ])
-    expect(() => parseStaticTaskContext(invalid)).toThrow();
+  for (const [invalid, path] of [
+    [undefined, []],
+    [{}, ["version"]],
+    [{ ...context, sourceSha: "bad" }, ["sourceSha"]],
+    [{ ...context, prHeadSha: "bad" }, ["prHeadSha"]],
+    [{ ...context, taskHashes: { jscpd: "stale" } }, ["taskHashes", "jscpd"]],
+  ] as const)
+    expect(() => parseStaticTaskContext(invalid)).toThrow(
+      expect.objectContaining({
+        issues: expect.arrayContaining([expect.objectContaining({ path })]),
+      }),
+    );
 });
 
 it("removes old static task context when recording the new graph fails", async () => {

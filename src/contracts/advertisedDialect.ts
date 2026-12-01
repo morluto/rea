@@ -368,7 +368,10 @@ const visitSchemas = (
           )
         )
           return true;
-    } else if (schemaArrays.has(key) && Array.isArray(value)) {
+    } else if (
+      Array.isArray(value) &&
+      (schemaArrays.has(key) || schemaChildren.has(key))
+    ) {
       for (let index = 0; index < value.length; index++)
         if (
           visitSchemas(
@@ -380,31 +383,17 @@ const visitSchemas = (
           )
         )
           return true;
-    } else if (schemaChildren.has(key)) {
-      if (Array.isArray(value)) {
-        for (let index = 0; index < value.length; index++)
-          if (
-            visitSchemas(
-              value[index],
-              trackPaths ? `${path}.${key}[${String(index)}]` : "",
-              visit,
-              key,
-              trackPaths,
-            )
-          )
-            return true;
-      } else if (
-        visitSchemas(
-          value,
-          trackPaths ? `${path}.${key}` : "",
-          visit,
-          key,
-          trackPaths,
-        )
-      ) {
-        return true;
-      }
-    }
+    } else if (
+      schemaChildren.has(key) &&
+      visitSchemas(
+        value,
+        trackPaths ? `${path}.${key}` : "",
+        visit,
+        key,
+        trackPaths,
+      )
+    )
+      return true;
   }
   return false;
 };

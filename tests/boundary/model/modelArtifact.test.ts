@@ -351,11 +351,9 @@ it("retains the absolute header budget for GGUF without allocating that extent",
   await file.truncate(MODEL_HEADER_BYTES + 9);
   const reader = new ModelHeaderReader(file, MODEL_HEADER_BYTES + 9);
   expect(() => reader.guarantee(MODEL_HEADER_BYTES)).not.toThrow();
-  expect(() => reader.guarantee(MODEL_HEADER_BYTES + 1)).toThrow(
-    ParseFailureError,
-  );
   try {
     reader.guarantee(MODEL_HEADER_BYTES + 1);
+    expect.unreachable("Expected a model header capacity failure");
   } catch (cause) {
     expect(cause).toBeInstanceOf(ParseFailureError);
     if (!(cause instanceof ParseFailureError))

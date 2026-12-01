@@ -500,6 +500,45 @@ const narrowUnionBranches = (
   return currentErrors;
 };
 
+/**
+ * Drop alternatives that require every omitted argument another alternative
+ * requires, and more. The input selected the alternative that admits more
+ * omissions, such as one that defaults an omitted discriminator.
+ */
+const narrowByOmittedArguments = (
+  branches: readonly (readonly z.core.$ZodIssue[])[],
+  targetValue: object,
+  budget?: { remaining: number },
+): readonly (readonly z.core.$ZodIssue[])[] => {
+  const omitted = branches.map((branch) => {
+    const keys = new Set<string>();
+    for (const issue of branch) {
+      if (budget !== undefined) {
+        budget.remaining -= 16;
+        if (budget.remaining < 0) throw projectionBudgetExceeded;
+      }
+      const [key] = issue.path;
+      if (
+        issue.path.length === 1 &&
+        typeof key === "string" &&
+        !Object.hasOwn(targetValue, key)
+      )
+        keys.add(key);
+    }
+    return keys;
+  });
+  const kept = branches.filter(
+    (_, index) =>
+      !omitted.some(
+        (other, otherIndex) =>
+          otherIndex !== index &&
+          other.size < omitted[index]!.size &&
+          [...other].every((key) => omitted[index]!.has(key)),
+      ),
+  );
+  return kept.length > 0 ? kept : branches;
+};
+
 interface UnionProjectionContext {
   readonly input: unknown;
   readonly projectChildIssue: (
@@ -579,17 +618,63 @@ const projectUnionIssue = (
         narrowed = payloadNarrowed;
       }
     }
+    if (narrowed.length > 1)
+      narrowed = narrowByOmittedArguments(narrowed, targetValue, budget);
 
     activeErrors = narrowed;
   }
 
-  return uniqueIssues(
-    activeErrors.flatMap((branch) =>
+  const branches = activeErrors.map((branch) =>
+    uniqueIssues(
       branch.flatMap((branchIssue) =>
         projectChildIssue(nestedIssue(issue, branchIssue, budget)),
       ),
     ),
   );
+  return (
+    alternativeRequiredArguments(branches, path, budget) ??
+    uniqueIssues(branches.flat())
+  );
+};
+
+/**
+ * Alternatives that each fail only because a different set of arguments is
+ * missing require one of those sets, not all of them.
+ */
+const alternativeRequiredArguments = (
+  branches: readonly (readonly AnalysisInputIssue[])[],
+  path: readonly (string | number)[],
+  budget?: { remaining: number },
+): readonly AnalysisInputIssue[] | undefined => {
+  if (branches.length < 2) return undefined;
+  const alternatives: string[][] = [];
+  const seen = new Set<string>();
+  for (const branch of branches) {
+    const keys: string[] = [];
+    for (const issue of branch) {
+      const key = issue.path.at(-1);
+      if (
+        issue.reason !== "missing_argument" ||
+        issue.path.length !== path.length + 1 ||
+        typeof key !== "string" ||
+        seen.has(key)
+      )
+        return undefined;
+      seen.add(key);
+      keys.push(key);
+    }
+    if (keys.length === 0) return undefined;
+    alternatives.push(keys);
+  }
+  chargeExpectedValuesBudget(path, [...seen], budget);
+  return [
+    {
+      path,
+      reason: "missing_argument",
+      expected: alternatives,
+      message: `Provide ${alternatives.map((keys) => keys.join(" and ")).join(", or ")}.`,
+    },
+  ];
 };
 
 const projectIssue = (

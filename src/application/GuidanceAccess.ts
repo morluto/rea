@@ -12,7 +12,11 @@ import {
   AnalysisCleanupLease,
   ArtifactReaderFailure,
 } from "../resources/index.js";
-import { MANAGED_SKILL_FILES, readSkillFile } from "./SetupSkill.js";
+import {
+  MANAGED_SKILL_FILES,
+  readSkillFile,
+  SkillFileTooLargeError,
+} from "./SetupSkill.js";
 import { PRODUCT_IDENTITY } from "../identity.js";
 import {
   MAX_SUBSECTION_POINTERS,
@@ -36,7 +40,10 @@ import {
   type GuideSection,
 } from "./GuidanceSections.js";
 import { sha256Hex } from "../kernel/sha256Hex.js";
+import { isDigest } from "../domain/digests.js";
 
+const GUIDANCE_CURSOR_PREFIX = "rea-guidance-page-v1.";
+const GUIDANCE_LOCATOR_PREFIX = "rea-guide-v1.";
 const SKILL_ROOT = `../../skills/${PRODUCT_IDENTITY.skillName}/`;
 const SOURCE = "installed_rea_guidance" as const;
 const MAX_GUIDE_FILE_BYTES = 1_048_576;
@@ -183,11 +190,17 @@ const readBundle = async (
           kind: "cleanup",
           error: guidanceCleanupFailure(cause, resources, operation),
         }
-      : {
-          kind: "unavailable",
-          message:
-            "Installed REA guidance is missing or unreadable; no complete bundle could be indexed.",
-        };
+      : cause instanceof SkillFileTooLargeError
+        ? {
+            kind: "unavailable",
+            message:
+              "An installed REA guidance file exceeds the 1 MiB per-file allowance; no partial bundle was indexed.",
+          }
+        : {
+            kind: "unavailable",
+            message:
+              "Installed REA guidance is missing or unreadable; no complete bundle could be indexed.",
+          };
   }
   const digest = sha256Hex(
     [...files]
@@ -292,7 +305,7 @@ const sectionLocator = (
     ordinal: section.ordinal,
     section: sha256Hex(section.content),
   });
-  return `rea-guide-v1.${Buffer.from(identity).toString("base64url")}`;
+  return `${GUIDANCE_LOCATOR_PREFIX}${Buffer.from(identity).toString("base64url")}`;
 };
 
 type GuidanceReader = (
@@ -787,59 +800,46 @@ interface GuidanceCursor {
 }
 
 const encodeGuidanceCursor = (cursor: GuidanceCursor): string =>
-  `rea-guidance-page-v1.${Buffer.from(JSON.stringify(cursor)).toString("base64url")}`;
+  `${GUIDANCE_CURSOR_PREFIX}${Buffer.from(JSON.stringify(cursor)).toString("base64url")}`;
 
-const decodeGuidanceCursor = (cursor: string): GuidanceCursor | undefined => {
-  const prefix = "rea-guidance-page-v1.";
-  if (!cursor.startsWith(prefix)) return undefined;
+const decodeGuidanceToken = (token: string, prefix: string) => {
+  if (!token.startsWith(prefix)) return undefined;
   try {
     const value: unknown = JSON.parse(
-      Buffer.from(cursor.slice(prefix.length), "base64url").toString("utf8"),
+      Buffer.from(token.slice(prefix.length), "base64url").toString("utf8"),
     );
     if (typeof value !== "object" || value === null) return undefined;
-    const item = value as Partial<GuidanceCursor>;
-    if (
-      item.v !== 1 ||
-      typeof item.bundle !== "string" ||
-      !/^[a-f0-9]{64}$/u.test(item.bundle) ||
-      typeof item.query !== "string" ||
-      !/^[a-f0-9]{64}$/u.test(item.query) ||
-      typeof item.offset !== "number" ||
-      !Number.isInteger(item.offset) ||
-      item.offset < 1
-    )
-      return undefined;
-    return item as GuidanceCursor;
+    const item = value as Partial<GuidanceCursor & LocatorIdentity>;
+    return item.v === 1 && isDigest(item.bundle) ? item : undefined;
   } catch {
     return undefined;
   }
 };
 
-const decodeLocator = (locator: string): LocatorIdentity | undefined => {
-  if (!locator.startsWith("rea-guide-v1.")) return undefined;
-  try {
-    const value: unknown = JSON.parse(
-      Buffer.from(locator.slice("rea-guide-v1.".length), "base64url").toString(
-        "utf8",
-      ),
-    );
-    if (typeof value !== "object" || value === null) return undefined;
-    const item = value as Partial<LocatorIdentity>;
-    if (
-      item.v !== 1 ||
-      typeof item.bundle !== "string" ||
-      !/^[a-f0-9]{64}$/u.test(item.bundle) ||
-      typeof item.guide !== "string" ||
-      !(MANAGED_SKILL_FILES as readonly string[]).includes(item.guide) ||
-      !Number.isInteger(item.ordinal) ||
-      typeof item.section !== "string" ||
-      !/^[a-f0-9]{64}$/u.test(item.section)
-    )
-      return undefined;
-    return item as LocatorIdentity;
-  } catch {
+const decodeGuidanceCursor = (cursor: string): GuidanceCursor | undefined => {
+  const item = decodeGuidanceToken(cursor, GUIDANCE_CURSOR_PREFIX);
+  if (
+    item === undefined ||
+    !isDigest(item.query) ||
+    typeof item.offset !== "number" ||
+    !Number.isInteger(item.offset) ||
+    item.offset < 1
+  )
     return undefined;
-  }
+  return item as GuidanceCursor;
+};
+
+const decodeLocator = (locator: string): LocatorIdentity | undefined => {
+  const item = decodeGuidanceToken(locator, GUIDANCE_LOCATOR_PREFIX);
+  if (
+    item === undefined ||
+    typeof item.guide !== "string" ||
+    !(MANAGED_SKILL_FILES as readonly string[]).includes(item.guide) ||
+    !Number.isInteger(item.ordinal) ||
+    !isDigest(item.section)
+  )
+    return undefined;
+  return item as LocatorIdentity;
 };
 
 const contextFor = (content: string, matched: readonly string[]): string => {
