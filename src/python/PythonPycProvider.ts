@@ -31,12 +31,23 @@ import { offlineArtifactFailureDialect } from "../providers/offlineArtifactFailu
 
 const OPERATION = "inspect_python_pyc";
 
+/** One control of a product allowance, with the value in force and its bound. */
+const readBudgetLine = (
+  input: InspectPythonPycInput,
+  field: keyof PythonPycLimits,
+): string => {
+  const selected = input[field];
+  const { maximum } = PYTHON_PYC_READ_BUDGETS[field];
+  return `${field} ${String(selected)} (maximum ${String(maximum)})`;
+};
+
 /**
  * Recovery for the caller-selected budgets that determine one parser limit.
  * A limit owned by one control is typed, with the requirement the parser
  * measured, so the shared refusal owner states whether raising it can help.
  * A product of several controls names each as a related parameter, since no
- * single range applies.
+ * single range applies, and states the requirement the parser measured so a
+ * control already at its maximum is not advised to grow.
  */
 const parserLimitRecovery = (
   input: InspectPythonPycInput,
@@ -52,17 +63,22 @@ const parserLimitRecovery = (
         ...(typeof required === "number" ? { required_value: required } : {}),
       },
     };
-  const actions = fields.map((field) => {
+  const product = fields
+    .map((field) => readBudgetLine(input, field))
+    .join(" * ");
+  const needed =
+    required === undefined ? "" : ` This walk needs ${String(required)}.`;
+  const raise = fields.map((field) => {
     const selected = input[field];
     const { maximum } = PYTHON_PYC_READ_BUDGETS[field];
     return selected < maximum
-      ? `Raise ${field} above ${String(selected)}, up to ${String(maximum)}, on the next call.`
-      : `${field} is at this operation's maximum of ${String(maximum)}; select a complete artifact within that bound.`;
+      ? `Raise ${field} above ${String(selected)}, up to ${String(maximum)}.`
+      : `${field} is already at its maximum of ${String(maximum)}.`;
   });
   return {
     retryable: false as const,
     ...(fields.length > 1 ? { related: { parameters: [...fields] } } : {}),
-    remediationAction: `${actions.join(" ")} Repeating the unchanged request fails the same way; waiting or adding host memory does not raise these parser limits.`,
+    remediationAction: `This allowance is the product of ${product}.${needed} ${raise.join(" ")} Repeating the unchanged request fails the same way; waiting or adding host memory does not raise these parser limits.`,
   };
 };
 

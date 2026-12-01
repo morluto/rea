@@ -29,6 +29,7 @@ describe("pyc nested-code limits", () => {
         name,
         4096,
         "Nested code walk is too large.",
+        4097,
       );
       const root = await createTestTempDirectory("rea-pyc-nested-limit-");
       const path = join(root, "sample.pyc");
@@ -45,8 +46,41 @@ describe("pyc nested-code limits", () => {
         related_parameters: ["max_objects", "max_depth"],
       });
       expect(details).not.toHaveProperty("limit");
+      // The product is max_objects * max_depth, so each control contributes.
+      expect(remediation?.action).toContain(
+        "This allowance is the product of max_objects 64 (maximum 65536) * max_depth 64 (maximum 256).",
+      );
+      // The requirement the parser measured travels with the refusal.
+      expect(remediation?.action).toContain("This walk needs 4097.");
       expect(remediation?.action).toContain("Raise max_objects above 64");
       expect(remediation?.action).toContain("Raise max_depth above 64");
     },
   );
+
+  it("does not advise raising a control already at its maximum", async () => {
+    parser.limit = pythonPycLimit(
+      "nested_code_steps",
+      256 * 65536,
+      "Nested code walk is too large.",
+      256 * 65536 + 1,
+    );
+    const root = await createTestTempDirectory("rea-pyc-nested-limit-max-");
+    const path = join(root, "sample.pyc");
+    await writeFile(path, pythonPycFixture("py311"));
+    const refused = await createPythonPycService().inspect({
+      path,
+      max_objects: 65536,
+      max_depth: 256,
+    });
+    if (refused.ok) throw new Error("Expected nested_code_steps refusal");
+    const { remediation } = projectAnalysisError(refused.error);
+    expect(remediation?.action).toContain(
+      "max_objects is already at its maximum of 65536.",
+    );
+    expect(remediation?.action).toContain(
+      "max_depth is already at its maximum of 256.",
+    );
+    expect(remediation?.action).not.toContain("Raise max_objects");
+    expect(remediation?.action).not.toContain("Raise max_depth");
+  });
 });
