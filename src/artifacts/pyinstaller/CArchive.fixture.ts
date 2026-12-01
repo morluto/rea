@@ -198,9 +198,7 @@ export const pyzArchive = (input: {
             deflateSync(module.body),
             module.compressedSuffix ?? Buffer.alloc(0),
           ]);
-    entries.push(
-      marshalPair(module.name, module.typeCode, offset, compressed.length),
-    );
+    entries.push(marshalPair(module, offset, compressed.length));
     if (compressed.length > 0) {
       blobs.push(compressed);
       offset += compressed.length;
@@ -219,6 +217,7 @@ export const pyzArchive = (input: {
 
 /** Type 3 normally stores no body; older producers can write a namespace payload. */
 export interface PyzFixtureModule {
+  readonly internedName?: boolean;
   readonly legacyNamespacePayload?: boolean;
   readonly compressedSuffix?: Buffer;
   readonly name: string | Buffer;
@@ -273,26 +272,25 @@ const marshalList = (items: readonly Buffer[]): Buffer => {
 };
 
 const marshalPair = (
-  name: string | Buffer,
-  typeCode: number,
+  module: PyzFixtureModule,
   offset: number,
   length: number,
 ): Buffer =>
   smallTuple([
-    marshalString(name),
-    smallTuple([int32(typeCode), int32(offset), int32(length)]),
+    marshalString(module.name, module.internedName === true),
+    smallTuple([int32(module.typeCode), int32(offset), int32(length)]),
   ]);
 
 const smallTuple = (items: readonly Buffer[]): Buffer =>
   Buffer.concat([Buffer.from([0x29, items.length]), ...items]);
 
-const marshalString = (text: string | Buffer): Buffer => {
+const marshalString = (text: string | Buffer, interned: boolean): Buffer => {
   const body = Buffer.isBuffer(text) ? text : Buffer.from(text, "utf8");
-  if (body.length <= 255 && body.every((byte) => byte < 0x80))
+  if (!interned && body.length <= 255 && body.every((byte) => byte < 0x80))
     return Buffer.concat([Buffer.from([0x7a, body.length]), body]);
   const length = Buffer.alloc(4);
   length.writeUInt32LE(body.length);
-  return Buffer.concat([Buffer.from([0x75]), length, body]);
+  return Buffer.concat([Buffer.from([interned ? 0xf4 : 0x75]), length, body]);
 };
 
 const int32 = (value: number): Buffer => {

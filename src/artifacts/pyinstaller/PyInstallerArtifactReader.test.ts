@@ -69,48 +69,6 @@ it.each(["close", "cancel"] as const)(
 const derived = (payload: Buffer): Buffer =>
   Buffer.concat([reconstructedPycHeader(PYTHON_39_MAGIC), payload]);
 
-const internedString = (value: string): Buffer => {
-  const bytes = Buffer.from(value, "utf8");
-  const length = Buffer.alloc(4);
-  length.writeInt32LE(bytes.length);
-  return Buffer.concat([Buffer.from([0xf4]), length, bytes]);
-};
-
-const marshalInteger = (value: number): Buffer => {
-  const integer = Buffer.alloc(5);
-  integer[0] = 0x69;
-  integer.writeInt32LE(value, 1);
-  return integer;
-};
-
-const marshalTuple = (values: readonly Buffer[]): Buffer =>
-  Buffer.concat([Buffer.from([0x29, values.length]), ...values]);
-
-const marshalList = (values: readonly Buffer[]): Buffer => {
-  const count = Buffer.alloc(4);
-  count.writeInt32LE(values.length);
-  return Buffer.concat([Buffer.from([0x5b]), count, ...values]);
-};
-
-const pyzWithInternedModuleName = (name: string, body: Buffer): Buffer => {
-  const ordinary = pyzArchive({
-    magic: PYTHON_313_MAGIC,
-    modules: [{ name: "cafe", typeCode: 0, body }],
-  });
-  const tableOffset = ordinary.readUInt32BE(8);
-  const table = marshalList([
-    marshalTuple([
-      internedString(name),
-      marshalTuple([
-        marshalInteger(0),
-        marshalInteger(12),
-        marshalInteger(tableOffset - 12),
-      ]),
-    ]),
-  ]);
-  return Buffer.concat([ordinary.subarray(0, tableOffset), table]);
-};
-
 const writeArchive = (name: string, bytes: Buffer): Promise<string> =>
   createTestTempFile("rea-pyinstaller-", name, bytes);
 
@@ -274,10 +232,17 @@ it("decodes an interned Unicode module name from the PYZ table", async () => {
         {
           name: "PYZ.pyz",
           typeCode: "z",
-          payload: pyzWithInternedModuleName(
-            "café",
-            Buffer.from("value = 42\n"),
-          ),
+          payload: pyzArchive({
+            magic: PYTHON_313_MAGIC,
+            modules: [
+              {
+                name: "café",
+                typeCode: 0,
+                internedName: true,
+                body: Buffer.from("value = 42\n"),
+              },
+            ],
+          }),
           compress: false,
         },
       ],
