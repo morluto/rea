@@ -154,12 +154,8 @@ export const importGraphqlContract = async (
 ) => {
   const loaded = await readApiContract(input, resources, signal);
   if (!loaded.ok) return loaded;
-  const artifact = {
-    path: input.path,
-    sha256: loaded.value.sha256,
-    bytes: loaded.value.bytes.length,
-  };
-  const schemaText = decode(loaded.value.bytes, "path");
+  const { artifact, bytes: schemaBytes } = loaded.value;
+  const schemaText = decode(schemaBytes, "path");
   if (!schemaText.ok)
     return retainFailure(schemaText.error, input, artifact, null);
   let operations: { artifact: ApiContractArtifact; text: string } | undefined;
@@ -174,12 +170,8 @@ export const importGraphqlContract = async (
       signal,
     );
     if (!second.ok) return retainFailure(second.error, input, artifact, null);
-    const secondArtifact = {
-      path: input.operations_path,
-      sha256: second.value.sha256,
-      bytes: second.value.bytes.length,
-    };
-    const text = decode(second.value.bytes, "operations_path");
+    const { artifact: secondArtifact, bytes: operationsBytes } = second.value;
+    const text = decode(operationsBytes, "operations_path");
     if (!text.ok)
       return retainFailure(text.error, input, artifact, secondArtifact);
     operations = { artifact: secondArtifact, text: text.value };
