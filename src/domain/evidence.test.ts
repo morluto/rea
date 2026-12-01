@@ -43,6 +43,11 @@ const TARGET: BinaryTarget = {
 };
 const PROVIDER = { id: "fixture", name: "Fixture provider", version: "1" };
 const PROFILE = createAnalysisProfile(PROVIDER, { loader: "default" });
+/** Matches a ZodError whose only issue has this path and code. */
+const issueAt = (path: readonly (string | number)[], code: string) =>
+  expect.objectContaining({
+    issues: [expect.objectContaining({ path, code })],
+  });
 
 describe("subject target identity", () => {
   const raw = (entryPoint: string): BinaryTarget => ({
@@ -195,7 +200,7 @@ it.each(RAW_ONLY_ARCHITECTURES)(
         parameters: {},
         result: null,
       }),
-    ).toThrow();
+    ).toThrow(issueAt([], "invalid_union"));
   },
 );
 
@@ -231,7 +236,7 @@ it("keeps 6502 confined to explicit raw Evidence subjects alongside iNES", () =>
         parameters: {},
         result: null,
       }),
-    ).toThrow();
+    ).toThrow(issueAt([], "invalid_union"));
   }
 });
 
@@ -280,7 +285,9 @@ it("requires explicit coverage in serialized Evidence while producers encode omi
   const oldEnvelope = { ...evidence } as Record<string, unknown>;
   delete oldEnvelope.relationship_coverage;
   expect(evidenceSchema.safeParse(oldEnvelope).success).toBe(false);
-  expect(() => parseEvidence(oldEnvelope)).toThrow();
+  expect(() => parseEvidence(oldEnvelope)).toThrow(
+    issueAt(["relationship_coverage"], "invalid_type"),
+  );
 });
 
 it("preserves saved format-2 Evidence and bundles whose unknown/partial coverage omits limited_directions", () => {
@@ -499,7 +506,9 @@ it("retains verbatim caller input without changing semantic identity or copying 
     evidenceSchema.safeParse({ ...original, caller_input_path: undefined })
       .success,
   ).toBe(false);
-  expect(() => withEvidenceCallerInputPath(second, "invalid\0path")).toThrow();
+  expect(() => withEvidenceCallerInputPath(second, "invalid\0path")).toThrow(
+    issueAt([], "invalid_format"),
+  );
 });
 
 it("retains the recording session's provider selection without changing semantic identity", () => {
@@ -574,7 +583,7 @@ it("refuses provider selection provenance that names no single provider", () => 
         selection_source: "auto-single-candidate",
         candidates,
       }),
-    ).toThrow();
+    ).toThrow(issueAt(["candidates"], "custom"));
 });
 
 it("refuses a selected provider the registry could never have bound", () => {
@@ -607,7 +616,7 @@ it("refuses a selected provider the registry could never have bound", () => {
         selection_source: "request",
         candidates: [candidate(status)],
       }),
-    ).toThrow();
+    ).toThrow(issueAt(["candidates"], "custom"));
 });
 
 it("retains named auxiliary path choices without changing identity, history or shared payloads", () => {
@@ -655,7 +664,7 @@ it("retains named auxiliary path choices without changing identity, history or s
     withEvidenceCallerInputPath(original, "./schema.graphql", {
       operations_path: "invalid\0path",
     }),
-  ).toThrow();
+  ).toThrow(issueAt(["operations_path"], "invalid_format"));
 });
 
 it.each(["caller selection", "subject display"])(
@@ -751,23 +760,35 @@ it("preserves producer envelope admission and profile validation", () => {
       analysis_profile: undefined,
     }).success,
   ).toBe(false);
-  const candidates: unknown[] = [
-    missingProfile,
-    unprofiled,
-    profiled,
-    { ...unprofiled, analysis_profile: undefined },
-    { ...unprofiled, analysis_profile: null },
-    {
-      ...profiled,
-      analysis_profile: { ...PROFILE, provider: { ...PROVIDER, id: "other" } },
-    },
-    { ...unprofiled, unexpected: true },
+  const candidates: [candidate: unknown, accepted: boolean][] = [
+    [missingProfile, false],
+    [unprofiled, true],
+    [profiled, true],
+    [{ ...unprofiled, analysis_profile: undefined }, false],
+    [{ ...unprofiled, analysis_profile: null }, true],
+    [
+      {
+        ...profiled,
+        analysis_profile: {
+          ...PROFILE,
+          provider: { ...PROVIDER, id: "other" },
+        },
+      },
+      false,
+    ],
+    [{ ...unprofiled, unexpected: true }, false],
   ];
-  for (const candidate of candidates) {
+  for (const [candidate, accepted] of candidates) {
     const canonical = evidenceSchema.safeParse(candidate);
+    expect(canonical.success).toBe(accepted);
     if (canonical.success)
       expect(parseEvidence(candidate)).toEqual(canonical.data);
-    else expect(() => parseEvidence(candidate)).toThrow();
+    else
+      expect(() => parseEvidence(candidate)).toThrow(
+        expect.objectContaining({
+          issues: expect.arrayContaining(canonical.error.issues),
+        }),
+      );
   }
 });
 
@@ -1203,7 +1224,9 @@ it("borrows a previously sealed envelope only after authenticating all semantic 
     ...original,
     normalized_result: { fact: 2 },
   });
-  expect(() => immutableEvidence(changed)).toThrow();
+  expect(() => immutableEvidence(changed)).toThrow(
+    issueAt(["evidence_id"], "custom"),
+  );
 });
 
 it("borrows variable-size collections for admission", () => {
@@ -1241,7 +1264,7 @@ it("retains safe auxiliary paths when the direct caller path is unavailable", ()
     withEvidenceCallerInputPath(original, undefined, {
       descriptor_set_path: "bad\0path",
     }),
-  ).toThrow();
+  ).toThrow(issueAt(["descriptor_set_path"], "invalid_format"));
 });
 
 it("validates a debugger session subject's launch file with the file subject declaration", () => {
@@ -1269,7 +1292,7 @@ it("validates a debugger session subject's launch file with the file subject dec
         target: { ...session.target, format: "not-a-format" },
       }),
     "the nested launch file obeys the format-owned declaration",
-  ).toThrow();
+  ).toThrow(issueAt([], "invalid_union"));
   expect(
     evidenceSubject({ ...session, target: unknownTarget("not-observed") })
       .identity,
@@ -1318,7 +1341,7 @@ it("rejects rejection codes on a selected provider while retaining unselected re
       selection_source: "request",
       candidates: [selected],
     }),
-  ).toThrow();
+  ).toThrow(issueAt(["candidates"], "custom"));
   expect(
     withEvidenceProviderSelection(original, {
       selection_source: "request",

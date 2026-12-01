@@ -911,7 +911,16 @@ it("validates finalization evidence in partial captures and rejects malformed re
         }),
       ),
     "only SIGTERM can start finalization",
-  ).toThrow();
+  ).toThrow(
+    expect.objectContaining({
+      issues: [
+        expect.objectContaining({
+          path: ["exit", "finalization", "signals", 0, "signal"],
+          code: "invalid_value",
+        }),
+      ],
+    }),
+  );
   expect(
     () =>
       parseProcessCapture(
@@ -923,7 +932,16 @@ it("validates finalization evidence in partial captures and rejects malformed re
         }),
       ),
     "elapsed time cannot be negative",
-  ).toThrow();
+  ).toThrow(
+    expect.objectContaining({
+      issues: expect.arrayContaining([
+        expect.objectContaining({
+          path: ["exit", "finalization", "elapsed_ms"],
+          code: "too_small",
+        }),
+      ]),
+    }),
+  );
 });
 
 it("binds the comparison contract to the committed finalization interval", () => {
@@ -1289,7 +1307,16 @@ it("rejects old executable identity representations without migration", () => {
   } = capture.manifest;
   expect(() =>
     parseProcessCapture({ ...capture, manifest: oldManifest }),
-  ).toThrow();
+  ).toThrow(
+    expect.objectContaining({
+      issues: expect.arrayContaining([
+        expect.objectContaining({
+          path: ["manifest", "selected_executable_sha256"],
+          code: "invalid_type",
+        }),
+      ]),
+    }),
+  );
   expect(() =>
     parseProcessCapture({
       ...capture,
