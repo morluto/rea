@@ -1,3 +1,4 @@
+import { viewParentIdentity } from "./viewParentIdentity.js";
 import { selectViewRows } from "./selectViewRows.js";
 import type { z } from "zod";
 import {
@@ -5,12 +6,10 @@ import {
   type RetainedBrowserScenarioCapture as BrowserScenarioCapture,
 } from "../browserScenarioCapture.js";
 import type { BrowserScenarioStep as Step } from "../browserScenarioCaptureValues.js";
-import { compareAsciiStrings } from "../canonicalOrdering.js";
-import { err, ok } from "../result.js";
-import {
-  analysisViewInputError,
-  invalidAnalysisView,
-} from "./analysisViewErrors.js";
+import { incrementCount } from "../valueCounts.js";
+import { sortedCountEntries } from "./analysisViewCounts.js";
+import { ok } from "../result.js";
+import { invalidAnalysisView } from "./analysisViewErrors.js";
 import {
   completeWithinViewCoverage,
   pageViewCoverage,
@@ -118,24 +117,6 @@ const focusAccessibility = (
   };
 };
 
-/** Counts in canonical key order; a null origin sorts first. */
-const sortedCounts = <Key extends string | null>(
-  counts: ReadonlyMap<Key, number>,
-): [Key, number][] =>
-  [...counts].sort(([left], [right]) =>
-    left === right
-      ? 0
-      : left === null
-        ? -1
-        : right === null
-          ? 1
-          : compareAsciiStrings(left, right),
-  );
-
-const increment = <Key>(counts: Map<Key, number>, key: Key): void => {
-  counts.set(key, (counts.get(key) ?? 0) + 1);
-};
-
 const eventCounts = (
   capture: BrowserScenarioCapture,
 ): z.infer<typeof browserScenarioSummarySchema>["events"] => {
@@ -143,12 +124,15 @@ const eventCounts = (
     BrowserScenarioCapture["events"]["items"][number]["kind"],
     number
   >();
-  for (const event of capture.events.items) increment(kinds, event.kind);
+  for (const event of capture.events.items) incrementCount(kinds, event.kind);
   const { omissions } = capture.events;
   return {
     retained: capture.events.retained,
     dropped: capture.events.dropped,
-    by_kind: sortedCounts(kinds).map(([kind, count]) => ({ kind, count })),
+    by_kind: sortedCountEntries(kinds).map(([kind, count]) => ({
+      kind,
+      count,
+    })),
     omissions: {
       by_kind: omissions.by_kind,
       network_transactions: omissions.network_transactions.length,
@@ -322,9 +306,7 @@ export const projectBrowserScenarioView = (
   if (!parsed.ok) return parsed;
   const capture = parsed.value;
   const shared = {
-    parent_evidence_id: parent.evidenceId,
-    parent_operation: OPERATION,
-    parent_digest: parent.evidenceId.slice(3),
+    ...viewParentIdentity(parent, OPERATION),
     artifact: null,
     limitations: [...parent.limitations],
     unknowns: [
@@ -361,14 +343,9 @@ export const projectBrowserScenarioView = (
     view.collection === "text" &&
     capture.steps[view.step_index] === undefined
   )
-    return err(
-      analysisViewInputError([
-        {
-          path: ["view", "step_index"],
-          reason: "invalid_value",
-          message: "The selected step is not present in the retained capture.",
-        },
-      ]),
+    return invalidAnalysisView(
+      "The selected step is not present in the retained capture.",
+      "step_index",
     );
   const page =
     view.collection === "text"

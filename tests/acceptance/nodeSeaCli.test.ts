@@ -345,7 +345,7 @@ cliTest(
     expect(result.exitCode).not.toBe(0);
     expect(result.json).toMatchObject({
       code: "partial",
-      retryable: true,
+      retryable: false,
       details: {
         reason: "limit",
         boundary: "capacity",

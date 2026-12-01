@@ -44,6 +44,20 @@ export const isManagedSkillManifest = (content: string): boolean =>
   content.startsWith(`---\nname: ${PRODUCT_IDENTITY.skillName}\n`) ||
   content.startsWith(`---\r\nname: ${PRODUCT_IDENTITY.skillName}\r\n`);
 
+/** A skill or guide file larger than its caller's allowance. */
+export class SkillFileTooLargeError extends Error {
+  override readonly name = "SkillFileTooLargeError";
+  constructor(
+    readonly path: string,
+    readonly bytes: number,
+    readonly maxBytes: number,
+  ) {
+    super(
+      `${path} is ${String(bytes)} bytes, over the ${String(maxBytes)}-byte allowance.`,
+    );
+  }
+}
+
 export const readSkillFile = (
   path: string,
   resources?: ArtifactResourceScope,
@@ -61,7 +75,8 @@ const readSkillFileSnapshot = async (
   withRegularFile(
     path,
     async (handle, stats) => {
-      if (stats.size > maxBytes) throw new RegularFileChangedError(path);
+      if (stats.size > maxBytes)
+        throw new SkillFileTooLargeError(path, stats.size, maxBytes);
       const bytes = await readBoundedFileBytes(handle, stats.size, {
         expectedSize: stats.size,
       });

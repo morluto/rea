@@ -1,14 +1,13 @@
-import {
-  analysisViewInputError,
-  invalidAnalysisView,
-} from "./analysisViewErrors.js";
+import { viewParentIdentity } from "./viewParentIdentity.js";
+import { appendToMapList } from "../appendToMapList.js";
+import { invalidAnalysisView } from "./analysisViewErrors.js";
 import { uniqueSorted } from "../canonicalOrdering.js";
 import { isImmutableJsonSnapshot } from "../immutableJson.js";
 import {
   managedMemberInspectionSchema,
   type ManagedMemberInspection,
 } from "../managed/managedArtifact.js";
-import { err, ok } from "../result.js";
+import { ok } from "../result.js";
 import type { AnalysisViewParent } from "./analysisViewParent.js";
 import {
   assertOwnedView,
@@ -37,7 +36,7 @@ import type {
 
 export const MANAGED_MEMBER_SCOPE_GUIDANCE = {
   selectedNominalRows:
-    "Exported types and member references cover the whole assembly. Named type rows, fields, methods, call edges, field accesses and user strings follow the declaring-type selection.",
+    "Named type rows, exported types, fields, methods, call edges, field accesses and user strings follow the declaring-type selection; member references cover only rows referenced by selected method bodies.",
   unresolvedTypeRows:
     "Unresolved TypeDef coordinates cover the assembly-wide name scan.",
   unresolvedMethodRows:
@@ -85,9 +84,7 @@ const getCollectionFilterIndex = <T extends Row>(
     const value = row[key];
     if (typeof value !== "string") unresolved += 1;
     else {
-      const bucket = byValue.get(value);
-      if (bucket === undefined) byValue.set(value, [index]);
-      else bucket.push(index);
+      appendToMapList(byValue, value, index);
     }
   }
   const built = { byValue, unresolved };
@@ -102,21 +99,15 @@ const collectionPage = (
   const { collection } = view;
   switch (collection) {
     case "types":
-      return selectRows(
-        {
-          collection,
-          rows: report.types,
-          identity: ["token", "row_offset"],
-          name: "name",
-          cacheOwner: report,
-        },
-        view,
-      );
     case "exported_types":
-      return selectRows(
+      return selectRows<
+        typeof collection,
+        NonNullable<ManagedMemberInspection[typeof collection]>[number],
+        "token" | "row_offset"
+      >(
         {
           collection,
-          rows: report.exported_types,
+          rows: report[collection],
           identity: ["token", "row_offset"],
           name: "name",
           cacheOwner: report,
@@ -124,22 +115,15 @@ const collectionPage = (
         view,
       );
     case "fields":
-      return selectRows(
-        {
-          collection,
-          rows: report.fields,
-          identity: ["token", "row_offset", "declaring_type_token"],
-          name: "name",
-          declaringType: "declaring_type",
-          cacheOwner: report,
-        },
-        view,
-      );
     case "methods":
-      return selectRows(
+      return selectRows<
+        typeof collection,
+        ManagedMemberInspection[typeof collection][number],
+        "token" | "row_offset" | "declaring_type_token"
+      >(
         {
           collection,
-          rows: report.methods,
+          rows: report[collection],
           identity: ["token", "row_offset", "declaring_type_token"],
           name: "name",
           declaringType: "declaring_type",
@@ -444,9 +428,7 @@ export const projectManagedMemberView = (
   if (!scope.ok) return scope;
   const coordinates = report.unresolved_definitions;
   const shared = {
-    parent_evidence_id: parent.evidenceId,
-    parent_operation: "inspect_managed_members" as const,
-    parent_digest: parent.evidenceId.slice(3),
+    ...viewParentIdentity(parent, "inspect_managed_members"),
     artifact: { path: report.artifact.path, sha256: report.artifact.sha256 },
     limitations: uniqueSorted([...parent.limitations, ...report.limitations]),
     unknowns: [
@@ -484,17 +466,11 @@ export const projectManagedMemberView = (
   }
   const selected = collectionPage(report, view);
   if (selected === null)
-    return err(
-      analysisViewInputError([
-        {
-          path: ["view", "collection"],
-          reason: "invalid_value",
-          message:
-            view.collection === "unresolved_definitions"
-              ? "The parent Evidence did not record unresolved_definitions. Repeat inspect_managed_members to obtain checked coordinates."
-              : `The parent Evidence did not examine ${view.collection}; repeat inspect_managed_members with the current runtime to record it.`,
-        },
-      ]),
+    return invalidAnalysisView(
+      view.collection === "unresolved_definitions"
+        ? "The parent Evidence did not record unresolved_definitions. Repeat inspect_managed_members to obtain checked coordinates."
+        : `The parent Evidence did not examine ${view.collection}; repeat inspect_managed_members with the current runtime to record it.`,
+      "collection",
     );
   const { page, total } = selected;
   if (

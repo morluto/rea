@@ -106,15 +106,24 @@ describe("executable header parsing", () => {
   });
 
   it.each([
-    Buffer.alloc(0),
-    Buffer.from([0x7f, 0x45, 0x4c, 0x46]),
-    fat([], 2),
+    [Buffer.alloc(0), "truncated or unsupported binary header"],
+    [Buffer.from([0x7f, 0x45, 0x4c, 0x46]), "ELF identification is truncated"],
+    [
+      fat([], 2),
+      "FAT table is truncated: the file has 8 bytes and the FAT table needs 48",
+    ],
     // A FAT table declaring only unsupported CPU types has nothing to select.
-    fat([0x00000012]),
-    pe(0xffff),
-  ])("rejects malformed, truncated, or unsupported metadata", (bytes) => {
-    expect(parseExecutableHeader(bytes, "arm64").ok).toBe(false);
-  });
+    [fat([0x00000012]), "FAT binary declares no supported Mach-O architecture"],
+    [pe(0xffff), "unsupported PE architecture (COFF machine 0xffff)"],
+  ] as const)(
+    "rejects malformed, truncated, or unsupported metadata (%#)",
+    (bytes, error) => {
+      expect(parseExecutableHeader(bytes, "arm64")).toEqual({
+        ok: false,
+        error,
+      });
+    },
+  );
 
   it("rejects malformed PE optional-header commitments", () => {
     const wrongMagic = pe(0x8664);
@@ -123,8 +132,14 @@ describe("executable header parsing", () => {
     truncatedDirectories.writeUInt16LE(112, 64 + 20);
     truncatedDirectories.writeUInt32LE(16, 64 + 24 + 108);
 
-    expect(parseExecutableHeader(wrongMagic, "x64").ok).toBe(false);
-    expect(parseExecutableHeader(truncatedDirectories, "x64").ok).toBe(false);
+    expect(parseExecutableHeader(wrongMagic, "x64")).toEqual({
+      ok: false,
+      error: "PE optional-header magic does not match its architecture",
+    });
+    expect(parseExecutableHeader(truncatedDirectories, "x64")).toEqual({
+      ok: false,
+      error: "truncated PE data-directory table",
+    });
   });
 
   it("admits PE images with short, oversized, or DOS-overlapping headers when fixed fields fit", () => {

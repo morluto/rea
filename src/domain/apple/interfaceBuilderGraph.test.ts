@@ -32,7 +32,24 @@ it("requires resource-root provenance when executable identity is unknown", () =
       documents: [],
       limits: interfaceBuilderLimitsSchema.parse({}),
     }),
-  ).toThrow();
+  ).toThrow(
+    expect.objectContaining({
+      issues: [
+        expect.objectContaining({
+          path: [],
+          code: "invalid_union",
+          errors: expect.arrayContaining([
+            [
+              expect.objectContaining({
+                path: ["resource_root"],
+                code: "invalid_type",
+              }),
+            ],
+          ]),
+        }),
+      ],
+    }),
+  );
 });
 
 describe("compiled Interface Builder graph projection", () => {

@@ -1,3 +1,8 @@
+import {
+  malformedInput,
+  ParseFailureError,
+  unsupportedInput,
+} from "../domain/parseFailure.js";
 import { OwnerCancellation } from "../domain/analysisErrorCore.js";
 import { assertArtifactReadActive } from "./ArtifactFileOperation.js";
 import {
@@ -13,7 +18,12 @@ import {
   type ArtifactTraversalOptions,
 } from "./ArtifactReader.js";
 import { ArtifactFileSource } from "./ArtifactFileSource.js";
+import { DEFAULT_ZIP_READER_LIMITS } from "../domain/artifactReaderLimits.js";
 import { artifactReaderLimitFailure } from "./ArtifactReaderLimits.js";
+import {
+  currentDirectoryPrefixLimitation,
+  withoutCurrentDirectoryPrefix,
+} from "./ArtifactPaths.js";
 import type { FileHandle } from "node:fs/promises";
 import { compose, Duplex, PassThrough, type Readable } from "node:stream";
 import { once } from "node:events";
@@ -203,7 +213,7 @@ export class ZipArtifactReader implements ArtifactReader {
   readonly #source: NodeFileReader;
   readonly #reader: ZipReader<string>;
   readonly #streams = new Map<Readable, Promise<void>>();
-  readonly #enumerations = new Set<AsyncGenerator<Entry, void>>();
+  readonly #enumerations = new Set<AsyncGenerator<ZipDirectoryRecord, void>>();
   /** Running traversal steps, including the final accounting pass, that close joins. */
   readonly #traversalSteps = new Set<Promise<unknown>>();
   #closing = false;
@@ -212,6 +222,8 @@ export class ZipArtifactReader implements ArtifactReader {
     string,
     { readonly source: Entry; readonly metadata: ArtifactEntry }
   >();
+  /** Central-directory records this archive may retain. */
+  readonly #memberCount: number;
   /** Optionally bound each metadata read before allocating its backing buffer. */
   constructor(
     path: string,
@@ -219,8 +231,10 @@ export class ZipArtifactReader implements ArtifactReader {
     maximumMetadataReadBytes?: number,
     admitted?: StableRegularFileDescriptor,
     private readonly expandedBytes?: number,
+    memberCount?: number,
   ) {
     this.format = format;
+    this.#memberCount = memberCount ?? DEFAULT_ZIP_READER_LIMITS.member_count;
     this.#source = new NodeFileReader(path, maximumMetadataReadBytes, admitted);
     this.#reader = new ZipReader(this.#source, ZIP_READER_OPTIONS);
   }
@@ -257,16 +271,22 @@ export class ZipArtifactReader implements ArtifactReader {
     let index = 0;
     // A traversal owns its accounting, including overlapping or repeated passes.
     let declaredFileBytes = 0n;
+    let prefixedMembers = 0;
     // Every directory record, listed or not, claims its local entry's bytes.
     const records: ZipLocalRecord[] = [];
-    const enumeration = typedZipFailures(
-      this.#reader.getEntriesGenerator({ decodeText: decodeZipEntryText }),
-    );
+    const enumeration = typedZipFailures(zipDirectoryRecords(this.#reader));
     this.#enumerations.add(enumeration);
     try {
-      for await (const entry of enumeration) {
+      for await (const { entry, declaredEntries } of enumeration) {
         await this.#source.verify();
         this.#assertOpen(signal);
+        if (records.length >= this.#memberCount)
+          throw artifactReaderLimitFailure(
+            "artifact_limits.zip.member_count",
+            this.#memberCount,
+            "count",
+            declaredEntries,
+          );
         records.push({
           offset: entry.offset,
           compressedSize: entry.compressedSize,
@@ -279,6 +299,7 @@ export class ZipArtifactReader implements ArtifactReader {
         // Logical path uniqueness belongs to the artifact inventory boundary.
         const metadata = projectZipEntry(entry, index++);
         if (metadata === undefined) continue;
+        if (metadata.sourcePath !== undefined) prefixedMembers += 1;
         // zip.js enforces each member's declared output size, so this sum bounds streamed work.
         if (
           metadata.kind === "file" &&
@@ -331,7 +352,7 @@ export class ZipArtifactReader implements ArtifactReader {
       this.#assertOpen(signal);
       await this.#source.verify();
       this.#assertOpen(signal);
-      options?.onCoverage?.(zipListingCoverage(account));
+      options?.onCoverage?.(zipListingCoverage(account, prefixedMembers));
     } finally {
       this.#enumerations.delete(enumeration);
       await enumeration.return();
@@ -433,15 +454,23 @@ export class ZipArtifactReader implements ArtifactReader {
 /** Coverage of a central-directory listing, given the member region's byte account. */
 export const zipListingCoverage = (
   account: ZipMemberRegionAccount | undefined,
+  /** Listed members whose leading `./` the logical path omits. */
+  prefixedMembers = 0,
 ): ArtifactReaderTraversal => {
+  const prefixed =
+    prefixedMembers === 0
+      ? []
+      : [currentDirectoryPrefixLimitation("ZIP", prefixedMembers)];
   if (account === undefined)
     return {
       status: "unknown",
       limitations: [
         "ZIP central directory offset was not established; bytes outside the listed members were not accounted for.",
+        ...prefixed,
       ],
     };
-  const limitations = [
+  // Coverage follows the byte account alone; a normalized name is not a gap.
+  const gaps = [
     ...(account.unaccountedRanges === 0
       ? []
       : [
@@ -459,8 +488,8 @@ export const zipListingCoverage = (
         ]),
   ];
   return {
-    status: limitations.length === 0 ? "complete" : "unknown",
-    limitations,
+    status: gaps.length === 0 ? "complete" : "unknown",
+    limitations: [...gaps, ...prefixed],
   };
 };
 
@@ -474,7 +503,7 @@ const projectZipEntry = (
       ? "directory"
       : "file";
   const sourcePath = zipEntryPath(entry);
-  const path = sourcePath.replace(/^(?:\.\/)+/u, "");
+  const path = withoutCurrentDirectoryPrefix(sourcePath);
   // Root directory markers carry no inventory occurrence. A file with this
   // spelling is still passed to the shared path validator and rejected there.
   if (kind === "directory" && (path === "" || path === ".")) return undefined;
@@ -491,11 +520,6 @@ const projectZipEntry = (
     unpacked: false,
     limitations: [
       ...(kind === "symlink" ? ["Archive symlink target was not read."] : []),
-      ...(path === sourcePath
-        ? []
-        : [
-            `ZIP member name ${JSON.stringify(sourcePath)} has a leading current-directory prefix omitted from its logical path.`,
-          ]),
       ...zipEntryNameLimitations(entry),
     ],
     adapterKey: `zip-entry:${index}`,
@@ -525,6 +549,37 @@ export const decodeZipEntryText = (
     return decodeStrictZipUtf8(bytes, "ZIP filename is not valid UTF-8");
   return encoding === "cp437" ? decodeZipCp437(bytes) : undefined;
 };
+
+/** One central-directory record and the record total the directory declares. */
+export interface ZipDirectoryRecord {
+  readonly entry: Entry;
+  readonly declaredEntries: number;
+}
+
+/**
+ * The central-directory records in order, each with the total the end of
+ * central directory declares, ZIP64 included. zip.js reports the total before
+ * it yields each record, so an entry budget can name the archive's
+ * requirement without reading the records after it. A non-ZIP64 total that
+ * wrapped past 65,535 grows only once zip.js reaches its declared end.
+ */
+export async function* zipDirectoryRecords<Type>(
+  reader: ZipReader<Type>,
+  // zip.js applies a signal to member reads, not to this enumeration.
+  options: { readonly signal?: AbortSignal } = {},
+): AsyncGenerator<ZipDirectoryRecord, void> {
+  let declaredEntries = 0;
+  for await (const entry of reader.getEntriesGenerator({
+    ...options,
+    decodeText: decodeZipEntryText,
+    // A ZIP64 total arrives as a bigint. zip.js refuses a total its
+    // directory bytes cannot hold, so every total it yields is exact.
+    onprogress: (_index, total) => {
+      declaredEntries = Number(total);
+    },
+  }))
+    yield { entry, declaredEntries };
+}
 
 /** An entry's name, from a valid Unicode Path extra field when it has one. */
 export const zipEntryPath = (entry: Entry): string => {
@@ -633,7 +688,7 @@ const ZIP_FAILURE_REASONS: ReadonlyMap<string, "malformed" | "unavailable"> =
   ]);
 
 /** Type a zip.js archive fault so consumers do not report it as file I/O. */
-export const typedZipFailure = (
+const typedZipFailure = (
   cause: unknown,
   compressionMethod?: number,
 ): unknown => {
@@ -701,6 +756,32 @@ export const typedZipFailure = (
         `ZIP archive uses an unsupported feature: ${cause.message}`,
         { cause: failureCause },
       );
+};
+
+/** Preserve reader failures and attach the package format to newly classified ZIP faults. */
+export const throwZipPackageFailure = (
+  cause: unknown,
+  format: string,
+  packageName: string,
+  compressionMethod?: number,
+): never => {
+  if (
+    cause instanceof ArtifactReaderFailure ||
+    cause instanceof ParseFailureError
+  )
+    throw cause;
+  const typed = typedZipFailure(cause, compressionMethod);
+  if (!(typed instanceof ArtifactReaderFailure)) throw cause;
+  if (typed.reason === "limit") throw typed;
+  if (typed.reason === "unavailable")
+    throw unsupportedInput(
+      format,
+      `${packageName} ZIP uses an unsupported layout: ${typed.message}`,
+      { cause: typed },
+    );
+  if (typed.parseFailure !== undefined)
+    throw malformedInput(format, typed.message, { cause: typed });
+  throw cause;
 };
 
 async function* typedZipFailures<T>(

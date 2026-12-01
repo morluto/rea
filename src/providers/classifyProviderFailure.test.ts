@@ -14,6 +14,54 @@ import {
   AnalysisTimeoutError,
 } from "../domain/analysisErrorCore.js";
 import { classifyProviderFailure } from "./classifyProviderFailure.js";
+import { artifactCloseFailureDialect } from "./artifactCloseFailure.js";
+import { ProviderCleanupError } from "../domain/providerCleanupError.js";
+
+describe("classifyProviderFailure close phase", () => {
+  it("retains a launch denial as cleanup only at a rejected close boundary", () => {
+    const cause = Object.assign(new Error("spawn /bin/ps EPERM"), {
+      code: "EPERM",
+      syscall: "spawn /bin/ps",
+      path: "/bin/ps",
+    });
+    const close = classifyProviderFailure(
+      cause,
+      artifactCloseFailureDialect("fixture", "close", "worker"),
+    );
+    expect(close).toBeInstanceOf(ProviderCleanupError);
+    expect(close.cleanupIncomplete).toBe(true);
+    expect(close.cleanupResources).toEqual(["worker"]);
+    expect(
+      classifyProviderFailure(cause, {
+        providerId: "fixture",
+        operation: "launch",
+        unclassified: () => {
+          throw new Error("expected shared launch classification");
+        },
+      }),
+    ).not.toBeInstanceOf(ProviderCleanupError);
+  });
+
+  it("does not interpret a reader error without cleanup as confirmed release", () => {
+    const cause = new ArtifactReaderFailure("unavailable", "hook refused");
+    const error = classifyProviderFailure(
+      cause,
+      artifactCloseFailureDialect("fixture", "close", "worker"),
+    );
+    expect(error.cleanupIncomplete).toBe(true);
+    expect(error.cleanupResources).toEqual(["worker"]);
+  });
+
+  it("preserves already typed failures at a rejected close boundary", () => {
+    const cause = new AnalysisOutputError("close", "hook failed");
+    expect(
+      classifyProviderFailure(
+        cause,
+        artifactCloseFailureDialect("fixture", "close", "worker"),
+      ),
+    ).toBe(cause);
+  });
+});
 
 describe("classifyProviderFailure attribution", () => {
   const unclassified = (cause: unknown) =>

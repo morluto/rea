@@ -1,12 +1,13 @@
+import { viewParentIdentity } from "./viewParentIdentity.js";
 import {
-  analysisViewInputError,
+  invalidAnalysisViewSubject,
   invalidAnalysisView,
 } from "./analysisViewErrors.js";
 import { analysisTextPage } from "./analysisViewText.js";
 import { uniqueSorted } from "../canonicalOrdering.js";
 import type { FunctionDossier } from "../native/functionDossier.js";
 import { jsonValueSchema } from "../jsonValue.js";
-import { err, ok } from "../result.js";
+import { ok } from "../result.js";
 import type { AnalysisViewParent } from "./analysisViewParent.js";
 import {
   assertOwnedView,
@@ -43,9 +44,7 @@ const parentFields = (
       ...api.residual_unknowns,
     );
   return {
-    parent_evidence_id: parent.evidenceId,
-    parent_operation: "analyze_function" as const,
-    parent_digest: parent.evidenceId.slice(3),
+    ...viewParentIdentity(parent, "analyze_function"),
     procedure_address: dossier.procedure.address,
     artifact,
     limitations: uniqueSorted([
@@ -235,15 +234,8 @@ export const projectNativeFunctionView = (
   );
   const artifact = parent.artifact;
   if (!artifact)
-    return err(
-      analysisViewInputError([
-        {
-          path: ["source", "subject"],
-          reason: "invalid_value",
-          message:
-            "Native function Evidence requires an artifact-bound subject.",
-        },
-      ]),
+    return invalidAnalysisViewSubject(
+      "Native function Evidence requires an artifact-bound subject.",
     );
   const common = parentFields(parent, dossier, artifact);
   if (view.kind === "summary") return ok(summaryView(view, dossier, common));

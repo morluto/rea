@@ -126,6 +126,12 @@ Screen capture validates the PNG signature, IHDR framing and checksum, dimension
 and encoding fields before publishing. Evidence records that pixel data remains
 undecoded.
 
+`start_adb_app` starts only a complete `package/activity` component belonging to
+the selected package. A malformed, empty, or different-package resolution is
+reported as unreadable output with the original streams, before `am start` is
+called. Only the device's explicit `No activity found` verdict establishes that
+no launcher was resolved.
+
 When `push_adb_file` receives an existing directory, adb places the local file
 inside it under the local basename; Evidence reports that effective file path
 while retaining the caller's directory path in the input parameters. The
@@ -212,6 +218,11 @@ changes between calls.
   while POSIX hosts retain valid POSIX filenames such as names with spaces or
   colons. A package pull checks reported names against the destination
   filesystem before pulling, and refuses names that would share a local path.
+  Both pulls check each device path with `test -d` first, because `adb pull`
+  copies a directory tree without a byte limit: `pull_adb_file` refuses a
+  directory `device_path` as `invalid_request` (list it with
+  `list_adb_directory` and pull one file), and `pull_adb_package` refuses a
+  `pm path` directory before creating output.
 - **Package path refusals are diagnosable.** Refusals from `pull_adb_package`
   return `unreadable_output` with `retryable: false`, keep the `pm path` output
   in `details.captured_output`, and name the refusal in `details.reason`.
@@ -219,7 +230,8 @@ changes between calls.
   `details.diagnostics.rejected_paths` as `{device_path, reason}`;
   `duplicate_local_destination` reports the shared `file_name` and both
   `device_paths`; `local_destination_unavailable` reports the `device_path`,
-  `file_name`, and filesystem `error_code`. Diagnostics retain raw device
+  `file_name`, and filesystem `error_code`; `directory_device_path` reports
+  the `device_path` that `pm path` reported as a directory. Diagnostics retain raw device
   strings, while the caller-facing message escapes invisible and bidirectional
   characters so they cannot hide text or reorder the path.
 - **Splits are part of the answer.** `pm path` enumerates the base APK and

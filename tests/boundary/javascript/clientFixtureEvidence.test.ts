@@ -38,7 +38,11 @@ it("checks native client fixture Evidence, provenance, and every result observat
 
   await expect(
     assertClientJavaScriptFixtureEvidence({}, target),
-  ).rejects.toThrow();
+  ).rejects.toMatchObject({
+    issues: expect.arrayContaining([
+      expect.objectContaining({ code: "invalid_type", path: ["evidence_id"] }),
+    ]),
+  });
   await expect(
     assertClientJavaScriptFixtureEvidence(
       {
