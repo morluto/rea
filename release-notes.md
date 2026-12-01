@@ -327,6 +327,7 @@
 * **deno:** share Intel trailer fixture records ([#15607](https://github.com/morluto/rea/issues/15607)) ([39ec1f7](https://github.com/morluto/rea/commit/39ec1f7113604e1b0fe22dc72b98f93bc6f40ab2))
 * **domain:** assert the specific refusal behind each bare toThrow ([#15521](https://github.com/morluto/rea/issues/15521)) ([1f47a2c](https://github.com/morluto/rea/commit/1f47a2ca1689d4e967c10d753cde78144b8acd8a))
 * **dos:** share padded MZ image fixture ([#15575](https://github.com/morluto/rea/issues/15575)) ([7c02d53](https://github.com/morluto/rea/commit/7c02d53b1fd4de3508d18fcd9081127751f1a2fd))
+* **dotnet:** reuse managed metadata fixture reader ([#15622](https://github.com/morluto/rea/issues/15622)) ([6cdf88f](https://github.com/morluto/rea/commit/6cdf88f2b371a8f4b4a5c10f496221a458f45ee3))
 * **electron:** report no issue for an omitted include_script_sources ([8be56fc](https://github.com/morluto/rea/commit/8be56fc60980bc181059074ac275b2f91e4d1f60))
 * **elf:** reuse architecture header fixtures ([#15598](https://github.com/morluto/rea/issues/15598)) ([6e8265a](https://github.com/morluto/rea/commit/6e8265ab573ce33f917f575f90e50f279960de07))
 * **elf:** share binary record fixtures ([#15486](https://github.com/morluto/rea/issues/15486)) ([f2e7bb4](https://github.com/morluto/rea/commit/f2e7bb43d7f9ac023dbec10484c5cd3702e473fa))
