@@ -2,6 +2,7 @@ import { sqliteDatabaseCapability } from "./sqlite/SqliteDatabaseCapability.js";
 import { persistentDebuggerHostSupported } from "../process/PersistentDebuggerHost.js";
 import { pcapCaptureHostSupported } from "../domain/pcap/pcapAnalysis.js";
 import { describe, expect, it } from "vitest";
+import { z } from "zod";
 
 import {
   buildCapabilityInventory,
@@ -601,7 +602,7 @@ describe("partial navigation availability", () => {
     expect(
       TOOL_CONTRACTS.find((tool) => tool.name === "get_navigation_context"),
     ).toMatchObject({
-      requiresActiveTarget: true,
+      availability: "active-target",
     });
   });
   it("allows explicit documents when the provider has no current-document getter", () => {
@@ -1255,9 +1256,49 @@ describe("declared contract availability", () => {
       });
   });
 
+  it("declares an open target only for tools that take no caller-selected file, and reports it as required", () => {
+    const activeTarget = TOOL_CONTRACTS.filter(
+      (contract) =>
+        "availability" in contract && contract.availability === "active-target",
+    );
+    expect(activeTarget.length).toBeGreaterThan(0);
+    const tools = inventory({ processCaptureEnabled: false });
+    // A union input declares `path` inside its alternatives, not at the root.
+    const requiredFields = (
+      schema: Readonly<Record<string, unknown>>,
+    ): readonly unknown[] => [
+      ...(Array.isArray(schema["required"]) ? schema["required"] : []),
+      ...["anyOf", "oneOf", "allOf"].flatMap((key) => {
+        const alternatives = schema[key];
+        return Array.isArray(alternatives)
+          ? alternatives.flatMap((alternative: Record<string, unknown>) =>
+              requiredFields(alternative),
+            )
+          : [];
+      }),
+    ];
+    const requiredOf = (name: string): readonly unknown[] => {
+      const contract = TOOL_CONTRACTS.find((entry) => entry.name === name);
+      if (contract === undefined) throw new Error(`missing contract ${name}`);
+      return requiredFields(
+        z.toJSONSchema(contract.inputSchema, { io: "input" }),
+      );
+    };
+    // Controls: these file-taking tools require `path` only in alternatives.
+    expect(requiredOf("inspect_python_pyc")).toContain("path");
+    expect(requiredOf("inspect_erlang_beam")).toContain("path");
+    for (const contract of activeTarget) {
+      expect(requiredOf(contract.name), contract.name).not.toContain("path");
+      expect(tools.get(contract.name), contract.name).toMatchObject({
+        available: false,
+        reason: "target_required",
+      });
+    }
+  });
+
   it("refuses each host-restricted declaration on an unsupported host before its configuration", () => {
     const hosted = declared.flatMap(({ name, availability }) =>
-      availability === "standalone" ? [] : [{ name, ...availability }],
+      typeof availability === "string" ? [] : [{ name, ...availability }],
     );
     expect(hosted.length).toBeGreaterThan(0);
     const tools = inventory({

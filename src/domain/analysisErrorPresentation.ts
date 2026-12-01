@@ -340,6 +340,11 @@ export const analysisErrorRemediationAction = (
     return error.facts.currentRevision === undefined
       ? "Read the unknown's current revision with list_unknowns, then retry update_unknown with that expected_revision."
       : `Retry update_unknown with expected_revision ${String(error.facts.currentRevision)} after reviewing the current state with list_unknowns.`;
+  if (
+    error instanceof NoBinaryOpenError &&
+    error.remediationAction !== undefined
+  )
+    return error.remediationAction;
   // A provider's own message names its repair (an unset REA_* command, an
   // unsupported host); only a bare declared reason needs the inventory.
   if (

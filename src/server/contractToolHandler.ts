@@ -33,6 +33,7 @@ import type { ToolResultEncoding } from "./toolResultEncoding.js";
 import { logToolExecution } from "./toolLogging.js";
 import type { WithAdmittedAnalysis } from "./analysisAdmission.js";
 import { runAdmittedToolOperation } from "./admittedToolOperation.js";
+import { sessionRefusalError } from "../application/binary/sessionAdmission.js";
 import type { BinarySessionPort } from "../application/binary/BinarySessionPort.js";
 import type { InvestigationWorkflowExecution } from "../application/investigation/InvestigationWorkflows.js";
 import { withAdmittedAnalysis as sessionAdmission } from "./analysisAdmission.js";
@@ -553,6 +554,14 @@ export const createAnalysisToolHandler =
       contract.name,
       signal,
       async (analysis) => {
+        // A composed workflow is refused as a whole, as binary_session
+        // reports it, not through each child operation it would dispatch.
+        const refusal = server.toolAdmission?.(contract.name);
+        if (refusal !== undefined)
+          return server.delivery.toErrorToolResult(
+            sessionRefusalError(contract.name, refusal),
+            contract.returnsTargetContent,
+          );
         const progress = createOperationProgress(
           mcpProgressReporter(context),
           contract.name,
