@@ -709,7 +709,7 @@ it.each([
   },
 );
 
-it("stops ZIP enumeration as soon as the entry budget is exceeded", async () => {
+it("stops ZIP enumeration at the entry budget and reports the declared total", async () => {
   const bytes = await vsixPackageFixture({
     extraMembers: Object.fromEntries(
       Array.from({ length: 20 }, (_, index) => [
@@ -718,6 +718,12 @@ it("stops ZIP enumeration as soon as the entry budget is exceeded", async () => 
       ]),
     ),
   });
+  // The end-of-central-directory record declares the archive's entry total.
+  const packed = Buffer.from(bytes);
+  const declared = packed.readUInt16LE(
+    packed.lastIndexOf(Buffer.from([0x50, 0x4b, 0x05, 0x06])) + 10,
+  );
+  expect(declared).toBeGreaterThan(20);
   const original = ZipReader.prototype.getEntriesGenerator;
   let yielded = 0;
   const enumeration = vi
@@ -739,7 +745,7 @@ it("stops ZIP enumeration as soon as the entry budget is exceeded", async () => 
       constructor: ParseFailureError,
       failure: {
         kind: "limit",
-        limit: { name: "max_entries", maximum: 2, required: 3 },
+        limit: { name: "max_entries", maximum: 2, required: declared },
       },
     });
     expect(yielded).toBe(3);

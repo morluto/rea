@@ -455,11 +455,7 @@ const hopperInstallEligibility = (
   macosVersion: string | undefined,
   linuxDistribution: LinuxDistribution | undefined,
 ): HopperInstallEligibility => {
-  const support = hopperSetupSupport(
-    platform,
-    macosVersion,
-    linuxDistribution,
-  );
+  const support = hopperSetupSupport(platform, macosVersion, linuxDistribution);
   return support.supported === "unknown"
     ? { supported: "unknown" }
     : support.supported === true

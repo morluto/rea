@@ -13,6 +13,7 @@ import {
 /** Every EVTX file and chunk starts with an 8-byte signature. */
 const CHUNK_MAGIC = "ElfChnk\u0000";
 
+const EMPTY_CHUNK_SLOT = Buffer.alloc(EVTX_ARCHIVE_CHUNK_BYTES);
 const FILE_HEADER_BYTES = 128;
 const CHUNK_HEADER_BYTES = 512;
 const RECORD_HEADER_BYTES = 24;
@@ -378,13 +379,24 @@ export const parseEvtxArchive = (
     Math.floor((bytes.length - headerBlockBytes) / EVTX_ARCHIVE_CHUNK_BYTES),
   );
   const declaredChunkCount = reader(bytes).u32(0x2a);
-  if (declaredChunkCount !== chunkCount)
+  const slot = (index: number) => {
+    const start = headerBlockBytes + index * EVTX_ARCHIVE_CHUNK_BYTES;
+    return bytes.subarray(start, start + EVTX_ARCHIVE_CHUNK_BYTES);
+  };
+  // Exported logs keep zero-filled slots after the declared chunks. As in
+  // libevtx and omerbenamram/evtx, such a slot is unused space; a nonzero slot
+  // there may hold recoverable data, so it is still read and diagnosed.
+  const unusedSlots = new Set<number>();
+  for (let index = declaredChunkCount; index < chunkCount; index += 1)
+    if (slot(index).equals(EMPTY_CHUNK_SLOT)) unusedSlots.add(index);
+  const usedSlotCount = chunkCount - unusedSlots.size;
+  if (declaredChunkCount !== usedSlotCount)
     diagnose(
       state,
       null,
       null,
       "chunk-count-mismatch",
-      `The file header declares ${declaredChunkCount} chunks, but ${chunkCount} complete chunk-sized slots are present.`,
+      `The file header declares ${declaredChunkCount} chunks, but ${usedSlotCount} complete chunk-sized slots are present, not counting zero-filled slots after the declared chunks.`,
     );
   if (headerBlockBytes > bytes.length)
     diagnose(
@@ -404,8 +416,8 @@ export const parseEvtxArchive = (
     );
   const chunks: EvtxArchive["chunks"] = [];
   for (let index = 0; index < chunkCount; index += 1) {
-    const start = headerBlockBytes + index * EVTX_ARCHIVE_CHUNK_BYTES;
-    const chunk = bytes.subarray(start, start + EVTX_ARCHIVE_CHUNK_BYTES);
+    if (unusedSlots.has(index)) continue;
+    const chunk = slot(index);
     if (chunk.toString("latin1", 0, 8) !== CHUNK_MAGIC) {
       diagnose(
         state,
@@ -509,7 +521,7 @@ export const parseEvtxArchive = (
       !state.recordLimitReported &&
         !state.diagnosticsSuppressed &&
         state.diagnostics.length === 0 &&
-        chunks.length === chunkCount,
+        chunks.length === usedSlotCount,
     ),
     limitations: LIMITATIONS,
   });

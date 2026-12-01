@@ -1220,7 +1220,9 @@ describe("doctor Linux and Hopper discovery", () => {
       "REA supports Hopper on macOS and selected x86_64 Linux distributions.",
     );
     expect(hopper?.remediation).toContain("Configure a supported provider");
-    expect(hopper?.remediation).not.toContain("Run rea setup to install Hopper");
+    expect(hopper?.remediation).not.toContain(
+      "Run rea setup to install Hopper",
+    );
   });
   it("sends a supported macOS host to the Hopper installer", async () => {
     const result = await runDoctor(

@@ -193,7 +193,17 @@ cliTest(
   async ({ cli }) => {
     const root = await createTestTempDirectory("rea-nupkg-entry-budget-");
     const path = join(root, "demo.nupkg");
-    await writeFile(path, await nugetNupkgFixture());
+    const bytes = Buffer.from(
+      await nugetNupkgFixture({
+        extraMembers: { "content/a.txt": "a", "content/b.txt": "b" },
+      }),
+    );
+    await writeFile(path, bytes);
+    // The end-of-central-directory record declares the archive's entry total.
+    const declared = bytes.readUInt16LE(
+      bytes.lastIndexOf(Buffer.from([0x50, 0x4b, 0x05, 0x06])) + 10,
+    );
+    expect(declared).toBeGreaterThan(2);
     const command = ["inspect-nuget-nupkg", path, "--json"];
     const refused = await cli.run({
       arguments: [...command, "--max-entries", "1"],
@@ -203,6 +213,11 @@ cliTest(
       code: "resource_constraint",
       retryable: false,
       details: {
+        reported_limits: {
+          boundary: "max_entries",
+          maximum: 1,
+          required: declared,
+        },
         limit: {
           control_kind: "parameter",
           parameter: "max_entries",
@@ -215,7 +230,13 @@ cliTest(
         },
       },
     });
-    const admitted = await cli.run({ arguments: command });
+    expect(refused.json).toMatchObject({
+      message: expect.stringContaining(`declares ${String(declared)} entries`),
+    });
+    // Retrying with the reported requirement admits the package.
+    const admitted = await cli.run({
+      arguments: [...command, "--max-entries", String(declared)],
+    });
     expect(admitted.exitCode, admitted.stderr).toBe(0);
   },
 );
