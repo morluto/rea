@@ -232,6 +232,50 @@ describe("fixture control content identity (#6367)", () => {
     expect(ledger.obligations[0]?.verifier_control_status).toBe("challenged");
   });
 
+  it("rejects a control matching a separately bound positive fixture proof", () => {
+    const input = fixtureControlRequest("3".repeat(64), "4".repeat(64));
+    const binding = input.manifest.bindings[0];
+    const verifier = binding?.verifier;
+    if (binding === undefined || verifier === null || verifier === undefined)
+      throw new Error("Expected a verifier binding");
+    const positiveEvidence = input.evidence_bundle.records.find(
+      ({ evidence_id: id }) => id === verifier.result_evidence_id,
+    );
+    if (positiveEvidence === undefined)
+      throw new Error("Expected positive verifier Evidence");
+    const positiveProof = reconstructionObligationProofSchema.parse(
+      positiveEvidence.normalized_result,
+    );
+    const fixtureEvidence = boundProofEvidence("separate-positive-content", {
+      bindings: positiveProof.bindings.map((proofBinding) => ({
+        ...proofBinding,
+        fixtures: proofBinding.fixtures.map((fixture) =>
+          fixture.case_kind === "positive"
+            ? { ...fixture, fixture_sha256: "4".repeat(64) }
+            : fixture,
+        ),
+      })),
+    });
+    const ledger = build(
+      request([...input.evidence_bundle.records, fixtureEvidence], {
+        manifest: {
+          ...input.manifest,
+          bindings: [
+            {
+              ...binding,
+              fixtures: binding.fixtures.map((fixture) =>
+                fixture.case_kind === "positive"
+                  ? { ...fixture, evidence_ids: [fixtureEvidence.evidence_id] }
+                  : fixture,
+              ),
+            },
+          ],
+        },
+      }),
+    );
+    expect(ledger.status).toBe("open");
+  });
+
   it("keeps missing control Evidence classified as missing", () => {
     const input = fixtureControlRequest("3".repeat(64), "4".repeat(64));
     const controlId =

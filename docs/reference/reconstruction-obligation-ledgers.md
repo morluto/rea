@@ -428,13 +428,16 @@ the obligation.
 For a control that is itself a fixture, set `candidate_kind: "fixture"`, give its
 `candidate_id`, and set `candidate_sha256` to the SHA-256 of the exact consumed
 contents. The passing verifier proof must record `fixture_sha256` for every
-positive fixture. The failing control proof must retain the same implementation
-owner digest and obligation version, identify the control fixture and its content
-digest, and report `passed: false` for the verifier. A missing fingerprint or a
-control with the same contents as any positive fixture is inapplicable even if
-the fixture names differ; it is not evidence of a vacuous verifier. Historical
-readiness rechecks fixture controls on required obligations and every reachable
-dependency. Artifact controls keep the existing candidate-digest behavior when
+positive fixture, and each separately bound positive fixture proof must agree
+on that fingerprint. The failing control proof must retain the same
+implementation owner digest and obligation version, identify the control
+fixture and its content digest, and report `passed: false` for the verifier. A
+missing fingerprint or a control with the same contents as any positive fixture
+is inapplicable even if the fixture names differ; it is not evidence of a
+vacuous verifier. Historical readiness rechecks fixture, verifier, and control
+proofs on required obligations and every reachable dependency. Missing bound
+Evidence leaves the result unknown; it does not prove identical contents.
+Artifact controls keep the existing candidate-digest behavior when
 `candidate_kind` is omitted or `"artifact"`. Content digests establish recorded
 difference, not that the declared defect is relevant or honestly captured.
 Claims may share a record, but identities or outcomes from different bindings

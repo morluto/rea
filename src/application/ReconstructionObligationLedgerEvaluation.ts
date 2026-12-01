@@ -41,6 +41,15 @@ type Diagnostic = ReconstructionObligation["diagnostics"][number];
 type Binding = NonNullable<ReconstructionObligation["binding"]>;
 type Verifier = NonNullable<Binding["verifier"]>;
 type Control = NonNullable<Verifier["controls"]>[number];
+type ProofCandidate = Pick<
+  ReconstructionObligation,
+  | "obligation_id"
+  | "obligation_version"
+  | "requires_parser_type"
+  | "required_case_kinds"
+  | "required_fixture_authority"
+  | "required_verifier_authority"
+>;
 
 const groupByObligation = <T extends { readonly obligation_id: string }>(
   entries: readonly T[],
@@ -282,9 +291,9 @@ const evaluateObligation = (
 };
 
 const evaluateBinding = (
-  candidate: ReconstructionObligationCandidate,
+  candidate: ProofCandidate,
   binding: Binding,
-  context: EvaluationContext,
+  context: Pick<EvaluationContext, "evidence" | "proofs">,
   diagnostics: Diagnostic[],
 ): void => {
   if (candidate.requires_parser_type && binding.parser_type === null)
@@ -366,9 +375,9 @@ const evaluateBinding = (
 };
 
 const evaluateVerifier = (
-  candidate: ReconstructionObligationCandidate,
+  candidate: ProofCandidate,
   binding: Binding,
-  context: EvaluationContext,
+  context: Pick<EvaluationContext, "evidence" | "proofs">,
   diagnostics: Diagnostic[],
 ): void => {
   const verifier = binding.verifier;
@@ -439,10 +448,13 @@ const evaluateVerifier = (
 };
 
 const evaluateVerifierControls = (
-  candidate: ReconstructionObligationCandidate,
+  candidate: Pick<
+    ReconstructionObligation,
+    "obligation_id" | "obligation_version"
+  >,
   binding: Binding,
   verifier: NonNullable<Binding["verifier"]>,
-  context: EvaluationContext,
+  context: Pick<EvaluationContext, "evidence" | "proofs">,
   diagnostics: Diagnostic[],
 ): void => {
   if (verifier.controls === undefined || verifier.controls.length === 0) {
@@ -603,6 +615,37 @@ const fixtureControlContentIssue = (
       matching.some((fixture) => fixture.fixture_sha256 === undefined)
     )
       return `positive fixture ${bound.fixture_id} lacks a content SHA-256 in the passing verifier proof.`;
+    const verifierDigest = matching[0]?.fixture_sha256;
+    if (
+      matching.some(({ fixture_sha256: digest }) => digest !== verifierDigest)
+    )
+      return `positive fixture ${bound.fixture_id} has conflicting content SHA-256 values in the passing verifier proof.`;
+    for (const evidenceId of bound.evidence_ids) {
+      const fixtureProof = context.proofs.get(evidenceId);
+      if (fixtureProof === undefined || !fixtureProof.ok)
+        return `positive fixture ${bound.fixture_id} lacks a valid content-bound fixture proof.`;
+      const fixtureBindings = fixtureProof.value.result.bindings.filter(
+        (proofBinding) =>
+          proofBinding.obligation_id === candidate.obligation_id &&
+          proofBinding.obligation_version === candidate.obligation_version &&
+          proofBinding.owner_sha256 === binding.owner.owner_sha256,
+      );
+      const boundFixtures = fixtureBindings.flatMap(
+        ({ fixtures: proofFixtures }) =>
+          proofFixtures.filter(
+            ({ fixture_id, case_kind }) =>
+              fixture_id === bound.fixture_id && case_kind === "positive",
+          ),
+      );
+      if (
+        boundFixtures.length === 0 ||
+        boundFixtures.some(
+          ({ fixture_sha256: digest, passed }) =>
+            !passed || digest === undefined || digest !== verifierDigest,
+        )
+      )
+        return `positive fixture ${bound.fixture_id} content SHA-256 disagrees with its bound fixture proof.`;
+    }
   }
   for (const fixture of fixtures) {
     if (fixture.fixture_sha256 === undefined)
@@ -642,20 +685,27 @@ const fixtureControlContentIssue = (
   return null;
 };
 
-/** Recheck retained fixture controls behind every required obligation. */
-export const historicalFixtureControlContentIssues = (
+/** Recheck retained fixture, verifier, and control proofs behind required work. */
+export const historicalReconstructionProofIssues = (
   ledger: ReconstructionObligationLedger,
   records: readonly Evidence[],
 ): {
   obligationId: string;
   evidenceIds: string[];
   reason: string;
+  code:
+    | "fixture-control-content-invalid"
+    | "reconstruction-obligation-proof-invalid";
+  status: "unknown" | "fail";
 }[] => {
   const byId = new Map(
     ledger.obligations.map((obligation) => [
       obligation.obligation_id,
       obligation,
     ]),
+  );
+  const evidence = new Map(
+    records.map((record) => [record.evidence_id, record]),
   );
   const proofs = new Map(
     records.map((record) => [
@@ -671,6 +721,10 @@ export const historicalFixtureControlContentIssues = (
     obligationId: string;
     evidenceIds: string[];
     reason: string;
+    code:
+      | "fixture-control-content-invalid"
+      | "reconstruction-obligation-proof-invalid";
+    status: "unknown" | "fail";
   }[] = [];
   while (pending.length > 0) {
     const id = pending.pop();
@@ -681,15 +735,31 @@ export const historicalFixtureControlContentIssues = (
     pending.push(...obligation.dependency_obligation_ids);
     const binding = obligation.binding;
     const verifier = binding?.verifier;
-    if (binding === null || verifier === null || verifier === undefined)
+    if (binding === null || verifier === null || verifier === undefined) {
+      issues.push({
+        obligationId: id,
+        evidenceIds: [],
+        reason: "a historical verified obligation has no verifier binding.",
+        code: "reconstruction-obligation-proof-invalid",
+        status: "unknown",
+      });
       continue;
+    }
+    const diagnostics: Diagnostic[] = [];
+    evaluateBinding(obligation, binding, { evidence, proofs }, diagnostics);
+    let contentIssueCount = 0;
     for (const control of verifier.controls ?? []) {
       if (control.candidate_kind !== "fixture") continue;
       // Missing records have their own readiness finding; absence does not
       // establish an invalid content fingerprint.
       if (
         !proofs.has(verifier.result_evidence_id) ||
-        !proofs.has(control.result_evidence_id)
+        !proofs.has(control.result_evidence_id) ||
+        binding.fixtures.some(
+          ({ case_kind, evidence_ids }) =>
+            case_kind === "positive" &&
+            evidence_ids.some((evidenceId) => !proofs.has(evidenceId)),
+        )
       )
         continue;
       const reason = fixtureControlContentIssue(
@@ -707,8 +777,31 @@ export const historicalFixtureControlContentIssues = (
             control.result_evidence_id,
           ],
           reason,
+          code: "fixture-control-content-invalid",
+          status: "unknown",
         });
+      if (reason !== null) contentIssueCount += 1;
     }
+    if (diagnostics.length > contentIssueCount)
+      issues.push({
+        obligationId: id,
+        evidenceIds: [
+          verifier.result_evidence_id,
+          ...binding.fixtures.flatMap(({ evidence_ids }) => evidence_ids),
+          ...(verifier.controls ?? []).map(
+            ({ result_evidence_id }) => result_evidence_id,
+          ),
+        ],
+        reason: diagnostics.map(({ detail }) => detail).join(" "),
+        code: "reconstruction-obligation-proof-invalid",
+        status: diagnostics.some(({ code }) =>
+          ["vacuous-verifier", "verifier-failed", "fixture-failed"].includes(
+            code,
+          ),
+        )
+          ? "fail"
+          : "unknown",
+      });
   }
   return issues;
 };

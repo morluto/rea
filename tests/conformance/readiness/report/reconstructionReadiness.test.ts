@@ -4,6 +4,7 @@ import { RECONSTRUCTION_READINESS_EXAMPLE } from "./reconstructionReadinessExamp
 import { createReconstructionReadinessReport } from "./reconstructionReadiness.js";
 import { createEvidenceBundle } from "../../../../src/domain/evidenceBundle.js";
 import {
+  boundProofEvidence,
   build,
   fixtureControlRequest,
 } from "../../../../src/application/ReconstructionObligationLedger.fixture.js";
@@ -16,6 +17,8 @@ import {
   summarizeReconstructionObligations,
 } from "../../../../src/domain/reconstructionObligationLedgerIntegrity.js";
 import { reconstructionObligationLedgerSchema } from "../../../../src/domain/reconstructionObligationLedgerSchemas.js";
+import { reconstructionObligationProofSchema } from "../../../../src/domain/reconstructionObligationProof.js";
+import { historicalReconstructionProofIssues } from "../../../../src/application/ReconstructionObligationLedgerEvaluation.js";
 import {
   reconstructionReadinessReportSchema,
   reconstructionReadinessInputSchema,
@@ -28,6 +31,25 @@ const input = (
   ...structuredClone(RECONSTRUCTION_READINESS_EXAMPLE),
   ...overrides,
 });
+
+const proofForAnotherObligation = (
+  bundle: ReconstructionReadinessInput["evidence_bundle"],
+  evidenceId: string,
+  obligationId: string,
+  label: string,
+) => {
+  const evidence = bundle.records.find(({ evidence_id: id }) => id === evidenceId);
+  if (evidence === undefined) throw new Error("Expected proof Evidence");
+  const proof = reconstructionObligationProofSchema.parse(
+    evidence.normalized_result,
+  );
+  return boundProofEvidence(label, {
+    bindings: proof.bindings.map((binding) => ({
+      ...binding,
+      obligation_id: obligationId,
+    })),
+  });
+};
 
 describe("readiness bundle authentication", () => {
   it("authenticates each Evidence record after parsing the readiness contract", () => {
@@ -104,6 +126,199 @@ describe("reconstruction readiness report", () => {
 });
 
 describe("readiness obligation ledger integrity", () => {
+  it("rechecks a historical positive verifier proof", () => {
+    const value = input();
+    const obligation = value.obligation_ledger.obligations[0]!;
+    const binding = obligation.binding!;
+    const verifier = binding.verifier!;
+    const previous = value.evidence_bundle.records.find(
+      ({ evidence_id }) => evidence_id === verifier.result_evidence_id,
+    );
+    if (previous === undefined) throw new Error("Expected verifier proof");
+    const proof = reconstructionObligationProofSchema.parse(previous.normalized_result);
+    const failing = boundProofEvidence("historical-failing-positive", {
+      bindings: proof.bindings.map((proofBinding) => ({
+        ...proofBinding,
+        verifiers: proofBinding.verifiers.map((claim) => ({
+          ...claim,
+          passed: false,
+        })),
+      })),
+    });
+    value.evidence_bundle = createEvidenceBundle([
+      ...value.evidence_bundle.records.filter(
+        ({ evidence_id }) => evidence_id !== previous.evidence_id,
+      ),
+      failing,
+    ]);
+    value.obligation_ledger.obligations[0] = {
+      ...obligation,
+      binding: {
+        ...binding,
+        fixtures: binding.fixtures.map((fixture) => ({
+          ...fixture,
+          evidence_ids: fixture.evidence_ids.map((id) =>
+            id === previous.evidence_id ? failing.evidence_id : id,
+          ),
+        })),
+        verifier: { ...verifier, result_evidence_id: failing.evidence_id },
+      },
+    };
+    value.obligation_ledger.evidence_links = value.obligation_ledger.evidence_links
+      .map((id) => id === previous.evidence_id ? failing.evidence_id : id)
+      .sort();
+    value.obligation_ledger.closure_digest =
+      reconstructionObligationLedgerClosureDigest(value.obligation_ledger);
+    value.closure_history.at(-1)!.ledger_digest =
+      value.obligation_ledger.closure_digest;
+
+    const report = createReconstructionReadinessReport(value);
+    expect(report.findings).toContainEqual(
+      expect.objectContaining({
+        code: "reconstruction-obligation-proof-invalid",
+        status: "fail",
+      }),
+    );
+    expect(report.status).toBe("fail");
+  });
+
+  it("does not infer invalid fixture content from a missing bound proof", () => {
+    const request = fixtureControlRequest("3".repeat(64), "3".repeat(64));
+    const ledger = build(request);
+    const obligation = ledger.obligations[0]!;
+    const binding = obligation.binding!;
+    const positiveProof = proofForAnotherObligation(
+      request.evidence_bundle,
+      binding.verifier!.result_evidence_id,
+      obligation.obligation_id,
+      "missing-positive-fixture-proof",
+    );
+    const historical = {
+      ...ledger,
+      obligations: [{
+        ...obligation,
+        binding: {
+          ...binding,
+          fixtures: binding.fixtures.map((fixture) => ({
+            ...fixture,
+            evidence_ids: [positiveProof.evidence_id],
+          })),
+        },
+      }],
+    };
+    const issues = historicalReconstructionProofIssues(
+      historical,
+      request.evidence_bundle.records,
+    );
+    expect(issues.map(({ code }) => code)).toContain(
+      "reconstruction-obligation-proof-invalid",
+    );
+    expect(issues.map(({ code }) => code)).not.toContain(
+      "fixture-control-content-invalid",
+    );
+  });
+
+  it("does not trust a historical ready ledger without a negative control", () => {
+    const value = input();
+    const obligation = value.obligation_ledger.obligations[0];
+    const binding = obligation?.binding;
+    const verifier = binding?.verifier;
+    if (
+      obligation === undefined ||
+      binding === null ||
+      binding === undefined ||
+      verifier === null ||
+      verifier === undefined
+    )
+      throw new Error("Expected a bound verifier");
+    value.obligation_ledger.obligations[0] = {
+      ...obligation,
+      binding: {
+        ...binding,
+        verifier: { ...verifier, controls: [] },
+      },
+      verifier_control_status: "unchallenged",
+    };
+    value.obligation_ledger.closure_digest =
+      reconstructionObligationLedgerClosureDigest(value.obligation_ledger);
+    const last = value.closure_history.at(-1);
+    if (last === undefined) throw new Error("Expected closure history");
+    last.ledger_digest = value.obligation_ledger.closure_digest;
+    const report = createReconstructionReadinessReport(value);
+    expect(report.findings.map(({ code }) => code)).toContain(
+      "reconstruction-obligation-proof-invalid",
+    );
+    expect(report.status).not.toBe("pass");
+  });
+
+  it("rechecks a historical control proof that unexpectedly passes", () => {
+    const value = input();
+    const obligation = value.obligation_ledger.obligations[0];
+    const binding = obligation?.binding;
+    const verifier = binding?.verifier;
+    const control = verifier?.controls?.[0];
+    if (
+      obligation === undefined ||
+      binding === null ||
+      binding === undefined ||
+      verifier === null ||
+      verifier === undefined ||
+      control === undefined
+    )
+      throw new Error("Expected a bound control");
+    const previous = value.evidence_bundle.records.find(
+      ({ evidence_id: id }) => id === control.result_evidence_id,
+    );
+    if (previous === undefined)
+      throw new Error("Expected control proof Evidence");
+    const proof = reconstructionObligationProofSchema.parse(
+      previous.normalized_result,
+    );
+    const passing = boundProofEvidence("historical-passing-control", {
+      bindings: proof.bindings.map((proofBinding) => ({
+        ...proofBinding,
+        verifiers: proofBinding.verifiers.map((claim) => ({
+          ...claim,
+          passed: true,
+        })),
+      })),
+    });
+    value.evidence_bundle = createEvidenceBundle([
+      ...value.evidence_bundle.records.filter(
+        ({ evidence_id: id }) => id !== previous.evidence_id,
+      ),
+      passing,
+    ]);
+    value.obligation_ledger.obligations[0] = {
+      ...obligation,
+      binding: {
+        ...binding,
+        verifier: {
+          ...verifier,
+          controls: [{ ...control, result_evidence_id: passing.evidence_id }],
+        },
+      },
+    };
+    value.obligation_ledger.evidence_links =
+      value.obligation_ledger.evidence_links
+        .map((id) => (id === previous.evidence_id ? passing.evidence_id : id))
+        .sort();
+    value.obligation_ledger.closure_digest =
+      reconstructionObligationLedgerClosureDigest(value.obligation_ledger);
+    const last = value.closure_history.at(-1);
+    if (last === undefined) throw new Error("Expected closure history");
+    last.ledger_digest = value.obligation_ledger.closure_digest;
+
+    const report = createReconstructionReadinessReport(value);
+    expect(report.findings).toContainEqual(
+      expect.objectContaining({
+        code: "reconstruction-obligation-proof-invalid",
+        status: "fail",
+      }),
+    );
+    expect(report.status).toBe("fail");
+  });
+
   it("rechecks a fixture control on an indirect optional dependency of a required obligation", () => {
     const value = input();
     const fixtureInput = fixtureControlRequest("3".repeat(64), "4".repeat(64));
@@ -119,7 +334,8 @@ describe("readiness obligation ledger integrity", () => {
       optionalVerifier === null ||
       optionalVerifier === undefined ||
       required === undefined ||
-      required.binding === null
+      required.binding === null ||
+      required.binding.verifier === null
     )
       throw new Error("Expected bound obligations");
     const controls = optionalVerifier.controls;
@@ -140,12 +356,57 @@ describe("readiness obligation ledger integrity", () => {
       },
     };
     const intermediateId = "obl.optional.intermediate";
+    const intermediateVerifier = required.binding.verifier;
+    const intermediatePositive = proofForAnotherObligation(
+      value.evidence_bundle,
+      intermediateVerifier.result_evidence_id,
+      intermediateId,
+      "intermediate-positive",
+    );
+    const intermediateControl = intermediateVerifier.controls?.[0];
+    if (intermediateControl?.candidate_sha256 === undefined)
+      throw new Error("Expected an artifact control");
+    const intermediateProof = boundProofEvidence("intermediate-control", {
+      bindings: [
+        {
+          obligation_id: intermediateId,
+          obligation_version: required.obligation_version,
+          owner_sha256: intermediateControl.candidate_sha256,
+          fixtures: [],
+          verifiers: [
+            {
+              verifier_id: intermediateVerifier.verifier_id,
+              claim_id: intermediateVerifier.claim_id,
+              passed: false,
+            },
+          ],
+        },
+      ],
+    });
     const intermediate = {
       ...required,
       obligation_id: intermediateId,
       required: false,
       dependency_obligation_ids: [copiedControl.obligation_id],
-      binding: { ...required.binding, obligation_id: intermediateId },
+      binding: {
+        ...required.binding,
+        obligation_id: intermediateId,
+        fixtures: required.binding.fixtures.map((fixture) => ({
+          ...fixture,
+          evidence_ids: [intermediatePositive.evidence_id],
+        })),
+        verifier: {
+          ...intermediateVerifier,
+          result_evidence_id: intermediatePositive.evidence_id,
+          enumerated_obligation_ids: [intermediateId],
+          controls: [
+            {
+              ...intermediateControl,
+              result_evidence_id: intermediateProof.evidence_id,
+            },
+          ],
+        },
+      },
     };
     const obligations = [
       { ...required, dependency_obligation_ids: [intermediateId] },
@@ -164,6 +425,8 @@ describe("readiness obligation ledger integrity", () => {
         ...new Set([
           ...value.obligation_ledger.evidence_links,
           ...validOptional.evidence_links,
+          intermediatePositive.evidence_id,
+          intermediateProof.evidence_id,
         ]),
       ].sort(),
     };
@@ -176,6 +439,8 @@ describe("readiness obligation ledger integrity", () => {
     value.evidence_bundle = createEvidenceBundle([
       ...value.evidence_bundle.records,
       ...fixtureInput.evidence_bundle.records,
+      intermediatePositive,
+      intermediateProof,
     ]);
     const last = value.closure_history.at(-1);
     if (last === undefined) throw new Error("Expected closure history");
@@ -185,6 +450,11 @@ describe("readiness obligation ledger integrity", () => {
     expect(report.findings.map(({ code }) => code)).toContain(
       "fixture-control-content-invalid",
     );
+    expect(
+      report.findings.filter(
+        ({ code }) => code === "reconstruction-obligation-proof-invalid",
+      ),
+    ).toEqual([]);
     expect(report.status).not.toBe("pass");
     const missingControlId = controls[0]?.result_evidence_id;
     if (missingControlId === undefined)
@@ -369,12 +639,62 @@ describe("readiness closure history", () => {
       second.obligation_id = "obl.second";
       second.binding!.obligation_id = "obl.second";
       second.binding!.verifier!.enumerated_obligation_ids = ["obl.second"];
+      const secondPositiveProof = proofForAnotherObligation(
+        value.evidence_bundle,
+        second.binding!.verifier!.result_evidence_id,
+        "obl.second",
+        "second-readiness-positive",
+      );
+      second.binding!.fixtures = second.binding!.fixtures.map((fixture) => ({
+        ...fixture,
+        evidence_ids: [secondPositiveProof.evidence_id],
+      }));
+      second.binding!.verifier!.result_evidence_id =
+        secondPositiveProof.evidence_id;
+      const control = second.binding!.verifier!.controls?.[0];
+      if (control?.candidate_sha256 === undefined)
+        throw new Error("Expected artifact control");
+      const secondControlProof = boundProofEvidence(
+        "second-readiness-control",
+        {
+          bindings: [
+            {
+              obligation_id: "obl.second",
+              obligation_version: second.obligation_version,
+              owner_sha256: control.candidate_sha256,
+              fixtures: [],
+              verifiers: [
+                {
+                  verifier_id: second.binding!.verifier!.verifier_id,
+                  claim_id: second.binding!.verifier!.claim_id,
+                  passed: false,
+                },
+              ],
+            },
+          ],
+        },
+      );
+      second.binding!.verifier!.controls = [
+        { ...control, result_evidence_id: secondControlProof.evidence_id },
+      ];
+      value.evidence_bundle = createEvidenceBundle([
+        ...value.evidence_bundle.records,
+        secondPositiveProof,
+        secondControlProof,
+      ]);
       const obligations = [first, second];
       const ledger = {
         ...value.obligation_ledger,
         obligations,
         summary: summarizeReconstructionObligations(obligations),
         ownership_graph: reconstructionObligationOwnershipGraph(obligations),
+        evidence_links: [
+          ...new Set([
+            ...value.obligation_ledger.evidence_links,
+            secondPositiveProof.evidence_id,
+            secondControlProof.evidence_id,
+          ]),
+        ].sort(),
       };
       value.obligation_ledger = {
         ...ledger,

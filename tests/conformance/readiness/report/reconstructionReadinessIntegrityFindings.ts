@@ -6,7 +6,7 @@ import type {
   ReadinessFinding,
   ReconstructionReadinessInput,
 } from "./reconstructionReadinessSchemas.js";
-import { historicalFixtureControlContentIssues } from "../../../../src/application/ReconstructionObligationLedgerEvaluation.js";
+import { historicalReconstructionProofIssues } from "../../../../src/application/ReconstructionObligationLedgerEvaluation.js";
 
 export const readinessIntegrityFindings = (
   input: ReconstructionReadinessInput,
@@ -172,15 +172,15 @@ const closureFindings = (
     input.obligation_ledger.evidence_links,
     evidenceIds,
   );
-  for (const issue of historicalFixtureControlContentIssues(
+  for (const issue of historicalReconstructionProofIssues(
     input.obligation_ledger,
     input.evidence_bundle.records,
   ))
     findings.push(
       finding(
-        "fixture-control-content-invalid",
+        issue.code,
         "verify-reconstruction-closure",
-        "unknown",
+        issue.status,
         `${issue.obligationId}: ${issue.reason}`,
         issue.evidenceIds,
       ),
