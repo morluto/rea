@@ -29,10 +29,7 @@ import { z } from "zod";
 import { analysisViewSourceSchema } from "../domain/analysisView/analysisViewRequest.js";
 import type { PacketCaptureService } from "../application/captures/PacketCaptureService.js";
 import type { FirmwareAnalysisService } from "../application/firmware/FirmwareAnalysisService.js";
-import {
-  recordEvidenceSources,
-  retainAnalysisResultSources,
-} from "../application/investigation/recordEvidenceSources.js";
+import { recordEvidenceSources } from "../application/investigation/recordEvidenceSources.js";
 import type { JavaScriptRecoveryService } from "../application/javascript/JavaScriptRecoveryService.js";
 import type { SignalRecordingService } from "../application/signals/SignalRecordingService.js";
 import { OFFLINE_INSPECTION_TOOL_BINDINGS } from "./offlineInspectionToolBindings.js";
@@ -455,18 +452,11 @@ const SERVICE_TOOL_BINDINGS = {
   webScripts: ((resources, retention) => ({
     export_web_scripts: {
       admission: "sdk",
-      run: async (rawInput, options) =>
-        retainAnalysisResultSources(
-          "export_web_scripts",
-          retention.recordEvidence,
-          await exportWebScripts(
-            rawInput,
-            resources,
-            options,
-            retention.evidenceById,
-          ),
-          { sourceOwner: "caller" },
-        ),
+      run: (rawInput, options) =>
+        exportWebScripts(rawInput, resources, options, {
+          lookup: retention.evidenceById,
+          recordEvidence: retention.recordEvidence,
+        }),
     },
   })) satisfies Bind<ArtifactResourceScope>,
   javascriptRecovery: ((service) => ({

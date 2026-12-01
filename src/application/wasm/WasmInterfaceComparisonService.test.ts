@@ -206,6 +206,29 @@ it("refuses another producer's Evidence by its operation", async () => {
   });
 });
 
+it("resolves the right side through the shared resolver once the left is admitted", async () => {
+  const left = evidence(facts("f"));
+  const missingId = `ev_${"e".repeat(64)}`;
+  expect(
+    await compareWasmInterfaces(
+      {
+        left,
+        right: { kind: "retained-evidence", evidence_id: missingId },
+        scope: "both",
+      },
+      {},
+      () => undefined,
+    ),
+  ).toMatchObject({
+    ok: false,
+    error: {
+      evidenceId: missingId,
+      reason: "missing",
+      diagnostics: { input_path: ["right"] },
+    },
+  });
+});
+
 it("reads the retained parent of a supplied inspection summary", async () => {
   const left = evidence(facts("f"));
   const right = evidence(facts("f", "i64"));

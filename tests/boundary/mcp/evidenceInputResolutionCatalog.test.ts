@@ -31,17 +31,25 @@ const SOURCE_INPUTS: Readonly<Record<string, unknown>> = {
 const withMissingSources = (
   contract: (typeof TOOL_CONTRACTS)[number],
   input: unknown,
-): { readonly input: unknown; readonly sources: ReadonlySet<string> } => {
+): {
+  readonly input: unknown;
+  readonly sources: ReadonlySet<string>;
+  readonly first: string | undefined;
+} => {
   const evidence = getEvidenceInputContract(contract.inputSchema);
   const framed = evidence.frameSchema.safeParse(input);
   const sources = new Set<string>();
-  if (!framed.success) return { input, sources };
+  if (!framed.success) return { input, sources, first: undefined };
   const replaced = evidence.resolve(framed.data, () => {
     const reference = missing(sources.size);
     sources.add(reference.evidence_id);
     return ok(reference);
   });
-  return { input: replaced.ok ? replaced.value : input, sources };
+  return {
+    input: replaced.ok ? replaced.value : input,
+    sources,
+    first: [...sources][0],
+  };
 };
 
 it("resolves every declared Evidence input through the shared resolver", async () => {
@@ -77,13 +85,11 @@ it("resolves every declared Evidence input through the shared resolver", async (
     }
     const { error } = parseMcpToolError(response);
     const details: Readonly<Record<string, unknown>> = error.details ?? {};
-    // The shared resolver names the exact missing reference; an adapter that
-    // parses Evidence itself reports a schema or kind failure instead.
-    if (
-      typeof details.evidence_id !== "string" ||
-      !selected.sources.has(details.evidence_id) ||
-      details.reason !== "missing"
-    )
+    // The shared resolver stops at the first declared position and names its
+    // exact missing reference; an adapter that parses Evidence itself reports
+    // a schema or kind failure instead. Later positions need a valid
+    // producer-specific source first, so each owner's tests cover them.
+    if (details.evidence_id !== selected.first || details.reason !== "missing")
       failures.push(`${contract.name}: ${error.code} ${error.message}`);
   }
   expect(failures).toEqual([]);

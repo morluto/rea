@@ -25,10 +25,8 @@ import {
   resolveEvidenceRequest,
   type EvidenceLookup,
 } from "./EvidenceInputResolver.js";
-import {
-  withEvidenceSources,
-  type AnalysisResultWithSources,
-} from "./investigation/recordEvidenceSources.js";
+import { recordEvidenceSources } from "./investigation/recordEvidenceSources.js";
+import type { EvidenceWriter } from "./investigation/InvestigationRecordPort.js";
 import {
   AnalysisAccessDeniedError,
   AnalysisInputError,
@@ -93,18 +91,24 @@ interface PreparedCapture {
  * Export one capture through the shared CLI/MCP application workflow. A
  * capture supplied as Evidence resolves through the shared Evidence input
  * owner: a retained reference, or a summary that names its retained parent.
+ * The session retains that capture before anything is written, so a full
+ * retention allowance refuses the export instead of hiding a completed one,
+ * and a later failure never leaves the export without its source.
  */
 export const exportWebScripts = async (
   rawInput: unknown,
   resources: ArtifactResourceScope,
   options: ExecutionOptions = {},
-  lookup?: EvidenceLookup,
-): Promise<AnalysisResultWithSources<Evidence>> => {
+  evidence: {
+    readonly lookup?: EvidenceLookup | undefined;
+    readonly recordEvidence?: EvidenceWriter["recordEvidence"] | undefined;
+  } = {},
+): Promise<Result<Evidence, AnalysisError>> => {
   const resolved = resolveEvidenceRequest(
     OPERATION,
     rawInput,
     exportWebScriptsInputSchema,
-    lookup,
+    evidence.lookup,
     {
       ...(options.signal === undefined ? {} : { signal: options.signal }),
       completeProducers: WEB_SCRIPT_CAPTURE_PRODUCERS,
@@ -114,6 +118,10 @@ export const exportWebScripts = async (
   if (!resolved.ok) return resolved;
   const { capture, ...selection } = resolved.value.input;
   const input: ExportWebScriptsInput = selection;
+  if (capture !== undefined) {
+    const retained = recordEvidenceSources(evidence.recordEvidence, [capture]);
+    if (!retained.ok) return retained;
+  }
   try {
     if (options.signal?.aborted)
       return err(cancelledBy(OPERATION, options.signal));
@@ -145,41 +153,39 @@ export const exportWebScripts = async (
           partialObservation: { kind: "web-script-export", result },
         }),
       );
-    const evidence = createEvidence(
-      input.capture_path === undefined || sha256 === null
-        ? unknownTarget("derived-from-linked-evidence")
-        : { path: input.capture_path, sha256, format: "file" },
-      PROVIDER,
-      {
-        predicateType: "rea.web-script-export",
-        operation: OPERATION,
-        parameters: {
-          ...(input.capture_path === undefined
-            ? {}
-            : { capture_path: input.capture_path }),
-          ...(capture === undefined
-            ? {}
-            : {
-                capture: {
-                  kind: "retained-evidence",
-                  evidence_id: capture.evidence_id,
-                },
-              }),
-          output_directory: input.output_directory,
+    return ok(
+      createEvidence(
+        input.capture_path === undefined || sha256 === null
+          ? unknownTarget("derived-from-linked-evidence")
+          : { path: input.capture_path, sha256, format: "file" },
+        PROVIDER,
+        {
+          predicateType: "rea.web-script-export",
+          operation: OPERATION,
+          parameters: {
+            ...(input.capture_path === undefined
+              ? {}
+              : { capture_path: input.capture_path }),
+            ...(capture === undefined
+              ? {}
+              : {
+                  capture: {
+                    kind: "retained-evidence",
+                    evidence_id: capture.evidence_id,
+                  },
+                }),
+            output_directory: input.output_directory,
+          },
+          result,
+          rawResult: null,
+          confidence: "derived",
+          authority: "historical-reference",
+          limitations: result.limitations,
+          locations: [{ kind: "artifact-path", path: result.manifest.path }],
+          evidenceLinks:
+            loaded.sourceEvidenceId === null ? [] : [loaded.sourceEvidenceId],
         },
-        result,
-        rawResult: null,
-        confidence: "derived",
-        authority: "historical-reference",
-        limitations: result.limitations,
-        locations: [{ kind: "artifact-path", path: result.manifest.path }],
-        evidenceLinks:
-          loaded.sourceEvidenceId === null ? [] : [loaded.sourceEvidenceId],
-      },
-    );
-    return withEvidenceSources(
-      ok(evidence),
-      capture === undefined ? [] : [capture],
+      ),
     );
   } catch (cause: unknown) {
     return err(mapExportFailure(cause, input));
