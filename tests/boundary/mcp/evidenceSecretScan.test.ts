@@ -27,7 +27,11 @@ const encodings = (canary: string): Readonly<Record<string, string>> => ({
   sha256: createHash("sha256").update(canary).digest("hex"),
 });
 
-const scenarioWith = (canaries: Readonly<Record<Planted, string>>) => ({
+const scenarioWith = (
+  canaries: Readonly<Record<Planted, string>>,
+  retain = false,
+) => ({
+  retain_literal_credentials: retain,
   browser: { mode: "launch", executable_path: process.execPath },
   start_url: { url: "https://app.example.test/", query: [] },
   storage: {
@@ -65,14 +69,6 @@ const scenarioWith = (canaries: Readonly<Record<Planted, string>>) => ({
   ],
 });
 
-/**
- * Credentials Evidence still records verbatim, keyed `planted encoding`.
- * #15340 (open: #15347) redacts literal Authorization values and cookie seeds
- * unless retain_literal_credentials is set; remove these entries with it and
- * add the retained case. A new leak fails, and so does a stale entry.
- */
-const KNOWN_LEAKS: readonly string[] = ["authorization raw", "cookie raw"];
-
 const openScanMcp = async () => {
   const provider: BrowserScenarioCapturePort = {
     identity: () => ({ id: "secret-scan", name: "Secret scan", version: "1" }),
@@ -96,7 +92,6 @@ it("keeps planted credentials out of serialized scenario Evidence", async () => 
   const canary = fc
     .stringMatching(/^[A-Za-z0-9]{24,40}$/u)
     .map((value) => `canary${value}`);
-  const leaksSeen = new Set<string>();
   await fc.assert(
     fc.asyncProperty(
       fc.record({
@@ -135,17 +130,28 @@ it("keeps planted credentials out of serialized scenario Evidence", async () => 
           ))
             if (serialized.includes(value))
               leaks.push(`${planted} ${encoding}`);
-        for (const leak of leaks) leaksSeen.add(leak);
-        expect(
-          leaks.filter((leak) => !KNOWN_LEAKS.includes(leak)),
-          "planted credentials found in Evidence",
-        ).toEqual([]);
+        expect(leaks, "planted credentials found in Evidence").toEqual([]);
       },
     ),
     { seed: 15_340, numRuns: 50, interruptAfterTimeLimit: 20_000 },
   );
-  expect(
-    KNOWN_LEAKS.filter((leak) => !leaksSeen.has(leak)),
-    "these known leaks are fixed; remove them",
-  ).toEqual([]);
+});
+
+it("records literal credentials as given when the caller retains them", async () => {
+  const { client, session } = await openScanMcp();
+  const canaries = {
+    authorization: "canaryRetainedAuthorization0123456789",
+    cookie: "canaryRetainedCookie0123456789abcd",
+    ordinary_header: "canaryRetainedOrdinary0123456789ab",
+  };
+  const result = (await client.callTool({
+    name: "capture_browser_scenario",
+    arguments: scenarioWith(canaries, true),
+  })) as CallToolResult;
+  expect(result.isError, JSON.stringify(result.content)).not.toBe(true);
+  const evidenceId = (result.structuredContent as { evidence_id: string })
+    .evidence_id;
+  const record = JSON.stringify(session.evidenceById(evidenceId));
+  // Retention is the caller's choice; the recorded scenario keeps each value.
+  for (const value of Object.values(canaries)) expect(record).toContain(value);
 });
