@@ -543,7 +543,7 @@ export const BINARY_DIAGNOSTICS_TOOL_CONTRACTS = [
     ...toolContractMetadata(
       "inspect_binary_layout",
       toolEffects({
-        mutatesSession: true,
+        recordsEvidence: true,
         writesFilesystem: true,
         launchesProcess: true,
       }),
@@ -574,7 +574,7 @@ export const BINARY_DIAGNOSTICS_TOOL_CONTRACTS = [
     ...toolContractMetadata(
       "inspect_recorded_crash",
       toolEffects({
-        mutatesSession: true,
+        recordsEvidence: true,
         writesFilesystem: true,
         launchesProcess: true,
       }),

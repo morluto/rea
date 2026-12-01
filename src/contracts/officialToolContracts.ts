@@ -85,6 +85,7 @@ export const OFFICIAL_TOOL_CONTRACTS = [
     toolEffects({
       mutatesTarget: true,
       mutatesSession: true,
+      recordsEvidence: true,
       launchesProcess: true,
       writesFilesystem: true,
       mayDiscardData: true,
@@ -98,6 +99,7 @@ export const OFFICIAL_TOOL_CONTRACTS = [
     toolEffects({
       mutatesTarget: true,
       mutatesSession: true,
+      recordsEvidence: true,
       launchesProcess: true,
       writesFilesystem: true,
     }),
@@ -161,7 +163,11 @@ export const OFFICIAL_TOOL_CONTRACTS = [
   ),
   official(
     "goto_address",
-    toolEffects({ mutatesSession: true, changesUiState: true }),
+    toolEffects({
+      mutatesSession: true,
+      recordsEvidence: true,
+      changesUiState: true,
+    }),
     "Move Hopper's GUI cursor to a mapped address and return the observed cursor address. Interior coordinates snap to the containing analyzed object's start. Unmapped destinations fail without moving the cursor. This changes navigation state but not analysis data; use explicit-address tools for headless workflows.",
     z.object({ address, document }),
   ),
@@ -323,6 +329,7 @@ export const OFFICIAL_TOOL_CONTRACTS = [
     toolEffects({
       mutatesTarget: true,
       mutatesSession: true,
+      recordsEvidence: true,
       mayDiscardData: true,
     }),
     "Assign an analyst name to one mapped hexadecimal address and report whether the native edit succeeded and exact readback matched. Hopper rejects symbol names exceeding 1024 UTF-16 code units before mutation, and rejects names owned by another address; use set_addresses_names to explicitly move or swap labels among selected addresses. This mutates analysis metadata.",
@@ -333,6 +340,7 @@ export const OFFICIAL_TOOL_CONTRACTS = [
     toolEffects({
       mutatesTarget: true,
       mutatesSession: true,
+      recordsEvidence: true,
       mayDiscardData: true,
     }),
     "Assign analyst names to multiple mapped addresses in one call and return per-address edit/readback success booleans. Hopper validates mapped destinations, native string representations, its 1024 UTF-16 code-unit symbol-name limit, and unique destinations/names before applying edits; its labels may move or swap only among explicitly selected addresses, and unselected label owners remain unchanged. Ghidra rejects any address whose name another selected address also requests or holds in that namespace; others still apply, with reasons in raw_result.failures. This mutates analysis metadata; verify failures individually.",
@@ -343,6 +351,7 @@ export const OFFICIAL_TOOL_CONTRACTS = [
     toolEffects({
       mutatesTarget: true,
       mutatesSession: true,
+      recordsEvidence: true,
       mayDiscardData: true,
     }),
     "Create or update a bookmark at a mapped hexadecimal address and report readback success. Omit name to preserve an existing name or create an unnamed bookmark; an empty string clears the bookmark name. This mutates navigation metadata; bookmarks are analyst-authored navigation aids, not binary evidence.",
@@ -353,6 +362,7 @@ export const OFFICIAL_TOOL_CONTRACTS = [
     toolEffects({
       mutatesTarget: true,
       mutatesSession: true,
+      recordsEvidence: true,
       mayDiscardData: true,
     }),
     "Write a regular analysis comment at a hexadecimal address and return whether readback matched. An empty comment clears it. This mutates the Hopper document; use comments to record evidence IDs or reasoning.",
@@ -363,6 +373,7 @@ export const OFFICIAL_TOOL_CONTRACTS = [
     toolEffects({
       mutatesTarget: true,
       mutatesSession: true,
+      recordsEvidence: true,
       mayDiscardData: true,
     }),
     "Write an inline instruction comment at a hexadecimal address and return whether readback matched. An empty comment clears it; Hopper may flatten newlines, producing false on exact readback. This mutates analysis metadata.",
@@ -373,6 +384,7 @@ export const OFFICIAL_TOOL_CONTRACTS = [
     toolEffects({
       mutatesTarget: true,
       mutatesSession: true,
+      recordsEvidence: true,
       mayDiscardData: true,
     }),
     "Remove the bookmark at a mapped hexadecimal address and return whether it is absent. Hopper also permits removing an existing legacy bookmark outside mapped memory. This mutates navigation metadata and does not alter binary bytes.",

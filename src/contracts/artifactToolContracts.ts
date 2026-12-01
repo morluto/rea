@@ -135,7 +135,7 @@ export const ARTIFACT_TOOL_CONTRACTS = [
   artifact(
     "extract_artifact",
     toolEffects({
-      mutatesSession: true,
+      recordsEvidence: true,
       writesFilesystem: true,
       launchesProcess: true,
       idempotent: false,

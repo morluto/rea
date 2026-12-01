@@ -185,6 +185,7 @@ export const FRIDA_TOOL_CONTRACTS = [
       toolEffects({
         mutatesTarget: true,
         mutatesSession: true,
+        recordsEvidence: true,
         launchesProcess: true,
         accessesNetwork: true,
         executesForeignCode: true,
@@ -254,11 +255,14 @@ export const FRIDA_TOOL_CONTRACTS = [
     name: "unload_frida_script",
     ...toolContractMetadata(
       "unload_frida_script",
+      // Unloading runs the script's dispose handlers inside the target, as
+      // close_frida_session does when it unloads every script.
       toolEffects({
         mutatesTarget: true,
         mutatesSession: true,
         launchesProcess: true,
         accessesNetwork: true,
+        executesForeignCode: true,
         idempotent: false,
       }),
     ),
@@ -331,6 +335,7 @@ export const FRIDA_TOOL_CONTRACTS = [
       toolEffects({
         mutatesTarget: true,
         mutatesSession: true,
+        recordsEvidence: true,
         launchesProcess: true,
         accessesNetwork: true,
         executesForeignCode: true,

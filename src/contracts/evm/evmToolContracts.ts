@@ -25,7 +25,7 @@ export const INSPECT_EVM_INTERFACE_CONTRACT = {
   ...toolContractMetadata(
     "inspect_evm_interface",
     toolEffects({
-      mutatesSession: true,
+      recordsEvidence: true,
       writesFilesystem: true,
       launchesProcess: true,
     }),

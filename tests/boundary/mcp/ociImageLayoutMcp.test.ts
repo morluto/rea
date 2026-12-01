@@ -42,7 +42,7 @@ mcpTest(
         (tool) => tool.name === "inspect_oci_image_layout",
       );
       expect(advertised?.annotations).toMatchObject({
-        readOnlyHint: false,
+        readOnlyHint: true,
         idempotentHint: true,
       });
       const path = await createTestTempDirectory("rea-oci-mcp-");

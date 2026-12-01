@@ -17,7 +17,7 @@ export const CAPTURE_TOOL_CONTRACTS = [
     ...toolContractMetadata(
       "inspect_packet_fields",
       toolEffects({
-        mutatesSession: true,
+        recordsEvidence: true,
         launchesProcess: true,
         writesFilesystem: true,
       }),
@@ -43,7 +43,7 @@ export const CAPTURE_TOOL_CONTRACTS = [
     ...toolContractMetadata(
       "inspect_packet_capture",
       toolEffects({
-        mutatesSession: true,
+        recordsEvidence: true,
         launchesProcess: true,
         writesFilesystem: true,
       }),

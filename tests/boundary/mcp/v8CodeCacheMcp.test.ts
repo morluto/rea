@@ -20,7 +20,7 @@ fileInspectionTest(
       (tool) => tool.name === "inspect_v8_code_cache",
     );
     expect(advertised?.annotations).toMatchObject({
-      readOnlyHint: false,
+      readOnlyHint: true,
       idempotentHint: true,
     });
     const root = await createTestTempDirectory("rea-v8-mcp-");

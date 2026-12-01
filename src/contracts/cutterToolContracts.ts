@@ -63,6 +63,7 @@ export const CUTTER_TOOL_CONTRACTS = [
         mutatesTarget: true,
         executesForeignCode: true,
         mutatesSession: true,
+        recordsEvidence: true,
         writesFilesystem: true,
         launchesProcess: true,
         accessesNetwork: true,

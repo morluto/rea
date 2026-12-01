@@ -14,7 +14,7 @@ export const ADB_TOOL_CONTRACTS = [
     ...toolContractMetadata(
       "inspect_adb_client",
       toolEffects({
-        mutatesSession: true,
+        recordsEvidence: true,
         launchesProcess: true,
       }),
     ),
@@ -31,7 +31,7 @@ export const ADB_TOOL_CONTRACTS = [
     ...toolContractMetadata(
       "list_adb_devices",
       toolEffects({
-        mutatesSession: true,
+        recordsEvidence: true,
         launchesProcess: true,
         accessesNetwork: true,
       }),
@@ -49,7 +49,7 @@ export const ADB_TOOL_CONTRACTS = [
     ...toolContractMetadata(
       "inspect_adb_device",
       toolEffects({
-        mutatesSession: true,
+        recordsEvidence: true,
         launchesProcess: true,
         accessesNetwork: true,
       }),
@@ -69,7 +69,7 @@ export const ADB_TOOL_CONTRACTS = [
     ...toolContractMetadata(
       "list_adb_packages",
       toolEffects({
-        mutatesSession: true,
+        recordsEvidence: true,
         launchesProcess: true,
         accessesNetwork: true,
       }),
@@ -92,7 +92,7 @@ export const ADB_TOOL_CONTRACTS = [
     ...toolContractMetadata(
       "pull_adb_package",
       toolEffects({
-        mutatesSession: true,
+        recordsEvidence: true,
         launchesProcess: true,
         writesFilesystem: true,
         accessesNetwork: true,
@@ -121,7 +121,7 @@ export const ADB_TOOL_CONTRACTS = [
     ...toolContractMetadata(
       "read_adb_logcat",
       toolEffects({
-        mutatesSession: true,
+        recordsEvidence: true,
         launchesProcess: true,
         accessesNetwork: true,
       }),
@@ -144,7 +144,7 @@ export const ADB_TOOL_CONTRACTS = [
     ...toolContractMetadata(
       "inspect_adb_package",
       toolEffects({
-        mutatesSession: true,
+        recordsEvidence: true,
         launchesProcess: true,
         accessesNetwork: true,
       }),
@@ -167,7 +167,7 @@ export const ADB_TOOL_CONTRACTS = [
     ...toolContractMetadata(
       "pull_adb_file",
       toolEffects({
-        mutatesSession: true,
+        recordsEvidence: true,
         launchesProcess: true,
         writesFilesystem: true,
         accessesNetwork: true,
@@ -195,12 +195,14 @@ export const ADB_TOOL_CONTRACTS = [
     cli: true,
     ...toolContractMetadata(
       "push_adb_file",
+      // overwrite: true replaces an existing device file.
       toolEffects({
         mutatesTarget: true,
-        mutatesSession: true,
+        recordsEvidence: true,
         launchesProcess: true,
         writesFilesystem: true,
         accessesNetwork: true,
+        mayDiscardData: true,
         mutatesDevice: true,
         idempotent: false,
       }),
@@ -227,7 +229,7 @@ export const ADB_TOOL_CONTRACTS = [
     ...toolContractMetadata(
       "capture_adb_screen",
       toolEffects({
-        mutatesSession: true,
+        recordsEvidence: true,
         launchesProcess: true,
         writesFilesystem: true,
         accessesNetwork: true,
@@ -255,7 +257,7 @@ export const ADB_TOOL_CONTRACTS = [
     ...toolContractMetadata(
       "list_adb_processes",
       toolEffects({
-        mutatesSession: true,
+        recordsEvidence: true,
         launchesProcess: true,
         accessesNetwork: true,
       }),
@@ -273,7 +275,7 @@ export const ADB_TOOL_CONTRACTS = [
     ...toolContractMetadata(
       "list_adb_directory",
       toolEffects({
-        mutatesSession: true,
+        recordsEvidence: true,
         launchesProcess: true,
         accessesNetwork: true,
       }),
@@ -299,7 +301,7 @@ export const ADB_TOOL_CONTRACTS = [
     ...toolContractMetadata(
       "list_adb_features",
       toolEffects({
-        mutatesSession: true,
+        recordsEvidence: true,
         launchesProcess: true,
         accessesNetwork: true,
       }),
@@ -317,7 +319,7 @@ export const ADB_TOOL_CONTRACTS = [
     ...toolContractMetadata(
       "list_adb_services",
       toolEffects({
-        mutatesSession: true,
+        recordsEvidence: true,
         launchesProcess: true,
         accessesNetwork: true,
       }),
@@ -335,7 +337,7 @@ export const ADB_TOOL_CONTRACTS = [
     ...toolContractMetadata(
       "inspect_adb_display",
       toolEffects({
-        mutatesSession: true,
+        recordsEvidence: true,
         launchesProcess: true,
         accessesNetwork: true,
       }),
@@ -355,7 +357,7 @@ export const ADB_TOOL_CONTRACTS = [
     ...toolContractMetadata(
       "inspect_adb_window",
       toolEffects({
-        mutatesSession: true,
+        recordsEvidence: true,
         launchesProcess: true,
         accessesNetwork: true,
       }),
@@ -375,7 +377,7 @@ export const ADB_TOOL_CONTRACTS = [
     ...toolContractMetadata(
       "read_adb_setting",
       toolEffects({
-        mutatesSession: true,
+        recordsEvidence: true,
         launchesProcess: true,
         accessesNetwork: true,
       }),
@@ -402,7 +404,7 @@ export const ADB_TOOL_CONTRACTS = [
     ...toolContractMetadata(
       "collect_adb_bugreport",
       toolEffects({
-        mutatesSession: true,
+        recordsEvidence: true,
         launchesProcess: true,
         writesFilesystem: true,
         accessesNetwork: true,
@@ -430,7 +432,7 @@ export const ADB_TOOL_CONTRACTS = [
     ...toolContractMetadata(
       "resolve_adb_packages",
       toolEffects({
-        mutatesSession: true,
+        recordsEvidence: true,
         launchesProcess: true,
         accessesNetwork: true,
       }),
@@ -452,11 +454,13 @@ export const ADB_TOOL_CONTRACTS = [
     cli: true,
     ...toolContractMetadata(
       "install_adb_package",
+      // replace: true replaces the installed APK.
       toolEffects({
         mutatesTarget: true,
-        mutatesSession: true,
+        recordsEvidence: true,
         launchesProcess: true,
         accessesNetwork: true,
+        mayDiscardData: true,
         mutatesDevice: true,
         idempotent: false,
       }),
@@ -486,11 +490,13 @@ export const ADB_TOOL_CONTRACTS = [
     cli: true,
     ...toolContractMetadata(
       "uninstall_adb_package",
+      // Removes the package without retaining its data.
       toolEffects({
         mutatesTarget: true,
-        mutatesSession: true,
+        recordsEvidence: true,
         launchesProcess: true,
         accessesNetwork: true,
+        mayDiscardData: true,
         mutatesDevice: true,
         idempotent: false,
       }),
@@ -514,7 +520,7 @@ export const ADB_TOOL_CONTRACTS = [
       "start_adb_app",
       toolEffects({
         mutatesTarget: true,
-        mutatesSession: true,
+        recordsEvidence: true,
         launchesProcess: true,
         accessesNetwork: true,
         mutatesDevice: true,
@@ -540,7 +546,7 @@ export const ADB_TOOL_CONTRACTS = [
       "start_adb_activity",
       toolEffects({
         mutatesTarget: true,
-        mutatesSession: true,
+        recordsEvidence: true,
         launchesProcess: true,
         accessesNetwork: true,
         mutatesDevice: true,
@@ -578,11 +584,12 @@ export const ADB_TOOL_CONTRACTS = [
       "stop_adb_app",
       toolEffects({
         mutatesTarget: true,
-        mutatesSession: true,
+        recordsEvidence: true,
         launchesProcess: true,
         accessesNetwork: true,
         mutatesDevice: true,
-        idempotent: false,
+        // Force-stop succeeds whether or not the package was running.
+        idempotent: true,
       }),
     ),
     description:

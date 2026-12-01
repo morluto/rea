@@ -18,7 +18,7 @@ export const REVERSE_ENGINEERING_TOOL_CONTRACTS = [
     ...toolContractMetadata(
       "inspect_with_objdump",
       toolEffects({
-        mutatesSession: true,
+        recordsEvidence: true,
         launchesProcess: true,
       }),
     ),
@@ -49,6 +49,7 @@ export const REVERSE_ENGINEERING_TOOL_CONTRACTS = [
       toolEffects({
         mutatesTarget: true,
         mutatesSession: true,
+        recordsEvidence: true,
         writesFilesystem: true,
         launchesProcess: true,
         accessesNetwork: true,

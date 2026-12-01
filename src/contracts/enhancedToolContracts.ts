@@ -79,7 +79,7 @@ export const ENHANCED_TOOL_CONTRACTS = [
     "decompile_all",
     providerEffects(
       toolEffects({
-        mutatesSession: true,
+        recordsEvidence: true,
         writesFilesystem: true,
         idempotent: false,
       }),
@@ -118,7 +118,11 @@ export const ENHANCED_TOOL_CONTRACTS = [
   enhanced(
     "trace_feature",
     providerEffects(
-      toolEffects({ mutatesSession: true, idempotent: false }),
+      toolEffects({
+        mutatesSession: true,
+        recordsEvidence: true,
+        idempotent: false,
+      }),
       providerRemoteEffects,
     ),
     "Search procedure/string inventories for the complete literal query, then query xrefs at matched start addresses. Interior-byte references are not searched; empty results or truncated: false never establish no references. Containment refusals preserve an unavailable owner, and reference kinds remain unknown. For typed incoming procedure references use procedure_references, comparing target addresses for exact-entry matches. Select detail summary to retain matches/references/unknowns for inspect_analysis_view kind native-feature-trace; omitted detail is complete within the agent result budget, else the retained summary.",
@@ -129,7 +133,11 @@ export const ENHANCED_TOOL_CONTRACTS = [
   enhanced(
     "trace_call_path",
     providerEffects(
-      toolEffects({ mutatesSession: true, idempotent: false }),
+      toolEffects({
+        mutatesSession: true,
+        recordsEvidence: true,
+        idempotent: false,
+      }),
       providerRemoteEffects,
     ),
     "Resolve start and optional goal symbols or addresses, then trace direct callers or callees. Returns observed edges and a shortest path within the provider-observed graph. search_scope distinguishes the observed-graph result from whether discovery is established; a missing goal is unknown when relationship reads or discovery are incomplete. Unresolved indirect calls remain unknown.",

@@ -93,7 +93,7 @@ export const NATIVE_TOOL_CONTRACTS = [
   native(
     "observe_native_ui",
     toolEffects({
-      mutatesSession: true,
+      recordsEvidence: true,
       launchesProcess: true,
       writesFilesystem: true,
     }),
@@ -105,7 +105,7 @@ export const NATIVE_TOOL_CONTRACTS = [
     toolEffects({
       writesFilesystem: true,
       mutatesTarget: true,
-      mutatesSession: true,
+      recordsEvidence: true,
       launchesProcess: true,
       accessesNetwork: true,
       changesUiState: true,
@@ -120,7 +120,7 @@ export const NATIVE_TOOL_CONTRACTS = [
     "observe_native_calls",
     // The owned process can change files, show UI and use the network.
     toolEffects({
-      mutatesSession: true,
+      recordsEvidence: true,
       writesFilesystem: true,
       launchesProcess: true,
       accessesNetwork: true,

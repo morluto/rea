@@ -45,7 +45,7 @@ mcpTest(
         (tool) => tool.name === "inspect_erlang_beam",
       );
       expect(advertised?.annotations).toMatchObject({
-        readOnlyHint: false,
+        readOnlyHint: true,
         idempotentHint: true,
       });
       const root = await createTestTempDirectory("rea-beam-mcp-");

@@ -122,7 +122,7 @@ export const ELECTRON_TOOL_CONTRACTS = [
     ...toolContractMetadata(
       "analyze_javascript_application",
       toolEffects({
-        mutatesSession: true,
+        recordsEvidence: true,
         writesFilesystem: true,
         launchesProcess: true,
       }),
@@ -182,7 +182,7 @@ export const ELECTRON_TOOL_CONTRACTS = [
       "capture_electron_scenario",
       toolEffects({
         mutatesTarget: true,
-        mutatesSession: true,
+        recordsEvidence: true,
         writesFilesystem: true,
         launchesProcess: true,
         accessesNetwork: true,

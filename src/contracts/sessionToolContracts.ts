@@ -138,14 +138,14 @@ export const SESSION_TOOL_CONTRACTS = [
   ),
   session(
     "import_evidence_bundle",
-    toolEffects({ mutatesSession: true }),
+    toolEffects({ mutatesSession: true, recordsEvidence: true }),
     "Read the JSON bundle at the supplied local path, validate every Evidence ID and canonical manifest, then atomically merge it. Imported content is data only and is never executed. Import restores registry entries present in the bundle; questions embedded in Evidence do not automatically become Unknown registry entries.",
     importEvidenceBundleInputSchema,
   ),
   session(
     "capture_process_scenario",
     toolEffects({
-      mutatesSession: true,
+      recordsEvidence: true,
       writesFilesystem: true,
       launchesProcess: true,
       accessesNetwork: true,
@@ -181,7 +181,7 @@ export const SESSION_TOOL_CONTRACTS = [
   ),
   session(
     "compare_bundles",
-    toolEffects({ mutatesSession: true }),
+    toolEffects({ recordsEvidence: true }),
     "Compare two canonical Evidence bundles by exact record membership, explicit one-to-one observation pairs, and complete residual-unknown revision histories. Supply absolute local filesystem paths; relative paths are rejected. Missing bundle members describe omission only, never behavioral equivalence; output is digest-anchored and returns every change inline.",
     bundleComparisonMcpInputSchema,
   ),
@@ -217,13 +217,21 @@ export const SESSION_TOOL_CONTRACTS = [
   ),
   session(
     "record_unknown",
-    toolEffects({ mutatesSession: true, idempotent: false }),
+    toolEffects({
+      mutatesSession: true,
+      recordsEvidence: true,
+      idempotent: false,
+    }),
     "Create one deterministic residual unknown and immutable mutation evidence. Its scope is the active binary analysis target digest, or null without an active target; supporting Evidence does not select the scope. Scope contributes to stable identity. Validates all evidence and relationship references, and rejects duplicate stable identity.",
     recordUnknownInputSchema,
   ),
   session(
     "update_unknown",
-    toolEffects({ mutatesSession: true, idempotent: false }),
+    toolEffects({
+      mutatesSession: true,
+      recordsEvidence: true,
+      idempotent: false,
+    }),
     "Append a full-state revision to one tracked question, with immutable mutation Evidence. Requires exact expected_revision; stale writers fail rather than overwrite. The question keeps its original scope, while mutation Evidence uses the active target digest or null and can have a different subject.",
     updateUnknownInputSchema,
   ),
@@ -242,7 +250,7 @@ export const SESSION_TOOL_CONTRACTS = [
   {
     ...session(
       "get_navigation_context",
-      toolEffects({ mutatesSession: true }),
+      toolEffects({ recordsEvidence: true }),
       "Return the selected document, current address, and containing/current procedure in one provider-neutral result. The result reflects sequential provider observations, not an atomic cursor snapshot; a cursor outside any procedure returns procedure: null.",
       navigationContextInputSchema,
     ),
@@ -252,7 +260,7 @@ export const SESSION_TOOL_CONTRACTS = [
     ...session(
       "inspect_address_context",
       providerEffects(
-        toolEffects({ mutatesSession: true }),
+        toolEffects({ recordsEvidence: true }),
         providerRemoteEffects,
       ),
       "Inspect one explicit reproducible address for its analyzed name, containing procedure, regular and inline comments, and matching bookmarks. Each unsupported facet returns a typed unavailable outcome. A facet rejected for invalid input, source Evidence integrity, or a resource constraint retains its canonical error and recovery alongside successful facets. Use xrefs, assembly, or pseudocode for those deeper views.",

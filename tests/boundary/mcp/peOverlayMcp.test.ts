@@ -35,7 +35,7 @@ mcpTest(
       if (definition === undefined)
         throw new Error("Missing advertised contract");
       expect(definition.annotations).toMatchObject({
-        readOnlyHint: false,
+        readOnlyHint: true,
         idempotentHint: true,
       });
       const root = await createTestTempDirectory("rea-pe-overlay-mcp-");

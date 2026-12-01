@@ -14,7 +14,7 @@ export const JEB_TOOL_CONTRACTS = [
     ...toolContractMetadata(
       "inspect_jeb_client",
       toolEffects({
-        mutatesSession: true,
+        recordsEvidence: true,
         accessesNetwork: true,
       }),
     ),
@@ -32,6 +32,7 @@ export const JEB_TOOL_CONTRACTS = [
       "open_jeb_project",
       toolEffects({
         mutatesSession: true,
+        recordsEvidence: true,
         accessesNetwork: true,
         idempotent: false,
       }),
@@ -54,7 +55,7 @@ export const JEB_TOOL_CONTRACTS = [
     ...toolContractMetadata(
       "list_jeb_units",
       toolEffects({
-        mutatesSession: true,
+        recordsEvidence: true,
         accessesNetwork: true,
       }),
     ),
@@ -80,7 +81,7 @@ export const JEB_TOOL_CONTRACTS = [
     ...toolContractMetadata(
       "decompile_jeb_item",
       toolEffects({
-        mutatesSession: true,
+        recordsEvidence: true,
         accessesNetwork: true,
       }),
     ),

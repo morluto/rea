@@ -18,7 +18,7 @@ export const WEB_NETWORK_CAPTURE_TOOL_CONTRACTS = [
     ...toolContractMetadata(
       "inspect_web_network_capture",
       toolEffects({
-        mutatesSession: true,
+        recordsEvidence: true,
         writesFilesystem: true,
         launchesProcess: true,
       }),

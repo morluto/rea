@@ -24,7 +24,7 @@ export const INSPECT_WASM_ARTIFACT_CONTRACT = {
   ...toolContractMetadata(
     "inspect_wasm_artifact",
     toolEffects({
-      mutatesSession: true,
+      recordsEvidence: true,
       writesFilesystem: true,
       launchesProcess: true,
     }),

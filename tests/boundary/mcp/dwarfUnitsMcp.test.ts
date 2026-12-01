@@ -23,7 +23,7 @@ fileInspectionTest(
       (tool) => tool.name === "inspect_dwarf_units",
     );
     expect(advertised?.annotations).toMatchObject({
-      readOnlyHint: false,
+      readOnlyHint: true,
       idempotentHint: true,
     });
     const root = await createTestTempDirectory("rea-dwarf-units-mcp-");

@@ -78,7 +78,7 @@ mcpTest(
       (tool) => tool.name === "inspect_pe_certificates",
     );
     expect(advertised?.annotations).toMatchObject({
-      readOnlyHint: false,
+      readOnlyHint: true,
       idempotentHint: true,
     });
     const root = await createTestTempDirectory("rea-pe-cert-mcp-");

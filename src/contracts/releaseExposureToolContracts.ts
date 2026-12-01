@@ -15,7 +15,7 @@ export const RELEASE_EXPOSURE_TOOL_CONTRACTS = [
     ...toolContractMetadata(
       "audit_release_exposure",
       toolEffects({
-        mutatesSession: true,
+        recordsEvidence: true,
         launchesProcess: true,
         writesFilesystem: true,
       }),

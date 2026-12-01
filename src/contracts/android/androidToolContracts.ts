@@ -32,7 +32,7 @@ export const ANDROID_TOOL_CONTRACTS = [
     ...toolContractMetadata(
       "inspect_android_jni_bindings",
       toolEffects({
-        mutatesSession: true,
+        recordsEvidence: true,
         launchesProcess: true,
         writesFilesystem: true,
       }),
@@ -67,7 +67,7 @@ export const ANDROID_TOOL_CONTRACTS = [
     ...toolContractMetadata(
       "inspect_android_package",
       toolEffects({
-        mutatesSession: true,
+        recordsEvidence: true,
         launchesProcess: true,
         writesFilesystem: true,
       }),
@@ -121,7 +121,7 @@ export const ANDROID_TOOL_CONTRACTS = [
     ...toolContractMetadata(
       "search_android_classes",
       toolEffects({
-        mutatesSession: true,
+        recordsEvidence: true,
         launchesProcess: true,
         writesFilesystem: true,
       }),
@@ -144,7 +144,7 @@ export const ANDROID_TOOL_CONTRACTS = [
     ...toolContractMetadata(
       "inspect_android_class",
       toolEffects({
-        mutatesSession: true,
+        recordsEvidence: true,
         launchesProcess: true,
         writesFilesystem: true,
       }),
@@ -182,7 +182,7 @@ export const ANDROID_TOOL_CONTRACTS = [
     ...toolContractMetadata(
       "inspect_android_method",
       toolEffects({
-        mutatesSession: true,
+        recordsEvidence: true,
         launchesProcess: true,
         writesFilesystem: true,
       }),
@@ -214,7 +214,7 @@ export const ANDROID_TOOL_CONTRACTS = [
     ...toolContractMetadata(
       "trace_android_references",
       toolEffects({
-        mutatesSession: true,
+        recordsEvidence: true,
         launchesProcess: true,
         writesFilesystem: true,
       }),

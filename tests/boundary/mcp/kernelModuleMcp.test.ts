@@ -119,7 +119,7 @@ fileInspectionTest(
       (tool) => tool.name === "inspect_kernel_module",
     );
     expect(advertised?.annotations).toMatchObject({
-      readOnlyHint: false,
+      readOnlyHint: true,
       idempotentHint: true,
     });
     const root = await createTestTempDirectory("rea-kernel-module-mcp-");

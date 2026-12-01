@@ -660,7 +660,7 @@ it("declares non-destructive session mutation when status retains Evidence", asy
   const tools = (await client.listTools()).tools;
   expect(
     tools.find((tool) => tool.name === "frida_session_status")?.annotations,
-  ).toMatchObject({ readOnlyHint: false, destructiveHint: false });
+  ).toMatchObject({ readOnlyHint: true, destructiveHint: false });
   const inventory = await client.callTool({
     name: "binary_session",
     arguments: { detail: "complete" },
@@ -677,12 +677,13 @@ it("declares non-destructive session mutation when status retains Evidence", asy
     available.find((tool) => tool.name === "frida_session_status"),
   ).toMatchObject({
     effects: {
-      mutatesSession: true,
+      recordsEvidence: true,
+      mutatesSession: false,
       mutatesTarget: false,
       executesForeignCode: false,
       mayDiscardData: false,
     },
-    annotations: { read_only: false, destructive: false },
+    annotations: { read_only: true, destructive: false },
   });
 
   const missing = await client.callTool({

@@ -33,7 +33,7 @@ export const BROWSER_SCENARIO_TOOL_CONTRACTS = [
       "capture_browser_scenario",
       toolEffects({
         mutatesTarget: true,
-        mutatesSession: true,
+        recordsEvidence: true,
         writesFilesystem: true,
         launchesProcess: true,
         accessesNetwork: true,

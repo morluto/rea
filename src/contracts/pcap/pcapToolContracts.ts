@@ -19,7 +19,7 @@ export const PCAP_TOOL_CONTRACTS = [
     ...toolContractMetadata(
       "inspect_pcap_client",
       toolEffects({
-        mutatesSession: true,
+        recordsEvidence: true,
         launchesProcess: true,
         writesFilesystem: true,
       }),
@@ -38,7 +38,7 @@ export const PCAP_TOOL_CONTRACTS = [
     ...toolContractMetadata(
       "inspect_pcap_capture",
       toolEffects({
-        mutatesSession: true,
+        recordsEvidence: true,
         launchesProcess: true,
         writesFilesystem: true,
       }),

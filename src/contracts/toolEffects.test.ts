@@ -3,7 +3,11 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
 import { TOOL_CONTRACTS } from "./toolContracts.js";
-import { annotationsFromEffects, type ToolEffects } from "./toolEffects.js";
+import {
+  annotationsFromEffects,
+  toolEffects,
+  type ToolEffects,
+} from "./toolEffects.js";
 
 /**
  * Reviewed tools whose audited effects make them destructive. The derived set
@@ -48,7 +52,7 @@ describe("tool effects", () => {
       ({ name }) => name === "analyze_web_bundle",
     );
     expect(contract?.effects).toMatchObject({
-      mutatesSession: true,
+      recordsEvidence: true,
       accessesNetwork: true,
       launchesProcess: true,
       writesFilesystem: true,
@@ -62,6 +66,7 @@ describe("tool effects", () => {
     const base: ToolEffects = {
       mutatesTarget: false,
       mutatesSession: false,
+      recordsEvidence: false,
       writesFilesystem: false,
       launchesProcess: false,
       accessesNetwork: false,
@@ -88,6 +93,64 @@ describe("tool effects", () => {
         idempotentHint: true,
         openWorldHint: false,
       });
+  });
+
+  it("keeps a tool read-only when it only records Evidence", () => {
+    expect(
+      annotationsFromEffects(toolEffects({ recordsEvidence: true })),
+    ).toEqual({
+      readOnlyHint: true,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: false,
+    });
+    expect(
+      annotationsFromEffects(toolEffects({ mutatesSession: true }))
+        .readOnlyHint,
+    ).toBe(false);
+    for (const name of [
+      "read_bytes",
+      "inspect_elf_notes",
+      "get_evidence_bundle",
+    ])
+      expect(contractNamed(name)?.annotations.readOnlyHint, name).toBe(true);
+    for (const name of [
+      "open_binary",
+      "close_binary",
+      "reset_investigation",
+      "update_analysis_settings",
+      "record_unknown",
+      "update_unknown",
+      "set_comment",
+      "goto_address",
+      "trace_feature",
+    ])
+      expect(contractNamed(name)?.annotations.readOnlyHint, name).toBe(false);
+  });
+
+  it("declares the same effects for sibling debugger status and close tools", () => {
+    expect(contractNamed("rizin_debug_session_status")?.effects).toEqual(
+      contractNamed("gdb_session_status")?.effects,
+    );
+    expect(contractNamed("rizin_debug_session_status")?.annotations).toEqual(
+      expect.objectContaining({ readOnlyHint: true }),
+    );
+    expect(contractNamed("close_rizin_debug_session")?.effects).toEqual(
+      contractNamed("close_gdb_session")?.effects,
+    );
+  });
+
+  it("declares data loss and target execution the tool descriptions state", () => {
+    for (const name of [
+      "push_adb_file",
+      "install_adb_package",
+      "uninstall_adb_package",
+    ])
+      expect(contractNamed(name)?.effects.mayDiscardData, name).toBe(true);
+    expect(contractNamed("stop_adb_app")?.effects.idempotent).toBe(true);
+    expect(
+      contractNamed("unload_frida_script")?.effects.executesForeignCode,
+    ).toBe(contractNamed("close_frida_session")?.effects.executesForeignCode);
   });
 
   it("marks automatic GDB detach as destructive target execution", () => {
@@ -117,12 +180,12 @@ it("advertises IDA provider effects while retaining session bases", () => {
     "analyze_function",
   ]) {
     expect(contractNamed(name)?.effects, name).toMatchObject({
-      mutatesSession: true,
+      recordsEvidence: true,
       changesUiState: true,
       accessesNetwork: true,
     });
     expect(contractNamed(name)?.sessionEffects, name).toMatchObject({
-      mutatesSession: true,
+      recordsEvidence: true,
       changesUiState: false,
       accessesNetwork: false,
     });

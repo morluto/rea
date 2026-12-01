@@ -51,7 +51,7 @@ it("advertises inspect_deb_package and reads package identity", async () => {
       (tool) => tool.name === "inspect_deb_package",
     );
     expect(advertised?.annotations).toMatchObject({
-      readOnlyHint: false,
+      readOnlyHint: true,
       idempotentHint: true,
     });
     if (advertised === undefined)

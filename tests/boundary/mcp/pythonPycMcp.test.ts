@@ -119,7 +119,7 @@ it("advertises inspect_python_pyc and reads nested code objects", async () => {
       (tool) => tool.name === "inspect_python_pyc",
     );
     expect(advertised?.annotations).toMatchObject({
-      readOnlyHint: false,
+      readOnlyHint: true,
       idempotentHint: true,
     });
     if (advertised === undefined)

@@ -42,7 +42,7 @@ export const WEB_SCRIPT_TOOL_CONTRACTS = [
     ...toolContractMetadata(
       "trace_web_source_location",
       toolEffects({
-        mutatesSession: true,
+        recordsEvidence: true,
         writesFilesystem: true,
         launchesProcess: true,
       }),
@@ -82,7 +82,7 @@ export const WEB_SCRIPT_TOOL_CONTRACTS = [
     ...toolContractMetadata(
       "trace_web_module_imports",
       toolEffects({
-        mutatesSession: true,
+        recordsEvidence: true,
         writesFilesystem: true,
         launchesProcess: true,
         accessesNetwork: true,
@@ -113,7 +113,7 @@ export const WEB_SCRIPT_TOOL_CONTRACTS = [
     ...toolContractMetadata(
       "export_web_scripts",
       toolEffects({
-        mutatesSession: true,
+        recordsEvidence: true,
         writesFilesystem: true,
         idempotent: false,
       }),

@@ -19,7 +19,7 @@ export const FIRMWARE_TOOL_CONTRACTS = [
     ...toolContractMetadata(
       "inspect_firmware_regions",
       toolEffects({
-        mutatesSession: true,
+        recordsEvidence: true,
         launchesProcess: true,
         writesFilesystem: true,
       }),
@@ -44,7 +44,7 @@ export const FIRMWARE_TOOL_CONTRACTS = [
     ...toolContractMetadata(
       "extract_firmware",
       toolEffects({
-        mutatesSession: true,
+        recordsEvidence: true,
         launchesProcess: true,
         writesFilesystem: true,
         idempotent: false,

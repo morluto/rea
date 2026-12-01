@@ -14,7 +14,7 @@ export const SQLITE_TOOL_CONTRACTS = [
     ...toolContractMetadata(
       "inspect_sqlite_database",
       toolEffects({
-        mutatesSession: true,
+        recordsEvidence: true,
         writesFilesystem: true,
         launchesProcess: true,
       }),

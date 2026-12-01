@@ -53,7 +53,7 @@ fileInspectionTest(
       (tool) => tool.name === "inspect_native_initializers",
     );
     expect(advertised?.annotations).toMatchObject({
-      readOnlyHint: false,
+      readOnlyHint: true,
       idempotentHint: true,
     });
     const root = await createTestTempDirectory("rea-native-init-mcp-");

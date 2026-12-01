@@ -482,7 +482,7 @@ cliTest(
       expect.objectContaining({
         name: contract.name,
         annotations: expect.objectContaining({
-          readOnlyHint: false,
+          readOnlyHint: true,
           openWorldHint: false,
         }),
       }),

@@ -14,7 +14,7 @@ export const YARA_TOOL_CONTRACTS = [
     ...toolContractMetadata(
       "inspect_yara_matches",
       toolEffects({
-        mutatesSession: true,
+        recordsEvidence: true,
         launchesProcess: true,
         writesFilesystem: true,
       }),

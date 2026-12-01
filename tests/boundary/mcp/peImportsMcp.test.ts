@@ -19,7 +19,7 @@ fileInspectionTest(
       "inspect_pe_imports",
     );
     expect(advertised?.annotations).toMatchObject({
-      readOnlyHint: false,
+      readOnlyHint: true,
       idempotentHint: true,
     });
     const root = await createTestTempDirectory("rea-pe-imports-mcp-");

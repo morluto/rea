@@ -34,7 +34,7 @@ mcpTest(
         "inspect_windows_shortcut",
       );
       expect(advertised?.annotations).toMatchObject({
-        readOnlyHint: false,
+        readOnlyHint: true,
         idempotentHint: true,
       });
       const root = await createTestTempDirectory("rea-windows-shortcut-mcp-");

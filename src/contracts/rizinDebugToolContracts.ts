@@ -4,7 +4,12 @@ import { DEBUGGER_SESSION_STOP_CODES } from "../domain/debuggerSessionErrors.js"
 import { absoluteLocalPathStringSchema } from "../domain/localPath.js";
 import type { ToolContract } from "./toolContractTypes.js";
 import { evidenceResultOf } from "./toolOutputSchemaPrimitives.js";
-import { toolContractMetadata, toolEffects } from "./toolEffects.js";
+import {
+  debuggerSessionCloseEffects,
+  debuggerSessionStatusEffects,
+  toolContractMetadata,
+  toolEffects,
+} from "./toolEffects.js";
 
 const sessionId = z.string().uuid();
 const commandResult = z.strictObject({
@@ -60,6 +65,7 @@ export const RIZIN_DEBUG_TOOL_CONTRACTS = [
       toolEffects({
         mutatesTarget: true,
         mutatesSession: true,
+        recordsEvidence: true,
         executesForeignCode: true,
         writesFilesystem: true,
         launchesProcess: true,
@@ -97,7 +103,7 @@ export const RIZIN_DEBUG_TOOL_CONTRACTS = [
     name: "rizin_debug_session_status",
     ...toolContractMetadata(
       "rizin_debug_session_status",
-      toolEffects({ mutatesSession: true }),
+      debuggerSessionStatusEffects,
     ),
     kind: "native-provider",
     description:
@@ -135,13 +141,7 @@ export const RIZIN_DEBUG_TOOL_CONTRACTS = [
     name: "close_rizin_debug_session",
     ...toolContractMetadata(
       "close_rizin_debug_session",
-      toolEffects({
-        mutatesSession: true,
-        launchesProcess: true,
-        accessesNetwork: true,
-        mutatesTarget: true,
-        executesForeignCode: true,
-      }),
+      debuggerSessionCloseEffects,
     ),
     kind: "native-provider",
     description:

@@ -50,7 +50,7 @@ mcpTest(
         (tool) => tool.name === "inspect_vsix_package",
       );
       expect(advertised?.annotations).toMatchObject({
-        readOnlyHint: false,
+        readOnlyHint: true,
         idempotentHint: true,
       });
       const root = await createTestTempDirectory("rea-vsix-mcp-");

@@ -486,6 +486,7 @@ export const DESKTOP_BUILD_TOOL_CONTRACTS = [
       // A witness stage records the display, runs the task's readers or the bundle's judge, and writes its record here.
       toolEffects({
         mutatesSession: true,
+        recordsEvidence: true,
         writesFilesystem: true,
         launchesProcess: true,
         accessesNetwork: true,

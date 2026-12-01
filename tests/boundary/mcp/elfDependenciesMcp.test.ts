@@ -20,7 +20,7 @@ fileInspectionTest(
       (tool) => tool.name === "inspect_elf_dependencies",
     );
     expect(advertised?.annotations).toMatchObject({
-      readOnlyHint: false,
+      readOnlyHint: true,
       idempotentHint: true,
     });
     const root = await createTestTempDirectory("rea-elf-dependencies-mcp-");

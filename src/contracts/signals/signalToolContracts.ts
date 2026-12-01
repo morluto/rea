@@ -17,7 +17,7 @@ export const SIGNAL_TOOL_CONTRACTS = [
     ...toolContractMetadata(
       "inspect_signal_decoders",
       toolEffects({
-        mutatesSession: true,
+        recordsEvidence: true,
         launchesProcess: true,
         writesFilesystem: true,
       }),
@@ -43,7 +43,7 @@ export const SIGNAL_TOOL_CONTRACTS = [
     ...toolContractMetadata(
       "decode_signal_recording",
       toolEffects({
-        mutatesSession: true,
+        recordsEvidence: true,
         launchesProcess: true,
         writesFilesystem: true,
       }),

@@ -30,7 +30,7 @@ export const WEB_RUNTIME_TOOL_CONTRACTS = [
       "observe_web_execution",
       toolEffects({
         mutatesTarget: true,
-        mutatesSession: true,
+        recordsEvidence: true,
         accessesNetwork: true,
         mayDiscardData: true,
         idempotent: false,

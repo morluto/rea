@@ -20,7 +20,7 @@ fileInspectionTest(
       (tool) => tool.name === "inspect_rust_binary",
     );
     expect(advertised?.annotations).toMatchObject({
-      readOnlyHint: false,
+      readOnlyHint: true,
       idempotentHint: true,
     });
     const root = await createTestTempDirectory("rea-rust-mcp-");

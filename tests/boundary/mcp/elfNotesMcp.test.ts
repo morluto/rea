@@ -32,7 +32,7 @@ fileInspectionTest(
       (tool) => tool.name === "inspect_elf_notes",
     );
     expect(advertised?.annotations).toMatchObject({
-      readOnlyHint: false,
+      readOnlyHint: true,
       idempotentHint: true,
     });
     const root = await createTestTempDirectory("rea-elf-notes-mcp-");

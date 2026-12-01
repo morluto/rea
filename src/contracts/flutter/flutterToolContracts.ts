@@ -17,7 +17,7 @@ export const FLUTTER_TOOL_CONTRACTS = [
     ...toolContractMetadata(
       "identify_flutter_build",
       toolEffects({
-        mutatesSession: true,
+        recordsEvidence: true,
         writesFilesystem: true,
       }),
     ),
@@ -39,7 +39,7 @@ export const FLUTTER_TOOL_CONTRACTS = [
     ...toolContractMetadata(
       "inspect_dart_aot",
       toolEffects({
-        mutatesSession: true,
+        recordsEvidence: true,
         writesFilesystem: true,
       }),
     ),

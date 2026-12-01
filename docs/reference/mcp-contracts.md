@@ -1788,8 +1788,14 @@ installing Hopper. MCP clients control their own confirmation UI.
 
 Tool annotations describe effects and are hints, not authorization controls
 ([MCP ToolAnnotations](https://modelcontextprotocol.io/specification/2025-06-18/schema#toolannotations)).
-`readOnlyHint` includes session state: an analysis call that records additive
-Evidence is marked non-read-only even when it leaves the target unchanged.
+`readOnlyHint` is true when a tool changes nothing in its environment. Retaining
+additive Evidence in REA's session (`recordsEvidence`) does not count, so a
+lookup that only records Evidence is read-only. Opening, closing or resetting
+the target, changing analysis settings, recording or updating unknowns, moving
+navigation, editing analysis metadata, and starting or driving debugger,
+instrumentation or build sessions change session state (`mutatesSession`) and
+are not read-only. Launching a process, writing files, using the network or
+changing UI state also makes a tool non-read-only.
 `destructiveHint` is true when a tool may discard data (overwriting or clearing
 analyst metadata, replacing files, dropping session state), runs or drives code
 REA does not own (`executesForeignCode`: process, LLDB, Electron, browser, and

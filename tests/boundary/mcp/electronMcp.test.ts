@@ -271,7 +271,7 @@ it("advertises owned JavaScript analysis effects without foreign target executio
   expect(analysisAvailability?.effects.toSorted()).toEqual([
     "idempotent",
     "launchesProcess",
-    "mutatesSession",
+    "recordsEvidence",
     "writesFilesystem",
   ]);
   expect(analysisAvailability?.annotations.toSorted()).toEqual([

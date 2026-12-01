@@ -1,8 +1,18 @@
 /** Possible effects across a tool's supported inputs, including temporary work. */
 export interface ToolEffects {
   readonly mutatesTarget: boolean;
-  /** Includes additive Evidence recording, navigation state, and unknown updates. */
+  /**
+   * Changes REA session state the caller observes beyond retaining Evidence:
+   * the active target or engine, navigation, analysis settings, tracked
+   * unknowns, live debugger or instrumentation sessions, or discarded records.
+   */
   readonly mutatesSession: boolean;
+  /**
+   * Retains additive Evidence in REA's own session. Retained Evidence stays
+   * retrievable and changes nothing outside REA, so it is not an environment
+   * change and leaves the tool read-only when no other effect applies.
+   */
+  readonly recordsEvidence: boolean;
   readonly writesFilesystem: boolean;
   readonly launchesProcess: boolean;
   readonly accessesNetwork: boolean;
@@ -35,6 +45,7 @@ export const toolEffects = (
 ): ToolEffects => ({
   mutatesTarget: false,
   mutatesSession: false,
+  recordsEvidence: false,
   writesFilesystem: false,
   launchesProcess: false,
   accessesNetwork: false,
@@ -47,22 +58,37 @@ export const toolEffects = (
 });
 
 /** Records Evidence in the session and nothing else. */
-export const evidenceEffects = toolEffects({ mutatesSession: true });
+export const evidenceEffects = toolEffects({ recordsEvidence: true });
 /** Records Evidence and launches a pinned native helper. */
 export const nativeEvidenceEffects = toolEffects({
-  mutatesSession: true,
+  recordsEvidence: true,
   launchesProcess: true,
 });
 /** Records Evidence and may launch pinned helpers or write temporary files (e.g. DMG mount). */
 export const artifactInspectionEffects = toolEffects({
-  mutatesSession: true,
+  recordsEvidence: true,
   launchesProcess: true,
   writesFilesystem: true,
 });
 /** Records Evidence and reaches the network through a browser. */
 export const browserEvidenceEffects = toolEffects({
-  mutatesSession: true,
+  recordsEvidence: true,
   accessesNetwork: true,
+});
+
+/** Reads a REA-owned debugger session's retained state without commanding it. */
+export const debuggerSessionStatusEffects = toolEffects();
+/**
+ * Closes a REA-owned debugger session. Close can detach, and so resume, the
+ * inferior; a repeated close of the same session ID is refused, not repeated.
+ */
+export const debuggerSessionCloseEffects = toolEffects({
+  mutatesTarget: true,
+  mutatesSession: true,
+  launchesProcess: true,
+  accessesNetwork: true,
+  executesForeignCode: true,
+  idempotent: false,
 });
 
 /**
@@ -97,7 +123,12 @@ export const providerUiNetworkEvidenceEffects = providerEffects(
   },
 );
 
-/** Derive MCP annotations without tool-name or tool-family heuristics. */
+/**
+ * Derive MCP annotations without tool-name or tool-family heuristics.
+ * `recordsEvidence` is deliberately absent from `readOnlyHint`: MCP defines
+ * read-only against the tool's environment, and retaining retrievable
+ * Evidence in REA's own session does not change it.
+ */
 export const annotationsFromEffects = (
   value: ToolEffects,
 ): DerivedToolAnnotations => ({

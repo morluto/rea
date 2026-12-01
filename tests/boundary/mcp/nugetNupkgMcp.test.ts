@@ -39,7 +39,7 @@ mcpTest(
         (tool) => tool.name === "inspect_nuget_nupkg",
       );
       expect(advertised?.annotations).toMatchObject({
-        readOnlyHint: false,
+        readOnlyHint: true,
         idempotentHint: true,
       });
       const root = await createTestTempDirectory("rea-nupkg-mcp-");

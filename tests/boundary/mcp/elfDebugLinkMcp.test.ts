@@ -27,7 +27,7 @@ fileInspectionTest(
       (tool) => tool.name === "inspect_elf_debug_link",
     );
     expect(advertised?.annotations).toMatchObject({
-      readOnlyHint: false,
+      readOnlyHint: true,
       idempotentHint: true,
     });
     const root = await createTestTempDirectory("rea-elf-debug-link-mcp-");

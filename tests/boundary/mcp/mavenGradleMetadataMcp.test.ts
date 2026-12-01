@@ -26,7 +26,7 @@ fileInspectionTest(
       (tool) => tool.name === "inspect_maven_gradle_metadata",
     );
     expect(advertised?.annotations).toMatchObject({
-      readOnlyHint: false,
+      readOnlyHint: true,
       idempotentHint: true,
     });
     const root = await createTestTempDirectory("rea-maven-mcp-");

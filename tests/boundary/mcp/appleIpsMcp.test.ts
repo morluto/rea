@@ -24,7 +24,7 @@ it("advertises and validates IPS facts and failures through production stdio MCP
   );
   const ajv = new Ajv2020({ strict: false, validateFormats: false });
   expect(advertised?.annotations).toMatchObject({
-    readOnlyHint: false,
+    readOnlyHint: true,
     idempotentHint: true,
   });
   const root = await createTestTempDirectory("rea-apple-ips-mcp-");

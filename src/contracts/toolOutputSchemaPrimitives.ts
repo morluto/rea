@@ -456,6 +456,7 @@ const toolAvailabilityFacts = {
   effects: z.strictObject({
     mutatesTarget: z.boolean(),
     mutatesSession: z.boolean(),
+    recordsEvidence: z.boolean(),
     writesFilesystem: z.boolean(),
     launchesProcess: z.boolean(),
     accessesNetwork: z.boolean(),

@@ -9,7 +9,12 @@ import {
 import { gdbCommandSummaryViewResultSchema } from "../domain/analysisView/summarySchemas/gdbCommandSummarySchema.js";
 import type { ToolContract } from "./toolContractTypes.js";
 import { analysisDetailOutputSchemaOf } from "./analysisDetail.js";
-import { toolContractMetadata, toolEffects } from "./toolEffects.js";
+import {
+  debuggerSessionCloseEffects,
+  debuggerSessionStatusEffects,
+  toolContractMetadata,
+  toolEffects,
+} from "./toolEffects.js";
 
 const sessionId = z.string().uuid();
 
@@ -54,6 +59,7 @@ export const GDB_TOOL_CONTRACTS = [
       toolEffects({
         mutatesTarget: true,
         mutatesSession: true,
+        recordsEvidence: true,
         writesFilesystem: true,
         launchesProcess: true,
         accessesNetwork: true,
@@ -85,7 +91,7 @@ export const GDB_TOOL_CONTRACTS = [
   },
   {
     name: "gdb_session_status",
-    ...toolContractMetadata("gdb_session_status", toolEffects()),
+    ...toolContractMetadata("gdb_session_status", debuggerSessionStatusEffects),
     kind: "native-provider",
     description:
       "Return the observed lifecycle state and bounded recent MI records and process diagnostics for one persistent REA GDB session; closed_reason says why a closed session stopped, and truncation and invalid-UTF-8 fields report discarded or lossy data.",
@@ -126,17 +132,7 @@ export const GDB_TOOL_CONTRACTS = [
   },
   {
     name: "close_gdb_session",
-    ...toolContractMetadata(
-      "close_gdb_session",
-      toolEffects({
-        launchesProcess: true,
-        mutatesSession: true,
-        accessesNetwork: true,
-        mutatesTarget: true,
-        executesForeignCode: true,
-        idempotent: false,
-      }),
-    ),
+    ...toolContractMetadata("close_gdb_session", debuggerSessionCloseEffects),
     kind: "native-provider",
     description:
       "Close the owned GDB process after verifying the inferior state. When one live thread group has a verified durable output TTY, REA automatically detaches it, which may resume target execution; otherwise close reports that a disposition is required. REA never kills attached or remote targets as part of debugger cleanup. In a shared MCP server, this admitted close retires any active binary-analysis session; after target effects have settled, call open_binary before further analysis. Close an active Ghidra session explicitly first.",

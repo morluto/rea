@@ -71,10 +71,17 @@ export const FUNCTION_WORKFLOW_TOOL_CONTRACTS = [
   ),
   functionWorkflow(
     "inspect_native_api",
-    providerEffects(toolEffects({ mutatesSession: true, idempotent: false }), {
-      ...providerRemoteEffects,
-      changesUiState: true,
-    }),
+    providerEffects(
+      toolEffects({
+        mutatesSession: true,
+        recordsEvidence: true,
+        idempotent: false,
+      }),
+      {
+        ...providerRemoteEffects,
+        changesUiState: true,
+      },
+    ),
     "Inspect recovered parameter/return boundary types and jump-table dispatch for one native function selected by symbol or address. Returns confidence, supporting Evidence, case/data/target mappings, unsupported facets and residual unknowns. Null case values are unresolved, never known defaults. Use analyze_function for the broader function dossier.",
   ),
 ] as const satisfies readonly ToolContract[];

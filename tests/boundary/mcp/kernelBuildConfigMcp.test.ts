@@ -18,7 +18,7 @@ fileInspectionTest(
       (tool) => tool.name === "inspect_kernel_build_config",
     );
     expect(advertised?.annotations).toMatchObject({
-      readOnlyHint: false,
+      readOnlyHint: true,
       idempotentHint: true,
     });
     const root = await createTestTempDirectory("rea-kernel-config-mcp-");

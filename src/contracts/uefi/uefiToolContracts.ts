@@ -80,7 +80,7 @@ export const UEFI_TOOL_CONTRACTS = [
     ...toolContractMetadata(
       "inspect_uefi_firmware",
       toolEffects({
-        mutatesSession: true,
+        recordsEvidence: true,
         launchesProcess: true,
         writesFilesystem: true,
       }),
@@ -121,7 +121,7 @@ export const UEFI_TOOL_CONTRACTS = [
     ...toolContractMetadata(
       "extract_uefi_firmware",
       toolEffects({
-        mutatesSession: true,
+        recordsEvidence: true,
         launchesProcess: true,
         writesFilesystem: true,
         idempotent: false,

@@ -42,7 +42,7 @@ export const APKTOOL_TOOL_CONTRACTS = [
     ...toolContractMetadata(
       "inspect_apktool_client",
       toolEffects({
-        mutatesSession: true,
+        recordsEvidence: true,
         launchesProcess: true,
       }),
     ),
@@ -59,7 +59,7 @@ export const APKTOOL_TOOL_CONTRACTS = [
     ...toolContractMetadata(
       "decode_android_resources",
       toolEffects({
-        mutatesSession: true,
+        recordsEvidence: true,
         launchesProcess: true,
         writesFilesystem: true,
       }),
