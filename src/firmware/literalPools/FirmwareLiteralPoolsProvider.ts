@@ -5,6 +5,7 @@ import {
   isParseLimit,
   parseLimitConstraint,
 } from "../../domain/parseFailureAnalysisError.js";
+import { xmlElementDepthConstraint } from "../../domain/xmlDocument.js";
 import {
   ArtifactResourceScope,
   artifactFilePrimaryFacts,
@@ -90,7 +91,7 @@ export class FirmwareLiteralPoolsProvider implements FirmwareLiteralPoolsPort {
                 options?.signal,
               );
         if (!svdResult.ok) {
-          if (isParseLimit(svdResult.error, "cmsis-svd")) {
+          if (svdResult.error.kind === "limit") {
             throw svdResult.error;
           }
           throw new AnalysisInputError(OPERATION, { cause: svdResult.error }, [
@@ -179,6 +180,8 @@ const literalPoolsFailure = (
       description: "firmware literal pools",
       fallbackMessage: "Firmware literal-pool inspection failed.",
       recognise: (failure) => {
+        const depth = xmlElementDepthConstraint(OPERATION, undefined, failure);
+        if (depth !== undefined) return depth;
         if (isParseLimit(failure, "cmsis-svd")) {
           return parseLimitConstraint(OPERATION, "capacity", failure, {
             retryable: false,

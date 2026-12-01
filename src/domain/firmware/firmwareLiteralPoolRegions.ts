@@ -5,7 +5,6 @@ import {
   type ParseFailureError,
 } from "../parseFailure.js";
 import { err, ok, type Result } from "../result.js";
-import { compareUnicodeCodePoints } from "../unicodeCodePointOrder.js";
 import {
   parseXmlDocumentWithinNodeLimit,
   xmlChildrenNamed,
@@ -129,11 +128,14 @@ const extractAddressBlockDescriptors = (
 const parseRegisterDescriptor = (
   regEl: Element,
   defaultBitWidth: number | null,
+  baseOffset = 0,
 ): RelativeSpanDescriptor | null => {
   const offsetText = trimmedText(xmlFirstChildNamed(regEl, "addressOffset"));
   if (offsetText === null) return null;
-  const offset = parseUnsigned32(offsetText);
-  if (offset === null) return null;
+  const relOffset = parseUnsigned32(offsetText);
+  if (relOffset === null) return null;
+  const offset = baseOffset + relOffset;
+  if (offset > 0xffff_ffff) return null;
 
   const ownSizeText = trimmedText(xmlFirstChildNamed(regEl, "size"));
   const bitWidth =
@@ -159,23 +161,143 @@ const parseRegisterDescriptor = (
   return { offset, size: singleBytes, count: dim, stride: inc };
 };
 
+interface RegisterWalkFrame {
+  readonly el: Element;
+  readonly baseOffset: number;
+  readonly defaultBits: number | null;
+}
+
+const directRegisterOrClusterChildren = (container: Element): Element[] => {
+  const children: Element[] = [];
+  for (
+    let node = container.firstChild;
+    node !== null;
+    node = node.nextSibling
+  ) {
+    if (node.nodeType !== 1) continue;
+    const child = node as Element;
+    if (child.localName === "register" || child.localName === "cluster") {
+      children.push(child);
+    }
+  }
+  return children;
+};
+
 const extractRegisterDescriptors = (
   peripheralEl: Element,
   deviceDefaultBits: number | null,
-): RelativeSpanDescriptor[] => {
+  maxSvdNodes: number,
+): Result<RelativeSpanDescriptor[], SvdPeripheralParseError> => {
   const registersEl = xmlFirstChildNamed(peripheralEl, "registers");
-  if (registersEl === undefined) return [];
+  if (registersEl === undefined) return ok([]);
   const periphSizeText = trimmedText(xmlFirstChildNamed(peripheralEl, "size"));
   const defaultBits =
     periphSizeText !== null
       ? parseUnsigned32(periphSizeText)
       : deviceDefaultBits;
   const descriptors: RelativeSpanDescriptor[] = [];
-  for (const regEl of xmlChildrenNamed(registersEl, "register")) {
-    const desc = parseRegisterDescriptor(regEl, defaultBits);
-    if (desc !== null) descriptors.push(desc);
+  const stack: RegisterWalkFrame[] = [
+    { el: registersEl, baseOffset: 0, defaultBits },
+  ];
+  let expandedFrames = 0;
+
+  while (stack.length > 0) {
+    const frame = stack.pop()!;
+    if (frame.el.localName === "register") {
+      const desc = parseRegisterDescriptor(
+        frame.el,
+        frame.defaultBits,
+        frame.baseOffset,
+      );
+      if (desc !== null) descriptors.push(desc);
+      continue;
+    }
+
+    const children = directRegisterOrClusterChildren(frame.el);
+    for (let i = children.length - 1; i >= 0; i -= 1) {
+      const child = children[i]!;
+      if (child.localName === "register") {
+        expandedFrames += 1;
+        if (expandedFrames > maxSvdNodes) {
+          return err(
+            decodeLimit(
+              "cmsis-svd",
+              `svd_xml register cluster expansion exceeded max_svd_nodes (${String(maxSvdNodes)}).`,
+              { name: "max_svd_nodes", maximum: maxSvdNodes },
+            ),
+          );
+        }
+        stack.push({
+          el: child,
+          baseOffset: frame.baseOffset,
+          defaultBits: frame.defaultBits,
+        });
+        continue;
+      }
+
+      const offsetText = trimmedText(
+        xmlFirstChildNamed(child, "addressOffset"),
+      );
+      if (offsetText === null) continue;
+      const clusterOffset = parseUnsigned32(offsetText);
+      if (clusterOffset === null) continue;
+      const ownSizeText = trimmedText(xmlFirstChildNamed(child, "size"));
+      const clusterBits =
+        ownSizeText !== null ? parseUnsigned32(ownSizeText) : frame.defaultBits;
+      const dimText = trimmedText(xmlFirstChildNamed(child, "dim"));
+      if (dimText === null) {
+        const nextBase = frame.baseOffset + clusterOffset;
+        if (nextBase <= 0xffff_ffff) {
+          expandedFrames += 1;
+          if (expandedFrames > maxSvdNodes) {
+            return err(
+              decodeLimit(
+                "cmsis-svd",
+                `svd_xml register cluster expansion exceeded max_svd_nodes (${String(maxSvdNodes)}).`,
+                { name: "max_svd_nodes", maximum: maxSvdNodes },
+              ),
+            );
+          }
+          stack.push({
+            el: child,
+            baseOffset: nextBase,
+            defaultBits: clusterBits,
+          });
+        }
+        continue;
+      }
+
+      const dim = parseUnsigned32(dimText);
+      const incText = trimmedText(xmlFirstChildNamed(child, "dimIncrement"));
+      const inc = incText !== null ? parseUnsigned32(incText) : null;
+      if (dim === null || dim === 0 || inc === null || inc === 0) continue;
+      if (expandedFrames + dim > maxSvdNodes) {
+        return err(
+          decodeLimit(
+            "cmsis-svd",
+            `svd_xml register cluster expansion requires at least ${String(expandedFrames + dim)} frames, exceeding max_svd_nodes (${String(maxSvdNodes)}).`,
+            {
+              name: "max_svd_nodes",
+              maximum: maxSvdNodes,
+              required: expandedFrames + dim,
+            },
+          ),
+        );
+      }
+      expandedFrames += dim;
+      for (let idx = dim - 1; idx >= 0; idx -= 1) {
+        const instBase = frame.baseOffset + clusterOffset + idx * inc;
+        if (instBase <= 0xffff_ffff) {
+          stack.push({
+            el: child,
+            baseOffset: instBase,
+            defaultBits: clusterBits,
+          });
+        }
+      }
+    }
   }
-  return descriptors;
+  return ok(descriptors);
 };
 
 interface ResolvedPeripheralSpans {
@@ -235,33 +357,22 @@ const resolvePeripheralDescriptors = (
   return terminal;
 };
 
-interface HeapItem {
-  readonly name: string;
-  readonly nameRank: number;
-  readonly peripheralBase: number;
-  readonly endAddress: number;
-  readonly span: number;
-}
-
-const compareHeapItems = (a: HeapItem, b: HeapItem): number =>
-  a.span - b.span || a.nameRank - b.nameRank;
-
-class MinSpanHeap {
-  readonly #items: HeapItem[] = [];
-  // not-an-allowance: counts heap sifts so adversarial overlapping SVDs yield cooperatively
+class MinNumberHeap {
+  readonly #items: number[] = [];
+  // not-an-allowance: counts heap sifts so overlapping SVD sweeps yield cooperatively
   ops = 0;
 
-  peek(): HeapItem | undefined {
+  peek(): number | undefined {
     return this.#items[0];
   }
 
-  push(item: HeapItem): void {
-    this.#items.push(item);
+  push(value: number): void {
+    this.#items.push(value);
     let idx = this.#items.length - 1;
     while (idx > 0) {
       this.ops += 1;
       const parent = (idx - 1) >>> 1;
-      if (compareHeapItems(this.#items[idx]!, this.#items[parent]!) >= 0) break;
+      if (this.#items[idx]! >= this.#items[parent]!) break;
       const tmp = this.#items[parent]!;
       this.#items[parent] = this.#items[idx]!;
       this.#items[idx] = tmp;
@@ -269,7 +380,7 @@ class MinSpanHeap {
     }
   }
 
-  pop(): HeapItem | undefined {
+  pop(): number | undefined {
     if (this.#items.length === 0) return undefined;
     const top = this.#items[0]!;
     const last = this.#items.pop()!;
@@ -288,16 +399,10 @@ class MinSpanHeap {
       const left = idx * 2 + 1;
       const right = left + 1;
       let smallest = idx;
-      if (
-        left < len &&
-        compareHeapItems(this.#items[left]!, this.#items[smallest]!) < 0
-      ) {
+      if (left < len && this.#items[left]! < this.#items[smallest]!) {
         smallest = left;
       }
-      if (
-        right < len &&
-        compareHeapItems(this.#items[right]!, this.#items[smallest]!) < 0
-      ) {
+      if (right < len && this.#items[right]! < this.#items[smallest]!) {
         smallest = right;
       }
       if (smallest === idx) break;
@@ -309,163 +414,124 @@ class MinSpanHeap {
   }
 }
 
-const activeSegmentMatch = (
-  heap: MinSpanHeap,
-  segStart: number,
-): SvdDisjointSegment["match"] | "empty" => {
-  while (heap.peek() !== undefined && heap.peek()!.endAddress <= segStart) {
-    heap.pop();
-  }
-  const first = heap.pop();
-  if (first === undefined) return "empty";
-
-  const bestByBase = new Map<number, HeapItem>([[first.peripheralBase, first]]);
-  while (heap.peek() !== undefined) {
-    const top = heap.peek()!;
-    if (top.endAddress <= segStart) {
-      heap.pop();
-      continue;
-    }
-    if (top.nameRank === first.nameRank && top.span === first.span) {
-      const dup = heap.pop()!;
-      const prev = bestByBase.get(dup.peripheralBase);
-      if (prev === undefined || dup.endAddress > prev.endAddress) {
-        bestByBase.set(dup.peripheralBase, dup);
-      }
-      continue;
-    }
-    break;
-  }
-
-  const contender = heap.peek();
-  for (const rep of bestByBase.values()) {
-    heap.push(rep);
-  }
-
-  if (bestByBase.size > 1) return null;
-  if (
-    contender !== undefined &&
-    contender.nameRank !== first.nameRank &&
-    contender.span === first.span
-  ) {
-    return null;
-  }
-  return { name: first.name, baseAddress: first.peripheralBase };
-};
-
-function* rankDistinctNamesSteps(
-  intervals: readonly SvdAddressInterval[],
-): Generator<"step", ReadonlyMap<string, number>, void> {
-  const uniqueNames = new Set<string>();
-  for (let i = 0; i < intervals.length; i += 1) {
-    if (i > 0 && i % SVD_COOPERATIVE_STEP === 0) yield "step";
-    uniqueNames.add(intervals[i]!.name);
-  }
-  let sorted = [...uniqueNames];
-  // Cooperative bottom-up merge sort bounding code-unit comparisons per yield.
-  let aux = new Array<string>(sorted.length);
-  // not-an-allowance: cooperative code-unit counter for sorting long shared-prefix SVD names
-  let comparedUnits = 0;
-  const compareTracked = (left: string, right: string): number => {
-    if (left === right) return 0;
-    let li = 0;
-    let ri = 0;
-    while (li < left.length && ri < right.length) {
-      comparedUnits += 1;
-      const lp = left.codePointAt(li) ?? 0;
-      const rp = right.codePointAt(ri) ?? 0;
-      const diff = lp - rp;
-      if (diff !== 0) return diff;
-      li += lp > 0xffff ? 2 : 1;
-      ri += rp > 0xffff ? 2 : 1;
-    }
-    if (li === left.length && ri === right.length) return 0;
-    return li === left.length ? -1 : 1;
-  };
-  for (let width = 1; width < sorted.length; width *= 2) {
-    for (let start = 0; start < sorted.length; start += 2 * width) {
-      const mid = Math.min(start + width, sorted.length);
-      const end = Math.min(start + 2 * width, sorted.length);
-      let l = start;
-      let r = mid;
-      for (let k = start; k < end; k += 1) {
-        if (comparedUnits >= 262_144) {
-          comparedUnits = 0;
-          yield "step";
-        }
-        if (
-          l < mid &&
-          (r >= end || compareTracked(sorted[l]!, sorted[r]!) <= 0)
-        ) {
-          aux[k] = sorted[l++]!;
-        } else {
-          aux[k] = sorted[r++]!;
-        }
-      }
-    }
-    const swapped = sorted;
-    sorted = aux;
-    aux = swapped;
-  }
-  const ranks = new Map<string, number>();
-  for (let i = 0; i < sorted.length; i += 1) {
-    ranks.set(sorted[i]!, i);
-  }
-  return ranks;
+interface IndexedInterval {
+  readonly ownerId: number;
+  readonly startAddress: number;
+  readonly endAddress: number;
+  readonly span: number;
 }
 
 function* buildDisjointSegmentsSteps(
   intervals: readonly SvdAddressInterval[],
 ): Generator<"step", SvdDisjointSegment[], void> {
   if (intervals.length === 0) return [];
-  const nameRanks = yield* rankDistinctNamesSteps(intervals);
-  const sortedStarts = [...intervals].sort(
-    (a, b) => a.startAddress - b.startAddress || a.endAddress - b.endAddress,
-  );
+  const owners: { readonly name: string; readonly baseAddress: number }[] = [];
+  const ownersByName = new Map<string, Map<number, number>>();
+  const indexed: IndexedInterval[] = [];
   const coords = new Set<number>();
-  for (let i = 0; i < sortedStarts.length; i += 1) {
+
+  for (let i = 0; i < intervals.length; i += 1) {
     if (i > 0 && i % SVD_COOPERATIVE_STEP === 0) yield "step";
-    const iv = sortedStarts[i]!;
+    const iv = intervals[i]!;
+    let byBase = ownersByName.get(iv.name);
+    if (byBase === undefined) {
+      byBase = new Map<number, number>();
+      ownersByName.set(iv.name, byBase);
+    }
+    let ownerId = byBase.get(iv.peripheralBase);
+    if (ownerId === undefined) {
+      ownerId = owners.length;
+      owners.push({ name: iv.name, baseAddress: iv.peripheralBase });
+      byBase.set(iv.peripheralBase, ownerId);
+    }
+    indexed.push({
+      ownerId,
+      startAddress: iv.startAddress,
+      endAddress: iv.endAddress,
+      span: iv.endAddress - iv.startAddress,
+    });
     coords.add(iv.startAddress);
     coords.add(iv.endAddress);
   }
+
+  const starts = [...indexed].sort(
+    (a, b) => a.startAddress - b.startAddress || a.endAddress - b.endAddress,
+  );
+  const ends = [...indexed].sort(
+    (a, b) => a.endAddress - b.endAddress || a.startAddress - b.startAddress,
+  );
   const points = [...coords].sort((a, b) => a - b);
-  const heap = new MinSpanHeap();
+
+  const bucketsBySpan = new Map<number, Map<number, number>>();
+  const inHeap = new Set<number>();
+  const spanHeap = new MinNumberHeap();
   const segments: SvdDisjointSegment[] = [];
-  let ivIndex = 0;
+  let startIdx = 0;
+  let endIdx = 0;
 
   for (let i = 0; i + 1 < points.length; i += 1) {
     if (
       (i > 0 && i % SVD_COOPERATIVE_STEP === 0) ||
-      heap.ops >= SVD_COOPERATIVE_STEP
+      spanHeap.ops >= SVD_COOPERATIVE_STEP
     ) {
-      heap.ops = 0;
+      spanHeap.ops = 0;
       yield "step";
     }
     const segStart = points[i]!;
     const segEnd = points[i + 1]!;
-    while (
-      ivIndex < sortedStarts.length &&
-      sortedStarts[ivIndex]!.startAddress <= segStart
-    ) {
-      const iv = sortedStarts[ivIndex]!;
-      if (iv.endAddress > segStart) {
-        heap.push({
-          name: iv.name,
-          nameRank: nameRanks.get(iv.name) ?? 0,
-          peripheralBase: iv.peripheralBase,
-          endAddress: iv.endAddress,
-          span: iv.endAddress - iv.startAddress,
-        });
+
+    while (endIdx < ends.length && ends[endIdx]!.endAddress <= segStart) {
+      const iv = ends[endIdx]!;
+      const bucket = bucketsBySpan.get(iv.span);
+      if (bucket !== undefined) {
+        const nextCount = (bucket.get(iv.ownerId) ?? 0) - 1;
+        if (nextCount <= 0) {
+          bucket.delete(iv.ownerId);
+        } else {
+          bucket.set(iv.ownerId, nextCount);
+        }
       }
-      if (heap.ops >= SVD_COOPERATIVE_STEP) {
-        heap.ops = 0;
-        yield "step";
-      }
-      ivIndex += 1;
+      endIdx += 1;
     }
-    const match = activeSegmentMatch(heap, segStart);
-    if (match === "empty") continue;
+
+    while (
+      startIdx < starts.length &&
+      starts[startIdx]!.startAddress <= segStart
+    ) {
+      const iv = starts[startIdx]!;
+      if (iv.endAddress > segStart) {
+        let bucket = bucketsBySpan.get(iv.span);
+        if (bucket === undefined) {
+          bucket = new Map<number, number>();
+          bucketsBySpan.set(iv.span, bucket);
+        }
+        bucket.set(iv.ownerId, (bucket.get(iv.ownerId) ?? 0) + 1);
+        if (!inHeap.has(iv.span)) {
+          inHeap.add(iv.span);
+          spanHeap.push(iv.span);
+        }
+      }
+      startIdx += 1;
+    }
+
+    while (spanHeap.peek() !== undefined) {
+      const minSpan = spanHeap.peek()!;
+      const bucket = bucketsBySpan.get(minSpan);
+      if (bucket === undefined || bucket.size === 0) {
+        spanHeap.pop();
+        inHeap.delete(minSpan);
+        bucketsBySpan.delete(minSpan);
+      } else {
+        break;
+      }
+    }
+
+    const activeSpan = spanHeap.peek();
+    if (activeSpan === undefined) continue;
+    const activeBucket = bucketsBySpan.get(activeSpan)!;
+    const match: SvdDisjointSegment["match"] =
+      activeBucket.size > 1 ? null : owners[activeBucket.keys().next().value!]!;
+
     const prev = segments[segments.length - 1];
     const sameMatch =
       prev !== undefined &&
@@ -491,10 +557,14 @@ function* buildDisjointSegmentsSteps(
 const collectRawSvdPeripherals = (
   peripheralsEl: Element,
   deviceDefaultBits: number | null,
-): {
-  readonly rawEntries: readonly RawSvdPeripheral[];
-  readonly byName: ReadonlyMap<string, RawSvdPeripheral>;
-} => {
+  maxSvdNodes: number,
+): Result<
+  {
+    readonly rawEntries: readonly RawSvdPeripheral[];
+    readonly byName: ReadonlyMap<string, RawSvdPeripheral>;
+  },
+  SvdPeripheralParseError
+> => {
   const rawEntries: RawSvdPeripheral[] = [];
   const byName = new Map<string, RawSvdPeripheral>();
 
@@ -504,14 +574,30 @@ const collectRawSvdPeripherals = (
     if (name === null || baseText === null) continue;
     const baseAddress = parseUnsigned32(baseText);
     if (baseAddress === null) continue;
+    if (byName.has(name)) {
+      return err(
+        malformedInput(
+          "cmsis-svd",
+          `CMSIS-SVD declares duplicate <peripheral> name ${JSON.stringify(name)}.`,
+        ),
+      );
+    }
     const rawDerived = periphEl.getAttribute("derivedFrom") as string | null;
     const derivedAttr = (rawDerived ?? "").trim();
     const derivedFrom = derivedAttr.length > 0 ? derivedAttr : null;
     const blockDescriptors = extractAddressBlockDescriptors(periphEl);
-    const ownDescriptors =
-      blockDescriptors.length > 0
-        ? blockDescriptors
-        : extractRegisterDescriptors(periphEl, deviceDefaultBits);
+    let ownDescriptors: readonly RelativeSpanDescriptor[];
+    if (blockDescriptors.length > 0) {
+      ownDescriptors = blockDescriptors;
+    } else {
+      const regRes = extractRegisterDescriptors(
+        periphEl,
+        deviceDefaultBits,
+        maxSvdNodes,
+      );
+      if (!regRes.ok) return regRes;
+      ownDescriptors = regRes.value;
+    }
     let ownExpandedCount = 0;
     for (const desc of ownDescriptors) ownExpandedCount += desc.count;
     const entry: RawSvdPeripheral = {
@@ -524,7 +610,7 @@ const collectRawSvdPeripherals = (
     rawEntries.push(entry);
     byName.set(name, entry);
   }
-  return { rawEntries, byName };
+  return ok({ rawEntries, byName });
 };
 
 function* expandSvdIntervalsSteps(
@@ -603,10 +689,13 @@ export function* parseSvdPeripheralSpansSteps(
   const deviceDefaultBits =
     devSizeText !== null ? parseUnsigned32(devSizeText) : null;
 
-  const { rawEntries, byName } = collectRawSvdPeripherals(
+  const rawResult = collectRawSvdPeripherals(
     peripheralsEl,
     deviceDefaultBits,
+    maxSvdNodes,
   );
+  if (!rawResult.ok) return rawResult;
+  const { rawEntries, byName } = rawResult.value;
   const memo = new Map<string, ResolvedPeripheralSpans>();
 
   // Account for inherited and array-expanded intervals before allocating them.

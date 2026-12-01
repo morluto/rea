@@ -836,4 +836,116 @@ describe("firmwareLiteralPools domain scanner", () => {
       3 * bigName.length,
     );
   });
+
+  it("walks nested and arrayed SVD register clusters, rejects duplicate peripheral names, and sweeps dense equal-span overlaps linearly", () => {
+    const clusterSvd = `<device>
+      <name>ClusteredSoC</name>
+      <peripherals>
+        <peripheral>
+          <name>DMA_CTRL</name>
+          <baseAddress>0x1c200000</baseAddress>
+          <registers>
+            <cluster>
+              <name>CH%s</name>
+              <addressOffset>0x100</addressOffset>
+              <size>16</size>
+              <dim>2</dim>
+              <dimIncrement>0x20</dimIncrement>
+              <register>
+                <name>CFG</name>
+                <addressOffset>0x04</addressOffset>
+              </register>
+              <cluster>
+                <name>SUB</name>
+                <addressOffset>0x08</addressOffset>
+                <register>
+                  <name>ADDR</name>
+                  <addressOffset>0x04</addressOffset>
+                  <size>32</size>
+                </register>
+              </cluster>
+            </cluster>
+          </registers>
+        </peripheral>
+      </peripherals>
+    </device>`;
+    const clusterParsed = parseSvdPeripheralSpans(clusterSvd);
+    expect(clusterParsed.ok).toBe(true);
+    if (!clusterParsed.ok) return;
+
+    const classifyA32 = (addr: number) =>
+      classifyLoadedConstant({
+        value: addr,
+        isa: "arm-a32",
+        baseAddress: 0x0000_0000,
+        fileBytes: 64,
+        svdProfile: clusterParsed.value,
+      });
+
+    expect(classifyA32(0x1c20_0104)).toMatchObject({
+      regionKind: "svd_peripheral",
+      basis: "explicit_profile",
+      svdPeripheral: "DMA_CTRL",
+      svdRegisterOffset: "0x104",
+    });
+    expect(classifyA32(0x1c20_0106).svdPeripheral).toBeNull();
+    expect(classifyA32(0x1c20_010c)).toMatchObject({
+      regionKind: "svd_peripheral",
+      basis: "explicit_profile",
+      svdPeripheral: "DMA_CTRL",
+      svdRegisterOffset: "0x10c",
+    });
+    expect(classifyA32(0x1c20_0124)).toMatchObject({
+      svdPeripheral: "DMA_CTRL",
+      svdRegisterOffset: "0x124",
+    });
+    expect(classifyA32(0x1c20_012c)).toMatchObject({
+      svdPeripheral: "DMA_CTRL",
+      svdRegisterOffset: "0x12c",
+    });
+
+    const dupNameSvd = `<device><peripherals>
+      <peripheral><name>DUP_P</name><baseAddress>0x40000000</baseAddress><addressBlock><offset>0x0</offset><size>0x100</size><usage>registers</usage></addressBlock></peripheral>
+      <peripheral><name>DUP_P</name><baseAddress>0x40000004</baseAddress><addressBlock><offset>0x0</offset><size>0x100</size><usage>registers</usage></addressBlock></peripheral>
+    </peripherals></device>`;
+    const dupRes = parseSvdPeripheralSpans(dupNameSvd);
+    expect(dupRes.ok).toBe(false);
+    if (!dupRes.ok) {
+      expect(dupRes.error.failure.kind).toBe("malformed");
+    }
+
+    // 5,000 overlapping equal-width (0x100000) blocks spaced 4 bytes apart sweep in linearithmic time.
+    const densePeriphs = Array.from(
+      { length: 5_000 },
+      (_, i) =>
+        `<peripheral><name>OV_${String(i)}</name><baseAddress>0x${(0x4000_0000 + i * 4).toString(16)}</baseAddress><addressBlock><offset>0x0</offset><size>0x100000</size><usage>registers</usage></addressBlock></peripheral>`,
+    ).join("");
+    const started = performance.now();
+    const denseRes = parseSvdPeripheralSpans(
+      `<device><peripherals>${densePeriphs}</peripherals></device>`,
+      200_000,
+    );
+    const elapsedMs = performance.now() - started;
+    expect(denseRes.ok).toBe(true);
+    expect(elapsedMs).toBeLessThan(1500);
+    if (!denseRes.ok) return;
+    expect(
+      classifyLoadedConstant({
+        value: 0x4000_0000,
+        isa: "arm-thumb",
+        baseAddress: 0x0800_0000,
+        fileBytes: 64,
+        svdProfile: denseRes.value,
+      }).svdPeripheral,
+    ).toBe("OV_0");
+    expect(
+      classifyLoadedConstant({
+        value: 0x4000_0008,
+        isa: "arm-thumb",
+        baseAddress: 0x0800_0000,
+        fileBytes: 64,
+        svdProfile: denseRes.value,
+      }).svdPeripheral,
+    ).toBeNull();
+  });
 });

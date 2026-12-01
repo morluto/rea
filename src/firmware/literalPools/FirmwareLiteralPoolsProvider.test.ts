@@ -1,6 +1,11 @@
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
+import { projectAnalysisError } from "../../domain/analysisErrorProjection.js";
+import {
+  XML_ELEMENT_DEPTH_ALLOWANCE,
+  XML_ELEMENT_DEPTH_LIMIT,
+} from "../../domain/xmlDocument.js";
 import { createTestTempDirectory } from "../../../tests/fixtures/temporaryDirectory.js";
 import * as scannerModule from "../../domain/firmware/firmwareLiteralPoolScanner.js";
 import { FirmwareLiteralPoolsProvider } from "./FirmwareLiteralPoolsProvider.js";
@@ -100,6 +105,40 @@ describe("FirmwareLiteralPoolsProvider", () => {
     expect(badSvd.ok).toBe(false);
     if (badSvd.ok) throw new Error("expected SVD format error");
     expect(badSvd.error._tag).toBe("AnalysisInputError");
+
+    const openDepth = "<cluster>".repeat(XML_ELEMENT_DEPTH_LIMIT);
+    const closeDepth = "</cluster>".repeat(XML_ELEMENT_DEPTH_LIMIT);
+    const deepXmlRes = await provider.inspect({
+      ...DEFAULTS,
+      path: fwPath,
+      isa: "arm-thumb",
+      base_address: "0x08000000",
+      svd_xml: `<device>${openDepth}x${closeDepth}</device>`,
+    });
+    expect(deepXmlRes.ok).toBe(false);
+    if (deepXmlRes.ok) throw new Error("expected XML depth constraint");
+    expect(deepXmlRes.error._tag).toBe("AnalysisResourceConstraintError");
+    expect(projectAnalysisError(deepXmlRes.error)).toMatchObject({
+      code: "resource_constraint",
+      retryable: false,
+      details: {
+        reported_limits: {
+          boundary: "xml-element-depth",
+          maximum: XML_ELEMENT_DEPTH_LIMIT,
+          required: XML_ELEMENT_DEPTH_LIMIT + 1,
+        },
+        refusal: {
+          kind: "fixed_ceiling",
+          allowance: XML_ELEMENT_DEPTH_ALLOWANCE.name,
+          allowance_kind: "parser",
+          limit: XML_ELEMENT_DEPTH_LIMIT,
+          unit: "levels",
+        },
+      },
+      remediation: {
+        action: expect.stringContaining("no runtime override"),
+      },
+    });
 
     const baseBlocks = Array.from(
       { length: 20 },
