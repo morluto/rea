@@ -308,6 +308,7 @@
 * **environment:** share the loopback capture fixture ([#15196](https://github.com/morluto/rea/issues/15196)) ([6aa231d](https://github.com/morluto/rea/commit/6aa231d20fabcf6e9f7dc20a4f65fe6e9096c651))
 * fail loudly on setup refusals and assert exact MCP refusal and linkage facts ([#15368](https://github.com/morluto/rea/issues/15368)) ([c7fa6af](https://github.com/morluto/rea/commit/c7fa6af8a336a261dcbd3db901d376b04f07f24e))
 * **filesystem:** name the refusal behind bare toThrow assertions ([#15522](https://github.com/morluto/rea/issues/15522)) ([bf5a3b0](https://github.com/morluto/rea/commit/bf5a3b05c988da63f6bfa6de62aaeb1da3a07efe))
+* fix false-pass assertions, consolidate suites, and close coverage gaps ([#15519](https://github.com/morluto/rea/issues/15519)) ([a698376](https://github.com/morluto/rea/commit/a69837647b8757b4b7db00b44fa3285265063ba3))
 * **ghidra,process:** assert the refusal each verifier and process check expects ([23d743f](https://github.com/morluto/rea/commit/23d743f945c75823739ce92c67236de123dd25fd))
 * **ghidra:** wait for each fixture spawn before expiring startup ([#15172](https://github.com/morluto/rea/issues/15172)) ([112aac7](https://github.com/morluto/rea/commit/112aac745bd49411922908ffbb8364769b6a2c83))
 * **hopper:** wait for the bridge to accept before queueing a reconnect ([#15398](https://github.com/morluto/rea/issues/15398)) ([313365b](https://github.com/morluto/rea/commit/313365bdfbcfdc95426560f4164b5ae0f4356509))
