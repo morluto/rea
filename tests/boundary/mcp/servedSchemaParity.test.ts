@@ -705,10 +705,9 @@ const REFINEMENT_GAPS: Readonly<Record<string, string>> = {
   "observe_web_session cdp_endpoint": "a",
   "record_unknown domain": " ",
   "start_frida_session program": "a",
-  // The served `path` envelope accepts `\\\\` (one rooted separator) while the
-  // canonical rule refuses it on a POSIX host; the other absolute-path fields
-  // either reject it by the served pattern or are covered by KNOWN_GAPS.
-  "inspect_apple_ips path": "\\\\",
+  // Windows accepts this rooted path. Only POSIX hosts expose the gap
+  // between the portable served schema and the host's absolute-path check.
+  ...(process.platform === "win32" ? {} : { "inspect_apple_ips path": "\\\\" }),
 };
 
 it("keeps the refinement gaps current", async () => {
