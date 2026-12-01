@@ -79,6 +79,16 @@ const selectBundleRecord = (
   evidenceId: string | undefined,
   site: EvidenceFileSourceContext,
 ): Result<Evidence, AnalysisError> => {
+  // An empty bundle has no record to select, whether or not one was named.
+  const only = records[0];
+  if (only === undefined)
+    return err(
+      selectionError(
+        site,
+        `Evidence bundle ${path} holds no records.`,
+        "Select an Evidence file or bundle that holds a record.",
+      ),
+    );
   if (evidenceId !== undefined) {
     const selected = records.find(
       (record) => record.evidence_id === evidenceId,
@@ -93,15 +103,6 @@ const selectBundleRecord = (
         )
       : ok(selected);
   }
-  const only = records[0];
-  if (only === undefined)
-    return err(
-      selectionError(
-        site,
-        `Evidence bundle ${path} holds no records.`,
-        "Select an Evidence file or bundle that holds a record.",
-      ),
-    );
   if (records.length > 1)
     return err(
       selectionError(
