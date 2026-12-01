@@ -368,7 +368,14 @@ it("retries a failed lease release after document, process, and runtime cleanup 
   await expect(client.start()).resolves.toMatchObject({ ok: false });
   await expect(client.close()).resolves.toMatchObject({
     ok: false,
-    error: { cleanupResources: ["hopper-lease"] },
+    error: { cleanupIncomplete: true, cleanupResources: ["hopper-lease"] },
+  });
+  // Only the lease remains: the process and runtime directory are already gone.
+  expect(fixture.processes).toHaveLength(1);
+  expect(fixture.sessions).toHaveLength(1);
+  expectStoppedFixture(fixture.processes[0]!);
+  await expect(access(fixture.sessions[0]!.directory)).rejects.toMatchObject({
+    code: "ENOENT",
   });
   await expect(client.start()).resolves.toMatchObject({
     ok: false,

@@ -47,7 +47,7 @@ const expectedRegistration = (
   ...(profile === undefined
     ? {}
     : { env: { REA_MCP_INPUT_SCHEMA_PROFILE: profile } }),
-  startupTimeoutMs: MCP_STARTUP_POLICY.kimiStartupTimeoutMs,
+  startupTimeoutMs: MCP_STARTUP_POLICY.clientStartupTimeoutMs,
   toolTimeoutMs,
 });
 
@@ -118,7 +118,7 @@ describe("Kimi Code registration lifecycle", () => {
     ).toBe("unchanged");
   });
 
-  it("preserves selected timeout values through refresh and keeps backups idempotent", async () => {
+  it("keeps a longer selected timeout, raises a shorter one, and keeps backups idempotent", async () => {
     const { home, client } = await kimiClient();
     const original = JSON.stringify({
       mcpServers: {
@@ -142,7 +142,7 @@ describe("Kimi Code registration lifecycle", () => {
     ).toEqual({
       ...expectedRegistration(command),
       startupTimeoutMs: 90_000,
-      toolTimeoutMs: 300_000,
+      toolTimeoutMs: 450_000,
     });
     expect(await readFile(`${client.configPath}.rea.backup`, "utf8")).toBe(
       original,
@@ -157,10 +157,7 @@ describe("Kimi Code registration lifecycle", () => {
           environment: {},
         })
       ).find(({ client: name }) => name === "kimi"),
-    ).toMatchObject({
-      state: "aligned",
-      advisory: expect.stringContaining("toolTimeoutMs = 450000 ms"),
-    });
+    ).toMatchObject({ state: "aligned", remediation: null });
   });
 
   it("derives a client deadline beyond Node's timer ceiling for an alternative provider selector", async () => {
@@ -330,8 +327,8 @@ describe("Kimi Code input-schema profile selection", () => {
           rea: {
             command: command[0],
             args: command.slice(1),
-            startupTimeoutMs: MCP_STARTUP_POLICY.kimiStartupTimeoutMs,
-            toolTimeoutMs: 120_000,
+            startupTimeoutMs: MCP_STARTUP_POLICY.clientStartupTimeoutMs,
+            toolTimeoutMs: 450_000,
           },
         },
       }),
@@ -350,7 +347,7 @@ describe("Kimi Code input-schema profile selection", () => {
     });
     expect(
       JSON.parse(await readFile(client.configPath, "utf8")).mcpServers.rea,
-    ).toEqual(expectedRegistration(command, undefined, 120_000));
+    ).toEqual(expectedRegistration(command));
   });
 });
 
@@ -539,8 +536,10 @@ describe("Kimi Code timeout alignment", () => {
   };
 
   it.each([
-    ["startupTimeoutMs", 1, "aligned"],
-    ["toolTimeoutMs", 1, "aligned"],
+    ["startupTimeoutMs", 1, "stale"],
+    ["toolTimeoutMs", 1, "stale"],
+    ["startupTimeoutMs", 30_000, "aligned"],
+    ["toolTimeoutMs", 450_000, "aligned"],
     ["startupTimeoutMs", undefined, "stale"],
     ["toolTimeoutMs", undefined, "stale"],
   ] as const)("reports %s timeout %j as %s", async (field, value, state) => {

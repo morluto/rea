@@ -708,7 +708,7 @@ cliTest(
           limit: { parameter: field, effective_value: maximum, cli_flag: flag },
         },
         remediation: {
-          action: expect.stringContaining(`Raise ${field} above ${maximum}`),
+          action: expect.stringContaining(`Pass a larger ${flag}`),
         },
       });
     }
@@ -736,9 +736,9 @@ cliTest(
         },
       },
     });
-    // The service names contract fields; only the CLI spells flags.
+    // The CLI spells the control as its flag.
     expect(
-      JSON.stringify((refused.json as { remediation: unknown }).remediation),
-    ).not.toContain("--");
+      (refused.json as { remediation: { action: string } }).remediation.action,
+    ).toContain("Pass a larger --max-objects");
   },
 );

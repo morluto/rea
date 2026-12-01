@@ -741,7 +741,7 @@ describe("DeepSeek Harness tool call timeout", () => {
     expect(await dshStatus(home)).toMatchObject({ state: "aligned" });
   });
 
-  it("advises when a configured timeout is shorter than the provider allowance", async () => {
+  it("raises a configured timeout shorter than REA's recommendation", async () => {
     const { home, client } = await harnessClient();
     const entry = canonicalEntry();
     await writeFile(
@@ -757,13 +757,19 @@ describe("DeepSeek Harness tool call timeout", () => {
         },
       ]),
     );
+    expect(await dshStatus(home)).toMatchObject({
+      state: "stale",
+      advisory:
+        "The configured toolCallTimeoutMs (300000 ms) is shorter than the 450000 ms REA recommends: its known provider allowance (330000 ms) plus 120000 ms of operation headroom. Setup writes toolCallTimeoutMs = 450000; it never lowers a longer value.",
+    });
     expect(
       (await configureClientConfiguration(client, {}, command)).status,
-    ).toBe("unchanged");
-    expect(await dshStatus(home)).toMatchObject({
-      state: "aligned",
-      advisory: expect.stringContaining("toolCallTimeoutMs = 450000 ms"),
-    });
+    ).toBe("configured");
+    expect(
+      cordisPatches(await readFile(client.configPath, "utf8"))[0]?.insert?.[0]
+        ?.config?.toolCallTimeoutMs,
+    ).toBe(450_000);
+    expect(await dshStatus(home)).toMatchObject({ state: "aligned" });
   });
 });
 
