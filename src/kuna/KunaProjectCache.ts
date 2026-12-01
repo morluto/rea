@@ -1028,10 +1028,9 @@ export class KunaProjectCache {
               minimum: MINIMUM_KUNA_CACHE_MAX_BYTES,
               maximum: MAXIMUM_KUNA_CACHE_MAX_BYTES,
               default_value: DEFAULT_KUNA_CACHE_MAX_BYTES,
+              required_value: total,
               applies_at: "next_startup",
             },
-            remediationAction:
-              "Raise REA_KUNA_CACHE_MAX_BYTES above the export size, or analyze this target with another provider.",
           },
         ),
       );
