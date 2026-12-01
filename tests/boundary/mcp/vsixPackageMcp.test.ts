@@ -363,3 +363,44 @@ mcpTest(
     }
   },
 );
+
+mcpTest.for([4096, 17 * 1024 * 1024])(
+  "reports a %i-byte manifest budget requirement through MCP",
+  async (required, { mcp }) => {
+    const { client } = await connect(mcp);
+    const root = await createTestTempDirectory("rea-vsix-manifest-limit-");
+    const path = join(root, "sample.vsix");
+    const start = "<PackageManifest><!--";
+    const end = "--></PackageManifest>";
+    await writeFile(
+      path,
+      await vsixPackageFixture({
+        vsixmanifest:
+          start + "a".repeat(required - start.length - end.length) + end,
+      }),
+    );
+    const response = await client.callTool({
+      name: vsixContract.name,
+      arguments: { path, max_manifest_bytes: 1024 },
+    });
+    const { error } = parseMcpToolError(response);
+    expect(error.details?.limit).toMatchObject({
+      required_value: required,
+      effective_value: 1024,
+      maximum: 16777216,
+    });
+    if (required <= 16777216) {
+      expect(error.remediation.action).toContain(`at least ${required} bytes`);
+      const retried = await client.callTool({
+        name: vsixContract.name,
+        arguments: { path, max_manifest_bytes: required },
+      });
+      expect(retried.isError).not.toBe(true);
+    } else {
+      expect(error.remediation.action).toContain(
+        "above the max_manifest_bytes maximum",
+      );
+      expect(error.remediation.action).toContain("select a smaller input");
+    }
+  },
+);

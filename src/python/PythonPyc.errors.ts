@@ -21,7 +21,13 @@ export const pythonPycLimit = (
   name: keyof typeof LIMIT_CONTROLS,
   maximum: number,
   detail: string,
-) => decodeLimit(PYTHON_PYC_FORMAT, detail, { name, maximum });
+  required?: number,
+) =>
+  decodeLimit(PYTHON_PYC_FORMAT, detail, {
+    name,
+    maximum,
+    ...(required === undefined ? {} : { required }),
+  });
 
 export const pythonPycLimitControls = (
   boundary: string,

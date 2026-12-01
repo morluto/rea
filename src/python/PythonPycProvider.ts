@@ -39,7 +39,17 @@ const OPERATION = "inspect_python_pyc";
 const parserLimitRecovery = (
   input: InspectPythonPycInput,
   fields: readonly (keyof PythonPycLimits)[],
+  required?: number | bigint,
 ) => {
+  const [only] = fields;
+  if (fields.length === 1 && only !== undefined)
+    return {
+      retryable: false as const,
+      limit: {
+        ...pythonPycBudgetLimit(only, input[only]),
+        ...(typeof required === "number" ? { required_value: required } : {}),
+      },
+    };
   const actions = fields.map((field) => {
     const selected = input[field];
     const { maximum } = PYTHON_PYC_READ_BUDGETS[field];
@@ -47,14 +57,9 @@ const parserLimitRecovery = (
       ? `Raise ${field} above ${String(selected)}, up to ${String(maximum)}, on the next call.`
       : `${field} is at this operation's maximum of ${String(maximum)}; select a complete artifact within that bound.`;
   });
-  const [only] = fields;
   return {
     retryable: false as const,
-    ...(fields.length === 1 && only !== undefined
-      ? { limit: pythonPycBudgetLimit(only, input[only]) }
-      : fields.length > 1
-        ? { related: { parameters: [...fields] } }
-        : {}),
+    ...(fields.length > 1 ? { related: { parameters: [...fields] } } : {}),
     remediationAction: `${actions.join(" ")} Repeating the unchanged request fails the same way; waiting or adding host memory does not raise these parser limits.`,
   };
 };
@@ -76,12 +81,12 @@ const failureFor = (
         description: "pyc",
         recognise: (failure) => {
           if (!isParseLimit(failure, PYTHON_PYC_FORMAT)) return undefined;
-          const { name } = failure.failure.limit;
+          const { name, required } = failure.failure.limit;
           return parseLimitConstraint(
             OPERATION,
             name === "max_depth" ? "capacity" : "memory",
             failure,
-            parserLimitRecovery(input, pythonPycLimitControls(name)),
+            parserLimitRecovery(input, pythonPycLimitControls(name), required),
           );
         },
         fileSize: (failure) =>
