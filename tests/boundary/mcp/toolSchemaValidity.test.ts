@@ -278,11 +278,24 @@ function expectManagedLocalSignatureSchema(
   const managedOutput = tool?.outputSchema;
   if (managedOutput === undefined)
     throw new Error("Missing managed member output schema");
-  const managedAlternatives = schemaAt(managedOutput, [
-    "properties",
-    "normalized_result",
-    "anyOf",
-  ]);
+  // A budgeted operation delivers its complete result or a `{summary,
+  // delivery}` replacement; the locals facts live in the complete result.
+  const deliveredResults = schemaAt(managedOutput, ["anyOf"]);
+  if (!Array.isArray(deliveredResults))
+    throw new Error("Missing delivered result alternatives");
+  const completeResult = deliveredResults.find(
+    (alternative: unknown) =>
+      schemaAt(
+        managedOutput,
+        ["properties", "normalized_result"],
+        alternative,
+      ) !== undefined,
+  );
+  const managedAlternatives = schemaAt(
+    managedOutput,
+    ["properties", "normalized_result", "anyOf"],
+    completeResult,
+  );
   if (!Array.isArray(managedAlternatives))
     throw new Error("Missing managed result alternatives");
   const inventory = managedAlternatives.find(

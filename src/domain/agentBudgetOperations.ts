@@ -62,3 +62,11 @@ export const AGENT_BUDGET_OPERATIONS = [
   "trace_web_source_location",
   "xrefs",
 ] as const;
+
+const AGENT_BUDGET_OPERATION_NAMES: ReadonlySet<string> = new Set(
+  AGENT_BUDGET_OPERATIONS,
+);
+
+/** Whether this operation's omitted `detail` is decided by the agent result budget. */
+export const isAgentBudgetOperation = (name: string): boolean =>
+  AGENT_BUDGET_OPERATION_NAMES.has(name);
