@@ -355,6 +355,9 @@ mcpTest(
         arguments: next,
       });
       expect(page.isError, JSON.stringify(page.content)).not.toBe(true);
+      // The page that next names fits the same 4,096-byte budget.
+      const [text] = page.content as { type: string; text?: string }[];
+      expect(Buffer.byteLength(String(text?.text))).toBeLessThanOrEqual(4096);
     } finally {
       await session.close();
     }
