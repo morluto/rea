@@ -52,7 +52,7 @@ export const inspectEvtxArchiveInputSchema = z.strictObject({
     .nonnegative()
     .default(0)
     .describe(
-      "Zero-based file-order ordinal of the first event record to list; set it to page.next_offset for the next records, or to page.total minus max_records for the newest",
+      "Zero-based file-order ordinal of the first event record to list; set it to page.next_offset for the next records, or to the larger of 0 and page.total minus max_records for the file tail",
     ),
   max_records: parameterBudgetSchema(EVTX_ARCHIVE_BUDGETS.max_records).describe(
     "Maximum event records listed in this page (up to 20000); every record is still counted in page.total",

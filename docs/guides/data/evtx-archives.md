@@ -21,6 +21,12 @@ the walk inside a chunk, the records after that point were never examined, so
 the chunk's `last_event_record_id` and `last_timestamp_ms` are `null` rather
 than the last record that was listed.
 
+The channel, provider, event ID, level, `EventData` values and user identifiers
+live inside the embedded event XML, which this version does not decode: they
+are absent rather than inferred from the record number. Typed payload values,
+event templates, substitution arrays and per-record checksums are likewise not
+resolved.
+
 ## Page through the records
 
 Every record in the file is walked and counted, but one call lists at most
@@ -32,22 +38,20 @@ facts and diagnostics always cover the whole file.
 `page` reports `offset`, `limit` (the effective `max_records`), `returned`,
 `total` records in the file and `next_offset` (null when no records remain).
 When records remain, a `record-limit-reached` diagnostic names the
-`offset=` value for the next call. Records are stored oldest first, so the
-newest records are reached with `offset` set to `page.total` minus
-`max_records`:
+`offset=` value for the next call. The file tail starts at the larger of 0 and
+`page.total` minus `max_records`. For a 33,227-record log:
 
 ```sh
 rea inspect-evtx-archive ./Application.evtx --offset 13227 --max-records 20000 --json
 ```
 
+File order is oldest first only in a log that has not wrapped. A wrapped log
+reuses its oldest chunks, so newer records can sit in earlier slots. In that
+case, use the record identifiers in `chunks[]` to find the newest chunk; the
+ordinal of its first record is the sum of `events` over the chunks before it.
+
 Each page is separate Evidence, because `offset` and `max_records` are part
 of the request.
-
-The channel, provider, event ID, level, `EventData` values and user identifiers
-live inside the embedded event XML, which this version does not decode: they
-are absent rather than inferred from the record number. Typed payload values,
-event templates, substitution arrays and per-record checksums are likewise not
-resolved.
 
 ## Sources and coverage
 
