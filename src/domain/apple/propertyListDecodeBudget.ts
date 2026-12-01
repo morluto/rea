@@ -743,10 +743,11 @@ export const estimateBinaryPlistExpansion = (
       );
     return width;
   };
-  if (!numberProjection) {
+  const chargeCloneExpansion = (scalarOffsets?: ReadonlySet<number>) => {
     const cloneLengths = [
       ...uidOffsetsToNormalize.map(({ width }) => width + 1),
       ...containerCloneLengths,
+      ...Array.from(scalarOffsets ?? [], () => 9),
     ];
     const normalizedOffsetSize = normalizeOffsetWidth(cloneLengths);
     if (
@@ -756,20 +757,27 @@ export const estimateBinaryPlistExpansion = (
     ) {
       const cloneBytes = cloneLengths.reduce((sum, length) => sum + length, 0);
       estimate += 2 * (cloneBytes + objectCount * normalizedOffsetSize + 32);
-      if (estimate > maxBytes)
+      if (estimate > maxBytes) {
+        const stage = scalarOffsets === undefined ? "UID-copy" : "scalar-copy";
         throw decodeBudgetExceeded(
-          `binary plist UID-copy expansion exceeds ${budget}`,
+          `binary plist ${stage} expansion exceeds ${budget}`,
           maxBytes,
         );
+      }
     }
+    return normalizedOffsetSize;
+  };
+  const createBinaryValuePlan = () => ({
+    topObject,
+    scalars: [...scalarObjects.values()],
+    containers: [...sourceContainers.values()],
+    uidIdentity: uidProjection,
+  });
+  if (!numberProjection) {
+    const normalizedOffsetSize = chargeCloneExpansion();
     return {
       estimatedBytes: estimate,
-      binaryValuePlan: {
-        topObject,
-        scalars: [...scalarObjects.values()],
-        containers: [...sourceContainers.values()],
-        uidIdentity: uidProjection,
-      },
+      binaryValuePlan: createBinaryValuePlan(),
       datePrecisionOverlapCount: 0,
       reachableDateOffsets: [],
       overlappingDateOffsets: [],
@@ -814,37 +822,14 @@ export const estimateBinaryPlistExpansion = (
     ...precisionUnknownDateOffsets,
     ...overlappingWideIntegerOffsets,
   ]);
-  const cloneLengths = [
-    ...uidOffsetsToNormalize.map(({ width }) => width + 1),
-    ...containerCloneLengths,
-    ...Array.from(cloneOffsets, () => 9),
-  ];
-  const normalizedOffsetSize = normalizeOffsetWidth(cloneLengths);
-  if (
-    cloneLengths.length > 0 ||
-    normalizedOffsetSize !== offsetSize ||
-    normalizedReferenceSize !== referenceSize
-  ) {
-    const cloneBytes = cloneLengths.reduce((sum, length) => sum + length, 0);
-    estimate += 2 * (cloneBytes + objectCount * normalizedOffsetSize + 32);
-    if (estimate > maxBytes)
-      throw decodeBudgetExceeded(
-        `binary plist scalar-copy expansion exceeds ${budget}`,
-        maxBytes,
-      );
-  }
+  const normalizedOffsetSize = chargeCloneExpansion(cloneOffsets);
   const precisionUnknownOffsets = new Set(precisionUnknownDateOffsets);
   const datePrecisionOverlapCount = reachableDateOccurrences.filter((offset) =>
     precisionUnknownOffsets.has(offset),
   ).length;
   return {
     estimatedBytes: estimate,
-    binaryValuePlan: {
-      topObject,
-      scalars: [...scalarObjects.values()],
-      containers: [...sourceContainers.values()],
-      uidIdentity: uidProjection,
-    },
+    binaryValuePlan: createBinaryValuePlan(),
     datePrecisionOverlapCount,
     reachableDateOffsets: [...reachableDateOffsets].sort(
       (left, right) => left - right,
