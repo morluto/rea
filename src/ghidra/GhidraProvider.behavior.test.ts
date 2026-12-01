@@ -6381,10 +6381,18 @@ describe("Ghidra handshake checks across restart and cleanup", () => {
       client.execute("health", {}),
     ];
     startup.resolve({ ...sessionInfo(), ...uncommittedSeeds });
-    for (const result of await Promise.all(callers))
+    const results = await Promise.all(callers);
+    // Every waiter receives the handshake rejection.
+    for (const result of results)
       expect(result).toMatchObject({
         ok: false,
-        error: { _tag: "ProviderAdapterError" },
+        error: {
+          _tag: "ProviderAdapterError",
+          diagnostics: {
+            reason:
+              "The Ghidra session reported analysis seeds that the profile did not commit.",
+          },
+        },
       });
     expect(counts.calls).toBe(0);
     expect(counts.closes).toBeGreaterThanOrEqual(1);

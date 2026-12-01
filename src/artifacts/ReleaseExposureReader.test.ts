@@ -659,11 +659,14 @@ describe("ReleaseExposureReader member reads", () => {
     const root = await createTestTempDirectory("rea-release-exposure-class-");
     await writeFile(join(root, "Main.class"), javaClassFile());
     const scanned = await inspect(root);
-    expect(
-      scanned.native_images.some(
-        (image) => image.format === "mach-o-universal",
-      ),
-    ).toBe(false);
+    // The class file is examined and classified as no native image at all;
+    // the scan has no Java class category to report it under.
+    expect(scanned).toMatchObject({
+      coverage: "complete",
+      native_images: [],
+      limitations: [],
+      omitted: [],
+    });
   });
 
   it("refuses a directory member whose bytes change after inventory", async () => {

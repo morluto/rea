@@ -42,10 +42,11 @@ export const outputDirectoryAdmissionRefusal = (
         {
           cause,
           userMessage: refusal.message,
-          // The argument is a well-formed path; the selected location's state
-          // refused it, so re-reading the schema cannot help.
-          remediationAction: `Choose a ${field} that does not exist yet, as an absolute path under an existing directory this user can write, or remove the existing one if it is yours; then retry.`,
+          // The value is a schema-valid path; the filesystem refused it. The
+          // issue names the field in each adapter's own spelling.
           conformsToInputContract: true,
+          remediationAction:
+            "Choose a different destination path that resolves what the issue message reports, and rerun the call. REA never overwrites caller files.",
         },
         [{ path: [field], reason: "invalid_value", message: refusal.message }],
       );
