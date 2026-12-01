@@ -261,6 +261,7 @@
 * **views:** share parent Evidence identity fields ([#15465](https://github.com/morluto/rea/issues/15465)) ([eac728f](https://github.com/morluto/rea/commit/eac728f39d5daa45654ba29363b13fe45a383973))
 * **views:** share web bundle page selection ([#15596](https://github.com/morluto/rea/issues/15596)) ([a6c2ab8](https://github.com/morluto/rea/commit/a6c2ab8efc86393f2147d823b7692c03e3e424bf))
 * **vsix:** share top-level manifest reads ([#15487](https://github.com/morluto/rea/issues/15487)) ([5a33808](https://github.com/morluto/rea/commit/5a3380839a3d4810361c68a3155a599cd8b5dca4))
+* **zstd:** share prepared frame finalization ([#15600](https://github.com/morluto/rea/issues/15600)) ([135356a](https://github.com/morluto/rea/commit/135356a75090e75121243bbefb178e744143f8f2))
 
 
 ### Documentation
