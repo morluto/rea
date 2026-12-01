@@ -132,6 +132,7 @@ describe("browser scenario literal credentials", () => {
   const literalScenario = (
     retain: boolean,
     authorization = "fixture-bearer-token",
+    prefix?: string,
   ) =>
     browserScenarioSchema.parse({
       browser: { mode: "launch", executable_path: "/fixture/chrome" },
@@ -146,6 +147,7 @@ describe("browser scenario literal credentials", () => {
           headers: [
             {
               name: "Authorization",
+              ...(prefix === undefined ? {} : { prefix }),
               value: { source: "literal", value: authorization },
             },
           ],
@@ -182,6 +184,17 @@ describe("browser scenario literal credentials", () => {
     );
     if (!resolved.ok) throw resolved.error;
     expect(resolved.value.redact("echo Bearer fixture-bearer-token.")).toBe(
+      "echo [REDACTED:literal:call.authorization].",
+    );
+  });
+
+  it("redacts a credential carried by the header prefix", () => {
+    const resolved = BrowserScenarioSecrets.resolve(
+      literalScenario(false, "", "Bearer fixture-prefix-token"),
+      {},
+    );
+    if (!resolved.ok) throw resolved.error;
+    expect(resolved.value.redact("echo Bearer fixture-prefix-token.")).toBe(
       "echo [REDACTED:literal:call.authorization].",
     );
   });

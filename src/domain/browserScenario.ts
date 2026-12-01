@@ -320,7 +320,8 @@ const cookieCredentialId = (index: number): string =>
 
 /**
  * Literal Authorization values and cookie seeds, which are transport
- * credentials by protocol definition, to redact like declared secrets.
+ * credentials by protocol definition, to redact like declared secrets. A
+ * header's credential is the text it sends: its prefix joined to the literal.
  * Empty when the caller chose to retain them or none are supplied.
  */
 export const scenarioLiteralCredentials = (
@@ -330,16 +331,18 @@ export const scenarioLiteralCredentials = (
   const credentials: ScenarioLiteralCredential[] = [];
   for (const action of scenario.actions)
     if (action.action === "request")
-      for (const header of action.headers)
-        if (
+      for (const header of action.headers) {
+        const sent =
           header.value.source === "literal" &&
-          header.value.value !== "" &&
           isTransportCredentialHeader(header.name)
-        )
+            ? `${header.prefix ?? ""}${header.value.value}`
+            : "";
+        if (sent !== "")
           credentials.push({
             id: headerCredentialId(action.step_id, header.name),
-            value: header.value.value,
+            value: sent,
           });
+      }
   scenario.storage.cookies.forEach(({ value }, index) => {
     if (value.source === "literal" && value.value !== "")
       credentials.push({
@@ -372,17 +375,14 @@ export const scenarioWithRedactedLiteralCredentials = (
       action.action === "request"
         ? {
             ...action,
-            headers: action.headers.map((header) =>
-              header.value.source === "literal"
-                ? {
-                    ...header,
-                    value: marked(
-                      header.value,
-                      headerCredentialId(action.step_id, header.name),
-                    ),
-                  }
-                : header,
-            ),
+            headers: action.headers.map((header) => {
+              const id = headerCredentialId(action.step_id, header.name);
+              if (header.value.source !== "literal" || !ids.has(id))
+                return header;
+              // The marker stands for the whole sent text, prefix included.
+              const { prefix: _sent, ...rest } = header;
+              return { ...rest, value: marked(header.value, id) };
+            }),
           }
         : action,
     ),

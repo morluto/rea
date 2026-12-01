@@ -79,13 +79,14 @@ describe("browser scenario literal credentials", () => {
     const serialized = JSON.stringify(recorded);
     expect(serialized).not.toContain("fixture-bearer-token");
     expect(serialized).not.toContain("fixture-session-value");
+    expect(serialized).not.toContain('"prefix":"Bearer "');
     expect(recorded).toMatchObject({
       actions: [
         {
           headers: [
             {
+              // The marker stands for the sent text, so no prefix remains.
               name: "Authorization",
-              prefix: "Bearer ",
               value: {
                 source: "literal",
                 value: "[REDACTED:literal:create.authorization]",
