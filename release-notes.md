@@ -253,6 +253,7 @@
 * **snapshot:** share content digest projection ([#15478](https://github.com/morluto/rea/issues/15478)) ([5d00450](https://github.com/morluto/rea/commit/5d004504f37aa9e42c011bcb0147ef53811e48f4))
 * **unityfs:** share compressed block decoding ([#15490](https://github.com/morluto/rea/issues/15490)) ([54e6bbd](https://github.com/morluto/rea/commit/54e6bbdd208edfbcfc8f7c430e09f1da2e4b6cf7))
 * **vbmeta:** share hash descriptor field decoding ([#15470](https://github.com/morluto/rea/issues/15470)) ([976f865](https://github.com/morluto/rea/commit/976f8652903440042668459f2c448a0737a1bc7a))
+* **views:** share Android component page selection ([#15601](https://github.com/morluto/rea/issues/15601)) ([122d23a](https://github.com/morluto/rea/commit/122d23a2247ac96a90d563d976729d6e5e59f20f))
 * **views:** share artifact summary fields ([#15554](https://github.com/morluto/rea/issues/15554)) ([58bd0fe](https://github.com/morluto/rea/commit/58bd0febff5083579e6ea0a747d66631b0ee2444))
 * **views:** share managed member page selection ([#15576](https://github.com/morluto/rea/issues/15576)) ([7e6092f](https://github.com/morluto/rea/commit/7e6092fb0a46c3425f62de427dca7405f784356a))
 * **views:** share native feature trace pagination ([#15592](https://github.com/morluto/rea/issues/15592)) ([a4a8076](https://github.com/morluto/rea/commit/a4a80763cc5c350d602bc416e37a9e1d6f7f268c))
