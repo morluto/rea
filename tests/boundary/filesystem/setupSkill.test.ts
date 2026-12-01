@@ -60,7 +60,12 @@ describe("managed skill file read boundary", () => {
     await symlink(target, link);
     await writeFile(oversized, "larger than limit");
 
-    await expect(readSkillFile(link)).rejects.toThrow();
+    // Windows has no O_NOFOLLOW, so the post-open name recheck refuses the link.
+    await expect(readSkillFile(link)).rejects.toMatchObject(
+      process.platform === "win32"
+        ? { name: "NonRegularFileReadError", path: link, code: "ENOTFILE" }
+        : { name: "RejectedRegularFileSymlink", path: link, code: "ELOOP" },
+    );
     await expect(readSkillFile(oversized, undefined, 4)).rejects.toThrow();
   });
 });

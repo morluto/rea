@@ -43,6 +43,10 @@ const packageNameSchema = z
     "Package name must be dot-separated Java identifiers",
   );
 
+/** Flattened Android component syntax shared by input and device output. */
+export const ADB_COMPONENT_PATTERN =
+  /^[A-Za-z0-9._\x2d]+\/[A-Za-z0-9._$\x2d]+$/u;
+
 /** Text states emitted by adb's ConnectionState formatter. */
 export const ADB_DEVICE_STATES = [
   "no permissions",
@@ -437,10 +441,7 @@ export const adbInputSchemas = {
       .string()
       .min(1)
       .max(512)
-      .regex(
-        /^[A-Za-z0-9._\x2d]+\/[A-Za-z0-9._$\x2d]+$/u,
-        "Component must be package/activity form",
-      )
+      .regex(ADB_COMPONENT_PATTERN, "Component must be package/activity form")
       .optional()
       .describe("Explicit component to start (-n)"),
     extras: z

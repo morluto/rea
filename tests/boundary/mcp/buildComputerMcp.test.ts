@@ -607,7 +607,10 @@ it("stops the helper when the caller cancels a start", async () => {
   try {
     const helper = await awaitFakeDeployWait(runner, call);
     controller.abort();
-    await expect(call).rejects.toThrow();
+    await expect(call).rejects.toMatchObject({
+      code: "REQUEST_TIMEOUT",
+      message: expect.stringContaining("AbortError"),
+    });
     await expect.poll(() => runner.notes("interrupted.jsonl")).toEqual(helper);
   } finally {
     controller.abort();

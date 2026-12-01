@@ -1,3 +1,4 @@
+import { artifactSummaryViewFields } from "./analysisViewBase.js";
 import { viewParentIdentity } from "./viewParentIdentity.js";
 import { appendToMapList } from "../appendToMapList.js";
 import {
@@ -30,7 +31,6 @@ import {
 import {
   analysisViewCoverageSchema,
   boundedViewLimitations,
-  completeWithinViewCoverage,
   pageViewCoverage,
 } from "./analysisViewCoverage.js";
 import { isImmutableJsonSnapshot } from "../immutableJson.js";
@@ -448,17 +448,7 @@ export const projectPlaywrightTraceView = (
     ],
   };
   if (view.kind === "summary")
-    return ok({
-      ...shared,
-      kind: "summary" as const,
-      view,
-      artifact: {
-        path: context.artifact.path,
-        sha256: context.artifact.sha256,
-      },
-      summary: context,
-      coverage: completeWithinViewCoverage(1),
-    });
+    return ok({ ...shared, ...artifactSummaryViewFields(view, context) });
   if (view.collection === "event-text") {
     const text = selectEventText(parsed.value, view);
     return text.ok

@@ -1146,9 +1146,9 @@ const projectArraySlices = (
       continue;
     }
     if ("index" in segment) {
-      const integer = Math.trunc(segment.index);
-      const index = integer < 0 ? source.length + integer : integer;
-      if (index >= 0 && index < source.length) select(index, tail);
+      const { index } = segment;
+      const position = index < 0 ? source.length + index : index;
+      if (position >= 0 && position < source.length) select(position, tail);
       continue;
     }
     const start = normalizeSliceIndex(segment.start, source.length);

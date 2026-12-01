@@ -43,7 +43,7 @@ import { z } from "zod";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import {
   createSingleEntryZip,
-  rewriteSingleEntryZipName,
+  rewriteZipMemberName,
 } from "../../fixtures/zipNames.js";
 
 import { createTestBinarySession } from "../../fixtures/binarySession.js";
@@ -260,11 +260,11 @@ it("preserves raw legacy ZIP name bytes and CP437 path interpretation through MC
   const rawName = Buffer.from([0xc7, 0xd1, 0xb1, 0xdb, 0x2e, 0x74, 0x78, 0x74]);
   await writeFile(
     archive,
-    rewriteSingleEntryZipName(
+    rewriteZipMemberName(
       await createSingleEntryZip("name.txt"),
       "name.txt",
       rawName,
-      false,
+      { utf8Flag: false },
     ),
   );
 
