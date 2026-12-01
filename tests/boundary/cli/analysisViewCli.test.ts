@@ -250,6 +250,124 @@ cliTest(
         index: 1,
       }),
     ).toMatchObject({ item: { index: 1, text: body } });
+
+    const errorFor = (operation: string) => ({
+      code: "invalid_request" as const,
+      category: "invalid_input" as const,
+      message: "Ghidra procedure name is ambiguous: dup",
+      retryable: false,
+      remediation: { action: "Select an explicit address from candidates." },
+      details: {
+        operation,
+        refusal: {
+          kind: "ambiguous_selector",
+          field: ["procedure"],
+          candidates: ["0x401000", "0x402000"],
+        },
+        diagnostics: { runtime_root: "/tmp/ghidra", pad: "x".repeat(400) },
+      },
+    });
+    const failedParent = createEvidence(
+      unknownTarget("not-observed"),
+      { id: "fixture", name: "Fixture", version: "1" },
+      {
+        operation: "batch_decompile",
+        parameters: { addresses: ["dup"] },
+        result: {
+          items: [
+            {
+              address: "dup",
+              procedure: {
+                status: "unknown",
+                error: errorFor("procedure_address"),
+              },
+              status: "error",
+              error: errorFor("procedure_pseudo_code"),
+            },
+          ],
+          total: 1,
+          succeeded: 0,
+          failed: 1,
+        },
+        confidence: "derived",
+        authority: "shipped-artifact",
+      },
+    );
+    await writeFile(
+      path,
+      JSON.stringify(createEvidenceBundle([parent, failedParent])),
+    );
+    const inspectFailed = async (view: JsonValue) => {
+      const result = await cli.run({
+        arguments: [
+          "inspect-analysis-view",
+          JSON.stringify({
+            source: {
+              kind: "retained-evidence",
+              evidence_id: failedParent.evidence_id,
+            },
+            view,
+          }),
+          "--evidence-bundle",
+          path,
+          "--json",
+        ],
+      });
+      expect(result.exitCode).toBe(0);
+      return parseEvidence(result.json).normalized_result;
+    };
+    expect(
+      await inspectFailed({
+        kind: "batch-decompile",
+        collection: "items",
+        error_detail: "compact",
+      }),
+    ).toMatchObject({
+      items: [
+        {
+          index: 0,
+          address: "dup",
+          procedure: {
+            status: "unknown",
+            error: {
+              projection: "matches-item-error-except-operation",
+              operation: "procedure_address",
+              complete_error_in_parent: true,
+            },
+          },
+          status: "error",
+          error: {
+            projection: "compact",
+            details: {
+              operation: "procedure_pseudo_code",
+              refusal: { candidates: ["0x401000", "0x402000"] },
+            },
+            omitted_detail_keys: ["diagnostics"],
+            complete_error_in_parent: true,
+          },
+        },
+      ],
+    });
+    expect(
+      await inspectFailed({
+        kind: "batch-decompile",
+        collection: "items",
+        error_detail: "complete",
+      }),
+    ).toMatchObject({
+      items: [
+        {
+          index: 0,
+          procedure: {
+            status: "unknown",
+            error: {
+              details: { diagnostics: { runtime_root: "/tmp/ghidra" } },
+            },
+          },
+          error: { details: { diagnostics: { runtime_root: "/tmp/ghidra" } } },
+        },
+      ],
+    });
   },
 );
 

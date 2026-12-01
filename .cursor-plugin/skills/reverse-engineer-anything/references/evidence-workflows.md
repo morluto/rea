@@ -77,8 +77,14 @@ exhausting retained rows does not establish complete program discovery.
 the connected tool advertises it. Use its parent Evidence ID with
 `view: {kind: "batch-decompile", collection: "items"}` for body-free rows and
 exact `where.indices`, `addresses`, `procedure_addresses` or `statuses`. Add
+`error_detail: "compact"` to inspect failed rows without repeating verbose
+provider diagnostics or structurally matching lookup/decompile errors while
+keeping both outcomes, operation provenance, and actionable recovery (complete
+errors stay in the parent Evidence and in `error_detail: "complete"`). Add
 `include_pseudocode: true` for several chosen bodies, or use
-`collection: "pseudocode"` with one row's `index` to page a large body. Batch
+`collection: "pseudocode"` with one row's `index` (and optional
+`error_detail: "compact"` when that item has a procedure lookup error) to page a
+large body. Batch
 limitations aggregate every item, so do not attribute them to one successful row.
 
 Use `record_unknown` to track unresolved questions in the user's investigation

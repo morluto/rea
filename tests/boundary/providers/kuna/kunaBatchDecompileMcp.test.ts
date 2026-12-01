@@ -71,6 +71,45 @@ const expectRetainedItems = async (
     pseudocode_absence: { kind: "not-in-export" },
     limitations: puts.limitations,
   });
+
+  const compactErrors = z
+    .looseObject({ items: z.array(z.looseObject({ address: z.string() })) })
+    .parse(
+      parseEvidence(
+        (
+          await call("inspect_analysis_view", {
+            source: { kind: "retained-evidence", evidence_id: evidenceId },
+            view: {
+              kind: "batch-decompile",
+              collection: "items",
+              where: { statuses: ["error"] },
+              error_detail: "compact",
+            },
+          })
+        ).structuredContent,
+      ).normalized_result,
+    ).items;
+  expect(compactErrors).toMatchObject([
+    {
+      index: 3,
+      address: "0xdead",
+      procedure: {
+        status: "unknown",
+        error: {
+          projection: "matches-item-error-except-operation",
+          code: "invalid_request",
+          operation: "procedure_address",
+          complete_error_in_parent: true,
+        },
+      },
+      status: "error",
+      error: {
+        projection: "compact",
+        code: "invalid_request",
+        details: { operation: "procedure_pseudo_code" },
+      },
+    },
+  ]);
 };
 
 test("keeps each Kuna no-pseudocode observation's limitations on its batch item", async ({

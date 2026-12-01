@@ -669,8 +669,18 @@ export const batchDecompileViewResultSchema = z
       }),
       z.strictObject({
         ...batchDecompilePage,
+        view: batchDecompileViewCollections.items.compactRequest,
+        items: batchDecompileViewCollections.items.compactRows,
+      }),
+      z.strictObject({
+        ...batchDecompilePage,
         view: batchDecompileViewCollections.pseudocode.request,
         item: batchDecompileViewCollections.pseudocode.item,
+      }),
+      z.strictObject({
+        ...batchDecompilePage,
+        view: batchDecompileViewCollections.pseudocode.compactRequest,
+        item: batchDecompileViewCollections.pseudocode.compactItem,
       }),
     ]),
   );
