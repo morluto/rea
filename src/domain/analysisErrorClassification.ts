@@ -443,10 +443,7 @@ const BROWSER_OBSERVATION_CLASSIFICATIONS = {
 
 /**
  * A snapshot path given to a resource-only session, which has no executable
- * binding: the caller's selection, not changed or forged Evidence. A missing
- * Evidence reference stays an integrity failure, because the same reason
- * reports a retained source or closure member that the supplied Evidence
- * itself should have held.
+ * binding: the caller's selection, not changed or forged Evidence.
  */
 const RESOURCE_SNAPSHOT_NOT_APPLICABLE = classified(
   "invalid_request",
@@ -455,8 +452,10 @@ const RESOURCE_SNAPSHOT_NOT_APPLICABLE = classified(
 );
 
 /**
- * Referenced Evidence this session does not hold: importing the missing
- * records lets the same request succeed.
+ * Referenced Evidence this session does not hold, including a retained source
+ * or closure member that supplied Evidence names: the request lacks records
+ * the caller can supply, so importing them lets the same request succeed.
+ * Altered or unauthenticated Evidence stays an integrity failure.
  */
 const EVIDENCE_REFERENCE_MISSING = classified(
   "invalid_request",
