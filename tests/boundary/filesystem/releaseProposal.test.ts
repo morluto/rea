@@ -677,6 +677,7 @@ it.each(["workflow_dispatch", undefined])(
         async () => fixture.manifest,
       ),
     ).rejects.toThrow("no matching release or tag found");
+    expect(run).toHaveBeenCalled();
     expect(run.mock.calls.every(([command]) => command === "git")).toBe(true);
   },
 );
@@ -901,6 +902,7 @@ it.each([
       request.pathname.includes("/commits/"),
     ),
   ).toHaveLength(2);
+  expect(fixture.pages.length).toBeGreaterThan(0);
   expect(fixture.pages.every((page) => page.includeFiles === true)).toBe(true);
   expect(candidates).toHaveLength(excluded ? 0 : 1);
 });
