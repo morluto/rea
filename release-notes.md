@@ -269,6 +269,7 @@
 * **nuget:** share manifest report construction ([#15483](https://github.com/morluto/rea/issues/15483)) ([be4cdec](https://github.com/morluto/rea/commit/be4cdec7ca8913928a7986433ee70bbaabb6c07a))
 * **ota:** share partition metadata projection ([#15473](https://github.com/morluto/rea/issues/15473)) ([97364a1](https://github.com/morluto/rea/commit/97364a1bda8be89661b4268b7bbb3bc9650b2f9b))
 * **packages:** share package inspection budget contracts ([#15158](https://github.com/morluto/rea/issues/15158)) ([18f1086](https://github.com/morluto/rea/commit/18f108675693ffe0f0be609de8041a803a1f5602))
+* **parsers:** share ascii hex digit decoding ([#15669](https://github.com/morluto/rea/issues/15669)) ([c99dd57](https://github.com/morluto/rea/commit/c99dd5703935bc1cab8d5ae622e3a1fbe29fc44a))
 * **plist:** share binary copy planning ([#15495](https://github.com/morluto/rea/issues/15495)) ([5becc3e](https://github.com/morluto/rea/commit/5becc3e7b227389c75f5106c38dd3ed59fd9b827))
 * **pyinstaller:** share PYZ container projection ([#15485](https://github.com/morluto/rea/issues/15485)) ([e233afb](https://github.com/morluto/rea/commit/e233afbe50762131a29efe216b63069ef5652eda))
 * **redaction:** keep one longest-match owner and drop a redundant budget guard ([#15403](https://github.com/morluto/rea/issues/15403)) ([18f3ea0](https://github.com/morluto/rea/commit/18f3ea0bc2793ec1f05dc6e79660f365612a3736))
