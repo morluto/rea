@@ -310,9 +310,8 @@ export class ToolResultDelivery {
         "The tool's own result, without the forwarded content, is details.result; use its ids, and ask for a smaller image: a screenshot region, or format jpeg with a lower quality.",
     });
     return this.toErrorToolResult(
-      new AnalysisResourceConstraintError(
+      responseRefusal(
         contract.name,
-        "transport",
         projected.reason,
         {
           boundary: "mcp-response",
@@ -320,7 +319,7 @@ export class ToolResultDelivery {
           response_bytes_at_least: measured.bytesAtLeast,
           constraint: measured.constraint,
         },
-        { remediationAction: projected.remediationAction },
+        projected.remediationAction,
       ),
       contract.returnsTargetContent,
       { result: result.ok ? result.value : null },
@@ -351,7 +350,7 @@ export class ToolResultDelivery {
           });
     if (budgeted?.kind === "summary-over-budget")
       return this.toErrorToolResult(
-        summaryOverBudget(contract.name, budgeted.delivery),
+        summaryOverBudget(contract, budgeted.delivery),
         contract.returnsTargetContent,
       );
     if (budgeted !== undefined) {
@@ -703,9 +702,8 @@ export class ToolResultDelivery {
       nextStep: overflowNextStep(overflow, contract),
     });
     return this.toErrorToolResult(
-      new AnalysisResourceConstraintError(
+      responseRefusal(
         contract.name,
-        "transport",
         projected.reason,
         {
           boundary: "mcp-response",
@@ -720,7 +718,7 @@ export class ToolResultDelivery {
             ? {}
             : { next_operation: overflow.next.operation }),
         },
-        { remediationAction: projected.remediationAction },
+        projected.remediationAction,
       ),
       contract.returnsTargetContent,
     );
@@ -773,19 +771,26 @@ const overBudgetSummary = (
   const summary = summarizeOverBudgetEvidence(evidence);
   if (!summary.ok || !contract.outputSchema.safeParse(summary.value).success)
     return undefined;
-  const delivery = agentBudgetDelivery({
+  const facts = {
     operation: evidence.operation,
     evidenceId: evidence.evidence_id,
     completeBytes,
     budget,
     recovery: { kind: "session" },
-  });
-  // A summary that is itself over the budget is refused with the same
-  // delivery facts: the complete Evidence is retained, and delivery.next
-  // pages it within the budget.
-  const summaryBytes = jsonValueByteLength(summary.value, budget.bytes + 1);
-  if (summaryBytes > budget.bytes)
-    return { kind: "summary-over-budget", delivery };
+  } as const;
+  const delivery = agentBudgetDelivery(facts);
+  // MCP sends the summary beside its delivery facts. When that answer is
+  // itself over the budget, refuse with the same facts instead: the complete
+  // Evidence is retained, and delivery.next pages it.
+  const answerBytes = jsonValueByteLength(
+    { summary: summary.value, delivery } as unknown as JsonValue,
+    budget.bytes + 1,
+  );
+  if (answerBytes > budget.bytes)
+    return {
+      kind: "summary-over-budget",
+      delivery: agentBudgetDelivery({ ...facts, withheld: true }),
+    };
   // The summary is retained like an explicit one, so its own ID resolves;
   // a summary that cannot be retained leaves complete delivery in place.
   if (recordSummary === undefined || !recordSummary(summary.value).ok)
@@ -807,19 +812,30 @@ const overBudgetSummary = (
  * result budget. The complete Evidence is retained; its delivery facts name
  * the inspect_analysis_view call that pages it within the budget.
  */
-const summaryOverBudget = (
+/** A delivery refusal: a response over a boundary this delivery enforces. */
+const responseRefusal = (
   operation: string,
+  reason: string,
+  facts: Readonly<Record<string, JsonValue>>,
+  remediationAction: string,
+): AnalysisResourceConstraintError =>
+  new AnalysisResourceConstraintError(operation, "transport", reason, facts, {
+    remediationAction,
+  });
+
+const summaryOverBudget = (
+  contract: ToolContract,
   delivery: AgentBudgetDelivery,
 ): AnalysisResourceConstraintError =>
-  new AnalysisResourceConstraintError(
-    operation,
-    "transport",
+  responseRefusal(
+    contract.name,
     `The complete result and its summary are both over the agent result budget of ${String(delivery.budget_bytes)} bytes; complete Evidence ${delivery.evidence_id} is retained.`,
     { agent_budget: delivery as unknown as JsonValue },
-    {
-      remediationAction:
-        "Page the retained complete Evidence with inspect_analysis_view, using details.reported_limits.agent_budget.next.arguments, or retry with detail complete.",
-    },
+    // Only an idempotent call is safe to repeat; one with effects already
+    // ran, so the retained record is its result.
+    contract.effects.idempotent
+      ? "Page the retained complete Evidence with inspect_analysis_view, using details.reported_limits.agent_budget.next.arguments, or repeat the call with detail complete."
+      : "Page the retained complete Evidence with inspect_analysis_view, using details.reported_limits.agent_budget.next.arguments. Do not repeat the completed call; its actions already ran.",
   );
 
 /** Wire bytes one more content block adds, with its array separator. */

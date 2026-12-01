@@ -334,9 +334,13 @@ mcpTest(
               budget_bytes: 4096,
               retained: "session",
               next: { operation: "inspect_analysis_view" },
+              // The note describes the refusal, not a delivered summary.
+              note: expect.stringContaining("so neither was delivered"),
             },
           },
         },
+        // inspect_deb_package is idempotent, so repeating it is offered.
+        remediation: { action: expect.stringContaining("detail complete") },
       });
       // The named next call pages the retained complete Evidence.
       const next = (
