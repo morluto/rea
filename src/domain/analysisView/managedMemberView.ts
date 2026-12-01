@@ -1,3 +1,4 @@
+import { viewParentIdentity } from "./viewParentIdentity.js";
 import { appendToMapList } from "../appendToMapList.js";
 import { invalidAnalysisView } from "./analysisViewErrors.js";
 import { uniqueSorted } from "../canonicalOrdering.js";
@@ -440,9 +441,7 @@ export const projectManagedMemberView = (
   if (!scope.ok) return scope;
   const coordinates = report.unresolved_definitions;
   const shared = {
-    parent_evidence_id: parent.evidenceId,
-    parent_operation: "inspect_managed_members" as const,
-    parent_digest: parent.evidenceId.slice(3),
+    ...viewParentIdentity(parent, "inspect_managed_members"),
     artifact: { path: report.artifact.path, sha256: report.artifact.sha256 },
     limitations: uniqueSorted([...parent.limitations, ...report.limitations]),
     unknowns: [

@@ -1,3 +1,4 @@
+import { viewParentIdentity } from "./viewParentIdentity.js";
 import { z } from "zod";
 import {
   goBinarySchema,
@@ -198,9 +199,7 @@ export const projectGoBinaryView = (
   const unknowns = goBinaryUnknowns(report);
   const stringLiterals = report.string_literals;
   const shared = {
-    parent_evidence_id: parent.evidenceId,
-    parent_operation: "inspect_go_binary" as const,
-    parent_digest: parent.evidenceId.slice(3),
+    ...viewParentIdentity(parent, "inspect_go_binary"),
     artifact: { path: report.artifact.path, sha256: report.artifact.sha256 },
     source_coverage: {
       build_info_available: info !== null,
