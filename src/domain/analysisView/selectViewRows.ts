@@ -84,3 +84,15 @@ export const pickFields = <Row extends Record<string, unknown>>(
   }
   return picked;
 };
+
+/** Select own row fields in source order. An omitted selection copies the row. */
+export const pickSourceOrderedFields = <T extends object>(
+  row: T,
+  fields: ReadonlySet<string> | undefined,
+): Partial<T> => {
+  if (fields === undefined) return { ...row };
+  const out: Partial<T> = {};
+  for (const key of Object.keys(row) as (keyof T)[])
+    if (fields.has(String(key))) out[key] = row[key];
+  return out;
+};

@@ -10,7 +10,7 @@ import {
 import type { JsonValue } from "../jsonValue.js";
 import { err, ok, type Result } from "../result.js";
 import { selectByteBoundedViewRows } from "./byteBoundedViewRows.js";
-import { filterSet } from "./selectViewRows.js";
+import { filterSet, pickSourceOrderedFields } from "./selectViewRows.js";
 import { createAnalysisViewResultReader } from "./analysisViewParent.js";
 import type { AnalysisViewParent } from "./analysisViewParent.js";
 import { androidViewRequestSchema } from "../android/androidPackageQuery.js";
@@ -128,17 +128,6 @@ const countComponents = (
     summary.declaration_coverage[row.declaration_coverage]++;
   }
   return summary;
-};
-
-const choose = <T extends object>(
-  row: T,
-  fields: ReadonlySet<string> | undefined,
-): Partial<T> => {
-  if (fields === undefined) return { ...row };
-  const out: Partial<T> = {};
-  for (const key of Object.keys(row) as (keyof T)[])
-    if (fields.has(String(key))) out[key] = row[key];
-  return out;
 };
 
 /** Project authenticated retained facts without reopening the APK or engine. */
@@ -311,7 +300,7 @@ export const projectAndroidPackageView = (
       matches: filtered ? matches : undefined,
       project: (row, source_index) => ({
         source_index,
-        ...choose(row, fields),
+        ...pickSourceOrderedFields(row, fields),
         declaration_coverage: row.declaration_coverage,
       }),
     },
