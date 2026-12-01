@@ -199,6 +199,7 @@
 
 * **artifacts:** share Android parser limit projection ([#15469](https://github.com/morluto/rea/issues/15469)) ([6625dc1](https://github.com/morluto/rea/commit/6625dc153b3746a4a3e1f439dad3917f5b684e7a))
 * **artifacts:** share audit log reader lifecycle ([#15148](https://github.com/morluto/rea/issues/15148)) ([09a6374](https://github.com/morluto/rea/commit/09a6374afefa7cde2cbb8609a89661de4114977e))
+* **artifacts:** share exact preparation reads ([#15579](https://github.com/morluto/rea/issues/15579)) ([ab426d5](https://github.com/morluto/rea/commit/ab426d590b2b7c18cdb8b3950fcec612643a705e))
 * **artifacts:** share GPU and media asset layout rules ([#15150](https://github.com/morluto/rea/issues/15150)) ([c83031b](https://github.com/morluto/rea/commit/c83031bac5f0a25306d702ee4219d697e226c240))
 * **artifacts:** share stored record comparison ([#15493](https://github.com/morluto/rea/issues/15493)) ([e62fb2c](https://github.com/morluto/rea/commit/e62fb2cf494800f9ce716f2cdb450e96cec1b90b))
 * **audit:** share byte framing for offline audit logs ([#15162](https://github.com/morluto/rea/issues/15162)) ([40014da](https://github.com/morluto/rea/commit/40014da6e8d1264ac1cedc8ea2ebe03e7d7849d1))
