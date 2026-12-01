@@ -178,9 +178,10 @@ it("retains the unsupported guided observation with either carrier publication p
     ["file-limit", { max_output_files: 1 }, ["raw-section"]],
   ] as const) {
     const output = join(directory, name);
-    const extracted = expectOk(
+    const execution = expectOk(
       await provider.execute(extractRequest(imagePath, output, overrides)),
-    ).value.result as UefiExtractResult;
+    ).value;
+    const extracted = execution.result as UefiExtractResult;
     expect(extracted.coverage).toBe("partial");
     expect(extracted.extraction_gaps.map(({ kind }) => kind)).toContain(
       "unknown-guid-handler",
@@ -203,8 +204,13 @@ it("retains the unsupported guided observation with either carrier publication p
         }),
         expect.objectContaining({
           logical_path: expect.stringContaining(GUID_RAW),
+          detail: expect.stringMatching(/^max_output_files 1 prevented/u),
         }),
       ]);
+      // One limitation names the control that stopped publication.
+      expect(execution.limitations?.[0]).toBe(
+        `The output budget kept 2 payload(s) (${String(GUIDED_BODY.length + RAW_BODY.length)} bytes) from publication: max_output_files 1 (maximum 10000) stopped 2. Extract again into another absent output_directory with a larger limit, or select a volume, file or section target.`,
+      );
     }
   }
 });
