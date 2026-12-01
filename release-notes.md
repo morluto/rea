@@ -137,6 +137,7 @@
 * **nds:** report unreachable file name directories ([#15192](https://github.com/morluto/rea/issues/15192)) ([c73940a](https://github.com/morluto/rea/commit/c73940aa722d9532f018f226c67cad49d38fab67))
 * **nro:** exclude ASET header bytes from asset ranges ([#15185](https://github.com/morluto/rea/issues/15185)) ([c91c504](https://github.com/morluto/rea/commit/c91c504089557f048b72989c632f504954757d46))
 * **oci:** keep unobserved directory identity unknown ([#15164](https://github.com/morluto/rea/issues/15164)) ([e98a1e6](https://github.com/morluto/rea/commit/e98a1e66ef231743144911e4dfd136bd7ad65f3f))
+* **packages:** report the declared ZIP entry total in entry-count refusals ([#15634](https://github.com/morluto/rea/issues/15634)) ([0f1bedc](https://github.com/morluto/rea/commit/0f1bedc65a1766787fb537922891da7c350147d2))
 * **paths:** keep console device extensions nonportable ([8f3878c](https://github.com/morluto/rea/commit/8f3878cc11413a9091a02e05b1116c0970969908))
 * **paths:** reject dotted console device names for portability ([#15220](https://github.com/morluto/rea/issues/15220)) ([8f3878c](https://github.com/morluto/rea/commit/8f3878cc11413a9091a02e05b1116c0970969908))
 * **paths:** reject Windows console device names ([#14972](https://github.com/morluto/rea/issues/14972)) ([4ca43e2](https://github.com/morluto/rea/commit/4ca43e2cb20f0edd86cdbf315a9c99c7b9b87468))
