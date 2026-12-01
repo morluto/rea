@@ -777,7 +777,10 @@ an external oracle; comparing two paths through the same replacement algorithm
 does not preserve the old oracle. A negative probe inside a conditional or loop
 must assert that it ran. Check that the facts compared actually exist: `every`
 on an empty list, optional chaining, or comparing two missing values can pass
-without exercising the behavior. For a suspicious assertion, use an isolated
+without exercising the behavior. Call an MCP tool that the test uses as setup,
+such as `open_binary`, through `callOk` from `tests/support/mcp/toolResult.ts`:
+a refusal such as "nothing is open" also satisfies a later expected error,
+empty list, or null result. For a suspicious assertion, use an isolated
 controlled change that removes or alters the relevant fact; confirm the test
 fails at the intended assertion, then restore the change and rerun it.
 
@@ -977,7 +980,11 @@ To assert that a POSIX process or process group has stopped, use
 `processHasStopped` or `processGroupHasStopped` from
 `tests/support/process/observePosixProcess.ts`, not signal 0. Signal 0 still
 reaches a zombie, and an orphan stays one wherever PID 1 does not reap it, as in
-a container started without an init process.
+a container started without an init process. For the opposite claim, that a
+process REA must not signal is still running, use `expectProcessRunning` from
+the same module. Assert a removed path with `expectRemoved` from
+`tests/support/expectRemoved.ts`, which fails when no path was recorded;
+`access(list[0] ?? "")` passes then, because an empty path is also ENOENT.
 
 | Scenario                                                                                | Assertion and control                                                                                                                                                                                                                                                                     |
 | --------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

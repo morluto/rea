@@ -73,6 +73,7 @@ import {
   MCPORTER_STDIO_INCOMPATIBILITIES,
   type ClientDefinitionInput,
 } from "./SupportedClientLocations.js";
+import type { ClientDeadline } from "./ClientDeadlines.js";
 /** One supported client configuration location. */
 export interface SetupClient {
   readonly name: string;
@@ -285,6 +286,12 @@ export interface ClientDefinitionBase {
   readonly name: string;
   readonly registrationProfile: ClientRegistrationProfile;
   readonly displayName: string;
+  /**
+   * Deadlines this client applies to REA's server, from its own source or
+   * documentation. Setup and doctor derive every timeout decision from them;
+   * a client without verified facts has none.
+   */
+  readonly deadlines?: readonly ClientDeadline[];
   readonly mcpAdd?: McpAddExposure;
   readonly discoveryPaths?: (context: ClientPathContext) => readonly string[];
   readonly registrationOwner?: string;
@@ -613,6 +620,19 @@ const cortexMcpConnection = {
 const windsurfDiscoveryDirectory = ({ home }: ClientPathContext): string =>
   join(home, ".codeium", "windsurf");
 
+/** Every Cline client resolves `timeout` through one shared module. */
+const CLINE_DEADLINES = [
+  {
+    covers: "tool_call",
+    settings: [{ key: "timeout", unit: "seconds" }],
+    defaultMs: 60_000,
+    maximumMs: 3_600_000,
+    progressResets: "unknown",
+    source:
+      "cline/cline sdk/packages/shared/src/mcp.ts: DEFAULT_MCP_TIMEOUT_SECONDS = 60, clamped to 1-3600",
+  },
+] as const satisfies readonly ClientDeadline[];
+
 /** Stable product metadata used to derive setup discovery and documentation. */
 export const SUPPORTED_CLIENT_DEFINITIONS = [
   defineClient({
@@ -649,6 +669,28 @@ export const SUPPORTED_CLIENT_DEFINITIONS = [
   }),
   defineClient({
     name: "codex",
+    deadlines: [
+      {
+        covers: "startup",
+        // Codex reads seconds when present, otherwise milliseconds. Its
+        // built-in value has changed between releases, so none is recorded.
+        settings: [
+          { key: "startup_timeout_sec", unit: "seconds" },
+          { key: "startup_timeout_ms", unit: "milliseconds" },
+        ],
+        progressResets: "unknown",
+        source:
+          "https://developers.openai.com/codex/config-reference/#mcp_servers",
+      },
+      {
+        covers: "tool_call",
+        settings: [{ key: "tool_timeout_sec", unit: "seconds" }],
+        defaultMs: 300_000,
+        progressResets: "unknown",
+        source:
+          "openai/codex codex-rs/codex-mcp/src/rmcp_client.rs: DEFAULT_TOOL_TIMEOUT = 300 s",
+      },
+    ],
     mcpAdd: { projectPaths: [".codex/config.toml"] },
     registrationConnection: {
       kind: "flat",
@@ -693,6 +735,7 @@ export const SUPPORTED_CLIENT_DEFINITIONS = [
     // Cline discovers the shared ~/.agents/skills directory. Keep REA's
     // existing shared destination instead of managing another skill copy.
     name: "cline",
+    deadlines: CLINE_DEADLINES,
     mcpAdd: {},
     registrationConnection: { kind: "cline" },
     displayName: "Cline CLI",
@@ -714,6 +757,16 @@ export const SUPPORTED_CLIENT_DEFINITIONS = [
   }),
   defineClient({
     name: "gemini_cli",
+    deadlines: [
+      {
+        covers: "tool_call",
+        settings: [{ key: "timeout", unit: "milliseconds" }],
+        defaultMs: 600_000,
+        progressResets: "unknown",
+        source:
+          "google-gemini/gemini-cli packages/core/src/tools/mcp-client.ts: MCP_DEFAULT_TIMEOUT_MSEC = 10 min",
+      },
+    ],
     mcpAdd: { aliases: ["gemini"], projectPaths: [".gemini/settings.json"] },
     registrationConnection: {
       kind: "flat",
@@ -794,6 +847,17 @@ export const SUPPORTED_CLIENT_DEFINITIONS = [
   }),
   defineClient({
     name: "antigravity",
+    deadlines: [
+      {
+        // A positive value replaces both the 180 s tool-call and the 300 s
+        // connection limit.
+        covers: "startup_and_tool_call",
+        settings: [{ key: "timeoutSeconds", unit: "seconds" }],
+        defaultMs: 180_000,
+        progressResets: "unknown",
+        source: "https://antigravity.google/docs/mcp",
+      },
+    ],
     mcpAdd: {
       projectPaths: [".agents/mcp_config.json"],
       verifyEffectiveProject: true,
@@ -865,6 +929,20 @@ export const SUPPORTED_CLIENT_DEFINITIONS = [
   }),
   defineClient({
     name: "kimi",
+    deadlines: [
+      {
+        covers: "startup",
+        settings: [{ key: "startupTimeoutMs", unit: "milliseconds" }],
+        progressResets: "unknown",
+        source: "Kimi Code MCP configuration documentation",
+      },
+      {
+        covers: "tool_call",
+        settings: [{ key: "toolTimeoutMs", unit: "milliseconds" }],
+        progressResets: "unknown",
+        source: "Kimi Code MCP configuration documentation",
+      },
+    ],
     mcpAdd: { aliases: ["kimi"], projectPaths: [".kimi-code/mcp.json"] },
     registrationConnection: {
       kind: "flat",
@@ -937,6 +1015,14 @@ export const SUPPORTED_CLIENT_DEFINITIONS = [
   }),
   defineClient({
     name: "grok_build",
+    deadlines: [
+      {
+        covers: "startup",
+        settings: [{ key: "startup_timeout_sec", unit: "seconds" }],
+        progressResets: "unknown",
+        source: "https://docs.x.ai/build/features/mcp-servers",
+      },
+    ],
     mcpAdd: { aliases: ["grok"], projectPaths: [".grok/config.toml"] },
     registrationConnection: {
       kind: "flat",
@@ -993,6 +1079,16 @@ export const SUPPORTED_CLIENT_DEFINITIONS = [
   }),
   defineClient({
     name: "hermes",
+    deadlines: [
+      {
+        covers: "tool_call",
+        settings: [{ key: "timeout", unit: "seconds" }],
+        defaultMs: 300_000,
+        progressResets: "unknown",
+        source:
+          "NousResearch/hermes-agent tools/mcp/common.py: _DEFAULT_TOOL_TIMEOUT = 300, per-server mcp_servers.<name>.timeout",
+      },
+    ],
     mcpAdd: { aliases: ["hermes-agent"] },
     registrationConnection: {
       kind: "flat",
@@ -1075,6 +1171,16 @@ export const SUPPORTED_CLIENT_DEFINITIONS = [
   }),
   defineClient({
     name: "dsh",
+    deadlines: [
+      {
+        covers: "tool_call",
+        settings: [{ key: "toolCallTimeoutMs", unit: "milliseconds" }],
+        defaultMs: 60_000,
+        progressResets: "unknown",
+        source:
+          "@deepseek-ai/dsh-mcp-client: a 60000 ms tool-call default without toolCallTimeoutMs",
+      },
+    ],
     registrationConnection: {
       kind: "flat",
       fields: ["url"],
@@ -1116,6 +1222,7 @@ export const SUPPORTED_CLIENT_DEFINITIONS = [
   }),
   defineClient({
     name: "cline_vscode",
+    deadlines: CLINE_DEADLINES,
     mcpAdd: { aliases: ["cline-vscode"] },
     registrationConnection: { kind: "cline" },
     displayName: "Cline VS Code extension",
@@ -1126,6 +1233,7 @@ export const SUPPORTED_CLIENT_DEFINITIONS = [
   }),
   defineClient({
     name: "cline_vscode_insiders",
+    deadlines: CLINE_DEADLINES,
     registrationConnection: { kind: "cline" },
     displayName: "Cline in VS Code Insiders",
     configPath: (context: ClientPathContext) =>
@@ -1138,6 +1246,7 @@ export const SUPPORTED_CLIENT_DEFINITIONS = [
   }),
   defineClient({
     name: "cline_vscodium",
+    deadlines: CLINE_DEADLINES,
     registrationConnection: { kind: "cline" },
     displayName: "Cline in VSCodium",
     configPath: (context: ClientPathContext) =>
@@ -1150,6 +1259,7 @@ export const SUPPORTED_CLIENT_DEFINITIONS = [
   }),
   defineClient({
     name: "cline_cursor",
+    deadlines: CLINE_DEADLINES,
     registrationConnection: { kind: "cline" },
     displayName: "Cline in Cursor",
     configPath: (context: ClientPathContext) =>
@@ -1162,6 +1272,7 @@ export const SUPPORTED_CLIENT_DEFINITIONS = [
   }),
   defineClient({
     name: "cline_windsurf",
+    deadlines: CLINE_DEADLINES,
     registrationConnection: { kind: "cline" },
     displayName: "Cline in Windsurf",
     configPath: (context: ClientPathContext) =>
@@ -1206,6 +1317,17 @@ export const SUPPORTED_CLIENT_DEFINITIONS = [
   }),
   defineClient({
     name: "zed",
+    deadlines: [
+      {
+        covers: "tool_call",
+        settings: [{ key: "timeout", unit: "seconds" }],
+        defaultMs: 60_000,
+        maximumMs: 600_000,
+        progressResets: "unknown",
+        source:
+          "zed-industries/zed crates/settings_content/src/project.rs (timeout defaults to 60 s); crates/project/src/context_server_store.rs MAX_TIMEOUT_SECS = 600",
+      },
+    ],
     mcpAdd: { projectPaths: [".zed/settings.json"] },
     registrationConnection: {
       kind: "flat",
@@ -1293,6 +1415,16 @@ export const SUPPORTED_CLIENT_DEFINITIONS = [
   }),
   defineClient({
     name: "goose",
+    deadlines: [
+      {
+        covers: "tool_call",
+        settings: [{ key: "timeout", unit: "seconds" }],
+        defaultMs: 300_000,
+        progressResets: false,
+        source:
+          "aaif-goose/goose crates/goose/src/config/extensions.rs: DEFAULT_EXTENSION_TIMEOUT = 300, a fixed per-call timer",
+      },
+    ],
     mcpAdd: {},
     registrationConnection: {
       kind: "flat",
@@ -1352,6 +1484,17 @@ export const supportedClientDefinition = (
   if (definition === undefined)
     throw new Error(`No supported client definition for ${name}`);
   return definition;
+};
+
+/** The deadlines a client's definition declares; none for an unknown client. */
+export const clientDeadlines = (
+  client: Pick<SetupClient, "name">,
+): readonly ClientDeadline[] => {
+  const definitions: readonly ClientDefinition[] = SUPPORTED_CLIENT_DEFINITIONS;
+  return (
+    definitions.find((definition) => definition.name === client.name)
+      ?.deadlines ?? []
+  );
 };
 
 /**

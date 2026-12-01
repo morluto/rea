@@ -399,7 +399,12 @@ it("counts both forms of an unavailable entry label", async () => {
   expect(items).toMatchObject([
     { procedure: { name: "main" } },
     { procedure: { name: null } },
-    { procedure: { name: null, name_error: { code: expect.any(String) } } },
+    {
+      procedure: {
+        name: null,
+        name_error: { code: "execution_failure", retryable: false },
+      },
+    },
   ]);
   expect(JSON.stringify(z.array(z.unknown()).parse(items)[1])).not.toContain(
     "name_error",

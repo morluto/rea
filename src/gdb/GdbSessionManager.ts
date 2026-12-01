@@ -55,6 +55,7 @@ import {
   type DebuggerCleanupIncompleteCode,
   type DebuggerSessionStop,
   type DebuggerSessionStopCode,
+  type InferiorDispositionState,
   stoppedDebuggerSessionError,
   unknownDebuggerSessionError,
 } from "../domain/debuggerSessionErrors.js";
@@ -98,6 +99,7 @@ import {
   stopOwnedDebuggerProcess,
   type OwnedDebuggerDetachResult,
   type OwnedInferiorIdentity,
+  type VerifiedInferiorDisposition,
   type ProcessStartTimeReader,
   verifyOwnedInferiorsEnded,
 } from "../process/ownedDebuggerSession.js";
@@ -276,14 +278,15 @@ interface GdbSession {
   readonly supervisor: ProviderProcessSupervisor;
   /** Confirms target disposition and any durable sink before process cleanup. */
   readonly detachInferior: () => Promise<OwnedDebuggerDetachResult>;
-  readonly inferiorStateUnknown: () => boolean;
+  readonly verifiedInferior: () => VerifiedInferiorDisposition | undefined;
   readonly verifyInferiorsEndedAfterExit: () => Promise<boolean>;
   readonly knownInferiorIdentities: Map<string, OwnedInferiorIdentity>;
   readonly inferiorTty: string | undefined;
   readonly stdoutSettled: Promise<void>;
   readonly settleStdout: () => void;
   inferiorTtyVerified: boolean;
-  noInferiorVerified: boolean;
+  /** Inferior state verified since the last target command, if any. */
+  inferiorDisposition: "none_observed" | "detached" | undefined;
   /** Sticky admission seal once destructive cleanup starts, including failed stops. */
   cleanupStarted: boolean;
   /** close_gdb_session started cleanup, so a successful retry releases the ID. */
@@ -365,6 +368,15 @@ const gdbCloseUnavailable = (): AnalysisInputError =>
   unknownDebuggerSessionError(GDB_SESSION_TOOLS, "close_gdb_session");
 
 /** Owns persistent GDB/MI sessions independently from the active binary target. */
+/** The detach result a GDB-verified inferior state already establishes. */
+const verifiedDetachResult = {
+  none_observed: { status: "no-inferior" },
+  detached: { status: "detached", outputSink: "durable" },
+} as const satisfies Record<
+  NonNullable<GdbSession["inferiorDisposition"]>,
+  OwnedDebuggerDetachResult
+>;
+
 export class GdbSessionManager {
   readonly #startupResources = new ArtifactResourceScope();
   readonly #sessions: OwnedDebuggerSessionRegistry<GdbSession>;
@@ -651,7 +663,7 @@ export class GdbSessionManager {
       launched,
       supervisor,
       detachInferior: () => this.#detachInferior(session),
-      inferiorStateUnknown: () => !session.noInferiorVerified,
+      verifiedInferior: () => session.inferiorDisposition,
       verifyInferiorsEndedAfterExit: async () => {
         const ended = await verifyOwnedInferiorsEnded(
           session.knownInferiorIdentities.values(),
@@ -667,7 +679,7 @@ export class GdbSessionManager {
       inferiorTtyVerified: false,
       // GDB is launched with --nx and receives no target-execution commands
       // during startup, so no inferior can exist until execute() is called.
-      noInferiorVerified: true,
+      inferiorDisposition: "none_observed",
       cleanupStarted: false,
       closeRequested: false,
       closeQueued: false,
@@ -864,7 +876,7 @@ export class GdbSessionManager {
       session.ready = true;
       // Before publication no target command can run. Once usable, the
       // inferior state is no longer inferred from startup phase.
-      session.noInferiorVerified = false;
+      session.inferiorDisposition = undefined;
       this.#sessions.add(session);
       releaseReservation();
       return ok({ session_id: id, mi_version: miVersion });
@@ -1089,7 +1101,7 @@ export class GdbSessionManager {
                 stoppedWhileQueued,
               ),
             );
-          session.noInferiorVerified = false;
+          session.inferiorDisposition = undefined;
           session.knownInferiorIdentities.clear();
           if (commandMayChangeInferiorOutput(command))
             session.inferiorTtyVerified = false;
@@ -1295,10 +1307,7 @@ export class GdbSessionManager {
   async close(
     sessionId: string,
   ): Promise<
-    Result<
-      { readonly target_state: "none_observed" | "unknown" },
-      AnalysisError
-    >
+    Result<{ readonly target_state: InferiorDispositionState }, AnalysisError>
   > {
     if (this.#closing)
       return err(
@@ -1316,7 +1325,6 @@ export class GdbSessionManager {
             return err(gdbCloseUnavailable());
           if (session.exited || session.cleanupStarted)
             return this.#finishSessionCleanup(session);
-          let targetState: "none_observed" | "unknown" = "unknown";
           try {
             const groups = await this.#request(
               session,
@@ -1373,16 +1381,11 @@ export class GdbSessionManager {
             session.cleanupStarted = true;
             session.closeRequested = true;
             if (groupCount === 0) {
-              session.noInferiorVerified = true;
-              targetState = "none_observed";
+              session.inferiorDisposition = "none_observed";
               await this.#request(session, "-gdb-exit");
             } else {
-              session.noInferiorVerified = false;
-              const disposition = await this.#detachInferior(session);
-              targetState =
-                disposition.status === "no-inferior"
-                  ? "none_observed"
-                  : "unknown";
+              session.inferiorDisposition = undefined;
+              await this.#detachInferior(session);
             }
           } catch {
             // If MI synchronization is lost, stop only the owned debugger process.
@@ -1391,18 +1394,7 @@ export class GdbSessionManager {
           // first so an incomplete stop is retried as owned cleanup rather
           // than kept as a live, ready session.
           session.cleanupStarted = true;
-          session.closeRequested = true;
-          const stopped = await this.#stopDebuggerOnly(session);
-          if (stopped.status === "incomplete")
-            return err(
-              this.#sessions.retainCleanupFailure(
-                session,
-                "close_gdb_session",
-                stopped,
-              ),
-            );
-          this.#sessions.remove(session);
-          return ok({ target_state: targetState });
+          return this.#finishSessionCleanup(session);
         },
         undefined,
         "close_gdb_session",
@@ -1413,9 +1405,12 @@ export class GdbSessionManager {
     }
   }
 
+  /** Stop the owned debugger and report the inferior state it established. */
   async #finishSessionCleanup(
     session: GdbSession,
-  ): Promise<Result<{ readonly target_state: "unknown" }, AnalysisError>> {
+  ): Promise<
+    Result<{ readonly target_state: InferiorDispositionState }, AnalysisError>
+  > {
     session.closeRequested = true;
     const stopped = await this.#stopDebuggerOnly(session);
     if (stopped.status === "incomplete")
@@ -1427,7 +1422,7 @@ export class GdbSessionManager {
         ),
       );
     this.#sessions.remove(session);
-    return ok({ target_state: "unknown" });
+    return ok({ target_state: stopped.inferior.state });
   }
 
   async retryCleanupFailures(): Promise<Result<null, AnalysisError>> {
@@ -1857,7 +1852,10 @@ export class GdbSessionManager {
   async #detachInferior(
     session: GdbSession,
   ): Promise<OwnedDebuggerDetachResult> {
-    if (session.noInferiorVerified) return { status: "no-inferior" };
+    // A verified state stands until a target command clears it, so owned
+    // cleanup reports the detach close already performed, not a bare absence.
+    if (session.inferiorDisposition !== undefined)
+      return verifiedDetachResult[session.inferiorDisposition];
     if (session.exited)
       throw new OwnedDebuggerDetachFailure(
         "inferior-state-unknown",
@@ -1889,10 +1887,10 @@ export class GdbSessionManager {
     const inferiorPids = gdbThreadGroupPids(groups.mi);
     if (inferiorPids?.length === 0) {
       session.knownInferiorIdentities.clear();
-      session.noInferiorVerified = true;
+      session.inferiorDisposition = "none_observed";
       return { status: "no-inferior" };
     }
-    session.noInferiorVerified = false;
+    session.inferiorDisposition = undefined;
     if (inferiorPids?.length !== 1)
       throw inferiorPids === undefined
         ? new OwnedDebuggerDetachFailure(
@@ -1942,7 +1940,7 @@ export class GdbSessionManager {
     session.knownInferiorIdentities.clear();
     // The sole recursively inventoried inferior is now detached. Retain this
     // fact for owned shutdown even if the MI transport becomes unavailable.
-    session.noInferiorVerified = true;
+    session.inferiorDisposition = "detached";
     return { status: "detached", outputSink: "durable" };
   }
 

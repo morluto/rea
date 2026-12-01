@@ -24,6 +24,7 @@ import { buildManagedPeFixture } from "../../../src/dotnet/ManagedPe.fixture.js"
 import { elf } from "../../../src/domain/binaryTarget.fixture.js";
 import { managedMemberInspectionSchema } from "../../../src/domain/managed/managedArtifact.js";
 import { managedMemberComparisonResultSchema } from "../../../src/domain/managed/managedMemberComparison.js";
+import { callOk } from "../../support/mcp/toolResult.js";
 
 type ManagedOutputAssertion = Awaited<ReturnType<typeof createOutputAssertion>>;
 
@@ -476,10 +477,7 @@ const verifyManagedComparisonAndReconstruction = async (
   rightPath: string,
   outputAssertion: ManagedOutputAssertion,
 ): Promise<void> => {
-  await client.callTool({
-    name: "open_binary",
-    arguments: { path: rightPath },
-  });
+  await callOk(client, "open_binary", { path: rightPath });
   const right = inlineEvidence(
     structured(
       await client.callTool({
@@ -488,6 +486,10 @@ const verifyManagedComparisonAndReconstruction = async (
       }),
     ),
   );
+  expect(right).toMatchObject({
+    subject: { local_path: rightPath, identity: { format: "pe" } },
+  });
+  expect(right.subject).not.toEqual(members.subject);
   const compared = inlineEvidence(
     structured(
       await client.callTool({
