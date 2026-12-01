@@ -197,6 +197,16 @@ const ARTIFACT_IDENTITY_MISMATCH = classified(
   "never",
 );
 
+/**
+ * The session's opened target no longer matches its bytes: reopening the
+ * artifact, then retrying, recovers.
+ */
+const ARTIFACT_ADMITTED_IDENTITY_STALE = classified(
+  "artifact_operation_failed",
+  "integrity_mismatch",
+  "change_first",
+);
+
 const EVIDENCE_FILE_CLASSIFICATIONS = {
   // A missing, non-file or already-existing path is the caller's selection.
   "not-file": classified("invalid_request", "invalid_input", "change_first"),
@@ -511,7 +521,13 @@ export const classifyAnalysisError = (
       ? CANCELLED
       : BROWSER_OBSERVATION_CLASSIFICATIONS[error.reason];
   if (error instanceof ArtifactOperationError) {
-    // A reader limit says whether the caller can raise it.
+    // A reader limit says whether the caller can raise it; a release-fixed
+    // allowance cannot change.
+    if (error.reason !== "integrity" && error.fixedAllowance !== undefined)
+      return {
+        ...ARTIFACT_OPERATION_CLASSIFICATIONS[error.reason],
+        retry: "never",
+      };
     if (error.readerLimit !== undefined && error.reason !== "integrity")
       return {
         ...ARTIFACT_OPERATION_CLASSIFICATIONS[error.reason],
@@ -520,6 +536,8 @@ export const classifyAnalysisError = (
     if (error.reason !== "integrity")
       return ARTIFACT_OPERATION_CLASSIFICATIONS[error.reason];
     if (error.artifactDetails !== undefined) return ARTIFACT_IDENTITY_MISMATCH;
+    if (error.integrityCheck === "admitted-identity")
+      return ARTIFACT_ADMITTED_IDENTITY_STALE;
     // A target that changed during the read is the model's `changed` kind.
     return integrityCheckMeansChanged(error.integrityCheck)
       ? kindClassification("changed")
@@ -634,6 +652,16 @@ export const analysisErrorCatalogue =
       "ArtifactOperationError",
       "reason=integrity; artifact identity reported",
       ARTIFACT_IDENTITY_MISMATCH,
+    ),
+    catalogueRow(
+      "ArtifactOperationError",
+      "reason=limit; release-fixed allowance",
+      { ...ARTIFACT_OPERATION_CLASSIFICATIONS.limit, retry: "never" },
+    ),
+    catalogueRow(
+      "ArtifactOperationError",
+      "reason=integrity; the session's admitted identity no longer matches",
+      ARTIFACT_ADMITTED_IDENTITY_STALE,
     ),
     catalogueRow(
       "ArtifactOperationError",

@@ -102,7 +102,24 @@ it("marks a timed-out Darwin compiler inspection as retryable", () => {
   });
   if (!(normalized instanceof ProcessCaptureError))
     throw new Error("Expected normalized capture failure");
-  expect(projectAnalysisError(normalized)).toMatchObject({ retryable: true });
+  expect(projectAnalysisError(normalized)).toMatchObject({
+    retryable: true,
+    retry_class: "same_call",
+  });
+});
+
+it("keeps a retryable capture's choice while its cleanup is pending", () => {
+  const error = new ProcessCaptureError("compiler timed out", {
+    reason: "cleanup_incomplete",
+    retryable: true,
+  });
+  expect(error.retryable).toBe(true);
+  // Settle cleanup, then retry: not the same call now, and not never.
+  expect(projectAnalysisError(error)).toMatchObject({
+    code: "cleanup_incomplete",
+    retryable: false,
+    retry_class: "change_first",
+  });
 });
 
 it("retains compiler facts and cleanup dependency through capture finalization", () => {

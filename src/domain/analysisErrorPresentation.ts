@@ -351,12 +351,13 @@ export const analysisErrorRemediationAction = (
 };
 
 /**
- * Recovery for an operation the selected provider declared unavailable
- * without naming its own: the declared reason is in details, and the session
- * inventory lists what the open target and provider do support.
+ * Recovery for an operation a provider declared unavailable without naming
+ * its own. The declared reason is in details. Only a binary-analysis
+ * session's inventory lists what its provider supports; a standalone
+ * provider such as a debugger bridge repairs the condition its reason names.
  */
 const UNAVAILABLE_OPERATION_REMEDIATION =
-  "Review details.reason. binary_session lists the operations available for the open target and provider; select one of those, or open a target that supports this analysis.";
+  "Review details.reason, which names why the provider cannot run this operation. In a binary-analysis session, binary_session lists the operations available for the open target and provider; select one of those, or open a target that supports this analysis. Otherwise resolve the condition the reason names.";
 
 /**
  * Recovery for a measured exhaustion or occupied admission. A typed refusal

@@ -107,3 +107,42 @@ it("reports a budget-exceeded bundle target as its catalogue row", () => {
     ),
   ).toMatchObject({ code: denied.code, category: denied.category });
 });
+
+it("reports a release-fixed artifact ceiling as never retryable", () => {
+  const projected = projectAnalysisError(
+    new ArtifactOperationError(
+      "inspect_artifact",
+      "limit",
+      undefined,
+      undefined,
+      {
+        fixedAllowance: { name: "The fixture integer ceiling", kind: "count" },
+      },
+    ),
+  );
+  expect(projected).toMatchObject({ code: "partial", retry_class: "never" });
+});
+
+it("reports a stale admitted identity as recoverable by reopening", () => {
+  const projected = projectAnalysisError(
+    new ArtifactOperationError(
+      "inspect_keyed_archive",
+      "integrity",
+      undefined,
+      undefined,
+      { integrityCheck: "admitted-identity" },
+    ),
+  );
+  expect(projected).toMatchObject({
+    code: "artifact_operation_failed",
+    category: "integrity_mismatch",
+    retryable: false,
+    retry_class: "change_first",
+  });
+  expect(
+    entry(
+      "ArtifactOperationError",
+      "reason=integrity; the session's admitted identity no longer matches",
+    ),
+  ).toMatchObject({ retry: "change_first" });
+});
