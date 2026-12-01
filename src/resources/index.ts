@@ -146,6 +146,7 @@ export {
   ArtifactPathRegistry,
   DestinationCaseCollisionFailure,
   DestinationPathUnrepresentableFailure,
+  absoluteArtifactPathBasename,
   annotateEnglishUnicodeCaseCollisions,
   currentDirectoryPrefixLimitation,
   hasDestinationPath,
