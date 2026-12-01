@@ -51,6 +51,10 @@ class Parsing(unittest.TestCase):
         self.assertFalse(same_value("8px", "10px"))
         self.assertFalse(same_value("8px 12px", "8px"))
         self.assertFalse(same_value("flex", "block"))
+        self.assertFalse(same_value("#100", "#100.004"))  # a colour is not a number
+        self.assertFalse(same_value("#1e2", "#100"))
+        self.assertFalse(same_value('url("A.png")', 'url("a.png")'))  # urls keep their case
+        self.assertTrue(same_value("1e2px", "100px"))
 
     def test_keys_skip_wrappers_and_number_repeats(self):
         keys = list(keyed(parse(PEN)))

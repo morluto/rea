@@ -170,8 +170,10 @@ class PenApp:
                 continue
             parts.append(seg)
         resolved = "/" + "/".join(parts)
+        # Pen compares string prefixes (`filePath.startsWith(skillRoot)`), which lets `../pen-dev-x/...`
+        # into a sibling folder; penx compares whole path components and keeps Pen's message.
         if (re.match(r"^[A-Za-z]:", relative_path) or relative_path.startswith(("/", "\\"))
-                or not resolved.startswith(root)):
+                or not (resolved == root or resolved.startswith(root + "/"))):
             raise PenAppError(f'Invalid skill path: "{relative_path}"')
         rel = resolved.lstrip("/")
         if resolved == root:

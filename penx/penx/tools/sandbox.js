@@ -92,8 +92,7 @@
   // -> null | {node} | {node, instance, key}: `node` is the stored node, or the component node an instance shows.
   function lookup(path) {
     const segs = path.split("/");
-    let cur = null, instance = null;
-    const keyParts = [];
+    let cur = null, instance = null, key = "";
     for (const seg of segs) {
       let found;
       if (cur === null) {
@@ -114,12 +113,14 @@
         if (!scope) return null;
         found = findIn(scope, seg);
         if (!found) return null;
-        if (cur.type === "ref" && instance === null) instance = cur;
-        if (instance) keyParts.push(found.id);
+        // the key Pen's Pce gives the node (see expand)
+        if (cur.type === "ref") {
+          if (instance === null) { instance = cur; key = found.id; } else key = `${key}/${found.id}`;
+        } else if (instance) key = lastReplaced(key, found.id);
       }
       cur = found;
     }
-    return instance ? { node: cur, instance, key: keyParts.join("/") } : { node: cur };
+    return instance ? { node: cur, instance, key } : { node: cur };
   }
   function real(path, what) {
     const r = lookup(path);
@@ -134,14 +135,16 @@
     for (const [k, v] of Object.entries(map)) {
       let key = k;
       if (component) {
-        let cur = component, parts = [];
+        let cur = component, crossed = true;
+        key = "";
         for (const seg of k.split("/")) {
           const f = findIn(cur, seg);
           if (!f) fail(`There is no '${k}' under '${ref}'!`);
-          parts.push(f.id);
-          cur = f.type === "ref" ? target(f) || f : f;
+          // the key Pen's Pce gives the node (see expand)
+          key = !key ? f.id : crossed ? `${key}/${f.id}` : lastReplaced(key, f.id);
+          crossed = f.type === "ref" && !!target(f);
+          cur = crossed ? target(f) : f;
         }
-        key = parts.join("/");
       }
       out[key] = v;
     }
@@ -203,45 +206,77 @@
     return p;
   }
 
-  // instance -> plain subtree (descendant overrides applied, ids prefixed with the instance path)
-  function expand(ref, prefix, seen = new Set()) {
+  // ---- instances: Pen's Pce, the same model as render/tree.py ------------------------------------
+  // Inside one instance a node's key is its own id; crossing into a nested instance prefixes that
+  // instance's key ("inner/leaf"); nodes the instance itself inserts (its `children`, replacing
+  // overrides) are keyed by their own id. Outer overrides reach into nested instances.
+  const OVERRIDE_SKIP = new Set(["ref", "descendants", "id", "type", "slot", "reusable", "children", "variant"]);
+  const lastReplaced = (path, leaf) => { const i = path.lastIndexOf("/"); return i === -1 ? leaf : path.slice(0, i + 1) + leaf; }; // Pen's _yne
+  function childKey(parentKey, parentBoundary, m) {
+    const g = typeof m.d.id === "string" ? m.d.id : "";
+    if (parentKey === null || !m.clone) return g;
+    return parentBoundary ? `${parentKey}/${g}` : lastReplaced(parentKey, g);
+  }
+  // internal node: {d: properties without children, c: children or null, clone, boundary}
+  function ibuild(n, stack) {
+    if (n.type === "ref") return iinstance(n, stack);
+    const { children, ...d } = n;
+    return { d: plain(d), c: Array.isArray(children) ? ibuildAll(children, stack) : null, clone: false, boundary: false };
+  }
+  const ibuildAll = (list, stack) => list.filter(isObj).map((c) => ibuild(c, stack));
+  const icopy = (u) => ({ d: plain(u.d), c: u.c && u.c.map(icopy), clone: true, boundary: u.boundary });
+  function iinstance(ref, stack) {
     const t = target(ref);
-    if (!t || seen.has(t)) return plain(ref);
-    const out = plain(t);
-    delete out.reusable;
-    for (const [k, v] of Object.entries(ref)) {
-      if (!["ref", "descendants", "id", "type", "reusable", "children"].includes(k)) out[k] = plain(v);
+    if (!t || stack.includes(t)) {  // missing or cyclic: the ref as stored, without contents
+      const { children, ...d } = ref;
+      return { d: plain(d), c: null, clone: false, boundary: true };
     }
-    out.id = prefix;
-    const overrides = isObj(ref.descendants) ? ref.descendants : {};
-    const visit = (n, path) => {
-      for (let i = 0; i < (kids(n) || []).length; i++) {
-        let c = n.children[i];
-        const p = path ? `${path}/${c.id}` : c.id;
-        const o = overrides[p];
-        if (isObj(o)) {
-          if (typeof o.type === "string") c = n.children[i] = plain(o);
-          else Object.assign(c, plain(o));
+    const root = icopy(ibuild(t, [...stack, t]));
+    root.clone = false;
+    root.boundary = true;
+    delete root.d.reusable;
+    root.d.id = ref.id;
+    for (const k of Object.keys(ref)) if (!OVERRIDE_SKIP.has(k)) root.d[k] = plain(ref[k]);
+    if ("children" in ref) root.c = Array.isArray(ref.children) ? ibuildAll(ref.children, stack) : [];
+    if (isObj(ref.descendants)) ioverride(root, null, new Map(Object.entries(ref.descendants)), stack);
+    return root;
+  }
+  function ioverride(u, key, pending, stack) {
+    if (key !== null && pending.has(key)) {
+      const e = pending.get(key);
+      pending.delete(key);
+      if (isObj(e)) {
+        if ("type" in e) {
+          const rep = ibuild(e, stack);
+          Object.assign(u, { d: rep.d, c: rep.c, clone: false, boundary: rep.boundary });
+          return;
         }
-        const full = `${prefix}/${p}`;
-        if (c.type === "ref") {
-          const inner = expand(c, full, new Set([...seen, t]));
-          n.children[i] = inner;
-        } else {
-          c.id = full;
-          visit(c, p);
-        }
+        for (const k of Object.keys(e)) if (!OVERRIDE_SKIP.has(k)) u.d[k] = plain(e[k]);
+        if ("children" in e) u.c = Array.isArray(e.children) ? ibuildAll(e.children, stack) : [];
       }
+    }
+    for (const m of u.c || []) ioverride(m, childKey(key, u.boundary, m), pending, stack);
+  }
+  // instance -> plain subtree; the root keeps `id`, every other node gets `${id}/${key}` (layout ids)
+  function expand(ref, id) {
+    const emit = (u, key) => {
+      const n = u.d;
+      if (key !== null) n.id = `${id}/${key}`;
+      if (u.c) n.children = u.c.map((m) => emit(m, childKey(key, u.boundary, m)));
+      return n;
     };
-    visit(out, "");
+    const out = emit(iinstance(ref, []), null);
+    out.id = id;
     return out;
   }
+  // what the instance shows at `r.key` (all overrides applied)
   function overriddenView(r) {
-    const o = isObj(r.instance.descendants) ? r.instance.descendants[r.key] : undefined;
+    let hit = null;
+    walk(expand(r.instance, r.instance.id), (x) => { if (!hit && x.id === `${r.instance.id}/${r.key}`) hit = x; });
+    if (hit) return hit;
+    const o = isObj(r.instance.descendants) ? r.instance.descendants[r.key] : undefined;  // not reached by the walk
     if (isObj(o) && typeof o.type === "string") return plain(o);
-    const n = plain(r.node);
-    if (isObj(o)) Object.assign(n, plain(o));
-    return n;
+    return Object.assign(plain(r.node), isObj(o) ? plain(o) : {});
   }
 
   // ---- reading -------------------------------------------------------------------------------------
@@ -509,17 +544,9 @@
     for (const r of roots) { Gz(r, 0); Kz(r, 0); Gz(r, 1); Kz(r, 1); qz(r); index(r); }
     return { roots, byId };
   }
-  // the laid-out node a `lookup` result stands for (instance paths may skip levels, as in y9)
+  // the laid-out node a `lookup` result stands for
   function lnode(lay, r) {
-    if (!r.instance) return lay.byId.get(r.node.id) || null;
-    let L = lay.byId.get(r.instance.id) || null;
-    const tail = (x) => (typeof x.id === "string" ? x.id.slice(x.id.lastIndexOf("/") + 1) : undefined);
-    const below = (n, id) => {
-      for (const c of n.children) { if (tail(c) === id) return c; const f = below(c, id); if (f) return f; }
-      return null;
-    };
-    for (const part of r.key.split("/")) { if (!L) return null; L = below(L, part); }
-    return L;
+    return lay.byId.get(r.instance ? `${r.instance.id}/${r.key}` : r.node.id) || null;
   }
   function n9(L) {  // ctx.bounds (transformed local bounds) and ctx.problems (clipping by the parent)
     const b = tlb(L);
@@ -850,7 +877,7 @@
       });
       for (const [id, n] of found) {
         if (n.type === "page" && !(kids(n) || []).length) { S.warnings.push(`Page '${n.id}' is empty, so it has no screenshot.`); continue; }
-        S.shots.push(id);
+        S.shots.push({ id, doc: structuredClone(S.doc) });  // the document as it is now, not at the end
       }
     },
     Export(nodeIds, format, outputPath, options) {
@@ -873,7 +900,8 @@
       const opts = {};
       for (const k of ["scale", "quality", "includeHtmlScaffold", "includeLayerNames", "includeLayerIds"]) if (o[k] != null) opts[k] = o[k];
       S.printed.push({ penxExport: S.exports.length });
-      S.exports.push({ nodes, format, outputPath, options: opts });
+      // unverified: Pen exports while the snippet runs; penx keeps the document and its layout of this moment
+      S.exports.push({ nodes, format, outputPath, options: opts, doc: structuredClone(S.doc), layout: layoutBoxes() });
     },
     Generate() {
       fail("Generate isn't available here. Don't call Generate again. Create or edit the image files next to the .pen file with your own tools and apply them as image fills with a relative url, or use placeholders.");
@@ -916,12 +944,32 @@
   self.root = "root";
   const BASE = new Set(Object.getOwnPropertyNames(self));
 
+  // The globals as they were before the last successful snippet, so Python can take that snippet back when
+  // its own part of the call (validation, screenshots, exports) fails: then no new global survives either.
+  let LAST = null;
+  function snapshot() {
+    const names = new Set(Object.getOwnPropertyNames(self));
+    const values = new Map();
+    for (const k of names) if (!BASE.has(k)) { try { values.set(k, self[k]); } catch {} }
+    return { names, values };
+  }
+  function restore(state) {
+    for (const k of Object.getOwnPropertyNames(self)) if (!state.names.has(k)) { try { delete self[k]; } catch {} }
+    for (const [k, v] of state.values) { try { self[k] = v; } catch {} }
+  }
+
   self.addEventListener("message", (ev) => {
+    if (ev.data && ev.data.rollback) {
+      if (LAST) restore(LAST);
+      LAST = null;
+      post({ nonce: ev.data.nonce, ok: true });
+      return;
+    }
     const { nonce, doc, source } = ev.data;
     S = { doc, source, idx: new Map(), parent: new Map(), taken: new Set(), printed: [], created: [], replaced: [],
           shots: [], exports: [], warnings: [], errors: [], failed: false };
     for (const p of doc.children || []) indexTree(p, doc);
-    const before = new Set(Object.getOwnPropertyNames(self));
+    const before = snapshot();
     try {
       (0, eval)(source);
     } catch (e) {
@@ -933,9 +981,8 @@
       }
       S.failed = true;
     }
-    if (S.failed) {
-      for (const k of Object.getOwnPropertyNames(self)) if (!before.has(k)) { try { delete self[k]; } catch {} }
-    }
+    if (S.failed) restore(before);  // also values the snippet reassigned before it failed
+    LAST = S.failed ? null : before;
     const globals = {};
     for (const k of Object.getOwnPropertyNames(self)) {
       if (BASE.has(k) || !IDENT.test(k)) continue;
@@ -947,8 +994,7 @@
     post({
       nonce, ok: !S.failed, doc: S.failed ? null : S.doc, errors: S.errors, warnings: S.warnings,
       printed: S.printed, created: S.created, replaced: S.replaced.map(([a, b]) => [a, b]),
-      shots: S.shots, exports: S.exports, globals,
-      layout: !S.failed && S.exports.length ? layoutBoxes() : undefined,
+      shots: S.failed ? [] : S.shots, exports: S.failed ? [] : S.exports, globals,
     });
     S = null;
   });

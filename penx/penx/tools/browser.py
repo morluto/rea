@@ -34,9 +34,11 @@ import random
 import re
 import string
 from pathlib import Path
-from urllib.parse import unquote, urlparse
+from urllib.parse import unquote, urljoin, urlparse
 
+from .. import fonts
 from ..pen import PenApp, PenAppError, PenCode
+from ..render.png import fence
 from .execute import ToolError, ToolResult
 
 ACTIONS = ("load-page", "import-to-canvas", "screenshot-to-canvas", "return-element", "return-screenshot", "cdp")
@@ -49,6 +51,7 @@ MAX_CAPTURE_DIMENSION = 16384
 CDP_DOMAINS = ("DOM", "Input", "Page", "Runtime", "Emulation", "CSS", "Accessibility")
 CDP_BLOCKED = {"Page.getCookies", "Page.deleteCookie", "Page.setDownloadBehavior", "Page.close", "Page.crash"}
 MAX_RESULT_CHARS = 64000
+MAX_REDIRECTS = 20  # Node fetch's limit (unverified: Pen downloads with Electron's net.fetch)
 SKIA_IMAGE_FORMATS = {"png", "jpg", "gif", "webp", "svg", "bmp"}  # unverified: @ha/shared SKIA_IMAGE_FORMATS
 VIEWPORT = {"width": 1280, "height": 800}  # unverified: the sidebar's size depends on Pen's window
 LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1"}
@@ -315,7 +318,7 @@ class Browser:
                 self.runtime._start()
             self._ctx = self.runtime._browser.new_context(viewport=VIEWPORT, service_workers="block",
                                                           accept_downloads=False)
-            self._ctx.route("**/*", lambda r, _req=None: r.continue_() if is_local(r.request.url) else r.abort())
+            fence(self._ctx, is_local)
         return self._ctx
 
     def _node(self, node_id: str) -> dict | None:
@@ -706,7 +709,8 @@ class Browser:
         if out["fonts"]:  # IMn: the page's own fonts join the document's, by family name
             have = s.doc.get("fonts") if isinstance(s.doc.get("fonts"), list) else []
             seen = {str(f.get("name", "")).strip().lower() for f in have if isinstance(f, dict)}
-            s.doc["fonts"] = have + [f for f in out["fonts"] if f["name"].strip().lower() not in seen]
+            new = [f for f in out["fonts"] if f["name"].strip().lower() not in seen]
+            s.doc["fonts"] = have + fonts.flat(new)  # written in the file's flat form ($8n)
         warnings += out["warnings"]
         root = out["nodes"][0]
         self._place(s, page, root)
@@ -773,11 +777,19 @@ class Browser:
     def _fetch(request, url: str) -> tuple[bytes, str] | None:
         if url.startswith("data:"):
             return decode_data_uri(url)
-        if not is_local(url):
-            return None  # penx makes no remote calls
-        try:
-            r = request.get(url, timeout=15000, fail_on_status_code=False)
-        except Exception:  # noqa: BLE001 - Pen logs failed downloads and goes on
+        for _ in range(MAX_REDIRECTS + 1):
+            if not is_local(url):
+                return None  # penx makes no remote calls, also not through a local redirect
+            try:  # redirects are followed here, one checked hop at a time
+                r = request.get(url, timeout=15000, fail_on_status_code=False, max_redirects=0)
+            except Exception:  # noqa: BLE001 - Pen logs failed downloads and goes on
+                return None
+            location = r.headers.get("location")
+            if 300 <= r.status < 400 and location:
+                url = urljoin(url, location)
+                continue
+            break
+        else:
             return None
         if not r.ok:
             return None
@@ -790,14 +802,17 @@ class Browser:
             return base64.b64decode(r["png"])
         return None
 
-    def close(self) -> None:
+    def close(self) -> list[str]:
+        """Close the browser context. If it will not close it stays owned here (a later close retries it) and
+        the reason is returned."""
         if self._ctx is not None:
             try:
                 self._ctx.close()
-            except Exception:  # noqa: BLE001
-                pass
+            except Exception as exc:  # noqa: BLE001
+                return [f"integrated browser context: {type(exc).__name__}: {exc}"]
         self._ctx = None
         self._targets.clear()
+        return []
 
 
 def _relative(path: Path, folder: Path) -> str:

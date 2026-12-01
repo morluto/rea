@@ -110,10 +110,46 @@ class VersionTests(unittest.TestCase):
         self.assertEqual(ld.doc["children"][0]["name"], page_name(1))
         self.assertEqual(page_name(1), "Page 1")
 
+    def test_2_9_imports_are_uri_encoded_per_segment(self):
+        ld = parse_bytes('{"version": "2.9", "children": [], "imports": {"a": "my lib/é (1).pen", '
+                         '"b": "pencil:x y"}}'.encode())
+        self.assertEqual(ld.doc["imports"], {"a": "my%20lib/%C3%A9%20(1).pen", "b": "pencil:x y"})
+
     def test_migration_that_throws_in_pen(self):
         with self.assertRaises(PenLoadError) as cm:
             parse_bytes(b'{"version": "2.22", "children": [{"type": "frame", "id": "a", "children": 5}]}')
         self.assertEqual(cm.exception.issue.code, "version.migration-failed")
+
+
+class FontTests(unittest.TestCase):
+    """The file's flat `fonts` records and the grouped form Pen's code writer reads (H8n / $8n)."""
+
+    FILE = [{"name": "Brand", "url": "fonts/brand-italic.woff2", "style": "italic", "weight": 700},
+            {"name": "Brand", "url": "fonts/brand.woff2"},
+            {"name": "Var", "url": "fonts/var.woff2", "weight": [100, 900],
+             "axes": [{"tag": "wght", "start": 100, "end": 900}]},
+            {"name": "Bad", "url": 5}]
+
+    def test_grouped_by_family(self):
+        from penx.fonts import grouped
+        self.assertEqual(grouped(self.FILE), [
+            {"name": "Brand", "styles": [{"url": "fonts/brand-italic.woff2", "weight": 700, "italic": True},
+                                         {"url": "fonts/brand.woff2", "weight": 400, "italic": False}]},
+            {"name": "Var", "styles": [{"url": "fonts/var.woff2", "weight": 100, "italic": False,
+                                        "axes": [{"tag": "wght", "start": 100, "end": 900}]}]}])
+
+    def test_flat_round_trip(self):
+        from penx.fonts import flat, grouped
+        self.assertEqual(flat(grouped(self.FILE)), self.FILE[:3])
+
+    def test_code_export_finds_the_documents_fonts(self):
+        from penx.export import font_face_css, font_usages
+        from penx.fonts import grouped
+        usages = font_usages([("Brand", "700", "italic")], grouped(self.FILE), [])
+        self.assertEqual([(u["isCustomFont"], u["styleIndex"]) for u in usages], [(True, 0)])
+        css = font_face_css(usages, lambda url: url)
+        self.assertIn('src: url("fonts/brand-italic.woff2")', css)
+        self.assertIn("font-style: italic;", css)
 
 
 if __name__ == "__main__":

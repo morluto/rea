@@ -43,6 +43,11 @@ def num(x: float) -> str:
     return number_to_string(oi(x) + 0.0)
 
 
+def attr(value) -> str:
+    """A document value written into an SVG attribute by hand (`emit` escapes element attributes itself)."""
+    return html.escape(str(value), quote=True)
+
+
 def px(x: float) -> str:
     return f"{num(x)}px"
 
@@ -756,10 +761,10 @@ class Writer:
         else:
             f = on[-1]
             if f["type"] == "color":
-                out += f' fill="{f["color"]}"'
+                out += f' fill="{attr(f["color"])}"'
             elif f["type"] in ("linear", "radial", "angular") and f["stops"]:
                 self.note(self.approximations, n, "SVG gradient fill drawn with its first stop colour")
-                out += f' fill="{with_alpha(f["stops"][0]["color"], f["opacityPercent"] / 100)}"'
+                out += f' fill="{attr(with_alpha(f["stops"][0]["color"], f["opacityPercent"] / 100))}"'
             else:
                 self.unresolved(n, f"fill.svg-unsupported: {f['type']}")
                 out += ' fill="none"'
@@ -772,11 +777,11 @@ class Writer:
             else:
                 if (p.get("strokeAlignment") or "center") != "center":
                     self.note(self.approximations, n, "SVG stroke drawn centred (Pen aligns it inside/outside)")
-                out += f' stroke="{color}" stroke-width="{num(max(sw))}" vector-effect="non-scaling-stroke"'
+                out += f' stroke="{attr(color)}" stroke-width="{num(max(sw))}" vector-effect="non-scaling-stroke"'
                 if p.get("lineCap"):
-                    out += f' stroke-linecap="{p["lineCap"]}"'
+                    out += f' stroke-linecap="{attr(p["lineCap"])}"'
                 if p.get("lineJoin"):
-                    out += f' stroke-linejoin="{p["lineJoin"]}"'
+                    out += f' stroke-linejoin="{attr(p["lineJoin"])}"'
                 if p.get("lineDash"):
                     out += f' stroke-dasharray="{" ".join(num(x) for x in p["lineDash"])}"'
         return out
@@ -804,12 +809,14 @@ class Writer:
         weight = p.get("iconFontWeight") or 200
         inner = (f'<text x="{num(max(1, w) / 2)}" y="{num(max(1, h) / 2)}" font-family="{html.escape(fam)}" '
                  f'font-size="{num(size)}" font-weight="{num(weight)}" text-anchor="middle" '
-                 f'dominant-baseline="central" fill="{color}" style="font-variation-settings: &#39;wght&#39; '
+                 f'dominant-baseline="central" fill="{attr(color)}" style="font-variation-settings: &#39;wght&#39; '
                  f'{num(weight)}">{html.escape(glyph)}</text>')
         self.svg_element(n, s, inner, extra)
 
     def text(self, n: PNode) -> None:
         p = n.p
+        if p.get("styledRuns"):
+            self.note(self.approximations, n, "styled text runs drawn in the text node's own style")
         s: dict = {}
         self.dc(s, n, SILHOUETTE)
         self.fc(s, n)

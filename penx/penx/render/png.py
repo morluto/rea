@@ -7,6 +7,7 @@ Chromium in Playwright's browser folder, then the installed Edge channel. Nothin
 from __future__ import annotations
 
 import os
+import re
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -101,6 +102,33 @@ def _launch(pw, browser: str | None):
                         f"{_browser_folder()}, no Edge): {exc}") from None
 
 
+def offline_only(url: str) -> bool:
+    return url.startswith(("file:", "data:", "blob:"))
+
+
+def fence(ctx, allow=offline_only, blocked: list | None = None) -> None:
+    """penx's one network policy for a browser context: a request or WebSocket whose URL `allow` refuses
+    is aborted (WebSockets bypass `route`, so they get their own handler). Refused URLs go to `blocked`."""
+    def request(r, _request=None):
+        if allow(r.request.url):
+            r.continue_()
+        else:
+            if blocked is not None:
+                blocked.append(r.request.url)
+            r.abort()
+
+    def socket(ws):
+        if allow(ws.url):
+            ws.connect_to_server()
+        else:
+            if blocked is not None:
+                blocked.append(ws.url)
+            ws.close()
+
+    ctx.route("**/*", request)
+    ctx.route_web_socket(re.compile(".*"), socket)
+
+
 MEASURE = """() => {
   const d = document.documentElement;
   return {scrollWidth: d.scrollWidth, clientWidth: d.clientWidth, height: d.scrollHeight,
@@ -122,16 +150,7 @@ def shoot(html_path: Path, out_dir: Path, widths=WIDTHS, height: int = 900, full
             for w in widths:
                 ctx = b.new_context(viewport={"width": w, "height": height}, device_scale_factor=1,
                                     service_workers="block")
-
-                def route(r, _request=None, *, run=run):
-                    u = r.request.url
-                    if u.startswith(("file:", "data:", "blob:")):
-                        r.continue_()
-                    else:
-                        run.blocked.append(u)
-                        r.abort()
-
-                ctx.route("**/*", route)
+                fence(ctx, blocked=run.blocked)
                 page = ctx.new_page()
                 page.on("console", lambda m, run=run: run.console_errors.append(m.text) if m.type == "error" else None)
                 page.goto(url, wait_until="load")

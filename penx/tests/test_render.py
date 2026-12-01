@@ -182,6 +182,23 @@ class CssMapping(unittest.TestCase):
                               "fill": "#000000"})).html
         self.assertIn('transform="matrix(0.5 0 0 0.5 -5 -5)"', html)
 
+    def test_svg_paint_values_are_escaped(self):
+        html = rendered(page({"type": "path", "id": "p", "geometry": "M0 0L4 4", "width": 4, "height": 4,
+                              "fill": '#000000" onload="x', "stroke": "#111111", "strokeWidth": 1})).html
+        self.assertNotIn('onload="x"', html)
+        self.assertIn("&quot; onload=&quot;x", html)
+
+    def test_numbers_after_close_path_are_rejected(self):
+        with self.assertRaises(svgpath.PathError):
+            svgpath.bounds("M0 0Z1 1")
+
+    def test_styled_runs_are_drawn_as_their_text(self):
+        res = rendered(page({"type": "text", "id": "t", "content": [{"content": "Hello "},
+                                                                     {"content": "world", "fontWeight": "700"}]}))
+        self.assertIn("Hello world", res.html)
+        self.assertIn({"reason": "styled text runs drawn in the text node's own style", "count": 1},
+                      res.report["approximations"])
+
     def test_notes_and_disabled_nodes_are_not_drawn(self):
         res = rendered(page({"type": "note", "id": "n", "content": "hi"},
                             {"type": "frame", "id": "off", "enabled": False, "fill": "$missing"}))

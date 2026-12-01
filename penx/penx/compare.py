@@ -20,7 +20,6 @@ from dataclasses import dataclass, field
 from html.parser import HTMLParser
 
 VOID = {"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr"}
-NUMBER = re.compile(r"-?\d*\.?\d+(?:e[-+]?\d+)?")
 
 
 @dataclass
@@ -133,21 +132,34 @@ def _text(e: Element) -> str:
     return " ".join(e.text.split())
 
 
-def normalize(v: str) -> str:
-    v = " ".join(v.split()).lower()
-    v = re.sub(r"\s*,\s*", ", ", v)
-    v = re.sub(r"\(\s*", "(", v)
-    return re.sub(r"\s*\)", ")", v)
+# A CSS value as tokens: url(...) and quoted strings (compared exactly), hex colours, numbers (compared within
+# 0.01), and the rest (keywords, units, functions, compared without case).
+_CSS_TOKEN = re.compile(r"""(?P<exact>url\((?:"[^"]*"|'[^']*'|[^)]*)\)|"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')"""
+                        r"|(?P<hex>#[0-9a-fA-F]+)(?![\w-])"
+                        r"|(?P<num>(?<![\w#.-])-?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?)"
+                        r"""|(?P<word>[^\s,()"']+|[,()])""")
+
+
+def _css_tokens(v: str) -> list[tuple[str, str]]:
+    return [(m.lastgroup, m.group(m.lastgroup)) for m in _CSS_TOKEN.finditer(v)]
 
 
 def same_value(a: str, b: str) -> bool:
-    a, b = normalize(a), normalize(b)
-    if a == b:
-        return True
-    na, nb = NUMBER.findall(a), NUMBER.findall(b)
-    if len(na) != len(nb) or NUMBER.sub("#", a) != NUMBER.sub("#", b):
+    ta, tb = _css_tokens(a), _css_tokens(b)
+    if len(ta) != len(tb):
         return False
-    return all(abs(float(x) - float(y)) <= 0.01 for x, y in zip(na, nb))
+    for (ka, va), (kb, vb) in zip(ta, tb):
+        if ka != kb:
+            return False
+        if ka == "exact":
+            if va != vb:
+                return False
+        elif ka == "num":
+            if abs(float(va) - float(vb)) > 0.01:
+                return False
+        elif va.lower() != vb.lower():
+            return False
+    return True
 
 
 def compare(reference_html: str, candidate_html: str, examples: int = 3) -> dict:

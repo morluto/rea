@@ -28,6 +28,7 @@ from pathlib import Path
 
 from .. import check
 from ..penio import PenLoadError, load, parse_bytes, serialize, write_document
+from ..render.png import fence
 from .store import file_uri, pending_recovery
 
 HERE = Path(__file__).resolve().parent
@@ -63,6 +64,7 @@ class Runtime:
         self.browser_path = browser
         self.timeout = timeout
         self._pw = self._browser = self._ctx = self._page = None
+        self._unclosed: list[tuple[object, str]] = []  # contexts whose close failed, with why
 
     def _start(self):
         from ..render.png import _launch, _playwright  # noqa: PLC0415 - Playwright is optional for penx
@@ -70,8 +72,7 @@ class Runtime:
         self._pw = _playwright()().start()
         self._browser, _ = _launch(self._pw, self.browser_path)
         self._ctx = self._browser.new_context(service_workers="block")
-        self._ctx.route("**/*", lambda r, _req=None: r.continue_() if r.request.url.startswith(("file:", "data:", "blob:"))
-                        else r.abort())
+        fence(self._ctx)
         self._page = self._ctx.new_page()
         self._page.set_content(PAGE)
         self._spawn()
@@ -103,6 +104,22 @@ class Runtime:
             return {"ok": False, "errors": [f"penx: {why}; global variables from earlier calls were lost"],
                     "globals": {}}
         return result
+
+    def rollback(self) -> None:
+        """Take back the globals of the last successful `run` (its Python side failed afterwards)."""
+        if self._page is None:
+            return
+        nonce = _short_id() + _short_id()
+        done = self._page.evaluate("""({nonce, timeout}) => new Promise(resolve => {
+            const w = window.__penxWorker;
+            const finish = v => { clearTimeout(t); w.removeEventListener("message", h); resolve(v); };
+            const h = ev => { if (ev.data && ev.data.nonce === nonce) finish(true); };
+            const t = setTimeout(() => finish(false), timeout);
+            w.addEventListener("message", h);
+            w.postMessage({nonce, rollback: true});
+        })""", {"nonce": nonce, "timeout": int(self.timeout * 1000)})
+        if not done:  # the Worker is stuck: a fresh one has no globals at all
+            self._spawn()
 
     def call_pen(self, code: str, entry: str, args: list, modules: dict[str, str] | None = None,
                  timeout: float | None = None) -> dict:
@@ -138,23 +155,21 @@ class Runtime:
             self._start()
         ctx = self._browser.new_context(viewport={"width": 1280, "height": 900}, device_scale_factor=scale,
                                         service_workers="block")
-        ctx.route("**/*", lambda r, _req=None: r.continue_() if r.request.url.startswith(("file:", "data:", "blob:"))
-                  else r.abort())
+        fence(ctx)
         try:
             page = ctx.new_page()
             page.goto(html_path.resolve().as_uri(), wait_until="load")
             page.evaluate("document.fonts ? document.fonts.ready.then(() => true) : true")
             return page.locator(".penx-canvas").screenshot(path=str(out))
         finally:
-            ctx.close()
+            self._release(ctx)
 
     def _local_context(self, scale: float = 1.0):
         if self._browser is None:
             self._start()
         ctx = self._browser.new_context(viewport={"width": 1280, "height": 900}, device_scale_factor=scale,
                                         service_workers="block")
-        ctx.route("**/*", lambda r, _req=None: r.continue_() if r.request.url.startswith(("file:", "data:", "blob:"))
-                  else r.abort())
+        fence(ctx)
         return ctx
 
     @staticmethod
@@ -172,7 +187,7 @@ class Runtime:
         try:
             box = self._open(ctx, html_path).locator(".penx-canvas").bounding_box()
         finally:
-            ctx.close()
+            self._release(ctx)
         w, h = math.ceil(box["width"] * scale), math.ceil(box["height"] * scale)
         longest = max(w, h)
         if longest > limit:
@@ -200,7 +215,7 @@ class Runtime:
             }""", {"png": base64.b64encode(png).decode("ascii"), "w": w, "h": h, "mime": mime,
                    "quality": quality, "background": background})
         finally:
-            ctx.close()
+            self._release(ctx)
         return base64.b64decode(encoded)
 
     def svg(self, html_path: Path) -> bytes:
@@ -221,7 +236,7 @@ class Runtime:
                        `<div xmlns="http://www.w3.org/1999/xhtml">${style}${body}</div></foreignObject></svg>`;
             }""")
         finally:
-            ctx.close()
+            self._release(ctx)
         return text.encode("utf-8")
 
     def pdf(self, pages: list[Path]) -> bytes:
@@ -254,16 +269,43 @@ class Runtime:
             return page.pdf(width=f"{w0 / 72}in", height=f"{h0 / 72}in", print_background=True, prefer_css_page_size=True,
                             scale=4 / 3, margin={"top": "0", "right": "0", "bottom": "0", "left": "0"})
         finally:
-            ctx.close()
+            self._release(ctx)
 
-    def close(self):
-        for closer in (self._browser, self._pw):
-            if closer is not None:
-                try:
-                    closer.close() if closer is self._browser else closer.stop()
-                except Exception:  # noqa: BLE001 - best effort at shutdown
-                    pass
-        self._pw = self._browser = self._ctx = self._page = None
+    def _release(self, ctx) -> None:
+        """Close a per-call browser context; one that will not close stays owned here until `close`."""
+        try:
+            ctx.close()
+        except Exception as exc:  # noqa: BLE001 - kept, retried and reported by close()
+            self._unclosed.append((ctx, f"{type(exc).__name__}: {exc}"))
+
+    def close(self) -> list[str]:
+        """Close the contexts, the browser, then Playwright. Returns why any of them did not close; those stay
+        owned by this Runtime (a later close retries them)."""
+        failed, kept = [], []
+        for ctx, _ in self._unclosed:
+            try:
+                ctx.close()
+            except Exception as exc:  # noqa: BLE001
+                kept.append((ctx, f"{type(exc).__name__}: {exc}"))
+        self._unclosed = kept
+        failed += [f"browser context: {why}" for _, why in kept]
+        if self._browser is not None:
+            try:
+                self._browser.close()
+            except Exception as exc:  # noqa: BLE001
+                failed.append(f"browser: {type(exc).__name__}: {exc}")
+            else:
+                self._browser = self._ctx = self._page = None
+        if self._pw is not None:
+            try:
+                self._pw.stop()
+            except Exception as exc:  # noqa: BLE001
+                failed.append(f"playwright driver: {type(exc).__name__}: {exc}")
+            else:
+                self._pw = None
+                self._browser = self._ctx = self._page = None  # the driver took its browser with it
+                self._unclosed = []
+        return failed
 
 
 def _issue_key(i) -> tuple:
@@ -376,8 +418,9 @@ class Session:
         if r.get("ok"):
             try:
                 extra, images = self._after(r)
-            except ToolError as exc:
-                r = {"ok": False, "errors": [str(exc)]}
+            except Exception as exc:  # noqa: BLE001 - the call fails as a whole: document and globals stay as before
+                self.runtime.rollback()
+                r = {"ok": False, "errors": [str(exc) if isinstance(exc, ToolError) else f"{type(exc).__name__}: {exc}"]}
         if not r.get("ok"):
             if edit_id is not None:
                 self.failed_sources[edit_id] = source
@@ -405,7 +448,6 @@ class Session:
         warnings = list(r.get("warnings") or [])
         now = self._issues(r["doc"])
         fresh = [i for i in now if _issue_key(i) not in self._known]
-        self._known = {_issue_key(i) for i in now}
         warnings += [f"[{i.severity} {i.code}] {i.path or '/'}: {i.message}" for i in fresh]
         images: list[bytes] = []
         shots = r.get("shots") or []
@@ -413,14 +455,15 @@ class Session:
         lines: dict[int, list[str]] = {}
         if shots:
             with tempfile.TemporaryDirectory(prefix="penx-execute-") as tmp:
-                for nid in shots:
-                    images.append(self._shot(r["doc"], nid, Path(tmp), 1.0))
+                for shot in shots:  # each drawn from the document as it was when TakeScreenshot ran
+                    images.append(self._shot(shot["doc"], shot["id"], Path(tmp), 1.0))
+            r["shots"] = [shot["id"] for shot in shots]
         if exports:
             from ..export import Exporter, ExportError  # noqa: PLC0415
             from ..pen import PenAppError  # noqa: PLC0415
 
-            exporter = Exporter(r["doc"], self.path, self.workspace, self.runtime, self._code, r.get("layout"))
-            for i, x in enumerate(exports):
+            for i, x in enumerate(exports):  # each from the document and layout as they were when Export ran
+                exporter = Exporter(x["doc"], self.path, self.workspace, self.runtime, self._code, x.get("layout"))
                 try:
                     done = exporter.run(x["nodes"], x["format"], x["outputPath"], x["options"])
                 except (ExportError, PenAppError, OSError) as exc:
@@ -435,6 +478,7 @@ class Session:
         r["printed"] = printed
         if warnings:
             extra += "\n## Warnings\n" + "\n".join(f"- {w}" for w in warnings) + "\n"
+        self._known = {_issue_key(i) for i in now}  # only once the call succeeds
         return extra, images
 
     def _code(self):
@@ -472,7 +516,7 @@ class Session:
         return ToolResult(f"Unknown tool '{name}'", is_error=True)
 
     def close(self):
-        self.runtime.close()
+        return self.runtime.close()
 
 
 class _EditError(ToolError):

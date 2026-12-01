@@ -62,6 +62,13 @@ class WriteTests(Workdir):
         self.assertEqual((self.dir / "a.pen.bak-1").read_bytes(), b"one")
         self.assertEqual((self.dir / "a.pen.bak-8").read_bytes(), b"two")
 
+    def test_backup_names_are_matched_literally(self):
+        p = self.dir / "a[1].pen"
+        p.write_bytes(b"one")
+        (self.dir / "a1.pen.bak-5").write_bytes(b"other file's backup")
+        self.assertEqual(write_document(p, b"two"), self.dir / "a[1].pen.bak-1")
+        self.assertEqual(write_document(p, b"three"), self.dir / "a[1].pen.bak-2")
+
     def test_failed_replace_keeps_the_file_and_leaves_no_temp(self):
         p = self.dir / "a.pen"
         p.write_bytes(b"keep")

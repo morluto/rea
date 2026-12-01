@@ -13,6 +13,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from penx.serve import serve
 from penx.tools.app import App
 from penx.tools.execute import TOOLS, Runtime, Session
 
@@ -265,6 +266,79 @@ class Execute(_Doc):
         self.assertIn("run Pen's code writer from the Pen app", r.text)
 
 
+NESTED_DOC = {"version": "2.26", "children": [{"type": "page", "id": "pg", "name": "P", "children": [
+    {"type": "frame", "id": "inner", "reusable": True, "x": 0, "y": 0, "width": 80, "height": 30,
+     "layout": "horizontal", "padding": 5, "children": [
+         {"type": "frame", "id": "box", "width": "fill_container", "height": 20, "layout": "none", "children": [
+             {"type": "text", "id": "leaf", "content": "A"}]}]},
+    {"type": "frame", "id": "outer", "reusable": True, "x": 0, "y": 100, "width": 100, "height": 40, "children": [
+        {"type": "ref", "id": "in1", "ref": "inner", "descendants": {"leaf": {"content": "B"}}}]},
+    {"type": "ref", "id": "o1", "ref": "outer", "x": 0, "y": 200, "descendants": {"in1/leaf": {"content": "C"}}}]}]}
+
+
+@unittest.skipUnless(HAS_PLAYWRIGHT, "playwright is not installed for this Python")
+class Instances(unittest.TestCase):
+    """The sandbox expands instances as Pen's Pce does (render/tree.py): keys, nested overrides, layout ids."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        path = Path(self.tmp.name) / "nested.pen"
+        path.write_text(json.dumps(NESTED_DOC), encoding="utf-8")
+        self.s = Session(path, Runtime(timeout=5))
+
+    def tearDown(self):
+        self.s.close()
+        self.tmp.cleanup()
+
+    def printed(self, code):
+        r = self.s.execute({"uri": self.s.uri, "input": f"Print(JSON.stringify({code}))"})
+        self.assertFalse(r.is_error, r.text)
+        return json.loads(r.text.split("## Print output\n")[1].strip())
+
+    def test_outer_overrides_reach_nested_instances(self):
+        self.assertEqual(self.printed('Get("o1/in1/leaf").content'), "C")
+        self.assertEqual(self.printed('Get("in1/leaf").content'), "B")
+        texts = self.printed('Get("o1", n => n.type === "text" && [n.id, n.content], {resolveInstances: true})')
+        self.assertEqual([t for t in texts if t], [["o1/in1/leaf", "C"]])
+        r = self.s.execute({"uri": self.s.uri, "input": 'Update("o1/in1/box/leaf", {content: "D"})'})
+        self.assertFalse(r.is_error, r.text)
+        self.assertEqual(self.s.doc["children"][0]["children"][2]["descendants"], {"in1/leaf": {"content": "D"}})
+
+    def test_layout_reaches_instance_contents(self):
+        # laid out: box fills inner's 80 - 2 * 5 padding (the stored numbers would give width 0)
+        self.assertEqual(self.printed('Get("o1/in1/box", (n, c) => { c.skipChildren(); return c.bounds; })'),
+                         [{"x": 5, "y": 5, "width": 70, "height": 20}])
+
+    def test_layout_ids_match_the_exporter(self):
+        from penx.export import _scene, layout_key
+        ids = set(self.printed('Get("pg", n => n.id, {resolveInstances: true})'))
+
+        def keys(n):
+            yield layout_key(n)
+            for c in n.children:
+                yield from keys(c)
+        self.assertEqual({k for p in _scene(self.s.doc) for k in keys(p)}, ids)
+
+    def test_delete_detaches_with_every_override(self):
+        r = self.s.execute({"uri": self.s.uri, "input": 'Delete("outer")'})
+        self.assertFalse(r.is_error, r.text)
+        copy = self.s.doc["children"][0]["children"][-1]
+        self.assertEqual(copy["id"], "o1")
+        self.assertEqual([n.get("content") for n in _walk(copy) if n.get("type") == "text"], ["C"])
+
+    def test_failed_export_rolls_back_globals_and_export_sees_call_time_state(self):
+        before = json.dumps(self.s.doc)
+        r = self.s.execute({"uri": self.s.uri, "input": 'kept = 1\nExport(["inner"],"html-css","out.html")'})
+        self.assertTrue(r.is_error)
+        self.assertEqual(json.dumps(self.s.doc), before)
+        self.assertEqual(self.printed("typeof kept"), "undefined")
+        r = self.s.execute({"uri": self.s.uri, "input":
+                            'Export(["inner"],"png","a",{scale:1})\nUpdate("inner",{width:10})'})
+        self.assertFalse(r.is_error, r.text)
+        png = (Path(self.tmp.name) / "a" / "inner.png").read_bytes()
+        self.assertEqual(struct.unpack(">II", png[16:24])[0], 80)
+
+
 def _walk(n):
     if isinstance(n, dict):
         yield n
@@ -294,6 +368,58 @@ class Protocol(unittest.TestCase):
             self.assertTrue(all(t in TOOLS["tools"] for t in listed))  # Pen's definitions, unchanged
             self.assertIn("# Current App State", replies[2]["result"]["content"][0]["text"])
             self.assertEqual(replies[3]["error"]["code"], -32601)
+
+    def _serve(self, msgs, app):
+        import io
+        out, err = io.BytesIO(), io.StringIO()
+        code = serve(app, io.BytesIO(("\n".join(json.dumps(m) for m in msgs) + "\n").encode()), out, err)
+        return code, [json.loads(x) for x in out.getvalue().splitlines()], err.getvalue()
+
+    def test_arguments_are_checked_against_the_advertised_schema(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "doc.pen"
+            shutil.copy(VALID, p)
+            call = lambda i, name, args: {"jsonrpc": "2.0", "id": i, "method": "tools/call",  # noqa: E731
+                                          "params": {"name": name, "arguments": args}}
+            code, replies, _ = self._serve([call(1, "execute", {"input": "Print(1)"}),
+                                            call(2, "save", {"uri": 5}),
+                                            call(3, "get_app_state", {})], App(p, Runtime(timeout=3)))
+            self.assertEqual(code, 0)
+            self.assertEqual([(r["id"], r.get("error", {}).get("code")) for r in replies], [(1, -32602), (2, -32602), (3, None)])
+            self.assertIn("'uri' is required", replies[0]["error"]["message"])
+            self.assertIn("arguments.uri: expected string", replies[1]["error"]["message"])
+            self.assertEqual(json.loads(p.read_text(encoding="utf-8")), json.loads(VALID.read_text(encoding="utf-8")))
+
+    def test_cancelled_requests_that_have_not_started_are_dropped_and_ping_is_answered(self):
+        msgs = [{"jsonrpc": "2.0", "method": "notifications/cancelled", "params": {"requestId": 7, "reason": "x"}},
+                {"jsonrpc": "2.0", "id": 7, "method": "tools/call", "params": {"name": "get_app_state", "arguments": {}}},
+                {"jsonrpc": "2.0", "id": 8, "method": "ping"},
+                {"jsonrpc": "2.0", "id": 9, "method": "tools/list"}]
+        code, replies, _ = self._serve(msgs, App(runtime=Runtime()))
+        self.assertEqual(code, 0)
+        self.assertEqual(sorted(r["id"] for r in replies), [8, 9])
+
+    def test_resources_that_do_not_close_stay_owned_and_are_reported(self):
+        class Stuck:
+            def __init__(self):
+                self.calls, self.fail = 0, True
+
+            def close(self):
+                self.calls += 1
+                if self.fail:
+                    raise RuntimeError("still busy")
+
+        rt, ctx, browser = Runtime(), Stuck(), Stuck()
+        rt._release(ctx)
+        rt._browser = browser
+        code, _, err = self._serve([], App(runtime=rt))
+        self.assertEqual(code, 1)
+        self.assertIn("could not close browser context: RuntimeError: still busy", err)
+        self.assertIn("could not close browser: RuntimeError: still busy", err)
+        self.assertIs(rt._browser, browser)  # kept: a later close retries it
+        ctx.fail = browser.fail = False
+        self.assertEqual(rt.close(), [])
+        self.assertEqual((ctx.calls, browser.calls, rt._browser, rt._unclosed), (3, 2, None, []))
 
 
 @unittest.skipUnless(HAS_PLAYWRIGHT and HARNESS.is_file(), "needs playwright and the inspection harness")

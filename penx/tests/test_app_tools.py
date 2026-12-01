@@ -81,7 +81,9 @@ class Asar(unittest.TestCase):
             (Path(d) / "package.json").write_text("{}", encoding="utf-8")
             app = pen.PenApp(d)
             self.assertEqual(app.read_skill_file("guide/../SKILL.md"), "s")
-            for bad in ("../../package.json", "/etc/passwd", "C:/x.md"):
+            (Path(d) / "out" / "skills" / "pen-dev-x").mkdir()
+            (Path(d) / "out" / "skills" / "pen-dev-x" / "a.md").write_text("sibling", encoding="utf-8")
+            for bad in ("../../package.json", "/etc/passwd", "C:/x.md", "../pen-dev-x/a.md"):
                 with self.assertRaisesRegex(pen.PenAppError, "Invalid skill path"):
                     app.read_skill_file(bad)
             with self.assertRaisesRegex(pen.PenAppError, "EISDIR"):

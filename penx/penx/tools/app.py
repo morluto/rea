@@ -281,6 +281,10 @@ class App:
             if name == "start_task":
                 return ToolResult(self.start_task(args))
             if name == "browser":
+                # Pen routes the call by `uri` to the editor window holding that document; penx holds one.
+                # Without a document (a browser-only chat) there is no canvas to mix up, so any uri goes.
+                if self.session is not None:
+                    self.session._check_uri(args)
                 if not args.get("nodeId"):
                     self._sidebar_open = True
                 return self.browser().call(args)
@@ -288,7 +292,7 @@ class App:
             return ToolResult(str(exc), is_error=True)
         return ToolResult(f"Unknown tool '{name}'", is_error=True)
 
-    def close(self):
-        if self._browser is not None:
-            self._browser.close()
-        self.runtime.close()
+    def close(self) -> list[str]:
+        """Release the browser pieces; returns why any of them could not be closed (they stay owned)."""
+        failed = self._browser.close() if self._browser is not None else []
+        return failed + self.runtime.close()

@@ -234,13 +234,26 @@ def is_pen_format(ld: Loaded) -> bool:
 
 
 def next_backup(path: Path) -> Path:
-    """`<name>.bak-N` with N one past the highest existing number."""
-    taken = []
-    for p in path.parent.glob(path.name + ".bak-*"):
-        suffix = p.name[len(path.name) + len(".bak-"):]
-        if suffix.isdigit():
-            taken.append(int(suffix))
-    return path.with_name(f"{path.name}.bak-{max(taken, default=0) + 1}")
+    """`<name>.bak-N` with N one past the highest existing number (the name is matched literally, so
+    `[`, `*` or `?` in a file name are not patterns)."""
+    prefix = path.name + ".bak-"
+    taken = [int(p.name[len(prefix):]) for p in path.parent.iterdir()
+             if p.name.startswith(prefix) and p.name[len(prefix):].isdigit()]
+    return path.with_name(f"{prefix}{max(taken, default=0) + 1}")
+
+
+def _reserve_backup(path: Path) -> Path:
+    """Copy `path` to a new `<name>.bak-N`, created exclusively so no backup is ever overwritten, even by
+    a save running at the same time."""
+    while True:
+        backup = next_backup(path)
+        try:
+            with open(backup, "xb") as out, open(path, "rb") as src:
+                shutil.copyfileobj(src, out)
+        except FileExistsError:
+            continue
+        shutil.copystat(path, backup)
+        return backup
 
 
 def write_document(path: str | Path, data: bytes) -> Path | None:
@@ -249,8 +262,7 @@ def write_document(path: str | Path, data: bytes) -> Path | None:
     path = Path(path)
     backup = None
     if path.exists():
-        backup = next_backup(path)
-        shutil.copy2(path, backup)
+        backup = _reserve_backup(path)
     fd, tmp = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=path.parent)
     try:
         with os.fdopen(fd, "wb") as f:

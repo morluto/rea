@@ -124,7 +124,7 @@ def _summary(ld: Loaded, notes: list[Issue], max_coord: float) -> dict:
         get(v.node, "reusable"), (bool, dict))]
     refs = [v for v in nodes if get(v.node, "type") == "ref"]
     issues, _ = check.run(ld, max_coord)
-    return {
+    return _omitted_as_null({
         "file": str(ld.path) if ld.path else None,
         "bytes": len(ld.raw),
         "encoding": {"bom": ld.bom, "newline": {"\r\n": "CRLF", "\n": "LF"}[ld.newline], "indent": ld.indent,
@@ -147,7 +147,18 @@ def _summary(ld: Loaded, notes: list[Issue], max_coord: float) -> dict:
         "fileToken": isinstance(get(doc, "fileToken"), str),
         "penState": [n.as_dict() for n in notes],
         "issues": check.summarize(notes + issues),
-    }
+    })
+
+
+def _omitted_as_null(v):
+    """An omitted optional field (an unnamed page or component, no version) shows as null."""
+    if v is UNDEF:
+        return None
+    if isinstance(v, dict):
+        return {k: _omitted_as_null(x) for k, x in v.items()}
+    if isinstance(v, list):
+        return [_omitted_as_null(x) for x in v]
+    return v
 
 
 def _print_summary(s: dict) -> None:

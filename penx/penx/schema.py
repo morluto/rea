@@ -63,8 +63,18 @@ def one_of(values) -> str:
     return "expected one of: " + ", ".join(f'"{v}"' for v in values) + ", got "
 
 
+SENSITIVE = ("fileToken",)  # the document's pen.dev file token: never written into a message
+
+
+def _redacted(obj):
+    if isinstance(obj, dict) and any(has(obj, k) for k in SENSITIVE):
+        return {k: ("[redacted]" if k in SENSITIVE else v) for k, v in obj.items()}
+    return obj
+
+
 def _missing(c: Ctx, path: str, obj) -> None:
-    c.err(path, "missing required property, got " + J(obj))
+    """Pen's text names the whole containing object; a file token in it is redacted (penx difference)."""
+    c.err(path, "missing required property, got " + J(_redacted(obj)))
 
 
 def _unexpected_keys(c: Ctx, obj: dict, n: str, allowed) -> None:
@@ -1067,7 +1077,8 @@ def document(t, c: Ctx, n: str = "") -> None:  # $mn
         _missing(c, n + "/version", a)
     elif get(a, "version") is not UNDEF and get(a, "version") != DOCUMENT_VERSION:
         c.err(n + "/version", f'expected "{DOCUMENT_VERSION}", got ' + J(get(a, "version")))
-    _typed(c, a, n, "fileToken", "string")
+    if get(a, "fileToken") is not UNDEF and typeof(get(a, "fileToken")) != "string":
+        c.err(n + "/fileToken", f"expected string, got {typeof(get(a, 'fileToken'))} [redacted]")
     fonts = get(a, "fonts")
     if fonts is not UNDEF:
         if not isinstance(fonts, list):

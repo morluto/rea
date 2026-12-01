@@ -308,7 +308,13 @@ def convert(raw: dict, lookup) -> tuple[dict, list[str], list[str]]:
         p["hSizing"] = sizing(raw.get("width") if isinstance(raw.get("width"), str) else None)[0]
         p["vSizing"] = sizing(raw.get("height") if isinstance(raw.get("height"), str) else None)[0]
     elif kind == "text":
-        p["content"] = raw.get("content") if isinstance(raw.get("content"), str) else ""
+        content = raw.get("content")
+        if isinstance(content, list):  # styled runs: their text, in order; each run's own style is not drawn
+            p["content"] = "".join(r["content"] for r in content if isinstance(r, dict) and isinstance(
+                r.get("content"), str))
+            p["styledRuns"] = len(content)
+        else:
+            p["content"] = content if isinstance(content, str) else ""
         for key, fn in (("fontSize", r.num), ("fontFamily", r.text), ("fontWeight", r.text),
                         ("fontStyle", r.text), ("letterSpacing", r.num)):
             v = fn(raw.get(key))

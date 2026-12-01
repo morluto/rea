@@ -80,6 +80,17 @@ class InspectCommand(unittest.TestCase):
         self.assertEqual(s["issues"]["counts"]["error"], 0)
         self.assertFalse(s["fileToken"])
 
+    def test_json_summary_of_unnamed_pages(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "u.pen"
+            p.write_text(json.dumps({"version": "2.26", "children": [{"type": "page", "id": "p", "children": [
+                {"type": "frame", "id": "c", "reusable": True, "children": []}]}]}), encoding="utf-8")
+            code, out, err = run_cli("inspect", "--json", p)
+            self.assertEqual(code, 0, err)
+            s = json.loads(out)
+            self.assertEqual([r["id"] for r in s["reusable"]], ["c"])
+            self.assertIn('"name": null', out)
+
     def test_text_summary(self):
         code, out, _ = run_cli("inspect", VALID)
         self.assertEqual(code, 0)

@@ -31,9 +31,10 @@ from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import unquote, urlparse
 
+from . import fonts
 from .pen import PenCode, declared_before
 from .render import html as H
-from .render.tree import expand
+from .render.tree import _yne, expand
 
 FORMATS = ("png", "jpeg", "webp", "pdf", "svg", "html-tailwind", "html-css")  # e9
 HTML_FORMATS = ("html-tailwind", "html-css")
@@ -90,16 +91,25 @@ def _offset(n: H.PNode) -> tuple[float, float]:
 
 
 def layout_key(n: H.PNode) -> str:
-    """The key of `n` in the sandbox's layout boxes: its id, or `instance/…/id` inside an instance (the ids
-    from the outermost instance down, as the sandbox expands them)."""
-    parts = []
+    """The key of `n` in the sandbox's layout boxes: its id, or `instance/key` inside an instance, where
+    `instance` is the stored instance and `key` the path Pen's Pce gives the node (render/tree.py)."""
+    chain = []
     a = n
     while a is not None:
-        parts.append(a.r.id)
-        if not a.r.clone:
-            break
+        chain.append(a)
         a = a.parent
-    return "/".join(reversed(parts))
+    chain.reverse()
+    outer, key = None, None  # the stored instance's id, the key below it
+    for p, a in zip([None] + chain, chain):
+        if p is None or (outer is None and not p.r.boundary):
+            continue  # stored node
+        if outer is None:
+            outer, key = p.r.id, a.r.id
+        elif a.r.clone:
+            key = f"{key}/{a.r.id}" if p.r.boundary else _yne(key, a.r.id)
+        else:
+            key = a.r.id
+    return n.r.id if outer is None else f"{outer}/{key}"
 
 
 def _laid(n: H.PNode, boxes: dict | None) -> dict | None:
@@ -441,7 +451,7 @@ class Exporter:
             self._formatter = PenFormatter(code)
         if self._index is None:
             self._index = font_index(code)
-        doc_fonts = [f for f in self.doc.get("fonts") or [] if isinstance(f, dict)]
+        doc_fonts = fonts.grouped(self.doc.get("fonts"))  # the file's flat records, grouped as Pen reads them
         usages = font_usages(w.font_usages, doc_fonts, self._index)
         faces = font_face_css(usages, lambda url: w.asset_url(url))
         text = self._formatter.finalize(fmt, [pen_tree(e) for e in w.roots], opts, body_background(roots), usages,

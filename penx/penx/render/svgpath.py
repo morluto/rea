@@ -104,6 +104,8 @@ def bounds(d: str) -> tuple[float, float, float, float] | None:
             raise PathError("path data must start with a command")
         up = cmd.upper()
         n = ARGS[up]
+        if n == 0:  # a number after Z: SVG path data is in error from here
+            raise PathError(f"unexpected number {t!r} after {cmd}")
         if i + n > len(toks):
             raise PathError(f"truncated {cmd} command")
         try:

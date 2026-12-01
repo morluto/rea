@@ -9,7 +9,7 @@ from __future__ import annotations
 import json
 import math
 import re
-from urllib.parse import quote
+from urllib.parse import quote as url_quote
 
 
 class _Undefined:
@@ -209,6 +209,6 @@ def to_plain(v):
 def encode_uri_component(s: str) -> str:
     """`encodeURIComponent`. Raises ValueError on lone surrogates, as JS raises URIError."""
     try:
-        return quote(s, safe="-_.!~*'()", encoding="utf-8", errors="strict")
+        return url_quote(s, safe="-_.!~*'()", encoding="utf-8", errors="strict")
     except UnicodeEncodeError as exc:
         raise ValueError("URI malformed") from exc

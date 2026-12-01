@@ -14,7 +14,8 @@ from pathlib import Path
 
 from penx import schema
 from penx.tools.app import App
-from penx.tools.browser import import_file, is_local, sanitize_site
+from penx.render.png import fence
+from penx.tools.browser import Browser, import_file, is_local, sanitize_site
 from penx.tools.execute import Runtime, image_content
 
 HAS_PLAYWRIGHT = importlib.util.find_spec("playwright") is not None
@@ -45,6 +46,57 @@ class Rules(unittest.TestCase):
             self.assertTrue(is_local(url), url)
         for url in ("https://example.com/", "http://localhost.example.com/", "ftp://localhost/", "http://10.0.0.1/"):
             self.assertFalse(is_local(url), url)
+
+    def test_downloads_follow_only_local_redirects(self):
+        class Resp:
+            def __init__(self, status, location=None, body=b""):
+                self.status, self.ok, self._body = status, 200 <= status < 300, body
+                self.headers = {"location": location} if location else {"content-type": "image/png"}
+
+            def body(self):
+                return self._body
+
+        class Request:
+            def __init__(self, routes):
+                self.routes, self.asked = routes, []
+
+            def get(self, url, **kw):
+                self.asked.append(url)
+                assert kw.get("max_redirects") == 0, kw
+                return self.routes[url]
+
+        req = Request({"http://127.0.0.1:9/a": Resp(302, "/b"), "http://127.0.0.1:9/b": Resp(200, body=DOT),
+                       "http://127.0.0.1:9/out": Resp(301, "https://example.com/x.png")})
+        self.assertEqual(Browser._fetch(req, "http://127.0.0.1:9/a"), (DOT, "image/png"))
+        self.assertIsNone(Browser._fetch(req, "http://127.0.0.1:9/out"))
+        self.assertNotIn("https://example.com/x.png", req.asked)
+
+    def test_fence_covers_requests_and_websockets(self):
+        class Ctx:
+            def route(self, pattern, handler):
+                self.request = handler
+
+            def route_web_socket(self, pattern, handler):
+                self.socket = handler
+
+        class Socket:
+            def __init__(self, url):
+                self.url, self.did = url, None
+
+            def connect_to_server(self):
+                self.did = "connected"
+
+            def close(self):
+                self.did = "closed"
+
+        ctx, blocked = Ctx(), []
+        fence(ctx, is_local, blocked)
+        remote, local = Socket("wss://example.com/live"), Socket("ws://127.0.0.1:9/live")
+        ctx.socket(remote)
+        ctx.socket(local)
+        self.assertEqual((remote.did, local.did), ("closed", "connected"))
+        self.assertEqual(blocked, ["wss://example.com/live"])
+        self.assertTrue(fence.__module__.endswith("render.png"))  # the one policy every context uses
 
     def test_site_names_and_import_files(self):
         self.assertEqual(sanitize_site("https://www.Example.com/x"), "example.com")
@@ -77,7 +129,7 @@ class LocalPage(unittest.TestCase):
         cls.doc = root / "doc.pen"
         cls.doc.write_text(json.dumps(DOC), encoding="utf-8")
         cls.app = App(cls.doc, Runtime(timeout=60), pen_app=SNAPSHOT, enable_browser=True)
-        r = cls.app.call("browser", {"action": "load-page", "url": cls.url})
+        r = cls.app.call("browser", {"uri": cls.doc.as_uri(), "action": "load-page", "url": cls.url})
         assert not r.is_error, r.text
         cls.loaded = r.text
 
@@ -87,7 +139,7 @@ class LocalPage(unittest.TestCase):
         cls.tmp.cleanup()
 
     def call(self, **args):
-        return self.app.call("browser", args)
+        return self.app.call("browser", {"uri": self.doc.as_uri(), **args})
 
     def test_load_page_and_app_state(self):
         self.assertEqual(self.loaded, f'Loaded {self.url} ("Card") in the integrated browser.')
@@ -116,6 +168,12 @@ class LocalPage(unittest.TestCase):
             r = self.call(**args)
             self.assertTrue(r.is_error, args)
             self.assertEqual(r.text, text)
+
+    def test_another_documents_uri_is_refused(self):
+        r = self.app.call("browser", {"uri": "file:///elsewhere.pen", "action": "return-element", "target": "query",
+                                      "querySelector": "h1"})
+        self.assertTrue(r.is_error)
+        self.assertIn("not file:///elsewhere.pen", r.text)
 
     def test_remote_pages_do_not_load(self):
         r = self.call(action="load-page", url="https://example.com/")

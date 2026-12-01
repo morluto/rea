@@ -48,6 +48,16 @@ class TypeTests(unittest.TestCase):
         self.assertEqual(codes(issues), ["schema.unexpected-property"])
         self.assertEqual(issues[0].severity, "warning")
 
+    def test_file_token_never_appears_in_messages(self):
+        secret = "tok-SECRET-123"
+        d = {"fileToken": secret, "children": []}  # no version: the message names the whole document
+        d2 = valid_doc()
+        d2["fileToken"] = {"value": secret}
+        for doc in (d, d2):
+            issues = issues_of(doc)
+            self.assertTrue(issues)
+            self.assertFalse([i.as_dict() for i in issues if secret in json.dumps(i.as_dict())])
+
     def test_missing_required_property(self):
         d = valid_doc()
         del find(d, "ok")["ref"]
