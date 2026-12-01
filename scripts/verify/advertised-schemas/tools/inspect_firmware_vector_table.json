@@ -1,7 +1,7 @@
 {
   "schemas": {
     "input compact": "80b17fd02e3831bb",
-    "output compact": "fc6c5d5a78a47254"
+    "output compact": "d2b94d1517ad80ea"
   },
   "patterns": {
     "input": ["^0x[0-9A-Fa-f]{1,8}$", "^[^\\x00]*$"]

@@ -89,7 +89,9 @@ const captureInputValidation = <Schema extends StandardSchemaWithJSON>(
             };
           if (zod && result.issues === undefined)
             context?.captureCallerParameters(tool, value, result.value);
-          if (result.issues === undefined && context?.tool === tool)
+          // A refused call is captured too: its input error is delivered
+          // under the same agent result budget as any other failure.
+          if (context?.tool === tool)
             context.deliverySelection = {
               detail: isRecord(value) ? value.detail : undefined,
               pageable,
