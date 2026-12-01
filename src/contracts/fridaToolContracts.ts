@@ -80,7 +80,8 @@ const scriptOutput = z.strictObject({
 // Cross-field rules a refinement enforces. Each is both the refusal and the
 // root description the advertisement states, because no schema keyword
 // carries it.
-const FRIDA_DEVICE_RULE = "Give device_id or remote, not both.";
+const FRIDA_DEVICE_RULE =
+  "Give at most one of device_id and remote; omit both to use the local device.";
 const FRIDA_MODE_RULE =
   "mode attach requires pid and rejects program and argv; mode spawn requires program and rejects pid.";
 const FRIDA_SOURCE_RULE =

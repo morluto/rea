@@ -176,6 +176,27 @@ const VIOLATIONS: Readonly<
 };
 
 /** Tokens that a description naming this rule must contain. */
+const BOUND_PHRASES: Partial<
+  Record<ConstraintKeyword, (value: string) => string>
+> = {
+  minLength: (value) => `at least ${value} character`,
+  maxLength: (value) => `at most ${value} character`,
+  minItems: (value) => `at least ${value} entr`,
+  maxItems: (value) => `at most ${value} entr`,
+  minimum: (value) => `at least ${value}`,
+  maximum: (value) => `at most ${value}`,
+  exclusiveMinimum: (value) => `greater than ${value}`,
+  exclusiveMaximum: (value) => `less than ${value}`,
+  multipleOf: (value) => `multiple of ${value}`,
+};
+
+/** Whether the sentence states the token as a whole value, not a prefix of one. */
+const statesToken = (sentence: string, token: string): boolean =>
+  new RegExp(
+    `${token.replaceAll(/[.*+?^${}()|[\]\\]/gu, "\\$&")}(?![0-9.]*[0-9])`,
+    "u",
+  ).test(sentence);
+
 const ruleTokens = (
   schema: JsonRecord,
   keyword: ConstraintKeyword,
@@ -184,7 +205,12 @@ const ruleTokens = (
   if (keyword === "required") return [];
   if (keyword === "enum" && Array.isArray(bound)) return bound.map(String);
   if (keyword === "const") return [String(bound)];
-  if (typeof bound === "number") return [String(bound)];
+  if (typeof bound === "number") {
+    // The rule's direction and unit with the complete value, as dialect
+    // guidance states it, so one bound never covers another.
+    const phrase = BOUND_PHRASES[keyword];
+    return phrase === undefined ? undefined : [phrase(String(bound))];
+  }
   if (keyword === "uniqueItems" && bound === true) return ["distinct"];
   // A pattern is always expressible in the served schema; guidance alone
   // cannot name it precisely.
@@ -326,7 +352,7 @@ const guidanceNamesRule = (
     .some(
       (sentence) =>
         (sentence.includes(field) || shapeKey.test(sentence)) &&
-        tokens.every((token) => sentence.includes(token)),
+        tokens.every((token) => statesToken(sentence, token)),
     );
 };
 
@@ -700,6 +726,26 @@ it("counts guidance only when one sentence labels the field and its rule", () =>
     guidanceNamesRule(
       "Observes files. `filesystem_observation_paths[]` must be at least 1 character.",
       entries,
+    ),
+  ).toBe(true);
+  // Another bound on the same field, or a longer value, is not this rule.
+  const minimumLength: Mutation = {
+    path: ["decoders"],
+    keyword: "minLength",
+    schema: { type: "string", minLength: 1, maxLength: 8192 },
+    value: "",
+  };
+  for (const description of [
+    "`decoders` must have at most 8192 characters.",
+    "`decoders` must have at least 10 characters.",
+  ])
+    expect(guidanceNamesRule(description, minimumLength), description).toBe(
+      false,
+    );
+  expect(
+    guidanceNamesRule(
+      "`decoders` must have at least 1 characters.",
+      minimumLength,
     ),
   ).toBe(true);
   expect(
