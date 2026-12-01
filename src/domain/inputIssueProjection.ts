@@ -624,13 +624,57 @@ const projectUnionIssue = (
     activeErrors = narrowed;
   }
 
-  return uniqueIssues(
-    activeErrors.flatMap((branch) =>
+  const branches = activeErrors.map((branch) =>
+    uniqueIssues(
       branch.flatMap((branchIssue) =>
         projectChildIssue(nestedIssue(issue, branchIssue, budget)),
       ),
     ),
   );
+  return (
+    alternativeRequiredArguments(branches, path, budget) ??
+    uniqueIssues(branches.flat())
+  );
+};
+
+/**
+ * Alternatives that each fail only because a different set of arguments is
+ * missing require one of those sets, not all of them.
+ */
+const alternativeRequiredArguments = (
+  branches: readonly (readonly AnalysisInputIssue[])[],
+  path: readonly (string | number)[],
+  budget?: { remaining: number },
+): readonly AnalysisInputIssue[] | undefined => {
+  if (branches.length < 2) return undefined;
+  const alternatives: string[][] = [];
+  const seen = new Set<string>();
+  for (const branch of branches) {
+    const keys: string[] = [];
+    for (const issue of branch) {
+      const key = issue.path.at(-1);
+      if (
+        issue.reason !== "missing_argument" ||
+        issue.path.length !== path.length + 1 ||
+        typeof key !== "string" ||
+        seen.has(key)
+      )
+        return undefined;
+      seen.add(key);
+      keys.push(key);
+    }
+    if (keys.length === 0) return undefined;
+    alternatives.push(keys);
+  }
+  chargeExpectedValuesBudget(path, [...seen], budget);
+  return [
+    {
+      path,
+      reason: "missing_argument",
+      expected: alternatives,
+      message: `Provide ${alternatives.map((keys) => keys.join(" and ")).join(", or ")}.`,
+    },
+  ];
 };
 
 const projectIssue = (
