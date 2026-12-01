@@ -1,3 +1,4 @@
+import { viewParentIdentity } from "./viewParentIdentity.js";
 import { analysisViewPageFields } from "./analysisViewPageFields.js";
 import { z } from "zod";
 import { prefixedDigestSchema } from "../digests.js";
@@ -300,9 +301,7 @@ export const projectFeatureTraceView = (
     ...(result.graph?.limitations ?? []),
   ];
   const shared = {
-    parent_evidence_id: parent.evidenceId,
-    parent_operation: OPERATION,
-    parent_digest: parent.evidenceId.slice(3),
+    ...viewParentIdentity(parent, OPERATION),
     artifact: parent.artifact ?? null,
     limitations: boundedViewMessages(
       limitations,

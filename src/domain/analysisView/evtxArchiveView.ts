@@ -1,3 +1,4 @@
+import { viewParentIdentity } from "./viewParentIdentity.js";
 import { z } from "zod";
 import { evtxArchiveSchema } from "../evtxArchive/evtxArchive.js";
 import { err, ok } from "../result.js";
@@ -58,9 +59,7 @@ export const projectEvtxArchiveView = (
   return ok({
     kind: "summary" as const,
     view,
-    parent_evidence_id: parent.evidenceId,
-    parent_operation: "inspect_evtx_archive" as const,
-    parent_digest: parent.evidenceId.slice(3),
+    ...viewParentIdentity(parent, "inspect_evtx_archive"),
     artifact: { path: report.artifact.path, sha256: report.artifact.sha256 },
     summary: {
       artifact: report.artifact,

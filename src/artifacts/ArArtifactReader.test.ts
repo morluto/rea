@@ -88,6 +88,32 @@ it("reads GNU and BSD long names and aligns stored member ranges", async () => {
   });
 });
 
+it("reads Microsoft COFF long names from a NUL-terminated name table", async () => {
+  // lib.exe writes two "/" linker members, then a "//" longnames member
+  // whose entries are NUL-terminated (PE/COFF specification, section 7).
+  const result = await inspect(
+    Buffer.concat([
+      AR_MAGIC,
+      arMember("/", "first-linker"),
+      arMember("/", "second-linker"),
+      arMember(
+        "//",
+        "api-ms-win-core-synch-l1-2-0.dll\0obj\\long-object-name.obj\0",
+      ),
+      arMember("/0", "one"),
+      arMember("/33", "two"),
+      arMember("aclui.dll/", "three"),
+    ]),
+  );
+  expect([...result.contents]).toEqual([
+    ["api-ms-win-core-synch-l1-2-0.dll", "one"],
+    ["obj\\long-object-name.obj", "two"],
+    ["aclui.dll", "three"],
+  ]);
+  expect(result.metadata).toMatchObject({ symbol_tables: 2 });
+  expect(result.coverage).toEqual([{ status: "complete", limitations: [] }]);
+});
+
 it("preserves earlier entries when a later member is truncated", async () => {
   const result = await inspect(
     Buffer.concat([

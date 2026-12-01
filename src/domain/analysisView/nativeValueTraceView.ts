@@ -1,3 +1,4 @@
+import { viewParentIdentity } from "./viewParentIdentity.js";
 import { z } from "zod";
 import { nativeValueTraceSchema } from "../native/nativeValueTrace.js";
 import { ok } from "../result.js";
@@ -51,9 +52,7 @@ export const projectNativeValueTraceView = (
   return ok({
     kind: "summary" as const,
     view,
-    parent_evidence_id: parent.evidenceId,
-    parent_operation: "trace_native_values" as const,
-    parent_digest: parent.evidenceId.slice(3),
+    ...viewParentIdentity(parent, "trace_native_values"),
     artifact: parent.artifact ?? null,
     summary: {
       seed: trace.seed,
