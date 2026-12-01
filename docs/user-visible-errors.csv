@@ -83,6 +83,8 @@ EvidenceFileError,reason=invalid-json,evidence_integrity_mismatch,execution_fail
 EvidenceFileError,reason=path-limit,resource_constraint,resource_constraint,false
 EvidenceFileError,reason=storage-limit,resource_constraint,resource_constraint,false
 EvidenceFileError,reason=io,execution_failure,execution_failure,false
+EvidenceIntegrityError,Evidence reference missing from the selected source,invalid_request,invalid_input,false
+EvidenceIntegrityError,analysis snapshot selected for a resource-only session,invalid_request,invalid_input,false
 ProcessCaptureError,,process_capture_failed,execution_failure,false
 ProcessCaptureError,caused by cancellation,cancelled,cancelled,true
 ProviderSelectionError,reason=unknown_provider,capability_unavailable,unsupported_provider,false
@@ -90,7 +92,7 @@ ProviderSelectionError,reason=provider_unavailable,provider_unavailable,unavaila
 ProviderSelectionError,reason=target_unsupported,capability_unavailable,unsupported_provider,false
 ProviderSelectionError,reason=ambiguous,capability_unavailable,unsupported_provider,false
 ProviderSelectionError,reason=invalid_options,capability_unavailable,unsupported_provider,false
-UnknownRegistryError,reason=not-found,execution_failure,execution_failure,false
+UnknownRegistryError,reason=not-found,invalid_request,invalid_input,false
 UnknownRegistryError,reason=already-exists,invalid_request,invalid_input,false
 UnknownRegistryError,reason=revision-conflict,revision_conflict,execution_failure,true
 UnknownRegistryError,reason=invalid-transition,execution_failure,execution_failure,false

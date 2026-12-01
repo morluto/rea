@@ -932,11 +932,25 @@ describe("analysis error projection: caller contract", () => {
     });
   });
 
+  it("describes a debugging-protocol failure instead of an unclassified one", () => {
+    const projected = projectAnalysisError(
+      new BrowserObservationError("inspect_web_page", "protocol_error"),
+    );
+    expect(projected).toMatchObject({
+      code: "unreadable_output",
+      details: { reason: "protocol_error" },
+    });
+    expect(projected.message).toMatch(/debugging-protocol reply/u);
+    expect(projected.message).not.toContain("did not classify");
+  });
+
   it("gives missing residual unknowns lookup-specific remediation", () => {
     expect(
       projectAnalysisError(new UnknownRegistryError("not-found")),
     ).toMatchObject({
-      code: "execution_failure",
+      // An unknown_id the session does not hold is the caller's selection.
+      code: "invalid_request",
+      category: "invalid_input",
       message: expect.stringMatching(
         /residual unknown.*does not exist.*unknown_id/iu,
       ),
