@@ -294,6 +294,7 @@
 * **asar:** verify cleanup on the original file handle ([#15155](https://github.com/morluto/rea/issues/15155)) ([4ccc685](https://github.com/morluto/rea/commit/4ccc685dd5ed028bc625fdd8760539ce5a492d8d))
 * assert exact refusal, path and classification facts in six audit sites ([#15406](https://github.com/morluto/rea/issues/15406)) ([aa09b21](https://github.com/morluto/rea/commit/aa09b21a6e6380ec5209be7eef1692026ee9dc01))
 * assert exact refusal, path and classification facts in six low-priority audit sites ([aa09b21](https://github.com/morluto/rea/commit/aa09b21a6e6380ec5209be7eef1692026ee9dc01))
+* assert structured refusal facts where the error carries them ([#15573](https://github.com/morluto/rea/issues/15573)) ([86d2585](https://github.com/morluto/rea/commit/86d2585f68557f9156cab8dbc80f627d5e8234fa))
 * assert the CLI-only option and DOL detection cases that checked nothing ([#15570](https://github.com/morluto/rea/issues/15570)) ([751b97a](https://github.com/morluto/rea/commit/751b97ad125a789b37be407a5974e3a4c040b13e))
 * assert the refusal each Ghidra verifier and process check expects ([#15523](https://github.com/morluto/rea/issues/15523)) ([23d743f](https://github.com/morluto/rea/commit/23d743f945c75823739ce92c67236de123dd25fd))
 * assert the refusal each MCP, boundary and verifier check expects ([#15531](https://github.com/morluto/rea/issues/15531)) ([fb5b6d4](https://github.com/morluto/rea/commit/fb5b6d4abb7591d50b5fd13214047c86a6367624))
