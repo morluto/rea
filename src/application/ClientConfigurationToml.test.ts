@@ -33,7 +33,10 @@ describe("parseClientToml", () => {
   });
 
   it("rejects malformed TOML syntax", () => {
-    expect(() => parseClientToml("[unterminated\nkey = 1\n")).toThrow();
+    // smol-toml reports where the unterminated table header stops parsing.
+    expect(() => parseClientToml("[unterminated\nkey = 1\n")).toThrow(
+      expect.objectContaining({ line: 1, column: 14 }),
+    );
   });
 });
 
