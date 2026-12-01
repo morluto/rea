@@ -6364,7 +6364,7 @@ describe("Ghidra handshake checks across restart and cleanup", () => {
         error: { _tag: "ProviderAdapterError" },
       });
     expect(counts.calls).toBe(0);
-    expect(counts.closes).toBeGreaterThanOrEqual(1);
+    expect(counts.closes).toBe(1);
   });
 
   it("reports rejection cleanup that failed and retries it on close", async () => {
