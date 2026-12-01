@@ -244,6 +244,7 @@
 * **pyinstaller:** share PYZ container projection ([#15485](https://github.com/morluto/rea/issues/15485)) ([e233afb](https://github.com/morluto/rea/commit/e233afbe50762131a29efe216b63069ef5652eda))
 * **redaction:** keep one longest-match owner and drop a redundant budget guard ([#15403](https://github.com/morluto/rea/issues/15403)) ([18f3ea0](https://github.com/morluto/rea/commit/18f3ea0bc2793ec1f05dc6e79660f365612a3736))
 * **resources:** reuse artifact cleanup failure composition ([#15459](https://github.com/morluto/rea/issues/15459)) ([b7ad8b4](https://github.com/morluto/rea/commit/b7ad8b4b219b2f26bae78ed4194b9ec966032034))
+* **setup:** share Kiro agent selection ([#15586](https://github.com/morluto/rea/issues/15586)) ([5f226de](https://github.com/morluto/rea/commit/5f226de4ae55c6cded5edc8b413fb50d90f508d4))
 * **setup:** share registration inspection preflight ([#15477](https://github.com/morluto/rea/issues/15477)) ([0f37268](https://github.com/morluto/rea/commit/0f372680a304436f0ff601dcdb3a7e3660e5fdca))
 * **shortcuts:** share LinkInfo string reading ([#15492](https://github.com/morluto/rea/issues/15492)) ([5716798](https://github.com/morluto/rea/commit/57167985fa4cbd8f990bfc0564cca9191539363f))
 * **snapshot:** share content digest projection ([#15478](https://github.com/morluto/rea/issues/15478)) ([5d00450](https://github.com/morluto/rea/commit/5d004504f37aa9e42c011bcb0147ef53811e48f4))
