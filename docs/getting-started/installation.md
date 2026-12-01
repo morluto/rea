@@ -11,6 +11,7 @@ Setup previews configuration changes and asks for approval before applying them.
 | Install the Cursor Marketplace plugin | [Cursor Marketplace](#cursor-marketplace)                                                                           |
 | Run unreleased code                   | [Run REA from a checkout](#run-rea-from-a-checkout)                                                                 |
 | Diagnose one task                     | [Scoped readiness checks](#check-readiness-for-your-task)                                                           |
+| Prepare a support report              | [Generate a redacted support report](#generate-a-redacted-support-report)                                           |
 | Configure an analysis engine          | [Hopper](#hopper), [Ghidra](#ghidra), the [IDA guide](../providers/ida-provider.md), or [Kuna](../kuna-provider.md) |
 | Update or remove REA                  | [Maintenance](#diagnose-update-and-remove)                                                                          |
 | Resolve a client-specific problem     | [Client configuration](client-configuration.md)                                                                     |
@@ -497,7 +498,25 @@ their own status. `open_binary` keeps the refusal described above.
 
 ## Diagnose, update, and remove
 
-`rea doctor --json` is strictly read-only. `rea update` updates only the npm or Bun global installation that owns the running CLI. Source checkouts and package-runner copies must be updated through the mechanism that owns them; a fresh package-runner invocation can use `npx rea-agents@latest` or `bunx rea-agents@latest`. `rea uninstall` removes only REA-owned agent registrations and skill files; `--purge-data` additionally removes REA cache and state paths.
+`rea doctor --json` is strictly read-only. `rea support-report` generates an opt-in redacted diagnostic report for support requests. `rea update` updates only the npm or Bun global installation that owns the running CLI. Source checkouts and package-runner copies must be updated through the mechanism that owns them; a fresh package-runner invocation can use `npx rea-agents@latest` or `bunx rea-agents@latest`. `rea uninstall` removes only REA-owned agent registrations and skill files; `--purge-data` additionally removes REA cache and state paths.
+
+### Generate a redacted support report
+
+Use `rea support-report` to collect REA, runtime, and platform version information together with only the readiness checks you explicitly request:
+
+```bash
+rea support-report --json
+rea support-report --host --client codex --skill --json
+rea support-report --provider ghidra --yes --json
+rea support-report --host --output ./rea-support-report.json
+```
+
+Without check options, `rea support-report` records only package, runtime, and platform metadata (`schema_version: "rea.support_report/v1"`) and runs no provider, client, or skill readiness checks. It never opens analysis targets.
+
+- Pass `--host`, `--client <id>`, `--skill`, or `--provider <id>` to include specific readiness checks.
+- Provider readiness probes (`--provider`) may invoke configured provider binaries or read provider configuration, so they require interactive confirmation or explicit approval with `--yes` before running.
+- Pass `--output <path>` to save the report as a new JSON file without overwriting existing files. Interactive runs preview the full redacted JSON on stderr and ask for confirmation before writing; non-interactive runs without `--yes` return `status: "needs_confirmation"` with the previewed `report` and exit 1 until rerun with `--yes`.
+- By default, the report omits ambient environment variables, client configuration paths, and provider path settings, and redacts credentials, tokens, local/target paths, usernames, and hostnames from diagnostic text. Pattern-based redaction is best-effort and cannot guarantee detection of every secret or private string in external tool output; always review the previewed report before sharing it.
 
 ```bash
 rea update

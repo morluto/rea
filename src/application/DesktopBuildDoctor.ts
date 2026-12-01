@@ -1,5 +1,6 @@
 import { DESKTOP_EXPORT_FRAMEWORK_VERSION } from "../domain/desktop/appExport.js";
-import type { DoctorHost, DoctorSkillState } from "./Doctor.js";
+import type { DoctorHost } from "./Doctor.js";
+import type { DoctorSkillState } from "./SkillIdentityState.js";
 import type { DoctorCheck } from "../ports/DoctorProviderInspection.js";
 import type {
   DesktopBuildCommand,

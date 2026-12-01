@@ -14,7 +14,11 @@ import { macosMajorVersion } from "../domain/macosVersion.js";
 import type { HopperReleaseError } from "./HopperReleaseFeed.js";
 import { LINUX_HOPPER_SETUP_HOSTS, supportsReaHost } from "./LinuxHopper.js";
 import { linuxHopperReleaseCacheLocationSettings } from "./LinuxHopperCacheDirectory.js";
-import { isDesktopBuildCheck } from "../domain/doctorProviderIds.js";
+import {
+  DESKTOP_BUILD_PROVIDER_ID,
+  isDesktopBuildCheck,
+  type DoctorProviderId,
+} from "../domain/doctorProviderIds.js";
 import type {
   DoctorHost,
   DoctorProviderConfiguration,
@@ -34,6 +38,7 @@ export interface DoctorDiagnostics {
   readonly configuredHopperPath?: string;
   readonly staticProviderSettings?: StaticDoctorProviderSettings;
   readonly providerInspections?: readonly DoctorProviderInspection[];
+  readonly providerEnvironment?: Readonly<NodeJS.ProcessEnv>;
 }
 
 /** Collect host, provider, and optional-target diagnostics without mutation. */
@@ -133,6 +138,86 @@ const collectProviderDiagnostics = async (
       ? {}
       : { staticProviderSettings: settings }),
     ...(providerInspections === undefined ? {} : { providerInspections }),
+  };
+};
+
+/** Collect diagnostics only for explicitly requested providers without probing others. */
+export const collectRequestedProviderDiagnostics = async (
+  host: DoctorHost,
+  requestedProviders: readonly DoctorProviderId[],
+  clients: readonly string[] = [],
+): Promise<DoctorDiagnostics> => {
+  const requested = new Set<string>(requestedProviders);
+  const wantsHopper = requested.has("hopper");
+  const wantsExternalProviders = requestedProviders.some(
+    (id) => id !== "hopper" && id !== DESKTOP_BUILD_PROVIDER_ID,
+  );
+  if (!wantsHopper && !wantsExternalProviders) return { checks: [] };
+
+  const selection = await host.forProviderDiagnostics?.(clients);
+  const providerHost = selection?.host ?? host;
+  const configuration = selection?.configuration;
+
+  const configuredHopperFailure = wantsHopper
+    ? staticProviderFailure(configuration, "hopper", "HOPPER_LAUNCHER_PATH")
+    : undefined;
+
+  const [hopperOutcome, providerInspections] = await settleConcurrent([
+    wantsHopper
+      ? (async () => {
+          if (configuredHopperFailure !== undefined)
+            return { hopperFailure: configuredHopperFailure };
+          const location = await findHopper(providerHost, configuration);
+          if (!location.ok) return { hopperFailure: location.error };
+          const hopperPath = location.value;
+          const [hopperVersionCheck, hopperDemoCheck] = await settleConcurrent([
+            optionalHopperVersionCheck(providerHost, hopperPath, configuration),
+            optionalHopperDemoCheck(providerHost, hopperPath),
+          ]);
+          return { hopperPath, hopperVersionCheck, hopperDemoCheck };
+        })()
+      : Promise.resolve(undefined),
+    wantsExternalProviders
+      ? Promise.resolve(providerHost.providerInspections?.(clients))
+      : Promise.resolve(undefined),
+  ]);
+
+  const checks: DoctorCheck[] = [];
+  let hopperPath: string | undefined;
+  if (hopperOutcome !== undefined) {
+    hopperPath = hopperOutcome.hopperPath;
+    checks.push(
+      hopperOutcome.hopperFailure ?? hopperCheck(providerHost, hopperPath),
+    );
+    const timeout = optionalHopperStartupTimeoutCheck(
+      providerHost,
+      configuration,
+    );
+    if (timeout !== undefined) checks.push(timeout);
+    if (hopperOutcome.hopperVersionCheck !== undefined)
+      checks.push(hopperOutcome.hopperVersionCheck);
+    if (hopperOutcome.hopperDemoCheck !== undefined)
+      checks.push(hopperOutcome.hopperDemoCheck);
+  }
+
+  const filteredInspections = providerInspections?.filter(({ id }) =>
+    requested.has(id),
+  );
+  if (filteredInspections !== undefined)
+    checks.push(...filteredInspections.flatMap(providerDoctorChecks));
+
+  return {
+    checks,
+    ...(hopperPath === undefined ? {} : { hopperPath }),
+    ...(wantsHopper && providerHost.configuredHopperPath !== undefined
+      ? { configuredHopperPath: providerHost.configuredHopperPath }
+      : {}),
+    ...(filteredInspections === undefined
+      ? {}
+      : { providerInspections: filteredInspections }),
+    ...(configuration === undefined
+      ? {}
+      : { providerEnvironment: configuration.environment }),
   };
 };
 
@@ -274,7 +359,7 @@ export const nodeCheck = ({
   };
 };
 
-const hostCheck = async (host: DoctorHost): Promise<DoctorCheck> => {
+export const hostCheck = async (host: DoctorHost): Promise<DoctorCheck> => {
   const macosVersion =
     host.platform === "darwin" ? await host.macosVersion() : undefined;
   const linuxDistribution =
@@ -409,7 +494,7 @@ const optionalHopperStartupTimeoutCheck = (
  * which already has its own check. Provider scopes include engine settings.
  * Settings that block process start are marked for every doctor scope.
  */
-const runtimeConfigurationChecks = (
+export const runtimeConfigurationChecks = (
   host: DoctorHost,
 ): readonly DoctorCheck[] => {
   const issues = host.nativeConfiguration?.issues;

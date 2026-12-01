@@ -7,7 +7,10 @@ import type { DoctorScope } from "../application/Doctor.js";
 import {
   DESKTOP_BUILD_PROVIDER_ID,
   DOCTOR_PROVIDER_IDS,
+  type DoctorProviderId,
 } from "../domain/doctorProviderIds.js";
+import { uniqueSorted } from "../domain/canonicalOrdering.js";
+import { isRecord } from "../kernel/isRecord.js";
 import {
   isSetupFailure,
   type SetupOptions,
@@ -32,6 +35,11 @@ import {
   renderInteractiveSetupResult,
   renderSetupProgress,
 } from "./interactiveSetup.js";
+import {
+  confirmSupportReportProviderProbes,
+  confirmSupportReportWrite,
+  renderSupportReportPreview,
+} from "./interactiveSupportReport.js";
 import { PRODUCT_IDENTITY } from "../identity.js";
 import { logCliCommand } from "../cliLogging.js";
 import { CLI_COMMANDS } from "../contracts/cliCommandNames.js";
@@ -40,7 +48,7 @@ import { registerCliCommand } from "./commandRegistry.js";
 import type { CliInstance } from "./types.js";
 import { skillClientSchema, supportedClientSchema } from "./clientNameInput.js";
 
-/** Register setup, doctor, uninstall, and update CLI commands. */
+/** Register setup, doctor, support-report, uninstall, and update CLI commands. */
 export const registerSetupCommands = (
   cli: CliInstance,
   logger: Logger,
@@ -49,6 +57,7 @@ export const registerSetupCommands = (
 ): void => {
   registerSetupCommand(cli, logger, environment, savedDefaults);
   registerDoctorCommand(cli, logger, environment, savedDefaults);
+  registerSupportReportCommand(cli, logger, environment, savedDefaults);
   registerMaintenanceCommands(
     cli,
     logger,
@@ -197,6 +206,247 @@ const registerDoctorCommand = (
         }),
       ),
   });
+};
+
+const isSupportReportFailure = (value: unknown): boolean =>
+  isRecord(value) && value.status === "needs_confirmation";
+
+const registerSupportReportCommand = (
+  cli: CliInstance,
+  logger: Logger,
+  environment: Readonly<NodeJS.ProcessEnv>,
+  savedDefaults: ReadonlySet<string> | undefined,
+): void => {
+  registerCliCommand(cli, CLI_COMMANDS.supportReport, {
+    description:
+      "Generate a redacted diagnostic report for support requests from version info and explicitly requested readiness checks",
+    options: z.object({
+      host: z
+        .boolean()
+        .default(false)
+        .describe("Include host runtime and configuration readiness checks"),
+      client: z
+        .array(supportedClientSchema)
+        .default([])
+        .describe("Agent registration readiness check to include; repeatable"),
+      provider: z
+        .array(z.enum(DOCTOR_PROVIDER_IDS))
+        .default([])
+        .describe(
+          "Analysis provider, or desktop_build, whose readiness check to include; requires approval before probing; repeatable",
+        ),
+      skill: z
+        .boolean()
+        .default(false)
+        .describe("Include the installed REA skill identity readiness check"),
+      output: localPathStringSchema
+        .optional()
+        .describe(
+          "Save the previewed redacted JSON report to a new file after approval",
+        ),
+      yes: z
+        .boolean()
+        .default(false)
+        .describe(
+          "Approve explicitly requested provider readiness probes and writing --output without prompting",
+        ),
+      accessible: z
+        .boolean()
+        .default(false)
+        .describe("Use sequential accessible confirmation prompts"),
+    }),
+    alias: { yes: "y" },
+    run: ({ options, structuredOutput }) =>
+      withCommandCancellation((signal) =>
+        logCliCommand(
+          logger,
+          CLI_COMMANDS.supportReport,
+          () =>
+            runSupportReportCommand(
+              { options, structuredOutput },
+              environment,
+              signal,
+              savedDefaults,
+            ),
+          isSupportReportFailure,
+        ),
+      ),
+  });
+};
+
+interface SupportReportCommandOptions {
+  readonly host: boolean;
+  readonly client: readonly string[];
+  readonly provider: readonly DoctorProviderId[];
+  readonly skill: boolean;
+  readonly output?: string | undefined;
+  readonly yes: boolean;
+  readonly accessible: boolean;
+}
+
+const runSupportReportCommand = async (
+  input: {
+    readonly options: SupportReportCommandOptions;
+    readonly structuredOutput: boolean;
+  },
+  environment: Readonly<NodeJS.ProcessEnv>,
+  signal: AbortSignal,
+  savedDefaults: ReadonlySet<string> | undefined,
+) => {
+  const { options, structuredOutput } = input;
+  const interactive =
+    !options.yes && !structuredOutput && hasInteractiveTerminal();
+  const requestedProviders = uniqueSorted(
+    options.provider,
+  ) as readonly DoctorProviderId[];
+  let approveProviderProbes = options.yes;
+
+  if (requestedProviders.length > 0 && !approveProviderProbes) {
+    if (interactive) {
+      const approved = await confirmSupportReportProviderProbes(
+        requestedProviders,
+        options.accessible,
+        signal,
+      );
+      if (!approved) {
+        return {
+          status: "cancelled" as const,
+          written: false,
+          report: null,
+        };
+      }
+      approveProviderProbes = true;
+    } else {
+      return {
+        status: "needs_confirmation" as const,
+        written: false,
+        pending_approvals: requestedProviders.map(
+          (id) => `provider_probe:${id}`,
+        ),
+        providers: requestedProviders,
+        remediation: `Provider readiness probes (${requestedProviders.join(", ")}) require approval before running. Run interactively to confirm, or rerun with --yes to approve them.`,
+      };
+    }
+  }
+
+  const [
+    { createSupportReportHostFromDoctorHost, generateSupportReport },
+    { serializeSupportReport, writeSupportReportFile },
+    { createSystemDoctorHost },
+    { ok },
+    { finalizedResult, runOwned },
+    { ArtifactResourceScope },
+  ] = await Promise.all([
+    import("../application/SupportReport.js"),
+    import("../application/SupportReportFile.js"),
+    import("../doctorRuntime.js"),
+    import("../domain/result.js"),
+    import("../providers/runOwned.js"),
+    import("../resources/index.js"),
+  ]);
+
+  const selectedProviders = new Set<string>(requestedProviders);
+  const doctorHost = createSystemDoctorHost(
+    environment,
+    signal,
+    HOST_PLATFORM,
+    savedDefaults,
+    "all",
+    selectedProviders,
+  );
+  const generated = await generateSupportReport(
+    {
+      host: options.host,
+      skill: options.skill,
+      clients: options.client,
+      providers: requestedProviders,
+      approveProviderProbes,
+    },
+    createSupportReportHostFromDoctorHost(doctorHost, { environment }),
+  );
+  if (generated.status === "needs_confirmation") {
+    return {
+      status: "needs_confirmation" as const,
+      written: false,
+      pending_approvals: generated.pending_approvals,
+      providers: generated.providers,
+      remediation: generated.remediation,
+    };
+  }
+
+  const { report } = generated;
+  if (options.output === undefined) return report;
+
+  const serialized = serializeSupportReport(report);
+  if (!options.yes) {
+    if (interactive) {
+      const approved = await confirmSupportReportWrite(
+        options.output,
+        serialized,
+        options.accessible,
+        signal,
+      );
+      if (!approved) {
+        return {
+          status: "cancelled" as const,
+          written: false,
+          report,
+        };
+      }
+    } else {
+      return {
+        status: "needs_confirmation" as const,
+        written: false,
+        pending_approvals: ["write_output"],
+        report,
+        remediation:
+          "Previewed the redacted support report without writing a file. Review the report, then rerun with --yes to write it to the selected --output path.",
+      };
+    }
+  } else if (!structuredOutput && process.stdout.isTTY === true) {
+    renderSupportReportPreview(serialized, options.output);
+  }
+
+  const writeResources = new ArtifactResourceScope();
+  let writeFailed = false;
+  const finalizedWrite = await runOwned(
+    async () =>
+      ok(
+        await writeSupportReportFile(options.output!, serialized, {
+          resources: writeResources,
+          cwd: process.cwd(),
+          signal,
+        }),
+      ),
+    {
+      providerId: "rea",
+      operation: "support_report",
+      signal,
+      fallbackResource: "support report output file",
+      inspectPrimary: (primary) => {
+        writeFailed = !primary.ok;
+      },
+      close: async () => {
+        try {
+          await writeResources.close();
+        } catch (cause: unknown) {
+          if (!writeFailed) throw cause;
+        }
+      },
+      diagnostics: (written) => ({
+        written_path: written.path,
+        written_bytes: written.bytes,
+      }),
+    },
+  );
+  const writeResult = finalizedResult(finalizedWrite);
+  if (!writeResult.ok) throw writeResult.error;
+  return {
+    status: "written" as const,
+    written: true,
+    output: writeResult.value,
+    report,
+  };
 };
 
 const registerMaintenanceCommands = (

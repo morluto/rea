@@ -93,6 +93,10 @@ import type {
   OwnedProviderSetting,
 } from "../ports/DesktopBuildHost.js";
 import { errorMessage } from "../kernel/errorMessage.js";
+import {
+  classifyInstalledSkillState,
+  type DoctorSkillState,
+} from "./SkillIdentityState.js";
 import { settleConcurrent } from "./settleConcurrent.js";
 import {
   hexDigits,
@@ -219,13 +223,6 @@ export interface DoctorScope {
 }
 
 /** Installed-package, skill, client, and runtime identity observations. */
-export type DoctorSkillState =
-  | "aligned"
-  | "stale"
-  | "missing"
-  | "unmanaged"
-  | "unknown";
-
 interface DoctorIdentity {
   readonly cli_package_version: string;
   readonly expected_skill_version: string;
@@ -546,20 +543,16 @@ const collectDoctorIdentity = async (
   ]);
   const launchers = resolvedLaunchers ?? [];
   const registrations = resolvedRegistrations ?? [];
-  const skillAligned = skillIdentityAligned(
+  const skillState = classifyInstalledSkillState(
     installedSkillIdentity,
     defaultCatalogIdentity.counts.mcp_tools,
   );
+  const skillAligned = skillState === "aligned";
   return {
     checks: [
       ...(skillAligned
         ? []
-        : [
-            skillIdentityCheck(
-              installedSkillIdentity,
-              defaultCatalogIdentity.counts.mcp_tools,
-            ),
-          ]),
+        : [skillIdentityCheck(installedSkillIdentity, skillState)]),
       ...registrations
         .filter(
           (registration) =>
@@ -591,10 +584,7 @@ const collectDoctorIdentity = async (
       skill: {
         installed_version: installedSkillIdentity?.version ?? null,
         installed_tool_count: installedSkillIdentity?.toolCount ?? null,
-        state: skillIdentityState(
-          installedSkillIdentity,
-          defaultCatalogIdentity.counts.mcp_tools,
-        ),
+        state: skillState,
         ...(installedSkillIdentity?.issues === undefined
           ? {}
           : { issues: installedSkillIdentity.issues }),
@@ -605,40 +595,6 @@ const collectDoctorIdentity = async (
       registrations,
     },
   };
-};
-
-const skillIdentityAligned = (
-  identity: InstalledSkillIdentity | undefined,
-  expectedToolCount: number,
-): boolean =>
-  identity?.version === PRODUCT_IDENTITY.skillVersion &&
-  identity.toolCount === expectedToolCount &&
-  identity.canonical;
-
-const skillIdentityState = (
-  identity: InstalledSkillIdentity | undefined,
-  expectedToolCount: number,
-): DoctorSkillState => {
-  if (
-    identity?.issues?.some(
-      ({ kind }) => kind === "unreadable" || kind === "unresolved",
-    )
-  )
-    return "unknown";
-  if (
-    identity?.issues?.some(
-      ({ kind }) => kind === "symbolic_link" || kind === "not_directory",
-    )
-  )
-    return "unmanaged";
-  if (identity?.issues?.some(({ kind }) => kind === "stale")) return "stale";
-  if (identity?.issues?.some(({ kind }) => kind === "missing"))
-    return "missing";
-  return identity === undefined
-    ? "missing"
-    : skillIdentityAligned(identity, expectedToolCount)
-      ? "aligned"
-      : "stale";
 };
 
 const skillIdentityRemediation = (
@@ -660,10 +616,9 @@ const skillIdentityRemediation = (
 
 const skillIdentityCheck = (
   identity: InstalledSkillIdentity | undefined,
-  expectedToolCount: number,
+  state: DoctorSkillState,
 ): DoctorCheck => {
   const issues = identity?.issues;
-  const state = skillIdentityState(identity, expectedToolCount);
   return {
     name: "skill:identity",
     ok: false,

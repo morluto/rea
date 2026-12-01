@@ -395,8 +395,11 @@ export const createSystemDoctorHost = (
   host: HostPlatform = HOST_PLATFORM,
   savedDefaults?: ReadonlySet<string>,
   registrationScope: "user" | "all" = "all",
+  selectedProviders?: ReadonlySet<string>,
 ): DoctorHost => {
   const { platform } = host;
+  const includesProvider = (id: string): boolean =>
+    selectedProviders === undefined || selectedProviders.has(id);
   const projectDirectory =
     registrationScope === "all" ? process.cwd() : undefined;
   const startupConfig = userConfigFilePath(environment, platform);
@@ -478,56 +481,60 @@ export const createSystemDoctorHost = (
     registrationScope,
     savedDefaults,
     ...(signal === undefined ? {} : { signal }),
-    resolveProviderRequestBudget: Object.assign(
-      async (
-        analysisProvider: Parameters<RetainedProviderRequestBudgetResolver>[0],
-        registrationEnvironment: Parameters<RetainedProviderRequestBudgetResolver>[1],
-        resourceScope: Parameters<RetainedProviderRequestBudgetResolver>[2],
-        inspectionSignal: Parameters<RetainedProviderRequestBudgetResolver>[3],
-      ) => {
-        const lookup = idaBudgetLookup(
-          analysisProvider,
-          registrationEnvironment,
-        );
-        if (lookup.kind === "none") return ok(undefined);
-        let path: string | undefined;
-        if (lookup.kind === "explicit") path = lookup.path;
-        else {
-          const defaults = await readProviderDefaults(lookup.environment);
-          if (!defaults.ok) return defaults;
-          path = defaults.value.REA_IDA_MCP_CONFIG;
+    ...(includesProvider("ida")
+      ? {
+          resolveProviderRequestBudget: Object.assign(
+            async (
+              analysisProvider: Parameters<RetainedProviderRequestBudgetResolver>[0],
+              registrationEnvironment: Parameters<RetainedProviderRequestBudgetResolver>[1],
+              resourceScope: Parameters<RetainedProviderRequestBudgetResolver>[2],
+              inspectionSignal: Parameters<RetainedProviderRequestBudgetResolver>[3],
+            ) => {
+              const lookup = idaBudgetLookup(
+                analysisProvider,
+                registrationEnvironment,
+              );
+              if (lookup.kind === "none") return ok(undefined);
+              let path: string | undefined;
+              if (lookup.kind === "explicit") path = lookup.path;
+              else {
+                const defaults = await readProviderDefaults(lookup.environment);
+                if (!defaults.ok) return defaults;
+                path = defaults.value.REA_IDA_MCP_CONFIG;
+              }
+              if (path === undefined) return ok(undefined);
+              const registration = await readRegistration(
+                path,
+                resourceScope,
+                inspectionSignal,
+              );
+              if (registration.ok) return ok(registration.value.timeoutMs);
+              // An invalid IDA registration cannot be selected automatically. Keep it
+              // out of recommendations for another available provider, but surface the
+              // parser-owned error when IDA itself was explicitly selected.
+              return analysisProvider === "ida" ? registration : ok(undefined);
+            },
+            {
+              budgetSettings: (
+                analysisProvider: Parameters<RetainedProviderRequestBudgetResolver>[0],
+                registrationEnvironment: Parameters<RetainedProviderRequestBudgetResolver>[1],
+              ) => {
+                const lookup = idaBudgetLookup(
+                  analysisProvider,
+                  registrationEnvironment,
+                );
+                if (lookup.kind === "none") return new Set<string>();
+                return new Set([
+                  "REA_IDA_MCP_CONFIG",
+                  ...(lookup.kind === "saved"
+                    ? userConfigLocationSettings(lookup.environment, platform)
+                    : []),
+                ]);
+              },
+            },
+          ),
         }
-        if (path === undefined) return ok(undefined);
-        const registration = await readRegistration(
-          path,
-          resourceScope,
-          inspectionSignal,
-        );
-        if (registration.ok) return ok(registration.value.timeoutMs);
-        // An invalid IDA registration cannot be selected automatically. Keep it
-        // out of recommendations for another available provider, but surface the
-        // parser-owned error when IDA itself was explicitly selected.
-        return analysisProvider === "ida" ? registration : ok(undefined);
-      },
-      {
-        budgetSettings: (
-          analysisProvider: Parameters<RetainedProviderRequestBudgetResolver>[0],
-          registrationEnvironment: Parameters<RetainedProviderRequestBudgetResolver>[1],
-        ) => {
-          const lookup = idaBudgetLookup(
-            analysisProvider,
-            registrationEnvironment,
-          );
-          if (lookup.kind === "none") return new Set<string>();
-          return new Set([
-            "REA_IDA_MCP_CONFIG",
-            ...(lookup.kind === "saved"
-              ? userConfigLocationSettings(lookup.environment, platform)
-              : []),
-          ]);
-        },
-      },
-    ),
+      : {}),
     selectProviderConfiguration: async (
       resourceScope,
       inspectionSignal,
@@ -629,87 +636,114 @@ export const createSystemDoctorHost = (
         failure,
       } = configuration;
       if (failure !== undefined)
-        return Object.keys(PROVIDER_SETTINGS).map((id) =>
-          unresolvedProviderInspection(
-            id,
-            providerConfigurationPresent(id, inspectionEnvironment)
-              ? true
-              : null,
-            failure,
-          ),
+        return Object.keys(PROVIDER_SETTINGS)
+          .filter(includesProvider)
+          .map((id) =>
+            unresolvedProviderInspection(
+              id,
+              providerConfigurationPresent(id, inspectionEnvironment)
+                ? true
+                : null,
+              failure,
+            ),
+          );
+      const tasks: Promise<DoctorProviderInspection>[] = [];
+      if (includesProvider("ghidra")) {
+        const ghidraUnresolved = unresolvedProvider(
+          "ghidra",
+          unresolved,
+          inspectionEnvironment,
+          platform,
         );
-      const ghidraUnresolved = unresolvedProvider(
-        "ghidra",
-        unresolved,
-        inspectionEnvironment,
-        platform,
-      );
-      const idaUnresolved = unresolvedProvider(
-        "ida",
-        unresolved,
-        inspectionEnvironment,
-        platform,
-      );
-      const jadxUnresolved = unresolvedProvider(
-        "jadx",
-        unresolved,
-        inspectionEnvironment,
-        platform,
-      );
-      const kunaUnresolved = unresolvedProvider(
-        "kuna",
-        unresolved,
-        inspectionEnvironment,
-        platform,
-      );
-      const inspections = await settleConcurrent([
-        ghidraUnresolved !== undefined
-          ? Promise.resolve(ghidraUnresolved)
-          : withProbeResourceScope(
-              resourceScope,
-              "ghidra-doctor",
-              (probeScope) =>
-                inspectSystemGhidraProvider(
-                  inspectionEnvironment,
-                  probeScope,
-                  inspectionSignal,
-                ),
-            ),
-        idaUnresolved !== undefined
-          ? Promise.resolve(idaUnresolved)
-          : withProbeResourceScope(resourceScope, "ida-doctor", (probeScope) =>
-              inspectIdaRegistration(
-                inspectionEnvironment.REA_IDA_MCP_CONFIG,
-                probeScope,
-                inspectionSignal,
-                inspectionEnvironment.REA_IDA_MCP_CONFIG === undefined
-                  ? undefined
-                  : readRegistration(
-                      inspectionEnvironment.REA_IDA_MCP_CONFIG,
-                      resourceScope,
-                      inspectionSignal,
-                    ),
+        tasks.push(
+          ghidraUnresolved !== undefined
+            ? Promise.resolve(ghidraUnresolved)
+            : withProbeResourceScope(
+                resourceScope,
+                "ghidra-doctor",
+                (probeScope) =>
+                  inspectSystemGhidraProvider(
+                    inspectionEnvironment,
+                    probeScope,
+                    inspectionSignal,
+                  ),
               ),
-            ),
-        jadxUnresolved !== undefined
-          ? Promise.resolve(jadxUnresolved)
-          : withProbeResourceScope(resourceScope, "jadx-doctor", (probeScope) =>
-              inspectJadxProvider(
-                inspectionEnvironment,
-                probeScope,
-                host,
-                inspectionSignal,
+        );
+      }
+      if (includesProvider("ida")) {
+        const idaUnresolved = unresolvedProvider(
+          "ida",
+          unresolved,
+          inspectionEnvironment,
+          platform,
+        );
+        tasks.push(
+          idaUnresolved !== undefined
+            ? Promise.resolve(idaUnresolved)
+            : withProbeResourceScope(
+                resourceScope,
+                "ida-doctor",
+                (probeScope) =>
+                  inspectIdaRegistration(
+                    inspectionEnvironment.REA_IDA_MCP_CONFIG,
+                    probeScope,
+                    inspectionSignal,
+                    inspectionEnvironment.REA_IDA_MCP_CONFIG === undefined
+                      ? undefined
+                      : readRegistration(
+                          inspectionEnvironment.REA_IDA_MCP_CONFIG,
+                          resourceScope,
+                          inspectionSignal,
+                        ),
+                  ),
               ),
-            ),
-        kunaUnresolved !== undefined
-          ? Promise.resolve(kunaUnresolved)
-          : withProbeResourceScope(resourceScope, "kuna-doctor", (probeScope) =>
-              inspectKunaProvider(inspectionEnvironment, platform, {
-                resourceScope: probeScope,
-                signal: inspectionSignal,
-              }),
-            ),
-      ]);
+        );
+      }
+      if (includesProvider("jadx")) {
+        const jadxUnresolved = unresolvedProvider(
+          "jadx",
+          unresolved,
+          inspectionEnvironment,
+          platform,
+        );
+        tasks.push(
+          jadxUnresolved !== undefined
+            ? Promise.resolve(jadxUnresolved)
+            : withProbeResourceScope(
+                resourceScope,
+                "jadx-doctor",
+                (probeScope) =>
+                  inspectJadxProvider(
+                    inspectionEnvironment,
+                    probeScope,
+                    host,
+                    inspectionSignal,
+                  ),
+              ),
+        );
+      }
+      if (includesProvider("kuna")) {
+        const kunaUnresolved = unresolvedProvider(
+          "kuna",
+          unresolved,
+          inspectionEnvironment,
+          platform,
+        );
+        tasks.push(
+          kunaUnresolved !== undefined
+            ? Promise.resolve(kunaUnresolved)
+            : withProbeResourceScope(
+                resourceScope,
+                "kuna-doctor",
+                (probeScope) =>
+                  inspectKunaProvider(inspectionEnvironment, platform, {
+                    resourceScope: probeScope,
+                    signal: inspectionSignal,
+                  }),
+              ),
+        );
+      }
+      const inspections = await settleConcurrent(tasks);
       return inspections.map((inspection) =>
         providerSettingOrigins(
           inspection,
