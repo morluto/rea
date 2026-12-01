@@ -1,3 +1,4 @@
+import { viewParentIdentity } from "./viewParentIdentity.js";
 import { z } from "zod";
 import { vsixPackageSchema } from "../vsix/vsixPackage.js";
 import { ok } from "../result.js";
@@ -145,9 +146,7 @@ export const projectVsixPackageView = (
       ]
     : [];
   return ok({
-    parent_evidence_id: parent.evidenceId,
-    parent_operation: "inspect_vsix_package" as const,
-    parent_digest: parent.evidenceId.slice(3),
+    ...viewParentIdentity(parent, "inspect_vsix_package"),
     artifact: {
       path: report.artifact.path,
       sha256: report.artifact.sha256,

@@ -585,6 +585,27 @@ describe("tar header edge cases", () => {
     ]);
   });
 
+  it("reads stored and gzip tar members following a binary extended attribute", async () => {
+    const pax = Buffer.concat([
+      Buffer.from("32 SCHILY.xattr.user.demo="),
+      Buffer.from([0, 0xff, 0x0a, 0x3d, 0x80, 0x0a]),
+      Buffer.from("12 path=abc\n"),
+    ]);
+    const archive = tarFixture([
+      { name: "PaxHeader", type: "x", data: pax },
+      { name: "header-name", data: "one" },
+      { name: "next.txt", data: "two" },
+    ]);
+    for (const bytes of [archive, gzipSync(archive)]) {
+      const result = await read(bytes);
+      expect(result.coverage[0]?.status).toBe("complete");
+      expect([...result.contents]).toEqual([
+        ["abc", "one"],
+        ["next.txt", "two"],
+      ]);
+    }
+  });
+
   it("preserves GNU longlink and PAX binary linkpath target bytes", async () => {
     const long = "dir/".repeat(40) + "file";
     const pax = Buffer.from(

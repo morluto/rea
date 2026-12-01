@@ -1,3 +1,4 @@
+import { viewParentIdentity } from "./viewParentIdentity.js";
 import { z } from "zod";
 import {
   nativeFunctionMatchingSchema,
@@ -148,9 +149,7 @@ const sharedContext = (
   parent: AnalysisViewParent,
   report: NativeFunctionMatching,
 ) => ({
-  parent_evidence_id: parent.evidenceId,
-  parent_operation: "match_native_functions" as const,
-  parent_digest: parent.evidenceId.slice(3),
+  ...viewParentIdentity(parent, "match_native_functions"),
   artifact: null,
   limitations: boundedViewLimitations(
     parent,

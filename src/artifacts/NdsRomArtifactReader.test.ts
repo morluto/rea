@@ -1,6 +1,6 @@
+import { readArtifactEntries } from "../../tests/fixtures/artifactEntries.js";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { buffer } from "node:stream/consumers";
 
 import { describe, expect, it } from "vitest";
 
@@ -14,10 +14,6 @@ import {
   createTestTempFile,
 } from "../../tests/fixtures/temporaryDirectory.js";
 import { parseBinaryTarget } from "../application/BinaryTargetResolver.js";
-import type {
-  ArtifactEntry,
-  ArtifactReaderTraversal,
-} from "../resources/index.js";
 import { ARTIFACT_COMPARISON_EXAMPLE } from "../contracts/artifactComparisonExample.js";
 import { compareArtifacts } from "../domain/artifactComparison.js";
 import { artifactInventoryResultSchema } from "../domain/artifactGraph.js";
@@ -35,20 +31,7 @@ const write = (bytes: Buffer, name = "game.nds"): Promise<string> =>
 
 const read = async (bytes: Buffer) => {
   const reader = new NdsRomArtifactReader(await write(bytes));
-  const coverage: ArtifactReaderTraversal[] = [];
-  const entries: ArtifactEntry[] = [];
-  try {
-    for await (const entry of reader.entries(undefined, {
-      onCoverage: (value) => coverage.push(value),
-    }))
-      entries.push(entry);
-    const contents = new Map<string, Buffer>();
-    for (const entry of entries)
-      contents.set(entry.path, await buffer(await reader.open(entry)));
-    return { entries, coverage, contents, metadata: reader.formatMetadata() };
-  } finally {
-    await reader.close();
-  }
+  return readArtifactEntries(reader);
 };
 
 describe("Nintendo DS ROM reader", () => {

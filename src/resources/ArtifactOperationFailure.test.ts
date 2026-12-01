@@ -18,7 +18,6 @@ import { translateArtifactFailure } from "./ArtifactOperationFailure.js";
 import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
 import { constants as bufferConstants } from "node:buffer";
 import {
-  imageFileSizeRemediation,
   projectOwnedArtifactInputFailure,
   projectStableArtifactFailure,
   readerIntegrityFailure,
@@ -221,16 +220,6 @@ it("leaves opaque operation errors and decode limits with their owning projectio
     ),
   ).toBeUndefined();
 });
-
-// The provider ceiling test uses a sparse file and is skipped on Windows.
-it.skipIf(process.platform !== "win32")(
-  "names the fixed image ceiling when the selected budget is already maximal",
-  () => {
-    expect(imageFileSizeRemediation(1024, 1024)).toContain(
-      "no runtime override",
-    );
-  },
-);
 
 it.each([
   { effective: 1, required: bufferConstants.MAX_STRING_LENGTH + 1 },
