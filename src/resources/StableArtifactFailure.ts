@@ -18,7 +18,10 @@ import {
   completedStableArtifactObservation,
   type CompletedStableArtifact,
 } from "./StableArtifactObservation.js";
-import { isSelectedRegularFileError } from "../filesystem/RegularFile.js";
+import {
+  isSelectedRegularFileError,
+  RejectedRegularFileSymlink,
+} from "../filesystem/RegularFile.js";
 import {
   AnalysisAccessDeniedError,
   AnalysisArtifactChangedError,
@@ -159,7 +162,12 @@ export const projectSelectedArtifactFileFailure = (
         ...options,
         cause,
         userMessage: message,
-        remediationAction: `Select an existing, readable regular file as ${requestFieldPath(field).join(".")}, then retry.`,
+        // A selected symlink whose regular-file target was verified names it.
+        remediationAction:
+          cause instanceof RejectedRegularFileSymlink &&
+          cause.resolvedPath !== undefined
+            ? regularFileSymlinkRecovery(cause.resolvedPath)
+            : `Select an existing, readable regular file as ${requestFieldPath(field).join(".")}, then retry.`,
         conformsToInputContract: true,
       },
       [

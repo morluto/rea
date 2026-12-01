@@ -459,8 +459,8 @@ const RESOURCE_SNAPSHOT_NOT_APPLICABLE = classified(
  * records lets the same request succeed.
  */
 const EVIDENCE_REFERENCE_MISSING = classified(
-  "evidence_integrity_mismatch",
-  "integrity_mismatch",
+  "invalid_request",
+  "invalid_input",
   "change_first",
 );
 

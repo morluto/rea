@@ -53,6 +53,25 @@ const inspect = async (
   onTestFinished(() => provider.close());
   return provider.inspect({ path, analysis: "kernels", ...options });
 };
+it("refuses a missing GPU file as the shared selected-file input refusal", async () => {
+  const root = await createTestTempDirectory("rea-gpu-missing-");
+  const provider = new GpuCodeObjectsProvider();
+  onTestFinished(() => provider.close());
+  const result = await provider.inspect({
+    path: join(root, "absent.cubin"),
+    analysis: "kernels",
+  });
+  if (result.ok) throw new Error("Missing GPU file was admitted");
+  expect(projectAnalysisError(result.error)).toMatchObject({
+    code: "invalid_request",
+    retry_class: "change_first",
+    details: { issues: [{ path: ["path"], reason: "invalid_value" }] },
+    remediation: {
+      action: "Select an existing, readable regular file as path, then retry.",
+    },
+  });
+});
+
 it("continues a retained PTX page before a split Unicode character", async () => {
   const source = ptxFixture.replace(".target", "// 😀\n.target");
   const result = await inspect(Buffer.from(source));
