@@ -1,10 +1,13 @@
+import {
+  PLACEHOLDER_COVERAGE,
+  selectByteBoundedViewRows,
+} from "./byteBoundedViewRows.js";
 import { isRecord } from "../../kernel/isRecord.js";
 import {
   projectProtobufCapturePage,
   protobufViewRequestSchema,
 } from "./protobufCaptureView.js";
 import {
-  analysisViewInputError,
   invalidAnalysisViewSubject,
   invalidAnalysisView,
 } from "./analysisViewErrors.js";
@@ -12,7 +15,7 @@ import { z } from "zod";
 import type { AnalysisError } from "../analysisErrorBase.js";
 import { parseAnalysisViewResult } from "./analysisViewParent.js";
 import type { JsonValue } from "../jsonValue.js";
-import { err, ok, type Result } from "../result.js";
+import { ok, type Result } from "../result.js";
 import {
   webNetworkCaptureRecordSchema,
   webNetworkCaptureBinaryDescriptorSchema,
@@ -525,9 +528,8 @@ export const projectWebNetworkCaptureView = (
     ],
   };
   if (view.kind === "protobuf")
-    return ok({
+    return projectProtobufCapturePage(report, view, {
       ...shared,
-      ...projectProtobufCapturePage(report, view),
       unknowns: [
         ...shared.unknowns,
         "Decoding covers selected retained bodies only. Exhausting wire fields does not establish schema completeness or business meaning; compressed bodies and unsupported schema facets remain unknown.",
@@ -559,44 +561,22 @@ export const projectWebNetworkCaptureView = (
   }
   if (view.kind === "qlog") {
     if (report.format !== "qlog")
-      return err(
-        analysisViewInputError([
-          {
-            path: ["view", "kind"],
-            reason: "invalid_value",
-            message: "Qlog fact views require retained qlog Evidence.",
-          },
-        ]),
+      return invalidAnalysisView(
+        "Qlog fact views require retained qlog Evidence.",
+        "kind",
       );
-    const projected = projectQlogCapturePage(report.qlog, view);
-    return projected.ok
-      ? ok({
-          kind: "qlog" as const,
-          view,
-          ...shared,
-          ...projected.value,
-          limitations: [
-            ...shared.limitations,
-            "Qlog fact pages retain all-recorded-events-before-selection scope. Exhausting a page does not establish network completeness, body recovery, retransmission or actual loss.",
-          ],
-        })
-      : projected;
+    return projectQlogCapturePage(report.qlog, view, {
+      ...shared,
+      limitations: [
+        ...shared.limitations,
+        "Qlog fact pages retain all-recorded-events-before-selection scope. Exhausting a page does not establish network completeness, body recovery, retransmission or actual loss.",
+      ],
+    });
   }
-  const records = report.records.slice(view.offset, view.offset + view.limit);
-  return ok({
+  const envelope = {
     kind: "capture" as const,
     view,
     ...shared,
-    items: captureViewItemsSchema.parse(
-      view.detail === "complete"
-        ? records
-        : records.map((record) => preview(record, report.format)),
-    ),
-    coverage: pageViewCoverage(
-      view.offset,
-      records.length,
-      report.records.length,
-    ),
     limitations: [
       ...shared.limitations,
       ...(view.detail === "preview"
@@ -605,5 +585,26 @@ export const projectWebNetworkCaptureView = (
           ]
         : []),
     ],
+  };
+  const selected = selectByteBoundedViewRows(
+    report.records,
+    view,
+    {
+      matches: undefined,
+      project: (record) =>
+        view.detail === "complete" ? record : preview(record, report.format),
+    },
+    {
+      parentEvidenceId: parent.evidenceId,
+      envelope: { ...envelope, items: [], coverage: PLACEHOLDER_COVERAGE },
+      facet: "capture record",
+    },
+  );
+  if (!selected.ok) return selected;
+  const { rows, total } = selected.value;
+  return ok({
+    ...envelope,
+    items: captureViewItemsSchema.parse(rows),
+    coverage: pageViewCoverage(view.offset, rows.length, total),
   });
 };

@@ -1,3 +1,4 @@
+import type { EvidenceInspectionRecords } from "../../domain/evidenceRecordSummary.js";
 import { bindSnapshotReplayExecution } from "./SessionEvidenceReuse.js";
 import type { AnalysisProfileCommitment } from "../../domain/analysisProfile.js";
 import { analysisProfilesEqual } from "../../domain/analysisProfile.js";
@@ -34,9 +35,13 @@ import { err, ok, type Result } from "../../domain/result.js";
 import type {
   AnalysisExecution,
   AnalysisOperation,
+  ExecutionOptions,
   RetainedResourceScope,
 } from "../../ports/AnalysisProvider.js";
-import { AnalysisSnapshotCache } from "./AnalysisSnapshotCache.js";
+import {
+  AnalysisSnapshotCache,
+  replaysOnlyFromImportedSnapshot,
+} from "./AnalysisSnapshotCache.js";
 import { InvestigationRecords } from "../investigation/InvestigationRecords.js";
 import {
   ArtifactResourceScope,
@@ -147,6 +152,10 @@ export abstract class BinarySessionRecords {
     return this.#records.admitRecoveryObservation(input, operation, additional);
   }
 
+  retainedEvidenceCount(): number {
+    return this.#records.statistics().evidenceRecords;
+  }
+
   hasEvidence(evidenceId: string): boolean {
     return this.#records.hasEvidence(evidenceId);
   }
@@ -160,8 +169,16 @@ export abstract class BinarySessionRecords {
     return this.#records.evidenceForAnalysis(evidenceId);
   }
 
+  recordsForAnalysis(): readonly Evidence[] {
+    return this.#records.recordsForAnalysis();
+  }
+
   exportEvidenceBundle(): EvidenceBundle {
     return this.#records.exportEvidenceBundle();
+  }
+
+  evidenceInspectionRecords(): EvidenceInspectionRecords {
+    return this.#records.evidenceInspectionRecords();
   }
 
   /** Borrow the record owner's immutable bundle for read-only workflows. */
@@ -346,8 +363,14 @@ export abstract class BinarySessionRecords {
     parameters: Readonly<
       Record<string, import("../../domain/jsonValue.js").JsonValue>
     >,
+    context?: ExecutionOptions["snapshotContext"],
   ): AnalysisExecution | undefined {
     if (this.#snapshotInvalidated) return undefined;
+    if (
+      !this.#snapshot.holdsImportedSnapshot &&
+      replaysOnlyFromImportedSnapshot(operation, parameters, context)
+    )
+      return undefined;
     const replay = this.#snapshot.lookup(
       target,
       profile,

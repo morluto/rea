@@ -294,29 +294,45 @@ describe("ZIP archives after leading bytes", () => {
     });
   });
 
+  // Each leading family owns the file: its own parser opens or refuses it.
   it.each([
-    { family: "ELF", leading: Buffer.from([0x7f, 0x45, 0x4c, 0x46, 1, 1, 1]) },
+    {
+      family: "ELF",
+      leading: Buffer.from([0x7f, 0x45, 0x4c, 0x46, 1, 1, 1]),
+      target: {
+        ok: false,
+        error: {
+          message: "Cannot open artifact: unsupported ELF header version",
+        },
+      },
+    },
     {
       family: "MZ",
       leading: Buffer.concat([Buffer.from("MZ"), Buffer.alloc(62)]),
+      target: { ok: true, value: { kind: "executable", format: "dos-mz" } },
     },
     {
       family: "Mach-O",
       leading: Buffer.from([0xcf, 0xfa, 0xed, 0xfe, 0, 0, 0, 0]),
+      target: {
+        ok: false,
+        error: {
+          message: expect.stringContaining(
+            "Cannot open artifact: truncated Mach-O load commands",
+          ),
+        },
+      },
     },
   ])(
     "keeps a $family-led file with an appended ZIP out of the ZIP route",
-    async ({ leading }) => {
+    async ({ leading, target }) => {
       const root = await createTestTempDirectory("rea-zip-claimed-lead-");
       const path = join(root, "program");
       await writeFile(path, withLeadingBytes(await memberZip(), leading, true));
       expect(
         (await classifyAndHashRoot(path, false, await lstat(path))).format,
-      ).not.toBe("zip");
-      expect(await parseBinaryTarget(path)).not.toMatchObject({
-        ok: true,
-        value: { format: "zip" },
-      });
+      ).toBe("unknown");
+      expect(await parseBinaryTarget(path)).toMatchObject(target);
     },
   );
 
@@ -615,10 +631,10 @@ describe("raw disk image signatures", () => {
     await writeFile(renamed, bytes);
     expect(
       (await classifyAndHashRoot(renamed, false, await lstat(renamed))).format,
-    ).not.toBe("dmg");
-    expect(await parseBinaryTarget(renamed)).not.toMatchObject({
-      ok: true,
-      value: { format: "dmg" },
+    ).toBe("file");
+    expect(await parseBinaryTarget(renamed)).toMatchObject({
+      ok: false,
+      error: { message: "Cannot open artifact: unsupported binary format" },
     });
   });
 

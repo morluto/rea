@@ -72,7 +72,7 @@ it.each(["compact"] as const)(
       });
       expect(parseMcpToolError(assetRefusal).error).toMatchObject({
         code: "partial",
-        retryable: true,
+        retryable: false,
         details: {
           operation: "inspect_artifact",
           reason: "limit",

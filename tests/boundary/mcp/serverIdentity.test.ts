@@ -28,6 +28,12 @@ import { expandToolAvailability } from "../../../src/contracts/toolOutputSchemaP
 import { sessionOutputSchemas } from "../../../src/contracts/toolOutputSchemaGroups.js";
 import type { PromptContract } from "../../../src/contracts/promptContracts.js";
 import { createServer } from "../../../src/server/createServer.js";
+import { ACTIVE_TARGET_PREREQUISITE } from "../../../src/contracts/toolAvailability.js";
+import { NO_TARGET_RECOVERY } from "../../../src/domain/configurationErrors.js";
+import {
+  MCP_INPUT_SCHEMA_SPELLING,
+  renderInputSchemaRemediation,
+} from "../../../src/domain/analysisErrorPresentation.js";
 import { createServerIdentity } from "../../../src/process/ServerIdentity.js";
 import { observed } from "../../fixtures/analysisExecution.js";
 import type {
@@ -79,6 +85,18 @@ describe("server and catalog identity", () => {
       [{ ...contract, returnsTargetContent: !contract.returnsTargetContent }],
       [],
     );
+    expect(changed.combined_sha256).not.toBe(original.combined_sha256);
+    expect(changed.tools_sha256).not.toBe(original.tools_sha256);
+    expect(changed.prompts_sha256).toBe(original.prompts_sha256);
+  });
+
+  it("covers the advertised open-target prerequisite in the tool and combined digests", () => {
+    const contract = toolContract("search_strings");
+    expect(contract.availability).toBe("active-target");
+    const original = createCatalogDigests([contract], []);
+    // A server that predates the advertised prerequisite sentence.
+    const { availability: _omitted, ...undeclared } = contract;
+    const changed = createCatalogDigests([undeclared], []);
     expect(changed.combined_sha256).not.toBe(original.combined_sha256);
     expect(changed.tools_sha256).not.toBe(original.tools_sha256);
     expect(changed.prompts_sha256).toBe(original.prompts_sha256);
@@ -188,6 +206,85 @@ it.skipIf(process.platform === "win32")(
   },
 );
 
+it("compares Windows server paths by native realpath identity", async () => {
+  const root = await createTestTempDirectory("server-identity-windows-path-");
+  const scripts = join(root, "package", "scripts");
+  const scratch = join(root, "scratch");
+  await mkdir(scripts, { recursive: true });
+  await mkdir(scratch);
+  const canonical = join(scripts, "rea.mjs");
+  const other = join(root, "other.mjs");
+  await writeFile(canonical, "entrypoint");
+  await writeFile(other, "other entrypoint");
+  await symlink(scripts, join(scratch, "link"), "junction");
+  const identity = (server_path: string) =>
+    createServerIdentity({
+      catalog: DEFAULT_CATALOG_IDENTITY,
+      startedAt: "2026-07-13T00:00:00.000Z",
+      commandPath: canonical,
+      expected: { server_path },
+      runtime: "node",
+      platform: "win32",
+    });
+
+  // A junction spelling of the running file is the same registration, while
+  // a different existing file still mismatches and a missing one is unknown.
+  expect(identity(join(scratch, "link", "rea.mjs")).alignment).toMatchObject({
+    state: "aligned",
+    reasons: [],
+  });
+  expect(identity(other).alignment).toMatchObject({
+    state: "mcp_server_restart_required",
+    reasons: ["registration_path_mismatch"],
+  });
+  expect(identity(join(root, "missing.mjs")).alignment).toMatchObject({
+    state: "unknown",
+    reasons: [],
+  });
+});
+
+it.skipIf(process.platform !== "win32")(
+  "compares Windows server path spellings by native identity",
+  async () => {
+    const root = await createTestTempDirectory(
+      "server-identity-windows-spelling-",
+    );
+    const scripts = join(root, "package", "scripts");
+    const scratch = join(root, "scratch");
+    await mkdir(scripts, { recursive: true });
+    await mkdir(scratch);
+    const canonical = join(scripts, "rea.mjs");
+    const other = join(root, "other.mjs");
+    await writeFile(canonical, "entrypoint");
+    await writeFile(other, "other entrypoint");
+    await symlink(scripts, join(scratch, "link"), "junction");
+    const identity = (server_path: string) =>
+      createServerIdentity({
+        catalog: DEFAULT_CATALOG_IDENTITY,
+        startedAt: "2026-07-13T00:00:00.000Z",
+        commandPath: canonical,
+        expected: { server_path },
+        runtime: "node",
+        platform: "win32",
+      });
+
+    // Only the native Windows realpath canonicalizes letter case and
+    // separator spellings of the running file to one identity.
+    expect(identity(join(scratch, "LINK", "REA.MJS")).alignment).toMatchObject({
+      state: "aligned",
+      reasons: [],
+    });
+    expect(identity(canonical.split("\\").join("/")).alignment).toMatchObject({
+      state: "aligned",
+      reasons: [],
+    });
+    expect(identity(other).alignment).toMatchObject({
+      state: "mcp_server_restart_required",
+      reasons: ["registration_path_mismatch"],
+    });
+  },
+);
+
 it("reports the connected client and compares caller expectations against the live catalog", async () => {
   const session = createTestBinarySession(availabilityProvider());
   const server = createServer({ kind: "session", session });
@@ -290,6 +387,92 @@ describe("active-target availability over MCP", () => {
         expect(status.server_identity.catalog).toEqual(
           before.server_identity.catalog,
         );
+    } finally {
+      await Promise.allSettled([
+        client.close(),
+        server.close(),
+        session.close(),
+      ]);
+    }
+  });
+});
+
+describe("active-target first contact over MCP", () => {
+  it("advertises the open-target prerequisite and names open_binary when arguments fail with no target", async () => {
+    const session = createTestBinarySession(availabilityProvider());
+    const server = createServer(
+      { kind: "session", session },
+      { environment: { REA_MCP_OUTPUT_SCHEMA_PROFILE: "off" } },
+    );
+    const client = new Client(
+      { name: "first-contact-test", version: "1" },
+      { jsonSchemaValidator: createMcpSchemaValidation() },
+    );
+    const [clientTransport, serverTransport] =
+      InMemoryTransport.createLinkedPair();
+    const directory = await createTestTempDirectory("rea-first-contact-");
+    const executable = join(directory, "tool");
+    await writeFile(executable, machoImage({}));
+    try {
+      await server.connect(serverTransport);
+      await client.connect(clientTransport);
+      const { tools } = await client.listTools();
+      const described = (name: string) =>
+        tools.find((tool) => tool.name === name)?.description ?? "";
+      expect(described("search_strings")).toContain(ACTIVE_TARGET_PREREQUISITE);
+      // A tool that reads its own path never claims to need a target.
+      expect(described("inspect_go_binary")).not.toContain(
+        ACTIVE_TARGET_PREREQUISITE,
+      );
+      // The file path belongs to open_binary, so fixing the arguments alone
+      // cannot succeed: the recovery names the open first.
+      const misdirected = {
+        name: "search_strings",
+        arguments: { path: executable },
+      };
+      const schemaRemediation = renderInputSchemaRemediation(
+        "search_strings",
+        MCP_INPUT_SCHEMA_SPELLING,
+      );
+      expect(
+        parseMcpToolError(await client.callTool(misdirected)),
+      ).toMatchObject({
+        error: {
+          code: "invalid_request",
+          remediation: {
+            action: `${NO_TARGET_RECOVERY} ${schemaRemediation}`,
+          },
+          details: {
+            issues: expect.arrayContaining([
+              expect.objectContaining({
+                path: ["path"],
+                reason: "unknown_argument",
+              }),
+            ]),
+          },
+        },
+      });
+      // A composed workflow with valid arguments is refused as a whole with
+      // the advertised recovery, not reported as a batch of child failures.
+      expect(
+        parseMcpToolError(
+          await client.callTool({
+            name: "batch_decompile",
+            arguments: { addresses: ["0x1000"] },
+          }),
+        ),
+      ).toMatchObject({
+        error: {
+          code: "target_unavailable",
+          remediation: { action: NO_TARGET_RECOVERY },
+        },
+      });
+      await openTarget(client, executable);
+      expect(
+        parseMcpToolError(await client.callTool(misdirected)),
+      ).toMatchObject({
+        error: { remediation: { action: schemaRemediation } },
+      });
     } finally {
       await Promise.allSettled([
         client.close(),

@@ -7,7 +7,7 @@ import {
   artifactReaderTargetFailure,
   projectStableArtifactFailure,
   readStableArtifact,
-  stableArtifactInputRecovery,
+  stableArtifactInputOptions,
 } from "../../resources/index.js";
 import type {
   AnalysisError,
@@ -49,12 +49,7 @@ import { completeProviderEvidence } from "../ProviderOperationExecution.js";
 const inputFailure = (message: string, cause?: unknown) =>
   new AnalysisInputError(
     operation,
-    {
-      cause,
-      ...(cause instanceof ArtifactReaderFailure
-        ? stableArtifactInputRecovery(cause)
-        : {}),
-    },
+    stableArtifactInputOptions(cause),
     [{ path: ["path"], reason: "invalid_format", message }],
   );
 

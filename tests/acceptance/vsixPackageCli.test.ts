@@ -12,7 +12,6 @@ import {
   vsixPackageFixture,
   vsixPackageMalformedManifestFixture,
 } from "../../src/vsix/VsixPackage.fixture.js";
-import { connectLocalToolsMcp } from "../fixtures/localToolsMcp.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 import { cliTest } from "../support/cli/cliFixture.js";
 
@@ -23,6 +22,64 @@ const vsixContract = contractNamed(
 const completeVsixEvidenceSchema = vsixContract.outputSchema.safeExtend({
   normalized_result: vsixPackageSchema,
 });
+
+cliTest(
+  "reports the exact VS Code web extension host entry point",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-vsix-browser-entry-");
+    const path = join(root, "web.vsix");
+    for (const { browser, members, expected, present } of [
+      {
+        browser: "web",
+        members: ["web", "web.js"],
+        expected: "web.js",
+        present: true,
+      },
+      { browser: "web", members: ["web"], expected: "web", present: false },
+      {
+        browser: "web.mjs",
+        members: ["web.mjs.js"],
+        expected: "web.mjs",
+        present: false,
+      },
+      {
+        browser: "web.mjs",
+        members: ["web.mjs"],
+        expected: "web.mjs",
+        present: true,
+      },
+    ]) {
+      await writeFile(
+        path,
+        await vsixPackageFixture({
+          packageJson: JSON.stringify({
+            name: "hello",
+            publisher: "demo",
+            version: "1.2.3",
+            browser: `./out/${browser}`,
+          }),
+          extraMembers: Object.fromEntries(
+            members.map((member) => [
+              `extension/out/${member}`,
+              "/* fixture */",
+            ]),
+          ),
+        }),
+      );
+      const result = await cli.run({
+        arguments: ["inspect-vsix-package", path, "--json"],
+      });
+      expect(result.exitCode, result.stdout + result.stderr).toBe(0);
+      const evidence = completeVsixEvidenceSchema.parse(
+        parseEvidence(result.json),
+      );
+      expect(evidence.normalized_result.entry_points.browser).toEqual({
+        path: `extension/out/${expected}`,
+        present,
+      });
+    }
+  },
+);
 
 cliTest(
   "reports VS Code extension identity and activation through the public CLI",
@@ -78,7 +135,8 @@ cliTest(
     const report = completeVsixEvidenceSchema.parse(
       output.json,
     ).normalized_result;
-    const { call } = await connectLocalToolsMcp();
+    const call = await cli.sharedMcpCall?.();
+    if (call === undefined) throw new Error("Expected a stdio MCP session");
     const reply = await call("inspect_vsix_package", { path });
     expect(reply.isError, JSON.stringify(reply)).not.toBe(true);
     expect(
@@ -89,11 +147,18 @@ cliTest(
 );
 
 cliTest.for([
-  { kind: "non-ZIP", bytes: Buffer.from("not a zip"), reason: "not a ZIP" },
+  // Bytes of another format are unrecognized; a damaged ZIP is malformed.
+  {
+    kind: "non-ZIP",
+    bytes: Buffer.from("not a zip"),
+    reason: "not a ZIP",
+    failureKind: "unrecognized",
+  },
   {
     kind: "ZIP with no central directory",
     bytes: Buffer.from([0x50, 0x4b, 0x03, 0x04]),
     reason: "ZIP archive is malformed",
+    failureKind: "malformed",
   },
 ])("refuses a $kind file through the public CLI", async (input, { cli }) => {
   const root = await createTestTempDirectory("rea-vsix-cli-invalid-");
@@ -108,7 +173,7 @@ cliTest.for([
     category: "unsupported_target",
     details: {
       operation: "inspect_vsix_package",
-      failure_kind: "malformed",
+      failure_kind: input.failureKind,
       reason: expect.stringContaining(input.reason),
     },
   });
@@ -139,7 +204,8 @@ cliTest(
     const root = await createTestTempDirectory("rea-vsix-provenance-");
     const path = join(root, "pkg.vsix");
     await writeFile(path, await vsixPackageFixture());
-    const { call } = await connectLocalToolsMcp();
+    const call = await cli.sharedMcpCall?.();
+    if (call === undefined) throw new Error("Expected a stdio MCP session");
     for (const maximum of [undefined, 67108864, 8192]) {
       const input = {
         path,
@@ -256,7 +322,8 @@ cliTest(
       present: true,
     });
     expect(cliReport.coverage.examined_manifest_bytes).toBeGreaterThan(2048);
-    const { call } = await connectLocalToolsMcp();
+    const call = await cli.sharedMcpCall?.();
+    if (call === undefined) throw new Error("Expected a stdio MCP session");
     const reply = await call("inspect_vsix_package", {
       path,
       max_manifest_bytes: 1024,

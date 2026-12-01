@@ -109,6 +109,11 @@ export const documentationSections = [
         route: "/binary-diagnostics",
       },
       {
+        text: "YARA rule matches",
+        source: "guides/native/yara-matches.md",
+        route: "/yara-matches",
+      },
+      {
         text: "ELF separate debug files",
         source: "guides/native/elf-debug-link.md",
         route: "/elf-debug-link",
@@ -122,6 +127,11 @@ export const documentationSections = [
         text: "ELF unwind function ranges",
         source: "guides/native/elf-unwind-ranges.md",
         route: "/elf-unwind-ranges",
+      },
+      {
+        text: "Mach-O function starts",
+        source: "guides/native/macho-function-starts.md",
+        route: "/macho-function-starts",
       },
       {
         text: "Linux kernel build config",
@@ -197,6 +207,11 @@ export const documentationSections = [
         text: "Rust binary dependency metadata",
         source: "rust-binaries.md",
         route: "/rust-binaries",
+      },
+      {
+        text: "LabVIEW RSRC containers",
+        source: "guides/native/labview-analysis.md",
+        route: "/labview-analysis",
       },
       {
         text: "Static CUDA and HIP code objects",
@@ -354,6 +369,11 @@ export const documentationSections = [
         route: "/android-boot-image",
       },
       {
+        text: "Android DTBO partition images",
+        source: "android-dtbo.md",
+        route: "/android-dtbo",
+      },
+      {
         text: "APK signature schemes",
         source: "apk-signature.md",
         route: "/apk-signature",
@@ -414,6 +434,11 @@ export const documentationSections = [
         route: "/firmware-analysis",
       },
       {
+        text: "Firmware interrupt and trap vector tables",
+        source: "guides/firmware/firmware-vector-tables.md",
+        route: "/firmware-vector-tables",
+      },
+      {
         text: "Android OTA update payloads",
         source: "guides/firmware/android-ota-payload.md",
         route: "/android-ota-payload",
@@ -429,6 +454,11 @@ export const documentationSections = [
         route: "/android-sparse-image",
       },
       {
+        text: "UBI images",
+        source: "guides/firmware/ubi-images.md",
+        route: "/ubi-images",
+      },
+      {
         text: "Flattened devicetree inspection",
         source: "devicetree.md",
         route: "/devicetree",
@@ -437,6 +467,11 @@ export const documentationSections = [
         text: "ESP flash images",
         source: "esp-flash-image.md",
         route: "/esp-flash-image",
+      },
+      {
+        text: "ESP-IDF NVS partitions",
+        source: "guides/firmware/esp-nvs.md",
+        route: "/esp-nvs",
       },
       {
         text: "ESP images",
@@ -452,6 +487,11 @@ export const documentationSections = [
         text: "Qualcomm MBN images",
         source: "guides/firmware/qualcomm-mbn-images.md",
         route: "/qualcomm-mbn-images",
+      },
+      {
+        text: "Image4 containers",
+        source: "guides/apple/image4-containers.md",
+        route: "/image4-containers",
       },
       {
         text: "Intel HEX and S-record images",
@@ -482,6 +522,16 @@ export const documentationSections = [
         text: "OCI image layouts",
         source: "guides/artifacts/oci-image-layout.md",
         route: "/oci-image-layout",
+      },
+    ],
+  },
+  {
+    text: "Audit logs",
+    items: [
+      {
+        text: "Kubernetes audit logs",
+        source: "guides/artifacts/kubernetes-audit-logs.md",
+        route: "/kubernetes-audit-logs",
       },
     ],
   },
@@ -529,6 +579,11 @@ export const documentationSections = [
         route: "/python-packaged-applications",
       },
       {
+        text: "Debian package inspection",
+        source: "deb-package.md",
+        route: "/deb-package",
+      },
+      {
         text: "CPython pyc inspection",
         source: "python-pyc.md",
         route: "/python-pyc",
@@ -559,9 +614,34 @@ export const documentationSections = [
         route: "/nds-roms",
       },
       {
+        text: "Sega Mega Drive ROMs",
+        source: "guides/firmware/mega-drive-roms.md",
+        route: "/mega-drive-roms",
+      },
+      {
+        text: "Nintendo 64 ROMs",
+        source: "guides/firmware/n64-roms.md",
+        route: "/n64-roms",
+      },
+      {
+        text: "Flash SWF files",
+        source: "guides/artifacts/swf-artifacts.md",
+        route: "/swf-artifacts",
+      },
+      {
+        text: "Unix ar archives",
+        source: "guides/artifacts/ar-archives.md",
+        route: "/ar-archives",
+      },
+      {
         text: "WeChat mini-program wxapkg archives",
         source: "wxapkg.md",
         route: "/wxapkg",
+      },
+      {
+        text: "macOS flat installer packages",
+        source: "macos-pkg.md",
+        route: "/macos-pkg",
       },
       {
         text: "ISO 9660 disc images",
@@ -582,6 +662,11 @@ export const documentationSections = [
         text: "GPU asset headers: DDS, GLB, KTX and KTX2",
         source: "gpu-asset-headers.md",
         route: "/gpu-asset-headers",
+      },
+      {
+        text: "Media and cache asset headers: Ogg Opus, RIFF/XMA2, Bink 2 and Vulkan pipeline caches",
+        source: "media-asset-headers.md",
+        route: "/media-asset-headers",
       },
     ],
   },
@@ -627,6 +712,11 @@ export const documentationSections = [
         text: "Offline Cargo manifests",
         source: "guides/data/cargo-manifests.md",
         route: "/cargo-manifests",
+      },
+      {
+        text: "Offline Windows event logs",
+        source: "guides/data/evtx-archives.md",
+        route: "/evtx-archives",
       },
     ],
   },

@@ -265,6 +265,7 @@ it("keeps staging until both copy descriptors close, then retires the exact work
     sha256: "0".repeat(64),
     bytes: 0,
     script: false,
+    externalSpecIdentities: [],
     configuration: {
       command: join(root, "never-launched"),
       cacheRoot,
@@ -274,6 +275,8 @@ it("keeps staging until both copy descriptors close, then retires the exact work
       projectTimeoutSource: "default",
       functionTimeoutMs: 1000,
       functionTimeoutSource: "default",
+      platform: "linux",
+      externalSpecs: [],
     },
   };
   const cache = new KunaProjectCache(cacheRoot, { maxBytes: 1024 * 1024 });
