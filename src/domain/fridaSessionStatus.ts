@@ -21,7 +21,13 @@ export const fridaDetachmentSchema = z.strictObject({
   crash_summary_truncated: z.boolean().optional(),
 });
 
-/** UTF-8 JSON-string bound on a retained crash summary. */
+/**
+ * UTF-8 byte bound on a retained crash summary. Frida's summary is a
+ * one-line description of the crash (the full report is not copied), and it
+ * is returned with every status reply for the session, so it uses
+ * the same fixed 4096-byte bound as REA's other retained Frida provider text
+ * rather than a setting. A cut summary is reported as truncated.
+ */
 export const FRIDA_CRASH_SUMMARY_MAX_BYTES = 4096;
 
 export interface FridaDetachmentOutput {
