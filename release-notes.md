@@ -7,6 +7,7 @@
 
 ### ⚠ BREAKING CHANGES
 
+* **evtx:** inspect_evtx_archive results now require page. Evidence saved before this change has no page, and inspect_analysis_view refuses to summarise it. Re-run inspect_evtx_archive on the log to produce current Evidence.
 * **errors:** error codes change for three refusals. A non-LabVIEW file given to inspect_labview_artifact is unsupported_target (was invalid_request). A missing or non-regular selected file for inspect_gpu_code_objects, inspect_model_artifact or Apktool operations is invalid_request (was target_unavailable). A missing retained Evidence reference (details.reason "missing") is invalid_request with category invalid_input (was evidence_integrity_mismatch / integrity_mismatch). Callers that branch on these codes should match the new values; details.reason, retry_class and the remediation are unchanged in meaning.
 * **artifacts:** artifact refusals with details.reason "limit" and a details.reader_limit or fixed allowance report code and category resource_constraint instead of partial. Match resource_constraint, or read details.reason and details.reader_limit, which are unchanged.
 * **adb:** list_adb_packages, list_adb_processes, list_adb_directory, list_adb_features and list_adb_services no longer set coverage partial or add a paging limitation when a page omits rows. Read page.next_offset (null when none remain) and page.total instead.
@@ -30,6 +31,7 @@
 * **artifacts:** inventory standalone Unix ar archives offline ([#15224](https://github.com/morluto/rea/issues/15224)) ([bd6ff67](https://github.com/morluto/rea/commit/bd6ff678c4e73aedf2a096e3e8bc35bc5554e6df))
 * **evidence:** page retained procedure aliases ([#9325](https://github.com/morluto/rea/issues/9325)) ([6a728ba](https://github.com/morluto/rea/commit/6a728ba419aa09867b4adff5477b9fcf99e631c2))
 * **evtx:** inventory Windows event log records offline ([aea385c](https://github.com/morluto/rea/commit/aea385cda1f940cc069ddabe469f94d49f03134b))
+* **evtx:** page event records with offset and report page facts ([#15636](https://github.com/morluto/rea/issues/15636)) ([44fbcfc](https://github.com/morluto/rea/commit/44fbcfc787e5daee1bb0956236742bc3279752b4))
 * **iso9660:** stream files across separated extents ([#15190](https://github.com/morluto/rea/issues/15190)) ([358e4e5](https://github.com/morluto/rea/commit/358e4e52ad25a8c61860fb7d6a2809e8d97cbb6d))
 * **mcp:** advertise each tool's family in tools/list _meta ([#7154](https://github.com/morluto/rea/issues/7154)) ([d840860](https://github.com/morluto/rea/commit/d840860bd79472e167fb74c7a0219c8823a2ebf3))
 * **website:** add a footer with product and community links ([0a9eb0a](https://github.com/morluto/rea/commit/0a9eb0af6b17a89a03a2ee4bec4582edf173c456))
