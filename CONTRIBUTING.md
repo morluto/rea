@@ -394,7 +394,9 @@ It guides reproduction and comparable measurements before changing checks.
 `docs:check` also runs the onboarding example consistency suite for README-only
 changes.
 
-Pre-commit formats and lints staged files; pre-push runs `check:fast`.
+Pre-commit formats and lints staged files; pre-push runs `check:fast`, and
+`verify:advertised-schemas` when the branch changes non-test files under
+`src/`.
 
 ### Generated files and command ownership
 
