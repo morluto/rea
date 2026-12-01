@@ -234,6 +234,7 @@
 * **deno:** share record copying in the reader ([#15641](https://github.com/morluto/rea/issues/15641)) ([ecc6ba0](https://github.com/morluto/rea/commit/ecc6ba0f96825e86a6277ce3da4b2fcfaf1c6b9a))
 * **desktop:** reuse withheld export refusal helper ([#15580](https://github.com/morluto/rea/issues/15580)) ([38de12c](https://github.com/morluto/rea/commit/38de12c9b9ff0c9f71a2df79bfd19dfc58e2551a))
 * **desktop:** share completed command answer recovery ([#15156](https://github.com/morluto/rea/issues/15156)) ([e6a39f8](https://github.com/morluto/rea/commit/e6a39f815a0854b25b7cd99c2935ba29312f802c))
+* **desktop:** share xml member attribute lookup ([#15657](https://github.com/morluto/rea/issues/15657)) ([5bfd26f](https://github.com/morluto/rea/commit/5bfd26f719155b085da9982d5b3104ca3f0d3d94))
 * **desktop:** share XML member position analysis ([#15572](https://github.com/morluto/rea/issues/15572)) ([07a7135](https://github.com/morluto/rea/commit/07a7135762c789932ab24d591e090b4e534594a1))
 * **domain:** reuse graph projection and validation helpers ([#15173](https://github.com/morluto/rea/issues/15173)) ([5a213e4](https://github.com/morluto/rea/commit/5a213e43cac104918ce22f322121d6af4de77627))
 * **dwarf:** reuse file inspection evidence ([#15585](https://github.com/morluto/rea/issues/15585)) ([1497102](https://github.com/morluto/rea/commit/14971020db80a68cb21f7ee4a11a8768d4e8c776))
