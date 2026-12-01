@@ -414,6 +414,31 @@ const runAnalysis = async (
     return collected.result;
   };
   const execute = async (): Promise<Result<Evidence, AnalysisError>> => {
+    if (
+      tool === "inspect_apple_localizations" &&
+      dependencies.inspectLocalizationPath !== undefined
+    ) {
+      const inspect = dependencies.inspectLocalizationPath;
+      const absolute = absoluteCallerPath(path);
+      const execution = await runInRetainedArtifactScope(
+        session.resourceScope,
+        absolute,
+        () => inspect(absolute, arguments_, { signal }, session.resourceScope),
+        tool,
+      );
+      if (!execution.ok) return execution;
+      return ok(
+        withEvidenceCallerInputPath(
+          createAnalysisExecutionEvidence(
+            tool,
+            evidenceParameters,
+            execution.value,
+            "observed",
+          ),
+          path,
+        ),
+      );
+    }
     // A directory is inventoried as a tree, not opened as a session target.
     const directory =
       tool === "inspect_artifact" &&

@@ -12,6 +12,10 @@ const OPEN_STEP_SYNTAX_CODES = [
   "expected_equals",
   "unterminated_array",
   "expected_separator",
+  "expected_semicolon",
+  "duplicate_key",
+  "invalid_quoted_string",
+  "trailing_content",
   "unexpected_character",
 ] as const;
 
@@ -175,8 +179,12 @@ class OpenStepPropertyListError extends ParseFailureError<"malformed"> {
   constructor(
     readonly code: OpenStepPropertyListCode,
     readonly position?: number,
+    options?: ErrorOptions,
   ) {
-    super({ kind: "malformed", format: "openstep-plist", detail: code });
+    super(
+      { kind: "malformed", format: "openstep-plist", detail: code },
+      options,
+    );
     this.name = "OpenStepPropertyListError";
   }
 }
@@ -187,12 +195,18 @@ export const startsOpenStepPropertyList = (text: string): boolean => {
   return text[cursor] === "{" || text[cursor] === "(";
 };
 
-const skipTrivia = (text: string, start: number, strict = true): number => {
+const skipTrivia = (
+  text: string,
+  start: number,
+  strict = true,
+  comments?: string[],
+): number => {
   let cursor = start;
   while (cursor < text.length) {
     if (/\s/u.test(text[cursor]!)) cursor += 1;
     else if (text.startsWith("//", cursor)) {
       cursor += 2;
+      const commentStart = cursor;
       // CoreFoundation line comments end at LF, CR, LS or PS. Do not consume
       // subsequent data merely because the producer used another line ending.
       while (
@@ -200,6 +214,7 @@ const skipTrivia = (text: string, start: number, strict = true): number => {
         !"\n\r\u2028\u2029".includes(text[cursor]!)
       )
         cursor += 1;
+      comments?.push(text.slice(commentStart, cursor).trim());
     } else if (text.startsWith("/*", cursor)) {
       const end = text.indexOf("*/", cursor + 2);
       if (end < 0) {
@@ -210,6 +225,7 @@ const skipTrivia = (text: string, start: number, strict = true): number => {
           );
         return text.length;
       }
+      comments?.push(text.slice(cursor + 2, end).trim());
       cursor = end + 2;
     } else break;
   }
@@ -301,22 +317,7 @@ export const decodeOpenStepPropertyList = (
       }
     }
     const start = cursor;
-    if (character === '"') {
-      cursor += 1;
-      while (cursor < text.length) {
-        const next = text[cursor]!;
-        cursor += next === "\\" ? 2 : 1;
-        if (next === '"') break;
-      }
-    } else if (character === "<") {
-      const end = text.indexOf(">", cursor + 1);
-      cursor = end < 0 ? text.length : end + 1;
-    } else {
-      while (cursor < text.length && /[a-zA-Z0-9._/$:-]/u.test(text[cursor]!))
-        cursor += 1;
-      if (cursor === start)
-        throw new OpenStepPropertyListError("unexpected_character", cursor);
-    }
+    cursor = openStepScalarEnd(text, cursor);
     // Scalar dictionary keys do not add source-value nesting; compound keys do.
     if (!dictionaryKey) assertDepth(depth);
     const token = text.slice(start, cursor);
@@ -327,4 +328,86 @@ export const decodeOpenStepPropertyList = (
   };
   // The pinned format reads one root and leaves all trailing source untouched.
   return value(0);
+};
+
+const openStepScalarEnd = (text: string, start: number): number => {
+  let cursor = start;
+  const character = text[cursor];
+  if (character === '"') {
+    cursor += 1;
+    while (cursor < text.length) {
+      const next = text[cursor]!;
+      cursor += next === "\\" ? 2 : 1;
+      if (next === '"') break;
+    }
+  } else if (character === "<") {
+    const end = text.indexOf(">", cursor + 1);
+    cursor = end < 0 ? text.length : end + 1;
+  } else {
+    while (cursor < text.length && /[a-zA-Z0-9._/$:-]/u.test(text[cursor]!))
+      cursor += 1;
+    if (cursor === start)
+      throw new OpenStepPropertyListError("unexpected_character", cursor);
+  }
+  return cursor;
+};
+
+/** Read the OpenStep strings-table grammar with the comments preceding each key. */
+export const decodeOpenStepStrings = function* (
+  text: string,
+): IterableIterator<{ key: string; value: string; comment?: string }> {
+  let comments: string[] = [];
+  let cursor = skipTrivia(text, 0, true, comments);
+  const braced = text[cursor] === "{";
+  if (braced) cursor += 1;
+  const keys = new Set<string>();
+  const readString = (): string => {
+    const start = cursor;
+    if (text[start] === "<")
+      throw new OpenStepPropertyListError("unexpected_character", start);
+    cursor = openStepScalarEnd(text, cursor);
+    const token = text.slice(start, cursor);
+    if (text[start] !== '"') return token;
+    try {
+      return decodeOpenStepQuotedString(token);
+    } catch (cause: unknown) {
+      throw new OpenStepPropertyListError("invalid_quoted_string", start, {
+        cause,
+      });
+    }
+  };
+  for (;;) {
+    cursor = skipTrivia(text, cursor, true, comments);
+    if (braced && text[cursor] === "}") {
+      if (skipTrivia(text, cursor + 1) !== text.length)
+        throw new OpenStepPropertyListError("trailing_content", cursor + 1);
+      return;
+    }
+    if (cursor === text.length) {
+      if (braced)
+        throw new OpenStepPropertyListError("unterminated_dictionary", cursor);
+      return;
+    }
+    const keyOffset = cursor;
+    const key = readString();
+    if (keys.has(key))
+      throw new OpenStepPropertyListError("duplicate_key", keyOffset);
+    keys.add(key);
+    cursor = skipTrivia(text, cursor);
+    let value = key;
+    if (text[cursor] === "=") {
+      cursor = skipTrivia(text, cursor + 1);
+      value = readString();
+      cursor = skipTrivia(text, cursor);
+    }
+    if (text[cursor] !== ";")
+      throw new OpenStepPropertyListError("expected_semicolon", cursor);
+    cursor += 1;
+    yield {
+      key,
+      value,
+      ...(comments.length === 0 ? {} : { comment: comments.join("\n") }),
+    };
+    comments = [];
+  }
 };

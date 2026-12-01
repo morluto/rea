@@ -30,10 +30,11 @@ export const parseXmlPropertyList = (
   text: string,
   maximumDepth = MAX_PLIST_DEPTH,
   maximumXmlDecodeBytes?: number,
+  options?: Parameters<typeof preflightXmlPropertyListDecode>[2],
 ): ParsedPropertyList => {
   if (!startsOpenStepPropertyList(text)) {
     if (maximumXmlDecodeBytes !== undefined)
-      preflightXmlPropertyListDecode(text, maximumXmlDecodeBytes);
+      preflightXmlPropertyListDecode(text, maximumXmlDecodeBytes, options);
     return decodeXmlPropertyList(text, maximumDepth);
   }
   const duplicates = createPlistDuplicateKeyCollector();

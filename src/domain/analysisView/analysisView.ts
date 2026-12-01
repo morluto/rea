@@ -97,6 +97,7 @@ import { projectManagedArtifactView } from "./managedArtifactView.js";
 import { projectManagedMemberView } from "./managedMemberView.js";
 import { projectWasmArtifactView } from "./wasmArtifactView.js";
 import { projectMachoView } from "./machoView.js";
+import { projectAppleLocalizationView } from "./appleLocalizationView.js";
 import { projectInterfaceBuilderView } from "./interfaceBuilderView.js";
 import { projectWebNetworkCaptureView } from "./webNetworkCaptureView.js";
 import type { WebNetworkApiSurfaceAccumulator } from "./WebNetworkApiSurfaceAccumulator.js";
@@ -239,6 +240,7 @@ const retainedViewProjectors = new Map<string, RetainedViewProjector>([
   retain("inspect_wasm_artifact", projectWasmArtifactView),
   retain("inspect_macho", projectMachoView),
   retain("decode_interface_builder", projectInterfaceBuilderView),
+  retain("inspect_apple_localizations", projectAppleLocalizationView),
   retain("inspect_evm_interface", projectEvmInterfaceView),
   retain("inspect_managed_artifact", projectManagedArtifactView),
   retain("inspect_managed_members", projectManagedMemberView),

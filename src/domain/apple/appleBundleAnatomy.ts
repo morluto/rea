@@ -1,3 +1,4 @@
+import { posix } from "node:path";
 import { z } from "zod";
 
 import type { ProjectedInventoryEntry } from "../mobileApplicationGraphProjection.js";
@@ -36,6 +37,18 @@ export const appleBundleSchema = z.strictObject({
 type Bundle = z.infer<typeof appleBundleSchema>;
 
 type Entry = Pick<ProjectedInventoryEntry, "path" | "kind" | "component">;
+type DirectoryEntry = Entry & {
+  readonly linkTarget?: { readonly text: string | null };
+};
+
+type InfoPlistSelection =
+  | { readonly status: "selected"; readonly path: string }
+  | { readonly status: "absent"; readonly path: null }
+  | {
+      readonly status: "unknown";
+      readonly path: string | null;
+      readonly limitation: string;
+    };
 
 /** Report whether an inventory format is a thin or universal Mach-O. */
 export const isMachOFormat = (format: string): boolean =>
@@ -134,6 +147,26 @@ export const projectAppleBundleAnatomy = (
   return { roots, bundles: detectBundles(tree, roots) };
 };
 
+/** Resolve nested bundle metadata beneath a selected directory, including its root. */
+export const projectAppleDirectoryBundles = (
+  entries: readonly DirectoryEntry[],
+  inventoryComplete: boolean,
+) => {
+  const tree = indexTree(entries);
+  const links = new Map<string, Map<string, string | null>>();
+  for (const { kind, path, linkTarget } of entries) {
+    if (kind !== "symlink" || isSidecar(path)) continue;
+    const directory = parentDirectory(path);
+    const children = links.get(directory) ?? new Map<string, string | null>();
+    children.set(posix.basename(path), linkTarget?.text ?? null);
+    links.set(directory, children);
+  }
+  return [...bundlePaths(tree, ["."])].sort(compare).map((path) => ({
+    path,
+    ...projectDirectoryBundleContents(path, tree, links, inventoryComplete),
+  }));
+};
+
 /**
  * Outermost iOS (`Payload/X.app`) and macOS (`X.app/Contents/…`) applications.
  * An inventoried `.app` directory is its own root, `.`.
@@ -171,7 +204,10 @@ const applicationRoots = (
     .sort(compare);
 };
 
-const detectBundles = (tree: Tree, roots: readonly string[]): Bundle[] => {
+const bundlePaths = (
+  tree: Tree,
+  roots: readonly string[],
+): ReadonlySet<string> => {
   const rootSet = new Set<string>(roots);
   const paths = new Set<string>(roots);
   for (const path of directoryPaths(tree)) {
@@ -180,6 +216,12 @@ const detectBundles = (tree: Tree, roots: readonly string[]): Bundle[] => {
     if (APPLE_BUNDLE_EXTENSION.test(tail) && isWithinAnyRoot(path, rootSet))
       paths.add(path);
   }
+  return paths;
+};
+
+const detectBundles = (tree: Tree, roots: readonly string[]): Bundle[] => {
+  const rootSet = new Set(roots);
+  const paths = bundlePaths(tree, roots);
   return [...paths].sort(compare).map((path) => {
     const layout = bundleLayout(path, tree);
     return {
@@ -328,27 +370,165 @@ const namedFile = (
   return name === null ? null : joinPath(directory, name);
 };
 
+const infoPlistInContentDirectory = (
+  directory: string,
+  layout: Bundle["layout"],
+  findFile: (directory: string, name: string) => string | null,
+  findDirectory: (directory: string, name: string) => string | null,
+): string | null => {
+  // Flat bundles prefer a root plist. macOS frameworks keep theirs in Resources.
+  if (layout !== "versioned-framework") {
+    const direct = findFile(directory, "Info.plist");
+    if (direct !== null || layout === "macos-deep") return direct;
+  }
+  const resources = findDirectory(directory, "Resources");
+  return resources === null ? null : findFile(resources, "Info.plist");
+};
+
 const infoPlistPath = (
   bundle: string,
   layout: Bundle["layout"],
   tree: Tree,
 ): string | null => {
   const directories = contentDirectories(bundle, layout, tree);
-  // With several real versions, Versions/Current (a symlink outside the
-  // inventory) decides which plist applies, so the plist stays unknown.
+  // An archive inventory does not establish Versions/Current's destination.
   if (directories.length !== 1) return null;
-  const directory = directories[0];
-  if (directory === undefined) return null;
-  if (layout === "macos-deep") return namedFile(tree, directory, "Info.plist");
-  // A framework version keeps Info.plist in Resources/ (CoreFoundation's
-  // version-0 layout). A flattened macOS framework is that directory without
-  // the Versions/ wrapper; an iOS-style shallow bundle keeps it at its root,
-  // which takes precedence.
-  const resources = namedDirectory(tree, directory, "Resources");
-  const resourcePlist =
-    resources === null ? null : namedFile(tree, resources, "Info.plist");
-  if (layout === "versioned-framework") return resourcePlist;
-  return namedFile(tree, directory, "Info.plist") ?? resourcePlist;
+  return infoPlistInContentDirectory(
+    directories[0]!,
+    layout,
+    (directory, name) => namedFile(tree, directory, name),
+    (directory, name) => namedDirectory(tree, directory, name),
+  );
+};
+
+/** Resolve each observed version independently of the bundle-wide Current selection. */
+const projectDirectoryBundleContents = (
+  bundle: string,
+  tree: Tree,
+  links: ReadonlyMap<string, ReadonlyMap<string, string | null>>,
+  inventoryComplete: boolean,
+) => {
+  const absent = { status: "absent", path: null } as const;
+  const unresolved = (
+    location: string,
+    limitation: string,
+    path: string | null = null,
+  ): InfoPlistSelection => ({
+    status: "unknown",
+    path,
+    limitation: location + ": " + limitation,
+  });
+  const named = (
+    directory: string,
+    name: string,
+    real: Iterable<string> | undefined,
+  ) => {
+    const observed = links.get(directory);
+    const child = anatomyChild(
+      [...(real ?? []), ...(observed?.keys() ?? [])],
+      name,
+    );
+    return child === null
+      ? null
+      : {
+          path: joinPath(directory, child),
+          link: observed?.has(child) ?? false,
+        };
+  };
+  const namedContent = (directory: string, name: string) =>
+    named(directory, name, tree.directories.get(directory));
+  const root = directoryOf(bundle);
+  const layout = bundleLayout(bundle, tree);
+  const infoPlistInDirectory = (directory: string): InfoPlistSelection => {
+    let blocked: string | undefined;
+    const findResource = (candidate: ReturnType<typeof named>) => {
+      if (candidate?.link) blocked = candidate.path;
+      return candidate?.path ?? null;
+    };
+    const path = infoPlistInContentDirectory(
+      directory,
+      layout,
+      (parent, name) =>
+        blocked === undefined
+          ? findResource(named(parent, name, tree.files.get(parent)?.keys()))
+          : null,
+      (parent, name) => findResource(namedContent(parent, name)),
+    );
+    if (blocked !== undefined)
+      return unresolved(
+        blocked,
+        "Info.plist applicability is unknown because this symlink was not followed.",
+        path,
+      );
+    return path === null ? absent : { path, status: "selected" };
+  };
+  const directories = contentDirectories(bundle, layout, tree);
+  const versions =
+    layout === "versioned-framework"
+      ? directories.map((path) => ({
+          path,
+          infoPlist: infoPlistInDirectory(path),
+        }))
+      : [];
+  const primary = (infoPlist: InfoPlistSelection, infoPlistRoot = bundle) => ({
+    infoPlist,
+    infoPlistRoot,
+    versions,
+  });
+  const layoutDirectory =
+    namedContent(root, "Contents") ?? namedContent(root, "Versions");
+  if (layoutDirectory?.link)
+    return primary(
+      unresolved(
+        layoutDirectory.path,
+        "Info.plist applicability is unknown because this directory symlink was not followed.",
+      ),
+    );
+
+  if (layout === "versioned-framework" && layoutDirectory !== null) {
+    const versionsPath = layoutDirectory.path;
+    const current = namedContent(versionsPath, "Current");
+    if (current !== null) {
+      const link = links.get(versionsPath)?.get(posix.basename(current.path));
+      // Current is usable only when its stored relative target names an
+      // observed real version directly. No filesystem lookup follows the link.
+      const child = link?.replace(/^\.\//u, "").replace(/\/$/u, "");
+      const destination =
+        child === undefined ? null : joinPath(versionsPath, child);
+      const selected = versions.find(({ path }) => path === destination);
+      if (selected === undefined)
+        return primary(
+          unresolved(
+            current.path,
+            "The applicable framework Info.plist could not be established from Versions/Current.",
+          ),
+        );
+      return primary(selected.infoPlist, selected.path);
+    }
+    if (versions.length > 1)
+      return primary(
+        unresolved(
+          versionsPath,
+          "Several framework versions were observed and no Versions/Current established the applicable Info.plist.",
+        ),
+      );
+    if (!inventoryComplete)
+      return primary(
+        unresolved(
+          versionsPath,
+          "Directory traversal was incomplete and no Versions/Current established the applicable Info.plist.",
+        ),
+      );
+    const [only] = versions;
+    return only === undefined
+      ? primary(absent)
+      : primary(only.infoPlist, only.path);
+  }
+
+  const [directory] = directories;
+  return primary(
+    directory === undefined ? absent : infoPlistInDirectory(directory),
+  );
 };
 
 const executableCandidates = (

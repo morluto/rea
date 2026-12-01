@@ -17,6 +17,7 @@ export const AGENT_BUDGET_OPERATIONS = [
   "inspect_android_class",
   "inspect_android_method",
   "inspect_android_package",
+  "inspect_apple_localizations",
   "inspect_artifact",
   "inspect_binary_layout",
   "inspect_byte_entropy",

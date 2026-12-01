@@ -20,6 +20,7 @@ export const artifactTargetRefusal = (
   switch (operation) {
     case "decode_interface_builder":
     case "inspect_asset_catalog":
+    case "inspect_apple_localizations":
       return bundle
         ? undefined
         : refuse(`${operation} requires an active .app bundle target`);

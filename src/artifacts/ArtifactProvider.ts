@@ -45,6 +45,8 @@ import { dirname } from "node:path";
 import { inventoryArtifact } from "./inventory/ArtifactInventory.js";
 import { extractArtifact } from "./extraction/ArtifactExtraction.js";
 import { analyzeInterfaceBuilderBundle } from "./apple/InterfaceBuilderAnalysis.js";
+import { appleLocalizationInputSchema } from "../domain/apple/appleLocalization.js";
+import { inspectAppleLocalizations } from "./apple/AppleLocalizationAnalysis.js";
 import { analyzeAppleAssetCatalogs } from "./apple/AppleAssetCatalogAnalysis.js";
 import {
   ARTIFACT_ANALYSIS_OPERATIONS,
@@ -179,6 +181,38 @@ export class ArtifactProvider implements AnalysisProvider {
     return closed.ok || !inspected.ok ? inspected : closed;
   }
 
+  /** Inspect a selected directory or table independently of any open target. */
+  async inspectLocalizationPath(
+    path: string,
+    parameters: Readonly<Record<string, JsonValue>>,
+    options?: ExecutionOptions,
+    retained?: RetainedResourceScope,
+  ): Promise<Result<AnalysisExecution, AnalysisError>> {
+    const resources = new ArtifactResourceScope();
+    const execution = await localizationExecution(
+      path,
+      parameters,
+      resources,
+      options?.signal,
+    ).then(
+      (value) => ok(value),
+      (cause: unknown) =>
+        err(
+          translateArtifactFailure("inspect_apple_localizations", path, cause),
+        ),
+    );
+    const closed = await closeArtifactResources(resources, path);
+    if (!closed.ok)
+      retained?.retain(
+        {
+          close: () => resources.close(),
+          cleanupResources: resources.cleanupResources,
+        },
+        "localization inspection of " + path,
+      );
+    return closed.ok || !execution.ok ? execution : closed;
+  }
+
   createBundleResourceClient(
     root: ResolvedAppBundleResourceRoot,
   ): AnalysisClient {
@@ -213,6 +247,29 @@ const closeArtifactResources = (
     },
   );
 
+const localizationExecution = async (
+  path: string,
+  parameters: Readonly<Record<string, JsonValue>>,
+  resources: ArtifactResourceScope,
+  signal?: AbortSignal,
+  admittedRoot?: string,
+) => {
+  const result = await inspectAppleLocalizations(
+    path,
+    appleLocalizationInputSchema.parse(parameters),
+    resources,
+    signal,
+    admittedRoot,
+  );
+  const sha256 =
+    result.target_kind === "file" ? result.files[0]?.sha256 : undefined;
+  return createAnalysisExecution(result, ARTIFACT_GRAPH_PROVIDER, {
+    limitations: result.limitations,
+    locations: [],
+    subject: sha256 === undefined ? null : { path, sha256, format: "file" },
+  });
+};
+
 const serializedResourceRoot = (
   root: ResolvedAppBundleResourceRoot,
 ): BundleResourceRoot => ({
@@ -244,10 +301,20 @@ class BundleResourceArtifactClient implements AnalysisClient {
         new AnalysisCapabilityUnavailableError(
           ARTIFACT_GRAPH_PROVIDER.id,
           operation,
-          "The app resource reader supports only plist, Interface Builder, asset catalog, and keyed archive inspection.",
+          "The app resource reader supports plist, Interface Builder, asset catalog, localization, and keyed archive inspection.",
         ),
       );
     try {
+      if (operation === "inspect_apple_localizations")
+        return ok(
+          await localizationExecution(
+            this.root.callerPath,
+            parameters,
+            this.#resourceScope,
+            options?.signal,
+            this.root.canonicalPath,
+          ),
+        );
       const resourceRoot = serializedResourceRoot(this.root);
       const result =
         operation === "decode_interface_builder"
@@ -449,6 +516,21 @@ class ArtifactClient implements AnalysisClient {
           }),
         );
       }
+      if (operation === "inspect_apple_localizations")
+        return ok(
+          await withArtifactTargetIdentity(
+            this.target,
+            this.#resourceScope,
+            () =>
+              localizationExecution(
+                this.target.sourcePath ?? this.target.path,
+                parameters,
+                this.#resourceScope,
+                options?.signal,
+              ),
+            options?.signal,
+          ),
+        );
       if (operation === "inspect_asset_catalog") {
         return await this.inspectAssetCatalog(parameters, options);
       }

@@ -13,7 +13,10 @@ import {
 import { createCliShell } from "../../../src/cli/cliShell.js";
 import type { ContractCliDescription } from "../../../src/cli/contractCliDescriptionTypes.js";
 import { registeredContractDescriptions } from "../../support/cli/commandCli.js";
-import { createArtifactBinarySession } from "../../../src/composition/artifactSession.js";
+import {
+  createArtifactBinarySession,
+  createArtifactPathInspection,
+} from "../../../src/composition/artifactSession.js";
 import { bindDirectAnalysis } from "../../../src/composition/directAnalysis.js";
 import { parseConfig } from "../../../src/config/parseConfig.js";
 import { ARTIFACT_TOOL_CONTRACTS } from "../../../src/contracts/artifactToolContracts.js";
@@ -89,6 +92,11 @@ const KNOWN_DIFFERENCES: Readonly<Record<string, readonly string[]>> = {
       ],
     ]),
   ),
+  inspect_apple_localizations: [
+    "evidence.evidence_id",
+    "evidence.parameters.input_path",
+    "evidence.parameters.path",
+  ],
   // The MCP inspection records the delivery detail and its selected path in
   // Evidence parameters; the CLI records the path as `input_path`.
   inspect_artifact: [
@@ -408,25 +416,36 @@ mcpTest.for(
     const directory = await createTestTempDirectory("rea-adapter-parity-");
     const realArtifact =
       name === "inspect_artifact" || name === "extract_artifact";
+    const localization = name === "inspect_apple_localizations";
+    const fixture = localization ? "fixture.strings" : "fixture";
     if (realArtifact)
-      await writeOrderedZip(join(directory, "fixture"), ["member.txt"]);
-    else await writeFile(join(directory, "fixture"), minimalMachoImage(64));
+      await writeOrderedZip(join(directory, fixture), ["member.txt"]);
+    else
+      await writeFile(
+        join(directory, fixture),
+        localization ? '"greeting" = "Bonjour";' : minimalMachoImage(64),
+      );
     // Both adapters select the same file through the same noncanonical spelling.
-    const target = `${directory}/./fixture`;
+    const target = directory + "/./" + fixture;
     const input = {
       ...callInput(contract, description, directory, target),
+      ...(localization ? { path: target } : {}),
       ...(name === "extract_artifact"
         ? { output_root: join(directory, "extracted") }
         : {}),
     };
-    const cli = createCli(
-      realArtifact
+    const cli = createCli({
+      ...dependencies,
+      ...(realArtifact
+        ? { createArtifactBinarySession: () => createArtifactBinarySession({}) }
+        : {}),
+      ...(localization
         ? {
-            ...dependencies,
-            createArtifactBinarySession: () => createArtifactBinarySession({}),
+            inspectLocalizationPath: createArtifactPathInspection({})
+              .inspectLocalizationPath,
           }
-        : dependencies,
-    );
+        : {}),
+    });
     const cliResult = cliOutcome(
       await serveInProcessCli(cli, argvFor(description, target, input)),
       target,
@@ -449,16 +468,18 @@ mcpTest.for(
         { environment: { ...process.env, ...INLINE_EVIDENCE_MCP_ENVIRONMENT } },
       ),
     );
-    const opened = await client.callTool({
-      name: "open_binary",
-      arguments: { path: target },
-    });
-    expect(opened.isError, JSON.stringify(opened.content)).not.toBe(true);
+    if (!localization) {
+      const opened = await client.callTool({
+        name: "open_binary",
+        arguments: { path: target },
+      });
+      expect(opened.isError, JSON.stringify(opened.content)).not.toBe(true);
+    }
     const mcpResult = mcpOutcome(
       await client.callTool({ name, arguments: input }),
       target,
     );
-    if (realArtifact || authoredResults.has(name)) {
+    if (realArtifact || localization || authoredResults.has(name)) {
       expect(cliResult.outcome, JSON.stringify(cliResult)).toBe("evidence");
       expect(mcpResult.outcome, JSON.stringify(mcpResult)).toBe("evidence");
     }

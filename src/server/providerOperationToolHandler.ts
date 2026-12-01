@@ -21,6 +21,7 @@ import { primaryAnalysisError } from "../domain/analysisErrorBase.js";
 import { ArtifactOperationError } from "../domain/artifactOperationError.js";
 import { ok } from "../domain/result.js";
 import type { RecoveryAdmission } from "../application/investigation/InvestigationRetention.js";
+import { withEvidenceCallerInputPath } from "../domain/evidence.js";
 import type { BinaryTarget } from "../domain/binaryTargetTypes.js";
 import { ownedJsonObjectSchema, type JsonValue } from "../domain/jsonValue.js";
 import type { EvidenceMcpServer } from "./EvidenceMcpServer.js";
@@ -47,6 +48,10 @@ export interface ProviderOperationOptions {
   readonly analysisForAdmission?:
     | ((analysis: AnalysisOperationPort) => AnalysisOperationPort)
     | undefined;
+  readonly callerInputPath?: (
+    operation: ProviderOperation,
+    parameters: Readonly<Record<string, JsonValue>>,
+  ) => string | undefined;
   readonly parametersForExecution?:
     | ((
         operation: ProviderOperation,
@@ -185,9 +190,13 @@ export const createProviderOperationToolHandler =
             return progress.complete(
               server.delivery.toCallToolResult(evidence, contract),
             );
+          const selectedPath = options.callerInputPath?.(operation, parameters);
+          const observed =
+            selectedPath === undefined
+              ? evidence.value
+              : withEvidenceCallerInputPath(evidence.value, selectedPath);
           const projected =
-            delivery?.projectEvidence(resolved, evidence.value) ??
-            ok(evidence.value);
+            delivery?.projectEvidence(resolved, observed) ?? ok(observed);
           if (!projected.ok)
             return progress.complete(
               server.delivery.toCallToolResult(projected, contract),

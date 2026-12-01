@@ -1,13 +1,22 @@
 import { unknownTarget } from "../../../src/domain/targetIdentity.js";
 import { evidenceBundleSchema } from "../../../src/domain/evidenceBundle.js";
 import { build } from "plist";
-import { lstat, mkdir, writeFile } from "node:fs/promises";
+import {
+  lstat,
+  mkdir,
+  readFile,
+  rename,
+  symlink,
+  unlink,
+  writeFile,
+} from "node:fs/promises";
 import { join } from "node:path";
-import { expect } from "vitest";
+import { expect, it } from "vitest";
 
 import { sqliteDatabaseCapability } from "../../../src/application/sqlite/SqliteDatabaseCapability.js";
 import { toolContract } from "../../../src/contracts/toolContracts.js";
 import { analysisErrorRemediationAction } from "../../../src/domain/analysisErrorPresentation.js";
+import { appleLocalizationResultSchema } from "../../../src/domain/apple/appleLocalization.js";
 import { parseEvidence } from "../../../src/domain/evidence.js";
 import { ResourceSnapshotMismatchError } from "../../../src/domain/evidenceErrors.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
@@ -293,6 +302,184 @@ const errorBody = (response: {
   if (typeof text?.text !== "string") throw new Error("Expected error text");
   return JSON.parse(text.text) as unknown;
 };
+
+it.skipIf(process.platform === "win32")(
+  "keeps the admitted localization root when the caller alias moves and rejects redirection of the root itself",
+  async () => {
+    const root = await createTestTempDirectory("rea-localization-admission-");
+    const first = await createKeylessBundle(root, "First");
+    const second = await createKeylessBundle(root, "Second");
+    for (const [bundle, text] of [
+      [first, "First"],
+      [second, "Second"],
+    ] as const)
+      await writeFile(
+        join(bundle, "Resources", "Names.strings"),
+        '"name" = "' + text + '";',
+      );
+    const alias = join(root, "Selected.app");
+    await symlink(first, alias, "dir");
+    const { call } = await connectLocalToolsMcp();
+    const opened = await call("open_bundle_resources", { path: alias });
+    expect(opened.isError, JSON.stringify(opened)).not.toBe(true);
+    expect(opened.structuredContent).toMatchObject({
+      result: { caller_path: alias, canonical_path: first },
+    });
+    await unlink(alias);
+    await symlink(second, alias, "dir");
+
+    for (const [input, value] of [
+      [{}, "First"],
+      [{ path: alias }, "Second"],
+    ] as const) {
+      const reply = await call("inspect_apple_localizations", input);
+      expect(reply.isError, JSON.stringify(reply)).not.toBe(true);
+      expect(
+        parseEvidence(reply.structuredContent).normalized_result,
+      ).toMatchObject({
+        target_path: alias,
+        entries: [{ key: "name", value }],
+      });
+    }
+
+    await rename(first, join(root, "Moved.app"));
+    await symlink(second, first, "dir");
+    const refused = await call("inspect_apple_localizations", {});
+    expect(refused.isError, JSON.stringify(refused)).toBe(true);
+    expect(errorBody(refused)).toMatchObject({
+      error: {
+        category: "integrity_mismatch",
+        retryable: false,
+        details: { integrity_check: "admitted-identity" },
+      },
+    });
+
+    const explicit = await call("inspect_apple_localizations", { path: first });
+    expect(explicit.isError, JSON.stringify(explicit)).not.toBe(true);
+    expect(
+      parseEvidence(explicit.structuredContent).normalized_result,
+    ).toMatchObject({
+      target_path: first,
+      entries: [{ key: "name", value: "Second" }],
+    });
+  },
+);
+
+it("pages a retained localization inventory with thousands of tables through stdio MCP", async () => {
+  const root = await createTestTempDirectory("rea-localization-pages-");
+  const directory = join(root, "fr.lproj");
+  await mkdir(directory);
+  const count = 4500;
+  const tableName = (index: number) =>
+    `Table-${String(index).padStart(4, "0")}.strings`;
+  for (let start = 0; start < count; start += 64)
+    await Promise.all(
+      Array.from({ length: Math.min(64, count - start) }, (_, index) =>
+        writeFile(
+          join(directory, tableName(start + index)),
+          '"name" = "Bonjour";',
+        ),
+      ),
+    );
+  const { call } = await connectLocalToolsMcp(
+    {},
+    undefined,
+    {},
+    undefined,
+    "budgeted",
+  );
+  const reply = await call("inspect_apple_localizations", {
+    path: root,
+    max_files: 1,
+    max_entries: 1,
+  });
+  expect(reply.isError, JSON.stringify(reply)).not.toBe(true);
+  const evidence = parseEvidence(reply.structuredContent);
+  expect(evidence.normalized_result).toMatchObject({
+    kind: "summary",
+    summary: {
+      bundle_count: 1,
+      localization_count: 1,
+      coverage: {
+        inventory: "complete",
+        decoding: "partial",
+        files_seen: count,
+        files_decoded: 1,
+        files_truncated: count - 1,
+        matching_entries: 1,
+        returned_entries: 1,
+      },
+    },
+  });
+  const parentId = evidence.evidence_links[0];
+  expect(parentId).toBeDefined();
+  expect(evidence.normalized_result).toHaveProperty(
+    "parent_evidence_id",
+    parentId,
+  );
+  const source = { kind: "retained-evidence", evidence_id: parentId };
+  const page = async (collection: string, offset = 0) => {
+    const response = await call("inspect_analysis_view", {
+      source,
+      view: { kind: "apple-localizations", collection, offset, limit: 1 },
+    });
+    expect(response.isError, JSON.stringify(response)).not.toBe(true);
+    return parseEvidence(response.structuredContent).normalized_result;
+  };
+  expect(await page("files")).toMatchObject({
+    items: [{ path: "fr.lproj/" + tableName(0), status: "decoded" }],
+    coverage: { total: count, next_offset: 1 },
+  });
+  expect(await page("files", 1)).toMatchObject({
+    items: [{ path: "fr.lproj/" + tableName(1), status: "limit" }],
+    coverage: { total: count, next_offset: 2 },
+  });
+  expect(await page("files", count - 1)).toMatchObject({
+    items: [{ path: "fr.lproj/" + tableName(count - 1), status: "limit" }],
+    coverage: { total: count, next_offset: null },
+  });
+  const bundles = await page("bundles");
+  expect(bundles).toMatchObject({
+    coverage: { total: 1, next_offset: null },
+  });
+  expect(bundles).toHaveProperty("items", [
+    {
+      path: ".",
+      info_plist: { path: null, status: "absent" },
+      localization_count: 1,
+    },
+  ]);
+  expect(await page("localizations")).toHaveProperty("items", [
+    {
+      bundle_path: ".",
+      directory: "fr.lproj",
+      localization: "fr",
+      file_count: count,
+    },
+  ]);
+  expect(await page("entries")).toMatchObject({
+    items: [{ key: "name", value: "Bonjour" }],
+  });
+  expect(await page("limitations")).toMatchObject({
+    items: [
+      expect.stringContaining("excluded by acquisition or decoding limits"),
+    ],
+  });
+  const exported = join(root, "retained.json");
+  const saved = await call("export_evidence_bundle", { path: exported });
+  expect(saved.isError, JSON.stringify(saved)).not.toBe(true);
+  const bundle = evidenceBundleSchema.parse(
+    JSON.parse(await readFile(exported, "utf8")),
+  );
+  const parent = bundle.records.find(
+    (record) => record.evidence_id === parentId,
+  );
+  const report = appleLocalizationResultSchema.parse(parent?.normalized_result);
+  expect(report.files).toHaveLength(count);
+  expect(report.bundles[0]?.localizations[0]?.files).toEqual(
+    report.files.map(({ path }) => path),
+  );
+});
 
 const createKeylessBundle = async (
   root: string,

@@ -204,6 +204,22 @@ and
 `inspect_pe_resources` `max_entries` and `max_metadata_bytes` (the complete
 result, default 8 MiB, at most 256 MiB).
 
+### Apple localization limits
+
+`inspect_apple_localizations` accepts per-call limits for filesystem members
+(`max_members`, default 50,000), tables attempted (`max_files`, default 256),
+source bytes read (`max_input_bytes`, default 16 MiB), and the estimated
+decoded representation of each plist (`max_plist_decode_bytes`, default
+64 MiB). The result identifies examined coverage and gives known omitted table
+paths and the limit that affected them. For large results, use the retained
+`apple-localizations` view to page inventory without rereading the target.
+Narrow the directory or select a single file to reduce acquisition work.
+
+`max_entries` and `max_entry_bytes` size the page of matching rows
+(default 200 rows and 512 KiB). Continue at `next_offset` with the same
+filters and acquisition limits. If an individual row exceeds the byte budget
+and the page is empty, increase `max_entry_bytes` or narrow the selection.
+
 ### Producer limits
 
 Operations with an owned producer accept an optional

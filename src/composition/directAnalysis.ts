@@ -48,6 +48,16 @@ export const createDirectAnalysis = (
         await import("./artifactSession.js");
       return createArtifactBinarySession(environment);
     },
+    inspectLocalizationPath: async (path, parameters, options, retained) => {
+      const { createArtifactPathInspection } =
+        await import("./artifactSession.js");
+      return createArtifactPathInspection(environment).inspectLocalizationPath(
+        path,
+        parameters,
+        options,
+        retained,
+      );
+    },
     inspectArtifactDirectory: async (path, parameters, options, retained) => {
       const { createArtifactPathInspection } =
         await import("./artifactSession.js");

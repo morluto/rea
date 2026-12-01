@@ -1452,6 +1452,36 @@ can discard ephemeral Ghidra edits or save a configured checkpoint, so their
 advertised effects include filesystem writes and possible data loss. The
 resource readers remain read-only within the selected bundle.
 
+`inspect_apple_localizations` accepts an absolute `path` to an app, directory
+or single string table, independently of any open target. Omit `path` to
+inspect the active app or admitted app-resource root. For a resource session
+opened through a symlink, `target_path` records the caller spelling and reads
+use the canonical root admitted when the session opened. If that root
+redirects to another directory, the pathless call fails and you can reopen
+the app or supply an explicit path. A standalone table can supply a file
+identity. Directory coverage is scoped to the enumerated members and
+individual source digests, without a whole-tree hash. Filters are
+case-sensitive substrings and inspect both ordinary and variant values.
+Partial decoding, acquisition limits and page bounds each have coverage
+fields in the result. Bundle metadata distinguishes missing plists from
+unknown applicability, including unresolved framework versions and plist
+symlinks. Within versioned frameworks, `InfoPlist` rows use their own version's
+base plist, and same-name catalog conflicts are checked within each version.
+Source values and any numeric projection limitations are retained.
+
+Omit `detail` to receive complete Evidence when it fits the agent result
+budget and a retained summary with counts and coverage otherwise. Use
+`detail: "summary"` to request the summary directly. Use its
+`normalized_result.parent_evidence_id` as the retained Evidence source for
+`inspect_analysis_view` with
+`{kind: "apple-localizations", collection: "files", offset: 0, limit: 64}`.
+Other collections are `bundles`, `localizations`, `entries`, and `limitations`.
+Bundle and localization rows include counts for their child inventories.
+The entries collection pages the rows selected by the original call.
+Use `coverage.next_offset` in the view for the next retained page. The complete
+nested inventory can be retrieved with `export_evidence_bundle` or the
+`evidence-json` view.
+
 `inspect_plist` requires an open binary or bundle-resource session. An explicit
 `path` selects a plist in that context and does not create a session;
 `binary_session` reports `target_required` while neither session is open.

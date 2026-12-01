@@ -16,6 +16,7 @@ import {
   nativeEvidenceEffects,
   toolEffects,
 } from "./toolEffects.js";
+import { appleLocalizationInputSchema } from "../domain/apple/appleLocalization.js";
 import { appleAssetCatalogInputSchema } from "../domain/apple/appleAssetCatalog.js";
 import { dylibResolutionInputSchema } from "../domain/apple/dylibResolution.js";
 import { keyedArchiveInputSchema } from "../domain/apple/keyedArchive.js";
@@ -84,6 +85,10 @@ const examples: Readonly<Record<string, Readonly<Record<string, unknown>>>> = {
   extract_artifact: {},
   decode_interface_builder: {},
   inspect_asset_catalog: { offset: 0, limit: 1000 },
+  inspect_apple_localizations: {
+    path: "/Applications/Example.app",
+    value_filter: "Bonjour",
+  },
   inspect_keyed_archive: { path: "Contents/Resources/Model.plist" },
   trace_dylib_resolution: {
     roots: ["Contents/MacOS/App"],
@@ -172,6 +177,14 @@ export const ARTIFACT_TOOL_CONTRACTS = [
     nativeEvidenceEffects,
     "Inspect compiled Assets.car metadata in an active Apple app bundle. Returns stable paginated catalog and rendition records with raw assetutil metadata and catalog digests; rendition bytes are not extracted.",
     appleAssetCatalogInputSchema,
+  ),
+  artifact(
+    "inspect_apple_localizations",
+    evidenceEffects,
+    "Inventory Apple bundle localization directories and decode .strings, .stringsdict and .xcstrings into searchable, provenance-bearing Evidence. Provide an absolute app, directory or table path, or use an active app bundle. Reports per-file format, failures, limits and digests, with InfoPlist and Interface Builder key context. If Evidence exceeds the agent result budget or detail is summary, use normalized_result.parent_evidence_id and inspect_analysis_view kind apple-localizations to page files, bundles, localizations, entries, or limitations. Reads local resources in-process.",
+    appleLocalizationInputSchema.extend({ detail: analysisDetailSchema }),
+    { evidenceParameters: "omit-detail" },
+    false,
   ),
   artifact(
     "trace_dylib_resolution",

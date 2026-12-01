@@ -39,16 +39,32 @@ export const createArtifactPathInspection = (
   selectedEnvironment: Readonly<NodeJS.ProcessEnv>,
   platform: NodeJS.Platform = HOST_PLATFORM.platform,
   settings?: AnalysisSettingsReader,
-): ArtifactPathInspectionDependencies => ({
-  inspectArtifactDirectory: async (path, parameters, options, retained) => {
+) => {
+  const createProvider = async () => {
     const { ArtifactProvider } =
       await import("../artifacts/ArtifactProvider.js");
     return new ArtifactProvider(
       snapshotEnvironment(selectedEnvironment, platform),
       platform,
       settings,
-    ).inspectDirectory(path, parameters, options, retained);
-  },
-  createArtifactBinarySession: () =>
-    createArtifactBinarySession(selectedEnvironment, platform, settings),
-});
+    );
+  };
+  return {
+    inspectArtifactDirectory: async (path, parameters, options, retained) =>
+      (await createProvider()).inspectDirectory(
+        path,
+        parameters,
+        options,
+        retained,
+      ),
+    inspectLocalizationPath: async (path, parameters, options, retained) =>
+      (await createProvider()).inspectLocalizationPath(
+        path,
+        parameters,
+        options,
+        retained,
+      ),
+    createArtifactBinarySession: () =>
+      createArtifactBinarySession(selectedEnvironment, platform, settings),
+  } satisfies ArtifactPathInspectionDependencies;
+};

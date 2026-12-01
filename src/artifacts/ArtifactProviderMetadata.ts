@@ -16,6 +16,7 @@ export const artifactCapabilities = (
           launchesProcess:
             operation !== "decode_interface_builder" &&
             operation !== "inspect_keyed_archive" &&
+            operation !== "inspect_apple_localizations" &&
             operation !== "trace_dylib_resolution",
           mayShowUi: false,
           mayAccessNetwork: false,

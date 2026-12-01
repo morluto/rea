@@ -992,6 +992,32 @@ complete observation.
   cleanup is confirmed. A catalog failure also retains cleanup failures from
   its parallel Interface Builder join. Image extraction and undocumented rendition
   interpretation are unsupported.
+- `inspect_apple_localizations` / `rea inspect-apple-localizations <path>`
+  inventories `.lproj` directories and searches string tables in an app,
+  directory, or standalone `.strings`, `.stringsdict`, or `.xcstrings` file.
+  The result records table paths, SHA-256 digests, localizations, source formats,
+  translator comments, format variables, and plural, device, and width
+  variants. OpenStep text supports UTF-8 and BOM-marked UTF-16 in both byte
+  orders. String Catalog rows preserve authored translations and states.
+  `InfoPlist` rows carry the corresponding base plist value when available.
+  In a versioned framework, that value comes from the table's own version.
+  Interface Builder rows preserve the exported object ID, property and class
+  when the comment agrees with the key. A recognizable key shape alone is
+  labeled as inferred. Same-name nibs in the sibling `Base.lproj` are
+  candidates. Compare the full key with `NSKey` from
+  `decode_interface_builder` using the convention observed in compiled
+  archives.
+  For large inventories, use the retained summary and its `apple-localizations`
+  views to page file and bundle metadata. On the CLI, `--evidence_output` saves
+  the complete Evidence for later inspection.
+  For example, `rea inspect-apple-localizations ./Fixture.app --value-filter Bonjour --json`
+  searches direct values and variation values. The report includes exact counts
+  for decoded files, matching rows and returned rows. Use `next_offset` to
+  continue a page. Same-name catalogs and compiled tables conflict within a
+  bundle or framework version. Conflicting files, unreadable files,
+  and unsupported `.loctable` files have explicit file statuses. Coverage
+  describes the acquired resources and authored values, with symlink targets,
+  runtime locale fallback and live string use outside that coverage.
 - `inspect_keyed_archive` / `rea inspect-keyed-archive <plist>` reads XML or
   binary Foundation keyed archives without instantiating classes. For an active
   app, provide its relative archive path as the second CLI argument or MCP

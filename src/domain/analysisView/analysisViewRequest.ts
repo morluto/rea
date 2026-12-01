@@ -68,6 +68,7 @@ import { managedViewRequestSchema } from "./managedArtifactView.js";
 import { managedMembersViewRequestSchema } from "./managedMemberViewSchemas.js";
 import { wasmViewRequestSchema } from "./wasmArtifactView.js";
 import { machoViewRequestSchema } from "./machoView.js";
+import { appleLocalizationViewRequestSchema } from "./appleLocalizationView.js";
 import { interfaceBuilderViewRequestSchema } from "./interfaceBuilderView.js";
 import { captureViewRequestSchema } from "./webNetworkCaptureView.js";
 import { environmentManifestViewRequestSchema } from "./environmentManifestView.js";
@@ -153,6 +154,7 @@ export const analysisViewRequestSchema = z.discriminatedUnion("kind", [
   wasmViewRequestSchema,
   machoViewRequestSchema,
   interfaceBuilderViewRequestSchema,
+  appleLocalizationViewRequestSchema,
   evmViewRequestSchema,
   managedViewRequestSchema,
   managedMembersViewRequestSchema,

@@ -20,7 +20,7 @@ import {
   type ArtifactResourceScope,
   translateArtifactFailure,
 } from "../../resources/index.js";
-import type { InspectArtifactDirectory } from "../../ports/artifacts/ArtifactDirectoryInspectionPort.js";
+import type { InspectArtifactPath } from "../../ports/artifacts/ArtifactPathInspectionPort.js";
 import type { DirectAnalysisDependencies } from "../DirectAnalysisDependencies.js";
 import {
   managedAnalysisCleanupFailure,
@@ -29,7 +29,8 @@ import {
 
 /** The owners a path-selected `inspect_artifact` runs with. */
 export interface ArtifactPathInspectionDependencies {
-  readonly inspectArtifactDirectory: InspectArtifactDirectory;
+  readonly inspectArtifactDirectory: InspectArtifactPath;
+  readonly inspectLocalizationPath?: InspectArtifactPath;
   readonly createArtifactBinarySession: DirectAnalysisDependencies["createArtifactBinarySession"];
 }
 
@@ -58,12 +59,13 @@ export const runInRetainedArtifactScope = async <T>(
   retained: RetainedResourceScope | undefined,
   path: string,
   operation: () => Promise<Result<T, AnalysisError>>,
+  name: "inspect_artifact" | "inspect_apple_localizations" = "inspect_artifact",
 ): Promise<Result<T, AnalysisError>> => {
   if (retained === undefined) return operation();
   try {
     return await retained.run(operation);
   } catch (cause: unknown) {
-    return err(translateArtifactFailure("inspect_artifact", path, cause));
+    return err(translateArtifactFailure(name, path, cause));
   }
 };
 

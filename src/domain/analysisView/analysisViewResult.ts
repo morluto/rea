@@ -274,6 +274,10 @@ import {
   gpuCodeObjectsSummaryViewResultSchema,
 } from "./summarySchemas/gpuCodeObjectsSummarySchemas.js";
 import { il2cppMetadataSummaryViewResultSchema } from "./summarySchemas/il2cppMetadataSummarySchema.js";
+import {
+  appleLocalizationSummaryViewResultSchema,
+  appleLocalizationPageViewResultSchema,
+} from "./appleLocalizationView.js";
 import { interfaceBuilderSummaryViewResultSchema } from "./summarySchemas/interfaceBuilderSummarySchema.js";
 import { javascriptApplicationSummaryViewResultSchema } from "./summarySchemas/javascriptApplicationSummarySchema.js";
 import { javaScriptRoutesViewResultSchema } from "./summarySchemas/javascriptRoutesSummarySchema.js";
@@ -392,6 +396,8 @@ export {
   graphqlContractPageViewResultSchema,
   il2cppMetadataSummaryViewResultSchema,
   interfaceBuilderSummaryViewResultSchema,
+  appleLocalizationSummaryViewResultSchema,
+  appleLocalizationPageViewResultSchema,
   javascriptApplicationSummaryViewResultSchema,
   javaScriptRoutesViewResultSchema,
   machoSummaryViewResultSchema,
@@ -475,6 +481,7 @@ const viewResultBase = {
     "inspect_wasm_artifact",
     "inspect_macho",
     "decode_interface_builder",
+    "inspect_apple_localizations",
     "inspect_evm_interface",
     "inspect_managed_artifact",
     "inspect_managed_members",
@@ -857,6 +864,7 @@ export const analysisViewResultSchema = z.discriminatedUnion("kind", [
     wasmArtifactSummaryViewResultSchema,
     machoSummaryViewResultSchema,
     interfaceBuilderSummaryViewResultSchema,
+    appleLocalizationSummaryViewResultSchema,
     evmInterfaceSummaryViewResultSchema,
     managedArtifactSummaryViewResultSchema,
     managedMemberSummaryViewResultSchema,
@@ -1066,6 +1074,7 @@ export const analysisViewResultSchema = z.discriminatedUnion("kind", [
     parent_operation: z.literal("inspect_desktop_application"),
   }),
   machoPageViewResultSchema,
+  appleLocalizationPageViewResultSchema,
   z.strictObject({
     kind: z.literal("interface-builder"),
     view: interfaceBuilderViewRequestSchema,

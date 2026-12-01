@@ -8,6 +8,7 @@ import {
 import { overviewInventoryCoverageSchema } from "../domain/native/inventoryCoverage.js";
 import { artifactInventorySummaryViewResultSchema } from "../domain/analysisView/summarySchemas/artifactInventorySummarySchema.js";
 import { batchDecompileSummaryViewResultSchema } from "../domain/analysisView/summarySchemas/batchDecompileSummarySchema.js";
+import { appleLocalizationSummaryViewResultSchema } from "../domain/analysisView/appleLocalizationView.js";
 import { interfaceBuilderSummaryViewResultSchema } from "../domain/analysisView/summarySchemas/interfaceBuilderSummarySchema.js";
 import { machoSummaryViewResultSchema } from "../domain/analysisView/summarySchemas/machoSummarySchema.js";
 import {
@@ -83,6 +84,7 @@ import { artifactInspectionResultSchema } from "../domain/artifactInspection.js"
 import { interfaceBuilderAnalysisSchema } from "../domain/apple/interfaceBuilderGraph.js";
 import { dylibResolutionResultSchema } from "../domain/apple/dylibResolution.js";
 import { keyedArchiveResultSchema } from "../domain/apple/keyedArchive.js";
+import { appleLocalizationResultSchema } from "../domain/apple/appleLocalization.js";
 import { appleAssetCatalogResultSchema } from "../domain/apple/appleAssetCatalog.js";
 import {
   managedArtifactInspectionSchema,
@@ -467,6 +469,12 @@ export const artifactOutputSchemas = {
   ),
   inspect_keyed_archive: evidenceResultOf(keyedArchiveResultSchema),
   inspect_asset_catalog: evidenceResultOf(appleAssetCatalogResultSchema),
+  inspect_apple_localizations: evidenceResultOf(
+    z.union([
+      appleLocalizationResultSchema,
+      appleLocalizationSummaryViewResultSchema,
+    ]),
+  ),
   trace_dylib_resolution: evidenceResultOf(dylibResolutionResultSchema),
 } as const satisfies Readonly<Record<string, z.ZodObject>>;
 
