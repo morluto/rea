@@ -148,7 +148,7 @@ const overflowNextStep = (
         overflow.next?.guidance ??
         (contract.cli === true &&
         contract.kind !== "session" &&
-        contract.requiresActiveTarget !== true
+        contract.availability !== "active-target"
           ? `Run the same request as the CLI command \`rea ${contract.name.replaceAll("_", "-")}\` for complete JSON output.`
           : "Repeat the call with a narrower selection; nothing was retained or changed.")
       );
