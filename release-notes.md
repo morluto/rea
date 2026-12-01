@@ -249,6 +249,7 @@
 * **redaction:** keep one longest-match owner and drop a redundant budget guard ([#15403](https://github.com/morluto/rea/issues/15403)) ([18f3ea0](https://github.com/morluto/rea/commit/18f3ea0bc2793ec1f05dc6e79660f365612a3736))
 * **resources:** reuse artifact cleanup failure composition ([#15459](https://github.com/morluto/rea/issues/15459)) ([b7ad8b4](https://github.com/morluto/rea/commit/b7ad8b4b219b2f26bae78ed4194b9ec966032034))
 * **setup:** share Git client configuration paths ([#15605](https://github.com/morluto/rea/issues/15605)) ([1fe1aa9](https://github.com/morluto/rea/commit/1fe1aa975c151b785bd0948b670ac1cd1d8ad497))
+* **setup:** share installer output normalization ([#15609](https://github.com/morluto/rea/issues/15609)) ([da0760f](https://github.com/morluto/rea/commit/da0760f7f50b0dd8b58db326a49750da01c455bb))
 * **setup:** share Kiro agent selection ([#15586](https://github.com/morluto/rea/issues/15586)) ([5f226de](https://github.com/morluto/rea/commit/5f226de4ae55c6cded5edc8b413fb50d90f508d4))
 * **setup:** share registration inspection preflight ([#15477](https://github.com/morluto/rea/issues/15477)) ([0f37268](https://github.com/morluto/rea/commit/0f372680a304436f0ff601dcdb3a7e3660e5fdca))
 * **setup:** share registration path containment ([#15597](https://github.com/morluto/rea/issues/15597)) ([67a348e](https://github.com/morluto/rea/commit/67a348e60e326b776070e0ed7e064aaed14d37fb))
