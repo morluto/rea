@@ -302,8 +302,10 @@ describe("inert keyed archive decoding", () => {
     ).toThrow(
       expect.objectContaining({
         _tag: "ParseFailureError",
-        kind: "truncated",
-        message: "binary plist trailer is truncated",
+        failure: expect.objectContaining({
+          kind: "truncated",
+          format: "plist",
+        }),
       }),
     );
     expect(() =>
