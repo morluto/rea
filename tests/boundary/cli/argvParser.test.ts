@@ -58,6 +58,39 @@ describe("parseCliArgv", () => {
     });
   });
 
+  it("accepts the kebab-case spelling of a snake_case option", () => {
+    const snake = {
+      options: z.object({
+        max_entries: z.number().optional(),
+        two_pass: z.boolean().default(false),
+        rule_paths: z.array(z.string()).optional(),
+      }),
+    };
+    expect(
+      bound(
+        [
+          "--max-entries",
+          "100",
+          "--two-pass",
+          "--rule-paths",
+          "a.yar",
+          "--rule-paths=b.yar",
+        ],
+        snake,
+      ).options,
+    ).toEqual({
+      max_entries: 100,
+      two_pass: true,
+      rule_paths: ["a.yar", "b.yar"],
+    });
+    expect(bound(["--max_entries=50", "--no-two-pass"], snake).options).toEqual(
+      {
+        max_entries: 50,
+        two_pass: false,
+      },
+    );
+  });
+
   it("accepts only true and false as inline boolean values", () => {
     expect(bound(["file", "--yes=true", "--global=false"]).options).toEqual({
       blockSize: 4096,
@@ -146,8 +179,10 @@ describe("parseCliArgv", () => {
     [["file", "--blockSize", "512"], "--blockSize", "--block-size"],
     [["file", "--blockSize=512"], "--blockSize", "--block-size"],
     [["file", "--no-blockSize"], "--no-blockSize", "--no-block-size"],
+    [["file", "--block_size", "512"], "--block_size", "--block-size"],
+    [["file", "--no-block_size"], "--no-block_size", "--no-block-size"],
   ])(
-    "refuses the schema key spelling %j and names the documented flag",
+    "refuses a non-documented spelling %j and names the documented flag",
     (argv, flag, documented) => {
       expect(failure(argv)).toEqual({
         kind: "flag_spelling",
