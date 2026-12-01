@@ -346,6 +346,15 @@ class StrictCaptureJsonParser {
     }
   }
 
+  /** Consume the comma or closing delimiter after a container value. */
+  private consumeContainerDelimiter(closing: 0x5d | 0x7d): boolean {
+    this.skipWhitespace();
+    const separator = this.peek();
+    if (separator !== 0x2c && separator !== closing) this.malformed();
+    this.#pos++;
+    return separator === closing;
+  }
+
   readObject(depth: number): Record<string, unknown> {
     this.admitContainer(depth);
     this.#pos++;
@@ -368,17 +377,7 @@ class StrictCaptureJsonParser {
       this.#path[depth] = key;
       const value = this.readValue(childDepth);
       setOwnProperty(result, key, value);
-      this.skipWhitespace();
-      const separator = this.peek();
-      if (separator === 0x2c) {
-        this.#pos++;
-        continue;
-      }
-      if (separator === 0x7d) {
-        this.#pos++;
-        return result;
-      }
-      this.malformed();
+      if (this.consumeContainerDelimiter(0x7d)) return result;
     }
   }
 
@@ -396,17 +395,7 @@ class StrictCaptureJsonParser {
     while (true) {
       this.#path[depth] = index++;
       result.push(this.readValue(childDepth));
-      this.skipWhitespace();
-      const separator = this.peek();
-      if (separator === 0x2c) {
-        this.#pos++;
-        continue;
-      }
-      if (separator === 0x5d) {
-        this.#pos++;
-        return result;
-      }
-      this.malformed();
+      if (this.consumeContainerDelimiter(0x5d)) return result;
     }
   }
 
@@ -474,17 +463,7 @@ class StrictCaptureJsonParser {
       this.#pos++;
       this.#path[depth] = key;
       this.skipValue(childDepth);
-      this.skipWhitespace();
-      const separator = this.peek();
-      if (separator === 0x2c) {
-        this.#pos++;
-        continue;
-      }
-      if (separator === 0x7d) {
-        this.#pos++;
-        return;
-      }
-      this.malformed();
+      if (this.consumeContainerDelimiter(0x7d)) return;
     }
   }
 
@@ -501,17 +480,7 @@ class StrictCaptureJsonParser {
     while (true) {
       this.#path[depth] = index++;
       this.skipValue(childDepth);
-      this.skipWhitespace();
-      const separator = this.peek();
-      if (separator === 0x2c) {
-        this.#pos++;
-        continue;
-      }
-      if (separator === 0x5d) {
-        this.#pos++;
-        return;
-      }
-      this.malformed();
+      if (this.consumeContainerDelimiter(0x5d)) return;
     }
   }
 
@@ -587,20 +556,12 @@ class StrictCaptureJsonParser {
         admitMaterialization();
         setOwnProperty(retainedRoot!, key, this.readValue(1));
       }
-      this.skipWhitespace();
-      const separator = this.peek();
-      if (separator === 0x2c) {
-        this.#pos++;
-        continue;
-      }
-      if (separator === 0x7d) {
-        this.#pos++;
+      if (this.consumeContainerDelimiter(0x7d)) {
         this.expectEnd();
         return skippedType !== undefined
           ? { kind: "skipped", type: skippedType }
           : { kind: "value", value: retainedRoot };
       }
-      this.malformed();
     }
   }
 }
