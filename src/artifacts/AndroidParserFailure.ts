@@ -1,6 +1,8 @@
 import type { ParseFailureError } from "../domain/parseFailure.js";
-import { artifactParseFailure } from "../resources/ArtifactFileOperation.js";
-import { artifactFixedLimitFailure } from "../resources/ArtifactReader.js";
+import {
+  artifactFixedLimitFailure,
+  artifactParseFailure,
+} from "../resources/index.js";
 
 /** Project fixed parser limits without replacing the parser's reported maximum or cause. */
 export const androidParserFailure =
