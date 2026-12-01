@@ -370,6 +370,7 @@
 * **ghidra:** wait for each fixture spawn before expiring startup ([#15172](https://github.com/morluto/rea/issues/15172)) ([112aac7](https://github.com/morluto/rea/commit/112aac745bd49411922908ffbb8364769b6a2c83))
 * **gpu:** reuse CUDA resource fixtures ([#15594](https://github.com/morluto/rea/issues/15594)) ([ba5d56d](https://github.com/morluto/rea/commit/ba5d56dcfc8c632daf44c9eb3dd2fa46d38c4ca8))
 * **hopper:** wait for the bridge to accept before queueing a reconnect ([#15398](https://github.com/morluto/rea/issues/15398)) ([313365b](https://github.com/morluto/rea/commit/313365bdfbcfdc95426560f4164b5ae0f4356509))
+* **jadx:** share java home fixtures ([#15671](https://github.com/morluto/rea/issues/15671)) ([8626c4f](https://github.com/morluto/rea/commit/8626c4f1ac6d4dc64f14ff67f5fb492a4bd5ac91))
 * **javascript:** prove receiver ownership by source location ([#15227](https://github.com/morluto/rea/issues/15227)) ([e9a6324](https://github.com/morluto/rea/commit/e9a6324a1cfa403f8138ab32fe9f1f5c3fe1cc01))
 * **javascript:** share worker source fixtures ([#15606](https://github.com/morluto/rea/issues/15606)) ([90c07a9](https://github.com/morluto/rea/commit/90c07a92d72377ea726f37164b3c7c53c216f95a))
 * **keyed-archive:** share XML and bundle fixtures ([#15475](https://github.com/morluto/rea/issues/15475)) ([9bce30b](https://github.com/morluto/rea/commit/9bce30bd202a1c4d36c212977cf501e304af901f))
