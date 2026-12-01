@@ -1,6 +1,6 @@
 """penx command line.
 
-Done: validate, inspect (M1); apply, diff (M2). Planned commands exit 3 until implemented.
+Done: validate, inspect (M1); apply, diff, render, shot (M2). Planned commands exit 3 until implemented.
 Exit codes: 0 ok, 1 findings or refused, 2 unreadable input, 3 not implemented.
 """
 from __future__ import annotations
@@ -19,7 +19,7 @@ from .tools import store
 
 EXIT_OK, EXIT_FINDINGS, EXIT_LOAD, EXIT_NOT_IMPLEMENTED = 0, 1, 2, 3
 MESSAGE_WIDTH = 200
-PLANNED = {"render": "M2", "shot": "M2", "serve": "M3", "fixture": "M3"}
+PLANNED = {"serve": "M3", "fixture": "M3"}
 
 
 def _short(text: str, width: int = MESSAGE_WIDTH) -> str:
@@ -285,6 +285,119 @@ def _apply_report(a, report: dict, code: int) -> int:
     return code
 
 
+def _render(a, src: str):
+    """Render FILE to HTML; returns the Result or an exit code."""
+    from .render import RenderError, render  # noqa: PLC0415 - keep validate/inspect start-up light
+
+    try:
+        ld, notes = _open(src, a.use_backup)
+    except PenLoadError as exc:
+        _load_error(src, exc, False)
+        return EXIT_LOAD
+    for n in notes:
+        sys.stderr.write(f"{src}: {n.code}: {n.message}\n")
+    font_dir = Path(a.font_dir) if a.font_dir else None
+    if font_dir is not None and not font_dir.is_dir():
+        sys.stderr.write(f"--font-dir {a.font_dir}: not a directory\n")
+        return EXIT_LOAD
+    try:
+        return render(ld.doc, base=Path(src).resolve().parent, page=a.page, node=a.node, fit=a.fit,
+                      font_dir=font_dir)
+    except RenderError as exc:
+        sys.stderr.write(f"{src}: {exc}\n")
+        return EXIT_LOAD
+
+
+def _render_summary(src: str, out: Path, r: dict) -> None:
+    pg = r["page"]
+    what = f"node {r['node']}" if r["node"] else f"page {pg['index']} {pg['name']!r} of {pg['count']}"
+    print(f"{src}: {what} -> {out}")
+    print(f"  elements {r['elements']}, unresolved nodes {r['unresolvedNodes']}, dropped {len(r['dropped'])}, "
+          f"warnings {len(r['warnings'])}")
+    for u in r["unresolved"][:20]:
+        print(f"  unresolved {u['id'] or '-'} ({u['type']}) {u['pointer']}: {_short(u['reason'])}")
+    if len(r["unresolved"]) > 20:
+        print(f"  ... {len(r['unresolved']) - 20} more (use --json)")
+    for reason, count in Counter(x["reason"] for x in r["dropped"]).items():
+        print(f"  dropped {count}x: {reason}")
+    for x in r["approximations"]:
+        print(f"  approximated {x['count']}x: {x['reason']}")
+    missing = [f for f, v in r["fonts"].items() if v is None]
+    if missing:
+        print(f"  fonts not embedded (the browser falls back unless installed): {', '.join(missing)}")
+    if r["images"]:
+        print(f"  images referenced: {len(r['images'])}")
+
+
+def cmd_render(a) -> int:
+    res = _render(a, a.file)
+    if isinstance(res, int):
+        return res
+    out = Path(a.output) if a.output else Path(a.file).with_suffix(".html")
+    out.write_text(res.html, encoding="utf-8")
+    if a.json:
+        _emit_json({"file": a.file, "output": str(out), **res.report})
+    else:
+        _render_summary(a.file, out, res.report)
+    return EXIT_FINDINGS if res.report["unresolvedNodes"] else EXIT_OK
+
+
+def cmd_shot(a) -> int:
+    from .render.png import WIDTHS, ShotError, shoot  # noqa: PLC0415
+
+    try:
+        widths = tuple(int(x) for x in a.widths.split(",")) if a.widths else WIDTHS
+    except ValueError:
+        sys.stderr.write(f"--widths {a.widths!r}: expected comma-separated integers\n")
+        return EXIT_LOAD
+    src = Path(a.file)
+    out_dir = Path(a.output) if a.output else src.resolve().parent
+    report: dict = {"file": a.file}
+    if src.suffix.lower() in (".html", ".htm"):
+        html_path = src
+    else:
+        res = _render(a, a.file)
+        if isinstance(res, int):
+            return res
+        out_dir.mkdir(parents=True, exist_ok=True)
+        html_path = out_dir / (src.stem + (f"-{a.node}" if a.node else "") + ".html")
+        html_path.write_text(res.html, encoding="utf-8")
+        report["render"] = {"output": str(html_path), "elements": res.report["elements"],
+                            "unresolvedNodes": res.report["unresolvedNodes"]}
+    try:
+        run = shoot(html_path, out_dir, widths, height=a.height, full_page=not a.viewport_only,
+                    browser=a.browser, stem=html_path.stem)
+    except ShotError as exc:
+        sys.stderr.write(f"shot: {exc}\n")
+        return EXIT_LOAD
+    report.update(browser=run.browser, blocked=run.blocked, consoleErrors=run.console_errors,
+                  shots=[{"width": s.width, "path": s.path, "scrollWidth": s.scroll_width,
+                          "clientWidth": s.client_width, "horizontalScroll": s.horizontal_scroll,
+                          "scale": s.scale, "height": s.page_height} for s in run.shots])
+    if a.json:
+        _emit_json(report)
+    else:
+        if "render" in report:
+            print(f"{a.file}: rendered {report['render']['output']} "
+                  f"(unresolved nodes {report['render']['unresolvedNodes']})")
+        print(f"  browser {run.browser}")
+        for s in run.shots:
+            flag = "HORIZONTAL SCROLL" if s.horizontal_scroll else "no horizontal scroll"
+            print(f"  {s.width:>5}px  {flag} (scrollWidth {s.scroll_width}, scale {s.scale:g})  {s.path}")
+        if run.blocked:
+            print(f"  blocked {len(run.blocked)} non-local request(s): {', '.join(run.blocked[:5])}")
+    return EXIT_FINDINGS if any(s.horizontal_scroll for s in run.shots) else EXIT_OK
+
+
+def _render_options(p: argparse.ArgumentParser) -> None:
+    p.add_argument("--page", help="page index, id or name (default: the first page)")
+    p.add_argument("--node", metavar="ID", help="render only this node")
+    p.add_argument("--fit", choices=("width", "none"), default="width",
+                   help="width: scale the canvas down to the window width (default); none: actual size")
+    p.add_argument("--font-dir", help="embed font files from this folder (matched by family name)")
+    p.add_argument("--use-backup", action="store_true", help="render Pen's newer recovery backup instead")
+
+
 def cmd_planned(a) -> int:
     sys.stderr.write(f"penx {a.command}: not implemented yet (planned for {PLANNED[a.command]})\n")
     return EXIT_NOT_IMPLEMENTED
@@ -334,6 +447,25 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument("--json", action="store_true")
     _max_coord(ap)
     ap.set_defaults(func=cmd_apply)
+
+    r = sub.add_parser("render", help="render a page or node to standalone HTML (exit 1 if nodes are unresolved)")
+    r.add_argument("file")
+    r.add_argument("-o", "--output", help="HTML file (default: FILE with .html)")
+    r.add_argument("--json", action="store_true", help="print the render report as JSON")
+    _render_options(r)
+    r.set_defaults(func=cmd_render)
+
+    sh = sub.add_parser("shot", help="screenshot a rendered page at several widths, offline (exit 1 on "
+                                     "horizontal scroll)")
+    sh.add_argument("file", help=".pen document, or an .html penx rendered")
+    sh.add_argument("-o", "--output", help="folder for the HTML and PNGs (default: next to FILE)")
+    sh.add_argument("--widths", help="comma-separated viewport widths (default 375,768,1280)")
+    sh.add_argument("--height", type=int, default=900, help="viewport height (default %(default)s)")
+    sh.add_argument("--viewport-only", action="store_true", help="capture the viewport, not the full page")
+    sh.add_argument("--browser", help="Chromium/Chrome/Edge executable (default: Playwright's or an installed one)")
+    sh.add_argument("--json", action="store_true")
+    _render_options(sh)
+    sh.set_defaults(func=cmd_shot)
 
     for name, stage in PLANNED.items():
         s = sub.add_parser(name, help=f"(planned for {stage})")

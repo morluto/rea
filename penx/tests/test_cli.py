@@ -110,7 +110,7 @@ class InspectCommand(unittest.TestCase):
 
 class Planned(unittest.TestCase):
     def test_later_milestones_exit_3(self):
-        for cmd in ("render", "shot", "serve", "fixture"):
+        for cmd in ("serve", "fixture"):
             with self.subTest(cmd):
                 code, _, err = run_cli(cmd, VALID)
                 self.assertEqual(code, 3)

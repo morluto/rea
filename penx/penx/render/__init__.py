@@ -1,0 +1,170 @@
+"""Render a document page (or one node) to a standalone HTML file, Pen-export style.
+
+    result = render(doc, base=Path(doc_dir), page=None, node=None, fit="width")
+    result.html, result.report
+
+The report separates what penx could not draw the way Pen does (`unresolved`, per drawn node occurrence)
+from what Pen's own code export leaves out too (`dropped`) and visual approximations (`approximations`).
+"""
+from __future__ import annotations
+
+import html as _html
+from dataclasses import dataclass
+from pathlib import Path
+
+from . import html as H
+from .tree import expand
+
+FONT_SUFFIXES = (".woff2", ".woff", ".ttf", ".otf")
+FIT_SCRIPT = """(function () {
+  var c = document.querySelector('.penx-canvas');
+  function fit() {
+    c.style.zoom = '';
+    var w = c.scrollWidth, vw = document.documentElement.clientWidth;
+    var s = w > vw ? Math.floor(vw / w * 1000) / 1000 : 1;
+    c.style.zoom = s < 1 ? String(s) : '';
+    document.documentElement.dataset.penxScale = String(s);
+  }
+  addEventListener('resize', fit);
+  if (document.fonts && document.fonts.ready) document.fonts.ready.then(fit);
+  fit();
+})();"""
+
+
+class RenderError(ValueError):
+    pass
+
+
+@dataclass
+class Result:
+    html: str
+    report: dict
+
+
+def _pick_page(pages, page):
+    if not pages:
+        raise RenderError("the document has no pages")
+    if page is None:
+        return pages[0]
+    if isinstance(page, str) and page.isdigit() and int(page) < len(pages):
+        return pages[int(page)]
+    for p in pages:
+        if page in (p.r.id, p.p.get("name")):
+            return p
+    raise RenderError(f"no page {page!r} (pages: {', '.join(repr(p.p.get('name') or p.r.id) for p in pages)})")
+
+
+def _find(n: H.PNode, node_id: str):
+    if n.r.id == node_id:
+        return n
+    for c in n.children:
+        f = _find(c, node_id)
+        if f is not None:
+            return f
+    return None
+
+
+def _font_faces(families: set[str], font_dir: Path | None) -> tuple[str, dict]:
+    found: dict[str, str | None] = {f: None for f in sorted(families)}
+    if font_dir is None:
+        return "", found
+    files = [p for p in font_dir.iterdir() if p.suffix.lower() in FONT_SUFFIXES]
+    css = []
+    for fam in found:
+        key = fam.lower().replace(" ", "")
+        for p in files:
+            if p.stem.lower().replace(" ", "").replace("-", "") .startswith(key.replace("-", "")):
+                found[fam] = str(p)
+                css.append(f"@font-face {{ font-family: {H.quote_family(fam)}; src: url('{p.resolve().as_uri()}'); "
+                           f"font-weight: 100 950; font-display: block; }}")
+                break
+    return "\n".join(css), found
+
+
+def render(doc: dict, base: Path | None = None, page=None, node: str | None = None, fit: str = "width",
+           font_dir: Path | None = None, title: str | None = None) -> Result:
+    exp = expand(doc)
+    variables = H.Variables(doc)
+    pages = [H.build(p, None, variables.default_theme, variables) for p in exp.pages]
+    pg = _pick_page(pages, page)
+    w = H.Writer(base)
+    canvas = H.El("div", {"class": "penx-canvas", "data-pencil-page": pg.r.id})
+    w.roots.append(canvas)
+    w.stack.append(canvas)
+    if node is not None:
+        target = None
+        for p in pages:
+            target = _find(p, node)
+            if target is not None:
+                break
+        if target is None:
+            raise RenderError(f"no node with id {node!r}")
+        roots = [target]
+        ox = oy = 0.0
+    else:
+        roots = [c for c in pg.children if c.p["enabled"] and c.kind != "note"]
+        ox = min((c.p["x"] for c in roots), default=0.0)
+        oy = min((c.p["y"] for c in roots), default=0.0)
+        for c in pg.children:
+            if c.p["enabled"] and c.kind == "note":
+                w.note(w.dropped, c, "Pen's code export omits notes")
+    for c in roots:
+        dx, dy = (0.0, 0.0) if node is not None else (c.p["x"] - ox, c.p["y"] - oy)
+        cell = w.element("div", {"marginLeft": H.px(dx), "marginTop": H.px(dy)}, {"class": "penx-root"})
+        w.stack.append(cell)
+        w.export_root = c
+        try:
+            w.export(c)
+        finally:
+            w.stack.pop()
+    w.stack.pop()
+    faces, fonts = _font_faces(w.fonts, font_dir)
+    body = "\n".join(H.emit(e, 1) for e in w.roots)
+    name = title or (node if node else (pg.p.get("name") or pg.r.id or "page"))
+    script = f"\n  <script>\n{FIT_SCRIPT}\n  </script>" if fit == "width" else ""
+    out = f"""<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="generator" content="penx">
+  <title>{_html.escape(str(name))}</title>
+  <style>
+{faces}
+    html, body {{ margin: 0; padding: 0; background: #ffffff; }}
+    .penx-canvas {{ display: grid; width: max-content; justify-items: start; align-items: start; }}
+    .penx-root {{ grid-area: 1 / 1; }}
+  </style>
+</head>
+<body>
+{body}{script}
+</body>
+</html>
+"""
+    elements = sum(1 for _ in _walk(w.roots)) - 1 - len(roots)
+    report = {
+        "page": {"id": pg.r.id, "name": pg.p.get("name"), "index": pages.index(pg), "count": len(pages)},
+        "node": node,
+        "elements": elements,
+        "unresolved": w.unresolved_list,
+        "unresolvedNodes": len(w.unresolved_nodes),
+        "dropped": w.dropped,
+        "approximations": _count(w.approximations),
+        "warnings": exp.warnings,
+        "fonts": fonts,
+        "images": sorted(set(w.images)),
+    }
+    return Result(out, report)
+
+
+def _walk(els):
+    for e in els:
+        yield e
+        yield from _walk(e.children)
+
+
+def _count(items):
+    out: dict[str, int] = {}
+    for a in items:
+        out[a["reason"]] = out.get(a["reason"], 0) + 1
+    return [{"reason": k, "count": v} for k, v in sorted(out.items(), key=lambda kv: -kv[1])]
