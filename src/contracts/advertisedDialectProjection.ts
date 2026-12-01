@@ -7,6 +7,7 @@ import {
   ADVERTISED_DESCRIPTION_MAX_CHARACTERS,
 } from "./advertisedDialect.js";
 import { projectPortablePattern } from "./portablePattern.js";
+import { mergeAllOf } from "./advertisedAllOf.js";
 
 // The one projection from a self-contained (reference-free) input schema into
 // the portable advertised dialect declared in `advertisedDialect.ts`. Every
@@ -65,6 +66,36 @@ export const dependencyGuidance = (
   );
 };
 
+/** A default stated in guidance is a scalar or a short literal. */
+const DEFAULT_GUIDANCE_MAX_BYTES = 64;
+
+/**
+ * One sentence naming the defaults of root properties, which the portable
+ * dialect does not carry. `resolve` follows a property reference when the
+ * schema still has them.
+ */
+export const defaultGuidance = (
+  schema: Readonly<Record<string, unknown>>,
+  resolve: (property: unknown) => unknown = (property) => property,
+): readonly string[] => {
+  if (!isRecord(schema.properties)) return [];
+  const defaults = Object.entries(schema.properties).flatMap(
+    ([name, property]) => {
+      const own = isRecord(property) ? property : undefined;
+      const declared =
+        own !== undefined && Object.hasOwn(own, "default")
+          ? own
+          : resolve(property);
+      if (!isRecord(declared) || !Object.hasOwn(declared, "default")) return [];
+      const text = JSON.stringify(declared.default);
+      return text !== undefined && text.length <= DEFAULT_GUIDANCE_MAX_BYTES
+        ? [`${name}=${text}`]
+        : [];
+    },
+  );
+  return defaults.length === 0 ? [] : [`Defaults: ${defaults.join(", ")}.`];
+};
+
 const truncatedDescription = (text: string): string => {
   if (text.length <= ADVERTISED_DESCRIPTION_MAX_CHARACTERS) return text;
   let kept = text.slice(0, ADVERTISED_DESCRIPTION_MAX_CHARACTERS - 1);
@@ -72,60 +103,6 @@ const truncatedDescription = (text: string): string => {
   if (last >= 0xd800 && last <= 0xdbff) kept = kept.slice(0, -1);
   return `${kept}…`;
 };
-
-/**
- * Hoist `allOf` members into their parent. A keyword the parent already sets
- * differently is dropped, which only widens the advertisement; required names
- * are a conjunction, so their union is exact.
- */
-const mergeAllOf = (schema: Schema): Schema => {
-  if (!Array.isArray(schema.allOf)) return schema;
-  const { allOf, ...merged } = schema;
-  const tails = new Map<string, Schema>();
-  for (const key of TUPLE_TAIL_KEYS)
-    if (isTupleTail(merged, key)) tails.set(key, merged);
-  for (const member of allOf) {
-    if (!isRecord(member)) continue;
-    const flattened = mergeAllOf(member);
-    for (const [key, value] of Object.entries(flattened)) {
-      if (!Object.hasOwn(merged, key)) {
-        merged[key] = value;
-        if (isTupleTail(flattened, key)) tails.set(key, flattened);
-      } else if (key === "required" && isStringList(merged.required)) {
-        if (isStringList(value))
-          merged.required = [...new Set([...merged.required, ...value])];
-      }
-    }
-  }
-  // A closed object's properties and patterns are scoped to its own schema
-  // object. Hoisting its closure beside another member's properties can
-  // reject names accepted by the original conjunction.
-  delete merged.additionalProperties;
-  // A tuple tail applies past its own object's positions. Beside a different
-  // number of positions it would constrain elements the original did not.
-  for (const [key, owner] of tails)
-    if (tuplePositions(owner)?.length !== tuplePositions(merged)?.length)
-      delete merged[key];
-  return merged;
-};
-
-/** Keywords that constrain only the elements past a tuple's positions. */
-const TUPLE_TAIL_KEYS = ["items", "additionalItems"] as const;
-
-/** Positional element schemas (2020-12 `prefixItems` or draft-07 `items`). */
-const tuplePositions = (schema: Schema): readonly unknown[] | undefined =>
-  Array.isArray(schema.prefixItems)
-    ? schema.prefixItems
-    : Array.isArray(schema.items)
-      ? schema.items
-      : undefined;
-
-/** Whether `key` constrains only the elements past `schema`'s positions. */
-const isTupleTail = (schema: Schema, key: string): boolean =>
-  (key === "additionalItems" && Array.isArray(schema.items)) ||
-  (key === "items" &&
-    Array.isArray(schema.prefixItems) &&
-    !Array.isArray(schema.items));
 
 const branchType = (branch: unknown): string | undefined =>
   isRecord(branch) && typeof branch.type === "string" ? branch.type : undefined;
@@ -145,7 +122,11 @@ const label = (path: string): string =>
   path === "" ? "The input" : `\`${path}\``;
 
 /** Exclusive numeric bounds become inclusive: exact for integers. */
-const inclusiveBounds = (source: Schema, out: Schema): void => {
+const inclusiveBounds = (
+  source: Schema,
+  out: Schema,
+  note: (rule: string) => void,
+): void => {
   const { type } = source;
   const integral =
     type === "integer" ||
@@ -154,12 +135,14 @@ const inclusiveBounds = (source: Schema, out: Schema): void => {
       !type.includes("number"));
   let { minimum, maximum } = source;
   if (typeof source.exclusiveMinimum === "number") {
+    if (!integral) note(`must be greater than ${source.exclusiveMinimum}`);
     const lower = integral
       ? Math.floor(source.exclusiveMinimum) + 1
       : source.exclusiveMinimum;
     minimum = typeof minimum === "number" ? Math.max(minimum, lower) : lower;
   }
   if (typeof source.exclusiveMaximum === "number") {
+    if (!integral) note(`must be less than ${source.exclusiveMaximum}`);
     const upper = integral
       ? Math.ceil(source.exclusiveMaximum) - 1
       : source.exclusiveMaximum;
@@ -171,19 +154,35 @@ const inclusiveBounds = (source: Schema, out: Schema): void => {
     out.maximum = maximum;
 };
 
-/** Length and item bounds clients can compile, and the portable pattern. */
-const scalarBounds = (source: Schema, out: Schema): void => {
-  for (const bound of ["minLength", "maxLength", "minItems", "maxItems"])
-    if (
-      Number.isSafeInteger(source[bound]) &&
-      (source[bound] as number) < ADVERTISED_BOUND_LIMIT
-    )
-      out[bound] = source[bound];
+const BOUND_RULES: Readonly<Record<string, string>> = {
+  minLength: "must have at least {} characters",
+  maxLength: "must have at most {} characters",
+  minItems: "must have at least {} entries",
+  maxItems: "must have at most {} entries",
+};
+
+/**
+ * Length and item bounds clients can compile, and the portable pattern. A
+ * bound or step the dialect cannot carry is stated through `note`.
+ */
+const scalarBounds = (
+  source: Schema,
+  out: Schema,
+  note: (rule: string) => void,
+): void => {
+  for (const [bound, rule] of Object.entries(BOUND_RULES)) {
+    const value = source[bound];
+    if (!Number.isSafeInteger(value)) continue;
+    if ((value as number) < ADVERTISED_BOUND_LIMIT) out[bound] = value;
+    else note(rule.replace("{}", String(value)));
+  }
+  if (typeof source.multipleOf === "number")
+    note(`must be a multiple of ${source.multipleOf}`);
   if (typeof source.pattern === "string") {
     const projected = projectPortablePattern(source.pattern);
     if (projected.kind !== "unexpressible") out.pattern = projected.pattern;
   }
-  inclusiveBounds(source, out);
+  inclusiveBounds(source, out, note);
 };
 
 /** Only non-empty string enums are portable; other literals keep a type. */
@@ -353,7 +352,9 @@ class DialectProjection {
 
   project(value: unknown, path: string): unknown {
     if (!isRecord(value)) return value;
-    const source = mergeAllOf(value);
+    const source = mergeAllOf(value, (pattern) =>
+      this.note(`${label(path)} must also match the pattern ${pattern}.`),
+    );
     const out: Schema = {};
     if (typeof source.type === "string" || isStringList(source.type))
       out.type = source.type;
@@ -361,7 +362,7 @@ class DialectProjection {
       out.description = truncatedDescription(source.description);
     this.objectKeywords(source, out, path);
     this.arrayKeywords(source, out, path);
-    scalarBounds(source, out);
+    scalarBounds(source, out, (rule) => this.note(`${label(path)} ${rule}.`));
     literalKeywords(source, out);
     if (isRecord(source.not) && isStringList(source.not.enum))
       this.note(
@@ -513,7 +514,10 @@ class DialectProjection {
             : branch;
         const projection = new DialectProjection();
         const projected = projection.project(typed, path);
-        branchNotes.push(projection.notes);
+        // A rule about a value never constrains `null`, so a nullable
+        // value's rules still apply to every non-null alternative.
+        if (!isDeepStrictEqual(projected, { type: "null" }))
+          branchNotes.push(projection.notes);
         return isRecord(projected) &&
           Array.isArray(projected.anyOf) &&
           (onlyKeys(projected, ["anyOf"]) ||
@@ -543,6 +547,7 @@ export const projectToAdvertisedDialect = (
         ? [description]
         : []),
       ...projection.notes,
+      ...defaultGuidance(root),
     ],
   };
 };

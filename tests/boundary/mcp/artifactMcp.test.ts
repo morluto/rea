@@ -188,6 +188,7 @@ it.for([
             related_parameters: ["integrity_policy"],
           },
           retryable: false,
+          retry_class: "never",
           remediation: { action: projected.error.message },
         },
       });

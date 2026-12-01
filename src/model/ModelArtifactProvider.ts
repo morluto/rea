@@ -50,6 +50,7 @@ import {
   sameRegularFileState,
 } from "../filesystem/RegularFile.js";
 import { errorMessage } from "../kernel/errorMessage.js";
+import { hostDescriptorPressure } from "../process/hostDescriptorPressure.js";
 
 const OPERATION = "inspect_model_artifact";
 /** One admitted descriptor and bounded report at a time; retained cleanup blocks new work. */
@@ -155,14 +156,17 @@ export class ModelArtifactProvider implements ModelArtifactPort {
         );
       else if (isSelectedRegularFileError(primary))
         error = selectedFileTargetError(input.path, primary, cause);
+      // Descriptor pressure is occupied host capacity, not a provider fault.
       else
-        error = new ProviderAdapterError(this.identity.id, OPERATION, {
-          cause,
-          diagnostics: {
-            path: input.path,
-            reason: errorMessage(primary),
-          },
-        });
+        error =
+          hostDescriptorPressure(OPERATION, primary, { path: input.path }) ??
+          new ProviderAdapterError(this.identity.id, OPERATION, {
+            cause,
+            diagnostics: {
+              path: input.path,
+              reason: errorMessage(primary),
+            },
+          });
       if (
         cause instanceof ArtifactReaderFailure &&
         cause.cleanup !== undefined

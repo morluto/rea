@@ -392,7 +392,11 @@ export class EvidenceLedger {
       );
     }
     if (this.#unknownHeads.has(unknown.unknown_id))
-      return err(new UnknownRegistryError("already-exists"));
+      return err(
+        new UnknownRegistryError("already-exists", {
+          existingUnknownId: unknown.unknown_id,
+        }),
+      );
     return this.#appendUnknown(unknown, parsedMutation);
   }
 
@@ -437,7 +441,11 @@ export class EvidenceLedger {
     );
     if (creationUnknown !== undefined) {
       if (creationUnknown.revision_digest !== unknown.revision_digest)
-        return err(new UnknownRegistryError("already-exists"));
+        return err(
+          new UnknownRegistryError("already-exists", {
+            existingUnknownId: unknown.unknown_id,
+          }),
+        );
       const checked = this.#appendIncremental([evidence]);
       if (!checked.ok)
         return err(this.#exposeRefusedEvidence(checked.error, evidence));
@@ -480,7 +488,11 @@ export class EvidenceLedger {
     if (current === undefined)
       return err(new UnknownRegistryError("not-found"));
     if (current.revision !== input.expected_revision)
-      return err(new UnknownRegistryError("revision-conflict"));
+      return err(
+        new UnknownRegistryError("revision-conflict", {
+          currentRevision: current.revision,
+        }),
+      );
     const headroom = admitInvestigationAuthentication(
       input,
       "update_unknown",

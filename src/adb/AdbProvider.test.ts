@@ -662,10 +662,16 @@ it("refuses to reuse an existing package output directory", async () => {
   });
   expect(result.ok).toBe(false);
   if (result.ok) return;
-  expect(projectAnalysisError(result.error)).toMatchObject({
-    code: "unreadable_output",
+  // An occupied output_directory is the caller's selection, not output
+  // REA could not read.
+  const projected = projectAnalysisError(result.error);
+  expect(projected).toMatchObject({
+    code: "invalid_request",
+    category: "invalid_input",
+    message: expect.stringContaining("already exists"),
+    remediation: { action: expect.stringContaining("output_directory") },
   });
-  expect(result.error.message).toContain("already exists");
+  expect(projected).not.toHaveProperty("recovery");
 });
 
 it.each([
@@ -1884,14 +1890,20 @@ exit 1`,
   });
   expect(result.ok).toBe(false);
   if (result.ok) return;
-  expect(projectAnalysisError(result.error)).toMatchObject({
-    code: "unreadable_output",
-    details: {
-      operation: "push_adb_file",
-      reason: expect.stringContaining("/data/local/tmp/exists.bin/payload.bin"),
+  // The caller's overwrite choice refused the push; nothing adb returned
+  // is unreadable.
+  const projected = projectAnalysisError(result.error);
+  expect(projected).toMatchObject({
+    code: "invalid_request",
+    category: "invalid_input",
+    retryable: false,
+    message: expect.stringContaining("overwrite was not requested"),
+    remediation: {
+      action:
+        "Pass overwrite: true to replace the device file, or choose another device_path.",
     },
   });
-  expect(result.error.message).toContain("overwrite");
+  expect(projected).not.toHaveProperty("recovery");
   // The refusal ends at the existence probes; no push reaches the device.
   expect(await readFile(join(root, "calls"), "utf8")).toBe(
     [

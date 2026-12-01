@@ -390,14 +390,15 @@ const expectReferenceRefusals = async ({
       reference: { kind: "file", path },
     }),
   ).toMatchObject({
-    code: "invalid_request",
+    // A well-formed graph whose entries disagree with its root commitment is
+    // an integrity failure of the selected file, not a request error.
+    code: "evidence_integrity_mismatch",
+    category: "integrity_mismatch",
+    retry_class: "never",
+    message:
+      "The selected historical source graph's entries do not match its root_sha256 commitment.",
     details: {
-      issues: [
-        {
-          path: ["reference", "root_sha256"],
-          reason: "invalid_value",
-        },
-      ],
+      reason: `Historical source graph ${path} does not match its root_sha256 commitment.`,
     },
   });
   expect(

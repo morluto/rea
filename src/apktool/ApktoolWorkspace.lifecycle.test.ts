@@ -481,15 +481,17 @@ it.each(["EACCES", "EPERM", "EIO", "ENOENT"] as const)(
         .snapshotInput(input, "decode_android_resources")
         .catch((cause: unknown) => cause);
       if (code === "EIO") expect(result).toBe(failure);
+      // A missing selected APK is the target's state, as for every other
+      // selected-file reader.
+      else if (code === "ENOENT")
+        expect(result).toMatchObject({ _tag: "BinaryTargetError" });
       else
         expect(result).toMatchObject({
-          _tag:
-            code === "ENOENT"
-              ? "AnalysisInputError"
-              : "AnalysisAccessDeniedError",
+          _tag: "AnalysisAccessDeniedError",
           operation: "decode_android_resources",
           cause: failure,
-          ...(code === "ENOENT" ? {} : { path: input, systemCode: code }),
+          path: input,
+          systemCode: code,
         });
       expect(workspace.snapshot).toBeUndefined();
       await expect(fs.stat(join(root.path, "input.apk"))).rejects.toMatchObject(

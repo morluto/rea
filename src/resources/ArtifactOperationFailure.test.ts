@@ -273,9 +273,10 @@ it("preserves adjustable reader admission facts and gives cleanup priority", () 
   const adjustable = projectAnalysisError(
     translateArtifactFailure("inspect_artifact", "/selected/artifact", failure),
   );
+  // The same arguments hit the same limit: the caller raises it first.
   expect(adjustable).toMatchObject({
     code: "partial",
-    retryable: true,
+    retryable: false,
     details: {
       reader_limit: {
         parameter: "artifact_limits.node_sea.argument_count",
