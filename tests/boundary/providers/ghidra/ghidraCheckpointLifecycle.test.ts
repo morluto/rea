@@ -945,13 +945,26 @@ it
         ),
       );
     const started = Date.now();
-    controller.abort(new Error("caller stopped waiting"));
+    const reason = new Error("caller stopped waiting");
+    controller.abort(reason);
     const [cancelled, closed] = await Promise.all([active, closing]);
     await restoreLeases();
     expect(Date.now() - started).toBeLessThan(10_000);
-    expect(cancelled).toMatchObject({ ok: false });
+    expect(cancelled).toMatchObject({
+      ok: false,
+      error: { kind: "cancelled" },
+    });
+    if (cancelled.ok) throw new Error("request unexpectedly succeeded");
+    expect(cancelled.error.cause).toBe(reason);
     // The graceful close did not publish; the forced stop released the session.
-    expect(closed).toMatchObject({ ok: false });
+    expect(closed).toMatchObject({
+      ok: false,
+      error: { cleanupIncomplete: false, cleanupResources: [] },
+    });
+    if (closed.ok) throw new Error("close unexpectedly succeeded");
+    expect(closed.error.cause).toMatchObject({
+      message: "Analysis operation was cancelled: checkpoint_program",
+    });
     expect(
       JSON.parse(
         await readFile(join(f.selection.directory, "current.json"), "utf8"),
@@ -986,9 +999,24 @@ it.skipIf(process.platform === "win32")(
     await f.launcher.checkpointHold.reached(closing, "final checkpoint");
     // The final checkpoint never answers either. The caller's cancellation
     // must escalate to a forced stop instead of queueing behind it.
-    controller.abort(new Error("caller stopped waiting"));
-    const [cancelled] = await Promise.all([active, closing]);
-    expect(cancelled).toMatchObject({ ok: false });
+    const reason = new Error("caller stopped waiting");
+    controller.abort(reason);
+    const [cancelled, closed] = await Promise.all([active, closing]);
+    expect(cancelled).toMatchObject({
+      ok: false,
+      error: { kind: "cancelled" },
+    });
+    if (cancelled.ok) throw new Error("request unexpectedly succeeded");
+    expect(cancelled.error.cause).toBe(reason);
+    // The forced stop ended the close and left nothing owned behind.
+    expect(closed).toMatchObject({
+      ok: false,
+      error: { cleanupIncomplete: false, cleanupResources: [] },
+    });
+    if (closed.ok) throw new Error("close unexpectedly succeeded");
+    expect(closed.error.cause).toMatchObject({
+      message: "Ghidra close escalated to a forced stop",
+    });
     const child = f.launcher.processes[0]!;
     if (child.exitCode === null && child.signalCode === null)
       await once(child, "exit");

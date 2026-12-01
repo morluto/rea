@@ -1799,7 +1799,7 @@ describe("GhidraClient cleanup and diagnostics", () => {
       transport: HOST_TRANSPORT,
       endpoint_path: launcher.endpointPaths[0],
       project_root: join(launcher.runtimeRoots[0] ?? "", "project"),
-      process_id: expect.any(Number),
+      process_id: child.pid,
       exit_code: child.exitCode,
       run_id: "11111111-1111-4111-8111-111111111111",
     });
