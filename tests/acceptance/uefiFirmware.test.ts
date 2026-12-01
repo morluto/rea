@@ -634,6 +634,10 @@ cliTest(
       });
     const refused = {
       code: "invalid_request",
+      message: `No mapped ffs-file at 0x${offset.toString(16)} in the selected stream.`,
+      remediation: {
+        action: expect.stringContaining("Call inspect_uefi_firmware"),
+      },
       details: {
         issues: [
           {
@@ -644,7 +648,10 @@ cliTest(
         ],
       },
     };
-    expect(parseMcpToolError(await extractMcp(1)).error).toMatchObject(refused);
+    const mcpRefusal = parseMcpToolError(await extractMcp(1)).error;
+    expect(mcpRefusal).toMatchObject(refused);
+    // The target is well formed, so the schema cannot correct it.
+    expect(mcpRefusal.recovery).toBeUndefined();
     const cliRefusal = await extractCli(1);
     expect(cliRefusal.exitCode).not.toBe(0);
     expect(cliRefusal.json).toMatchObject(refused);

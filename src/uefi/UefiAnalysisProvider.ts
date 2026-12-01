@@ -154,10 +154,16 @@ const nvramLimitations = (
   return limitations;
 };
 
-const targetInputError = (message: string): AnalysisInputError =>
-  new AnalysisInputError("extract_uefi_firmware", { cause: undefined }, [
-    { path: ["target"], reason: "invalid_value", message },
-  ]);
+/** A well-formed target the image does not map, with the step that finds one. */
+const targetInputError = (
+  message: string,
+  remediationAction: string,
+): AnalysisInputError =>
+  new AnalysisInputError(
+    "extract_uefi_firmware",
+    { conformsToInputContract: true, userMessage: message, remediationAction },
+    [{ path: ["target"], reason: "invalid_value", message }],
+  );
 
 type ExtractInput = Extract<
   UefiRequest,
@@ -222,11 +228,13 @@ const selectTarget = (
   if (record === undefined) {
     throw targetInputError(
       `No mapped ${target.kind} at ${hex(target.offset)} in the selected stream.`,
+      "Call inspect_uefi_firmware on the same path with the same max_volumes and max_files to list mapped volume, FFS file and section offsets, raising those limits if its coverage is partial, then retry with one of them as target.offset.",
     );
   }
   if (selected.length > 1) {
     throw targetInputError(
       `The ${target.kind} offset ${hex(target.offset)} appears in multiple streams. Select one with source_stream: ${selected.map(({ source_stream }) => JSON.stringify(source_stream)).join(", ")}.`,
+      "Retry with target.source_stream set to one of the listed streams.",
     );
   }
   return record;
