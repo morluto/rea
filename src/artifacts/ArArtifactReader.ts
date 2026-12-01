@@ -25,7 +25,7 @@ import {
 } from "../resources/index.js";
 import {
   createBoundedArtifactRead,
-  readArtifactFileBytes,
+  createExactArtifactRead,
 } from "./ArtifactFileRange.js";
 import {
   PositionalArtifactReader,
@@ -65,25 +65,18 @@ export class ArArtifactReader extends PositionalArtifactReader<
     signal?: AbortSignal,
   ): Promise<PositionalArtifactEntries<ArMetadata, ArtifactEntry>> {
     const { handle, initial } = await this.verifyCarrier(signal);
+    const fileSize = initial.size;
     const readPrefix = createBoundedArtifactRead(
       this.format,
       handle,
-      initial.size,
+      fileSize,
       signal,
     );
     const archiveKind = arArchiveKind(await readPrefix(0, AR_MAGIC.length));
     if (archiveKind === undefined)
       throw malformedArtifact(this.format, "Invalid Unix ar signature");
 
-    const read = (offset: number, length: number): Promise<Buffer> =>
-      readArtifactFileBytes(
-        this.format,
-        handle,
-        offset,
-        length,
-        initial.size,
-        signal,
-      );
+    const read = createExactArtifactRead(this.format, handle, fileSize, signal);
     const entries: ArtifactEntry[] = [];
     const limitations: string[] = [];
     let offset = AR_MAGIC.length;
@@ -107,7 +100,7 @@ export class ArArtifactReader extends PositionalArtifactReader<
         "Thin ar members are external references. Their contents were not opened.",
       );
 
-    while (offset < initial.size) {
+    while (offset < fileSize) {
       this.assertOpen(signal);
       if (headers === this.limits.header_count) {
         limit("header_count", headers + 1);
@@ -133,7 +126,7 @@ export class ArArtifactReader extends PositionalArtifactReader<
         const nameBytes = name.length;
         if (
           archiveKind === "thin" ||
-          nameBytes > Math.min(size, initial.size - dataOffset)
+          nameBytes > Math.min(size, fileSize - dataOffset)
         ) {
           limitations.push(
             `Invalid or unsupported BSD ar name at byte ${String(offset)}.`,
@@ -180,7 +173,7 @@ export class ArArtifactReader extends PositionalArtifactReader<
       const external = archiveKind === "thin" && !isNameTable && !isSymbolTable;
       const storedBytes = external ? 0 : size;
       const next = offset + AR_HEADER_BYTES + storedBytes + (storedBytes % 2);
-      if (next > initial.size) {
+      if (next > fileSize) {
         limitations.push(`Truncated ar member at byte ${String(offset)}.`);
         break;
       }
@@ -251,7 +244,7 @@ export class ArArtifactReader extends PositionalArtifactReader<
       ...(terminalFailure === undefined ? {} : { terminalFailure }),
       coverage: {
         status:
-          offset === initial.size && unsafeNames === 0 ? "complete" : "unknown",
+          offset === fileSize && unsafeNames === 0 ? "complete" : "unknown",
         limitations,
       },
       formatMetadata: {
