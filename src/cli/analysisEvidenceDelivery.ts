@@ -46,6 +46,7 @@ import {
   failureEvidence,
 } from "../domain/agentBudgetFailure.js";
 import { analysisErrorProjectionSchema } from "../domain/analysisErrorProjectionSchema.js";
+import { splitCliErrorEnvelope } from "../contracts/errorSchemas.js";
 import { jsonValueByteLength } from "../domain/jsonValueByteLength.js";
 import {
   isObject,
@@ -669,9 +670,19 @@ const retainOverBudgetFailure = async (
     input.signal.aborted
   )
     return failure;
-  const projection = analysisErrorProjectionSchema.safeParse(failure);
+  // Provider-backed commands wrap the canonical failure in their CLI error
+  // envelope (a label and input diagnostics). Its owner splits it, and the
+  // envelope fields stay on the delivered failure, inside the budget.
+  const split = splitCliErrorEnvelope(failure);
+  const projection = analysisErrorProjectionSchema.safeParse(
+    split?.projection ?? failure,
+  );
   if (!projection.success || projection.data.code === "cancelled")
     return failure;
+  const enveloped = (delivered: JsonValue): JsonValue =>
+    split === undefined || !isObject(delivered)
+      ? delivered
+      : { ...split.envelope, ...delivered };
   const budget = currentAgentResultBudget(invocation.agentBudgetSeed);
   if (
     budget === undefined ||
@@ -703,19 +714,26 @@ const retainOverBudgetFailure = async (
   // incomplete: keep the failure with the receipt and the remaining cleanup
   // owner, as for a retained partial observation.
   if (retained?.ok === false && retained.error.reportError !== undefined)
-    return refusedPartialPublication(
-      projection.data as unknown as JsonObject,
-      (projection.data.details ?? {}) as JsonObject,
-      { error: retained.error.reportError },
-      input,
-      undefined,
-      { target: "retained-cache", recordSha256: retained.error.recordSha256 },
+    return enveloped(
+      refusedPartialPublication(
+        projection.data as unknown as JsonObject,
+        (projection.data.details ?? {}) as JsonObject,
+        { error: retained.error.reportError },
+        input,
+        undefined,
+        { target: "retained-cache", recordSha256: retained.error.recordSha256 },
+      ),
     );
   if (retained?.ok !== true || retained.value.path === undefined)
     return failure;
-  return boundedFailureSummary(
+  // Merging the envelope adds its members and one comma to the summary.
+  const envelopeBytes =
+    split === undefined
+      ? 0
+      : jsonValueByteLength(split.envelope as unknown as JsonValue) - 1;
+  const summary = boundedFailureSummary(
     projection.data,
-    budget.bytes,
+    budget.bytes - envelopeBytes,
     agentBudgetDelivery({
       operation: evidence.operation,
       evidenceId: evidence.evidence_id,
@@ -731,6 +749,7 @@ const retainOverBudgetFailure = async (
       failure: { tool: input.operation },
     }),
   );
+  return enveloped(summary as unknown as JsonValue);
 };
 
 /**

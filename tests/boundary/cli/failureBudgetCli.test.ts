@@ -41,11 +41,20 @@ const failure = {
   },
 } as unknown as JsonValue;
 
-const publish = (retention?: { directory: string; capBytes: number }) =>
+/** The same failure as provider-backed CLI commands print it, with their label. */
+const labelled = {
+  error: "Analysis failed",
+  ...(failure as Record<string, JsonValue>),
+} as JsonValue;
+
+const publish = (
+  printed: JsonValue,
+  retention?: { directory: string; capBytes: number },
+) =>
   withCliEvidencePublication(
     () =>
       publishCliAnalysisEvidence(
-        { ok: false, error: failure },
+        { ok: false, error: printed },
         {
           operation: "extract_artifact",
           signal: new AbortController().signal,
@@ -59,66 +68,77 @@ const publish = (retention?: { directory: string; capBytes: number }) =>
     readonly [key: string]: unknown;
   }>;
 
-it("saves an over-budget failure to the retained cache and prints its bounded summary", async () => {
-  expect(Buffer.byteLength(JSON.stringify(failure))).toBeGreaterThan(
-    DEFAULT_AGENT_RESULT_BUDGET_BYTES,
-  );
-  const root = await createTestTempDirectory("rea-cli-failure-budget-");
-  const output = await publish({
-    directory: join(root, "evidence"),
-    capBytes: 1024 * 1024 * 1024,
-  });
-  expect(Buffer.byteLength(JSON.stringify(output))).toBeLessThanOrEqual(
-    DEFAULT_AGENT_RESULT_BUDGET_BYTES,
-  );
-  expect(analysisErrorProjectionSchema.parse(output)).toBeDefined();
-  expect(output).toMatchObject({ code: "resource_constraint" });
-  expect(output.details[OMITTED_FAILURE_DETAILS]).toEqual([
-    "partial_observation",
-  ]);
-  const delivery = output.details[FAILURE_DELIVERY] as {
-    readonly retained: string;
-    readonly evidence_id: string;
-    readonly next: {
-      readonly arguments: {
-        readonly source: {
-          readonly kind: "evidence-file";
-          readonly path: string;
-          readonly evidence_id: string;
+it.for([
+  ["unlabelled", failure, undefined],
+  ["CLI-labelled", labelled, "Analysis failed"],
+] as const)(
+  "saves an over-budget %s failure to the retained cache and prints its bounded summary",
+  async ([, printed, label]) => {
+    expect(Buffer.byteLength(JSON.stringify(printed))).toBeGreaterThan(
+      DEFAULT_AGENT_RESULT_BUDGET_BYTES,
+    );
+    const root = await createTestTempDirectory("rea-cli-failure-budget-");
+    const output = await publish(printed, {
+      directory: join(root, "evidence"),
+      capBytes: 1024 * 1024 * 1024,
+    });
+    expect(Buffer.byteLength(JSON.stringify(output))).toBeLessThanOrEqual(
+      DEFAULT_AGENT_RESULT_BUDGET_BYTES,
+    );
+    // The command's label stays on the bounded failure, apart from its
+    // canonical fields.
+    const { error, ...canonical } = output;
+    expect(error).toBe(label);
+    expect(analysisErrorProjectionSchema.parse(canonical)).toBeDefined();
+    expect(output).toMatchObject({ code: "resource_constraint" });
+    expect(output.details[OMITTED_FAILURE_DETAILS]).toEqual([
+      "partial_observation",
+    ]);
+    const delivery = output.details[FAILURE_DELIVERY] as {
+      readonly retained: string;
+      readonly evidence_id: string;
+      readonly next: {
+        readonly arguments: {
+          readonly source: {
+            readonly kind: "evidence-file";
+            readonly path: string;
+            readonly evidence_id: string;
+          };
+          readonly view: { readonly kind: "evidence-json"; readonly offset: 0 };
         };
-        readonly view: { readonly kind: "evidence-json"; readonly offset: 0 };
       };
     };
-  };
-  expect(delivery).toMatchObject({
-    retained: "cache-file",
-    complete_bytes: Buffer.byteLength(JSON.stringify(failure)),
-  });
-
-  // The saved cli_command_error Evidence pages back the complete failure.
-  const pages: string[] = [];
-  let offset: number | null = 0;
-  while (offset !== null) {
-    const page = await inspectAnalysisView({
-      ...delivery.next.arguments,
-      view: { kind: "evidence-json", offset },
+    expect(delivery).toMatchObject({
+      retained: "cache-file",
+      complete_bytes: Buffer.byteLength(JSON.stringify(printed)),
     });
-    if (!page.ok) throw page.error;
-    const { text, coverage } = page.value.normalized_result as unknown as {
-      readonly text: string;
-      readonly coverage: { readonly next_offset: number | null };
+
+    // The saved cli_command_error Evidence pages back the complete failure.
+    const pages: string[] = [];
+    let offset: number | null = 0;
+    while (offset !== null) {
+      const page = await inspectAnalysisView({
+        ...delivery.next.arguments,
+        view: { kind: "evidence-json", offset },
+      });
+      if (!page.ok) throw page.error;
+      const { text, coverage } = page.value.normalized_result as unknown as {
+        readonly text: string;
+        readonly coverage: { readonly next_offset: number | null };
+      };
+      pages.push(text);
+      offset = coverage.next_offset;
+    }
+    const retained = JSON.parse(pages.join("")) as {
+      readonly operation: string;
+      readonly normalized_result: unknown;
     };
-    pages.push(text);
-    offset = coverage.next_offset;
-  }
-  const retained = JSON.parse(pages.join("")) as {
-    readonly operation: string;
-    readonly normalized_result: unknown;
-  };
-  expect(retained.operation).toBe("cli_command_error");
-  expect(retained.normalized_result).toEqual(failure);
-});
+    expect(retained.operation).toBe("cli_command_error");
+    expect(retained.normalized_result).toEqual(printed);
+  },
+);
 
 it("prints the complete failure when the cache keeps nothing", async () => {
-  expect(await publish()).toEqual(failure);
+  expect(await publish(failure)).toEqual(failure);
+  expect(await publish(labelled)).toEqual(labelled);
 });
