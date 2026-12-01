@@ -1,6 +1,7 @@
 import { collectEntries } from "../../tests/fixtures/artifactEntries.js";
 import {
   artifactPreparationRecoveryCases,
+  artifactSourcePreparationBoundaryCases,
   boundedArchiveStreamCases,
 } from "../../tests/fixtures/artifactReaderLifecycle.js";
 import { once } from "node:events";
@@ -19,70 +20,10 @@ import { ArtifactFileSource } from "../resources/index.js";
 const fixture = (bytes: Buffer): Promise<string> =>
   createTestTempFile("rea-wxapkg-boundary-", "package.wxapkg", bytes);
 
-it("retries Wxapkg preparation cancelled during file reading", async () => {
-  const path = await fixture(buildWxapkg([{ path: "a", data: "x" }]));
-  const admitted = await openRegularFile(path, { symlinks: "reject" });
-  const reader = new WxapkgArtifactReader(path, admitted);
-  const controller = new AbortController();
-  const reason = { stage: "header read" };
-  const nativeRead = admitted.handle.read.bind(admitted.handle);
-  const read = vi.spyOn(admitted.handle, "read").mockImplementation((async (
-    ...args: unknown[]
-  ) => {
-    const result = await Reflect.apply(nativeRead, admitted.handle, args);
-    controller.abort(reason);
-    return result;
-  }) as typeof admitted.handle.read);
-  try {
-    await expect(
-      (async () => {
-        for await (const _ of reader.entries(controller.signal)) {
-        }
-      })(),
-    ).rejects.toMatchObject({ reason: "cancelled", cause: reason });
-    read.mockRestore();
-    expect((await collectEntries(reader)).map((entry) => entry.path)).toEqual([
-      "a",
-    ]);
-  } finally {
-    read.mockRestore();
-    await reader.close();
-    await admitted.handle.close();
-  }
-});
-
-it("does not publish Wxapkg entries when final source verification fails", async () => {
-  const path = await fixture(buildWxapkg([{ path: "a", data: "x" }]));
-  const control = new WxapkgArtifactReader(path);
-  const reader = new WxapkgArtifactReader(path);
-  const expected = (await collectEntries(control))[0]!;
-  const nativeRead = ArtifactFileSource.prototype.read;
-  const physical = Object.assign(
-    new Error("final source verification failed"),
-    { code: "EIO" },
-  );
-  let calls = 0;
-  const read = vi
-    .spyOn(ArtifactFileSource.prototype, "read")
-    .mockImplementation(function (this: ArtifactFileSource, ...args) {
-      calls += 1;
-      if (calls === 2) return Promise.reject(physical);
-      return nativeRead.apply(this, args);
-    });
-  try {
-    await expect(collectEntries(reader)).rejects.toBe(physical);
-    await expect(reader.open(expected)).rejects.toMatchObject({
-      reason: "integrity",
-    });
-    read.mockRestore();
-    expect((await collectEntries(reader)).map((entry) => entry.path)).toEqual([
-      "a",
-    ]);
-  } finally {
-    read.mockRestore();
-    await reader.close();
-    await control.close();
-  }
+artifactSourcePreparationBoundaryCases({
+  label: "Wxapkg",
+  image: () => buildWxapkg([{ path: "a", data: "x" }]),
+  createReader: (path, admitted) => new WxapkgArtifactReader(path, admitted),
 });
 
 describe("wxapkg allocation and malformed-input boundaries", () => {

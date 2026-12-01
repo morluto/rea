@@ -1,4 +1,5 @@
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
+import { callOk } from "../../support/mcp/toolResult.js";
 import { ok as resultOk } from "../../../src/domain/result.js";
 import { mkdir, readFile, symlink, writeFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
@@ -366,7 +367,7 @@ describe("active-target availability over MCP", () => {
         inspect_artifact: "available",
         inspect_managed_artifact: "available",
       });
-      await client.callTool({ name: "close_binary", arguments: {} });
+      await callOk(client, "close_binary");
       await openTarget(client, executable);
       const native = await readStatus(client);
       expect(activeTargetReasons(native)).toEqual({
@@ -375,7 +376,7 @@ describe("active-target availability over MCP", () => {
         inspect_managed_artifact: "available",
       });
       expect(await client.listTools()).toEqual(listed);
-      await client.callTool({ name: "close_binary", arguments: {} });
+      await callOk(client, "close_binary");
       const closed = await readStatus(client);
       expect(activeTargetReasons(closed).inspect_macho).toBe("target_required");
       for (const status of [artifact, native, closed])

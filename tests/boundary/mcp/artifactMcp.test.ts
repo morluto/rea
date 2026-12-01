@@ -1306,7 +1306,7 @@ it("discovers artifact target prerequisites and preserves typed MCP refusals", a
             error: { code: "unsupported_target" },
           });
       }
-      await client.callTool({ name: "close_binary", arguments: {} });
+      await callOk(client, "close_binary");
     }
     await writeFile(
       join(contents, "state.plist"),
@@ -1337,7 +1337,7 @@ it("discovers artifact target prerequisites and preserves typed MCP refusals", a
         arguments: { path: "Contents/state.plist" },
       });
       expect(inspected.isError, JSON.stringify(inspected)).not.toBe(true);
-      await client.callTool({ name: "close_binary", arguments: {} });
+      await callOk(client, "close_binary");
     }
   } finally {
     await mcp.close();
@@ -1556,7 +1556,7 @@ it("evaluates hypotheses for an unchanged artifact member the comparison omits f
       inventories.push(
         await inspectArtifactInventoryThroughMcp(client, archive),
       );
-      await client.callTool({ name: "close_binary", arguments: {} });
+      await callOk(client, "close_binary");
     }
     const [left, right] = inventories;
     if (left === undefined || right === undefined)

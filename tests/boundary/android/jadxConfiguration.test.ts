@@ -3,6 +3,7 @@ import { AnalysisSettings } from "../../../src/application/AnalysisSettings.js";
 import { JadxProvider } from "../../../src/android/JadxProvider.js";
 import { ProviderCleanupError } from "../../../src/domain/providerCleanupError.js";
 import { createInspectionResources } from "../../fixtures/inspectionResources.js";
+import { processHasStopped } from "../../support/process/observePosixProcess.js";
 import {
   chmod,
   mkdir,
@@ -549,26 +550,17 @@ fs.renameSync(ready + ".pending", ready);
       () => false,
     );
   let pid: number | undefined;
-  const absent = () => {
-    if (pid === undefined) return true;
-    try {
-      process.kill(pid, 0);
-      return false;
-    } catch (cause: unknown) {
-      if (cause instanceof Error && "code" in cause && cause.code === "ESRCH")
-        return true;
-      throw cause;
-    }
-  };
+  const absent = async () =>
+    pid === undefined ? true : processHasStopped(pid);
   try {
     await expect.poll(() => fileExists(ready)).toBe(true);
     pid = Number(await readFile(ready, "utf8"));
     caller.abort({ caller: "readiness cancellation" });
     const outcome = await pending;
     expect(outcome).toMatchObject({ error: { cause: caller.signal.reason } });
-    // A zero-signal observation is conservative under PID reuse and never
-    // grants cleanup authority; only the fixture's release file requests exit.
-    expect(absent()).toBe(true);
+    // Process observation never grants cleanup authority; only the fixture's
+    // release file requests exit.
+    expect(await absent()).toBe(true);
   } finally {
     caller.abort();
     await writeFile(release, "release");

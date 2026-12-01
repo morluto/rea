@@ -1131,6 +1131,7 @@ it("keeps a supplied maintenance scope responsible for a refresh-check read whos
     released = true;
     await resources.close();
     expect(resources.hasPending).toBe(false);
+    expect(closeAttempts.length).toBeGreaterThan(0);
     expect(closeAttempts.every((handle) => handle.fd === -1)).toBe(true);
     expect(execute).not.toHaveBeenCalled();
   } finally {
