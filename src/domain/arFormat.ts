@@ -14,8 +14,12 @@ export const arArchiveKind = (
   return undefined;
 };
 
-const numberField = (text: string, radix: 8 | 10): number | null => {
-  const pattern = radix === 8 ? /^[0-7]+$/u : /^\d+$/u;
+const numberField = (
+  text: string,
+  radix: 8 | 10,
+  signed = false,
+): number | null => {
+  const pattern = radix === 8 ? /^[0-7]+$/u : signed ? /^-?\d+$/u : /^\d+$/u;
   const value = pattern.test(text) ? Number.parseInt(text, radix) : NaN;
   return Number.isSafeInteger(value) ? value : null;
 };
@@ -96,7 +100,7 @@ export const readArHeader = (
   return ok({
     name,
     size,
-    mtime: numberField(field(16, 28), 10),
+    mtime: numberField(field(16, 28), 10, true),
     uid: numberField(field(28, 34), 10),
     gid: numberField(field(34, 40), 10),
     mode: numberField(field(40, 48), 8),
@@ -177,7 +181,7 @@ export const arEntryMetadataSchema = z.strictObject({
   mode: z.int().nonnegative().nullable(),
   uid: z.int().nonnegative().nullable(),
   gid: z.int().nonnegative().nullable(),
-  mtime: z.int().nonnegative().nullable(),
+  mtime: z.int().nullable(),
   external: z.boolean(),
   nested_member_offset: z.int().nonnegative().exactOptional(),
 });
