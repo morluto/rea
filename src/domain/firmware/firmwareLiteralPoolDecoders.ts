@@ -520,23 +520,6 @@ const nextMappedAlign4Offset = (baseAddress: number, off: number): number => {
   return off + (4 - rem);
 };
 
-const skipZeroPaddingToMappedAlign4 = (
-  fileBytes: Uint8Array,
-  baseAddress: number,
-  startOff: number,
-  scanEnd: number,
-): number => {
-  let cursor = startOff;
-  while (
-    cursor < scanEnd &&
-    (((baseAddress >>> 0) + cursor) & 3) !== 0 &&
-    fileBytes[cursor] === 0x00
-  ) {
-    cursor += 1;
-  }
-  return cursor;
-};
-
 const probeXtensaL32rPoolOffset = (
   fileBytes: Uint8Array,
   baseAddress: number,
@@ -583,18 +566,9 @@ const stepXtensaRaw = (
     };
   }
   if (op0 >= 0x08) {
-    const b1 = fileBytes[off + 1]!;
-    const isNarrowRet = (b0 === 0x0d || b0 === 0x1d) && b1 === 0xf0;
     return {
       insnWidth: 2,
-      nextOff: isNarrowRet
-        ? skipZeroPaddingToMappedAlign4(
-            fileBytes,
-            baseAddress,
-            off + 2,
-            scanEnd,
-          )
-        : off + 2,
+      nextOff: off + 2,
       invalidEncoding: false,
     };
   }
@@ -610,12 +584,9 @@ const stepXtensaRaw = (
       invalidEncoding: true,
     };
   }
-  const isWideRet = (b0 === 0x80 || b0 === 0x90) && b1 === 0x00 && b2 === 0x00;
   return {
     insnWidth: 3,
-    nextOff: isWideRet
-      ? skipZeroPaddingToMappedAlign4(fileBytes, baseAddress, off + 3, scanEnd)
-      : off + 3,
+    nextOff: off + 3,
     invalidEncoding: false,
   };
 };

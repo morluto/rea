@@ -168,6 +168,56 @@ describe("FirmwareLiteralPoolsProvider", () => {
       required_value: 21 * 20,
     });
 
+    // Four 200-element clusters report the complete measured requirement (1600), which succeeds on retry;
+    // early XML node-limit stops omit required_value when the unparsed remainder is unknown.
+    const fourClustersXml = `<device><peripherals>${Array.from(
+      { length: 4 },
+      (_, i) =>
+        `<peripheral><name>CL_${String(i)}</name><baseAddress>0x${(0x4000_0000 + i * 0x10000).toString(16)}</baseAddress><registers><cluster><name>C%s</name><addressOffset>0x0</addressOffset><dim>200</dim><dimIncrement>0x8</dimIncrement><register><name>R0</name><addressOffset>0x0</addressOffset><size>32</size></register></cluster></registers></peripheral>`,
+    ).join("")}</peripherals></device>`;
+    const clusterBudgetRes = await provider.inspect({
+      ...DEFAULTS,
+      path: fwPath,
+      isa: "arm-thumb",
+      base_address: "0x08000000",
+      svd_xml: fourClustersXml,
+      max_svd_nodes: 500,
+    });
+    expect(clusterBudgetRes.ok).toBe(false);
+    if (clusterBudgetRes.ok) throw new Error("expected cluster budget refusal");
+    expect(clusterBudgetRes.error.limit).toMatchObject({
+      control_kind: "parameter",
+      parameter: "max_svd_nodes",
+      effective_value: 500,
+      required_value: 1600,
+    });
+    const clusterRetryRes = await provider.inspect({
+      ...DEFAULTS,
+      path: fwPath,
+      isa: "arm-thumb",
+      base_address: "0x08000000",
+      svd_xml: fourClustersXml,
+      max_svd_nodes: 1600,
+    });
+    expect(clusterRetryRes.ok).toBe(true);
+
+    const earlyXmlStopRes = await provider.inspect({
+      ...DEFAULTS,
+      path: fwPath,
+      isa: "arm-thumb",
+      base_address: "0x08000000",
+      svd_xml: `<device><peripherals>${"<peripheral/>".repeat(30)}</peripherals></device>`,
+      max_svd_nodes: 16,
+    });
+    expect(earlyXmlStopRes.ok).toBe(false);
+    if (earlyXmlStopRes.ok) throw new Error("expected early XML node limit");
+    expect(earlyXmlStopRes.error.limit).toMatchObject({
+      control_kind: "parameter",
+      parameter: "max_svd_nodes",
+      effective_value: 16,
+    });
+    expect(earlyXmlStopRes.error.limit).not.toHaveProperty("required_value");
+
     const fileLimitRes = await provider.inspect({
       ...DEFAULTS,
       path: fwPath,

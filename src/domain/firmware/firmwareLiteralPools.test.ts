@@ -966,5 +966,93 @@ describe("firmwareLiteralPools domain scanner", () => {
         svdProfile: denseRes.value,
       }).svdPeripheral,
     ).toBeNull();
+
+    // 4. Empty child elements inside a large dim cluster are pruned once at template creation without 90,000x re-walks.
+    const emptyClusters = "<cluster/>".repeat(10_000);
+    const highDimEmptySvd = `<device><peripherals><peripheral><name>EMPTY_CL</name><baseAddress>0x40000000</baseAddress><registers><cluster><name>OUTER%s</name><addressOffset>0x0</addressOffset><dim>90000</dim><dimIncrement>0x4</dimIncrement>${emptyClusters}</cluster></registers></peripheral></peripherals></device>`;
+    const emptyStart = performance.now();
+    const emptyRes = parseSvdPeripheralSpans(highDimEmptySvd, 200_000);
+    expect(emptyRes.ok).toBe(true);
+    expect(performance.now() - emptyStart).toBeLessThan(500);
+
+    // 5. Derived peripheral overriding a parent register without <size> inherits parent <size> and replaces the overridden register.
+    const inheritedSizeSvd = `<device><peripherals>
+      <peripheral><name>BASE</name><baseAddress>0x40010000</baseAddress><size>32</size><registers>
+        <register><name>R0</name><addressOffset>0x0</addressOffset></register>
+        <register><name>R1</name><addressOffset>0x4</addressOffset></register>
+      </registers></peripheral>
+      <peripheral derivedFrom="BASE"><name>CHILD</name><baseAddress>0x40020000</baseAddress><registers>
+        <register><name>R0</name><addressOffset>0x100</addressOffset></register>
+      </registers></peripheral>
+    </peripherals></device>`;
+    const inhRes = parseSvdPeripheralSpans(inheritedSizeSvd);
+    expect(inhRes.ok).toBe(true);
+    if (inhRes.ok) {
+      expect(
+        classifyLoadedConstant({
+          value: 0x4002_0100,
+          isa: "arm-thumb",
+          baseAddress: 0x0800_0000,
+          fileBytes: 64,
+          svdProfile: inhRes.value,
+        }),
+      ).toMatchObject({
+        svdPeripheral: "CHILD",
+        svdRegisterOffset: "0x100",
+      });
+      expect(
+        classifyLoadedConstant({
+          value: 0x4002_0004,
+          isa: "arm-thumb",
+          baseAddress: 0x0800_0000,
+          fileBytes: 64,
+          svdProfile: inhRes.value,
+        }),
+      ).toMatchObject({
+        svdPeripheral: "CHILD",
+        svdRegisterOffset: "0x4",
+      });
+      expect(
+        classifyLoadedConstant({
+          value: 0x4002_0000,
+          isa: "arm-thumb",
+          baseAddress: 0x0800_0000,
+          fileBytes: 64,
+          svdProfile: inhRes.value,
+        }).svdPeripheral,
+      ).toBeNull();
+    }
+
+    // 6. Xtensa leading-zero instructions (`isync` 00 20 00) immediately after `ret.n` (0d f0) preserve byte framing for subsequent `l32r`.
+    const xtensaAfterRet = Buffer.from([
+      0x00, 0x03, 0x00, 0x60, 0x0d, 0xf0, 0x00, 0x20, 0x00, 0x21, 0xfd, 0xff,
+      0x0d, 0xf0,
+    ]);
+    const xtensaAfterRetRes = scanFirmwareLiteralPools({
+      artifact: {
+        path: "/tmp/xtensa_isync.bin",
+        sha256: "9".repeat(64),
+        bytes: xtensaAfterRet.length,
+      },
+      fileBytes: xtensaAfterRet,
+      isa: "xtensa",
+      baseAddressHex: "0x400d0000",
+      scanOffset: 4,
+      maxScanBytes: xtensaAfterRet.length,
+      maxReferences: 64,
+      svdSupplied: false,
+    });
+    expect(xtensaAfterRetRes.ok).toBe(true);
+    if (xtensaAfterRetRes.ok) {
+      expect(xtensaAfterRetRes.value.references).toEqual([
+        expect.objectContaining({
+          instruction_offset: 9,
+          mnemonic: "l32r",
+          target_register: "a2",
+          pool_offset: 0,
+          loaded_value: "0x60000300",
+        }),
+      ]);
+    }
   });
 });

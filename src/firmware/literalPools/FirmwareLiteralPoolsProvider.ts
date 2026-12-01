@@ -18,6 +18,7 @@ import {
 import type { ExecutionOptions } from "../../ports/AnalysisProvider.js";
 import type { FirmwareLiteralPoolsPort } from "../../ports/binaryDiagnostics/FirmwareLiteralPoolsPort.js";
 import {
+  FIRMWARE_LITERAL_POOL_BUDGETS,
   firmwareLiteralPoolBudgetLimit,
   type FirmwareLiteralPoolsReport,
   type InspectFirmwareLiteralPoolsInput,
@@ -161,7 +162,10 @@ const withRequiredBudgetValue = (
   required: number | bigint | undefined,
 ) => ({
   ...firmwareLiteralPoolBudgetLimit(parameter, effectiveValue),
-  ...(typeof required === "number" ? { required_value: required } : {}),
+  ...(typeof required === "number" &&
+  required <= FIRMWARE_LITERAL_POOL_BUDGETS[parameter].maximum
+    ? { required_value: required }
+    : {}),
 });
 
 const literalPoolsFailure = (
