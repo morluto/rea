@@ -523,12 +523,26 @@ const buildAvrVectorReport = (
   });
   const availableFromOffset =
     options.artifact.bytes - options.vectorTableOffset;
-  const ambiguousReason = decoded.widthAmbiguous
+  const trailingSlotBytes = availableFromOffset - decoded.decodedSlotBytes;
+  const truncatedTrailingSlot =
+    decoded.slotBytes !== null &&
+    trailingSlotBytes > 0 &&
+    trailingSlotBytes < decoded.slotBytes &&
+    decoded.slots.length < options.maxEntries &&
+    decoded.slots.length < decoded.addressableEntries;
+  if (truncatedTrailingSlot && decoded.slotBytes !== null) {
+    anomalies.push(
+      `Trailing ${String(trailingSlotBytes)} byte(s) at file offset ${String(options.vectorTableOffset + decoded.decodedSlotBytes)} form an incomplete ${String(decoded.slotBytes)}-byte AVR vector slot (truncated before full instruction).`,
+    );
+  }
+  const partialSlotReason = decoded.widthAmbiguous
     ? "AVR vector slot width (2 vs 4 bytes) is not established by observed bytes past RESET; pass avr_slot_bytes (2 or 4) to decode subsequent interrupt slots."
-    : decoded.decodedSlotBytes < availableFromOffset &&
-        decoded.consumedBytes >= availableFromOffset
-      ? `Decoded ${String(decoded.slots.length)} AVR slot(s) (${String(decoded.decodedSlotBytes)} slot bytes; ${String(decoded.consumedBytes)} bytes examined including width detection) up to max_entries; ${String(availableFromOffset - decoded.decodedSlotBytes)} trailing byte(s) past offset ${String(options.vectorTableOffset + decoded.decodedSlotBytes)} were not decoded as vector slots.`
-      : undefined;
+    : truncatedTrailingSlot && decoded.slotBytes !== null
+      ? `Trailing ${String(trailingSlotBytes)} byte(s) at offset ${String(options.vectorTableOffset + decoded.decodedSlotBytes)} are shorter than one ${String(decoded.slotBytes)}-byte AVR vector slot and could not be decoded as a complete vector instruction.`
+      : decoded.decodedSlotBytes < availableFromOffset &&
+          decoded.consumedBytes >= availableFromOffset
+        ? `Decoded ${String(decoded.slots.length)} AVR slot(s) (${String(decoded.decodedSlotBytes)} slot bytes; ${String(decoded.consumedBytes)} bytes examined including width detection) up to max_entries; ${String(trailingSlotBytes)} trailing byte(s) past offset ${String(options.vectorTableOffset + decoded.decodedSlotBytes)} were not decoded as vector slots.`
+        : undefined;
   const coverage = finalizeTableCoverage(
     options,
     decoded.slots.length,
@@ -536,10 +550,10 @@ const buildAvrVectorReport = (
     decoded.consumedBytes,
     limitations,
     decoded.slotBytes === null ? "AVR" : `${String(decoded.slotBytes * 8)}-bit`,
-    ambiguousReason,
+    partialSlotReason,
   );
   if (
-    ambiguousReason !== undefined &&
+    partialSlotReason !== undefined &&
     coverage.status === "complete" &&
     (decoded.widthAmbiguous || decoded.decodedSlotBytes < availableFromOffset)
   ) {
@@ -549,11 +563,12 @@ const buildAvrVectorReport = (
     limitations.push(
       `AVR vector slot width (${String(decoded.slotBytes)} bytes) is ${options.avrSlotBytes !== undefined ? "selected by avr_slot_bytes" : "derived from observed vector instructions"}; devices lack an in-band vector-count header, so trailing startup code after the last interrupt vector may decode as unrecognized or jump slots unless max_entries bounds the table.`,
     );
-  } else if (
-    ambiguousReason !== undefined &&
-    !limitations.includes(ambiguousReason)
+  }
+  if (
+    partialSlotReason !== undefined &&
+    !limitations.includes(partialSlotReason)
   ) {
-    limitations.push(ambiguousReason);
+    limitations.push(partialSlotReason);
   }
   if (!options.svdSupplied) {
     limitations.push(

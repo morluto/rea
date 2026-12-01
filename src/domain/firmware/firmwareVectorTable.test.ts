@@ -1120,5 +1120,40 @@ describe("parseFirmwareVectorTable ARM A/R, AVR, and M68000", () => {
         available_from_offset_bytes: 4,
       });
     }
+
+    // 7. Truncated 2-byte AVR JMP prefix (missing second 16-bit target word) reports partial coverage and truncation anomaly/limitation
+    const avrTruncatedJmp = Buffer.alloc(2, 0);
+    avrTruncatedJmp.writeUInt16LE(0x940c, 0); // First halfword of 32-bit JMP
+    const truncJmpRes = parseFirmwareVectorTable({
+      artifact: {
+        path: "/tmp/trunc-jmp.bin",
+        sha256: "7".repeat(64),
+        bytes: 2,
+      },
+      architecture: "avr",
+      baseAddressHex: "0x00000000",
+      vectorTableOffset: 0,
+      maxEntries: 16,
+      tableBytes: avrTruncatedJmp,
+      svdSupplied: false,
+      svdMap: new Map(),
+      svdSkipped: [],
+    });
+    expect(truncJmpRes.ok).toBe(true);
+    if (truncJmpRes.ok) {
+      expect(truncJmpRes.value.avr_slot_bytes).toBe(4);
+      expect(truncJmpRes.value.examined_entries).toBe(0);
+      expect(truncJmpRes.value.coverage.status).toBe("partial");
+      expect(
+        truncJmpRes.value.anomalies.some((a) =>
+          a.includes("incomplete 4-byte AVR vector slot"),
+        ),
+      ).toBe(true);
+      expect(
+        truncJmpRes.value.limitations.some((l) =>
+          l.includes("shorter than one 4-byte AVR vector slot"),
+        ),
+      ).toBe(true);
+    }
   });
 });

@@ -29,7 +29,7 @@ const isErasedHalfword = (hw: number): boolean =>
  *   2-byte `RESET` slot; larger slices containing only `RJMP`/`RETI`/zero/erased
  *   at even 4-byte offsets and `0x0000`/`0xffff` at odd halfwords return `null`.
  */
-export const detectAvrSlotBytesWithExtent = (
+export const detectAvrSlotLayout = (
   tableBytes: Buffer,
   maxEntries = 256,
 ): { readonly slotBytes: 2 | 4 | null; readonly inspectedBytes: number } => {
@@ -57,12 +57,6 @@ export const detectAvrSlotBytesWithExtent = (
   }
   return { slotBytes: null, inspectedBytes: furthestByte };
 };
-
-export const detectAvrSlotBytes = (
-  tableBytes: Buffer,
-  maxEntries = 256,
-): 2 | 4 | null =>
-  detectAvrSlotBytesWithExtent(tableBytes, maxEntries).slotBytes;
 
 const decodeOneAvrRjmpSlot = (options: {
   readonly slotIndex: number;
@@ -174,7 +168,7 @@ export const decodeAvrVectorSlots = (options: {
   const detection =
     explicitSlotBytes !== undefined
       ? { slotBytes: explicitSlotBytes, inspectedBytes: 0 }
-      : detectAvrSlotBytesWithExtent(tableBytes, maxEntries);
+      : detectAvrSlotLayout(tableBytes, maxEntries);
   const slotBytes = detection.slotBytes;
 
   const slots: AvrVectorSlot[] = [];
