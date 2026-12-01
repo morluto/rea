@@ -520,7 +520,10 @@ it("pages package, process and directory listings after parsing the provider out
     packages: [{ package_name: "com.b" }],
     coverage: "partial",
   });
-  expect(packages.value.limitations).toHaveLength(2);
+  expect(packages.value.limitations).toEqual([
+    "base_apk_device_path is a device filesystem path, not a host-local path",
+    "Returned 1 of 2 packages (offset 1, limit 20000); adjust offset or limit to read remaining entries.",
+  ]);
 
   const processes = await provider.execute({
     operation: "list_adb_processes",
@@ -531,7 +534,9 @@ it("pages package, process and directory listings after parsing the provider out
     processes: [{ pid: 11, name: "first" }],
     coverage: "partial",
   });
-  expect(processes.value.limitations).toHaveLength(1);
+  expect(processes.value.limitations).toEqual([
+    "Returned 1 of 2 processes (offset 0, limit 1); adjust offset or limit to read remaining entries.",
+  ]);
 
   const directory = await provider.execute({
     operation: "list_adb_directory",
@@ -542,7 +547,10 @@ it("pages package, process and directory listings after parsing the provider out
     entries: [{ name: "second" }],
     coverage: "partial",
   });
-  expect(directory.value.limitations).toHaveLength(2);
+  expect(directory.value.limitations).toEqual([
+    "Entry kinds derive from stat permission mode; directory contents and link targets may change during capture",
+    "Returned 1 of 2 directory entries (offset 1); adjust offset or limit to read remaining entries.",
+  ]);
 });
 
 it("keeps an empty package listing complete with a positive offset", async () => {
@@ -558,7 +566,10 @@ it("keeps an empty package listing complete with a positive offset", async () =>
     packages: [],
     coverage: "complete",
   });
-  expect(result.value.limitations).toHaveLength(1);
+  // A complete empty page reports no paging limitation.
+  expect(result.value.limitations).toEqual([
+    "base_apk_device_path is a device filesystem path, not a host-local path",
+  ]);
 });
 
 it("pulls a complete split set with digests into a new package directory", async () => {
@@ -1709,7 +1720,10 @@ exit 1`,
     },
   });
   if (result.ok) throw new Error("expected snapshot cleanup to be reported");
-  expect(result.error.cleanupResources).toHaveLength(1);
+  // The retained resource is the private input snapshot root, not the source.
+  expect(result.error.cleanupResources).toEqual([
+    expect.stringMatching(/[/\\]rea-adb-input-[^/\\]+$/u),
+  ]);
   expect(result.error.partialObservation).toMatchObject({
     operation: "push_adb_file",
     normalized_result: { bytes: 7 },
@@ -1850,7 +1864,8 @@ exit 1`,
 
 it("refuses a push onto an existing device path without overwrite", async () => {
   const { binary, root } = await writeAdbStub(
-    () => `if [ "$1" = "version" ]; then ${VERSION_BLOCK}; exit 0; fi
+    (stubRoot) => `if [ "$1" = "version" ]; then ${VERSION_BLOCK}; exit 0; fi
+if [ "$1" = "-s" ]; then printf '%s\\n' "$*" >> "${stubRoot}/calls"; fi
 if [ "$1" = "-s" ] && [ "$4" = "test" ]; then exit 0; fi
 exit 1`,
   );
@@ -1869,8 +1884,21 @@ exit 1`,
   if (result.ok) return;
   expect(projectAnalysisError(result.error)).toMatchObject({
     code: "unreadable_output",
+    details: {
+      operation: "push_adb_file",
+      reason:
+        "The device path already exists and overwrite was not requested: /data/local/tmp/exists.bin/payload.bin",
+    },
   });
   expect(result.error.message).toContain("overwrite");
+  // The refusal ends at the existence probes; no push reaches the device.
+  expect(await readFile(join(root, "calls"), "utf8")).toBe(
+    [
+      "-s emulator-5554 shell test -d /data/local/tmp/exists.bin",
+      "-s emulator-5554 shell test -e /data/local/tmp/exists.bin/payload.bin",
+      "",
+    ].join("\n"),
+  );
 });
 
 it.each([
@@ -2459,14 +2487,15 @@ exit 1`,
 });
 
 it("starts an app through resolved launcher component and force-stops it", async () => {
-  const { binary } = await writeAdbStub(
-    shellStub({
-      "cmd:package":
-        "priority=0 preferredOrder=0 match=0x00108000 specificIndex=-1 isDefault=true\ncom.example/.Main",
-      "am:start":
-        "Starting: Intent { act=android.intent.action.MAIN cat=[android.intent.category.LAUNCHER] cmp=com.example/.Main }\n",
-      "am:force-stop": "",
-    }),
+  const { binary, root } = await writeAdbStub(
+    (stubRoot) => `printf '%s\\n' "$*" >> ${join(stubRoot, "argv.log")}
+${shellStub({
+  "cmd:package":
+    "priority=0 preferredOrder=0 match=0x00108000 specificIndex=-1 isDefault=true\ncom.example/.Main",
+  "am:start":
+    "Starting: Intent { act=android.intent.action.MAIN cat=[android.intent.category.LAUNCHER] cmp=com.example/.Main }\n",
+  "am:force-stop": "",
+})(stubRoot)}`,
   );
   const provider = providerOver(binary);
   const started = await evidenceResult(provider, {
@@ -2485,6 +2514,19 @@ it("starts an app through resolved launcher component and force-stops it", async
     input: { serial: "emulator-5554", package: "com.example" },
   });
   expect(stopped.package_name).toBe("com.example");
+  // The device effects name the selected device, package and component.
+  const shellCommands = (await readFile(join(root, "argv.log"), "utf8"))
+    .trim()
+    .split("\n")
+    .filter((line) => line.startsWith("-s "));
+  expect(
+    shellCommands.filter((line) => / am (start|force-stop) /u.test(line)),
+  ).toEqual([
+    expect.stringMatching(
+      /^-s emulator-5554 shell am start .*-n com\.example\/\.Main$/u,
+    ),
+    "-s emulator-5554 shell am force-stop com.example",
+  ]);
 });
 
 it("reports an app without a launcher activity as unsupported", async () => {
