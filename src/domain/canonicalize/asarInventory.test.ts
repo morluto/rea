@@ -196,6 +196,23 @@ describe("classifyAsarInventory", () => {
     expect(fact?.detail).toMatch(/sha256 integrity digest/iu);
   });
 
+  it("keeps an unknown executable permission distinct from a declared none", () => {
+    // The owning reader reports null when it had no readable permission bits;
+    // that unknown must stay visible rather than read as "not executable".
+    const facts = classifyAsarInventory(
+      [
+        entry("bin/unknown", 10, [], { executable: null }),
+        entry("bin/plain", 10, [], { executable: false }),
+      ],
+      budget(),
+      context({ reachable: new Set(["bin/unknown", "bin/plain"]) }),
+    );
+    const detail = (name: string) =>
+      facts.core.find((candidate) => candidate.name === name)?.detail;
+    expect(detail("bin/unknown")).toMatch(/executable permission is unknown/iu);
+    expect(detail("bin/plain")).not.toMatch(/executable/iu);
+  });
+
   it("accepts a declared member size beyond 4 GiB in the fact schema", () => {
     const huge = classifyAsarInventory(
       [entry("model.bin", 5_000_000_000)],

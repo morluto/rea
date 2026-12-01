@@ -2,8 +2,7 @@ import { accountZipMemberRegion } from "../domain/zip/zipMemberRegion.js";
 import {
   decodeLimit,
   malformedInput,
-  ParseFailureError,
-  unsupportedInput,
+  unrecognizedInput,
 } from "../domain/parseFailure.js";
 import { Reader, ZipReader, type Entry, type FileEntry } from "@zip.js/zip.js";
 import type { Element, Node } from "@xmldom/xmldom";
@@ -14,7 +13,7 @@ import {
   malformedArtifact,
   decodeZipEntryText,
   zipEntryNameLimitations,
-  typedZipFailure,
+  throwZipPackageFailure,
   ZIP_READER_OPTIONS,
   zipEntryPath,
   zipListingCoverage,
@@ -25,6 +24,7 @@ import {
 import {
   isXmlElement,
   parseTrueFalseText,
+  isXmlElementDepthLimit,
   parseXmlDocument,
   xmlChildElements,
   xmlChildrenNamed,
@@ -97,33 +97,13 @@ const indexedMetadataText = (
   return null;
 };
 
-const wrapZipFailure = (cause: unknown, compressionMethod?: number): never => {
-  if (
-    cause instanceof ArtifactReaderFailure ||
-    cause instanceof ParseFailureError
-  )
-    throw cause;
-  // The shared ZIP reader owns ZIP failure classification, including native
-  // decoder faults: a Zstandard window above its fixed allowance is a
-  // resource limit, and a feature it cannot provide (encryption, split
-  // archives, a Zstandard dictionary) is an unsupported layout. Project its
-  // typed result instead of re-reading the error text here.
-  const typed = typedZipFailure(cause, compressionMethod);
-  if (typed instanceof ArtifactReaderFailure && typed.reason === "limit")
-    throw typed;
-  if (typed instanceof ArtifactReaderFailure && typed.reason === "unavailable")
-    throw unsupportedInput(
-      NUGET_NUPKG_FORMAT,
-      `NuGet package ZIP uses an unsupported layout: ${typed.message}`,
-      { cause: typed },
-    );
-  if (
-    typed instanceof ArtifactReaderFailure &&
-    typed.parseFailure !== undefined
-  )
-    throw malformedInput(NUGET_NUPKG_FORMAT, typed.message, { cause: typed });
-  throw cause;
-};
+const wrapZipFailure = (cause: unknown, compressionMethod?: number): never =>
+  throwZipPackageFailure(
+    cause,
+    NUGET_NUPKG_FORMAT,
+    "NuGet package",
+    compressionMethod,
+  );
 
 /** Read one metadata member under max_nuspec_bytes, declared and expanded. */
 const readMemberBytes = async (
@@ -185,6 +165,7 @@ const opcManifestTargets = (
     lineEndings: "normalize",
   });
   if (!parsed.ok) {
+    if (isXmlElementDepthLimit(parsed.error)) throw parsed.error;
     limitations.push(
       parsed.error.kind === "unsupported"
         ? "OPC relationships declare a document type, which is unsupported; the .nuspec was selected by ZIP name when possible."
@@ -315,6 +296,7 @@ const parseNuspecDocument = (
     lineEndings: "normalize",
   });
   if (!parsed.ok) {
+    if (isXmlElementDepthLimit(parsed.error)) throw parsed.error;
     limitations.push(
       parsed.error.kind === "unsupported"
         ? "The selected .nuspec declares a document type, which is unsupported."
@@ -493,8 +475,9 @@ export const parseNugetNupkg = async (
       NUGET_NUPKG_FORMAT,
       "Selected artifact length disagrees with the retained bytes.",
     );
+  // Bytes without a ZIP signature are another format, not a damaged package.
   if (!hasZipSignature(source.prefix))
-    throw malformedInput(
+    throw unrecognizedInput(
       NUGET_NUPKG_FORMAT,
       "Selected file is not a ZIP archive (NuGet .nupkg).",
     );

@@ -54,6 +54,7 @@ import { registerGuidedPrompts } from "../../../src/server/registerPrompts.js";
 import { EvidenceMcpServer } from "../../../src/server/EvidenceMcpServer.js";
 import { createToolResultDelivery } from "../../../src/server/toolResult.js";
 import {
+  noProviderEffects,
   availableFixtureProvider,
   supportedFixtureTarget,
   observed,
@@ -513,6 +514,7 @@ describe("guided prompt completion registry", () => {
     const client = await connect(createServer({ kind: "session", session }));
     retainPromptResources(session);
 
+    const bundle = vi.spyOn(session, "immutableEvidenceBundle");
     const result = await client.complete({
       ref: { type: "ref/prompt", name: "verify_reconstruction" },
       argument: { name: "comparison_evidence_id", value: "ＥＶ_" },
@@ -522,6 +524,30 @@ describe("guided prompt completion registry", () => {
       total: 150,
       hasMore: true,
     });
+    const newlyRetained = createEvidence(
+      unknownTarget("not-observed"),
+      fixtureProvider,
+      {
+        operation: "fixture-completion-after-write",
+        parameters: {},
+        result: true,
+        confidence: "derived",
+        authority: "analyst-inference",
+      },
+    );
+    expect(session.recordEvidence(newlyRetained).ok).toBe(true);
+    expect(
+      (
+        await client.complete({
+          ref: { type: "ref/prompt", name: "verify_reconstruction" },
+          argument: {
+            name: "comparison_evidence_id",
+            value: newlyRetained.evidence_id,
+          },
+        })
+      ).completion,
+    ).toMatchObject({ values: [newlyRetained.evidence_id] });
+    expect(bundle).not.toHaveBeenCalled();
   });
 
   it("emits prompts/list_changed and scopes the updated prompt", async () => {
@@ -1021,15 +1047,7 @@ const promptCapability = (
   available: true,
   reason: null,
   cachePolicy: "live",
-  effects: {
-    mutatesArtifact: false,
-    launchesProcess: false,
-    mayShowUi: false,
-    mayAccessNetwork: false,
-    mayWriteFilesystem: false,
-    changesPermissions: false,
-    requiresRoot: false,
-  },
+  effects: noProviderEffects(),
   limitations: [],
 });
 

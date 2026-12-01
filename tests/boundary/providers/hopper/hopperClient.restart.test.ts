@@ -25,18 +25,27 @@ describe("HopperClient restart", () => {
   });
 
   it("starts a fresh session after close completes", async () => {
-    const client = await startClient();
+    const launcher = new FixtureLauncher();
+    const client = await startClient(launcher);
     await client.close();
+    const [previous] = launcher.processes;
+    expect(previous?.exitCode !== null || previous?.signalCode !== null).toBe(
+      true,
+    );
 
-    await expect(client.start()).resolves.toEqual({
+    const restarted = await client.start();
+    expect(launcher.processes).toHaveLength(2);
+    // The restart reports the new bridge process, not the closed one.
+    expect(restarted).toEqual({
       ok: true,
       value: {
         name: "REA Hopper bridge",
         version: "1.0.0",
-        processId: expect.any(Number),
+        processId: launcher.processes[1]?.pid,
         maxRequestBytes: 16 * 1024 * 1024,
       },
     });
+    expect(launcher.processes[1]?.pid).not.toBe(previous?.pid);
   });
 
   it("serializes a restart requested while close is in progress", async () => {

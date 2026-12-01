@@ -87,6 +87,7 @@ export const PE_OVERLAY_LEADING_FORMATS = [
   "android-vbmeta",
   "android-dtbo",
   "android-sparse-image",
+  "android-super-image",
   "ubi-image",
   "intel-hex",
   "srec",
@@ -95,10 +96,13 @@ export const PE_OVERLAY_LEADING_FORMATS = [
   "bflt",
   "esp-image",
   "fit",
+  "swf",
   "qualcomm-mbn",
+  "apple-img4",
   "ntfs-mft",
   "plist",
   "tar",
+  "ar",
   "dds",
   "glb",
   "ktx",
@@ -107,6 +111,7 @@ export const PE_OVERLAY_LEADING_FORMATS = [
   "riff-xma2",
   "bink2",
   "vulkan-pipeline-cache",
+  "evtx",
   "sqlite",
   "windows-shortcut",
   "python-pyc",
@@ -116,6 +121,7 @@ export const PE_OVERLAY_LEADING_FORMATS = [
   "labview-rsrc",
   "systemd-journal",
   "auditd-log",
+  "kubernetes-audit-log",
 ] as const;
 export type PeOverlayLeadingFormat =
   (typeof PE_OVERLAY_LEADING_FORMATS)[number];

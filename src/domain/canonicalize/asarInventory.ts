@@ -41,8 +41,13 @@ export interface AsarInventoryEntry {
    * path and size, so this distinguishes their otherwise identical facts.
    */
   readonly unpacked: boolean;
-  /** True when the member declares the executable bit. */
-  readonly executable: boolean;
+  /**
+   * True when the member declares the executable bit, false when it declares
+   * none, and null when the owning reader had no readable permission bits —
+   * mirroring that reader's `ArtifactEntry.executable`, so an unknown
+   * permission stays unknown here instead of reading as "not executable".
+   */
+  readonly executable: boolean | null;
   /**
    * The owning reader's parsed integrity declaration, unvalidated by this pass,
    * or null when none was declared. Retained so an integrity-bearing member is
@@ -104,7 +109,9 @@ const sourceFactsSuffix = (entry: AsarInventoryEntry): string => {
     notes.push(
       "Member is unpacked; its bytes live in the companion .unpacked directory, outside this archive, so the declared size does not bound in-archive content.",
     );
-  if (entry.executable) notes.push("Declares the executable bit.");
+  if (entry.executable === true) notes.push("Declares the executable bit.");
+  else if (entry.executable === null)
+    notes.push("Its executable permission is unknown to the reader.");
   if (entry.declaredIntegrity !== null)
     notes.push(
       `Declares a ${entry.declaredIntegrity.algorithm} integrity digest this pass did not validate.`,

@@ -97,6 +97,7 @@ import { createRecordedCrashService } from "./binaryDiagnostics/recordedCrash.js
 import { createBinaryLayoutService } from "./binaryDiagnostics/binaryLayout.js";
 import { createDevicetreeService } from "./binaryDiagnostics/devicetree.js";
 import { createEspNvsService } from "./binaryDiagnostics/espNvs.js";
+import { createFirmwareVectorTableService } from "./binaryDiagnostics/firmwareVectorTable.js";
 import { createElfNotesService } from "./binaryDiagnostics/elfNotes.js";
 import { createDwarfUnitsService } from "./binaryDiagnostics/dwarfUnits.js";
 import { createElfDebugLinkService } from "./binaryDiagnostics/elfDebugLink.js";
@@ -416,6 +417,7 @@ const modules = {
   nativeExports: service(() => createNativeExportsService()),
   devicetree: service(() => createDevicetreeService()),
   espNvs: service(() => createEspNvsService()),
+  firmwareVectorTable: service(() => createFirmwareVectorTableService()),
   elfNotes: service(() => createElfNotesService()),
   canonicalizeArtifact: service(() => createCanonicalizeService()),
   dwarfUnits: service(() => createDwarfUnitsService()),
@@ -573,8 +575,9 @@ const modules = {
     }),
   ),
   flutter: service(
-    ({ options }) =>
-      options.flutterAnalysis ?? createFlutterBuildAnalysisProvider(),
+    ({ environment, options, settings }) =>
+      options.flutterAnalysis ??
+      createFlutterBuildAnalysisProvider(environment, settings),
   ),
   fridaInstrumentation: capability(
     ({ options }) =>
@@ -831,7 +834,8 @@ export const createCapabilityServices = (context: CapabilityHostContext) => {
       return createManagedBinarySession();
     },
     createArtifactPathInspection: async () => {
-      const { createArtifactPathInspection } = await import("./binary.js");
+      const { createArtifactPathInspection } =
+        await import("./artifactSession.js");
       return createArtifactPathInspection(
         context.providerEnvironment,
         context.platform,
