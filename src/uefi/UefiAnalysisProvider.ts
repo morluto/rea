@@ -154,11 +154,6 @@ const nvramLimitations = (
   return limitations;
 };
 
-const targetInputError = (message: string): AnalysisInputError =>
-  new AnalysisInputError("extract_uefi_firmware", { cause: undefined }, [
-    { path: ["target"], reason: "invalid_value", message },
-  ]);
-
 type ExtractInput = Extract<
   UefiRequest,
   { operation: "extract_uefi_firmware" }
@@ -234,8 +229,16 @@ const selectTarget = (
     );
   }
   if (selected.length > 1) {
-    throw targetInputError(
-      `The ${target.kind} offset ${hex(target.offset)} appears in multiple streams. Select one with source_stream: ${selected.map(({ source_stream }) => JSON.stringify(source_stream)).join(", ")}.`,
+    const message = `The ${target.kind} offset ${hex(target.offset)} appears in multiple streams. Select one with source_stream: ${selected.map(({ source_stream }) => JSON.stringify(source_stream)).join(", ")}.`;
+    throw new AnalysisInputError(
+      "extract_uefi_firmware",
+      {
+        userMessage: message,
+        remediationAction:
+          "Retry with target.source_stream set to one of the listed streams.",
+        conformsToInputContract: true,
+      },
+      [{ path: ["target"], reason: "invalid_value", message }],
     );
   }
   return record;

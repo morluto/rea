@@ -67,6 +67,32 @@ it("preserves GNU whitespace and rejects missing delimiters and interior BSD NUL
   expect(arInlineName(Buffer.from("x\0.o"))).toBeNull();
 });
 
+it("resolves NUL-terminated Microsoft names only at entry starts", () => {
+  const names = new ArNameTable(Buffer.from("first.dll\0second.obj\0"));
+  expect(names.resolve(0, 64)).toEqual({
+    ok: true,
+    value: Buffer.from("first.dll"),
+  });
+  expect(names.resolve(10, 64)).toEqual({
+    ok: true,
+    value: Buffer.from("second.obj"),
+  });
+  for (const offset of [1, 9, 21])
+    expect(names.resolve(offset, 64)).toEqual({
+      ok: false,
+      error: { kind: "reference" },
+    });
+  expect(names.resolve(10, 4)).toEqual({
+    ok: false,
+    error: { kind: "limit", required: 10 },
+  });
+  // A GNU table keeps its "/\n" delimiter even when a NUL appears in a name.
+  expect(new ArNameTable(Buffer.from("a\0b.o/\n")).resolve(0, 64)).toEqual({
+    ok: true,
+    value: Buffer.from("a\0b.o"),
+  });
+});
+
 it("accepts nested-member offsets only in thin archive headers", () => {
   expect(readArHeader(header("/0:123"))).toEqual({ ok: false, error: "name" });
   expect(readArHeader(header("/0:123"), "thin")).toMatchObject({

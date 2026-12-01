@@ -1,3 +1,4 @@
+import { viewParentIdentity } from "./viewParentIdentity.js";
 import { z } from "zod";
 import { nativeInstructionSchema } from "../native/nativeInstruction.js";
 import { jsonValueByteLength } from "../jsonValueByteLength.js";
@@ -85,9 +86,7 @@ export const projectNativeInstructionReferencesView = (
   const common = {
     kind: "native-instruction-references" as const,
     view,
-    parent_evidence_id: parent.evidenceId,
-    parent_operation: "inspect_native_instruction" as const,
-    parent_digest: parent.evidenceId.slice(3),
+    ...viewParentIdentity(parent, "inspect_native_instruction"),
     artifact: parent.artifact ?? null,
     source_provider: parent.provider ?? null,
     source_analysis_profile_digest: parent.analysisProfile?.digest ?? null,

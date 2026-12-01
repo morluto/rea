@@ -2312,7 +2312,9 @@ advertised. Every advertised example is a distinct valid canonical input.
 Root object unions are presented as
 one object without root `anyOf`, `oneOf`, or `allOf` for model API compatibility.
 The projection merges properties, retains shared required fields, and
-describes the accepted input groups. A property default is advertised only when
+describes the accepted input groups. When a required literal field such as
+`operation` selects between groups, each group names the values that open it,
+for example `operation=architectures`. A property default is advertised only when
 every input group accepts that property with the same default, so default-filling
 clients cannot inject a scenario-only property into a passive comparison. Which fields belong together is guidance
 in that description rather than a `dependentRequired` or `dependencies`
@@ -2393,6 +2395,8 @@ never refused by the advertisement:
   exclusive numeric bounds become inclusive (exact for integers). Merged
   bounds keep the tighter value and negated-class patterns conjoin into one
   class; a second pattern that cannot be conjoined is named in guidance.
+  The portable pattern grammar is ASCII, so a pattern served in a wider form
+  (`\S` admits non-ASCII whitespace there) is also stated exactly in guidance.
 - `$schema`, `format`, `default`, `examples`, `title`, `propertyNames`,
   `additionalProperties` schemas, property-count bounds, conditionals and
   length bounds of 1,999 or more are dropped. `multipleOf`, those length
@@ -2427,10 +2431,11 @@ JSON Schema and appends input guidance to the tool description:
   levels, or that need a construct the dialect cannot express (an any-value
   field), are advertised in a reduced form: property names,
   reference-resolved types (including union alternatives), the enum, pattern
-  and bounds of scalar root properties, first-level guidance, and the root's
-  required-field constraints, with nested validation detail elided. When the
-  scalar rules alone would not fit, they are left out before any property
-  name, type or required field. A reduced
+  and bounds of scalar root properties (a union of literals serves its
+  values as one enum), first-level guidance, and the root's required-field
+  constraints, with nested validation detail elided. When they would not fit,
+  generic descriptions derived from a property's name are left out first, then
+  the scalar rules, before any property name, type or required field. A reduced
   schema, or one whose fields past ten levels were pruned, also states its
   smallest canonical example of up to 1,024 bytes in guidance. The registered canonical schema still rejects malformed calls
   before invoking a handler. That rejection can use the MCP SDK's
