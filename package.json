@@ -399,7 +399,7 @@
     "ajv-formats": "3.0.1",
     "canonicalize": "5.1.0",
     "cborg": "7.0.0",
-    "cross-spawn": "7.0.6",
+    "cross-spawn": "7.1.2",
     "diff": "9.0.0",
     "evmole": "0.10.1",
     "graphql": "17.1.0",
