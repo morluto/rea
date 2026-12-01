@@ -469,6 +469,55 @@ describe("discriminated union input issue projection", () => {
     ]);
   });
 
+  it("selects the alternative that admits more omitted arguments", () => {
+    const schema = z.union([
+      z.strictObject({
+        format: z.literal("json").default("json"),
+        detail: z.enum(["summary", "complete"]),
+      }),
+      z.strictObject({
+        format: z.literal("sdl"),
+        detail: z.enum(["summary", "complete"]),
+        operations: z.string().optional(),
+      }),
+    ]);
+    const project = (input: Record<string, unknown>) => {
+      const parsed = schema.safeParse(input);
+      if (parsed.success) throw new Error("expected invalid input");
+      return projectInputIssues(parsed.error.issues, input);
+    };
+    expect(project({ detail: "bogus" })).toEqual([
+      {
+        path: ["detail"],
+        reason: "invalid_value",
+        expected: ["summary", "complete"],
+      },
+    ]);
+    const flag = z.union([
+      z.strictObject({
+        id: z.string(),
+        sources: z.literal(false).default(false),
+      }),
+      z.strictObject({ id: z.string(), sources: z.literal(true) }),
+    ]);
+    const flagInput = { endpoint: "x" };
+    const flagParsed = flag.safeParse(flagInput);
+    if (flagParsed.success) throw new Error("expected invalid input");
+    expect(projectInputIssues(flagParsed.error.issues, flagInput)).toEqual([
+      { path: ["id"], reason: "missing_argument", expected: "string" },
+      { path: ["endpoint"], reason: "unknown_argument" },
+    ]);
+    // A field only the other alternative declares still selects it.
+    expect(project({ detail: "bogus", operations: "q" })).toEqual([
+      { path: ["format"], reason: "invalid_value", expected: ["sdl"] },
+      {
+        path: ["detail"],
+        reason: "invalid_value",
+        expected: ["summary", "complete"],
+      },
+    ]);
+  });
+
   it("narrows branches when union includes a strict object variant without the discriminator key", () => {
     const schema = z.union([
       z.strictObject({
