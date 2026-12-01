@@ -49,29 +49,28 @@ const messageByteCounter = (
   eventStream: boolean,
 ): ((bytes: Uint8Array) => number) => {
   let current = 0;
-  // Whether the bytes since the last LF, ignoring CR, are empty: a blank line
-  // ends an SSE event.
-  let lineEmpty = true;
+  // SSE lines end in CRLF, LF or CR; a blank line ends an event. The state
+  // carries across chunks.
+  let lineLength = 0;
+  let afterCr = false;
   return (bytes) => {
     if (!eventStream) return (current += bytes.byteLength);
     let largest = current;
-    let start = 0;
-    for (;;) {
-      const newline = bytes.indexOf(0x0a, start);
-      const end = newline === -1 ? bytes.byteLength : newline;
-      if (lineEmpty)
-        for (let index = start; index < end; index += 1)
-          if (bytes[index] !== 0x0d) {
-            lineEmpty = false;
-            break;
-          }
-      current += end - start + (newline === -1 ? 0 : 1);
-      largest = Math.max(largest, current);
-      if (newline === -1) return largest;
-      if (lineEmpty) current = 0;
-      lineEmpty = true;
-      start = newline + 1;
+    for (const byte of bytes) {
+      current += 1;
+      if (current > largest) largest = current;
+      if (byte === 0x0a && afterCr) {
+        // The LF of a CRLF pair; the CR already ended the line.
+        afterCr = false;
+        continue;
+      }
+      afterCr = byte === 0x0d;
+      if (byte === 0x0a || byte === 0x0d) {
+        if (lineLength === 0) current = 0;
+        lineLength = 0;
+      } else lineLength += 1;
     }
+    return largest;
   };
 };
 

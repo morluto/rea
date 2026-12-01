@@ -319,7 +319,7 @@ process.stdin.on("data", (chunk) => {
   );
 });
 
-it.each(["json", "sse"] as const)(
+it.each(["json", "sse", "sse-cr"] as const)(
   "refuses an HTTP %s reply message over the message limit and accepts SSE events that each fit",
   async (format) => {
     const limit = 4096;
@@ -341,11 +341,15 @@ it.each(["json", "sse"] as const)(
       toolResponseBody: (id) =>
         format === "json"
           ? reply(id, "x".repeat(size))
-          : `event: message\r\ndata: ${progress}\r\n\r\nevent: message\ndata: ${reply(id, "x".repeat(size))}\n\n`,
+          : format === "sse"
+            ? `event: message\r\ndata: ${progress}\r\n\r\nevent: message\ndata: ${reply(id, "x".repeat(size))}\n\n`
+            : `event: message\rdata: ${progress}\r\revent: message\rdata: ${reply(id, "x".repeat(size))}\r\r:\r`,
       connectionDependencies: { maxMessageBytes: limit },
     });
     await connection.connect();
-    // Every message fits; an SSE stream totals more than the limit.
+    // Every message fits; an SSE stream totals more than the limit. The
+    // CR-only stream ends with a comment line because the SDK parser holds a
+    // final CR until it knows no LF follows.
     expect(await connection.call("first", {})).toEqual("x".repeat(size));
     size = 2 * limit;
     const failure = await connection
