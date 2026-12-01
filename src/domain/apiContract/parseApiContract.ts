@@ -337,6 +337,8 @@ const localPointer = (reference: string): string | undefined => {
   return undefined;
 };
 
+const ARRAY_INDEX_TOKEN = /^(?:0|[1-9][0-9]*)$/u;
+
 const pointerTarget = (
   root: Record<string, unknown>,
   pointer: string,
@@ -347,7 +349,7 @@ const pointerTarget = (
       record(value) ?? (Array.isArray(value) ? value : undefined);
     if (container === undefined || !Object.hasOwn(container, token))
       return undefined;
-    if (Array.isArray(container) && !/^(?:0|[1-9][0-9]*)$/u.test(token))
+    if (Array.isArray(container) && !ARRAY_INDEX_TOKEN.test(token))
       return undefined;
     value = (container as Record<string, unknown>)[token];
   }
@@ -530,9 +532,9 @@ const contractReport = (
   let declared = 0;
   for (const operation of inventory.operations)
     if (operation.state === "declared") declared++;
-  const unresolved = inventory.references.filter(
-    (reference) => reference.state !== "resolved",
-  ).length;
+  let unresolved = 0;
+  for (const reference of inventory.references)
+    if (reference.state !== "resolved") unresolved++;
   return {
     contract_id: `api_contract_${artifact.sha256}`,
     format: "openapi-json",
