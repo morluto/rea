@@ -2175,6 +2175,10 @@ row's retained field evidence stays on its slice. A slice lipo did not match is
 named from its own CPU identity, qualified by its FAT offset when that name
 repeats. When REA cannot parse the FAT table, lipo's rows are inventoried and a
 count disagreement makes coverage `unknown`. A malformed FAT table still fails.
+lipo places each slice at the first offset its declared alignment allows, so
+only that gap is padding. Bytes after the last slice, or before a slice beyond
+its padding, keep coverage `unknown`, and a limitation states how many there
+are and where the first one starts.
 
 If native DMG child traversal is unavailable after carrier identification,
 the typed failure retains a revalidated root-only inventory under
