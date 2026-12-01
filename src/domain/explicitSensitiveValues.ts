@@ -24,11 +24,12 @@ export const TRANSPORT_CREDENTIAL_HEADERS: ReadonlySet<string> = new Set([
 export const isTransportCredentialHeader = (name: string): boolean =>
   TRANSPORT_CREDENTIAL_HEADERS.has(name.toLowerCase());
 
-/** Distinct non-empty declarations, longest first so overlaps redact whole. */
+/**
+ * Distinct non-empty declarations. Their order does not matter: overlapping
+ * occurrences merge into one span in {@link explicitValueSpans}.
+ */
 const declaredLiterals = (values: readonly string[]): readonly string[] =>
-  [...new Set(values)]
-    .filter((literal) => literal !== "")
-    .sort((left, right) => right.length - left.length);
+  [...new Set(values)].filter((literal) => literal !== "");
 
 /** Whether any declared literal occurs in `value`. */
 export const explicitValuesOccurIn = (
