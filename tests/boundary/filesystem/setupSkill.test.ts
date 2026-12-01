@@ -66,7 +66,13 @@ describe("managed skill file read boundary", () => {
         ? { name: "NonRegularFileReadError", path: link, code: "ENOTFILE" }
         : { name: "RejectedRegularFileSymlink", path: link, code: "ELOOP" },
     );
-    await expect(readSkillFile(oversized, undefined, 4)).rejects.toThrow();
+    // "larger than limit" is 17 bytes.
+    await expect(readSkillFile(oversized, undefined, 4)).rejects.toMatchObject({
+      name: "SkillFileTooLargeError",
+      path: oversized,
+      bytes: 17,
+      maxBytes: 4,
+    });
   });
 });
 
