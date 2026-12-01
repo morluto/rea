@@ -42,6 +42,7 @@ const CONSTRAINT_KEYWORDS = [
 // `generated` marks a property-generated value, whose broken rule is unknown.
 type ConstraintKeyword =
   | (typeof CONSTRAINT_KEYWORDS)[number]
+  | (typeof ARRAY_KEYWORDS)[number]
   | "required"
   | "generated";
 
@@ -138,6 +139,24 @@ const offsetBound = (
     : bound + offset;
 };
 
+// Array rules whose violation repeats an example item.
+const ARRAY_KEYWORDS = ["maxItems", "uniqueItems"] as const;
+
+/** One array violating each array rule, built from an example array. */
+const ARRAY_VIOLATIONS: Readonly<
+  Record<
+    (typeof ARRAY_KEYWORDS)[number],
+    (schema: JsonRecord, items: readonly unknown[]) => unknown
+  >
+> = {
+  maxItems: (schema, [first]) =>
+    typeof schema.maxItems === "number" && schema.maxItems < 100_000
+      ? Array.from({ length: schema.maxItems + 1 }, () => first)
+      : undefined,
+  uniqueItems: (schema, [first]) =>
+    schema.uniqueItems === true ? [first, first] : undefined,
+};
+
 /** One value violating each keyword of a schema, or undefined. */
 const VIOLATIONS: Readonly<
   Record<(typeof CONSTRAINT_KEYWORDS)[number], (schema: JsonRecord) => unknown>
@@ -217,6 +236,13 @@ class MutationCollector {
       if (value !== undefined)
         this.mutations.push({ path: site.path, keyword, schema, value });
     }
+    if (site.present && Array.isArray(site.value) && site.value.length > 0)
+      for (const keyword of ARRAY_KEYWORDS) {
+        if (!Object.hasOwn(schema, keyword)) continue;
+        const value = ARRAY_VIOLATIONS[keyword](schema, site.value);
+        if (value !== undefined)
+          this.mutations.push({ path: site.path, keyword, schema, value });
+      }
     if (site.present) this.visitChildren(schema, site, seen);
   }
 
@@ -611,6 +637,11 @@ const KNOWN_GAPS: Readonly<Record<string, KnownGap>> = {
       "inspect_api_contract max_file_bytes maximum",
       "trace_application_feature direction enum",
     ],
+  },
+  arrayRules: {
+    reason:
+      "#15311: the compact presentation drops maxItems and uniqueItems, and no guidance states them.",
+    findings: ["inspect_managed_members type_names uniqueItems"],
   },
   reducedInput: {
     reason:
