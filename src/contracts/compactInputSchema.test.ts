@@ -981,15 +981,13 @@ it.each(["child.json", "https://example.test/child.json"])(
 );
 
 it("includes restored root identity in the compact byte budget", () => {
-  const result = compactAdvertisedInputSchema(
-    {
-      $id: `https://example.test/${"a".repeat(1024)}`,
-      type: "object",
-      properties: { value: { type: "number" } },
-    },
-    512,
-  );
-  expect(result.presentation).toBe("reduced");
+  const canonical = {
+    $id: `https://example.test/${"a".repeat(1024)}`,
+    type: "object",
+    properties: { value: { type: "number" } },
+  };
+  expect(inlineWithinBudget(canonical, 512)).toBeUndefined();
+  const result = compactAdvertisedInputSchema(canonical, 512);
   expect(serializedBytes(result.schema)).toBeLessThanOrEqual(512);
   expect(result.schema.properties).toEqual({ value: { type: "number" } });
 });
@@ -1000,7 +998,6 @@ it("bounds an oversized root description while retaining an object input", () =>
     { type: "object", description: "x".repeat(budget + 1), properties: {} },
     budget,
   );
-  expect(result.presentation).toBe("reduced");
   expect(serializedBytes(result.schema)).toBeLessThanOrEqual(budget);
   const validate = new Ajv2020({ strict: false }).compile(result.schema);
   expect(validate({ value: "allowed" })).toBe(true);

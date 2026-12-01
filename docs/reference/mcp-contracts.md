@@ -2320,10 +2320,16 @@ OpenCode client behavior.
 Some function-calling providers reject a request while any single tool's
 `parameters` schema exceeds a literal serialized size cap; Moonshot clients
 such as kimi-cli have reported failures with the full catalog attached
-([#1484](https://github.com/morluto/rea/issues/1484)). REA therefore renders
-every advertised input schema within a 13,312-byte budget, measured to sit below
-Moonshot's observed cap (community measurements: a 13.7 KB schema is accepted
-while a ~15 KB one is rejected). This compact presentation is the only input
+([#1484](https://github.com/morluto/rea/issues/1484)), and Codex compacts any
+input schema above 5,000 serialized bytes, dropping descriptions and nested
+structure first ([#15339](https://github.com/morluto/rea/issues/15339)). REA
+therefore renders every advertised input schema within 5,000 bytes, the smaller
+of those limits (Moonshot's observed cap lies between an accepted 13.7 KB
+schema and a rejected ~15 KB one). A schema that does not fit is advertised in
+reduced form: its root properties, their types and guidance, with the rest
+stated in the description. `update_analysis_settings` lists every setting ID in
+one `enum`; each setting's own bounds are enforced when the call is validated
+and are reported by `inspect_analysis_settings`. This compact presentation is the only input
 advertisement. `REA_MCP_INPUT_SCHEMA_PROFILE` accepts only `compact`; a registration that
 selects `full` fails at startup with a configuration error naming the setting. Remove the setting, or
 set it to `compact`. Compact presentation

@@ -36,6 +36,13 @@ export interface CompactedInputSchema {
   readonly guidance: readonly string[];
 }
 
+/**
+ * Work bound on inlining `$ref` dependencies before projection, separate from
+ * the advertised budget because projection and depth pruning shrink the
+ * expansion. A schema that expands beyond it is advertised in reduced form.
+ */
+const INPUT_EXPANSION_MAX_BYTES = 13 * 1024;
+
 const INPUT_REDUCED_ANNOTATION =
   "Advertised in reduced form by the compact input schema profile; the server still validates complete canonical inputs.";
 
@@ -117,7 +124,7 @@ export const compactAdvertisedInputSchema = (
   budgetBytes: number,
 ): CompactedInputSchema => {
   const references = new JsonSchemaReferences(schema);
-  const expanded = inlineWithinBudget(schema, budgetBytes, {
+  const expanded = inlineWithinBudget(schema, INPUT_EXPANSION_MAX_BYTES, {
     stripAnnotations: true,
     references,
   });
@@ -141,7 +148,7 @@ export const compactAdvertisedInputSchema = (
       guidance: [...inline.guidance, ...defaults],
       presentation: "inline",
     };
-  if (inline !== undefined && serializedBytes(inline.schema) <= budgetBytes) {
+  if (inline !== undefined) {
     // Only the branches past the depth limit are elided; the rest of the
     // validation structure stays advertised instead of a whole reduction.
     const pruned = pruneSchemaBeyondDepth(inline.schema);

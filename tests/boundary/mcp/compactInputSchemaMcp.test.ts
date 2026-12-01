@@ -10,12 +10,14 @@ import {
 import { advertisedInputJsonSchema } from "../../../src/contracts/toolSchemaMetadata.js";
 import { advertiseTool } from "../../../src/contracts/advertisedTool.js";
 import { createCatalogDigests } from "../../../src/contracts/catalog/catalogIdentity.js";
+import { analysisSettingIds } from "../../../src/domain/analysisSettingDefinitions.js";
 import { processScenarioSchema } from "../../../src/domain/process/processScenario.js";
 import { EvidenceMcpServer } from "../../../src/server/EvidenceMcpServer.js";
 import { createToolResultDelivery } from "../../../src/server/toolResult.js";
 import { toolRegistrationOptions } from "../../../src/server/toolRegistrationOptions.js";
 import { createTestMcp } from "../../support/mcp/mcpFixture.js";
 import { arrayItemSchemaError } from "../../fixtures/mcpClientSchemaConstraints.js";
+import { servedToolCatalog } from "../../fixtures/servedToolCatalog.js";
 import {
   advertisedToolPresentation,
   COMPACT_INPUT_SCHEMA_BUDGET_BYTES,
@@ -560,3 +562,48 @@ it.each([
     }
   },
 );
+
+it("serves every input schema within Codex's compaction threshold with setting IDs enumerated", async () => {
+  const served = await servedToolCatalog();
+  // Codex compacts an MCP input schema above 5,000 serialized bytes and drops
+  // descriptions and nested structure first.
+  for (const tool of served)
+    expect(
+      Buffer.byteLength(JSON.stringify(tool.inputSchema)),
+      tool.name,
+    ).toBeLessThanOrEqual(5_000);
+  const settings = served.find(
+    ({ name }) => name === "update_analysis_settings",
+  );
+  expect(settings?.inputSchema).toMatchObject({
+    properties: {
+      changes: {
+        items: {
+          properties: {
+            setting: { enum: analysisSettingIds },
+            action: { enum: ["set", "reset"] },
+          },
+          required: ["setting", "action"],
+        },
+      },
+    },
+  });
+  const validate = new Ajv2020({ strict: false }).compile(
+    settings!.inputSchema,
+  );
+  const reset = {
+    changes: [{ setting: "asar.max_header_bytes", action: "reset" }],
+  };
+  expect(validate(reset)).toBe(true);
+  expect(
+    validate({ changes: [{ setting: "unknown.setting", action: "reset" }] }),
+  ).toBe(false);
+  // The canonical parser keeps each setting's own bounds.
+  const contract = toolContract("update_analysis_settings");
+  expect(contract.inputSchema.safeParse(reset).success).toBe(true);
+  expect(
+    contract.inputSchema.safeParse({
+      changes: [{ setting: "asar.max_header_bytes", action: "set", value: 0 }],
+    }).success,
+  ).toBe(false);
+});

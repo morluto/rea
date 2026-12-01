@@ -424,6 +424,7 @@ const KNOWN_GAPS: Readonly<Record<string, KnownGap>> = {
     findings: [
       "analyze_javascript_application source_paths minItems",
       "analyze_javascript_application source_paths.[] minLength",
+      "extract_artifact occurrence_ids minItems",
       "inspect_api_contract format const",
     ],
   },
@@ -556,6 +557,8 @@ it("derives violations for root, nested and array path fields", async () => {
  * and objdump fields depend on a cross-field rule.
  */
 const REFINEMENT_GAPS: Readonly<Record<string, string>> = {
+  // Reduced form; detail literals differ between root union branches (#15311).
+  "analyze_javascript_application detail": "a",
   "capture_web_screenshot cdp_endpoint": "a",
   "extract_uefi_firmware output_directory": "a",
   "extract_uefi_firmware path": "a",
