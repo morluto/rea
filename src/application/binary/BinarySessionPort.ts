@@ -1,3 +1,5 @@
+import type { Evidence } from "../../domain/evidence.js";
+import type { EvidenceInspectionRecords } from "../../domain/evidenceRecordSummary.js";
 import type { EspFlashSelection } from "../../domain/firmware/espFlashLocation.js";
 import type { InvestigationRecordPort } from "../investigation/InvestigationRecordPort.js";
 import type { RecoveryAdmission } from "../investigation/InvestigationRetention.js";
@@ -62,6 +64,10 @@ export type BinaryOpenResult =
 /** Target lifecycle used by CLI and MCP without exposing a concrete provider. */
 export interface BinarySessionPort
   extends AnalysisOperationPort, InvestigationRecordPort {
+  retainedEvidenceCount(): number;
+  /** Borrow the current immutable Evidence records without constructing a bundle. */
+  recordsForAnalysis(): readonly Evidence[];
+  evidenceInspectionRecords(): EvidenceInspectionRecords;
   readonly admitRecoveryObservation: RecoveryAdmission;
   /** Execute only against a positively ready, already-created provider client. */
   executeIfProviderReady(

@@ -191,7 +191,7 @@
           </a>
           <a
             class="nav-x"
-            href="https://x.com/reatools"
+            href="https://x.com/intent/follow?screen_name=reatools"
             aria-label="Follow REA on X"
             title="Follow REA on X"
           >
@@ -1708,8 +1708,10 @@ npx rea-agents@latest setup</code></pre>
                 the target's function list. Ghidra must be configured first.
               </p>
               <p id="curl-installation">
-                On macOS or Linux, you can also use the curl installer after
-                preparing Node.js:
+                On macOS or Linux, prepare Node.js first. Review an installer
+                from a release tag before running it. This example uses 6.10.1.
+                The default-branch script tracks main and is not a pinned
+                release.
               </p>
               <div class="code-block">
                 <div class="code-header">
@@ -1723,7 +1725,10 @@ npx rea-agents@latest setup</code></pre>
                     Copy
                   </button>
                 </div>
-                <pre><code id="install-curl">curl -fsSL https://raw.githubusercontent.com/morluto/rea/main/install.sh | bash</code></pre>
+                <pre><code id="install-curl">rea_version=6.10.1
+curl -fsSL "https://raw.githubusercontent.com/morluto/rea/rea-agents-${rea_version}/install.sh" -o rea-install.sh &amp;&amp;
+  less rea-install.sh &amp;&amp;
+  bash rea-install.sh --version "$rea_version"</code></pre>
               </div>
               <p>
                 Follow the setup prompts to connect your agent. If they don't
@@ -1803,7 +1808,8 @@ npx rea-agents@latest setup</code></pre>
               <summary>Update or remove REA</summary>
               <p>
                 To refresh your agent connection, run the latest setup command
-                again, review its plan and restart your client.
+                again, review its plan and restart your client. You can also ask
+                your agent to update REA for you.
               </p>
               <div class="code-block">
                 <div class="code-header">
@@ -1860,16 +1866,36 @@ npx rea-agents@latest setup</code></pre>
     <!-- website:footer:start -->
     <!-- prettier-ignore -->
     <footer class="site-footer">
-      <div class="container footer-inner">
-        <p>REA · Reverse Engineer Anything</p>
-        <div class="footer-links">
-          <a href="../faq/">FAQ</a
-          ><a href="../contributors/">Contributors</a
-          ><a href="https://github.com/morluto/rea">Source</a
-          ><a href="https://github.com/morluto/rea/blob/main/LICENSE">MIT license</a
-          ><a href="https://discord.gg/GkcryMnJDM">Join the community</a
-          ><a href="https://x.com/reatools">Follow us on X</a>
+      <div class="container">
+        <div class="footer-grid">
+          <div class="footer-about">
+            <a class="footer-brand" href="../"
+              ><span class="brand-name">REA</span
+              ><span class="footer-caption" data-i18n-skip>Reverse Engineer Anything</span></a
+            >
+            <p>Understand how any app works, with your coding agent. Free and open source for macOS, Windows and Linux.</p>
+          </div>
+          <nav class="footer-column" aria-labelledby="footer-product">
+            <h2 id="footer-product">Product</h2>
+            <ul>
+              <li><a href="../get-started/">Get started</a></li>
+              <li><a href="../guides/">Guides</a></li>
+              <li><a href="../showcase/">Showcases</a></li>
+              <li><a href="../faq/">FAQ</a></li>
+              <li><a href="https://github.com/morluto/rea/tree/main/docs">Docs</a></li>
+            </ul>
+          </nav>
+          <nav class="footer-column" aria-labelledby="footer-community">
+            <h2 id="footer-community">Community</h2>
+            <ul>
+              <li><a href="https://github.com/morluto/rea">GitHub</a></li>
+              <li><a href="https://discord.gg/GkcryMnJDM">Discord</a></li>
+              <li><a href="https://x.com/intent/follow?screen_name=reatools">X</a></li>
+              <li><a href="../contributors/">Contributors</a></li>
+            </ul>
+          </nav>
         </div>
+        <p class="footer-legal"><a href="https://github.com/morluto/rea/blob/main/LICENSE">MIT license</a></p>
       </div>
     </footer>
     <p class="sr-only" id="copy-status" role="status" aria-live="polite"></p>

@@ -1,6 +1,7 @@
 import { UNKNOWN_EVIDENCE_SUBJECT } from "../../../tests/fixtures/evidenceSubject.js";
 import { expect, it } from "vitest";
 import { freezeJsonSnapshot } from "../immutableJson.js";
+import { projectAnalysisError } from "../analysisErrorProjection.js";
 import { projectAnalysisView } from "./analysisView.js";
 import type { AnalysisViewParent } from "./analysisViewParent.js";
 import { analysisViewRequestSchema } from "./analysisViewRequest.js";
@@ -175,4 +176,151 @@ it("preserves string display and decoding facts, while empty results retain unkn
     project(empty, { kind: "native-inventory", offset: 2, fields: [] })
       .coverage,
   ).toMatchObject({ status: "empty", total: 0, exhausted: true });
+});
+
+it("bounds aliases separately and rejects invalid source rows", () => {
+  const original = rows();
+  const source = parent(
+    freezeJsonSnapshot([
+      {
+        ...original[0],
+        matched_aliases: ["x".repeat(600_000), "y".repeat(600_000)],
+      },
+    ]),
+  );
+  const refused = projectAnalysisView(
+    source,
+    analysisViewRequestSchema.parse({
+      kind: "native-inventory-aliases",
+      source_index: 0,
+      limit: 2,
+    }),
+  );
+  if (refused.ok) throw new Error("Expected an oversized alias-page refusal");
+  expect(projectAnalysisError(refused.error)).toMatchObject({
+    code: "resource_constraint",
+    retryable: false,
+    details: {
+      reported_limits: {
+        parent_evidence_id: source.evidenceId,
+        limit_bytes: 1024 * 1024,
+      },
+    },
+  });
+  const page = project(source, {
+    kind: "native-inventory-aliases",
+    source_index: 0,
+    limit: 1,
+  });
+  expect(page.coverage).toMatchObject({ total: 2, next_offset: 1 });
+  expect(() =>
+    project(source, { kind: "native-inventory-aliases", source_index: 1 }),
+  ).toThrow();
+  expect(() =>
+    project(
+      { ...source, operation: "list_procedures" },
+      { kind: "native-inventory-aliases", source_index: 0 },
+    ),
+  ).toThrow();
+});
+
+it("admits a larger alias selection when it fits the response budget", () => {
+  const aliases = Array.from({ length: 200 }, (_, index) => `alias_${index}`);
+  const source = parent(
+    freezeJsonSnapshot([{ ...rows()[0], matched_aliases: aliases }]),
+  );
+  const page = project(source, {
+    kind: "native-inventory-aliases",
+    source_index: 0,
+    limit: 200,
+  });
+  expect(page).toMatchObject({
+    items: {
+      aliases: aliases.map((name, alias_index) => ({ alias_index, name })),
+    },
+    coverage: { total: 200, exhausted: true },
+  });
+});
+
+it.each([{ aliases: ["only"] }, { aliases: ["duplicate", "duplicate"] }])(
+  "preserves an explicitly recorded alias list: $aliases",
+  ({ aliases }) => {
+    const source = parent(
+      freezeJsonSnapshot([{ ...rows()[0], matched_aliases: aliases }]),
+    );
+    const page = project(source, {
+      kind: "native-inventory-aliases",
+      source_index: 0,
+    });
+    expect(page).toMatchObject({
+      items: {
+        state: "recorded",
+        aliases: aliases.map((name, alias_index) => ({ name, alias_index })),
+      },
+      coverage: { total: aliases.length, exhausted: true, next_offset: null },
+    });
+  },
+);
+
+it("keeps parent Evidence available when one alias exceeds the page allowance", () => {
+  const source = parent(
+    freezeJsonSnapshot([
+      { ...rows()[0], matched_aliases: ["x".repeat(1_100_000)] },
+    ]),
+  );
+  const result = projectAnalysisView(
+    source,
+    analysisViewRequestSchema.parse({
+      kind: "native-inventory-aliases",
+      source_index: 0,
+      limit: 1,
+    }),
+  );
+  if (result.ok) throw new Error("Expected a single-alias refusal");
+  const refusal = projectAnalysisError(result.error);
+  expect(refusal).toMatchObject({
+    code: "resource_constraint",
+    retryable: false,
+    details: {
+      reported_limits: {
+        parent_evidence_id: source.evidenceId,
+        limit_bytes: 1024 * 1024,
+      },
+    },
+  });
+  expect(refusal.remediation.action).toContain(
+    "completed parent Evidence record remains available",
+  );
+  expect(source.normalizedResult).toMatchObject([
+    { matched_aliases: ["x".repeat(1_100_000)] },
+  ]);
+});
+
+it("returns an empty exhausted page without accepting malformed empty alias metadata", () => {
+  const source = parent(
+    freezeJsonSnapshot([{ ...rows()[0], matched_aliases: ["only"] }]),
+  );
+  expect(
+    project(source, {
+      kind: "native-inventory-aliases",
+      source_index: 0,
+      offset: 1,
+    }),
+  ).toMatchObject({
+    items: { state: "recorded", aliases: [] },
+    coverage: { total: 1, exhausted: true, next_offset: null },
+  });
+  const malformed = parent(
+    freezeJsonSnapshot([{ ...rows()[0], matched_aliases: [] }]),
+  );
+  const refused = projectAnalysisView(
+    malformed,
+    analysisViewRequestSchema.parse({
+      kind: "native-inventory-aliases",
+      source_index: 0,
+    }),
+  );
+  if (refused.ok)
+    throw new Error("Expected malformed parent metadata to be rejected");
+  expect(projectAnalysisError(refused.error).code).toBe("invalid_request");
 });

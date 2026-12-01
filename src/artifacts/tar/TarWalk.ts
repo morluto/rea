@@ -33,9 +33,9 @@ import { TarStreamEnded, type TarByteStream } from "./TarByteStream.js";
  * or GNU long-name record read into memory. Real records hold one path or a
  * few attributes; the allowance only stops a declared size from forcing an
  * arbitrary allocation. `artifact_limits.tar.metadata_bytes` bounds retained
- * member metadata: a fixed per-member charge plus decoded path and link
- * bytes, and the global pax map, for streams of many tiny members or repeated
- * pax global headers.
+ * member metadata: a fixed per-member charge plus decoded paths, links and
+ * pax owner names, and the global pax map, for streams of many tiny members or
+ * repeated pax global headers.
  */
 const MEMBER_OVERHEAD_BYTES = 512;
 /** One map entry retained with a pax keyword, besides its key and value bytes. */
@@ -423,7 +423,10 @@ export const walkTar = async (
           let latin1Bytes = 0;
           const latin1 = pax.latin1.map((key) => {
             const raw = Buffer.from(pax.records.get(key)!, "latin1");
-            const prefix = `tar pax ${key} is not UTF-8 under hdrcharset=BINARY; decoded as Latin-1; raw hex: `;
+            const charset = pax.binary
+              ? "under hdrcharset=BINARY"
+              : "without hdrcharset=BINARY";
+            const prefix = `tar pax ${key} is not UTF-8 ${charset}; decoded as Latin-1; raw hex: `;
             const bytes = prefix.length + 2 * raw.length + 1;
             retained.charge(bytes, metadataLimit);
             latin1Bytes += bytes;
@@ -517,11 +520,16 @@ export const walkTar = async (
       // Only an inventoried member keeps its pax warnings.
       if ("omit" in role || role.member === "root")
         retained.refund(chargedMemberLimitations);
+      const keepsMetadata = "member" in role && role.member !== "root";
+      const paxUser = keepsMetadata ? records.get("uname") : undefined;
+      const paxGroup = keepsMetadata ? records.get("gname") : undefined;
       // Omissions are retained too, so they share the metadata allowance.
       if ("omit" in role || role.member !== "root")
         retained.charge(
           MEMBER_OVERHEAD_BYTES +
             2 * (Buffer.byteLength(path) + Buffer.byteLength(linkName ?? "")) +
+            // Pax owner names can exceed the fixed-width ustar fields.
+            2 * ((paxUser?.length ?? 0) + (paxGroup?.length ?? 0)) +
             // Each target byte becomes two retained UTF-16 hex digits.
             4 * (symlinkBytes?.length ?? 0),
           metadataLimit,
@@ -543,12 +551,12 @@ export const walkTar = async (
           gid: safeNumber(decimal(records.get("gid")) ?? header.gid),
           mtime: safeNumber(paxSeconds(records.get("mtime")) ?? header.mtime),
           uname:
-            records.get("uname") ??
+            paxUser ??
             (header.uname.length === 0
               ? null
               : decodeName(header.uname, "user name", memberLimitations)),
           gname:
-            records.get("gname") ??
+            paxGroup ??
             (header.gname.length === 0
               ? null
               : decodeName(header.gname, "group name", memberLimitations)),

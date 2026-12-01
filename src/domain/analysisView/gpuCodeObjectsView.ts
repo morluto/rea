@@ -1,3 +1,4 @@
+import { analysisTextPage } from "./analysisViewText.js";
 import { isImmutableJsonSnapshot } from "../immutableJson.js";
 import { digestSchema } from "../digests.js";
 import { z } from "zod";
@@ -35,6 +36,10 @@ import type { JsonValue } from "../jsonValue.js";
 import { jsonValueByteLength } from "../jsonValueByteLength.js";
 import { AnalysisResourceConstraintError } from "../analysisErrorCore.js";
 import { evidenceFileTarget } from "../evidence.js";
+import {
+  PLACEHOLDER_COVERAGE,
+  selectByteBoundedViewRows,
+} from "./byteBoundedViewRows.js";
 export const gpuCodeObjectsViewRequestSchema = z.discriminatedUnion(
   "collection",
   [
@@ -254,17 +259,14 @@ export const projectGpuCodeObjectsView = (
         "No retained PTX artifact exists for this object; inspect a selected PTX payload with analysis kernels",
         "object_id",
       );
-    const end = Math.min(artifact.text.length, view.offset + view.limit);
-    const split = (offset: number): boolean =>
-      offset > 0 &&
-      offset < artifact.text.length &&
-      /[\uD800-\uDBFF]/u.test(artifact.text[offset - 1]!) &&
-      /[\uDC00-\uDFFF]/u.test(artifact.text[offset]!);
-    if (split(view.offset) || split(end))
-      return invalidAnalysisView(
-        "PTX text page must end and start on Unicode scalar boundaries; offsets use UTF-16 code units",
-      );
-    const text = artifact.text.slice(view.offset, end);
+    const page = analysisTextPage(
+      artifact.text,
+      view.offset,
+      view.limit,
+      "PTX",
+    );
+    if (!page.ok) return page;
+    const { text } = page.value.item;
     if (jsonValueByteLength(text, 1024 * 1024) > 1024 * 1024)
       return err(
         new AnalysisResourceConstraintError(
@@ -290,11 +292,7 @@ export const projectGpuCodeObjectsView = (
         offset: view.offset,
         offset_unit: "utf16-code-unit" as const,
       },
-      coverage: pageViewCoverage(
-        view.offset,
-        text.length,
-        artifact.text.length,
-      ),
+      coverage: page.value.coverage,
     });
   }
   const targets = filterSet(view.targets);
@@ -319,14 +317,12 @@ export const projectGpuCodeObjectsView = (
       "target" in row ? row.target : byId.get(row.object_id)?.target;
     return target !== null && target !== undefined && targets.has(target);
   };
-  const matches = rows.filter(
-    (row) =>
-      (ids === undefined || ids.has(row.id)) &&
-      (objectIds === undefined ||
-        ("object_id" in row && objectIds.has(row.object_id))) &&
-      (names === undefined || ("name" in row && names.has(row.name))) &&
-      matchesTarget(row),
-  );
+  const matches = (row: (typeof rows)[number]): boolean =>
+    (ids === undefined || ids.has(row.id)) &&
+    (objectIds === undefined ||
+      ("object_id" in row && objectIds.has(row.object_id))) &&
+    (names === undefined || ("name" in row && names.has(row.name))) &&
+    matchesTarget(row);
   const defaults =
     view.collection === "kernels"
       ? new Set([
@@ -344,50 +340,64 @@ export const projectGpuCodeObjectsView = (
       : undefined;
   const fields =
     view.fields === undefined ? defaults : new Set<string>(view.fields);
-  const items = matches
-    .slice(view.offset, view.offset + view.limit)
-    .map((row) => {
-      const projected: Record<string, JsonValue> = {};
-      for (const [key, value] of Object.entries(row))
-        if (
-          key === "id" ||
-          key === "object_id" ||
-          key === "location" ||
-          key === "metadata_location" ||
-          key === "kind" ||
-          key === "target" ||
-          key === "payload_target" ||
-          key === "target_consistency" ||
-          key === "inspection" ||
-          key === "sources" ||
-          key === "representation" ||
-          (view.collection === "targets" &&
-            (key === "target" ||
-              key === "confidence" ||
-              key === "kernel_coverage")) ||
-          fields === undefined ||
-          fields.has(key)
-        )
-          projected[key] = value;
-      return projected;
-    });
-  if (jsonValueByteLength(items, 1024 * 1024) > 1024 * 1024)
-    return err(
-      new AnalysisResourceConstraintError(
-        "inspect_analysis_view",
-        "memory",
-        "GPU page exceeds the 1 MiB response budget; select fewer fields or rows",
-        { maximum_page_bytes: 1024 * 1024 },
-        ANALYSIS_VIEW_PAGE_BUDGET_RECOVERY,
-      ),
-    );
-  return ok({
+  const envelope = {
     kind: "gpu-code-objects" as const,
     view,
     ...shared,
     source_coverage: report.coverage,
-    items: gpuCodeObjectsItemsSchema.parse(items),
+    items: [],
     ptx: null,
-    coverage: pageViewCoverage(view.offset, items.length, matches.length),
+    coverage: PLACEHOLDER_COVERAGE,
+  };
+  const project = (row: (typeof rows)[number]) => {
+    const projected: Record<string, JsonValue> = {};
+    for (const [key, value] of Object.entries(row))
+      if (
+        key === "id" ||
+        key === "object_id" ||
+        key === "location" ||
+        key === "metadata_location" ||
+        key === "kind" ||
+        key === "target" ||
+        key === "payload_target" ||
+        key === "target_consistency" ||
+        key === "inspection" ||
+        key === "sources" ||
+        key === "representation" ||
+        (view.collection === "targets" &&
+          (key === "target" ||
+            key === "confidence" ||
+            key === "kernel_coverage")) ||
+        fields === undefined ||
+        fields.has(key)
+      )
+        projected[key] = value;
+    return projected;
+  };
+  const page = selectByteBoundedViewRows(
+    rows,
+    view,
+    {
+      matches:
+        ids === undefined &&
+        objectIds === undefined &&
+        names === undefined &&
+        targets === undefined
+          ? undefined
+          : matches,
+      project,
+    },
+    {
+      parentEvidenceId: parent.evidenceId,
+      envelope: envelope as unknown as JsonValue,
+      facet: `GPU ${view.collection}`,
+    },
+  );
+  if (!page.ok) return page;
+  const { rows: items, total } = page.value;
+  return ok({
+    ...envelope,
+    items: gpuCodeObjectsItemsSchema.parse(items),
+    coverage: pageViewCoverage(view.offset, items.length, total),
   });
 };

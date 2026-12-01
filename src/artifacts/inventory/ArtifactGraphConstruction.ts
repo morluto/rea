@@ -57,7 +57,7 @@ export interface MutableOccurrence {
   artifact_format: ArtifactOccurrence["artifact_format"];
   declared_size: number | null;
   compressed_size: number | null;
-  executable: boolean;
+  executable: ArtifactOccurrence["executable"];
   encrypted: boolean;
   unpacked?: boolean;
   hash_status: ArtifactOccurrence["hash_status"];
@@ -659,6 +659,7 @@ export const classifyArtifactHeader = (
     suffix,
     iso9660Descriptor,
     xmlPlistSignature: evidence.xmlPlistSignature,
+    kubernetesAuditEvent: evidence.kubernetesAuditEvent,
   });
   if (recognized !== undefined) return only(recognized);
   const fatFormat = classifyFatArtifact(evidence);

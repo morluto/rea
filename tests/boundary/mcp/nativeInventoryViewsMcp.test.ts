@@ -1,3 +1,6 @@
+import { join } from "node:path";
+import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import { createApplicationMcpHarness } from "../../fixtures/applicationMcpHarness.js";
 import { unknownTarget } from "../../../src/domain/targetIdentity.js";
 import {
   canonicalOutputSchema,
@@ -17,6 +20,7 @@ import { createServer } from "../../../src/server/createServer.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { createTestBinarySession } from "../../fixtures/binarySession.js";
 import { connectGhidraMcp } from "./ghidraMcpHarness.js";
+import { advertisedMcpToolSchemas } from "../../fixtures/advertisedMcpTool.js";
 import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
 
 const procedureRows = [
@@ -204,6 +208,134 @@ it("shares complete/summary source identity and advertised contracts across all 
       NATIVE_INVENTORY_OPERATIONS.some((operation) => operation === name),
     ),
   ).toHaveLength(10);
+});
+
+it("pages matched aliases through compact MCP schemas and imported Evidence", async () => {
+  const aliases = ["secondary-two", "secondary-one", "secondary-🧪"];
+  const first = searchProcedureRows[0]!;
+  const original = [
+    first,
+    { ...first, value: "same_address", matched_aliases: aliases },
+  ];
+  const harness = await connectGhidraMcp(
+    "native-alias-pages",
+    () => Promise.resolve(ok(original)),
+    { environment: { REA_MCP_INPUT_SCHEMA_PROFILE: "compact" } },
+  );
+  const producer = (await harness.mcp.listTools()).tools.find(
+    (tool) => tool.name === "search_procedures",
+  );
+  expect(producer?.description).toContain(
+    'view {kind:"native-inventory-aliases",source_index:0,offset:0,limit:32}',
+  );
+  onTestFinished(() => harness.close());
+  const parentReply = await harness.mcp.callTool({
+    name: "search_procedures",
+    arguments: { pattern: ".", mode: "regex" },
+  });
+  const parent = parseEvidence(parentReply.structuredContent);
+  const schemas = await advertisedMcpToolSchemas(
+    harness.mcp,
+    "inspect_analysis_view",
+  );
+  const page = async (sourceIndex: number, offset: number) => {
+    const input = {
+      source: { kind: "retained-evidence", evidence_id: parent.evidence_id },
+      view: {
+        kind: "native-inventory-aliases",
+        source_index: sourceIndex,
+        offset,
+        limit: 2,
+      },
+    };
+    expect(schemas.ajv.validate(schemas.inputSchema, input)).toBe(true);
+    const reply = await harness.mcp.callTool({
+      name: "inspect_analysis_view",
+      arguments: input,
+    });
+    expect(
+      schemas.ajv.validate(schemas.outputSchema, reply.structuredContent),
+      JSON.stringify(schemas.ajv.errors),
+    ).toBe(true);
+    return parseEvidence(reply.structuredContent);
+  };
+  const initial = await page(1, 0);
+  expect(initial).toMatchObject({
+    evidence_links: [parent.evidence_id],
+    normalized_result: {
+      procedure: {
+        address: first.address,
+        value: "same_address",
+        source_index: 1,
+      },
+      items: {
+        state: "recorded",
+        aliases: [
+          { alias_index: 0, name: aliases[0] },
+          { alias_index: 1, name: aliases[1] },
+        ],
+      },
+      coverage: { total: 3, next_offset: 2 },
+    },
+  });
+  const view = toolContract("inspect_analysis_view").outputSchema.parse(
+    initial,
+  ).normalized_result;
+  if (
+    view.kind !== "native-inventory-aliases" ||
+    view.coverage?.next_offset == null
+  )
+    throw new Error("Missing alias continuation");
+  expect(
+    (await page(1, view.coverage.next_offset)).normalized_result,
+  ).toMatchObject({
+    items: { aliases: [{ alias_index: 2, name: aliases[2] }] },
+    coverage: { total: 3, exhausted: true, next_offset: null },
+  });
+  expect((await page(0, 0)).normalized_result).toMatchObject({
+    items: { state: "not-recorded", aliases: null },
+    coverage: null,
+  });
+  const directory = await createTestTempDirectory("rea-alias-roundtrip-");
+  const bundle = join(directory, "evidence.json");
+  const exported = await harness.mcp.callTool({
+    name: "export_evidence_bundle",
+    arguments: { path: bundle },
+  });
+  expect(exported.isError).not.toBe(true);
+  const restored = await createApplicationMcpHarness({
+    session: createTestBinarySession(() => {
+      throw new Error("Imported alias paging must not start a provider");
+    }),
+    serverOptions: { environment: { REA_MCP_INPUT_SCHEMA_PROFILE: "compact" } },
+  });
+  const imported = await restored.client.callTool({
+    name: "import_evidence_bundle",
+    arguments: { path: bundle },
+  });
+  expect(imported.isError).not.toBe(true);
+  const replay = await restored.client.callTool({
+    name: "inspect_analysis_view",
+    arguments: {
+      source: { kind: "retained-evidence", evidence_id: parent.evidence_id },
+      view: {
+        kind: "native-inventory-aliases",
+        source_index: 1,
+        offset: 2,
+        limit: 2,
+      },
+    },
+  });
+  expect(replay.isError).not.toBe(true);
+  expect(
+    schemas.ajv.validate(schemas.outputSchema, replay.structuredContent),
+  ).toBe(true);
+  expect(parseEvidence(replay.structuredContent).normalized_result).toEqual(
+    (await page(1, 2)).normalized_result,
+  );
+  expect(
+    harness.calls.filter((operation) => operation === "search_procedures"),
+  ).toHaveLength(1);
 });
 
 it("summarizes an inventory above the inline bound when detail is omitted, and recovers a requested complete one through a retained page", async () => {
