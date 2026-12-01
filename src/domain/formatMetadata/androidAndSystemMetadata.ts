@@ -97,6 +97,19 @@ const androidOtaOperationCountSchema = z.strictObject({
   count: uint32,
 });
 
+const androidOtaPartitionShape = {
+  new_partition_info: androidOtaPartitionInfoSchema,
+  old_partition_info: androidOtaPartitionInfoSchema.nullable(),
+  version: z.string().nullable(),
+  run_postinstall: z.boolean().nullable(),
+  postinstall_path: z.string().nullable(),
+  filesystem_type: z.string().nullable(),
+  operation_counts: z.array(androidOtaOperationCountSchema),
+  total_data_length: offset,
+  merge_operation_count: uint32,
+  estimate_cow_size: offset.nullable(),
+};
+
 /**
  * CrAU v2 DeltaArchiveManifest facts. Signatures are counted, not verified.
  * Partition images are reconstructed only from REPLACE, ZERO and REPLACE_ZSTD.
@@ -131,16 +144,7 @@ export const androidOtaPayloadMetadataSchema = z.strictObject({
       index: uint32,
       name: z.string(),
       path: z.string(),
-      new_partition_info: androidOtaPartitionInfoSchema,
-      old_partition_info: androidOtaPartitionInfoSchema.nullable(),
-      version: z.string().nullable(),
-      run_postinstall: z.boolean().nullable(),
-      postinstall_path: z.string().nullable(),
-      filesystem_type: z.string().nullable(),
-      operation_counts: z.array(androidOtaOperationCountSchema),
-      total_data_length: offset,
-      merge_operation_count: uint32,
-      estimate_cow_size: offset.nullable(),
+      ...androidOtaPartitionShape,
       extractable: z.boolean(),
     }),
   ),
@@ -170,16 +174,7 @@ export const androidOtaPartitionMetadataSchema = z.strictObject({
   index: uint32,
   name: z.string(),
   extractable: z.boolean(),
-  new_partition_info: androidOtaPartitionInfoSchema,
-  old_partition_info: androidOtaPartitionInfoSchema.nullable(),
-  version: z.string().nullable(),
-  run_postinstall: z.boolean().nullable(),
-  postinstall_path: z.string().nullable(),
-  filesystem_type: z.string().nullable(),
-  operation_counts: z.array(androidOtaOperationCountSchema),
-  total_data_length: offset,
-  merge_operation_count: uint32,
-  estimate_cow_size: offset.nullable(),
+  ...androidOtaPartitionShape,
 });
 export type AndroidOtaPartitionMetadata = z.infer<
   typeof androidOtaPartitionMetadataSchema

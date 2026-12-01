@@ -1,3 +1,4 @@
+import { viewParentIdentity } from "./viewParentIdentity.js";
 import { exactNames, indexedRow, pageLimit } from "./uefiViewSelection.js";
 import { namedCounts } from "./analysisViewCounts.js";
 import { z } from "zod";
@@ -333,9 +334,7 @@ export const projectUefiFirmwareView = (
   if (!bound.ok) return bound;
   const index = firmwareIndex(r);
   const shared = {
-    parent_evidence_id: parent.evidenceId,
-    parent_operation: "inspect_uefi_firmware" as const,
-    parent_digest: parent.evidenceId.slice(3),
+    ...viewParentIdentity(parent, "inspect_uefi_firmware"),
     artifact: {
       path:
         evidenceSubjectTarget(parent.subject)?.path ??
