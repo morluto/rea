@@ -6,12 +6,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import Ajv2020 from "ajv/dist/2020.js";
-import { createCatalogIdentity } from "../dist/contracts/catalog/catalogIdentity.js";
-import { parseMcpOutputSchemaProfile } from "../dist/config/mcpOutputSchemaProfile.js";
-import {
-  TOOL_CONTRACTS,
-  toolContract,
-} from "../dist/contracts/toolContracts.js";
+import { importSelectedRuntime } from "./verify/clients/selected-runtime.mjs";
 import { createVerifierCommands } from "./lib/verify-commands.mjs";
 import { withVerifierCleanup } from "./lib/verifier-cleanup.mjs";
 import { readClientVersion } from "./verify/clients/version.mjs";
@@ -33,17 +28,40 @@ import {
 import { createVerifierRun, completeVerifierRun } from "./lib/verifier-run.mjs";
 import { createAnthropicModelFixture } from "./verify/clients/anthropic-model-fixture.mjs";
 import { VerifierFixture } from "./lib/verifier-fixture.mjs";
-import { resolveMcpOutputSchemaProfile } from "../dist/contracts/mcpSchemaPresentation.js";
 
 const repo = fileURLToPath(new URL("..", import.meta.url));
 const runtimeRoot = process.env.REA_VERIFY_RUNTIME_ROOT ?? repo;
+const [
+  { TOOL_CONTRACTS, toolContract },
+  { contractsForToolFamilies },
+  { createCatalogIdentity },
+  { parseMcpOutputSchemaProfile },
+  { resolveMcpOutputSchemaProfile },
+] = await Promise.all([
+  importSelectedRuntime(runtimeRoot, "contracts/toolContracts.js", [
+    "TOOL_CONTRACTS",
+    "toolContract",
+  ]),
+  importSelectedRuntime(runtimeRoot, "contracts/toolFamilies.js", [
+    "contractsForToolFamilies",
+  ]),
+  importSelectedRuntime(runtimeRoot, "contracts/catalog/catalogIdentity.js", [
+    "createCatalogIdentity",
+  ]),
+  importSelectedRuntime(runtimeRoot, "config/mcpOutputSchemaProfile.js", [
+    "parseMcpOutputSchemaProfile",
+  ]),
+  importSelectedRuntime(runtimeRoot, "contracts/mcpSchemaPresentation.js", [
+    "resolveMcpOutputSchemaProfile",
+  ]),
+]);
 const command = process.env.REA_VERIFY_CLAUDE_COMMAND ?? "claude";
 const mode = process.argv[2] ?? "call";
 assert(
   ["chat", "scoped-chat", "call"].includes(mode),
   "Usage: verify-claude-client.mjs [chat|scoped-chat|call]",
 );
-const catalogFixture = clientCatalogFixture(mode);
+const catalogFixture = clientCatalogFixture(mode, contractsForToolFamilies);
 const verifier = createVerifierRun();
 const { path: lab } = await VerifierFixture.keepArtifacts({
   prefix: "rea-claude-client-",
@@ -255,6 +273,7 @@ await withVerifierCleanup(async () => {
           const { evidence } = await assertClientJavaScriptFixtureEvidence(
             observed,
             target,
+            toolContract,
           );
           const bytes = JSON.stringify(evidence);
           artifactDigest = createHash("sha256").update(bytes).digest("hex");
