@@ -184,6 +184,7 @@ export {
   decodeZipEntryText,
   zipEntryNameLimitations,
   zipEntryPath,
+  zipDirectoryRecords,
   zipListingCoverage,
   throwZipPackageFailure,
 } from "./ZipArtifactReader.js";

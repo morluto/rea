@@ -213,7 +213,7 @@ export class ZipArtifactReader implements ArtifactReader {
   readonly #source: NodeFileReader;
   readonly #reader: ZipReader<string>;
   readonly #streams = new Map<Readable, Promise<void>>();
-  readonly #enumerations = new Set<AsyncGenerator<Entry, void>>();
+  readonly #enumerations = new Set<AsyncGenerator<ZipDirectoryRecord, void>>();
   /** Running traversal steps, including the final accounting pass, that close joins. */
   readonly #traversalSteps = new Set<Promise<unknown>>();
   #closing = false;
@@ -274,20 +274,18 @@ export class ZipArtifactReader implements ArtifactReader {
     let prefixedMembers = 0;
     // Every directory record, listed or not, claims its local entry's bytes.
     const records: ZipLocalRecord[] = [];
-    const enumeration = typedZipFailures(
-      this.#reader.getEntriesGenerator({ decodeText: decodeZipEntryText }),
-    );
+    const enumeration = typedZipFailures(zipDirectoryRecords(this.#reader));
     this.#enumerations.add(enumeration);
     try {
-      for await (const entry of enumeration) {
+      for await (const { entry, declaredEntries } of enumeration) {
         await this.#source.verify();
         this.#assertOpen(signal);
-        // Later records are unmeasured, so this refusal names no required_value.
         if (records.length >= this.#memberCount)
           throw artifactReaderLimitFailure(
             "artifact_limits.zip.member_count",
             this.#memberCount,
             "count",
+            declaredEntries,
           );
         records.push({
           offset: entry.offset,
@@ -551,6 +549,37 @@ export const decodeZipEntryText = (
     return decodeStrictZipUtf8(bytes, "ZIP filename is not valid UTF-8");
   return encoding === "cp437" ? decodeZipCp437(bytes) : undefined;
 };
+
+/** One central-directory record and the record total the directory declares. */
+export interface ZipDirectoryRecord {
+  readonly entry: Entry;
+  readonly declaredEntries: number;
+}
+
+/**
+ * The central-directory records in order, each with the total the end of
+ * central directory declares, ZIP64 included. zip.js reports the total before
+ * it yields each record, so an entry budget can name the archive's
+ * requirement without reading the records after it. A non-ZIP64 total that
+ * wrapped past 65,535 grows only once zip.js reaches its declared end.
+ */
+export async function* zipDirectoryRecords<Type>(
+  reader: ZipReader<Type>,
+  // zip.js applies a signal to member reads, not to this enumeration.
+  options: { readonly signal?: AbortSignal } = {},
+): AsyncGenerator<ZipDirectoryRecord, void> {
+  let declaredEntries = 0;
+  for await (const entry of reader.getEntriesGenerator({
+    ...options,
+    decodeText: decodeZipEntryText,
+    // A ZIP64 total arrives as a bigint. zip.js refuses a total its
+    // directory bytes cannot hold, so every total it yields is exact.
+    onprogress: (_index, total) => {
+      declaredEntries = Number(total);
+    },
+  }))
+    yield { entry, declaredEntries };
+}
 
 /** An entry's name, from a valid Unicode Path extra field when it has one. */
 export const zipEntryPath = (entry: Entry): string => {

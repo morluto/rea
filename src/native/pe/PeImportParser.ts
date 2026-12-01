@@ -76,7 +76,7 @@ const dllBudget = (count: number, max: number): void => {
     throw peImportLimit(
       "dlls",
       max,
-      `Import inventory declares ${String(count)} descriptors, above the ${String(max)}-entry DLL allowance`,
+      `Import inventory lists more descriptors than the max_dlls allowance (${String(max)}); the null-terminated descriptor tables declare no total`,
     );
 };
 
@@ -85,7 +85,7 @@ const functionBudget = (count: number, max: number): void => {
     throw peImportLimit(
       "functions",
       max,
-      `Import inventory declares ${String(count)} functions, above the ${String(max)}-entry function allowance`,
+      `Import inventory lists more functions than the max_functions allowance (${String(max)}); the null-terminated thunk tables declare no total`,
     );
 };
 
