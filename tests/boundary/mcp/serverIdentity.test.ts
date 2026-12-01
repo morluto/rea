@@ -90,6 +90,18 @@ describe("server and catalog identity", () => {
     expect(changed.prompts_sha256).toBe(original.prompts_sha256);
   });
 
+  it("covers the advertised open-target prerequisite in the tool and combined digests", () => {
+    const contract = toolContract("search_strings");
+    expect(contract.availability).toBe("active-target");
+    const original = createCatalogDigests([contract], []);
+    // A server that predates the advertised prerequisite sentence.
+    const { availability: _omitted, ...undeclared } = contract;
+    const changed = createCatalogDigests([undeclared], []);
+    expect(changed.combined_sha256).not.toBe(original.combined_sha256);
+    expect(changed.tools_sha256).not.toBe(original.tools_sha256);
+    expect(changed.prompts_sha256).toBe(original.prompts_sha256);
+  });
+
   it("binds output schema profile and canonical output contracts into identity", () => {
     const contract = toolContract("binary_session");
     const profiles = createCatalogDigestProfiles([contract], []);
@@ -438,6 +450,21 @@ describe("active-target first contact over MCP", () => {
               }),
             ]),
           },
+        },
+      });
+      // A composed workflow with valid arguments is refused as a whole with
+      // the advertised recovery, not reported as a batch of child failures.
+      expect(
+        parseMcpToolError(
+          await client.callTool({
+            name: "batch_decompile",
+            arguments: { addresses: ["0x1000"] },
+          }),
+        ),
+      ).toMatchObject({
+        error: {
+          code: "target_unavailable",
+          remediation: { action: NO_TARGET_RECOVERY },
         },
       });
       await openTarget(client, executable);

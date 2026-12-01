@@ -1263,14 +1263,32 @@ describe("declared contract availability", () => {
     );
     expect(activeTarget.length).toBeGreaterThan(0);
     const tools = inventory({ processCaptureEnabled: false });
+    // A union input declares `path` inside its alternatives, not at the root.
+    const requiredFields = (
+      schema: Readonly<Record<string, unknown>>,
+    ): readonly unknown[] => [
+      ...(Array.isArray(schema["required"]) ? schema["required"] : []),
+      ...["anyOf", "oneOf", "allOf"].flatMap((key) => {
+        const alternatives = schema[key];
+        return Array.isArray(alternatives)
+          ? alternatives.flatMap((alternative: Record<string, unknown>) =>
+              requiredFields(alternative),
+            )
+          : [];
+      }),
+    ];
+    const requiredOf = (name: string): readonly unknown[] => {
+      const contract = TOOL_CONTRACTS.find((entry) => entry.name === name);
+      if (contract === undefined) throw new Error(`missing contract ${name}`);
+      return requiredFields(
+        z.toJSONSchema(contract.inputSchema, { io: "input" }),
+      );
+    };
+    // Controls: these file-taking tools require `path` only in alternatives.
+    expect(requiredOf("inspect_python_pyc")).toContain("path");
+    expect(requiredOf("inspect_erlang_beam")).toContain("path");
     for (const contract of activeTarget) {
-      const input = z.toJSONSchema(contract.inputSchema, { io: "input" });
-      expect(
-        "required" in input && Array.isArray(input.required)
-          ? input.required
-          : [],
-        contract.name,
-      ).not.toContain("path");
+      expect(requiredOf(contract.name), contract.name).not.toContain("path");
       expect(tools.get(contract.name), contract.name).toMatchObject({
         available: false,
         reason: "target_required",
