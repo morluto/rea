@@ -98,7 +98,7 @@ export type {
   RetainedResourceScope,
 } from "./ArtifactResourceScope.js";
 export {
-  imageFileSizeRemediation,
+  selectedFileRequirement,
   closeArtifactResources,
   artifactFileCleanupError,
   projectArtifactCloseFailure,

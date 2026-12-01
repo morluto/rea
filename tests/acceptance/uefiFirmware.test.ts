@@ -634,6 +634,9 @@ cliTest(
       });
     const refused = {
       code: "invalid_request",
+      remediation: {
+        action: expect.stringMatching(/inspect[-_]uefi[-_]firmware/u),
+      },
       details: {
         issues: [
           {

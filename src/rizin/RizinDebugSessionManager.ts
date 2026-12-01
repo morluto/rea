@@ -54,6 +54,7 @@ import {
   AnalysisTimeoutError,
   cancelledBy,
   carriedReason,
+  OwnerCancellation,
 } from "../domain/analysisErrorCore.js";
 import {
   RIZIN_DEBUG_SESSION_TOOLS,
@@ -1184,7 +1185,9 @@ export class RizinDebugSessionManager {
     Result<{ readonly target_state: InferiorDispositionState }, AnalysisError>
   > {
     if (this.#closingAll)
-      return err(new AnalysisInputError("close_rizin_debug_session"));
+      return err(
+        cancelledBy("close_rizin_debug_session", OwnerCancellation.ownerClosed),
+      );
     const session = this.#sessions.get(sessionId);
     if (session === undefined)
       return err(

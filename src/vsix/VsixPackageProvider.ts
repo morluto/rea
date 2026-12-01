@@ -10,6 +10,7 @@ import {
   readStableArtifact,
   translateArtifactFailure,
   type StableArtifactSnapshot,
+  selectedFileRequirement,
 } from "../resources/index.js";
 import {
   classifyProviderFailure,
@@ -78,7 +79,10 @@ const vsixFileSizeFailure = (
     {
       ...details,
       retryable: false,
-      ...budgetRecovery("max_file_bytes", input.max_file_bytes),
+      limit: {
+        ...vsixPackageBudgetLimit("max_file_bytes", input.max_file_bytes),
+        ...selectedFileRequirement(cause),
+      },
     },
   );
 

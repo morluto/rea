@@ -174,14 +174,18 @@ export const projectSelectedArtifactFileFailure = (
   return undefined;
 };
 
-/** Explain the selected image read budget and its fixed upper bound. */
-export const imageFileSizeRemediation = (
-  selectedBytes: number,
-  maximumBytes: number,
-): string =>
-  selectedBytes >= maximumBytes
-    ? `The image exceeds the ${String(maximumBytes)}-byte input ceiling this operation accepts. This release has no runtime override. Select a smaller artifact.`
-    : `Raise max_file_bytes above ${String(selectedBytes)} bytes or select a smaller artifact; the limit is the caller-selected input read budget.`;
+/**
+ * The selected file's measured size as a refused file-size budget's
+ * `required_value`, so the shared refusal owner can say whether raising the
+ * budget can admit the file.
+ */
+export const selectedFileRequirement = (
+  cause: ArtifactReaderFailure,
+): { readonly required_value?: number } =>
+  cause.observedBytes !== undefined &&
+  cause.observedBytes <= BigInt(Number.MAX_SAFE_INTEGER)
+    ? { required_value: Number(cause.observedBytes) }
+    : {};
 
 /** Name an observed regular-file retry that admission will validate again. */
 export const regularFileSymlinkRecovery = (resolvedPath: string): string =>
