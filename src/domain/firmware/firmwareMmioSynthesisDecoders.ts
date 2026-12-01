@@ -1264,23 +1264,31 @@ const decodeArm64Stream = (options: {
           }
         }
       } else if ((word & 0x3f00_0000) >>> 0 === 0x0800_0000) {
-        // Load/Store Exclusive, Load-Acquire/Store-Release, and CAS/CASP
+        // Load/Store Exclusive, Load-Acquire/Store-Release, and CAS/CASP (including CASA/CASAL/CASPA/CASPAL where bit 22 is Acquire)
+        const bit31 = (word >>> 31) & 0x1;
         const o2 = (word >>> 23) & 0x1;
-        const isLoad = (word >>> 22) & 0x1;
+        const bit22 = (word >>> 22) & 0x1;
         const o1 = (word >>> 21) & 0x1;
-        if (o2 === 0 && isLoad === 0 && o1 === 1) {
-          // CASP writes Rs and Rs+1
+        if (o1 === 1 && o2 === 1) {
+          // CAS / CASA / CASL / CASAL / CASB* / CASH* overwrite Rs with the loaded comparison word
+          if (rs !== 31) states.delete(rs);
+        } else if (o1 === 1 && o2 === 0 && bit31 === 0) {
+          // CASP / CASPA / CASPL / CASPAL overwrite Rs and Rs+1
           if (rs !== 31) states.delete(rs);
           if (rs + 1 < 31) states.delete(rs + 1);
-        } else if (o2 === 1 && isLoad === 0 && o1 === 1) {
-          // CAS writes Rs
-          if (rs !== 31) states.delete(rs);
-        } else if (isLoad === 1) {
-          // LDXR / LDAXR / LDLAR (and pair LDXP / LDAXP when o1 === 1)
+        } else if (o1 === 1 && o2 === 0 && bit31 === 1) {
+          // Exclusive pair: LDXP/LDAXP (bit22=1) writes Rt and Rt2; STXP/STLXP (bit22=0) writes status Rs
+          if (bit22 === 1) {
+            if (rt !== 31) states.delete(rt);
+            if (rt2 !== 31) states.delete(rt2);
+          } else if (rs !== 31) {
+            states.delete(rs);
+          }
+        } else if (bit22 === 1) {
+          // LDXR / LDAXR / LDLAR write Rt
           if (rt !== 31) states.delete(rt);
-          if (o1 === 1 && rt2 !== 31) states.delete(rt2);
-        } else if (o2 === 0 && o1 === 0) {
-          // STXR / STLXR / STXP / STLXP write status register Rs only (STLR has o2 === 1 and writes no GPR)
+        } else if (o2 === 0) {
+          // STXR / STLXR write status register Rs (STLR/STLLR has o2=1 and writes no GPR)
           if (rs !== 31) states.delete(rs);
         }
       }

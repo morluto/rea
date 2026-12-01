@@ -569,12 +569,15 @@ describe("parseFirmwareMmioSynthesis across hardware ISAs", () => {
         mipsExtRes.value.syntheses.map((s) => s.synthesized_address),
     ).toEqual(["0xb8020000"]);
 
-    const a64Lit = Buffer.alloc(12, 0);
+    const a64Lit = Buffer.alloc(24, 0);
     a64Lit.writeUInt32LE(0x9004_8000, 0); // adrp x0, 0x09000000
     a64Lit.writeUInt32LE(0x5800_0002, 4); // ldr x2, .+0 (imm19 bits [15:10]=0)
-    a64Lit.writeUInt32LE(0xb940_0001, 8); // ldr w1, [x0, #0]
+    a64Lit.writeUInt32LE(0xb940_0001, 8); // ldr w1, [x0, #0] -> matches 0x9000000!
+    // casa x0, x1, [x2] (size=11, 001000, o2=1, L=1 acquire, o1=1, Rs=0, o0=0, Rt2=31, Rn=2, Rt=1 -> 0xc8e07c41): overwrites Rs=x0!
+    a64Lit.writeUInt32LE(0xc8e0_7c41, 12);
+    a64Lit.writeUInt32LE(0xb940_0403, 16); // ldr w3, [x0, #4] -> must NOT match!
     const a64LitRes = parseFirmwareMmioSynthesis({
-      artifact: { path: "/tmp/a64lit.bin", sha256: "7".repeat(64), bytes: 12 },
+      artifact: { path: "/tmp/a64lit.bin", sha256: "7".repeat(64), bytes: 24 },
       architecture: "arm64",
       baseAddressHex: "0x00000000",
       scanOffset: 0,
