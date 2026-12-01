@@ -6,9 +6,8 @@ import {
 import {
   TARGET_FAILURE_KINDS,
   TARGET_FAILURE_PROJECTIONS,
-  targetFailureRetry,
+  targetFailureRetryClass,
   type TargetFailureKind,
-  type TargetFailureRetry,
 } from "./targetFailure.js";
 import {
   domainErrorTag,
@@ -64,13 +63,6 @@ export interface AnalysisErrorClassification {
   readonly category: ErrorCategory;
   readonly retry: AnalysisRetryClass;
 }
-
-/** A target failure kind's public retry hint, as the shared retry class. */
-const TARGET_FAILURE_RETRY_CLASSES = {
-  backoff: "same_call",
-  after_change: "change_first",
-  none: "never",
-} as const satisfies Readonly<Record<TargetFailureRetry, AnalysisRetryClass>>;
 
 /** Domain tags whose classification depends on the error's own facts. */
 type SpecializedErrorTag =
@@ -167,8 +159,8 @@ const availableLaterCapability = (
 const kindClassification = (
   kind: TargetFailureKind,
 ): AnalysisErrorClassification => {
-  const { code, category, retry } = TARGET_FAILURE_PROJECTIONS[kind];
-  return { code, category, retry: TARGET_FAILURE_RETRY_CLASSES[retry] };
+  const { code, category, retryClass } = TARGET_FAILURE_PROJECTIONS[kind];
+  return { code, category, retry: retryClass };
 };
 
 const ARTIFACT_OPERATION_CLASSIFICATIONS = {
@@ -523,7 +515,7 @@ export const classifyAnalysisError = (
   if (error instanceof AnalysisTargetFailureError)
     return {
       ...kindClassification(error.failure.kind),
-      retry: TARGET_FAILURE_RETRY_CLASSES[targetFailureRetry(error.failure)],
+      retry: targetFailureRetryClass(error.failure),
     };
   if (error instanceof ProviderSelectionError)
     return PROVIDER_SELECTION_CLASSIFICATIONS[error.reason];

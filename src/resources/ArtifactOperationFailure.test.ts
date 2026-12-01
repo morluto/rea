@@ -186,7 +186,7 @@ it.each([
     expect(projectAnalysisError(generic)).toMatchObject({
       code: "unsupported_target",
       category: "unsupported_target",
-      retry: "none",
+      retry_class: "never",
       details: {
         operation: "inspect_artifact",
         path,
@@ -462,7 +462,7 @@ it("projects a session digest mismatch as admitted identity, not a retryable cha
       integrity_check: "admitted-identity",
     },
   });
-  expect(projected.retry).toBeUndefined();
+  expect(projected.retry_class).not.toBe("same_call");
 });
 
 it("names the failed integrity check through cleanup wrapping and public projection", () => {
@@ -569,7 +569,7 @@ it("reports a reader integrity failure as changed only for a changed check", () 
   expect(projectAnalysisError(changed)).toMatchObject({
     code: "artifact_changed",
     retryable: true,
-    retry: "backoff",
+    retry_class: "same_call",
     message: expect.stringContaining("changed during acquisition"),
     details: {
       path: "/target",
@@ -604,7 +604,7 @@ it("reports a reader integrity failure as changed only for a changed check", () 
       integrity_check: "admitted-identity",
     },
   });
-  expect(stale.retry).toBeUndefined();
+  expect(stale.retry_class).not.toBe("same_call");
 });
 
 // A reader's target reasons mean the bytes; only `path` names the
