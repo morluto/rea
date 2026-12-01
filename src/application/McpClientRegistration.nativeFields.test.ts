@@ -1,4 +1,7 @@
-import { registerMcpClientOnHost } from "../../tests/fixtures/mcpRegistration.js";
+import {
+  globalClient,
+  registerMcpClientOnHost,
+} from "../../tests/fixtures/mcpRegistration.js";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { beforeEach, afterEach, expect, it } from "vitest";
@@ -6,10 +9,6 @@ import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory
 import { ArtifactResourceScope } from "../resources/ArtifactResourceScope.js";
 import { clientConfigurationRecordSchema } from "./ClientConfigurationValues.js";
 import { parseGooseConfigurationYaml } from "./GooseConfigurationYaml.js";
-import {
-  mcpClientRegistrationProfile,
-  type McpRegistrationClient,
-} from "./McpRegistrationCatalog.js";
 let resources: ArtifactResourceScope;
 beforeEach(() => {
   resources = new ArtifactResourceScope();
@@ -18,18 +17,6 @@ afterEach(async () => {
   await resources.close();
 });
 const launcher = { command: "/fixture/server path", args: ["", "--mcp"] };
-const clientFor = (
-  path: string,
-  format: McpRegistrationClient["format"],
-  id: McpRegistrationClient["id"],
-): McpRegistrationClient => ({
-  id,
-  displayName: id,
-  configPath: path,
-  scope: "global",
-  format,
-  registrationProfile: mcpClientRegistrationProfile(id),
-});
 const settingsFixture = async (original: string) => {
   const directory = await createTestTempDirectory("rea-native-fields-");
   const path = join(directory, "settings.json");
@@ -63,7 +50,7 @@ it.each([
   async ({ format, id, text, key, metadata }) => {
     const { path } = await settingsFixture(text);
     const result = await registerMcpClientOnHost(
-      clientFor(path, format, id),
+      globalClient(path, format, id),
       launcher,
       undefined,
       resources,
@@ -133,7 +120,7 @@ it.each([
     const { path } = await settingsFixture(original);
     expect(
       await registerMcpClientOnHost(
-        clientFor(path, "json", id),
+        globalClient(path, "json", id),
         launcher,
         undefined,
         resources,
@@ -198,7 +185,7 @@ it.each([
     const { path } = await settingsFixture(original);
     expect(
       await registerMcpClientOnHost(
-        clientFor(path, "json", id),
+        globalClient(path, "json", id),
         launcher,
         undefined,
         resources,
