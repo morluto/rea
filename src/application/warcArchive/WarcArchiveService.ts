@@ -5,6 +5,7 @@ import {
   ArtifactReaderFailure,
   projectStableArtifactFailure,
   readStableArtifact,
+  selectedFileRequirement,
   stableArtifactInputOptions,
 } from "../../resources/index.js";
 import type {
@@ -26,16 +27,17 @@ import {
   type ProviderFailureDialect,
 } from "../../providers/classifyProviderFailure.js";
 import {
-  WARC_ARCHIVE_MAX_FILE_BYTES,
   WARC_ARCHIVE_OPERATION as operation,
   WARC_ARCHIVE_PROVIDER,
   type WarcArchive,
   type WarcArchiveArtifact,
 } from "../../domain/warcArchive/warcArchive.js";
 import {
+  WARC_FILE_BYTE_BUDGET,
   inspectWarcArchiveInputSchema,
   type InspectWarcArchiveInput,
 } from "../../domain/warcArchive/warcArchiveQuery.js";
+import { parameterBudgetLimit } from "../../domain/parameterBudget.js";
 import { parseWarcArchive } from "../../domain/warcArchive/parseWarcArchive.js";
 import {
   callerAnalysisParameters,
@@ -73,10 +75,6 @@ const warcFailureDialect = (
     path: input.path,
     description: "WARC archive",
     field: "path",
-    // `max_file_bytes` is the caller's budget, not a release ceiling: a value
-    // below WARC_ARCHIVE_MAX_FILE_BYTES can be raised on the next call, so the
-    // refusal advises that raise instead of claiming the release has no
-    // override.
     fileSize: (cause, details) =>
       cause.boundary === "file-size"
         ? new AnalysisResourceConstraintError(
@@ -87,9 +85,14 @@ const warcFailureDialect = (
             {
               ...details,
               retryable: false,
-              remediationAction: fileByteBudgetRemediation(
-                input.max_file_bytes,
-              ),
+              limit: {
+                ...parameterBudgetLimit(
+                  "max_file_bytes",
+                  WARC_FILE_BYTE_BUDGET,
+                  input.max_file_bytes,
+                ),
+                ...selectedFileRequirement(cause),
+              },
             },
           )
         : fixedCeilingConstraint(
@@ -138,16 +141,6 @@ const withoutOmitted = (
     if (value !== undefined) parameters[name] = value as JsonValue;
   return parameters;
 };
-
-/**
- * Remediation for the caller-selected `max_file_bytes` budget. At the schema
- * maximum there is no value left to raise, so the advice names that ceiling
- * rather than an impossible raise.
- */
-const fileByteBudgetRemediation = (selected: number): string =>
-  selected >= WARC_ARCHIVE_MAX_FILE_BYTES
-    ? `max_file_bytes is at this operation's maximum of ${String(WARC_ARCHIVE_MAX_FILE_BYTES)} bytes; select an archive within that bound.`
-    : `Raise max_file_bytes above ${String(selected)}, up to ${String(WARC_ARCHIVE_MAX_FILE_BYTES)}, or select a smaller archive. The budget applies on the next call; repeating the unchanged request does not raise it.`;
 
 const readArchive = async (
   input: InspectWarcArchiveInput,

@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { writeFile } from "node:fs/promises";
+import { truncate, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { gzipSync } from "node:zlib";
 import { expect, it } from "vitest";
@@ -7,7 +7,10 @@ import { ArtifactResourceScope } from "../../resources/ArtifactResourceScope.js"
 import { createTestTempDirectory } from "../../../tests/fixtures/temporaryDirectory.js";
 import { AnalysisInputError } from "../../domain/analysisErrorCore.js";
 import { projectAnalysisError } from "../../domain/analysisErrorProjection.js";
-import { warcArchiveSchema } from "../../domain/warcArchive/warcArchive.js";
+import {
+  WARC_ARCHIVE_MAX_FILE_BYTES,
+  warcArchiveSchema,
+} from "../../domain/warcArchive/warcArchive.js";
 import { inspectWarcArchiveEvidence } from "./WarcArchiveService.js";
 
 const PAYLOAD = "HTTP/1.1 200 OK\r\n\r\nbody";
@@ -147,27 +150,32 @@ it("reports the selected path and cause when the archive cannot be resolved", as
   }
 });
 
-it("advises raising a caller-selected max_file_bytes instead of a fixed ceiling", async () => {
-  // A budget below the schema maximum can be raised on the next call, so the
-  // refusal must not claim this release has no override.
-  const path = await inputFile("crawl.warc", RECORD);
-  const resources = new ArtifactResourceScope();
-  try {
-    const result = await inspectWarcArchiveEvidence(
-      { path, max_file_bytes: 8 },
-      resources,
-    );
-    if (result.ok) throw new Error("expected a file-size refusal");
-    const projected = projectAnalysisError(result.error);
-    expect(projected.remediation.action).toContain(
-      "Raise max_file_bytes above 8",
-    );
-    expect(projected.remediation.action).not.toContain("no runtime override");
-    expect(projected.details?.reported_limits).toEqual({ max_file_bytes: 8 });
-  } finally {
-    await resources.close();
-  }
-});
+it.each([Buffer.byteLength(RECORD), WARC_ARCHIVE_MAX_FILE_BYTES + 1])(
+  "reports a measured WARC file requirement of %i bytes",
+  async (size) => {
+    const path = await inputFile("crawl.warc", RECORD);
+    await truncate(path, size);
+    const resources = new ArtifactResourceScope();
+    try {
+      const result = await inspectWarcArchiveEvidence(
+        { path, max_file_bytes: 8 },
+        resources,
+      );
+      if (result.ok) throw new Error("expected a file-size refusal");
+      const projected = projectAnalysisError(result.error);
+      expect(projected.details?.refusal).toMatchObject({
+        kind: "adjustable_budget",
+        control: "max_file_bytes",
+        effective_value: 8,
+        range: { minimum: 1, maximum: WARC_ARCHIVE_MAX_FILE_BYTES },
+        required_value: size,
+      });
+      expect(projected.details?.reported_limits).toEqual({ max_file_bytes: 8 });
+    } finally {
+      await resources.close();
+    }
+  },
+);
 
 it("keeps omitted limits omitted in Evidence parameters", async () => {
   // Defaults resolved for execution are not caller choices; a saved record
