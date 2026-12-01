@@ -22,14 +22,14 @@ const quoted = (input: string): { value: string; end: number } | null => {
       : { value: input.slice(1, end).replace(/\r/g, ""), end: end + 1 };
   }
   if (!input.startsWith('"')) return null;
-  const output = Buffer.alloc(input.length * 3);
-  let length = 0;
+  // Decoded bytes are collected per run, so allocation follows the field, not the rest of the line.
+  const output: Buffer[] = [];
   for (let index = 1; index < input.length;) {
     const character = input[index];
     if (character === '"') {
       try {
         return {
-          value: utf8.decode(output.subarray(0, length)),
+          value: utf8.decode(Buffer.concat(output)),
           end: index + 1,
         };
       } catch {
@@ -47,14 +47,14 @@ const quoted = (input: string): { value: string; end: number } | null => {
         input[index] !== "\n" &&
         input[index] !== "\\"
       );
-      length += output.write(input.slice(start, index), length, "utf8");
+      output.push(Buffer.from(input.slice(start, index), "utf8"));
       continue;
     }
     const escaped = input[index + 1];
     if (escaped === undefined) return null;
     const simple = escapes.get(escaped);
     if (simple !== undefined) {
-      output[length++] = simple;
+      output.push(Buffer.of(simple));
       index += 2;
       continue;
     }
@@ -65,11 +65,11 @@ const quoted = (input: string): { value: string; end: number } | null => {
       if (encoded.length !== digits || !/^[a-f\d]+$/i.test(encoded))
         return null;
       const point = Number.parseInt(encoded, 16);
-      if (escaped === "x") output[length++] = point;
+      if (escaped === "x") output.push(Buffer.of(point));
       else {
         if (point > 0x10ffff || (point >= 0xd800 && point <= 0xdfff))
           return null;
-        length += output.write(String.fromCodePoint(point), length, "utf8");
+        output.push(Buffer.from(String.fromCodePoint(point), "utf8"));
       }
       index += 2 + digits;
       continue;
@@ -78,7 +78,7 @@ const quoted = (input: string): { value: string; end: number } | null => {
     if (!/^[0-7]{3}$/.test(octal)) return null;
     const byte = Number.parseInt(octal, 8);
     if (byte > 255) return null;
-    output[length++] = byte;
+    output.push(Buffer.of(byte));
     index += 4;
   }
   return null;
