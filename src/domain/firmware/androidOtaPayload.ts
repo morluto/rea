@@ -1,3 +1,4 @@
+import { readUint32At, readUint64At } from "../binaryContainer.js";
 import {
   decodeZstandardFramesCooperative,
   type ZstandardFrameFailure,
@@ -205,16 +206,6 @@ const zstdWorkRefusal = (
 const androidOtaUnsupportedVersion = (version: bigint): string =>
   `Android OTA payload major version ${String(version)} is unsupported; this reader supports version 2 only`;
 
-const u32be = (bytes: Uint8Array, at: number): number =>
-  (((bytes[at] ?? 0) << 24) |
-    ((bytes[at + 1] ?? 0) << 16) |
-    ((bytes[at + 2] ?? 0) << 8) |
-    (bytes[at + 3] ?? 0)) >>>
-  0;
-
-const u64be = (bytes: Uint8Array, at: number): bigint =>
-  (BigInt(u32be(bytes, at)) << 32n) | BigInt(u32be(bytes, at + 4));
-
 export const hasAndroidOtaPayloadMagic = (prefix: Buffer): boolean =>
   prefix.length >= 4 && prefix.subarray(0, 4).equals(ANDROID_OTA_MAGIC_BYTES);
 
@@ -228,7 +219,7 @@ export const recognizeAndroidOtaPayload = (
 ): AndroidOtaPayloadRecognition | undefined => {
   if (!hasAndroidOtaPayloadMagic(prefix)) return undefined;
   if (prefix.length < 12) return { state: "recognized" };
-  const version = u64be(prefix, 4);
+  const version = readUint64At(prefix, 4, false);
   return version === ANDROID_OTA_MAJOR_VERSION
     ? { state: "recognized" }
     : { state: "refused", reason: androidOtaUnsupportedVersion(version) };
@@ -415,7 +406,7 @@ export const parseAndroidOtaHeader = (
         `Android OTA payload header is truncated: ${String(bytes.length)} bytes, expected ${String(ANDROID_OTA_HEADER_V2_BYTES)}`,
       ),
     );
-  const majorVersion = u64be(bytes, 4);
+  const majorVersion = readUint64At(bytes, 4, false);
   if (majorVersion !== ANDROID_OTA_MAJOR_VERSION)
     return err(unsupportedVersion(majorVersion));
   if (bytes.length < ANDROID_OTA_HEADER_V2_BYTES)
@@ -424,8 +415,8 @@ export const parseAndroidOtaHeader = (
         `Android OTA payload header is truncated: ${String(bytes.length)} bytes, expected ${String(ANDROID_OTA_HEADER_V2_BYTES)}`,
       ),
     );
-  const manifestSize = u64be(bytes, 12);
-  const metadataSignatureSize = u32be(bytes, 20);
+  const manifestSize = readUint64At(bytes, 12, false);
+  const metadataSignatureSize = readUint32At(bytes, 20, false);
   const size = asSafeUint(manifestSize, "manifest_size");
   if (!size.ok) return size;
   const manifestEnd = ANDROID_OTA_HEADER_V2_BYTES + size.value;
