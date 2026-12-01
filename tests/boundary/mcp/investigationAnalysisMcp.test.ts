@@ -442,7 +442,17 @@ it.each<{
           ...dossier,
           relationship_coverage: { status: "complete" },
         };
-        expect(() => parseEvidence(tampered)).toThrow();
+        expect(() => parseEvidence(tampered)).toThrow(
+          expect.objectContaining({
+            issues: [
+              expect.objectContaining({
+                path: ["evidence_id"],
+                message:
+                  "Evidence semantic identifier does not match its record",
+              }),
+            ],
+          }),
+        );
         const rejected = await client.callTool({
           name: "build_call_path",
           arguments: {

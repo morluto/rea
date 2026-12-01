@@ -668,7 +668,9 @@ it.runIf(!unsupportedHost).each(["cancelled", "output-limit", "process"])(
     });
     if (pid === undefined) throw new Error("worker not acquired");
     const acquiredPid = pid;
-    expect(() => process.kill(acquiredPid, 0)).toThrow();
+    expect(() => process.kill(acquiredPid, 0)).toThrow(
+      expect.objectContaining({ code: "ESRCH" }),
+    );
     await expect(access(ownedRoot)).rejects.toMatchObject({ code: "ENOENT" });
   },
 );

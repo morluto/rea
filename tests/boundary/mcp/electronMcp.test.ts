@@ -87,7 +87,7 @@ it("retains failed JavaScript inventory cleanup through server shutdown retries"
       },
     });
     expect(owners.size).toBe(1);
-    await expect(server.close()).rejects.toThrow();
+    await expect(server.close()).rejects.toThrow("REA session cleanup failed");
     blocked = false;
     await server.close();
     expect(owners.size).toBe(1);
