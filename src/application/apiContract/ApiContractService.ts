@@ -100,17 +100,13 @@ const documentEvidence = (input: OpenApiInput, result: ApiContract): Evidence =>
 const importDocument = async (
   input: OpenApiInput,
   bytes: Buffer,
-  sha256: string,
+  artifact: ApiContractArtifact,
   signal?: AbortSignal,
 ): Promise<Result<Evidence, AnalysisError>> => {
   const document = decodeDocument(bytes, input.path);
   if (!document.ok) return document;
   const parsed = await completeApiContractSteps(
-    documentSteps(document.value, {
-      path: input.path,
-      sha256,
-      bytes: bytes.length,
-    }),
+    documentSteps(document.value, artifact),
     signal,
   );
   if (!parsed.ok) {
@@ -151,15 +147,13 @@ export const inspectApiContractEvidence = async (
   const result = await importDocument(
     input,
     source.value.bytes,
-    source.value.sha256,
+    source.value.artifact,
     options.signal,
   );
   if (!result.ok)
     result.error.retainPartialObservation({
       kind: "file-snapshot-hash",
-      path: input.path,
-      sha256: source.value.sha256,
-      bytes: source.value.bytes.length,
+      ...source.value.artifact,
     });
   return result;
 };
