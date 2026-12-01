@@ -1001,25 +1001,55 @@ export async function inventoryRomfsImage(
     return ok(undefined);
   };
   const walked = await walk();
-  const stoppedBy = walked.ok ? undefined : walked.error;
+  let stoppedBy: RomfsWalkFailure | undefined = walked.ok
+    ? undefined
+    : walked.error;
   if (stoppedBy !== undefined) complete = false;
 
-  // Resolve hard link targets once every listed header offset is known.
+  // Resolve hard link targets once every listed header offset is known. Each
+  // resolved target repeats a full path, so it is charged to the same path
+  // budget as listed paths before it is published; once the budget is spent,
+  // the remaining targets stay unknown.
   const pathsByHeaderOffset = new Map(
     entries.map((entry) => [entry.headerOffset, entry.path]),
   );
+  let hardlinkTargetsExhausted = false;
+  const budgetSpentLimitation = `romfs hardlink target was not resolved because expanded paths reached the ${String(maxPathBytes)}-byte path budget; hardlink_target is unknown.`;
   const resolvedEntries = entries.map((entry): RomfsEntry => {
     if (entry.entryType !== "hardlink") return entry;
-    const hardlinkTarget = pathsByHeaderOffset.get(entry.specInfo) ?? null;
+    const listedTarget = pathsByHeaderOffset.get(entry.specInfo) ?? null;
+    let hardlinkTarget: string | null = null;
+    let limitation: string | undefined;
+    if (listedTarget === null) {
+      limitation = `romfs hardlink target header ${formatHex32(entry.specInfo)} is not a listed entry; hardlink_target is unknown.`;
+    } else if (hardlinkTargetsExhausted) {
+      limitation = budgetSpentLimitation;
+    } else {
+      const targetCharge = Buffer.byteLength(listedTarget, "utf8");
+      if (pathBudget.tryCharge(targetCharge)) {
+        hardlinkTarget = listedTarget;
+      } else {
+        hardlinkTargetsExhausted = true;
+        complete = false;
+        stoppedBy ??= decodeLimit(
+          ROMFS_FORMAT,
+          `romfs expanded paths exceed the ${String(maxPathBytes)}-byte path budget`,
+          {
+            name: ROMFS_PATH_BYTES_LIMIT,
+            maximum: maxPathBytes,
+            required: pathBudget.used + targetCharge,
+          },
+          { offset: entry.headerOffset + 4, field: "spec_info" },
+        );
+        limitation = budgetSpentLimitation;
+      }
+    }
     return {
       ...entry,
       limitations:
-        hardlinkTarget === null
-          ? [
-              ...entry.limitations,
-              `romfs hardlink target header ${formatHex32(entry.specInfo)} is not a listed entry; hardlink_target is unknown.`,
-            ]
-          : entry.limitations,
+        limitation === undefined
+          ? entry.limitations
+          : [...entry.limitations, limitation],
       metadata: { ...entry.metadata, hardlink_target: hardlinkTarget },
     };
   });

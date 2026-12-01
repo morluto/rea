@@ -55,7 +55,8 @@ coverage `unknown`.
 - **Hard links** (type `0`, excluding `.` and `..`): listed as `metadata`
   entries with their target header offset in `spec_info` and a limitation,
   without dereferencing. `hardlink_target` names the logical path of the listed
-  entry at that offset, or is `null` when the header is not a listed entry.
+  entry at that offset, or is `null` when the header is not a listed entry or
+  the expanded path allowance was spent before the target was resolved.
   Artifact comparison compares a hard link by `hardlink_target`, so a link
   moved to another file is a change, and a `null` target is unknown.
 - **Block devices, character devices, sockets, and FIFOs** (types `4` through
@@ -83,7 +84,7 @@ limit. Traversal enforces four release-fixed representation ceilings:
 - Directory nesting depth: 64 levels (`The romfs directory depth allowance`)
 - Visited headers: 65,536 entries (`The romfs entry count allowance`)
 - Single volume or entry name: 1,024 bytes (`The romfs filename byte allowance`)
-- Aggregate expanded logical and source path bytes: 16 MiB
-  (`The romfs expanded path allowance`)
+- Aggregate expanded logical and source path bytes, including each resolved
+  `hardlink_target`: 16 MiB (`The romfs expanded path allowance`)
 
 Readable regular file bytes also share `artifact_limits.expanded_bytes`.

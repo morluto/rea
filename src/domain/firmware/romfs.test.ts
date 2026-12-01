@@ -321,6 +321,46 @@ describe("romfs domain parser", () => {
     }
   });
 
+  it("charges resolved hardlink targets to the path budget", async () => {
+    const built = buildRomfsImage({
+      entries: [
+        { kind: "file", name: "aaaa", content: "x" },
+        { kind: "hardlink", name: "b", targetPath: "aaaa" },
+        { kind: "hardlink", name: "c", targetPath: "aaaa" },
+      ],
+    });
+    // Listed paths charge 8 + 2 + 2 bytes; each resolved target charges 4.
+    const reader = { ...bufferReader(built.bytes), maxPathBytes: 16 };
+
+    const refused = await parseRomfsImage(built.bytes.length, reader);
+    expect(refused.ok).toBe(false);
+    if (!refused.ok) {
+      expect(
+        refused.error.failure.kind === "limit"
+          ? refused.error.failure.limit.name
+          : null,
+      ).toBe(ROMFS_PATH_BYTES_LIMIT);
+    }
+
+    const partial = await inventoryRomfsImage(built.bytes.length, reader);
+    expect(partial.ok).toBe(true);
+    if (!partial.ok) return;
+    expect(partial.value.complete).toBe(false);
+    expect(partial.value.stoppedBy?.kind).toBe("limit");
+    const byPath = new Map(partial.value.entries.map((e) => [e.path, e]));
+    expect(byPath.get("b")?.metadata.hardlink_target).toBe("aaaa");
+    expect(byPath.get("c")?.metadata.hardlink_target).toBeNull();
+    expect(byPath.get("c")?.limitations).toContainEqual(
+      expect.stringMatching(/path budget; hardlink_target is unknown/u),
+    );
+
+    const roomy = await parseRomfsImage(built.bytes.length, {
+      ...bufferReader(built.bytes),
+      maxPathBytes: 20,
+    });
+    expect(roomy.ok).toBe(true);
+  });
+
   it("records superblock checksum mismatch as a limitation and drops completeness", async () => {
     const built = buildRomfsImage({
       volumeName: "bad-sb",
