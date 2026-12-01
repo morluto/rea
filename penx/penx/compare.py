@@ -1,0 +1,220 @@
+"""Compare two code exports element by element: Pen's (`Export(..., "html-css", ..., {includeLayerIds: true})`)
+and penx's render.
+
+Elements are keyed by `data-pencil-id`. Ids repeat inside instances (copies keep their prototype's id), so
+the key is the chain of ancestor ids plus the occurrence number among siblings with the same chain.
+Elements without an id (wrappers, fill layers, the page canvas) are transparent: their children attach to
+the nearest ancestor with an id.
+
+Reported:
+- structure: matched keys / union of keys (Jaccard), elements only on one side, tag agreement;
+- text: identical text content of matched elements;
+- style: per CSS property, matched elements whose values agree (numbers within 0.01, colours compared
+  case-insensitively, whitespace normalised), differ, or are set on one side only.
+"""
+from __future__ import annotations
+
+import re
+from collections import Counter, defaultdict
+from dataclasses import dataclass, field
+from html.parser import HTMLParser
+
+VOID = {"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr"}
+NUMBER = re.compile(r"-?\d*\.?\d+(?:e[-+]?\d+)?")
+
+
+@dataclass
+class Element:
+    tag: str
+    pid: str | None
+    style: dict
+    text: str = ""
+    children: list["Element"] = field(default_factory=list)
+
+
+class _Parser(HTMLParser):
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.root = Element("#root", None, {})
+        self.stack = [self.root]
+        self.raw_depth = 0  # inside <style>/<script>
+
+    def handle_starttag(self, tag, attrs):
+        a = dict(attrs)
+        if tag in ("style", "script"):
+            self.raw_depth += 1
+            return
+        if tag == "br":
+            self.stack[-1].text += "\n"
+            return
+        e = Element(tag, a.get("data-pencil-id"), parse_style(a.get("style") or ""))
+        self.stack[-1].children.append(e)
+        if tag not in VOID:
+            self.stack.append(e)
+
+    def handle_startendtag(self, tag, attrs):
+        if tag == "br":
+            self.stack[-1].text += "\n"
+            return
+        a = dict(attrs)
+        self.stack[-1].children.append(Element(tag, a.get("data-pencil-id"), parse_style(a.get("style") or "")))
+
+    def handle_endtag(self, tag):
+        if tag in ("style", "script"):
+            self.raw_depth = max(0, self.raw_depth - 1)
+            return
+        if tag in VOID:
+            return
+        for i in range(len(self.stack) - 1, 0, -1):
+            if self.stack[i].tag == tag:
+                del self.stack[i:]
+                return
+
+    def handle_data(self, data):
+        if self.raw_depth == 0 and data.strip():
+            self.stack[-1].text += data
+
+
+def parse_style(s: str) -> dict:
+    """Split `a: b; c: d` at semicolons outside parentheses and quotes."""
+    out, buf, depth, quote = {}, "", 0, None
+    for ch in s + ";":
+        if quote:
+            buf += ch
+            if ch == quote:
+                quote = None
+        elif ch in "'\"":
+            quote = ch
+            buf += ch
+        elif ch == "(":
+            depth += 1
+            buf += ch
+        elif ch == ")":
+            depth -= 1
+            buf += ch
+        elif ch == ";" and depth == 0:
+            if ":" in buf:
+                k, v = buf.split(":", 1)
+                out[k.strip().lower()] = " ".join(v.split())
+            buf = ""
+        else:
+            buf += ch
+    return out
+
+
+def parse(html: str) -> Element:
+    p = _Parser()
+    p.feed(html)
+    p.close()
+    return p.root
+
+
+def keyed(root: Element) -> dict[str, Element]:
+    """Elements with an id, keyed by ancestor-id chain plus sibling occurrence."""
+    out: dict[str, Element] = {}
+
+    def visit(e: Element, prefix: str, seen: Counter):
+        for c in e.children:
+            if c.pid is None:
+                visit(c, prefix, seen)
+                continue
+            base = f"{prefix}/{c.pid}"
+            n = seen[base]
+            seen[base] += 1
+            key = f"{base}#{n}" if n else base
+            out[key] = c
+            visit(c, key, Counter())
+
+    visit(root, "", Counter())
+    return out
+
+
+def _text(e: Element) -> str:
+    return " ".join(e.text.split())
+
+
+def normalize(v: str) -> str:
+    v = " ".join(v.split()).lower()
+    v = re.sub(r"\s*,\s*", ", ", v)
+    v = re.sub(r"\(\s*", "(", v)
+    return re.sub(r"\s*\)", ")", v)
+
+
+def same_value(a: str, b: str) -> bool:
+    a, b = normalize(a), normalize(b)
+    if a == b:
+        return True
+    na, nb = NUMBER.findall(a), NUMBER.findall(b)
+    if len(na) != len(nb) or NUMBER.sub("#", a) != NUMBER.sub("#", b):
+        return False
+    return all(abs(float(x) - float(y)) <= 0.01 for x, y in zip(na, nb))
+
+
+def compare(reference_html: str, candidate_html: str, examples: int = 3) -> dict:
+    """`reference` is Pen's export, `candidate` penx's render."""
+    ref, cand = keyed(parse(reference_html)), keyed(parse(candidate_html))
+    both = [k for k in ref if k in cand]
+    only_ref = [k for k in ref if k not in cand]
+    only_cand = [k for k in cand if k not in ref]
+    union = len(ref) + len(only_cand)
+    tags = sum(1 for k in both if ref[k].tag == cand[k].tag)
+    texts = [k for k in both if _text(ref[k]) or _text(cand[k])]
+    text_same = sum(1 for k in texts if _text(ref[k]) == _text(cand[k]))
+    props: dict[str, Counter] = defaultdict(Counter)
+    samples: dict[str, list] = defaultdict(list)
+    decl_total = decl_same = 0
+    for k in both:
+        a, b = ref[k].style, cand[k].style
+        for p in sorted(set(a) | set(b)):
+            decl_total += 1
+            if p in a and p in b:
+                if same_value(a[p], b[p]):
+                    props[p]["same"] += 1
+                    decl_same += 1
+                    continue
+                props[p]["differ"] += 1
+                kind = "differ"
+            else:
+                kind = "pen-only" if p in a else "penx-only"
+                props[p][kind] += 1
+            if len(samples[p]) < examples:
+                samples[p].append({"key": k, "kind": kind, "pen": a.get(p), "penx": b.get(p)})
+    rows = []
+    for p, c in props.items():
+        total = sum(c.values())
+        rows.append({"property": p, "total": total, "same": c["same"], "differ": c["differ"],
+                     "penOnly": c["pen-only"], "penxOnly": c["penx-only"],
+                     "agreement": round(c["same"] / total, 4) if total else 1.0, "examples": samples[p]})
+    rows.sort(key=lambda r: (r["agreement"], -r["total"]))
+    return {
+        "elements": {"pen": len(ref), "penx": len(cand), "matched": len(both), "penOnly": len(only_ref),
+                     "penxOnly": len(only_cand)},
+        "structure": round(len(both) / union, 4) if union else 1.0,
+        "tags": round(tags / len(both), 4) if both else 1.0,
+        "text": {"compared": len(texts), "same": text_same,
+                 "agreement": round(text_same / len(texts), 4) if texts else 1.0},
+        "style": {"declarations": decl_total, "same": decl_same,
+                  "agreement": round(decl_same / decl_total, 4) if decl_total else 1.0, "properties": rows},
+        "examples": {"penOnly": only_ref[:examples * 3], "penxOnly": only_cand[:examples * 3]},
+    }
+
+
+def markdown(r: dict, title: str) -> str:
+    e = r["elements"]
+    lines = [f"## {title}", "",
+             "| measure | value |", "| --- | --- |",
+             f"| structure (matched / union of element keys) | {r['structure']:.2%} ({e['matched']} / "
+             f"{e['matched'] + e['penOnly'] + e['penxOnly']}) |",
+             f"| elements Pen / penx | {e['pen']} / {e['penx']} (only Pen {e['penOnly']}, only penx {e['penxOnly']}) |",
+             f"| same tag | {r['tags']:.2%} |",
+             f"| same text | {r['text']['agreement']:.2%} ({r['text']['same']} / {r['text']['compared']}) |",
+             f"| same CSS declarations | {r['style']['agreement']:.2%} ({r['style']['same']} / "
+             f"{r['style']['declarations']}) |", "",
+             "| property | agree | differ | Pen only | penx only | example (Pen → penx) |",
+             "| --- | ---: | ---: | ---: | ---: | --- |"]
+    for p in r["style"]["properties"]:
+        ex = p["examples"][0] if p["examples"] else None
+        sample = f"`{ex['pen']}` → `{ex['penx']}`" if ex else ""
+        lines.append(f"| {p['property']} | {p['agreement']:.1%} | {p['differ']} | {p['penOnly']} | {p['penxOnly']} | "
+                     f"{sample.replace('|', '\\|')} |")
+    return "\n".join(lines) + "\n"

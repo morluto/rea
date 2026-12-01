@@ -389,6 +389,47 @@ def cmd_shot(a) -> int:
     return EXIT_FINDINGS if any(s.horizontal_scroll for s in run.shots) else EXIT_OK
 
 
+def cmd_compare(a) -> int:
+    from .compare import compare, markdown  # noqa: PLC0415
+
+    try:
+        reference = Path(a.pen_export).read_text(encoding="utf-8")
+    except OSError as exc:
+        sys.stderr.write(f"{a.pen_export}: {exc}\n")
+        return EXIT_LOAD
+    if Path(a.candidate).suffix.lower() in (".html", ".htm"):
+        try:
+            candidate = Path(a.candidate).read_text(encoding="utf-8")
+        except OSError as exc:
+            sys.stderr.write(f"{a.candidate}: {exc}\n")
+            return EXIT_LOAD
+    else:
+        res = _render(a, a.candidate)
+        if isinstance(res, int):
+            return res
+        candidate = res.html
+    r = {"pen": a.pen_export, "penx": a.candidate, **compare(reference, candidate)}
+    if a.markdown:
+        Path(a.markdown).write_text(markdown(r, a.title or f"{Path(a.candidate).name} vs Pen export"),
+                                    encoding="utf-8")
+    if a.json:
+        _emit_json(r)
+    else:
+        e = r["elements"]
+        print(f"{a.pen_export} (Pen) vs {a.candidate} (penx)")
+        print(f"  structure {r['structure']:.2%}: matched {e['matched']}, only Pen {e['penOnly']}, "
+              f"only penx {e['penxOnly']}")
+        print(f"  same tag {r['tags']:.2%}, same text {r['text']['agreement']:.2%}, "
+              f"same CSS declarations {r['style']['agreement']:.2%}")
+        for p in r["style"]["properties"][:15]:
+            if p["agreement"] < 1:
+                print(f"  {p['property']:<24} {p['agreement']:.1%} of {p['total']} (differ {p['differ']}, "
+                      f"Pen only {p['penOnly']}, penx only {p['penxOnly']})")
+    if a.min_structure is not None and r["structure"] < a.min_structure:
+        return EXIT_FINDINGS
+    return EXIT_OK
+
+
 def _render_options(p: argparse.ArgumentParser) -> None:
     p.add_argument("--page", help="page index, id or name (default: the first page)")
     p.add_argument("--node", metavar="ID", help="render only this node")
@@ -466,6 +507,18 @@ def build_parser() -> argparse.ArgumentParser:
     sh.add_argument("--json", action="store_true")
     _render_options(sh)
     sh.set_defaults(func=cmd_shot)
+
+    c = sub.add_parser("compare", help="compare Pen's html-css export (with layer ids) to penx's render, element "
+                                       "by element")
+    c.add_argument("pen_export", help="HTML Pen exported with includeLayerIds")
+    c.add_argument("candidate", help=".pen document to render, or an .html penx rendered")
+    c.add_argument("--json", action="store_true")
+    c.add_argument("--markdown", metavar="FILE", help="also write the result as a Markdown table")
+    c.add_argument("--title", help="heading for --markdown")
+    c.add_argument("--min-structure", type=float, metavar="RATIO",
+                   help="exit 1 when the structure match is below this ratio (0..1)")
+    _render_options(c)
+    c.set_defaults(func=cmd_compare)
 
     for name, stage in PLANNED.items():
         s = sub.add_parser(name, help=f"(planned for {stage})")
