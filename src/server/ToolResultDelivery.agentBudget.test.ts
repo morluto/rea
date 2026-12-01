@@ -21,10 +21,7 @@ import {
 const VALID_SEED_BYTES = 8192;
 import type { Evidence } from "../domain/evidence.js";
 import { McpToolRequest, runMcpToolRequest } from "./McpToolRequest.js";
-import {
-  AGENT_BUDGET_DELIVERY_META,
-  ToolResultDelivery,
-} from "./ToolResultDelivery.js";
+import { ToolResultDelivery } from "./ToolResultDelivery.js";
 import { measureMcpResultWithinBudget } from "./toolResultEncoding.js";
 import {
   readRetainedEvidenceResource,
@@ -66,6 +63,10 @@ const deliver = (
   );
 };
 
+/** The delivery facts inside a budget-replaced structured result. */
+const deliveryOf = (result: { readonly structuredContent?: unknown }) =>
+  (result.structuredContent as { readonly delivery?: unknown }).delivery;
+
 const frameBytes = (result: unknown): number => {
   const measured = measureMcpResultWithinBudget(
     result,
@@ -75,7 +76,7 @@ const frameBytes = (result: unknown): number => {
   return measured.bytes;
 };
 
-it("counts the delivery facts in the frame check, at the exact boundary", async () => {
+it("counts the delivery facts and the link in the frame check, at the exact boundary", async () => {
   const evidence = await largeEntropyEvidence();
   const unlimited = deliver(
     new ToolResultDelivery(1024 * 1024 * 1024),
@@ -83,7 +84,7 @@ it("counts the delivery facts in the frame check, at the exact boundary", async 
     new EvidenceLedger(),
   );
   expect(unlimited.isError).not.toBe(true);
-  expect(unlimited._meta?.[AGENT_BUDGET_DELIVERY_META]).toBeDefined();
+  expect(deliveryOf(unlimited)).toBeDefined();
   // Frames near the summary's size are far below the complete record, so
   // they carry no resource link: measure the response without it.
   expect(unlimited.content.at(-1)?.type).toBe("resource_link");
@@ -111,9 +112,9 @@ it("counts the delivery facts in the frame check, at the exact boundary", async 
     },
   });
 
-  // The reservation is an upper bound: with room for it the response is sent
-  // and the whole frame, delivery facts included, fits the frame budget.
-  const roomy = new ToolResultDelivery(total + 64 + 1024);
+  // With room for the frame the response is sent, and the whole frame,
+  // delivery facts included, fits the frame budget.
+  const roomy = new ToolResultDelivery(total + 1024);
   const sent = deliver(roomy, evidence, new EvidenceLedger());
   expect(sent.isError).not.toBe(true);
   expect(frameBytes(sent)).toBeLessThanOrEqual(roomy.resultBudgetBytes);
@@ -130,7 +131,7 @@ it("reads the budget seed from the environment the server captured, not the proc
       evidence,
       new EvidenceLedger(),
     );
-    expect(defaulted._meta?.[AGENT_BUDGET_DELIVERY_META]).toMatchObject({
+    expect(deliveryOf(defaulted)).toMatchObject({
       budget_bytes: DEFAULT_AGENT_RESULT_BUDGET_BYTES,
       budget_source: "default",
     });
@@ -145,7 +146,7 @@ it("reads the budget seed from the environment the server captured, not the proc
       evidence,
       new EvidenceLedger(),
     );
-    expect(seeded._meta?.[AGENT_BUDGET_DELIVERY_META]).toMatchObject({
+    expect(deliveryOf(seeded)).toMatchObject({
       budget_bytes: VALID_SEED_BYTES,
       budget_source: "setting",
     });
@@ -160,7 +161,7 @@ it("reads the budget seed from the environment the server captured, not the proc
       evidence,
       new EvidenceLedger(),
     );
-    expect(invalid._meta?.[AGENT_BUDGET_DELIVERY_META]).toBeUndefined();
+    expect(deliveryOf(invalid)).toBeUndefined();
     expect((invalid.structuredContent as Evidence).operation).toBe(
       "inspect_byte_entropy",
     );
@@ -275,10 +276,7 @@ it("links the complete record only when one read can fit the frame, and refuses 
   );
   const escapedResult = deliver(escaped, evidence, new EvidenceLedger());
   expect(escapedResult.isError).not.toBe(true);
-  expect(escapedResult.content.map(({ type }) => type)).toEqual([
-    "text",
-    "text",
-  ]);
+  expect(escapedResult.content.map(({ type }) => type)).toEqual(["text"]);
   // REA's single-string limit bounds a read as well as its bytes.
   expect(retainedEvidenceReadFits(evidence, 64 * 1024 * 1024)).toBe(true);
   expect(
@@ -290,7 +288,7 @@ it("links the complete record only when one read can fit the frame, and refuses 
   const narrow = new ToolResultDelivery(completeBytes);
   const unlinked = deliver(narrow, evidence, new EvidenceLedger());
   expect(unlinked.isError).not.toBe(true);
-  expect(unlinked.content.map(({ type }) => type)).toEqual(["text", "text"]);
+  expect(unlinked.content.map(({ type }) => type)).toEqual(["text"]);
   expect(() =>
     readRetainedEvidenceResource(
       uri,

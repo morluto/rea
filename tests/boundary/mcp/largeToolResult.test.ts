@@ -11,14 +11,15 @@ import { describe, expect, it } from "vitest";
 import { z } from "zod";
 
 import { createAnalysisExecution } from "../../../src/ports/AnalysisProvider.js";
-import { MCP_TRANSPORT_EVIDENCE_SUMMARY } from "../../../src/domain/analysisErrorPresentation.js";
+import { MCP_TRANSPORT_EVIDENCE_RECORDS } from "../../../src/domain/analysisErrorPresentation.js";
+import { createServer } from "../../../src/server/createServer.js";
+import { createTestBinarySession } from "../../fixtures/binarySession.js";
 import { toolContract } from "../../../src/contracts/toolContracts.js";
 import {
   createEvidence,
   parseEvidence,
   type Evidence,
 } from "../../../src/domain/evidence.js";
-import { analysisErrorProjectionSchema } from "../../../src/domain/analysisErrorProjectionSchema.js";
 import {
   jsonObjectSchema,
   type JsonValue,
@@ -166,49 +167,65 @@ describe("MCP response budget recovery", () => {
     );
   });
 
-  it("keeps summary discovery when a complete evidence bundle exceeds the budget", () => {
-    const tight = createToolResultDelivery(2048);
-    const delivered = tight.toCallToolResult(
-      ok({ records: "x".repeat(1500) }),
-      toolContract("get_evidence_bundle"),
-    );
-    expect(delivered.isError).toBe(true);
-    const action = z
-      .object({
-        error: z.object({ remediation: z.object({ action: z.string() }) }),
-      })
-      .parse(delivered.structuredContent).error.remediation.action;
-    expect(action).toContain("get_evidence_bundle and detail: summary");
-    expect(action).toContain(
-      stdioResponseBudgetRecovery(
-        2048,
-        MCP_RESULT_STRING_LIMIT,
-        NODE_MAX_STRING_LENGTH,
-      ),
-    );
-  });
-
-  it("offers metadata pagination and export when the evidence summary exceeds the budget", () => {
-    const tight = createToolResultDelivery(2048);
-    const delivered = tight.toCallToolResult(
-      ok({
-        kind: "evidence-bundle-summary",
-        records: "x".repeat(1500),
-      }),
-      toolContract("get_evidence_bundle"),
-    );
-    expect(delivered.isError).toBe(true);
-    const { error } = z
-      .object({ error: analysisErrorProjectionSchema })
-      .parse(delivered.structuredContent);
-    const action = error.remediation.action;
-    expect(error.details).toMatchObject({
-      reported_limits: { next_operation: "get_evidence_bundle" },
+  it("names the smaller read each get_evidence_bundle projection declares, never the CLI", async () => {
+    const session = createTestBinarySession(() => {
+      throw new Error("Bundle inspection must not start a provider");
     });
-    expect(action).toContain(MCP_TRANSPORT_EVIDENCE_SUMMARY);
-    expect(action).toContain("export_evidence_bundle");
-    expect(action).toContain("caller-selected path");
-    expect(action).toContain("or use complete CLI JSON output");
+    const server = createServer(
+      { kind: "session", session },
+      { delivery: createToolResultDelivery(8 * 1024) },
+    );
+    const client = new Client(
+      { name: "bundle-overflow", version: "1" },
+      { jsonSchemaValidator: createMcpSchemaValidation() },
+    );
+    const [clientTransport, serverTransport] =
+      InMemoryTransport.createLinkedPair();
+    await server.connect(serverTransport);
+    await client.connect(clientTransport);
+    try {
+      for (let index = 0; index < 5; index += 1) {
+        const recorded = await client.callTool({
+          name: "record_unknown",
+          arguments: {
+            question: `${String(index)}-${"q".repeat(1800)}`,
+            severity: "medium",
+            domain: "bundle-overflow",
+            required_authority: null,
+            required_confidence: "observed",
+            required_environment: null,
+            recommended_probes: [],
+            relationships: [],
+          },
+        });
+        expect(recorded.isError).not.toBe(true);
+      }
+      const overflowed = async (detail: string) =>
+        parseMcpToolError(
+          await client.callTool({
+            name: "get_evidence_bundle",
+            arguments: { detail },
+          }),
+        ).error;
+      const records = await overflowed("records");
+      expect(records.details).toMatchObject({
+        reported_limits: { next_operation: "get_evidence_bundle" },
+      });
+      expect(records.remediation.action).toContain(
+        MCP_TRANSPORT_EVIDENCE_RECORDS,
+      );
+      expect(records.remediation.action).toContain(
+        stdioResponseBudgetRecovery(
+          8 * 1024,
+          MCP_RESULT_STRING_LIMIT,
+          NODE_MAX_STRING_LENGTH,
+        ),
+      );
+      // A session's records do not exist in a new CLI process.
+      expect(records.remediation.action).not.toContain("CLI");
+    } finally {
+      await Promise.all([client.close(), server.close(), session.close()]);
+    }
   });
 });
 

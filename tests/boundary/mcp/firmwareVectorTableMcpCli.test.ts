@@ -11,7 +11,7 @@ import {
   DEFAULT_AGENT_RESULT_BUDGET_BYTES,
   MINIMUM_AGENT_RESULT_BUDGET_BYTES,
 } from "../../../src/domain/analysisResourceLimits.js";
-import { AGENT_BUDGET_DELIVERY_META } from "../../../src/server/ToolResultDelivery.js";
+import { clientProjections } from "../../fixtures/mcpClientProjection.js";
 import { createServer } from "../../../src/server/createServer.js";
 import { createTestBinarySession } from "../../fixtures/binarySession.js";
 import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
@@ -516,9 +516,12 @@ describe("inspect_firmware_vector_table CLI and MCP parity", () => {
       ),
     });
     expect(summarized.isError).not.toBe(true);
-    const delivery = summarized._meta?.[AGENT_BUDGET_DELIVERY_META] as {
-      readonly budget_bytes: number;
-      readonly complete_bytes: number;
+    const { summary, delivery } = clientProjections(summarized) as {
+      readonly summary: unknown;
+      readonly delivery: {
+        readonly budget_bytes: number;
+        readonly complete_bytes: number;
+      };
     };
     expect(delivery.budget_bytes).toBe(MINIMUM_AGENT_RESULT_BUDGET_BYTES);
     expect(delivery.complete_bytes).toBeGreaterThan(
@@ -527,7 +530,7 @@ describe("inspect_firmware_vector_table CLI and MCP parity", () => {
     expect(delivery.complete_bytes).toBeLessThanOrEqual(
       DEFAULT_AGENT_RESULT_BUDGET_BYTES,
     );
-    expect(summarized.structuredContent).toMatchObject({
+    expect(summary).toMatchObject({
       operation: "inspect_analysis_view",
       normalized_result: {
         kind: "summary",
@@ -538,7 +541,7 @@ describe("inspect_firmware_vector_table CLI and MCP parity", () => {
 
     const complete = await inspectWith(defaults);
     expect(complete.isError).not.toBe(true);
-    expect(complete._meta?.[AGENT_BUDGET_DELIVERY_META]).toBeUndefined();
+    expect(complete.structuredContent).not.toHaveProperty("delivery");
     expect(complete.structuredContent).toMatchObject({
       operation: "inspect_firmware_vector_table",
     });

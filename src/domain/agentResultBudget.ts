@@ -177,47 +177,59 @@ export type AgentBudgetRecovery =
   /** Nothing was written; `reason` says why when retention was attempted. */
   | { readonly kind: "not-retained"; readonly reason?: string };
 
+/** Placeholder for the caller's choice of a new bundle path. */
+export const EVIDENCE_OUTPUT_PLACEHOLDER = "<new-bundle-path>";
+
 /**
  * Delivery facts for a result replaced by its summary. They describe the
- * delivery, not the analysis, so they travel beside the summary record and
- * never change its identity.
+ * delivery, not the analysis, so they never change the summary record's
+ * identity: a result carries them beside it as `{summary, delivery}`, and a
+ * failure as `details.partial_observation_delivery`.
  */
-export interface AgentBudgetDelivery {
-  readonly kind: "agent-budget-summary";
-  readonly setting: typeof AGENT_RESULT_BUDGET_SETTING;
-  readonly budget_bytes: number;
-  readonly budget_source: AgentResultBudget["source"];
-  readonly budget_minimum: number;
-  readonly budget_maximum: number;
-  readonly complete_bytes: number;
+export const agentBudgetDeliverySchema = z.strictObject({
+  kind: z.literal("agent-budget-summary"),
+  setting: z.literal(AGENT_RESULT_BUDGET_SETTING),
+  budget_bytes: z.int().positive(),
+  budget_source: z.enum(["default", "setting", "runtime"]),
+  budget_minimum: z.int().positive(),
+  budget_maximum: z.int().positive(),
+  complete_bytes: z.int().positive(),
   /** Estimated at ESTIMATED_JSON_BYTES_PER_TOKEN; not a tokenizer count. */
-  readonly estimated_complete_tokens: number;
-  readonly evidence_id: string;
-  readonly retained: AgentBudgetRecovery["kind"];
+  estimated_complete_tokens: z.int().positive(),
+  evidence_id: z.string().min(1),
+  retained: z.enum(["session", "evidence-file", "cache-file", "not-retained"]),
   /** The view call that pages the complete record, when it was retained. */
-  readonly next?: {
-    readonly operation: "inspect_analysis_view";
-    readonly arguments: {
-      readonly source: Readonly<Record<string, string>>;
-      readonly view: { readonly kind: "evidence-json"; readonly offset: 0 };
-    };
-  };
+  next: z
+    .strictObject({
+      operation: z.literal("inspect_analysis_view"),
+      arguments: z.strictObject({
+        source: z.record(z.string(), z.string()),
+        view: z.strictObject({
+          kind: z.literal("evidence-json"),
+          offset: z.literal(0),
+        }),
+      }),
+    })
+    .optional(),
   /**
    * For an invocation that retained nothing: the exact arguments to add to
    * the same command, for complete Evidence inline or saved to a new bundle.
    * Caller inputs are never echoed, since they can carry access credentials.
    */
-  readonly rerun?: {
-    readonly complete: readonly string[];
-    readonly retained: readonly string[];
-  };
+  rerun: z
+    .strictObject({
+      complete: z.array(z.string()).readonly(),
+      retained: z.array(z.string()).readonly(),
+    })
+    .optional(),
   /** Why the CLI's default retention wrote nothing, when it was attempted. */
-  readonly retention_failure?: string;
-  readonly note: string;
-}
+  retention_failure: z.string().optional(),
+  note: z.string().min(1),
+});
 
-/** Placeholder for the caller's choice of a new bundle path. */
-export const EVIDENCE_OUTPUT_PLACEHOLDER = "<new-bundle-path>";
+export type AgentBudgetDelivery = Readonly<
+  z.output<typeof agentBudgetDeliverySchema>
+>;
 
 const RERUN_ARGUMENTS: NonNullable<AgentBudgetDelivery["rerun"]> = {
   complete: ["--detail", "complete"],
@@ -297,3 +309,14 @@ export const agentBudgetDelivery = (input: {
     note: `Complete ${input.operation} Evidence ${evidenceId} is ${String(completeBytes)} bytes (about ${String(estimatedJsonTokens(completeBytes))} tokens, estimated at ${String(ESTIMATED_JSON_BYTES_PER_TOKEN)} bytes per token), over the agent result budget of ${String(budget.bytes)} bytes (${AGENT_RESULT_BUDGET_SETTING}, source ${budget.source}), so its summary was delivered. Nothing was truncated. ${recoveryNote(recovery)}`,
   };
 };
+
+/**
+ * The structured result that replaces complete Evidence over the agent
+ * result budget: the operation's summary record, unchanged, and the
+ * delivery facts that say it is a summary and how to read the rest. Clients
+ * that forward only `structuredContent` and clients that forward only its
+ * text serialization both receive the facts.
+ */
+export const agentBudgetSummaryResultOf = <Summary extends z.ZodType>(
+  summary: Summary,
+) => z.strictObject({ summary, delivery: agentBudgetDeliverySchema });
