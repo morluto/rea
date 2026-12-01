@@ -18,6 +18,8 @@ const registry = () => {
       noDryRun: z.string().optional(),
       procedure: z.string().optional(),
       targetFormat: z.enum(["dos-com", "raw-binary"]).optional(),
+      max_entries: z.number().optional(),
+      output_format: z.enum(["json", "yaml"]).optional(),
     }),
     alias: { targetFormat: "f" },
     run: () => {
@@ -115,6 +117,24 @@ it("uses canonical global flag metadata and retains command options and enum hin
     "--incur-update-check",
   );
   expect(complete(["rea", "instructions", "--"])).not.toContain("--mcp");
+});
+
+it("completes kebab-case spellings of snake_case options", () => {
+  expect(complete(["rea", "instructions", "--max-ent"])).toEqual([
+    "--max-entries",
+  ]);
+  expect(complete(["rea", "instructions", "--max_ent"])).toEqual([
+    "--max_entries",
+  ]);
+  expect(complete(["rea", "instructions", "--output-f"])).toEqual([
+    "--output-format",
+  ]);
+  expect(complete(["rea", "instructions", "--output-format", "j"])).toEqual([
+    "json",
+  ]);
+  expect(complete(["rea", "instructions", "--output-format=j"])).toEqual([
+    "--output-format=json",
+  ]);
 });
 
 it("completes whole-word inline values with their option spelling", () => {

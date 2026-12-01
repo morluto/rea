@@ -4,6 +4,7 @@ import { err, ok, type Result } from "../domain/result.js";
 import {
   declaredOptionType,
   isCountOption,
+  optionFlagKeys,
   optionFlagName,
 } from "./optionFields.js";
 
@@ -217,12 +218,8 @@ export const parseCliArgv = (
   const known = new Set(
     optionsSchema === undefined ? [] : Object.keys(optionsSchema.shape),
   );
-  /** The documented `--flag` name for each option key, plus kebab aliases. */
-  const keyOf = new Map([...known].map((name) => [optionFlagName(name), name]));
-  for (const name of known) {
-    const kebab = optionFlagName(name).replaceAll("_", "-");
-    if (!keyOf.has(kebab)) keyOf.set(kebab, name);
-  }
+  /** Accepted `--flag` spellings for each option key. */
+  const keyOf = optionFlagKeys(known);
   const optionName = (raw: string): string | undefined => keyOf.get(raw);
   const unknownFlag = (prefix: "--" | "--no-", raw: string) =>
     unknownFlagFailure(known, prefix, raw);
