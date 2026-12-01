@@ -1,5 +1,8 @@
 import { z } from "zod";
-import { DEBUGGER_SESSION_STOP_CODES } from "../domain/debuggerSessionErrors.js";
+import {
+  DEBUGGER_SESSION_STOP_CODES,
+  INFERIOR_DISPOSITIONS,
+} from "../domain/debuggerSessionErrors.js";
 
 import { absoluteLocalPathStringSchema } from "../domain/localPath.js";
 import {
@@ -139,10 +142,10 @@ export const GDB_TOOL_CONTRACTS = [
     ),
     kind: "native-provider",
     description:
-      "Close the owned GDB process after verifying the inferior state. When one live thread group has a verified durable output TTY, REA automatically detaches it, which may resume target execution; otherwise close reports that a disposition is required. REA never kills attached or remote targets as part of debugger cleanup. In a shared MCP server, this admitted close retires any active binary-analysis session; after target effects have settled, call open_binary before further analysis. Close an active Ghidra session explicitly first.",
+      "Close the owned GDB process after verifying the inferior state. When one live thread group has a verified durable output TTY, REA automatically detaches it, which may resume target execution; otherwise close reports that a disposition is required. REA never kills attached or remote targets as part of debugger cleanup. target_state reports what cleanup established: none_observed, detached, exited, or unknown when the debugger was terminated without a verified detach. In a shared MCP server, this admitted close retires any active binary-analysis session; after target effects have settled, call open_binary before further analysis. Close an active Ghidra session explicitly first.",
     inputSchema: z.strictObject({ session_id: sessionId }),
     outputSchema: z.strictObject({
-      target_state: z.enum(["none_observed", "unknown"]),
+      target_state: z.enum(INFERIOR_DISPOSITIONS),
     }),
     examples: [
       {

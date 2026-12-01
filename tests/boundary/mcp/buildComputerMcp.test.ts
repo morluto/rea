@@ -18,11 +18,11 @@ import { createDeferred } from "../../fixtures/binarySession.js";
 import {
   buildComputerFakes as fakes,
   bundleFolder,
-  callOk,
   connectBuildServer as connect,
   expectNoToken,
   startBuildComputer,
 } from "../../fixtures/buildComputerMcp.js";
+import { callOk } from "../../support/mcp/toolResult.js";
 import { COMPUTER_START_TIMING } from "../../../src/desktop/AgentEnvComputer.js";
 import {
   awaitFakeDeployWait,

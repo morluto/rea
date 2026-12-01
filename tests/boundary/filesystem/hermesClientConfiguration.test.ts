@@ -621,7 +621,12 @@ mcp_servers:
       display: { language: "en" },
       mcp_servers: {
         other: { command: "other-server" },
-        rea: { command: command[0], args: command.slice(1), enabled: true },
+        rea: {
+          command: command[0],
+          args: command.slice(1),
+          enabled: true,
+          timeout: 450,
+        },
       },
     });
 
@@ -716,6 +721,7 @@ mcp_servers:
           args: command.slice(1),
           env: environment,
           enabled: true,
+          timeout: 450,
         },
       },
     });
@@ -792,7 +798,12 @@ describe("Hermes YAML empty configurations", () => {
       expect(text.slice(0, kept.length)).toBe(kept);
       expect(parseYaml(text)).toEqual({
         mcp_servers: {
-          rea: { command: command[0], args: command.slice(1), enabled: true },
+          rea: {
+            command: command[0],
+            args: command.slice(1),
+            enabled: true,
+            timeout: 450,
+          },
         },
       });
       expect(

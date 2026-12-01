@@ -652,9 +652,20 @@ it("rejects a vsixmanifest document type without decoding identity", async () =>
 
 it("refuses a non-ZIP file without claiming a package inventory", async () => {
   const bytes = Buffer.from("not a zip");
-  await expect(
-    parseVsixPackage(bytes, artifactOf(bytes), defaults),
-  ).rejects.toBeInstanceOf(ParseFailureError);
+  const parsed = parseVsixPackage(bytes, artifactOf(bytes), defaults);
+  await expect(parsed).rejects.toBeInstanceOf(ParseFailureError);
+  // The refusal carries only the malformed-format fact, no partial inventory.
+  await expect(parsed).rejects.toSatisfy(
+    (error: ParseFailureError) =>
+      Object.keys(error).sort().join(",") === "_tag,failure,name",
+  );
+  await expect(parsed).rejects.toMatchObject({
+    failure: {
+      kind: "malformed",
+      format: "vsix-package",
+      detail: "Selected file is not a ZIP archive (VS Code .vsix).",
+    },
+  });
 });
 
 it.each([
