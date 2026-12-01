@@ -1075,5 +1075,21 @@ describe("firmwareLiteralPools domain scanner", () => {
     );
     expect(chainRes.ok).toBe(false);
     expect(performance.now() - chainStart).toBeLessThan(1000);
+
+    // 9. 12,000-peripheral derivedFrom chain repeatedly overriding the same register "R" replaces shadowed nodes in O(log K) and completes in linearithmic time.
+    const overrideChainPeriphs = Array.from({ length: 12_000 }, (_, i) => {
+      const derived = i > 0 ? ` derivedFrom="OV_R_${String(i - 1)}"` : "";
+      return `<peripheral${derived}><name>OV_R_${String(i)}</name><baseAddress>0x${(0x6000_0000 + i * 0x10).toString(16)}</baseAddress><size>32</size><registers><register><name>R</name><addressOffset>0x4</addressOffset></register></registers></peripheral>`;
+    }).join("");
+    const ovStart = performance.now();
+    const ovChainRes = parseSvdPeripheralSpans(
+      `<device><peripherals>${overrideChainPeriphs}</peripherals></device>`,
+      200_000,
+    );
+    expect(ovChainRes.ok).toBe(true);
+    if (ovChainRes.ok) {
+      expect(ovChainRes.value.intervals).toHaveLength(12_000);
+    }
+    expect(performance.now() - ovStart).toBeLessThan(5000);
   });
 });
