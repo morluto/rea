@@ -265,7 +265,7 @@ const readAttribute = (
 ): Attribute => {
   const empty = { key } as const;
   if (!isRecord(rawValue)) {
-    if (rawValue !== undefined)
+    if (rawValue != null)
       capture.damaged?.("Attribute value is not an AnyValue object.", pointer);
     return { ...empty, value_kind: "empty" };
   }
@@ -708,7 +708,7 @@ const optionalMessage = (
   problems: ProblemCollector,
 ) => {
   if (isRecord(value)) return value;
-  if (value !== undefined)
+  if (value != null)
     problems.add(() => ({
       code: "invalid-record",
       pointer,

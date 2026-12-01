@@ -1403,6 +1403,7 @@ it("distinguishes malformed message values from omitted messages", () => {
   const attributes = [
     { key: "x", value: "recorded" },
     { key: "omitted" },
+    { key: "unset", value: null },
     { key: "empty", value: {} },
   ];
   const report = parse({
@@ -1415,7 +1416,7 @@ it("distinguishes malformed message values from omitted messages", () => {
         resource: { attributes },
         scopeSpans: [{ spans: [span({ spanId: "2".repeat(16) })] }],
       },
-      {},
+      { resource: null, scopeSpans: [{ scope: null }] },
     ],
   });
   expect(
