@@ -1477,7 +1477,8 @@ rea mcp --http --port 8765
 `--host` and `--port` default to `MCP_HOST` and `MCP_PORT` from the environment,
 then to `127.0.0.1` and an ephemeral port. A bind outside loopback requires
 `MCP_ALLOWED_HOSTS` or `--allowed-hosts`, a comma-separated list of client host
-names or IP addresses without URLs or ports.
+names or IP addresses without URLs or ports. On a loopback bind the declared
+names are admitted in addition to the loopback names.
 
 Repeat `--allowed-hosts` to append names, or put multiple names in one
 comma-separated value. All occurrences are validated together and deduplicated
