@@ -1,3 +1,4 @@
+import { AuditLogLines } from "./auditLogLines.js";
 import { ok, err, type Result } from "../result.js";
 import { z } from "zod";
 import { Budget } from "../budget.js";
@@ -273,13 +274,8 @@ const retainStage = (
  * `auditID`. Each line remains an event in its own right, so a request whose
  * stages were written out of order is reported rather than reordered.
  */
-class KubernetesAuditScanner {
-  #pending: Buffer[] = [];
-  // not-an-allowance: bytes of the line being assembled, bounded by a fixed line ceiling rather than charged from a resource budget.
-  #pendingBytes = 0;
-  #lineNumber = 0;
+class KubernetesAuditScanner extends AuditLogLines {
   #recordCount = 0;
-  #trailingBytes = 0;
   #malformedCount = 0;
   #oversizedLineCount = 0;
   #largestSkippedLineBytes = 0;
@@ -295,32 +291,14 @@ class KubernetesAuditScanner {
   #unsupportedVersionLineCount = 0;
   #depthLimitedLines = 0;
 
-  constructor(private readonly maxLineBytes: number) {}
-
-  write(chunk: Uint8Array): Result<void, RegionDecodeFailure> {
-    const bytes = Buffer.from(chunk.buffer, chunk.byteOffset, chunk.byteLength);
-    let start = 0;
-    for (let index = 0; index < chunk.length; index += 1) {
-      if (chunk[index] !== 0x0a) continue;
-      this.#acceptSegment(bytes.subarray(start, index));
-      this.#finishLine();
-      start = index + 1;
-    }
-    if (start < bytes.length) this.#acceptSegment(bytes.subarray(start));
-    return ok(undefined);
-  }
-
   finish(): Result<KubernetesAuditInventory, RegionDecodeFailure> {
-    if (this.#pendingBytes > 0) {
-      this.#trailingBytes = this.#pendingBytes;
-      this.#finishLine();
-    }
-    if (this.#lineNumber === 0)
+    this.finishPendingLine();
+    if (this.lineNumber === 0)
       return err(failure("file holds no Kubernetes audit records"));
     if (this.#recordCount === 0 && this.#oversizedLineCount === 0)
       return err(
         failure(
-          `${String(this.#lineNumber)} line(s) were read but none is a Kubernetes audit event`,
+          `${String(this.lineNumber)} line(s) were read but none is a Kubernetes audit event`,
         ),
       );
     const sampleWithoutTerminalStage = [...this.#sample.values()].filter(
@@ -331,7 +309,7 @@ class KubernetesAuditScanner {
     return ok({
       metadata: {
         kind: "kubernetes-audit-log",
-        line_count: this.#lineNumber,
+        line_count: this.lineNumber,
         event_count: this.#recordCount,
         oversized_line_count: this.#oversizedLineCount,
         line_bytes_limit: this.maxLineBytes,
@@ -353,7 +331,7 @@ class KubernetesAuditScanner {
         events,
         unsampled_event_line_count: this.#unsampledEventLines,
         depth_limited_line_count: this.#depthLimitedLines,
-        trailing_bytes: this.#trailingBytes,
+        trailing_bytes: this.trailingBytes,
       },
       limitations: this.#limitations(events, sampleWithoutTerminalStage),
     });
@@ -412,33 +390,15 @@ class KubernetesAuditScanner {
     return limitations;
   }
 
-  #acceptSegment(segment: Buffer): void {
-    this.#pendingBytes += segment.length;
-    if (this.#pendingBytes > this.maxLineBytes) {
-      this.#pending.length = 0;
-      return;
-    }
-    if (segment.length > 0) this.#pending.push(Buffer.from(segment));
+  protected override skipOversizedLine(length: number): void {
+    this.#oversizedLineCount += 1;
+    this.#largestSkippedLineBytes = Math.max(
+      this.#largestSkippedLineBytes,
+      length,
+    );
   }
 
-  #finishLine(): void {
-    this.#lineNumber += 1;
-    const lineLength = this.#pendingBytes;
-    this.#pendingBytes = 0;
-    if (lineLength > this.maxLineBytes) {
-      this.#oversizedLineCount += 1;
-      this.#largestSkippedLineBytes = Math.max(
-        this.#largestSkippedLineBytes,
-        lineLength,
-      );
-      return;
-    }
-    const lineBytes = Buffer.concat(this.#pending, lineLength);
-    this.#pending.length = 0;
-    this.#acceptLine(lineBytes);
-  }
-
-  #acceptLine(lineBytes: Buffer): void {
+  protected override acceptLine(lineBytes: Buffer): void {
     const decoded = decodeUtf8PreservingBomOrNull(lineBytes);
     if (decoded === null) {
       this.#diagnose(
@@ -530,7 +490,7 @@ class KubernetesAuditScanner {
     }
     const stageRecord: KubernetesAuditStageRecord = {
       stage,
-      line: this.#lineNumber,
+      line: this.lineNumber,
       request_received_timestamp: suppressFields
         ? null
         : parseTimestamp(event.requestReceivedTimestamp),
@@ -610,7 +570,7 @@ class KubernetesAuditScanner {
     this.#malformedCount += 1;
     if (this.#malformed.length < KUBERNETES_AUDIT_INLINE_DIAGNOSTIC_LIMIT)
       this.#malformed.push({
-        line: this.#lineNumber,
+        line: this.lineNumber,
         reason,
         excerpt: detachedText(excerptOf(text)),
       });

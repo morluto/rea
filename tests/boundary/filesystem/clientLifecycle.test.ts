@@ -11,12 +11,13 @@ import {
   symlink,
   writeFile,
 } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { delimiter, dirname, join } from "node:path";
 import { parse as parseToml } from "smol-toml";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { parse as parseJsonc } from "jsonc-parser";
 
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import { npmCmdShim } from "../../fixtures/npmCmdShim.js";
 import { ClientConfigurationPublication } from "../../../src/application/ClientConfigurationPublication.js";
 import { clearClientLocationEnvironment } from "../../fixtures/clientEnvironment.js";
 import { supportedClients } from "../../../src/application/SupportedClients.js";
@@ -37,7 +38,42 @@ import {
 import type { UninstallFileSystem } from "../../../src/application/UninstallShared.js";
 
 const ownedSkillManifest = `---\nname: ${PRODUCT_IDENTITY.skillName}\n---\n# REA\n`;
-beforeEach(clearClientLocationEnvironment);
+
+/** Put an owned bare `rea` on PATH so lifecycle fixtures that seed that name classify as owned. */
+const installOwnedBareReaOnPath = async (): Promise<void> => {
+  const root = await createTestTempDirectory("rea-lifecycle-owned-path-");
+  const packageRoot = join(root, "node_modules", PRODUCT_IDENTITY.packageName);
+  const script = join(packageRoot, "scripts", "rea.mjs");
+  await mkdir(dirname(script), { recursive: true });
+  await writeFile(
+    join(packageRoot, "package.json"),
+    JSON.stringify({
+      name: PRODUCT_IDENTITY.packageName,
+      version: "0.0.0",
+    }),
+  );
+  await writeFile(script, "#!/usr/bin/env node\n");
+  const bin = join(root, "bin");
+  await mkdir(bin, { recursive: true });
+  if (process.platform === "win32") {
+    await writeFile(
+      join(bin, `${PRODUCT_IDENTITY.cliBinary}.cmd`),
+      npmCmdShim(
+        `..\\node_modules\\${PRODUCT_IDENTITY.packageName}\\scripts\\rea.mjs`,
+      ),
+    );
+    vi.stubEnv("PATHEXT", ".COM;.EXE;.BAT;.CMD");
+  } else {
+    await chmod(script, 0o755);
+    await symlink(script, join(bin, PRODUCT_IDENTITY.cliBinary));
+  }
+  vi.stubEnv("PATH", `${bin}${delimiter}${process.env.PATH ?? ""}`);
+};
+
+beforeEach(async () => {
+  clearClientLocationEnvironment();
+  await installOwnedBareReaOnPath();
+});
 afterEach(() => vi.unstubAllEnvs());
 
 // Detection reports clients in the client table's order.
@@ -57,7 +93,6 @@ const DETECTED_CLIENT_ORDER = [
   "commandcode",
   "qwen_code",
   "kimi",
-  "vscode",
   "trae",
   "workbuddy",
   "lm_studio",
@@ -104,6 +139,32 @@ describe("client configuration filesystem lifecycle", () => {
     expect(await detectClients(emptyHome)).toEqual([]);
   });
 
+  it("detects Copilot from VS Code without selecting the Local harness", async () => {
+    const home = await createTestTempDirectory("rea-vscode-copilot-");
+    const appData = join(home, "vscode-data");
+    const copilotHome = join(home, "copilot-data");
+    const profile = join(appData, "Code", "User");
+    await mkdir(profile, { recursive: true });
+    await writeFile(join(profile, "mcp.json"), '{"servers":{}}');
+    const detected = await detectClients(home, HOST_PLATFORM.platform, {
+      VSCODE_APPDATA: appData,
+      COPILOT_HOME: copilotHome,
+    });
+    expect(
+      detected.map(({ name, configPath, format }) => ({
+        name,
+        configPath,
+        format,
+      })),
+    ).toEqual([
+      {
+        name: "copilot_cli",
+        configPath: join(copilotHome, "mcp-config.json"),
+        format: "copilot_cli",
+      },
+    ]);
+  });
+
   it("does not detect Gemini CLI from Antigravity's shared .gemini storage", async () => {
     const home = await createTestTempDirectory("rea-detect-gemini-");
     const antigravity = supportedClients(home, HOST_PLATFORM.platform).find(
@@ -117,6 +178,27 @@ describe("client configuration filesystem lifecycle", () => {
     expect(await names()).toEqual(["antigravity"]);
     await writeFile(join(home, ".gemini", "settings.json"), "{}\n");
     expect(await names()).toEqual(["gemini_cli", "antigravity"]);
+  });
+
+  it("detects Windsurf Next from its own discovery folder", async () => {
+    const home = await createTestTempDirectory("rea-detect-windsurf-");
+    const [devin] = supportedClients(
+      home,
+      HOST_PLATFORM.platform,
+      {},
+      {},
+      "devin",
+    );
+    if (devin?.markerPath === undefined)
+      throw new Error("Devin marker is missing");
+    await mkdir(devin.markerPath, { recursive: true });
+    const names = async () =>
+      (await detectClients(home, HOST_PLATFORM.platform, {})).map(
+        ({ name }) => name,
+      );
+    expect(await names()).toEqual(["devin"]);
+    await mkdir(join(home, ".codeium", "windsurf-next"), { recursive: true });
+    expect(await names()).toEqual(["windsurf", "devin"]);
   });
 
   it("preserves unrelated Codex TOML and supports an installed command", async () => {
@@ -143,14 +225,23 @@ describe("client configuration filesystem lifecycle", () => {
         ["rea", "mcp"],
       ),
     ).toMatchObject({ status: "configured" });
-    const configured = await readFile(configPath, "utf8");
-    expect(configured).toContain('model = "gpt-5"');
-    expect(configured).toContain("[mcp_servers.rea]");
-    expect(configured).toContain('command = "rea"');
-    expect(configured).toContain("startup_timeout_sec = 30");
-    expect(configured).toContain("tool_timeout_sec = 450");
-    expect(configured).toContain('GHIDRA_INSTALL_DIR = "/opt/ghidra"');
-    expect(configured).toContain('JAVA_HOME = "/opt/jdk-21"');
+    expect(parseToml(await readFile(configPath, "utf8"))).toEqual({
+      model: "gpt-5",
+      mcp_servers: {
+        other: { command: "other" },
+        rea: {
+          command: "rea",
+          args: ["mcp"],
+          startup_timeout_sec: 30,
+          tool_timeout_sec: 450,
+          env: {
+            HOPPER_LAUNCHER_PATH: "/Hopper Path",
+            GHIDRA_INSTALL_DIR: "/opt/ghidra",
+            JAVA_HOME: "/opt/jdk-21",
+          },
+        },
+      },
+    });
     expect(
       await configureClientConfiguration(
         {
@@ -219,37 +310,51 @@ describe("Codex MCP tool deadlines", () => {
         ["rea", "mcp"],
       ),
     ).toMatchObject({ status: "configured" });
-    expect(await readFile(configPath, "utf8")).toContain(
-      "tool_timeout_sec = 2821",
-    );
-    expect(await readFile(configPath, "utf8")).toContain(
-      'REA_GHIDRA_STARTUP_TIMEOUT_MS = "2700001"',
-    );
+    expect(parseToml(await readFile(configPath, "utf8"))).toEqual({
+      mcp_servers: {
+        rea: {
+          command: "rea",
+          args: ["mcp"],
+          startup_timeout_sec: 30,
+          tool_timeout_sec: 2821,
+          env: { REA_GHIDRA_STARTUP_TIMEOUT_MS: "2700001" },
+        },
+      },
+    });
   });
 
-  it("preserves positive caller-selected Codex startup and tool deadlines", async () => {
+  it("raises shorter caller-selected Codex deadlines and keeps longer ones", async () => {
     const home = await createTestTempDirectory("rea-codex-custom-timeout-");
     const configPath = join(home, ".codex/config.toml");
     await mkdir(dirname(configPath), { recursive: true });
     await writeFile(
       configPath,
-      '[mcp_servers.rea]\ncommand = "npx"\nargs = ["-y", "rea-agents@6.1.0", "mcp"]\nstartup_timeout_sec = 5\ntool_timeout_sec = 10\n',
+      '[mcp_servers.rea]\ncommand = "npx"\nargs = ["-y", "rea-agents@6.1.0", "mcp"]\nstartup_timeout_sec = 5\ntool_timeout_sec = 4500\n',
     );
+    const codex = {
+      name: "codex",
+      registrationProfile: supportedClientRegistrationProfile("codex"),
+      configPath,
+      format: "toml",
+    } as const;
     expect(
-      await configureClientConfiguration(
-        {
-          name: "codex",
-          registrationProfile: supportedClientRegistrationProfile("codex"),
-          configPath,
-          format: "toml",
-        },
-        {},
-        ["rea", "mcp"],
-      ),
+      await configureClientConfiguration(codex, {}, ["rea", "mcp"]),
     ).toMatchObject({ status: "configured" });
-    const configured = await readFile(configPath, "utf8");
-    expect(configured).toContain("startup_timeout_sec = 5");
-    expect(configured).toContain("tool_timeout_sec = 10");
+    // The 5-second startup deadline is raised to REA's 30 seconds; the
+    // caller's 4500-second tool deadline already covers 450 and is kept.
+    expect(parseToml(await readFile(configPath, "utf8"))).toEqual({
+      mcp_servers: {
+        rea: {
+          command: "rea",
+          args: ["mcp"],
+          startup_timeout_sec: 30,
+          tool_timeout_sec: 4500,
+        },
+      },
+    });
+    expect(
+      await configureClientConfiguration(codex, {}, ["rea", "mcp"]),
+    ).toEqual({ status: "unchanged" });
   });
 });
 
@@ -1086,7 +1191,7 @@ describe("Grok Build scalar and nested values", () => {
     await mkdir(dirname(configPath), { recursive: true });
     await writeFile(
       configPath,
-      'mcp_servers = { rea.command = "npx", rea.args = ["-y", "rea-agents@6.1.0", "mcp"], rea.startup_timeout_sec = 10 }\n',
+      'mcp_servers = { rea.command = "npx", rea.args = ["-y", "rea-agents@6.1.0", "mcp"], rea.startup_timeout_sec = 45 }\n',
     );
     expect(
       await configureClientConfiguration(
@@ -1104,12 +1209,12 @@ describe("Grok Build scalar and nested values", () => {
     expect(configured).not.toMatch(/^\[mcp_servers\.rea\]$/mu);
     expect(parseToml(configured)).toMatchObject({
       mcp_servers: {
-        rea: { command: "rea", args: ["mcp"], startup_timeout_sec: 10 },
+        rea: { command: "rea", args: ["mcp"], startup_timeout_sec: 45 },
       },
     });
   });
 
-  it("removes a nested array inside a Grok REA table", async () => {
+  it("removes Grok nested settings on uninstall and retains them on refresh", async () => {
     const home = await createTestTempDirectory("rea-grok-nested-array-");
     const configPath = join(home, ".grok/config.toml");
     await mkdir(dirname(configPath), { recursive: true });
@@ -1131,7 +1236,6 @@ describe("Grok Build scalar and nested values", () => {
     );
     const removed = await readFile(configPath, "utf8");
     expect(removed).toContain("[privacy]");
-    expect(removed).not.toContain("[1, 2]");
     expect(parseToml(removed)).toMatchObject({ privacy: { share: false } });
     expect(parseToml(removed)).not.toHaveProperty("mcp_servers.rea");
 
@@ -1150,11 +1254,15 @@ describe("Grok Build scalar and nested values", () => {
     ).toMatchObject({ status: "configured" });
     const configured = await readFile(configPath, "utf8");
     expect(configured).toContain("[privacy]");
-    expect(configured).not.toContain("[1, 2]");
     expect(parseToml(configured)).toMatchObject({
       privacy: { share: false },
       mcp_servers: {
-        rea: { command: "rea", args: ["mcp"], startup_timeout_sec: 30 },
+        rea: {
+          command: "rea",
+          args: ["mcp"],
+          extra: [[1, 2]],
+          startup_timeout_sec: 30,
+        },
       },
     });
   });

@@ -57,7 +57,7 @@ export interface MutableOccurrence {
   artifact_format: ArtifactOccurrence["artifact_format"];
   declared_size: number | null;
   compressed_size: number | null;
-  executable: boolean;
+  executable: ArtifactOccurrence["executable"];
   encrypted: boolean;
   unpacked?: boolean;
   hash_status: ArtifactOccurrence["hash_status"];

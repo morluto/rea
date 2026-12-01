@@ -757,6 +757,39 @@ describe("Ghidra raw-binary profile", () => {
   });
 });
 
+describe("Ghidra raw 8051 support", () => {
+  it("binds raw 8051 to the 16-bit MCS-51 language outside Windows P0", async () => {
+    const target: BinaryTarget = {
+      path: "/tmp/8051.bin",
+      sha256: "a".repeat(64),
+      kind: "executable",
+      format: "raw-binary",
+      architecture: "8051",
+      availableArchitectures: ["8051"],
+      rawLoad: rawLoadAtEntry("0x0"),
+    };
+    const ghidra = provider();
+    expect(ghidra.inspectTargetSupport(target).status).toBe("supported");
+    const resolved = await ghidra.resolveAnalysisProfile(target);
+    if (!resolved.ok) throw resolved.error;
+    expect(resolved.value.profile?.parameters).toMatchObject({
+      target_format: "raw-binary",
+      architecture: "8051",
+      loader: "BinaryLoader",
+      language_id: "8051:BE:16:default",
+      compiler_spec_id: "default",
+      language_selection: "caller-supplied",
+      entry_point: "0x0",
+    });
+    expect(
+      provider(installationHost("win32")).inspectTargetSupport(target),
+    ).toMatchObject({
+      status: "unsupported",
+      code: "target_format_unsupported",
+    });
+  });
+});
+
 describe("Ghidra Mach-O slice support", () => {
   it("declines parsed thin arm64_32 Mach-O targets, naming every admitted family", () => {
     const parsed = parseExecutableHeader(
@@ -786,6 +819,7 @@ describe("Ghidra Mach-O slice support", () => {
         "xtensa",
         "6502",
         "m68k",
+        "8051",
       ]),
     );
   });
@@ -924,17 +958,27 @@ describe("Ghidra platform support", () => {
     ).toBe("read-only-relocation-limitations");
   });
 
-  it("keeps Windows annotation mutation unavailable independently of native controls", () => {
+  it.each([
+    "annotate_native_function",
+    "set_address_name",
+    "set_addresses_names",
+    "define_native_data_types",
+  ])("keeps Windows %s unavailable with actionable recovery", (operation) => {
     const ghidra = provider(installationHost("win32"));
-    expect(
-      ghidra
-        .capabilities()
-        .find(({ operation }) => operation === "annotate_native_function"),
-    ).toMatchObject({
+    const capability = ghidra
+      .capabilities()
+      .find((entry) => entry.operation === operation);
+    if (capability === undefined || capability.available)
+      throw new Error("Expected unavailable Windows mutation capability");
+    expect(capability).toMatchObject({
       available: false,
       reason: "Windows Ghidra P0 does not admit database mutation.",
       availabilityCode: "unsupported_host",
+      remediation: expect.stringContaining(
+        "No configuration flag enables database edits",
+      ),
     });
+    expect(capability?.remediation).toContain("WSL2/Linux");
   });
 });
 
@@ -6314,13 +6358,94 @@ describe("Ghidra handshake checks across restart and cleanup", () => {
       client.execute("health", {}),
     ];
     startup.resolve({ ...sessionInfo(), ...uncommittedSeeds });
-    for (const result of await Promise.all(callers))
+    const results = await Promise.all(callers);
+    // Every waiter receives the handshake rejection.
+    for (const result of results)
       expect(result).toMatchObject({
         ok: false,
-        error: { _tag: "ProviderAdapterError" },
+        error: {
+          _tag: "ProviderAdapterError",
+          diagnostics: {
+            reason:
+              "The Ghidra session reported analysis seeds that the profile did not commit.",
+          },
+        },
       });
     expect(counts.calls).toBe(0);
-    expect(counts.closes).toBeGreaterThanOrEqual(1);
+    expect(counts.closes).toBe(1);
+  });
+
+  it("shares one failed rejection cleanup across waiting callers", async () => {
+    const startup = createDeferred<GhidraSessionInfo>();
+    const closeAttempt = createDeferred<Result<null, AnalysisError>>();
+    const cleanup = new ProviderCleanupError("ghidra", ["owned session"], {
+      reason: "fixture cleanup is not yet confirmed",
+    });
+    const lease = new AnalysisCleanupLease(async () => {}, ["owned session"]);
+    lease.bindCleanupError(cleanup);
+    onTestFinished(() => lease.release());
+    const counts = { calls: 0, closes: 0 };
+    const client = await createElfClient(
+      provider(installationHost(), () => ({
+        start: async () => ok(await startup.promise),
+        callTool: async () => {
+          counts.calls++;
+          return ok([]);
+        },
+        close: async () => {
+          counts.closes++;
+          if (counts.closes > 1) {
+            await lease.release();
+            return ok(null);
+          }
+          return closeAttempt.promise;
+        },
+      })),
+    );
+    const operations = ["list_procedures", "list_documents", "health"] as const;
+    const callers = operations.map(async (operation) => ({
+      operation,
+      result: await client.execute(operation, {}),
+    }));
+    startup.resolve({ ...sessionInfo(), ...uncommittedSeeds });
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(counts).toEqual({ calls: 0, closes: 1 });
+    closeAttempt.resolve(err(cleanup));
+    const results = await Promise.all(callers);
+    for (const { operation, result } of results) {
+      expect(result.ok).toBe(false);
+      if (result.ok) continue;
+      expect(result.error).toMatchObject({
+        _tag: "ProviderAdapterError",
+        operation,
+      });
+      expect(result.error.cleanupIncomplete).toBe(true);
+      expect(result.error.cleanupResources).toEqual(["owned session"]);
+      expect(result.error.cleanupPrimary).toMatchObject({
+        _tag: "ProviderAdapterError",
+        operation,
+        diagnostics: {
+          reason:
+            "The Ghidra session reported analysis seeds that the profile did not commit.",
+        },
+      });
+      const cause = result.error.cause;
+      if (!(cause instanceof AggregateError))
+        throw new Error("Expected cleanup dependency aggregate");
+      expect(cause.errors[0]).toBe(result.error.cleanupPrimary);
+      expect(cause.errors[1]).toBe(cleanup);
+    }
+    expect(counts).toEqual({ calls: 0, closes: 1 });
+    expect((await client.close()).ok).toBe(true);
+    expect(counts.closes).toBe(2);
+    for (const { result } of results) {
+      if (result.ok) continue;
+      expect(result.error.cleanupIncomplete).toBe(false);
+      expect(result.error.cleanupResources).toEqual([]);
+      expect(resolvedAnalysisError(result.error)).toBe(
+        result.error.cleanupPrimary,
+      );
+    }
   });
 
   it("reports rejection cleanup that failed and retries it on close", async () => {
@@ -7686,8 +7811,8 @@ describe("Windows Ghidra readiness repair", () => {
       if (!closed.ok) throw closed.error;
     });
 
-    // Complete binary_session output: readiness-gated groups keep the repair,
-    // the static mutation refusal declares none.
+    // Readiness-gated groups keep the native repair; the static mutation
+    // refusal keeps its separate guidance for a WSL2/Linux session.
     const status = z
       .object({
         analysis_provider_candidates: z.array(analysisProviderCandidate),
@@ -7699,11 +7824,14 @@ describe("Windows Ghidra readiness repair", () => {
     expect(
       groups.find(({ operations }) => operations.includes("list_procedures")),
     ).toMatchObject({ available: false, remediation: owner.remediation });
-    expect(
-      groups.find(({ operations }) =>
-        operations.includes("annotate_native_function"),
-      ),
-    ).not.toHaveProperty("remediation");
+    const mutation = groups.find(({ operations }) =>
+      operations.includes("annotate_native_function"),
+    );
+    expect(mutation).toMatchObject({
+      available: false,
+      remediation: expect.stringContaining("Windows Ghidra P0 is read-only."),
+    });
+    expect(mutation).not.toMatchObject({ remediation: owner.remediation });
 
     // An explicit selection returns the same owner repair as its recovery.
     const selected = await registry.select(peTarget("x86_64"), "ghidra");

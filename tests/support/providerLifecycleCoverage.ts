@@ -2290,7 +2290,7 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
       launch: covered(
         test(
           "tests/boundary/providers/yaraMatchesProvider.test.ts",
-          "reports a missing yara command as unavailable with remediation",
+          "refuses $name before copying any selected file",
         ),
       ),
       handshake: ONE_SHOT,

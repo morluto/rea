@@ -198,15 +198,19 @@ export function planChanges(request, repository) {
       ]),
     ].filter((key) => beforeScripts?.[key] !== afterScripts?.[key]);
     for (const script of changed) {
-      if (/^test:(coverage|mutation):reverse-tools$/.test(script)) {
+      const lifecycleTarget = script.replace(/^(?:pre|post)(?=test:)/u, "");
+      if (/^test:(coverage|mutation):reverse-tools$/.test(lifecycleTarget)) {
         selected.reverse_tools = true;
         continue;
       }
-      if (script === "test:python") {
+      if (lifecycleTarget === "test:python") {
         selected.python = true;
         continue;
       }
-      if (script === "test:sqlite" || script === "test:sqlite:run") {
+      if (
+        lifecycleTarget === "test:sqlite" ||
+        lifecycleTarget === "test:sqlite:run"
+      ) {
         selected.sqlite = true;
         continue;
       }
@@ -411,6 +415,7 @@ export function planChanges(request, repository) {
     }
   };
   let files = [];
+  let appleFromTestGates = false;
   if (tier === "reused") {
     reasons.push(
       "Recent exact-SHA qualification reused; no fresh provider observation",
@@ -471,6 +476,7 @@ export function planChanges(request, repository) {
         : changedTestMayGateDarwin(repository, head, files);
       if (gated !== undefined) {
         selected.apple = true;
+        appleFromTestGates = true;
         reasons.push(`Changed test may be gated to macOS: ${gated}`);
       }
     }
@@ -524,6 +530,7 @@ export function planChanges(request, repository) {
       )
     ) {
       selected.apple = true;
+      appleFromTestGates = true;
       reasons.push("Every selected test may be gated to macOS");
     }
   }
@@ -538,6 +545,15 @@ export function planChanges(request, repository) {
     files,
     reasons,
     testSelection,
+    // Only refine a text match when the snapshot the build will parse covers
+    // every changed test. Explicit Apple scopes and broad plans keep the lane.
+    confirmAppleTests:
+      appleFromTestGates &&
+      testSelection.mode === "selected" &&
+      files.every(
+        (path) =>
+          !path.endsWith(".test.ts") || testSelection.files.includes(path),
+      ),
     testShards: testShards(tier, testSelection),
     typedLintFiles,
   };

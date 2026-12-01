@@ -17,6 +17,45 @@ import { cliTest } from "../support/cli/cliFixture.js";
 
 const paddingDiagnostic = /FDT structure padding contains/iu;
 
+for (const lastCompatibleVersion of [16, 17]) {
+  cliTest(
+    `inspects a later FDT version compatible with v${lastCompatibleVersion} through CLI and MCP`,
+    async ({ cli }) => {
+      const root = await createTestTempDirectory("rea-dtb-later-version-");
+      const path = join(root, "board.dtb");
+      const bytes = devicetreeFixture(undefined, 18, lastCompatibleVersion);
+      await writeFile(path, bytes);
+
+      const result = await cli.run({
+        arguments: ["inspect-devicetree", path, "--json"],
+      });
+      expect(result.exitCode, result.stderr).toBe(0);
+      const observed = toolContract("inspect_devicetree").outputSchema.parse(
+        result.json,
+      );
+      expect(observed.normalized_result).toMatchObject({
+        header: {
+          version: 18,
+          last_comp_version: lastCompatibleVersion,
+          size_dt_struct: bytes.readUInt32BE(36),
+        },
+        summary: { model: "Test board" },
+        coverage: { status: "complete" },
+      });
+
+      const call = await cli.sharedMcpCall?.();
+      if (call === undefined) throw new Error("Expected a stdio MCP session");
+      const reply = await call("inspect_devicetree", { path });
+      expect(reply.isError).not.toBe(true);
+      const mcp = toolContract("inspect_devicetree").outputSchema.parse(
+        reply.structuredContent,
+      );
+      expect(mcp.normalized_result).toEqual(observed.normalized_result);
+      expect((await readFile(path)).equals(bytes)).toBe(true);
+    },
+  );
+}
+
 cliTest(
   "retains DTB facts and reports both nonzero padding placements",
   async ({ cli }) => {
@@ -451,7 +490,7 @@ for (const [name, build, flags, code] of [
   ],
   [
     "unsupported",
-    () => devicetreeFixture(undefined, 18),
+    () => devicetreeFixture(undefined, 18, 18),
     [],
     "unsupported_target",
   ],

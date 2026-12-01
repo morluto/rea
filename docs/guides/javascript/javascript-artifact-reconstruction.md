@@ -10,6 +10,16 @@ then [read the analysis](#read-the-analysis). Use [application workflows](javasc
 for tracing and comparisons, or [partial recovery](#recover-partial-analysis)
 when an operation is interrupted.
 
+If process-table inspection fails after analysis completes, the one-shot CLI returns
+`cleanup_incomplete` with completed Evidence in `details.partial_observation`.
+`details.diagnostics.inspection` identifies the inspector command, arguments,
+and observed system error (for example `EPERM`). REA selects `ps` from its fixed
+system locations, then the caller's PATH only when none is executable. Use a host
+context that permits the reported inspector to execute and read the process table,
+and review the reported retained resources. Analysis completion does not establish
+cleanup. REA keeps inspection mandatory and ownership unresolved until the owning
+runtime confirms resource release.
+
 ## Public workflow
 
 The tool reads the caller-selected local directory or ASAR path directly:
@@ -428,8 +438,15 @@ Selected bounded text is then parsed as inert data to recover:
   files loaded through proven BrowserWindow instances;
 - local HTML script entrypoints;
 - Webpack and Rspack chunk registrations and module factories represented as
-  AST literals, plus esbuild `__commonJS` module tables; recovered esbuild
-  CommonJS exports use its factory's `exports`-then-`module` parameter order.
+  AST literals, including webpack 4 `webpackJsonp` chunks and chunk module
+  tables written as sparse arrays (an element's index, plus any
+  `Array(n).concat` offset, is its module id), plus esbuild `__commonJS` module
+  tables; standalone bootstrap tables are recovered only in object form.
+  Array offsets require unchanged native `Array` intrinsics and prototype
+  chains; unknown bindings, visible hook changes and invalid array lengths
+  remain unresolved.
+  Recovered esbuild CommonJS exports use its factory's `exports`-then-`module`
+  parameter order.
   Export receivers and loader helpers retain those calling-convention roles only
   while the binding at the read still holds its original parameter value;
   replacing a parameter does not give the replacement object that role;
@@ -625,6 +642,21 @@ covers direct BrowserWindow instances, stable local aliases, and their
 `webContents`; other receiver-producing APIs remain unmodeled. Complete AST
 traversal does not imply complete API-model coverage.
 
+Path values and source-directory or source-file anchors held in a single
+`const`, such as `const preload = path.join(__dirname, "preload.js")` or
+`const __dirname = path.dirname(fileURLToPath(import.meta.url))`, stand for
+their initializers when the shared lexical index proves that the initializer
+runs before every evaluation of the read. The timing rules described below for
+constant options apply. Each constant is read at most once per path
+expression, so repeated reads such as `const twice = once + once` stay
+unknown, and so do repeated reads of a source-directory alias. One expression
+reads at most 256 constants, including aliases used to prove source-file and
+source-directory identity, under the semantic expression-depth bound. A longer
+chain of aliases stays unknown and the file's static coverage reports the
+`expression-depth` resource limit. `let` and `var` bindings, reassigned or
+destructured constants, reads that may run before initialization, and `URL`
+objects keep their expressions.
+
 Artifact bytes and AST syntax are observations. Entrypoint resolution, imports,
 loads, calls, and persistence relationships are static inferences and explicitly
 say that syntax does not prove runtime execution. A malformed or unavailable
@@ -677,6 +709,18 @@ determines, such as a local constant, resolves that call's observation rather
 than adding a second one. A channel or registration handler supplied through
 a wrapper argument is a candidate beside the call's own unresolved
 observation, because callers outside the traced paths may pass other values.
+A member that a function writes, deletes or redefines through a parameter
+stays unresolved in every value read through that parameter, including
+aliases, destructuring, spreads, returns and forwarded arguments, even when
+the read precedes the write. Enumerable membership is tracked separately at
+the read: definite additions remain visible, deleted or non-enumerable members
+are omitted, and conditional or unordered changes contribute unknown membership.
+The argument's other members keep their values. For a rest parameter, a written
+`length` leaves every element unresolved, and an index written past the end
+leaves the elements after the known ones unresolved. Arguments that follow a
+spread of unknown length stay unresolved, because their positions are unknown.
+One value read from such a list or from a rest array, such as `args[0]`, is
+still exactly one argument.
 A wrapper call that is both its own entry and reached through another entry
 is recorded once when both paths find the same facts; calls that supply
 different handlers or channels stay distinct.
@@ -1013,7 +1057,10 @@ also bounded by the remaining application capacity. Raising these controls does
 not bypass worker heap, execution deadline or parent result admission. Truncated
 coverage lists both effective ceilings, `max_semantic_nodes` and
 `max_semantic_nodes_per_file`. The limitation names only the ceiling that
-stopped retention. Omitted relationships remain unknown.
+stopped retention. A relation requires both endpoints to be retained. If the
+node ceiling omits endpoints, even an empty relation list leaves relationship
+coverage unknown. The graph reports `coverage.omitted_relations: null` when the
+node ceiling stops retention.
 
 Unknown records have independent defaults of 100000 across the application and
 20000 per source. Select `max_semantic_unknowns` and

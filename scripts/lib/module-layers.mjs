@@ -311,7 +311,11 @@ export const ENTRY_FILES = Object.freeze(
         "vectorTable/FirmwareVectorTableProvider.ts",
       ],
       flutter: ["FlutterBuildProvider.ts", "FlutterProviderIdentity.ts"],
-      frida: ["FridaInstrumentationManager.ts", "FridaProviderIdentity.ts"],
+      frida: [
+        "FridaBindingReadiness.ts",
+        "FridaInstrumentationManager.ts",
+        "FridaProviderIdentity.ts",
+      ],
       gdb: [
         "GdbCommandClassification.ts",
         "GdbProviderIdentity.ts",

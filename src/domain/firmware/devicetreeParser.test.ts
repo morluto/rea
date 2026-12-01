@@ -392,6 +392,20 @@ it.each([16, 17] as const)(
     expect(() => parse(bytes)).toThrow("FDT block outside totalsize");
   },
 );
+it("reads a later version only when it is backwards compatible with v17", () => {
+  const bytes = devicetreeFixture(undefined, 18);
+  expect(parse(bytes)).toMatchObject({
+    header: {
+      version: 18,
+      last_comp_version: 16,
+      size_dt_struct: bytes.readUInt32BE(36),
+    },
+    summary: { model: "Test board" },
+  });
+  expect(() => parse(devicetreeFixture(undefined, 18, 18))).toThrow(
+    "FDT version 18 with last_comp_version 18 is unsupported",
+  );
+});
 it("bounds expansion of repeated paths before allocation", () => {
   const longName = "a".repeat(4096);
   let node: FixtureNode = { name: longName };
@@ -474,6 +488,79 @@ it("bounds repeated reference paths before Evidence serialization", () => {
   });
   expect(bytes.length).toBeLessThan(100_000);
   expect(() => parse(bytes)).toThrow("max_decoded_bytes");
+});
+
+/**
+ * A handle claimed by two nodes cannot identify either of them, so the reader names the
+ * pair it refused instead of dropping every reference to that value in silence.
+ */
+it("names a phandle two nodes declare, instead of resolving it silently", () => {
+  const report = parse(
+    devicetreeFixture({
+      name: "",
+      properties: {
+        compatible: cells(1),
+        "#address-cells": cells(1),
+        "#size-cells": cells(1),
+      },
+      children: [
+        { name: "a@0", properties: { reg: cells(0, 1), phandle: cells(7) } },
+        { name: "b@1", properties: { reg: cells(1, 1), phandle: cells(7) } },
+        {
+          name: "consumer",
+          properties: { "interrupt-parent": cells(7) },
+        },
+      ],
+    }),
+  );
+  expect(report.references).toMatchObject([{ phandle: 7, target: null }]);
+  expect(
+    report.limitations.filter((line) => line.includes("is declared by both")),
+  ).toEqual([
+    "phandle 0x7 is declared by both /a@0 and /b@1; references to it are unresolved.",
+  ]);
+});
+
+it("charges the first claimant's path to the decoded byte budget", () => {
+  const firstNode = `a@${"0".repeat(1000)}`;
+  const fixture = (secondHandle: number) =>
+    devicetreeFixture({
+      name: "",
+      children: [
+        { name: firstNode, properties: { phandle: cells(7) } },
+        { name: "b@1", properties: { phandle: cells(secondHandle) } },
+      ],
+    });
+  const control = fixture(8);
+  const duplicate = fixture(7);
+  const budget = DEVICETREE_READ_BUDGETS.max_decoded_bytes;
+  let minimum: number = budget.minimum;
+  let maximum: number = budget.default_value;
+  while (minimum < maximum) {
+    const limit = Math.floor((minimum + maximum) / 2);
+    try {
+      parse(control, { max_decoded_bytes: limit });
+      maximum = limit;
+    } catch (cause) {
+      expect(cause).toMatchObject({
+        message: expect.stringContaining("max_decoded_bytes"),
+      });
+      minimum = limit + 1;
+    }
+  }
+
+  // The inputs differ only in one handle value. Less than one copy of the first
+  // path is available beyond the bytes used by the nonconflicting control.
+  const limit = minimum + Buffer.byteLength(`/${firstNode}`) - 1;
+  expect(
+    parse(control, { max_decoded_bytes: limit }).limitations,
+  ).not.toContainEqual(expect.stringContaining("is declared by both"));
+  expect(() => parse(duplicate, { max_decoded_bytes: limit })).toThrow(
+    devicetreeLimitFailure("max_decoded_bytes", limit),
+  );
+  expect(parse(duplicate).limitations).toContainEqual(
+    expect.stringContaining(`both /${firstNode} and /b@1`),
+  );
 });
 
 const propertyAt = (report: Devicetree, path: string, name: string) =>

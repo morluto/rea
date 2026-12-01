@@ -21,7 +21,12 @@ import {
   isDeclaredEvidenceRecord,
 } from "../domain/evidenceInputContract.js";
 import { isRecord } from "../kernel/isRecord.js";
-import { schemaAnnotations } from "../domain/schemaAnnotations.js";
+import {
+  presentObjectRoot,
+  schemaAnnotations,
+} from "../domain/schemaAnnotations.js";
+import { agentBudgetSummaryResultOf } from "../domain/agentResultBudget.js";
+import { isAgentBudgetOperation } from "../domain/agentBudgetOperations.js";
 
 const PROPERTY_DESCRIPTIONS: Readonly<Record<string, string>> = {
   addresses: "Ordered provider-normalized procedure addresses to analyze.",
@@ -213,13 +218,31 @@ export const advertisedInputJsonSchema = <Contract extends ToolContract>(
     target: "draft-2020-12",
   }) as Record<string, unknown>;
 
+/**
+ * Every structured result MCP delivers for a contract: its declared output,
+ * and for an operation whose omitted `detail` is budgeted, also the
+ * `{summary, delivery}` result that replaces complete Evidence over the
+ * agent result budget. The delivery layer owns that alternative, so no
+ * contract declares it.
+ */
+const deliveredOutputSchema = (contract: ToolContract): z.ZodType =>
+  isAgentBudgetOperation(contract.name)
+    ? presentObjectRoot(
+        z.union([
+          contract.outputSchema as unknown as z.ZodObject,
+          agentBudgetSummaryResultOf(contract.outputSchema),
+        ]),
+      )
+    : contract.outputSchema;
+
 /** Share output definitions and content-bound validator identities on the wire. */
 export const toolOutputSchemaWithMetadata = <Contract extends ToolContract>(
   contract: Contract,
 ): Contract["outputSchema"] =>
-  oncePerContract(advertisedOutputSchemas, contract, () =>
-    withAdvertisedJsonSchema(
-      contract.outputSchema,
+  oncePerContract(advertisedOutputSchemas, contract, () => {
+    const delivered = deliveredOutputSchema(contract);
+    return withAdvertisedJsonSchema(
+      delivered,
       "output",
       (project) => (options) => {
         const projected = project({
@@ -228,7 +251,7 @@ export const toolOutputSchemaWithMetadata = <Contract extends ToolContract>(
         });
         const shared = shareOutputDefinitions(
           presentOutputJsonSchema(
-            schemaAnnotations(contract.outputSchema)?.objectRoot === true
+            schemaAnnotations(delivered)?.objectRoot === true
               ? objectRoot(projected)
               : projected,
           ),
@@ -245,8 +268,8 @@ export const toolOutputSchemaWithMetadata = <Contract extends ToolContract>(
           )}`,
         };
       },
-    ),
-  );
+    ) as Contract["outputSchema"];
+  });
 
 /**
  * Return the canonical output JSON Schema registered on MCP for a target: the

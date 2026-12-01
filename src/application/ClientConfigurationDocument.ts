@@ -66,10 +66,23 @@ export type ClientRegistrationDialect =
   | ClientConfigurationFormat
   | "opencode_v2";
 
+/** The native server entry's environment member for this configuration dialect. */
+export const clientConfigurationEnvironmentKey = (
+  dialect: ClientRegistrationDialect,
+): ClientConfigurationDocument["environmentKey"] =>
+  dialect === "opencode" ||
+  dialect === "opencode_v2" ||
+  dialect === "fx" ||
+  dialect === "kilo"
+    ? "environment"
+    : dialect === "goose"
+      ? "envs"
+      : "env";
+
 /** In this dialect, a higher server row supplies all of its own fields. */
 export const clientServerRowsReplace = (
   dialect: ClientRegistrationDialect | undefined,
-) => dialect === "opencode_v2";
+) => dialect === "opencode_v2" || dialect === "mastracode";
 
 /** Validated client document and its server table, preserving unrelated settings. */
 export interface ClientConfigurationDocument {
@@ -92,12 +105,21 @@ export interface ClientConfigurationDocument {
 }
 
 /**
- * Configuration a client reads from an environment variable instead of a file.
- * It is the client's highest-precedence layer, and REA never writes it.
+ * A client's highest-precedence layer, which REA never writes: configuration
+ * from an environment variable, or system files above the user's.
  */
 export interface ClientInlineConfiguration {
-  readonly origin: "KILO_CONFIG_CONTENT";
-  readonly parsed: ClientConfigurationDocument;
+  /** The environment variable or file that names this layer to the user. */
+  readonly origin: string;
+  /** The file supplying the layer; absent for an environment variable. */
+  readonly path?: string;
+  /** Why messages must not present these files as administrator-owned. */
+  readonly caution?: string;
+  /** In load order; several files stay separate until the whole merge. */
+  readonly documents: readonly (ClientConfigurationDocument & {
+    /** The file a document came from, when REA may only read it. */
+    readonly readOnlyPath?: string;
+  })[];
 }
 
 /** Return the top-level object used for MCP server registrations by a client. */
@@ -194,6 +216,7 @@ const CLIENT_CONFIGURATION_READERS = {
   // file holds nothing to preserve.
   kimi: STRICT_JSON_READER,
   lm_studio: STRICT_JSON_READER,
+  mastracode: STRICT_JSON_READER,
   zcode: STRICT_JSON_READER,
   // Pi loads `mcp.json` with a strict `JSON.parse` and no BOM tolerance, so
   // comments, trailing commas, a BOM, or an empty existing file must be
@@ -372,12 +395,7 @@ const readClientDocument = (
         legacyServers: {},
       };
   }
-  const environmentKey =
-    format === "opencode" || format === "fx" || format === "kilo"
-      ? "environment"
-      : format === "goose"
-        ? "envs"
-        : "env";
+  const environmentKey = clientConfigurationEnvironmentKey(format);
   const serversKey =
     format === "fx"
       ? fxConfigurationServersKey(document)
@@ -1194,18 +1212,11 @@ export const clientRegistrationEntry = (
               description: "",
               envs: {},
               enabled: true,
-              timeout: 300,
             }
           : ["opencode", "commandcode", "hermes", "fx", "kilo"].includes(format)
             ? { enabled: true }
             : {};
-  const environmentKey = ["opencode", "opencode_v2", "fx", "kilo"].includes(
-    format,
-  )
-    ? "environment"
-    : format === "goose"
-      ? "envs"
-      : "env";
+  const environmentKey = clientConfigurationEnvironmentKey(format);
   return {
     ...clientRegistrationLauncherEntry(format, command),
     ...defaults,
