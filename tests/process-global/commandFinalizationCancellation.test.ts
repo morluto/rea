@@ -455,12 +455,14 @@ it.each([
       (...args) => {
         const projection = originalPrepare(...args);
         const originalProject = projection.project;
-        vi.spyOn(projection, "project").mockImplementation((parent) => {
-          project(parent);
-          projected = originalProject.call(projection, parent);
-          if (phase === "projection") queueInterrupt();
-          return projected;
-        });
+        vi.spyOn(projection, "project").mockImplementation(
+          (parent, pageBytes) => {
+            project(parent);
+            projected = originalProject.call(projection, parent, pageBytes);
+            if (phase === "projection") queueInterrupt();
+            return projected;
+          },
+        );
         return projection;
       },
     );
