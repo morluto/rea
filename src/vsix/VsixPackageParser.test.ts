@@ -2147,3 +2147,56 @@ it("still resolves slash-separated and extensionless entry points, including bac
     present: true,
   });
 });
+
+it("preserves a streamed manifest bound without prescribing it as a retry value", async () => {
+  const root = await createTestTempDirectory("rea-vsix-streamed-limit-");
+  const path = join(root, "sample.vsix");
+  await writeFile(path, await vsixPackageFixture());
+  const maximum = 1024;
+  const original = ZipReader.prototype.getEntriesGenerator;
+  const enumeration = vi
+    .spyOn(ZipReader.prototype, "getEntriesGenerator")
+    .mockImplementation(async function* (this: ZipReader<unknown>, options) {
+      for await (const entry of original.call(this, options)) {
+        if (!entry.directory && entry.filename === "extension.vsixmanifest") {
+          entry.uncompressedSize = 1;
+          entry.getData = (async (writer: {
+            writeUint8Array: (array: Uint8Array) => Promise<void>;
+          }) => {
+            await writer.writeUint8Array(new Uint8Array(maximum + 1));
+            await writer.writeUint8Array(new Uint8Array(maximum));
+          }) as unknown as typeof entry.getData;
+        }
+        yield entry;
+      }
+      return true;
+    });
+  const provider = new VsixPackageProvider();
+  try {
+    const result = await provider.inspect(
+      inspectVsixPackageInputSchema.parse({
+        path,
+        max_manifest_bytes: maximum,
+      }),
+    );
+    if (result.ok)
+      throw new Error("Expected a streamed manifest budget refusal");
+    const error = projectAnalysisError(result.error);
+    expect(error).toMatchObject({
+      code: "resource_constraint",
+      details: {
+        reported_limits: {
+          boundary: "max_manifest_bytes",
+          maximum,
+          required: maximum + 1,
+        },
+        limit: { parameter: "max_manifest_bytes", effective_value: maximum },
+      },
+    });
+    expect(error.details?.limit).not.toHaveProperty("required_value");
+    expect(error.remediation.action).not.toContain("at least");
+  } finally {
+    enumeration.mockRestore();
+    await provider.close();
+  }
+});

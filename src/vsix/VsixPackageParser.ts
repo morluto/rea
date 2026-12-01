@@ -147,11 +147,16 @@ const readMemberBytes = async (
   label: string,
   limitName: "max_manifest_bytes" | "max_member_bytes",
 ): Promise<Uint8Array> => {
-  const exceeded = (required: number) =>
+  const exceeded = (required: number, source: "declared" | "stream") =>
     decodeLimit(
       VSIX_PACKAGE_FORMAT,
       `${label} exceeds the ${String(maximum)}-byte budget.`,
-      { name: limitName, maximum, required },
+      {
+        name: limitName,
+        maximum,
+        required,
+        requiredIsExact: source === "declared",
+      },
     );
   try {
     return await readBoundedZipMember(entry, signal, maximum, exceeded);

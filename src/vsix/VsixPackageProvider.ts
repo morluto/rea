@@ -24,7 +24,7 @@ import {
   parseFailureAnalysisError,
   parseLimitConstraint,
 } from "../domain/parseFailureAnalysisError.js";
-import { decodeLimit } from "../domain/parseFailure.js";
+import { decodeLimit, type LimitRef } from "../domain/parseFailure.js";
 import { xmlElementDepthConstraint } from "../domain/xmlDocument.js";
 import { fixedCeilingConstraint } from "../domain/analysisErrorCore.js";
 import { ArtifactOperationError } from "../domain/artifactOperationError.js";
@@ -42,22 +42,15 @@ import { parseVsixPackage } from "./VsixPackageParser.js";
 
 const OPERATION = "inspect_vsix_package";
 
-/**
- * The typed limit of an exhausted per-call budget, so the shared refusal
- * owner states the recovery. An early-stop read measures only a lower bound
- * of the requirement, so it is reported as `required_value` for member byte requirements or when even
- * that bound exceeds the control's maximum: raising the budget cannot help.
- */
+/** A declared size can guide a retry. A streamed bound can only rule one out. */
 const budgetRecovery = (
   parameter: VsixPackageBudget,
-  selected: number,
-  required?: number | bigint,
+  { maximum, required, requiredIsExact }: LimitRef,
 ) => ({
   limit: {
-    ...vsixPackageBudgetLimit(parameter, selected),
+    ...vsixPackageBudgetLimit(parameter, maximum),
     ...(typeof required === "number" &&
-    (parameter === "max_manifest_bytes" ||
-      parameter === "max_member_bytes" ||
+    (requiredIsExact === true ||
       required > VSIX_PACKAGE_BUDGETS[parameter].maximum)
       ? { required_value: required }
       : {}),
@@ -125,11 +118,7 @@ const vsixParseLimit = (
       // details.reported_limits; budgetRecovery decides what it establishes.
       ...(parameter === undefined
         ? {}
-        : budgetRecovery(
-            parameter,
-            cause.failure.limit.maximum,
-            cause.failure.limit.required,
-          )),
+        : budgetRecovery(parameter, cause.failure.limit)),
     },
   );
 };

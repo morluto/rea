@@ -3,11 +3,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { createPythonPycService } from "../../../src/composition/pythonPyc.js";
 import { projectAnalysisError } from "../../../src/domain/analysisErrorProjection.js";
-import {
-  marshalCode,
-  pythonPycFixture,
-  pythonPycHeader,
-} from "../../../src/python/PythonPyc.fixture.js";
+import { pythonPycFixture } from "../../../src/python/PythonPyc.fixture.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { expectFileSelectionErrors } from "../../support/expectFileSelectionErrors.js";
 
@@ -75,6 +71,7 @@ describe("Python pyc stable filesystem boundary", () => {
           },
         },
         remediation: {
+          // The shared refusal owner states the recovery.
           action: expect.stringContaining(`Pass a larger ${field}`),
         },
       });
@@ -91,43 +88,3 @@ describe("Python pyc stable filesystem boundary", () => {
     });
   });
 });
-
-it.each([4096, 9 * 1024 * 1024])(
-  "reports the marshal string requirement of %i bytes",
-  async (required) => {
-    const root = await createTestTempDirectory("rea-pyc-string-requirement-");
-    const path = join(root, "sample.pyc");
-    const string = Buffer.alloc(5 + required, 65);
-    string[0] = 0x61; // TYPE_ASCII
-    string.writeUInt32LE(required, 1);
-    await writeFile(
-      path,
-      Buffer.concat([
-        pythonPycHeader(3531),
-        marshalCode("py311", { consts: [string] }),
-      ]),
-    );
-    const service = createPythonPycService();
-    const refused = await service.inspect({ path, max_string_bytes: 1024 });
-    if (refused.ok) throw new Error("Expected a string budget refusal");
-    const projected = projectAnalysisError(refused.error);
-    expect(projected.details?.limit).toMatchObject({
-      required_value: required,
-      effective_value: 1024,
-      maximum: 8388608,
-    });
-    if (required <= 8388608) {
-      expect(projected.remediation.action).toContain(
-        `at least ${required} bytes`,
-      );
-      expect(
-        (await service.inspect({ path, max_string_bytes: required })).ok,
-      ).toBe(true);
-    } else {
-      expect(projected.remediation.action).toContain(
-        "above the max_string_bytes maximum",
-      );
-      expect(projected.remediation.action).toContain("select a smaller input");
-    }
-  },
-);

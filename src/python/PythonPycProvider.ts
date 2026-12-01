@@ -83,12 +83,16 @@ const failureFor = (
         description: "pyc",
         recognise: (failure) => {
           if (!isParseLimit(failure, PYTHON_PYC_FORMAT)) return undefined;
-          const { name, required } = failure.failure.limit;
+          const { name } = failure.failure.limit;
           return parseLimitConstraint(
             OPERATION,
             name === "max_depth" ? "capacity" : "memory",
             failure,
-            parserLimitRecovery(input, pythonPycLimitControls(name), required),
+            parserLimitRecovery(
+              input,
+              pythonPycLimitControls(name),
+              failure.failure.limit.required,
+            ),
           );
         },
         fileSize: (failure) =>

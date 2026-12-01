@@ -22,13 +22,15 @@ export type ParseFailureKind = FormatTargetFailureKind | "limit";
 
 /**
  * The limit a parse stopped at: its stable name, the maximum in force, and,
- * when the parser measured it, the smallest value that would admit the input.
+ * when the parser can establish it, a value required to admit the input.
  * `required` is a bigint when the measured size exceeds a safe integer.
  */
 export interface LimitRef {
   readonly name: string;
   readonly maximum: number;
   readonly required?: number | bigint;
+  /** Whether the requirement can be used as an exact retry value. */
+  readonly requiredIsExact?: boolean;
 }
 
 /** JSON-safe public facts for the named limit a parser exhausted. */
