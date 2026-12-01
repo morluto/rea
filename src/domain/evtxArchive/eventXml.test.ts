@@ -133,4 +133,13 @@ describe("readEvtxEventXml", () => {
     const result = readEvtxEventXml(Buffer.from([0x80, 0x80, 0x80, 0x80]));
     expect(result.ok).toBe(false);
   });
+
+  it("strips a trailing NUL run after a non-whitespace byte without backtracking", () => {
+    // A backward scan is linear; the old /+\s*$/ backtracked from every NUL.
+    const document = `<Event><System/></Event>${"\u0000".repeat(64_900)}X`;
+    const started = performance.now();
+    const result = readEvtxEventXml(utf8(document));
+    expect(performance.now() - started).toBeLessThan(1_000);
+    expect(result.ok).toBe(false);
+  });
 });

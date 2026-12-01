@@ -106,12 +106,22 @@ const decodeUtf16Be = (bytes: Buffer): string | null => {
   return decode(even, "utf-16le");
 };
 
+/**
+ * Trailing NUL padding and whitespace a writer may leave after the document.
+ * A backward scan keeps this linear: `/\u0000+\s*$/u` backtracks on a long NUL
+ * run that ends in a non-whitespace character, blocking parsing for seconds.
+ */
+const TRAILING_PADDING = new Set(["\u0000", " ", "\t", "\n", "\r"]);
+
+const stripTrailingPadding = (source: string): string => {
+  let end = source.length;
+  while (end > 0 && TRAILING_PADDING.has(source[end - 1] as string)) end -= 1;
+  return source.slice(0, end);
+};
+
 /** The document's own XML declaration, and the NUL padding a writer may leave after it. */
 const stripDeclaration = (source: string): string =>
-  source
-    .replace(XML_DECLARATION, "")
-    .replace(/\u0000+\s*$/u, "")
-    .trimStart();
+  stripTrailingPadding(source.replace(XML_DECLARATION, "")).trimStart();
 
 /** Decoding produced no text at all, as distinct from text that is not a document. */
 const isText = (source: string): boolean =>

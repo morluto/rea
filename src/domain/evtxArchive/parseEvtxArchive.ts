@@ -242,7 +242,12 @@ const readChunk = (
       if (!xml.ok) withoutXml += 1;
       const fields = xml.ok ? xml.value : EMPTY_XML;
       state.events.push({
-        event_id: digest("evtx_event", state.artifactDigest, chunkNumber, cursor),
+        event_id: digest(
+          "evtx_event",
+          state.artifactDigest,
+          chunkNumber,
+          cursor,
+        ),
         ordinal: recordOrdinal,
         chunk_number: chunkNumber,
         chunk_offset: cursor,
