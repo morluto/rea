@@ -1,6 +1,7 @@
 import { Ajv2020 } from "ajv/dist/2020.js";
 import { fc } from "@fast-check/vitest";
 import { expect, it } from "vitest";
+import type { z } from "zod";
 
 import { TOOL_CONTRACTS } from "../../../src/contracts/toolContracts.js";
 import { canonicalInputSchema } from "../../fixtures/canonicalOutputSchema.js";
@@ -377,7 +378,13 @@ const REQUIREMENT =
 /** One constrained field of one contract example, and its served tool. */
 interface ParitySite {
   readonly tool: string;
-  readonly canonical: { safeParse(input: unknown): { success: boolean } };
+  readonly canonical: {
+    safeParse(
+      input: unknown,
+    ):
+      | { readonly success: true }
+      | { readonly success: false; readonly error: z.ZodError };
+  };
   readonly description: string;
   /** The keywords whose served rules reject the input; empty when accepted. */
   readonly validate: (input: unknown) => readonly string[];
@@ -459,10 +466,76 @@ const servedRejects = (
       );
 
 /**
+ * A cross-field refinement's refusal is its rule. It is stated when every
+ * issue is such a refusal that names the field and appears verbatim in the
+ * served description, so the agent reads the rule before its first call.
+ */
+const descriptionStatesRefusal = (
+  description: string,
+  issues: readonly z.core.$ZodIssue[],
+  key: PathToken | undefined,
+): boolean =>
+  typeof key === "string" &&
+  issues.length > 0 &&
+  issues.every(
+    ({ code, message }) =>
+      code === "custom" &&
+      new RegExp(`\\b${key}\\b`, "u").test(message) &&
+      description.includes(message),
+  );
+
+/**
+ * A strict root group refuses a key it lacks. The input groups state that
+ * rule when the groups the input's selector values open, such as
+ * `operation=architectures`, all omit the refused key.
+ */
+const inputGroupsOmitKey = (
+  description: string,
+  issues: readonly z.core.$ZodIssue[],
+  path: readonly PathToken[],
+  input: unknown,
+): boolean => {
+  const [key] = path;
+  const groups = /Provide a complete input group: (.*?)\.(?:\s|$)/su
+    .exec(description)?.[1]
+    ?.split("; ")
+    .map((group) => group.split(" + "));
+  if (
+    path.length !== 1 ||
+    typeof key !== "string" ||
+    !isRecord(input) ||
+    groups === undefined ||
+    issues.length === 0 ||
+    !issues.every(
+      (issue) => issue.code === "unrecognized_keys" && issue.keys.includes(key),
+    )
+  )
+    return false;
+  const opened = groups.filter((parts) => {
+    const selectors = parts.flatMap((part) => {
+      const match = /^(\w+)=(.+)$/u.exec(part);
+      return match === null ? [] : [match];
+    });
+    return (
+      selectors.length > 0 &&
+      selectors.every(([, name = "", values = ""]) =>
+        values.split("|").includes(String(input[name])),
+      )
+    );
+  });
+  return (
+    opened.length > 0 &&
+    opened.every((parts) => !parts.includes(key) && !parts.includes(`[${key}]`))
+  );
+};
+
+/**
  * Judge the site's derived violation, or a generated value at its field:
  * false when the canonical parser accepts the input, true when the served
  * schema rejects it or the description names the rule, otherwise the finding.
- * Guidance never covers a generated value, whose broken rule is unknown.
+ * Guidance covers a generated value, whose broken rule is otherwise unknown,
+ * only when the description states the refusal itself or input groups that
+ * exclude the field.
  */
 const judge = (
   site: ParitySite,
@@ -478,10 +551,23 @@ const judge = (
           value: generated.value,
         };
   const input = applyMutation(site.example, mutation);
-  if (site.canonical.safeParse(input).success) return false;
+  const parsed = site.canonical.safeParse(input);
+  if (parsed.success) return false;
   if (
     servedRejects(site.validate(input), mutation.keyword) ||
-    guidanceNamesRule(site.description, mutation)
+    guidanceNamesRule(site.description, mutation) ||
+    (generated !== undefined &&
+      (descriptionStatesRefusal(
+        site.description,
+        parsed.error.issues,
+        mutation.path.at(-1),
+      ) ||
+        inputGroupsOmitKey(
+          site.description,
+          parsed.error.issues,
+          mutation.path,
+          input,
+        )))
   )
     return true;
   return {
@@ -627,6 +713,8 @@ const ABSOLUTE_PATH_FIELDS = [
   "export_web_scripts capture_path",
   "export_web_scripts output_directory",
   "extract_artifact output_root",
+  "extract_uefi_firmware output_directory",
+  "extract_uefi_firmware path",
   "extract_firmware output_directory",
   "extract_firmware path",
   "import_evidence_bundle path",
@@ -651,6 +739,8 @@ const ABSOLUTE_PATH_FIELDS = [
   "inspect_oci_image_layout path",
   "inspect_playwright_trace path",
   "inspect_python_pyc path",
+  "inspect_uefi_firmware path",
+  "inspect_uefi_nvram path",
   "inspect_v8_code_cache path",
   "inspect_vsix_package path",
   "inspect_yara_matches path",
@@ -677,34 +767,21 @@ it("derives violations for root, nested and array path fields", async () => {
  * Fields whose canonical rule lives in a `.refine()` or transform, so the
  * served schema has no keyword for it and no guidance names it. The generated
  * property found each; the value is one input runtime rejects and the served
- * schema accepts. Endpoint fields are #15319; the UEFI paths check
- * absoluteness in a refinement instead of the shared pattern; Frida `program`
- * and objdump fields depend on a cross-field rule.
+ * schema accepts. Endpoint fields are #15319.
  */
 const REFINEMENT_GAPS: Readonly<Record<string, string>> = {
   // Reduced form; detail literals differ between root union branches (#15311).
   "analyze_javascript_application detail": "a",
   "capture_web_screenshot cdp_endpoint": "a",
-  "extract_uefi_firmware output_directory": "a",
-  "extract_uefi_firmware path": "a",
-  "guided_workflows workflow_id": "a",
   "inspect_electron_page cdp_endpoint": "a",
-  "inspect_native_data_type address": "jpc^!",
-  "inspect_uefi_firmware path": "a",
-  "inspect_uefi_nvram path": "a",
   "inspect_web_event_listeners cdp_endpoint": "a",
   "inspect_web_page cdp_endpoint": "a",
-  "inspect_with_objdump path": "a",
-  "inspect_with_objdump symbol": ".",
-  "instrument_with_frida program": "a",
   "list_browser_targets cdp_endpoint": "a",
   "list_electron_targets cdp_endpoint": "a",
   "list_javascript_runtime_targets inspector_endpoint": "a",
   "observe_javascript_runtime inspector_endpoint": "a",
   "observe_web_execution cdp_endpoint": "a",
   "observe_web_session cdp_endpoint": "a",
-  "record_unknown domain": " ",
-  "start_frida_session program": "a",
 };
 
 it("keeps the refinement gaps current", async () => {
@@ -719,6 +796,59 @@ it("keeps the refinement gaps current", async () => {
       ),
   );
   expect(fixed, "these refinement gaps are fixed; remove them").toEqual([]);
+});
+
+// Cross-field rules the served description states, as the refusal itself or
+// as the input groups a selector value opens. `unstate` removes that
+// statement for the control.
+const STATED_RULES: readonly {
+  readonly field: string;
+  readonly value: string;
+  readonly unstate: (description: string) => string;
+}[] = [
+  ["inspect_native_data_type address", "jpc^!", "Supply exactly one"],
+  ["instrument_with_frida program", "a", "mode attach requires"],
+  ["start_frida_session program", "a", "mode attach requires"],
+].map(([field = "", value = "", rule = ""]) => ({
+  field,
+  value,
+  unstate: (description) => description.replaceAll(rule, ""),
+}));
+const STATED_INPUT_GROUPS = [
+  ["inspect_with_objdump path", "a"],
+  ["inspect_with_objdump symbol", "."],
+].map(([field = "", value = ""]) => ({
+  field,
+  value,
+  // Groups that list their fields without the selector values.
+  unstate: (description: string) => description.replaceAll(/=[\w|]+/gu, ""),
+}));
+
+it("credits a cross-field rule only while the description states it", async () => {
+  const sites = await paritySites();
+  for (const { field, value, unstate } of [
+    ...STATED_RULES,
+    ...STATED_INPUT_GROUPS,
+  ]) {
+    const at = sites.filter(
+      (site) => `${site.tool} ${describePath(site.mutation.path)}` === field,
+    );
+    expect(
+      at.filter((site) => typeof judge(site, { value }) !== "boolean"),
+      field,
+    ).toEqual([]);
+    // Control: without the statement, the same value is a finding.
+    expect(
+      at.filter(
+        (site) =>
+          typeof judge(
+            { ...site, description: unstate(site.description) },
+            { value },
+          ) !== "boolean",
+      ).length,
+      field,
+    ).toBeGreaterThan(0);
+  }
 });
 
 // Relative paths, separators, NUL, whitespace and arbitrary short text.

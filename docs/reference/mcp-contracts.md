@@ -2311,7 +2311,9 @@ advertised. Every advertised example is a distinct valid canonical input.
 Root object unions are presented as
 one object without root `anyOf`, `oneOf`, or `allOf` for model API compatibility.
 The projection merges properties, retains shared required fields, and
-describes the accepted input groups. A property default is advertised only when
+describes the accepted input groups. When a required literal field such as
+`operation` selects between groups, each group names the values that open it,
+for example `operation=architectures`. A property default is advertised only when
 every input group accepts that property with the same default, so default-filling
 clients cannot inject a scenario-only property into a passive comparison. Which fields belong together is guidance
 in that description rather than a `dependentRequired` or `dependencies`
