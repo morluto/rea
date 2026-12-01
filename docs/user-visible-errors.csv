@@ -89,7 +89,7 @@ EvidenceFileError,reason=path-limit,resource_constraint,resource_constraint,chan
 EvidenceFileError,reason=storage-limit,resource_constraint,resource_constraint,change_first,false
 EvidenceFileError,reason=io,execution_failure,execution_failure,never,false
 EvidenceIntegrityError,analysis snapshot selected for a resource-only session,invalid_request,invalid_input,change_first,false
-EvidenceIntegrityError,referenced Evidence missing from this session,evidence_integrity_mismatch,integrity_mismatch,change_first,false
+EvidenceIntegrityError,referenced Evidence missing from this session,invalid_request,invalid_input,change_first,false
 ProcessCaptureError,,process_capture_failed,execution_failure,never,false
 ProcessCaptureError,caused by cancellation,cancelled,cancelled,same_call,true
 ProviderSelectionError,reason=unknown_provider,capability_unavailable,unsupported_provider,change_first,false

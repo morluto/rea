@@ -115,9 +115,10 @@ it("reports missing referenced Evidence as recoverable by importing it", () => {
       actual: null,
     }),
   );
+  // An unknown ID is the caller's selection, not damaged Evidence.
   expect(missing).toMatchObject({
-    code: "evidence_integrity_mismatch",
-    category: "integrity_mismatch",
+    code: "invalid_request",
+    category: "invalid_input",
     retryable: false,
     retry_class: "change_first",
   });

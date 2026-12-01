@@ -509,9 +509,14 @@ it.each([
         signal === "control"
           ? { operation: "inspect_analysis_view" }
           : {
-              code: phase.endsWith("failure")
-                ? "evidence_integrity_mismatch"
-                : "cancelled",
+              // A missing source is the caller's selection; a failed
+              // authentication is altered Evidence.
+              code:
+                phase === "source-resolution-failure"
+                  ? "invalid_request"
+                  : phase.endsWith("failure")
+                    ? "evidence_integrity_mismatch"
+                    : "cancelled",
             },
       );
       expect(process.exitCode ?? 0).toBe(
