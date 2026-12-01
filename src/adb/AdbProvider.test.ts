@@ -726,7 +726,9 @@ exit 1`,
       captured_output: { stdout: expect.stringContaining("package:") },
     },
   });
-  await expect(readFile(join(root, "pull-ran"))).rejects.toThrow();
+  await expect(readFile(join(root, "pull-ran"))).rejects.toMatchObject({
+    code: "ENOENT",
+  });
   await expect(lstat(output)).rejects.toMatchObject({ code: "ENOENT" });
 });
 
@@ -766,8 +768,10 @@ it.each([
           },
         },
       });
-      await expect(readFile(pullLog)).rejects.toThrow();
-      await expect(lstat(packageDirectory)).rejects.toThrow();
+      await expect(readFile(pullLog)).rejects.toMatchObject({ code: "ENOENT" });
+      await expect(lstat(packageDirectory)).rejects.toMatchObject({
+        code: "ENOENT",
+      });
       return;
     }
     if (!result.ok) throw new Error(result.error.message);
@@ -1562,7 +1566,9 @@ exit 0`,
         .message,
     ).toContain(reason);
     // No host directory and no adb invocation are effects of a refused pull.
-    await expect(readFile(join(root, "pull-ran"))).rejects.toThrow();
+    await expect(readFile(join(root, "pull-ran"))).rejects.toMatchObject({
+      code: "ENOENT",
+    });
     await expect(lstat(output)).rejects.toMatchObject({ code: "ENOENT" });
   },
 );
@@ -2894,7 +2900,9 @@ sh -c "$*"
     entries: [],
     coverage: "complete",
   });
-  await expect(readFile(join(root, "injected"))).rejects.toThrow();
+  await expect(readFile(join(root, "injected"))).rejects.toMatchObject({
+    code: "ENOENT",
+  });
 });
 
 it("preserves a screen output created while capture is running", async () => {

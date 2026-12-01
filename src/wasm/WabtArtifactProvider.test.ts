@@ -1720,7 +1720,9 @@ const runOwnedArtifactOutcome = async (
     if (acquiredPid === undefined)
       throw new Error("The cancelled command did not report an acquired PID");
     const pid = acquiredPid;
-    expect(() => process.kill(pid, 0)).toThrow();
+    expect(() => process.kill(pid, 0)).toThrow(
+      expect.objectContaining({ code: "ESRCH" }),
+    );
   }
 };
 
