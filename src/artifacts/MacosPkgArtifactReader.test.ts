@@ -1734,7 +1734,7 @@ it("reports a deep TOC as the XML element-depth allowance", async () => {
       translateArtifactFailure("inspect_artifact", path, failure),
     ),
   ).toMatchObject({
-    code: "partial",
+    code: "resource_constraint",
     details: {
       boundary: "capacity",
       reported_limits: {

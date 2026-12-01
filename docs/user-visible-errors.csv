@@ -30,6 +30,7 @@ ArtifactOperationError,reason=limit,partial,partial,change_first,false
 ArtifactOperationError,reason=path,artifact_operation_failed,execution_failure,never,false
 ArtifactOperationError,reason=unavailable,artifact_operation_failed,unavailable,change_first,false
 ArtifactOperationError,reason=io,artifact_operation_failed,execution_failure,never,false
+ArtifactOperationError,reason=limit with a reader limit or fixed allowance,resource_constraint,resource_constraint,change_first,false
 ArtifactOperationError,reason=integrity; artifact identity reported,artifact_integrity_mismatch,integrity_mismatch,never,false
 ArtifactOperationError,reason=limit; release-fixed allowance,partial,partial,never,false
 ArtifactOperationError,reason=integrity; the session's admitted identity no longer matches,artifact_operation_failed,integrity_mismatch,change_first,false

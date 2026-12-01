@@ -150,7 +150,20 @@ it("reports a release-fixed artifact ceiling as never retryable", () => {
       },
     ),
   );
-  expect(projected).toMatchObject({ code: "partial", retry_class: "never" });
+  // A fixed allowance refused the read at admission.
+  expect(projected).toMatchObject({
+    code: "resource_constraint",
+    category: "resource_constraint",
+    retry_class: "never",
+  });
+});
+
+it("keeps a limit without admission facts as a result cut short", () => {
+  expect(
+    projectAnalysisError(
+      new ArtifactOperationError("inspect_artifact", "limit", undefined),
+    ),
+  ).toMatchObject({ code: "partial", category: "partial" });
 });
 
 it("reports a stale admitted identity as recoverable by reopening", () => {
