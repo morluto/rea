@@ -1385,26 +1385,51 @@ describe("inspect_yara_matches with a yara stand-in", () => {
     }
   });
 
-  it("reports a missing yara command as unavailable with remediation", async () => {
-    const { root, sample, rule } = await fixture("match");
-    const service = createYaraMatchesService({
-      ...process.env,
-      REA_YARA_COMMAND: join(root, "missing-yara"),
-    });
-    const result = await service.inspect({ path: sample, rule_paths: [rule] });
-    expect(result.ok).toBe(false);
-    if (result.ok) return;
-    expect(result.error._tag).toBe("AnalysisCapabilityUnavailableError");
-    expect(result.error.userMessage).toContain("REA_YARA_COMMAND");
-  });
-
-  it("reports yara missing from PATH as unavailable", async () => {
-    const { root, sample, rule } = await fixture("match");
-    const service = createYaraMatchesService({ PATH: root });
-    const result = await service.inspect({ path: sample, rule_paths: [rule] });
-    expect(!result.ok && result.error._tag).toBe(
-      "AnalysisCapabilityUnavailableError",
-    );
+  describe("refuses an unusable yara command before copying any selected file", () => {
+    const cases = [
+      {
+        name: "a missing configured path",
+        environment: (root: string) => ({
+          ...process.env,
+          REA_YARA_COMMAND: join(root, "missing-yara"),
+        }),
+        reason: "was not found or is not an executable file",
+      },
+      {
+        name: "a configured file without execute permission",
+        environment: (root: string) => ({
+          ...process.env,
+          REA_YARA_COMMAND: join(root, "packers.yar"),
+        }),
+        reason: "was not found or is not an executable file",
+      },
+      {
+        name: "a bare name missing from PATH",
+        environment: (root: string) => ({ PATH: root }),
+        reason: "The yara command yara was not found on PATH.",
+      },
+    ];
+    for (const { name, environment, reason } of cases)
+      it(name, async () => {
+        const { root, sample, rule } = await fixture("match");
+        const createRuntime = vi.spyOn(PrivateRuntimeRoot, "create");
+        try {
+          const service = createYaraMatchesService(environment(root));
+          const result = await service.inspect({
+            path: sample,
+            rule_paths: [rule],
+          });
+          expect(result.ok).toBe(false);
+          if (result.ok) return;
+          expect(createRuntime).not.toHaveBeenCalled();
+          expect(result.error.partialObservation).toBeUndefined();
+          expect(result.error._tag).toBe("AnalysisCapabilityUnavailableError");
+          expect(result.error.message).toContain(reason);
+          expect(result.error.userMessage).toContain("REA_YARA_COMMAND");
+        } finally {
+          createRuntime.mockRestore();
+        }
+      });
   });
 
   it("refuses a missing rule file before launching yara", async () => {
