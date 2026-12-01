@@ -98,7 +98,7 @@ export type {
   RetainedResourceScope,
 } from "./ArtifactResourceScope.js";
 export {
-  imageFileSizeRemediation,
+  selectedFileRequirement,
   closeArtifactResources,
   artifactFileCleanupError,
   projectArtifactCloseFailure,
@@ -110,7 +110,7 @@ export {
   projectStableArtifactFailure,
   readerIntegrityFailure,
   stableArtifactInputFailure,
-  stableArtifactInputRecovery,
+  stableArtifactInputOptions,
 } from "./StableArtifactFailure.js";
 export type { RequestField } from "./StableArtifactFailure.js";
 export { selectedFileTargetError } from "./RegularFileErrorProjection.js";

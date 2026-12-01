@@ -1,3 +1,4 @@
+import { contractFactAllowance } from "./contractFactAllowance.js";
 import type { ASTNode } from "graphql";
 import { digestCanonicalValue } from "../canonicalDigest.js";
 import { AnalysisResourceConstraintError } from "../analysisErrorCore.js";
@@ -71,10 +72,7 @@ export class GraphqlInventory {
         "memory",
         "GraphQL facts exceed the 32 MiB retained representation allowance.",
         { retained_fact_allowance: API_CONTRACT_FACT_BYTES },
-        {
-          remediationAction:
-            "Select smaller complete schema/operation documents; reply paging does not raise parser allowances.",
-        },
+        contractFactAllowance,
       );
   }
 

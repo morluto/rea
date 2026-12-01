@@ -13,9 +13,10 @@ import type { JavaScriptApplicationGraph } from "./javascriptApplicationGraph.js
 import { javaScriptFileOccurrenceSchema } from "./javascriptArtifactFiles.js";
 import { applicationEndpointCorrespondence } from "./javascriptApplicationEndpointCorrespondence.js";
 import type { ApplicationVersionComparisonItem } from "./javascriptApplicationVersionComparisonSchemas.js";
-import type {
-  ApplicationVersionMatchingProjection,
-  ApplicationVersionNodePair,
+import {
+  uniqueStringProperty,
+  type ApplicationVersionMatchingProjection,
+  type ApplicationVersionNodePair,
 } from "./javascriptApplicationVersionKeys.js";
 
 /** All classified entities and their complete ambiguity candidate sets. */
@@ -466,7 +467,7 @@ const contentIdentity = (node: ApplicationNode): string | null => {
   if (node.identity.strategy === "content-digest")
     return `content:${node.identity.sha256}`;
   if (node.kind === "javascript-module")
-    return stringProperty(node, "source_sha256");
+    return uniqueStringProperty(node, "source_sha256");
   if (
     node.kind === "source-module" &&
     node.identity.strategy === "source-map-original"
@@ -769,17 +770,6 @@ const itemWithId = <Semantic extends ComparisonItemSemantic>(
   ...semantic,
   item_id: `javc_item_${digestCanonicalValue(semantic, "Application version item")}`,
 });
-
-const stringProperty = (node: ApplicationNode, key: string): string | null => {
-  const values = [
-    ...new Set(
-      node.observations
-        .map(({ properties: values }) => values[key])
-        .filter((value): value is string => typeof value === "string"),
-    ),
-  ];
-  return values.length === 1 ? (values[0] ?? null) : null;
-};
 
 const graphsComplete = (context: ItemContext): boolean =>
   absenceClaimable(context.leftGraph.coverage) &&

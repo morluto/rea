@@ -1,9 +1,11 @@
 import { expect, it } from "vitest";
 import { discoverStructuredRasters } from "../../domain/structuredRasterDiscovery.js";
 import { materializeRasterSegments } from "../../domain/rasterLogicalSegments.js";
-import { inspectStructuredRasterCandidatesInputSchema } from "../../domain/native/structuredRasterCandidates.js";
 import { planExport, reference } from "./StructuredRasterExportPlan.js";
-import type { StructuredRasterExportInput } from "../../domain/native/structuredRasterExport.js";
+import {
+  exportStructuredRasterResourcesInputSchema,
+  type StructuredRasterExportInput,
+} from "../../domain/native/structuredRasterExport.js";
 const fixture = () => {
   const count = 140,
     table = Buffer.alloc(count * 12),
@@ -26,15 +28,16 @@ const fixture = () => {
 };
 const input = (
   extra: Partial<StructuredRasterExportInput> = {},
-): StructuredRasterExportInput => ({
-  ...inspectStructuredRasterCandidatesInputSchema.parse({ path: "/source" }),
-  expected_sha256: "0".repeat(64),
-  output_directory: "/new",
-  ambiguity: "skip",
-  formats: ["raw", "png"],
-  color_policy: { kind: "diagnostic-indices" },
-  ...extra,
-});
+): StructuredRasterExportInput =>
+  exportStructuredRasterResourcesInputSchema.parse({
+    path: "/source",
+    expected_sha256: "0".repeat(64),
+    output_directory: "/new",
+    ambiguity: "skip",
+    formats: ["raw", "png"],
+    color_policy: { kind: "diagnostic-indices" },
+    ...extra,
+  });
 it("plans all140 retained resources rather than inspection page128 and keeps all alternatives distinct", () => {
   const prepared = fixture();
   const skipped = planExport(prepared, input());

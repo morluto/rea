@@ -65,7 +65,7 @@ import { analysisErrorRefusal } from "./analysisErrorRefusal.js";
 import { analysisRefusalDetails } from "./analysisRefusal.js";
 import {
   classifyAnalysisError,
-  RETRYABLE_CODES,
+  type AnalysisRetryClass,
 } from "./analysisErrorClassification.js";
 import { isRecord } from "../kernel/isRecord.js";
 import { reportedParseLimit } from "./parseFailure.js";
@@ -545,6 +545,7 @@ const projectError = (
       ? errorRecovery(error)
       : cleanupRetryRecovery(cleanupRetry);
   const remediation = analysisErrorRemediationAction(error, callerLifetime);
+  const retryClass = analysisErrorRetry(error);
   const includesUnretainedEvidence =
     options.partialObservation &&
     [partialObservation, completedSourceObservation].some(
@@ -569,26 +570,10 @@ const projectError = (
     code,
     category: analysisErrorCategory(error),
     message: analysisErrorUserMessage(error, callerLifetime),
-    retryable:
-      // `retryable` keeps its contract meaning: the unchanged request may
-      // succeed. For a target failure that is exactly a `backoff` hint.
-      (error instanceof AnalysisTargetFailureError &&
-        code !== "cleanup_incomplete" &&
-        targetFailureRetry(error.failure) === "backoff") ||
-      (!(error instanceof AnalysisTargetFailureError) &&
-        RETRYABLE_CODES.has(code) &&
-        error.ownPresentation()?.retryable !== false) ||
-      (error instanceof AnalysisCapabilityUnavailableError &&
-        error.retryable) ||
-      (error._tag === "ProcessCaptureError" &&
-        "retryable" in error &&
-        error.retryable === true) ||
-      (error instanceof ArtifactOperationError &&
-        error.readerLimit?.can_increase === true &&
-        !error.cleanupIncomplete) ||
-      (code === "resource_constraint" &&
-        error instanceof AnalysisResourceConstraintError &&
-        (error.retryable ?? error.resource === "capacity")),
+    // `retryable` keeps its contract meaning: the unchanged request may
+    // succeed. Only the producer's retry class says so.
+    retryable: retryClass === "same_call",
+    retry_class: retryClass,
     remediation: {
       action:
         cleanupRetry === undefined
@@ -607,6 +592,20 @@ const projectError = (
     ...(recovery === undefined ? {} : { recovery }),
     ...(Object.keys(details).length === 0 ? {} : { details }),
   };
+};
+
+/**
+ * The retry class the failure's producer declared. Owned resources that are
+ * still unreleased must settle before the request can run again, so no
+ * failure with incomplete cleanup is `same_call`.
+ */
+export const analysisErrorRetry = (
+  error: AnalysisError,
+): AnalysisRetryClass => {
+  const { retry } = classifyAnalysisError(primaryAnalysisError(error));
+  return retry === "same_call" && error.cleanupIncomplete
+    ? "change_first"
+    : retry;
 };
 
 const errorRecovery = (
@@ -790,6 +789,12 @@ const artifactStateErrorDetails = (
       ...(error.constraint === undefined
         ? {}
         : { constraint: error.constraint }),
+      ...(error.facts.currentRevision === undefined
+        ? {}
+        : { current_revision: error.facts.currentRevision }),
+      ...(error.facts.existingUnknownId === undefined
+        ? {}
+        : { existing_unknown_id: error.facts.existingUnknownId }),
     };
   if (error instanceof EvidenceFileError)
     return {
@@ -1025,7 +1030,14 @@ export interface AnalysisErrorProjection extends Readonly<
     | "unavailable"
     | "execution_failure";
   readonly message: string;
+  /** True exactly when `retry_class` is `same_call`. */
   readonly retryable: boolean;
+  /**
+   * What the caller must do before the request can succeed, as its producer
+   * declared. Every projection this release builds sets it; an error retained
+   * by an earlier release may lack it.
+   */
+  readonly retry_class?: AnalysisRetryClass;
   /** A target failure's retry hint, derived from its kind. */
   readonly retry?: TargetFailureRetry;
   readonly remediation: Readonly<{

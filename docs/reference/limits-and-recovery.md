@@ -131,6 +131,8 @@ their per-call budgets (`max_file_bytes`, entry, depth and decoded-byte budgets,
 `inspect_erlang_beam` report it too. The per-page symbol-name text allowance of `inspect_elf_unwind_ranges` is a fixed allowance (`details.refusal.kind` `fixed_ceiling`); its `narrowing` asks for a smaller page `limit` or paging with `offset`. `inspect_erlang_beam` accepts `max_table_rows` (export,
 import and lambda rows combined; default 65,536, at most 1,048,576).
 
+`inspect_python_pyc` reports `details.limit` for each of its per-call budgets (`max_file_bytes`, `max_objects`, `max_depth` and `max_string_bytes`). When a pyc limit is the product of two budgets (`max_objects` and `max_depth`), the refusal lists them in `details.related_parameters` instead.
+
 ### Native table structure budget
 
 `inspect_elf_unwind_ranges`, `inspect_macho_function_starts`, `inspect_kernel_module`, `inspect_elf_debug_link`,
@@ -229,8 +231,8 @@ rejected.
 | `inspect_signal_decoders`                                    | No `input_bytes`; `output_bytes` 4 MiB, `command_timeout_ms` 30000, `address_space_bytes` 1 GiB, `file_bytes` 64 MiB, `cpu_seconds` 30                                                        |
 | `inspect_binary_layout`, `inspect_recorded_crash` (pwntools) | `input_bytes` 32 MiB (or `REA_PWNTOOLS_MAX_INPUT_BYTES`), `output_bytes` 64 MiB, `diagnostic_bytes` 1 MiB, `address_space_bytes` 3 GiB, `file_bytes` follows `output_bytes`, `cpu_seconds` 30 |
 | `inspect_evm_interface`                                      | `input_bytes` 4 MiB, `output_bytes` 16 MiB, `diagnostic_bytes` 1 MiB, `address_space_bytes` 3 GiB, `file_bytes` follows `output_bytes` (16 MiB), `cpu_seconds` 30                             |
-| `inspect_rust_binary`                                        | `input_bytes` 256 MiB, `output_bytes` 8 MiB. Dependency JSON uses `max_compressed_dependency_bytes` (1 MiB), `max_inflated_dependency_bytes` (8 MiB) and `max_dependency_inflate_ratio` (64)  |
-| `inspect_sqlite_database`                                    | `input_bytes` 256 MiB (the database and WAL copied to the private snapshot)                                                                                                                   |
+| `inspect_rust_binary`                                        | `input_bytes` 2 GiB, `output_bytes` 8 MiB. Dependency JSON uses `max_compressed_dependency_bytes` (1 MiB), `max_inflated_dependency_bytes` (8 MiB) and `max_dependency_inflate_ratio` (64)    |
+| `inspect_sqlite_database`                                    | `input_bytes` 2 GiB (the database and WAL copied to the private snapshot)                                                                                                                     |
 | `inspect_pcap_capture`                                       | `input_bytes` 2 GiB (the streamed capture snapshot), `output_bytes` 8 MiB of combined stdout and stderr per TShark JSON pass, at most 128 MiB (the fixed decoded-JSON allowance)              |
 | `decode_android_resources`                                   | `output_bytes` 4 MiB of retained `apktool d` stdout and stderr, at most the JavaScript string limit                                                                                           |
 | `inspect_asset_catalog`                                      | `output_bytes` 64 MiB for each assetutil stream and the JSON retained across all catalogs, at most 128 MiB (the in-process decode bound)                                                      |
@@ -438,14 +440,17 @@ and settings inspection reports it. The stdio frame limit,
 When complete Evidence fits, it is delivered inline as before. When it does
 not, the work is never refused or truncated:
 
-- MCP retains the complete Evidence in the session and returns the
+- MCP retains the complete Evidence in the session and returns
+  `{"summary": …, "delivery": …}`, the shape the CLI prints. `summary` is the
   operation's summary view, the same record `detail: "summary"` returns, so
-  its identity holds wherever a summary is accepted. The delivery facts
-  travel beside it, in a second text block `{"delivery": …}` and in
-  `_meta["rea/agent-budget-delivery"]`: `budget_bytes`, `budget_source`, the
-  range, `complete_bytes`, `estimated_complete_tokens`, `evidence_id`,
-  `retained`, `next` (the exact `inspect_analysis_view` call that pages the
-  complete record) and a `note` with the recovery.
+  its identity holds wherever a summary is accepted. `delivery` carries
+  `budget_bytes`, `budget_source`, the range, `complete_bytes`,
+  `estimated_complete_tokens`, `evidence_id`, `retained`, `next` (the exact
+  `inspect_analysis_view` call that pages the complete record) and a `note`
+  with the recovery. Both are in `structuredContent`, and the one text block
+  is its serialization, so the facts reach the model whether its client
+  forwards only `structuredContent` (Codex, VS Code) or only text (Gemini
+  CLI, LangChain). Each budgeted tool's output schema admits this result.
 - `inspect_analysis_view` with view
   `{kind: "evidence-json", offset, limit}` pages the exact JSON text of the
   retained record in UTF-16 code units. It is the recovery every client can
@@ -517,10 +522,9 @@ not, the work is never refused or truncated:
     fails keeps its receipt, paging cursor, and `retention_failure`. Caller inputs are never
     echoed, since they can carry access credentials; the note names both.
 
-A failure's own facts (code, `failure_kind`, retry, recovery and limits)
-are never budgeted. Its `details.partial_observation`, the complete Evidence
-of work that finished before the failure, gets the same decision with the
-budget the rest of the failure leaves. When it fits, it is delivered as
+A failure's `details.partial_observation`, when it is the complete
+Evidence of work that finished before the failure, gets the same decision
+with the budget the rest of the failure leaves. When it fits, it is delivered as
 before: inline, or on MCP as a `retained-evidence` reference when the
 session retained it. When it does not fit, it is replaced by its summary
 view, and `details.partial_observation_delivery` carries the same delivery
@@ -535,6 +539,23 @@ file. When retention is off (`--no-retain` or
 `REA_CLI_RETAINED_EVIDENCE_BYTES=0`) or fails, nothing is written and `rerun`
 names the arguments to add (with `retention_failure` when a write failed);
 cancelled failures do not write to the cache.
+
+Every failure is then held to the same budget. A failure whose text is
+still larger, for example one whose partial observation is an artifact
+inventory rather than Evidence, is retained whole as Evidence
+(`mcp_tool_error` in the MCP session, `cli_command_error` in the CLI's
+private cache) and replaced by a bounded summary. The summary keeps the
+code, category, retry, recovery and remediation, and every detail field
+that fits, smallest first. `details.omitted_details` names the detail fields
+left out, `details.truncated_fields` names the message or remediation text
+that had to be shortened, and `details.failure_delivery` carries the
+delivery facts, whose `next` pages the retained failure with
+`inspect_analysis_view`. On MCP, a `resource_link` to it follows the error
+text when one read can deliver it. A failure is delivered complete when
+the caller chose `detail: "complete"` (CLI `--detail complete` or
+`--filter-output`), when the run was cancelled, or when it cannot be
+retained or paged (CLI retention off or failed): the budget never withholds
+a failure. Input refusals the MCP SDK builds are budgeted the same way.
 
 Recovery: pass `detail: "complete"` (CLI `--detail complete`) for everything
 inline on one call, or raise the setting for the runtime with
@@ -585,6 +606,17 @@ JSON values stop at `MAX_JSON_DEPTH` (1000) in
 [`jsonValue.ts`](https://github.com/morluto/rea/blob/main/src/domain/jsonValue.ts):
 "JSON value exceeds maximum nesting depth of 1000. This release has no runtime
 override."
+
+XML syntax refuses element depth above 1024 (`xml-element-depth`) in
+[`xmlDocument.ts`](https://github.com/morluto/rea/blob/main/src/domain/xmlDocument.ts).
+saxes walks the open-element stack for every start tag, so an unbounded
+document is quadratic work before a later format guard runs. 1024 is above the
+desktop XML view cap of 494 and the plist nesting cap of 128, so those later
+guards still see a document they accept. This release has no runtime override.
+Callers see the fixed allowance "The XML element depth allowance" (1024
+levels). A provider that still holds the parse failure also reports
+`details.reported_limits.boundary` `xml-element-depth`. A deeper document
+fails at the syntax check and does not reach the plist nesting limit.
 
 Image4 DER parsing refuses four representation allowances. The Image4 DER depth
 allowance is 32 levels. The Image4 DER element allowance is 4096 elements. The
@@ -783,19 +815,26 @@ editable setting or active worker telemetry.
 ## Artifact reader admission
 
 `inspect_artifact` and `extract_artifact` accept `bun`, `dotnet_bundle`,
-`node_sea`, `godot`, `iso9660`, `deno`, `wxapkg`, `tar` and
-`android_sparse_image`, `android_vbmeta`, `media_asset`, `android_dtbo` and
-`kubernetes_audit_log` groups in `artifact_limits`. Their controls apply when
+`node_sea`, `godot`, `iso9660`, `deno`, `wxapkg`, `ar`, `tar` and
+`android_sparse_image`, `android_super_image`, `android_vbmeta`,
+`media_asset`, `android_dtbo` and `kubernetes_audit_log` groups in
+`artifact_limits`. Their controls apply when
 recognition or inventory encounters that format. Supplying a policy does not
 assert the format is present. Unsupported keys are rejected. Each group follows
 one domain-owned default policy. See [.NET bundles](../dotnet-bundles.md),
 [Node SEA](../node-sea.md), [Godot PCK](../godot-pck.md),
 [Bun standalone](../bun-standalone.md), [Deno compile](../deno-standalone.md),
-[wxapkg](../wxapkg.md), [tar](../tar-archives.md),
+[wxapkg](../wxapkg.md), [ar](../guides/artifacts/ar-archives.md), [tar](../tar-archives.md),
 [Android sparse images](../guides/firmware/android-sparse-image.md),
 [Android vbmeta](../guides/firmware/android-vbmeta.md),
-[media asset headers](../media-asset-headers.md) and
-[Android DTBO partition images](../android-dtbo.md) for format semantics.
+[media asset headers](../media-asset-headers.md),
+[Android DTBO partition images](../android-dtbo.md) and
+[Kubernetes audit logs](../guides/artifacts/kubernetes-audit-logs.md) for format semantics.
+
+For [Android dynamic partition images](../guides/firmware/firmware-analysis.md#inventory-android-dynamic-partitions),
+`artifact_limits.android_super_image` bounds the declared metadata slot
+count and byte reservation, and the total table records examined across
+copies. The defaults are four slots, 2 MiB, and 8,192 records.
 
 `artifact_limits.kubernetes_audit_log.line_bytes` sets the largest audit JSON
 record inspected from the log (default 4 MiB, range 1 byte to 16 MiB). The
@@ -804,15 +843,21 @@ capacity skips. Their contents are unexamined and their event, stage, and verb
 facts are unknown. To inspect them, raise the allowance on the next call or
 select a log with smaller records.
 
+[`artifact_limits.swf`](../guides/artifacts/swf-artifacts.md#limits) bounds
+the source and normalized movie sizes, top-level tag count, binary-data
+occurrence count, and total SymbolClass payload bytes.
+
 `artifact_limits.expanded_bytes` selects aggregate plaintext work for ZIP, Bun,
 SEA, PCK, ISO 9660, Deno, wxapkg, tar, macOS flat `.pkg` (including
 `Scripts`/`Payload` cpio archive decoding and scaled cpio member and path-byte
 allowances, plus `Distribution`/`PackageInfo` metadata decoding and scaled
 metadata record and XML-node allowances), Android sparse image and Android DTBO
 readers (every DTBO row is charged, including rows that share one payload), NSO
-segment decompression, and bFLT gzip decompression (which is also capped at a
-fixed 128 MiB in-memory inflation ceiling), including repeated readable logical
-occurrences. Omission retains each archive's encoded-size-derived default. The
+segment decompression, bFLT gzip decompression (which is also capped at a
+fixed 128 MiB in-memory inflation ceiling), and the zlib body of
+[Flash SWF files](../guides/artifacts/swf-artifacts.md), including repeated
+readable logical occurrences. Omission retains each archive's
+encoded-size-derived default. The
 .NET bundle group's own `expanded_bytes` controls its independently enforced
 bundle expansion.
 
@@ -826,7 +871,7 @@ runtime override. See
 `artifact.member_count` (launch seed `REA_ARTIFACT_MEMBER_COUNT`, default
 100,000, range 1 to 2,147,483,647) is the session default for the per-call
 member counts `bun.module_count`, `dotnet_bundle.entry_count`,
-`node_sea.asset_count` and `deno.vfs_entries`. An explicit `artifact_limits`
+`node_sea.asset_count`, `deno.vfs_entries`, `zip.member_count`, and `ar.header_count`. An explicit `artifact_limits`
 field wins for that call; otherwise the runtime override, then the launch
 seed, then the default applies (see [precedence](#precedence-and-lifetime)).
 A refusal at one of those fields also reports `details.limit` as that
@@ -835,7 +880,18 @@ recovery names both routes: the field for one large artifact, then
 `update_analysis_settings` (or the launch seed for a CLI invocation) for
 repeated work. When a non-default session value applies, inventory and
 extraction report the resolved `effective_limits` even if the call selected no
-`artifact_limits`. Other reader fields are per-call only.
+`artifact_limits`. Other reader fields are per-call only. Flutter APK
+inventory, Playwright trace import, and SAZ decoding have no `artifact_limits`
+field. They admit central-directory records at this session count. A refusal
+stays that count and reports `artifact.member_count` as the limit, with
+`parameter` unset. Raise the count with `update_analysis_settings`, or correct
+`REA_ARTIFACT_MEMBER_COUNT` for a CLI process. Android JNI library inventory
+uses the same session count. When that count stops the scan, the report stays
+partial and names that count, the unexamined remainder, and recovery through
+`update_analysis_settings` or `REA_ARTIFACT_MEMBER_COUNT`.
+`inspect_analysis_settings` includes this setting for `identify_flutter_build`,
+`inspect_dart_aot`, `inspect_playwright_trace`, `inspect_web_network_capture`,
+and `inspect_android_jni_bindings`.
 
 Failures preserve `details.reader_limit` with the exact parameter, effective
 value, units, supported range, required value when known, next-call scope and

@@ -1,4 +1,5 @@
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { buffer } from "node:stream/consumers";
+import { appendFile, mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { expect, it } from "vitest";
@@ -18,6 +19,8 @@ import {
   createTestTempFile,
 } from "../../tests/fixtures/temporaryDirectory.js";
 import { scanCanonicalArtifactInventory } from "../../tests/fixtures/artifactInventory.js";
+
+import { DfuSeArtifactReader } from "./DfuSeArtifactReader.js";
 
 const FIRMWARE: DfuSeFixture = {
   targets: [
@@ -105,6 +108,30 @@ it("inventories one region per element with its file range and target facts", as
       },
     ],
   ]);
+});
+
+it("rejects a decoded member whose source changes after opening", async () => {
+  const path = await writeImage("changing.dfu", dfuseFile(FIRMWARE));
+  const reader = new DfuSeArtifactReader(path);
+  try {
+    const entries = [];
+    for await (const entry of reader.entries()) entries.push(entry);
+    const entry = entries[0]!;
+    expect(
+      (await buffer(await reader.open(entry))).equals(
+        Buffer.from([1, 2, 3, 4]),
+      ),
+    ).toBe(true);
+
+    const stream = await reader.open(entry);
+    await appendFile(path, Buffer.from([0]));
+    await expect(buffer(stream)).rejects.toMatchObject({
+      reason: "integrity",
+      integrityCheck: "container-identity",
+    });
+  } finally {
+    await reader.close();
+  }
 });
 
 it("extracts elements and carries a root contradiction into the extraction", async () => {

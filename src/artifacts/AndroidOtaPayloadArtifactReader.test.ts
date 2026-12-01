@@ -162,6 +162,49 @@ it("keeps partition inventory when the blob is truncated", async () => {
   ]);
 });
 
+it.each([false, true])(
+  "reports bytes after the declared OTA payload (signature present: %s)",
+  async (signed) => {
+    const signature = Buffer.from(
+      new BinaryWriter()
+        .tag(1, WireType.LengthDelimited)
+        .bytes(new Uint8Array([0xaa, 0xbb]))
+        .finish(),
+    );
+    const payload = buildAndroidOtaPayload({
+      partitions: [
+        { name: "boot", operations: [{ type: 0, data: Buffer.from("BOOT") }] },
+      ],
+      ...(signed
+        ? { payloadSignature: signature }
+        : {
+            payloadSignature: Buffer.alloc(0),
+            signaturesOffset: null,
+            signaturesSize: null,
+          }),
+    });
+    const snapshot = await scanCanonicalArtifactInventory(
+      await writeCarrier(
+        "unclaimed-tail.bin",
+        Buffer.concat([payload, Buffer.from("extra")]),
+      ),
+    );
+    expect(snapshot.coverage.status).toBe("unknown");
+    expect(
+      snapshot.occurrences.find((row) => row.logical_path === ".")
+        ?.format_metadata,
+    ).toMatchObject({
+      payload_signature_blob_size: signed ? signature.length : null,
+    });
+    expect(snapshot.limitations.join(" ")).toContain(
+      `5 byte(s) at offset ${String(payload.length)}`,
+    );
+    expect(
+      snapshot.occurrences.find((row) => row.logical_path === "boot.img"),
+    ).toMatchObject({ hash_status: "verified" });
+  },
+);
+
 it("reports unknown coverage when optional trailing payloadSignature is truncated", async () => {
   const signature = Buffer.from(
     new BinaryWriter()

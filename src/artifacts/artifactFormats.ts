@@ -39,6 +39,7 @@ import {
   type EspFlashAdmission,
 } from "./EspFlashImageArtifactReader.js";
 import { EspImageArtifactReader } from "./EspImageArtifactReader.js";
+import { SwfArtifactReader } from "./SwfArtifactReader.js";
 import { FitArtifactReader } from "./FitArtifactReader.js";
 import type { GodotPckAdmission } from "./GodotPckLocation.js";
 import { GodotPckArtifactReader } from "./GodotPckArtifactReader.js";
@@ -63,6 +64,8 @@ import { NtfsMftArtifactReader } from "./NtfsMftArtifactReader.js";
 import { AuditdLogArtifactReader } from "./AuditdLogArtifactReader.js";
 import { KubernetesAuditLogArtifactReader } from "./KubernetesAuditLogArtifactReader.js";
 import { AndroidOtaPayloadArtifactReader } from "./AndroidOtaPayloadArtifactReader.js";
+import { AndroidSuperImageArtifactReader } from "./AndroidSuperImageArtifactReader.js";
+import { ANDROID_SUPER_INVENTORY_SCOPE } from "../domain/firmware/androidSuperImage.js";
 import { SystemdJournalArtifactReader } from "./SystemdJournalArtifactReader.js";
 import { AndroidSparseImageArtifactReader } from "./AndroidSparseImageArtifactReader.js";
 import { UbiImageArtifactReader } from "./UbiImageArtifactReader.js";
@@ -71,6 +74,7 @@ import { BfltArtifactReader } from "./BfltArtifactReader.js";
 import { SwitchExecutableArtifactReader } from "./SwitchExecutableArtifactReader.js";
 import { UnityFsArtifactReader } from "./UnityFsArtifactReader.js";
 import { WxapkgArtifactReader } from "./WxapkgArtifactReader.js";
+import { ArArtifactReader } from "./ArArtifactReader.js";
 import { TarArtifactReader } from "./tar/TarArtifactReader.js";
 import {
   GpuAssetArtifactReader,
@@ -223,6 +227,7 @@ const zipDescriptor = (id: ZipPackageFormat) =>
         undefined,
         sourceOf(options),
         options.readerLimits?.expanded_bytes,
+        options.readerLimits?.zip.member_count,
       ),
   );
 
@@ -468,6 +473,16 @@ const NON_ZIP_FORMATS = {
         options.readerLimits?.expanded_bytes,
       ),
   }),
+  ar: container("ar", {
+    roleContainer: true,
+    retainClassifiedSource: true,
+    extractable: true,
+    absentInventory: "unavailable",
+    readerLimitation:
+      "Unix ar inventory reports stored members and thin archive references. Archive symbol tables are counted and external members are never opened.",
+    createReader: (path, options) =>
+      new ArArtifactReader(path, sourceOf(options), options.readerLimits?.ar),
+  }),
   tar: container("tar", {
     roleContainer: true,
     retainClassifiedSource: true,
@@ -603,6 +618,18 @@ const NON_ZIP_FORMATS = {
         options.readerLimits?.expanded_bytes,
       ),
   }),
+  "android-super-image": container("android-super-image", {
+    roleContainer: true,
+    retainClassifiedSource: true,
+    absentInventory: "unavailable",
+    readerLimitation: ANDROID_SUPER_INVENTORY_SCOPE,
+    createReader: (path, options) =>
+      new AndroidSuperImageArtifactReader(
+        path,
+        sourceOf(options),
+        options.readerLimits?.android_super_image,
+      ),
+  }),
   "ubi-image": container("ubi-image", {
     roleContainer: true,
     retainClassifiedSource: true,
@@ -661,6 +688,7 @@ const NON_ZIP_FORMATS = {
       new UefiArtifactReader(path, sourceOf(options)),
   }),
   plist: described("plist", plain),
+  evtx: described("evtx", plain),
   sqlite: described("sqlite", plain),
   "windows-shortcut": described("windows-shortcut", plain),
   "python-pyc": described("python-pyc", plain),
@@ -768,6 +796,21 @@ const NON_ZIP_FORMATS = {
         path,
         admittedAs("esp-flash-image", options),
         options.espFlashSelection,
+      ),
+  }),
+  swf: container("swf", {
+    roleContainer: true,
+    retainClassifiedSource: true,
+    extractable: true,
+    absentInventory: "unavailable",
+    readerLimitation:
+      "SWF inventory covers top-level tags and DefineBinaryData payloads. Embedded SWF signatures are candidates that can be inspected after extraction. Script execution and nested sprite timelines are outside this inventory.",
+    createReader: (path, options) =>
+      new SwfArtifactReader(
+        path,
+        sourceOf(options),
+        options.readerLimits?.swf,
+        options.readerLimits?.expanded_bytes,
       ),
   }),
   fit: container("fit", {
