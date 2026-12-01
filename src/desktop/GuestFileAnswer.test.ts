@@ -67,7 +67,13 @@ describe("guest data-object metadata", () => {
           (text) => text,
           ["selected.bin"],
         ),
-      ).rejects.toThrow();
+      ).rejects.toThrow(
+        expect.objectContaining({
+          issues: [
+            expect.objectContaining({ path: [], code: "invalid_union" }),
+          ],
+        }),
+      );
     },
   );
 });

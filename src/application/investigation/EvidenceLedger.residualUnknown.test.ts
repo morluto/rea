@@ -392,7 +392,16 @@ describe("residual unknown registry resolution and history", () => {
           index === 0 ? { ...unknown, question: "tampered" } : unknown,
         ),
       }),
-    ).toThrow();
+    ).toThrow(
+      expect.objectContaining({
+        issues: expect.arrayContaining([
+          expect.objectContaining({
+            path: ["unknowns", 0, "unknown_id"],
+            code: "custom",
+          }),
+        ]),
+      }),
+    );
   });
 
   it("merges independent histories commutatively and rejects divergent heads atomically", () => {
@@ -477,7 +486,16 @@ describe("residual unknown imported identity", () => {
     ]);
     const before = serializeEvidenceBundle(initialBundle);
 
-    expect(() => parseEvidenceBundle(invalidBundle)).toThrow();
+    expect(() => parseEvidenceBundle(invalidBundle)).toThrow(
+      expect.objectContaining({
+        issues: [
+          expect.objectContaining({
+            path: ["unknowns", 0, "unknown_id"],
+            code: "custom",
+          }),
+        ],
+      }),
+    );
     expect(store.import(invalidBundle).ok).toBe(false);
     expect(serializeEvidenceBundle(store.export())).toBe(before);
 

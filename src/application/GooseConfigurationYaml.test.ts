@@ -457,7 +457,9 @@ describe("pinned Goose serde_yaml scalar resolution", () => {
   ])(
     "rejects scalar %s that the native Value visitor cannot admit",
     (source) => {
-      expect(() => parseGooseConfigurationYaml(`value: ${source}\n`)).toThrow();
+      expect(() => parseGooseConfigurationYaml(`value: ${source}\n`)).toThrow(
+        ConfigurationError,
+      );
     },
   );
 });

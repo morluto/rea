@@ -170,7 +170,9 @@ describe("execFileOutput", () => {
           [`${stream}Bytes`]: 64,
         });
         const pid = Number(await readFile(identity, "utf8"));
-        expect(() => process.kill(pid, 0)).toThrow();
+        expect(() => process.kill(pid, 0)).toThrow(
+          expect.objectContaining({ code: "ESRCH" }),
+        );
       } finally {
         await vi.runAllTimersAsync();
         vi.useRealTimers();

@@ -313,7 +313,10 @@ describe.skipIf(process.platform === "win32")(
           expect.arrayContaining([socketPath, `${socketPath}.recovery`]),
         );
         expect(resources.cleanupResources).toHaveLength(2);
-        await expect(resources.retryCleanup()).rejects.toThrow();
+        await expect(resources.retryCleanup()).rejects.toMatchObject({
+          reason: "unavailable",
+          message: `Artifact cleanup remains incomplete: ${remaining === "socket" ? socketPath : `${socketPath}.recovery`}`,
+        });
         const remainingPath =
           remaining === "socket" ? socketPath : `${socketPath}.recovery`;
         expect(resources.cleanupResources).toEqual([remainingPath]);
@@ -432,7 +435,10 @@ describe.skipIf(process.platform === "win32")(
         resources,
       }).catch((cause: unknown) => cause);
       expect(failure).toBeInstanceOf(HopperStartError);
-      await expect(resources.retryCleanup()).rejects.toThrow();
+      await expect(resources.retryCleanup()).rejects.toMatchObject({
+        reason: "unavailable",
+        message: `Artifact cleanup remains incomplete: ${injection.directory}`,
+      });
       expect(injection.closeCalls).toBe(1);
       expect(resources.hasPending).toBe(true);
       if (failure instanceof HopperStartError)
