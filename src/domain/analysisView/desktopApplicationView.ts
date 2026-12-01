@@ -28,7 +28,6 @@ import {
 } from "./analysisViewShape.js";
 import { filterSet, pickFields, selectViewRows } from "./selectViewRows.js";
 import { ok } from "../result.js";
-import { evidenceFileTarget } from "../evidence.js";
 
 // Bound diagnostic context independently of the retained report size. Previews
 // are display values; stable file IDs select the original paths and all issues.
@@ -168,12 +167,14 @@ export const projectDesktopApplicationView = (
   const parsed = readDesktopApplication(parent);
   if (!parsed.ok) return parsed;
   const report = parsed.value;
-  const subject = evidenceFileTarget(parent);
-  if (
-    subject === undefined ||
-    subject.format !== "directory" ||
-    subject.sha256 !== report.root.snapshot_sha256
-  )
+  const target = parent.subject?.identity;
+  const unobserved =
+    target?.kind === "unknown" && target.reason === "not-observed";
+  const legacySnapshot =
+    (target?.kind === "directory" ||
+      (target?.kind === "file" && target.format === "directory")) &&
+    target.sha256 === report.root.snapshot_sha256;
+  if (!unobserved && !legacySnapshot)
     return invalidAnalysisViewSubject(
       "Parent must identify the same examined directory snapshot.",
     );

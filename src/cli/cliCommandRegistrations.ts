@@ -29,6 +29,7 @@ export const CLI_COMMAND_REGISTRATIONS = {
         context.logger,
         context.analysis.runDirectAnalysis,
         context.environment,
+        context.javascriptAnalysis,
       ),
   ),
   reverseEngineering: cliRegistrarWithEnvironment(
@@ -172,7 +173,7 @@ export const CLI_COMMAND_REGISTRATIONS = {
     () => import("./pcapCommands.js"),
     "registerPcapCommands",
   ),
-  flutter: cliRegistrar(
+  flutter: cliRegistrarWithEnvironment(
     () => import("./flutterCommands.js"),
     "registerFlutterCommands",
   ),
@@ -217,9 +218,15 @@ export const CLI_COMMAND_REGISTRATIONS = {
     () => import("./browserScenarioCommands.js"),
     "registerBrowserScenarioCommands",
   ),
-  electron: cliRegistrarWithEnvironment(
+  electron: plain(
     () => import("./electronCommands.js"),
-    "registerElectronCommands",
+    (module, context) =>
+      module.registerElectronCommands(
+        context.cli,
+        context.logger,
+        context.environment,
+        { javascriptAnalysis: context.javascriptAnalysis },
+      ),
   ),
   javaScriptRuntimeObservation: cliRegistrarWithEnvironment(
     () => import("./javascriptRuntimeCommands.js"),
@@ -277,7 +284,7 @@ export const CLI_COMMAND_REGISTRATIONS = {
     () => import("./webSourceLocationCommands.js"),
     "registerWebSourceLocationCommands",
   ),
-  application: cliRegistrar(
+  application: cliRegistrarWithEnvironment(
     () => import("./applicationCommands.js"),
     "registerApplicationCommands",
   ),

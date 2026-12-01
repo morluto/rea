@@ -54,11 +54,11 @@ export class ProcessCaptureError extends AnalysisError {
     | PartialProcessCaptureObservation
     | undefined;
   override readonly cleanupReport: ProcessCaptureCleanupReport | undefined;
-  readonly #retryable: boolean;
-
-  get retryable(): boolean {
-    return this.#retryable && !this.cleanupIncomplete;
-  }
+  /**
+   * The producer's retry choice. Pending cleanup does not change it: the
+   * projection applies the cleanup rule once (`analysisErrorRetry`).
+   */
+  readonly retryable: boolean;
 
   constructor(message: string, options?: ProcessCaptureErrorOptions) {
     super(message, options);
@@ -71,7 +71,7 @@ export class ProcessCaptureError extends AnalysisError {
     this.executionFailure = options?.executionFailure ?? message;
     this.partialObservation = options?.partialObservation;
     this.cleanupReport = options?.cleanupReport;
-    this.#retryable = options?.retryable === true;
+    this.retryable = options?.retryable === true;
   }
 
   /** Add final capture observations while preserving primary facts and cleanup ownership. */
@@ -113,7 +113,7 @@ export class ProcessCaptureError extends AnalysisError {
       ...(executionFailure === undefined ? {} : { executionFailure }),
       ...(partialObservation === undefined ? {} : { partialObservation }),
       ...(cleanupReport === undefined ? {} : { cleanupReport }),
-      ...(this.#retryable ? { retryable: true } : {}),
+      ...(this.retryable ? { retryable: true } : {}),
     }).bindCleanupDependencies([
       this,
       ...(secondary === undefined ? [] : [secondary]),

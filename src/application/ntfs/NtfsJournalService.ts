@@ -13,7 +13,8 @@ import {
   readStableArtifact,
   assertStableArtifactState,
   projectStableArtifactFailure,
-  stableArtifactInputRecovery,
+  stableArtifactInputOptions,
+  selectedFileRequirement,
   readerIntegrityFailure,
 } from "../../resources/index.js";
 import {
@@ -55,16 +56,9 @@ const inputFailure = (
   message: string,
   cause?: Error,
 ) =>
-  new AnalysisInputError(
-    operation,
-    {
-      cause,
-      ...(cause instanceof ArtifactReaderFailure
-        ? stableArtifactInputRecovery(cause)
-        : {}),
-    },
-    [{ path: [parameter], reason: "invalid_format", message }],
-  );
+  new AnalysisInputError(operation, stableArtifactInputOptions(cause), [
+    { path: [parameter], reason: "invalid_format", message },
+  ]);
 
 /**
  * An acquisition the call could not hold: above the caller's
@@ -75,6 +69,8 @@ const acquisitionConstraint = (
   message: string,
   maxFileBytes: number,
   cause?: Error,
+  /** The acquisition's measured size, for a budget refusal. */
+  requiredBytes?: number,
 ): AnalysisError =>
   new AnalysisResourceConstraintError(
     operation,
@@ -91,11 +87,12 @@ const acquisitionConstraint = (
           }
         : {
             retryable: false,
-            limit: ntfsJournalFileBytesLimit(maxFileBytes),
-            remediationAction:
-              maxFileBytes < NTFS_JOURNAL_FILE_BYTES.maximum
-                ? `Raise max_file_bytes above ${String(maxFileBytes)} bytes on the next call for the same acquisitions; both are read into memory.`
-                : "max_file_bytes is at its maximum; select a smaller acquisition.",
+            limit: {
+              ...ntfsJournalFileBytesLimit(maxFileBytes),
+              ...(requiredBytes === undefined
+                ? {}
+                : { required_value: requiredBytes }),
+            },
           }),
     },
   );
@@ -127,6 +124,7 @@ const readFailure = (
         cause.message,
         maxFileBytes,
         cause,
+        selectedFileRequirement(cause).required_value,
       );
   }
   if (
@@ -176,6 +174,8 @@ const readAcquisition = async (
             "budget",
             `The retained ${parameter} acquisition has ${String(cached.snapshot.bytes.length)} bytes, above max_file_bytes (${String(maxFileBytes)}).`,
             maxFileBytes,
+            undefined,
+            cached.snapshot.bytes.length,
           ),
         );
       await assertStableArtifactState(path, cached.state, signal);

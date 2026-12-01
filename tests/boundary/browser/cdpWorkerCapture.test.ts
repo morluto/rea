@@ -4104,6 +4104,37 @@ it.each([
   },
 );
 
+it("checks worker source selection before retaining an inline script capture", async () => {
+  const { provider, input } = await fixture();
+  const captured = await provider.inspectPage(input);
+  if (!captured.ok) throw captured.error;
+  const evidence = createBrowserEvidence(
+    "inspect_web_page",
+    { ...input, include_script_sources: false },
+    { ...captured.value, scripts: { total: 0, items: [] } },
+    provider.identity(),
+  );
+  const root = await createTestTempDirectory("rea-worker-inline-capture-");
+  const output = join(root, "export");
+  const { call } = await connectLocalToolsMcp();
+  const refused = await call("export_web_scripts", {
+    capture: evidence,
+    output_directory: output,
+  });
+  expect(parseMcpToolError(refused).error.details).toMatchObject({
+    issue_path: ["normalized_result", "workers", 0, "observation", "scripts"],
+  });
+  await expect(access(output)).rejects.toMatchObject({ code: "ENOENT" });
+  const unresolved = await call("export_web_scripts", {
+    capture: { kind: "retained-evidence", evidence_id: evidence.evidence_id },
+    output_directory: output,
+  });
+  expect(parseMcpToolError(unresolved).error.details).toMatchObject({
+    reason: "missing",
+    evidence_id: evidence.evidence_id,
+  });
+});
+
 it("retains attach-limited worker node and containment coverage", async () => {
   const { provider, input } = await fixture();
   const captured = await provider.inspectPage(input);

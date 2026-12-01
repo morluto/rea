@@ -93,6 +93,10 @@ const extractArtifactInScope = async (
 ): Promise<ArtifactExtractionResult> => {
   // Cancellation wins over every later refusal, including unsupported formats.
   abortIfNeeded(signal);
+  // An unusable destination is refused before the archive is read, so the
+  // refusal carries no inventory of work that never needed doing.
+  // SafeOutputTree.create still rechecks and acquires it exclusively.
+  await SafeOutputTree.checkDestination(input.outputRoot);
   const sourcePath = await resolveArtifactSourcePath(input.inputPath);
   if (input.expectedRootSha256 !== undefined)
     await assertArtifactSelectedSource(sourcePath, input.selectedPath);
@@ -201,6 +205,16 @@ export const materializeArtifactInventoryInScope = async (
   const containerMetadata = snapshot.occurrences.find(
     (row) => row.logical_path === ".",
   )?.format_metadata;
+  if (
+    containerMetadata?.kind === "ar" &&
+    containerMetadata.archive_kind === "thin"
+  )
+    throw unsupportedTarget(
+      "extract_artifact",
+      input.selectedPath ?? input.inputPath,
+      "ar",
+      "Thin Unix ar archives reference external files; use inspect-artifact to list those declarations.",
+    );
   if (
     containerMetadata?.kind === "godot-pck" &&
     containerMetadata.directory_status !== "available"
