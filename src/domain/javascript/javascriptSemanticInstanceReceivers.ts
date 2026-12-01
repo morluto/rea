@@ -17,6 +17,7 @@ import {
 } from "./javascriptSemanticCallResolution.js";
 import type { JavaScriptSemanticInstanceReceiver } from "./javascriptSemanticIr.js";
 import { semanticIsNonRepeatingTopLevel } from "./javascriptSemanticMutationInitializers.js";
+import { semanticPropertyKeyAtRead } from "./javascriptSemanticPropertyKeys.js";
 import { createSemanticReturnedReferences } from "./javascriptSemanticReturnedReferences.js";
 import type {
   JavaScriptSemanticAnalysisState,
@@ -49,9 +50,6 @@ const isMember = (
   node: t.Node | null | undefined,
 ): node is t.MemberExpression | t.OptionalMemberExpression =>
   t.isMemberExpression(node) || t.isOptionalMemberExpression(node);
-
-const propertyKey = (node: t.MemberExpression | t.OptionalMemberExpression) =>
-  semanticStaticPropertyKey(node.property, node.computed);
 
 const patternKey = (property: t.ObjectPattern["properties"][number]) =>
   t.isObjectProperty(property)
@@ -105,7 +103,7 @@ export const createSemanticInstanceReceiver = (
     if (constructor === undefined)
       return { kind: "unresolved", reason: "no local instance receiver" };
     const family = index.families.get(constructor);
-    const canBeSelectedByDynamicKey =
+    const canBeSelectedByPublicKey =
       owner !== constructor ||
       (t.isClassMethod(boundary) && boundary.kind !== "constructor");
     const reason =
@@ -114,7 +112,7 @@ export const createSemanticInstanceReceiver = (
         : undefined) ??
       family?.uncertainty ??
       index.methodUncertainty.get(boundary ?? owner) ??
-      (canBeSelectedByDynamicKey ? family?.methodUncertainty : undefined);
+      (canBeSelectedByPublicKey ? family?.methodUncertainty : undefined);
     return {
       kind: "instance",
       ids: constructors.map(
@@ -129,6 +127,8 @@ const indexInstanceReceivers = (
   state: JavaScriptSemanticAnalysisState,
   lexicalReceiver: ReturnType<typeof createSemanticLexicalThisReceiver>,
 ) => {
+  const propertyKey = (node: t.MemberExpression | t.OptionalMemberExpression) =>
+    semanticPropertyKeyAtRead(node.property, node.computed, state);
   const families = new Map<Constructor, InstanceFamily>();
   const prototypeMethods = new Map<t.Node, Set<Constructor>>();
   const ownersOf = (node: t.Node) =>
@@ -146,9 +146,13 @@ const indexInstanceReceivers = (
     state,
     "callable-target",
   );
-  const spreadCallables = createSemanticReturnedReferences(
+  const argumentTargets = createSemanticReturnedReferences(
     state,
-    "spread-callable-target",
+    "argument-target",
+  );
+  const spreadArgumentTargets = createSemanticReturnedReferences(
+    state,
+    "spread-argument-target",
   );
   const callableSelection = (node: t.Node) => {
     const { callableIds, complete } = resolveLocalCallables({
@@ -352,8 +356,10 @@ const indexInstanceReceivers = (
 
   if (families.size === 0) return { families, ownersOf, methodUncertainty };
 
-  function* localInstances(root: t.Node): Generator<Constructor> {
-    for (const source of projectedCallables(root).receiverSources ?? []) {
+  function* localInstances(
+    sources: Iterable<t.NewExpression | t.ThisExpression> = [],
+  ): Generator<Constructor> {
+    for (const source of sources) {
       if (t.isNewExpression(source)) yield* allocations.get(source) ?? [];
       else {
         const { owner, side } = lexicalReceiver(source);
@@ -415,7 +421,9 @@ const indexInstanceReceivers = (
     }
   };
   const flagPattern = (pattern: t.ObjectPattern, source: t.Node): void => {
-    for (const constructor of localInstances(source))
+    for (const constructor of localInstances(
+      projectedCallables(source).receiverSources,
+    ))
       for (const property of pattern.properties)
         flagMethodUse(constructor, patternKey(property));
     for (const property of pattern.properties) {
@@ -447,6 +455,30 @@ const indexInstanceReceivers = (
   const hasCallbackTargets =
     prototypeMethods.size !== 0 ||
     [...families.keys()].some((constructor) => !t.isClass(constructor));
+  const flagArgumentEscapes = (arguments_: readonly t.Node[]): void => {
+    if (!hasCallbackTargets && methodNames.size === 0) return;
+    for (const argument of arguments_) {
+      const targets = t.isSpreadElement(argument)
+        ? spreadArgumentTargets(argument.argument)
+        : t.isExpression(argument)
+          ? argumentTargets(argument)
+          : undefined;
+      if (targets === undefined) continue;
+      if (hasCallbackTargets)
+        flagCallableUse(
+          targets.callables,
+          "the constructor escapes as an invocation argument",
+        );
+      // An argument can expose a public method through a parameter whose
+      // receiver is outside the local member-use index.
+      for (const constructor of localInstances(targets.receiverSources)) {
+        const family = families.get(constructor);
+        if (family !== undefined)
+          family.methodUncertainty ??=
+            "the instance escapes as an invocation argument";
+      }
+    }
+  };
   const writeSites = new WeakMap<t.Node, t.Node>();
   traverseJavaScriptValueAst(state.program, state.erasedSyntaxNodes, {
     enter(node) {
@@ -465,20 +497,13 @@ const indexInstanceReceivers = (
           ).targets,
           "the constructor is called without a new receiver",
         );
-        if (hasCallbackTargets && !t.isTaggedTemplateExpression(node))
-          for (const argument of node.arguments) {
-            const targets = t.isSpreadElement(argument)
-              ? spreadCallables(argument.argument).callables
-              : t.isExpression(argument)
-                ? callableSelection(argument).targets.filter(
-                    (target) => !t.isClass(target),
-                  )
-                : [];
-            flagCallableUse(
-              targets,
-              "the constructor escapes as a call argument",
-            );
-          }
+        flagArgumentEscapes(
+          t.isTaggedTemplateExpression(node)
+            ? node.quasi.expressions
+            : node.arguments,
+        );
+      } else if (t.isNewExpression(node)) {
+        flagArgumentEscapes(node.arguments);
       } else if (
         t.isVariableDeclarator(node) &&
         t.isObjectPattern(node.id) &&
@@ -508,10 +533,10 @@ const indexInstanceReceivers = (
               "the prototype is replaced or used outside a member access";
         }
       }
-      if (key === "call" || key === "apply" || key === "bind") {
+      if (key === null || key === "call" || key === "apply" || key === "bind") {
         flagCallableUse(
           callableSelection(node.object).targets,
-          "the constructor is accessed through call, apply, or bind",
+          "the constructor may be accessed through call, apply, or bind",
         );
       }
       if (typeof key === "string" && !methodNames.has(key)) return;
@@ -529,7 +554,9 @@ const indexInstanceReceivers = (
         : (t.isCallExpression(parent) || t.isOptionalCallExpression(parent)) &&
           parent.callee === expression;
       if (!directCall || key === null)
-        for (const constructor of localInstances(node.object))
+        for (const constructor of localInstances(
+          projectedCallables(node.object).receiverSources,
+        ))
           flagMethodUse(constructor, key);
     },
   });

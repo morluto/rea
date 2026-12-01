@@ -53,6 +53,23 @@ it.each([
     `${CLASS} const game = new Game(); game.update();`,
   ],
   [
+    "unrelated computed method key",
+    `${CLASS} const game = new Game(); const key = "other"; game[key]; game.update();`,
+  ],
+  [
+    "unrelated computed constructor member",
+    `${CLASS}
+     class Other {}
+     const classes = { Game, Other };
+     const key = "Other";
+     class Child extends classes[key] {}
+     new Game().update();`,
+  ],
+  [
+    "a scalar argument selected from an object that also holds a callback",
+    `${NAMED_PROTOTYPE_METHOD} dispatch({ update, speed: 99 }.speed); new Game().update();`,
+  ],
+  [
     "receiver-preserving member call",
     `${CLASS} const holder = { game: new Game() }; holder.game.update();`,
   ],
@@ -151,6 +168,31 @@ it.each([
     `${NAMED_PROTOTYPE_METHOD} update.call({ speed: 99 });`,
   ],
   [
+    "rebound named method through a computed key",
+    `${NAMED_PROTOTYPE_METHOD}
+     const key = "call";
+     update[key]({ speed: 99 });`,
+  ],
+  [
+    "named method accessed through an unknown invocation key",
+    `${NAMED_PROTOTYPE_METHOD} update[key]({ speed: 99 });`,
+  ],
+  [
+    "subclass through a computed constructor member",
+    `${CLASS}
+     const classes = { Game };
+     const key = "Game";
+     class Child extends classes[key] {}
+     new Child().update();`,
+  ],
+  [
+    "subclass through an unresolved constructor member",
+    `${CLASS}
+     const classes = { Game };
+     class Child extends classes[key] {}
+     new Child().update();`,
+  ],
+  [
     "rebound instance member",
     `${CLASS} const holder = { game: new Game() }; holder.game.update.call({ speed: 99 });`,
   ],
@@ -161,6 +203,25 @@ it.each([
   [
     "named method passed as a callback",
     `${NAMED_PROTOTYPE_METHOD} [1].map(update, { speed: 99 });`,
+  ],
+  [
+    "named method passed to a constructor",
+    `${NAMED_PROTOTYPE_METHOD}
+     class Dispatch { constructor(fn) { fn.call({ speed: 99 }); } }
+     new Dispatch(update);`,
+  ],
+  [
+    "named method passed in an ordinary argument object",
+    `${NAMED_PROTOTYPE_METHOD}
+     function dispatch(options) { options.update(); }
+     dispatch({ update, speed: 99 });`,
+  ],
+  [
+    "instance method detached through a function parameter",
+    `${CLASS}
+     function detach(game) { return game.update; }
+     const read = detach(new Game());
+     read.call({ speed: 99 });`,
   ],
   [
     "named method passed in spread callback arguments",
@@ -220,11 +281,11 @@ it.each([
   const trace = queryJavaScriptSemanticGraph(
     graph,
     javaScriptSemanticQueryInputSchema.parse({
-      seed: { kind: "property", name: "speed" },
-      direction: "forward-influence",
+      seed: { kind: "semantic-node", node_id: read?.target_node_id },
+      direction: "backward-provenance",
     }),
   );
-  expect(trace.seed_node_ids).toContain(read?.target_node_id);
+  expect(trace.nodes.map(({ label }) => label)).not.toContain("write:/speed");
   expect(trace.relations).not.toContainEqual(read);
   expect(trace.unknowns).toContainEqual(
     expect.objectContaining({
